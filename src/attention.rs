@@ -1507,7 +1507,14 @@ fn append_source(
         src.keys.len() == pos / ratio * INDEX_BYTES && src.values.len() == pos / ratio * KV_BYTES,
         "discontinuous compressed cache at {pos}"
     );
-    let kv = project(rt, prefix, "compressor.wkv", x, batch, DIM, 1)?;
+    // Device-pair decode keeps both projections as pending rows across steps:
+    // they stay off the per-step arena (`DS4_DECODE_ARENA=2`).
+    let pair_decode = ratio == 2 && resident && rt.gpu_pair_pool && decode_device_pairs() && !rt.target_prefill;
+    let kv = if pair_decode {
+        rt.step_outliving(|rt| project(rt, prefix, "compressor.wkv", x, batch, DIM, 1))?
+    } else {
+        project(rt, prefix, "compressor.wkv", x, batch, DIM, 1)?
+    };
     if ratio == 1 && resident {
         return append_resident(rt, src, prefix, kv, pos, batch, ratio);
     }
@@ -1517,11 +1524,15 @@ fn append_source(
         // Directly after `compressor.wkv` on the same `x` (quantized input reused on prompts).
         let gates = {
             let k = format!("{prefix}.compressor.wgate.weight");
-            let g = rt.linear_dev_reuse(&k, x, batch, 1)?;
+            let g = if pair_decode {
+                rt.step_outliving(|rt| rt.linear_dev_reuse(&k, x, batch, 1))?
+            } else {
+                rt.linear_dev_reuse(&k, x, batch, 1)?
+            };
             ensure!(g.len() == batch * DIM, "{k} output shape mismatch");
             g
         };
-        if ratio == 2 && resident && rt.gpu_pair_pool && decode_device_pairs() && !rt.target_prefill {
+        if pair_decode {
             return device_pairs_decode(rt, src, prefix, kv, gates, pos, batch, owner, verify);
         }
         src.materialize_pending()?;
@@ -1639,9 +1650,10 @@ fn device_pairs_decode(
     if let Some(mark) = verify {
         let prior = match &src.pending_dev {
             Some(p) => Some(p.clone()),
+            // Rollback copies live until the verification finishes or longer.
             None if !src.pending_kv.is_empty() => Some(PendingRow {
-                kv: Arc::new(SharedDev(rt.to_device(&src.pending_kv)?)),
-                gates: Arc::new(SharedDev(rt.to_device(&src.pending_gate)?)),
+                kv: Arc::new(SharedDev(rt.step_outliving(|rt| rt.to_device(&src.pending_kv))?)),
+                gates: Arc::new(SharedDev(rt.step_outliving(|rt| rt.to_device(&src.pending_gate))?)),
                 row: 0,
             }),
             None => None,
@@ -3328,9 +3340,9 @@ fn apply_span(
             )?;
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
-            select(
-                rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs,
-            )?;
+            rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
+                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs)
+            })?;
             if !gpu_index() {
                 require_state!(
                     state.selected.len() == batch,

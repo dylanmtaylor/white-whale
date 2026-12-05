@@ -54,8 +54,9 @@ pub(super) fn config(
     use std::env::VarError::NotPresent;
     match flag.as_deref() {
         Ok("1") => {}
-        Ok("0") | Err(NotPresent) => return Ok(None),
-        Ok(other) => anyhow::bail!("DS4_DECODE_ARENA must be 0 or 1, got {other:?}"),
+        // `2` is the bump arena (`decode_arena_v2`).
+        Ok("0" | "2") | Err(NotPresent) => return Ok(None),
+        Ok(other) => anyhow::bail!("DS4_DECODE_ARENA must be 0, 1 or 2, got {other:?}"),
         Err(e) => return Err(e.clone()).context("invalid DS4_DECODE_ARENA"),
     }
     let mib = match mib {
@@ -467,6 +468,7 @@ mod tests {
         let on = || Ok("1".to_string());
         assert_eq!(config(Err(NotPresent), Err(NotPresent), Err(NotPresent)).unwrap(), None);
         assert_eq!(config(Ok("0".into()), Ok("64".into()), Ok("x".into())).unwrap(), None);
+        assert_eq!(config(Ok("2".into()), Ok("64".into()), Err(NotPresent)).unwrap(), None, "v2 is not v1");
         assert_eq!(
             config(on(), Err(NotPresent), Err(NotPresent)).unwrap(),
             Some(Config { limit: 512 * mib / 4, idle_steps: 256 })

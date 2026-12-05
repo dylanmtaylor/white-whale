@@ -1212,6 +1212,7 @@ impl Model {
         let mut inputs = Vec::new();
         let mut slots = Vec::new();
         let concurrent_sessions = decoding.len();
+        let two_homes = decoding.windows(2).any(|w| w[0].1.home != w[1].1.home);
         let base_rows = decoding
             .iter()
             .map(|(_, _, plan)| 1 + plan.tokens.len())
@@ -1249,12 +1250,16 @@ impl Model {
                 )
             })
             .flatten();
-        // `DS4_DECODE_ARENA=1`: drafting and the target passes below take their
-        // transients from the decode arena (prompt chunks above did not).
+        // `DS4_DECODE_ARENA=1|2`: drafting and the target passes below take
+        // their transients from the decode arena (prompt chunks above did
+        // not). v2 sits out steps whose sessions span two homes.
+        self.rt.set_decode_arena_two_homes(two_homes);
         self.rt.set_decode_arena_scope(concurrent_sessions > 0);
         let draft_started = std::time::Instant::now();
+        let drafter = self.rt.set_arena_class(crate::runtime::decode_arena_v2::Class::Drafter);
         let (drafts, grouped_draft) =
             self.learned_proposals(&mut inputs, concurrent_sessions, adaptive_cost);
+        self.rt.set_arena_class(drafter);
         step_timing::add(step_timing::DRAFT, draft_started);
         if self.adaptive_budget
             && adaptive_eligible
@@ -1604,15 +1609,13 @@ impl Model {
             if plan.source == ProposalSource::Learned {
                 draft.report_confidence(proposed.len(), accepted);
             }
-            draft.observe(
-                &mut self.rt,
-                target
-                    .features
-                    .as_ref()
-                    .context("missing DSpark verification features")?,
-                pos,
-                committed,
-            )?;
+            let features = target
+                .features
+                .as_ref()
+                .context("missing DSpark verification features")?;
+            self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Drafter, |rt| {
+                draft.observe(rt, features, pos, committed)
+            })?;
         }
         let tokens = proposed[..accepted].to_vec();
         session.pos += committed;

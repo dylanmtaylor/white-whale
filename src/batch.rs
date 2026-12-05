@@ -812,7 +812,9 @@ impl Model {
             let t = crate::runtime::phase::start();
             let y = {
                 let _r = crate::runtime::phase::range(c"attention");
-                attend(&mut self.rt, items, &mut errors, layer, &x)?
+                self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Attention, |rt| {
+                    attend(rt, items, &mut errors, layer, &x)
+                })?
             };
             moe::prefetch_issue(&mut self.rt, layer)?;
             crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
@@ -877,7 +879,9 @@ impl Model {
                 && std::env::var("DS4_Y_BF16").as_deref() == Ok("1");
             let result = {
                 let _r = crate::runtime::phase::range(c"moe");
-                moe::forward_dev(&mut self.rt, layer, &x, rows)
+                self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Moe, |rt| {
+                    moe::forward_dev(rt, layer, &x, rows)
+                })
             };
             if let Some(guard) = &finish {
                 guard.disarm();

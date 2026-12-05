@@ -191,7 +191,7 @@ impl DraftAttention {
             for (dst, src) in ring.iter_mut().zip(packed.as_chunks::<4>().0) {
                 *dst = f32::from_le_bytes(*src);
             }
-            *slot = Some(rt.to_device(&ring)?);
+            *slot = Some(rt.step_outliving(|rt| rt.to_device(&ring))?);
         }
         Ok(state)
     }
@@ -236,7 +236,8 @@ impl DraftAttention {
         let mut keys = Vec::with_capacity(STAGES);
         for (stage, ring) in self.rings.iter_mut().enumerate() {
             if ring.is_none() {
-                *ring = Some(rt.buffer(WINDOW * DIM / 2)?); // two BF16 values per f32 slot
+                // Two BF16 values per f32 slot. Lives with the session.
+                *ring = Some(rt.step_outliving_buffer(WINDOW * DIM / 2)?);
             }
             keys.push(key_values(
                 rt,
@@ -294,7 +295,8 @@ impl DraftAttention {
             .as_ref()
             .is_none_or(|(p, n, _)| (*p, *n) != (pos, width))
         {
-            self.proposal_freqs = Some((pos, width, angles(rt, pos, width)?));
+            // Cached across steps until the position range changes.
+            self.proposal_freqs = Some((pos, width, rt.step_outliving(|rt| angles(rt, pos, width))?));
         }
         let freqs = &self.proposal_freqs.as_ref().unwrap().2;
         let stem = format!("mtp.{stage}.attn");

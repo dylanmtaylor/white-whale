@@ -479,6 +479,9 @@ struct Metrics {
     /// Present only when `DS4_DECODE_ARENA` is set (either A/B arm).
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_arena: Option<crate::runtime::decode_arena::Stats>,
+    /// `DS4_DECODE_ARENA=2` counters; present under the same condition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_arena_v2: Option<crate::runtime::decode_arena_v2::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -486,6 +489,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
         crate::model::batch::target_batch_stats();
     sample.six_target_passes = crate::model::batch::six_target_passes();
     sample.decode_arena = crate::runtime::decode_arena::reported().then(crate::runtime::decode_arena::stats);
+    sample.decode_arena_v2 = crate::runtime::decode_arena::reported().then(crate::runtime::decode_arena_v2::stats);
     sample.swap = s.swap.stats();
     Json(sample)
 }
