@@ -89,47 +89,93 @@ pub(super) fn config(
     Ok(Some(Config { limit, max_slice }))
 }
 
-/// Settings under which the main-stream rule is not proven (see the design
-/// note): the arena is refused for the process and the reason logged.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Refusals {
-    /// `DS4_ASYNC_TRANSIENTS=1`: transients retire through their own pool.
-    pub(super) async_transients: bool,
-    /// `DS4_DECODE_TP=1`: tensor-parallel decode attention reads owner
-    /// buffers from the peer.
-    pub(super) decode_tp: bool,
-    /// `DS4_DECODE_PEER_MOVE=1`: the layer handoff is a peer copy on the
-    /// destination's stream that reads the source after the call returns.
-    pub(super) decode_peer_move: bool,
-    /// `DS4_MOE_CUDA_GRAPH=1`: MoE replays on a non-blocking graph stream.
-    pub(super) moe_graph: bool,
-    /// CPU host experts: host threads and side streams read the MoE input.
-    pub(super) cpu_experts: bool,
-    /// `DS4_DEFER_FINISH=1`: MoE finish slices keep raw pointers to buffers
-    /// whose `Dev` may already be dropped when they are enqueued.
-    pub(super) defer_finish: bool,
+/// The audited value of a decode flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Audited {
+    /// Unset, empty or `0`.
+    Off,
+    /// Unset or `1` (the flag defaults on).
+    On,
 }
 
-pub(super) fn effective(requested: Option<Config>, refusals: Refusals) -> (Option<Config>, Option<&'static str>) {
-    let reason = if refusals.async_transients {
-        "DS4_ASYNC_TRANSIENTS=1 retires scratch through its own CUDA pool"
-    } else if refusals.decode_tp {
-        "DS4_DECODE_TP=1: the peer reads owner attention buffers on its own stream"
-    } else if refusals.decode_peer_move {
-        "DS4_DECODE_PEER_MOVE=1: the layer handoff copy reads the source on the peer's stream"
-    } else if refusals.moe_graph {
-        "DS4_MOE_CUDA_GRAPH: MoE replays on a non-blocking stream"
-    } else if refusals.cpu_experts {
-        "CPU host experts read the MoE input on side streams"
-    } else if refusals.defer_finish {
-        "DS4_DEFER_FINISH=1 enqueues MoE finish slices after the call returns"
-    } else {
-        return (requested, None);
-    };
-    match requested {
-        None => (None, None),
-        Some(_) => (None, Some(reason)),
+/// Allow-list: v2 runs only when every flag the per-site audit depends on has
+/// its audited value (design note, "Eligibility"). Anything else, including
+/// values the engine itself would read as off, refuses v2 for the process.
+pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
+    ("DS4_ASYNC_TRANSIENTS", Audited::Off, "transients retire through their own CUDA pool"),
+    ("DS4_DECODE_TP", Audited::Off, "the peer reads owner attention buffers on its own stream"),
+    ("DS4_DECODE_PEER_MOVE", Audited::Off, "the layer handoff copy reads the source on the peer's stream after return"),
+    ("DS4_DECODE_PIPELINE", Audited::Off, "pipelined decode is not audited"),
+    ("DS4_MOE_CUDA_GRAPH", Audited::Off, "MoE replays on a non-blocking stream with pointer-keyed graphs"),
+    ("DS4_CPU_EXPERTS", Audited::Off, "host threads and side streams read the MoE input"),
+    ("DS4_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
+    ("DS4_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
+    ("DS4_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
+    ("DS4_RESIDENT_NOWAIT", Audited::Off, "the resident MoE skips its peer join"),
+    ("DS4_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
+    ("DS4_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
+    ("DS4_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
+];
+
+fn audited(value: Option<&str>, want: Audited) -> bool {
+    match want {
+        Audited::Off => matches!(value, None | Some("" | "0")),
+        Audited::On => matches!(value, None | Some("1")),
     }
+}
+
+/// `requested` if every allow-listed flag (read through `get`) has its
+/// audited value; otherwise `None` and the reason, for the boot log.
+pub(super) fn effective(
+    requested: Option<Config>,
+    get: impl Fn(&str) -> Option<String>,
+) -> (Option<Config>, Option<String>) {
+    if requested.is_none() {
+        return (None, None);
+    }
+    for &(flag, want, why) in ALLOW_LIST {
+        let value = get(flag);
+        if !audited(value.as_deref(), want) {
+            return (None, Some(format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default())));
+        }
+    }
+    (requested, None)
+}
+
+/// `DS4_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):
+/// every slice's tail past the request (rounding slack plus the pad) is
+/// canary-filled at hand-out; at drop the tail is copied to pinned host memory
+/// on the main stream and the request bytes are NaN-filled there; the next
+/// step start synchronizes and checks every copy, aborting on a mismatch.
+pub(super) fn poison_requested(flag: Result<String, std::env::VarError>) -> anyhow::Result<bool> {
+    match flag.as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => anyhow::bail!("DS4_DECODE_ARENA_POISON must be 0 or 1"),
+    }
+}
+/// Canary byte of the slice tails.
+pub(super) const CANARY: u8 = 0xA5;
+/// NaN as bytes (f32 and BF16 alike) for returned ranges.
+pub(super) const POISON: u8 = 0xFF;
+/// Host bytes per checked return: a tail is at most 255 + `TAIL_PAD` bytes.
+pub(super) const POISON_SLOT: usize = 2 * ALIGN;
+/// Returns checked per step and device; later ones are counted unchecked.
+pub(super) const POISON_SLOTS: usize = 8192;
+
+struct PoisonRecord {
+    slot: usize,
+    bytes: usize,
+    chunk: usize,
+    offset: usize,
+    used: usize,
+    class: Class,
+}
+
+struct Poison {
+    /// Pinned host memory of `POISON_SLOTS * POISON_SLOT` bytes.
+    host: usize,
+    records: Vec<PoisonRecord>,
 }
 
 /// Site classes for the sizing counters.
@@ -257,6 +303,7 @@ pub(super) struct Arena {
     step_fallback: usize,
     /// Size of the next chunk after a consolidation.
     next_chunk: usize,
+    poison: Option<Poison>,
 }
 
 /// What the reset point did.
@@ -293,6 +340,7 @@ impl Arena {
             step_classes: Default::default(),
             step_fallback: 0,
             next_chunk: 0,
+            poison: None,
         };
         if arena.limit != 0 {
             arena.publish();
@@ -302,6 +350,63 @@ impl Arena {
 
     pub(super) fn enabled(&self) -> bool {
         self.limit != 0
+    }
+
+    /// Turn on poison mode with `POISON_SLOTS * POISON_SLOT` bytes of pinned
+    /// host memory at `host` (kept for the process).
+    pub(super) fn set_poison_host(&mut self, host: *mut u8) {
+        self.poison = Some(Poison { host: host as usize, records: Vec::new() });
+    }
+
+    pub(super) fn poisoning(&self) -> bool {
+        self.poison.is_some()
+    }
+
+    /// Bytes of `slice` past a request of `len` elements: (offset, bytes).
+    pub(super) fn tail(slice: &Slice, len: usize) -> (usize, usize) {
+        let used = len * size_of::<f32>();
+        (used, slice.bytes - used)
+    }
+
+    /// A host slot for the tail of a returning slice (its copy is enqueued by
+    /// the caller); `None` when this step's slots are used up (counted).
+    pub(super) fn poison_slot(&mut self, slice: &Slice, len: usize) -> Option<*mut u8> {
+        let poison = self.poison.as_mut()?;
+        let (used, bytes) = Self::tail(slice, len);
+        if poison.records.len() == POISON_SLOTS || bytes > POISON_SLOT {
+            POISON_UNCHECKED.fetch_add(1, Relaxed);
+            return None;
+        }
+        let slot = poison.records.len();
+        poison.records.push(PoisonRecord { slot, bytes, chunk: slice.chunk, offset: slice.offset, used, class: slice.class });
+        Some((poison.host + slot * POISON_SLOT) as *mut u8)
+    }
+
+    /// Whether returns are waiting to be checked (the caller synchronizes the
+    /// device's stream first).
+    pub(super) fn poison_pending(&self) -> bool {
+        self.poison.as_ref().is_some_and(|p| !p.records.is_empty())
+    }
+
+    /// After the device's stream has synchronized: every recorded tail must
+    /// still hold the canary. Clears the records. `Err` names the first
+    /// overrun.
+    pub(super) fn check_poison(&mut self) -> Result<usize, String> {
+        let Some(poison) = self.poison.as_mut() else { return Ok(0) };
+        let records = std::mem::take(&mut poison.records);
+        for r in &records {
+            // SAFETY: slot r.slot lies inside the POISON_SLOTS * POISON_SLOT
+            // host buffer and its copy has completed (caller synchronized).
+            let tail = unsafe { std::slice::from_raw_parts((poison.host + r.slot * POISON_SLOT) as *const u8, r.bytes) };
+            if let Some(at) = tail.iter().position(|&b| b != CANARY) {
+                return Err(format!(
+                    "device={} chunk={} offset={} class={:?} request_bytes={} tail_bytes={}: byte {} past the request is {:#04x}, not the canary {CANARY:#04x} (a kernel wrote past its buffer)",
+                    self.device, r.chunk, r.offset, r.class, r.used, r.bytes, at, tail[at]
+                ));
+            }
+        }
+        POISON_CHECKED.fetch_add(records.len() as u64, Relaxed);
+        Ok(records.len())
     }
 
     #[cfg(test)]
@@ -579,6 +684,8 @@ static SURVIVORS: AtomicU64 = AtomicU64::new(0);
 static RELEASED: AtomicU64 = AtomicU64::new(0);
 static RETIRED_CHUNKS: AtomicU64 = AtomicU64::new(0);
 static CONSOLIDATIONS: AtomicU64 = AtomicU64::new(0);
+static POISON_CHECKED: AtomicU64 = AtomicU64::new(0);
+static POISON_UNCHECKED: AtomicU64 = AtomicU64::new(0);
 static CLASS_ALLOCS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static CLASS_BYTES: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static CLASS_FALLBACKS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
@@ -661,6 +768,10 @@ pub(crate) struct Stats {
     arena_v2_released_chunks: u64,
     arena_v2_retired_chunks: u64,
     arena_v2_consolidations: u64,
+    /// `DS4_DECODE_ARENA_POISON=1`: returns whose canaries were checked, and
+    /// returns past the per-step slot budget (not checked).
+    arena_v2_poison_checked: u64,
+    arena_v2_poison_unchecked: u64,
     classes: Vec<ClassStats>,
     devices: Vec<DeviceStats>,
 }
@@ -704,6 +815,8 @@ pub(crate) fn stats() -> Stats {
         arena_v2_released_chunks: RELEASED.load(Relaxed),
         arena_v2_retired_chunks: RETIRED_CHUNKS.load(Relaxed),
         arena_v2_consolidations: CONSOLIDATIONS.load(Relaxed),
+        arena_v2_poison_checked: POISON_CHECKED.load(Relaxed),
+        arena_v2_poison_unchecked: POISON_UNCHECKED.load(Relaxed),
         classes,
         devices,
     }
@@ -770,22 +883,31 @@ mod tests {
     }
 
     #[test]
-    fn refused_where_the_main_stream_rule_is_not_proven() {
+    fn enabled_only_with_every_allow_listed_flag_at_its_audited_value() {
+        use std::collections::HashMap;
         let c = Some(Config { limit: MIB, max_slice: MIB });
-        assert_eq!(effective(c, Refusals::default()), (c, None));
-        assert_eq!(effective(None, Refusals { decode_tp: true, ..Default::default() }), (None, None));
-        let cases = [
-            (Refusals { async_transients: true, ..Default::default() }, "DS4_ASYNC_TRANSIENTS"),
-            (Refusals { decode_tp: true, ..Default::default() }, "DS4_DECODE_TP"),
-            (Refusals { decode_peer_move: true, ..Default::default() }, "DS4_DECODE_PEER_MOVE"),
-            (Refusals { moe_graph: true, ..Default::default() }, "DS4_MOE_CUDA_GRAPH"),
-            (Refusals { cpu_experts: true, ..Default::default() }, "CPU host experts"),
-            (Refusals { defer_finish: true, ..Default::default() }, "DS4_DEFER_FINISH"),
-        ];
-        for (refusals, why) in cases {
-            let (off, reason) = effective(c, refusals);
-            assert!(off.is_none() && reason.unwrap().contains(why), "{why}");
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        assert_eq!(effective(c, env(&[])), (c, None), "all unset");
+        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        assert_eq!(effective(c, env(&production)), (c, None));
+        assert_eq!(effective(None, env(&[("DS4_DECODE_TP", "1")])), (None, None));
+        for &(flag, want, _) in ALLOW_LIST {
+            let bad: &[&str] = match want {
+                Audited::Off => &["1", "2", "yes"],
+                Audited::On => &["0", "", "2"],
+            };
+            for value in bad {
+                let (off, reason) = effective(c, env(&[(flag, value)]));
+                assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with(flag)), "{flag}={value}");
+            }
         }
+        for flag in ["DS4_PREFETCH", "DS4_DECODE_PIPELINE", "DS4_RESIDENT_NOWAIT", "DS4_HOMES_THREADS"] {
+            assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
+        }
+        assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
     }
 
     #[test]
@@ -959,6 +1081,41 @@ mod tests {
         assert_eq!(a.allocate(150 * MIB / 4, Class::Other, me()).0, Fit::Oversize);
         assert_eq!(a.owned(), 64 * MIB, "only the served request grew the arena");
         assert!(a.begin_step(me()).freed.is_empty(), "oversize requests do not consolidate");
+    }
+
+    #[test]
+    fn poison_records_tails_and_finds_an_overrun() {
+        assert!(!poison_requested(Err(NotPresent)).unwrap());
+        assert!(poison_requested(Ok("1".into())).unwrap());
+        assert!(!poison_requested(Ok("0".into())).unwrap());
+        assert!(poison_requested(Ok("yes".into())).is_err());
+        let mut host = vec![0u8; POISON_SLOTS * POISON_SLOT];
+        let mut a = arena(0, 256 * MIB);
+        assert!(!a.poisoning() && !a.poison_pending());
+        a.set_poison_host(host.as_mut_ptr());
+        let (_, s) = take(&mut a, 1000, Class::Attention).unwrap();
+        let (_, t) = take(&mut a, 7, Class::Moe).unwrap();
+        assert_eq!(Arena::tail(&s, 1000), (4000, slice_bytes(1000).unwrap() - 4000));
+        // Stand-in for the device copies: canaries intact for both returns.
+        for (slice, len) in [(&s, 1000), (&t, 7)] {
+            let dst = a.poison_slot(slice, len).unwrap();
+            let (_, bytes) = Arena::tail(slice, len);
+            unsafe { std::ptr::write_bytes(dst, CANARY, bytes) };
+        }
+        assert!(a.poison_pending());
+        assert_eq!(a.check_poison(), Ok(2));
+        assert!(!a.poison_pending(), "records clear after a check");
+        // A kernel that wrote 4 bytes past its 1000 elements.
+        let dst = a.poison_slot(&s, 1000).unwrap();
+        let (_, bytes) = Arena::tail(&s, 1000);
+        unsafe {
+            std::ptr::write_bytes(dst, CANARY, bytes);
+            *dst = 0x3f;
+        }
+        let err = a.check_poison().unwrap_err();
+        assert!(err.contains("class=Attention") && err.contains("byte 0 past the request is 0x3f"), "{err}");
+        a.give_back(s);
+        a.give_back(t);
     }
 
     #[test]

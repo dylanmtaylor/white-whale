@@ -792,6 +792,14 @@ impl MoeCache {
         Ok(())
     }
 
+    /// Drop every device's prelaunched router (`DS4_DECODE_ARENA=2` step
+    /// start). Its match key is a raw `x` pointer, which arena reuse makes
+    /// more likely to collide; a mismatch already drops it the same way.
+    pub(crate) fn clear_prelaunched(&mut self) {
+        for cache in self.devices.values_mut() {
+            cache.prelaunched = None;
+        }
+    }
     fn device(&mut self, device: i32) -> Result<&mut DeviceCache> {
         Ok(match self.devices.entry(device) {
             std::collections::hash_map::Entry::Occupied(v) => v.into_mut(),

@@ -553,6 +553,19 @@ extern "C" int ds_fill_bytes(int device, void *ptr, size_t bytes, int value) {
   CUDA(cudaMemsetAsync(ptr, value, bytes, ds_stream()));
   return 0;
 }
+// `DS4_DECODE_ARENA_POISON=1` (diagnostic): copy a returned slice's tail
+// (canary bytes) into pinned host memory on the null stream, ordered after
+// every earlier use and before any reuse; and wait for those copies.
+extern "C" int ds_arena_snapshot_async(int device, void *host, const void *src, size_t bytes) {
+  CUDA(cudaSetDevice(device));
+  CUDA(cudaMemcpyAsync(host, src, bytes, cudaMemcpyDeviceToHost, ds_stream()));
+  return 0;
+}
+extern "C" int ds_arena_sync(int device) {
+  CUDA(cudaSetDevice(device));
+  CUDA(cudaStreamSynchronize(ds_stream()));
+  return 0;
+}
 extern "C" int ds_alloc_f32(int device, float **out, size_t n) {
   CUDA(cudaSetDevice(device));
   if (ds_async_transients()) {

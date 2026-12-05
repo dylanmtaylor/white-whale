@@ -69,6 +69,9 @@ extern "C" {
     ) -> c_int;
     fn ds_alloc_f32(dev: c_int, out: *mut *mut f32, len: usize) -> c_int;
     fn ds_fill_bytes(dev: c_int, ptr: *mut c_void, bytes: usize, value: c_int) -> c_int;
+    fn ds_arena_snapshot_async(dev: c_int, host: *mut c_void, src: *const c_void, bytes: usize) -> c_int;
+    fn ds_arena_sync(dev: c_int) -> c_int;
+    fn ds_trace_cuda_host_alloc(host: *mut *mut c_void, bytes: usize, flags: u32, tag: *const c_char) -> c_int;
     fn ds_copy_f32(dev: c_int, dst: *mut f32, src: *const f32, len: usize, to_host: c_int)
         -> c_int;
     fn cudaGetDevice(device: *mut c_int) -> c_int;
@@ -885,18 +888,6 @@ pub(crate) fn async_transients() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS4_ASYNC_TRANSIENTS").as_deref() == Ok("1"))
 }
-/// The settings under which `DS4_DECODE_ARENA=2` is refused (see
-/// `decode_arena_v2::Refusals`).
-fn decode_arena_v2_refusals() -> Result<decode_arena_v2::Refusals> {
-    Ok(decode_arena_v2::Refusals {
-        async_transients: async_transients(),
-        decode_tp: crate::attention::decode_tp(),
-        decode_peer_move: decode_peer_move(),
-        moe_graph: crate::moe::switch("DS4_MOE_CUDA_GRAPH", false)?,
-        cpu_experts: std::env::var("DS4_CPU_EXPERTS").as_deref() == Ok("1"),
-        defer_finish: crate::moe::defer_finish(),
-    })
-}
 fn scratch_lifetime_fencing_enabled(async_alloc: bool, free_all_devices: bool) -> bool {
     async_alloc || free_all_devices
 }
@@ -1075,6 +1066,9 @@ impl Drop for Dev {
         };
         let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slice) = self.slice.take() {
+            if pool.arena2.poisoning() {
+                poison_return(&mut pool.arena2, &slice, &a, self.len);
+            }
             // No fence: every use was enqueued on the owner's legacy stream
             // before this drop (see `decode_arena_v2`).
             pool.arena2.give_back(slice);
@@ -1118,6 +1112,27 @@ impl Drop for Dev {
             }
             pool.idle.push(a);
         }
+    }
+}
+/// `DS4_DECODE_ARENA_POISON=1` at a slice's return: copy its tail (canary
+/// bytes) to the pinned check slot, then NaN-fill the request bytes, both on
+/// the owner's legacy stream, so a late reader of the old contents sees NaN
+/// and an overrun shows at the next step start. Restores the current device.
+fn poison_return(arena: &mut decode_arena_v2::Arena, slice: &decode_arena_v2::Slice, a: &Allocation, len: usize) {
+    let mut current = 0;
+    unsafe { cudaGetDevice(&mut current) };
+    let (used, bytes) = decode_arena_v2::Arena::tail(slice, len);
+    let base = a.ptr.cast::<u8>();
+    let mut status = 0;
+    if let Some(host) = arena.poison_slot(slice, len) {
+        status = unsafe { ds_arena_snapshot_async(a.device, host.cast(), base.add(used).cast(), bytes) };
+    }
+    if status == 0 {
+        status = unsafe { ds_fill_bytes(a.device, base.cast(), used, decode_arena_v2::POISON.into()) };
+    }
+    unsafe { ds_set_device(current) };
+    if status != 0 {
+        eprintln!("decode arena v2 poison: device={} return not poisoned (CUDA status {status})", a.device);
     }
 }
 fn scratch_pools(
@@ -1215,6 +1230,8 @@ pub struct Runtime {
     arena2_bypass: bool,
     /// Site class of the allocations being issued (v2 sizing counters).
     arena2_class: decode_arena_v2::Class,
+    /// `DS4_DECODE_ARENA_POISON=1`: canary-fill slice tails at hand-out.
+    arena2_poison: bool,
     vectors: HashMap<String, Dev>,
     matrices: HashMap<String, Matrix>,
     // Head-parallel prefill: upper output rows of grouped matrices on the peer.
@@ -1281,7 +1298,7 @@ impl Runtime {
             std::env::var("DS4_DECODE_ARENA_MIB"),
             std::env::var("DS4_DECODE_ARENA_MAX_SLICE_MIB"),
         )?;
-        let (arena2, refused2) = decode_arena_v2::effective(requested2, decode_arena_v2_refusals()?);
+        let (arena2, refused2) = decode_arena_v2::effective(requested2, |flag| std::env::var(flag).ok());
         if let Some(reason) = refused2 {
             eprintln!("decode arena v2: DS4_DECODE_ARENA=2 refused, running without the arena: {reason}");
         }
@@ -1290,6 +1307,17 @@ impl Runtime {
         }
         decode_arena_v2::publish_enabled(arena2.is_some());
         let pools = scratch_pools(devices, limit, arena, arena2);
+        let arena2_poison =
+            arena2.is_some() && decode_arena_v2::poison_requested(std::env::var("DS4_DECODE_ARENA_POISON"))?;
+        if arena2_poison {
+            for (&device, pool) in &pools {
+                let mut host = ptr::null_mut();
+                let bytes = decode_arena_v2::POISON_SLOTS * decode_arena_v2::POISON_SLOT;
+                checked(unsafe { ds_trace_cuda_host_alloc(&mut host, bytes, 0, c"arena-v2-poison".as_ptr()) })?;
+                pool.lock().unwrap_or_else(|e| e.into_inner()).arena2.set_poison_host(host.cast());
+                eprintln!("decode arena v2: poison on, device={device}: returns NaN-filled, tail canaries checked every step");
+            }
+        }
         let mut moe_cache = MoeCache::default();
         moe_cache.execution_devices = devices.to_vec();
         if limit > (64 << 20) || tp_index {
@@ -1342,6 +1370,7 @@ impl Runtime {
             arena2_two_homes: false,
             arena2_bypass: false,
             arena2_class: decode_arena_v2::Class::Other,
+            arena2_poison,
             vectors: HashMap::new(),
             matrices: HashMap::new(),
             upper_rows: HashMap::new(),
@@ -1590,9 +1619,27 @@ impl Runtime {
         if on && !serve {
             decode_arena_v2::disabled_step();
         }
+        if serve {
+            // Pointer-keyed: never let a prompt-time prelaunch match a slice.
+            self.moe_cache.clear_prelaunched();
+        }
         let thread = std::thread::current().id();
         for (&device, pool) in &self.pools {
             let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
+            if on && p.arena2.poison_pending() {
+                // Lifetime check: every tail copied at a return must still be
+                // the canary. Fail loudly: abort the process.
+                let synced = unsafe { ds_arena_sync(device) };
+                unsafe { ds_set_device(self.device) };
+                if synced != 0 {
+                    eprintln!("decode arena v2 POISON CHECK FAILED: device={device} stream sync status {synced}");
+                    std::process::abort();
+                }
+                if let Err(overrun) = p.arena2.check_poison() {
+                    eprintln!("decode arena v2 POISON CHECK FAILED: {overrun}");
+                    std::process::abort();
+                }
+            }
             if serve {
                 let begin = p.arena2.begin_step(thread);
                 if !begin.freed.is_empty() {
@@ -1653,6 +1700,14 @@ impl Runtime {
                     decode_arena_v2::hit();
                     let allocation = Allocation { generation: 0, device: self.device, ptr, capacity: len };
                     let dev = Dev { allocation: Some(allocation), pool: pool.clone(), len, arena: false, slice };
+                    if self.arena2_poison {
+                        // Canary the tail (rounding slack + pad); checked
+                        // at the next step start after this slice returns.
+                        let (used, bytes) = decode_arena_v2::Arena::tail(dev.slice.as_ref().unwrap(), len);
+                        checked(unsafe {
+                            ds_fill_bytes(self.device, ptr.cast::<u8>().add(used).cast(), bytes, decode_arena_v2::CANARY.into())
+                        })?;
+                    }
                     if let Some(value) = buffer_fill() {
                         // Dropping `dev` on failure returns the slice.
                         checked(unsafe { ds_fill_bytes(self.device, ptr as *mut c_void, len * 4, value) })?;
@@ -2885,6 +2940,7 @@ impl Runtime {
             arena2_two_homes: false,
             arena2_bypass: false,
             arena2_class: decode_arena_v2::Class::Other,
+            arena2_poison: false,
             vectors: HashMap::new(),
             matrices: HashMap::new(),
             upper_rows: HashMap::new(),
@@ -3814,6 +3870,204 @@ mod tests {
             observed.to_ne_bytes() == [0x2a; 4],
             "peer read changed the scratch contents: {:02x?}",
             observed.to_ne_bytes()
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires two CUDA devices with peer access"]
+    // Model-free canary for `DS4_DECODE_ARENA=2`'s reuse rule. A peer copy
+    // engine reads slice A on a non-blocking peer stream, held behind a
+    // host-function gate. A is dropped and the same bytes are handed out
+    // as B, which the owner NaN-fills on its main stream before the gate
+    // opens.
+    // (a) Negative control, no join: the delayed peer read sees NaN, i.e. the
+    //     harness can see a premature reuse.
+    // (b) Joined, as every arena-served off-stream use is (the owner's main
+    //     stream waits on an event recorded after the peer copy, before the
+    //     drop): the peer read sees A's contents.
+    // Run (GPU agent, both inference GPUs idle):
+    // DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    //   nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+    //   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    //   cuda_decode_arena_v2_peer_read_needs_a_join_before_drop -- --ignored
+    fn cuda_decode_arena_v2_peer_read_needs_a_join_before_drop() -> Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        unsafe extern "C" {
+            fn cudaLaunchHostFunc(stream: *mut c_void, callback: extern "C" fn(*mut c_void), data: *mut c_void) -> i32;
+            fn cudaDeviceCanAccessPeer(can_access: *mut i32, device: i32, peer: i32) -> i32;
+            fn cudaDeviceEnablePeerAccess(peer: i32, flags: u32) -> i32;
+            fn cudaDeviceSynchronize() -> i32;
+            fn cudaGetLastError() -> i32;
+            fn cudaMemcpyPeerAsync(
+                dst: *mut c_void,
+                dst_device: i32,
+                src: *const c_void,
+                src_device: i32,
+                bytes: usize,
+                stream: *mut c_void,
+            ) -> i32;
+            fn cudaStreamSynchronize(stream: *mut c_void) -> i32;
+            fn cudaEventCreateWithFlags(event: *mut *mut c_void, flags: u32) -> i32;
+            fn cudaEventRecord(event: *mut c_void, stream: *mut c_void) -> i32;
+            fn cudaStreamWaitEvent(stream: *mut c_void, event: *mut c_void, flags: u32) -> i32;
+            fn cudaEventDestroy(event: *mut c_void) -> i32;
+        }
+        type Gate = (AtomicBool, AtomicBool, AtomicBool);
+        extern "C" fn hold(data: *mut c_void) {
+            let gate = unsafe { Arc::from_raw(data.cast::<Gate>()) };
+            gate.0.store(true, Ordering::SeqCst);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !gate.1.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            if !gate.1.load(Ordering::SeqCst) {
+                gate.2.store(true, Ordering::SeqCst);
+            }
+        }
+        struct Open(Arc<Gate>);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0 .1.store(true, Ordering::SeqCst);
+            }
+        }
+        struct Stream(i32, *mut c_void);
+        impl Drop for Stream {
+            fn drop(&mut self) {
+                unsafe {
+                    ds_set_device(self.0);
+                    ds_tracked_stream_destroy(self.1);
+                }
+            }
+        }
+        struct Buffer(i32, *mut c_void);
+        impl Drop for Buffer {
+            fn drop(&mut self) {
+                unsafe { ds_free(self.0, self.1) };
+            }
+        }
+        const N: usize = 1 << 16;
+        const FILL: u8 = 0x3f;
+        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        ensure!(owner != peer, "test requires different devices");
+        checked(unsafe { ds_set_device(peer) })?;
+        let mut capable = 0;
+        checked(unsafe { cudaDeviceCanAccessPeer(&mut capable, peer, owner) })?;
+        ensure!(capable != 0, "test GPUs do not support peer access");
+        let access = unsafe { cudaDeviceEnablePeerAccess(owner, 0) };
+        if access == 704 {
+            unsafe { cudaGetLastError() };
+        } else {
+            ensure!(access == 0, "could not enable peer access ({access})");
+        }
+        let mut raw = ptr::null_mut();
+        checked(unsafe { ds_tracked_stream_create(&mut raw, 1) })?; // non-blocking
+        let stream = Stream(peer, raw);
+        let mut dst = ptr::null_mut();
+        checked(unsafe { ds_alloc_f32(peer, &mut dst, N) })?;
+        let dst = Buffer(peer, dst.cast());
+
+        let thread = std::thread::current().id();
+        let mut outcomes = Vec::new();
+        for joined in [false, true] {
+            let chunk_bytes = 1 << 20;
+            let pool = Arc::new(Mutex::new(Pool {
+                arena2: decode_arena_v2::Arena::new(
+                    owner,
+                    decode_arena_v2::Config { limit: chunk_bytes, max_slice: chunk_bytes },
+                ),
+                ..Pool::default()
+            }));
+            let mut chunk = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(owner, &mut chunk, chunk_bytes / 4) })?;
+            let take = |pool: &Arc<Mutex<Pool>>| -> Result<Dev> {
+                let (fit, slice) = pool.lock().unwrap().arena2.allocate(N, decode_arena_v2::Class::Other, thread);
+                let decode_arena_v2::Fit::Slice(ptr) = fit else { anyhow::bail!("arena did not serve the slice: {fit:?}") };
+                Ok(Dev {
+                    allocation: Some(Allocation { generation: 0, device: owner, ptr, capacity: N }),
+                    pool: pool.clone(),
+                    len: N,
+                    arena: false,
+                    slice,
+                })
+            };
+            {
+                let mut p = pool.lock().unwrap();
+                p.arena2.add_chunk(Allocation { generation: 0, device: owner, ptr: chunk, capacity: chunk_bytes / 4 });
+                p.arena2.begin_step(thread);
+            }
+            let a = take(&pool)?;
+            let at = a.as_ptr();
+            checked(unsafe { ds_fill_bytes(owner, a.as_ptr() as *mut c_void, N * 4, FILL.into()) })?;
+            checked(unsafe { ds_set_device(owner) })?;
+            ensure!(unsafe { cudaDeviceSynchronize() } == 0, "fill A");
+
+            // Hold the peer stream, then queue its read of A behind the gate.
+            let gate = Arc::new((AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)));
+            let open = Open(gate.clone());
+            let ticket = Arc::into_raw(gate.clone());
+            checked(unsafe { ds_set_device(peer) })?;
+            let rc = unsafe { cudaLaunchHostFunc(stream.1, hold, ticket.cast_mut().cast()) };
+            if rc != 0 {
+                drop(unsafe { Arc::from_raw(ticket) });
+                anyhow::bail!("could not hold the peer stream ({rc})");
+            }
+            for _ in 0..5000 {
+                if gate.0.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            ensure!(gate.0.load(Ordering::SeqCst), "peer gate did not start");
+            let copy = unsafe { cudaMemcpyPeerAsync(dst.1, peer, a.as_ptr().cast(), owner, N * 4, stream.1) };
+            ensure!(copy == 0, "could not queue the peer read ({copy})");
+            let mut event = ptr::null_mut();
+            if joined {
+                // The join every arena-served off-stream use has: the owner's
+                // main stream waits for the peer read before A is dropped.
+                checked(unsafe { cudaEventCreateWithFlags(&mut event, 2) })?; // disable timing
+                checked(unsafe { cudaEventRecord(event, stream.1) })?;
+                checked(unsafe { ds_set_device(owner) })?;
+                checked(unsafe { cudaStreamWaitEvent(ptr::null_mut(), event, 0) })?;
+            }
+            drop(a);
+            let b = take(&pool)?;
+            ensure!(b.as_ptr() == at, "the dropped slice was not handed out again");
+            checked(unsafe { ds_fill_bytes(owner, b.as_ptr() as *mut c_void, N * 4, decode_arena_v2::POISON.into()) })?;
+            if joined {
+                // B's fill waits for the gated read; let it be queued first.
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            } else {
+                checked(unsafe { ds_set_device(owner) })?;
+                ensure!(unsafe { cudaStreamSynchronize(ptr::null_mut()) } == 0, "fill B");
+            }
+            drop(open);
+            ensure!(unsafe { cudaStreamSynchronize(stream.1) } == 0, "peer read failed");
+            checked(unsafe { ds_set_device(owner) })?;
+            ensure!(unsafe { cudaDeviceSynchronize() } == 0, "owner stream failed");
+            ensure!(!gate.2.load(Ordering::SeqCst), "the peer gate timed out");
+            if !event.is_null() {
+                unsafe { cudaEventDestroy(event) };
+            }
+            let mut seen = vec![0f32; N];
+            checked(unsafe { ds_copy_f32(peer, seen.as_mut_ptr(), dst.1.cast(), N, 1) })?;
+            let bytes: Vec<u8> = seen.iter().flat_map(|v| v.to_ne_bytes()).collect();
+            outcomes.push((joined, bytes.iter().all(|&x| x == FILL), bytes.iter().all(|&x| x == decode_arena_v2::POISON)));
+            drop(b);
+            drop(pool); // frees the chunk through ds_free
+        }
+        ensure!(
+            outcomes[0] == (false, false, true),
+            "negative control: an unjoined delayed peer read must see the reuse's NaN fill (got all-A={}, all-NaN={})",
+            outcomes[0].1,
+            outcomes[0].2
+        );
+        ensure!(
+            outcomes[1] == (true, true, false),
+            "joined: the peer read must see A's contents (got all-A={}, all-NaN={})",
+            outcomes[1].1,
+            outcomes[1].2
         );
         Ok(())
     }
