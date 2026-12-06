@@ -25,7 +25,7 @@ Every `pooled_buffer` call in `src/moe.rs` (line numbers on the branch):
 | `moe.rs:4286` | `forward_resident` (host-routed resident decode, production) | decode | `remote.len()` rows × 5120 f32 | `ds_moe_peer_collect` → `peer_collect_copy` | `scatter_peer` (same call) | **ring** |
 | `moe.rs:4506` | `resident_nowait_layer`, sync-free (`DS4_SYNC_FREE=1`, CPU-published) | decode | `batch × K` rows (upper bound) | `ds_moe_peer_collect_dev_n` | `scatter_peer_dev_n` | **ring** |
 | `moe.rs:4796` | `resident_nowait_layer`, fix-up after misses (`DS4_RESIDENT_NOWAIT=1`) | decode | `peer_rows` | `ds_moe_peer_collect_dev` | `scatter_peer_dev` | **ring** |
-| `moe.rs:6267` | `forward` (general path: metrics on, resident skipped) | decode and prompt | `remote.len()` or `batch` (reduce) | `ds_moe_peer_collect`; prompt: reduced / sliced / fused-finish collects | scatter kernels; prompt: finish kernels | **ring in decode** (`!target_prefill`), pooled for prompts |
+| `moe.rs:6267` | `forward` (general path: `forward_resident` returned `None`, e.g. no slot table yet, not fused, CUDA-graph decode, peer not staged, plain decode batch > 1) | decode and prompt | `remote.len()` or `batch` (reduce) | `ds_moe_peer_collect`; prompt: reduced / sliced / fused-finish collects | scatter kernels; prompt: finish kernels | **ring in decode** (`!target_prefill`), pooled for prompts |
 | `moe.rs:3050` | `forward_prompt_device` | prompt only | `batch` rows | `ds_moe_peer_collect_reduced_dev` on the marked transfer stream | finish | unchanged (pooled) |
 | `moe.rs` `forward_two_homes` `w`, `x`, `recv` | two-home exchange | decode, two homes | rows × K × 5120 | both homes | both homes | unchanged (pooled) |
 
@@ -49,7 +49,11 @@ above. The arena-v2 note's "`compact` sites 2975/4106/4325/4610/6080" are these 
   request, so steady state has no growth. The 404k step's largest observed collect was 6.5 MB.
 - **Allocation**: `Runtime::pooled_buffer`, i.e. the normal plain-scratch path with its reservation, preflight and
   OOM recovery. Held slots are used VRAM: the pool cannot reclaim them, and `capacity()` sees them as not free. The
-  replaced buffer at a growth is dropped into the pool like any pooled destination.
+  replaced buffer at a growth is parked in `retired_collect`, exactly like a pre-ring destination, and returns to the
+  pool at this device's next router read.
+- **`ring_bytes` is the requested size, not the allocation.** A pool hit can hand out a larger idle buffer (the pool's
+  fit rule accepts up to ~1.25× the request), so `ring_bytes` may understate the held VRAM by up to ~25 %. The VRAM-floor
+  gate below allows for that.
 - **Pressure**: `release_pressure(Plain)` drops every slot not currently taken by a collect (they go to the
   transient pool, which the same pass reclaims). The next decode collect re-grows the slot. A slot's `Dev` is moved
   out of the ring for the duration of a collect, so the pressure path can never drop a buffer that a collect is about
@@ -58,14 +62,17 @@ above. The arena-v2 note's "`compact` sites 2975/4106/4325/4610/6080" are these 
 - **Refusal list** (logged at boot, ring off): `DS4_MOE_CUDA_GRAPH`, `DS4_HOMES_THREADS`, `DS4_DECODE_PIPELINE`,
   `DS4_DEFER_FINISH` set to anything other than unset/`0`.
 - **Counters** (`/metrics` → `peer_output_ring`, present whenever the variable is set): `ring_bytes` and
-  `device_ring_bytes`, `hits`, `grows`, `fallbacks`, `slot_waits`, `releases`.
+  `device_ring_bytes`, `hits`, `grows`, `fallbacks`, `slot_waits`, `releases`, `stale_marks_cleared`.
+  `slot_waits` is structurally 0 today (see "Consumed join"); `stale_marks_cleared` counts ring collects that found
+  and cleared a live transfer-stream mark on the link (expected 0; non-zero means a prompt layer marked and failed
+  before its collect, and the ring kept the decode copy on the legacy stream).
 
 ## F1: ordering proof
 
 The hazard is write-after-read on a slot. The collect copy of a later layer must not land in the slot before every
 reader of the slot's earlier contents has executed.
 
-1. **Who writes the slot.** Only `peer_collect_copy` (`native/moe.cu:1611`), called from the four collect functions.
+1. **Who writes the slot.** Only `peer_collect_copy` (`native/moe.cu:1610` on 5af917a; the function moves with later edits), called from the four collect functions.
    It has two branches:
    - If the link is marked (`compact_marked`, set only by `ds_moe_peer_mark_compact`), the copy runs on the link's
      transfer stream `xfer`, after `done` and `compact_ready`.
@@ -99,9 +106,11 @@ needed for the slot. What orders the slot is that the copy itself is a primary-s
 **Consumed join (explicit, for any off-stream writer).** `RingBook` records the stream of each slot's last reader.
 If the next writer's stream differs, `plan` returns `join_from`, and `collect_dest` calls `ds_peer_ring_join`: it
 records the slot's event on the reader's stream *at the time of the write* (later in host order than the reader, so
-the event covers it) and makes the writer's stream wait on it. That join is counted as a `slot_wait`. On the
-production path writer and reader are both `Legacy`, so it never fires. It exists so that a future change that moves
-the collect copy off-stream (for example re-enabling `xfer` for decode) is ordered and visible in the counter.
+the event covers it) and makes the writer's stream wait on it. That join is counted as a `slot_wait`. Every collect
+site passes `Legacy` as both writer and reader, so the join never fires and `slot_waits` is 0 by construction; it is
+not evidence of anything. The path is kept (and exercised by the GPU test's `side-joined` mode) so that a future change
+that moves the collect copy off-stream (for example re-enabling `xfer` for decode) is ordered and visible in the
+counter. The live signal is `stale_marks_cleared`: `ds_moe_peer_unmark_compact` reports whether it cleared a mark.
 
 **Decode paths covered.**
 
@@ -110,8 +119,20 @@ the collect copy off-stream (for example re-enabling `xfer` for decode) is order
 | Resident, host routes (production) | `ds_moe_peer_collect` | legacy (unmarked) | `scatter_peer` on legacy | yes |
 | `DS4_RESIDENT_NOWAIT=1` fix-up | `ds_moe_peer_collect_dev` | legacy | `scatter_peer_dev` | yes |
 | `DS4_SYNC_FREE=1` CPU-published | `ds_moe_peer_collect_dev_n` (upper bound; the destination is taken before the builders and handed back unused if no CPU job was published) | legacy | `scatter_peer_dev_n` | yes |
-| General `forward` decode (`DS4_MOE_STATS`, resident skip) | `ds_moe_peer_collect` | legacy (decode never marks) | `scatter_peer` | yes |
+| General `forward` decode (`forward_resident` returned `None`; `DS4_MOE_STATS=1` does **not** route here, it only disables the NOWAIT branch inside `forward_resident`) | `ds_moe_peer_collect` | legacy (decode never marks) | `scatter_peer` | yes |
 | Prompt chunks | all | `xfer` when marked | finish / reduce kernels | not used: pooled |
+
+**Sync-free-only behavioural differences** (`DS4_SYNC_FREE=1`, not in production), both with `DS4_PEER_OUTPUT_RING`
+unset as well:
+
+- *Sizing*: `collect_dest` asks for `rows.max(1) × 5120`, where the old code asked for `max_rows × 5120`. Identical
+  whenever `max_rows ≥ 1`, which decode always has (`batch × K`). The other sites already used `.max(1)` or had
+  non-empty rows.
+- *Drop point*: the upper-bound destination is taken before the builders. When no CPU job was published it used to be
+  dropped at the function's return, after the fix-up collect. It is now handed back (`give_back_collect`; a pooled
+  buffer is dropped) right after the published branch, before the fix-up, so the fix-up's own collect can reuse the
+  ring slot. A pooled destination therefore returns to the pool a little earlier. Its only uses were none (it was not
+  written), so this changes allocation timing only.
 
 Error paths: a `?` between `collect_dest` and `retire_collect` drops the `CollectDest`, and with it the slot's `Dev`
 into the pool. This is the same drop a pooled destination gets today. The book keeps the slot's size, and the next
@@ -142,15 +163,26 @@ bytes. Between two real queries that number moves only through:
 
 1. **Plain `cudaMalloc`/`cudaFree`**: pooled transients, arena chunks, ring slots, kernel scratch, descriptors,
    attention storage, peer buffers. Every native call site, and the Rust sites through `ds_trace_cuda_malloc`/`_free`,
-   goes through the `release_trace.cuh` wrappers. With `DS4_MEMINFO_CACHE=1` they keep a pointer → (device, bytes) map
-   and a per-device atomic net byte count. Deferred `ds_free`s are counted when the real `cudaFree` runs, which is
+   goes through the `release_trace.cuh` wrappers. Once the Rust side has accepted `DS4_MEMINFO_CACHE=1` (at
+   `Runtime::open`, before the first device allocation; it then calls `ds_meminfo_enable(1)`), they keep a pointer →
+   (device, bytes) map and a per-device atomic net byte count. A refused or invalid setting never arms it, so its only
+   cost is a relaxed atomic load per `cudaMalloc`/`cudaFree`. Each allocation is charged rounded up to 2 MiB, the
+   driver's page granularity for these sizes. Deferred `ds_free`s are counted when the real `cudaFree` runs, which is
    when the driver's free bytes change.
 2. **The slot mempool** (`cudaMallocAsync`, release threshold 256 MiB): the driver sees the pool's *reserved* bytes,
    not its used bytes. `ds_meminfo_sample` reads `cudaMemPoolAttrReservedMemCurrent` from the cached default-pool
    handle. That is a host query: no device sync and no device switch. Pool growth and trims are therefore followed
    exactly, and frees into the pool (which do not change the driver's number) change nothing.
-3. **What the engine cannot see**: CUDA library workspaces (cuBLAS/cuBLASLt/CUB internals), lazy module loading,
-   other processes.
+3. **What the engine cannot see** (untracked):
+   - the cuBLAS workspace (allocated inside libcublas per handle/stream on first use);
+   - cuBLASLt workspaces (prompt-only paths);
+   - lazy module loading and per-kernel local-memory growth (first launch of a kernel, or a kernel needing more local
+     memory than any before);
+   - a plain (`cudaMalloc`) block freed with `cudaFreeAsync`: not counted at the call, because the driver releases it
+     only when the stream reaches the free; the estimate stays low (safe direction) until the next resync, and the
+     stale map entry is retired when the address is handed out again;
+   - allocations made before `Runtime::open` armed the count (their later frees leave the estimate low, safe);
+   - other processes.
 
 `estimate = free_at_sync − (plain_net − plain_net_at_sync) − (pool_reserved − pool_reserved_at_sync)`. Classes 1 and 2
 are exact (unit test `tracked_churn_is_exact`: 50 steps × 40 layers of slot churn, transient churn, attention growth
@@ -165,27 +197,42 @@ and pool trims, every served estimate equal to the simulated driver value). Clas
   Estimates are therefore only ever served within the step that measured them;
 - `DS4_MEMINFO_CACHE_EVERY` (8) estimates since the last real query;
 - more than `DS4_MEMINFO_CACHE_DRIFT_MIB` (64 MiB) of tracked change (|Δplain| + |Δpool|) since the last real query;
-- the estimate is below half the expert headroom (512 MiB at the production 1 GiB). The cache never sits that low by
-  itself, so falling there means something outside the model consumed memory, and it is measured.
+- the estimate is below half the expert headroom (512 MiB at the production 1 GiB). This catches only *tracked*
+  consumption that drives the estimate down (for example a large transient burst within the drift limit). It **cannot**
+  catch untracked use: untracked allocations do not move the estimate at all. Untracked use is bounded only by the
+  first-check-per-step and every-8 real queries;
+- `ds_meminfo_sample` failed: the driver answers and the anchor is dropped (`capacity()` never fails because of the
+  accounting).
+
+After each real query the sample is taken again. If the accounting moved during the driver query (another thread
+allocating on the device, e.g. under `DS4_HOMES_THREADS`), the anchor is dropped instead of set (`resync_races`).
 
 Expected real queries per 404k step: 2 per step-start (one per device), plus one per 8 further checks per device. At
 ~36 checks that is ~6–8 real queries instead of ~36.
 
-**Safety argument.** At every in-step resync the estimator compares its estimate with the driver's value. The
+**Safety argument.** Untracked allocations are bounded only by the real queries at each device's first check of a step
+and after every 8 estimates; within that window the estimate cannot see them. At every in-step resync the estimator
+compares its estimate with the driver's value. The
 largest overestimate (estimate above the driver, the unsafe direction) per device is kept in `/metrics`
 (`max_overestimate_bytes`) and logged in 16 MiB steps. The capacity decision can overshoot the real value by at most
 that discrepancy, divided by the 13.3 MB slot size, and only for ≤ 8 checks inside one step. OOM recovery is
 unchanged: allocation failures still run the same reservation/physical recovery against real measurements, and every
 recovery invalidates the estimator. The 1 GiB headroom is weakened by at most `max_overestimate_bytes`. The validation
-gate below requires that to stay ≤ 64 MiB (≤ 5 slots), and expects ~0. `DS4_MEMINFO_CACHE_VERIFY=1` measures the
-discrepancy at every check without serving any estimate.
+gate below requires that to stay ≤ 64 MiB (≤ 5 slots), and expects ~0.
+
+`DS4_MEMINFO_CACHE_VERIFY=1` serves no estimate: every check queries the driver. It still keeps the anchor for up to
+`EVERY` checks (resyncing only where the normal rules would), and compares each would-be estimate with the driver, so
+it measures exactly the up-to-8-check drift a served estimate would have had. The first check of each step is also
+compared against the previous step's anchor when nothing invalidated it; those cross-step comparisons are kept apart
+(`compared_cross_step`, `max_cross_step_*`), since no estimate is ever served across a step boundary.
 
 **Refusals** (logged, F3 off): `DS4_ASYNC_TRANSIENTS=1` (transients from a stream-ordered pool the wrappers do not
 count) and `DS4_POOL_SLACK_FREE=1` (the real query then adds pool slack, which the model does not follow).
 
 **Counters** (`/metrics` → `meminfo_cache`, present whenever the variable is set): `queries_skipped`, `queries_real`,
-`real_by_reason` (out_of_scope, no_sync, new_step, periodic, drift, low_water, verify), `compared`, `invalidations`,
-`max_overestimate_bytes[]`, `max_underestimate_bytes[]`.
+`real_by_reason` (out_of_scope, no_sync, new_step, periodic, drift, low_water, verify, sample_failed), `compared`,
+`compared_cross_step`, `invalidations`, `resync_races`, `max_overestimate_bytes[]`, `max_underestimate_bytes[]`,
+`max_cross_step_overestimate_bytes[]`, `max_cross_step_underestimate_bytes[]`.
 
 ## Expected effect (estimates, not measurements)
 
@@ -265,8 +312,8 @@ one light nsys capture of RM (`nsys-light.yml`) to confirm `res_launch` `cudaMal
 | Speed | `DS4_STEP_TIMING` forward ms and `res_launch`/forward host ms down against the mean of A1/A2; report coding C6, C1 and 25k tok/s either way |
 | Expert fills | `decode_expert_fills` per committed token ≤ 1.05× the controls (coding and 25k) |
 | 25k C6 | within 3 % of the controls' mean |
-| VRAM floor | minimum free per phase (`.vram`) not lower than the controls' minimum by more than `peer_output_ring.ring_bytes` per device (+ 100 MiB noise); no `recovery=exhausted` |
-| Ring behaviour | `grows` ≤ 2 × slots per device after warm-up (0 during coding waves), `fallbacks` = 0 in coding, `slot_waits` = 0, `hits` ≈ collects (~40 per step) |
+| VRAM floor | minimum free per phase (`.vram`) not lower than the controls' minimum by more than 1.25 × `peer_output_ring.ring_bytes` per device (pool fit, see above) + 100 MiB noise; no `recovery=exhausted` |
+| Ring behaviour | `grows` ≤ 2 × slots per device after warm-up (0 during coding waves), `fallbacks` = 0 in coding, `slot_waits` = 0 (structural), `stale_marks_cleared` = 0, `hits` ≈ collects (~40 per step) |
 | Estimator | `queries_skipped` / (`skipped` + `real`) ≥ 0.7 in coding; `max_overestimate_bytes` ≤ 64 MiB |
 | Faults | Xid count unchanged, no CUDA error, no `Could not retire`, no fatal line |
 

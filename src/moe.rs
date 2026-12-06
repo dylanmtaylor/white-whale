@@ -23,6 +23,11 @@ pub(crate) use peer_ring::Stats as PeerRingStats;
 pub(crate) fn peer_ring_stats() -> Option<PeerRingStats> {
     peer_ring::reported().then(peer_ring::stats)
 }
+/// Evaluate `DS4_MEMINFO_CACHE` (logs, arms the native allocation count when
+/// accepted). Called at `Runtime::open`, before the first device allocation.
+pub(crate) fn init_meminfo() {
+    meminfo::config();
+}
 /// `/metrics` block for `DS4_MEMINFO_CACHE` (present when the variable is set).
 pub(crate) fn meminfo_stats() -> Option<MeminfoStats> {
     meminfo::reported().then(meminfo::stats)
@@ -333,7 +338,7 @@ unsafe extern "C" {
     fn ds_alloc_f32(device: i32, out: *mut *mut f32, len: usize) -> i32;
     fn ds_free(device: i32, ptr: *mut c_void);
     fn ds_moe_peer_begin(link: *mut *mut c_void, primary: i32, peer: i32) -> i32;
-    fn ds_moe_peer_unmark_compact(link: *mut c_void) -> i32;
+    fn ds_moe_peer_unmark_compact(link: *mut c_void, cleared: *mut i32) -> i32;
     fn ds_peer_ring_join(device: i32, reader: *mut c_void, writer: *mut c_void, event: *mut *mut c_void) -> i32;
     fn ds_meminfo_sample(device: i32, plain_net: *mut i64, pool_reserved: *mut u64) -> i32;
     fn ds_prompt_desc_prepare(device: i32, batch: i32, bytes: *mut usize) -> i32;
@@ -1696,19 +1701,41 @@ impl DeviceCache {
             Ok(free)
         };
         let Some(config) = meminfo::config() else { return query(self.device) };
-        let mut sample = meminfo::Sample::default();
-        cuda(unsafe { ds_meminfo_sample(self.device, &mut sample.plain_net, &mut sample.pool_reserved) })?;
+        let sample = |device| -> Option<meminfo::Sample> {
+            let mut s = meminfo::Sample::default();
+            (unsafe { ds_meminfo_sample(device, &mut s.plain_net, &mut s.pool_reserved) } == 0).then_some(s)
+        };
+        let Some(before) = sample(self.device) else {
+            // No accounting this time: the driver answers, the anchor goes.
+            meminfo::count_real(meminfo::Reason::SampleFailed);
+            self.meminfo.invalidate();
+            return query(self.device);
+        };
         let step = crate::runtime::decode_arena::scope_step();
-        match self.meminfo.decide(&config, sample, step, expert_headroom() / 2) {
+        match self.meminfo.decide(&config, before, step, expert_headroom() / 2) {
             meminfo::Decision::Estimate(free) => {
                 meminfo::count_estimate();
+                Ok(free)
+            }
+            meminfo::Decision::Verify(estimate) => {
+                meminfo::count_real(meminfo::Reason::Verify);
+                let free = query(self.device)?;
+                let discrepancy = estimate - free as i64;
+                meminfo::record_discrepancy(self.device, meminfo::Comparison { discrepancy, in_step: true });
                 Ok(free)
             }
             meminfo::Decision::Real(reason) => {
                 meminfo::count_real(reason);
                 let free = query(self.device)?;
-                if let Some(d) = self.meminfo.resync(free, sample, step) {
-                    meminfo::record_discrepancy(self.device, d);
+                // Anchor only if nothing allocated during the driver query
+                // (e.g. another thread on this device).
+                if sample(self.device) == Some(before) {
+                    if let Some(c) = self.meminfo.resync(free, before, step) {
+                        meminfo::record_discrepancy(self.device, c);
+                    }
+                } else {
+                    meminfo::count_race();
+                    self.meminfo.invalidate();
                 }
                 Ok(free)
             }
@@ -3675,10 +3702,6 @@ impl DescLayout {
     }
 }
 
-/// Decode FFN with device-built descriptors. Returns `Ok(None)` when this
-/// layer must take the host path (no slot table yet, too many experts for the
-/// slot capacity, or an unsupported mode).
-#[allow(clippy::too_many_arguments)]
 /// A decode peer-collect destination: a ring slot (`DS4_PEER_OUTPUT_RING`)
 /// or, as before, a pooled buffer that `retired_collect` keeps until this
 /// device's next MoE call.
@@ -3699,7 +3722,11 @@ impl CollectDest {
     /// transfer-stream mark left on the link (see `ds_moe_peer_unmark_compact`).
     fn prepare(&self, link: *mut c_void) -> Result<()> {
         if let Self::Ring { .. } = self {
-            cuda(unsafe { ds_moe_peer_unmark_compact(link) })?;
+            let mut cleared = 0;
+            cuda(unsafe { ds_moe_peer_unmark_compact(link, &mut cleared) })?;
+            if cleared != 0 {
+                peer_ring::stale_mark_cleared();
+            }
         }
         Ok(())
     }
@@ -3742,11 +3769,15 @@ fn collect_dest(rt: &mut Runtime, primary: i32, rows: usize) -> Result<CollectDe
     // `CollectDest`) re-grows at its recorded size.
     let regrow = grow_to.or_else(|| dev.is_none().then(|| ring.book.slot_bytes(index)));
     if let Some(bytes) = regrow {
-        // The old buffer returns to the pool: like a dropped pooled
-        // destination, every use was enqueued on the legacy stream.
-        drop(dev.take());
+        // The old buffer is parked in `retired_collect` like a pre-ring
+        // destination: it returns to the pool at this device's next router
+        // read, after every use enqueued so far.
+        let old = dev.take();
         ring.book.released(index);
         peer_ring::set_bytes(primary, ring.book.bytes());
+        if let Some(old) = old {
+            rt.moe_cache.device(primary)?.retired_collect = Some(old);
+        }
         let grown = rt.pooled_buffer(bytes / size_of::<f32>())?;
         let ring = rt.moe_cache.device(primary)?.peer_ring.as_mut().context("peer ring")?;
         ring.book.grown(index, bytes);
@@ -3784,6 +3815,10 @@ fn give_back_collect(rt: &mut Runtime, primary: i32, dest: CollectDest) -> Resul
     Ok(())
 }
 
+/// Decode FFN with device-built descriptors. Returns `Ok(None)` when this
+/// layer must take the host path (no slot table yet, too many experts for the
+/// slot capacity, or an unsupported mode).
+#[allow(clippy::too_many_arguments)]
 fn forward_resident<const E: usize, const K: usize>(
     rt: &mut Runtime,
     layer: Layer,

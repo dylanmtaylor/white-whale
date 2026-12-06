@@ -119,16 +119,16 @@ inline void record(Kind kind, void *ptr, size_t bytes, const void *stream, int r
 
 // `DS4_MEMINFO_CACHE=1` (lever F3): per-device net bytes of plain device
 // allocations, so the expert cache can estimate free VRAM between real
-// cudaMemGetInfo queries. Off (one cached branch per call) unless set.
+// cudaMemGetInfo queries. Off (one relaxed atomic load per call) until the
+// Rust side accepts the setting and calls `ds_meminfo_enable(1)`; a refused
+// setting (DS4_ASYNC_TRANSIENTS=1, DS4_POOL_SLACK_FREE=1) never turns it on.
+// Each allocation is counted at the driver's 2 MiB page granularity.
 namespace ds_meminfo {
 constexpr int Devices = 16;
-inline bool enabled() {
-    static const bool on = [] {
-        const char *v = std::getenv("DS4_MEMINFO_CACHE");
-        return v && v[0] == '1';
-    }();
-    return on;
-}
+constexpr size_t Granule = size_t(2) << 20;
+inline std::atomic<bool> &flag() { static std::atomic<bool> on{false}; return on; }
+inline bool enabled() { return flag().load(std::memory_order_relaxed); }
+inline size_t charged(size_t bytes) { return (bytes + Granule - 1) / Granule * Granule; }
 struct State {
     std::mutex mutex;
     std::unordered_map<void *, std::pair<int, size_t>> live;
@@ -142,8 +142,12 @@ inline void on_malloc(void *ptr, size_t bytes, cudaError_t rc) {
     if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= Devices) return;
     auto &s = state();
     std::lock_guard<std::mutex> guard(s.mutex);
-    s.live[ptr] = {device, bytes};
-    s.net[device].fetch_add((long long)bytes, std::memory_order_relaxed);
+    const size_t page_bytes = charged(bytes);
+    auto previous = s.live.find(ptr);
+    if (previous != s.live.end())  // reused address of a release we missed
+        s.net[previous->second.first].fetch_sub((long long)previous->second.second, std::memory_order_relaxed);
+    s.live[ptr] = {device, page_bytes};
+    s.net[device].fetch_add((long long)page_bytes, std::memory_order_relaxed);
 }
 inline void on_free(void *ptr, cudaError_t rc) {
     if (!enabled() || rc != cudaSuccess || !ptr) return;
@@ -165,6 +169,11 @@ inline cudaError_t ds_trace_cudaFree(void *ptr, const char *file, int line) {
 inline cudaError_t ds_trace_cudaFreeAsync(void *ptr, cudaStream_t stream, const char *file, int line) {
     auto rc = cudaFreeAsync(ptr, stream);
     ds_trace::record(ds_trace::FreeAsync, ptr, 0, stream, int(rc), file, line);
+    // Not counted for ds_meminfo even for a plain (cudaMalloc) block: the
+    // driver releases it only when the stream reaches the free, and counting
+    // it at the call would overestimate free memory meanwhile. Left out, the
+    // estimate stays low (safe) until the next resync; the stale map entry is
+    // retired if the address is handed out again.
     return rc;
 }
 inline cudaError_t ds_trace_cudaMalloc(void **ptr, size_t bytes, const char *file, int line) {

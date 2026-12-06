@@ -26,6 +26,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 const DEVICES: usize = 16;
 
+unsafe extern "C" {
+    fn ds_meminfo_enable(on: i32);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Config {
     /// Estimates served between two real queries at most.
@@ -106,6 +110,9 @@ pub(crate) fn config() -> Option<Config> {
             if config.verify { " (verify: every query also hits the driver)" } else { "" }
         );
         ENABLED.store(true, Relaxed);
+        // Arm the native per-allocation count only now: a refused or invalid
+        // setting never pays for it.
+        unsafe { ds_meminfo_enable(1) };
         Some(config)
     })
 }
@@ -125,7 +132,10 @@ pub(crate) enum Reason {
     Periodic,
     Drift,
     LowWater,
+    /// `DS4_MEMINFO_CACHE_VERIFY=1`: a check that would have been estimated.
     Verify,
+    /// `ds_meminfo_sample` failed: the driver answers, the anchor is dropped.
+    SampleFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +143,21 @@ pub(crate) enum Decision {
     /// Query the driver, then `resync`.
     Real(Reason),
     Estimate(usize),
+    /// Verify mode: query the driver and compare it with this estimate, but
+    /// keep the anchor, so the comparison sees the same up-to-`every`-check
+    /// drift that a served estimate would have had.
+    Verify(i64),
+}
+
+/// A resync's comparison of the anchor's estimate with the driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Comparison {
+    /// Estimate − driver value (positive: the unsafe direction).
+    pub discrepancy: i64,
+    /// The anchor was taken in the same decode step (estimates from it could
+    /// have been served). `false`: the first check of a new step, comparing
+    /// across the step boundary (prompt chunks and step-level work between).
+    pub in_step: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,9 +195,6 @@ impl Model {
         if sync.epoch != epoch {
             return Decision::Real(Reason::NewStep);
         }
-        if config.verify {
-            return Decision::Real(Reason::Verify);
-        }
         if self.since >= config.every {
             return Decision::Real(Reason::Periodic);
         }
@@ -185,22 +207,28 @@ impl Model {
             return Decision::Real(Reason::LowWater);
         }
         self.since += 1;
+        if config.verify {
+            return Decision::Verify(estimate);
+        }
         Decision::Estimate(estimate as usize)
     }
 
-    /// A real query returned `free` with the accounting at `s`. Returns the
-    /// discrepancy (estimate − real) when estimates from the previous sync
-    /// could have been served in this step (same epoch), else `None`.
-    pub(crate) fn resync(&mut self, free: usize, s: Sample, epoch: Option<u64>) -> Option<i64> {
-        let discrepancy = match (self.synced.as_ref(), epoch) {
-            (Some(sync), Some(e)) if sync.epoch == e => self.estimate(s).map(|est| est - free as i64),
+    /// A real query returned `free` with the accounting at `s`, and the
+    /// anchor moves there. Compares first when the old anchor was taken in a
+    /// decode step and nothing invalidated it since: in the same step (the
+    /// safety-relevant case) or across a step boundary.
+    pub(crate) fn resync(&mut self, free: usize, s: Sample, epoch: Option<u64>) -> Option<Comparison> {
+        let comparison = match (self.synced.as_ref(), epoch) {
+            (Some(sync), Some(e)) if sync.epoch != u64::MAX => self
+                .estimate(s)
+                .map(|est| Comparison { discrepancy: est - free as i64, in_step: sync.epoch == e }),
             _ => None,
         };
         self.since = 0;
         // Outside the decode scope no estimate is ever served; keep the sync
         // tagged so the next step starts with a real query anyway.
         self.synced = Some(Synced { free, sample: s, epoch: epoch.unwrap_or(u64::MAX) });
-        discrepancy
+        comparison
     }
 
     /// Something the model does not follow happened (reclaim, pressure pass).
@@ -214,11 +242,15 @@ static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 static REAL: AtomicU64 = AtomicU64::new(0);
-static REASONS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+static REASONS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static RACED: AtomicU64 = AtomicU64::new(0);
 static COMPARED: AtomicU64 = AtomicU64::new(0);
 static INVALIDATED: AtomicU64 = AtomicU64::new(0);
 static MAX_OVER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
 static MAX_UNDER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static CROSS_COMPARED: AtomicU64 = AtomicU64::new(0);
+static CROSS_MAX_OVER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static CROSS_MAX_UNDER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
 
 fn reason_index(r: Reason) -> usize {
     match r {
@@ -229,6 +261,7 @@ fn reason_index(r: Reason) -> usize {
         Reason::Drift => 4,
         Reason::LowWater => 5,
         Reason::Verify => 6,
+        Reason::SampleFailed => 7,
     }
 }
 
@@ -239,24 +272,35 @@ pub(crate) fn count_real(reason: Reason) {
     REAL.fetch_add(1, Relaxed);
     REASONS[reason_index(reason)].fetch_add(1, Relaxed);
 }
+/// The accounting moved during the driver query (another thread allocated):
+/// the anchor is dropped instead of resynced.
+pub(crate) fn count_race() {
+    RACED.fetch_add(1, Relaxed);
+}
 pub(crate) fn count_invalidate() {
     INVALIDATED.fetch_add(1, Relaxed);
 }
 
 /// Record a resync discrepancy (estimate − real). An overestimate is the
 /// unsafe direction; each new maximum past a 16 MiB step is logged.
-pub(crate) fn record_discrepancy(device: i32, discrepancy: i64) {
-    COMPARED.fetch_add(1, Relaxed);
+pub(crate) fn record_discrepancy(device: i32, c: Comparison) {
+    let (counter, over, under) = if c.in_step {
+        (&COMPARED, &MAX_OVER, &MAX_UNDER)
+    } else {
+        (&CROSS_COMPARED, &CROSS_MAX_OVER, &CROSS_MAX_UNDER)
+    };
+    counter.fetch_add(1, Relaxed);
     let Some(d) = usize::try_from(device).ok().filter(|&d| d < DEVICES) else { return };
-    let magnitude = discrepancy.unsigned_abs() as usize;
-    let slot = if discrepancy > 0 { &MAX_OVER[d] } else { &MAX_UNDER[d] };
+    let magnitude = c.discrepancy.unsigned_abs() as usize;
+    let slot = if c.discrepancy > 0 { &over[d] } else { &under[d] };
     let previous = slot.fetch_max(magnitude, Relaxed);
     if magnitude > previous && (magnitude >> 24) > (previous >> 24) {
         eprintln!(
-            "meminfo cache: device={device} new max {} {} bytes (estimate {} the driver at a resync)",
-            if discrepancy > 0 { "overestimate" } else { "underestimate" },
+            "meminfo cache: device={device} new max {}{} {} bytes (estimate {} the driver at a resync)",
+            if c.in_step { "" } else { "cross-step " },
+            if c.discrepancy > 0 { "overestimate" } else { "underestimate" },
             magnitude,
-            if discrepancy > 0 { "above" } else { "below" },
+            if c.discrepancy > 0 { "above" } else { "below" },
         );
     }
 }
@@ -274,15 +318,23 @@ pub(crate) struct Stats {
     /// Capacity checks that queried the driver.
     queries_real: u64,
     /// Real queries by reason: out_of_scope, no_sync, new_step, periodic,
-    /// drift, low_water, verify.
-    real_by_reason: [u64; 7],
-    /// Resyncs that compared an in-step estimate with the driver.
+    /// drift, low_water, verify, sample_failed.
+    real_by_reason: [u64; 8],
+    /// Comparisons of an in-step anchor with the driver (resyncs and verify
+    /// checks).
     compared: u64,
+    /// Comparisons at a new step's first check (anchor from the previous step).
+    compared_cross_step: u64,
     invalidations: u64,
+    /// Resyncs skipped because the accounting moved during the driver query.
+    resync_races: u64,
     /// Largest estimate − driver value seen at a resync, per device (bytes).
     max_overestimate_bytes: Vec<usize>,
     /// Largest driver value − estimate seen at a resync, per device (bytes).
     max_underestimate_bytes: Vec<usize>,
+    /// The same across a step boundary (no estimate is served from these).
+    max_cross_step_overestimate_bytes: Vec<usize>,
+    max_cross_step_underestimate_bytes: Vec<usize>,
 }
 
 pub(crate) fn stats() -> Stats {
@@ -296,9 +348,13 @@ pub(crate) fn stats() -> Stats {
         queries_real: REAL.load(Relaxed),
         real_by_reason: std::array::from_fn(|i| REASONS[i].load(Relaxed)),
         compared: COMPARED.load(Relaxed),
+        compared_cross_step: CROSS_COMPARED.load(Relaxed),
         invalidations: INVALIDATED.load(Relaxed),
+        resync_races: RACED.load(Relaxed),
         max_overestimate_bytes: per(&MAX_OVER),
         max_underestimate_bytes: per(&MAX_UNDER),
+        max_cross_step_overestimate_bytes: per(&CROSS_MAX_OVER),
+        max_cross_step_underestimate_bytes: per(&CROSS_MAX_UNDER),
     }
 }
 
@@ -378,7 +434,7 @@ mod tests {
                 served.push((e, sim.real_free()));
                 e
             }
-            Decision::Real(_) => {
+            Decision::Real(_) | Decision::Verify(_) => {
                 let real = sim.real_free();
                 model.resync(real, sim.sample(), epoch);
                 real
@@ -435,9 +491,10 @@ mod tests {
                     skipped += 1;
                     assert_eq!(sim.real_free() + 40 * MIB, e);
                 }
+                Decision::Verify(_) => unreachable!("not in verify mode"),
                 Decision::Real(reason) => {
                     assert_eq!(reason, Reason::Periodic);
-                    discrepancy = model.resync(sim.real_free(), sim.sample(), Some(1));
+                    discrepancy = model.resync(sim.real_free(), sim.sample(), Some(1)).map(|c| c.discrepancy);
                     break;
                 }
             }
@@ -458,9 +515,13 @@ mod tests {
         assert_eq!(m.decide(&config, sim.sample(), Some(3), 0), Decision::Real(Reason::NoSync));
         assert_eq!(m.resync(sim.real_free(), sim.sample(), Some(3)), None, "first sync has nothing to compare");
         assert!(matches!(m.decide(&config, sim.sample(), Some(3), 0), Decision::Estimate(_)));
-        // Next step: the first query is real.
+        // Next step: the first query is real, compared across the boundary.
         assert_eq!(m.decide(&config, sim.sample(), Some(4), 0), Decision::Real(Reason::NewStep));
-        assert_eq!(m.resync(sim.real_free(), sim.sample(), Some(4)), None, "previous sync was another step");
+        assert_eq!(
+            m.resync(sim.real_free(), sim.sample(), Some(4)),
+            Some(Comparison { discrepancy: 0, in_step: false }),
+            "the previous step's anchor is compared at the new step's first check"
+        );
         // Drift: more than 64 MiB of tracked change (either direction).
         let mut big = sim.sample();
         big.plain_net -= 65 << 20;
@@ -470,18 +531,43 @@ mod tests {
         low.plain_net += 60 << 20;
         let floor = sim.real_free() - (30 << 20);
         assert_eq!(m.decide(&config, low, Some(4), floor), Decision::Real(Reason::LowWater));
-        // A sync taken outside the scope never serves the next step.
+        // A sync taken outside the scope never serves the next step, and is
+        // not compared (no decode step measured it).
         m.resync(sim.real_free(), sim.sample(), None);
         assert_eq!(m.decide(&config, sim.sample(), Some(4), 0), Decision::Real(Reason::NewStep));
+        assert_eq!(m.resync(sim.real_free(), sim.sample(), Some(4)), None);
         // Invalidation.
         m.resync(sim.real_free(), sim.sample(), Some(4));
         m.invalidate();
         assert_eq!(m.decide(&config, sim.sample(), Some(4), 0), Decision::Real(Reason::NoSync));
-        // Verify mode: always real, compared at every resync.
-        let verify = Config { verify: true, ..config };
-        m.resync(sim.real_free(), sim.sample(), Some(4));
-        assert_eq!(m.decide(&verify, sim.sample(), Some(4), 0), Decision::Real(Reason::Verify));
-        assert_eq!(m.resync(sim.real_free(), sim.sample(), Some(4)), Some(0));
+        // An invalidated anchor is not compared.
+        assert_eq!(m.resync(sim.real_free(), sim.sample(), Some(4)), None);
+    }
+
+    /// Verify mode keeps the anchor for `every` checks, so it measures the
+    /// drift a served estimate would have had, then resyncs periodically.
+    #[test]
+    fn verify_mode_keeps_the_anchor_and_measures_drift() {
+        let verify = Config { verify: true, ..cfg() };
+        let mut sim = Sim::new();
+        let mut m = Model::default();
+        m.resync(sim.real_free(), sim.sample(), Some(7));
+        let mut seen = Vec::new();
+        for i in 0..verify.every {
+            sim.untracked += 2 * MIB; // invisible growth, 2 MiB per check
+            match m.decide(&verify, sim.sample(), Some(7), 0) {
+                Decision::Verify(est) => seen.push(est - sim.real_free() as i64),
+                other => panic!("check {i}: {other:?}"),
+            }
+        }
+        let expected: Vec<i64> = (1..=verify.every as i64).map(|k| k * 2 * MIB as i64).collect();
+        assert_eq!(seen, expected, "the anchor is kept: drift accumulates as it would under estimates");
+        sim.untracked += 2 * MIB;
+        assert_eq!(m.decide(&verify, sim.sample(), Some(7), 0), Decision::Real(Reason::Periodic));
+        assert_eq!(
+            m.resync(sim.real_free(), sim.sample(), Some(7)),
+            Some(Comparison { discrepancy: (verify.every as i64 + 1) * 2 * MIB as i64, in_step: true })
+        );
     }
 
     #[test]

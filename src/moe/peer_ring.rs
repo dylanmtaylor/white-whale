@@ -230,6 +230,7 @@ static GROWS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: AtomicU64 = AtomicU64::new(0);
 static SLOT_WAITS: AtomicU64 = AtomicU64::new(0);
 static RELEASES: AtomicU64 = AtomicU64::new(0);
+static STALE_MARKS: AtomicU64 = AtomicU64::new(0);
 static BYTES: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
 
 pub(crate) fn hit() {
@@ -243,6 +244,9 @@ pub(crate) fn fallback() {
 }
 pub(crate) fn slot_wait() {
     SLOT_WAITS.fetch_add(1, Relaxed);
+}
+pub(crate) fn stale_mark_cleared() {
+    STALE_MARKS.fetch_add(1, Relaxed);
 }
 pub(crate) fn released() {
     RELEASES.fetch_add(1, Relaxed);
@@ -272,10 +276,16 @@ pub(crate) struct Stats {
     /// Requests above `DS4_PEER_OUTPUT_RING_MAX_MIB`, served pooled.
     fallbacks: u64,
     /// Explicit consumed-event joins (writer on another stream than the
-    /// slot's last reader). 0 on the production path.
+    /// slot's last reader). Always 0 today: every collect writes and reads on
+    /// the legacy stream, so the join path exists only for a future
+    /// off-stream writer. `stale_marks_cleared` is the live signal.
     slot_waits: u64,
     /// Slots dropped by the allocation-pressure path.
     releases: u64,
+    /// Ring collects that found a live transfer-stream mark on the link (a
+    /// prompt layer that marked and failed before its collect) and cleared
+    /// it, keeping the copy on the legacy stream. Expected 0.
+    stale_marks_cleared: u64,
 }
 
 pub(crate) fn stats() -> Stats {
@@ -290,6 +300,7 @@ pub(crate) fn stats() -> Stats {
         fallbacks: FALLBACKS.load(Relaxed),
         slot_waits: SLOT_WAITS.load(Relaxed),
         releases: RELEASES.load(Relaxed),
+        stale_marks_cleared: STALE_MARKS.load(Relaxed),
     }
 }
 
@@ -503,7 +514,7 @@ mod tests {
             fn ds_tracked_stream_destroy(stream: *mut c_void) -> i32;
             fn ds_moe_peer_begin(link: *mut *mut c_void, primary: i32, peer: i32) -> i32;
             fn ds_moe_peer_end(link: *mut c_void) -> i32;
-            fn ds_moe_peer_unmark_compact(link: *mut c_void) -> i32;
+            fn ds_moe_peer_unmark_compact(link: *mut c_void, cleared: *mut i32) -> i32;
             fn ds_moe_peer_collect(
                 link: *mut c_void,
                 peer_output: *const f32,
@@ -615,7 +626,7 @@ mod tests {
             // it. No begin/end here: the link's events would make the peer's
             // legacy stream wait on the held one, which the side modes must
             // not depend on (the sources were filled before the gate).
-            ok(unsafe { ds_moe_peer_unmark_compact(link) }, "unmark A")?;
+            ok(unsafe { ds_moe_peer_unmark_compact(link, ptr::null_mut()) }, "unmark A")?;
             ok(unsafe { ds_moe_peer_collect(link, src_a.1, slot.1, ids.as_ptr(), 1, weighted_a.1) }, "collect A")?;
             ring.consumed(index, StreamTag::Legacy);
             // Layer B writes the same slot.
@@ -630,7 +641,7 @@ mod tests {
                     ensure!(join_from.is_none(), "legacy writer after legacy reader needs no join");
                     ok(unsafe { ds_moe_peer_begin(&mut link, owner, peer) }, "peer begin B")?;
                     ok(unsafe { ds_moe_peer_end(link) }, "peer end B")?;
-                    ok(unsafe { ds_moe_peer_unmark_compact(link) }, "unmark B")?;
+                    ok(unsafe { ds_moe_peer_unmark_compact(link, ptr::null_mut()) }, "unmark B")?;
                     ok(unsafe { ds_moe_peer_collect(link, src_b.1, slot.1, ids.as_ptr(), 1, weighted_b.1) }, "collect B")?;
                     pending_while_held = Some(unsafe { cudaStreamQuery(ptr::null_mut()) } != 0);
                     unsafe { cudaGetLastError() };

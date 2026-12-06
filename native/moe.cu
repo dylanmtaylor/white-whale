@@ -606,6 +606,7 @@ extern "C" int ds_moe_cache_bytes(int device, size_t *free_bytes) {
 // without a device sync or a device switch: the net bytes of plain
 // cudaMalloc/cudaFree this process made on `device` (release_trace.cuh
 // wrappers), and the bytes the default (slot) mempool holds from the driver.
+extern "C" void ds_meminfo_enable(int on) { ds_meminfo::flag().store(on != 0, std::memory_order_relaxed); }
 extern "C" int ds_meminfo_sample(int device, long long *plain_net, unsigned long long *pool_reserved) {
     if (device < 0 || device >= ds_meminfo::Devices) return int(cudaErrorInvalidDevice);
     *plain_net = ds_meminfo::net(device);
@@ -1561,8 +1562,10 @@ extern "C" int ds_moe_peer_mark_compact(PeerEvents *p) {
 // collects' scatter kernels) is already queued. Clear any mark a failed prompt
 // layer may have left on the link so `peer_collect_copy` cannot take the
 // transfer stream with a stale `compact_ready`.
-extern "C" int ds_moe_peer_unmark_compact(PeerEvents *p) {
+// `*cleared` reports whether a live mark was found (counted in /metrics).
+extern "C" int ds_moe_peer_unmark_compact(PeerEvents *p, int *cleared) {
     if (!p) return int(cudaErrorInvalidValue);
+    if (cleared) *cleared = p->compact_marked ? 1 : 0;
     p->compact_marked = false;
     return 0;
 }
