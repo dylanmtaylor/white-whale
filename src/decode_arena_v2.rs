@@ -96,6 +96,8 @@ pub(super) enum Audited {
     Off,
     /// Unset or `1` (the flag defaults on).
     On,
+    /// Unset, empty, `0` or `1`: both paths are audited.
+    Either,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -111,7 +113,10 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     ("DS4_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
     ("DS4_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
     ("DS4_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
-    ("DS4_RESIDENT_NOWAIT", Audited::Off, "the resident MoE skips its peer join"),
+    // Audited 2026-12-05 (docs/nowait-arena-audit-2026-12-05.md): the no-wait
+    // layer joins the peer like the waiting path and allocates nothing new.
+    ("DS4_RESIDENT_NOWAIT", Audited::Either, "only 0 and 1 are audited"),
+    ("DS4_SYNC_FREE", Audited::Off, "the sync-free MoE publishes its input to CPU expert threads"),
     ("DS4_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
     ("DS4_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
     ("DS4_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
@@ -121,6 +126,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
     match want {
         Audited::Off => matches!(value, None | Some("" | "0")),
         Audited::On => matches!(value, None | Some("1")),
+        Audited::Either => matches!(value, None | Some("" | "0" | "1")),
     }
 }
 
@@ -898,16 +904,45 @@ mod tests {
             let bad: &[&str] = match want {
                 Audited::Off => &["1", "2", "yes"],
                 Audited::On => &["0", "", "2"],
+                Audited::Either => &["2", "yes"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
                 assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with(flag)), "{flag}={value}");
             }
         }
-        for flag in ["DS4_PREFETCH", "DS4_DECODE_PIPELINE", "DS4_RESIDENT_NOWAIT", "DS4_HOMES_THREADS"] {
+        for flag in ["DS4_PREFETCH", "DS4_DECODE_PIPELINE", "DS4_HOMES_THREADS", "DS4_SYNC_FREE"] {
             assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
         }
         assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
+    }
+
+    #[test]
+    fn resident_nowait_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        // F2's arm X: production flags plus NOWAIT (and the poison run's flag).
+        let production = [
+            ("DS4_ASYNC_TRANSIENTS", "0"),
+            ("DS4_EXPERT_STAGED", "1"),
+            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
+            ("DS4_DECODE_ARENA_POISON", "1"),
+        ];
+        for value in ["1", "0", ""] {
+            let mut flags = production.to_vec();
+            flags.push(("DS4_RESIDENT_NOWAIT", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_RESIDENT_NOWAIT={value:?}");
+        }
+        // Values the engine would read as off are still outside the audit.
+        let (off, reason) = effective(c, env(&[("DS4_RESIDENT_NOWAIT", "yes")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_RESIDENT_NOWAIT")));
+        // The sync-free branch of the same function stays refused.
+        let (off, reason) = effective(c, env(&[("DS4_RESIDENT_NOWAIT", "1"), ("DS4_SYNC_FREE", "1")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_SYNC_FREE")));
     }
 
     #[test]

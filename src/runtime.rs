@@ -1258,6 +1258,9 @@ impl Runtime {
             devices[0] != devices[1],
             "two distinct CUDA devices required"
         );
+        // `DS4_MEMINFO_CACHE`: decide (and arm the native allocation count)
+        // before the first device allocation.
+        crate::moe::init_meminfo();
         ensure!(
             !crate::attention::flash_prefill() || cfg!(feature = "flashinfer-prefill"),
             "DS4_FLASHINFER_PREFILL requires the flashinfer-prefill build feature"
@@ -1314,6 +1317,7 @@ impl Runtime {
             eprintln!("decode arena v2: on, limit_bytes={} per device, max_slice_bytes={}", c.limit, c.max_slice);
         }
         decode_arena_v2::publish_enabled(arena2.is_some());
+        crate::moe::log_decode_moe_path();
         let pools = scratch_pools(devices, limit, arena, arena2);
         let arena2_poison =
             arena2.is_some() && decode_arena_v2::poison_requested(std::env::var("DS4_DECODE_ARENA_POISON"))?;

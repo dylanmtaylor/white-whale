@@ -37,18 +37,37 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
   - **C6 404k in-session:** vLLM 375.7 (two waves just after its cold prime) against native 336.5–350.8, i.e. +8 to +12 % (+23 % against the earlier 6-wave 430).
   - **Re-ranked levers** (replace the E list; E5 parked, E6 dropped), by (ms × likelihood) / cost:
     1. **F1** persistent per-device peer-collect buffers: 3–6 ms, ~1 day, low risk, lossless.
+       - **Measured 2026-12-06: not promoted** ([report](benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)).
+         - Safe: the two-GPU ordering test passes 4/4 after test-harness fixes (lazy module loading; side peer copies serialize behind a held legacy peer copy), and the negative control detects the race. Outputs are identical; fallbacks, `slot_waits` and stale marks are 0.
+         - A/B/A coding 343.4 / **346.8** / 343.3 (+1 %, inside the noise). `forward_ms` −1.3 / −1.7, but the whole step only −0.8 to −1.2 ms. 25k +1.1 %.
+         - Fails three gates: coding fills ×1.13, 25k VRAM floor 130 against ~960 MiB, and 18–25 slot grows at 25k after warm-up.
+         - The ring holds 72–90 MiB (17–24 MiB slots), not the designed ~16 MiB.
+         - Merged into `main` default-off (`a4633f4`). Untested follow-up: `DS4_PEER_OUTPUT_RING=1` with `DS4_PEER_OUTPUT_RING_MAX_MIB=8`.
     2. **F2** re-test `DS4_RESIDENT_NOWAIT=1` on r68c: 0–5 ms, env-only. The host now waits on the GPU, so the regime changed since E1.
        - **Status 2026-12-05: blocked, not measured** ([report](benchmarks/reports/f2-resident-nowait-20261205.md)). Arena v2 refuses itself under `DS4_RESIDENT_NOWAIT=1` (confirmed at boot). The NOWAIT branch is also skipped whenever `DS4_MOE_STATS=1`, so E1's NOWAIT arm never ran it, and that rejection is void. Unblocking F2 needs a NOWAIT arena audit, then an allow-list change, then an A/B/A with `DS4_MOE_STATS` unset.
+       - **Unblocked in code 2026-12-05** (branch `experiment/nowait-arena`, [audit](docs/nowait-arena-audit-2026-12-05.md)): the no-wait layer does join the peer (the allow-list reason was wrong) and adds no arena allocation; the allow-list now accepts `DS4_RESIDENT_NOWAIT=1` (and refuses `DS4_SYNC_FREE`). Boot log `decode MoE path: …` and `/metrics` `decode_moe` show the path that ran. Next on the GPUs: one poison boot, then C, X, C with `DS4_MOE_STATS=0` (plan in the audit, section 5).
+       - **Measured 2026-12-06 (00:00–00:40 PST): rejected** ([report](benchmarks/reports/f2-nowait-arena-20261205.md)).
+         - The poison lifetime boot was clean, and `decode_moe` confirmed the no-wait path (0 waiting layers).
+         - A/B/A coding: 341.5 / **315.4** / 340.4 tok/s (−7.3 to −7.6 %). Forward time rose 5 ms, coding fills ×1.6, 25k −2.6 %.
+         - Cause: the no-wait layer never LFU-touches resident hits, so hot experts are evicted, and 55 % of coding layers then pay the serial fix-up.
+         - The branch is merged as diagnostics (`decode_moe`, boot path line). Production is unchanged.
     3. **F3** replace the per-miss `cudaMemGetInfo` (36.5 per step) with own-allocation accounting: 0.5–1 ms.
+       - **Measured 2026-12-06: rejected as built** (same report). The verify boot found a 442 MiB in-step overestimate on device 0 (534 MiB across a step; gate 64 MiB), all at a coding-wave tail. An untracked ~450 MiB transient was allocated and released within 0.5 s; its source is not identified, and engine-kernel local memory is ≲ 20 MiB. Only 46 % of coding checks would have been served from the estimate (44 % are prompt-scope).
+       - Retry only after `DS4_ALLOC_TRACE` + `DS4_MEMINFO_CACHE_VERIFY=1` locate the class. The code is in `main`, default-off.
     4. **F4** fetch placement and pin budget with any freed room (E2 trade against 25k): 2–4 ms.
     5. **F5** measure `DS4_TP_DENSE=0` at decode (owner idle 3.5 ms behind the peer's half; new output class): −2 to +2 ms.
     6. **F6** GPU-routed drafter MoE: 1–1.5 ms.
     7. **F7** indexer top-k and scoring kernels: 1–2 ms.
     8. **F8** context-parallel decode attention: 2–5 ms, 2–3 weeks.
+       - **Stage 1 exists** on `experiment/context-parallel-attention` (`86719f7`), with a corrected analysis:
+         - KV is ~0.73 GB per 404k session;
+         - decode attention does not scale with context; only the indexer scan on 4 layers does;
+         - estimate −0.5 to +2.8 ms.
+       - Review and GPU time are deferred.
     9. **F9** full-step graphs.
 
     Two levers are not possible: drafting step N+1 during step N (it needs step N's verified hidden state), and starting the router before attention ends (it reads the post-attention residual).
-  - Next on the GPUs: F1 + F3 A/B/A once built (F2 is blocked on the NOWAIT arena audit); on the CPU: F1 and F3 on one branch, then A/B/A plus the 25k, essay and needle gates.
+  - Next on the GPUs: F4 (F1, F2 and F3 measured 2026-12-06: none promoted). F1's capped one-slot variant is optional. On the CPU: locate F3's untracked ~450 MiB class before any F3 retry.
 - **What remains of the gap (after E3, re-measured 2026-12-05 night):** coding ~348 tok/s against vLLM's 375–430 (+8 to +23 %; vLLM climbs within a session); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. C1 404k: native ~222 against vLLM 272 (+22 %). 25k C1: native leads by 40 %. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
 
 Status: open. Research note: [closing the remaining gaps to vLLM](docs/research-vllm-gap-2026-12-05.md). **Update 2026-12-05: step 1 found a larger gap on the production 404k coding fixture (vLLM +55%); the essay-only picture below predates it.** Native now leads vLLM on cold prefill (7–81%), warm code-edit decode (9–22%), cache-hit TTFT, 100k essay decode and the 400k prime. The one regime where vLLM still leads is six-client decode at ~400k tokens per session on the prose essay fixture (native 166–200 vs vLLM 188–207 tok/s, both ±8% wave to wave), plus a 2.31 s versus 0.28 s first-token delay on the first single-client wave after other work. Profiles (rounds 32–42) show that regime is latency-bound: the code-tuned drafter lands 0.77 tokens per round on prose, the step carries a third of the rows, each GPU is busy 35–42%, one GPU works alone 42–59% of the window (owner/peer alternation), prose routing misses the code-tuned hot set (~14%), and launch latency plus host code take ~2.6 s of 12 GPU-seconds. Already ruled out there: allocator-call reduction (five forms), CPU experts, lookahead prefetch, tensor-parallel decode attention, two-home decode as built, async transients (unsafe), the stream-wide slot fence.

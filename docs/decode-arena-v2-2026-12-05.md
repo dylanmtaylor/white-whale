@@ -160,7 +160,8 @@ high water, held permanently: about 5–10 slots of 13.3 MB per GPU at 404k, and
   | `DS4_DEFER_FINISH` | unset/`0` | finish slices enqueued after the call returns, with raw pointers |
   | `DS4_PREFETCH` | unset/`0` | the prefetch keeps a decode buffer (`packed`, in `cache.look`) past its call |
   | `DS4_LOOKAHEAD_PROBE` | unset/`0` | lookahead routing not audited |
-  | `DS4_RESIDENT_NOWAIT` | unset/`0` | the resident MoE skips its peer join |
+  | `DS4_RESIDENT_NOWAIT` | unset/`0`/`1` (since 2026-12-05) | audited in [nowait-arena-audit](nowait-arena-audit-2026-12-05.md): the no-wait layer joins the peer like the waiting path and adds no arena allocation; the earlier reason ("skips its peer join") was wrong |
+  | `DS4_SYNC_FREE` | unset/`0` | the sync-free MoE publishes its input to CPU expert threads (inert without `DS4_CPU_EXPERTS` anyway) |
   | `DS4_EXPERT_PARALLEL_DRAFT` | unset/`0` | the drafter's peer expert path not audited |
   | `DS4_EXPERT_STAGED` | unset/`1` | unstaged expert parallelism has the peer read owner buffers directly |
   | `DS4_HOMES_THREADS` | unset/`0` | per-home issuing threads would take arena ownership from each other |
