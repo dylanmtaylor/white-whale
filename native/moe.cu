@@ -1545,6 +1545,16 @@ struct PeerEvents {
     // is reduced, and the primary finishes each slice as soon as it lands.
     int slices = 0, slice_tokens = 0;
     cudaEvent_t reduced[8] = {}, landed[8] = {};
+    // `DS4_EARLY_STAGING=1` (decode, `ds_moe_peer_stage_decode`): the route and
+    // x staging copies run on their own non-blocking peer stream, ordered by
+    // events: `stage_src` (primary null stream: the router and the FFN input
+    // are final), `stage_free` (peer null stream: the previous layer's readers
+    // of `routes` / `staging` are done), `stage_done` (the peer null stream
+    // waits for both copies before its descriptor build). A copy on the peer's
+    // legacy null stream also held back the primary's null stream (the
+    // once-per-layer implicit dependency the idle ledger found).
+    cudaStream_t stage_stream = nullptr;
+    cudaEvent_t stage_src = nullptr, stage_free = nullptr, stage_done = nullptr;
 };
 
 // Called on the primary right after the compact buffer is taken from the
@@ -1933,7 +1943,11 @@ extern "C" void ds_moe_peer_free(PeerEvents *p) {
         for (auto &e : p->landed) if (e) cudaEventDestroy(e);
         if (p->ready) cudaEventDestroy(p->ready);
         if (p->x_src_ready) cudaEventDestroy(p->x_src_ready);
+        if (p->stage_src) cudaEventDestroy(p->stage_src);
         cudaSetDevice(p->peer);
+        if (p->stage_stream) { cudaStreamSynchronize(p->stage_stream); ds_destroy_stream(p->stage_stream); }
+        if (p->stage_free) cudaEventDestroy(p->stage_free);
+        if (p->stage_done) cudaEventDestroy(p->stage_done);
         if (p->done) cudaEventDestroy(p->done);
         if (p->x_stream) { cudaStreamSynchronize(p->x_stream); ds_destroy_stream(p->x_stream); }
         for (auto &e : p->reduced) if (e) cudaEventDestroy(e);
@@ -1982,6 +1996,56 @@ extern "C" int ds_moe_peer_routes(PeerEvents *p, const float *packed, size_t cou
     CHECK(cudaStreamWaitEvent(ds_stream(), p->ready, 0));
     CHECK(cudaMemcpyPeerAsync(p->routes, p->peer, packed, p->primary, count * sizeof(float), ds_stream()));
     *peer_packed = p->routes;
+    return 0;
+}
+
+// `DS4_EARLY_STAGING=1`: the decode staging of `ds_moe_peer_routes` followed
+// by `ds_moe_peer_stage` (same sources, destinations, sizes and capacity
+// checks), but both copies run on the link's non-blocking stage stream:
+//   stage stream waits stage_free (peer null stream: earlier readers of the
+//     destinations) and stage_src (primary null stream: router output and x);
+//   routes copy, x copy;
+//   peer null stream waits stage_done (recorded after both copies).
+// Neither null stream is held by the copies themselves: the primary's next
+// kernels (the shared expert, its own build) no longer wait for them. Later
+// writers of the sources on the primary are ordered after the copies through
+// `ds_moe_peer_end` (the primary waits for the peer's `done`, recorded on the
+// peer null stream after it waited for stage_done). Destination growth drains
+// both devices (`grow_peer_buffer`), which covers the stage stream.
+extern "C" int ds_moe_peer_stage_decode(PeerEvents *p, const float *packed, size_t count,
+                                         const float *input, size_t nx, size_t rows,
+                                         float **peer_packed, float **peer_x, float **peer_output) {
+    if (!p) return int(cudaErrorInvalidValue);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
+    CHECK(cudaSetDevice(p->peer));
+    if (p->routes_capacity < count || p->capacity < nx + rows * H) return int(cudaErrorInvalidValue);
+    if (!p->stage_stream) CHECK(ds_create_stream(&p->stage_stream, cudaStreamNonBlocking));
+    if (!p->stage_free) CHECK(cudaEventCreateWithFlags(&p->stage_free, cudaEventDisableTiming));
+    if (!p->stage_done) CHECK(cudaEventCreateWithFlags(&p->stage_done, cudaEventDisableTiming));
+    if (!p->stage_src) {
+        CHECK(cudaSetDevice(p->primary));
+        CHECK(cudaEventCreateWithFlags(&p->stage_src, cudaEventDisableTiming));
+        CHECK(cudaSetDevice(p->peer));
+    }
+    // Destinations: after every earlier peer null-stream reader/writer.
+    CHECK(cudaEventRecord(p->stage_free, ds_stream()));
+    CHECK(cudaStreamWaitEvent(p->stage_stream, p->stage_free, 0));
+    // Sources: after the primary's router kernels and the kernels that wrote x.
+    CHECK(cudaSetDevice(p->primary));
+    CHECK(cudaEventRecord(p->stage_src, ds_stream()));
+    CHECK(cudaSetDevice(p->peer));
+    CHECK(cudaStreamWaitEvent(p->stage_stream, p->stage_src, 0));
+    // From the first copy on, an error must not leave a copy running into a
+    // buffer the caller may reuse: the guard drains the stage stream.
+    UnjoinedTransfer transfer{p->stage_stream};
+    CHECK(cudaMemcpyPeerAsync(p->routes, p->peer, packed, p->primary, count * sizeof(float), p->stage_stream));
+    CHECK(cudaMemcpyPeerAsync(p->staging, p->peer, input, p->primary, nx * sizeof(float), p->stage_stream));
+    CHECK(cudaEventRecord(p->stage_done, p->stage_stream));
+    CHECK(cudaStreamWaitEvent(ds_stream(), p->stage_done, 0));
+    transfer.joined();
+    *peer_packed = p->routes;
+    *peer_x = p->staging;
+    *peer_output = p->staging + nx;
     return 0;
 }
 
