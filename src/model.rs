@@ -549,6 +549,12 @@ pub struct Model {
     /// `DS4_PROMPT_BUFFER_RELEASE=1`: a prompt chunk ran since the last
     /// release of the prompt-sized buffers.
     prompt_buffers_dirty: bool,
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: consecutive steps with no prompt in
+    /// flight (`DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`).
+    prompt_release_streak: usize,
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: steps left in which the scheduler issues
+    /// the released buffers' completed deferred frees.
+    prompt_release_collect: usize,
     /// Sessions admitted so far (alternates homes under `DS4_HOMES=2`).
     homes_assigned: usize,
 }
@@ -639,6 +645,8 @@ impl Model {
             warming: false,
             prompt_dirty: false,
             prompt_buffers_dirty: false,
+            prompt_release_streak: 0,
+            prompt_release_collect: 0,
         };
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
@@ -764,6 +772,11 @@ impl Model {
                 crate::runtime::prompt_release::record(&released);
                 if released.total() >= 64 << 20 {
                     eprintln!("prompt buffers released: {released}");
+                }
+                if released.total() > 0 {
+                    // The plain frees wait behind their fences; issue them
+                    // from the next steps so the expert cache sees the bytes.
+                    self.prompt_release_collect = crate::runtime::prompt_release::COLLECT_STEPS;
                 }
             }
             Err(error) => {
@@ -1239,14 +1252,24 @@ impl Model {
         // progress, free the grow-only buffers its chunks sized (TP staging,
         // dense prompt scratch, rank I/O, MoE kernel/cold scratch, peer link)
         // so the expert cache can grow into that memory during decode.
-        if crate::runtime::prompt_release::due(
-            crate::runtime::prompt_release::config().is_some(),
-            self.prompt_buffers_dirty,
-            sessions
-                .iter()
-                .any(|s| !s.is_suspended() && !s.finished && s.is_prefill()),
-        ) {
-            self.release_prompt_buffers();
+        if let Some(config) = crate::runtime::prompt_release::config() {
+            if self.prompt_release_collect > 0 {
+                self.prompt_release_collect = if self.rt.collect_released_frees() {
+                    0
+                } else {
+                    self.prompt_release_collect - 1
+                };
+            }
+            if crate::runtime::prompt_release::due(
+                config.idle_steps,
+                &mut self.prompt_release_streak,
+                self.prompt_buffers_dirty,
+                sessions
+                    .iter()
+                    .any(|s| !s.is_suspended() && !s.finished && s.is_prefill()),
+            ) {
+                self.release_prompt_buffers();
+            }
         }
         let mut decoding = Vec::new();
         for (index, session) in sessions.iter_mut().enumerate() {

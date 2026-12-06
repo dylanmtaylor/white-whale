@@ -38,12 +38,29 @@ const REFUSE: &[(&str, &str, &str)] = &[
 pub(crate) struct Config {
     /// Buffers holding at most this many bytes stay allocated.
     pub floor: usize,
+    /// Consecutive scheduler steps without a prompt in flight before a pass
+    /// (`DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`, default 1 = the first such step).
+    /// Larger values skip the free/regrow cycle when agent turns follow each
+    /// other closely (each pass may drain both GPUs for the peer link).
+    pub idle_steps: usize,
 }
 
 pub(crate) const DEFAULT_FLOOR_MIB: usize = 128;
+pub(crate) const DEFAULT_IDLE_STEPS: usize = 1;
+/// Steps after a releasing pass during which the scheduler keeps issuing the
+/// deferred frees whose fences completed. `ds_free` only queues a plain free
+/// behind its all-stream fence; the queue is otherwise drained by the next
+/// unrelated `ds_free` on that device, which decode under the arena may not
+/// make for a long time, so the expert cache would not see the bytes.
+pub(crate) const COLLECT_STEPS: usize = 64;
 
-/// Parse `DS4_PROMPT_BUFFER_RELEASE` and `DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB`.
-pub(crate) fn parse(flag: Option<&str>, floor_mib: Option<&str>) -> Result<Option<Config>, String> {
+/// Parse `DS4_PROMPT_BUFFER_RELEASE`, `DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB`
+/// and `DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`.
+pub(crate) fn parse(
+    flag: Option<&str>,
+    floor_mib: Option<&str>,
+    idle_steps: Option<&str>,
+) -> Result<Option<Config>, String> {
     match flag.map(str::trim) {
         None | Some("") | Some("0") => return Ok(None),
         Some("1") => (),
@@ -57,7 +74,15 @@ pub(crate) fn parse(flag: Option<&str>, floor_mib: Option<&str>) -> Result<Optio
             .filter(|n| *n <= 65536)
             .ok_or_else(|| format!("DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB must be 0..=65536, got {v:?}"))?,
     };
-    Ok(Some(Config { floor: mib << 20 }))
+    let idle_steps = match idle_steps.map(str::trim) {
+        None | Some("") => DEFAULT_IDLE_STEPS,
+        Some(v) => v
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=1_000_000).contains(n))
+            .ok_or_else(|| format!("DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS must be 1..=1000000, got {v:?}"))?,
+    };
+    Ok(Some(Config { floor: mib << 20, idle_steps }))
 }
 
 /// The first `REFUSE` flag that is not at its required value.
@@ -77,6 +102,7 @@ pub(crate) fn config() -> Option<Config> {
         let config = match parse(
             env("DS4_PROMPT_BUFFER_RELEASE").as_deref(),
             env("DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB").as_deref(),
+            env("DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS").as_deref(),
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -89,8 +115,9 @@ pub(crate) fn config() -> Option<Config> {
             return None;
         }
         eprintln!(
-            "prompt buffer release: on, buffers above {} MiB are freed once no prompt is in progress",
-            config.floor >> 20
+            "prompt buffer release: on, buffers above {} MiB are freed after {} step(s) with no prompt in progress",
+            config.floor >> 20,
+            config.idle_steps
         );
         ENABLED.store(1, Relaxed);
         Some(config)
@@ -103,9 +130,15 @@ pub(crate) fn above(bytes: usize, floor: usize) -> bool {
 }
 
 /// The scheduler's decision: release after a prompt chunk ran (`dirty`) once
-/// no admitted request is still prefilling.
-pub(crate) fn due(enabled: bool, dirty: bool, prefill_in_flight: bool) -> bool {
-    enabled && dirty && !prefill_in_flight
+/// no admitted request has been prefilling for `idle_steps` consecutive steps.
+/// `streak` counts those steps (reset by any step with a prompt in flight).
+pub(crate) fn due(idle_steps: usize, streak: &mut usize, dirty: bool, prefill_in_flight: bool) -> bool {
+    if prefill_in_flight {
+        *streak = 0;
+        return false;
+    }
+    *streak = streak.saturating_add(1);
+    dirty && *streak >= idle_steps
 }
 
 /// Bytes released by one pass, per class.
@@ -207,16 +240,19 @@ mod tests {
 
     #[test]
     fn flag_and_floor_parse() {
-        assert_eq!(parse(None, None), Ok(None));
-        assert_eq!(parse(Some("0"), Some("1")), Ok(None));
-        assert_eq!(parse(Some(""), None), Ok(None));
-        assert_eq!(parse(Some("1"), None), Ok(Some(Config { floor: 128 << 20 })));
-        assert_eq!(parse(Some(" 1 "), Some("0")), Ok(Some(Config { floor: 0 })));
-        assert_eq!(parse(Some("1"), Some("512")), Ok(Some(Config { floor: 512 << 20 })));
-        assert!(parse(Some("2"), None).is_err());
-        assert!(parse(Some("1"), Some("-1")).is_err());
-        assert!(parse(Some("1"), Some("65537")).is_err());
-        assert!(parse(Some("1"), Some("x")).is_err());
+        let config = |floor: usize, idle_steps: usize| Ok(Some(Config { floor, idle_steps }));
+        assert_eq!(parse(None, None, None), Ok(None));
+        assert_eq!(parse(Some("0"), Some("1"), Some("5")), Ok(None));
+        assert_eq!(parse(Some(""), None, None), Ok(None));
+        assert_eq!(parse(Some("1"), None, None), config(128 << 20, 1));
+        assert_eq!(parse(Some(" 1 "), Some("0"), Some("")), config(0, 1));
+        assert_eq!(parse(Some("1"), Some("512"), Some(" 32 ")), config(512 << 20, 32));
+        assert!(parse(Some("2"), None, None).is_err());
+        assert!(parse(Some("1"), Some("-1"), None).is_err());
+        assert!(parse(Some("1"), Some("65537"), None).is_err());
+        assert!(parse(Some("1"), Some("x"), None).is_err());
+        assert!(parse(Some("1"), None, Some("0")).is_err(), "0 idle steps would release mid-prompt");
+        assert!(parse(Some("1"), None, Some("x")).is_err());
     }
 
     #[test]
@@ -240,10 +276,26 @@ mod tests {
 
     #[test]
     fn release_waits_for_every_prompt_and_a_dirty_mark() {
-        assert!(due(true, true, false));
-        assert!(!due(true, true, true), "a prompt still in flight keeps its buffers");
-        assert!(!due(true, false, false), "no chunk since the last pass");
-        assert!(!due(false, true, false), "flag off: default path");
+        let mut streak = 0;
+        assert!(due(1, &mut streak, true, false));
+        assert!(!due(1, &mut streak, true, true), "a prompt still in flight keeps its buffers");
+        assert_eq!(streak, 0);
+        assert!(!due(1, &mut streak, false, false), "no chunk since the last pass");
+    }
+
+    #[test]
+    fn idle_steps_need_an_unbroken_run_without_prompts() {
+        let mut streak = 0;
+        assert!(!due(3, &mut streak, true, false));
+        assert!(!due(3, &mut streak, true, false));
+        // The next agent turn arrives before the third idle step: no pass.
+        assert!(!due(3, &mut streak, true, true));
+        assert!(!due(3, &mut streak, true, false));
+        assert!(!due(3, &mut streak, true, false));
+        assert!(due(3, &mut streak, true, false));
+        // Clean (no chunk since): the streak keeps counting but nothing is due.
+        assert!(!due(3, &mut streak, false, false));
+        assert!(due(3, &mut streak, true, false), "a long idle run releases at once");
     }
 
     #[test]

@@ -167,6 +167,7 @@ extern "C" {
     fn ds_free(device: c_int, ptr: *mut c_void);
     fn ds_free_batch(device: c_int, ptrs: *const *mut c_void, count: usize, wait: usize);
     fn ds_free_collect(device: c_int, force: c_int);
+    fn ds_free_deferred_pending(device: c_int) -> usize;
     fn ds_dense_error() -> *const c_char;
     fn ds_set_device(device: c_int) -> c_int;
     #[cfg(test)]
@@ -1644,6 +1645,23 @@ impl Runtime {
         released.cold_scratch = moe.cold_scratch;
         released.peer_link = moe.peer_link;
         Ok(released)
+    }
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
+    /// all-stream fences have completed (non-blocking) on every device.
+    /// `true` once no deferred free is left on any device.
+    pub(crate) fn collect_released_frees(&self) -> bool {
+        let mut devices: Vec<_> = self.contexts.keys().copied().collect();
+        devices.sort_unstable();
+        let mut pending = 0;
+        for device in devices {
+            dev_free_collect(device);
+            #[cfg(test)]
+            if fake_cuda::on() {
+                continue;
+            }
+            pending += unsafe { ds_free_deferred_pending(device) };
+        }
+        pending == 0
     }
     /// Return every pool's idle transient buffers to the device, so the expert
     /// cache can use that memory again (a prompt grows the pools by evicting
