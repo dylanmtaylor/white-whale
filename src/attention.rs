@@ -29,6 +29,14 @@ const TOP: usize = 512;
 const CANDIDATE_LAYER: usize = 20;
 const BLOCK: usize = 8;
 const TOP_BLOCKS: usize = 2048;
+/// Positions (rows x width) one index scoring call may cover.
+const INDEX_CALL_POSITIONS: usize = 2_097_152;
+/// Internal score mode of the multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`):
+/// mode 2's bits, with one key load shared by all rows of a dense scan.
+const INDEX_MODE_MULTIROW: i32 = 5;
+/// Shorter scans keep mode 2: they are cheap and fill the GPU with one block
+/// row per query row.
+const MULTIROW_MIN_WIDTH: usize = 16_384;
 const MAX_POS: usize = 1 << 20;
 // SM120's fp8_ds_mla record: 448 E4M3 values, 64 BF16 rotary
 // dimensions, seven exponent bytes and one byte of padding.
@@ -365,6 +373,20 @@ unsafe extern "C" {
         out: *mut f32,
     ) -> i32;
     fn ds4_attn_fp8_query_bytes(rows: i32) -> usize;
+    #[cfg(test)]
+    fn ds4_attn_index_score_rows(
+        device: i32,
+        keys: *const c_void,
+        q: *const f32,
+        weights: *const f32,
+        ids: *mut i32,
+        width: i32,
+        pos: i32,
+        ratio: i32,
+        rows: i32,
+        scores: *mut f32,
+        score_mode: i32,
+    ) -> i32;
     fn ds4_attn_scores(
         device: i32,
         scratch: *mut c_void,
@@ -1925,7 +1947,7 @@ fn select(
             .as_mut()
             .filter(|_| layer == CANDIDATE_LAYER)
             .map_or(ptr::null_mut(), |v| v.data::<i32>());
-        let mode = index_score_mode(false, max_len, n, false);
+        let mode = cp_score_mode(index_score_mode(false, max_len, n, false));
         let deferred = cp.is_some();
         let mut local = None;
         let batch = match cp {
@@ -1969,7 +1991,7 @@ fn select(
     while t < n {
         let filtering = layer > CANDIDATE_LAYER && !state.blocks[t].is_empty();
         let bound = if filtering { filtered_width } else { max_len };
-        let mut rows = (2_097_152 / bound).max(1).min(n - t);
+        let mut rows = (INDEX_CALL_POSITIONS / bound).max(1).min(n - t);
         if layer > CANDIDATE_LAYER {
             rows = (0..rows)
                 .take_while(|&j| (!state.blocks[t + j].is_empty()) == filtering)
@@ -1995,7 +2017,7 @@ fn select(
         let mode = index_score_mode(rt.target_prefill, width, rows, filtering);
         let mut bytes =
             (rows * width * size_of::<f32>()).next_multiple_of(256) * (1 + usize::from(filtering));
-        if mode >= 3 {
+        if matches!(mode, 3 | 4) {
             bytes += unsafe { ds4_attn_fp8_query_bytes(rows as i32) };
         }
         let work = scratch(rt, bytes)?;
@@ -2045,9 +2067,45 @@ pub(crate) fn prefill_index_mma() -> bool {
     *ON.get_or_init(|| std::env::var_os("DS4_PREFILL_INDEX_MMA").is_some_and(|v| v == "1"))
 }
 
+/// `DS4_DECODE_INDEX_MMA`: 1 = tensor-core scorer (mode 2), 3 = mode 2 plus the
+/// multi-row scorer on dense multi-row scans; anything else is off.
+fn decode_index_mma_level() -> u8 {
+    static LEVEL: OnceLock<u8> = OnceLock::new();
+    *LEVEL.get_or_init(|| parse_decode_index_mma(std::env::var_os("DS4_DECODE_INDEX_MMA").as_deref()))
+}
+
+fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
+    match value.and_then(|v| v.to_str()) {
+        Some("1") => 1,
+        Some("3") => 3,
+        _ => 0,
+    }
+}
+
 pub(crate) fn decode_index_mma() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_DECODE_INDEX_MMA").is_some_and(|v| v == "1"))
+    decode_index_mma_level() != 0
+}
+
+/// Decode score mode for one call. The multi-row scorer needs a dense key
+/// stream shared by at least two rows (gathered candidate rows differ per
+/// row) within the per-call position cap; everything else runs mode 2.
+fn decode_score_mode(level: u8, width: usize, rows: usize, filtered: bool) -> i32 {
+    if level == 3
+        && !filtered
+        && rows >= 2
+        && width >= MULTIROW_MIN_WIDTH
+        && width.saturating_mul(rows) <= INDEX_CALL_POSITIONS
+    {
+        INDEX_MODE_MULTIROW
+    } else {
+        2
+    }
+}
+
+/// Context-parallel scans give every row its own key stream and use mode 2's
+/// kernel, which the multi-row mode reproduces bit for bit.
+fn cp_score_mode(mode: i32) -> i32 {
+    if mode == INDEX_MODE_MULTIROW { 2 } else { mode }
 }
 
 pub(crate) fn prefill_index_fp8() -> bool {
@@ -2081,7 +2139,8 @@ fn index_score_mode(target_prefill: bool, width: usize, rows: usize, filtered: b
     } else if !target_prefill && decode_index_mma() {
         // `DS4_DECODE_INDEX_MMA=1`: decode scores keys with the same tensor-core
         // scorer as prompts (the scalar FP32 scorer grows with context length).
-        2
+        // `=3` shares each key tile between a session's rows (same bits).
+        decode_score_mode(decode_index_mma_level(), width, rows, filtered)
     } else {
         i32::from(
             *PACKED.get_or_init(|| std::env::var_os("DS4_PACKED_INDEX").is_none_or(|v| v != "0")),
@@ -2127,7 +2186,7 @@ fn device_select(
             n
         };
         let bound = if filtered { block_span } else { max_len };
-        let rows = (2_097_152 / bound).max(1).min(end - t);
+        let rows = (INDEX_CALL_POSITIONS / bound).max(1).min(end - t);
         let width = if filtered {
             block_span
         } else {
@@ -5377,7 +5436,151 @@ mod tests {
         check_index_ranking(device, 1)?;
         check_index_ranking(device, 2)?;
         check_index_ranking(device, 3)?;
-        check_index_ranking(device, 4)
+        check_index_ranking(device, 4)?;
+        check_index_ranking(device, INDEX_MODE_MULTIROW)
+    }
+
+    #[test]
+    fn multirow_index_mode_needs_a_shared_dense_scan() {
+        // The variable is parsed strictly; only 1 and 3 enable the MMA scorer.
+        for (value, level) in [(None, 0), (Some("0"), 0), (Some("1"), 1), (Some("2"), 0), (Some("3"), 3), (Some(" 3"), 0)] {
+            assert_eq!(parse_decode_index_mma(value.map(std::ffi::OsStr::new)), level, "{value:?}");
+        }
+        let ratio2 = 404_224 / 2;
+        let layer20 = 404_224;
+        // Level 3 picks the multi-row scorer for dense scans of two or more rows.
+        for (width, rows) in [(ratio2, 2), (ratio2, 7), (ratio2, 10), (layer20, 5), (MULTIROW_MIN_WIDTH, 12)] {
+            assert_eq!(decode_score_mode(3, width, rows, false), INDEX_MODE_MULTIROW, "{width}x{rows}");
+            // Level 1 stays on mode 2.
+            assert_eq!(decode_score_mode(1, width, rows, false), 2);
+        }
+        // Single rows, gathered candidate rows, short scans and calls above the
+        // per-call position cap fall back to mode 2.
+        assert_eq!(decode_score_mode(3, layer20, 1, false), 2);
+        assert_eq!(decode_score_mode(3, TOP_BLOCKS * BLOCK, 8, true), 2);
+        assert_eq!(decode_score_mode(3, MULTIROW_MIN_WIDTH - 1, 8, false), 2);
+        assert_eq!(decode_score_mode(3, layer20, 6, false), 2);
+        assert_eq!(decode_score_mode(3, INDEX_CALL_POSITIONS / 2 + 1, 2, false), 2);
+        // The callers' row split keeps every dense decode call inside the cap.
+        for width in [MULTIROW_MIN_WIDTH, ratio2, layer20, 1 << 20] {
+            let rows = (INDEX_CALL_POSITIONS / width).max(1);
+            let expected = if rows >= 2 { INDEX_MODE_MULTIROW } else { 2 };
+            assert_eq!(decode_score_mode(3, width, rows, false), expected, "{width}");
+        }
+        // Context-parallel scans keep their per-row key streams on mode 2's kernel.
+        assert_eq!(cp_score_mode(INDEX_MODE_MULTIROW), 2);
+        for mode in 0..=4 {
+            assert_eq!(cp_score_mode(mode), mode);
+        }
+        assert!(cp_index::mode_supported(cp_score_mode(INDEX_MODE_MULTIROW)));
+    }
+
+    /// Mode 5 (multi-row) writes the same score bits as mode 2 for every row,
+    /// key and masked tail, on the decode shapes: ratio-2 layers and layer 20
+    /// at 16k..404k positions, 1..12 rows (1 is mode 2's own kernel).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    fn cuda_multirow_index_scores_match_mode2_bit_for_bit() -> Result<()> {
+        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let hash = |i: u64| {
+            let mut z = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let max_rows = 12;
+        let max_width = 404_224 + max_rows;
+        // Finite E4M3 keys (0x7f/0xff are NaN) and positive scales over 2^-12..2^3,
+        // half of them not powers of two.
+        let mut keys = vec![0u8; max_width * INDEX_BYTES];
+        for (k, row) in keys.as_chunks_mut::<INDEX_BYTES>().0.iter_mut().enumerate() {
+            for (j, b) in row[..INDEX_DIM].iter_mut().enumerate() {
+                let v = hash((k * INDEX_DIM + j) as u64) as u8;
+                *b = if v & 0x7f == 0x7f { v ^ 1 } else { v };
+            }
+            let h = hash(!(k as u64));
+            let scale = 2f32.powi((h % 16) as i32 - 12) * if h & 16 != 0 { 1.0 + (h >> 40) as f32 / 16_777_216.0 } else { 1.0 };
+            row[INDEX_DIM..].copy_from_slice(&scale.to_le_bytes());
+        }
+        let keys = upload(device, &keys)?;
+        let q: Vec<f32> = (0..max_rows * INDEX_HEADS * INDEX_DIM)
+            .map(|i| {
+                let h = hash(i as u64 ^ 0x5151);
+                let mag = 2f32.powi((h % 9) as i32 - 6) * (1.0 + ((h >> 8) & 0xffff) as f32 / 65_536.0);
+                if h & (1 << 40) != 0 { -mag } else { mag }
+            })
+            .collect();
+        let w: Vec<f32> = (0..max_rows * INDEX_HEADS)
+            .map(|i| ((hash(i as u64 ^ 0xa11) >> 40) as f32 / 16_777_216.0 - 0.3) * 96.0)
+            .collect();
+        let q = upload(device, &q)?;
+        let w = upload(device, &w)?;
+        let ids = upload(device, &vec![0i32; max_rows * max_width])?;
+        let total = max_rows * max_width;
+        let mut want = vec![0f32; total];
+        let mut got = vec![0f32; total];
+        let mut checked = 0usize;
+        for (ratio, context) in [(2, 16_384 * 2), (1, 16_384), (2, 65_537 * 2), (1, 101_003), (2, 404_224), (1, 404_224)] {
+            for rows in 1..=max_rows {
+                // Last row sees every key; earlier rows have masked tails.
+                let width = (context + rows) / ratio;
+                let pos = context as i32;
+                for masked in [true, false] {
+                    if !masked && rows % 4 != 2 {
+                        continue;
+                    }
+                    let run = |mode: i32, fill: u32| -> Result<Vec<f32>> {
+                        let out = upload(device, &vec![f32::from_bits(fill); rows * width])?;
+                        cuda_ok(
+                            unsafe {
+                                ds4_attn_index_score_rows(
+                                    device,
+                                    keys.ptr.as_ptr(),
+                                    q.data(),
+                                    w.data(),
+                                    ids.data(),
+                                    width as i32,
+                                    if masked { pos } else { -1 },
+                                    ratio as i32,
+                                    rows as i32,
+                                    out.data(),
+                                    mode,
+                                )
+                            },
+                            "multi-row index scores",
+                        )?;
+                        let mut host = vec![0f32; rows * width];
+                        read(&out, &mut host)?;
+                        Ok(host)
+                    };
+                    // Distinct NaN fills expose any score either kernel leaves unwritten.
+                    want[..rows * width].copy_from_slice(&run(2, 0x7fc0_0001)?);
+                    got[..rows * width].copy_from_slice(&run(INDEX_MODE_MULTIROW, 0x7fc0_0002)?);
+                    let mut masked_count = 0;
+                    for i in 0..rows * width {
+                        assert_eq!(
+                            got[i].to_bits(),
+                            want[i].to_bits(),
+                            "ratio {ratio} width {width} rows {rows} masked {masked}: row {} key {}: {} vs {}",
+                            i / width,
+                            i % width,
+                            got[i],
+                            want[i]
+                        );
+                        masked_count += usize::from(want[i] == f32::NEG_INFINITY);
+                    }
+                    let expected_masked: usize = if masked {
+                        (0..rows).map(|j| width - (context + j + 1) / ratio).sum()
+                    } else {
+                        0
+                    };
+                    assert_eq!(masked_count, expected_masked, "masked tail {width}x{rows}");
+                    checked += rows * width;
+                }
+            }
+        }
+        eprintln!("multi-row scorer: {checked} scores identical to mode 2");
+        Ok(())
     }
 
     fn check_index_ranking(device: i32, score_mode: i32) -> Result<()> {
