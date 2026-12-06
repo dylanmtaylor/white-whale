@@ -9,3 +9,6 @@ __pycache__/
 
 benchmarks/results/**/prefix-scratch/
 benchmarks/results/**/gpu-sampler.pid
+# nsys captures embed the target environment (API key): never commit them
+benchmarks/results/**/*.nsys-rep
+benchmarks/results/**/*.sqlite

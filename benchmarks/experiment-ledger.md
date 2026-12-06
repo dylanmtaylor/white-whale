@@ -272,6 +272,34 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/f1-f3-peer-ring-meminfo-20261206.md) · [Raw](results/agents/f1-f3-20261206/)
 
+**F9 stage B/C measured: decode graphs for the attention + dense + router segment (`DS4_DECODE_GRAPH=2`) (2026-12-06 01:51–02:57 PST). Correct, not promoted; branch merged default-off.** TODO item 1, lever F9. Image `graph-bc-20261206` (`experiment/decode-graph-stage-bc` with `main` merged, `8e37136`), production.env + `DS4_MOE_STATS=0`, 600 W, fresh prefix tier, core dumps on (except nsys), hang watchdog beside every flag-on boot, 2-sample cap. 8 boots.
+
+- **Gating (G0, flag off, light nsys, new `nsys_graph_gate.py`).**
+  - C1 404k: 26.7 ms per step. Inside the segments `=2` replaces (attention, expand gap, MoE entry), both GPUs are idle **1.14 ms per step**; C6: 0.76 of 79.
+  - The host waits 9.2 ms per C1 step in `res_wait`. In that wait the owner runs attention for 4.5 ms and idles 2.85 ms, 1.63 of it with the peer idle too.
+  - C1 is not host-bound, so the low end of the 2–6 ms estimate applies.
+- **Identity and smoke: all pass.**
+  - The driver accepts the multi-device captures (head 19 nodes, tail 37).
+  - I1 (`VERIFY=1 STRICT=1`): prime ok, C6 18/18, C1 3/3, 25k 2/2, 85,280 replays, 45,440 route read-backs verified, 0 mismatches. All failure counters are 0 and `disabled` is false.
+  - B36 (`BUCKETS=31,36`, since `36` never pads below the 32-row tile switch): 907,760 padded rows for 407,440 real, hashes equal.
+  - INJ: `capture_failed` = 1 (status 901 / CUDA error 906 at the boot warm-up), `disabled` false, hashes equal, replays continue.
+  - POI (arena poison): 391,740 checks, clean.
+- **A/B/A, A1 / G / A2:**
+  - C1 404k: 220.2 / **223.3** / 220.6 tok/s; step 26.59 / **26.23** / 26.54 ms (−0.33 ms, +1.3 %). Every C1 step was fully replayed on all 40 layers (31,040 replays = 388 × 80).
+  - C6 404k: 341.6 / 345.4 / 341.6; forward 66.45 / 67.11 / 66.62 ms.
+  - 25k: 526.6 / 525.6 / 524.8.
+  - Fills: C1 1,065 / **1,223** / 1,040 (×1.16), coding ×1.05.
+  - C1 free-VRAM floor 1,216 / 804 against ~1,487 / ~1,011 MiB (20 MiB arena + graphs; 1,360 graphs held).
+  - Hashes are identical everywhere.
+- **Decision.**
+  - Not promoted. The C1 gain sits inside the cross-boot range of flag-off boots (220.1–223.9), and the fills and C1 VRAM-floor gates fail.
+  - Launch and host-issue overhead of this segment is hidden behind GPU work at C1. B2, fence trimming and the indexer/compressor capture options are dropped on this evidence; stage D stays unscheduled.
+  - The remaining C1 idle is the owner waiting on the peer, which points at F5 and F8.
+  - Merged into `main` default-off (`2be4da5`). The A controls reproduce r68c. Production is unchanged.
+- **Checks.** Xid 17 → 17, no core, no fatal line, watchdog silent. Production was restored on `tp2-r68c-20261205`.
+
+[Report](reports/f9-graph-stage-bc-20261206.md) · [Raw](results/agents/f9-graph-bc-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

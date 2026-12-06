@@ -1,0 +1,28 @@
+steps=97  res_wait: 39.5/step, 9.23 ms/step
+owner GPU inside the wait, by NVTX path at launch (ms/step):
+   attention/attn_q                                                          4.50
+   (no range)                                                                0.86
+   moe                                                                       0.85
+   moe/res_launch                                                            0.06
+   copy: attention/attn_q                                                    0.06
+   attention/attn_q/cub::DeviceTopK::MaxKeys                                 0.03
+   copy: moe                                                                 0.02
+   copy: moe/res_acquire                                                     0.00
+   moe/res_finish                                                            0.00
+   moe/res_acquire                                                           0.00
+   (owner idle)                                                              2.85
+owner idle inside the wait, by what the peer runs meanwhile (ms/step):
+   (peer idle too)                                                           1.63
+   attention/attn_q                                                          0.84
+   copy: attention/attn_q                                                    0.28
+   moe/res_launch                                                            0.07
+   copy: moe/res_launch                                                      0.02
+   copy: moe/res_acquire                                                     0.00
+   moe/res_acquire                                                           0.00
+peer GPU inside the wait (ms/step):
+   attention/attn_q                                                          1.08
+   copy: attention/attn_q                                                    0.28
+   moe/res_launch                                                            0.07
+   copy: moe/res_launch                                                      0.02
+   copy: moe/res_acquire                                                     0.00
+   moe/res_acquire                                                           0.00
