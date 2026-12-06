@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <unistd.h>
@@ -116,9 +117,49 @@ inline void record(Kind kind, void *ptr, size_t bytes, const void *stream, int r
 }
 }  // namespace ds_trace
 
+// `DS4_MEMINFO_CACHE=1` (lever F3): per-device net bytes of plain device
+// allocations, so the expert cache can estimate free VRAM between real
+// cudaMemGetInfo queries. Off (one cached branch per call) unless set.
+namespace ds_meminfo {
+constexpr int Devices = 16;
+inline bool enabled() {
+    static const bool on = [] {
+        const char *v = std::getenv("DS4_MEMINFO_CACHE");
+        return v && v[0] == '1';
+    }();
+    return on;
+}
+struct State {
+    std::mutex mutex;
+    std::unordered_map<void *, std::pair<int, size_t>> live;
+    std::atomic<long long> net[Devices] = {};
+};
+inline State &state() { static State *s = new State; return *s; }
+inline long long net(int device) { return state().net[device].load(std::memory_order_relaxed); }
+inline void on_malloc(void *ptr, size_t bytes, cudaError_t rc) {
+    if (!enabled() || rc != cudaSuccess || !ptr) return;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= Devices) return;
+    auto &s = state();
+    std::lock_guard<std::mutex> guard(s.mutex);
+    s.live[ptr] = {device, bytes};
+    s.net[device].fetch_add((long long)bytes, std::memory_order_relaxed);
+}
+inline void on_free(void *ptr, cudaError_t rc) {
+    if (!enabled() || rc != cudaSuccess || !ptr) return;
+    auto &s = state();
+    std::lock_guard<std::mutex> guard(s.mutex);
+    auto it = s.live.find(ptr);
+    if (it == s.live.end()) return;
+    s.net[it->second.first].fetch_sub((long long)it->second.second, std::memory_order_relaxed);
+    s.live.erase(it);
+}
+}  // namespace ds_meminfo
+
 inline cudaError_t ds_trace_cudaFree(void *ptr, const char *file, int line) {
     auto rc = cudaFree(ptr);
     ds_trace::record(ds_trace::Free, ptr, 0, nullptr, int(rc), file, line);
+    ds_meminfo::on_free(ptr, rc);
     return rc;
 }
 inline cudaError_t ds_trace_cudaFreeAsync(void *ptr, cudaStream_t stream, const char *file, int line) {
@@ -129,6 +170,7 @@ inline cudaError_t ds_trace_cudaFreeAsync(void *ptr, cudaStream_t stream, const 
 inline cudaError_t ds_trace_cudaMalloc(void **ptr, size_t bytes, const char *file, int line) {
     auto rc = cudaMalloc(ptr, bytes);
     ds_trace::record(ds_trace::Malloc, rc == cudaSuccess ? *ptr : nullptr, bytes, nullptr, int(rc), file, line);
+    ds_meminfo::on_malloc(rc == cudaSuccess ? *ptr : nullptr, bytes, rc);
     return rc;
 }
 inline cudaError_t ds_trace_cudaMallocAsync(void **ptr, size_t bytes, cudaStream_t stream, const char *file, int line) {
