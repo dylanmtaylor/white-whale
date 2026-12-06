@@ -1,0 +1,60 @@
+== e0-e2-20261205/S1.expert-stats.json target 27.1
+n_eff=5.321
+ sessions=1: model distinct/layer 27.1
+ sessions=2: model distinct/layer 46.6
+ sessions=3: model distinct/layer 62.1
+ sessions=4: model distinct/layer 75.0
+ sessions=5: model distinct/layer 86.1
+ sessions=6: model distinct/layer 95.8
+3+3 +29.8%  4+2 +27.0%  5+1 +18.2%
+per-layer 3+3: min 20.5 median 30.1 max 37.2
+  iid tokens R=8: 37.6
+  iid tokens R=16: 62.2
+  iid tokens R=24: 80.9
+  iid tokens R=36: 102.4
+  iid tokens R=48: 119.3
+== e0-e2-20261205/merged-404k-nov29-expert-stats.json target 27.1
+n_eff=5.130
+ sessions=1: model distinct/layer 27.1
+ sessions=2: model distinct/layer 47.7
+ sessions=3: model distinct/layer 64.4
+ sessions=4: model distinct/layer 78.4
+ sessions=5: model distinct/layer 90.4
+ sessions=6: model distinct/layer 100.9
+3+3 +27.7%  4+2 +25.0%  5+1 +16.4%
+per-layer 3+3: min 21.3 median 28.3 max 32.5
+  iid tokens R=8: 39.2
+  iid tokens R=16: 66.2
+  iid tokens R=24: 86.7
+  iid tokens R=36: 110.4
+  iid tokens R=48: 128.7
+== e0-e2-20261205/S1.expert-stats.json target 24.5
+n_eff=4.715
+ sessions=1: model distinct/layer 24.5
+ sessions=2: model distinct/layer 42.6
+ sessions=3: model distinct/layer 57.2
+ sessions=4: model distinct/layer 69.4
+ sessions=5: model distinct/layer 80.0
+ sessions=6: model distinct/layer 89.3
+3+3 +28.1%  4+2 +25.5%  5+1 +17.0%
+per-layer 3+3: min 18.7 median 28.4 max 35.5
+  iid tokens R=8: 37.6
+  iid tokens R=16: 62.2
+  iid tokens R=24: 80.9
+  iid tokens R=36: 102.4
+  iid tokens R=48: 119.3
+== e0-e2-20261205/merged-404k-nov29-expert-stats.json target 24.5
+n_eff=4.565
+ sessions=1: model distinct/layer 24.5
+ sessions=2: model distinct/layer 43.6
+ sessions=3: model distinct/layer 59.3
+ sessions=4: model distinct/layer 72.5
+ sessions=5: model distinct/layer 84.0
+ sessions=6: model distinct/layer 94.1
+3+3 +25.9%  4+2 +23.4%  5+1 +15.3%
+per-layer 3+3: min 19.5 median 26.6 max 30.6
+  iid tokens R=8: 39.2
+  iid tokens R=16: 66.2
+  iid tokens R=24: 86.7
+  iid tokens R=36: 110.4
+  iid tokens R=48: 128.7
