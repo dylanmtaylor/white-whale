@@ -54,6 +54,10 @@ std::vector<int> *mirror_copy_clocks = nullptr;
 // Every peer copy: (device it was issued from, stream, that stream's clock).
 struct CopyIssue { int device; cudaStream_t stream; int clock; };
 std::vector<CopyIssue> *copy_log = nullptr;
+// While logging, each copy takes one clock tick on its stream (so an event
+// recorded before a copy is distinguishable from one recorded after it), and
+// the copy whose 1-based log position equals `fail_logged_copy` fails.
+int fail_logged_copy = -1;
 cudaError_t pending[2] = {};
 bool reject_pool = false, reject_publication = false;
 int device = 0, allocation = 0, fail = -1, transfers = 0, launches = 0, drains = 0;
@@ -190,7 +194,10 @@ cudaError_t __wrap_cudaStreamSynchronize(cudaStream_t stream) {
 }
 cudaError_t __wrap_cudaMemcpyPeerAsync(void *dst, int, const void *, int src_dev, size_t, cudaStream_t stream) {
     ++mock::transfers;
-    if (mock::copy_log) mock::copy_log->push_back({mock::device, stream, mock::clock(stream)});
+    if (mock::copy_log) {
+        mock::copy_log->push_back({mock::device, stream, mock::clock(stream)++});
+        if (int(mock::copy_log->size()) == mock::fail_logged_copy) return cudaErrorInvalidValue;
+    }
     if (mock::mirror_copy_clocks) {
         assert(mock::device == src_dev && stream == nullptr);
         mock::mirror_copy_clocks->push_back(mock::clock(stream));
@@ -509,8 +516,11 @@ static void early_staging_ordering() {
             if (!stage) stage = c.stream;
             assert(c.stream == stage);
         }
+        assert(log[1].clock > log[0].clock);    // routes, then x, on one stream
         assert(clocks[owner] == owner_clock);   // the owner's legacy stream is not held
-        assert(clocks[peer] >= bound);          // the peer's legacy stream waits for the copies
+        // The peer's legacy stream waits for the end of the last copy (an event
+        // recorded before either copy would leave it at `bound`).
+        assert(clocks[peer] > log.back().clock);
     }
     // Capacity is checked before anything is issued.
     log.clear();
@@ -527,6 +537,13 @@ static void early_staging_ordering() {
            cudaErrorInvalidValue);
     fail_push = false;
     assert(drains == before + 1 && device == owner);
+    // The x copy fails after the routes copy was issued: still one drain.
+    log.clear();
+    fail_logged_copy = 2;
+    assert(ds_moe_peer_stage_decode(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) ==
+           cudaErrorInvalidValue);
+    fail_logged_copy = -1;
+    assert(log.size() == 2 && drains == before + 2 && device == owner);
     copy_log = nullptr;
     ds_moe_peer_free(link);
     device = owner;
