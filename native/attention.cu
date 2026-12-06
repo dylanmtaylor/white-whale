@@ -951,6 +951,7 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
 
 #ifndef DS4_SELECTION_FIXTURE
 #include "attention_peer_index.cuh"
+#include "attention_cp_index.cuh"
 #endif
 
 extern "C" int ds4_attn_normalize_raw(int dev, float *x, const float *g, int n) {

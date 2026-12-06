@@ -2,6 +2,8 @@
 //! index keys at layers 2/8/14/20, while every backbone layer owns its window.
 #[path = "attention_peer_index.rs"]
 pub(crate) mod peer_index;
+#[path = "attention_cp_index.rs"]
+pub(crate) mod cp_index;
 #[path = "attention_snapshot.rs"]
 mod snapshot;
 
@@ -585,6 +587,9 @@ struct Rows {
     writer: Option<i32>,
     packed: PackedRows,
     devices: HashMap<i32, (GpuBuffer, usize)>,
+    /// `DS4_CP_INDEX=1` (index keys only): the peer GPU's persistent compact
+    /// copy of the blocks it scores, and its allocation back-off.
+    cp: cp_index::CpRows,
 }
 impl Rows {
     fn peer_identity(&mut self) -> u64 {
@@ -657,6 +662,7 @@ impl Rows {
         if let Some((_, synced)) = &mut self.tp_mirror {
             *synced = (*synced).min(bytes);
         }
+        self.cp.truncate(bytes / INDEX_BYTES);
         self.packed.truncate(bytes);
         for (_, uploaded) in self.devices.values_mut() {
             *uploaded = (*uploaded).min(bytes);
@@ -1803,6 +1809,7 @@ fn select(
     pos: usize,
     n: usize,
     freqs: *const f32,
+    cp: Option<&mut cp_index::Batch>,
 ) -> Result<()> {
     let max_len = (pos + n) / ratio;
     state.selected.clear();
@@ -1870,7 +1877,7 @@ fn select(
         INDEX_HEADS * INDEX_DIM,
         1,
     )?;
-    let w = project(rt, prefix, "indexer.weights_proj", x, n, INDEX_HEADS, 1)?;
+    let mut w = project(rt, prefix, "indexer.weights_proj", x, n, INDEX_HEADS, 1)?;
     cuda_ok(
         unsafe {
             ds4_attn_transform(
@@ -1903,12 +1910,46 @@ fn select(
     } else {
         0
     };
+    // `DS4_CP_INDEX=1`: long decode scans split by key block across both GPUs
+    // (exact). Grouped decode queues the session into the layer's batch (one
+    // exchange per layer); otherwise it runs at once. Unavailable splits fall
+    // back to the owner-only scan below.
+    if gpu && peer_id == 0 && cp_index::eligible(rt, layer, max_len) {
+        let picks = state
+            .picks
+            .get(&rt.device)
+            .ok_or_else(|| state_error("missing GPU index output"))?
+            .data::<i32>();
+        let blocks = state
+            .device_blocks
+            .as_mut()
+            .filter(|_| layer == CANDIDATE_LAYER)
+            .map_or(ptr::null_mut(), |v| v.data::<i32>());
+        let mode = index_score_mode(false, max_len, n, false);
+        let deferred = cp.is_some();
+        let mut local = None;
+        let batch = match cp {
+            Some(batch) => batch,
+            None => local.insert(cp_index::Batch::new(layer, ratio)),
+        };
+        let queued = cp_index::queue(rt, batch, keys, owner, pos, n, max_len, q, w, picks, blocks, mode)?;
+        if !deferred {
+            for done in cp_index::run_layer(rt, batch)? {
+                keys.cp.mark_synced(done.synced);
+            }
+        }
+        match queued {
+            Ok(()) => return Ok(()),
+            Err((q_back, w_back)) => (q, w) = (q_back, w_back),
+        }
+    }
     let keys = keys.on(rt.device, Some(&mut rt.moe_cache))?;
     if gpu {
         let picks = state
             .picks
             .get(&rt.device)
-            .ok_or_else(|| state_error("missing GPU index output"))?;
+            .ok_or_else(|| state_error("missing GPU index output"))?
+            .data::<i32>();
         let blocks = state
             .device_blocks
             .as_mut()
@@ -2065,7 +2106,7 @@ fn device_select(
     q: &Dev,
     w: &Dev,
     blocks: *mut i32,
-    picks: &GpuBuffer,
+    picks: *mut i32,
     peer_id: u64,
 ) -> Result<()> {
     let block_span = TOP_BLOCKS * BLOCK;
@@ -2140,7 +2181,7 @@ fn device_select(
                     pos + t,
                     ratio,
                     rows,
-                    picks.data::<i32>().add(t * TOP),
+                    picks.add(t * TOP),
                     score_mode,
                 )?
             } {
@@ -2166,7 +2207,7 @@ fn device_select(
                     (pos + t) as i32,
                     ratio as i32,
                     rows as i32,
-                    picks.data::<i32>().add(t * TOP),
+                    picks.add(t * TOP),
                     if layer == CANDIDATE_LAYER {
                         b
                     } else {
@@ -2494,7 +2535,18 @@ pub(crate) fn forward_group(
     }
     let mut toks: Vec<FastTok> = Vec::new();
     let mut pending: Vec<(usize, Deferred)> = Vec::new();
+    // `DS4_CP_INDEX=1`: grouped decode queues the sessions' split index scans
+    // and runs them as one exchange before the grouped attention launch.
+    let mut cp_batch = match source(layer) {
+        Some((_, ratio)) if grouping && cp_index::enabled() && !rt.target_prefill && layer <= CANDIDATE_LAYER => {
+            Some(cp_index::Batch::new(layer, ratio))
+        }
+        _ => None,
+    };
     for (i, s) in spans.iter_mut().enumerate() {
+        if let Some(batch) = cp_batch.as_mut() {
+            batch.set_span(i);
+        }
         let count = s.rows * HEADS * DIM;
         let out_ptr = unsafe { o.as_mut_ptr().add(start * HEADS * DIM) };
         let pre = packed_all
@@ -2519,6 +2571,7 @@ pub(crate) fn forward_group(
                 None,
                 if grouping { Some(&mut toks) } else { None },
                 pre,
+                cp_batch.as_mut(),
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -2526,6 +2579,10 @@ pub(crate) fn forward_group(
                 Err(err) => {
                     if !request_local(&err) {
                         return Err(err);
+                    }
+                    // Its queued selection points into the state reset below.
+                    if let Some(batch) = cp_batch.as_mut() {
+                        batch.discard_span(i);
                     }
                     *s.error = Some(err);
                     *s.state = AttentionState::default();
@@ -2539,6 +2596,16 @@ pub(crate) fn forward_group(
             )?;
         }
         start += s.rows;
+    }
+    if let Some(mut batch) = cp_batch.take() {
+        let done = rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
+            cp_index::run_layer(rt, &mut batch)
+        })?;
+        for d in done {
+            if let Some(src) = spans[d.span].state.sources.get_mut(&d.source) {
+                src.keys.cp.mark_synced(d.synced);
+            }
+        }
     }
     if !toks.is_empty() {
         let cols = toks
@@ -2828,6 +2895,9 @@ pub(crate) fn graph_body(
                 None,
                 Some(&mut toks),
                 Some(unsafe { head.packed.add(start * DIM / 2) }),
+                // The graph body runs eagerly (outside capture); with
+                // DS4_CP_INDEX=1 each span takes the batch-of-one exchange.
+                None,
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -3087,6 +3157,7 @@ fn forward_group_tp(
             None,
             Some(&mut toks),
             Some(pre),
+            None,
         )?;
         if let Some(d) = d {
             pending.push((i, d));
@@ -3342,6 +3413,7 @@ fn forward_head_parallel(
         }),
         None,
         None,
+        None,
     )
     .map(|_| ());
     if let Err(err) = result {
@@ -3546,6 +3618,7 @@ fn apply_span(
     peer: Option<PeerHeads>,
     mut collect: Option<&mut Vec<FastTok>>,
     pre: Option<*mut f32>,
+    mut cp: Option<&mut cp_index::Batch>,
 ) -> Result<Option<Deferred>> {
     // Head-parallel prefill: this device owns heads [0, 32) at q_ptr/out_ptr
     // and the peer heads [32, 64); KV-side work stays here.
@@ -3705,7 +3778,7 @@ fn apply_span(
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
-                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs)
+                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut())
             })?;
             if !gpu_index() {
                 require_state!(
@@ -5793,7 +5866,7 @@ mod tests {
                         &q,
                         &w,
                         ptr::null_mut(),
-                        &picks,
+                        picks.data::<i32>(),
                         epoch,
                     )?;
                     let mut ids = vec![0; N * TOP];
@@ -5837,7 +5910,7 @@ mod tests {
                 &q,
                 &w,
                 ptr::null_mut(),
-                &picks,
+                picks.data::<i32>(),
                 identity.peer_identity(),
             )?;
             let mut recovered = vec![0i32; N * TOP];
@@ -5918,7 +5991,7 @@ mod tests {
                         &q,
                         &w,
                         ptr::null_mut(),
-                        &picks,
+                        picks.data::<i32>(),
                         epoch,
                     )
                 };

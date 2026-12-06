@@ -99,3 +99,12 @@ export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,n
 DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_TP2_INDEX=1 DS4_PREFILL_INDEX_FP8=1 DS4_PREFILL_SAMPLED_TOPK=1 \
   cargo test --release --locked cuda_peer_index -- --ignored --nocapture --test-threads=1
 ```
+
+`DS4_CP_INDEX=1` (default off, stage 1a of [context-parallel decode indexing](context-parallel-attention-2026-12-05.md)) splits the unfiltered decode index scans of layers 2/8/14/20 by 8,192-token block across both GPUs, one exchange per layer for all sessions, and merges the two local top-512 lists exactly (score mode 2 only). The model-free GPU test batches several sessions and compares picks and layer-20 candidate blocks with the unsharded scan, including after a rollback with rewritten keys. Validate the arena allow-list entry with `DS4_DECODE_ARENA_POISON=1`. Run it with and without the production selector flags:
+
+```bash
+export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,noheader | paste -sd,)"
+DS4_PREFILL_SAMPLED_TOPK=1 DS4_BATCH_TOPK=1 \
+  cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_cp_index -- --ignored --nocapture --test-threads=1
+cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_cp_index -- --ignored --nocapture --test-threads=1
+```

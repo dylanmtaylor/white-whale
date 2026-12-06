@@ -488,6 +488,9 @@ struct Metrics {
     /// `DS4_MEMINFO_CACHE` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     meminfo_cache: Option<crate::moe::MeminfoStats>,
+    /// `DS4_CP_INDEX` counters; present whenever the variable is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cp_index: Option<crate::attention::cp_index::Stats>,
     /// Decode MoE path chosen at boot and resident layers per branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_moe: Option<crate::moe::DecodeMoeStats>,
@@ -505,6 +508,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.peer_output_ring = crate::moe::peer_ring_stats();
     sample.meminfo_cache = crate::moe::meminfo_stats();
     sample.decode_moe = Some(crate::moe::decode_moe_stats());
+    sample.cp_index = crate::attention::cp_index::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();
     Json(sample)

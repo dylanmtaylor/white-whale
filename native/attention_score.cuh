@@ -156,8 +156,11 @@ __device__ __forceinline__ void index_fp8_mma(unsigned a0, unsigned a1, unsigned
 
 template<bool TryFp8, bool IncompatibleOnly = false>
 __global__ void score_mma_keys(const uint8_t *keys, const float *queries,
-        const float *weights, const int *ids, int width, float *scores, const IndexFp8Query *packed) {
+        const float *weights, const int *ids, int width, float *scores, const IndexFp8Query *packed,
+        const uint8_t *const *row_keys) {
     const int t = blockIdx.y, warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    // Context-parallel batches: each row scores its own session's keys.
+    if (row_keys) keys = row_keys[t];
     if constexpr (IncompatibleOnly) {
         if (packed[t].compatible) return;
     }
@@ -264,12 +267,12 @@ cudaError_t launch_index_scores(int mode, const uint8_t *keys, const float *quer
                 score_batched_mqa<<<mqa_grid, mma_warps*32, 0, ds_stream()>>>(keys,packed,weights,ids,width,rows,scores);
                 rc = cudaGetLastError();
                 if (rc != cudaSuccess) return rc;
-                score_mma_keys<false,true><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,packed);
+                score_mma_keys<false,true><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,packed,nullptr);
             } else {
-                score_mma_keys<true><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,packed);
+                score_mma_keys<true><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,packed,nullptr);
             }
         } else {
-            score_mma_keys<false><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,nullptr);
+            score_mma_keys<false><<<grid, mma_warps*32, 0, ds_stream()>>>(keys,queries,weights,ids,width,scores,nullptr,nullptr);
         }
     } else if (mode == 1) {
         constexpr int slots = score_threads / 32 * 2 * score_pairs;
