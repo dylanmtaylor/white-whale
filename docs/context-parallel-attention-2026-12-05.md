@@ -2,7 +2,7 @@
 
 Status: design plus a stage-1a prototype behind `DS4_CP_INDEX=1` (default off), branch
 `experiment/context-parallel-attention`. Revised 2026-12-06 after review: per-layer batching (stage 1a), score mode 2
-only, shard sizing, back-off and counters, link handling, allow-list entry. Nothing here has run on a GPU yet. This note supersedes
+only, shard sizing, back-off and counters, link handling, allow-list entry. **GPU-measured 2026-12-06: exact, not promoted** (C6 and C1 404k flat, fills ×1.02, −0.3 GiB on the GPU 1 coding floor; [report](../benchmarks/reports/f8-f2b-20261206.md)); merged into `main` default-off. This note supersedes
 [`context-parallel-attention.md`](context-parallel-attention.md) (November) for decode.
 
 **Summary.**

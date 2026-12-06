@@ -1,0 +1,24 @@
+start 2026-12-06T04:12:24-08:00 label=B1 kind=abx wt=/tmp/ds4-nowait-lfu image=ds4-flash-rs:nowait-lfu-20261206 image_id=sha256:66eda3bc97451c3df0fdf785ec516eeaaf9ed648864da45880c87bcce3360cc1 revision=cbee496a883e60f005538ac3a4a2543f8d59c1ff noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-06T04:12:24-08:00
+serving 2026-12-06T04:13:43-08:00
+prime_wall_s=218.771642378 prime_rc=0 2026-12-06T04:17:22-08:00
+phase_prime 2026-12-06T04:17:22-08:00
+coding_rc=0 2026-12-06T04:21:43-08:00
+phase_coding 2026-12-06T04:21:43-08:00
+coding-c1_rc=0 2026-12-06T04:21:58-08:00
+phase_c1 2026-12-06T04:21:58-08:00
+c6_rc=0 2026-12-06T04:22:44-08:00
+phase_final25k 2026-12-06T04:22:44-08:00
+phase_final 2026-12-06T04:22:44-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48496384);      1 decode arena v2: device=0 step_high_water_bytes=103788032 step_live_peak_bytes=103778048 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=44726016 step_live_peak_bytes=44718592 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=88860416 step_live_peak_bytes=88846592 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48512000);      1 decode arena v2: device=1 step_high_water_bytes=100595200 step_live_peak_bytes=100595200 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=106733568 step_live_peak_bytes=106569984 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=4 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=17
+rc=0 end 2026-12-06T04:22:55-08:00

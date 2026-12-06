@@ -1,0 +1,80 @@
+"""F8 stage 1a / F2b (2026-12-06; from f9 check.py) identity and counter gates for one arm. Usage:
+python3 -I check.py <dir> <label> [--cp] [--off] [--nowait] [--wait] [--arena2]
+Hashes: prime = reference, C6 coding rows = vllm-gap A1 per client, C1 rows = A1[0] (330a1176, the r68c N1/N2 C1
+reference), 25k C6 rows (content + reasoning) = the e0-e2 C2 wave of the same index.
+--arena2: decode_arena_v2
+enabled, survivors = foreign_thread = disabled_steps = 0, poison_checked > 0 when poison was requested, no POISON CHECK
+FAILED line. Exit 1 on any failure."""
+import gzip, json, sys
+from pathlib import Path
+d = Path(sys.argv[1]).resolve(); label = sys.argv[2]; opts = sys.argv[3:]
+PRIME = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
+A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
+REF25 = d.parent / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
+def lines(p):
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip().startswith("{")] if p.exists() else []
+fail = []; info = []
+pr = lines(d / f"{label}.prime.jsonl")
+if pr:
+    ok = [r["sha256"][:8] for r in pr[0]["rows"]] == PRIME
+    info.append(f"prime {'ok' if ok else 'DIFF'}"); ok or fail.append("prime")
+for suf, n in (("", 6), ("-c1", 1)):
+    waves = [r for r in lines(d / f"{label}{suf}.jsonl") if "rows" in r]
+    if waves:
+        good = sum(1 for r in waves for i, x in enumerate(r["rows"]) if x["sha256"][:8] == A1[i]); tot = n * len(waves)
+        info.append(f"{'c1' if suf else 'c6'} {good}/{tot}"); good == tot or fail.append("c1" if suf else "c6")
+ref = {r["wave"]: r for r in lines(REF25)}
+def sig(r):
+    return [(x.get("content_sha256"), x.get("reasoning_sha256")) for x in r["rows"]]
+c6 = lines(d / f"{label}-c6-25k-c6.jsonl")
+if c6:
+    good = sum(1 for r in c6 if sig(r) == sig(ref[r["wave"]]))
+    info.append(f"25k {good}/{len(c6)} waves"); good == len(c6) or fail.append("25k")
+m = {}
+try:
+    m = json.loads((d / f"{label}.metrics-final.json").read_text())
+except Exception:
+    fail.append("no final metrics")
+lp = d / f"{label}.server.log.gz"
+log = gzip.open(lp, "rt", errors="replace").read() if lp.exists() else ""
+# --cp: final /metrics cp_index present, exchanges > 0, boot log "context-parallel decode index active";
+#       unavailable / unsupported_mode / shard_alloc_failures reported (shard_alloc_failures must be 0).
+# --off: cp_index block absent. --nowait: decode_moe.path resident-nowait, boot line, resident_wait_layers 0,
+#       resident_nowait_layers > 0, route_reads == layers, plan_mismatches 0. --wait: path resident-wait, nowait layers 0.
+cp = m.get("cp_index")
+if "--off" in opts and cp is not None:
+    fail.append("cp_index block present")
+if "--cp" in opts:
+    if not cp:
+        fail.append("cp_index block missing")
+    else:
+        info.append("cp " + json.dumps(cp, separators=(",", ":")))
+        if not cp.get("exchanges"): fail.append("exchanges = 0")
+        if cp.get("shard_alloc_failures"): fail.append(f"shard_alloc_failures={cp['shard_alloc_failures']}")
+        if cp.get("unsupported_mode"): fail.append(f"unsupported_mode={cp['unsupported_mode']}")
+    "context-parallel decode index active" in log or fail.append("no 'context-parallel decode index active' line")
+dm = m.get("decode_moe") or {}
+if "--nowait" in opts or "--wait" in opts:
+    info.append("decode_moe " + json.dumps(dm, separators=(",", ":")))
+if "--nowait" in opts:
+    if dm.get("path") != "resident-nowait": fail.append(f"path={dm.get('path')}")
+    "decode MoE path: resident no-wait" in log or fail.append("no 'resident no-wait' boot line")
+    if dm.get("resident_wait_layers"): fail.append("resident_wait_layers > 0")
+    if not dm.get("resident_nowait_layers"): fail.append("resident_nowait_layers = 0")
+    if dm.get("resident_nowait_route_reads") != dm.get("resident_nowait_layers"): fail.append("route_reads != nowait_layers")
+    if dm.get("resident_nowait_plan_mismatches"): fail.append(f"plan_mismatches={dm['resident_nowait_plan_mismatches']}")
+if "--wait" in opts:
+    if dm.get("path") != "resident-wait": fail.append(f"path={dm.get('path')}")
+    if dm.get("resident_nowait_layers"): fail.append("resident_nowait_layers > 0")
+if "--arena2" in opts:
+    a = m.get("decode_arena_v2", {})
+    keys = ["enabled", "arena_v2_hits", "arena_v2_grows", "arena_v2_fallbacks", "arena_v2_foreign_thread", "arena_v2_disabled_steps", "arena_v2_survivors", "arena_v2_poison_checked", "arena_v2_poison_unchecked"]
+    info.append("arena2 " + " ".join(f"{k.replace('arena_v2_', '')}={a.get(k)}" for k in keys))
+    if not a.get("enabled"): fail.append("arena2 not enabled")
+    for k in ("arena_v2_survivors", "arena_v2_foreign_thread", "arena_v2_disabled_steps"):
+        if a.get(k): fail.append(k)
+    env = (d / f"{label}.env").read_text() if (d / f"{label}.env").exists() else ""
+    if "DS4_DECODE_ARENA_POISON=1" in env and not a.get("arena_v2_poison_checked"): fail.append("poison_checked=0")
+    if "POISON CHECK FAILED" in log: fail.append("POISON CHECK FAILED")
+print(f"{label}: " + "; ".join(info) + (f"; FAIL: {', '.join(fail)}" if fail else "; PASS"))
+sys.exit(1 if fail else 0)

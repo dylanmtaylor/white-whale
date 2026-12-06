@@ -2,7 +2,7 @@
 
 TODO item 1, lever F2b. Follows the [F2 measurement](../benchmarks/reports/f2-nowait-arena-20261205.md) (the no-wait
 path ran and lost 7 % at C6 with coding expert fills x1.55-1.60) and the [no-wait arena audit](nowait-arena-audit-2026-12-05.md).
-Branch `experiment/nowait-lfu-touch`, cut from `main` `3265dcd`. CPU-only: nothing was run on a GPU.
+Branch `experiment/nowait-lfu-touch`, cut from `main` `3265dcd`. **GPU-measured 2026-12-06: rejected** (fills fixed at ×0.98–1.04, but C1 404k −7.1 % with step +2.0 ms, C6 −4.2 %; [report](../benchmarks/reports/f8-f2b-20261206.md)); merged into `main` default-off.
 
 **Summary.** The F2 diagnosis holds in the code: the waiting path acquires (LFU-touches) every distinct routed expert
 of every resident layer, while the no-wait layer reads the routes only on layers with a slot-less route and then

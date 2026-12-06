@@ -1,0 +1,30 @@
+2026-12-06T03:18:29-08:00 partA start xid=17
+0, 12270 MiB
+1, 20 MiB
+2, 20 MiB
+2026-12-06T03:18:38-08:00 gputest prod rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 276 filtered out; finished in 0.82s
+2026-12-06T03:18:39-08:00 gputest plain rc=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 276 filtered out; finished in 0.84s
+2026-12-06T03:18:39-08:00 after gputests xid=17
+2026-12-06T03:18:39-08:00 begin P8 id WT=/tmp/ds4-cp-attn DS4_IMAGE=ds4-flash-rs:cp-index-20261206 DS4_CP_INDEX=1 DS4_DECODE_ARENA_POISON=1 check=--cp --arena2
+2026-12-06T03:29:23-08:00 end P8 rc=0 prime_wall_s=214.647446990 | P8: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; cp {"exchanges":4008,"jobs":12540,"rows":81940,"peer_tiles":7056,"owner_tiles":7071,"unavailable":0,"unsupported_mode":0,"shard_alloc_failures":0,"backoff_skips":0,"shard_rebuilds":108,"shard_rebuild_bytes":1795516272,"shard_delta_bytes":4018608,"shard_bytes":0,"link_bytes":0}; arena2 enabled=True hits=1782084 grows=6 fallbacks=97 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=1781191 poison_unchecked=0; PASS
+2026-12-06T03:29:23-08:00 begin A1 abx WT=/tmp/ds4-cp-attn DS4_IMAGE=ds4-flash-rs:cp-index-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T03:39:54-08:00 end A1 rc=0 prime_wall_s=215.580080326 | A1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1784758 grows=6 fallbacks=135 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T03:39:54-08:00 begin X8 abx WT=/tmp/ds4-cp-attn DS4_IMAGE=ds4-flash-rs:cp-index-20261206 DS4_CP_INDEX=1 DS4_STEP_TIMING=1 check=--cp --arena2
+2026-12-06T03:50:25-08:00 end X8 rc=0 prime_wall_s=215.667012658 | X8: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; cp {"exchanges":4008,"jobs":12552,"rows":81996,"peer_tiles":7083,"owner_tiles":7107,"unavailable":0,"unsupported_mode":0,"shard_alloc_failures":0,"backoff_skips":0,"shard_rebuilds":108,"shard_rebuild_bytes":1795515480,"shard_delta_bytes":4022172,"shard_bytes":0,"link_bytes":0}; arena2 enabled=True hits=1780440 grows=6 fallbacks=107 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T03:50:25-08:00 begin A2 abx WT=/tmp/ds4-cp-attn DS4_IMAGE=ds4-flash-rs:cp-index-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T04:00:59-08:00 end A2 rc=0 prime_wall_s=219.239042093 | A2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785035 grows=6 fallbacks=126 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T04:00:59-08:00 restoring production
+2026-12-06T04:00:59-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T04:00:59-08:00 partA done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T04:01:33-08:00 partB start xid=17
+2026-12-06T04:01:33-08:00 begin P2 id WT=/tmp/ds4-nowait-lfu DS4_IMAGE=ds4-flash-rs:nowait-lfu-20261206 DS4_RESIDENT_NOWAIT=1 DS4_DECODE_ARENA_POISON=1 check=--nowait --arena2
+2026-12-06T04:12:24-08:00 end P2 rc=0 prime_wall_s=214.844773055 | P2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; decode_moe {"path":"resident-nowait","resident_nowait_layers":59760,"resident_nowait_fixup_layers":14770,"resident_nowait_route_reads":59760,"resident_nowait_plan_mismatches":0,"resident_wait_layers":0}; arena2 enabled=True hits=1784779 grows=6 fallbacks=138 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=1783886 poison_unchecked=0; PASS
+2026-12-06T04:12:24-08:00 begin B1 abx WT=/tmp/ds4-nowait-lfu DS4_IMAGE=ds4-flash-rs:nowait-lfu-20261206 DS4_STEP_TIMING=1 check=--wait --arena2
+2026-12-06T04:22:55-08:00 end B1 rc=0 prime_wall_s=218.771642378 | B1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; decode_moe {"path":"resident-wait","resident_nowait_layers":0,"resident_nowait_fixup_layers":0,"resident_nowait_route_reads":0,"resident_nowait_plan_mismatches":0,"resident_wait_layers":59680}; arena2 enabled=True hits=1782872 grows=6 fallbacks=131 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T04:22:55-08:00 begin X2 abx WT=/tmp/ds4-nowait-lfu DS4_IMAGE=ds4-flash-rs:nowait-lfu-20261206 DS4_RESIDENT_NOWAIT=1 DS4_STEP_TIMING=1 check=--nowait --arena2
+2026-12-06T04:33:34-08:00 end X2 rc=0 prime_wall_s=217.802590629 | X2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; decode_moe {"path":"resident-nowait","resident_nowait_layers":59760,"resident_nowait_fixup_layers":14595,"resident_nowait_route_reads":59760,"resident_nowait_plan_mismatches":0,"resident_wait_layers":0}; arena2 enabled=True hits=1784815 grows=6 fallbacks=91 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T04:33:34-08:00 begin B2 abx WT=/tmp/ds4-nowait-lfu DS4_IMAGE=ds4-flash-rs:nowait-lfu-20261206 DS4_STEP_TIMING=1 check=--wait --arena2
+2026-12-06T04:44:04-08:00 end B2 rc=0 prime_wall_s=216.574953065 | B2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; decode_moe {"path":"resident-wait","resident_nowait_layers":0,"resident_nowait_fixup_layers":0,"resident_nowait_route_reads":0,"resident_nowait_plan_mismatches":0,"resident_wait_layers":59800}; arena2 enabled=True hits=1785443 grows=6 fallbacks=169 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T04:44:04-08:00 restoring production
+2026-12-06T04:44:04-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T04:44:04-08:00 partB done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205

@@ -51,6 +51,7 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
          - A/B/A coding: 341.5 / **315.4** / 340.4 tok/s (−7.3 to −7.6 %). Forward time rose 5 ms, coding fills ×1.6, 25k −2.6 %.
          - Cause: the no-wait layer never LFU-touches resident hits, so hot experts are evicted, and 55 % of coding layers then pay the serial fix-up.
          - The branch is merged as diagnostics (`decode_moe`, boot path line). Production is unchanged.
+       - **F2b measured 2026-12-06 (04:12–04:44 PST): rejected** ([report](benchmarks/reports/f8-f2b-20261206.md)). The LFU-touch fix works: fills are ×0.98–1.04 (F2: ×1.6), the poison boot is clean, route reads equal the no-wait layers and there are 0 plan mismatches. But the path is slower: C1 404k 220.4 / **204.7** / 220.2 tok/s, step +2.0 ms, at a 5.9 % fix-up share. C6 −4.2 %, 25k −2.6 %. Merged into `main` default-off.
        - **F2b in code 2026-12-06** (branch `experiment/nowait-lfu-touch`, [note](docs/nowait-lfu-touch-2026-12-06.md)): the no-wait layer now reads the routes every layer after its kernels are queued (no new wait) and runs the waiting path's acquire loop, so resident hits are LFU-touched; a CPU test shows identical bookkeeping. Next on the GPUs: C / X / C at C1 404k and C6 (plan in the note, section 4).
     3. **F3** replace the per-miss `cudaMemGetInfo` (36.5 per step) with own-allocation accounting: 0.5–1 ms.
        - **Measured 2026-12-06: rejected as built** (same report). The verify boot found a 442 MiB in-step overestimate on device 0 (534 MiB across a step; gate 64 MiB), all at a coding-wave tail. An untracked ~450 MiB transient was allocated and released within 0.5 s; its source is not identified, and engine-kernel local memory is ≲ 20 MiB. Only 46 % of coding checks would have been served from the estimate (44 % are prompt-scope).
@@ -64,7 +65,12 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
          - KV is ~0.73 GB per 404k session;
          - decode attention does not scale with context; only the indexer scan on 4 layers does;
          - estimate −0.5 to +2.8 ms.
-       - Review and GPU time are deferred.
+       - **Stage 1a measured 2026-12-06 (03:18–04:01 PST): exact, not promoted** ([report](benchmarks/reports/f8-f2b-20261206.md)).
+         - The model-free two-GPU test passes with and without the production selector flags. The poison boot is clean. Hashes are identical.
+         - Coverage: 4 exchanges per step, 0 fallbacks. Each 404k request rebuilds its shards once (~66.5 MB).
+         - A/B/A: C1 220.0 / 219.2 / 219.7 tok/s (step +0.09 ms). C6 340.2 / 340.8 / 347.3, `forward_ms` 67.64 / 67.04 / 66.57 (the estimated −1.5 to −2.7 ms did not appear). 25k flat.
+         - Fills ×1.02–1.03. GPU 1 coding VRAM floor −0.3 GiB.
+         - Merged into `main` default-off. If revisited: an nsys capture with the flag on first, then stages 1b and 1c.
     9. **F9** full-step graphs.
        - **Stage B/C measured 2026-12-06 (01:51–02:57 PST): correct, not promoted** ([report](benchmarks/reports/f9-graph-stage-bc-20261206.md)). `DS4_DECODE_GRAPH=2` replays the attention + dense + router segment per layer as multi-device graphs.
          - Gating capture (flag off): both GPUs are idle only 1.14 ms per C1 404k step inside the replaced segments (C6: 0.76 of 79 ms); the host waits 9.2 ms per C1 step in `res_wait`. C1 is not host-bound.
@@ -73,7 +79,7 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
          - Merged into `main` default-off (`2be4da5`). B2, fence trimming and the indexer/compressor capture options are dropped on this evidence: launch overhead is hidden behind GPU work at C1. Stage D (post-routing) stays unscheduled.
 
     Two levers are not possible: drafting step N+1 during step N (it needs step N's verified hidden state), and starting the router before attention ends (it reads the post-attention residual).
-  - Next on the GPUs: F4 (F1, F2, F3 and F9 stage B/C measured 2026-12-06: none promoted). The F9 gating profile shows the C1 step's remaining idle is the owner waiting on the peer (2.85 ms per step inside `res_wait`), which raises F5 (`DS4_TP_DENSE=0` at decode) and F8 for C1. F1's capped one-slot variant is optional. On the CPU: locate F3's untracked ~450 MiB class before any F3 retry.
+  - Next on the GPUs: F4 (F1, F2, F2b, F3, F8 stage 1a and F9 stage B/C measured 2026-12-06: none promoted). The F9 gating profile shows the C1 step's remaining idle is the owner waiting on the peer (2.85 ms per step inside `res_wait`), which raises F5 (`DS4_TP_DENSE=0` at decode) and F8 for C1. F1's capped one-slot variant is optional. On the CPU: locate F3's untracked ~450 MiB class before any F3 retry.
 - **Quality gate on r68c passed 2026-12-06** ([report](benchmarks/reports/quality-r68c-20261206.md)). GSM8K 197/200 and HumanEval 159/164, with item-level results identical to the 2026-12-04 run. Needles: 400k 5/5; 100k 4/5 with the known depth-0.3 budget miss, which passes at 2,000 tokens. Xid 17 → 17. No regression entry is needed.
 - **What remains of the gap (after E3, re-measured 2026-12-05 night):** coding ~348 tok/s against vLLM's 375–430 (+8 to +23 %; vLLM climbs within a session); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. C1 404k: native ~222 against vLLM 272 (+22 %). 25k C1: native leads by 40 %. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
 

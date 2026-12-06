@@ -312,6 +312,25 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/quality-r68c-20261206.md) · [Raw](results/agents/quality-r68c-20261206/)
 
+**F8 stage 1a and F2b measured: context-parallel decode index (`DS4_CP_INDEX=1`) and the no-wait path with LFU touches (`DS4_RESIDENT_NOWAIT=1`) (2026-12-06 03:18–04:44 PST). Neither promoted; both branches merged default-off.** TODO item 1. Images `cp-index-20261206` (`experiment/context-parallel-attention` with `main` merged, `e6f43dc`; the merge needed `None` for the new batch argument at the F9 graph body's `apply_span` call) and `nowait-lfu-20261206` (`experiment/nowait-lfu-touch` with `main` merged, `cbee496`). production.env + `DS4_MOE_STATS=0`, fresh prefix tier, core dumps on, watchdog beside flag-on boots, 2-sample cap, each harness from its own worktree. 8 boots.
+
+- **F8.**
+  - The model-free two-GPU exactness test (`cuda_cp_index_matches_the_unsharded_scan`) passes with and without `DS4_PREFILL_SAMPLED_TOPK=1 DS4_BATCH_TOPK=1`.
+  - The poison boot P8 is clean (1.78M checks). Hashes are identical. The boot log shows `context-parallel decode index active`, with 4 exchanges per step, 0 unavailable or fallbacks.
+  - One shard rebuild per source per request (each restore makes fresh rows): ~66.5 MB per 404k request.
+  - A/B/A: C1 220.0 / **219.2** / 219.7 tok/s, step 26.61 / **26.72** / 26.65 ms. C6 340.2 / **340.8** / 347.3, `forward_ms` 67.64 / **67.04** / 66.57. 25k 522.5 / 524.0 / 525.4.
+  - Fills ×1.02–1.03. The coding VRAM floor on GPU 1 is 220 against 514 / 556 MiB (the documented shard + link cost).
+  - Not promoted: the estimated −1.5 to −2.7 ms at C6 did not appear. Next, if revisited: an nsys capture with the flag on (is the owner scan on the critical path?), then stages 1b and 1c.
+- **F2b.**
+  - The poison boot P2 is clean (1.78M checks), on the no-wait path (route reads = layers, 0 waiting layers, 0 plan mismatches).
+  - Fills are fixed: ×0.98–1.04, against F2's ×1.6.
+  - A/B/A: C1 220.4 / **204.7** / 220.2 tok/s (−7.1 %), step 26.56 / **28.60** / 26.59 ms (+2.0 ms) at a 5.9 % fix-up share. C6 342.3 / **327.3** / 340.9 (−4.2 %). 25k 524.2 / 511.5 / 526.5 (−2.6 %). Hashes are identical.
+  - Rejected: the no-wait layer itself costs ~50 µs per layer at C1; fix-ups explain ≤ 0.6 ms of the 2 ms.
+- **Merges.** Both diffs are default-inert, and the controls reproduce r68c. They are merged into `main` default-off; the merged build passes the CPU suite (214 passed). Production is unchanged on `tp2-r68c-20261205`.
+- **Checks.** Xid 17 → 17, no core, no fatal line, watchdog silent. Production was restored after each session.
+
+[Report](reports/f8-f2b-20261206.md) · [Raw](results/agents/f8-f2b-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)
