@@ -401,6 +401,18 @@ unsafe extern "C" {
         peer_x: *mut *mut f32,
         peer_output: *mut *mut f32,
     ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn ds_moe_peer_stage_decode(
+        link: *mut c_void,
+        packed: *const f32,
+        count: usize,
+        x: *const f32,
+        nx: usize,
+        rows: usize,
+        peer_packed: *mut *mut f32,
+        peer_x: *mut *mut f32,
+        peer_output: *mut *mut f32,
+    ) -> i32;
     fn ds_moe_peer_collect(
         link: *mut c_void,
         peer_output: *const f32,
@@ -3933,85 +3945,120 @@ fn forward_resident<const E: usize, const K: usize>(
         Some(e) => e.packed,
         None => unsafe { primary_desc.add(layout.packed) as *mut f32 },
     };
-    let mut shared_out = if let Some(e) = &entry {
-        rt.borrow_dev(primary_id, e.shared, batch * HIDDEN)
-    } else {
-        cuda(unsafe {
-            ds_moe_route_topk(
-                logits.as_ptr(),
-                bias_dev,
-                batch as i32,
-                E as i32,
-                K as i32,
-                packed,
-            )
-        })?;
-        dispatch_sync(rt, "resident: router top-k")?;
-        rt.moe_cache
-            .device(primary_id)?
-            .router
-            .start_ptr(packed, batch * K * 2)?;
-        let t = crate::runtime::phase::start();
-        let shared_out = shared(rt, base, x, batch)?;
-        crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
-        dispatch_sync(rt, "resident: shared expert")?;
-        shared_out
-    };
-    // 2. Peer link: ready after the router kernels; the peer copies the routes
-    //    and the activation on its stream, then builds its descriptors.
-    let peer_work = if parallel {
-        Some(PeerWork::begin(rt.moe_cache.device(primary_id)?, peer_id)?)
-    } else {
-        None
-    };
+    // The MoE entry: router + top-k (and the read-back start), the shared
+    // expert, and the peer link with its route/x staging copies, in the order
+    // `moe_entry_plan` gives. Default: router, shared expert, staging.
+    // `DS4_EARLY_STAGING=1`: router, staging, shared expert (the shared
+    // expert reads x and writes only its own pooled output, so the staged
+    // bytes are the same), with the copies on the link's own peer stream
+    // (`ds_moe_peer_stage_decode`) so neither legacy stream waits for them.
+    // docs/early-staging-2026-12-06.md.
+    let staging = early_staging()?;
+    let mut shared_out = entry
+        .as_ref()
+        .map(|e| rt.borrow_dev(primary_id, e.shared, batch * HIDDEN));
+    let mut peer_work = None;
     let mut peer_desc = None;
-    if let Some(work) = &peer_work {
-        let mut peer_packed = ptr::null_mut();
-        rt.moe_cache.device(peer_id)?.prepare_peer(
-            work.0,
-            PeerStorage::Routes,
-            ptr::null(),
-            batch * K * 2,
-            0,
-        )?;
-        cuda(unsafe { ds_moe_peer_routes(work.0, packed, batch * K * 2, &mut peer_packed) })?;
-        rt.moe_cache.device(peer_id)?.prepare_peer(
-            work.0,
-            PeerStorage::Staging,
-            ptr::null(),
-            x.len(),
-            max_rows,
-        )?;
-        let mut buffers = PeerBuffers {
-            x: ptr::null_mut(),
-            output: ptr::null_mut(),
-            half: false,
-        };
-        cuda(unsafe {
-            ds_moe_peer_stage(
-                work.0,
-                x.as_ptr(),
-                x.len(),
-                max_rows,
-                &mut buffers.x,
-                &mut buffers.output,
-            )
-        })?;
-        cuda(unsafe { cudaSetDevice(peer_id) })?;
-        rt.moe_cache
-            .device(peer_id)?
-            .ensure_resident_scratch(max_rows)?;
-        let desc = rt
-            .moe_cache
-            .device(peer_id)?
-            .desc_storage(layout.total, primary_id);
-        cuda(unsafe { cudaSetDevice(primary_id) })?;
-        let desc = desc?;
-        let (jobs, rows, counts) = layout.pointers(desc);
-        let dest = layout.dest_ptr(desc);
-        peer_desc = Some((peer_packed, buffers, jobs, rows, counts, dest));
-        dispatch_sync(rt, "resident: peer routes and staging copies")?;
+    for &step in moe_entry_plan(staging, entry.is_some()) {
+        match step {
+            EntryStep::Router => {
+                cuda(unsafe {
+                    ds_moe_route_topk(
+                        logits.as_ptr(),
+                        bias_dev,
+                        batch as i32,
+                        E as i32,
+                        K as i32,
+                        packed,
+                    )
+                })?;
+                dispatch_sync(rt, "resident: router top-k")?;
+                rt.moe_cache
+                    .device(primary_id)?
+                    .router
+                    .start_ptr(packed, batch * K * 2)?;
+            }
+            EntryStep::Shared => {
+                let t = crate::runtime::phase::start();
+                shared_out = Some(shared(rt, base, x, batch)?);
+                crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
+                dispatch_sync(rt, "resident: shared expert")?;
+            }
+            // 2. Peer link: ready after the router kernels; the peer copies the
+            //    routes and the activation, then builds its descriptors.
+            EntryStep::Staging if parallel => {
+                let work = PeerWork::begin(rt.moe_cache.device(primary_id)?, peer_id)?;
+                let mut peer_packed = ptr::null_mut();
+                rt.moe_cache.device(peer_id)?.prepare_peer(
+                    work.0,
+                    PeerStorage::Routes,
+                    ptr::null(),
+                    batch * K * 2,
+                    0,
+                )?;
+                if staging != EarlyStaging::Stream {
+                    cuda(unsafe {
+                        ds_moe_peer_routes(work.0, packed, batch * K * 2, &mut peer_packed)
+                    })?;
+                }
+                rt.moe_cache.device(peer_id)?.prepare_peer(
+                    work.0,
+                    PeerStorage::Staging,
+                    ptr::null(),
+                    x.len(),
+                    max_rows,
+                )?;
+                let mut buffers = PeerBuffers {
+                    x: ptr::null_mut(),
+                    output: ptr::null_mut(),
+                    half: false,
+                };
+                if staging == EarlyStaging::Stream {
+                    cuda(unsafe {
+                        ds_moe_peer_stage_decode(
+                            work.0,
+                            packed,
+                            batch * K * 2,
+                            x.as_ptr(),
+                            x.len(),
+                            max_rows,
+                            &mut peer_packed,
+                            &mut buffers.x,
+                            &mut buffers.output,
+                        )
+                    })?;
+                } else {
+                    cuda(unsafe {
+                        ds_moe_peer_stage(
+                            work.0,
+                            x.as_ptr(),
+                            x.len(),
+                            max_rows,
+                            &mut buffers.x,
+                            &mut buffers.output,
+                        )
+                    })?;
+                }
+                cuda(unsafe { cudaSetDevice(peer_id) })?;
+                rt.moe_cache
+                    .device(peer_id)?
+                    .ensure_resident_scratch(max_rows)?;
+                let desc = rt
+                    .moe_cache
+                    .device(peer_id)?
+                    .desc_storage(layout.total, primary_id);
+                cuda(unsafe { cudaSetDevice(primary_id) })?;
+                let desc = desc?;
+                let (jobs, rows, counts) = layout.pointers(desc);
+                let dest = layout.dest_ptr(desc);
+                peer_work = Some(work);
+                peer_desc = Some((peer_packed, buffers, jobs, rows, counts, dest));
+                dispatch_sync(rt, "resident: peer routes and staging copies")?;
+            }
+            EntryStep::Staging => {}
+        }
     }
+    let mut shared_out = shared_out.context("shared expert output")?;
     let (jobs, rows, counts) = layout.pointers(primary_desc);
     let primary_dest = layout.dest_ptr(primary_desc);
     let build = |rt: &mut Runtime,
@@ -4553,6 +4600,61 @@ fn nowait_side_plan(
     let side: Vec<&Route> = routes.iter().filter(|r| owned(r.expert)).collect();
     let missing = side.iter().filter(|r| !resident(r.expert)).map(|r| **r).collect();
     (unique_experts(side), missing)
+}
+
+/// `DS4_EARLY_STAGING` (decode resident MoE entry, idle-ledger lever N1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlyStaging {
+    /// Unset or `0`: router, shared expert, then the staging copies on the
+    /// peer's legacy null stream (the historical order).
+    Off,
+    /// `1`: router, staging copies on the link's own non-blocking peer stream
+    /// (`ds_moe_peer_stage_decode`), then the shared expert. The copies on the
+    /// peer's legacy stream would also hold the owner's legacy stream, so the
+    /// shared expert would queue behind them: the order alone is not offered.
+    Stream,
+}
+
+fn parse_early_staging(value: Option<&str>) -> Option<EarlyStaging> {
+    match value {
+        None | Some("0") => Some(EarlyStaging::Off),
+        Some("1") => Some(EarlyStaging::Stream),
+        Some(_) => None,
+    }
+}
+
+fn early_staging() -> Result<EarlyStaging> {
+    static MODE: std::sync::OnceLock<Option<EarlyStaging>> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| {
+        let mode = parse_early_staging(std::env::var("DS4_EARLY_STAGING").ok().as_deref());
+        if mode == Some(EarlyStaging::Stream) {
+            eprintln!("decode MoE entry: route/x staging before the shared expert, on the link's stage stream (DS4_EARLY_STAGING=1)");
+        }
+        mode
+    });
+    mode.context("DS4_EARLY_STAGING must be 0 or 1")
+}
+
+/// One step of the resident decode MoE entry (`forward_resident`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryStep {
+    /// Router top-k into the persistent packed routes, then the read-back start.
+    Router,
+    /// The shared expert (reads x, writes a fresh pooled output).
+    Shared,
+    /// Peer link and the route + x staging copies (no-op without a peer).
+    Staging,
+}
+
+/// The MoE entry issue order. A decode graph segment (`graph_entry`) already
+/// ran the router and the shared expert, so only the staging is left.
+fn moe_entry_plan(staging: EarlyStaging, graph_entry: bool) -> &'static [EntryStep] {
+    use EntryStep::*;
+    match (graph_entry, staging) {
+        (true, _) => &[Staging],
+        (false, EarlyStaging::Off) => &[Router, Shared, Staging],
+        (false, EarlyStaging::Stream) => &[Router, Staging, Shared],
+    }
 }
 
 /// `DS4_RESIDENT_NOWAIT=1`: decode layers launch their expert kernels from
@@ -7389,6 +7491,172 @@ mod tests {
         // Enough after the scratch trim: nothing else runs.
         let (s, _) = pressure(FakePressure { scratch: 100, arena: 7, slots: 3, slot_bytes: 1, ..Default::default() }, 50);
         assert_eq!(s.log, ["scratch"]);
+    }
+
+    #[test]
+    fn early_staging_parses_its_values_and_rejects_others() {
+        assert_eq!(parse_early_staging(None), Some(EarlyStaging::Off));
+        assert_eq!(parse_early_staging(Some("0")), Some(EarlyStaging::Off));
+        assert_eq!(parse_early_staging(Some("1")), Some(EarlyStaging::Stream));
+        for bad in ["", "on", "true", "2", " 1"] {
+            assert_eq!(parse_early_staging(Some(bad)), None, "{bad:?}");
+        }
+    }
+
+    /// N1 issue order: the default keeps router, shared expert, staging; the
+    /// flag moves the staging between the router and the shared expert. Every
+    /// plan runs each step once and never stages before the router (the
+    /// copies read its packed routes); a graph segment has already routed.
+    #[test]
+    fn early_staging_moves_only_the_staging_ahead_of_the_shared_expert() {
+        use EntryStep::*;
+        assert_eq!(moe_entry_plan(EarlyStaging::Off, false), [Router, Shared, Staging]);
+        assert_eq!(moe_entry_plan(EarlyStaging::Stream, false), [Router, Staging, Shared]);
+        for mode in [EarlyStaging::Off, EarlyStaging::Stream] {
+            assert_eq!(moe_entry_plan(mode, true), [Staging]);
+            let plan = moe_entry_plan(mode, false);
+            for step in [Router, Shared, Staging] {
+                assert_eq!(plan.iter().filter(|&&s| s == step).count(), 1, "{mode:?} {step:?}");
+            }
+            let at = |step| plan.iter().position(|&s| s == step).unwrap();
+            assert!(at(Router) < at(Staging) && at(Router) < at(Shared), "{mode:?}");
+        }
+    }
+
+    /// `DS4_EARLY_STAGING=1` identity on the hardware: the stage-stream copies
+    /// (`ds_moe_peer_stage_decode`) land exactly the bytes of the legacy
+    /// `ds_moe_peer_routes` + `ds_moe_peer_stage` pair, at the same peer
+    /// addresses. Each round writes the sources with an async device copy on
+    /// the owner's legacy stream right before staging (the copies must wait
+    /// for it) and poisons the peer destinations first. Run (GPU agent):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_early_staging_copies_match_legacy -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires two peer-capable CUDA devices"]
+    fn cuda_early_staging_copies_match_legacy() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemcpyAsync(
+                dst: *mut c_void,
+                src: *const c_void,
+                bytes: usize,
+                kind: i32,
+                stream: *mut c_void,
+            ) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const D2D: i32 = 3;
+        let (owner, peer) = (0, 1);
+        let (batch, k) = (6usize, TOP_K);
+        let count = batch * k * 2;
+        let nx = batch * HIDDEN;
+        let max_rows = batch * k;
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut owned: Vec<(i32, *mut c_void)> = Vec::new();
+        let mut link: *mut c_void = ptr::null_mut();
+        let result = (|| -> Result<()> {
+            cuda(unsafe { cudaSetDevice(owner) })?;
+            let mut alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                owned.push((owner, p));
+                Ok(p)
+            };
+            let src_packed = alloc(count * 4)?;
+            let src_x = alloc(nx * 4)?;
+            let fresh_packed = alloc(count * 4)?;
+            let fresh_x = alloc(nx * 4)?;
+            cuda(unsafe { ds_moe_peer_begin(&mut link, owner, peer) })?;
+            let mut bytes = 0usize;
+            cuda(unsafe {
+                ds_moe_peer_prepare(link, PeerStorage::Routes, ptr::null(), count, 0, &mut bytes)
+            })?;
+            cuda(unsafe {
+                ds_moe_peer_prepare(link, PeerStorage::Staging, ptr::null(), nx, max_rows, &mut bytes)
+            })?;
+            cuda(unsafe { ds_moe_peer_end(link) })?;
+            let mut first: Option<(*mut f32, *mut f32, *mut f32)> = None;
+            for round in 0..4 {
+                for stream in [false, true] {
+                    let packed: Vec<u32> = (0..count).map(|_| next() as u32).collect();
+                    let xs: Vec<u32> = (0..nx).map(|_| next() as u32).collect();
+                    cuda(unsafe { cudaSetDevice(owner) })?;
+                    cuda(unsafe { cudaMemcpy(fresh_packed, packed.as_ptr().cast(), count * 4, H2D) })?;
+                    cuda(unsafe { cudaMemcpy(fresh_x, xs.as_ptr().cast(), nx * 4, H2D) })?;
+                    cuda(unsafe { cudaMemset(src_packed, 0, count * 4) })?;
+                    cuda(unsafe { cudaMemset(src_x, 0, nx * 4) })?;
+                    if let Some((routes, x, _)) = first {
+                        cuda(unsafe { cudaSetDevice(peer) })?;
+                        cuda(unsafe { cudaMemset(routes.cast(), 0xff, count * 4) })?;
+                        cuda(unsafe { cudaMemset(x.cast(), 0xff, nx * 4) })?;
+                        cuda(unsafe { cudaDeviceSynchronize() })?;
+                        cuda(unsafe { cudaSetDevice(owner) })?;
+                    }
+                    // The producers: async on the owner's legacy stream.
+                    cuda(unsafe { cudaMemcpyAsync(src_packed, fresh_packed, count * 4, D2D, ptr::null_mut()) })?;
+                    cuda(unsafe { cudaMemcpyAsync(src_x, fresh_x, nx * 4, D2D, ptr::null_mut()) })?;
+                    cuda(unsafe { ds_moe_peer_begin(&mut link, owner, peer) })?;
+                    let (mut routes, mut x, mut output) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                    if stream {
+                        cuda(unsafe {
+                            ds_moe_peer_stage_decode(
+                                link,
+                                src_packed.cast(),
+                                count,
+                                src_x.cast(),
+                                nx,
+                                max_rows,
+                                &mut routes,
+                                &mut x,
+                                &mut output,
+                            )
+                        })?;
+                    } else {
+                        cuda(unsafe { ds_moe_peer_routes(link, src_packed.cast(), count, &mut routes) })?;
+                        cuda(unsafe {
+                            ds_moe_peer_stage(link, src_x.cast(), nx, max_rows, &mut x, &mut output)
+                        })?;
+                    }
+                    cuda(unsafe { ds_moe_peer_end(link) })?;
+                    match first {
+                        None => first = Some((routes, x, output)),
+                        Some(expected) => ensure!(expected == (routes, x, output), "peer addresses moved"),
+                    }
+                    let mut got_packed = vec![0u32; count];
+                    let mut got_x = vec![0u32; nx];
+                    cuda(unsafe { cudaSetDevice(peer) })?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    cuda(unsafe { cudaMemcpy(got_packed.as_mut_ptr().cast(), routes.cast(), count * 4, D2H) })?;
+                    cuda(unsafe { cudaMemcpy(got_x.as_mut_ptr().cast(), x.cast(), nx * 4, D2H) })?;
+                    cuda(unsafe { cudaSetDevice(owner) })?;
+                    ensure!(got_packed == packed, "round {round} stream {stream}: routes differ");
+                    ensure!(got_x == xs, "round {round} stream {stream}: x differs");
+                }
+            }
+            Ok(())
+        })();
+        for (device, p) in owned {
+            unsafe {
+                cudaSetDevice(device);
+                cudaFree(p);
+            }
+        }
+        if !link.is_null() {
+            unsafe { ds_moe_peer_free(link) };
+        }
+        unsafe { cudaSetDevice(owner) };
+        result
     }
 
     #[test]
