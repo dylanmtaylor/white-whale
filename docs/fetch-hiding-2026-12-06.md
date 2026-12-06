@@ -1,5 +1,7 @@
 # R4-7: lossless fetch hiding (`DS4_FETCH_SPLIT=1`, design and implementation, 2026-12-06)
 
+> **Result 2026-12-06 (r69): passed every gate and promoted** (`DS4_FETCH_SPLIT=1` live on `tp2-r69-20261206`, with `DS4_EARLY_STAGING=1`). GPU identity test bit-identical with `DS4_FAST_BUILD=1` and `0`; the no-join control differs on every fetched case. Alone: C6 404k `forward_ms` 66.4 → 61.3 ms, C1 +0.9 %, 25k +1.0 %, outputs identical, `joins == late_launches`, poison boot clean. nsys: copy-engine-only idle on GPU 2 6.0 → 0.9 ms per C6 step, fetches on the critical path 6.4 → 1.5 ms. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
+
 This is item R4-7 of the [round-4 design](vllm-gap-round4-2026-12-06.md). The round-4 doc called the flag `DS4_LATE_MISS_LAUNCH`; the implemented flag is `DS4_FETCH_SPLIT`.
 
 The work was done on the CPU only. The code builds and the CPU suite passes (224 passed, 0 failed, 67 ignored). Nothing has run on a GPU yet. Branch: `experiment/fetch-hiding`, based on `main` plus `docs/round4-design`.

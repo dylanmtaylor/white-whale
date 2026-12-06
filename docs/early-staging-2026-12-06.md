@@ -1,5 +1,7 @@
 # Early route/x staging before the shared expert (`DS4_EARLY_STAGING=1`, lever N1, 2026-12-06)
 
+> **Result 2026-12-06 (r69): passed every gate and promoted** (`DS4_EARLY_STAGING=1` live on `tp2-r69-20261206`, with `DS4_FETCH_SPLIT=1`). Alone: C1 404k +4.7 % (step 27.85 → 26.60 ms), C6 `forward_ms` −1.4 ms, 25k +3.1 %, outputs identical, poison boot clean. nsys: copies end 33 / 22 µs after the top-k (C6 / C1), the owner build's implicit binding is gone, doubt 1 not confirmed (shared expert end +0.5 µs). [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
+
 CPU-only implementation of lever **N1** from the [idle attribution](idle-attribution-2026-12-06.md) (§6 C1 item 3, §8 N1). No GPU, container or harness was touched. Branch `experiment/early-staging` (on `main` + `docs/idle-attribution`). Default off; with the flag unset or `0` the decode MoE entry issues exactly the calls it issued before, in the same order.
 
 ## 1. What the ledger found

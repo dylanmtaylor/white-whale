@@ -297,6 +297,8 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 
 ### R4-7: fetch hiding: resident experts first, fetched experts in a late launch
 
+**Status 2026-12-06: implemented as `DS4_FETCH_SPLIT=1` and promoted (r69, image `tp2-r69-20261206`), together with the idle-ledger lever N1 (`DS4_EARLY_STAGING=1`).** Alone, fetch split took C6 404k `forward_ms` 66.4 → 61.3 ms (estimate −3.0) and C1 +0.9 %; N1 alone C1 +4.7 % and C6 −1.4 ms; both C6 −6.1 ms, C1 +6.1 %, 25k +3.8 %, outputs identical. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
+
 - **Mechanism.**
   - Today `forward_resident` acquires all routed experts on the host (a miss uploads H2D or copies P2P from the other GPU's pinned copy), builds descriptors and launches one fused expert pass per device.
   - That launch waits for every fetch on its stream, so the GPUs sit idle with the copy engine busy: 5.59 ms per C6 step both-idle, 1.30 at C1, plus 1.15 ms of owner idle behind peer P2P fetches. There are 31.9 fetches per C6 step at ~232 µs each.

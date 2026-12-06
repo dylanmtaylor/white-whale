@@ -1,0 +1,29 @@
+=== fs-fast1 2026-12-06T13:45:50-08:00
+=== fs-fast1 rc=0 2026-12-06T13:45:50-08:00
+test moe::tests::cuda_fetch_split_matches_single_pass ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.44s
+=== fs-fast0 2026-12-06T13:45:50-08:00
+=== fs-fast0 rc=0 2026-12-06T13:45:51-08:00
+test moe::tests::cuda_fetch_split_matches_single_pass ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.30s
+=== fs-nojoin 2026-12-06T13:45:51-08:00
+=== fs-nojoin rc=0 2026-12-06T13:45:51-08:00
+test moe::tests::cuda_fetch_split_matches_single_pass ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.29s
+=== es 2026-12-06T13:45:51-08:00
+=== es rc=0 2026-12-06T13:45:52-08:00
+test moe::tests::cuda_early_staging_copies_match_legacy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.42s
+=== tp-a 2026-12-06T13:45:52-08:00
+=== tp-a rc=0 2026-12-06T13:45:52-08:00
+test runtime::tests::cuda_tp_wo_a_halves_match_full_matrix ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.41s
+=== tp-b 2026-12-06T13:45:52-08:00
+=== tp-b rc=0 2026-12-06T13:45:53-08:00
+test attention::tests::cuda_tp_head_split_attention_matches_single_gpu ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.77s
+=== tp-c 2026-12-06T13:45:53-08:00
+=== tp-c rc=0 2026-12-06T13:45:57-08:00
+test runtime::parallel_dense::tests::cuda_tp_wo_b_halves_match_gathered_projection ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 2.94s
+ALL-DONE
