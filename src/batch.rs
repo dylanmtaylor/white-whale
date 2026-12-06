@@ -735,6 +735,26 @@ impl Model {
         let t = crate::runtime::phase::start();
         let mut h = residual::embed(&mut self.rt, ids)?;
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
+        // `DS4_DECODE_GRAPH=1`: resident decode steps keep h and mix in the
+        // fixed decode-graph arena so the per-layer FFN-entry segment can
+        // replay (see `decode_graph`).
+        let graph_bucket = if crate::decode_graph::enabled() {
+            let eligible = !self.rt.target_prefill
+                && !skip_decoder
+                && !bounded
+                && engram_rows.is_none()
+                && !residual::h_bf16(&self.rt)
+                && (self.rt.verification || rows == 1)
+                && moe::decode_graph_eligible(&mut self.rt)?;
+            crate::decode_graph::plan_step(rows, eligible)
+        } else {
+            None
+        };
+        if let Some(bucket) = graph_bucket {
+            use crate::decode_graph::{adopt, Part};
+            h = adopt(&mut self.rt, h, Part::H, rows, bucket)?;
+            mix = adopt(&mut self.rt, mix, Part::Mix, rows, bucket)?;
+        }
         crate::runtime::phase::add(crate::runtime::phase::EMBED, t);
         let mut gathered: Option<EngramRows> = None;
         // Fused residual path: the previous layer's expand already prepared
@@ -755,6 +775,11 @@ impl Model {
                 self.rt.layer(layer)?;
                 h = self.rt.move_activation_bf16(h)?;
                 mix = self.rt.move_activation(mix)?;
+                if let Some(bucket) = graph_bucket {
+                    use crate::decode_graph::{adopt, Part};
+                    h = adopt(&mut self.rt, h, Part::H, rows, bucket)?;
+                    mix = adopt(&mut self.rt, mix, Part::Mix, rows, bucket)?;
+                }
                 self.rt.debug_sync("layer-20 activation move")?;
                 crate::runtime::phase::add(crate::runtime::phase::MOVE20, t);
             }
@@ -826,7 +851,20 @@ impl Model {
             }
             let t = crate::runtime::phase::start();
             let mut fused_ffn = None;
-            if fuse {
+            if let Some(bucket) = graph_bucket {
+                // Expand, FFN prepare, router and shared expert: replayed or
+                // run eagerly over the bucket rows; MoE picks up the results.
+                drop(x);
+                fused_ffn = Some(crate::decode_graph::ffn_entry(
+                    &mut self.rt,
+                    layer,
+                    &mut h,
+                    y,
+                    &mut mix,
+                    rows,
+                    bucket,
+                )?);
+            } else if fuse {
                 fused_ffn = Some(residual::expand_prepare(
                     &mut self.rt,
                     &stem,
@@ -836,10 +874,11 @@ impl Model {
                     &mut mix,
                     rows,
                 )?);
+                drop((x, y));
             } else {
                 residual::expand(&self.rt, &mut h, &y, &mix, rows)?;
+                drop((x, y));
             }
-            drop((x, y));
             crate::runtime::phase::add(crate::runtime::phase::EXPAND, t);
             let t = crate::runtime::phase::start();
             if engram_rows.is_none() && matches!(layer, 0 | 13) {

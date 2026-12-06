@@ -1320,6 +1320,7 @@ extern "C" int ds_moe_route_topk(const float *logits, const float *bias, int bat
 
 // Queue the small router read before launching the shared expert branch. The
 // host then waits just for these logits and ranks them during the shared GEMMs.
+extern "C" int ds_dg_capturing();
 extern "C" int ds_moe_router_start(float **host, size_t *capacity, cudaEvent_t *ready,
                                    const float *logits, size_t count) {
     if (!*ready) CHECK(cudaEventCreateWithFlags(ready, cudaEventDisableTiming));
@@ -1334,7 +1335,12 @@ extern "C" int ds_moe_router_start(float **host, size_t *capacity, cudaEvent_t *
         *capacity = count;
     }
     CHECK(cudaMemcpyAsync(*host, logits, count * sizeof(float), cudaMemcpyDeviceToHost, ds_stream()));
-    CHECK(cudaEventRecord(*ready, ds_stream()));
+    // Inside a decode graph capture the host later waits on this event after
+    // the replay: it must be a real event-record node, not a capture event.
+    if (ds_dg_capturing())
+        CHECK(cudaEventRecordWithFlags(*ready, ds_stream(), cudaEventRecordExternal));
+    else
+        CHECK(cudaEventRecord(*ready, ds_stream()));
     return 0;
 }
 extern "C" int ds_moe_router_wait(cudaEvent_t ready) { return int(cudaEventSynchronize(ready)); }
