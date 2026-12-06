@@ -399,6 +399,16 @@ extern "C" int ds_tp_project_halves(Link *l, Context *home_ctx, Context *peer_ct
   return result;
 }
 
+extern "C" int ds_dg_capturing();
+// Inside a decode-graph recording (native/decode_graph.cu) the decode
+// projection's cross-device copies are recorded as UVA memcpy nodes; outside
+// one they are the usual peer copies (same bytes either way).
+static cudaError_t tp_peer_copy(void *dst, int dst_dev, const void *src, int src_dev, size_t bytes,
+                                cudaStream_t stream) {
+  if (ds_dg_capturing()) return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
+  return cudaMemcpyPeerAsync(dst, dst_dev, src, src_dev, bytes, stream);
+}
+
 extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
                             const void *w_home, const void *w_peer,
                             const float *x, float *out, float *parts_home,
@@ -420,9 +430,9 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
     TRY(cudaSetDevice(peer));
     TRY(cudaStreamWaitEvent(l->peer.transfer, l->owner.done));
     if (packed)
-      TRY(cudaMemcpyPeerAsync(peer_wire,peer,home_wire,home,x_bytes/2,l->peer.transfer));
+      TRY(tp_peer_copy(peer_wire,peer,home_wire,home,x_bytes/2,l->peer.transfer));
     else
-      TRY(cudaMemcpyPeerAsync(x_peer,peer,x,home,x_bytes,l->peer.transfer));
+      TRY(tp_peer_copy(x_peer,peer,x,home,x_bytes,l->peer.transfer));
     TRY(cudaEventRecord(l->input_ready, l->peer.transfer));
     TRY(cudaStreamWaitEvent(ds_stream(), l->input_ready));
     if (packed) {
@@ -440,9 +450,9 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
     TRY(cudaSetDevice(home));
     TRY(cudaStreamWaitEvent(l->owner.transfer, l->peer.done));
     if (packed_output)
-      TRY(cudaMemcpyPeerAsync(parts_home+n,home,peer_wire,peer,size_t(n)*2,l->owner.transfer));
+      TRY(tp_peer_copy(parts_home+n,home,peer_wire,peer,size_t(n)*2,l->owner.transfer));
     else
-      TRY(cudaMemcpyPeerAsync(parts_home+n,home,out_peer,peer,size_t(n)*4,l->owner.transfer));
+      TRY(tp_peer_copy(parts_home+n,home,out_peer,peer,size_t(n)*4,l->owner.transfer));
     TRY(cudaEventRecord(l->output_ready, l->owner.transfer));
     if (ds_project(home_ctx, w_home, x, parts_home, half, cols, batch, 1,
                    mode, round_output, prefill, mx_tiles, rows)) return -1;

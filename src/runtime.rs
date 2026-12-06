@@ -1533,6 +1533,15 @@ impl Runtime {
     fn mkey(&self, name: &str) -> String {
         format!("{name}@{}", self.device)
     }
+    /// Whether tensor-parallel dense projections are set up (decode graphs
+    /// with such projections record and replay across both devices).
+    pub(crate) fn tensor_parallel(&self) -> bool {
+        self.parallel.is_some()
+    }
+    /// See `parallel_dense::staging_epoch`.
+    pub(crate) fn tp_staging_epoch() -> u64 {
+        parallel_dense::staging_epoch()
+    }
     pub fn peer_device(&self) -> i32 {
         self.devices[usize::from(self.device == self.devices[0])]
     }
@@ -3045,6 +3054,8 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            graph_cursor: None,
+            decode_graphs: Default::default(),
         }
     }
 }

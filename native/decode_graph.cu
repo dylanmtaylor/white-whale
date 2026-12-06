@@ -35,6 +35,7 @@ namespace {
 struct CaptureState {
     cudaStream_t stream[16] = {};
     int device = -1;
+    int peer = -1;
 };
 thread_local CaptureState capture_state;
 bool strict() {
@@ -61,31 +62,59 @@ bool capture_error(cudaError_t e) {
         return false;
     }
 }
+
+// The recording stream of `device` for this thread (created on first use).
+cudaError_t capture_stream(int device, cudaStream_t *out) {
+    cudaStream_t &stream = capture_state.stream[device];
+    if (!stream) {
+        auto rc = cudaStreamCreateWithFlags(&stream, strict() ? cudaStreamDefault : cudaStreamNonBlocking);
+        if (rc != cudaSuccess) {
+            stream = nullptr;
+            return rc;
+        }
+    }
+    *out = stream;
+    return cudaSuccess;
 }
+} // namespace
 
 // Begin recording on `device` for this thread. On success every
 // `ds_stream()` call on this thread for `device` returns the capture stream
-// until ds_dg_capture_end.
-extern "C" int ds_dg_capture_begin(int device) {
-    if (device < 0 || device >= 16 || capture_state.device >= 0) return int(cudaErrorInvalidValue);
+// until ds_dg_capture_end. With `peer` >= 0 (`DS4_DECODE_GRAPH=2`: segments
+// with tensor-parallel projections), `ds_stream()` on the peer returns a
+// second private stream of that device. It is not capturing by itself: it
+// joins the recording through the projection's own event waits (fork) and
+// must be joined back the same way (the projection's owner waits on the
+// peer's done event), or the end of the capture fails with
+// cudaErrorStreamCaptureUnjoined and the segment runs eagerly. Strict mode
+// makes it a blocking stream too, so a peer-device launch that bypasses
+// `ds_stream()` fails the recording.
+extern "C" int ds_dg_capture_begin_peer(int device, int peer) {
+    if (device < 0 || device >= 16 || capture_state.device >= 0 || peer >= 16 || peer == device)
+        return int(cudaErrorInvalidValue);
     int current = -1;
     auto rc = cudaGetDevice(&current);
     if (rc != cudaSuccess) return int(rc);
     if (current != device) return int(cudaErrorInvalidDevice);
-    cudaStream_t &stream = capture_state.stream[device];
-    if (!stream) {
-        rc = cudaStreamCreateWithFlags(&stream, strict() ? cudaStreamDefault : cudaStreamNonBlocking);
-        if (rc != cudaSuccess) {
-            stream = nullptr;
-            return int(rc);
-        }
+    cudaStream_t stream = nullptr, peer_stream = nullptr;
+    if (peer >= 0) {
+        rc = cudaSetDevice(peer);
+        if (rc == cudaSuccess) rc = capture_stream(peer, &peer_stream);
+        auto back = cudaSetDevice(device);
+        if (rc == cudaSuccess) rc = back;
+        if (rc != cudaSuccess) return int(rc);
     }
+    rc = capture_stream(device, &stream);
+    if (rc != cudaSuccess) return int(rc);
     rc = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (rc != cudaSuccess) return int(rc);
     ds_capture_streams[device] = stream;
+    if (peer >= 0) ds_capture_streams[peer] = peer_stream;
     capture_state.device = device;
+    capture_state.peer = peer;
     return 0;
 }
+extern "C" int ds_dg_capture_begin(int device) { return ds_dg_capture_begin_peer(device, -1); }
 
 // End the recording started by ds_dg_capture_begin. Always restores the
 // legacy stream. With `instantiate` set and a valid capture, *exec receives
@@ -98,7 +127,9 @@ extern "C" int ds_dg_capture_end(int instantiate, void **exec, size_t *nodes) {
     if (device < 0) return int(cudaErrorInvalidValue);
     cudaStream_t stream = capture_state.stream[device];
     ds_capture_streams[device] = nullptr;
+    if (capture_state.peer >= 0) ds_capture_streams[capture_state.peer] = nullptr;
     capture_state.device = -1;
+    capture_state.peer = -1;
     cudaGraph_t graph = nullptr;
     auto rc = cudaStreamEndCapture(stream, &graph);
     // A capture-time failure (prohibited call, invalidated sequence) is not
@@ -125,12 +156,51 @@ extern "C" int ds_dg_launch(void *exec) {
     return int(cudaGraphLaunch(static_cast<cudaGraphExec_t>(exec), ds_stream()));
 }
 
+// Replay a graph that also has nodes on `peer` (tensor-parallel
+// projections). The graph's peer nodes are ordered only after its own owner
+// nodes, so fence it against eager work on both devices as one stream would
+// be: the owner's legacy stream first waits for everything queued on the
+// peer's legacy stream, and afterwards the peer's legacy stream waits for the
+// replay (whose last node runs on the owner after joining every peer node).
+extern "C" int ds_dg_launch_peer(void *exec, int peer) {
+    if (!exec || peer < 0 || peer >= 16) return int(cudaErrorInvalidValue);
+    static thread_local cudaEvent_t before[16] = {}, after[16] = {};
+    int owner = -1;
+    auto rc = cudaGetDevice(&owner);
+    if (rc != cudaSuccess) return int(rc);
+    if (owner < 0 || owner >= 16 || owner == peer) return int(cudaErrorInvalidDevice);
+    if (!before[peer]) {
+        rc = cudaSetDevice(peer);
+        if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&before[peer], cudaEventDisableTiming);
+        cudaSetDevice(owner);
+        if (rc != cudaSuccess) { before[peer] = nullptr; return int(rc); }
+    }
+    if (!after[owner]) {
+        rc = cudaEventCreateWithFlags(&after[owner], cudaEventDisableTiming);
+        if (rc != cudaSuccess) { after[owner] = nullptr; return int(rc); }
+    }
+    rc = cudaSetDevice(peer);
+    if (rc == cudaSuccess) rc = cudaEventRecord(before[peer], ds_stream());
+    auto back = cudaSetDevice(owner);
+    if (rc == cudaSuccess) rc = back;
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(ds_stream(), before[peer], 0);
+    if (rc == cudaSuccess) rc = cudaGraphLaunch(static_cast<cudaGraphExec_t>(exec), ds_stream());
+    if (rc == cudaSuccess) rc = cudaEventRecord(after[owner], ds_stream());
+    if (rc != cudaSuccess) return int(rc);
+    rc = cudaSetDevice(peer);
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(ds_stream(), after[owner], 0);
+    back = cudaSetDevice(owner);
+    return int(rc == cudaSuccess ? back : rc);
+}
+
 extern "C" void ds_dg_destroy(int device, void *exec) {
     if (!exec) return;
     int old = -1;
     if (cudaGetDevice(&old) != cudaSuccess) return;
     if (device >= 0) cudaSetDevice(device);
-    // A replay may still be queued; the executable must outlive it.
+    // A replay may still be queued; the executable must outlive it (a
+    // multi-device replay is launched into this device's legacy stream and
+    // its peer nodes finish before its last node there).
     cudaStreamSynchronize(nullptr);
     cudaGraphExecDestroy(static_cast<cudaGraphExec_t>(exec));
     if (old >= 0) cudaSetDevice(old);
