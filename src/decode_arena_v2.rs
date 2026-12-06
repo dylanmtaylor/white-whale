@@ -126,6 +126,12 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // the selection returns; the peer writes only link-owned buffers.
     // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
     ("DS4_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
+    // docs/fetch-hiding-2026-12-06.md: the split resident layer allocates no
+    // arena buffer; both expert passes, the views and the builds run on the
+    // owner's (or the peer's) legacy stream like the single pass, and the
+    // fetch stream reads only pinned cold copies and writes expert slots.
+    // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
+    ("DS4_FETCH_SPLIT", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -944,6 +950,29 @@ mod tests {
             let (off, reason) = effective(c, env(&[("DS4_CP_INDEX", value)]));
             assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_CP_INDEX")), "{value}");
         }
+    }
+
+    #[test]
+    fn fetch_split_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        let production = [
+            ("DS4_ASYNC_TRANSIENTS", "0"),
+            ("DS4_EXPERT_STAGED", "1"),
+            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
+            ("DS4_DECODE_ARENA_POISON", "1"),
+        ];
+        for value in ["1", "0", ""] {
+            let mut flags = production.to_vec();
+            flags.push(("DS4_FETCH_SPLIT", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_FETCH_SPLIT={value:?}");
+        }
+        let (off, reason) = effective(c, env(&[("DS4_FETCH_SPLIT", "yes")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_FETCH_SPLIT")));
     }
 
     #[test]
