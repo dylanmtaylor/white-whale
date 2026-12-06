@@ -1,0 +1,1222 @@
+//! `DS4_DECODE_ARENA=2`: a per-device bump arena for decode-step transients
+//! that only the owner device's main (legacy) stream touches, reused with no
+//! event fence (design: `docs/decode-arena-v2-2026-12-05.md`).
+//!
+//! The arena owns a few large chunks per device, allocated once through the
+//! plain-scratch path (so they are ordinary used VRAM to the expert cache and
+//! never reclaimable). They are freed only by the allocation-recovery last
+//! resort, or replaced by one larger chunk at a step reset when no chunk had
+//! a contiguous range for a request (consolidation; the largest chunk only
+//! grows). Requests are bump-allocated as 256-byte-aligned slices with a
+//! 256-byte tail pad. A dropped
+//! slice is free at once: every use of it was enqueued on the owner device's
+//! legacy stream before the drop, and every use of the next slice handed out
+//! over the same bytes is enqueued on that stream after it, so stream order
+//! alone orders the old reads before the new writes. Freed ranges coalesce;
+//! a range that reaches a chunk's bump pointer lowers it. At the start of each
+//! decode step every chunk with no live slice is reset to empty, so shape
+//! changes from step to step never fragment it. A slice still live at the reset
+//! (a buffer that outlived its step) keeps its range occupied and is counted;
+//! it is never handed out twice.
+//!
+//! Which buffers may come from here is decided by the caller (`Runtime`):
+//! anything a side stream, the peer GPU or its copy engine reads after the
+//! issuing call returns, and anything kept across steps, takes the pooled
+//! path. Over the cap (`DS4_DECODE_ARENA_MIB`, default 256 per device) or
+//! above the slice limit (`DS4_DECODE_ARENA_MAX_SLICE_MIB`, default 64) a
+//! request also takes the pooled path and is counted.
+use super::Allocation;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::thread::ThreadId;
+
+/// Slice alignment and granularity in bytes.
+pub(super) const ALIGN: usize = 256;
+/// Unused bytes after every slice. A `cudaMalloc`'d buffer normally has slack
+/// after `len` (allocation granularity, oversized pool hits), so a kernel's
+/// small tail overrun is harmless there; packed slices keep that property for
+/// overruns up to this many bytes instead of writing into the next slice.
+const TAIL_PAD: usize = 256;
+const DEFAULT_MIB: usize = 256;
+/// Default `DS4_DECODE_ARENA_MAX_SLICE_MIB`: above the 46–48 MiB indexer
+/// workspace (48 per 404k step), below the 25k step logits (~150 MiB, one per
+/// step) and the warm-up's wide verifications.
+const DEFAULT_MAX_SLICE_MIB: usize = 64;
+/// Smallest chunk; a new chunk is at least the bytes the arena already owns
+/// (so the chunk count stays logarithmic) and at most what the cap leaves.
+const MIN_CHUNK: usize = 64 << 20;
+const CHUNK_GRANULE: usize = 2 << 20;
+const DEVICES: usize = 16;
+const SURVIVOR_LOGS: u64 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Config {
+    /// Hard cap in bytes per device.
+    pub(super) limit: usize,
+    /// Larger requests take the pooled path: they are few per step (step
+    /// logits, warm-up shapes) but would pin the arena at its cap.
+    pub(super) max_slice: usize,
+}
+
+/// Parse `DS4_DECODE_ARENA`, `DS4_DECODE_ARENA_MIB` and
+/// `DS4_DECODE_ARENA_MAX_SLICE_MIB`: `Ok(Some)` only for
+/// `DS4_DECODE_ARENA=2`. `0`, `1` and unset are not this arena (`1` is v1,
+/// parsed by `decode_arena::config`); anything else is rejected there.
+pub(super) fn config(
+    flag: Result<String, std::env::VarError>,
+    mib: Result<String, std::env::VarError>,
+    max_slice_mib: Result<String, std::env::VarError>,
+) -> anyhow::Result<Option<Config>> {
+    use anyhow::Context;
+    use std::env::VarError::NotPresent;
+    if flag.as_deref() != Ok("2") {
+        return Ok(None);
+    }
+    let mib = match mib {
+        Ok(raw) => raw.parse::<usize>().context("DS4_DECODE_ARENA_MIB must be a positive integer")?,
+        Err(NotPresent) => DEFAULT_MIB,
+        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_MIB"),
+    };
+    anyhow::ensure!(mib > 0, "DS4_DECODE_ARENA_MIB must be a positive integer");
+    let limit = mib.checked_mul(1 << 20).context("DS4_DECODE_ARENA_MIB overflows bytes")?;
+    let max_slice = match max_slice_mib {
+        Ok(raw) => raw.parse::<usize>().context("DS4_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer")?,
+        Err(NotPresent) => DEFAULT_MAX_SLICE_MIB,
+        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_MAX_SLICE_MIB"),
+    };
+    anyhow::ensure!(max_slice > 0, "DS4_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer");
+    let max_slice = max_slice.checked_mul(1 << 20).context("DS4_DECODE_ARENA_MAX_SLICE_MIB overflows bytes")?;
+    Ok(Some(Config { limit, max_slice }))
+}
+
+/// The audited value of a decode flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Audited {
+    /// Unset, empty or `0`.
+    Off,
+    /// Unset or `1` (the flag defaults on).
+    On,
+}
+
+/// Allow-list: v2 runs only when every flag the per-site audit depends on has
+/// its audited value (design note, "Eligibility"). Anything else, including
+/// values the engine itself would read as off, refuses v2 for the process.
+pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
+    ("DS4_ASYNC_TRANSIENTS", Audited::Off, "transients retire through their own CUDA pool"),
+    ("DS4_DECODE_TP", Audited::Off, "the peer reads owner attention buffers on its own stream"),
+    ("DS4_DECODE_PEER_MOVE", Audited::Off, "the layer handoff copy reads the source on the peer's stream after return"),
+    ("DS4_DECODE_PIPELINE", Audited::Off, "pipelined decode is not audited"),
+    ("DS4_MOE_CUDA_GRAPH", Audited::Off, "MoE replays on a non-blocking stream with pointer-keyed graphs"),
+    ("DS4_CPU_EXPERTS", Audited::Off, "host threads and side streams read the MoE input"),
+    ("DS4_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
+    ("DS4_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
+    ("DS4_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
+    ("DS4_RESIDENT_NOWAIT", Audited::Off, "the resident MoE skips its peer join"),
+    ("DS4_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
+    ("DS4_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
+    ("DS4_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
+];
+
+fn audited(value: Option<&str>, want: Audited) -> bool {
+    match want {
+        Audited::Off => matches!(value, None | Some("" | "0")),
+        Audited::On => matches!(value, None | Some("1")),
+    }
+}
+
+/// `requested` if every allow-listed flag (read through `get`) has its
+/// audited value; otherwise `None` and the reason, for the boot log.
+pub(super) fn effective(
+    requested: Option<Config>,
+    get: impl Fn(&str) -> Option<String>,
+) -> (Option<Config>, Option<String>) {
+    if requested.is_none() {
+        return (None, None);
+    }
+    for &(flag, want, why) in ALLOW_LIST {
+        let value = get(flag);
+        if !audited(value.as_deref(), want) {
+            return (None, Some(format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default())));
+        }
+    }
+    (requested, None)
+}
+
+/// `DS4_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):
+/// every slice's tail past the request (rounding slack plus the pad) is
+/// canary-filled at hand-out; at drop the tail is copied to pinned host memory
+/// on the main stream and the request bytes are NaN-filled there; the next
+/// step start synchronizes and checks every copy, aborting on a mismatch.
+pub(super) fn poison_requested(flag: Result<String, std::env::VarError>) -> anyhow::Result<bool> {
+    match flag.as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => anyhow::bail!("DS4_DECODE_ARENA_POISON must be 0 or 1"),
+    }
+}
+/// Canary byte of the slice tails.
+pub(super) const CANARY: u8 = 0xA5;
+/// NaN as bytes (f32 and BF16 alike) for returned ranges.
+pub(super) const POISON: u8 = 0xFF;
+/// Host bytes per checked return: a tail is at most 255 + `TAIL_PAD` bytes.
+pub(super) const POISON_SLOT: usize = 2 * ALIGN;
+/// Returns checked per step and device; later ones are counted unchecked.
+pub(super) const POISON_SLOTS: usize = 8192;
+
+struct PoisonRecord {
+    slot: usize,
+    bytes: usize,
+    chunk: usize,
+    offset: usize,
+    used: usize,
+    class: Class,
+}
+
+struct Poison {
+    /// Pinned host memory of `POISON_SLOTS * POISON_SLOT` bytes.
+    host: usize,
+    records: Vec<PoisonRecord>,
+}
+
+/// Site classes for the sizing counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum Class {
+    Indexer,
+    Attention,
+    Moe,
+    Drafter,
+    #[default]
+    Other,
+}
+const CLASSES: usize = 5;
+const CLASS_NAMES: [&str; CLASSES] = ["indexer", "attention", "moe", "drafter", "other"];
+impl Class {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Bytes a request occupies: whole 256-byte units plus the tail pad.
+pub(super) fn slice_bytes(len: usize) -> Option<usize> {
+    len.checked_mul(size_of::<f32>())?.max(1).checked_next_multiple_of(ALIGN)?.checked_add(TAIL_PAD)
+}
+
+/// A live slice: where it is and what to give back.
+#[derive(Debug)]
+pub(super) struct Slice {
+    chunk: usize,
+    offset: usize,
+    bytes: usize,
+    class: Class,
+    /// Arena generation (bumped by the last-resort release) it came from.
+    generation: u64,
+}
+
+struct Chunk {
+    allocation: Allocation,
+    bytes: usize,
+    /// Bump pointer: everything at or above it is free.
+    top: usize,
+    /// Free ranges below `top`, by offset (coalesced: never adjacent).
+    free: BTreeMap<usize, usize>,
+    live: usize,
+    /// Released by the last resort while slices were live: serves nothing,
+    /// freed when its last slice returns.
+    retired: bool,
+}
+
+impl Chunk {
+    fn base(&self) -> usize {
+        self.allocation.ptr as usize
+    }
+    /// Smallest free range below the bump pointer that holds `bytes`.
+    fn best_free(&self, bytes: usize) -> Option<(usize, usize)> {
+        self.free
+            .iter()
+            .filter(|&(_, &len)| len >= bytes)
+            .min_by_key(|&(&offset, &len)| (len, offset))
+            .map(|(&offset, &len)| (offset, len))
+    }
+    fn give_back(&mut self, offset: usize, bytes: usize) {
+        let mut start = offset;
+        let mut end = offset + bytes;
+        if let Some((&prev, &len)) = self.free.range(..start).next_back() {
+            debug_assert!(prev + len <= start, "overlapping free ranges");
+            if prev + len == start {
+                self.free.remove(&prev);
+                start = prev;
+            }
+        }
+        if let Some(len) = self.free.remove(&end) {
+            end += len;
+        }
+        if end == self.top {
+            self.top = start;
+        } else {
+            self.free.insert(start, end - start);
+        }
+    }
+}
+
+/// What `Arena::allocate` decided.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    /// Served from existing chunks.
+    Slice(*mut f32),
+    /// No room: grow by a chunk of this many bytes, then retry.
+    Grow(usize),
+    /// Over the cap: take the pooled path.
+    OverCap,
+    /// Larger than the slice limit: take the pooled path.
+    Oversize,
+    /// Allocation from a thread that does not own this device's arena this
+    /// step: take the pooled path.
+    Foreign,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClassCounters {
+    allocs: u64,
+    bytes: u64,
+    live: usize,
+    step_peak_live: usize,
+}
+
+/// Per-device arena (inside the device's `Pool`, under its mutex).
+pub(super) struct Arena {
+    device: i32,
+    /// Cap in bytes (0 = arena off for this pool).
+    limit: usize,
+    max_slice: usize,
+    chunks: Vec<Option<Chunk>>,
+    owned: usize,
+    generation: u64,
+    owner: Option<ThreadId>,
+    live_bytes: usize,
+    /// Per-step peak of the bump extents (sum of chunk tops).
+    step_peak: usize,
+    step_peak_live: usize,
+    classes: [ClassCounters; CLASSES],
+    step_classes: [ClassCounters; CLASSES],
+    /// Largest request this step that no chunk could hold and the cap did
+    /// not let grow (drives consolidation at the next reset).
+    step_fallback: usize,
+    /// Size of the next chunk after a consolidation.
+    next_chunk: usize,
+    poison: Option<Poison>,
+}
+
+/// What the reset point did.
+pub(super) struct Begin {
+    /// Slices live at the reset (outlived the last step); the counters and
+    /// the log already carry it, the tests read it here.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) survivors: usize,
+    /// Chunks released by a consolidation, for the caller to drop (fenced
+    /// `ds_free`).
+    pub(super) freed: Vec<Allocation>,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Self::new(0, Config { limit: 0, max_slice: 0 })
+    }
+}
+
+impl Arena {
+    pub(super) fn new(device: i32, config: Config) -> Self {
+        let arena = Self {
+            device,
+            limit: config.limit,
+            max_slice: config.max_slice,
+            chunks: Vec::new(),
+            owned: 0,
+            generation: 0,
+            owner: None,
+            live_bytes: 0,
+            step_peak: 0,
+            step_peak_live: 0,
+            classes: Default::default(),
+            step_classes: Default::default(),
+            step_fallback: 0,
+            next_chunk: 0,
+            poison: None,
+        };
+        if arena.limit != 0 {
+            arena.publish();
+        }
+        arena
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.limit != 0
+    }
+
+    /// Turn on poison mode with `POISON_SLOTS * POISON_SLOT` bytes of pinned
+    /// host memory at `host` (kept for the process).
+    pub(super) fn set_poison_host(&mut self, host: *mut u8) {
+        self.poison = Some(Poison { host: host as usize, records: Vec::new() });
+    }
+
+    pub(super) fn poisoning(&self) -> bool {
+        self.poison.is_some()
+    }
+
+    /// Bytes of `slice` past a request of `len` elements: (offset, bytes).
+    pub(super) fn tail(slice: &Slice, len: usize) -> (usize, usize) {
+        let used = len * size_of::<f32>();
+        (used, slice.bytes - used)
+    }
+
+    /// A host slot for the tail of a returning slice (its copy is enqueued by
+    /// the caller); `None` when this step's slots are used up (counted).
+    pub(super) fn poison_slot(&mut self, slice: &Slice, len: usize) -> Option<*mut u8> {
+        let poison = self.poison.as_mut()?;
+        let (used, bytes) = Self::tail(slice, len);
+        if poison.records.len() == POISON_SLOTS || bytes > POISON_SLOT {
+            POISON_UNCHECKED.fetch_add(1, Relaxed);
+            return None;
+        }
+        let slot = poison.records.len();
+        poison.records.push(PoisonRecord { slot, bytes, chunk: slice.chunk, offset: slice.offset, used, class: slice.class });
+        Some((poison.host + slot * POISON_SLOT) as *mut u8)
+    }
+
+    /// Whether returns are waiting to be checked (the caller synchronizes the
+    /// device's stream first).
+    pub(super) fn poison_pending(&self) -> bool {
+        self.poison.as_ref().is_some_and(|p| !p.records.is_empty())
+    }
+
+    /// After the device's stream has synchronized: every recorded tail must
+    /// still hold the canary. Clears the records. `Err` names the first
+    /// overrun.
+    pub(super) fn check_poison(&mut self) -> Result<usize, String> {
+        let Some(poison) = self.poison.as_mut() else { return Ok(0) };
+        let records = std::mem::take(&mut poison.records);
+        for r in &records {
+            // SAFETY: slot r.slot lies inside the POISON_SLOTS * POISON_SLOT
+            // host buffer and its copy has completed (caller synchronized).
+            let tail = unsafe { std::slice::from_raw_parts((poison.host + r.slot * POISON_SLOT) as *const u8, r.bytes) };
+            if let Some(at) = tail.iter().position(|&b| b != CANARY) {
+                return Err(format!(
+                    "device={} chunk={} offset={} class={:?} request_bytes={} tail_bytes={}: byte {} past the request is {:#04x}, not the canary {CANARY:#04x} (a kernel wrote past its buffer)",
+                    self.device, r.chunk, r.offset, r.class, r.used, r.bytes, at, tail[at]
+                ));
+            }
+        }
+        POISON_CHECKED.fetch_add(records.len() as u64, Relaxed);
+        Ok(records.len())
+    }
+
+    #[cfg(test)]
+    pub(super) fn owned(&self) -> usize {
+        self.owned
+    }
+
+    #[cfg(test)]
+    pub(super) fn chunk_count(&self) -> usize {
+        self.chunks.iter().flatten().count()
+    }
+
+    #[cfg(test)]
+    pub(super) fn live_bytes(&self) -> usize {
+        self.live_bytes
+    }
+
+    fn footprint(&self) -> usize {
+        self.chunks.iter().flatten().filter(|c| !c.retired).map(|c| c.top).sum()
+    }
+
+    /// Start of a decode step on the thread that issues it: the reset point.
+    /// Every chunk without a live slice goes back to empty (coalescing has
+    /// usually done that already); live slices that outlived the last step
+    /// keep their ranges and are counted. Closes the previous step's sizing
+    /// counters.
+    ///
+    /// Consolidation: if the last step sent a request to the pooled path
+    /// because no chunk had a contiguous range for it, and nothing is live,
+    /// every chunk is handed back (for a fenced free) and the next growth
+    /// allocates one chunk of the bytes owned plus that request (capped).
+    /// The largest chunk only grows, so this happens a few times at most.
+    pub(super) fn begin_step(&mut self, owner: ThreadId) -> Begin {
+        self.owner = Some(owner);
+        let fallback = std::mem::take(&mut self.step_fallback);
+        let mut survivors = 0;
+        for chunk in self.chunks.iter_mut().flatten() {
+            if chunk.live == 0 {
+                debug_assert!(chunk.top == 0 && chunk.free.is_empty(), "an empty chunk coalesces to empty");
+                chunk.top = 0;
+                chunk.free.clear();
+            } else {
+                survivors += chunk.live;
+            }
+        }
+        if self.enabled() {
+            close_step(self.device, self.step_peak, self.step_peak_live, &self.step_classes, survivors);
+        }
+        let mut freed = Vec::new();
+        if survivors == 0 && fallback != 0 && self.owned != 0 {
+            let largest = self.chunks.iter().flatten().map(|c| c.bytes).max().unwrap_or(0);
+            let want = (self.owned + fallback)
+                .checked_next_multiple_of(CHUNK_GRANULE)
+                .unwrap_or(usize::MAX)
+                .min(self.limit / ALIGN * ALIGN);
+            if want > largest && want >= fallback {
+                freed = self.chunks.drain(..).flatten().map(|c| c.allocation).collect();
+                eprintln!(
+                    "decode arena v2: device={} consolidating {} chunks ({} bytes) into one of {want} bytes (largest fallback {fallback})",
+                    self.device,
+                    freed.len(),
+                    self.owned
+                );
+                self.owned = 0;
+                self.next_chunk = want;
+                CONSOLIDATIONS.fetch_add(1, Relaxed);
+                self.publish();
+            }
+        }
+        self.step_peak = self.footprint();
+        self.step_peak_live = self.live_bytes;
+        for (step, total) in self.step_classes.iter_mut().zip(&self.classes) {
+            *step = ClassCounters { live: total.live, step_peak_live: total.live, ..Default::default() };
+        }
+        Begin { survivors, freed }
+    }
+
+    /// End of the decode part of the step: no thread owns the arena until the
+    /// next `begin_step`.
+    pub(super) fn end_step(&mut self) {
+        self.owner = None;
+    }
+
+    /// Serve `len` f32 elements from the arena if it has room, or say what
+    /// to do instead.
+    pub(super) fn allocate(&mut self, len: usize, class: Class, thread: ThreadId) -> (Fit, Option<Slice>) {
+        if self.owner != Some(thread) {
+            return (Fit::Foreign, None);
+        }
+        let Some(bytes) = slice_bytes(len).filter(|&b| b <= self.max_slice) else {
+            return (Fit::Oversize, None);
+        };
+        // Best fit among freed ranges, then the bump pointer of the first
+        // chunk with room.
+        let reuse = self
+            .chunks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.as_ref().and_then(|c| c.best_free(bytes)).map(|(o, l)| (l, i, o)))
+            .min();
+        let place = if let Some((len_free, chunk, offset)) = reuse {
+            let c = self.chunks[chunk].as_mut().unwrap();
+            c.free.remove(&offset);
+            if len_free > bytes {
+                c.free.insert(offset + bytes, len_free - bytes);
+            }
+            Some((chunk, offset))
+        } else {
+            self.chunks.iter_mut().enumerate().find_map(|(i, c)| {
+                let c = c.as_mut()?;
+                (c.bytes - c.top >= bytes).then(|| {
+                    let offset = c.top;
+                    c.top += bytes;
+                    (i, offset)
+                })
+            })
+        };
+        let Some((chunk, offset)) = place else {
+            return match self.grow_size(bytes) {
+                Some(size) => (Fit::Grow(size), None),
+                None => {
+                    self.step_fallback = self.step_fallback.max(bytes);
+                    (Fit::OverCap, None)
+                }
+            };
+        };
+        let c = self.chunks[chunk].as_mut().unwrap();
+        c.live += 1;
+        let ptr = (c.base() + offset) as *mut f32;
+        self.live_bytes += bytes;
+        self.step_peak = self.step_peak.max(self.footprint());
+        self.step_peak_live = self.step_peak_live.max(self.live_bytes);
+        for counters in [&mut self.classes[class.index()], &mut self.step_classes[class.index()]] {
+            counters.allocs += 1;
+            counters.bytes += bytes as u64;
+            counters.live += bytes;
+            counters.step_peak_live = counters.step_peak_live.max(counters.live);
+        }
+        let slice = Slice { chunk, offset, bytes, class, generation: self.generation };
+        (Fit::Slice(ptr), Some(slice))
+    }
+
+    /// The chunk size to add for a `bytes` request, or `None` over the cap.
+    fn grow_size(&self, bytes: usize) -> Option<usize> {
+        let room = self.limit.checked_sub(self.owned)?;
+        let want = bytes
+            .checked_next_multiple_of(CHUNK_GRANULE)?
+            .max(MIN_CHUNK)
+            .max(self.owned)
+            .max(self.next_chunk);
+        let size = want.min(room / ALIGN * ALIGN);
+        (size >= bytes).then_some(size)
+    }
+
+    /// A new chunk allocated for `Fit::Grow` (capacity in f32 elements).
+    pub(super) fn add_chunk(&mut self, allocation: Allocation) {
+        let bytes = allocation.capacity * size_of::<f32>();
+        debug_assert!(self.owned + bytes <= self.limit);
+        self.owned += bytes;
+        self.next_chunk = 0;
+        let chunk = Chunk { allocation, bytes, top: 0, free: BTreeMap::new(), live: 0, retired: false };
+        match self.chunks.iter().position(Option::is_none) {
+            Some(i) => self.chunks[i] = Some(chunk),
+            None => self.chunks.push(Some(chunk)),
+        }
+        GROWS.fetch_add(1, Relaxed);
+        self.publish();
+    }
+
+    /// A live slice comes back: its range is free for the next request.
+    pub(super) fn give_back(&mut self, slice: Slice) {
+        let class = &mut self.classes[slice.class.index()];
+        class.live -= slice.bytes;
+        let step = &mut self.step_classes[slice.class.index()];
+        step.live = step.live.saturating_sub(slice.bytes);
+        self.live_bytes -= slice.bytes;
+        if slice.generation != self.generation {
+            // Its chunk was released (last resort) while it was live; the
+            // chunk stayed allocated until this, its last slice, came back.
+            let c = self.chunks[slice.chunk].as_mut().expect("released chunk with a live slice");
+            c.live -= 1;
+            if c.live == 0 {
+                let chunk = self.chunks[slice.chunk].take().unwrap();
+                self.owned -= chunk.bytes;
+                self.publish();
+                drop(chunk.allocation);
+            }
+            return;
+        }
+        let c = self.chunks[slice.chunk].as_mut().expect("arena chunk");
+        c.live -= 1;
+        c.give_back(slice.offset, slice.bytes);
+    }
+
+    /// Last resort of the allocation recovery: free every chunk without a
+    /// live slice (fenced `ds_free` when the caller drops the allocations).
+    /// Chunks with live slices are freed when their last slice returns.
+    pub(super) fn release_idle(&mut self) -> Vec<Allocation> {
+        let mut freed = Vec::new();
+        for entry in &mut self.chunks {
+            if entry.as_ref().is_some_and(|c| c.live == 0) {
+                let chunk = entry.take().unwrap();
+                self.owned -= chunk.bytes;
+                freed.push(chunk.allocation);
+            }
+        }
+        if self.chunks.iter().flatten().next().is_some() {
+            // Survivors' chunks: no new slices from them; freed on last return.
+            self.generation += 1;
+            let mut retired = 0;
+            for c in self.chunks.iter_mut().flatten().filter(|c| !c.retired) {
+                c.retired = true;
+                c.top = c.bytes; // never bump into it again
+                c.free.clear();
+                retired += 1;
+            }
+            RETIRED_CHUNKS.fetch_add(retired, Relaxed);
+        }
+        if !freed.is_empty() {
+            RELEASED.fetch_add(freed.len() as u64, Relaxed);
+        }
+        self.publish();
+        freed
+    }
+
+    fn publish(&self) {
+        if let Some(i) = usize::try_from(self.device).ok().filter(|&i| i < DEVICES) {
+            BYTES[i].store(self.owned, Relaxed);
+            LIMIT[i].store(self.limit, Relaxed);
+        }
+    }
+}
+
+/// Fold a finished step into the process-wide counters.
+fn close_step(device: i32, peak: usize, peak_live: usize, classes: &[ClassCounters; CLASSES], survivors: usize) {
+    let Some(d) = usize::try_from(device).ok().filter(|&i| i < DEVICES) else { return };
+    let opened = STEP_OPEN[d].swap(true, Relaxed);
+    if !opened {
+        return; // nothing ran before the first step
+    }
+    STEPS[d].fetch_add(1, Relaxed);
+    LAST_STEP_PEAK[d].store(peak, Relaxed);
+    let previous = HIGH_WATER[d].fetch_max(peak, Relaxed);
+    if peak > previous && peak >> 25 != previous >> 25 {
+        eprintln!(
+            "decode arena v2: device={device} step_high_water_bytes={peak} step_live_peak_bytes={peak_live} limit_bytes={}",
+            LIMIT[d].load(Relaxed)
+        );
+    }
+    LIVE_HIGH_WATER[d].fetch_max(peak_live, Relaxed);
+    for (i, c) in classes.iter().enumerate() {
+        LAST_CLASS_ALLOCS[d][i].store(c.allocs, Relaxed);
+        LAST_CLASS_BYTES[d][i].store(c.bytes as usize, Relaxed);
+        MAX_CLASS_STEP_LIVE[d][i].fetch_max(c.step_peak_live, Relaxed);
+        CLASS_ALLOCS[i].fetch_add(c.allocs, Relaxed);
+        CLASS_BYTES[i].fetch_add(c.bytes, Relaxed);
+    }
+    if survivors != 0 {
+        let n = SURVIVORS.fetch_add(survivors as u64, Relaxed);
+        if n < SURVIVOR_LOGS {
+            eprintln!("decode arena v2: device={device} slices_live_at_step_reset={survivors} (kept, not reissued)");
+        }
+    }
+}
+
+// Process-wide counters for `/metrics` (the HTTP thread has no runtime).
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static HITS: AtomicU64 = AtomicU64::new(0);
+static GROWS: AtomicU64 = AtomicU64::new(0);
+static FALLBACKS: AtomicU64 = AtomicU64::new(0);
+static FOREIGN: AtomicU64 = AtomicU64::new(0);
+static OVERSIZE: AtomicU64 = AtomicU64::new(0);
+static DISABLED_STEPS: AtomicU64 = AtomicU64::new(0);
+static SURVIVORS: AtomicU64 = AtomicU64::new(0);
+static RELEASED: AtomicU64 = AtomicU64::new(0);
+static RETIRED_CHUNKS: AtomicU64 = AtomicU64::new(0);
+static CONSOLIDATIONS: AtomicU64 = AtomicU64::new(0);
+static POISON_CHECKED: AtomicU64 = AtomicU64::new(0);
+static POISON_UNCHECKED: AtomicU64 = AtomicU64::new(0);
+static CLASS_ALLOCS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
+static CLASS_BYTES: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
+static CLASS_FALLBACKS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
+static BYTES: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static LIMIT: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static HIGH_WATER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static LIVE_HIGH_WATER: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static LAST_STEP_PEAK: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
+static STEPS: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
+static STEP_OPEN: [AtomicBool; DEVICES] = [const { AtomicBool::new(false) }; DEVICES];
+static LAST_CLASS_ALLOCS: [[AtomicU64; CLASSES]; DEVICES] = [const { [const { AtomicU64::new(0) }; CLASSES] }; DEVICES];
+static LAST_CLASS_BYTES: [[AtomicUsize; CLASSES]; DEVICES] = [const { [const { AtomicUsize::new(0) }; CLASSES] }; DEVICES];
+static MAX_CLASS_STEP_LIVE: [[AtomicUsize; CLASSES]; DEVICES] =
+    [const { [const { AtomicUsize::new(0) }; CLASSES] }; DEVICES];
+
+/// Recorded by `Runtime::open`.
+pub(super) fn publish_enabled(on: bool) {
+    ENABLED.store(on, Relaxed);
+}
+pub(super) fn hit() {
+    HITS.fetch_add(1, Relaxed);
+}
+pub(super) fn fallback(class: Class) {
+    FALLBACKS.fetch_add(1, Relaxed);
+    CLASS_FALLBACKS[class.index()].fetch_add(1, Relaxed);
+}
+pub(super) fn foreign(class: Class) {
+    FOREIGN.fetch_add(1, Relaxed);
+    CLASS_FALLBACKS[class.index()].fetch_add(1, Relaxed);
+}
+pub(super) fn oversize(class: Class) {
+    OVERSIZE.fetch_add(1, Relaxed);
+    CLASS_FALLBACKS[class.index()].fetch_add(1, Relaxed);
+}
+/// A decode step that ran without the arena (two homes active).
+pub(super) fn disabled_step() {
+    DISABLED_STEPS.fetch_add(1, Relaxed);
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct ClassStats {
+    class: &'static str,
+    /// Cumulative slices and bytes served (all devices).
+    allocs: u64,
+    bytes: u64,
+    fallbacks: u64,
+    /// Last closed step, summed over devices.
+    last_step_allocs: u64,
+    last_step_bytes: usize,
+    /// Largest live bytes of this class within one step (max over devices).
+    max_step_live_bytes: usize,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct DeviceStats {
+    device: usize,
+    arena_v2_bytes: usize,
+    arena_v2_high_water: usize,
+    arena_v2_live_high_water: usize,
+    arena_v2_last_step_high_water: usize,
+    arena_v2_limit: usize,
+    steps: u64,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct Stats {
+    enabled: bool,
+    /// Backing bytes over all devices.
+    arena_v2_bytes: usize,
+    /// Largest per-step bump extent, summed over devices' maxima.
+    arena_v2_high_water: usize,
+    arena_v2_hits: u64,
+    arena_v2_grows: u64,
+    arena_v2_fallbacks: u64,
+    arena_v2_foreign_thread: u64,
+    /// Requests above `DS4_DECODE_ARENA_MAX_SLICE_MIB`, served pooled.
+    arena_v2_oversize: u64,
+    arena_v2_disabled_steps: u64,
+    arena_v2_survivors: u64,
+    arena_v2_released_chunks: u64,
+    arena_v2_retired_chunks: u64,
+    arena_v2_consolidations: u64,
+    /// `DS4_DECODE_ARENA_POISON=1`: returns whose canaries were checked, and
+    /// returns past the per-step slot budget (not checked).
+    arena_v2_poison_checked: u64,
+    arena_v2_poison_unchecked: u64,
+    classes: Vec<ClassStats>,
+    devices: Vec<DeviceStats>,
+}
+
+pub(crate) fn stats() -> Stats {
+    let active: Vec<usize> = (0..DEVICES).filter(|&i| LIMIT[i].load(Relaxed) != 0).collect();
+    let devices: Vec<_> = active
+        .iter()
+        .map(|&i| DeviceStats {
+            device: i,
+            arena_v2_bytes: BYTES[i].load(Relaxed),
+            arena_v2_high_water: HIGH_WATER[i].load(Relaxed),
+            arena_v2_live_high_water: LIVE_HIGH_WATER[i].load(Relaxed),
+            arena_v2_last_step_high_water: LAST_STEP_PEAK[i].load(Relaxed),
+            arena_v2_limit: LIMIT[i].load(Relaxed),
+            steps: STEPS[i].load(Relaxed),
+        })
+        .collect();
+    let classes = (0..CLASSES)
+        .map(|c| ClassStats {
+            class: CLASS_NAMES[c],
+            allocs: CLASS_ALLOCS[c].load(Relaxed),
+            bytes: CLASS_BYTES[c].load(Relaxed),
+            fallbacks: CLASS_FALLBACKS[c].load(Relaxed),
+            last_step_allocs: active.iter().map(|&d| LAST_CLASS_ALLOCS[d][c].load(Relaxed)).sum(),
+            last_step_bytes: active.iter().map(|&d| LAST_CLASS_BYTES[d][c].load(Relaxed)).sum(),
+            max_step_live_bytes: active.iter().map(|&d| MAX_CLASS_STEP_LIVE[d][c].load(Relaxed)).max().unwrap_or(0),
+        })
+        .collect();
+    Stats {
+        enabled: ENABLED.load(Relaxed),
+        arena_v2_bytes: devices.iter().map(|d| d.arena_v2_bytes).sum(),
+        arena_v2_high_water: devices.iter().map(|d| d.arena_v2_high_water).sum(),
+        arena_v2_hits: HITS.load(Relaxed),
+        arena_v2_grows: GROWS.load(Relaxed),
+        arena_v2_fallbacks: FALLBACKS.load(Relaxed),
+        arena_v2_foreign_thread: FOREIGN.load(Relaxed),
+        arena_v2_oversize: OVERSIZE.load(Relaxed),
+        arena_v2_disabled_steps: DISABLED_STEPS.load(Relaxed),
+        arena_v2_survivors: SURVIVORS.load(Relaxed),
+        arena_v2_released_chunks: RELEASED.load(Relaxed),
+        arena_v2_retired_chunks: RETIRED_CHUNKS.load(Relaxed),
+        arena_v2_consolidations: CONSOLIDATIONS.load(Relaxed),
+        arena_v2_poison_checked: POISON_CHECKED.load(Relaxed),
+        arena_v2_poison_unchecked: POISON_UNCHECKED.load(Relaxed),
+        classes,
+        devices,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env::VarError::NotPresent;
+    use std::ptr;
+
+    const MIB: usize = 1 << 20;
+
+    fn me() -> ThreadId {
+        std::thread::current().id()
+    }
+
+    fn other_thread() -> ThreadId {
+        std::thread::spawn(|| std::thread::current().id()).join().unwrap()
+    }
+
+    /// A chunk at a null base (dropping it never reaches CUDA: `ds_free`
+    /// ignores null), so slice pointers are offsets.
+    fn chunk(bytes: usize) -> Allocation {
+        Allocation { generation: 0, device: 0, ptr: ptr::null_mut(), capacity: bytes / size_of::<f32>() }
+    }
+
+    fn arena(device: i32, limit: usize) -> Arena {
+        let mut a = Arena::new(device, Config { limit, max_slice: limit });
+        a.begin_step(me());
+        a
+    }
+
+    /// Allocate, growing by the requested chunk like `Runtime::arena2_buffer`.
+    fn take(a: &mut Arena, len: usize, class: Class) -> Option<(usize, Slice)> {
+        loop {
+            match a.allocate(len, class, me()) {
+                (Fit::Slice(p), Some(s)) => return Some((p as usize, s)),
+                (Fit::Grow(bytes), None) => a.add_chunk(chunk(bytes)),
+                (Fit::OverCap | Fit::Oversize | Fit::Foreign, None) => return None,
+                other => panic!("inconsistent fit {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn config_is_v2_only_with_a_256_mib_default() {
+        let two = || Ok("2".to_string());
+        let unset = || Err(NotPresent);
+        assert_eq!(config(unset(), unset(), unset()).unwrap(), None);
+        assert_eq!(config(Ok("0".into()), Ok("64".into()), Ok("x".into())).unwrap(), None);
+        assert_eq!(config(Ok("1".into()), unset(), unset()).unwrap(), None, "v1 is not v2");
+        assert_eq!(config(two(), unset(), unset()).unwrap(), Some(Config { limit: 256 * MIB, max_slice: 64 * MIB }));
+        assert_eq!(
+            config(two(), Ok("96".into()), Ok("16".into())).unwrap(),
+            Some(Config { limit: 96 * MIB, max_slice: 16 * MIB })
+        );
+        for raw in ["0", "-1", "1.5", "", "256MiB"] {
+            assert!(config(two(), Ok(raw.into()), unset()).is_err(), "{raw}");
+            assert!(config(two(), unset(), Ok(raw.into())).is_err(), "{raw}");
+        }
+        assert!(config(two(), Ok(usize::MAX.to_string()), unset()).is_err());
+        assert!(config(two(), unset(), Ok(usize::MAX.to_string())).is_err());
+    }
+
+    #[test]
+    fn enabled_only_with_every_allow_listed_flag_at_its_audited_value() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        assert_eq!(effective(c, env(&[])), (c, None), "all unset");
+        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        assert_eq!(effective(c, env(&production)), (c, None));
+        assert_eq!(effective(None, env(&[("DS4_DECODE_TP", "1")])), (None, None));
+        for &(flag, want, _) in ALLOW_LIST {
+            let bad: &[&str] = match want {
+                Audited::Off => &["1", "2", "yes"],
+                Audited::On => &["0", "", "2"],
+            };
+            for value in bad {
+                let (off, reason) = effective(c, env(&[(flag, value)]));
+                assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with(flag)), "{flag}={value}");
+            }
+        }
+        for flag in ["DS4_PREFETCH", "DS4_DECODE_PIPELINE", "DS4_RESIDENT_NOWAIT", "DS4_HOMES_THREADS"] {
+            assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
+        }
+        assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
+    }
+
+    #[test]
+    fn slices_are_256_byte_aligned_and_disjoint() {
+        assert_eq!(slice_bytes(1), Some(256 + TAIL_PAD));
+        assert_eq!(slice_bytes(64), Some(256 + TAIL_PAD));
+        assert_eq!(slice_bytes(65), Some(512 + TAIL_PAD));
+        assert_eq!(slice_bytes(0), Some(256 + TAIL_PAD));
+        assert_eq!(slice_bytes(usize::MAX), None);
+        let mut a = arena(0, 256 * MIB);
+        let mut spans = Vec::new();
+        let mut held = Vec::new();
+        for len in [1, 63, 64, 65, 1000, 4097, 100_000, 7] {
+            let (p, s) = take(&mut a, len, Class::Other).unwrap();
+            assert_eq!(p % ALIGN, 0, "{len}");
+            spans.push((p, len * size_of::<f32>()));
+            held.push(s);
+        }
+        spans.sort_unstable();
+        // Disjoint, with at least TAIL_PAD unused bytes after every request.
+        assert!(spans.windows(2).all(|w| w[0].0 + w[0].1 + TAIL_PAD <= w[1].0), "{spans:?}");
+        assert_eq!(a.chunk_count(), 1);
+        assert_eq!(a.owned(), MIN_CHUNK, "one minimum chunk serves small requests");
+        for s in held {
+            a.give_back(s);
+        }
+        assert_eq!(a.live_bytes(), 0);
+    }
+
+    #[test]
+    fn freed_ranges_are_reused_at_once_and_coalesce_back_to_empty() {
+        let mut a = arena(0, 256 * MIB);
+        let (p0, s0) = take(&mut a, 1000, Class::Other).unwrap();
+        let (p1, s1) = take(&mut a, 1000, Class::Other).unwrap();
+        let (p2, s2) = take(&mut a, 1000, Class::Other).unwrap();
+        let step = slice_bytes(1000).unwrap();
+        assert_eq!((p1 - p0, p2 - p1), (step, step));
+        // A hole in the middle is reused by the next fitting request (no
+        // fence: stream order covers it), best fit first.
+        a.give_back(s1);
+        let (q, t1) = take(&mut a, 800, Class::Other).unwrap();
+        assert_eq!(q, p1);
+        // The remainder of a split hole stays free for a smaller request.
+        let (r, t2) = take(&mut a, 16, Class::Other).unwrap();
+        assert_eq!(r, p1 + slice_bytes(800).unwrap());
+        // Freeing the top lowers the bump pointer through adjacent holes.
+        a.give_back(t2);
+        a.give_back(s2);
+        a.give_back(t1);
+        let (top, s3) = take(&mut a, 10, Class::Other).unwrap();
+        assert_eq!(top, p1, "holes at the top merged into the bump pointer");
+        a.give_back(s3);
+        a.give_back(s0);
+        // Everything returned: the chunk is empty again before any reset.
+        let (again, s) = take(&mut a, 2000, Class::Other).unwrap();
+        assert_eq!(again, p0);
+        a.give_back(s);
+        assert_eq!(a.chunks[0].as_ref().unwrap().top, 0);
+        assert!(a.chunks[0].as_ref().unwrap().free.is_empty());
+    }
+
+    #[test]
+    fn step_reset_empties_idle_chunks_and_keeps_survivors_occupied() {
+        let mut a = arena(0, 256 * MIB);
+        let (p_keep, keep) = take(&mut a, 5000, Class::Drafter).unwrap();
+        let (_, t) = take(&mut a, 5000, Class::Other).unwrap();
+        a.give_back(t);
+        // One slice outlives the step: counted, and its range is never
+        // handed out again while it is live.
+        assert_eq!(a.begin_step(me()).survivors, 1);
+        let mut seen = Vec::new();
+        let span = slice_bytes(5000).unwrap();
+        for _ in 0..64 {
+            let (p, s) = take(&mut a, 5000, Class::Other).unwrap();
+            assert!(p + span <= p_keep || p >= p_keep + span, "survivor range reissued");
+            seen.push(s);
+        }
+        for s in seen {
+            a.give_back(s);
+        }
+        a.give_back(keep);
+        assert_eq!(a.begin_step(me()).survivors, 0);
+        let c = a.chunks[0].as_ref().unwrap();
+        assert_eq!((c.top, c.free.len(), c.live), (0, 0, 0));
+    }
+
+    #[test]
+    fn only_the_thread_that_opened_the_step_allocates() {
+        let mut a = arena(0, 256 * MIB);
+        assert_eq!(a.allocate(10, Class::Other, other_thread()).0, Fit::Foreign);
+        let (_, s) = take(&mut a, 10, Class::Other).unwrap();
+        a.give_back(s);
+        a.end_step();
+        assert_eq!(a.allocate(10, Class::Other, me()).0, Fit::Foreign, "no owner between steps");
+        a.begin_step(me());
+        assert!(take(&mut a, 10, Class::Other).is_some());
+    }
+
+    #[test]
+    fn growth_is_capped_and_over_the_cap_falls_back() {
+        // Chunks: at least 64 MiB, at least what is owned, at most the cap.
+        let mut a = arena(0, 200 * MIB);
+        assert_eq!(a.allocate(10, Class::Other, me()).0, Fit::Grow(64 * MIB));
+        a.add_chunk(chunk(64 * MIB));
+        let (_, big) = take(&mut a, 40 * MIB / 4, Class::Other).unwrap();
+        // 40 MiB more does not fit the first chunk: grow by max(64, owned).
+        assert_eq!(a.allocate(40 * MIB / 4, Class::Other, me()).0, Fit::Grow(64 * MIB));
+        a.add_chunk(chunk(64 * MIB));
+        let (_, second) = take(&mut a, 40 * MIB / 4, Class::Other).unwrap();
+        // 128 owned, 72 left: the next chunk is clamped to the cap.
+        assert_eq!(a.allocate(40 * MIB / 4, Class::Other, me()).0, Fit::Grow(72 * MIB));
+        a.add_chunk(chunk(72 * MIB));
+        assert_eq!(a.owned(), 200 * MIB);
+        let (_, third) = take(&mut a, 40 * MIB / 4, Class::Other).unwrap();
+        // Nothing fits and nothing can grow: the pooled path serves it.
+        assert_eq!(a.allocate(40 * MIB / 4, Class::Other, me()).0, Fit::OverCap);
+        // A request larger than the slice limit (here the cap) is oversize.
+        assert_eq!(a.allocate(300 * MIB / 4, Class::Other, me()).0, Fit::Oversize);
+        a.give_back(second);
+        assert!(take(&mut a, 40 * MIB / 4, Class::Other).is_some(), "freed room is served again");
+        drop((big, third));
+        assert!(Arena::default().allocate(1, Class::Other, me()).0 == Fit::Foreign);
+        let mut off = Arena::default();
+        off.begin_step(me());
+        assert_eq!(off.allocate(1, Class::Other, me()).0, Fit::Oversize, "an arena without a cap serves nothing");
+    }
+
+    #[test]
+    fn a_request_no_chunk_can_hold_consolidates_the_chunks_at_the_reset() {
+        let mut a = arena(0, 256 * MIB);
+        let mb = |n: usize| n * MIB / 4;
+        let (_, x) = take(&mut a, mb(40), Class::Other).unwrap();
+        let (_, y) = take(&mut a, mb(40), Class::Other).unwrap();
+        assert_eq!((a.chunk_count(), a.owned()), (2, 128 * MIB));
+        // 25k-shaped step logits: 148 MiB contiguous does not fit 64 + 64
+        // and the cap leaves 128.
+        assert_eq!(a.allocate(mb(148), Class::Other, me()).0, Fit::OverCap);
+        // A survivor blocks the consolidation (its chunk cannot be freed).
+        let begin = a.begin_step(me());
+        assert_eq!((begin.survivors, begin.freed.len()), (2, 0));
+        assert_eq!(a.allocate(mb(148), Class::Other, me()).0, Fit::OverCap);
+        a.give_back(x);
+        a.give_back(y);
+        let begin = a.begin_step(me());
+        assert_eq!((begin.survivors, begin.freed.len()), (0, 2));
+        assert_eq!(a.owned(), 0);
+        // The next growth is one chunk of owned + the fallback, capped.
+        assert_eq!(a.allocate(mb(40), Class::Other, me()).0, Fit::Grow(256 * MIB));
+        let held: Vec<_> = [40, 40, 148].iter().map(|&n| take(&mut a, mb(n), Class::Other).unwrap().1).collect();
+        assert_eq!((a.chunk_count(), a.owned()), (1, 256 * MIB));
+        for s in held {
+            a.give_back(s);
+        }
+        assert!(a.begin_step(me()).freed.is_empty(), "no fallback, no consolidation");
+        // At the cap in one chunk a fallback cannot gain anything: kept.
+        let (_, big) = take(&mut a, mb(200), Class::Other).unwrap();
+        assert_eq!(a.allocate(mb(100), Class::Other, me()).0, Fit::OverCap);
+        a.give_back(big);
+        assert!(a.begin_step(me()).freed.is_empty());
+        assert_eq!(a.chunk_count(), 1);
+    }
+
+    #[test]
+    fn requests_above_the_slice_limit_never_grow_or_consolidate() {
+        let mut a = Arena::new(0, Config { limit: 256 * MIB, max_slice: 64 * MIB });
+        a.begin_step(me());
+        let at_limit = 64 * MIB - 2 * TAIL_PAD; // rounds to the limit exactly
+        assert_eq!(slice_bytes(at_limit / 4), Some(64 * MIB - TAIL_PAD));
+        assert!(take(&mut a, at_limit / 4, Class::Other).is_some());
+        assert_eq!(a.allocate(64 * MIB / 4, Class::Other, me()).0, Fit::Oversize);
+        assert_eq!(a.allocate(150 * MIB / 4, Class::Other, me()).0, Fit::Oversize);
+        assert_eq!(a.owned(), 64 * MIB, "only the served request grew the arena");
+        assert!(a.begin_step(me()).freed.is_empty(), "oversize requests do not consolidate");
+    }
+
+    #[test]
+    fn poison_records_tails_and_finds_an_overrun() {
+        assert!(!poison_requested(Err(NotPresent)).unwrap());
+        assert!(poison_requested(Ok("1".into())).unwrap());
+        assert!(!poison_requested(Ok("0".into())).unwrap());
+        assert!(poison_requested(Ok("yes".into())).is_err());
+        let mut host = vec![0u8; POISON_SLOTS * POISON_SLOT];
+        let mut a = arena(0, 256 * MIB);
+        assert!(!a.poisoning() && !a.poison_pending());
+        a.set_poison_host(host.as_mut_ptr());
+        let (_, s) = take(&mut a, 1000, Class::Attention).unwrap();
+        let (_, t) = take(&mut a, 7, Class::Moe).unwrap();
+        assert_eq!(Arena::tail(&s, 1000), (4000, slice_bytes(1000).unwrap() - 4000));
+        // Stand-in for the device copies: canaries intact for both returns.
+        for (slice, len) in [(&s, 1000), (&t, 7)] {
+            let dst = a.poison_slot(slice, len).unwrap();
+            let (_, bytes) = Arena::tail(slice, len);
+            unsafe { std::ptr::write_bytes(dst, CANARY, bytes) };
+        }
+        assert!(a.poison_pending());
+        assert_eq!(a.check_poison(), Ok(2));
+        assert!(!a.poison_pending(), "records clear after a check");
+        // A kernel that wrote 4 bytes past its 1000 elements.
+        let dst = a.poison_slot(&s, 1000).unwrap();
+        let (_, bytes) = Arena::tail(&s, 1000);
+        unsafe {
+            std::ptr::write_bytes(dst, CANARY, bytes);
+            *dst = 0x3f;
+        }
+        let err = a.check_poison().unwrap_err();
+        assert!(err.contains("class=Attention") && err.contains("byte 0 past the request is 0x3f"), "{err}");
+        a.give_back(s);
+        a.give_back(t);
+    }
+
+    #[test]
+    fn class_accounting_per_step_and_device() {
+        // Device 12 is used by no other test.
+        let mut a = arena(12, 256 * MIB);
+        let (_, idx) = take(&mut a, 1 << 20, Class::Indexer).unwrap(); // 4 MiB
+        let (_, att) = take(&mut a, 1000, Class::Attention).unwrap();
+        a.give_back(idx);
+        let (_, idx2) = take(&mut a, 1 << 19, Class::Indexer).unwrap(); // 2 MiB
+        a.give_back(idx2);
+        a.give_back(att);
+        let (_, moe) = take(&mut a, 64, Class::Moe).unwrap();
+        a.give_back(moe);
+        a.begin_step(me()); // closes the step above
+        let s = stats();
+        let d = s.devices.iter().find(|d| d.device == 12).unwrap();
+        assert_eq!(d.steps, 1);
+        assert_eq!(d.arena_v2_bytes, MIN_CHUNK);
+        let (four, two, att) = (slice_bytes(1 << 20).unwrap(), slice_bytes(1 << 19).unwrap(), slice_bytes(1000).unwrap());
+        assert_eq!(d.arena_v2_last_step_high_water, four + att);
+        assert!(d.arena_v2_high_water >= four + att);
+        assert_eq!(d.arena_v2_live_high_water, four + att);
+        let per_class = |c: Class| (LAST_CLASS_ALLOCS[12][c.index()].load(Relaxed), LAST_CLASS_BYTES[12][c.index()].load(Relaxed));
+        assert_eq!(per_class(Class::Indexer), (2, four + two));
+        assert_eq!(per_class(Class::Attention), (1, att));
+        assert_eq!(per_class(Class::Moe), (1, slice_bytes(64).unwrap()));
+        assert_eq!(per_class(Class::Drafter), (0, 0));
+        assert_eq!(MAX_CLASS_STEP_LIVE[12][Class::Indexer.index()].load(Relaxed), four);
+        let indexer = s.classes.iter().find(|c| c.class == "indexer").unwrap();
+        assert!(indexer.allocs >= 2 && indexer.bytes >= (four + two) as u64);
+        // An empty step closes with zeros for the last-step counters.
+        a.begin_step(me());
+        assert_eq!(per_class(Class::Indexer), (0, 0));
+        assert_eq!(MAX_CLASS_STEP_LIVE[12][Class::Indexer.index()].load(Relaxed), four, "max kept");
+    }
+
+    #[test]
+    fn last_resort_release_frees_idle_chunks_and_retires_live_ones() {
+        let mut a = arena(0, 256 * MIB);
+        let (_, s) = take(&mut a, 40 * MIB / 4, Class::Other).unwrap();
+        let (_, t) = take(&mut a, 40 * MIB / 4, Class::Other).unwrap(); // second chunk
+        assert_eq!(a.chunk_count(), 2);
+        a.give_back(t);
+        let freed = a.release_idle();
+        assert_eq!(freed.iter().map(|c| c.capacity * 4).sum::<usize>(), 64 * MIB);
+        assert_eq!((a.chunk_count(), a.owned()), (1, 64 * MIB), "the live slice's chunk stays allocated");
+        // The retired chunk serves nothing new; a new request grows afresh.
+        assert_eq!(a.allocate(10, Class::Other, me()).0, Fit::Grow(64 * MIB));
+        a.add_chunk(chunk(64 * MIB));
+        let (_, u) = take(&mut a, 10, Class::Other).unwrap();
+        assert_eq!(a.chunk_count(), 2);
+        // Its last slice frees the retired chunk.
+        a.give_back(s);
+        assert_eq!((a.chunk_count(), a.owned()), (1, 64 * MIB));
+        a.give_back(u);
+        assert_eq!(a.begin_step(me()).survivors, 0);
+    }
+
+    #[test]
+    fn fake_steps_reset_at_the_scope_boundary_and_size_the_high_water() {
+        // Device 13: a decode step is begin_step + layers of allocate/drop in
+        // stack-ish and interleaved orders + the step's long-lived residual
+        // `h` replaced every layer. The footprint must return to zero at every
+        // reset and the per-step peak must be the same each step.
+        let mut a = Arena::new(13, Config { limit: 256 * MIB, max_slice: 64 * MIB });
+        let mut peaks = Vec::new();
+        for step in 0..4 {
+            assert_eq!(a.begin_step(me()).survivors, 0, "step {step}: nothing survives");
+            assert_eq!(a.footprint(), 0);
+            let (_, mut h) = take(&mut a, 41 * 5120, Class::Other).unwrap();
+            for _layer in 0..40 {
+                let (_, q) = take(&mut a, 41 * 32768, Class::Attention).unwrap();
+                let mut work = Vec::new();
+                for _session in 0..6 {
+                    let (_, w) = take(&mut a, 2 << 20, Class::Indexer).unwrap();
+                    work.push(w);
+                    let w = work.pop().unwrap();
+                    a.give_back(w); // dropped per session
+                }
+                let (_, o) = take(&mut a, 41 * 32768, Class::Attention).unwrap();
+                let (_, weighted) = take(&mut a, 41 * 6 * 5120, Class::Moe).unwrap();
+                let (_, next_h) = take(&mut a, 41 * 5120, Class::Other).unwrap();
+                a.give_back(q);
+                a.give_back(weighted);
+                a.give_back(o);
+                a.give_back(std::mem::replace(&mut h, next_h));
+            }
+            a.give_back(h);
+            peaks.push(a.step_peak);
+        }
+        a.begin_step(me());
+        assert!(peaks.windows(2).all(|w| w[0] == w[1]), "{peaks:?}");
+        // The peak is the larger live set: {h, q, one indexer workspace} or
+        // {h, q, o, weighted, next_h}; immediate reuse leaves no holes here,
+        // so the bump extent equals the live peak.
+        let live = |shapes: &[usize]| shapes.iter().map(|&n| slice_bytes(n).unwrap()).sum::<usize>();
+        let expected = live(&[41 * 5120, 41 * 32768, 2 << 20])
+            .max(live(&[41 * 5120, 41 * 32768, 41 * 32768, 41 * 6 * 5120, 41 * 5120]));
+        assert_eq!(peaks[0], expected);
+        assert_eq!(LAST_STEP_PEAK[13].load(Relaxed), peaks[3]);
+        assert_eq!(a.chunk_count(), 1, "one 64 MiB chunk holds a 404k-shaped layer");
+    }
+}

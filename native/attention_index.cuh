@@ -290,8 +290,12 @@ inline cudaError_t sort_index_rows(void *work,size_t &bytes,const unsigned long 
 #if __has_include(<cub/device/device_topk.cuh>)
         // Rank keys include the index as a tie breaker. Masked keys are all zero.
         // chronological_ids sorts the selected IDs independently of their order here.
-        auto env = cuda::execution::require(cuda::execution::determinism::not_guaranteed,
-                                           cuda::execution::output_ordering::unsorted);
+        // Explicit stream: the env default is stream 0, which equals
+        // ds_stream() only outside graph capture.
+        auto env = ::cuda::std::execution::env{
+            ::cuda::stream_ref{ds_stream()},
+            cuda::execution::require(cuda::execution::determinism::not_guaranteed,
+                                     cuda::execution::output_ordering::unsorted)};
         e = cub::DeviceTopK::MaxKeys(work, bytes, in, out, stride, std::min(stride, keep), env);
 #else
         e = cub::DeviceRadixSort::SortKeysDescending(work, bytes, in, out, stride, 0,
