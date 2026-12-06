@@ -28,9 +28,11 @@ For each device, the acquire loop runs exactly as before, with two additions:
   - At each copy, the host records a `fork` event on the legacy stream (`ds_stream()`).
   - The fetch stream waits on `fork`, and then the copy is issued on the fetch stream.
 
-If a device fetched nothing, nothing changes: it uses the same `build` closure and the same single pass, with no extra launch.
+If a device fetched nothing, nothing changes: it uses the same `build` closure and the same single pass, with no extra launch. The same holds if the device fetched but none of its copies took the fetch stream (`ds_fetch_pending(device) == 0` after its acquires: synchronous non-cold uploads, or the fetch-stream fallback below). There is nothing to overlap then, so the device keeps the single pass and counts `fetch_split_skipped_no_fork` (`fetch_split_mode`).
 
-If a device fetched at least one expert, the host makes a `FetchPlan` with a 384-bit mask of the fetched experts and the route counts of each half. Then:
+If the fetch stream or its events cannot be created on a device, `ds_fetch_copy_h2d` logs once and issues that copy, and every later one on that device, with `ds_moe_copy_h2d_async` on the legacy stream, exactly as without the flag. It never returns an error for that reason.
+
+If a device fetched at least one expert and at least one copy forked onto the fetch stream, the host makes a `FetchPlan` with a 384-bit mask of the fetched experts and the route counts of each half. Then:
 
 | When | On the device's legacy stream |
 |---|---|
@@ -153,7 +155,8 @@ This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
 | `fetch_split_layers` | Waiting layers in which at least one device split |
 | `fetch_split_late_experts` | Distinct experts run in late passes (fetched) |
 | `fetch_split_first_launches` / `fetch_split_late_launches` | Passes launched on split devices |
-| `fetch_split_joins` | Late passes whose device had fetch-stream copies to join. Fewer than `late_launches` means synchronous (non-cold) uploads |
+| `fetch_split_joins` | Late passes whose device had fetch-stream copies to join. Invariant: equals `fetch_split_late_launches` (a device splits only when it forked) |
+| `fetch_split_skipped_no_fork` | Devices that fetched but issued no fetch-stream copy (synchronous uploads or the stream fallback), run as the single pass |
 | `fetch_split_first_launch_ms` | `DS4_STEP_TIMING=1` only: host ms on split layers from the start of the acquires to the last first-pass enqueue |
 | `fetch_split_late_launch_ms` | `DS4_STEP_TIMING=1` only: host ms from there to the end of the launch phase (late passes plus the peer collect enqueue) |
 
@@ -161,7 +164,8 @@ This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
 
 - **The fork is conservative.** A copy still waits for everything already queued on its device's legacy stream, as before. On the peer that includes its queued TP-dense halves and staging copies (the F1/F3 concern in round 4). The gain is the overlap with the first pass and with the primary's work. The fetch itself does not start earlier than today. Starting it earlier would need per-slot last-reader events, which is a follow-up.
 - **Launch overhead.** Each split device adds two view kernels, one build and one five-kernel pass, about 20–40 µs of host issue. With few misses at C1 this can eat most of the gain. Layers without fetches pay nothing. The late pass's grid is bounded by its rows (`late_rows`), so its GPU cost scales with the fetched routes, not with `batch * K`.
-- **Synchronous uploads are not hidden.** Non-cold misses (`ds_moe_upload_parts`, pageable `cudaMemcpy`) still block the host. Only cold-plan misses take the fetch stream; `fetch_split_joins < fetch_split_late_launches` shows how many did not.
+- **Synchronous uploads are not hidden.** Non-cold misses (`ds_moe_upload_parts`, pageable `cudaMemcpy`) still block the host. Only cold-plan misses take the fetch stream. A device whose misses were all synchronous keeps the single pass (`fetch_split_skipped_no_fork`), so it does not pay the two-pass cost without overlap.
+- **Fetch-stream creation failure.** That device falls back to legacy-stream copies with a one-time log line, and its layers then count as `skipped_no_fork`.
 - **Copy-engine contention.** The H2D copies now run concurrently with kernels and may share copy engines with P2P staging and collect copies. Check the gate capture.
 - **nsys labels.** E0 labels ~21 fetches per step as "P2P GPU 1→2". The code has no device-to-device expert copy; every decode miss is an H2D from `cudaHostAllocPortable` memory. The gate capture should confirm that these copies now appear on the fetch stream.
 - **A wrong partition would not fail quietly.** If a route were dropped from both halves, the output would differ and the hash gate would catch it. If the join were missing, the late pass would read a half-copied slot; the GPU identity test has a negative control for this (`FETCH_SPLIT_NO_JOIN=1`).
@@ -248,13 +252,13 @@ With the flag unset, the image runs the same code paths as r68c: control arms on
 - VRAM floor ≥ control − 100 MiB (the new memory is 2 × 3 KiB);
 - no Xid (17 → 17), no core, no fatal line, watchdog silent;
 - C1 and C6 above both neighbouring controls and outside the known flag-off bands (C1 220.0–223.9 tok/s; C6 `forward_ms` 65.9–67.6);
-- `/metrics` `decode_moe.fetch_split_layers > 0` and `fetch_split_joins ≈ fetch_split_late_launches` in X; all zeros in C.
+- `/metrics` `decode_moe.fetch_split_layers > 0` and `fetch_split_joins == fetch_split_late_launches` in X; all zeros in C.
 
 **Expected:** C6 −2 to −4 ms forward (−3 expected), C1 −0.5 to −0.9 ms per step (round-4 estimate). A C1 result inside the noise band is plausible because of the launch overhead (§6).
 
 ## 9. REVIEW-CHECKLIST
 
-A reviewer must check each item below. Each one has the author's self-audit.
+A reviewer must check each item below. Items 14 and 15 were added after the first review. Each one has the author's self-audit.
 
 | # | Check | Self-audit (file:line in `experiment/fetch-hiding`) |
 |---|---|---|
@@ -271,7 +275,9 @@ A reviewer must check each item below. Each one has the author's self-audit.
 | 11 | **Arena v2 audit.** No arena slices; readers stay single-stream; allow-list entry `Either`; test. Poison boot pending. | `src/decode_arena_v2.rs:134`; test `fetch_split_runs_with_the_arena`. |
 | 12 | **No host sync in the step.** Only enqueues, except the join's failure path (drain, else fatal). | `native/moe.cu:960–984`. |
 | 13 | **`DS4_MOE_STATS=0` semantics.** The flag is not tied to `metrics`; `report_pass` is unchanged; counters are relaxed atomics; timers run only with `DS4_STEP_TIMING=1`. | `src/moe.rs:4933–4953`, `decode_moe_stats` `:4975`. |
-| 14 | **GPU identity test passes, and its negative control shows a difference.** | Not run (CPU-only task). Command in §7. |
+| 14 | **Split only with a fork.** A device splits only when `ds_fetch_pending(device)` is set after its acquires. Pending is per-device host state, set by a forked copy and cleared by every join (late pass or guard), so it reflects this layer's copies on this device only. Otherwise the original `build` and single pass run, and `fetch_split_skipped_no_fork` is counted. Every split device therefore joins: `joins == late_launches`. | `src/moe.rs:4352` and `fn fetch_split_mode` `:4798`; `native/moe.cu:968`; test `fetch_split_hits_keep_their_slots_through_the_group` (fork model, truth table, invariant). |
+| 15 | **Stream-creation fallback.** On a creation failure: one log line, the error is cleared (not sticky), and the copy goes through `ds_moe_copy_h2d_async` on the legacy stream, now and later on that device. No pending flag is set, so the layer keeps the single pass. | `native/moe.cu:950–958`. |
+| 16 | **GPU identity test passes, and its negative control shows a difference.** | Not run (CPU-only task). Command in §7. |
 
 Doubts the reviewer should weigh:
 

@@ -180,6 +180,7 @@ unsafe extern "C" {
     fn ds_moe_copy_h2d_async(dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
     fn ds_fetch_copy_h2d(dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
     fn ds_fetch_join(device: i32, joined: *mut i32) -> i32;
+    fn ds_fetch_pending(device: i32) -> i32;
     fn ds_fetch_split_view(table: *const c_void, view: *mut c_void, entries: i32, mask: *const u64, keep: i32) -> i32;
     fn ds_moe_peer_reduce(
         link: *mut c_void,
@@ -4345,7 +4346,14 @@ fn forward_resident<const E: usize, const K: usize>(
         } else {
             peer_desc.as_ref().unwrap().0 as *const f32
         };
-        if !fetched.is_empty() {
+        // Split only if a copy actually took the fetch stream: without a
+        // fork there is nothing to overlap (fetch_split_mode).
+        let forked = !fetched.is_empty() && unsafe { ds_fetch_pending(device) } != 0;
+        let mode = fetch_split_mode(!fetched.is_empty(), forked);
+        if mode == FetchSplitMode::SkippedNoFork {
+            FETCH_SPLIT_SKIPPED_NO_FORK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if mode == FetchSplitMode::Split {
             // First half: the resident experts only; the late pass builds
             // the fetched ones after the join.
             let plan = FetchPlan::new(part, &fetched)?;
@@ -4771,6 +4779,30 @@ fn split_collect_order<'a>(routes: &[&'a Route], plan: Option<&FetchPlan>) -> Ve
     ordered
 }
 
+/// What one device of a waiting layer runs with `DS4_FETCH_SPLIT=1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FetchSplitMode {
+    /// Nothing fetched: the single pass.
+    Single,
+    /// Fetched, but no copy took the fetch stream (synchronous uploads, or
+    /// the fetch-stream fallback): nothing to overlap, so the single pass.
+    SkippedNoFork,
+    /// Fetched with at least one fetch-stream copy: first and late passes.
+    Split,
+}
+
+/// `fetched`: the device's acquires uploaded something; `forked`: at least
+/// one of those copies went to the fetch stream (`ds_fetch_pending`). Every
+/// split device therefore has a join: `fetch_split_joins` equals
+/// `fetch_split_late_launches`.
+fn fetch_split_mode(fetched: bool, forked: bool) -> FetchSplitMode {
+    match (fetched, forked) {
+        (false, _) => FetchSplitMode::Single,
+        (true, false) => FetchSplitMode::SkippedNoFork,
+        (true, true) => FetchSplitMode::Split,
+    }
+}
+
 /// Row (and job) bound of a late pass: the layer's routes, on any device,
 /// whose expert is in the plan's fetched mask. The late view holds only those
 /// experts, so its builder emits at most this many rows and jobs (a job has at
@@ -4951,9 +4983,11 @@ static FETCH_SPLIT_LATE_EXPERTS: std::sync::atomic::AtomicU64 = std::sync::atomi
 /// experts were all fetched launches none.
 static FETCH_SPLIT_FIRST_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FETCH_SPLIT_LATE_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Late passes whose device had fetch-stream copies to join (the rest were
-/// synchronous uploads, already on the legacy stream).
+/// Late passes whose device had fetch-stream copies to join (always, since a
+/// device splits only when it forked: equals `FETCH_SPLIT_LATE_LAUNCHES`).
 static FETCH_SPLIT_JOINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Devices that fetched but issued no fetch-stream copy, run as one pass.
+static FETCH_SPLIT_SKIPPED_NO_FORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// `DS4_STEP_TIMING=1`: host ns on split layers from the start of the
 /// acquires to the last first-pass enqueue, and to enqueue the late passes.
 static FETCH_SPLIT_FIRST_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -4981,6 +5015,7 @@ pub(crate) struct DecodeMoeStats {
     fetch_split_first_launches: u64,
     fetch_split_late_launches: u64,
     fetch_split_joins: u64,
+    fetch_split_skipped_no_fork: u64,
     /// Host time, only with `DS4_STEP_TIMING=1` (0 otherwise).
     fetch_split_first_launch_ms: f64,
     fetch_split_late_launch_ms: f64,
@@ -5000,6 +5035,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         fetch_split_first_launches: FETCH_SPLIT_FIRST_LAUNCHES.load(std::sync::atomic::Ordering::Relaxed),
         fetch_split_late_launches: FETCH_SPLIT_LATE_LAUNCHES.load(std::sync::atomic::Ordering::Relaxed),
         fetch_split_joins: FETCH_SPLIT_JOINS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_skipped_no_fork: FETCH_SPLIT_SKIPPED_NO_FORK.load(std::sync::atomic::Ordering::Relaxed),
         fetch_split_first_launch_ms: FETCH_SPLIT_FIRST_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
         fetch_split_late_launch_ms: FETCH_SPLIT_LATE_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
     }
@@ -8986,6 +9022,10 @@ mod tests {
             .collect();
         let (mut plain, mut split) = ((new_cache(), Sim::default()), (new_cache(), Sim::default()));
         let (mut groups_with_both, mut late_evicted) = (0, 0);
+        // Fork model: a fetch takes the fetch stream only for a cold-plan
+        // expert (here: expert % 7 == 0); the others upload synchronously.
+        let cold = |e: usize| e % 7 == 0;
+        let (mut split_devices, mut skipped_no_fork, mut joins) = (0, 0, 0);
         for &(layer, ref experts, capacity) in &steps {
             let layer = Backbone(layer);
             {
@@ -9014,6 +9054,21 @@ mod tests {
             // A routed expert resident before the group but evicted before its turn is fetched.
             late_evicted += before.keys().filter(|e| fetched.contains(e)).count();
             groups_with_both += usize::from(!hits.is_empty() && !fetched.is_empty());
+            // forward_resident's decision: split only with a fork; every
+            // split device then has copies to join.
+            let forked = sim.uploaded.iter().any(|u| cold(u.0));
+            match fetch_split_mode(!fetched.is_empty(), forked) {
+                FetchSplitMode::Single => assert!(fetched.is_empty()),
+                FetchSplitMode::SkippedNoFork => {
+                    assert!(!fetched.is_empty() && fetched.iter().all(|&e| !cold(e)));
+                    skipped_no_fork += 1;
+                }
+                FetchSplitMode::Split => {
+                    assert!(fetched.iter().any(|&e| cold(e)));
+                    split_devices += 1;
+                    joins += usize::from(forked);
+                }
+            }
             // (2) fetched = uploads, in acquire order; hits + fetched = the group.
             assert_eq!(fetched, sim.uploaded.iter().map(|u| u.0).collect::<Vec<_>>());
             let mut all: Vec<usize> = hits.iter().map(|h| h.0).chain(fetched.iter().copied()).collect();
@@ -9028,6 +9083,12 @@ mod tests {
         }
         assert!(groups_with_both > 100, "sequence must exercise mixed groups ({groups_with_both})");
         assert!(late_evicted > 0, "sequence must evict a routed expert before its turn");
+        assert!(split_devices > 0 && skipped_no_fork > 0, "split {split_devices}, skipped {skipped_no_fork}");
+        assert_eq!(joins, split_devices, "fetch_split_joins == fetch_split_late_launches");
+        assert_eq!(fetch_split_mode(false, false), FetchSplitMode::Single);
+        assert_eq!(fetch_split_mode(false, true), FetchSplitMode::Single);
+        assert_eq!(fetch_split_mode(true, false), FetchSplitMode::SkippedNoFork);
+        assert_eq!(fetch_split_mode(true, true), FetchSplitMode::Split);
         // (3) identical residency to the plain waiting path.
         assert_eq!(plain.1.fills, split.1.fills);
         assert_eq!(plain.0.clock, split.0.clock);

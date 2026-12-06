@@ -946,14 +946,27 @@ extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
         if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.fork, cudaEventDisableTiming);
         if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.join, cudaEventDisableTiming);
         f.status = int(rc);
+        if (rc != cudaSuccess) {
+            // Not sticky; this device copies on the legacy stream from now on.
+            cudaGetLastError();
+            std::fprintf(stderr, "fetch split: no fetch stream on device %d (%d); its copies stay on the legacy stream\n",
+                         d, int(rc));
+        }
     });
-    if (f.status) return f.status;
+    // Fallback: the copy the flag-off path issues (the layer then sees no
+    // fork and keeps the single pass).
+    if (f.status) return ds_moe_copy_h2d_async(dst, src, bytes);
     CHECK(cudaEventRecord(f.fork, ds_stream()));
     CHECK(cudaStreamWaitEvent(f.stream, f.fork, 0));
     // Pending from here on: a failed copy enqueue still leaves the wait.
     f.pending = true;
     CHECK(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, f.stream));
     return 0;
+}
+// Whether `device` has fetch-stream copies not yet joined (set by
+// ds_fetch_copy_h2d, cleared by ds_fetch_join). Host state only.
+extern "C" int ds_fetch_pending(int device) {
+    return device >= 0 && device < 16 && fetch_split_state[device].pending;
 }
 // Order `device`'s legacy stream after every fetch issued so far (no host
 // wait). *joined = 1 if there was anything to join. Idempotent.
