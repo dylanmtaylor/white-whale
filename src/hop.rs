@@ -1,0 +1,709 @@
+//! R4-9 hop fusion (`DS4_HOP_FUSION`, docs/r4-9-hop-fusion-2026-12-06.md):
+//! cross-device decode hops as P2P stores into persistent landing buffers on
+//! the consuming GPU, published with a 64-bit monotonic sequence number and
+//! consumed by a one-CTA poller kernel (`native/hop.cu`).
+//!
+//! - `DS4_HOP_FUSION=<comma list>` of `staging` (stage 1: the decode MoE
+//!   route/x staging), `tp` (stage 3: the TP-dense `wq_b`/`wo_b` input and
+//!   return wires) and `collect` (stage 2, not built yet: a startup error).
+//!   Unset or empty: off, and every call path is the one before this change.
+//! - `DS4_HOP_FUSION_MODE=flag|event` (default `flag`): `event` keeps the P2P
+//!   stores but waits a cross-device event recorded after the producer
+//!   instead of polling (the stage-0 fallback, "R4-9-lite").
+//! - `DS4_HOP_FUSION_TIMEOUT_MS` (default 10000): the pollers' spin bound, a
+//!   deadlock detector. A timeout fails the step at its end through the CUDA
+//!   error path and turns fusion off for the process.
+//! - `DS4_HOP_FUSION_ROWS`: overrides the landing row bound (default: the
+//!   widest verification batch the boot can schedule, see `row_bound`).
+//!
+//! All of this runs on the single decode-issuing thread.
+use anyhow::{bail, Context, Result};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::OnceLock;
+
+unsafe extern "C" {
+    fn ds_hop_init(
+        d0: i32,
+        d1: i32,
+        capacity: *const u64,
+        timeout_ns: u64,
+        flag_mode: i32,
+        timing: i32,
+        canary: i32,
+    ) -> i32;
+    fn ds_hop_counters(out: *mut u64) -> i32;
+    fn ds_hop_wait_stats(kind: i32, ns: *mut u64, waits: *mut u64) -> i32;
+    fn ds_hop_join_side(producer: i32) -> i32;
+    fn ds_dg_capturing() -> i32;
+    fn cudaGetErrorString(code: i32) -> *const std::ffi::c_char;
+}
+
+/// Native hop kinds (`native/hop.cu`).
+pub(crate) const KIND_STAGING: i32 = 0;
+pub(crate) const KIND_TP_IN: i32 = 1;
+pub(crate) const KIND_TP_RET: i32 = 2;
+const KINDS: usize = 4;
+
+/// Hidden size and router top-k of the backbone (`src/moe.rs`).
+const HIDDEN: usize = 5120;
+const TOP_K: usize = 6;
+/// The TP-dense decode wires this stage fuses: `wq_b` (32768 x 1280) and
+/// `wo_b` (5120 x 8192). Inputs up to 8192 columns, returned peer halves up
+/// to 16384 rows; anything wider (the vocabulary head, stage 3b) stays on the
+/// copy path and is counted as `hop_fusion_tp_other_shapes`.
+pub(crate) const TP_MAX_COLS: usize = 8192;
+pub(crate) const TP_MAX_HALF_ROWS: usize = 16384;
+/// The BF16 TP wire is used only above 128 rows (`parallel_dense.rs`); the
+/// row bound stays at or below it so a fused call can never be a packed one.
+const MAX_ROWS: usize = 128;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Channels {
+    pub staging: bool,
+    pub tp: bool,
+    pub collect: bool,
+}
+
+impl Channels {
+    fn any(&self) -> bool {
+        self.staging || self.tp || self.collect
+    }
+    fn names(&self) -> String {
+        let mut v = Vec::new();
+        if self.staging {
+            v.push("staging");
+        }
+        if self.tp {
+            v.push("tp");
+        }
+        if self.collect {
+            v.push("collect");
+        }
+        v.join(",")
+    }
+}
+
+/// `DS4_HOP_FUSION`: unset or empty is off; otherwise a comma list of
+/// `staging`, `tp`, `collect` (whitespace around items ignored, repeats
+/// allowed). Anything else is a startup error.
+pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {
+    let mut c = Channels::default();
+    let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(c);
+    };
+    for item in text.split(',').map(str::trim) {
+        match item {
+            "staging" => c.staging = true,
+            "tp" => c.tp = true,
+            "collect" => c.collect = true,
+            _ => bail!("DS4_HOP_FUSION must be a comma list of staging, tp, collect (got {item:?})"),
+        }
+    }
+    if c.collect {
+        bail!("DS4_HOP_FUSION=collect (stage 2) is not built yet; use staging and/or tp");
+    }
+    Ok(c)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Flag + one-CTA poller (the design).
+    Flag,
+    /// P2P stores + one cross-device event per hop, no poller.
+    Event,
+}
+
+pub(crate) fn parse_mode(value: Option<&str>) -> Result<Mode> {
+    match value.map(str::trim) {
+        None | Some("") | Some("flag") => Ok(Mode::Flag),
+        Some("event") => Ok(Mode::Event),
+        Some(other) => bail!("DS4_HOP_FUSION_MODE must be flag or event (got {other:?})"),
+    }
+}
+
+pub(crate) fn parse_timeout_ms(value: Option<&str>) -> Result<u64> {
+    let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(10_000);
+    };
+    let ms: u64 = text
+        .parse()
+        .with_context(|| format!("DS4_HOP_FUSION_TIMEOUT_MS must be an integer (got {text:?})"))?;
+    if !(1..=3_600_000).contains(&ms) {
+        bail!("DS4_HOP_FUSION_TIMEOUT_MS must be in 1..=3600000");
+    }
+    Ok(ms)
+}
+
+pub(crate) fn parse_rows(value: Option<&str>) -> Result<Option<usize>> {
+    let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let rows: usize = text
+        .parse()
+        .with_context(|| format!("DS4_HOP_FUSION_ROWS must be an integer (got {text:?})"))?;
+    if !(1..=MAX_ROWS).contains(&rows) {
+        bail!("DS4_HOP_FUSION_ROWS must be in 1..={MAX_ROWS}");
+    }
+    Ok(Some(rows))
+}
+
+/// Landing row bound: the widest verification batch, max over n = 1..=max_seqs
+/// of n x (width(n) + 1), width(1) = `DS4_SPEC_K_SOLO` when set, else
+/// `DS4_SPEC_K` (0 without a learned drafter). Production: max(1 x 10,
+/// 6 x 8) = 48. Lookup verification widths and the warm-up's forced shapes
+/// are wider and take the event path per call (counted).
+pub(crate) fn row_bound(max_seqs: usize, multi: usize, solo: Option<usize>) -> usize {
+    (1..=max_seqs.max(1))
+        .map(|n| n * (if n == 1 { solo.unwrap_or(multi) } else { multi } + 1))
+        .max()
+        .unwrap_or(1)
+        .min(MAX_ROWS)
+}
+
+/// Landing bytes per device and kind for `rows` rows (`native/hop.cu`
+/// allocates each kind on both devices: each GPU consumes one link's staging
+/// and TP inputs and the other link's TP returns).
+pub(crate) fn capacities(c: Channels, rows: usize) -> [u64; KINDS] {
+    let f = size_of::<f32>();
+    let routes = (rows * TOP_K * 2 * f).div_ceil(256) * 256;
+    [
+        if c.staging { (routes + rows * HIDDEN * f) as u64 } else { 0 },
+        if c.tp { (rows * TP_MAX_COLS * f) as u64 } else { 0 },
+        if c.tp { (rows * TP_MAX_HALF_ROWS * f) as u64 } else { 0 },
+        0,
+    ]
+}
+
+/// The flags whose paths are not audited with fused hops (design §5.6), and
+/// the values that keep them off. The first violation refuses fusion for the
+/// process (boot line), like the decode-arena allow-list.
+const REFUSED: &[(&str, &[&str], &str)] = &[
+    ("DS4_DECODE_TP", &["", "0"], "head-split TP decode has its own wires"),
+    ("DS4_DECODE_PIPELINE", &["", "0"], "pipelined decode is not audited"),
+    ("DS4_HOMES_THREADS", &["", "0"], "two issuing threads break the single-thread invariant"),
+    ("DS4_HOMES", &["", "1"], "two homes are not audited"),
+    ("DS4_HOME", &[""], "a fixed home is not audited"),
+    ("DS4_CPU_EXPERTS", &["", "0"], "host threads publish into GPU work"),
+    ("DS4_SYNC_FREE", &["", "0"], "host threads publish into GPU work"),
+    ("DS4_MOE_CUDA_GRAPH", &["", "0"], "MoE graph replays are not audited"),
+    ("DS4_DECODE_GRAPH", &["", "0"], "a captured poller would replay a stale sequence number"),
+    ("DS4_PEER_OUTPUT_RING", &["", "0"], "the peer output ring is not audited with fused hops"),
+    ("DS4_ASYNC_TRANSIENTS", &["", "0"], "unaudited pool retirement of the side-stream reader"),
+];
+
+pub(crate) fn refusal(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    for &(flag, allowed, why) in REFUSED {
+        let value = get(flag);
+        if let Some(v) = value.as_deref() {
+            if !allowed.contains(&v) {
+                return Some(format!("{flag}={v:?}: {why}"));
+            }
+        }
+    }
+    None
+}
+
+/// The boot configuration, after refusals and prerequisites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Config {
+    pub channels: Channels,
+    pub mode: Mode,
+    pub rows: usize,
+    pub timeout_ms: u64,
+}
+
+static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
+static DISABLED: AtomicBool = AtomicBool::new(false);
+static SEEN_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+/// Per channel (staging, tp, collect): fused calls, fallbacks for rows above
+/// the landing capacity, other fallbacks (capture, fusion disabled, a
+/// resident skip after the link was opened).
+static FUSED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static FALLBACK_ROWS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static FALLBACK_OTHER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static TP_OTHER_SHAPES: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Channel {
+    Staging = 0,
+    Tp = 1,
+}
+
+/// Per-call outcome, decided on the host before anything is enqueued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Fuse,
+    FallbackRows,
+    FallbackOther,
+}
+
+/// Pure decision for a call that is a fusion target: rows above the landing
+/// bound, a decode-graph capture in progress, or fusion turned off (timeout)
+/// take the event path.
+pub(crate) fn decide(rows: usize, bound: usize, capturing: bool, disabled: bool) -> Decision {
+    if disabled || capturing {
+        Decision::FallbackOther
+    } else if rows > bound {
+        Decision::FallbackRows
+    } else {
+        Decision::Fuse
+    }
+}
+
+fn config() -> Option<Config> {
+    CONFIG.get().copied().flatten()
+}
+
+fn channel_on(ch: Channel) -> bool {
+    config().is_some_and(|c| match ch {
+        Channel::Staging => c.channels.staging,
+        Channel::Tp => c.channels.tp,
+    })
+}
+
+/// Decide (and count the fallbacks of) one target call of `ch` with `rows`
+/// rows. `None` when the channel is off (not a target: nothing counted).
+pub(crate) fn plan(ch: Channel, rows: usize) -> Option<Decision> {
+    if !channel_on(ch) {
+        return None;
+    }
+    let c = config()?;
+    let d = decide(rows, c.rows, unsafe { ds_dg_capturing() } != 0, DISABLED.load(Relaxed));
+    match d {
+        Decision::Fuse => {}
+        Decision::FallbackRows => {
+            FALLBACK_ROWS[ch as usize].fetch_add(1, Relaxed);
+        }
+        Decision::FallbackOther => {
+            FALLBACK_OTHER[ch as usize].fetch_add(1, Relaxed);
+        }
+    }
+    Some(d)
+}
+
+pub(crate) fn fused(ch: Channel) {
+    FUSED[ch as usize].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn fallback_other(ch: Channel) {
+    FALLBACK_OTHER[ch as usize].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn tp_other_shape() {
+    if channel_on(Channel::Tp) {
+        TP_OTHER_SHAPES.fetch_add(1, Relaxed);
+    }
+}
+
+/// Any error on a fused path: no further call is fused in this process.
+pub(crate) fn disable(why: &str) {
+    if !DISABLED.swap(true, Relaxed) && config().is_some() {
+        eprintln!("hop fusion: disabled for the process ({why})");
+    }
+}
+
+/// Joins the primary's hop side stream into its legacy stream on drop (the
+/// staging push read the arena input `x` there). Held by `forward_resident`
+/// from the fused staging to its return, on every path.
+pub(crate) struct SideJoin(pub(crate) i32);
+impl Drop for SideJoin {
+    fn drop(&mut self) {
+        let rc = unsafe { ds_hop_join_side(self.0) };
+        if rc != 0 {
+            // The native side drained the side stream; the next CUDA call fails the step.
+            disable(&format!("side-stream join failed ({rc})"));
+        }
+    }
+}
+
+/// Step end (after the step's results were read back, no new sync): a poller
+/// timeout recorded on either GPU fails the step and turns fusion off.
+pub(crate) fn check_step() -> Result<()> {
+    if config().is_none() {
+        return Ok(());
+    }
+    let mut out = [0u64; 5];
+    if unsafe { ds_hop_counters(out.as_mut_ptr()) } != 0 {
+        return Ok(());
+    }
+    let seen = SEEN_TIMEOUTS.load(Relaxed);
+    if out[0] > seen {
+        SEEN_TIMEOUTS.store(out[0], Relaxed);
+        disable("poller timeout");
+        bail!(
+            "hop fusion: poller timeout (kind {}, waited for seq {}, flag held {}); step failed, fusion disabled",
+            out[2],
+            out[3],
+            out[4]
+        );
+    }
+    Ok(())
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Boot: parse, refuse, size and allocate (once per process; later runtimes
+/// in the same process, i.e. tests, reuse the first configuration).
+pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
+    if CONFIG.get().is_some() {
+        return Ok(());
+    }
+    let requested = parse_channels(env("DS4_HOP_FUSION").as_deref())?;
+    let mode = parse_mode(env("DS4_HOP_FUSION_MODE").as_deref())?;
+    let timeout_ms = parse_timeout_ms(env("DS4_HOP_FUSION_TIMEOUT_MS").as_deref())?;
+    let rows_override = parse_rows(env("DS4_HOP_FUSION_ROWS").as_deref())?;
+    if !requested.any() {
+        let _ = CONFIG.set(None);
+        return Ok(());
+    }
+    if let Some(why) = refusal(env) {
+        eprintln!("hop fusion: off ({why})");
+        let _ = CONFIG.set(None);
+        return Ok(());
+    }
+    let mut channels = requested;
+    let expert_parallel = env("DS4_EXPERT_PARALLEL").as_deref() == Some("1")
+        && env("DS4_EXPERT_STAGED").as_deref() != Some("0");
+    if channels.staging && !expert_parallel {
+        eprintln!("hop fusion: staging inert (needs DS4_EXPERT_PARALLEL=1 with staged experts)");
+        channels.staging = false;
+    }
+    if channels.tp && !tp_dense {
+        eprintln!("hop fusion: tp inert (needs DS4_TP_DENSE=1)");
+        channels.tp = false;
+    }
+    if !channels.any() || devices[0] == devices[1] {
+        let _ = CONFIG.set(None);
+        return Ok(());
+    }
+    let rows = match rows_override {
+        Some(r) => r,
+        None => {
+            let multi = crate::model::spec_k()?;
+            let solo = crate::model::spec_width::SpecWidth::configured(multi)?.solo;
+            let max_seqs = match env("DS4_MAX_SEQS") {
+                Some(v) => v.trim().parse().context("DS4_MAX_SEQS must be an integer")?,
+                None => 6,
+            };
+            row_bound(max_seqs, multi, solo)
+        }
+    };
+    let caps = capacities(channels, rows);
+    let timing = env("DS4_STEP_TIMING").as_deref() == Some("1");
+    let rc = unsafe {
+        ds_hop_init(
+            devices[0],
+            devices[1],
+            caps.as_ptr(),
+            timeout_ms * 1_000_000,
+            i32::from(mode == Mode::Flag),
+            i32::from(timing),
+            1,
+        )
+    };
+    if rc != 0 {
+        let what = unsafe { std::ffi::CStr::from_ptr(cudaGetErrorString(rc)) }.to_string_lossy();
+        eprintln!("hop fusion: off (boot setup or canary failed: {what})");
+        let _ = CONFIG.set(None);
+        return Ok(());
+    }
+    let mib = caps.iter().sum::<u64>() as f64 / (1 << 20) as f64;
+    eprintln!(
+        "hop fusion: {} (mode {}, rows <= {rows}, landing {mib:.1} MiB per GPU, spin bound {timeout_ms} ms)",
+        channels.names(),
+        match mode {
+            Mode::Flag => "flag",
+            Mode::Event => "event",
+        }
+    );
+    let _ = CONFIG.set(Some(Config { channels, mode, rows, timeout_ms }));
+    Ok(())
+}
+
+/// `/metrics` fields (flattened); present only when fusion is on.
+#[derive(Clone, Default, Debug, serde::Serialize)]
+pub(crate) struct Stats {
+    pub hop_fusion_enabled: u64,
+    pub hop_fusion_staging_fused: u64,
+    pub hop_fusion_staging_fallback_rows: u64,
+    pub hop_fusion_staging_fallback_other: u64,
+    pub hop_fusion_tp_fused: u64,
+    pub hop_fusion_tp_fallback_rows: u64,
+    pub hop_fusion_tp_fallback_other: u64,
+    pub hop_fusion_tp_other_shapes: u64,
+    pub hop_fusion_collect_fused: u64,
+    pub hop_fusion_collect_fallback_rows: u64,
+    pub hop_fusion_collect_fallback_other: u64,
+    pub hop_fusion_timeouts: u64,
+    /// Waits refused because no producer was enqueued (must stay 0).
+    pub hop_fusion_order_violations: u64,
+    /// `DS4_STEP_TIMING=1` and flag mode: poller wait totals (GPU-measured).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_staging_wait_us: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_staging_waits: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_tp_wait_us: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_tp_waits: Option<u64>,
+}
+
+pub(crate) fn stats() -> Option<Stats> {
+    let c = config()?;
+    let mut out = [0u64; 5];
+    unsafe { ds_hop_counters(out.as_mut_ptr()) };
+    let wait = |kinds: &[i32]| {
+        let (mut ns, mut n) = (0u64, 0u64);
+        for &k in kinds {
+            let (mut a, mut b) = (0u64, 0u64);
+            unsafe { ds_hop_wait_stats(k, &mut a, &mut b) };
+            ns += a;
+            n += b;
+        }
+        (ns as f64 / 1e3, n)
+    };
+    let timing = c.mode == Mode::Flag && env("DS4_STEP_TIMING").as_deref() == Some("1");
+    let (staging_us, staging_n) = wait(&[KIND_STAGING]);
+    let (tp_us, tp_n) = wait(&[KIND_TP_IN, KIND_TP_RET]);
+    let get = |a: &[AtomicU64; 3], i: usize| a[i].load(Relaxed);
+    Some(Stats {
+        hop_fusion_enabled: u64::from(!DISABLED.load(Relaxed)),
+        hop_fusion_staging_fused: get(&FUSED, 0),
+        hop_fusion_staging_fallback_rows: get(&FALLBACK_ROWS, 0),
+        hop_fusion_staging_fallback_other: get(&FALLBACK_OTHER, 0),
+        hop_fusion_tp_fused: get(&FUSED, 1),
+        hop_fusion_tp_fallback_rows: get(&FALLBACK_ROWS, 1),
+        hop_fusion_tp_fallback_other: get(&FALLBACK_OTHER, 1),
+        hop_fusion_tp_other_shapes: TP_OTHER_SHAPES.load(Relaxed),
+        hop_fusion_collect_fused: get(&FUSED, 2),
+        hop_fusion_collect_fallback_rows: get(&FALLBACK_ROWS, 2),
+        hop_fusion_collect_fallback_other: get(&FALLBACK_OTHER, 2),
+        hop_fusion_timeouts: out[0],
+        hop_fusion_order_violations: out[1],
+        hop_fusion_staging_wait_us: timing.then_some(staging_us),
+        hop_fusion_staging_waits: timing.then_some(staging_n),
+        hop_fusion_tp_wait_us: timing.then_some(tp_us),
+        hop_fusion_tp_waits: timing.then_some(tp_n),
+    })
+}
+
+/// The ignored two-GPU identity tests (`moe.rs`, `parallel_dense.rs`) boot
+/// the native hop state directly; it is process-global, so they serialize.
+#[cfg(test)]
+pub(crate) static GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) mod test_ffi {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        pub fn ds_hop_init(
+            d0: i32,
+            d1: i32,
+            capacity: *const u64,
+            timeout_ns: u64,
+            flag_mode: i32,
+            timing: i32,
+            canary: i32,
+        ) -> i32;
+        pub fn ds_hop_shutdown();
+        pub safe fn ds_hop_landing(consumer: i32, kind: i32) -> *mut c_void;
+        pub safe fn ds_hop_test_skip_next_wait(kind: i32);
+        pub fn ds_hop_test_skipped_waits() -> u64;
+        pub fn ds_hop_debug_spin(device: i32, ns: u64) -> i32;
+        pub fn ds_hop_join_side(producer: i32) -> i32;
+        pub fn ds_hop_counters(out: *mut u64) -> i32;
+    }
+}
+
+/// Host-side sequence bookkeeping, mirrored from `native/hop.cu` for the CPU
+/// tests (the native code is the one that runs): per channel the last
+/// sequence number handed to a producer and the one a wait may consume.
+#[cfg(test)]
+#[derive(Default)]
+struct SeqBook {
+    seq: u64,
+    pending: u64,
+    violations: u64,
+}
+
+#[cfg(test)]
+impl SeqBook {
+    /// A producer was enqueued successfully: the next number, never reused.
+    fn produce(&mut self) -> Option<u64> {
+        if self.pending != 0 {
+            self.violations += 1;
+            return None;
+        }
+        self.seq += 1;
+        self.pending = self.seq;
+        Some(self.seq)
+    }
+    /// The consumer's wait: only after a producer, for exactly its number.
+    fn consume(&mut self) -> Option<u64> {
+        if self.pending == 0 {
+            self.violations += 1;
+            return None;
+        }
+        Some(std::mem::take(&mut self.pending))
+    }
+}
+
+/// The poller's condition (`hop_reached`): cyclic `>=` on u64.
+#[cfg(test)]
+fn reached(flag: u64, want: u64) -> bool {
+    (flag.wrapping_sub(want) as i64) >= 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hop_fusion_flag_parses_lists_and_rejects_others() {
+        assert_eq!(parse_channels(None).unwrap(), Channels::default());
+        assert_eq!(parse_channels(Some("")).unwrap(), Channels::default());
+        assert_eq!(parse_channels(Some("  ")).unwrap(), Channels::default());
+        let c = parse_channels(Some("staging")).unwrap();
+        assert!(c.staging && !c.tp && !c.collect);
+        let c = parse_channels(Some("staging,tp")).unwrap();
+        assert!(c.staging && c.tp && !c.collect);
+        let c = parse_channels(Some(" tp , staging ,tp")).unwrap();
+        assert!(c.staging && c.tp);
+        assert_eq!(c.names(), "staging,tp");
+        for bad in ["1", "0", "yes", "staging;tp", "staging,", "TP", "all"] {
+            assert!(parse_channels(Some(bad)).is_err(), "{bad:?}");
+        }
+        let e = parse_channels(Some("staging,collect")).unwrap_err().to_string();
+        assert!(e.contains("not built"), "{e}");
+    }
+
+    #[test]
+    fn hop_fusion_mode_timeout_and_rows_parse() {
+        assert_eq!(parse_mode(None).unwrap(), Mode::Flag);
+        assert_eq!(parse_mode(Some("flag")).unwrap(), Mode::Flag);
+        assert_eq!(parse_mode(Some("event")).unwrap(), Mode::Event);
+        assert!(parse_mode(Some("poll")).is_err());
+        assert_eq!(parse_timeout_ms(None).unwrap(), 10_000);
+        assert_eq!(parse_timeout_ms(Some("250")).unwrap(), 250);
+        for bad in ["0", "-1", "x", "3600001"] {
+            assert!(parse_timeout_ms(Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(parse_rows(None).unwrap(), None);
+        assert_eq!(parse_rows(Some("64")).unwrap(), Some(64));
+        for bad in ["0", "129", "x"] {
+            assert!(parse_rows(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hop_fusion_row_bound_matches_the_design() {
+        // Production: DS4_MAX_SEQS=6, DS4_SPEC_K=7, DS4_SPEC_K_SOLO=9.
+        assert_eq!(row_bound(6, 7, Some(9)), 48);
+        // Solo wider than six sessions' share would be: one session wins.
+        assert_eq!(row_bound(1, 7, Some(9)), 10);
+        assert_eq!(row_bound(2, 7, Some(17)), 18);
+        assert_eq!(row_bound(6, 7, None), 48);
+        assert_eq!(row_bound(6, 0, None), 6); // no drafter: one row per session
+        assert_eq!(row_bound(6, 17, None), 108);
+        assert_eq!(row_bound(64, 17, None), MAX_ROWS);
+    }
+
+    #[test]
+    fn hop_fusion_landings_are_sized_for_the_row_bound() {
+        let both = Channels { staging: true, tp: true, collect: false };
+        let caps = capacities(both, 48);
+        // Routes (48 x 12 fp32 = 2304 B, rounded to 2304) + x (48 x 5120 fp32).
+        assert_eq!(caps[0], 2304 + 48 * 5120 * 4);
+        assert_eq!(caps[1], 48 * 8192 * 4);
+        assert_eq!(caps[2], 48 * 16384 * 4);
+        assert_eq!(caps[3], 0);
+        // ~5.4 MiB per GPU for staging + TP at 48 rows (the design's 11.6 MiB
+        // includes the collect landing of stage 2).
+        let mib = caps.iter().sum::<u64>() as f64 / (1 << 20) as f64;
+        assert!((5.0..6.0).contains(&mib), "{mib}");
+        let staging = capacities(Channels { staging: true, ..Channels::default() }, 48);
+        assert_eq!(staging[1] + staging[2], 0);
+        // x starts 256-byte aligned after the routes for any row count.
+        for rows in 1..=MAX_ROWS {
+            let routes = (rows * TOP_K * 2 * 4).div_ceil(256) * 256;
+            assert_eq!(routes % 256, 0);
+            assert!(capacities(Channels { staging: true, ..Channels::default() }, rows)[0] as usize >= routes + rows * HIDDEN * 4);
+        }
+    }
+
+    #[test]
+    fn hop_fusion_capacity_fallback_decision() {
+        assert_eq!(decide(48, 48, false, false), Decision::Fuse);
+        assert_eq!(decide(1, 48, false, false), Decision::Fuse);
+        assert_eq!(decide(49, 48, false, false), Decision::FallbackRows);
+        assert_eq!(decide(128, 48, false, false), Decision::FallbackRows);
+        assert_eq!(decide(8, 48, true, false), Decision::FallbackOther);
+        assert_eq!(decide(8, 48, false, true), Decision::FallbackOther);
+        // A disabled process never fuses, whatever the rows.
+        assert_eq!(decide(200, 48, false, true), Decision::FallbackOther);
+    }
+
+    #[test]
+    fn hop_fusion_refuses_unaudited_paths() {
+        use std::collections::HashMap;
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> =
+                pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        assert_eq!(refusal(env(&[])), None);
+        // Production-like values pass.
+        let production = [
+            ("DS4_ASYNC_TRANSIENTS", "0"),
+            ("DS4_HOMES", "1"),
+            ("DS4_DECODE_TP", "0"),
+            ("DS4_PEER_OUTPUT_RING", "0"),
+        ];
+        assert_eq!(refusal(env(&production)), None);
+        for (flag, bad) in [
+            ("DS4_DECODE_TP", "1"),
+            ("DS4_DECODE_PIPELINE", "1"),
+            ("DS4_HOMES_THREADS", "1"),
+            ("DS4_HOMES", "2"),
+            ("DS4_HOME", "0"),
+            ("DS4_CPU_EXPERTS", "1"),
+            ("DS4_SYNC_FREE", "1"),
+            ("DS4_MOE_CUDA_GRAPH", "1"),
+            ("DS4_DECODE_GRAPH", "1"),
+            ("DS4_PEER_OUTPUT_RING", "4"),
+            ("DS4_ASYNC_TRANSIENTS", "1"),
+        ] {
+            let why = refusal(env(&[(flag, bad)])).unwrap_or_default();
+            assert!(why.starts_with(flag), "{flag}={bad}: {why:?}");
+        }
+    }
+
+    #[test]
+    fn hop_fusion_sequence_numbers_are_monotonic_and_waits_follow_producers() {
+        let mut book = SeqBook::default();
+        // A wait without a producer is refused (never enqueued).
+        assert_eq!(book.consume(), None);
+        assert_eq!(book.violations, 1);
+        let mut last = 0;
+        for _ in 0..1000 {
+            let s = book.produce().unwrap();
+            assert!(s > last);
+            // A second producer before the wait is refused too.
+            assert_eq!(book.produce(), None);
+            assert_eq!(book.consume(), Some(s));
+            last = s;
+        }
+        assert_eq!(book.violations, 1001);
+        // A stale flag (an earlier number) never satisfies a later wait; the
+        // flag holding the number or a later one does.
+        assert!(!reached(last - 1, last));
+        assert!(reached(last, last));
+        assert!(reached(last + 1, last));
+        assert!(!reached(0, 1)); // a zeroed (boot) flag never satisfies seq 1
+        // Cyclic comparison: still right across the u64 wrap.
+        assert!(reached(2, u64::MAX - 1));
+        assert!(!reached(u64::MAX - 1, 2));
+    }
+}

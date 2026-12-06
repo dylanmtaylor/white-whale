@@ -501,6 +501,9 @@ struct Metrics {
     /// (top level); present only when `DS4_SPEC_K_SOLO` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     spec_width: Option<crate::model::spec_width::Stats>,
+    /// `hop_fusion_*` (top level); present only when `DS4_HOP_FUSION` is on.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    hop_fusion: Option<crate::hop::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -516,6 +519,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();
     sample.spec_width = crate::model::spec_width::stats();
+    sample.hop_fusion = crate::hop::stats();
     Json(sample)
 }
 fn router(state: Arc<ServerState>) -> Router {
