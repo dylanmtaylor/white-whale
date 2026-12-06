@@ -1432,9 +1432,13 @@ impl Runtime {
             decode_tp_active: false,
             prefill_tiles: configured_tiles("DS4_PREFILL_MX_TILES")?,
             verification_tiles: configured_tiles("DS4_VERIFY_MX_TILES")?,
-            verification_single_upto: verification_single_upto(std::env::var(
-                "DS4_VERIFY_MX_TILES_UPTO",
-            ))?,
+            verification_single_upto: {
+                let upto = verification_single_upto(std::env::var("DS4_VERIFY_MX_TILES_UPTO"))?;
+                if let Some(w) = verification_single_upto_warning(upto) {
+                    eprintln!("{w}");
+                }
+                upto
+            },
             head_row_tiles: match std::env::var("DS4_HEAD_ROW_TILES").as_deref() {
                 Ok("1") => true,
                 Ok("0") | Err(std::env::VarError::NotPresent) => false,
@@ -2563,23 +2567,18 @@ impl Runtime {
         let n = batch.checked_mul(w.rows).context("dense output overflow")?;
         let mut out = self.buffer(n)?;
         let w = &self.matrices[&key];
-        let mx_tiles = if w.mode == 7 {
-            if self.head_row_tiles && self.verification {
-                match batch {
-                    0..=8 => 1,
-                    9..=16 => 2,
-                    _ => 4,
-                }
-            } else {
-                1
-            }
-        } else if self.target_prefill {
-            self.prefill_tiles
-        } else if self.verification {
-            verification_mx_tiles(self.verification_tiles, self.verification_single_upto, batch)
-        } else {
-            1
-        };
+        let mx_tiles = dense_mx_tiles(
+            TileConfig {
+                head_row_tiles: self.head_row_tiles,
+                prefill_tiles: self.prefill_tiles,
+                verification_tiles: self.verification_tiles,
+                verification_single_upto: self.verification_single_upto,
+            },
+            w.mode,
+            self.target_prefill,
+            self.verification,
+            batch,
+        );
         let full_decode = w.peer.is_some() && !w.full.is_null() && !self.target_prefill;
         if w.peer.is_some() && !full_decode {
             ensure!(groups == 1, "grouped call on tensor-parallel weight {name}");
@@ -3025,10 +3024,12 @@ impl Runtime {
 /// Token tiles per block for a packed (MXFP8) verification projection of
 /// `batch` rows. `native/dense.cu` only uses more than one tile from 32 rows;
 /// there each block decodes a weight fragment once for `8 * tiles` rows, which
-/// halves the grid's row dimension. At decode row counts (33-48 rows at six
-/// sessions) the four-tile blocks measured ~2x slower than one-tile blocks of
-/// the same projections (owner-phase report 2026-12-06), so `single_upto`
-/// returns one tile up to that many rows. The tile count does not change any
+/// halves the grid's row dimension. In the C6 404k capture the attention
+/// projections' four-tile launches at 33-40 rows took 1.5-2x as long as their
+/// one-tile launches at 25-31 rows (owner-phase note 2026-12-06; one tile at
+/// 33-40 rows is not measured yet), so `single_upto` returns one tile up to
+/// that many rows. The four-tile default comes from the 2026-11-25 prefill
+/// sweep and was never qualified for multi-session verification. The tile count does not change any
 /// sum: every row is one column of the same `m16n8k16` instruction sequence
 /// over the same split-K ranges, summed by `mx_sum` in split order.
 pub(crate) fn verification_mx_tiles(configured: i32, single_upto: usize, batch: usize) -> i32 {
@@ -3039,7 +3040,56 @@ pub(crate) fn verification_mx_tiles(configured: i32, single_upto: usize, batch: 
     }
 }
 
-/// Parses `DS4_VERIFY_MX_TILES_UPTO` (unset or `0`: off).
+/// The token-tile settings `Runtime::project` chooses from.
+#[derive(Clone, Copy)]
+pub(crate) struct TileConfig {
+    pub(crate) head_row_tiles: bool,
+    pub(crate) prefill_tiles: i32,
+    pub(crate) verification_tiles: i32,
+    pub(crate) verification_single_upto: usize,
+}
+
+/// `mx_tiles` for one dense projection: the vocabulary head (`mode` 7) has its
+/// own row-tile rule and ignores both MX tile settings; prompt ingestion
+/// (`target_prefill`) takes precedence over verification; everything else
+/// (drafter, single-row decode) runs one tile.
+pub(crate) fn dense_mx_tiles(
+    c: TileConfig,
+    mode: i32,
+    target_prefill: bool,
+    verification: bool,
+    batch: usize,
+) -> i32 {
+    if mode == 7 {
+        if c.head_row_tiles && verification {
+            match batch {
+                0..=8 => 1,
+                9..=16 => 2,
+                _ => 4,
+            }
+        } else {
+            1
+        }
+    } else if target_prefill {
+        c.prefill_tiles
+    } else if verification {
+        verification_mx_tiles(c.verification_tiles, c.verification_single_upto, batch)
+    } else {
+        1
+    }
+}
+
+/// Parses `DS4_VERIFY_MX_TILES_UPTO` (unset or `0`: off). Values 1..=31 are
+/// accepted but inert: below 32 rows `native/dense.cu` runs one tile anyway.
+pub(crate) fn verification_single_upto_warning(upto: usize) -> Option<String> {
+    (1..32).contains(&upto).then(|| {
+        format!(
+            "warning: DS4_VERIFY_MX_TILES_UPTO={upto} has no effect: verification projections \
+             below 32 rows already run one token tile (use 0 to disable, or >= 32)"
+        )
+    })
+}
+
 pub(crate) fn verification_single_upto(
     var: std::result::Result<String, std::env::VarError>,
 ) -> Result<usize> {
@@ -5252,6 +5302,47 @@ mod tests {
     }
 
     #[test]
+    fn dense_tile_selection_wiring() {
+        let c = TileConfig {
+            head_row_tiles: true,
+            prefill_tiles: 2,
+            verification_tiles: 4,
+            verification_single_upto: 64,
+        };
+        // Vocabulary head: its own rule, never the MX tile settings or the limit.
+        for (batch, want) in [(1, 1), (8, 1), (9, 2), (16, 2), (17, 4), (36, 4), (64, 4)] {
+            assert_eq!(dense_mx_tiles(c, 7, false, true, batch), want, "head batch {batch}");
+            assert_eq!(dense_mx_tiles(c, 7, true, true, batch), want, "head prefill batch {batch}");
+        }
+        assert_eq!(dense_mx_tiles(c, 7, false, false, 36), 1);
+        assert_eq!(dense_mx_tiles(TileConfig { head_row_tiles: false, ..c }, 7, false, true, 36), 1);
+        // Prompt ingestion takes precedence over verification and ignores the limit.
+        for batch in [1, 36, 64, 512] {
+            assert_eq!(dense_mx_tiles(c, 4, true, true, batch), 2);
+            assert_eq!(dense_mx_tiles(c, 4, true, false, batch), 2);
+        }
+        // Verification: one tile up to the limit, configured above it.
+        assert_eq!(dense_mx_tiles(c, 4, false, true, 36), 1);
+        assert_eq!(dense_mx_tiles(c, 4, false, true, 64), 1);
+        assert_eq!(dense_mx_tiles(c, 4, false, true, 65), 4);
+        assert_eq!(dense_mx_tiles(c, 4, false, true, 129), 4);
+        let off = TileConfig { verification_single_upto: 0, ..c };
+        assert_eq!(dense_mx_tiles(off, 4, false, true, 36), 4);
+        // Neither prefill nor verification (drafter, plain decode): one tile.
+        assert_eq!(dense_mx_tiles(c, 4, false, false, 36), 1);
+        assert_eq!(dense_mx_tiles(c, 2, false, false, 512), 1);
+    }
+
+    #[test]
+    fn verification_tile_limit_warns_when_inert() {
+        assert!(verification_single_upto_warning(0).is_none());
+        assert!(verification_single_upto_warning(1).is_some());
+        assert!(verification_single_upto_warning(31).is_some());
+        assert!(verification_single_upto_warning(32).is_none());
+        assert!(verification_single_upto_warning(64).is_none());
+    }
+
+    #[test]
     fn verification_tile_limit_is_parsed_strictly() {
         use std::env::VarError;
         assert_eq!(verification_single_upto(Err(VarError::NotPresent)).unwrap(), 0);
@@ -5266,7 +5357,8 @@ mod tests {
     /// Decode verification shapes of the attention and shared-expert packed
     /// projections, run with four token tiles (production `DS4_VERIFY_MX_TILES=4`)
     /// and with the one-tile policy (`DS4_VERIFY_MX_TILES_UPTO`), compared bit for
-    /// bit at every row count 1..=48 plus 64. Rows below 32 run the same kernel
+    /// bit at every row count 1..=48 plus 64, with `round_output` 0 and 1
+    /// (production attention projections round). Rows below 32 run the same kernel
     /// either way (a control); from 32 rows the grids differ. Also checks that a
     /// row's result does not depend on the other rows in the step (row 0 and the
     /// last row against a one-row launch).
@@ -5333,38 +5425,39 @@ mod tests {
             checked(unsafe { ds_alloc_f32(dev, &mut ya, max_batch * rows) })?;
             checked(unsafe { ds_alloc_f32(dev, &mut yb, max_batch * rows) })?;
             checked(unsafe { ds_copy_f32(dev, xd, x.as_ptr(), n_in, 0) })?;
-            let run = |y: *mut f32, batch: usize, x: *const f32, tiles: c_int| -> Result<Vec<f32>> {
+            let run = |y: *mut f32, batch: usize, x: *const f32, tiles: c_int, round: c_int| -> Result<Vec<f32>> {
                 checked(unsafe {
                     ds_project(ctx.0, raw, x, y, rows as c_int, cols as c_int, batch as c_int,
-                        groups as c_int, 4, 0, 0, tiles, full_rows as c_int)
+                        groups as c_int, 4, round, 0, tiles, full_rows as c_int)
                 })
-                .with_context(|| format!("{name} batch {batch} tiles {tiles}"))?;
+                .with_context(|| format!("{name} batch {batch} tiles {tiles} round {round}"))?;
                 let mut out = vec![0f32; batch * rows];
                 checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), y, out.len(), 1) })?;
                 Ok(out)
             };
-            for &batch in &batches {
-                let four = run(ya, batch, xd, 4)?;
-                let one = run(yb, batch, xd, verification_mx_tiles(4, 64, batch))?;
+            // Production attention projections run with `round_output` = 1.
+            for (round, &batch) in [0, 1].into_iter().flat_map(|r| batches.iter().map(move |b| (r, b))) {
+                let four = run(ya, batch, xd, 4, round)?;
+                let one = run(yb, batch, xd, verification_mx_tiles(4, 64, batch), round)?;
                 assert!(four.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite output");
                 for (i, (a, b)) in four.iter().zip(&one).enumerate() {
                     assert_eq!(
                         a.to_bits(),
                         b.to_bits(),
-                        "{name} batch {batch} row {} col {}: four tiles {a} one tile {b}",
+                        "{name} round {round} batch {batch} row {} col {}: four tiles {a} one tile {b}",
                         i / rows,
                         i % rows
                     );
                 }
                 if batch >= 32 {
-                    let two = run(yb, batch, xd, 2)?;
+                    let two = run(yb, batch, xd, 2, round)?;
                     assert!(four.iter().zip(&two).all(|(a, b)| a.to_bits() == b.to_bits()),
                         "{name} batch {batch}: two tiles differ");
                 }
                 if batch == 36 || batch == 48 {
                     for r in [0, batch - 1] {
                         let x_row = unsafe { xd.add(r * groups * cols) };
-                        let single = run(yb, 1, x_row, 1)?;
+                        let single = run(yb, 1, x_row, 1, round)?;
                         assert!(single.iter().zip(&four[r * rows..(r + 1) * rows])
                             .all(|(a, b)| a.to_bits() == b.to_bits()),
                             "{name} batch {batch}: row {r} depends on the other rows");
