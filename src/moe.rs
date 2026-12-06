@@ -2124,6 +2124,39 @@ impl DeviceCache {
         self.acquire_for_group(weights, key, capacity, group_start, false)
     }
 
+    /// One resident decode layer's residency bookkeeping on this device: its
+    /// distinct routed experts (ascending) are acquired as one group, i.e. one
+    /// LFU touch for every resident expert and an upload for every missing
+    /// one. Both resident paths call it with the same experts (the waiting
+    /// path before its builds, the no-wait path after its kernels), so counts,
+    /// stamps, evictions and fills stay the same. `DS4_LAZY_CAPACITY=1`
+    /// (`lazy`): query free memory (and reclaim pooled transients) only when
+    /// an expert must be uploaded. At 6 x 400k the per-layer query sat below
+    /// the headroom every layer, freed the idle transients and the next layer
+    /// re-allocated them (cudaMemGetInfo, cudaFree and cudaMalloc ~27 % of
+    /// the host thread's time). Returns whether the capacity was queried.
+    fn acquire_routed(
+        &mut self,
+        layer: Layer,
+        experts: &[usize],
+        lazy: bool,
+        capacity: impl FnOnce(&mut Self) -> Result<usize>,
+        mut acquire: impl FnMut(&mut Self, Key, usize, u64) -> Result<usize>,
+    ) -> Result<bool> {
+        let all_resident = lazy && experts.iter().all(|&e| self.slots.contains_key(&layer.full(e)));
+        let capacity = if all_resident { usize::MAX } else { capacity(self)? };
+        ensure!(
+            experts.len() <= capacity,
+            "resident dispatch: {} experts exceed slot capacity {capacity}",
+            experts.len()
+        );
+        let group_start = self.clock;
+        for &expert in experts {
+            acquire(self, layer.full(expert), capacity, group_start)?;
+        }
+        Ok(!all_resident)
+    }
+
     fn acquire_for_group(
         &mut self,
         weights: &Weights,
@@ -4018,7 +4051,10 @@ fn forward_resident<const E: usize, const K: usize>(
     // missing expert, so the host no longer drains the GPU for the route
     // read-back and the acquire loop every layer. Misses are fixed up after
     // the kernels: the builder left those routes out, the host uploads the
-    // experts and runs the few rows, then the collect and finish run.
+    // experts and runs the few rows, then the collect and finish run. The
+    // host still reads every layer's routes after the launch and acquires
+    // every routed expert like step 3 below (LFU touches), so residency
+    // evolves as on the waiting path.
     if (resident_nowait() || sync_free_layer(layer, batch))
         && !gpu_dispatch_verify()
         && expert_stats::path().is_none()
@@ -4209,12 +4245,7 @@ fn forward_resident<const E: usize, const K: usize>(
             .as_ref()
             .map(|(_, _, pj, pr, pc, _)| (peer_id, &remote, peer_code, true, *pj, *pr, *pc)),
     ) {
-        let unique: Vec<usize> = {
-            let mut e: Vec<usize> = part.iter().map(|r| r.expert).collect();
-            e.sort_unstable();
-            e.dedup();
-            e
-        };
+        let unique = unique_experts(part.iter().copied());
         if unique.is_empty() {
             continue;
         }
@@ -4225,32 +4256,15 @@ fn forward_resident<const E: usize, const K: usize>(
         // evictions, miss evictions and uploads) go out as one launch below,
         // before the build reads the table, whatever the outcome.
         cache.begin_table_batch();
-        let acquired = (|| -> Result<()> {
-            // `DS4_LAZY_CAPACITY=1`: query free memory (and reclaim pooled
-            // transients) only when an expert must be uploaded. At 6 x 400k the
-            // per-layer query sat below the headroom every layer, freed the idle
-            // transients and the next layer re-allocated them (cudaMemGetInfo,
-            // cudaFree and cudaMalloc ~27 % of the host thread's time).
-            let all_resident = lazy_capacity()
-                && unique.iter().all(|&e| cache.slots.contains_key(&layer.full(e)));
-            let capacity = if all_resident {
-                usize::MAX
-            } else {
-                queries += 1;
-                cache.capacity(SLOT_BYTES)?
-            };
-            if unique.len() > capacity {
-                return Err(anyhow::anyhow!(
-                    "resident dispatch: {} experts exceed slot capacity {capacity}",
-                    unique.len()
-                ));
-            }
-            let group_start = cache.clock;
-            for &expert in &unique {
-                cache.acquire(&weights, layer.full(expert), capacity, group_start)?;
-            }
-            Ok(())
-        })();
+        let acquired = cache
+            .acquire_routed(
+                layer,
+                &unique,
+                lazy_capacity(),
+                |c| c.capacity(SLOT_BYTES),
+                |c, key, capacity, group_start| c.acquire(&weights, key, capacity, group_start),
+            )
+            .map(|queried| queries += usize::from(queried));
         let flushed = cache.end_table_batch();
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         acquired?;
@@ -4511,6 +4525,31 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
     Ok(())
 }
 
+/// The distinct experts of a layer's routes, ascending: the acquire order of
+/// both resident decode paths (`DeviceCache::acquire_routed`).
+fn unique_experts<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<usize> {
+    let mut experts: Vec<usize> = routes.into_iter().map(|r| r.expert).collect();
+    experts.sort_unstable();
+    experts.dedup();
+    experts
+}
+
+/// One device's share of a no-wait layer (`DS4_RESIDENT_NOWAIT=1`), planned
+/// from the host routes before anything is acquired: the distinct experts the
+/// device acquires (the waiting path's set for this device) and the routes the
+/// device builder left out because their expert had no slot when it ran (the
+/// fix-up computes those). `routes` is expert-major (`routes_from_gpu`), and
+/// so is the returned miss list, which the fix-up's job builder relies on.
+fn nowait_side_plan(
+    routes: &[Route],
+    owned: impl Fn(usize) -> bool,
+    resident: impl Fn(usize) -> bool,
+) -> (Vec<usize>, Vec<Route>) {
+    let side: Vec<&Route> = routes.iter().filter(|r| owned(r.expert)).collect();
+    let missing = side.iter().filter(|r| !resident(r.expert)).map(|r| **r).collect();
+    (unique_experts(side), missing)
+}
+
 /// `DS4_RESIDENT_NOWAIT=1`: decode layers launch their expert kernels from
 /// device-built descriptors before the host has seen the routes (see
 /// `forward_resident`).
@@ -4523,6 +4562,10 @@ fn resident_nowait() -> bool {
 /// (`decode_moe`): whether the no-wait path actually ran.
 static RESIDENT_NOWAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESIDENT_NOWAIT_FIXUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// No-wait layers that read their routes back for the LFU touches (every
+/// no-wait layer since the touch fix; the read follows the counts wait, which
+/// already covers the router's read-back, so it adds no wait).
+static RESIDENT_NOWAIT_ROUTE_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESIDENT_WAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident
@@ -4532,6 +4575,7 @@ pub(crate) struct DecodeMoeStats {
     path: &'static str,
     resident_nowait_layers: u64,
     resident_nowait_fixup_layers: u64,
+    resident_nowait_route_reads: u64,
     resident_wait_layers: u64,
 }
 
@@ -4540,6 +4584,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         path: decode_moe_path().0,
         resident_nowait_layers: RESIDENT_NOWAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
         resident_nowait_fixup_layers: RESIDENT_NOWAIT_FIXUPS.load(std::sync::atomic::Ordering::Relaxed),
+        resident_nowait_route_reads: RESIDENT_NOWAIT_ROUTE_READS.load(std::sync::atomic::Ordering::Relaxed),
         resident_wait_layers: RESIDENT_WAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
     }
 }
@@ -4805,17 +4850,30 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
     }
     crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
     let mut peer_rows = rcnt[0] as usize;
-    // 4. Fix-up for routes whose expert had no slot: upload, run the rows.
+    // 4. Routes on the host, every layer, for the same LFU bookkeeping as the
+    //    waiting path: one touch per resident routed expert and an upload per
+    //    missing one (`acquire_routed`). F2 touched only the missing experts:
+    //    resident hits were never counted, LFU evicted hot experts and coding
+    //    fills rose x1.6. The counts above sit behind the builders, which sit
+    //    behind the router read-back on the same stream, so this read does not
+    //    wait again, and the expert kernels are already queued: the touches
+    //    run while the GPUs compute. Then the fix-up for the routes whose
+    //    expert had no slot: upload, run the rows.
+    let t = crate::runtime::phase::start();
+    let packed_host = rt
+        .moe_cache
+        .device(primary_id)?
+        .router
+        .scores(batch * K * 2)?
+        .to_vec();
+    RESIDENT_NOWAIT_ROUTE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let routes = routes_from_gpu::<E, K>(&packed_host, batch)?;
+    crate::runtime::phase::add(crate::runtime::phase::ROUTES, t);
     if pcnt[2] > 0 || rcnt[2] > 0 {
         RESIDENT_NOWAIT_FIXUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         crate::runtime::phase::count(crate::runtime::phase::ACQ_MISS);
-        let packed_host = rt
-            .moe_cache
-            .device(primary_id)?
-            .router
-            .scores(batch * K * 2)?
-            .to_vec();
-        let routes = routes_from_gpu::<E, K>(&packed_host, batch)?;
+    }
+    {
         let weights = rt.weights.clone();
         let swapped = matches!(layer, Layer::Backbone(l) if rt.swapped_roles(l));
         let sides: Vec<(i32, bool, bool)> = if parallel {
@@ -4824,28 +4882,32 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
             vec![(primary_id, true, false)]
         };
         for (device, primary_side, staged) in sides {
-            let missing: Vec<Route> = {
+            // Planned before the acquires change the residency: `missing` is
+            // what the builder (which read the slot table) left out.
+            let (experts, missing) = {
                 let cache = rt.moe_cache.device(device)?;
-                routes
-                    .iter()
-                    .copied()
-                    .filter(|r| !parallel || (on_primary(r.expert) != swapped) == primary_side)
-                    .filter(|r| !cache.slots.contains_key(&layer.full(r.expert)))
-                    .collect()
+                nowait_side_plan(
+                    &routes,
+                    |e| !parallel || (on_primary(e) != swapped) == primary_side,
+                    |e| cache.slots.contains_key(&layer.full(e)),
+                )
             };
-            if missing.is_empty() {
+            if experts.is_empty() {
                 continue;
             }
             cuda(unsafe { cudaSetDevice(device) })?;
             let result = (|| -> Result<()> {
                 let cache = rt.moe_cache.device(device)?;
-                let capacity = cache.capacity(SLOT_BYTES)?;
                 let group_start = cache.clock;
-                let mut experts: Vec<usize> = missing.iter().map(|r| r.expert).collect();
-                experts.sort_unstable();
-                experts.dedup();
-                for e in &experts {
-                    cache.acquire(&weights, layer.full(*e), capacity, group_start)?;
+                cache.acquire_routed(
+                    layer,
+                    &experts,
+                    lazy_capacity(),
+                    |c| c.capacity(SLOT_BYTES),
+                    |c, key, capacity, group_start| c.acquire(&weights, key, capacity, group_start),
+                )?;
+                if missing.is_empty() {
+                    return Ok(());
                 }
                 let mut fjobs = Vec::new();
                 let mut frows = Vec::with_capacity(missing.len());
@@ -7882,6 +7944,194 @@ mod tests {
         }
         // Fake slot addresses: nothing to free on drop.
         cache.slots.clear();
+    }
+
+    /// F2b: the no-wait layer's residency bookkeeping equals the waiting
+    /// path's. Both drive `acquire_routed` per device with the experts of the
+    /// same routes (the waiting path from its partition, the no-wait path from
+    /// `nowait_side_plan` after its kernels), so over a canned decode-like
+    /// sequence (skewed routes, two devices, pinned keys, evictions) both
+    /// caches end with the same slots, stamps, LFU counts and order, and the
+    /// same fills and victims. The pre-fix no-wait bookkeeping (only the
+    /// missing experts acquired) is replayed as well: it diverges and fills
+    /// more, the F2 regression.
+    #[test]
+    fn nowait_residency_bookkeeping_matches_waiting_path() {
+        #[derive(Default)]
+        struct Sim {
+            fills: usize,
+            victims: Vec<Key>,
+            next_slot: usize,
+        }
+        // `acquire_for_group` with the upload replaced by a fake slot address:
+        // stamp, touch, else evict down to capacity, publish, count the fill.
+        fn fake_acquire(cache: &mut DeviceCache, sim: &mut Sim, key: Key, capacity: usize, group_start: u64) -> Result<usize> {
+            cache.clock += 1;
+            let stamp = cache.clock;
+            cache.decoding = key.2 == SlotFormat::Full;
+            if let Some(slot) = cache.touch(key, stamp) {
+                return Ok(slot);
+            }
+            let bytes = key.2.bytes();
+            let mut reuse = None;
+            while cache.resident_bytes + bytes > capacity * bytes && cache.has_evictable() {
+                let Some(victim) = cache.eviction_candidate(group_start) else { break };
+                sim.victims.push(victim.2);
+                let (old, _) = cache.evict_slot(group_start)?;
+                reuse.get_or_insert(old);
+            }
+            let slot = reuse.unwrap_or_else(|| {
+                sim.next_slot += 1;
+                0x1000 + sim.next_slot
+            });
+            cache.publish_slot(key, slot, stamp, |_, _, _| Ok(()))?;
+            cache.resident_bytes += bytes;
+            sim.fills += 1;
+            Ok(slot)
+        }
+        fn new_cache(pinned: &[Key]) -> DeviceCache {
+            let mut cache = DeviceCache::new(0).unwrap();
+            cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
+            cache.rank_first = false;
+            for &key in pinned {
+                cache.pinned.insert(key);
+            }
+            cache
+        }
+        #[derive(Clone, Copy, PartialEq)]
+        enum Path {
+            Waiting,
+            NoWait,
+            NoWaitBeforeFix,
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let layers = 4;
+        let owned = |expert: usize, primary: bool| (expert % 2 == 0) == primary;
+        let pinned: Vec<Key> = (0..layers).map(|l| Backbone(l).full(0)).chain([Backbone(1).full(3)]).collect();
+        // Canned routes: 1-3 tokens x 6 distinct experts of 96, 70 % from a
+        // hot set of 16, expert-major like `routes_from_gpu`.
+        let steps: Vec<(usize, Vec<Route>)> = (0..2400)
+            .map(|step| {
+                let tokens = 1 + next(3) as usize;
+                let mut routes = Vec::new();
+                for token in 0..tokens {
+                    let mut picked = Vec::new();
+                    while picked.len() < 6 {
+                        let e = if next(10) < 7 { next(16) } else { 16 + next(80) } as usize;
+                        if !picked.contains(&e) {
+                            picked.push(e);
+                        }
+                    }
+                    for (rank, expert) in picked.into_iter().enumerate() {
+                        routes.push(Route { expert, token, rank, weight: 0.25 });
+                    }
+                }
+                routes.sort_by_key(|r| (r.expert, r.token));
+                (step % layers, routes)
+            })
+            .collect();
+        let capacity = 40usize;
+        let run = |path: Path| {
+            let mut devices = [(new_cache(&pinned), Sim::default()), (new_cache(&pinned), Sim::default())];
+            let mut fixup_rows = 0;
+            for (layer, routes) in &steps {
+                let layer = Backbone(*layer);
+                for (side, (cache, sim)) in devices.iter_mut().enumerate() {
+                    let primary = side == 0;
+                    let mut acquire = |c: &mut DeviceCache, key, capacity, group_start| {
+                        fake_acquire(c, sim, key, capacity, group_start)
+                    };
+                    match path {
+                        Path::Waiting => {
+                            let part: Vec<&Route> = routes.iter().filter(|r| owned(r.expert, primary)).collect();
+                            let unique = unique_experts(part.iter().copied());
+                            if unique.is_empty() {
+                                continue;
+                            }
+                            cache.acquire_routed(layer, &unique, true, |_| Ok(capacity), &mut acquire).unwrap();
+                        }
+                        Path::NoWait => {
+                            let (experts, missing) = nowait_side_plan(
+                                routes,
+                                |e| owned(e, primary),
+                                |e| cache.slots.contains_key(&layer.full(e)),
+                            );
+                            if experts.is_empty() {
+                                continue;
+                            }
+                            cache.acquire_routed(layer, &experts, true, |_| Ok(capacity), &mut acquire).unwrap();
+                            // The fix-up finds a slot for every row the builder left out.
+                            for r in &missing {
+                                assert!(cache.slots.contains_key(&layer.full(r.expert)));
+                            }
+                            assert!(missing.windows(2).all(|w| w[0].expert <= w[1].expert));
+                            fixup_rows += missing.len();
+                        }
+                        Path::NoWaitBeforeFix => {
+                            // F2: only the experts without a slot were acquired.
+                            let missing: Vec<&Route> = routes
+                                .iter()
+                                .filter(|r| owned(r.expert, primary))
+                                .filter(|r| !cache.slots.contains_key(&layer.full(r.expert)))
+                                .collect();
+                            let unique = unique_experts(missing);
+                            if unique.is_empty() {
+                                continue;
+                            }
+                            let group_start = cache.clock;
+                            for e in unique {
+                                acquire(cache, layer.full(e), capacity, group_start).unwrap();
+                            }
+                        }
+                    }
+                }
+            }
+            (devices, fixup_rows)
+        };
+        let (mut wait, _) = run(Path::Waiting);
+        let (mut nowait, fixup_rows) = run(Path::NoWait);
+        let (mut before, _) = run(Path::NoWaitBeforeFix);
+        assert!(fixup_rows > 0, "the sequence must miss");
+        for side in 0..2 {
+            let (w, ws) = &wait[side];
+            let (n, ns) = &nowait[side];
+            assert!(ws.victims.len() > 200, "the sequence must evict ({})", ws.victims.len());
+            assert_eq!(ws.fills, ns.fills, "fills, device {side}");
+            assert!(ws.victims == ns.victims, "victims, device {side}");
+            assert_eq!(w.clock, n.clock, "touch count, device {side}");
+            assert_eq!(w.frequencies, n.frequencies, "LFU counts, device {side}");
+            assert!(w.eviction_order == n.eviction_order, "eviction order, device {side}");
+            assert_eq!(w.slots.len(), n.slots.len());
+            for (key, entry) in &w.slots {
+                assert_eq!(n.slots.get(key), Some(entry), "slot and stamp, device {side}");
+            }
+            for key in &pinned {
+                assert!(!n.eviction_order.iter().any(|e| e.2 == *key));
+            }
+        }
+        // The pre-fix bookkeeping never counts resident hits: its order
+        // differs and it fills more on the same routes.
+        let fills = |d: &[(DeviceCache, Sim); 2]| d[0].1.fills + d[1].1.fills;
+        assert!(wait[0].0.eviction_order != before[0].0.eviction_order);
+        assert!(
+            fills(&before) > fills(&wait),
+            "pre-fix fills {} vs waiting {}",
+            fills(&before),
+            fills(&wait)
+        );
+        eprintln!("fills: waiting {} no-wait {} pre-fix no-wait {}", fills(&wait), fills(&nowait), fills(&before));
+        // Fake slot addresses: nothing to free on drop.
+        for devices in [&mut wait, &mut nowait, &mut before] {
+            for (cache, _) in devices.iter_mut() {
+                cache.slots.clear();
+            }
+        }
     }
 
     #[test]
