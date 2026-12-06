@@ -1,0 +1,641 @@
+[New LWP 11054]
+[New LWP 583]
+[New LWP 582]
+[New LWP 581]
+[New LWP 580]
+[New LWP 579]
+[New LWP 578]
+[New LWP 577]
+[New LWP 576]
+[New LWP 575]
+[New LWP 574]
+[New LWP 573]
+[New LWP 572]
+[New LWP 571]
+[New LWP 570]
+[New LWP 569]
+[New LWP 568]
+[New LWP 567]
+[New LWP 566]
+[New LWP 565]
+[New LWP 564]
+[New LWP 563]
+[New LWP 562]
+[New LWP 561]
+[New LWP 560]
+[New LWP 559]
+[New LWP 558]
+[New LWP 557]
+[New LWP 556]
+[New LWP 555]
+[New LWP 554]
+[New LWP 553]
+[New LWP 552]
+[New LWP 551]
+[New LWP 550]
+[New LWP 549]
+[New LWP 548]
+[New LWP 547]
+[New LWP 546]
+[New LWP 545]
+[New LWP 544]
+[New LWP 543]
+[New LWP 542]
+[New LWP 541]
+[New LWP 540]
+[New LWP 539]
+[New LWP 538]
+[New LWP 537]
+[New LWP 536]
+[New LWP 535]
+[New LWP 151]
+[New LWP 150]
+[New LWP 119]
+[New LWP 118]
+[New LWP 117]
+[New LWP 116]
+[New LWP 115]
+[New LWP 114]
+[New LWP 113]
+[New LWP 112]
+[New LWP 111]
+[New LWP 110]
+[New LWP 109]
+[New LWP 108]
+[New LWP 107]
+[New LWP 106]
+[New LWP 105]
+[New LWP 104]
+[New LWP 103]
+[New LWP 102]
+[New LWP 101]
+[New LWP 100]
+[New LWP 99]
+[New LWP 98]
+[New LWP 97]
+[New LWP 96]
+[New LWP 95]
+[New LWP 94]
+[New LWP 93]
+[New LWP 92]
+[New LWP 91]
+[New LWP 90]
+[New LWP 89]
+[New LWP 88]
+[New LWP 87]
+
+warning: "target:/proc/84/exe": could not open as an executable file: Input/output error.
+
+warning: `target:/proc/84/exe': can't open to read symbols: Input/output error.
+
+warning: Could not load vsyscall page because no executable was specified
+0x00007c824c89652d in ?? ()
+
+Thread 86 (LWP 87 "[NSys]"):
+#0  0x00007c824c807e51 in ?? ()
+#1  0x00007c8244fbae90 in ?? ()
+#2  0x0000000000000000 in ?? ()
+
+Thread 85 (LWP 88 "[NSys Comms]"):
+#0  0x00007c824c808050 in ?? ()
+#1  0x00007c824c80f237 in ?? ()
+#2  0x000000000000003a in ?? ()
+#3  0x00005f1c9f64dec0 in ?? ()
+#4  0x000000000000003a in ?? ()
+#5  0x000000000000003a in ?? ()
+#6  0x00007c8243fdcce0 in ?? ()
+#7  0x00007c3394a89948 in ?? ()
+#8  0x00007c8243fdcce0 in ?? ()
+#9  0x00005f1c9f64dec0 in ?? ()
+#10 0x00005f1c9d202420 in ?? ()
+#11 0x0000003a00000001 in ?? ()
+#12 0x0000000000000000 in ?? ()
+
+Thread 84 (LWP 89 "*2CommsProcesso"):
+#0  0x00007c824c807e51 in ?? ()
+#1  0x0000000000000000 in ?? ()
+
+Thread 83 (LWP 90 "cuda0000f80003f"):
+#0  0x00007c824c88a79d in ?? ()
+#1  0x00005f1c999af7b0 in ?? ()
+#2  0xffffffff00000000 in ?? ()
+#3  0x0000000000000003 in ?? ()
+#4  0x00005f1c9d2c6f60 in ?? ()
+#5  0x00007c82409467c0 in ?? ()
+#6  0x00007c8245d7eba7 in ?? ()
+#7  0x0000000000000000 in ?? ()
+
+Thread 82 (LWP 91 "CUPTI worker th"):
+#0  0x00007c824c807d17 in ?? ()
+#1  0x00007c824c81196a in ?? ()
+#2  0x0000000000006843 in ?? ()
+#3  0x00005f1ca0ea3b80 in ?? ()
+#4  0x00005f1c9956b240 in ?? ()
+#5  0x0000000000000002 in ?? ()
+#6  0x00007c33949de400 in ?? ()
+#7  0x00007c8245d4a5b3 in ?? ()
+#8  0x00007c336d010000 in ?? ()
+#9  0x0000000000006f00 in ?? ()
+#10 0x000004e5a88edfe0 in ?? ()
+#11 0x00007c824c546828 in ?? ()
+#12 0x0000000000006844 in ?? ()
+#13 0x00005f1c9956b240 in ?? ()
+#14 0x00005f1ca0ea3b80 in ?? ()
+#15 0x0000000000000320 in ?? ()
+#16 0x00005f1ca10ade10 in ?? ()
+#17 0x00005f1ca0ea8280 in ?? ()
+#18 0x00007c33949de460 in ?? ()
+#19 0x00007c8245ef86cb in ?? ()
+#20 0x0000000000000029 in ?? ()
+#21 0x0000000000000000 in ?? ()
+
+Thread 81 (LWP 92 "ds4-flash-rs"):
+#0  0x00007c824c807e51 in ?? ()
+#1  0x00005f1c9981a040 in ?? ()
+#2  0x00007c338cfde810 in ?? ()
+#3  0x00005f1c9981a8a8 in ?? ()
+#4  0x000001899b5b7d40 in ?? ()
+#5  0x0004afb622a85332 in ?? ()
+#6  0x00005f1c9981a880 in ?? ()
+#7  0x00005f1c9981a8a4 in ?? ()
+#8  0x0000000000000000 in ?? ()
+
+Thread 80 (LWP 93 "ds4-flash-rs"):
+#0  0x00007c824c807e51 in ?? ()
+#1  0x00005f1c9956a3c8 in ?? ()
+#2  0x0000000000000000 in ?? ()
+
+Thread 79 (LWP 94 "cuda-EvtHandlr"):
+#0  0x00007c824c88a79d in ?? ()
+#1  0x0000000000000000 in ?? ()
+
+Thread 78 (LWP 95 "ds4-flash-rs"):
+#0  0x00007c824c88a79d in ?? ()
+#1  0x0000000000000000 in ?? ()
+
+Thread 77 (LWP 96 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 76 (LWP 97 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 75 (LWP 98 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 74 (LWP 99 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 73 (LWP 100 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 72 (LWP 101 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 71 (LWP 102 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 70 (LWP 103 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 69 (LWP 104 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 68 (LWP 105 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 67 (LWP 106 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 66 (LWP 107 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 65 (LWP 108 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 64 (LWP 109 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 63 (LWP 110 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 62 (LWP 111 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 61 (LWP 112 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 60 (LWP 113 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 59 (LWP 114 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 58 (LWP 115 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 57 (LWP 116 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 56 (LWP 117 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 55 (LWP 118 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 54 (LWP 119 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 53 (LWP 150 "ds4-flash-rs"):
+#0  0x00007c824c807e51 in ?? ()
+#1  0x00005f1c9956feb8 in ?? ()
+#2  0x0000000000000000 in ?? ()
+
+Thread 52 (LWP 151 "cuda-EvtHandlr"):
+#0  0x00007c824c88a79d in ?? ()
+#1  0x0000000000000000 in ?? ()
+
+Thread 51 (LWP 535 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 50 (LWP 536 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00007c33ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 49 (LWP 537 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 48 (LWP 538 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 47 (LWP 539 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 46 (LWP 540 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 45 (LWP 541 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 44 (LWP 542 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 43 (LWP 543 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 42 (LWP 544 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 41 (LWP 545 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 40 (LWP 546 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 39 (LWP 547 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 38 (LWP 548 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 37 (LWP 549 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 36 (LWP 550 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 35 (LWP 551 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 34 (LWP 552 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 33 (LWP 553 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 32 (LWP 554 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 31 (LWP 555 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 30 (LWP 556 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00007c33ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 29 (LWP 557 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 28 (LWP 558 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00005f1cffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 27 (LWP 559 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 26 (LWP 560 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 25 (LWP 561 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 24 (LWP 562 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 23 (LWP 563 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 22 (LWP 564 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 21 (LWP 565 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 20 (LWP 566 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 19 (LWP 567 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 18 (LWP 568 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 17 (LWP 569 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 16 (LWP 570 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 15 (LWP 571 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 14 (LWP 572 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 13 (LWP 573 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 12 (LWP 574 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 11 (LWP 575 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 10 (LWP 576 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 9 (LWP 577 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 8 (LWP 578 "tokio-rt-worker"):
+#0  0x00007c824c8992d2 in ?? ()
+#1  0x00005f1cb170a600 in ?? ()
+#2  0x00001334b3461d18 in ?? ()
+#3  0x00005f1cb33fa3d0 in ?? ()
+#4  0x0000007a00000400 in ?? ()
+#5  0x0000000000000000 in ?? ()
+
+Thread 7 (LWP 579 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00007c33ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 6 (LWP 580 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00007c33ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 5 (LWP 581 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 4 (LWP 582 "tokio-rt-worker"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x00000000ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+
+Thread 3 (LWP 583 "inference"):
+#0  0x00007c824c808050 in ?? ()
+#1  0x00007c824c80f237 in ?? ()
+#2  0x00007c3368fd8f00 in ?? ()
+#3  0x00007c3394e73430 in ?? ()
+#4  0x0000000000000000 in ?? ()
+
+Thread 2 (LWP 11054 "[NSys Comms]"):
+#0  0x00007c824c88a79d in ?? ()
+#1  0x000000006b158a5b in ?? ()
+#2  0x0000000a0003cd34 in ?? ()
+#3  0x0000000000000001 in ?? ()
+#4  0x00007c3104a9b760 in ?? ()
+#5  0x00007c3104a9b850 in ?? ()
+#6  0x00007c3394b2be43 in ?? ()
+#7  0x0000000000000000 in ?? ()
+
+Thread 1 (LWP 84 "ds4-flash-rs"):
+#0  0x00007c824c89652d in ?? ()
+#1  0x00005f1c948e9ab5 in ?? ()
+#2  0x69732bb6ffffffff in ?? ()
+#3  0x0000000000000000 in ?? ()
+[Inferior 1 (process 84) detached]

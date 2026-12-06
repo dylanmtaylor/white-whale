@@ -1,0 +1,144 @@
+mx_project         owner grid(8, 2, 64) blk 128 rows   15 tiles    1 n/step   0.62 p50     3.2 mean     3.2 min    3.0 ms/step  0.002 layers 40L
+mx_project         owner grid(8, 2, 64) blk 128 rows   16 tiles    1 n/step   0.62 p50     3.1 mean     3.2 min    3.0 ms/step  0.002 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   17 tiles    1 n/step   1.88 p50     3.4 mean     3.4 min    3.1 ms/step  0.006 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   18 tiles    1 n/step   1.88 p50     3.4 mean     3.4 min    3.1 ms/step  0.006 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   19 tiles    1 n/step   5.62 p50     3.4 mean     3.4 min    3.0 ms/step  0.019 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   20 tiles    1 n/step   3.75 p50     3.3 mean     3.4 min    3.0 ms/step  0.013 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   21 tiles    1 n/step   4.38 p50     3.3 mean     3.4 min    3.0 ms/step  0.015 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   22 tiles    1 n/step   3.12 p50     3.3 mean     3.4 min    3.1 ms/step  0.011 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   23 tiles    1 n/step   5.00 p50     3.3 mean     3.4 min    3.1 ms/step  0.017 layers 40L
+mx_project         owner grid(8, 3, 64) blk 128 rows   24 tiles    1 n/step   1.88 p50     3.3 mean     3.4 min    3.1 ms/step  0.006 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   25 tiles    1 n/step   3.12 p50     3.5 mean     3.6 min    3.3 ms/step  0.011 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   26 tiles    1 n/step   0.62 p50     3.6 mean     3.6 min    3.4 ms/step  0.002 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   27 tiles    1 n/step   1.88 p50     3.5 mean     3.6 min    3.3 ms/step  0.007 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   28 tiles    1 n/step   0.62 p50     3.5 mean     3.6 min    3.4 ms/step  0.002 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   29 tiles    1 n/step   1.25 p50     3.6 mean     3.6 min    3.4 ms/step  0.004 layers 40L
+mx_project         owner grid(8, 4, 64) blk 128 rows   31 tiles    1 n/step   1.88 p50     3.6 mean     3.6 min    3.4 ms/step  0.007 layers 40L
+mx_project         owner grid(8, 5, 64) blk 128 rows   33 tiles    1 n/step   0.62 p50     4.4 mean     4.4 min    4.3 ms/step  0.003 layers 40L
+mx_project         owner grid(8, 5, 64) blk 128 rows   34 tiles    1 n/step   0.62 p50     4.5 mean     4.5 min    4.3 ms/step  0.003 layers 40L
+mx_project         owner grid(20, 2, 26) blk 128 rows   15 tiles    1 n/step   0.62 p50     6.1 mean     6.1 min    5.7 ms/step  0.004 layers 40L
+mx_project         owner grid(20, 2, 26) blk 128 rows   16 tiles    1 n/step   0.62 p50     6.2 mean     6.2 min    5.7 ms/step  0.004 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   17 tiles    1 n/step   1.88 p50     6.2 mean     6.2 min    5.7 ms/step  0.012 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   18 tiles    1 n/step   1.88 p50     6.3 mean     6.3 min    5.6 ms/step  0.012 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   19 tiles    1 n/step   5.62 p50     6.3 mean     6.3 min    5.6 ms/step  0.036 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   20 tiles    1 n/step   3.75 p50     6.2 mean     6.2 min    5.6 ms/step  0.023 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   21 tiles    1 n/step   4.38 p50     6.3 mean     6.3 min    5.7 ms/step  0.027 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   22 tiles    1 n/step   3.12 p50     6.2 mean     6.2 min    5.7 ms/step  0.019 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   23 tiles    1 n/step   5.00 p50     6.3 mean     6.3 min    5.6 ms/step  0.032 layers 40L
+mx_project         owner grid(20, 3, 26) blk 128 rows   24 tiles    1 n/step   1.88 p50     6.2 mean     6.3 min    5.7 ms/step  0.012 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   25 tiles    1 n/step   3.12 p50     6.4 mean     6.5 min    5.9 ms/step  0.020 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   26 tiles    1 n/step   0.62 p50     6.3 mean     6.3 min    6.0 ms/step  0.004 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   27 tiles    1 n/step   1.88 p50     6.3 mean     6.4 min    6.0 ms/step  0.012 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   28 tiles    1 n/step   0.62 p50     6.5 mean     6.5 min    6.0 ms/step  0.004 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   29 tiles    1 n/step   1.25 p50     6.3 mean     6.4 min    6.0 ms/step  0.008 layers 40L
+mx_project         owner grid(20, 4, 26) blk 128 rows   31 tiles    1 n/step   1.88 p50     6.5 mean     6.6 min    6.0 ms/step  0.012 layers 40L
+mx_project         owner grid(20, 5, 26) blk 128 rows   33 tiles    1 n/step   0.62 p50     8.4 mean     8.4 min    8.0 ms/step  0.005 layers 40L
+mx_project         owner grid(20, 5, 26) blk 128 rows   34 tiles    1 n/step   0.62 p50     8.7 mean     8.7 min    8.1 ms/step  0.005 layers 40L
+mx_project         owner grid(40, 2, 7) blk 128 rows   15 tiles    1 n/step   0.62 p50    21.4 mean    21.4 min   17.8 ms/step  0.013 layers 40L
+mx_project         peer  grid(40, 2, 7) blk 128 rows   15 tiles    1 n/step   0.62 p50    20.2 mean    20.3 min   18.0 ms/step  0.013 layers 40L
+mx_project         owner grid(40, 2, 7) blk 128 rows   16 tiles    1 n/step   0.62 p50    21.7 mean    21.6 min   18.0 ms/step  0.014 layers 40L
+mx_project         peer  grid(40, 2, 7) blk 128 rows   16 tiles    1 n/step   0.62 p50    18.8 mean    19.3 min   17.6 ms/step  0.012 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   17 tiles    1 n/step   1.88 p50    22.3 mean    22.1 min   18.0 ms/step  0.041 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   17 tiles    1 n/step   1.88 p50    19.3 mean    19.7 min   17.6 ms/step  0.037 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   18 tiles    1 n/step   1.88 p50    22.2 mean    22.2 min   17.8 ms/step  0.042 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   18 tiles    1 n/step   1.88 p50    19.4 mean    19.8 min   17.9 ms/step  0.037 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   19 tiles    1 n/step   5.62 p50    22.7 mean    22.5 min   18.0 ms/step  0.127 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   19 tiles    1 n/step   5.62 p50    19.5 mean    19.9 min   17.7 ms/step  0.112 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   20 tiles    1 n/step   3.75 p50    22.8 mean    22.6 min   17.9 ms/step  0.085 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   20 tiles    1 n/step   3.75 p50    18.8 mean    19.5 min   17.6 ms/step  0.073 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   21 tiles    1 n/step   4.38 p50    22.8 mean    22.7 min   18.0 ms/step  0.099 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   21 tiles    1 n/step   4.38 p50    19.1 mean    19.7 min   17.7 ms/step  0.086 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   22 tiles    1 n/step   3.12 p50    22.9 mean    22.8 min   17.9 ms/step  0.071 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   22 tiles    1 n/step   3.12 p50    18.6 mean    19.3 min   17.8 ms/step  0.060 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   23 tiles    1 n/step   5.00 p50    23.2 mean    23.0 min   18.0 ms/step  0.115 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   23 tiles    1 n/step   5.00 p50    18.7 mean    19.4 min   17.7 ms/step  0.097 layers 40L
+mx_project         owner grid(40, 3, 7) blk 128 rows   24 tiles    1 n/step   1.88 p50    23.0 mean    22.9 min   18.4 ms/step  0.043 layers 40L
+mx_project         peer  grid(40, 3, 7) blk 128 rows   24 tiles    1 n/step   1.88 p50    18.8 mean    19.6 min   17.8 ms/step  0.037 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   25 tiles    1 n/step   3.12 p50    23.4 mean    23.2 min   18.6 ms/step  0.072 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   25 tiles    1 n/step   3.12 p50    18.9 mean    19.7 min   17.8 ms/step  0.061 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   26 tiles    1 n/step   0.62 p50    23.2 mean    23.0 min   19.7 ms/step  0.014 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   26 tiles    1 n/step   0.62 p50    18.7 mean    19.3 min   17.9 ms/step  0.012 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   27 tiles    1 n/step   1.88 p50    22.9 mean    22.9 min   19.1 ms/step  0.043 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   27 tiles    1 n/step   1.88 p50    18.7 mean    19.4 min   18.0 ms/step  0.036 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   28 tiles    1 n/step   0.62 p50    22.8 mean    22.7 min   19.2 ms/step  0.014 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   28 tiles    1 n/step   0.62 p50    19.2 mean    19.9 min   18.3 ms/step  0.012 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   29 tiles    1 n/step   1.25 p50    22.5 mean    22.4 min   19.3 ms/step  0.028 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   29 tiles    1 n/step   1.25 p50    18.9 mean    19.5 min   18.0 ms/step  0.024 layers 40L
+mx_project         owner grid(40, 4, 7) blk 128 rows   31 tiles    1 n/step   1.88 p50    22.2 mean    22.1 min   19.3 ms/step  0.042 layers 40L
+mx_project         peer  grid(40, 4, 7) blk 128 rows   31 tiles    1 n/step   1.88 p50    18.9 mean    19.7 min   18.0 ms/step  0.037 layers 40L
+mx_project         owner grid(40, 5, 7) blk 128 rows   33 tiles    1 n/step   0.62 p50    22.2 mean    22.2 min   20.4 ms/step  0.014 layers 40L
+mx_project         peer  grid(40, 5, 7) blk 128 rows   33 tiles    1 n/step   0.62 p50    19.3 mean    19.8 min   19.0 ms/step  0.012 layers 40L
+mx_project         owner grid(40, 5, 7) blk 128 rows   34 tiles    1 n/step   0.62 p50    22.0 mean    21.9 min   20.5 ms/step  0.014 layers 40L
+mx_project         peer  grid(40, 5, 7) blk 128 rows   34 tiles    1 n/step   0.62 p50    19.7 mean    20.4 min   19.0 ms/step  0.013 layers 40L
+mx_project         owner grid(64, 1, 8) blk 128 rows   15 tiles    ? n/step   0.75 p50     2.1 mean     2.6 min    2.0 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   16 tiles    ? n/step   0.75 p50     2.2 mean     2.6 min    2.0 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   17 tiles    ? n/step   2.25 p50     2.2 mean     2.6 min    2.1 ms/step  0.006 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   18 tiles    ? n/step   2.25 p50     2.2 mean     2.7 min    2.0 ms/step  0.006 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   19 tiles    ? n/step   6.75 p50     2.2 mean     2.7 min    2.0 ms/step  0.018 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   20 tiles    ? n/step   4.50 p50     2.2 mean     2.7 min    2.1 ms/step  0.012 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   21 tiles    ? n/step   5.25 p50     2.2 mean     2.7 min    2.0 ms/step  0.014 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   22 tiles    ? n/step   3.75 p50     2.2 mean     2.7 min    2.1 ms/step  0.010 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   23 tiles    ? n/step   6.00 p50     2.2 mean     2.7 min    2.0 ms/step  0.016 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   24 tiles    ? n/step   2.25 p50     2.2 mean     2.7 min    2.1 ms/step  0.006 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   25 tiles    ? n/step   3.75 p50     2.2 mean     2.7 min    2.1 ms/step  0.010 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   26 tiles    ? n/step   0.75 p50     2.3 mean     2.7 min    2.1 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   27 tiles    ? n/step   2.25 p50     2.2 mean     2.7 min    2.1 ms/step  0.006 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   28 tiles    ? n/step   0.75 p50     2.2 mean     2.7 min    2.2 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   29 tiles    ? n/step   1.50 p50     2.3 mean     2.7 min    2.1 ms/step  0.004 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   31 tiles    ? n/step   2.25 p50     2.4 mean     2.8 min    2.1 ms/step  0.006 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   33 tiles    ? n/step   0.75 p50     2.3 mean     2.7 min    2.1 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(64, 1, 8) blk 128 rows   34 tiles    ? n/step   0.75 p50     2.4 mean     2.7 min    2.1 ms/step  0.002 layers [2, 8, 14, 20, 24, 28, 32, 36]
+mx_project         owner grid(128, 2, 4) blk 128 rows   15 tiles    1 n/step   0.62 p50    23.6 mean    23.7 min   22.0 ms/step  0.015 layers 40L
+mx_project         owner grid(128, 2, 4) blk 128 rows   16 tiles    1 n/step   0.62 p50    22.7 mean    23.2 min   22.1 ms/step  0.015 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   17 tiles    1 n/step   1.88 p50    23.0 mean    23.6 min   22.1 ms/step  0.044 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   18 tiles    1 n/step   1.88 p50    23.1 mean    23.6 min   22.1 ms/step  0.044 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   19 tiles    1 n/step   5.62 p50    23.1 mean    23.7 min   22.0 ms/step  0.133 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   20 tiles    1 n/step   3.75 p50    23.1 mean    23.6 min   22.0 ms/step  0.089 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   21 tiles    1 n/step   4.38 p50    23.3 mean    23.8 min   22.0 ms/step  0.104 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   22 tiles    1 n/step   3.12 p50    23.5 mean    24.0 min   22.0 ms/step  0.075 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   23 tiles    1 n/step   5.00 p50    23.7 mean    24.1 min   22.3 ms/step  0.121 layers 40L
+mx_project         owner grid(128, 3, 4) blk 128 rows   24 tiles    1 n/step   1.88 p50    23.9 mean    24.3 min   22.5 ms/step  0.045 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   25 tiles    1 n/step   3.12 p50    24.0 mean    24.4 min   22.6 ms/step  0.076 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   26 tiles    1 n/step   0.62 p50    24.0 mean    24.4 min   23.1 ms/step  0.015 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   27 tiles    1 n/step   1.88 p50    24.1 mean    24.4 min   22.9 ms/step  0.046 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   28 tiles    1 n/step   0.62 p50    24.2 mean    24.5 min   23.5 ms/step  0.015 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   29 tiles    1 n/step   1.25 p50    24.1 mean    24.3 min   23.3 ms/step  0.030 layers 40L
+mx_project         owner grid(128, 4, 4) blk 128 rows   31 tiles    1 n/step   1.88 p50    24.2 mean    24.3 min   22.7 ms/step  0.046 layers 40L
+mx_project         owner grid(128, 5, 4) blk 128 rows   33 tiles    1 n/step   0.62 p50    31.3 mean    31.3 min   29.9 ms/step  0.020 layers 40L
+mx_project         owner grid(128, 5, 4) blk 128 rows   34 tiles    1 n/step   0.62 p50    31.6 mean    31.8 min   29.9 ms/step  0.020 layers 40L
+mx_project         owner grid(256, 2, 1) blk 128 rows   15 tiles    1 n/step   0.62 p50    21.7 mean    21.4 min   19.5 ms/step  0.013 layers 40L
+mx_project         peer  grid(256, 2, 1) blk 128 rows   15 tiles    1 n/step   0.62 p50    21.3 mean    21.5 min   19.4 ms/step  0.013 layers 40L
+mx_project         owner grid(256, 2, 1) blk 128 rows   16 tiles    1 n/step   0.62 p50    21.3 mean    21.4 min   19.2 ms/step  0.013 layers 40L
+mx_project         peer  grid(256, 2, 1) blk 128 rows   16 tiles    1 n/step   0.62 p50    21.4 mean    21.5 min   19.4 ms/step  0.013 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   17 tiles    1 n/step   1.88 p50    21.8 mean    21.6 min   19.3 ms/step  0.041 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   17 tiles    1 n/step   1.88 p50    21.7 mean    21.7 min   19.4 ms/step  0.041 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   18 tiles    1 n/step   1.88 p50    21.8 mean    21.8 min   19.2 ms/step  0.041 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   18 tiles    1 n/step   1.88 p50    21.7 mean    21.8 min   19.2 ms/step  0.041 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   19 tiles    1 n/step   5.62 p50    21.6 mean    21.7 min   19.2 ms/step  0.122 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   19 tiles    1 n/step   5.62 p50    21.7 mean    21.8 min   19.2 ms/step  0.123 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   20 tiles    1 n/step   3.75 p50    21.2 mean    21.3 min   19.1 ms/step  0.080 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   20 tiles    1 n/step   3.75 p50    21.5 mean    21.7 min   19.3 ms/step  0.081 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   21 tiles    1 n/step   4.38 p50    21.6 mean    21.6 min   19.2 ms/step  0.095 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   21 tiles    1 n/step   4.38 p50    21.6 mean    21.7 min   19.6 ms/step  0.095 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   22 tiles    1 n/step   3.12 p50    20.9 mean    21.1 min   18.9 ms/step  0.066 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   22 tiles    1 n/step   3.12 p50    21.2 mean    21.4 min   19.3 ms/step  0.067 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   23 tiles    1 n/step   5.00 p50    21.0 mean    21.2 min   19.1 ms/step  0.106 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   23 tiles    1 n/step   5.00 p50    21.4 mean    21.6 min   19.4 ms/step  0.108 layers 40L
+mx_project         owner grid(256, 3, 1) blk 128 rows   24 tiles    1 n/step   1.88 p50    21.3 mean    21.4 min   19.2 ms/step  0.040 layers 40L
+mx_project         peer  grid(256, 3, 1) blk 128 rows   24 tiles    1 n/step   1.88 p50    21.3 mean    21.5 min   19.4 ms/step  0.040 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   25 tiles    1 n/step   3.12 p50    21.1 mean    21.4 min   19.6 ms/step  0.067 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   25 tiles    1 n/step   3.12 p50    21.5 mean    21.8 min   19.6 ms/step  0.068 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   26 tiles    1 n/step   0.62 p50    20.5 mean    20.8 min   19.5 ms/step  0.013 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   26 tiles    1 n/step   0.62 p50    21.0 mean    21.3 min   19.5 ms/step  0.013 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   27 tiles    1 n/step   1.88 p50    20.8 mean    21.2 min   19.5 ms/step  0.040 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   27 tiles    1 n/step   1.88 p50    21.2 mean    21.5 min   19.7 ms/step  0.040 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   28 tiles    1 n/step   0.62 p50    21.4 mean    21.7 min   20.0 ms/step  0.014 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   28 tiles    1 n/step   0.62 p50    21.4 mean    21.8 min   19.6 ms/step  0.014 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   29 tiles    1 n/step   1.25 p50    20.7 mean    21.0 min   19.5 ms/step  0.026 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   29 tiles    1 n/step   1.25 p50    21.2 mean    21.5 min   19.9 ms/step  0.027 layers 40L
+mx_project         owner grid(256, 4, 1) blk 128 rows   31 tiles    1 n/step   1.88 p50    20.9 mean    21.4 min   19.7 ms/step  0.040 layers 40L
+mx_project         peer  grid(256, 4, 1) blk 128 rows   31 tiles    1 n/step   1.88 p50    21.5 mean    21.8 min   19.6 ms/step  0.041 layers 40L
+mx_project         owner grid(256, 5, 1) blk 128 rows   33 tiles    1 n/step   0.62 p50    21.4 mean    21.6 min   20.5 ms/step  0.013 layers 40L
+mx_project         peer  grid(256, 5, 1) blk 128 rows   33 tiles    1 n/step   0.62 p50    21.4 mean    21.6 min   20.3 ms/step  0.013 layers 40L
+mx_project         owner grid(256, 5, 1) blk 128 rows   34 tiles    1 n/step   0.62 p50    21.9 mean    22.3 min   20.4 ms/step  0.014 layers 40L
+mx_project         peer  grid(256, 5, 1) blk 128 rows   34 tiles    1 n/step   0.62 p50    22.2 mean    22.5 min   20.9 ms/step  0.014 layers 40L

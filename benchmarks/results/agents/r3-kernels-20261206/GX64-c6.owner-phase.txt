@@ -1,0 +1,37 @@
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r3-kernels-20261206/GX64-c6.sqlite
+steps 77; attn_q ranges 3083 (40.0/step); owner device counts {0: 1540, 1: 1531}
+owner phase wall (first owner kernel start -> last owner kernel end): 24.79 ms/step, owner busy 18.05 ms/step, mean per range 621.6 us
+owner critical chain: exclusive kernel time 18.05 + gaps waiting on peer 3.65 + gaps both idle 3.09 ms/step
+
+kernel                             role   n/step  n/rng  mean us  p50 us  p90 us GPU ms/st  excl ms  gapPeer  gapIdle  grid x block (share)  regs smem
+interleave                         owner    79.8   1.99      1.5     1.6     2.2     0.120    0.120    3.640    1.347  (2432,1,1)x(256,1) 7%          18 0
+mx_project                         owner   247.3   6.18     15.1     9.2    31.9     3.722    3.722    0.001    0.063  (64,1,8)x(128,1) 19%           40 0
+score_mma_keys                     owner    51.9   6.49     65.3    42.1   133.5     3.394    3.394    0.000    0.013  (64,8,1)x(256,1) 22%           40 28800
+fast_qk_g                          owner    39.9   1.00     62.1    62.2    70.2     2.479    2.479    0.000    0.010  (10,4,38)x(256,1) 12%          44 0
+fast_pv_g                          owner    39.9   1.00     41.7    47.1    47.6     1.665    1.665    0.000    0.010  (8,4,38)x(256,1) 13%           40 0
+fast_keys_g                        owner    39.9   1.00     26.5    27.2    32.6     1.058    1.058    0.000    0.329  (640,38,1)x(256,1) 12%         36 0
+transform_heads                    owner   215.2   5.38      2.5     2.1     5.4     0.535    0.535    0.000    0.498  (256,1,1)x(128,1) 11%          32 2048
+sample_threshold                   owner    50.4   6.30     15.7    16.7    17.3     0.791    0.791    0.000    0.012  (1,8,1)x(256,1) 23%            64 16896
+stable_dot                         owner   113.7  14.21      5.4     3.1    11.5     0.616    0.616    0.000    0.149  (32,2,5)x(128,1) 31%           40 64
+finish_compact_top                 owner    50.4   6.30     12.3    12.4    12.5     0.622    0.622    0.000    0.012  (8,1,1)x(256,1) 41%            63 16896
+mx_sum                             owner   360.9   9.02      1.2     1.3     1.9     0.450    0.450    0.009    0.080  (1,1,1)x(256,1) 15%            40 0
+normalize_rows                     owner   127.5   3.19      3.6     2.8     6.4     0.458    0.458    0.000    0.031  (4,1,1)x(256,1) 16%            26 2064
+prepare                            owner   247.3   6.18      1.2     0.9     2.7     0.287    0.287    0.001    0.109  (40,1,1)x(256,1) 9%            19 0
+DeviceTopKKernel                   owner   194.0  24.25      1.7     2.3     3.1     0.337    0.337    0.000    0.048  (50,1,1)x(512,1) 96%           40 16400
+chronological_ids                  owner    61.9   7.74      4.3     3.8     7.1     0.269    0.269    0.000    0.015  (8,1,1)x(256,1) 33%            40 9280
+fast_softmax_g                     owner    39.9   1.00      6.7     7.0     7.5     0.266    0.266    0.000    0.010  (64,38,1)x(256,1) 13%          40 2640
+merge_thresholds                   owner    27.1   6.77      9.4     9.4     9.6     0.256    0.256    0.000    0.007  (8,1,1)x(256,1) 33%            48 9280
+collect_above_threshold            owner    50.4   6.30      3.5     3.1     4.5     0.176    0.176    0.000    0.012  (16,8,1)x(256,1) 23%           25 0
+window_rows                        owner    39.9   1.00      0.9     0.8     1.0     0.035    0.035    0.000    0.110  (38,1,1)x(64,1) 13%            40 0
+pack_compressor                    owner    23.8   5.96      1.1     1.0     1.2     0.025    0.025    0.000    0.112  (4,1,1)x(256,1) 42%            32 0
+DeviceTopKHistogramKernel          owner    38.8   4.85      2.4     2.4     2.5     0.094    0.094    0.000    0.039  (50,1,1)x(512,1) 96%           32 16400
+index_ids                          owner    51.9   6.49      2.1     1.4     3.6     0.108    0.108    0.000    0.013  (64,8,1)x(256,1) 22%           16 0
+select_tile                        owner   137.3  17.16      0.6     0.5     0.7     0.076    0.076    0.000    0.034  (1,8,1)x(256,1) 15%            91 33792
+materialize_rescue_ranks           owner    50.4   6.30      1.9     1.5     3.5     0.095    0.095    0.000    0.012  (64,8,1)x(256,1) 23%           16 0
+pool_pair_rows                     owner    17.8   5.95      3.9     3.9     4.6     0.070    0.070    0.000    0.004  (4,1,1)x(256,1) 54%            18 0
+DeviceTopKLastFilterKernel         owner    38.8   4.85      0.6     0.6     0.7     0.025    0.025    0.000    0.010  (50,1,1)x(512,1) 96%           36 0
+rank_blocks                        owner    10.0  10.01      2.2     2.1     2.7     0.022    0.022    0.000    0.002  (198,5,1)x(256,1) 45%          38 0
+rank_positions                     owner     1.5   0.19      1.4     1.2     1.9     0.002    0.002    0.000    0.000  (64,1,1)x(256,1) 34%           16 0
+mx_project                         peer     79.8   1.99     20.9    20.9    22.7     1.671    0.000    0.000    0.000  (256,5,1)x(128,1) 34%          40 0
+mx_sum                             peer     79.8   1.99      1.6     1.6     2.0     0.132    0.000    0.000    0.000  (2432,1,1)x(256,1) 7%          40 0
+prepare                            peer     79.8   1.99      0.9     1.0     1.2     0.076    0.000    0.000    0.000  (190,1,1)x(256,1) 7%           19 0

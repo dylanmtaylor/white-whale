@@ -1,0 +1,17 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-multirow-scorer/tools/long_decode.py", line 433, in <module>
+    main()
+    ~~~~^^
+  File "/tmp/ds4-multirow-scorer/tools/long_decode.py", line 326, in main
+    rows = [future.result() for future in futures]
+            ~~~~~~~~~~~~~^^
+  File "/home/theo/.local/share/uv/python/cpython-3.13.14-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 460, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/home/theo/.local/share/uv/python/cpython-3.13.14-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 402, in __get_result
+    raise self._exception
+  File "/home/theo/.local/share/uv/python/cpython-3.13.14-linux-x86_64-gnu/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/tmp/ds4-multirow-scorer/tools/six_streams.py", line 301, in stream
+    raise ValueError(f"agent {idx} returned an incomplete stream")
+ValueError: agent 0 returned an incomplete stream

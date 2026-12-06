@@ -1,0 +1,36 @@
+== A 2026-12-06T06:46:04-08:00
+   --> src/attention_flash_tests.rs:548:13
+548 |         let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+    --> src/moe.rs:6465:13
+6465 |         let mut packed = match pre_packed.take() {
+   --> src/attention.rs:150:8
+150 |     fn ds4_attn_flash_peer(
+   --> src/batch.rs:258:13
+255 |         struct Lane<'i, 'b, 'a> {
+...
+258 |             ids_start: usize,
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running unittests src/main.rs (target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+running 2 tests
+test runtime::tests::packed_dense_matches_mxfp8_and_is_batch_invariant ... ok
+test runtime::tests::cuda_verification_tiles_are_bit_identical_on_decode_shapes ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 282 filtered out; finished in 0.61s
+rcA=0 2026-12-06T06:46:05-08:00
+== B 2026-12-06T06:46:05-08:00
+   --> src/attention_flash_tests.rs:548:13
+548 |         let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+    --> src/moe.rs:6465:13
+6465 |         let mut packed = match pre_packed.take() {
+   --> src/attention.rs:158:8
+158 |     fn ds4_attn_flash_peer(
+   --> src/batch.rs:258:13
+255 |         struct Lane<'i, 'b, 'a> {
+...
+258 |             ids_start: usize,
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running unittests src/main.rs (target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+running 2 tests
+test attention::tests::cuda_index_matches_cpu_ranking_across_causal_thresholds ... ok
+test attention::tests::cuda_multirow_index_scores_match_mode2_bit_for_bit ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 278 filtered out; finished in 0.34s
+rcB=0 2026-12-06T06:46:05-08:00

@@ -1,0 +1,10 @@
+== /tmp/ds4-owner-kernels 2026-12-06T06:44:28-08:00
+warning: `ds4-flash-rs` (bin "ds4-flash-rs" test) generated 4 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+  Executable unittests src/main.rs (target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+rc=0 2026-12-06T06:44:28-08:00
+== /tmp/ds4-multirow-scorer 2026-12-06T06:44:28-08:00
+warning: `ds4-flash-rs` (bin "ds4-flash-rs" test) generated 4 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+  Executable unittests src/main.rs (target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+rc=0 2026-12-06T06:44:28-08:00

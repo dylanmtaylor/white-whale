@@ -1,0 +1,14 @@
+== /tmp/ds4-owner-kernels 2026-12-06T06:43:38-08:00
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 9 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 7.92s
+rc=0 2026-12-06T06:43:46-08:00
+== /tmp/ds4-multirow-scorer 2026-12-06T06:43:46-08:00
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 9 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+rc=0 2026-12-06T06:43:46-08:00
