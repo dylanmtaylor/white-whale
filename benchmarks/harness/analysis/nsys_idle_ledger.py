@@ -368,9 +368,18 @@ def op_ctx(o):
         p = path_at(o.L); l = layer_of(o.L)
         _ctx_memo[id(o)] = (p, l, phase_of_path(p, l))
     return _ctx_memo[id(o)]
+HOP_POLL = re.compile(r"hop_poll_kernel")
+HOP_PUSH = re.compile(r"hop_push_kernel|hop_signal_kernel")
 def kernel_class(o):
     """What a kernel is doing, from its launch context and name."""
     p, l, ph = op_ctx(o)
+    # R4-9 hop fusion (DS4_HOP_FUSION): the one-CTA poller's whole span is a
+    # cross-device wait ("flag wait", read it as hop latency), the push /
+    # signal kernels are the wire (SM stores over P2P).
+    if HOP_POLL.search(o.name):
+        return f"flag wait ({ph})"
+    if HOP_PUSH.search(o.name):
+        return f"SM push wire ({ph})"
     role = "owner" if owner(l) == o.dev else ("peer" if owner(l) is not None else "")
     if ph == "attn":
         if role == "peer":

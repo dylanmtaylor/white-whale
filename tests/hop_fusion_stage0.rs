@@ -1881,6 +1881,158 @@ fn sizes_parse_and_validate() {
     assert!(parse_sizes(Some("0")).is_err());
 }
 
+// ---------------------------------------------------------------------------
+// The engine's protocol (stages 1 and 3 as built: native/hop.cu,
+// `ds_moe_peer_stage_fused`, `ds_tp_project_fused`), model-checked with the
+// same `check_plan`. Kept in sync with the engine: change both together.
+// ---------------------------------------------------------------------------
+
+/// Per link (owner `l` = device `l`, peer `1 - l`), the engine's channels:
+/// staging (owner -> peer), TP input (owner -> peer), TP return (peer ->
+/// owner), and the collect (peer -> owner, still the event path: `done` +
+/// copy on the owner's legacy stream). Event-path fallbacks of a hop reuse
+/// the hop's channel number for their destination buffer, which conflates
+/// `p->staging` / the TP `Staging` buffers with the landing: conservative
+/// (more accesses conflict), never weaker.
+fn engine_channels(l: usize) -> (usize, usize, usize, usize) {
+    (4 * l, 4 * l + 1, 4 * l + 2, 4 * l + 3)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EngineDefect {
+    None,
+    /// The peer's staging poller is not enqueued at all.
+    NoStagingPoll,
+    /// The owner's TP-return poller is not enqueued at all.
+    NoReturnPoll,
+    /// The staging poller is enqueued before the push.
+    PollBeforePush,
+}
+
+/// One decode step: `layers` layers, the first half owned by device 0 and the
+/// rest by device 1 (layers 0-19 / 20-39 in the engine). Per layer: TP
+/// `wq_b`, TP `wo_b`, then the MoE (staging, shared expert, peer experts,
+/// collect). `fused(layer)` says whether that layer's hops are fused (a
+/// per-call fallback otherwise: rows above the landing bound).
+fn engine_plan(layers: usize, seqs: &mut [u64; 8], fused: impl Fn(usize) -> bool, defect: EngineDefect) -> Vec<Op> {
+    let mut ops = Vec::new();
+    let mut ev = |ops: &mut Vec<Op>, stream, ch, dst| ops.push(Op::Record { stream, ev: Ev { ch, dst } });
+    let words = 64;
+    let out = |ch, seq, target| Some(Out { ch, seq, words, target, signal: Signal::None });
+    let inp = |ch, seq| Some(In { ch, seq, words, wait: Wait::None });
+    for layer in 0..layers {
+        let l = usize::from(layer >= layers / 2);
+        let (o, p) = (l, 1 - l);
+        let (st, tin, tret, col) = engine_channels(l);
+        let fuse = fused(layer);
+        // TP wq_b and wo_b.
+        for _ in 0..2 {
+            // The producer kernel (q norm / wo_a) writes the input on the owner.
+            ops.push(Op::Kernel { dev: o, input: None, output: out(tin, 0, Target::Local), delay_ns: 0 });
+            if fuse {
+                seqs[tin] += 1;
+                ops.push(Op::Push { stream: StreamId::Compute(o), ch: tin, seq: seqs[tin], words });
+                ops.push(Op::Poll { dev: p, ch: tin, seq: seqs[tin] });
+                // The peer's half stores straight into the owner's return landing.
+                ops.push(Op::Kernel { dev: p, input: inp(tin, seqs[tin]), output: out(tret, 0, Target::Remote), delay_ns: 0 });
+                seqs[tret] += 1;
+                ops.push(Op::Signal { dev: p, ch: tret, seq: seqs[tret] });
+                ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // own half
+                if defect != EngineDefect::NoReturnPoll {
+                    ops.push(Op::Poll { dev: o, ch: tret, seq: seqs[tret] });
+                }
+                ops.push(Op::Kernel { dev: o, input: inp(tret, seqs[tret]), output: None, delay_ns: 0 }); // interleave_split
+            } else {
+                // ds_tp_project: owner.done -> peer transfer stream copies ->
+                // input_ready -> peer; peer.done -> owner transfer copies ->
+                // output_ready -> owner.
+                ev(&mut ops, StreamId::Compute(o), tin, false);
+                ops.push(Op::WaitEvent { stream: StreamId::Side(p), ev: Ev { ch: tin, dst: false } });
+                ops.push(Op::CopyPeer { stream: StreamId::Side(p), ch: tin, seq: 0, words });
+                ev(&mut ops, StreamId::Side(p), tin, true);
+                ops.push(Op::WaitEvent { stream: StreamId::Compute(p), ev: Ev { ch: tin, dst: true } });
+                ops.push(Op::Kernel { dev: p, input: inp(tin, 0), output: out(tret, 0, Target::Local), delay_ns: 0 });
+                ev(&mut ops, StreamId::Compute(p), tret, false);
+                ops.push(Op::WaitEvent { stream: StreamId::Side(o), ev: Ev { ch: tret, dst: false } });
+                ops.push(Op::CopyPeer { stream: StreamId::Side(o), ch: tret, seq: 0, words });
+                ev(&mut ops, StreamId::Side(o), tret, true);
+                ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // own half
+                ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: tret, dst: true } });
+                ops.push(Op::Kernel { dev: o, input: inp(tret, 0), output: None, delay_ns: 0 }); // interleave
+            }
+        }
+        // MoE: the router top-k writes the packed routes and x is final.
+        ops.push(Op::Kernel { dev: o, input: None, output: out(st, 0, Target::Local), delay_ns: 0 });
+        if fuse {
+            // ds_moe_peer_open records nothing; the push forks off the owner's
+            // legacy stream onto its hop side stream.
+            seqs[st] += 1;
+            let poll = Op::Poll { dev: p, ch: st, seq: seqs[st] };
+            if defect == EngineDefect::PollBeforePush {
+                ops.push(poll);
+            }
+            ev(&mut ops, StreamId::Compute(o), st, false);
+            ops.push(Op::WaitEvent { stream: StreamId::Side(o), ev: Ev { ch: st, dst: false } });
+            ops.push(Op::Push { stream: StreamId::Side(o), ch: st, seq: seqs[st], words });
+            ev(&mut ops, StreamId::Side(o), st, true);
+            if !matches!(defect, EngineDefect::NoStagingPoll | EngineDefect::PollBeforePush) {
+                ops.push(poll);
+            }
+        } else {
+            // Event path: `ready` (begin), copies on the peer's legacy stream.
+            ev(&mut ops, StreamId::Compute(o), col, true);
+            ops.push(Op::WaitEvent { stream: StreamId::Compute(p), ev: Ev { ch: col, dst: true } });
+            ops.push(Op::CopyPeer { stream: StreamId::Compute(p), ch: st, seq: 0, words });
+        }
+        ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // shared expert
+        // Peer build + experts read the staged bytes, write the staging tail.
+        ops.push(Op::Kernel { dev: p, input: inp(st, if fuse { seqs[st] } else { 0 }), output: out(col, 0, Target::Local), delay_ns: 0 });
+        ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // owner experts
+        // Collect (event path in stages 1 and 3): `done`, copy, scatter.
+        ev(&mut ops, StreamId::Compute(p), col, false);
+        ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: col, dst: false } });
+        ops.push(Op::CopyPeer { stream: StreamId::Compute(o), ch: col, seq: 0, words });
+        ops.push(Op::Kernel { dev: o, input: inp(col, 0), output: None, delay_ns: 0 });
+        if fuse {
+            // hop::SideJoin: the owner's legacy stream waits the push.
+            ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: st, dst: true } });
+        }
+    }
+    ops
+}
+
+#[test]
+fn engine_protocol_is_race_and_deadlock_free_in_the_model() {
+    let mut seqs = [0u64; 8];
+    // All fused, all on the event path, and mixed (a per-call fallback every
+    // third layer), over two steps with continuing sequence numbers.
+    for pattern in [|_: usize| true, |_: usize| false, |l: usize| l % 3 != 1] {
+        for _ in 0..2 {
+            let ops = engine_plan(8, &mut seqs, pattern, EngineDefect::None);
+            let errors = check_plan(&ops);
+            assert!(errors.is_empty(), "{errors:#?}");
+        }
+    }
+    // Fused hops numbered every channel of both links (TP twice per layer).
+    for l in 0..2 {
+        let (st, tin, tret, _) = engine_channels(l);
+        assert!(seqs[st] > 0 && seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{seqs:?}");
+    }
+}
+
+#[test]
+fn the_model_catches_engine_protocol_defects() {
+    for (defect, expect) in [
+        (EngineDefect::NoStagingPoll, "Landing("),
+        (EngineDefect::NoReturnPoll, "Landing("),
+        (EngineDefect::PollBeforePush, "enqueued later"),
+    ] {
+        let mut seqs = [0u64; 8];
+        let errors = check_plan(&engine_plan(4, &mut seqs, |_| true, defect));
+        assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?}: {errors:#?}");
+    }
+}
+
 /// Compiles the kernels with NVRTC when the library is present (it needs no
 /// GPU). Skips with a note when NVRTC cannot be opened.
 #[test]
