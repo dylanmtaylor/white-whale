@@ -244,6 +244,34 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/f2-nowait-arena-20261205.md) · [Raw](results/agents/f2-nowait-20261205/)
 
+**F1 and F3 measured: peer-collect ring (`DS4_PEER_OUTPUT_RING`) and cached free-memory accounting (`DS4_MEMINFO_CACHE`) (2026-12-06 00:56–01:39 PST). Neither promoted; branch merged default-off.**
+
+- **Setup.** Image `peer-ring-20261206` (`experiment/peer-output-buffers` with main merged, `e93fd8a`). Every arm ran production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0` at 600 W, with core dumps on and a fresh prefix tier. Each boot did a cold 404k coding prime, coding with 2 measured waves, then 25k C6 with 2 waves.
+- **Ordering test.** It failed twice as written, both times as test-harness artefacts:
+  - lazy module loading blocked the gated `collect A` for the whole 5 s hold;
+  - a side-stream `cudaMemcpyPeerAsync` is serialized behind a peer copy queued on the held legacy stream (probe: 3.0 s against 0.01 ms), so the negative control could not see the race.
+
+  The fix warms the kernels before the gate and uses a same-device side writer and a gated legacy-stream combine. After it, the test passed 4/4: legacy read A with B pending, unjoined read B (race detected), joined read A with B pending.
+- **V1 (meminfo verify + ring): F3 fails.**
+  - Outputs and ring counters were clean.
+  - The estimate would have been **442 MiB above the driver in-step** on device 0 (534 MiB across a step boundary), all at a coding-wave tail. The matching ~460 MiB underestimate within 0.5 s points to an untracked transient. Its source is not found; engine-kernel local memory is ≲ 20 MiB.
+  - Only 46 % of coding checks would have been served from the estimate; 44 % are prompt-scope. M and RM were dropped per the doc's rule 0b.
+- **A/B/A, A1 / R / A2:**
+  - Coding: 343.4 / **346.8** / 343.3 tok/s (+1.0 %, inside the noise).
+  - `forward_ms`: 65.9 / **64.6** / 66.2. Draft and finish rose +0.25 ms each, so the whole step fell 0.8–1.2 ms.
+  - 25k: 526 / 532 / 526.
+  - Coding fills: 16.6k / **18.9k** / 16.8k (×1.13; V1 ×1.04).
+  - 25k free-VRAM minimum: 1,006 / **130** / 960 MiB on GPU 1.
+  - The ring held 72 MiB after the prime and 76–90 MiB at the end, not the designed ~16. It grew 18–25 times at 25k after warm-up.
+  - Outputs were identical in all arms.
+- **Decision.**
+  - F3 is rejected as built; finding the untracked ~450 MiB class comes first.
+  - F1 is not promoted: a small gain inside the noise; the fills, VRAM-floor and grows gates fail. Untested follow-up: one slot with an ~8 MiB cap.
+  - The branch is merged into `main` (`a4633f4`), since the default-off controls reproduce r68c (hashes, 343 tok/s, 25k 526). Production is unchanged.
+- **Checks.** 4 boots, Xid 17 → 17, no core, no fatal line. Production restored on `tp2-r68c-20261205` (healthy, smoke "OK", env unchanged).
+
+[Report](reports/f1-f3-peer-ring-meminfo-20261206.md) · [Raw](results/agents/f1-f3-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

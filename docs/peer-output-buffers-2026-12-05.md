@@ -1,7 +1,12 @@
 # Persistent peer-collect buffers (F1) and cached free-memory accounting (F3), 2026-12-05
 
 Levers F1 and F3 from [E0 on r68c](../benchmarks/reports/e0-r68c-c1-20261205.md) §C (TODO item 1). Branch
-`experiment/peer-output-buffers`, cut from `main` at `9b3ad83`. **Status: implemented, CPU-tested, not run on a GPU.**
+`experiment/peer-output-buffers`, cut from `main` at `9b3ad83`. **Status (2026-12-06): measured on GPUs 1 and 2 and merged into `main` default-off; neither
+lever is promoted** ([report](../benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)). F1: the ordering test passes
+after the test fixes in step 0 below, and outputs are identical. But coding gained only +1 % (step −0.8 to −1.2 ms),
+fills rose ×1.13, the 25k VRAM floor fell, and the ring holds 72–90 MiB instead of the ~16 MiB estimated below.
+F3: rejected as built, because the verify boot found a 442 MiB in-step overestimate on device 0 (an untracked
+~450 MiB transient at a coding-wave tail). The sections below are the original design.
 Both are off unless set: `DS4_PEER_OUTPUT_RING=<slots>` (F1) and `DS4_MEMINFO_CACHE=1` (F3). With both unset, the only
 change on the production path is one cached-bool branch in the native `cudaMalloc`/`cudaFree` wrappers and one in
 `capacity()`.

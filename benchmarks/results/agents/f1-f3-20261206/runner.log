@@ -1,0 +1,14 @@
+2026-12-06T00:56:42-08:00 begin V1 abx DS4_STEP_TIMING=1 DS4_MEMINFO_CACHE=1 DS4_MEMINFO_CACHE_VERIFY=1 DS4_PEER_OUTPUT_RING=2 check=--arena2 --ring --meminfo
+2026-12-06T01:06:53-08:00 end V1 rc=check prime_wall_s=215.399658745 | V1: prime ok; coding 18/18; 25k 2/2 waves; arena2 enabled=True bytes=268435456 high_water=258868992 hits=1417442 grows=6 fallbacks=132 oversize=41 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; ring {"enabled":true,"ring_bytes":94371840,"device_ring_bytes":[44040192,50331648],"hits":44232,"grows":58,"fallbacks":0,"slot_waits":0,"releases":4,"stale_marks_cleared":0}; meminfo {"enabled":true,"queries_skipped":0,"queries_real":49457,"real_by_reason":[32573,304,1852,816,513,0,13399,0],"compared":14728,"compared_cross_step":1842,"invalidations":5075,"resync_races":0,"max_overestimate_bytes":[463470592,44040192],"max_underestimate_bytes":[115343360,16777216],"max_cross_step_overestimate_bytes":[560070656,111149056],"max_cross_step_underestimate_bytes":[484704256,39845888]}; FAIL: overestimate > 64 MiB
+2026-12-06T01:06:53-08:00 stop after V1
+2026-12-06T01:06:53-08:00 restoring production
+2026-12-06T01:06:53-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T01:08:34-08:00 V1 meminfo gate failed (max_overestimate 463470592 on device 0 > 64 MiB): F3 arms M/RM dropped per the doc's 0b rule; continuing with A1/R/A2
+2026-12-06T01:08:34-08:00 begin A1 abx DS4_STEP_TIMING=1 check=--arena2 --off
+2026-12-06T01:18:58-08:00 end A1 rc=0 prime_wall_s=219.103794722 | A1: prime ok; coding 18/18; 25k 2/2 waves; arena2 enabled=True bytes=268435456 high_water=266964480 hits=1416700 grows=6 fallbacks=113 oversize=40 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T01:18:58-08:00 begin R abx DS4_STEP_TIMING=1 DS4_PEER_OUTPUT_RING=2 check=--arena2 --ring
+2026-12-06T01:29:10-08:00 end R rc=0 prime_wall_s=214.462744089 | R: prime ok; coding 18/18; 25k 2/2 waves; arena2 enabled=True bytes=268435456 high_water=257914112 hits=1415538 grows=6 fallbacks=91 oversize=41 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; ring {"enabled":true,"ring_bytes":79691776,"device_ring_bytes":[37748736,41943040],"hits":44152,"grows":52,"fallbacks":0,"slot_waits":0,"releases":4,"stale_marks_cleared":0}; PASS
+2026-12-06T01:29:10-08:00 begin A2 abx DS4_STEP_TIMING=1 check=--arena2 --off
+2026-12-06T01:39:26-08:00 end A2 rc=0 prime_wall_s=217.511047348 | A2: prime ok; coding 18/18; 25k 2/2 waves; arena2 enabled=True bytes=268435456 high_water=257860608 hits=1415511 grows=6 fallbacks=72 oversize=45 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T01:39:26-08:00 restoring production
+2026-12-06T01:39:26-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
