@@ -4713,8 +4713,6 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
     Ok(())
 }
 
-/// The distinct experts of a layer's routes, ascending: the acquire order of
-/// both resident decode paths (`DeviceCache::acquire_routed`).
 /// `DS4_FETCH_SPLIT=1` (R4-7, `docs/fetch-hiding-2026-12-06.md`): on the
 /// waiting resident decode path, a layer whose acquires had to fetch experts
 /// runs two expert passes per device: the experts that were already resident
@@ -4899,6 +4897,8 @@ fn fetch_split_pass(
     cuda(status)
 }
 
+/// The distinct experts of a layer's routes, ascending: the acquire order of
+/// both resident decode paths (`DeviceCache::acquire_routed`).
 fn unique_experts<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<usize> {
     let mut experts: Vec<usize> = routes.into_iter().map(|r| r.expert).collect();
     experts.sort_unstable();
