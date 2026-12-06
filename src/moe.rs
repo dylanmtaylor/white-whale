@@ -178,6 +178,10 @@ unsafe extern "C" {
     ) -> i32;
     fn ds_host_pinned(bytes: usize, out: *mut *mut c_void) -> i32;
     fn ds_moe_copy_h2d_async(dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
+    fn ds_fetch_copy_h2d(dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
+    fn ds_fetch_join(device: i32, joined: *mut i32) -> i32;
+    fn ds_fetch_pending(device: i32) -> i32;
+    fn ds_fetch_split_view(table: *const c_void, view: *mut c_void, entries: i32, mask: *const u64, keep: i32) -> i32;
     fn ds_moe_peer_reduce(
         link: *mut c_void,
         peer_rows: *const f32,
@@ -398,6 +402,18 @@ unsafe extern "C" {
         x: *const f32,
         nx: usize,
         rows: usize,
+        peer_x: *mut *mut f32,
+        peer_output: *mut *mut f32,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn ds_moe_peer_stage_decode(
+        link: *mut c_void,
+        packed: *const f32,
+        count: usize,
+        x: *const f32,
+        nx: usize,
+        rows: usize,
+        peer_packed: *mut *mut f32,
         peer_x: *mut *mut f32,
         peer_output: *mut *mut f32,
     ) -> i32;
@@ -1291,6 +1307,12 @@ struct DeviceCache {
     // (index, value) in order; `end_table_batch` launches them at once.
     table_batch: bool,
     table_pending: Vec<(i32, u64)>,
+    /// `DS4_FETCH_SPLIT=1`: set around a resident decode layer's acquires;
+    /// cold misses then copy on the device's fetch stream (`ds_fetch_copy_h2d`).
+    fetch_split: bool,
+    /// `DS4_FETCH_SPLIT=1`: persistent `EXPERTS`-entry slot-table view the
+    /// split builders read (one layer's slice with half of it zeroed).
+    fetch_view: *mut c_void,
     // Persistent storage for the resident decode descriptors (`DS4_GPU_DISPATCH=1`).
     desc: *mut c_void,
     desc_bytes: usize,
@@ -1358,6 +1380,8 @@ impl DeviceCache {
             slot_table: ptr::null_mut(),
             table_batch: false,
             table_pending: Vec::new(),
+            fetch_split: false,
+            fetch_view: ptr::null_mut(),
             desc: ptr::null_mut(),
             desc_bytes: 0,
             device,
@@ -1594,6 +1618,23 @@ impl DeviceCache {
     fn ensure_resident_scratch(&mut self, rows: usize) -> Result<()> {
         let bytes = rows * ((8 * HIDDEN + 2 * INTER) * size_of::<f32>() + HIDDEN * 2);
         self.ensure_scratch(bytes, self.clock)
+    }
+
+    /// `DS4_FETCH_SPLIT=1`: allocate the split builders' slot-table view once.
+    /// Called before a layer's acquires (like `ensure_resident_scratch`), so
+    /// its allocation recovery can only evict slots this layer has not
+    /// touched yet; afterwards it could evict a slot the first pass reads.
+    fn ensure_fetch_view(&mut self) -> Result<()> {
+        if !self.fetch_view.is_null() {
+            return Ok(());
+        }
+        let device = self.device;
+        let mut view = ptr::null_mut();
+        self.allocation("fetch-split-view", EXPERTS * size_of::<u64>(), self.clock, || unsafe {
+            ds_slot_table_alloc(device, EXPERTS as i32, &mut view)
+        })?;
+        self.fetch_view = view;
+        Ok(())
     }
 
     fn evict_reservation_slot(&mut self, scratch_oom: bool) -> Result<Option<(usize, usize)>> {
@@ -2269,7 +2310,11 @@ impl DeviceCache {
             },
             SlotFormat::Full if cold_upload_pinned() && cold_experts().contains_key(&key) => unsafe {
                 let src = cold_experts()[&key] as *const c_void;
-                ds_moe_copy_h2d_async(slot, src, slot_bytes)
+                if self.fetch_split {
+                    ds_fetch_copy_h2d(slot, src, slot_bytes)
+                } else {
+                    ds_moe_copy_h2d_async(slot, src, slot_bytes)
+                }
             },
             SlotFormat::Full if stage_prompt_weights && stage_full() => unsafe {
                 let mut slab = ptr::null_mut();
@@ -2324,6 +2369,7 @@ impl Drop for DeviceCache {
             }
         }
         unsafe { ds_slot_table_free(self.device, self.slot_table) };
+        unsafe { ds_slot_table_free(self.device, self.fetch_view) };
         unsafe { ds_moe_free_full_uploads(self.device, self.full_uploads) };
         unsafe { ds_cold_stream_destroy(self.cold_stream) };
         if !self.desc.is_null() {
@@ -3933,85 +3979,120 @@ fn forward_resident<const E: usize, const K: usize>(
         Some(e) => e.packed,
         None => unsafe { primary_desc.add(layout.packed) as *mut f32 },
     };
-    let mut shared_out = if let Some(e) = &entry {
-        rt.borrow_dev(primary_id, e.shared, batch * HIDDEN)
-    } else {
-        cuda(unsafe {
-            ds_moe_route_topk(
-                logits.as_ptr(),
-                bias_dev,
-                batch as i32,
-                E as i32,
-                K as i32,
-                packed,
-            )
-        })?;
-        dispatch_sync(rt, "resident: router top-k")?;
-        rt.moe_cache
-            .device(primary_id)?
-            .router
-            .start_ptr(packed, batch * K * 2)?;
-        let t = crate::runtime::phase::start();
-        let shared_out = shared(rt, base, x, batch)?;
-        crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
-        dispatch_sync(rt, "resident: shared expert")?;
-        shared_out
-    };
-    // 2. Peer link: ready after the router kernels; the peer copies the routes
-    //    and the activation on its stream, then builds its descriptors.
-    let peer_work = if parallel {
-        Some(PeerWork::begin(rt.moe_cache.device(primary_id)?, peer_id)?)
-    } else {
-        None
-    };
+    // The MoE entry: router + top-k (and the read-back start), the shared
+    // expert, and the peer link with its route/x staging copies, in the order
+    // `moe_entry_plan` gives. Default: router, shared expert, staging.
+    // `DS4_EARLY_STAGING=1`: router, staging, shared expert (the shared
+    // expert reads x and writes only its own pooled output, so the staged
+    // bytes are the same), with the copies on the link's own peer stream
+    // (`ds_moe_peer_stage_decode`) so neither legacy stream waits for them.
+    // docs/early-staging-2026-12-06.md.
+    let staging = early_staging()?;
+    let mut shared_out = entry
+        .as_ref()
+        .map(|e| rt.borrow_dev(primary_id, e.shared, batch * HIDDEN));
+    let mut peer_work = None;
     let mut peer_desc = None;
-    if let Some(work) = &peer_work {
-        let mut peer_packed = ptr::null_mut();
-        rt.moe_cache.device(peer_id)?.prepare_peer(
-            work.0,
-            PeerStorage::Routes,
-            ptr::null(),
-            batch * K * 2,
-            0,
-        )?;
-        cuda(unsafe { ds_moe_peer_routes(work.0, packed, batch * K * 2, &mut peer_packed) })?;
-        rt.moe_cache.device(peer_id)?.prepare_peer(
-            work.0,
-            PeerStorage::Staging,
-            ptr::null(),
-            x.len(),
-            max_rows,
-        )?;
-        let mut buffers = PeerBuffers {
-            x: ptr::null_mut(),
-            output: ptr::null_mut(),
-            half: false,
-        };
-        cuda(unsafe {
-            ds_moe_peer_stage(
-                work.0,
-                x.as_ptr(),
-                x.len(),
-                max_rows,
-                &mut buffers.x,
-                &mut buffers.output,
-            )
-        })?;
-        cuda(unsafe { cudaSetDevice(peer_id) })?;
-        rt.moe_cache
-            .device(peer_id)?
-            .ensure_resident_scratch(max_rows)?;
-        let desc = rt
-            .moe_cache
-            .device(peer_id)?
-            .desc_storage(layout.total, primary_id);
-        cuda(unsafe { cudaSetDevice(primary_id) })?;
-        let desc = desc?;
-        let (jobs, rows, counts) = layout.pointers(desc);
-        let dest = layout.dest_ptr(desc);
-        peer_desc = Some((peer_packed, buffers, jobs, rows, counts, dest));
-        dispatch_sync(rt, "resident: peer routes and staging copies")?;
+    for &step in moe_entry_plan(staging, entry.is_some()) {
+        match step {
+            EntryStep::Router => {
+                cuda(unsafe {
+                    ds_moe_route_topk(
+                        logits.as_ptr(),
+                        bias_dev,
+                        batch as i32,
+                        E as i32,
+                        K as i32,
+                        packed,
+                    )
+                })?;
+                dispatch_sync(rt, "resident: router top-k")?;
+                rt.moe_cache
+                    .device(primary_id)?
+                    .router
+                    .start_ptr(packed, batch * K * 2)?;
+            }
+            EntryStep::Shared => {
+                let t = crate::runtime::phase::start();
+                shared_out = Some(shared(rt, base, x, batch)?);
+                crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
+                dispatch_sync(rt, "resident: shared expert")?;
+            }
+            // 2. Peer link: ready after the router kernels; the peer copies the
+            //    routes and the activation, then builds its descriptors.
+            EntryStep::Staging if parallel => {
+                let work = PeerWork::begin(rt.moe_cache.device(primary_id)?, peer_id)?;
+                let mut peer_packed = ptr::null_mut();
+                rt.moe_cache.device(peer_id)?.prepare_peer(
+                    work.0,
+                    PeerStorage::Routes,
+                    ptr::null(),
+                    batch * K * 2,
+                    0,
+                )?;
+                if staging != EarlyStaging::Stream {
+                    cuda(unsafe {
+                        ds_moe_peer_routes(work.0, packed, batch * K * 2, &mut peer_packed)
+                    })?;
+                }
+                rt.moe_cache.device(peer_id)?.prepare_peer(
+                    work.0,
+                    PeerStorage::Staging,
+                    ptr::null(),
+                    x.len(),
+                    max_rows,
+                )?;
+                let mut buffers = PeerBuffers {
+                    x: ptr::null_mut(),
+                    output: ptr::null_mut(),
+                    half: false,
+                };
+                if staging == EarlyStaging::Stream {
+                    cuda(unsafe {
+                        ds_moe_peer_stage_decode(
+                            work.0,
+                            packed,
+                            batch * K * 2,
+                            x.as_ptr(),
+                            x.len(),
+                            max_rows,
+                            &mut peer_packed,
+                            &mut buffers.x,
+                            &mut buffers.output,
+                        )
+                    })?;
+                } else {
+                    cuda(unsafe {
+                        ds_moe_peer_stage(
+                            work.0,
+                            x.as_ptr(),
+                            x.len(),
+                            max_rows,
+                            &mut buffers.x,
+                            &mut buffers.output,
+                        )
+                    })?;
+                }
+                cuda(unsafe { cudaSetDevice(peer_id) })?;
+                rt.moe_cache
+                    .device(peer_id)?
+                    .ensure_resident_scratch(max_rows)?;
+                let desc = rt
+                    .moe_cache
+                    .device(peer_id)?
+                    .desc_storage(layout.total, primary_id);
+                cuda(unsafe { cudaSetDevice(primary_id) })?;
+                let desc = desc?;
+                let (jobs, rows, counts) = layout.pointers(desc);
+                let dest = layout.dest_ptr(desc);
+                peer_work = Some(work);
+                peer_desc = Some((peer_packed, buffers, jobs, rows, counts, dest));
+                dispatch_sync(rt, "resident: peer routes and staging copies")?;
+            }
+            EntryStep::Staging => {}
+        }
     }
+    let mut shared_out = shared_out.context("shared expert output")?;
     let (jobs, rows, counts) = layout.pointers(primary_desc);
     let primary_dest = layout.dest_ptr(primary_desc);
     let build = |rt: &mut Runtime,
@@ -4084,6 +4165,19 @@ fn forward_resident<const E: usize, const K: usize>(
         );
     }
     RESIDENT_WAIT_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // `DS4_FETCH_SPLIT=1`: the split builders' views are allocated before any
+    // acquire of this layer (`ensure_fetch_view`).
+    let split_on = fetch_split() && !prefetch();
+    if split_on {
+        for device in [primary_id, peer_id] {
+            if device == primary_id || peer_desc.is_some() {
+                cuda(unsafe { cudaSetDevice(device) })?;
+                let ensured = rt.moe_cache.device(device)?.ensure_fetch_view();
+                cuda(unsafe { cudaSetDevice(primary_id) })?;
+                ensured?;
+            }
+        }
+    }
     let (primary_code, peer_code) = parities(rt, layer);
     let primary_parity = if parallel { primary_code } else { -1 };
     // 3. Host side: compact routes for LFU touches and misses; the builds
@@ -4235,6 +4329,13 @@ fn forward_resident<const E: usize, const K: usize>(
         .filter(|r| !cpu_routes.iter().any(|c| std::ptr::eq(*c, *r)))
         .partition(|r| !parallel || primary_has(rt, layer, r.expert));
     let skip_cold = i32::from(!cpu_routes.is_empty());
+    // `DS4_FETCH_SPLIT=1` (not with CPU experts: their routes already use the
+    // builder's skip): per device (0 primary, 1 peer), the plan of a split
+    // layer; `None` runs the single pass exactly as before.
+    let split = split_on && cpu_routes.is_empty();
+    let mut plans: [Option<FetchPlan>; 2] = [None, None];
+    let split_started = (split && step_timing_on()).then(std::time::Instant::now);
+    let _fetch_guard = split.then(|| FetchJoinGuard([primary_id, if peer_desc.is_some() { peer_id } else { -1 }]));
     for (device, part, parity, staged, jb, rw, ct) in [(
         primary_id,
         &local,
@@ -4261,15 +4362,26 @@ fn forward_resident<const E: usize, const K: usize>(
         // evictions, miss evictions and uploads) go out as one launch below,
         // before the build reads the table, whatever the outcome.
         cache.begin_table_batch();
+        // Split: the experts without a slot when their acquire runs are the
+        // fetched ones. A touched expert is never evicted later in the group
+        // (stamp > group_start), so the others keep their slots.
+        let mut fetched: Vec<usize> = Vec::new();
+        cache.fetch_split = split;
         let acquired = cache
             .acquire_routed(
                 layer,
                 &unique,
                 lazy_capacity(),
                 |c| c.capacity(SLOT_BYTES),
-                |c, key, capacity, group_start| c.acquire(&weights, key, capacity, group_start),
+                |c, key, capacity, group_start| {
+                    if split && !c.slots.contains_key(&key) {
+                        fetched.push(key.1);
+                    }
+                    c.acquire(&weights, key, capacity, group_start)
+                },
             )
             .map(|queried| queries += usize::from(queried));
+        cache.fetch_split = false;
         let flushed = cache.end_table_batch();
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         acquired?;
@@ -4281,18 +4393,48 @@ fn forward_resident<const E: usize, const K: usize>(
         } else {
             peer_desc.as_ref().unwrap().0 as *const f32
         };
-        build(
-            rt,
-            device,
-            packed_ptr,
-            parity,
-            staged,
-            jb,
-            rw,
-            ct,
-            skip_cold,
-            ptr::null_mut(),
-        )?;
+        // Split only if a copy actually took the fetch stream: without a
+        // fork there is nothing to overlap (fetch_split_mode).
+        let forked = !fetched.is_empty() && unsafe { ds_fetch_pending(device) } != 0;
+        let mode = fetch_split_mode(!fetched.is_empty(), forked);
+        if mode == FetchSplitMode::SkippedNoFork {
+            FETCH_SPLIT_SKIPPED_NO_FORK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if mode == FetchSplitMode::Split {
+            // First half: the resident experts only; the late pass builds
+            // the fetched ones after the join.
+            let plan = FetchPlan::new(part, &fetched)?;
+            if plan.resident_routes > 0 {
+                fetch_split_build::<E, K>(
+                    rt,
+                    device,
+                    primary_id,
+                    layer_base,
+                    &plan,
+                    false,
+                    packed_ptr,
+                    batch,
+                    parity,
+                    staged,
+                    (jb, rw, ct),
+                    (max_jobs, max_rows),
+                )?;
+            }
+            plans[usize::from(device != primary_id)] = Some(plan);
+        } else {
+            build(
+                rt,
+                device,
+                packed_ptr,
+                parity,
+                staged,
+                jb,
+                rw,
+                ct,
+                skip_cold,
+                ptr::null_mut(),
+            )?;
+        }
         dispatch_sync(rt, &format!("resident: build on device {device}"))?;
     }
     drop(acquire_range);
@@ -4308,7 +4450,20 @@ fn forward_resident<const E: usize, const K: usize>(
     //    must not launch. A freshly grown peer storage running garbage
     //    descriptors faulted (Xid 31) after a 7.3k-token prompt.
     let launch_range = crate::runtime::phase::range(c"res_launch");
-    if !local.is_empty() {
+    // Split devices launch their first pass only over resident experts (none
+    // if every routed expert was fetched); the late passes follow below.
+    let [primary_plan, peer_plan] = plans;
+    if primary_plan.is_some() || peer_plan.is_some() {
+        FETCH_SPLIT_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let first_pass = |plan: &Option<FetchPlan>, routes: &[&Route]| {
+        let first = plan.as_ref().map_or(!routes.is_empty(), |p| p.resident_routes > 0);
+        if first && plan.is_some() {
+            FETCH_SPLIT_FIRST_LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        first
+    };
+    if first_pass(&primary_plan, &local) {
         let cache = rt.moe_cache.device(primary_id)?;
         let mut scratch = cache.scratch as *mut c_void;
         let status = unsafe {
@@ -4332,9 +4487,9 @@ fn forward_resident<const E: usize, const K: usize>(
     }
     // No peer routes this layer: nothing was built for the peer, and the
     // link's drop still ends it.
-    if let (Some(work), Some((_, buffers, pj, pr, _, _))) = (
+    if let (Some(_), Some((_, buffers, pj, pr, _, _))) = (
         &peer_work,
-        peer_desc.as_ref().filter(|_| !remote.is_empty()),
+        peer_desc.as_ref().filter(|_| !remote.is_empty() && first_pass(&peer_plan, &remote)),
     ) {
         cuda(unsafe { cudaSetDevice(peer_id) })?;
         let cache = rt.moe_cache.device(peer_id)?;
@@ -4358,13 +4513,93 @@ fn forward_resident<const E: usize, const K: usize>(
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         cuda(status)?;
         dispatch_sync(rt, "resident: peer expert kernels")?;
+    }
+    // Late passes: each split device's legacy stream waits for its fetch
+    // stream, then builds and runs only the fetched experts. The primary's
+    // rows land in their rank slots of `weighted`; the peer's follow its
+    // first-pass rows in its staged output.
+    let late_started = split_started.filter(|_| primary_plan.is_some() || peer_plan.is_some()).map(|t| {
+        FETCH_SPLIT_FIRST_LAUNCH_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        std::time::Instant::now()
+    });
+    if let Some(plan) = &primary_plan {
+        fetch_join(primary_id)?;
+        let late = late_rows(&routes, plan);
+        fetch_split_build::<E, K>(
+            rt,
+            primary_id,
+            primary_id,
+            layer_base,
+            plan,
+            true,
+            packed as *const f32,
+            batch,
+            primary_parity,
+            false,
+            (jobs, rows, counts),
+            (late, late),
+        )?;
+        fetch_split_pass(
+            rt,
+            primary_id,
+            primary_id,
+            (jobs, rows),
+            (late, late, splits, fused),
+            x.as_ptr(),
+            weighted.as_mut_ptr(),
+        )?;
+        FETCH_SPLIT_LATE_LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        FETCH_SPLIT_LATE_EXPERTS.fetch_add(plan.late_experts() as u64, std::sync::atomic::Ordering::Relaxed);
+        dispatch_sync(rt, "resident: primary late expert kernels")?;
+    }
+    if let (Some(work), Some((peer_packed, buffers, pj, pr, pc, _))) = (
+        &peer_work,
+        peer_desc.as_ref().filter(|_| !remote.is_empty()),
+    ) {
+        if let Some(plan) = &peer_plan {
+            fetch_join(peer_id)?;
+            let late = late_rows(&routes, plan);
+            fetch_split_build::<E, K>(
+                rt,
+                peer_id,
+                primary_id,
+                layer_base,
+                plan,
+                true,
+                *peer_packed as *const f32,
+                batch,
+                peer_code,
+                true,
+                (*pj, *pr, *pc),
+                (late, late),
+            )?;
+            fetch_split_pass(
+                rt,
+                peer_id,
+                primary_id,
+                (*pj, *pr),
+                (late, late, splits, fused),
+                buffers.x,
+                // In bounds: resident + fetched routes = remote.len() <= max_rows.
+                unsafe { buffers.output.add(plan.resident_routes * HIDDEN) },
+            )?;
+            FETCH_SPLIT_LATE_LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            FETCH_SPLIT_LATE_EXPERTS.fetch_add(plan.late_experts() as u64, std::sync::atomic::Ordering::Relaxed);
+            dispatch_sync(rt, "resident: peer late expert kernels")?;
+        }
         let link = work.0;
         // Peer-collect destination (written by the peer's copy engine): pooled,
         // never in the decode arena; a ring slot with `DS4_PEER_OUTPUT_RING`.
         let mut compact = collect_dest(rt, primary_id, remote.len())?;
-        // Peer rows are numbered in expert-major, token-ascending order.
-        let mut ordered: Vec<&Route> = remote.clone();
-        ordered.sort_by_key(|r| (r.expert, r.token));
+        // Peer rows are numbered in expert-major, token-ascending order
+        // (per pass when split: resident experts first, then fetched).
+        let ordered: Vec<&Route> = if peer_plan.is_some() {
+            split_collect_order(&remote, peer_plan.as_ref())
+        } else {
+            let mut ordered: Vec<&Route> = remote.clone();
+            ordered.sort_by_key(|r| (r.expert, r.token));
+            ordered
+        };
         let destinations: Vec<i32> = ordered
             .iter()
             .map(|r| (r.token * K + r.rank) as i32)
@@ -4386,6 +4621,9 @@ fn forward_resident<const E: usize, const K: usize>(
         }
         retire_collect(rt, primary_id, compact)?;
         dispatch_sync(rt, "resident: peer collect")?;
+    }
+    if let Some(t) = late_started {
+        FETCH_SPLIT_LATE_LAUNCH_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     }
     drop(launch_range);
     let _finish_range = crate::runtime::phase::range(c"res_finish");
@@ -4530,6 +4768,214 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
     Ok(())
 }
 
+/// `DS4_FETCH_SPLIT=1` (R4-7, `docs/fetch-hiding-2026-12-06.md`): on the
+/// waiting resident decode path, a layer whose acquires had to fetch experts
+/// runs two expert passes per device: the experts that were already resident
+/// right after the acquires, then (after the fetch stream joins) only the
+/// fetched ones. Cold misses copy on a side fetch stream, so the first pass
+/// overlaps the copies. Bit-identical: every route is computed by exactly one
+/// pass with the same rows per expert, and its output lands in its own rank
+/// slot (primary) or compact row (peer, collected by index).
+fn fetch_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS4_FETCH_SPLIT").as_deref() == Ok("1"))
+}
+
+/// One device's split of a resident decode layer (`DS4_FETCH_SPLIT=1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FetchPlan {
+    /// Bit `e`: expert `e` had no slot when its acquire ran (fetched; late pass).
+    mask: [u64; 6],
+    /// Routes of the device whose expert was resident (first pass).
+    resident_routes: usize,
+    /// Routes of the device whose expert was fetched (late pass).
+    fetched_routes: usize,
+}
+
+impl FetchPlan {
+    /// `routes`: one device's routes; `fetched`: the experts its acquires
+    /// uploaded (each routed on this device).
+    fn new(routes: &[&Route], fetched: &[usize]) -> Result<Self> {
+        let mut mask = [0u64; 6];
+        for &expert in fetched {
+            ensure!(expert < 64 * mask.len(), "fetch split: expert {expert} outside the view");
+            mask[expert / 64] |= 1 << (expert % 64);
+        }
+        let plan = Self { mask, resident_routes: 0, fetched_routes: 0 };
+        let fetched_routes = routes.iter().filter(|r| plan.fetched(r.expert)).count();
+        Ok(Self { fetched_routes, resident_routes: routes.len() - fetched_routes, ..plan })
+    }
+
+    fn fetched(&self, expert: usize) -> bool {
+        expert < 64 * self.mask.len() && self.mask[expert / 64] >> (expert % 64) & 1 == 1
+    }
+
+    /// Distinct fetched experts.
+    fn late_experts(&self) -> usize {
+        self.mask.iter().map(|w| w.count_ones() as usize).sum()
+    }
+}
+
+/// The peer's compact rows in the order its passes write them: the builder
+/// numbers rows expert-major, token-ascending within a pass; the first pass
+/// writes rows `0..resident_routes`, the late pass the rest. Without a plan
+/// this is the single pass's order, `(expert, token)`.
+fn split_collect_order<'a>(routes: &[&'a Route], plan: Option<&FetchPlan>) -> Vec<&'a Route> {
+    let mut ordered = routes.to_vec();
+    ordered.sort_by_key(|r| (plan.is_some_and(|p| p.fetched(r.expert)), r.expert, r.token));
+    ordered
+}
+
+/// What one device of a waiting layer runs with `DS4_FETCH_SPLIT=1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FetchSplitMode {
+    /// Nothing fetched: the single pass.
+    Single,
+    /// Fetched, but no copy took the fetch stream (synchronous uploads, or
+    /// the fetch-stream fallback): nothing to overlap, so the single pass.
+    SkippedNoFork,
+    /// Fetched with at least one fetch-stream copy: first and late passes.
+    Split,
+}
+
+/// `fetched`: the device's acquires uploaded something; `forked`: at least
+/// one of those copies went to the fetch stream (`ds_fetch_pending`). Every
+/// split device therefore has a join: `fetch_split_joins` equals
+/// `fetch_split_late_launches`.
+fn fetch_split_mode(fetched: bool, forked: bool) -> FetchSplitMode {
+    match (fetched, forked) {
+        (false, _) => FetchSplitMode::Single,
+        (true, false) => FetchSplitMode::SkippedNoFork,
+        (true, true) => FetchSplitMode::Split,
+    }
+}
+
+/// Row (and job) bound of a late pass: the layer's routes, on any device,
+/// whose expert is in the plan's fetched mask. The late view holds only those
+/// experts, so its builder emits at most this many rows and jobs (a job has at
+/// least one row), whatever the parity filter. The fused kernels launch over
+/// the bound (`project` one block per job, the row kernels one per row), and
+/// the bound only sets the scratch stride, so per-row results do not depend on
+/// it; with `max_rows` (batch * K) the late pass paid the whole padded grid on
+/// the critical path after the copies.
+fn late_rows(routes: &[Route], plan: &FetchPlan) -> usize {
+    routes.iter().filter(|r| plan.fetched(r.expert)).count()
+}
+
+/// Joins every listed device's fetch stream into its legacy stream on drop,
+/// so an error between the copies and the late pass cannot leave a copy that
+/// a later slot free or reuse would not be ordered after.
+struct FetchJoinGuard([i32; 2]);
+impl Drop for FetchJoinGuard {
+    fn drop(&mut self) {
+        for device in self.0 {
+            if device >= 0 {
+                unsafe { ds_fetch_join(device, ptr::null_mut()) };
+            }
+        }
+    }
+}
+
+/// Order `device`'s legacy stream after its fetch copies (no host wait).
+fn fetch_join(device: i32) -> Result<()> {
+    let mut joined = 0;
+    cuda(unsafe { ds_fetch_join(device, &mut joined) })?;
+    if joined != 0 {
+        FETCH_SPLIT_JOINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// Build one half of a split layer's descriptors on `device` (current device
+/// restored to `primary`): the layer's slot-table slice is copied into the
+/// view with the fetched experts zeroed (`late = false`) or with only them
+/// kept (`late = true`); the builder skips routes without a slot.
+#[allow(clippy::too_many_arguments)]
+fn fetch_split_build<const E: usize, const K: usize>(
+    rt: &mut Runtime,
+    device: i32,
+    primary: i32,
+    layer_base: usize,
+    plan: &FetchPlan,
+    late: bool,
+    packed: *const f32,
+    batch: usize,
+    parity: i32,
+    staged: bool,
+    (jobs, rows, counts): (*mut c_void, *mut c_void, *mut i32),
+    (max_jobs, max_rows): (usize, usize),
+) -> Result<()> {
+    ensure!(E <= 64 * plan.mask.len(), "fetch split: {E} experts exceed the view");
+    let (table, view) = {
+        let cache = rt.moe_cache.device(device)?;
+        (cache.slot_table as *const u64, cache.fetch_view)
+    };
+    ensure!(!view.is_null(), "fetch split: no view on device {device}");
+    cuda(unsafe { cudaSetDevice(device) })?;
+    let mut status = unsafe {
+        ds_fetch_split_view(table.add(layer_base) as *const c_void, view, E as i32, plan.mask.as_ptr(), late.into())
+    };
+    if status == 0 {
+        status = unsafe {
+            ds_moe_build_decode(
+                packed,
+                batch as i32,
+                E as i32,
+                K as i32,
+                view,
+                parity,
+                device_div(),
+                staged.into(),
+                16,
+                jobs,
+                rows,
+                counts,
+                max_jobs as i32,
+                max_rows as i32,
+                1,
+                ptr::null_mut(),
+            )
+        };
+    }
+    cuda(unsafe { cudaSetDevice(primary) })?;
+    cuda(status)
+}
+
+/// One resident expert pass on `device` over its descriptors (current device
+/// restored to `primary`), as the waiting path launches it.
+#[allow(clippy::too_many_arguments)]
+fn fetch_split_pass(
+    rt: &mut Runtime,
+    device: i32,
+    primary: i32,
+    (jobs, rows): (*mut c_void, *mut c_void),
+    (max_jobs, max_rows, splits, fused): (usize, usize, i32, i32),
+    x: *const f32,
+    out: *mut f32,
+) -> Result<()> {
+    cuda(unsafe { cudaSetDevice(device) })?;
+    let cache = rt.moe_cache.device(device)?;
+    let mut scratch = cache.scratch as *mut c_void;
+    let status = unsafe {
+        ds_moe_run_resident(
+            &mut scratch,
+            &mut cache.scratch_bytes,
+            jobs as *const c_void,
+            max_jobs as i32,
+            rows as *const c_void,
+            max_rows as i32,
+            x,
+            out,
+            0,
+            splits,
+            fused,
+        )
+    };
+    cache.scratch = scratch as usize;
+    cuda(unsafe { cudaSetDevice(primary) })?;
+    cuda(status)
+}
+
 /// The distinct experts of a layer's routes, ascending: the acquire order of
 /// both resident decode paths (`DeviceCache::acquire_routed`).
 fn unique_experts<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<usize> {
@@ -4555,6 +5001,61 @@ fn nowait_side_plan(
     (unique_experts(side), missing)
 }
 
+/// `DS4_EARLY_STAGING` (decode resident MoE entry, idle-ledger lever N1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlyStaging {
+    /// Unset or `0`: router, shared expert, then the staging copies on the
+    /// peer's legacy null stream (the historical order).
+    Off,
+    /// `1`: router, staging copies on the link's own non-blocking peer stream
+    /// (`ds_moe_peer_stage_decode`), then the shared expert. The copies on the
+    /// peer's legacy stream would also hold the owner's legacy stream, so the
+    /// shared expert would queue behind them: the order alone is not offered.
+    Stream,
+}
+
+fn parse_early_staging(value: Option<&str>) -> Option<EarlyStaging> {
+    match value {
+        None | Some("0") => Some(EarlyStaging::Off),
+        Some("1") => Some(EarlyStaging::Stream),
+        Some(_) => None,
+    }
+}
+
+fn early_staging() -> Result<EarlyStaging> {
+    static MODE: std::sync::OnceLock<Option<EarlyStaging>> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| {
+        let mode = parse_early_staging(std::env::var("DS4_EARLY_STAGING").ok().as_deref());
+        if mode == Some(EarlyStaging::Stream) {
+            eprintln!("decode MoE entry: route/x staging before the shared expert, on the link's stage stream (DS4_EARLY_STAGING=1)");
+        }
+        mode
+    });
+    mode.context("DS4_EARLY_STAGING must be 0 or 1")
+}
+
+/// One step of the resident decode MoE entry (`forward_resident`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryStep {
+    /// Router top-k into the persistent packed routes, then the read-back start.
+    Router,
+    /// The shared expert (reads x, writes a fresh pooled output).
+    Shared,
+    /// Peer link and the route + x staging copies (no-op without a peer).
+    Staging,
+}
+
+/// The MoE entry issue order. A decode graph segment (`graph_entry`) already
+/// ran the router and the shared expert, so only the staging is left.
+fn moe_entry_plan(staging: EarlyStaging, graph_entry: bool) -> &'static [EntryStep] {
+    use EntryStep::*;
+    match (graph_entry, staging) {
+        (true, _) => &[Staging],
+        (false, EarlyStaging::Off) => &[Router, Shared, Staging],
+        (false, EarlyStaging::Stream) => &[Router, Staging, Shared],
+    }
+}
+
 /// `DS4_RESIDENT_NOWAIT=1`: decode layers launch their expert kernels from
 /// device-built descriptors before the host has seen the routes (see
 /// `forward_resident`).
@@ -4576,6 +5077,29 @@ static RESIDENT_NOWAIT_ROUTE_READS: std::sync::atomic::AtomicU64 = std::sync::at
 /// table): must stay 0.
 static RESIDENT_NOWAIT_PLAN_MISMATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESIDENT_WAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// `DS4_FETCH_SPLIT=1`: waiting layers that split at least one device.
+static FETCH_SPLIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Distinct experts computed in late passes (fetched by their acquires).
+static FETCH_SPLIT_LATE_EXPERTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// First (resident) passes launched on split devices; a device whose routed
+/// experts were all fetched launches none.
+static FETCH_SPLIT_FIRST_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FETCH_SPLIT_LATE_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Late passes whose device had fetch-stream copies to join (always, since a
+/// device splits only when it forked: equals `FETCH_SPLIT_LATE_LAUNCHES`).
+static FETCH_SPLIT_JOINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Devices that fetched but issued no fetch-stream copy, run as one pass.
+static FETCH_SPLIT_SKIPPED_NO_FORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// `DS4_STEP_TIMING=1`: host ns on split layers from the start of the
+/// acquires to the last first-pass enqueue, and to enqueue the late passes.
+static FETCH_SPLIT_FIRST_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FETCH_SPLIT_LATE_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `DS4_STEP_TIMING=1` (read here for the fetch-split host timers only).
+fn step_timing_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
+}
 
 /// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident
 /// layers that ran each branch since then.
@@ -4587,6 +5111,16 @@ pub(crate) struct DecodeMoeStats {
     resident_nowait_route_reads: u64,
     resident_nowait_plan_mismatches: u64,
     resident_wait_layers: u64,
+    fetch_split: bool,
+    fetch_split_layers: u64,
+    fetch_split_late_experts: u64,
+    fetch_split_first_launches: u64,
+    fetch_split_late_launches: u64,
+    fetch_split_joins: u64,
+    fetch_split_skipped_no_fork: u64,
+    /// Host time, only with `DS4_STEP_TIMING=1` (0 otherwise).
+    fetch_split_first_launch_ms: f64,
+    fetch_split_late_launch_ms: f64,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -4597,6 +5131,15 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         resident_nowait_route_reads: RESIDENT_NOWAIT_ROUTE_READS.load(std::sync::atomic::Ordering::Relaxed),
         resident_nowait_plan_mismatches: RESIDENT_NOWAIT_PLAN_MISMATCHES.load(std::sync::atomic::Ordering::Relaxed),
         resident_wait_layers: RESIDENT_WAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split: fetch_split(),
+        fetch_split_layers: FETCH_SPLIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_late_experts: FETCH_SPLIT_LATE_EXPERTS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_first_launches: FETCH_SPLIT_FIRST_LAUNCHES.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_late_launches: FETCH_SPLIT_LATE_LAUNCHES.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_joins: FETCH_SPLIT_JOINS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_skipped_no_fork: FETCH_SPLIT_SKIPPED_NO_FORK.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_split_first_launch_ms: FETCH_SPLIT_FIRST_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
+        fetch_split_late_launch_ms: FETCH_SPLIT_LATE_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
     }
 }
 
@@ -7392,6 +7935,172 @@ mod tests {
     }
 
     #[test]
+    fn early_staging_parses_its_values_and_rejects_others() {
+        assert_eq!(parse_early_staging(None), Some(EarlyStaging::Off));
+        assert_eq!(parse_early_staging(Some("0")), Some(EarlyStaging::Off));
+        assert_eq!(parse_early_staging(Some("1")), Some(EarlyStaging::Stream));
+        for bad in ["", "on", "true", "2", " 1"] {
+            assert_eq!(parse_early_staging(Some(bad)), None, "{bad:?}");
+        }
+    }
+
+    /// N1 issue order: the default keeps router, shared expert, staging; the
+    /// flag moves the staging between the router and the shared expert. Every
+    /// plan runs each step once and never stages before the router (the
+    /// copies read its packed routes); a graph segment has already routed.
+    #[test]
+    fn early_staging_moves_only_the_staging_ahead_of_the_shared_expert() {
+        use EntryStep::*;
+        assert_eq!(moe_entry_plan(EarlyStaging::Off, false), [Router, Shared, Staging]);
+        assert_eq!(moe_entry_plan(EarlyStaging::Stream, false), [Router, Staging, Shared]);
+        for mode in [EarlyStaging::Off, EarlyStaging::Stream] {
+            assert_eq!(moe_entry_plan(mode, true), [Staging]);
+            let plan = moe_entry_plan(mode, false);
+            for step in [Router, Shared, Staging] {
+                assert_eq!(plan.iter().filter(|&&s| s == step).count(), 1, "{mode:?} {step:?}");
+            }
+            let at = |step| plan.iter().position(|&s| s == step).unwrap();
+            assert!(at(Router) < at(Staging) && at(Router) < at(Shared), "{mode:?}");
+        }
+    }
+
+    /// `DS4_EARLY_STAGING=1` identity on the hardware: the stage-stream copies
+    /// (`ds_moe_peer_stage_decode`) land exactly the bytes of the legacy
+    /// `ds_moe_peer_routes` + `ds_moe_peer_stage` pair, at the same peer
+    /// addresses. Each round writes the sources with an async device copy on
+    /// the owner's legacy stream right before staging (the copies must wait
+    /// for it) and poisons the peer destinations first. Run (GPU agent):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_early_staging_copies_match_legacy -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires two peer-capable CUDA devices"]
+    fn cuda_early_staging_copies_match_legacy() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemcpyAsync(
+                dst: *mut c_void,
+                src: *const c_void,
+                bytes: usize,
+                kind: i32,
+                stream: *mut c_void,
+            ) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const D2D: i32 = 3;
+        let (owner, peer) = (0, 1);
+        let (batch, k) = (6usize, TOP_K);
+        let count = batch * k * 2;
+        let nx = batch * HIDDEN;
+        let max_rows = batch * k;
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut owned: Vec<(i32, *mut c_void)> = Vec::new();
+        let mut link: *mut c_void = ptr::null_mut();
+        let result = (|| -> Result<()> {
+            cuda(unsafe { cudaSetDevice(owner) })?;
+            let mut alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                owned.push((owner, p));
+                Ok(p)
+            };
+            let src_packed = alloc(count * 4)?;
+            let src_x = alloc(nx * 4)?;
+            let fresh_packed = alloc(count * 4)?;
+            let fresh_x = alloc(nx * 4)?;
+            cuda(unsafe { ds_moe_peer_begin(&mut link, owner, peer) })?;
+            let mut bytes = 0usize;
+            cuda(unsafe {
+                ds_moe_peer_prepare(link, PeerStorage::Routes, ptr::null(), count, 0, &mut bytes)
+            })?;
+            cuda(unsafe {
+                ds_moe_peer_prepare(link, PeerStorage::Staging, ptr::null(), nx, max_rows, &mut bytes)
+            })?;
+            cuda(unsafe { ds_moe_peer_end(link) })?;
+            let mut first: Option<(*mut f32, *mut f32, *mut f32)> = None;
+            for round in 0..4 {
+                for stream in [false, true] {
+                    let packed: Vec<u32> = (0..count).map(|_| next() as u32).collect();
+                    let xs: Vec<u32> = (0..nx).map(|_| next() as u32).collect();
+                    cuda(unsafe { cudaSetDevice(owner) })?;
+                    cuda(unsafe { cudaMemcpy(fresh_packed, packed.as_ptr().cast(), count * 4, H2D) })?;
+                    cuda(unsafe { cudaMemcpy(fresh_x, xs.as_ptr().cast(), nx * 4, H2D) })?;
+                    cuda(unsafe { cudaMemset(src_packed, 0, count * 4) })?;
+                    cuda(unsafe { cudaMemset(src_x, 0, nx * 4) })?;
+                    if let Some((routes, x, _)) = first {
+                        cuda(unsafe { cudaSetDevice(peer) })?;
+                        cuda(unsafe { cudaMemset(routes.cast(), 0xff, count * 4) })?;
+                        cuda(unsafe { cudaMemset(x.cast(), 0xff, nx * 4) })?;
+                        cuda(unsafe { cudaDeviceSynchronize() })?;
+                        cuda(unsafe { cudaSetDevice(owner) })?;
+                    }
+                    // The producers: async on the owner's legacy stream.
+                    cuda(unsafe { cudaMemcpyAsync(src_packed, fresh_packed, count * 4, D2D, ptr::null_mut()) })?;
+                    cuda(unsafe { cudaMemcpyAsync(src_x, fresh_x, nx * 4, D2D, ptr::null_mut()) })?;
+                    cuda(unsafe { ds_moe_peer_begin(&mut link, owner, peer) })?;
+                    let (mut routes, mut x, mut output) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                    if stream {
+                        cuda(unsafe {
+                            ds_moe_peer_stage_decode(
+                                link,
+                                src_packed.cast(),
+                                count,
+                                src_x.cast(),
+                                nx,
+                                max_rows,
+                                &mut routes,
+                                &mut x,
+                                &mut output,
+                            )
+                        })?;
+                    } else {
+                        cuda(unsafe { ds_moe_peer_routes(link, src_packed.cast(), count, &mut routes) })?;
+                        cuda(unsafe {
+                            ds_moe_peer_stage(link, src_x.cast(), nx, max_rows, &mut x, &mut output)
+                        })?;
+                    }
+                    cuda(unsafe { ds_moe_peer_end(link) })?;
+                    match first {
+                        None => first = Some((routes, x, output)),
+                        Some(expected) => ensure!(expected == (routes, x, output), "peer addresses moved"),
+                    }
+                    let mut got_packed = vec![0u32; count];
+                    let mut got_x = vec![0u32; nx];
+                    cuda(unsafe { cudaSetDevice(peer) })?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    cuda(unsafe { cudaMemcpy(got_packed.as_mut_ptr().cast(), routes.cast(), count * 4, D2H) })?;
+                    cuda(unsafe { cudaMemcpy(got_x.as_mut_ptr().cast(), x.cast(), nx * 4, D2H) })?;
+                    cuda(unsafe { cudaSetDevice(owner) })?;
+                    ensure!(got_packed == packed, "round {round} stream {stream}: routes differ");
+                    ensure!(got_x == xs, "round {round} stream {stream}: x differs");
+                }
+            }
+            Ok(())
+        })();
+        for (device, p) in owned {
+            unsafe {
+                cudaSetDevice(device);
+                cudaFree(p);
+            }
+        }
+        if !link.is_null() {
+            unsafe { ds_moe_peer_free(link) };
+        }
+        unsafe { cudaSetDevice(owner) };
+        result
+    }
+
+    #[test]
     fn decode_moe_path_names_the_branch_and_its_vetoes() {
         let (path, line) = decode_moe_path_text(true, true, false, false, false);
         assert_eq!(path, "resident-nowait");
@@ -8361,5 +9070,540 @@ mod tests {
             cache.eviction_order.len(),
             unique_total / layers
         );
+    }
+
+    /// Host model of `build_decode_descriptors[_fast]` for one device: the
+    /// routed rows of every expert with a nonzero `view` entry, expert-major,
+    /// token-ascending, each as (expert, token, output) with output the rank
+    /// slot (`t*K + rank`) or, staged, the compact row index.
+    fn model_build(routes: &[&Route], view: &[u64], staged: bool) -> Vec<(usize, usize, usize)> {
+        let mut rows = Vec::new();
+        for (e, &slot) in view.iter().enumerate() {
+            if slot == 0 {
+                continue;
+            }
+            let mut mine: Vec<&&Route> = routes.iter().filter(|r| r.expert == e).collect();
+            mine.sort_by_key(|r| r.token);
+            for r in mine {
+                let out = if staged { rows.len() } else { r.token * TOP_K + r.rank };
+                rows.push((r.expert, r.token, out));
+            }
+        }
+        rows
+    }
+
+    /// `fetch_split_view` on the host.
+    fn model_view(table: &[u64], plan: &FetchPlan, keep: bool) -> Vec<u64> {
+        table.iter().enumerate().map(|(e, &v)| if plan.fetched(e) == keep { v } else { 0 }).collect()
+    }
+
+    fn split_routes(experts_per_token: &[&[usize]]) -> Vec<Route> {
+        let mut routes = Vec::new();
+        for (token, experts) in experts_per_token.iter().enumerate() {
+            let mut sorted = experts.to_vec();
+            sorted.sort_unstable();
+            for &expert in experts.iter() {
+                // Rank = position among the token's experts in ascending order (the builder's rule).
+                let rank = sorted.iter().position(|&e| e == expert).unwrap();
+                routes.push(Route { expert, token, rank, weight: 0.5 });
+            }
+        }
+        routes.sort_by_key(|r| (r.expert, r.token));
+        routes
+    }
+
+    /// R4-7 partition: resident vs fetched routes, the empty, all-resident
+    /// and all-fetched cases, and the mask bounds.
+    #[test]
+    fn fetch_split_plan_partitions_routes() {
+        let routes = split_routes(&[&[1, 5, 64, 200, 300, 383], &[1, 2, 64, 65, 128, 383]]);
+        let refs: Vec<&Route> = routes.iter().collect();
+        let plan = FetchPlan::new(&refs, &[64, 383]).unwrap();
+        assert!(plan.fetched(64) && plan.fetched(383) && !plan.fetched(1) && !plan.fetched(65));
+        assert_eq!((plan.resident_routes, plan.fetched_routes, plan.late_experts()), (8, 4, 2));
+        assert_eq!(plan.mask[1], 1);
+        assert_eq!(plan.mask[5], 1 << 63);
+        // All resident: an empty fetched list (forward_resident then keeps the single pass).
+        let none = FetchPlan::new(&refs, &[]).unwrap();
+        assert_eq!((none.resident_routes, none.fetched_routes, none.late_experts()), (12, 0, 0));
+        assert_eq!(none.mask, [0; 6]);
+        // All fetched: no first pass.
+        let all: Vec<usize> = unique_experts(refs.iter().copied());
+        let every = FetchPlan::new(&refs, &all).unwrap();
+        assert_eq!((every.resident_routes, every.fetched_routes, every.late_experts()), (0, 12, all.len()));
+        // No routes on the device.
+        let empty = FetchPlan::new(&[], &[]).unwrap();
+        assert_eq!((empty.resident_routes, empty.fetched_routes), (0, 0));
+        // Out of the 384-entry view.
+        assert!(FetchPlan::new(&refs, &[384]).is_err());
+        assert!(!plan.fetched(10_000));
+    }
+
+    /// R4-7 exactness on the host model of the builder: the two halves
+    /// compute every route exactly once, each expert keeps its rows (same
+    /// tokens, same order, so the same jobs), the primary's outputs are the
+    /// same rank slots, and the peer's compact rows, collected in
+    /// `split_collect_order`, reach the same rank slots as the single pass.
+    #[test]
+    fn fetch_split_halves_cover_the_single_pass() {
+        let tokens: Vec<Vec<usize>> = (0..7)
+            .map(|t| (0..6).map(|k| (t * 37 + k * 61 + k * k * 5) % 384).collect())
+            .collect();
+        let token_refs: Vec<&[usize]> = tokens.iter().map(|v| v.as_slice()).collect();
+        let routes = split_routes(&token_refs);
+        let refs: Vec<&Route> = routes.iter().collect();
+        let table: Vec<u64> = (0..384u64).map(|e| 0x10_0000 + e * 0x100).collect();
+        let experts = unique_experts(refs.iter().copied());
+        for fetched in [vec![], vec![experts[0]], vec![experts[3], experts[9], *experts.last().unwrap()], experts.clone()] {
+            let plan = FetchPlan::new(&refs, &fetched).unwrap();
+            for staged in [false, true] {
+                let single = model_build(&refs, &table, staged);
+                let first = model_build(&refs, &model_view(&table, &plan, false), staged);
+                let late = model_build(&refs, &model_view(&table, &plan, true), staged);
+                assert_eq!(first.len(), plan.resident_routes);
+                assert_eq!(late.len(), plan.fetched_routes);
+                // The late pass's grid bound covers its rows (one device, no parity here).
+                assert_eq!(late_rows(&routes, &plan), plan.fetched_routes);
+                assert!(first.iter().all(|r| !plan.fetched(r.0)) && late.iter().all(|r| plan.fetched(r.0)));
+                // Per expert: identical (token, order) rows in exactly one half.
+                for &e in &experts {
+                    let rows = |v: &[(usize, usize, usize)]| v.iter().filter(|r| r.0 == e).map(|r| r.1).collect::<Vec<_>>();
+                    let (a, b) = (rows(&first), rows(&late));
+                    assert!(a.is_empty() || b.is_empty());
+                    assert_eq!([a, b].concat(), rows(&single), "expert {e}");
+                }
+                if !staged {
+                    // Primary: same (expert, token) -> rank slot, nothing written twice.
+                    let mut split: Vec<_> = first.iter().chain(&late).copied().collect();
+                    let mut whole = single.clone();
+                    split.sort_unstable();
+                    whole.sort_unstable();
+                    assert_eq!(split, whole);
+                    let mut slots: Vec<usize> = split.iter().map(|r| r.2).collect();
+                    slots.sort_unstable();
+                    slots.dedup();
+                    assert_eq!(slots.len(), refs.len());
+                } else {
+                    // Peer: the late pass writes after the first pass's rows; the
+                    // collect maps compact row i to ordered[i]'s rank slot.
+                    let written: Vec<(usize, usize)> =
+                        first.iter().chain(&late).map(|r| (r.0, r.1)).collect();
+                    let ordered = split_collect_order(&refs, Some(&plan));
+                    let collected: Vec<(usize, usize)> = ordered.iter().map(|r| (r.expert, r.token)).collect();
+                    assert_eq!(written, collected);
+                    let dest = |pairs: &[(usize, usize)]| {
+                        let mut d: Vec<(usize, usize, usize)> = pairs
+                            .iter()
+                            .map(|&(e, t)| {
+                                let r = refs.iter().find(|r| r.expert == e && r.token == t).unwrap();
+                                (e, t, t * TOP_K + r.rank)
+                            })
+                            .collect();
+                        d.sort_unstable();
+                        d
+                    };
+                    let unsplit: Vec<(usize, usize)> = split_collect_order(&refs, None).iter().map(|r| (r.expert, r.token)).collect();
+                    assert_eq!(dest(&collected), dest(&unsplit));
+                    // Without a plan the order is the waiting path's (expert, token).
+                    let mut legacy = refs.clone();
+                    legacy.sort_by_key(|r| (r.expert, r.token));
+                    assert!(legacy.iter().zip(split_collect_order(&refs, None)).all(|(a, b)| std::ptr::eq(*a, b)));
+                    if plan.fetched_routes == 0 {
+                        assert_eq!(collected, unsplit);
+                    }
+                }
+            }
+        }
+    }
+
+    /// R4-7 lifetime invariant on the host bookkeeping: with the split's hit
+    /// detection wrapped around `acquire_routed` (as in `forward_resident`),
+    /// over a canned sequence with evictions inside a layer's group, (1) an
+    /// expert found resident at its turn keeps its slot to the end of the
+    /// group (never evicted or reused by a later miss), so the first pass
+    /// reads only slots no copy of this layer writes; (2) the fetched experts
+    /// are exactly the uploads; (3) the detection does not change residency:
+    /// slots, stamps and fills equal the plain waiting path's.
+    #[test]
+    fn fetch_split_hits_keep_their_slots_through_the_group() {
+        #[derive(Default)]
+        struct Sim {
+            fills: usize,
+            next_slot: usize,
+            uploaded: Vec<(usize, usize)>,
+        }
+        fn fake_acquire(cache: &mut DeviceCache, sim: &mut Sim, key: Key, capacity: usize, group_start: u64) -> Result<usize> {
+            cache.clock += 1;
+            let stamp = cache.clock;
+            cache.decoding = key.2 == SlotFormat::Full;
+            if let Some(slot) = cache.touch(key, stamp) {
+                return Ok(slot);
+            }
+            let bytes = key.2.bytes();
+            let mut reuse = None;
+            while cache.resident_bytes + bytes > capacity * bytes && cache.has_evictable() {
+                let Some(_) = cache.eviction_candidate(group_start) else { break };
+                let (old, _) = cache.evict_slot(group_start)?;
+                reuse.get_or_insert(old);
+            }
+            let slot = reuse.unwrap_or_else(|| {
+                sim.next_slot += 1;
+                0x1000 + sim.next_slot
+            });
+            cache.publish_slot(key, slot, stamp, |_, _, _| Ok(()))?;
+            cache.resident_bytes += bytes;
+            sim.fills += 1;
+            sim.uploaded.push((key.1, slot));
+            Ok(slot)
+        }
+        let new_cache = || {
+            let mut cache = DeviceCache::new(0).unwrap();
+            cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
+            cache.rank_first = false;
+            cache.pinned.insert(Backbone(0).full(0));
+            cache
+        };
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        // Deterministic prefix at capacity 3: 30 is the least used when the
+        // group [5, 30] misses on 5, so 5's upload evicts 30 before its turn
+        // and 30 is fetched too. Then a random sequence at capacity 14.
+        let prefix: Vec<(usize, Vec<usize>, usize)> =
+            [vec![10, 20, 30], vec![10, 20], vec![10, 20], vec![5, 30]].into_iter().map(|e| (1, e, 3)).collect();
+        let steps: Vec<(usize, Vec<usize>, usize)> = prefix.into_iter().chain((0..1500)
+            .map(|step| {
+                let mut experts = Vec::new();
+                while experts.len() < 6 + next(10) as usize {
+                    let e = if next(10) < 6 { next(12) } else { 12 + next(60) } as usize;
+                    if !experts.contains(&e) {
+                        experts.push(e);
+                    }
+                }
+                experts.sort_unstable();
+                (step % 3, experts, 14)
+            }))
+            .collect();
+        let (mut plain, mut split) = ((new_cache(), Sim::default()), (new_cache(), Sim::default()));
+        let (mut groups_with_both, mut late_evicted) = (0, 0);
+        // Fork model: a fetch takes the fetch stream only for a cold-plan
+        // expert (here: expert % 7 == 0); the others upload synchronously.
+        let cold = |e: usize| e % 7 == 0;
+        let (mut split_devices, mut skipped_no_fork, mut joins) = (0, 0, 0);
+        for &(layer, ref experts, capacity) in &steps {
+            let layer = Backbone(layer);
+            {
+                let (cache, sim) = (&mut plain.0, &mut plain.1);
+                let mut acquire = |c: &mut DeviceCache, key, capacity, group_start| fake_acquire(c, sim, key, capacity, group_start);
+                cache.acquire_routed(layer, experts, true, |_| Ok(capacity), &mut acquire).unwrap();
+            }
+            let (cache, sim) = (&mut split.0, &mut split.1);
+            let before: std::collections::HashMap<usize, usize> =
+                experts.iter().filter_map(|&e| cache.slots.get(&layer.full(e)).map(|s| (e, s.0))).collect();
+            sim.uploaded.clear();
+            let mut fetched = Vec::new();
+            let mut hits = Vec::new();
+            let mut acquire = |c: &mut DeviceCache, key: Key, capacity, group_start| {
+                let hit = c.slots.contains_key(&key);
+                if !hit {
+                    fetched.push(key.1);
+                }
+                let slot = fake_acquire(c, sim, key, capacity, group_start)?;
+                if hit {
+                    hits.push((key.1, slot));
+                }
+                Ok(slot)
+            };
+            cache.acquire_routed(layer, experts, true, |_| Ok(capacity), &mut acquire).unwrap();
+            // A routed expert resident before the group but evicted before its turn is fetched.
+            late_evicted += before.keys().filter(|e| fetched.contains(e)).count();
+            groups_with_both += usize::from(!hits.is_empty() && !fetched.is_empty());
+            // forward_resident's decision: split only with a fork; every
+            // split device then has copies to join.
+            let forked = sim.uploaded.iter().any(|u| cold(u.0));
+            match fetch_split_mode(!fetched.is_empty(), forked) {
+                FetchSplitMode::Single => assert!(fetched.is_empty()),
+                FetchSplitMode::SkippedNoFork => {
+                    assert!(!fetched.is_empty() && fetched.iter().all(|&e| !cold(e)));
+                    skipped_no_fork += 1;
+                }
+                FetchSplitMode::Split => {
+                    assert!(fetched.iter().any(|&e| cold(e)));
+                    split_devices += 1;
+                    joins += usize::from(forked);
+                }
+            }
+            // (2) fetched = uploads, in acquire order; hits + fetched = the group.
+            assert_eq!(fetched, sim.uploaded.iter().map(|u| u.0).collect::<Vec<_>>());
+            let mut all: Vec<usize> = hits.iter().map(|h| h.0).chain(fetched.iter().copied()).collect();
+            all.sort_unstable();
+            assert_eq!(&all, experts);
+            // (1) every hit still holds the slot it was touched with, and no
+            // upload of this group landed in a hit's slot.
+            for &(e, slot) in &hits {
+                assert_eq!(cache.slots.get(&layer.full(e)).map(|s| s.0), Some(slot), "hit {e} lost its slot");
+                assert!(sim.uploaded.iter().all(|u| u.1 != slot), "hit {e}'s slot reused by a fetch");
+            }
+        }
+        assert!(groups_with_both > 100, "sequence must exercise mixed groups ({groups_with_both})");
+        assert!(late_evicted > 0, "sequence must evict a routed expert before its turn");
+        assert!(split_devices > 0 && skipped_no_fork > 0, "split {split_devices}, skipped {skipped_no_fork}");
+        assert_eq!(joins, split_devices, "fetch_split_joins == fetch_split_late_launches");
+        assert_eq!(fetch_split_mode(false, false), FetchSplitMode::Single);
+        assert_eq!(fetch_split_mode(false, true), FetchSplitMode::Single);
+        assert_eq!(fetch_split_mode(true, false), FetchSplitMode::SkippedNoFork);
+        assert_eq!(fetch_split_mode(true, true), FetchSplitMode::Split);
+        // (3) identical residency to the plain waiting path.
+        assert_eq!(plain.1.fills, split.1.fills);
+        assert_eq!(plain.0.clock, split.0.clock);
+        let snapshot = |c: &DeviceCache| {
+            let mut v: Vec<(Key, (usize, u64))> = c.slots.iter().map(|(k, v)| (*k, *v)).collect();
+            v.sort_unstable_by_key(|(k, _)| *k);
+            v
+        };
+        assert!(snapshot(&plain.0) == snapshot(&split.0), "slots or stamps differ");
+        assert!(plain.0.eviction_order == split.0.eviction_order, "LFU order differs");
+        // Fake slot addresses: nothing to free on drop.
+        plain.0.slots.clear();
+        split.0.slots.clear();
+    }
+
+    /// R4-7 device identity check (model-free, one GPU, ~0.5 GB): synthetic
+    /// expert slots, six tokens x top-6 over ten experts. The single pass
+    /// (every slot uploaded, full table) is the reference. The split pass
+    /// uploads the fetched experts into fresh, 0xFF-poisoned slots with
+    /// `ds_fetch_copy_h2d` from pinned copies, runs the resident half from the
+    /// zeroed view, joins, then the fetched half. Asserts bit-identical
+    /// `weighted` rank slots (primary layout) and bit-identical rows after the
+    /// collect order (peer staged layout), for none / one / three / all
+    /// fetched. `FETCH_SPLIT_NO_JOIN=1` is a negative control: the late pass
+    /// skips the join and should then read poisoned slots (reported, not
+    /// asserted). Run (GPU agent):
+    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_fetch_split_matches_single_pass -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_fetch_split_matches_single_pass() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaFreeHost(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
+        let no_join = std::env::var("FETCH_SPLIT_NO_JOIN").as_deref() == Ok("1");
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let (batch, k) = (6usize, TOP_K);
+        let max_rows = batch * k;
+        let experts = [3usize, 17, 40, 64, 100, 127, 128, 200, 300, 383];
+        let mut state = 0x6a09_e667_f3bc_c908u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        // Routes: token t takes six distinct experts of the ten.
+        let mut packed = Vec::new();
+        let mut routes = Vec::new();
+        for t in 0..batch {
+            let mut picked: Vec<usize> = Vec::new();
+            while picked.len() < k {
+                let e = experts[(next() % experts.len() as u64) as usize];
+                if !picked.contains(&e) {
+                    picked.push(e);
+                }
+            }
+            let mut sorted = picked.clone();
+            sorted.sort_unstable();
+            for &e in &picked {
+                let w = 0.05 + (next() % 1000) as f32 / 4000.0;
+                packed.extend([f32::from_bits(e as u32), w]);
+                routes.push(Route { expert: e, token: t, rank: sorted.iter().position(|&s| s == e).unwrap(), weight: w });
+            }
+        }
+        let refs: Vec<&Route> = routes.iter().collect();
+        // Expert bytes: random trellis words, scales as halves in [0.5, 1.5).
+        let contents: Vec<Vec<u8>> = experts
+            .iter()
+            .map(|_| {
+                let mut bytes = vec![0u8; SLOT_BYTES];
+                for chunk in bytes[..3 * TRELLIS].chunks_mut(8) {
+                    let v = next().to_le_bytes();
+                    chunk.copy_from_slice(&v[..chunk.len()]);
+                }
+                for chunk in bytes[3 * TRELLIS..].chunks_mut(2) {
+                    let h = half::f16::from_f32(0.5 + (next() % 1024) as f32 / 1024.0);
+                    chunk.copy_from_slice(&h.to_bits().to_le_bytes()[..chunk.len()]);
+                }
+                bytes
+            })
+            .collect();
+        let alloc = |bytes: usize| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+            Ok(p)
+        };
+        let upload = |dst: *mut c_void, src: *const c_void, bytes: usize| cuda(unsafe { cudaMemcpy(dst, src, bytes, H2D) });
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut pinned: Vec<*mut c_void> = Vec::new();
+        let result = (|| -> Result<()> {
+            let reference_slots: Vec<*mut c_void> = contents
+                .iter()
+                .map(|c| {
+                    let p = alloc(SLOT_BYTES)?;
+                    owned.push(p);
+                    upload(p, c.as_ptr() as *const c_void, SLOT_BYTES)?;
+                    Ok(p)
+                })
+                .collect::<Result<_>>()?;
+            for c in &contents {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { ds_host_pinned(SLOT_BYTES, &mut p) })?;
+                pinned.push(p);
+                unsafe { ptr::copy_nonoverlapping(c.as_ptr(), p as *mut u8, SLOT_BYTES) };
+            }
+            let mut table = ptr::null_mut();
+            cuda(unsafe { ds_slot_table_alloc(0, EXPERTS as i32, &mut table) })?;
+            owned.push(table);
+            let set_table = |slots: &[*mut c_void]| -> Result<()> {
+                let index: Vec<i32> = (0..EXPERTS as i32).collect();
+                let mut value = vec![0u64; EXPERTS];
+                for (i, &e) in experts.iter().enumerate() {
+                    value[e] = slots[i] as u64;
+                }
+                cuda(unsafe { ds_slot_table_set_many(table, index.as_ptr(), value.as_ptr(), EXPERTS as i32) })
+            };
+            let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+            let x = alloc(x_host.len() * 4)? as *mut f32;
+            owned.push(x as *mut c_void);
+            upload(x as *mut c_void, x_host.as_ptr() as *const c_void, x_host.len() * 4)?;
+            let packed_dev = alloc(packed.len() * 4)? as *mut f32;
+            owned.push(packed_dev as *mut c_void);
+            upload(packed_dev as *mut c_void, packed.as_ptr() as *const c_void, packed.len() * 4)?;
+            let layout = DescLayout::new(batch, k);
+            let desc = alloc(layout.total)?;
+            owned.push(desc);
+            let (jobs, rows, counts) = layout.pointers(desc);
+            let view = alloc(EXPERTS * 8)?;
+            owned.push(view);
+            let out = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+            owned.push(out as *mut c_void);
+            let mut scratch = ptr::null_mut();
+            let mut scratch_bytes = 0usize;
+            // `bound`: the pass's max_jobs = max_rows (batch * K, or the late
+            // pass's `late_rows` bound as in forward_resident).
+            let build = |slots: *const c_void, staged: bool, skip: i32, bound: usize| {
+                cuda(unsafe {
+                    ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, -1, device_div(), staged.into(), 16, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
+                })
+            };
+            let run = |out: *mut f32, bound: usize, scratch: &mut *mut c_void, scratch_bytes: &mut usize| {
+                cuda(unsafe { ds_moe_run_resident(scratch, scratch_bytes, jobs, bound as i32, rows, bound as i32, x, out, 0, 8, 2) })
+            };
+            let read = |out: *mut f32| -> Result<Vec<u32>> {
+                cuda(unsafe { cudaDeviceSynchronize() })?;
+                let mut host = vec![0u32; max_rows * HIDDEN];
+                cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, out as *const c_void, host.len() * 4, D2H) })?;
+                Ok(host)
+            };
+            let poison_out = || cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) });
+            // References: the single pass, primary (rank slots) and staged layouts.
+            set_table(&reference_slots)?;
+            let mut reference = Vec::new();
+            for staged in [false, true] {
+                poison_out()?;
+                build(table, staged, 0, max_rows)?;
+                run(out, max_rows, &mut scratch, &mut scratch_bytes)?;
+                reference.push(read(out)?);
+            }
+            let unique = unique_experts(refs.iter().copied());
+            for fetched in [vec![], vec![unique[2]], vec![unique[0], unique[4], unique[unique.len() - 1]], unique.clone()] {
+                let plan = FetchPlan::new(&refs, &fetched)?;
+                for (layout_index, staged) in [false, true].into_iter().enumerate() {
+                    // Fresh, poisoned slots for the fetched experts.
+                    let mut slots = reference_slots.clone();
+                    let mut fresh = Vec::new();
+                    for (i, e) in experts.iter().enumerate() {
+                        if plan.fetched(*e) {
+                            let p = alloc(SLOT_BYTES)?;
+                            fresh.push(p);
+                            cuda(unsafe { cudaMemset(p, 0xff, SLOT_BYTES) })?;
+                            slots[i] = p;
+                        }
+                    }
+                    set_table(&slots)?;
+                    poison_out()?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    for (i, e) in experts.iter().enumerate() {
+                        if plan.fetched(*e) {
+                            cuda(unsafe { ds_fetch_copy_h2d(slots[i], pinned[i], SLOT_BYTES) })?;
+                        }
+                    }
+                    if plan.resident_routes > 0 {
+                        cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
+                        build(view, staged, 1, max_rows)?;
+                        run(out, max_rows, &mut scratch, &mut scratch_bytes)?;
+                    }
+                    if plan.fetched_routes > 0 {
+                        if !no_join {
+                            cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
+                        }
+                        cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
+                        let late = late_rows(&routes, &plan);
+                        build(view, staged, 1, late)?;
+                        let late_out = if staged { unsafe { out.add(plan.resident_routes * HIDDEN) } } else { out };
+                        run(late_out, late, &mut scratch, &mut scratch_bytes)?;
+                    }
+                    let got = read(out)?;
+                    cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    for p in fresh {
+                        unsafe { cudaFree(p) };
+                    }
+                    let want = &reference[layout_index];
+                    let equal = if staged {
+                        // Compact rows: map both layouts to (expert, token).
+                        let split_order = split_collect_order(&refs, Some(&plan));
+                        let single_order = split_collect_order(&refs, None);
+                        split_order.iter().enumerate().all(|(i, r)| {
+                            let j = single_order.iter().position(|s| std::ptr::eq(*s, *r)).unwrap();
+                            got[i * HIDDEN..(i + 1) * HIDDEN] == want[j * HIDDEN..(j + 1) * HIDDEN]
+                        })
+                    } else {
+                        got == *want
+                    };
+                    eprintln!(
+                        "fetch split: fetched {:?} staged {staged}: resident routes {} fetched routes {} -> {}",
+                        fetched,
+                        plan.resident_routes,
+                        plan.fetched_routes,
+                        if equal { "bit-identical" } else { "DIFFERENT" }
+                    );
+                    if !no_join {
+                        ensure!(equal, "fetched {fetched:?} staged {staged}: outputs differ from the single pass");
+                    }
+                }
+            }
+            unsafe { ds_moe_graph_release(scratch) };
+            owned.push(scratch);
+            Ok(())
+        })();
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        for p in pinned {
+            unsafe { cudaFreeHost(p) };
+        }
+        result
     }
 }

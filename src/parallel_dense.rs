@@ -375,6 +375,7 @@ impl ParallelDense {
         out_home: *mut f32,
         out_peer: *mut f32,
         batch: usize,
+        prefill: bool,
         mx_tiles: i32,
     ) -> Result<()> {
         let peer = w.peer.as_ref().context("missing peer weight")?;
@@ -393,8 +394,9 @@ impl ParallelDense {
             };
             let batch: i32 = batch.try_into()?;
             for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
-                let extra =
-                    unsafe { ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, 1) };
+                let extra = unsafe {
+                    ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, prefill.into())
+                };
                 if extra > 0 {
                     checked(unsafe { ds_set_device(dev) })?;
                     cache.reserve(dev, extra)?;
@@ -418,7 +420,7 @@ impl ParallelDense {
                     batch,
                     w.mode,
                     w.round_output.into(),
-                    1,
+                    prefill.into(),
                     mx_tiles,
                 )
             })
@@ -440,6 +442,7 @@ impl ParallelDense {
         x_peer_half: *const f32,
         y: *mut f32,
         batch: usize,
+        prefill: bool,
         mx_tiles: i32,
     ) -> Result<()> {
         let peer = w.peer.as_ref().context("missing peer weight")?;
@@ -462,8 +465,9 @@ impl ParallelDense {
             link.peer_result.grow(n_output.div_ceil(4), cache)?;
             let batch: i32 = batch.try_into()?;
             for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
-                let extra =
-                    unsafe { ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, 1) };
+                let extra = unsafe {
+                    ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, prefill.into())
+                };
                 if extra > 0 {
                     checked(unsafe { ds_set_device(dev) })?;
                     cache.reserve(dev, extra)?;
@@ -493,7 +497,7 @@ impl ParallelDense {
                     batch,
                     w.mode,
                     w.round_output.into(),
-                    1,
+                    prefill.into(),
                     mx_tiles,
                 )
             })
@@ -805,6 +809,92 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Decode tensor-parallel `wo_b` (`DS4_DECODE_TP=1`): the column-halves
+    /// projection (`project_halves`, input halves on the two GPUs) against the
+    /// gathered projection (`project`, the single-path `wo_b`) at the real
+    /// 5,120 x 8,192 shape, decode row counts 1..=16 plus 32, 64 and 129,
+    /// `prefill` 0 and 1, `round_output` 0 and 1, inputs BF16-exact (production:
+    /// `wo_a` rounds) and not. Bit-identical: `project_halves` may cross the
+    /// input as BF16, which `prepare` rounds to anyway.
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs"]
+    fn cuda_tp_wo_b_halves_match_gathered_projection() -> Result<()> {
+        ensure!(
+            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "select both inference GPUs"
+        );
+        let pack = std::env::var("DS4_TEST_PACK")?;
+        let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
+        let mut parallel = ParallelDense::new([0, 1])?;
+        let (rows, cols) = (5120usize, 8192usize);
+        let mut state = 29u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            state
+        };
+        let weights: Vec<u8> = (0..rows * cols)
+            .map(|_| {
+                let b = (next() >> 24) as u8;
+                if b & 0x7f == 0x7f { b ^ 1 } else { b }
+            })
+            .collect();
+        let scales: Vec<u8> = (0..(rows / 32) * (cols / 32)).map(|_| 112 + (next() % 24) as u8).collect();
+        let mut compared = 0usize;
+        for owner in [0i32, 1] {
+            let peer = 1 - owner;
+            rt.layer(if owner == 0 { 0 } else { 20 })?;
+            let mut matrix = upload_matrix(&mut rt.moe_cache, owner, peer, 4, &weights, &scales, rows, cols, true)?;
+            for batch in (1..=16).chain([32, 64, 129]) {
+                for bf16_inputs in [false, true] {
+                    let input: Vec<f32> = (0..batch * cols)
+                        .map(|_| {
+                            let r = next();
+                            let v = ((r % 20001) as f32 / 10000. - 1.) * 2f32.powi((r >> 28) as i32 - 8);
+                            if bf16_inputs { half::bf16::from_f32(v).to_f32() } else { v }
+                        })
+                        .collect();
+                    let hc = cols / 2;
+                    let lo: Vec<f32> = input.chunks_exact(cols).flat_map(|r| &r[..hc]).copied().collect();
+                    let hi: Vec<f32> = input.chunks_exact(cols).flat_map(|r| &r[hc..]).copied().collect();
+                    let x = rt.to_device(&input)?;
+                    let x_home = rt.to_device(&lo)?;
+                    let x_peer = rt.on_device(peer, |rt| rt.to_device(&hi))?;
+                    for round in [false, true] {
+                        matrix.round_output = round;
+                        for prefill in [false, true] {
+                            let mut want = rt.buffer(batch * rows)?;
+                            let mut got = rt.buffer(batch * rows)?;
+                            let (home_ctx, peer_ctx) = (rt.contexts[&owner], rt.contexts[&peer]);
+                            parallel.project(&mut rt.moe_cache, &matrix, home_ctx, peer_ctx, x.as_ptr(), want.as_mut_ptr(), batch, prefill, 1)?;
+                            parallel.project_halves(
+                                &mut rt.moe_cache,
+                                &matrix,
+                                home_ctx,
+                                peer_ctx,
+                                x_home.as_ptr(),
+                                x_peer.as_ptr(),
+                                got.as_mut_ptr(),
+                                batch,
+                                prefill,
+                                1,
+                            )?;
+                            let (a, b) = (rt.to_host(&want)?, rt.to_host(&got)?);
+                            assert!(a.iter().all(|v| v.is_finite()), "non-finite reference");
+                            let diff = a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                            assert_eq!(
+                                diff, 0,
+                                "owner {owner} batch {batch} bf16 {bf16_inputs} round {round} prefill {prefill}: {diff} outputs differ"
+                            );
+                            compared += a.len();
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("tp wo_b halves: {compared} outputs bit-identical");
         Ok(())
     }
 }
