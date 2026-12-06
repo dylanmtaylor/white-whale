@@ -497,6 +497,10 @@ struct Metrics {
     /// Present only when `DS4_DECODE_GRAPH` is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_graph: Option<crate::decode_graph::Stats>,
+    /// `spec_k`, `spec_k_solo`, `spec_k_solo_steps`, `spec_k_multi_steps`
+    /// (top level); present only when `DS4_SPEC_K_SOLO` is on.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    spec_width: Option<crate::model::spec_width::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -511,6 +515,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.cp_index = crate::attention::cp_index::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();
+    sample.spec_width = crate::model::spec_width::stats();
     Json(sample)
 }
 fn router(state: Arc<ServerState>) -> Router {
@@ -1079,6 +1084,27 @@ mod tests {
             },
             recv,
         )
+    }
+    #[test]
+    fn spec_width_metrics_are_absent_unless_the_solo_width_is_on() {
+        let off = serde_json::to_value(Metrics::default()).unwrap();
+        assert!(["spec_k", "spec_k_solo", "spec_k_solo_steps", "spec_k_multi_steps"]
+            .iter()
+            .all(|key| off.get(key).is_none()));
+        let on = serde_json::to_value(Metrics {
+            spec_width: Some(crate::model::spec_width::Stats {
+                spec_k: 7,
+                spec_k_solo: 9,
+                spec_k_solo_steps: 3,
+                spec_k_multi_steps: 5,
+            }),
+            ..Metrics::default()
+        })
+        .unwrap();
+        assert_eq!(
+            (&on["spec_k"], &on["spec_k_solo"], &on["spec_k_solo_steps"], &on["spec_k_multi_steps"]),
+            (&7.into(), &9.into(), &3.into(), &5.into())
+        );
     }
     #[test]
     fn foreground_arrivals_and_shutdown_preempt_idle_prefill() {

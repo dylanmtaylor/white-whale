@@ -11,6 +11,10 @@ use anyhow::{ensure, Context, Result};
 #[path = "confidence.rs"]
 pub(crate) mod confidence;
 
+/// The widest learned proposal (`DS4_SPEC_K`, `DS4_SPEC_K_SOLO`, the
+/// proposal batch and the confidence head all accept 1..=this).
+pub(crate) const MAX_DRAFT_WIDTH: usize = 16;
+
 pub struct DraftState {
     attention: DraftAttention,
     trace: Option<Vec<f32>>,
@@ -116,7 +120,7 @@ pub(crate) fn propose_many(
     let mut noise = Vec::new();
     for r in requests.iter() {
         ensure!(
-            (1..=16).contains(&r.width),
+            (1..=MAX_DRAFT_WIDTH).contains(&r.width),
             "DSpark proposal length out of range"
         );
         noise.push(r.seed);

@@ -18,6 +18,8 @@ pub(crate) mod batch;
 mod prompt_lookup;
 #[path = "residual.rs"]
 pub(crate) mod residual;
+#[path = "spec_width.rs"]
+pub(crate) mod spec_width;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -44,7 +46,11 @@ pub(crate) fn spec_k() -> Result<usize> {
         Err(std::env::VarError::NotPresent) => default,
         Err(e) => return Err(e.into()),
     };
-    ensure!((1..=16).contains(&width), "DS4_SPEC_K must be in 1..=16");
+    ensure!(
+        (1..=draft::MAX_DRAFT_WIDTH).contains(&width),
+        "DS4_SPEC_K must be in 1..={}",
+        draft::MAX_DRAFT_WIDTH
+    );
     Ok(width)
 }
 
@@ -288,6 +294,8 @@ enum ProposalSource {
 struct DraftStats {
     learned: Counts,
     lookup: Counts,
+    /// Learned rounds drafted at `DS4_SPEC_K_SOLO` (logged only with it set).
+    learned_solo: Counts,
 }
 
 #[derive(Default)]
@@ -308,16 +316,37 @@ impl DraftStats {
         counts.proposed += proposed;
         counts.accepted += accepted;
     }
+    fn record_solo(&mut self, source: ProposalSource, proposed: usize, accepted: usize) {
+        if source == ProposalSource::Learned {
+            self.learned_solo.rounds += 1;
+            self.learned_solo.proposed += proposed;
+            self.learned_solo.accepted += accepted;
+        }
+    }
+    /// The per-request line; the `solo_*` fields appear only with
+    /// `DS4_SPEC_K_SOLO` on (`solo_width`), so the line is unchanged without it.
+    fn line(name: &str, count: &Counts, solo: Option<(usize, &Counts)>) -> String {
+        let mut line = format!(
+            "speculative source={name} rounds={} proposed={} accepted={}",
+            count.rounds, count.proposed, count.accepted
+        );
+        if let Some((width, solo)) = solo {
+            line.push_str(&format!(
+                " solo_width={width} solo_rounds={} solo_proposed={} solo_accepted={}",
+                solo.rounds, solo.proposed, solo.accepted
+            ));
+        }
+        line
+    }
 }
 
 impl Drop for DraftStats {
     fn drop(&mut self) {
+        let solo = spec_width::solo_width();
         for (name, count) in [("learned", &self.learned), ("lookup", &self.lookup)] {
             if count.rounds != 0 {
-                eprintln!(
-                    "speculative source={name} rounds={} proposed={} accepted={}",
-                    count.rounds, count.proposed, count.accepted
-                );
+                let solo = solo.filter(|_| name == "learned").map(|w| (w, &self.learned_solo));
+                eprintln!("{}", Self::line(name, count, solo));
             }
         }
     }
@@ -454,6 +483,8 @@ struct Proposal {
     source: ProposalSource,
     tokens: Vec<u32>,
     learned_width: usize,
+    /// The step drafted at `DS4_SPEC_K_SOLO` (one verifying session).
+    solo_width: bool,
 }
 
 fn rotation_payload(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
@@ -474,6 +505,7 @@ fn rotation_payload(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
 struct DecodePlan {
     source: ProposalSource,
     rows: usize,
+    solo_width: bool,
 }
 
 struct DecodeWork<'a> {
@@ -495,6 +527,10 @@ pub struct Model {
     idle_tool_limit: usize,
     prefix: PrefixCache,
     spec_k: usize,
+    /// `DS4_SPEC_K_SOLO`: the learned width for steps with one verifying
+    /// session (`None` = `spec_k` for every step). The step rule is built
+    /// from `spec_k` each step, so the two cannot disagree.
+    spec_k_solo: Option<usize>,
     lookup: prompt_lookup::Config,
     batch_drafter: bool,
     adaptive_budget: bool,
@@ -564,13 +600,20 @@ impl Model {
             !adaptive_budget || batch_drafter,
             "DS4_ADAPTIVE_DRAFT_BUDGET requires DS4_BATCH_DRAFT=1"
         );
+        let spec_k = spec_k()?;
+        let spec_width = spec_width::SpecWidth::configured(spec_k)?;
+        spec_width::publish(&spec_width);
+        if let Some(line) = spec_width.boot_line(std::env::var("DS4_SPEC_K_SOLO").ok().as_deref()) {
+            eprintln!("{line}");
+        }
         let model = Self {
             homes_assigned: 0,
             gpu_fault: None,
             idle_tool_prefill: None,
             idle_tool_limit: idle_tool_limit.min(max_ctx),
             prefix: PrefixCache::new(pack, chunk, max_ctx)?,
-            spec_k: spec_k()?,
+            spec_k,
+            spec_k_solo: spec_width.solo,
             lookup: prompt_lookup::configured(tok)?,
             batch_drafter,
             adaptive_budget,
@@ -682,6 +725,7 @@ impl Model {
         self.adaptive_costs = draft::confidence::CostProfile::default();
         batch::reset_target_batch_stats();
         step_timing::reset();
+        spec_width::reset();
         result.context("boot warm-up")?;
         let freed = if std::env::var("DS4_WARMUP_TRIM").as_deref() != Ok("0") {
             self.rt.trim_pools()
@@ -1118,12 +1162,21 @@ impl Model {
                 .collect();
         }
         let mut results: Vec<_> = (0..sessions.len()).map(|_| None).collect();
-        let single_client = sessions
+        // Sessions that verify in this step: exactly the ones the loop below
+        // puts in `decoding` (not mid-prompt, suspended or finished).
+        let verifying = sessions
             .iter()
             .filter(|s| !s.is_suspended() && !s.finished && !s.is_prefill())
-            .take(2)
-            .count()
-            == 1;
+            .count();
+        let single_client = verifying == 1;
+        // `DS4_SPEC_K_SOLO`: the learned width for this step's session count.
+        let rule = spec_width::SpecWidth {
+            multi: self.spec_k,
+            solo: self.spec_k_solo,
+        };
+        let step_k = rule.for_step(verifying);
+        let solo_width = rule.solo_step(verifying);
+        spec_width::count_step(&rule, verifying);
         self.rt.moe_cache.set_decoders_active(
             sessions
                 .iter()
@@ -1180,7 +1233,7 @@ impl Model {
                 }
             } else {
                 let remaining = session.limit - session.emitted - 1;
-                let width = self.spec_k.min(remaining);
+                let width = step_k.min(remaining);
                 let learned =
                     width > 0 && session.draft.as_ref().is_some_and(|d| d.ready(session.pos));
                 let forced = std::mem::take(&mut session.warm_proposal);
@@ -1205,6 +1258,7 @@ impl Model {
                         source,
                         tokens,
                         learned_width: width,
+                        solo_width,
                     },
                 ));
             }
@@ -1515,6 +1569,7 @@ impl Model {
         Ok(DecodePlan {
             source: proposal.source,
             rows,
+            solo_width: proposal.solo_width,
         })
     }
 
@@ -1606,6 +1661,9 @@ impl Model {
             session.cache.finish_verify(committed)?;
         }
         session.stats.record(plan.source, proposed.len(), accepted);
+        if plan.solo_width {
+            session.stats.record_solo(plan.source, proposed.len(), accepted);
+        }
         if let Some(draft) = session.draft.as_mut() {
             if plan.source == ProposalSource::Learned {
                 draft.report_confidence(proposed.len(), accepted);
@@ -2051,6 +2109,24 @@ mod tests {
                 assert!(observed[h.saturating_sub(128)..h].iter().all(|&v| v));
             }
         }
+    }
+
+    #[test]
+    fn speculative_line_is_unchanged_without_the_solo_width() {
+        let mut stats = DraftStats::default();
+        stats.record(ProposalSource::Learned, 9, 6);
+        stats.record_solo(ProposalSource::Learned, 9, 6);
+        stats.record(ProposalSource::Learned, 7, 4);
+        stats.record_solo(ProposalSource::Lookup, 30, 20);
+        assert_eq!(
+            DraftStats::line("learned", &stats.learned, None),
+            "speculative source=learned rounds=2 proposed=16 accepted=10"
+        );
+        assert_eq!(
+            DraftStats::line("learned", &stats.learned, Some((9, &stats.learned_solo))),
+            "speculative source=learned rounds=2 proposed=16 accepted=10 \
+             solo_width=9 solo_rounds=1 solo_proposed=9 solo_accepted=6"
+        );
     }
 
     #[test]
