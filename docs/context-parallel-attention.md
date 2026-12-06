@@ -1,6 +1,6 @@
 # Design: context-parallel attention and tensor-parallel dense (both GPUs in every layer)
 
-Status: design, 2026-11-30. Not started. Follows `static-expert-placement.md` ("Where the remaining
+Status: design, 2026-11-30. **Superseded for decode by [context-parallel-attention-2026-12-05.md](context-parallel-attention-2026-12-05.md)** (the KV is ~0.73 GB per 404k session, not ~6 GB; only the indexer scan is context-dependent at decode; stage 1 = exact split indexer). Follows `static-expert-placement.md` ("Where the remaining
 time goes"): the remaining prompt and decode gaps to vLLM are the owner-only phases of each layer
 (attention, dense, router, residual) during which the peer GPU idles — 42 % of a six-client decode
 window, ~20 % of a prompt chunk.

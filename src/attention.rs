@@ -2,6 +2,8 @@
 //! index keys at layers 2/8/14/20, while every backbone layer owns its window.
 #[path = "attention_peer_index.rs"]
 pub(crate) mod peer_index;
+#[path = "attention_cp_index.rs"]
+pub(crate) mod cp_index;
 #[path = "attention_snapshot.rs"]
 mod snapshot;
 
@@ -585,6 +587,9 @@ struct Rows {
     writer: Option<i32>,
     packed: PackedRows,
     devices: HashMap<i32, (GpuBuffer, usize)>,
+    /// `DS4_CP_INDEX=1` (index keys only): the peer GPU's persistent compact
+    /// copy of the blocks it scores.
+    cp_shard: Option<cp_index::Shard>,
 }
 impl Rows {
     fn peer_identity(&mut self) -> u64 {
@@ -656,6 +661,9 @@ impl Rows {
         }
         if let Some((_, synced)) = &mut self.tp_mirror {
             *synced = (*synced).min(bytes);
+        }
+        if let Some(shard) = &mut self.cp_shard {
+            shard.truncate(bytes / INDEX_BYTES);
         }
         self.packed.truncate(bytes);
         for (_, uploaded) in self.devices.values_mut() {
@@ -1903,6 +1911,25 @@ fn select(
     } else {
         0
     };
+    // `DS4_CP_INDEX=1`: long decode scans split by key block across both GPUs
+    // (exact; falls back to the owner-only scan when the peer is unavailable).
+    if gpu && peer_id == 0 && cp_index::eligible(rt, layer, max_len) {
+        let picks = state
+            .picks
+            .get(&rt.device)
+            .ok_or_else(|| state_error("missing GPU index output"))?
+            .data::<i32>();
+        let blocks = state
+            .device_blocks
+            .as_mut()
+            .filter(|_| layer == CANDIDATE_LAYER)
+            .map_or(ptr::null_mut(), |v| v.data::<i32>());
+        if cp_index::select(rt, keys, pos, n, ratio, max_len, &q, &w, blocks, picks, |width, rows| {
+            index_score_mode(false, width, rows, false)
+        })? {
+            return Ok(());
+        }
+    }
     let keys = keys.on(rt.device, Some(&mut rt.moe_cache))?;
     if gpu {
         let picks = state

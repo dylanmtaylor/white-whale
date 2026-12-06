@@ -594,6 +594,8 @@ fn release_cached_mode(allocations: &mut Vec<Allocation>, async_mode: bool, batc
 #[derive(Default)]
 pub(crate) struct Pool {
     pub(crate) peer_index: Option<crate::attention::peer_index::Cache>,
+    /// `DS4_CP_INDEX=1`: the context-parallel index link of this owner GPU.
+    pub(crate) cp_index: Option<crate::attention::cp_index::Link>,
     limit: usize,
     idle: Vec<Allocation>,
     epoch: scratch_epoch::Epoch<ScratchFence>,
@@ -727,6 +729,12 @@ impl Pool {
             if let Some(cache) = self.peer_index.take() {
                 reclaimed += cache.bytes();
                 drop(cache);
+            }
+            if reclaimed < bytes {
+                if let Some(link) = self.cp_index.take() {
+                    reclaimed += link.bytes();
+                    drop(link);
+                }
             }
         }
         reclaimed
