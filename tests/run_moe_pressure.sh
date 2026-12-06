@@ -24,6 +24,7 @@ DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure"
 if (( ${#features[@]} )); then DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" flash-mirror; fi
 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" plain-retirement
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" early-staging
+DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hc-side
 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" pooled-collect
 DS4_SLOT_ASYNC_ALLOC=1 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" slot-pressure
 DS4_RECIPE_ASYNC_META=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe

@@ -132,6 +132,16 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // legacy stream waits on `done` (`ds_moe_peer_end`, also in `PeerWork`'s
     // drop) before `x` can be dropped. The same join as the legacy copy.
     ("DS4_EARLY_STAGING", Audited::Either, "only 0 and 1 are audited"),
+    // docs/c1-levers-2026-12-06.md (lever 2): with `1` a fused residual
+    // boundary's projection and mix update run on a side stream of the same
+    // device and read the arena slices `h_inv` and the projection output
+    // (plus the step-long h and mix). Both slices are held until the legacy
+    // stream has waited for the side stream's `done` event
+    // (`residual::hc_join`, before the next op that reads mix or writes h,
+    // and in `HcJoinGuard` on every exit of `forward_layers`); they are
+    // dropped only after that wait is enqueued, so every later use of their
+    // bytes is ordered after the side stream's last use.
+    ("DS4_HC_SIDE_STREAM", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -949,6 +959,30 @@ mod tests {
         for value in ["2", "yes", "true"] {
             let (off, reason) = effective(c, env(&[("DS4_CP_INDEX", value)]));
             assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_CP_INDEX")), "{value}");
+        }
+    }
+
+    #[test]
+    fn hc_side_stream_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        for value in ["0", "1", ""] {
+            let mut flags = production.to_vec();
+            flags.push(("DS4_HC_SIDE_STREAM", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_HC_SIDE_STREAM={value:?}");
+            // With early staging (the lever it is meant to ride with) and the poison run.
+            flags.push(("DS4_EARLY_STAGING", "1"));
+            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            assert_eq!(effective(c, env(&flags)), (c, None));
+        }
+        for value in ["2", "yes", "true"] {
+            let (off, reason) = effective(c, env(&[("DS4_HC_SIDE_STREAM", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_HC_SIDE_STREAM")), "{value}");
         }
     }
 

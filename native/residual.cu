@@ -458,6 +458,108 @@ extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
   return cudaGetLastError();
 }
 
+// ---- `DS4_HC_SIDE_STREAM=1` (decode): hyper-connection tail on a side stream ----
+// At a fused residual boundary the next branch input comes out of
+// expand_prepare; the hyper-connection projection of the new streams (GEMM +
+// split sum) and the deferred mix update are only read by the next residual
+// op. ds_hc_side_begin redirects this device's launches (`ds_stream()`) to a
+// per-device non-blocking side stream that waits for everything issued on the
+// legacy stream so far; ds_hc_side_end records `done` there and restores the
+// legacy stream; ds_hc_side_join makes the legacy stream wait for `done`.
+// The caller (src/residual.rs) joins before any later op that reads mix or
+// writes h and keeps the side's buffers alive until then. Same kernels, same
+// inputs: the results are bit-identical. docs/c1-levers-2026-12-06.md.
+// One issuing thread (the decode engine thread) per device; never while a
+// decode graph is being captured (that thread's capture stream is set).
+namespace {
+struct HcSide {
+  cudaStream_t stream = nullptr;
+  cudaEvent_t src = nullptr, done = nullptr;
+  bool open = false, pending = false;
+};
+HcSide hc_side[16];
+struct DeviceRestore {
+  int old = -1;
+  DeviceRestore() { cudaGetDevice(&old); }
+  ~DeviceRestore() { if (old >= 0) cudaSetDevice(old); }
+};
+} // namespace
+
+extern "C" int ds_hc_side_begin(int device) {
+  if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
+  auto &s = hc_side[device];
+  // A previous tail must be joined first, and a capture stream must not be
+  // replaced (its launches belong to a graph being recorded).
+  if (s.open || s.pending || ds_capture_streams[device]) return cudaErrorInvalidValue;
+  DeviceRestore restore;
+  auto rc = cudaSetDevice(device);
+  if (rc == cudaSuccess && !s.stream) rc = ds_create_stream(&s.stream, cudaStreamNonBlocking);
+  if (rc == cudaSuccess && !s.src) rc = cudaEventCreateWithFlags(&s.src, cudaEventDisableTiming);
+  if (rc == cudaSuccess && !s.done) rc = cudaEventCreateWithFlags(&s.done, cudaEventDisableTiming);
+  // The legacy stream has the expand (h) and every earlier mix writer queued.
+  if (rc == cudaSuccess) rc = cudaEventRecord(s.src, nullptr);
+  if (rc == cudaSuccess) rc = cudaStreamWaitEvent(s.stream, s.src, 0);
+  if (rc != cudaSuccess) return rc;
+  ds_capture_streams[device] = s.stream;
+  s.open = true;
+  return 0;
+}
+
+// Restores the legacy stream whatever happens. On success the tail is pending
+// until ds_hc_side_join. If `done` cannot be recorded the side stream is
+// drained instead (nothing stays unjoined); the record error is returned and
+// the tail is not pending.
+extern "C" int ds_hc_side_end(int device) {
+  if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
+  auto &s = hc_side[device];
+  if (!s.open) return cudaErrorInvalidValue;
+  ds_capture_streams[device] = nullptr;
+  s.open = false;
+  DeviceRestore restore;
+  auto rc = cudaSetDevice(device);
+  if (rc == cudaSuccess) rc = cudaEventRecord(s.done, s.stream);
+  if (rc == cudaSuccess) {
+    s.pending = true;
+    return 0;
+  }
+  cudaSetDevice(device);
+  cudaStreamSynchronize(s.stream);
+  return rc;
+}
+
+// Legacy stream waits for the pending tail (no-op if none). If the wait cannot
+// be enqueued the side stream is drained; 0 means the tail is ordered before
+// (or finished before) every later legacy-stream op, so its buffers may go.
+extern "C" int ds_hc_side_join(int device) {
+  if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
+  auto &s = hc_side[device];
+  if (s.open) return cudaErrorInvalidValue;
+  if (!s.pending) return 0;
+  DeviceRestore restore;
+  auto rc = cudaSetDevice(device);
+  if (rc == cudaSuccess) rc = cudaStreamWaitEvent(nullptr, s.done, 0);
+  if (rc != cudaSuccess && cudaSetDevice(device) == cudaSuccess) rc = cudaStreamSynchronize(s.stream);
+  if (rc == cudaSuccess) s.pending = false;
+  return rc;
+}
+
+// Whether a tail is pending (tests and diagnostics).
+extern "C" int ds_hc_side_pending(int device) {
+  return device >= 0 && device < 16 && hc_side[device].pending;
+}
+
+// Host-synchronous drain before the side dense context is destroyed.
+extern "C" int ds_hc_side_drain(int device) {
+  if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
+  auto &s = hc_side[device];
+  if (!s.stream) return 0;
+  DeviceRestore restore;
+  auto rc = cudaSetDevice(device);
+  if (rc == cudaSuccess) rc = cudaStreamSynchronize(s.stream);
+  if (rc == cudaSuccess) s.pending = false;
+  return rc;
+}
+
 // ---- BF16 residual-stream entry points (`DS4_H_BF16`, prompt path) ----
 namespace {
 // Hyper-connection projection of BF16 streams: out[t][n] = sum_k h[t][k] W[n][k]

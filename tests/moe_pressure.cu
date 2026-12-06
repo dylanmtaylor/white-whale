@@ -40,6 +40,12 @@ extern "C" int ds_moe_peer_stage(PeerEvents *, const float *, size_t, size_t, fl
 extern "C" int ds_moe_peer_stage_decode(PeerEvents *, const float *, size_t, const float *, size_t, size_t,
                                          float **, float **, float **);
 extern "C" int ds_moe_peer_stage_early(PeerEvents *, const void *, size_t);
+extern "C" int ds_hc_side_begin(int);
+extern "C" int ds_hc_side_end(int);
+extern "C" int ds_hc_side_join(int);
+extern "C" int ds_hc_side_pending(int);
+extern "C" int ds_hc_side_drain(int);
+extern "C" int ds_hc_mix_update(int, float *, const float *, const float *, const float *, const float *, int);
 extern "C" int ds_moe_peer_stage_bytes(PeerEvents *, const void *, size_t, size_t, void **, float **);
 struct ColdStream;
 extern "C" int ds_cold_stream_create(int, ColdStream **);
@@ -549,7 +555,68 @@ static void early_staging_ordering() {
     device = owner;
 }
 
+// DS4_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
+// are launched between ds_hc_side_begin and ds_hc_side_end. They must go to a
+// side stream that waits for everything already on the device's legacy
+// stream, must not advance the legacy stream, and the legacy stream must wait
+// for them at the join. A capture stream is never replaced, failures restore
+// the legacy stream, and a failed `done` record drains instead of leaving an
+// unjoined tail.
+static void hc_side_ordering() {
+    using namespace mock;
+    constexpr int dev = 1;
+    float mix[24] = {}, projection[24] = {}, h_inv[1] = {}, scale[3] = {}, base[24] = {};
+    auto launch = [&] { assert(ds_hc_mix_update(dev, mix, projection, h_inv, scale, base, 1) == 0); };
+    device = 0; // the caller's current device, restored by every call
+    clocks[dev] = 30; // expand_prepare and earlier mix writers on the legacy stream
+    assert(ds_hc_side_join(dev) == 0 && !ds_hc_side_pending(dev) && clocks[dev] == 30);
+    assert(ds_hc_side_begin(dev) == 0 && device == 0);
+    cudaStream_t side = ds_capture_streams[dev];
+    assert(side != nullptr && ready[side] >= 30);
+    launch();
+    assert(launching == side);
+    const int side_done = ready[side];
+    assert(side_done > 30 && clocks[dev] == 30); // the legacy stream is not held
+    device = 0;
+    assert(ds_hc_side_begin(dev) == cudaErrorInvalidValue); // nested
+    assert(ds_hc_side_end(dev) == 0 && device == 0);
+    assert(ds_capture_streams[dev] == nullptr && ds_hc_side_pending(dev));
+    assert(ds_hc_side_begin(dev) == cudaErrorInvalidValue); // join first
+    launch();
+    assert(launching == nullptr); // back on the legacy stream
+    device = 0;
+    clocks[dev] = 30;
+    assert(ds_hc_side_join(dev) == 0 && device == 0);
+    assert(clocks[dev] >= side_done && !ds_hc_side_pending(dev));
+    const int joined = clocks[dev];
+    assert(ds_hc_side_join(dev) == 0 && clocks[dev] == joined); // nothing pending: no wait
+    // A decode-graph capture stream is never replaced.
+    auto capture = reinterpret_cast<cudaStream_t>(uintptr_t(0x1234));
+    ds_capture_streams[dev] = capture;
+    assert(ds_hc_side_begin(dev) == cudaErrorInvalidValue && ds_capture_streams[dev] == capture);
+    ds_capture_streams[dev] = nullptr;
+    // A failed begin leaves launches on the legacy stream.
+    fail_event_record_on = dev;
+    assert(ds_hc_side_begin(dev) != 0 && ds_capture_streams[dev] == nullptr && device == 0);
+    fail_event_record_on = -1;
+    // A failed `done` record restores the legacy stream and drains the side.
+    assert(ds_hc_side_begin(dev) == 0);
+    const int before = drains;
+    fail_event_record_on = dev;
+    assert(ds_hc_side_end(dev) != 0);
+    fail_event_record_on = -1;
+    assert(drains == before + 1 && !ds_hc_side_pending(dev) && ds_capture_streams[dev] == nullptr && device == 0);
+    // end without begin is refused; a drain clears a pending tail.
+    assert(ds_hc_side_end(dev) == cudaErrorInvalidValue);
+    assert(ds_hc_side_begin(dev) == 0 && ds_hc_side_end(dev) == 0 && ds_hc_side_pending(dev));
+    assert(ds_hc_side_drain(dev) == 0 && !ds_hc_side_pending(dev) && device == 0);
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "hc-side") == 0) {
+        hc_side_ordering();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "early-staging") == 0) {
         early_staging_ordering();
         return 0;
