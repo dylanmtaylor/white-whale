@@ -4469,6 +4469,7 @@ fn forward_resident<const E: usize, const K: usize>(
     });
     if let Some(plan) = &primary_plan {
         fetch_join(primary_id)?;
+        let late = late_rows(&routes, plan);
         fetch_split_build::<E, K>(
             rt,
             primary_id,
@@ -4481,14 +4482,14 @@ fn forward_resident<const E: usize, const K: usize>(
             primary_parity,
             false,
             (jobs, rows, counts),
-            (max_jobs, max_rows),
+            (late, late),
         )?;
         fetch_split_pass(
             rt,
             primary_id,
             primary_id,
             (jobs, rows),
-            (max_jobs, max_rows, splits, fused),
+            (late, late, splits, fused),
             x.as_ptr(),
             weighted.as_mut_ptr(),
         )?;
@@ -4502,6 +4503,7 @@ fn forward_resident<const E: usize, const K: usize>(
     ) {
         if let Some(plan) = &peer_plan {
             fetch_join(peer_id)?;
+            let late = late_rows(&routes, plan);
             fetch_split_build::<E, K>(
                 rt,
                 peer_id,
@@ -4514,14 +4516,14 @@ fn forward_resident<const E: usize, const K: usize>(
                 peer_code,
                 true,
                 (*pj, *pr, *pc),
-                (max_jobs, max_rows),
+                (late, late),
             )?;
             fetch_split_pass(
                 rt,
                 peer_id,
                 primary_id,
                 (*pj, *pr),
-                (max_jobs, max_rows, splits, fused),
+                (late, late, splits, fused),
                 buffers.x,
                 // In bounds: resident + fetched routes = remote.len() <= max_rows.
                 unsafe { buffers.output.add(plan.resident_routes * HIDDEN) },
@@ -4769,6 +4771,18 @@ fn split_collect_order<'a>(routes: &[&'a Route], plan: Option<&FetchPlan>) -> Ve
     let mut ordered = routes.to_vec();
     ordered.sort_by_key(|r| (plan.is_some_and(|p| p.fetched(r.expert)), r.expert, r.token));
     ordered
+}
+
+/// Row (and job) bound of a late pass: the layer's routes, on any device,
+/// whose expert is in the plan's fetched mask. The late view holds only those
+/// experts, so its builder emits at most this many rows and jobs (a job has at
+/// least one row), whatever the parity filter. The fused kernels launch over
+/// the bound (`project` one block per job, the row kernels one per row), and
+/// the bound only sets the scratch stride, so per-row results do not depend on
+/// it; with `max_rows` (batch * K) the late pass paid the whole padded grid on
+/// the critical path after the copies.
+fn late_rows(routes: &[Route], plan: &FetchPlan) -> usize {
+    routes.iter().filter(|r| plan.fetched(r.expert)).count()
 }
 
 /// Joins every listed device's fetch stream into its legacy stream on drop,
@@ -8844,6 +8858,8 @@ mod tests {
                 let late = model_build(&refs, &model_view(&table, &plan, true), staged);
                 assert_eq!(first.len(), plan.resident_routes);
                 assert_eq!(late.len(), plan.fetched_routes);
+                // The late pass's grid bound covers its rows (one device, no parity here).
+                assert_eq!(late_rows(&routes, &plan), plan.fetched_routes);
                 assert!(first.iter().all(|r| !plan.fetched(r.0)) && late.iter().all(|r| plan.fetched(r.0)));
                 // Per expert: identical (token, order) rows in exactly one half.
                 for &e in &experts {
@@ -9154,13 +9170,15 @@ mod tests {
             owned.push(out as *mut c_void);
             let mut scratch = ptr::null_mut();
             let mut scratch_bytes = 0usize;
-            let mut build = |slots: *const c_void, staged: bool, skip: i32| {
+            // `bound`: the pass's max_jobs = max_rows (batch * K, or the late
+            // pass's `late_rows` bound as in forward_resident).
+            let build = |slots: *const c_void, staged: bool, skip: i32, bound: usize| {
                 cuda(unsafe {
-                    ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, -1, device_div(), staged.into(), 16, jobs, rows, counts, max_rows as i32, max_rows as i32, skip, ptr::null_mut())
+                    ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, -1, device_div(), staged.into(), 16, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
                 })
             };
-            let mut run = |out: *mut f32, scratch: &mut *mut c_void, scratch_bytes: &mut usize| {
-                cuda(unsafe { ds_moe_run_resident(scratch, scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })
+            let run = |out: *mut f32, bound: usize, scratch: &mut *mut c_void, scratch_bytes: &mut usize| {
+                cuda(unsafe { ds_moe_run_resident(scratch, scratch_bytes, jobs, bound as i32, rows, bound as i32, x, out, 0, 8, 2) })
             };
             let read = |out: *mut f32| -> Result<Vec<u32>> {
                 cuda(unsafe { cudaDeviceSynchronize() })?;
@@ -9174,8 +9192,8 @@ mod tests {
             let mut reference = Vec::new();
             for staged in [false, true] {
                 poison_out()?;
-                build(table, staged, 0)?;
-                run(out, &mut scratch, &mut scratch_bytes)?;
+                build(table, staged, 0, max_rows)?;
+                run(out, max_rows, &mut scratch, &mut scratch_bytes)?;
                 reference.push(read(out)?);
             }
             let unique = unique_experts(refs.iter().copied());
@@ -9203,17 +9221,18 @@ mod tests {
                     }
                     if plan.resident_routes > 0 {
                         cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
-                        build(view, staged, 1)?;
-                        run(out, &mut scratch, &mut scratch_bytes)?;
+                        build(view, staged, 1, max_rows)?;
+                        run(out, max_rows, &mut scratch, &mut scratch_bytes)?;
                     }
                     if plan.fetched_routes > 0 {
                         if !no_join {
                             cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
                         }
                         cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
-                        build(view, staged, 1)?;
+                        let late = late_rows(&routes, &plan);
+                        build(view, staged, 1, late)?;
                         let late_out = if staged { unsafe { out.add(plan.resident_routes * HIDDEN) } } else { out };
-                        run(late_out, &mut scratch, &mut scratch_bytes)?;
+                        run(late_out, late, &mut scratch, &mut scratch_bytes)?;
                     }
                     let got = read(out)?;
                     cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
