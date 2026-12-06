@@ -84,3 +84,21 @@ The shared expert and peer staging are already issued before the read-back, so n
 - GPU: F4 next. F8 stage 1a and F2b were measured 2026-12-06 and not promoted ([report](../benchmarks/reports/f8-f2b-20261206.md)). F8 is exact, but C6 and C1 are flat (`forward_ms` 67.04 against 67.64 / 66.57; the estimated −1.5 to −2.7 ms did not appear); fills ×1.02 and −0.3 GiB on the GPU 1 coding floor. F2b fixed F2's fills (×0.98–1.04), but the no-wait path costs +2.0 ms per C1 step (−7.1 %) and C6 −4.2 %. Both are merged default-off. F9 stage B/C was measured 2026-12-06 and not promoted (C1 −0.33 ms per step; [report](../benchmarks/reports/f9-graph-stage-bc-20261206.md)); its gating profile puts the remaining C1 idle on the owner waiting for the peer (2.85 ms per step in `res_wait`), so F5 and F8 also apply to C1. F2 was measured and rejected 2026-12-06 (−7.5 % coding, fills ×1.6; [report](../benchmarks/reports/f2-nowait-arena-20261205.md)). F1 and F3 were measured 2026-12-06: F1 is not promoted and F3 is rejected as built ([report](../benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)).
 - CPU in parallel: locate F3's untracked ~450 MiB class (`DS4_ALLOC_TRACE` with the verify mode) before any F3 retry. F8 stage 1a is in `main` default-off (measured flat 2026-12-06); an nsys capture with the flag on should precede stages 1b and 1c.
 - C1 profile done (F9 gating, 2026-12-06): 26.7 ms per step, 4.2 ms both-idle, `res_wait` 9.2 ms with 2.85 ms owner idle behind the peer.
+
+## Round 3
+
+Target: the C1 404k step. Native commits 5.86–5.96 tokens per step against vLLM's 4.95, but takes 26.6 ms per step against 18.6, so the per-step latency is the gap (220 against 272 tok/s).
+
+| Item | Lever | Status |
+|---|---|---|
+| R3-1 | Speculation settings, env-only: `DS4_SPEC_K` 9 / 11, `DS4_CONFIDENCE_THRESHOLD=0.3`, `DS4_ADAPTIVE_DRAFT_BUDGET=1` | **Measured 2026-12-06, nothing promoted** ([report](../benchmarks/reports/r3-speculation-c1-20261206.md)). K9: C1 227.7 against 220.4 / 220.7 (+3.2 %), 6.35 tokens per step at +1.27 ms, but 25k −3.3 % and C1 fills ×1.08. K11 is flat at C1 and costs C6 −4.1 %. Threshold 0.3: C1 flat, C6 +3.0 % (one sample). The adaptive budget is inert at one session. Hashes are identical in all 10 boots |
+| R3-2 | Kernel work on the owner-only attention/indexer phase: indexer scoring 3.4 + top-k 2.8 ms and attention core 7.9 GPU-ms per C6 step, all on the critical path | open |
+| R3-3 | GPU clock locking (needs sudo): production launches of `mx_project` ran ~2× slower than standalone, attributed to bursty load at stock clocks | open |
+| R3-4 | Session-count-specific drafter width (9 at one decoding session, 7 when batched; a code change). C6-targeted repeat of the confidence gate (`DS4_CONFIDENCE_BATCH_DELTA=0`). F5 for the owner's 2.85 ms peer wait | open |
+
+What R3-1 established:
+
+- Extra verification rows are not free at C1. Each extra drafted position costs ~0.64 ms (drafter plus verify).
+- Positions 8–9 of the code drafter still land ~0.49 tokens per step, which is why K9 wins at C1. Past 9 positions there is cost and no gain.
+- The batched regime (C6, 25k) loses with wider drafts, as in November. A width that depends on the number of decoding sessions is the remaining speculation lever for C1.
+- It is worth about +3 %, a seventh of the gap. The rest is step latency.

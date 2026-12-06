@@ -272,6 +272,8 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/f1-f3-peer-ring-meminfo-20261206.md) · [Raw](results/agents/f1-f3-20261206/)
 
+**F3's "untracked" ~450 MiB identified by CPU investigation (2026-12-06 PST, no GPU work): a session free followed by the expert cache refilling, not a hidden buffer.** The overestimates at the coding-wave tail are a finished 404k session's attention storage on device 0 being freed when the session ends: three ratio-2 compressed sources × ~138 MiB plus 20 window rings, ≈ 420 MiB real, ≈ 460 MiB as charged in 2 MiB granules. The expert cache refills that space over the next ~2 s. Both the free and the refill are tracked; the discrepancy is a timing lag between the counters and `cudaMemGetInfo`. The overestimates (42.7–43.9 s UTC) follow the session frees at 42.7 / 43.2 s and match the ±~450 MiB swings within 0.5 s; `V1.vram` shows device 0 free memory moving 1,020 → 1,836 → 1,464 → 1,080 MiB. Production (F3 off) is unaffected. To be safe, F3 would have to stop serving estimates around session frees and admissions and around pool growth. Cheapest GPU confirmation if ever needed: an nsys capture with `--cuda-memory-usage=true` around a wave tail. [Report §B](reports/f1-f3-peer-ring-meminfo-20261206.md)
+
 **F9 stage B/C measured: decode graphs for the attention + dense + router segment (`DS4_DECODE_GRAPH=2`) (2026-12-06 01:51–02:57 PST). Correct, not promoted; branch merged default-off.** TODO item 1, lever F9. Image `graph-bc-20261206` (`experiment/decode-graph-stage-bc` with `main` merged, `8e37136`), production.env + `DS4_MOE_STATS=0`, 600 W, fresh prefix tier, core dumps on (except nsys), hang watchdog beside every flag-on boot, 2-sample cap. 8 boots.
 
 - **Gating (G0, flag off, light nsys, new `nsys_graph_gate.py`).**
@@ -330,6 +332,18 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 - **Checks.** Xid 17 → 17, no core, no fatal line, watchdog silent. Production was restored after each session.
 
 [Report](reports/f8-f2b-20261206.md) · [Raw](results/agents/f8-f2b-20261206/)
+
+**R3-1 measured: speculation settings at C1 404k (`DS4_SPEC_K`, `DS4_CONFIDENCE_THRESHOLD`, `DS4_ADAPTIVE_DRAFT_BUDGET`) on the production image (2026-12-06 04:52–06:38 PST). Nothing promoted.** TODO item 1, round 3. Hypothesis: at C1 the step is latency-bound, so extra verification rows are nearly free. Ten boots of `tp2-r68c-20261205` with the r68c env, controls bracketing each arm. Workload per boot: cold 404k prime, C6 404k, C1 404k, 25k C6 (2 samples each). The five controls are tight: C1 220.2–220.7 tok/s (step 26.53–26.59 ms, 5.86 tokens per step, learned 6.35 proposed / 4.90 accepted per round), C6 338.1–342.7, 25k 525.0–526.1.
+
+- **`DS4_SPEC_K=9`: C1 227.7 (+3.2 %, above the 220.1–223.9 band).** It lands 5.39 per round (6.35 tokens per step) at +1.27 ms per step. But 25k is −3.3 % (508.0), C1 fills ×1.08 and C6 −1.2 %. Not promoted.
+- **K=11:** C1 flat (220.3, step +2.0 ms, 5.34 per round at 0.67 acceptance), C6 −4.1 %, 25k −5.1 %. Rejected.
+- **`DS4_CONFIDENCE_THRESHOLD=0.3`:** C1 −0.6 %. C6 +3.0 % (352.5 against 341.9 / 342.7; accepted per round 4.41 against 4.12), 25k −1.3 %. Fails the C1 gate; the C6 result is a one-sample lead.
+- **`DS4_ADAPTIVE_DRAFT_BUDGET=1`:** inert at C1 (it needs a grouped draft batch; proposals are identical to the controls), C6 −3.2 %, 25k −2.2 %, coding fills ×1.13. Rejected.
+- **K9 + CT3:** C1 +1.0 % (inside the band), 25k −3.3 %, C1 fills ×1.14. Rejected.
+- **Reading.** Extra positions are not free at C1: ~0.64 ms per drafted position, drafter plus verify. K9 wins only because positions 8–9 still land ~0.49 tokens per step. Every K9 loss comes from batched steps, so the remaining C1 lever is a session-count-specific width (9 at one decoding session, 7 otherwise). That is a code change, R3-4.
+- **Checks.** Hashes are identical in all 10 boots (prime, C6 18/18, C1 3/3, 25k 2/2), as greedy speculation requires. Xid 17 → 17, no core, no fatal line, watchdog silent. Production was restored on `tp2-r68c-20261205` (healthy, smoke "OK", env unchanged).
+
+[Report](reports/r3-speculation-c1-20261206.md) · [Raw](results/agents/r3-spec-20261206/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 

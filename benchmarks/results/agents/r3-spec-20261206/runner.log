@@ -1,0 +1,28 @@
+2026-12-06T04:52:12-08:00 run start xid=17 arms=all
+2026-12-06T04:52:12-08:00 begin A1 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T05:02:52-08:00 end A1 rc=0 prime_wall_s=213.727541426 | A1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1786206 grows=6 fallbacks=163 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:02:52-08:00 begin K9 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 DS4_SPEC_K=9 check=--off --arena2
+2026-12-06T05:13:22-08:00 end K9 rc=0 prime_wall_s=214.791870897 | K9: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1725815 grows=6 fallbacks=141 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:13:22-08:00 begin A2 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T05:23:56-08:00 end A2 rc=0 prime_wall_s=219.392569657 | A2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785634 grows=6 fallbacks=120 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:23:56-08:00 begin K11 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 DS4_SPEC_K=11 check=--off --arena2
+2026-12-06T05:34:29-08:00 end K11 rc=0 prime_wall_s=215.287025364 | K11: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1764268 grows=6 fallbacks=111 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:34:29-08:00 begin CT3 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 DS4_CONFIDENCE_THRESHOLD=0.3 check=--off --arena2
+2026-12-06T05:45:05-08:00 end CT3 rc=0 prime_wall_s=218.663177076 | CT3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1677546 grows=6 fallbacks=145 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:45:05-08:00 begin A3 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T05:55:35-08:00 end A3 rc=0 prime_wall_s=217.062001916 | A3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785580 grows=6 fallbacks=100 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T05:55:35-08:00 begin AD abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 DS4_ADAPTIVE_DRAFT_BUDGET=1 check=--off --arena2
+2026-12-06T06:06:09-08:00 end AD rc=0 prime_wall_s=218.547881274 | AD: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1740524 grows=6 fallbacks=114 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T06:06:09-08:00 begin A4 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T06:16:39-08:00 end A4 rc=0 prime_wall_s=215.756740811 | A4: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785750 grows=6 fallbacks=113 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T06:16:39-08:00 restoring production
+2026-12-06T06:16:39-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T06:16:39-08:00 run done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T06:17:09-08:00 run start xid=17 arms=KC:abx,WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205,DS4_STEP_TIMING=1,DS4_SPEC_K=9,DS4_CONFIDENCE_THRESHOLD=0.3,CHECK=--off,CHECK=--arena2 A5:abx,WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205,DS4_STEP_TIMING=1,CHECK=--off,CHECK=--arena2
+2026-12-06T06:17:09-08:00 begin KC abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 DS4_SPEC_K=9 DS4_CONFIDENCE_THRESHOLD=0.3 check=--off --arena2
+2026-12-06T06:27:46-08:00 end KC rc=0 prime_wall_s=217.369106642 | KC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1629102 grows=6 fallbacks=223 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T06:27:46-08:00 begin A5 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T06:38:15-08:00 end A5 rc=0 prime_wall_s=215.522984086 | A5: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1786488 grows=6 fallbacks=119 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T06:38:15-08:00 restoring production
+2026-12-06T06:38:16-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T06:38:16-08:00 run done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
