@@ -4979,6 +4979,246 @@ mod tests {
         Ok(())
     }
 
+    /// Model-free identity test for decode tensor-parallel attention
+    /// (`DS4_DECODE_TP=1`, `forward_group_tp`): query rotation, grouped sparse
+    /// attention and output rotation + FP8 QDQ run as two 32-head halves
+    /// (heads 0-31 on DS4_TEST_DEVICE, heads 32-63 on DS4_TEST_PEER, default
+    /// the same device, reading byte copies of the window ring, packed rows,
+    /// compressed rows and picks, with the sink offset by 32) must equal the
+    /// single 64-head path bit for bit. Context is 404k-like: 202,076 ratio-2
+    /// compressed rows, picks spread over all of them, positions near 404,151.
+    /// Cases: one session at 1, 8, 10 and 16 rows, and two sessions (10 + 6
+    /// rows, different pick widths). Each half's output buffer carries a
+    /// canary tail that must survive (32-head stride check).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs"]
+    fn cuda_tp_head_split_attention_matches_single_gpu() -> Result<()> {
+        const LOCAL: usize = HEADS / 2;
+        const CANARY: usize = 4096;
+        let canary = f32::from_bits(0x7fa5_5a5a);
+        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let peer: i32 = match std::env::var("DS4_TEST_PEER") {
+            Ok(v) => v.parse()?,
+            Err(_) => dev,
+        };
+        let sample = |i: usize| {
+            let z = (i as u32).wrapping_mul(0x9e3779b9);
+            let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
+            b16(((z >> 16) as f32 - 32768.) / 24491.)
+        };
+        // 404,151 tokens at ratio 2, plus slack for the rows of this step.
+        let n_rows = 202_076usize;
+        let mut source = Rows::default();
+        {
+            let packed = source.packed.for_append();
+            let mut row = vec![0f32; DIM];
+            for r in 0..n_rows {
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v = sample(r * DIM + j + 341);
+                }
+                pack_values(&row, packed);
+            }
+        }
+        let mut peer_source = Rows::default();
+        peer_source.packed.for_append().extend_from_slice(&source.packed);
+        let cache = source.on(dev, None)?;
+        let peer_cache = peer_source.on(peer, None)?;
+        let cache_data: *const c_void = unsafe { ds4_attn_data(cache) };
+        let peer_cache_data: *const c_void = unsafe { ds4_attn_data(peer_cache) };
+        let sinks: Vec<f32> = (0..HEADS).map(|h| sample(h + 119) * 4.).collect();
+        let sink = upload(dev, &sinks)?;
+        let peer_sink = upload(peer, &sinks)?;
+        let span = WINDOW;
+        let words = |toks: &[FastTok]| -> Vec<f32> {
+            let bytes = unsafe { std::slice::from_raw_parts(toks.as_ptr().cast::<u8>(), toks.len() * size_of::<FastTok>()) };
+            bytes.chunks_exact(4).map(|c| f32::from_bits(u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))).collect()
+        };
+        let cases: [&[(usize, usize, usize)]; 5] = [
+            &[(1, 512, 404_150)],
+            &[(8, 512, 404_143)],
+            &[(10, 512, 404_141)],
+            &[(16, 512, 404_135)],
+            &[(10, 512, 404_141), (6, 448, 377_002)],
+        ];
+        let mut compared = 0usize;
+        for (case, sessions) in cases.iter().enumerate() {
+            let total: usize = sessions.iter().map(|s| s.0).sum();
+            struct Side {
+                prior: GpuBuffer,
+                current: GpuBuffer,
+                ids: GpuBuffer,
+            }
+            let mut home_sides = Vec::new();
+            let mut peer_sides = Vec::new();
+            let mut freqs_host: Vec<f32> = Vec::with_capacity(total * ROPE);
+            for (k, &(rows, width, pos)) in sessions.iter().enumerate() {
+                let seed = 7919 * (case * 4 + k + 1);
+                let prior: Vec<u16> = (0..2 * WINDOW * DIM).map(|j| bf16::from_f32(sample(j + seed + 3)).to_bits()).collect();
+                let current: Vec<u16> = (0..rows * DIM).map(|j| bf16::from_f32(sample(j + seed + 11)).to_bits()).collect();
+                let ids: Vec<i32> = (0..rows * width)
+                    .map(|i| {
+                        let (t, j) = (i / width, i % width);
+                        if (t + j + k) % 13 == 0 {
+                            -1
+                        } else {
+                            ((j as u64 * 2_654_435_761 + t as u64 * 40_503 + seed as u64) % n_rows as u64) as i32
+                        }
+                    })
+                    .collect();
+                for r in 0..rows {
+                    for pair in rotary_freqs(pos + r, true) {
+                        freqs_host.extend_from_slice(&pair);
+                    }
+                }
+                home_sides.push(Side { prior: upload(dev, &prior)?, current: upload(dev, &current)?, ids: upload(dev, &ids)? });
+                peer_sides.push(Side { prior: upload(peer, &prior)?, current: upload(peer, &current)?, ids: upload(peer, &ids)? });
+            }
+            let queries: Vec<f32> = (0..total * HEADS * DIM).map(|j| sample(j + 97 + case * 1_000_003)).collect();
+            let (q_lo, q_hi): (Vec<f32>, Vec<f32>) = {
+                let (mut lo, mut hi) = (Vec::new(), Vec::new());
+                for row in queries.chunks_exact(HEADS * DIM) {
+                    lo.extend_from_slice(&row[..LOCAL * DIM]);
+                    hi.extend_from_slice(&row[LOCAL * DIM..]);
+                }
+                (lo, hi)
+            };
+            let q_full = upload(dev, &queries)?;
+            let q_home = upload(dev, &q_lo)?;
+            let q_peer = upload(peer, &q_hi)?;
+            let out_full = upload(dev, &vec![f32::NAN; total * HEADS * DIM])?;
+            let mut canaried = vec![f32::NAN; total * LOCAL * DIM];
+            canaried.extend(std::iter::repeat_n(canary, CANARY));
+            let o_home = upload(dev, &canaried)?;
+            let o_peer = upload(peer, &canaried)?;
+            let freqs = upload(dev, &freqs_host)?;
+            let peer_freqs = upload(peer, &freqs_host)?;
+            // Query rotation: 64 heads in one launch against 32 + 32.
+            for (d, q, f, n) in [
+                (dev, &q_full, &freqs, HEADS),
+                (dev, &q_home, &freqs, LOCAL),
+                (peer, &q_peer, &peer_freqs, LOCAL),
+            ] {
+                cuda_ok(
+                    unsafe { ds4_attn_transform(d, q.data(), ptr::null_mut(), f.data(), n as i32, DIM as i32, 0, 0, total as i32) },
+                    "rotating test queries",
+                )?;
+            }
+            let (mut full_toks, mut home_toks, mut peer_toks) = (Vec::new(), Vec::new(), Vec::new());
+            let mut row0 = 0;
+            for (k, &(rows, width, pos)) in sessions.iter().enumerate() {
+                for r in 0..rows {
+                    let g = row0 + r;
+                    let tok = |side: &Side, cache: *const c_void, sink: *const f32, q: *const f32, out: *mut f32| FastTok {
+                        prior: side.prior.data::<u16>(),
+                        current: side.current.data::<u16>(),
+                        cache,
+                        picks: unsafe { side.ids.data::<i32>().add(r * width) },
+                        sink,
+                        q,
+                        out,
+                        width: width as i32,
+                        pos: pos as i32,
+                        tile: r as i32,
+                        span: span as i32,
+                        decode: 1,
+                        pad: 0,
+                    };
+                    full_toks.push(tok(
+                        &home_sides[k],
+                        cache_data,
+                        sink.data(),
+                        unsafe { q_full.data::<f32>().add(g * HEADS * DIM) },
+                        unsafe { out_full.data::<f32>().add(g * HEADS * DIM) },
+                    ));
+                    home_toks.push(tok(
+                        &home_sides[k],
+                        cache_data,
+                        sink.data(),
+                        unsafe { q_home.data::<f32>().add(g * LOCAL * DIM) },
+                        unsafe { o_home.data::<f32>().add(g * LOCAL * DIM) },
+                    ));
+                    peer_toks.push(tok(
+                        &peer_sides[k],
+                        peer_cache_data,
+                        unsafe { peer_sink.data::<f32>().add(LOCAL) },
+                        unsafe { q_peer.data::<f32>().add(g * LOCAL * DIM) },
+                        unsafe { o_peer.data::<f32>().add(g * LOCAL * DIM) },
+                    ));
+                }
+                row0 += rows;
+            }
+            let cols = full_toks
+                .iter()
+                .map(|t| ((t.span + t.width) as usize).next_multiple_of(64))
+                .max()
+                .unwrap();
+            let needed = unsafe { ds4_attn_sparse_group_bytes(cols as i32, total as i32) };
+            let full_dev = upload(dev, &words(&full_toks))?;
+            let home_dev = upload(dev, &words(&home_toks))?;
+            let peer_dev = upload(peer, &words(&peer_toks))?;
+            let (work_full, work_home, work_peer) = (GpuBuffer::new(dev)?, GpuBuffer::new(dev)?, GpuBuffer::new(peer)?);
+            for (d, w) in [(dev, &work_full), (dev, &work_home), (peer, &work_peer)] {
+                unsafe { ds4_attn_prepare_tail(d, w.ptr.as_ptr(), 0, needed) };
+            }
+            cuda_ok(
+                unsafe { ds4_attn_sparse_fast_group(dev, work_full.ptr.as_ptr(), full_dev.data(), total as i32, cols as i32) },
+                "single-GPU grouped attention",
+            )?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_sparse_fast_group_heads(peer, work_peer.ptr.as_ptr(), peer_dev.data(), total as i32, cols as i32, LOCAL as i32)
+                },
+                "head-split attention (peer)",
+            )?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_sparse_fast_group_heads(dev, work_home.ptr.as_ptr(), home_dev.data(), total as i32, cols as i32, LOCAL as i32)
+                },
+                "head-split attention (home)",
+            )?;
+            // Output inverse rotation + 32-column FP8 QDQ: 64 heads against 32 + 32.
+            for (d, o, f, n) in [
+                (dev, &out_full, &freqs, HEADS),
+                (dev, &o_home, &freqs, LOCAL),
+                (peer, &o_peer, &peer_freqs, LOCAL),
+            ] {
+                cuda_ok(
+                    unsafe { ds4_attn_transform(d, o.data(), ptr::null_mut(), f.data(), n as i32, DIM as i32, 32, 1, total as i32) },
+                    "rotating test outputs",
+                )?;
+            }
+            let mut want = vec![0f32; total * HEADS * DIM];
+            let mut lo = vec![0f32; total * LOCAL * DIM + CANARY];
+            let mut hi = vec![0f32; total * LOCAL * DIM + CANARY];
+            read(&out_full, &mut want)?;
+            read(&o_home, &mut lo)?;
+            read(&o_peer, &mut hi)?;
+            assert!(want.iter().all(|v| v.is_finite()), "case {case}: non-finite reference");
+            for (side, buf) in [("home", &lo), ("peer", &hi)] {
+                assert!(
+                    buf[total * LOCAL * DIM..].iter().all(|v| v.to_bits() == canary.to_bits()),
+                    "case {case}: {side} wrote past its {LOCAL}-head rows"
+                );
+            }
+            let mut diff = 0usize;
+            for t in 0..total {
+                for h in 0..HEADS {
+                    let got = if h < LOCAL {
+                        &lo[(t * LOCAL + h) * DIM..][..DIM]
+                    } else {
+                        &hi[(t * LOCAL + h - LOCAL) * DIM..][..DIM]
+                    };
+                    let reference = &want[(t * HEADS + h) * DIM..][..DIM];
+                    diff += got.iter().zip(reference).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+                }
+            }
+            assert_eq!(diff, 0, "case {case}: {diff} of {} head-split outputs differ", want.len());
+            compared += want.len();
+        }
+        eprintln!("tp head-split attention: {compared} outputs bit-identical (devices {dev}/{peer})");
+        Ok(())
+    }
+
     fn read<T: Copy>(buf: &GpuBuffer, host: &mut [T]) -> Result<()> {
         cuda_ok(
             unsafe {

@@ -2713,12 +2713,21 @@ impl Runtime {
         wide && !self.verification && split("wq_b") && split("wo_b") && grouped
     }
 
-    fn prompt_tiles(&self) -> i32 {
-        if self.target_prefill {
-            self.prefill_tiles
-        } else {
-            1
-        }
+    /// `mx_tiles` for a dense projection of `mode` at `batch` rows, as
+    /// `linear_dev` chooses it (`dense_mx_tiles`).
+    fn dense_tiles(&self, mode: i32, batch: usize) -> i32 {
+        dense_mx_tiles(
+            TileConfig {
+                head_row_tiles: self.head_row_tiles,
+                prefill_tiles: self.prefill_tiles,
+                verification_tiles: self.verification_tiles,
+                verification_single_upto: self.verification_single_upto,
+            },
+            mode,
+            self.target_prefill,
+            self.verification,
+            batch,
+        )
     }
 
     /// Head-parallel prefill: run an output-row tensor-parallel matrix and keep
@@ -2754,8 +2763,11 @@ impl Runtime {
                 ds_dense_y_bf16_once(self.contexts[&peer_device]);
             }
         }
-        let mx_tiles = self.prompt_tiles();
+        // The prompt flag and MX tile count `linear_dev` uses for the gathered
+        // projection (prompt chunks: 1 and the prompt tiles, as before), so
+        // decode tensor-parallel halves keep its arithmetic at every row count.
         let w = &self.matrices[&key];
+        let (prefill, mx_tiles) = (!self.verification, self.dense_tiles(w.mode, batch));
         self.parallel
             .as_mut()
             .context("missing parallel projection")?
@@ -2768,6 +2780,7 @@ impl Runtime {
                 home.as_mut_ptr(),
                 peer.as_mut_ptr(),
                 batch,
+                prefill,
                 mx_tiles,
             )
             .with_context(|| format!("split project {name}"))?;
@@ -2801,8 +2814,11 @@ impl Runtime {
         );
         let peer_device = self.peer_device();
         let mut out = self.buffer(batch * w.rows)?;
-        let mx_tiles = self.prompt_tiles();
+        // The prompt flag and MX tile count `linear_dev` uses for the gathered
+        // projection (prompt chunks: 1 and the prompt tiles, as before), so
+        // decode tensor-parallel halves keep its arithmetic at every row count.
         let w = &self.matrices[&key];
+        let (prefill, mx_tiles) = (!self.verification, self.dense_tiles(w.mode, batch));
         self.parallel
             .as_mut()
             .context("missing parallel projection")?
@@ -2815,6 +2831,7 @@ impl Runtime {
                 x_peer.as_ptr(),
                 out.as_mut_ptr(),
                 batch,
+                prefill,
                 mx_tiles,
             )
             .with_context(|| format!("halves project {name}"))?;
@@ -2883,6 +2900,10 @@ impl Runtime {
     /// Tensor-parallel decode: a grouped matrix (`wo_a`) with groups
     /// [0, groups/2) applied to `x_home` here and the rest to `x_peer` on the
     /// peer, each half a standalone matrix run through the decode projection.
+    /// Each half is launched exactly as `linear_dev` launches the full matrix
+    /// (same split-K count from the full row count, same MX tile count and
+    /// prompt flag; see `grouped_half_launch`), so every output row is bit-identical
+    /// to the single-GPU projection.
     pub(crate) fn tp_grouped_halves(
         &mut self,
         name: &str,
@@ -2921,7 +2942,12 @@ impl Runtime {
             .with_context(|| format!("upload upper rows of {name}"))?;
             self.upper_rows.insert(key.clone(), upper);
         }
-        let g = (groups / 2) as i32;
+        let launch = grouped_half_launch(rows, groups)?;
+        // The same MX tile count and prompt flag `linear_dev` passes for the
+        // full matrix (they select the kernel instance; at decode row counts
+        // below 32 the tile count is 1 either way).
+        let mx_tiles = self.dense_tiles(mode, batch);
+        let prefill = i32::from(!self.verification);
         let mut out_home = self.buffer(batch * half)?;
         let mut out_peer = self.buffer_on(peer, batch * half)?;
         for (dev, ptr, x, out) in [
@@ -2929,12 +2955,30 @@ impl Runtime {
             (peer, self.upper_rows[&key].ptr(), x_peer.as_ptr(), out_peer.as_mut_ptr()),
         ] {
             let ctx = self.contexts[&dev];
-            let extra = unsafe { ds_dense_growth(ctx, half as i32, cols as i32, batch as i32, g, mode, half as i32, 0) };
+            let extra = unsafe {
+                ds_dense_growth(
+                    ctx, launch.rows, cols as i32, batch as i32, launch.groups, mode, launch.full_rows, prefill,
+                )
+            };
             if extra > 0 {
                 self.moe_cache.reserve(dev, extra)?;
             }
             let status = unsafe {
-                ds_project(ctx, ptr, x, out, half as i32, cols as i32, batch as i32, g, mode, round.into(), 0, 1, half as i32)
+                ds_project(
+                    ctx,
+                    ptr,
+                    x,
+                    out,
+                    launch.rows,
+                    cols as i32,
+                    batch as i32,
+                    launch.groups,
+                    mode,
+                    round.into(),
+                    prefill,
+                    mx_tiles,
+                    launch.full_rows,
+                )
             };
             checked(unsafe { ds_set_device(owner) })?;
             checked(status).with_context(|| format!("tp grouped half {name} on {dev}"))?;
@@ -3038,6 +3082,37 @@ pub(crate) fn verification_mx_tiles(configured: i32, single_upto: usize, batch: 
     } else {
         configured
     }
+}
+
+/// Split-K partitions of a packed MXFP8 decode projection (modes 4 and 7):
+/// the Rust mirror of `mx_splits` in `native/dense.cu`, which `ds_project`
+/// evaluates on its `full_rows` argument (not on the launched row count).
+/// Each output element is the in-order FP32 sum of these partials, so two
+/// launches over the same K produce the same bits for a row only if they
+/// agree on this count.
+pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+    (cols / 32).min((512 * 64usize).div_ceil(full_rows)).max(1)
+}
+
+/// Launch geometry for one half of a grouped packed matrix (decode
+/// tensor-parallel `wo_a`): `rows / 2` rows over `groups / 2` groups, with
+/// `full_rows` = the whole matrix's row count so `ds_project` picks the
+/// split-K count of the full matrix. With `full_rows = rows / 2` a 4,096-row
+/// half of the 8,192 x 4,096 `wo_a` ran 8 splits against the full matrix's 4,
+/// which changed the FP32 summation order (docs/r4-6-c1-headsplit-2026-12-06.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HalfLaunch {
+    pub(crate) rows: i32,
+    pub(crate) groups: i32,
+    pub(crate) full_rows: i32,
+}
+
+pub(crate) fn grouped_half_launch(rows: usize, groups: usize) -> Result<HalfLaunch> {
+    ensure!(
+        groups >= 2 && groups.is_multiple_of(2) && rows.is_multiple_of(groups) && (rows / groups).is_multiple_of(64),
+        "grouped half launch needs an even group count of 64-row multiples ({rows} rows, {groups} groups)"
+    );
+    Ok(HalfLaunch { rows: (rows / 2).try_into()?, groups: (groups / 2).try_into()?, full_rows: rows.try_into()? })
 }
 
 /// The token-tile settings `Runtime::project` chooses from.
@@ -5473,6 +5548,222 @@ mod tests {
             }
         }
         eprintln!("verification tiles: {checked_values} outputs bit-identical");
+        Ok(())
+    }
+
+    /// CPU model of the `mx_project` launch (native/mxfp8.cuh): for an output
+    /// row, the group whose input it reads and the K range of every split
+    /// partial. Two launches give an output row the same bits iff these agree
+    /// (same weights, same input bytes, same in-order `mx_sum`).
+    fn mx_row_plan(launch_rows: usize, groups: usize, full_rows: usize, cols: usize, row: usize) -> (usize, Vec<(usize, usize)>) {
+        let splits = mx_splits(full_rows, cols);
+        let kt = cols / 16;
+        let group = row / (launch_rows / groups);
+        (group, (0..splits).map(|z| (z * kt / splits, (z + 1) * kt / splits)).collect())
+    }
+
+    #[test]
+    fn mx_splits_mirrors_the_native_formula_and_full_rows_argument() {
+        let dense = include_str!("../native/dense.cu");
+        assert!(
+            dense.contains("static int mx_splits(int rows, int cols) {\n  return std::max(1, std::min(cols / 32, (512 * 64 + rows - 1) / rows));"),
+            "native mx_splits changed: update runtime::mx_splits"
+        );
+        // Both the launch and the scratch sizing take the split count from `full_rows`.
+        assert!(dense.contains("int splits=mx_splits(full_rows, cols);"));
+        assert!(dense.contains("(packed ? mx_splits(full_rows, cols) : 0)"));
+        assert_eq!(mx_splits(8192, 4096), 4); // wo_a, full matrix
+        assert_eq!(mx_splits(4096, 4096), 8); // wo_a half with full_rows = half (the old bug)
+        assert_eq!(mx_splits(32768, 1280), 1); // wq_b
+        assert_eq!(mx_splits(5120, 8192), 7); // wo_b
+        assert_eq!(mx_splits(2560, 8192), 13); // a wo_b half launched with its own row count
+        assert_eq!(mx_splits(1, 16), 1);
+    }
+
+    #[test]
+    fn grouped_half_launch_keeps_the_full_matrix_split_count() -> Result<()> {
+        // wo_a (8 groups of 1024 rows over 4096 columns) plus other grouped shapes.
+        for (rows, groups, cols) in [(8192usize, 8usize, 4096usize), (8192, 8, 1024), (4096, 4, 512), (1024, 2, 8192), (512, 8, 4096)] {
+            let launch = grouped_half_launch(rows, groups)?;
+            assert_eq!(
+                launch,
+                HalfLaunch { rows: (rows / 2) as i32, groups: (groups / 2) as i32, full_rows: rows as i32 }
+            );
+            let half = rows / 2;
+            assert_eq!(mx_splits(launch.full_rows as usize, cols), mx_splits(rows, cols));
+            // Every output row of either half has the same input group and the
+            // same split-K ranges as that row of the full matrix.
+            for row in 0..rows {
+                let (full_group, full_k) = mx_row_plan(rows, groups, rows, cols, row);
+                let (local, offset) = if row < half { (row, 0) } else { (row - half, groups / 2) };
+                let (half_group, half_k) = mx_row_plan(half, groups / 2, launch.full_rows as usize, cols, local);
+                assert_eq!((half_group + offset, &half_k), (full_group, &full_k), "rows {rows} groups {groups} row {row}");
+                // Row tiles of 64 never straddle the halves, so a row keeps
+                // its MMA lane position.
+                assert_eq!(local % 64, row % 64);
+            }
+        }
+        // The as-built launch (full_rows = half) changed the K partition for wo_a.
+        let (_, old) = mx_row_plan(4096, 4, 4096, 4096, 0);
+        let (_, full) = mx_row_plan(8192, 8, 8192, 4096, 0);
+        assert_eq!((old.len(), full.len()), (8, 4));
+        assert!(grouped_half_launch(8192, 7).is_err());
+        assert!(grouped_half_launch(8192, 1).is_err());
+        assert!(grouped_half_launch(96 * 8, 8).is_err());
+        Ok(())
+    }
+
+    /// Model-free identity test for decode tensor-parallel `wo_a`
+    /// (`DS4_DECODE_TP=1`, `Runtime::tp_grouped_halves`): the real 8,192 x
+    /// 4,096 shape in 8 groups, random E4M3 weights with spread block
+    /// scales, random FP32 inputs (not BF16-exact) and BF16-exact inputs.
+    /// The lower half (groups 0-3) runs on DS4_TEST_DEVICE and the upper half
+    /// (groups 4-7) on DS4_TEST_PEER (default: the same device), each launched
+    /// with `grouped_half_launch`; the concatenation must equal the full
+    /// matrix bit for bit at decode row counts 1..=16 (plus 32 and 64) with
+    /// `round_output` 0 and 1. Negative control: the as-built launch
+    /// (`full_rows` = half) must differ somewhere, or the test could not see
+    /// the bug it guards.
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs"]
+    fn cuda_tp_wo_a_halves_match_full_matrix() -> Result<()> {
+        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let peer: c_int = match std::env::var("DS4_TEST_PEER") {
+            Ok(v) => v.parse()?,
+            Err(_) => dev,
+        };
+        struct Ctx(*mut c_void);
+        impl Drop for Ctx {
+            fn drop(&mut self) {
+                unsafe { ds_dense_destroy(self.0) }
+            }
+        }
+        let make = |d: c_int| -> Result<Ctx> {
+            let mut c = ptr::null_mut();
+            checked(unsafe { ds_dense_create(d, &mut c) })?;
+            Ok(Ctx(c))
+        };
+        let home_ctx = make(dev)?;
+        let peer_ctx = if peer == dev { None } else { Some(make(peer)?) };
+        let peer_raw = peer_ctx.as_ref().map_or(home_ctx.0, |c| c.0);
+        let (rows, cols, groups) = (8192usize, 4096usize, 8usize);
+        let launch = grouped_half_launch(rows, groups)?;
+        let hrows = rows / 2;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let w: Vec<u8> = (0..rows * cols)
+            .map(|_| {
+                let b = next() as u8;
+                if b & 0x7f == 0x7f { b ^ 1 } else { b }
+            })
+            .collect();
+        let sc: Vec<u8> = (0..rows / 32 * cols / 32).map(|_| 112 + (next() % 24) as u8).collect();
+        let upload = |d: c_int, row0: usize, n: usize| -> Result<*mut c_void> {
+            let mut raw = ptr::null_mut();
+            checked(unsafe {
+                ds_upload(
+                    d,
+                    &mut raw,
+                    w[row0 * cols..].as_ptr().cast(),
+                    sc[(row0 / 32) * (cols / 32)..].as_ptr().cast(),
+                    n as c_int,
+                    cols as c_int,
+                    4,
+                )
+            })?;
+            Ok(raw)
+        };
+        let full = upload(dev, 0, rows)?;
+        let lower = upload(dev, 0, hrows)?;
+        let upper = upload(peer, hrows, hrows)?;
+        let batches: Vec<usize> = (1..=16).chain([32, 64]).collect();
+        let max_batch = *batches.iter().max().unwrap();
+        let n_in = max_batch * groups * cols;
+        let mut checked_values = 0usize;
+        let mut old_launch_differs = false;
+        for bf16_inputs in [false, true] {
+            let x: Vec<f32> = (0..n_in)
+                .map(|_| {
+                    let r = next();
+                    let m = (r % 20001) as f32 / 10000. - 1.;
+                    let v = m * 2f32.powi(((r >> 32) % 9) as i32 - 4);
+                    if bf16_inputs { half::bf16::from_f32(v).to_f32() } else { v }
+                })
+                .collect();
+            // The per-device inputs are the group halves, as `forward_group_tp`
+            // produces them: [batch, groups/2, cols] on each side.
+            let gc = groups / 2 * cols;
+            let split = |upper: bool| -> Vec<f32> {
+                x.chunks_exact(groups * cols).flat_map(|row| if upper { &row[gc..] } else { &row[..gc] }).copied().collect()
+            };
+            let (x_lo, x_hi) = (split(false), split(true));
+            let alloc = |d: c_int, host: Option<&[f32]>, n: usize| -> Result<*mut f32> {
+                let mut p = ptr::null_mut();
+                checked(unsafe { ds_alloc_f32(d, &mut p, n) })?;
+                if let Some(h) = host {
+                    checked(unsafe { ds_copy_f32(d, p, h.as_ptr(), h.len(), 0) })?;
+                }
+                Ok(p)
+            };
+            let xd = alloc(dev, Some(&x), n_in)?;
+            let xlo = alloc(dev, Some(&x_lo), x_lo.len())?;
+            let xhi = alloc(peer, Some(&x_hi), x_hi.len())?;
+            let yf = alloc(dev, None, max_batch * rows)?;
+            let ylo = alloc(dev, None, max_batch * hrows)?;
+            let yhi = alloc(peer, None, max_batch * hrows)?;
+            #[allow(clippy::too_many_arguments)]
+            let run = |d: c_int, ctx: *mut c_void, wp: *mut c_void, x: *const f32, y: *mut f32, n: usize, g: usize, full_rows: usize, batch: usize, round: c_int| -> Result<Vec<f32>> {
+                checked(unsafe {
+                    ds_project(ctx, wp, x, y, n as c_int, cols as c_int, batch as c_int, g as c_int, 4, round, 0, 1, full_rows as c_int)
+                })
+                .with_context(|| format!("rows {n} full_rows {full_rows} batch {batch}"))?;
+                let mut out = vec![0f32; batch * n];
+                checked(unsafe { ds_copy_f32(d, out.as_mut_ptr(), y, out.len(), 1) })?;
+                Ok(out)
+            };
+            for round in [0, 1] {
+                for &batch in &batches {
+                    let reference = run(dev, home_ctx.0, full, xd, yf, rows, groups, rows, batch, round)?;
+                    let lo = run(dev, home_ctx.0, lower, xlo, ylo, hrows, groups / 2, launch.full_rows as usize, batch, round)?;
+                    let hi = run(peer, peer_raw, upper, xhi, yhi, hrows, groups / 2, launch.full_rows as usize, batch, round)?;
+                    assert!(reference.iter().all(|v| v.is_finite()), "non-finite reference at batch {batch}");
+                    for t in 0..batch {
+                        for r in 0..rows {
+                            let got = if r < hrows { lo[t * hrows + r] } else { hi[t * hrows + r - hrows] };
+                            let want = reference[t * rows + r];
+                            assert_eq!(
+                                got.to_bits(),
+                                want.to_bits(),
+                                "bf16 inputs {bf16_inputs} round {round} batch {batch} token {t} row {r}: halves {got} full {want}"
+                            );
+                        }
+                    }
+                    checked_values += reference.len();
+                    if !old_launch_differs {
+                        let old = run(dev, home_ctx.0, lower, xlo, ylo, hrows, groups / 2, hrows, batch, round)?;
+                        old_launch_differs = (0..batch)
+                            .any(|t| (0..hrows).any(|r| old[t * hrows + r].to_bits() != reference[t * rows + r].to_bits()));
+                    }
+                }
+            }
+            unsafe {
+                for (d, p) in [(dev, xd), (dev, xlo), (peer, xhi), (dev, yf), (dev, ylo), (peer, yhi)] {
+                    ds_free(d, p.cast());
+                }
+            }
+        }
+        unsafe {
+            ds_free(dev, full);
+            ds_free(dev, lower);
+            ds_free(peer, upper);
+        }
+        assert!(old_launch_differs, "negative control: the full_rows = half launch matched the full matrix everywhere");
+        eprintln!("tp wo_a halves: {checked_values} outputs bit-identical (devices {dev}/{peer})");
         Ok(())
     }
 }
