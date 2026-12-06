@@ -86,9 +86,14 @@ item text calls it `DS4_INDEXER_WORKSPACE`; the branch's flag is `DS4_INDEX_CHUN
 `Model::step_batch` (`src/model.rs`), next to `DS4_RANK_DROP` and `DS4_POOL_TRIM`:
 
 1. Every prompt chunk sets `prompt_buffers_dirty` (`prefill_step`).
-2. At the start of a scheduler step, when `prompt_release::due(enabled, dirty, any admitted, unsuspended,
-   unfinished session is prefilling)` holds, `Model::release_prompt_buffers` calls
-   `Runtime::release_prompt_buffers(floor)` (`src/runtime.rs`).
+2. At the start of a scheduler step, when `prompt_release::due(idle_steps, streak, dirty, any admitted,
+   unsuspended, unfinished session is prefilling)` holds, `Model::release_prompt_buffers` calls
+   `Runtime::release_prompt_buffers(floor)` (`src/runtime.rs`). `DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS` (default 1,
+   added in review) requires that many consecutive steps without a prompt in flight, so back-to-back agent turns can
+   skip the free/regrow cycle (A/B arm).
+4. After a releasing pass, the next `prompt_release::COLLECT_STEPS` (64) steps call
+   `Runtime::collect_released_frees` (non-blocking `ds_free_collect` per device) until no deferred free is left
+   (added in review, see "Review 2026-12-06").
 3. The end of the boot warm-up does the same, because the warm-up prompt is two production chunks.
 
 `Runtime::release_prompt_buffers` frees, above `DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB` (default 128):
@@ -161,11 +166,15 @@ stricter one**:
 - **Short agent turns** (tails of 1–200 tokens): buffers stay below the floor, so a pass releases nothing and makes
   no CUDA call except the per-device FFI checks. The exception is the kernel scratch, which can cross 128 MiB on a
   wide tail; then it costs one `cudaMalloc` + one deferred free per turn.
+- **Typical agent turns (review correction).** A tool-result turn of more than ~2.2k new tokens already puts the
+  peer-link staging above 128 MiB (peer rows ≈ 3 × tokens, 20 KiB each), and the TP staging / LT scratch cross the
+  floor near 4k. So at C6 a release pass with buffers to free happens about once per turn, not only after long
+  prompts. See "Review 2026-12-06" for the estimate.
 
 ## Tests (CPU)
 
 `CUDA_VISIBLE_DEVICES= CARGO_TARGET_DIR=/tmp/ds4-r4-1c-target cargo test --release --locked --features
-recipe-prefill,flashinfer-prefill`: **237 passed, 66 ignored** (8 new).
+recipe-prefill,flashinfer-prefill`: **238 passed, 66 ignored** (9 new; 237 before the review).
 
 - `runtime::prompt_release::tests` (`src/prompt_release.rs`): flag and floor parsing, the refusal list, the
   scheduler decision (only with a dirty mark and no prefill in flight), and the floor (A1's 840,698,112-byte kernel
@@ -216,6 +225,45 @@ recipe-prefill,flashinfer-prefill`: **237 passed, 66 ignored** (8 new).
   `0`.
 - [ ] `gen_override.py` EXTRA lists both keys as bare keys; `override.yml` was regenerated, not hand-edited.
 
+## Review 2026-12-06 (adversarial, CPU only)
+
+Corrections and additions to the text above; the code changes are on this branch.
+
+- **Rank I/O is not a production holder.** Production runs `DS4_FULL_TAIL_ROWS=524288` (`production.env`, compose
+  template), so every prompt below 512k new tokens takes the full-slot path (`set_prompt_full_path`), and
+  `tp2::eligible` never runs the rank shards. `tp2::Workspace::io` is therefore never allocated in production; the
+  1.64 GiB in the inventory is the `DS4_FULL_TAIL_ROWS`=8192 default's figure. The expert-parallel peer link
+  (class 6, ~0.75 GiB per link at chunk 12288, one link per GPU) and the kernel scratch are the MoE holders. The
+  release log settles the per-class split.
+- **Deferred frees were not issued.** Under `DS4_FREE_ALL_DEVICES=1`, `ds_free` only queues the pointer behind its
+  all-stream event; `cudaFree` runs when a later `ds_free`/`ds_free_batch`/`ds_free_collect` on the same device
+  finds the event complete. Within one pass the earlier entries are collected by the later calls, but the last ones
+  per device stay queued until something unrelated frees on that device. Decode under arena v2 rarely does, so the
+  expert cache could not see those bytes (in practice a short `capacity()` reclaiming idle pool buffers would
+  usually collect them, at the cost of freeing those too). Fix: `collect_released_frees` on the following steps.
+- **Peer-link drains.** Each GPU's link drains both GPUs, so a pass with both links above the floor runs four
+  `cudaDeviceSynchronize`. At a step start the previous step has already read its sampled tokens back, so only
+  asynchronous tails (expert uploads on the stage streams, peer collects) are waited for; expected well under 1 ms
+  each, worst case the longest in-flight copy. The synchronous `cudaFree` of the peer buffers and the later
+  deferred `cudaFree`s are implicitly device-synchronizing as well.
+- **Floor vs wide verifications.** With `DS4_LOOKUP_K=128`, a C6 verification can be up to ~6 × 129 rows: the TP head
+  gather is then 774 × 129280 × 4 B = 400 MB and the resident kernel scratch several hundred MB, both above 128 MiB.
+  They are freed at the next pass and regrown by the next wide verification (one cycle per turn, not per step).
+  A 512 MiB floor arm keeps them.
+- **`cudaFree` is not legacy-stream-only.** Plain `cudaFree` synchronizes the device in practice; the dense growth
+  path is therefore not weaker than claimed. The release path is still at least as strict.
+
+### Thrash / stall estimate at C6 (six agents, computed, not measured)
+
+Per turn with > ~4k new tokens, both GPUs: one pass frees ~1–3 GiB per GPU (peer link, TP staging, LT scratch,
+kernel scratch); ~20 `ds_free` (~15 CUDA API calls each, < 1 ms host), 4 device drains (~0.1–2 ms with idle GPUs),
+synchronous peer-link `cudaFree`s (~1–2 ms), deferred `cudaFree`s on the next steps (~2–4 ms, device-synchronizing).
+The next turn's first chunk regrows them (~10–20 `cudaMalloc`, ~2–6 ms) and evicts the expert slots that grew into
+the space (cheap host work; the cost is the misses those slots no longer absorb). Total ≈ 5–15 ms of engine-thread
+time per turn, charged to one step of all six streams. At one turn every ~2–5 s across six agents that is ~0.1–0.7 %
+of wall time; at a C6 step of ~25–40 ms a single step stretches by up to ~40 %. Classified Minor; the idle-steps
+and floor arms below bound it.
+
 ## A/B plan (GPU, not run)
 
 Build an image from this branch (default off, so production behaviour is identical). The harness follows R4-1:
@@ -232,6 +280,10 @@ env -u SHELLOPTS bash $O/session.sh \
   "C2:abx,$C,$K"
 # second sample only if X1 is ambiguous (2-sample cap): "X2:abx,...DS4_PROMPT_BUFFER_RELEASE=1" then "C3"
 ```
+
+Review arms (only after X passes the gates, same C / X / C bracketing): `DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB=512`
+(keeps wide-verification and short-turn buffers) and `DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS=32` (~1 s at C6; skips
+back-to-back turns). Read `prompt_buffer_release.releasing_passes` per phase to see how often each arm cycles.
 
 Order C / X / C, with at most 2 samples per arm (the per-wave band is ±8 %).
 
