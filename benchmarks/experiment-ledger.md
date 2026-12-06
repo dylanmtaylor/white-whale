@@ -210,6 +210,18 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/e0-r68c-c1-20261205.md) · [Raw](results/agents/e0-r68c-c1-20261205/)
 
+**F2: `DS4_RESIDENT_NOWAIT=1` on r68c (2026-12-05, 23:42–23:44 PST).** TODO item 1, lever F2. **Blocked, not measured.** One boot-only check (X0: production.env + `DS4_RESIDENT_NOWAIT=1`, 600 W, fresh prefix tier, core dumps on) logged `decode arena v2: DS4_DECODE_ARENA=2 refused … DS4_RESIDENT_NOWAIT="1" is outside the audited decode path: the resident MoE skips its peer join`, and `/metrics` showed `decode_arena_v2.enabled: false`. A pure flag flip would have measured NOWAIT-without-arena against the arena, so the A/B/A was not run, and no code was changed.
+
+- **Second finding.** `forward_resident` takes the NOWAIT branch only when `DS4_MOE_STATS` is off (`!…metrics`, also `!gpu_dispatch_verify()` and no `DS4_EXPERT_STATS`). E1's N1 arm (r68b) ran with `DS4_MOE_STATS=1`, so it ran the waiting path: **E1's NOWAIT rejection is void.**
+- **Unblocking F2 needs:**
+  - an arena audit of `resident_nowait_layer`: the un-joined peer slices, the upper-bound kernels launched before the read-back, the fix-up's acquire/evict and transients, and the pooled peer collect;
+  - poison, foreign-thread, identity and Xid evidence;
+  - an allow-list change;
+  - an A/B/A with `DS4_MOE_STATS` unset in every arm.
+- **Checks.** Xid 17 → 17, no core. Production restored on `tp2-r68c-20261205` (healthy, smoke OK, arena v2 enabled).
+
+[Report](reports/f2-resident-nowait-20261205.md) · [Raw](results/agents/f2-20261205/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

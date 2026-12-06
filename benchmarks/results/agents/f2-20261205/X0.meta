@@ -1,0 +1,4 @@
+start 2026-12-05T23:42:05-08:00 label=X0 image=ds4-flash-rs:tp2-r68c-20261205 image_id=sha256:416cc1bb545b032580be75821683da292b2c5aa9358cecb9ec64837138f46b08 revision=9163b2be231a7dc4d48c799a1a4f60d316a85bac args=DS4_STEP_TIMING=1 DS4_MOE_STATS=1 DS4_RESIDENT_NOWAIT=1 xid_before=17
+serving 2026-12-05T23:43:31-08:00
+arena2_refused=1 xid_after=17 rc=0 end 2026-12-05T23:43:38-08:00
+restored 2026-12-05T23:43:38-08:00 prod=dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205 Up Less than a second (health: starting)
