@@ -90,7 +90,7 @@ The captures give the following (C6 404k):
 - **Key traffic drops r×.** The query prologue drops from ~790 blocks per row to ~188 (one resident CTA per SM).
 - **Launch shape:**
   - Rows are split into `ceil(rows / 8)` chunks, balanced, of at most 8 rows.
-  - When `width / 256` blocks would not cover the SMs, the rows are split further, but never below 2 rows per CTA.
+  - When `width / 256` blocks would not cover the SMs, the rows are split further, into chunks of about 2 rows (`ceil(rows / 2)` chunks at most). The chunks are balanced as `ceil(rows / chunks)` rows per CTA, so odd row counts (3, 5, ...) can leave a 1-row last chunk. That chunk runs the same arithmetic and is harmless.
   - `grid.x` is SMs × resident CTAs ÷ chunks, from `cudaOccupancyMaxActiveBlocksPerMultiprocessor`, cached per device. It is capped by the tile count.
 - **Resources (ptxas, sm_120f):** 96 registers, 0 spills, one barrier. Mode 2 uses 40 registers, 28.8 KB of static shared memory and 3 CTAs × 8 warps per SM. Mode 5 runs 1 CTA × 16 warps per SM, limited by registers and, at 7–8 rows, by shared memory.
 
@@ -130,7 +130,7 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
 - **Prompt paths and the TP2 peer prompt index** never see mode 5.
 - **Selection is unchanged.** Mode 5 ≥ 2, so `prompt_sampled_topk` (production sets `DS4_PREFILL_SAMPLED_TOPK=1`) takes the same sampled path as mode 2.
 - **FP8 query staging** is keyed on modes 3 and 4 only (`index_mode_fp8`, `matches!(mode, 3 | 4)`). Previously it was `mode ≥ 3`.
-- **First launch per device:** it runs `cudaDeviceGetAttribute`, `cudaFuncSetAttribute(MaxDynamicSharedMemorySize)` and the occupancy queries (the same pattern as `recipe_prefill.cu`). Production does not use decode graphs. Under `DS4_DECODE_GRAPH`, a rejected call invalidates the capture, and the segment then runs eagerly.
+- **First launch per device:** it runs `cudaDeviceGetAttribute`, `cudaFuncSetAttribute(MaxDynamicSharedMemorySize)` and the occupancy queries (the same pattern as `recipe_prefill.cu`). Production does not use decode graphs. These are not stream operations, but with `DS4_DECODE_GRAPH` the first mode-5 launch on each device must happen eagerly (warm-up decode, or any uncaptured step) before a capture records it. Otherwise a rejected call invalidates that capture and the segment runs eagerly. Combining mode 3 with decode graphs would need an explicit eager warm-up of this kernel per device.
 
 ## 3. Expected time (estimate, not measured)
 
@@ -158,7 +158,7 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
   - Layer 20 uses two calls (cap 5 rows), so its keys are read twice.
   - Raising the per-call cap for mode 5 would grow the selection workspace; that is a separate change.
 - **Register pressure.** 96 registers, no spills. An increase past 128 would force spills at 512 threads, so the ptxas line should be re-checked after any edit.
-- **Short scans.** Below 16,384 keys the kernel stays off by policy. Above that, when `width / 256` blocks would not cover the SMs, the native shape splits the rows into more CTA chunks (at least 2 rows each), so a 25k layer-20 call with 8 rows runs 2 chunks × 98 CTAs.
+- **Short scans.** Below 16,384 keys the kernel stays off by policy. Above that, when `width / 256` blocks would not cover the SMs, the native shape splits the rows into more CTA chunks (about 2 rows each; odd counts can leave a 1-row last chunk), so a 25k layer-20 call with 8 rows runs 2 chunks × 98 CTAs.
 - **Correctness.** The argument above rests on per-element MMA independence and on the lane mapping of the shuffle transpose. The ignored GPU test checks both on the real shapes before anything else runs.
 
 ## 5. Tests and build

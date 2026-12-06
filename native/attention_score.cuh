@@ -1,6 +1,3 @@
-#include <atomic>
-#include <mutex>
-
 // Blackwell's packed FP32 instructions round each half independently. Every
 // half follows score_keys' four FMAs, warp tree and ordered sum over heads.
 using ScorePair = unsigned long long;
