@@ -1,0 +1,10 @@
+G0-c1.sqlite
+ owner streams per range: {1: 3836}
+ owner inter-kernel gaps with peer idle too: n/step 1117  p50 0.26 us p90 1.98 us  sum 0.86 ms/step
+ owner gaps while peer busy: n/step 151  p50 21.89 us p90 39.33 us  sum 2.62 ms/step
+ launch-to-start (queue depth) owner kernels: p10 107.2 us p50 202.7 us p90 280.5 us; started <2us after launch API end: 0.5%
+G0-c6.sqlite
+ owner streams per range: {1: 3066}
+ owner inter-kernel gaps with peer idle too: n/step 2252  p50 0.26 us p90 0.99 us  sum 1.75 ms/step
+ owner gaps while peer busy: n/step 149  p50 44.03 us p90 76.19 us  sum 5.01 ms/step
+ launch-to-start (queue depth) owner kernels: p10 228.3 us p50 651.5 us p90 1039.0 us; started <2us after launch API end: 0.1%

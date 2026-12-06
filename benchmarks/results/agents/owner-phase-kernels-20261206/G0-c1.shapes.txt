@@ -1,0 +1,20 @@
+mx_project         owner grid(128, 1, 4) blk 128 n/step   39.5 p50    23.1 mean    23.3 ms/step  0.920 layers 40L
+mx_project         peer  grid(256, 1, 1) blk 128 n/step   39.5 p50    20.1 mean    20.1 ms/step  0.796 layers 40L
+mx_project         owner grid(256, 1, 1) blk 128 n/step   39.5 p50    20.0 mean    20.1 ms/step  0.795 layers 40L
+mx_project         owner grid(40, 1, 7) blk 128 n/step   39.5 p50    19.3 mean    19.3 ms/step  0.763 layers 40L
+mx_project         peer  grid(40, 1, 7) blk 128 n/step   39.5 p50    18.7 mean    18.8 ms/step  0.743 layers 40L
+fast_qk_g          owner grid(10, 4, 8) blk 256 n/step   31.3 p50    16.0 mean    16.0 ms/step  0.501 layers 40L
+fast_pv_g          owner grid(8, 4, 8) blk 256 n/step   32.9 p50    12.8 mean    12.4 ms/step  0.408 layers 40L
+normalize_rows     owner grid(8, 1, 1) blk 256 n/step   67.5 p50     3.0 mean     4.5 ms/step  0.302 layers 40L
+mx_project         owner grid(20, 1, 26) blk 128 n/step   39.5 p50     5.9 mean     5.9 ms/step  0.232 layers 40L
+fast_keys_g        owner grid(640, 8, 1) blk 256 n/step   31.3 p50     6.7 mean     6.6 ms/step  0.207 layers 40L
+score_mma_keys     owner grid(791, 8, 1) blk 256 n/step    1.5 p50   126.6 mean   126.6 ms/step  0.184 layers [2, 8, 14]
+transform_heads    owner grid(512, 1, 1) blk 128 n/step   65.9 p50     2.6 mean     2.2 ms/step  0.145 layers 40L
+score_mma_keys     owner grid(790, 8, 1) blk 256 n/step    1.0 p50   126.7 mean   126.7 ms/step  0.129 layers [2, 8, 14]
+mx_project         owner grid(8, 1, 64) blk 128 n/step   39.5 p50     3.0 mean     3.0 ms/step  0.121 layers 40L
+stable_dot         owner grid(512, 2, 5) blk 128 n/step    6.6 p50    12.3 mean    12.0 ms/step  0.079 layers [2, 8, 14, 20]
+finish_compact_top owner grid(8, 1, 1) blk 256 n/step    5.8 p50    12.6 mean    12.6 ms/step  0.073 layers [2, 6, 8, 14, 24, 28, 32, 36]
+transform_heads    owner grid(8, 1, 1) blk 128 n/step   34.6 p50     2.1 mean     2.0 ms/step  0.070 layers 40L
+score_mma_keys     owner grid(1581, 5, 1) blk 256 n/step    0.4 p50   165.3 mean   164.8 ms/step  0.066 layers [20]
+score_mma_keys     owner grid(1580, 5, 1) blk 256 n/step    0.4 p50   165.8 mean   165.5 ms/step  0.060 layers [20]
+score_mma_keys     owner grid(64, 8, 1) blk 256 n/step    3.3 p50    15.4 mean    15.4 ms/step  0.051 layers [2, 6, 24, 28, 32, 36]

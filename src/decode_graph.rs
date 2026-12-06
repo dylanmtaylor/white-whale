@@ -144,15 +144,25 @@ fn parse_buckets(spec: Option<&str>) -> Result<Vec<usize>> {
 /// weights across `DS4_VERIFY_MX_TILES` fragments from 32 rows, and with
 /// `DS4_DOT_TILE=1` the stable dot switches tiles at 12 and 32. Padding
 /// across a switch would change the kernel the real rows run through.
+/// `DS4_VERIFY_MX_TILES_UPTO=n` adds a switch at `n + 1` (one tile up to `n`
+/// rows); the 32-row switch is kept, which only forgoes some padding.
 fn tile_switches() -> &'static [usize] {
     static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        if std::env::var("DS4_DOT_TILE").as_deref() == Ok("1") {
-            vec![12, 32]
-        } else {
-            vec![32]
-        }
+        let upto = crate::runtime::verification_single_upto(std::env::var(
+            "DS4_VERIFY_MX_TILES_UPTO",
+        ))
+        .unwrap_or(0);
+        tile_switches_for(std::env::var("DS4_DOT_TILE").as_deref() == Ok("1"), upto)
     })
+}
+
+fn tile_switches_for(dot_tile: bool, verify_single_upto: usize) -> Vec<usize> {
+    let mut v = if dot_tile { vec![12, 32] } else { vec![32] };
+    if verify_single_upto >= 32 {
+        v.push(verify_single_upto + 1);
+    }
+    v
 }
 
 /// The graph row count for a step of `rows` rows: the smallest bucket that
@@ -1432,6 +1442,24 @@ mod tests {
         assert_eq!(bucket_for(7, &one, &s), Some(7));
         assert_eq!(bucket_for(33, &one, &s), Some(36));
         assert_eq!(bucket_for(7, &one, &[]), Some(36));
+    }
+
+    #[test]
+    fn verify_single_tile_limit_adds_its_own_switch() {
+        assert_eq!(tile_switches_for(false, 0), [32]);
+        assert_eq!(tile_switches_for(true, 0), [12, 32]);
+        // Below 32 rows the packed projections already run one tile.
+        assert_eq!(tile_switches_for(false, 16), [32]);
+        assert_eq!(tile_switches_for(false, 64), [32, 65]);
+        let b = parse_buckets(Some("32,48,64,72")).unwrap();
+        let s = tile_switches_for(false, 64);
+        assert_eq!(bucket_for(40, &b, &s), Some(48));
+        assert_eq!(bucket_for(64, &b, &s), Some(64));
+        // 65..72 would pad across nothing new; 60 must not pad to 72.
+        assert_eq!(bucket_for(66, &b, &s), Some(72));
+        assert_eq!(bucket_for(60, &b, &s), Some(64));
+        let b2 = parse_buckets(Some("60,70")).unwrap();
+        assert_eq!(bucket_for(62, &b2, &s), Some(62));
     }
 
     #[test]
