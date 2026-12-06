@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r68c-20261205}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r68d-20261206}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -129,6 +129,9 @@ services:
       # six-stream 404k coding +11 % (2/2 brackets), 25k C6 +6 %, 400k essays +12 to +13 %, needles 5/5, outputs identical.
       DS4_DECODE_ARENA: "${DS4_DECODE_ARENA:-2}"
       DS4_DECODE_ARENA_MIB: "${DS4_DECODE_ARENA_MIB:-128}"
+      # R3-4a (2026-12-06): drafter width 9 in steps with one verifying session (DS4_SPEC_K=7 otherwise);
+      # C1 404k +3.2 %, C6 404k and 25k C6 at the controls, outputs identical.
+      DS4_SPEC_K_SOLO: "${DS4_SPEC_K_SOLO:-9}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

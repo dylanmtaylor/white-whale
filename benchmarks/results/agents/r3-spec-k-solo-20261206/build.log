@@ -1,0 +1,14 @@
+== build 2026-12-06T09:55:59-08:00 5b07edeb9ff6f4432c45283a27b79879fa5e6b25
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 9 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 50.30s
+build_rc=0
+== test 2026-12-06T09:56:50-08:00
+test attention::tests::cuda_flash_pair_error_drains_submitted_owner_and_peer_work ... ignored, requires two CUDA devices
+test attention::tests::only_state_continuity_and_session_memory_errors_are_request_local ... ok
+test moe::tests::plain_scratch_oom_retries_on_clean_exhaustion_but_preserves_eviction_errors ... ok
+test runtime::scratch_epoch::tests::sparse_progress_and_errors_do_not_publish ... ok
+test runtime::tests::scratch_oom_preserves_singleton_retirement_error_and_transfers_ownership_once ... ok
+test swap::tests::full_store_leaves_target_on_device_and_snapshot_errors_return_the_reservation ... ok
+test result: ok. 229 passed; 0 failed; 66 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test_done 2026-12-06T09:57:03-08:00

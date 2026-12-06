@@ -1,0 +1,10 @@
+2026-12-06T09:57:17-08:00 run start xid=17 arms=all
+2026-12-06T09:57:17-08:00 begin A1 abx WT=/tmp/ds4-spec-k DS4_IMAGE=ds4-flash-rs:tp2-r68d-spec-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T10:07:53-08:00 end A1 rc=0 prime_wall_s=214.057390303 | A1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1787646 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T10:07:53-08:00 begin X9 abx WT=/tmp/ds4-spec-k DS4_IMAGE=ds4-flash-rs:tp2-r68d-spec-20261206 DS4_STEP_TIMING=1 DS4_SPEC_K_SOLO=9 check=--off --arena2
+2026-12-06T10:18:20-08:00 end X9 rc=0 prime_wall_s=214.574891914 | X9: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1747498 grows=6 fallbacks=134 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T10:18:20-08:00 begin A2 abx WT=/tmp/ds4-spec-k DS4_IMAGE=ds4-flash-rs:tp2-r68d-spec-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T10:28:57-08:00 end A2 rc=0 prime_wall_s=216.470939801 | A2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1783910 grows=6 fallbacks=100 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T10:28:57-08:00 restoring production
+2026-12-06T10:28:57-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T10:28:57-08:00 run done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
