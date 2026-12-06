@@ -2599,6 +2599,7 @@ impl Runtime {
                     batch,
                     !self.verification,
                     mx_tiles,
+                    !self.target_prefill,
                 )
                 .with_context(|| format!("parallel project {name}"))?;
             return Ok(out);
