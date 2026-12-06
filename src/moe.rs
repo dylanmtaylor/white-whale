@@ -646,7 +646,12 @@ impl PressureSteps for DevicePressure<'_> {
     fn trim_index(&mut self) -> Result<usize> {
         let released = reclaim_once(&mut self.idle_pool, |pool| {
             let mut idle = pool.lock().unwrap_or_else(|p| p.into_inner());
-            idle.peer_index.as_mut().map_or(Ok(0), |index| index.trim_idle())
+            let mut released = idle.peer_index.as_mut().map_or(Ok(0), |index| index.trim_idle())?;
+            // An idle context-parallel index link (its peer buffers live here).
+            if let Some(link) = idle.cp_index.take() {
+                released += link.peer_bytes();
+            }
+            Ok(released)
         })?;
         if released != 0 {
             eprintln!("scratch recovery device={} peer_index_released_bytes={released}", self.cache.device);

@@ -732,7 +732,8 @@ impl Pool {
             }
             if reclaimed < bytes {
                 if let Some(link) = self.cp_index.take() {
-                    reclaimed += link.bytes();
+                    // The link lives in its peer's pool: count this device's bytes.
+                    reclaimed += link.peer_bytes();
                     drop(link);
                 }
             }

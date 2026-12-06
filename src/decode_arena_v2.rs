@@ -120,6 +120,12 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     ("DS4_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
     ("DS4_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
     ("DS4_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
+    // docs/context-parallel-attention-2026-12-05.md (c): the peer reads owner
+    // arena buffers (index queries, weights, descriptors) only between the
+    // link's begin and end, and the owner's legacy stream waits on end before
+    // the selection returns; the peer writes only link-owned buffers.
+    // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
+    ("DS4_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -915,6 +921,29 @@ mod tests {
             assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
         }
         assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
+    }
+
+    #[test]
+    fn cp_index_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        for value in ["0", "1"] {
+            let mut flags = production.to_vec();
+            flags.push(("DS4_CP_INDEX", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_CP_INDEX={value}");
+            // The poison run that validates the audit keeps the arena on too.
+            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            assert_eq!(effective(c, env(&flags)), (c, None));
+        }
+        for value in ["2", "yes", "true"] {
+            let (off, reason) = effective(c, env(&[("DS4_CP_INDEX", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_CP_INDEX")), "{value}");
+        }
     }
 
     #[test]
