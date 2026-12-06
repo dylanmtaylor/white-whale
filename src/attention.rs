@@ -2895,6 +2895,9 @@ pub(crate) fn graph_body(
                 None,
                 Some(&mut toks),
                 Some(unsafe { head.packed.add(start * DIM / 2) }),
+                // The graph body runs eagerly (outside capture); with
+                // DS4_CP_INDEX=1 each span takes the batch-of-one exchange.
+                None,
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
