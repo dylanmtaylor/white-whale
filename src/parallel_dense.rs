@@ -214,6 +214,26 @@ impl Staging {
         drop(old);
         Ok(())
     }
+
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free a buffer above `floor` bytes; the
+    /// next projection regrows it. Same free as growth's (`Drop`: `ds_free`,
+    /// fenced against every stream of both GPUs under `DS4_FREE_ALL_DEVICES=1`).
+    fn release_above(&mut self, floor: usize) -> usize {
+        self.release_with(floor, |device, ptr| unsafe { ds_free(device, ptr.cast()) })
+    }
+
+    fn release_with(&mut self, floor: usize, free: impl FnOnce(i32, *mut f32)) -> usize {
+        let bytes = self.capacity * size_of::<f32>();
+        if self.ptr.is_null() || !crate::runtime::prompt_release::above(bytes, floor) {
+            return 0;
+        }
+        // A decode graph may have captured the address (as in `grow_with`).
+        STAGING_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ptr = std::mem::replace(&mut self.ptr, ptr::null_mut());
+        self.capacity = 0;
+        free(self.device, ptr);
+        bytes
+    }
 }
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -260,6 +280,24 @@ impl Link {
             peer_wire: Staging::new(peer),
             packed_wire: std::env::var_os("DS4_TP_DENSE_BF16_WIRE").is_some_and(|v| v == "1"),
         })
+    }
+}
+impl Link {
+    fn release_above(&mut self, floor: usize) -> usize {
+        [
+            &mut self.home_input,
+            &mut self.home_receive,
+            &mut self.peer_receive,
+            &mut self.peer_result,
+            &mut self.home_parts,
+            &mut self.peer_input,
+            &mut self.peer_parts,
+            &mut self.home_wire,
+            &mut self.peer_wire,
+        ]
+        .into_iter()
+        .map(|s| s.release_above(floor))
+        .sum()
     }
 }
 impl Drop for Link {
@@ -355,6 +393,12 @@ impl ParallelDense {
 }
 
 impl ParallelDense {
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free both links' staging buffers above
+    /// `floor` bytes (prompt-sized; decode needs a few MiB). Returns bytes.
+    pub(super) fn release_above(&mut self, floor: usize) -> usize {
+        self.0.iter_mut().map(|l| l.release_above(floor)).sum()
+    }
+
     fn link(&mut self, w: &Matrix) -> Result<&mut Link> {
         self.0
             .iter_mut()
@@ -550,6 +594,35 @@ mod tests {
                 assert_eq!((staging.ptr, staging.capacity), (old_ptr, LEN / 2));
             }
         }
+    }
+
+    #[test]
+    fn prompt_release_frees_only_buffers_above_the_floor_and_moves_the_epoch() {
+        use std::mem::ManuallyDrop;
+        let mut sentinel = 0f32;
+        let floor = 128 << 20;
+        // A 12288-row wq_b gather (12288 x 32768 f32), as after a mixed prompt step.
+        let big = 12288 * 32768;
+        let mut staging = ManuallyDrop::new(Staging { device: 1, ptr: &mut sentinel, capacity: big });
+        let before = staging_epoch();
+        let mut freed = Vec::new();
+        assert_eq!(staging.release_with(floor, |d, p| freed.push((d, p))), big * 4);
+        assert_eq!(freed, vec![(1, &mut sentinel as *mut f32)]);
+        assert!(staging.ptr.is_null() && staging.capacity == 0);
+        assert!(staging_epoch() > before, "captured graphs must see the move");
+        // Released again: nothing left to free.
+        assert_eq!(staging.release_with(floor, |_, _| panic!("double free")), 0);
+        // Decode-sized (a 60-row head gather: 60 x 129280 f32 = 31 MB) stays.
+        let mut small = ManuallyDrop::new(Staging { device: 0, ptr: &mut sentinel, capacity: 60 * 129_280 });
+        assert_eq!(small.release_with(floor, |_, _| panic!("decode buffer freed")), 0);
+        assert_eq!((small.ptr, small.capacity), (&mut sentinel as *mut f32, 60 * 129_280));
+        // The freed buffer regrows on the next projection like a fresh one.
+        let mut regrown = 0f32;
+        staging.grow_with(512 * 32768, |d, len| {
+            assert_eq!((d, len), (1, 512 * 32768));
+            Ok(&mut regrown)
+        }).unwrap();
+        assert_eq!((staging.ptr, staging.capacity), (&mut regrown as *mut f32, 512 * 32768));
     }
 
     #[allow(clippy::too_many_arguments)]

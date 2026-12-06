@@ -1951,6 +1951,52 @@ extern "C" void ds_moe_peer_free(PeerEvents *p) {
     delete p;
 }
 
+// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the link's grow-only buffers
+// that hold more than `floor` bytes (a full-slot prompt chunk sizes the peer
+// staging at its routed rows x 5120 floats). Same rule as their growth
+// (`grow_peer_buffer`): earlier layers may still read them on either GPU's
+// compute or transfer stream, so both devices are drained before the frees.
+// Ownership leaves the link before each cudaFree, so an error never frees twice.
+// The next `ds_moe_peer_prepare` of a released kind reallocates (no drain: the
+// pointer is null). Call only with no link use open (between scheduler steps).
+extern "C" int ds_moe_peer_release(PeerEvents *p, size_t floor, size_t *released) {
+    if (!released) return int(cudaErrorInvalidValue);
+    *released = 0;
+    if (!p) return 0;
+    auto big = [floor](const void *ptr, size_t count, size_t element) {
+        return ptr && count * element > floor;
+    };
+    if (!big(p->staging, p->capacity, sizeof(float)) && !big(p->routes, p->routes_capacity, sizeof(float)) &&
+        !big(p->x_early, p->x_early_capacity, 1) && !big(p->peer_meta, p->peer_meta_capacity, sizeof(int)) &&
+        !big(p->primary_meta, p->primary_meta_capacity, sizeof(int)))
+        return 0;
+    int old;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(p->primary)); CHECK(cudaDeviceSynchronize());
+    CHECK(cudaSetDevice(p->peer)); CHECK(cudaDeviceSynchronize());
+    auto release = [&](int device, auto *&ptr, size_t &capacity, size_t element) -> int {
+        if (!big(ptr, capacity, element)) return 0;
+        void *owned = ptr;
+        const size_t bytes = capacity * element;
+        ptr = nullptr;
+        capacity = 0;
+        *released += bytes;
+        CHECK(cudaSetDevice(device));
+        CHECK(cudaFree(owned));
+        return 0;
+    };
+    if (big(p->x_early, p->x_early_capacity, 1)) {
+        p->x_early_src = nullptr;  // no early copy survives its buffer
+        p->x_early_bytes = 0;
+    }
+    if (int rc = release(p->peer, p->staging, p->capacity, sizeof(float))) return rc;
+    if (int rc = release(p->peer, p->routes, p->routes_capacity, sizeof(float))) return rc;
+    if (int rc = release(p->peer, p->x_early, p->x_early_capacity, 1)) return rc;
+    if (int rc = release(p->peer, p->peer_meta, p->peer_meta_capacity, sizeof(int))) return rc;
+    return release(p->primary, p->primary_meta, p->primary_meta_capacity, sizeof(int));
+}
+
 // kind matches Rust PeerStorage. Preparing never copies or dispatches; the
 // early-input marker belongs to the consuming transfer, including on OOM.
 extern "C" int ds_moe_peer_prepare(PeerEvents *p, int kind, const void *half, size_t count,
