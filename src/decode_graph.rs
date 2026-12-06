@@ -51,6 +51,8 @@ extern "C" {
     fn ds_dg_zero(dst: *mut c_void, bytes: usize) -> i32;
     fn ds_dg_scratch_epoch() -> u64;
     fn ds_copy_f32(device: i32, dst: *mut f32, src: *const f32, n: usize, to_host: i32) -> i32;
+    fn ds_dg_streams_capturing(device: i32, peer: i32) -> i32;
+    fn ds_dg_inject_legacy_noop() -> i32;
 }
 
 fn cuda(code: i32, what: &str) -> Result<()> {
@@ -205,9 +207,15 @@ pub(crate) enum Reason {
     /// has fewer descriptors than the bucket; the tail ran eagerly over the
     /// real descriptors (exactly `forward_group`'s launch).
     SpanError,
+    /// An eager run of a segment inside its region failed (warm-up, stale,
+    /// graph limit, disabled key, or the run after a failed recording). The
+    /// segment's in-place inputs (`h`, `mix`) were restored from their
+    /// snapshot and the layer's eager fallback ran (the original attention or
+    /// FFN entry over pooled buffers).
+    RegionFailed,
 }
 
-const REASONS: usize = 11;
+const REASONS: usize = 12;
 
 impl Reason {
     const ALL: [Reason; REASONS] = [
@@ -222,6 +230,7 @@ impl Reason {
         Reason::InputMismatch,
         Reason::NodeMismatch,
         Reason::SpanError,
+        Reason::RegionFailed,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -236,6 +245,7 @@ impl Reason {
             Reason::InputMismatch => "input_mismatch",
             Reason::NodeMismatch => "node_mismatch",
             Reason::SpanError => "span_error",
+            Reason::RegionFailed => "region_failed",
         }
     }
 }
@@ -274,6 +284,31 @@ static VERIFIED: AtomicU64 = AtomicU64::new(0);
 static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 static TABLE_UPLOADS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: [AtomicU64; REASONS] = [const { AtomicU64::new(0) }; REASONS];
+static DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set when a stream was left in capture mode after a recording: no segment
+/// is recorded or replayed again in this process (every planned step then
+/// runs its segments eagerly, counted `capture_disabled`).
+fn disabled() -> bool {
+    DISABLED.load(Relaxed)
+}
+
+/// `DS4_DECODE_GRAPH_INJECT_FAIL=1` (GPU smoke test of the fallback): the first
+/// head recording of the process launches an empty kernel on the legacy stream
+/// after `wq_b` (the tensor-parallel fork has joined the peer). With strict
+/// recording that invalidates the capture; the head runs eagerly
+/// (`capture_failed` = 1) and the stream check after the recording runs on a
+/// failed multi-device capture.
+pub(crate) fn inject_fail_point() -> Result<()> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let on = *ON.get_or_init(|| std::env::var("DS4_DECODE_GRAPH_INJECT_FAIL").as_deref() == Ok("1"));
+    if !on || !capturing() || DONE.swap(true, Relaxed) {
+        return Ok(());
+    }
+    eprintln!("decode graph: DS4_DECODE_GRAPH_INJECT_FAIL launching on the legacy stream inside a recording");
+    cuda(unsafe { ds_dg_inject_legacy_noop() }, "injected legacy-stream launch")
+}
 
 /// Counted per layer segment (40 per decode step with `=1`; with `=2` the
 /// step-level reasons count 40 per step and the others count per segment).
@@ -285,6 +320,9 @@ pub(crate) fn fallback(reason: Reason) {
 pub(crate) struct Stats {
     /// `DS4_DECODE_GRAPH` mode (1 or 2).
     mode: u8,
+    /// A stream was left capturing after a recording: graphs are off for the
+    /// rest of the process.
+    disabled: bool,
     /// Segments replayed from a captured graph (all kinds).
     graph_replays: u64,
     /// Graphs recorded (including recaptures after `stale`), all kinds.
@@ -325,6 +363,7 @@ pub(crate) fn stats() -> Option<Stats> {
     };
     Some(Stats {
         mode: mode(),
+        disabled: disabled(),
         graph_replays: REPLAYS.iter().map(|c| c.load(Relaxed)).sum(),
         graph_captures: CAPTURES.iter().map(|c| c.load(Relaxed)).sum(),
         replays_by_segment: by(&REPLAYS),
@@ -428,9 +467,10 @@ fn table_words() -> usize {
 }
 
 /// Fixed per-device storage, sized for the largest bucket and held for the
-/// process. `=1`: `[h | mix | y | scratch]` (about 6 MiB per device at 36
-/// rows). `=2`: `[h | mix | x | freqs | table | dummy | head | tail]` (about
-/// 16.7 MiB per device at 36 rows, see `arena_layout`).
+/// process. `=1`: `[h | mix | y | scratch | h' | mix']` (about 9 MiB per
+/// device at 36 rows). `=2`: `[h | mix | x | freqs | table | dummy | head |
+/// tail | h' | mix']` (about 19.6 MiB per device at 36 rows, see
+/// `arena_layout`); `h'`/`mix'` are the snapshots for eager in-region runs.
 struct Arena {
     _storage: Dev,
     h: *mut f32,
@@ -447,17 +487,22 @@ struct Arena {
     head_len: usize,
     tail: *mut f32,
     tail_len: usize,
+    /// Snapshots of `h` and `mix` taken before an eager in-region run of a
+    /// segment that updates them in place (restored if that run fails).
+    h_saved: *mut f32,
+    mix_saved: *mut f32,
     rows: usize,
 }
 
 /// Region sizes (elements, each a multiple of `ALIGN`) in storage order:
-/// h, mix, y, scratch, x, freqs, table, dummy, head, tail.
-fn arena_layout(rows: usize, mode: u8) -> [usize; 10] {
+/// h, mix, y, scratch, x, freqs, table, dummy, head, tail, h snapshot, mix
+/// snapshot.
+fn arena_layout(rows: usize, mode: u8) -> [usize; 12] {
     let align = |n: usize| n.next_multiple_of(ALIGN);
     let h = align(rows * STREAMS * DIM);
     let mix = align(rows * CONTROLS);
     if mode != 2 {
-        return [h, mix, align(rows * DIM), rows * SCRATCH_PER_ROW + 16 * ALIGN, 0, 0, 0, 0, 0, 0];
+        return [h, mix, align(rows * DIM), rows * SCRATCH_PER_ROW + 16 * ALIGN, 0, 0, 0, 0, 0, 0, h, mix];
     }
     use crate::attention::{GRAPH_DUMMY_ROW, GRAPH_FREQ_ROW};
     [
@@ -471,6 +516,8 @@ fn arena_layout(rows: usize, mode: u8) -> [usize; 10] {
         align(GRAPH_DUMMY_ROW),
         align(region_elements(rows, head_rows())),
         align(region_elements(rows, &tail_rows())),
+        h,
+        mix,
     ]
 }
 
@@ -613,6 +660,8 @@ fn arena<'a>(rt: &'a mut Runtime, device: i32) -> Result<&'a Arena> {
             head_len: layout[8],
             tail: some(9),
             tail_len: layout[9],
+            h_saved: some(10),
+            mix_saved: some(11),
             rows,
             _storage: storage,
         };
@@ -764,6 +813,16 @@ fn record(
     let mut exec = std::ptr::null_mut();
     let mut nodes = 0;
     let ended = unsafe { ds_dg_capture_end(recorded.is_ok().into(), &mut exec, &mut nodes) };
+    // Every stream that could have joined (recording and side streams of
+    // both devices, the tensor-parallel transfer streams) must have left
+    // capture mode, or later eager work on it would be captured or fail.
+    if unsafe { ds_dg_streams_capturing(device, peer.unwrap_or(-1)) } != 0
+        && !DISABLED.swap(true, Relaxed)
+    {
+        eprintln!(
+            "decode graph: a stream is still capturing after the recording of layer {layer} bucket {bucket} segment {kind:?} (status {ended}); DS4_DECODE_GRAPH disabled for this process"
+        );
+    }
     // Pool returns deferred while recording (none are expected: the segment
     // only touches the arena).
     crate::runtime::release_capture_drops();
@@ -830,11 +889,34 @@ fn expected_nodes(rt: &mut Runtime, key: Key, nodes: usize) -> usize {
         .or_insert(nodes)
 }
 
+/// An eager in-region run, after `before_eager` (snapshots).
+fn eager_run(
+    rt: &mut Runtime,
+    region: Region,
+    run: &mut Run<'_>,
+    before_eager: &mut dyn FnMut(&mut Runtime) -> Result<()>,
+) -> Result<Vec<usize>> {
+    before_eager(rt)?;
+    run_region(rt, region, run)
+}
+
+/// Save (`save`) or restore `bucket` rows of the arena's `h` and `mix`.
+fn snapshot(rt: &Runtime, device: i32, bucket: usize, save: bool) -> Result<()> {
+    let a = &rt.decode_graphs.arenas[&device];
+    let (h, mix, hs, ms) = (a.h, a.mix, a.h_saved, a.mix_saved);
+    let (dh, sh, dm, sm) = if save { (hs, h, ms, mix) } else { (h, hs, mix, ms) };
+    unsafe {
+        cuda(ds_dg_copy(dh.cast(), sh.cast(), bucket * STREAMS * DIM * 4), "h snapshot")?;
+        cuda(ds_dg_copy(dm.cast(), sm.cast(), bucket * CONTROLS * 4), "mix snapshot")
+    }
+}
+
 /// Replay `key`'s graph, or run the segment eagerly (warm-up, recapture,
 /// fallback) and advance its state machine. `region` is the fixed region the
 /// segment allocates from; `peer` the second device of a multi-device
 /// segment; `attn_work` the tail's workspace (fingerprinted). Returns the
-/// segment's outputs (absolute pointers).
+/// segment's outputs (absolute pointers), or `None` when an eager run of the
+/// segment failed (`region_failed`: the caller runs its own eager fallback).
 fn cached(
     rt: &mut Runtime,
     key: Key,
@@ -842,7 +924,8 @@ fn cached(
     peer: Option<i32>,
     attn_work: usize,
     run: &mut Run<'_>,
-) -> Result<Vec<*mut f32>> {
+    before_eager: &mut dyn FnMut(&mut Runtime) -> Result<()>,
+) -> Result<Option<Vec<*mut f32>>> {
     let device = rt.device;
     let (_, layer, bucket, _, kind) = key;
     let k = kind.index();
@@ -850,7 +933,12 @@ fn cached(
     // it holds an executable graph.
     let current = fingerprint(rt, device, kind, attn_work)?;
     let slot = rt.decode_graphs.graphs.remove(&key);
-    let (outputs, slot) = match (action(slot.as_ref(), &current, GRAPHS.load(Relaxed), graph_limit()), slot) {
+    let decided = if disabled() {
+        Action::Disabled
+    } else {
+        action(slot.as_ref(), &current, GRAPHS.load(Relaxed), graph_limit())
+    };
+    let (outputs, slot) = match (decided, slot) {
         (Action::Replay, Some(Slot::Ready { exec, fingerprint, outputs })) => {
             if let Err(e) = cuda(launch(exec, peer), "graph launch") {
                 unsafe { ds_dg_destroy(device, exec) };
@@ -858,7 +946,7 @@ fn cached(
                 return Err(e);
             }
             REPLAYS[k].fetch_add(1, Relaxed);
-            (outputs.clone(), Slot::Ready { exec, fingerprint, outputs })
+            (Ok(outputs.clone()), Slot::Ready { exec, fingerprint, outputs })
         }
         (Action::Stale, Some(Slot::Ready { exec, .. })) => {
             // Destroying synchronizes the device's legacy stream (a replay of
@@ -866,11 +954,11 @@ fn cached(
             unsafe { ds_dg_destroy(device, exec) };
             GRAPHS.fetch_sub(1, Relaxed);
             fallback(Reason::Stale);
-            (run_region(rt, region, run)?, Slot::Warm { failures: 0 })
+            (eager_run(rt, region, run, before_eager), Slot::Warm { failures: 0 })
         }
         (Action::Limit, Some(Slot::Warm { failures })) => {
             fallback(Reason::GraphLimit);
-            (run_region(rt, region, run)?, Slot::Warm { failures })
+            (eager_run(rt, region, run, before_eager), Slot::Warm { failures })
         }
         (Action::Record, Some(Slot::Warm { failures })) => match record(rt, key, region, peer, run) {
             Ok((outputs, exec, nodes)) => {
@@ -900,7 +988,7 @@ fn cached(
                         }
                         CAPTURES[k].fetch_add(1, Relaxed);
                         GRAPHS.fetch_add(1, Relaxed);
-                        (outputs.clone(), Slot::Ready { exec, fingerprint: after, outputs })
+                        (Ok(outputs.clone()), Slot::Ready { exec, fingerprint: after, outputs })
                     }
                     Some(reason) => {
                         if reason == Reason::NodeMismatch {
@@ -909,23 +997,29 @@ fn cached(
                             );
                         }
                         fallback(reason);
-                        (run_region(rt, region, run)?, after_recording(reason, failures))
+                        (eager_run(rt, region, run, before_eager), after_recording(reason, failures))
                     }
                 }
             }
             Err(e) => {
                 report_capture_failure(layer, bucket, kind, e);
                 fallback(Reason::CaptureFailed);
-                (run_region(rt, region, run)?, after_recording(Reason::CaptureFailed, failures))
+                (eager_run(rt, region, run, before_eager), after_recording(Reason::CaptureFailed, failures))
             }
         },
-        (Action::Disabled, _) => {
+        (Action::Disabled, slot) => {
+            // A key that gave up, or `=2` disabled for the process (a stream
+            // left capturing): never replay or record again.
+            if let Some(Slot::Ready { exec, .. }) = slot {
+                unsafe { ds_dg_destroy(device, exec) };
+                GRAPHS.fetch_sub(1, Relaxed);
+            }
             fallback(Reason::CaptureDisabled);
-            (run_region(rt, region, run)?, Slot::Eager)
+            (eager_run(rt, region, run, before_eager), Slot::Eager)
         }
         (Action::Warmup, _) => {
             fallback(Reason::Warmup);
-            (run_region(rt, region, run)?, Slot::Warm { failures: 0 })
+            (eager_run(rt, region, run, before_eager), Slot::Warm { failures: 0 })
         }
         // `action` derives the variant from the slot it was given.
         (_, slot) => {
@@ -936,7 +1030,17 @@ fn cached(
         }
     };
     rt.decode_graphs.graphs.insert(key, slot);
-    Ok(outputs.into_iter().map(|o| region.base.wrapping_add(o)).collect())
+    match outputs {
+        Ok(outputs) => Ok(Some(outputs.into_iter().map(|o| region.base.wrapping_add(o)).collect())),
+        Err(e) => {
+            fallback(Reason::RegionFailed);
+            static N: AtomicU64 = AtomicU64::new(0);
+            if N.fetch_add(1, Relaxed) < 20 {
+                eprintln!("decode graph segment ran eagerly and failed: layer {layer} bucket {bucket} segment {kind:?}: {e:#}; running the eager fallback");
+            }
+            Ok(None)
+        }
+    }
 }
 
 /// What `cached` does with a key, from its slot alone.
@@ -1064,13 +1168,30 @@ pub(crate) fn ffn_entry(
         base: scratch,
         len: scratch_len,
     };
-    let out = cached(rt, key, region, None, 0, &mut |rt| {
-        let mut h = rt.borrow_dev(device, ah, bucket * STREAMS * DIM);
-        let mut mix = rt.borrow_dev(device, am, bucket * CONTROLS);
-        let y = rt.borrow_dev(device, arena_y, bucket * DIM);
-        Ok(crate::moe::graph_ffn_segment(rt, layer, &mut h, &y, &mut mix, bucket)?.to_vec())
-    })?;
-    Ok(publish_entry(rt, layer, rows, bucket, &out))
+    let out = cached(
+        rt,
+        key,
+        region,
+        None,
+        0,
+        &mut |rt| {
+            let mut h = rt.borrow_dev(device, ah, bucket * STREAMS * DIM);
+            let mut mix = rt.borrow_dev(device, am, bucket * CONTROLS);
+            let y = rt.borrow_dev(device, arena_y, bucket * DIM);
+            Ok(crate::moe::graph_ffn_segment(rt, layer, &mut h, &y, &mut mix, bucket)?.to_vec())
+        },
+        &mut |rt| snapshot(rt, device, bucket, true),
+    )?;
+    match out {
+        Some(out) => Ok(publish_entry(rt, layer, rows, bucket, &out)),
+        None => {
+            // The segment expands h and mixes in place: undo, then the
+            // original eager entry from the attention output copy.
+            snapshot(rt, device, bucket, false)?;
+            let y = rt.borrow_dev(device, arena_y, rows * DIM);
+            eager_entry(rt, layer, h, y, mix, rows)
+        }
+    }
 }
 
 /// Upload this step's rotary tables (plain and compressed base) into the
@@ -1130,13 +1251,8 @@ pub(crate) fn layer(
     });
     let arena = arena.filter(|a| fits && bucket <= a.10 && rt.decode_graphs.step.is_some());
     let Some((ah, am, ax, freqs, table, dummy, head, head_len, tail, tail_len, arena_rows)) = arena else {
-        // The original eager layer: attention then the FFN entry.
         fallback(Reason::InputMismatch);
-        let y = attention::forward_group(rt, layer, x, spans)?;
-        if spans.iter().all(|s| s.error.is_some()) {
-            return Ok(None);
-        }
-        return eager_entry(rt, layer, h, y, mix, rows).map(Some);
+        return eager_layer(rt, layer, spans, x, h, mix, rows);
     };
     step_tables(rt, device, arena_rows, freqs)?;
     cuda(
@@ -1150,8 +1266,9 @@ pub(crate) fn layer(
     };
     let verification = rt.verification;
     let peer = rt.tensor_parallel().then(|| rt.peer_device());
-    // Head: projections, norms, rotations, window packing.
-    let out = cached(
+    // Head: projections, norms, rotations, window packing. It updates nothing
+    // in place, so a failed eager run falls back to the whole eager layer.
+    let Some(out) = cached(
         rt,
         (device, layer, bucket, verification, Kind::Head),
         Region { base: head, len: head_len },
@@ -1162,7 +1279,11 @@ pub(crate) fn layer(
             let g = attention::graph_head(rt, layer, &x, bucket, freqs)?;
             Ok(vec![g.qr, g.q, g.kv, g.packed, g.o])
         },
-    )?;
+        &mut |_| Ok(()),
+    )?
+    else {
+        return eager_layer(rt, layer, spans, x, h, mix, rows);
+    };
     let g = attention::GraphHead {
         qr: out[0],
         q: out[1],
@@ -1203,17 +1324,57 @@ pub(crate) fn layer(
             peer,
             body.work_data,
             &mut tail_run,
+            &mut |rt| snapshot(rt, device, bucket, true),
         )?
     } else {
         // Fewer descriptors than rows (a failed session): the same tail,
         // eagerly, over the real descriptors.
         fallback(Reason::SpanError);
-        run_region(rt, region, &mut tail_run)?
-            .into_iter()
-            .map(|o| tail.wrapping_add(o))
-            .collect()
+        snapshot(rt, device, bucket, true)?;
+        match run_region(rt, region, &mut tail_run) {
+            Ok(out) => Some(out.into_iter().map(|o| tail.wrapping_add(o)).collect()),
+            Err(e) => {
+                fallback(Reason::RegionFailed);
+                eprintln!("decode graph eager tail failed at layer {layer}: {e:#}; running the eager fallback");
+                None
+            }
+        }
     };
-    Ok(Some(publish_entry(rt, layer, rows, bucket, &out)))
+    if let Some(out) = out {
+        return Ok(Some(publish_entry(rt, layer, rows, bucket, &out)));
+    }
+    // The tail failed after the body: undo its in-place expand, then the same
+    // attention tail over pooled buffers (the grouped attention rewrites `o`
+    // before rotating it, the window writes repeat the same rows) and the
+    // original FFN entry.
+    snapshot(rt, device, bucket, false)?;
+    let y = attention::graph_tail(rt, layer, bucket, table, arena_rows, toks, pairs, cols, work, o, freqs)?;
+    let y = if bucket == rows { y } else { rt.slice(&y, 0, rows * DIM)? };
+    eager_entry(rt, layer, h, y, mix, rows).map(Some)
+}
+
+/// The original eager layer: `forward_group` (in the attention arena class
+/// and phase range, as `forward_layers` runs it) and the eager FFN entry.
+#[allow(clippy::too_many_arguments)]
+fn eager_layer(
+    rt: &mut Runtime,
+    layer: usize,
+    spans: &mut [crate::attention::Span<'_>],
+    x: &Dev,
+    h: &mut Dev,
+    mix: &mut Dev,
+    rows: usize,
+) -> Result<Option<Dev>> {
+    let y = {
+        let _r = crate::runtime::phase::range(c"attention");
+        rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Attention, |rt| {
+            crate::attention::forward_group(rt, layer, x, spans)
+        })?
+    };
+    if spans.iter().all(|s| s.error.is_some()) {
+        return Ok(None);
+    }
+    eager_entry(rt, layer, h, y, mix, rows).map(Some)
 }
 
 fn report_capture_failure(layer: usize, bucket: usize, kind: Kind, error: anyhow::Error) {
@@ -1302,7 +1463,8 @@ mod tests {
         assert_eq!(SEGMENT_TRANSIENTS.iter().sum::<usize>(), 15_269);
         assert!(SEGMENT_TRANSIENTS.iter().sum::<usize>() <= SCRATCH_PER_ROW);
         assert!(segment_elements(rows) <= layout[3]);
-        assert!(layout[4..].iter().all(|&n| n == 0));
+        assert!(layout[4..10].iter().all(|&n| n == 0));
+        assert_eq!((layout[10], layout[11]), (layout[0], layout[1]), "h/mix snapshots");
         let mut cursor = Cursor {
             device: 0,
             base: std::ptr::null_mut::<f32>().wrapping_add(ALIGN),
@@ -1315,7 +1477,7 @@ mod tests {
         assert!(cursor.offset <= segment_elements(rows));
         assert!(cursor.take(1, 1).is_err());
         let total: usize = layout.iter().sum();
-        assert!(total * 4 < 7 << 20, "arena {} bytes", total * 4);
+        assert!(total * 4 < 10 << 20, "arena {} bytes", total * 4);
     }
 
     /// Every bucket's head and tail allocations fit their regions in
@@ -1327,6 +1489,7 @@ mod tests {
         let layout = arena_layout(rows, 2);
         assert_eq!(layout[2], 0, "no =1 attention-output copy region");
         assert_eq!(layout[3], 0, "no =1 scratch region");
+        assert_eq!((layout[10], layout[11]), (layout[0], layout[1]), "h/mix snapshots");
         assert!(layout.iter().all(|n| n % ALIGN == 0));
         for bucket in parse_buckets(None).unwrap() {
             for (len, per_row) in [(layout[8], head_rows().to_vec()), (layout[9], tail_rows())] {
@@ -1424,6 +1587,13 @@ mod tests {
         }
         assert!(matches!(after_recording(Reason::NodeMismatch, 0), Slot::Eager));
         assert!(matches!(after_recording(Reason::Stale, 2), Slot::Warm { failures: 2 }));
+    }
+
+    #[test]
+    fn inject_point_is_inert_outside_a_recording() {
+        assert!(!capturing());
+        assert!(inject_fail_point().is_ok());
+        assert!(!disabled());
     }
 
     #[test]

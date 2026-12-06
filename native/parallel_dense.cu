@@ -6,6 +6,9 @@
 #include <cuda_bf16.h>
 #include <new>
 #include <cstdlib>
+#include <mutex>
+#include <vector>
+#include <algorithm>
 
 struct Context;
 extern "C" int ds_project(Context *ctx, const void *w, const float *x, float *y,
@@ -84,6 +87,10 @@ __global__ void interleave(const float *parts, float *out, int half, int element
 }
 } // namespace
 
+// Live links, for the decode-graph check that no transfer stream was left in
+// capture mode (`ds_tp_transfer_capturing`).
+std::mutex &links_mutex() { static std::mutex m; return m; }
+std::vector<Link *> &live_links() { static std::vector<Link *> v; return v; }
 extern "C" int ds_tp_new(int owner, int peer, void **output) {
   auto *l = new (std::nothrow) Link;
   if (!l) return cudaErrorMemoryAllocation;
@@ -95,11 +102,20 @@ extern "C" int ds_tp_new(int owner, int peer, void **output) {
   if (e == cudaSuccess) e = cudaEventCreateWithFlags(&l->output_ready, cudaEventDisableTiming);
   if (e != cudaSuccess) { delete l; cudaSetDevice(owner); return e; }
   *output = l;
+  {
+    std::lock_guard<std::mutex> lock(links_mutex());
+    live_links().push_back(l);
+  }
   return cudaSetDevice(owner);
 }
 extern "C" void ds_tp_destroy(Link *l) {
   int current;
   if (cudaGetDevice(&current) != cudaSuccess) return;
+  {
+    std::lock_guard<std::mutex> lock(links_mutex());
+    auto &v = live_links();
+    v.erase(std::remove(v.begin(), v.end(), l), v.end());
+  }
   delete l;
   cudaSetDevice(current);
 }
@@ -400,6 +416,28 @@ extern "C" int ds_tp_project_halves(Link *l, Context *home_ctx, Context *peer_ct
 }
 
 extern "C" int ds_dg_capturing();
+extern "C" cudaStream_t ds_dg_side_stream(int device);
+// 1 when any live link's (registered) transfer stream is in capture mode.
+// Decode-graph recordings never fork them (they use the recording thread's
+// unregistered side streams), so this is a post-capture sanity check.
+extern "C" int ds_tp_transfer_capturing() {
+  int current = -1;
+  cudaGetDevice(&current);
+  int any = 0;
+  std::lock_guard<std::mutex> lock(links_mutex());
+  for (Link *l : live_links()) {
+    for (Fence *f : {&l->owner, &l->peer}) {
+      if (!f->transfer) continue;
+      cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
+      cudaSetDevice(f->device);
+      if (cudaStreamIsCapturing(f->transfer, &status) != cudaSuccess ||
+          status != cudaStreamCaptureStatusNone)
+        any = 1;
+    }
+  }
+  if (current >= 0) cudaSetDevice(current);
+  return any;
+}
 // Inside a decode-graph recording (native/decode_graph.cu) the decode
 // projection's cross-device copies are recorded as UVA memcpy nodes; outside
 // one they are the usual peer copies (same bytes either way).
@@ -418,6 +456,16 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
   const int home = l->owner.device, peer = l->peer.device, half = rows / 2;
   const size_t x_bytes = size_t(batch) * cols * sizeof(float);
   const int n = batch * half;
+  // Inside a decode-graph recording the copies run on the recording
+  // thread's unregistered side streams: the registered transfer streams take
+  // part in the allocator's all-stream fences (`join_readers`), which another
+  // thread could issue while they would be capturing.
+  cudaStream_t owner_tx = l->owner.transfer, peer_tx = l->peer.transfer;
+  if (ds_dg_capturing()) {
+    owner_tx = ds_dg_side_stream(home);
+    peer_tx = ds_dg_side_stream(peer);
+    if (!owner_tx || !peer_tx) return int(cudaErrorStreamCaptureUnsupported);
+  }
   auto enqueue = [&]() -> int {
     TRY(cudaSetDevice(home));
     const bool packed = home_wire != nullptr;
@@ -428,12 +476,12 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
     }
     TRY(cudaEventRecord(l->owner.done, ds_stream()));
     TRY(cudaSetDevice(peer));
-    TRY(cudaStreamWaitEvent(l->peer.transfer, l->owner.done));
+    TRY(cudaStreamWaitEvent(peer_tx, l->owner.done));
     if (packed)
-      TRY(tp_peer_copy(peer_wire,peer,home_wire,home,x_bytes/2,l->peer.transfer));
+      TRY(tp_peer_copy(peer_wire,peer,home_wire,home,x_bytes/2,peer_tx));
     else
-      TRY(tp_peer_copy(x_peer,peer,x,home,x_bytes,l->peer.transfer));
-    TRY(cudaEventRecord(l->input_ready, l->peer.transfer));
+      TRY(tp_peer_copy(x_peer,peer,x,home,x_bytes,peer_tx));
+    TRY(cudaEventRecord(l->input_ready, peer_tx));
     TRY(cudaStreamWaitEvent(ds_stream(), l->input_ready));
     if (packed) {
       unpack_bf16<<<(x_bytes/4+255)/256, 256, 0, ds_stream()>>>(peer_wire,x_peer,x_bytes/4);
@@ -448,12 +496,12 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
     TRY(cudaEventRecord(l->peer.done, ds_stream()));
 
     TRY(cudaSetDevice(home));
-    TRY(cudaStreamWaitEvent(l->owner.transfer, l->peer.done));
+    TRY(cudaStreamWaitEvent(owner_tx, l->peer.done));
     if (packed_output)
-      TRY(tp_peer_copy(parts_home+n,home,peer_wire,peer,size_t(n)*2,l->owner.transfer));
+      TRY(tp_peer_copy(parts_home+n,home,peer_wire,peer,size_t(n)*2,owner_tx));
     else
-      TRY(tp_peer_copy(parts_home+n,home,out_peer,peer,size_t(n)*4,l->owner.transfer));
-    TRY(cudaEventRecord(l->output_ready, l->owner.transfer));
+      TRY(tp_peer_copy(parts_home+n,home,out_peer,peer,size_t(n)*4,owner_tx));
+    TRY(cudaEventRecord(l->output_ready, owner_tx));
     if (ds_project(home_ctx, w_home, x, parts_home, half, cols, batch, 1,
                    mode, round_output, prefill, mx_tiles, rows)) return -1;
     TRY(cudaStreamWaitEvent(ds_stream(), l->output_ready));

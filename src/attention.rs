@@ -2709,6 +2709,7 @@ pub(crate) fn graph_head(
         "normalizing attention query projection",
     )?;
     let mut q = project(rt, &prefix, "wq_b", &qr, bucket, HEADS * DIM, 1)?;
+    crate::decode_graph::inject_fail_point()?;
     let mut kv = project(rt, &prefix, "wkv", x, bucket, DIM, 1)?;
     let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
     cuda_ok(

@@ -34,6 +34,9 @@ extern "C" unsigned long long ds_dense_scratch_epoch();
 namespace {
 struct CaptureState {
     cudaStream_t stream[16] = {};
+    // Unregistered non-blocking side streams that stand in for the
+    // tensor-parallel transfer streams while recording (`ds_dg_side_stream`).
+    cudaStream_t side[16] = {};
     int device = -1;
     int peer = -1;
 };
@@ -63,7 +66,9 @@ bool capture_error(cudaError_t e) {
     }
 }
 
-// The recording stream of `device` for this thread (created on first use).
+// The recording stream and the side stream of `device` for this thread
+// (created on first use, before any capture begins; the current device must
+// be `device`).
 cudaError_t capture_stream(int device, cudaStream_t *out) {
     cudaStream_t &stream = capture_state.stream[device];
     if (!stream) {
@@ -73,9 +78,18 @@ cudaError_t capture_stream(int device, cudaStream_t *out) {
             return rc;
         }
     }
+    cudaStream_t &side = capture_state.side[device];
+    if (!side) {
+        auto rc = cudaStreamCreateWithFlags(&side, cudaStreamNonBlocking);
+        if (rc != cudaSuccess) {
+            side = nullptr;
+            return rc;
+        }
+    }
     *out = stream;
     return cudaSuccess;
 }
+__global__ void inject_noop() {}
 } // namespace
 
 // Begin recording on `device` for this thread. On success every
@@ -148,6 +162,47 @@ extern "C" int ds_dg_capture_end(int instantiate, void **exec, size_t *nodes) {
 
 // Whether this thread is recording (diagnostics and guards).
 extern "C" int ds_dg_capturing() { return capture_state.device >= 0 ? 1 : 0; }
+
+// While recording: this thread's side stream for the recording device or its
+// peer (the tensor-parallel projection forks its copies onto these instead of
+// the registered transfer streams). nullptr otherwise.
+extern "C" cudaStream_t ds_dg_side_stream(int device) {
+    if (capture_state.device < 0 || device < 0 || device >= 16) return nullptr;
+    if (device != capture_state.device && device != capture_state.peer) return nullptr;
+    return capture_state.side[device];
+}
+
+extern "C" int ds_tp_transfer_capturing();
+// After a recording ended (successfully or not): 1 if any stream that could
+// have joined it is still in capture mode (this thread's recording and side
+// streams of `device` and `peer`, every tensor-parallel transfer stream).
+// Eager work on such a stream would be captured or fail.
+extern "C" int ds_dg_streams_capturing(int device, int peer) {
+    int current = -1;
+    cudaGetDevice(&current);
+    int any = 0;
+    for (int d : {device, peer}) {
+        if (d < 0 || d >= 16) continue;
+        cudaSetDevice(d);
+        for (cudaStream_t s : {capture_state.stream[d], capture_state.side[d]}) {
+            if (!s) continue;
+            cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
+            if (cudaStreamIsCapturing(s, &status) != cudaSuccess || status != cudaStreamCaptureStatusNone)
+                any = 1;
+        }
+    }
+    if (current >= 0) cudaSetDevice(current);
+    return any || ds_tp_transfer_capturing();
+}
+
+// `DS4_DECODE_GRAPH_INJECT_FAIL=1` (smoke test of the fallback): an empty
+// kernel on the legacy stream of the current device. Inside a strict
+// recording this fails with cudaErrorStreamCaptureImplicit and invalidates
+// the capture; the segment then runs eagerly (`capture_failed`).
+extern "C" int ds_dg_inject_legacy_noop() {
+    inject_noop<<<1, 1, 0, cudaStreamLegacy>>>();
+    return int(cudaGetLastError());
+}
 
 // Replay into the current device's legacy stream (`ds_stream()` outside a
 // capture), behind every eager launch already queued there.

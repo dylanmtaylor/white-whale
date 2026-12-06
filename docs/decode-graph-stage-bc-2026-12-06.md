@@ -37,7 +37,7 @@ Summary:
   parity. Device-side geometry for them exceeds the ~300-line bound (§2.4), so `=2` captures everything up to
   and after them. §8 lists exactly what remains.
 - **Expected value (§7, an estimate, not measured).**
-  - C1 404k: 2–7 ms per step (26.7 → about 20–25 ms).
+  - C1 404k: 2–6 ms per step (26.7 → about 21–25 ms), gated by one `=0` nsys measurement (§7).
   - C6 404k: 0–3 ms of ~71 ms. That step is GPU-paced: the host already waits 33.9 ms per step in `res_wait`.
     C6 steps above 36 rows fall back to eager.
 
@@ -102,7 +102,9 @@ the same function (`attend` → `forward_dev`, `src/batch.rs:73`).
 | L22 | `expand_prepare(attn)` for the next layer | `src/batch.rs:991` | ~4 | C (routing-free given L21) | eager (stage D boundary) |
 
 Owner-device ops per non-index layer from L5 to L20: about 73 eager (27 head, 46 attention tail + FFN entry). Under
-`=2` they become 12: one D2D, two graph launches each with a 4-call two-device fence (§5), and one table upload.
+`=2` they become ≈ 25 runtime calls: the `x` D2D, two `ds_dg_launch_peer` calls (each ≈ 10 runtime calls plus 4
+`ds_stream()` device lookups: event record/wait on both legacy streams, three `cudaSetDevice`, the launch) and the
+table upload (≈ 3: device set, pinned-ring slot wait/record, async copy).
 Index and compressor layers keep their body (L11–L12) eager.
 
 ### 1.3 What varies per step and where it goes
@@ -228,7 +230,9 @@ layers are host-free between the two graphs, apart from the table upload.
   | head region | 67,584 per row: `qr` 1280, `q` 32768, `kv` 512, `o` 32768, `packed` 256 |
   | tail region | 28,581 per row: `wo_a` 8192, `wo_b` 5120, FFN-entry transients 15,269 |
 
-  That is **16.7 MiB per device** (head region 9.3 MiB, tail region 3.9 MiB), held permanently (≈ 1.3 expert slots per GPU). A unit test checks the
+  plus `h`/`mix` snapshots (R·4·5120 + R·24, used only before an eager in-region run of a segment that updates
+  them in place, §4). That is **19.6 MiB per device** (head region 9.3 MiB, tail region 3.9 MiB, snapshots 2.8 MiB),
+  held permanently (≈ 1.5 expert slots per GPU). A unit test checks the
   region sizes against every bucket.
 - **Segments bump-allocate from their region** (`Runtime::graph_cursor`), so a replay sees the capture's
   addresses.
@@ -281,9 +285,23 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
 - **Recording.**
   - `ds_dg_capture_begin_peer(device, peer)` points this thread's `ds_stream()` for *both* devices at private
     streams. Only the owner's stream begins capture.
-  - The peer's transfer stream and the peer stream join the recording through `ds_tp_project`'s own event waits
-    (fork), and are joined back by the owner waiting on the peer's done/output events.
+  - The projection's copies do **not** use the Link's transfer streams while recording: those are registered with
+    the allocator's lifetime tracker, whose all-stream fence (`join_readers`, `native/pool_lifetime.cuh`) records an
+    event on every registered stream and would be illegal on a capturing stream if another thread freed memory.
+    `ds_tp_project` takes this thread's two **unregistered side streams** instead (`ds_dg_side_stream`, created
+    with the private streams before the capture begins). The side streams and the peer stream join the recording
+    through the projection's own event waits (fork), and are joined back by the owner waiting on the peer's
+    done/output events.
   - An unjoined stream fails `EndCapture` (`cudaErrorStreamCaptureUnjoined`), and the segment runs eagerly.
+  - After every recording, successful or not, `ds_dg_streams_capturing` checks `cudaStreamIsCapturing` on both
+    private streams, both side streams and every live TP transfer stream. If any is still capturing, `=2` is
+    disabled for the process (logged; `/metrics` `disabled: true`; every later segment runs eagerly as
+    `capture_disabled`, and held graphs are destroyed), because eager work on such a stream would be captured or
+    fail.
+  - `DS4_DECODE_GRAPH_INJECT_FAIL=1` (smoke test): the first head recording launches an empty kernel on the legacy
+    stream right after `wq_b`, once the peer has joined. With strict recording this invalidates a multi-device
+    capture, so the failed-capture path, the eager rerun and the stream check run once (`capture_failed` = 1,
+    `disabled` must stay false).
   - Inside a recording, the TP projection's `cudaMemcpyPeerAsync` calls become `cudaMemcpyAsync(…, Default)` (UVA
     memcpy nodes, same bytes; `tp_peer_copy`). Outside a recording they are unchanged.
 - **Replay: `ds_dg_launch_peer`.**
@@ -292,8 +310,9 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   - After the launch, the peer's legacy stream waits for an event recorded behind the replay on the owner. The
     replay's last owner node joins all its peer nodes.
 
-  So the replay is ordered exactly like the eager projection's use of both legacy streams. Cost: 4 extra API calls
-  per graph.
+  So the replay is ordered exactly like the eager projection's use of both legacy streams. Cost per replay ≈ 10
+  runtime calls (two records, two waits, three device switches, the launch, the device query) plus 4 `ds_stream()`
+  device lookups.
 - **Risk.** Multi-device graphs from stream capture are new in this repository; the MoE-group graphs were
   single-device. If instantiation or launch is rejected on this driver, every head/tail counts `capture_failed` and
   runs eagerly (correct, no gain). The fallback design is to split each segment at its TP projection into
@@ -317,8 +336,13 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   same assumption as stage A; prompt threads are scoped and joined before decode). Use
   `DS4_DECODE_GRAPH_STRICT=0` if that changes.
 - **Node-count check.** `=1` keeps stage A's single count. `=2` keeps one count per (segment kind, verification,
-  bucket); every layer's recording must match it (`node_mismatch` disables the key). `/metrics` reports the first
-  count per kind.
+  bucket), **not per layer**: the first layer recorded for a (kind, verification, bucket) sets the reference and
+  every other layer's recording must match it (`node_mismatch` disables that key). This assumes every backbone layer
+  records the same kernel sequence for a segment, which holds for the production weights (same shapes, the TP split
+  on every `wq_b`/`wo_b`). A layer whose segment legitimately differs (another projection mode, a non-TP matrix,
+  tail `cols` other than the reference layer's, e.g. layers 0–1 at 128 against 640) would be disabled as a false
+  mismatch and run eagerly; then key the reference by layer as well (or by `cols` for the tail). `/metrics` reports
+  the first count per kind.
 - **Deadlock guard (from stage A).**
   - The private streams are unregistered, so no lifetime mutex is held while Rust runs.
   - The thread-local `capturing()` flag makes pool allocation, weight upload, memory reservation (including TP
@@ -328,12 +352,19 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
 - **Fallbacks.**
   - Step-level: `ineligible` and `rows_over_max` count 40 per step.
   - Per segment: `warmup`, `stale`, `graph_limit`, `capture_failed`, `capture_disabled`, `node_mismatch`.
-  - Per layer: `input_mismatch` (arena missing or inputs elsewhere: the original `forward_group` + eager FFN entry
-    run) and **`span_error`** (new: a session failed, so the table has fewer descriptors than the bucket and the
-    same tail runs eagerly over the real descriptors, exactly `forward_group`'s launch).
+  - Per layer: `input_mismatch` (arena missing or inputs elsewhere: the original `forward_group`, in the attention
+    arena class and phase range as `forward_layers` runs it, + eager FFN entry) and **`span_error`** (new: a session
+    failed, so the table has fewer descriptors than the bucket and the same tail runs eagerly over the real
+    descriptors, exactly `forward_group`'s launch).
+  - **`region_failed`**: an eager in-region run failed (warm-up, stale, graph limit, disabled key, or the run after
+    a failed recording). It no longer fails the step. Head: nothing was updated in place, so the original eager
+    layer runs. Tail and `=1` FFN entry: `h`/`mix` are snapshotted before every eager in-region run (never before a
+    replay) and restored. Then the attention tail runs over pooled buffers (the grouped attention rewrites `o` before
+    rotating it; the window writes repeat the same rows) followed by the original FFN entry, without a graph entry
+    (the MoE recomputes the router). A genuine CUDA fault fails again in the fallback and propagates as before.
   - A single-session step keeps `forward_dev`'s semantics: a session error fails the call.
 - **`/metrics` `decode_graph`** (present only when the flag is 1 or 2):
-  - `mode`;
+  - `mode`, `disabled`;
   - `graph_replays` / `graph_captures` with `replays_by_segment` / `captures_by_segment` (`ffn`, `head`, `tail`);
   - `graphs` and `graph_nodes` / `nodes_by_segment`;
   - `real_rows` / `padded_rows`;
@@ -373,7 +404,7 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
 
 ## 6. Memory
 
-- **Fixed arena:** 16.7 MiB per device at R = 36 (unit-tested bound: 16–22 MiB). It grows linearly with the largest
+- **Fixed arena:** 19.6 MiB per device at R = 36 (unit-tested bound: 16–22 MiB). It grows linearly with the largest
   bucket, ~0.5 MiB per row.
 - **Executable graphs:** unmeasured. Sample free VRAM in the validation (harness `vram_sampler`) against the flag-off
   arm.
@@ -381,25 +412,31 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
 
 ## 7. Expected value (estimate, not a measurement)
 
-**Launch economics, per non-index layer on the owner** (§1.2):
+**Launch economics, per layer on the owner** (§1.2; corrected after review):
 
 - ~73 eager API calls (head ~27, attention tail + FFN entry ~46), plus ~15 Rust helper calls (`format!`, map
   lookups);
-- become 12 calls: `x` D2D, 2 graph launches, 8 fence calls, 1 table upload;
-- saving ~60 calls × 2.5–4 µs plus ~20–40 µs of Rust ≈ **0.17–0.28 ms of host time per layer**.
-
-That matches the ~0.2 ms per layer gap the E0 report attributes to launch/host latency. Index/compressor layers
-(12 of 40) save the head and tail part but keep their ~16–40 body calls per session.
+- become ≈ 25 runtime calls on a body-free layer: `x` D2D, two `ds_dg_launch_peer` (≈ 10 runtime calls + 4 device
+  lookups each), table upload (≈ 3);
+- saving ~48 calls × 2.5–4 µs plus ~20–40 µs of Rust ≈ **0.14–0.23 ms of host time per layer**. Index and
+  compressor layers (12 of 40) save about the same on their head and tail but keep their ~16–40 body calls per
+  session.
 
 **GPU-side inter-kernel gaps** shrink by about 1 µs per kernel for ~50 graph kernels per layer: ≈ 2 ms per step.
 
-**C1 404k: 2–7 ms per step (26.7 → about 20–25 ms, +8 to +30 % tok/s).**
+**C1 404k: 2–6 ms per step (26.7 → about 21–25 ms, +8 to +27 % tok/s).**
 
-- Low end: the step is GPU-paced and only the inter-kernel gaps go.
+- Low end (≈ 2 ms): the step is GPU-paced and only the inter-kernel gaps go.
 - High end: the host is on the critical path from the read-back to the next router. The host does acquisition,
-  launches the experts, then issues the next layer's attention while the small 7-row MoE runs.
-- The C1 step has never been profiled, so where it sits in this range is unknown. Measuring it is the first GPU
-  item (§9).
+  launches the experts, then issues the next layer's attention while the small 7-row MoE runs. Saving 0.14–0.23 ms
+  on each of 40 layers bounds it at 5.6–9 ms; ≈ 6 ms is the realistic ceiling because part of that host time
+  overlaps GPU work already.
+- **Gating measurement (before any A/B).** One `nsys` capture of `=0` at C1 404k (production image, `DS4_NVTX=1`,
+  `nsys-light.yml`, the E0 runner) analysed with `benchmarks/harness/analysis/nsys_wait_split.py` and
+  `nsys_range_api.py`. Per step, measure `res_wait` and the **both-GPUs-idle time inside the `attention` and
+  expand ranges** (host issuing the layer's attention/dense launches while neither GPU runs). That idle is what
+  `=2` can remove. If it is below ~2 ms per step, the low end applies and the A/B is not worth its GPU time until
+  stage B2 and C1-index exist. If it is ~5 ms or more, the high end is in reach.
 
 **C6 404k: 0–3 ms of ~71 ms (0–4 %).** The host already waits 33.9 ms per step in `res_wait`, because the owner
 GPU's attention/indexer phase (`attn_q` 15.7 ms inside the wait) paces the step. Host time saved before a wait
@@ -437,7 +474,8 @@ flag-on arm. Watch Xids (stop on any new Xid or fatal line, release-trace rules)
      hash sets must match as well as the A1/A2 controls match.
    - Check `/metrics` `decode_graph`:
      - `replays_by_segment.head` and `.tail` ≫ captures;
-     - `capture_failed = 0`, `node_mismatch = 0`, `input_mismatch = 0`, `span_error = 0`;
+     - `capture_failed = 0`, `node_mismatch = 0`, `input_mismatch = 0`, `span_error = 0`, `region_failed = 0`,
+       `disabled: false`;
      - `stale` near 0 after warm-up.
    - **`capture_failed` on every head/tail means multi-device graphs are rejected:** record the CUDA error from the
      log and switch to the split design (§3).
@@ -445,19 +483,22 @@ flag-on arm. Watch Xids (stop on any new Xid or fatal line, release-trace rules)
      arm.
    - Repeat C1/C6 once with `DS4_DECODE_GRAPH_VERIFY=1` (not timed): `routes_verified > 0`,
      `routes_mismatched = 0`.
+   - Once, a short C1 smoke with `DS4_DECODE_GRAPH_INJECT_FAIL=1`: the log shows the injected launch and one
+     `decode graph capture failed … segment Head`; `/metrics` shows `capture_failed = 1`, `disabled: false`,
+     `region_failed = 0`; hashes equal the `=0` arm; later heads replay normally.
 2. **A/B/A at C1 404k and C6 404k** (coding fixture, `tools/long_decode.py --histories … --clients 1|6 --output 768
    --rounds 2`), `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, with A1 `=0` / B `=2` / A2 `=0`.
    - **Primary metric: step ms.** C1 has no `DS4_STEP_TIMING` line (it counts ≥ 2 sessions), so use the wave decode
      span / `batch_steps` delta as in the E0 report.
    - Secondary: tok/s, hashes against A1, prime seconds (prefill is ineligible and must not move).
-   - If GPU time allows, one `nsys` C1 capture of B and A (`DS4_NVTX=1`) tells where C1 sits in the §7 range
-     (`res_wait`, both-idle time).
+   - Run the §7 gating measurement (`=0` nsys at C1 404k) before this A/B; with `=2`, one more capture shows how
+     much of that idle time went.
 3. **25k C6** (`decode.sh`, `CLIENTS=6 WAVES=2`), B against A: must hold within noise. Record the
    `rows_over_max` share.
 4. **Poison run with arena v2** (`DS4_DECODE_ARENA_POISON=1 DS4_DECODE_GRAPH=2`, C1 + C6, one wave each): zero poison
    findings, `arena_v2_fallbacks` and `survivors` unchanged against the control.
 5. **Needles** (`quality.sh dg2-quality DS4_DECODE_GRAPH=2`, 100k/400k).
-6. **VRAM**: free-VRAM minima of B against A (graph memory + 2 × 16.7 MiB), and fills per token ≤ 1.05× control.
+6. **VRAM**: free-VRAM minima of B against A (graph memory + 2 × 19.6 MiB), and fills per token ≤ 1.05× control.
 7. **Faults**: Xid before/after each arm, no `core.*`, no fatal line, watchdog silent.
 
 Promotion rule as usual: keep `=2` default off unless B shortens the C1 step beyond the A1–A2 spread, C6 and 25k
