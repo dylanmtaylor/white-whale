@@ -36,6 +36,9 @@ extern "C" int ds_moe_peer_begin(PeerEvents **, int, int);
 extern "C" void ds_moe_peer_free(PeerEvents *);
 extern "C" int ds_moe_peer_prepare(PeerEvents *, int, const void *, size_t, size_t, size_t *);
 extern "C" int ds_moe_peer_routes(PeerEvents *, const float *, size_t, float **);
+extern "C" int ds_moe_peer_stage(PeerEvents *, const float *, size_t, size_t, float **, float **);
+extern "C" int ds_moe_peer_stage_decode(PeerEvents *, const float *, size_t, const float *, size_t, size_t,
+                                         float **, float **, float **);
 extern "C" int ds_moe_peer_stage_early(PeerEvents *, const void *, size_t);
 extern "C" int ds_moe_peer_stage_bytes(PeerEvents *, const void *, size_t, size_t, void **, float **);
 struct ColdStream;
@@ -48,6 +51,13 @@ extern "C" int ds_recipe_group_cold(ColdStream *, const Job *, int, const Routed
 
 namespace mock {
 std::vector<int> *mirror_copy_clocks = nullptr;
+// Every peer copy: (device it was issued from, stream, that stream's clock).
+struct CopyIssue { int device; cudaStream_t stream; int clock; };
+std::vector<CopyIssue> *copy_log = nullptr;
+// While logging, each copy takes one clock tick on its stream (so an event
+// recorded before a copy is distinguishable from one recorded after it), and
+// the copy whose 1-based log position equals `fail_logged_copy` fails.
+int fail_logged_copy = -1;
 cudaError_t pending[2] = {};
 bool reject_pool = false, reject_publication = false;
 int device = 0, allocation = 0, fail = -1, transfers = 0, launches = 0, drains = 0;
@@ -184,6 +194,10 @@ cudaError_t __wrap_cudaStreamSynchronize(cudaStream_t stream) {
 }
 cudaError_t __wrap_cudaMemcpyPeerAsync(void *dst, int, const void *, int src_dev, size_t, cudaStream_t stream) {
     ++mock::transfers;
+    if (mock::copy_log) {
+        mock::copy_log->push_back({mock::device, stream, mock::clock(stream)++});
+        if (int(mock::copy_log->size()) == mock::fail_logged_copy) return cudaErrorInvalidValue;
+    }
     if (mock::mirror_copy_clocks) {
         assert(mock::device == src_dev && stream == nullptr);
         mock::mirror_copy_clocks->push_back(mock::clock(stream));
@@ -462,7 +476,84 @@ static void flash_mirror_ordering() {
 }
 #endif
 
+// DS4_EARLY_STAGING=1: the decode route/x staging copies run on the link's
+// own stage stream. They must wait for the owner's legacy stream (router
+// output and x) and the peer's legacy stream (earlier readers of the staging
+// buffers), never run on either legacy stream themselves, and the peer's
+// legacy stream must wait for them before anything that reads the buffers.
+static void early_staging_ordering() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1;
+    const size_t count = 72, nx = 6 * 5120, rows = 36;
+    std::vector<float> packed(count), x(nx);
+    PeerEvents *link = nullptr;
+    device = owner;
+    size_t needed = 0;
+    assert(ds_moe_peer_begin(&link, owner, peer) == 0);
+    assert(ds_moe_peer_prepare(link, 0, nullptr, count, 0, &needed) == 0);
+    assert(ds_moe_peer_prepare(link, 2, nullptr, nx, rows, &needed) == 0);
+    assert(ds_moe_peer_end(link) == 0);
+    float *legacy_routes = nullptr, *legacy_x = nullptr, *legacy_out = nullptr;
+    assert(ds_moe_peer_routes(link, packed.data(), count, &legacy_routes) == 0);
+    assert(ds_moe_peer_stage(link, x.data(), nx, rows, &legacy_x, &legacy_out) == 0);
+    std::vector<CopyIssue> log;
+    copy_log = &log;
+    cudaStream_t stage = nullptr;
+    // Round 1 the sources bind (owner at 40, peer readers at 25); round 2 the
+    // destinations' earlier readers bind (owner 50, peer 70).
+    for (auto [owner_clock, peer_clock] : {std::pair{40, 25}, std::pair{50, 70}}) {
+        clocks[owner] = owner_clock;
+        clocks[peer] = peer_clock;
+        log.clear();
+        float *routes = nullptr, *px = nullptr, *out = nullptr;
+        assert(ds_moe_peer_stage_decode(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) == 0);
+        assert(device == owner);
+        assert(routes == legacy_routes && px == legacy_x && out == legacy_out);
+        const int bound = std::max(owner_clock, peer_clock);
+        assert(log.size() == 2);
+        for (auto &c : log) {
+            assert(c.device == peer && c.stream != nullptr && c.clock >= bound);
+            if (!stage) stage = c.stream;
+            assert(c.stream == stage);
+        }
+        assert(log[1].clock > log[0].clock);    // routes, then x, on one stream
+        assert(clocks[owner] == owner_clock);   // the owner's legacy stream is not held
+        // The peer's legacy stream waits for the end of the last copy (an event
+        // recorded before either copy would leave it at `bound`).
+        assert(clocks[peer] > log.back().clock);
+    }
+    // Capacity is checked before anything is issued.
+    log.clear();
+    float *routes = nullptr, *px = nullptr, *out = nullptr;
+    assert(ds_moe_peer_stage_decode(link, packed.data(), count + 1, x.data(), nx, rows, &routes, &px, &out) ==
+           cudaErrorInvalidValue);
+    assert(ds_moe_peer_stage_decode(link, packed.data(), count, x.data(), nx, rows + 1, &routes, &px, &out) ==
+           cudaErrorInvalidValue);
+    assert(log.empty() && device == owner);
+    // A failed copy drains the stage stream before returning.
+    const int before = drains;
+    fail_push = true;
+    assert(ds_moe_peer_stage_decode(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) ==
+           cudaErrorInvalidValue);
+    fail_push = false;
+    assert(drains == before + 1 && device == owner);
+    // The x copy fails after the routes copy was issued: still one drain.
+    log.clear();
+    fail_logged_copy = 2;
+    assert(ds_moe_peer_stage_decode(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) ==
+           cudaErrorInvalidValue);
+    fail_logged_copy = -1;
+    assert(log.size() == 2 && drains == before + 2 && device == owner);
+    copy_log = nullptr;
+    ds_moe_peer_free(link);
+    device = owner;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "early-staging") == 0) {
+        early_staging_ordering();
+        return 0;
+    }
 #ifdef TEST_FLASH_MIRROR
     if (argc > 1 && std::strcmp(argv[1], "flash-mirror") == 0) {
         flash_mirror_ordering();

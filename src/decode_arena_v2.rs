@@ -126,6 +126,12 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // the selection returns; the peer writes only link-owned buffers.
     // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
     ("DS4_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
+    // docs/early-staging-2026-12-06.md: with `1` the peer's stage stream reads
+    // the arena MoE input `x` (and the persistent routes); the peer's legacy
+    // stream waits for the copies before it records `done`, and the owner's
+    // legacy stream waits on `done` (`ds_moe_peer_end`, also in `PeerWork`'s
+    // drop) before `x` can be dropped. The same join as the legacy copy.
+    ("DS4_EARLY_STAGING", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
