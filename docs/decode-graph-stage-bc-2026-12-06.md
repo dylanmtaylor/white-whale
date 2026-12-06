@@ -6,11 +6,26 @@ at C1 404k native takes **26.7 ms per step** against vLLM's **18.6 ms** with ful
 [`decode-step-graphs-2026-12-05.md`](decode-step-graphs-2026-12-05.md) (`DS4_DECODE_GRAPH=1`, branch
 `experiment/decode-step-graphs`, `3c82c64`).
 
-**Status.** Branch `experiment/decode-graph-stage-bc` (from `main` `15e797b`). The prototype is ported onto main
-(commit "Port the decode-step graph prototype"), and stage B/C is implemented behind `DS4_DECODE_GRAPH=2`. It
-builds clean and the CPU tests pass. **Nothing here has run on a GPU, and nothing here is a performance claim.**
-`DS4_DECODE_GRAPH` unset or `0` keeps the production path unchanged. `=1` is the prototype, with the same
-segment and state machine as `3c82c64`.
+**Status.** Branch `experiment/decode-graph-stage-bc` (from `main` `15e797b`, `main` `de0b787` merged in `8e37136`).
+The prototype is ported onto main (commit "Port the decode-step graph prototype"), and stage B/C is implemented behind
+`DS4_DECODE_GRAPH=2`. `DS4_DECODE_GRAPH` unset or `0` keeps the production path unchanged. `=1` is the prototype,
+with the same segment and state machine as `3c82c64`.
+
+**Measured on the GPUs 2026-12-06 (01:51–02:57 PST): correct, not promoted, merged default-off**
+([report](../benchmarks/reports/f9-graph-stage-bc-20261206.md)).
+
+- **The driver accepts the multi-device captures** (head 19 nodes, tail 37 nodes on both GPUs). Identity holds in
+  every boot (prime, C6 and C1 404k coding, 25k C6), with `VERIFY=1` (45,440 route read-backs, 0 mismatches), with
+  maximum padding (`DS4_DECODE_GRAPH_BUCKETS=31,36`), with the injected capture failure (`capture_failed` = 1, then
+  normal replays) and with arena poison (391,740 checks, clean). No fault, no hang, Xid 17 → 17.
+- **The §7 gating measurement says the low end applies:** at C1 404k both GPUs are idle only 1.14 ms per step inside
+  the segments `=2` captures (C6: 0.76 ms); the host waits 9.2 ms per C1 step in `res_wait`.
+- **A/B/A (C / G / C):** C1 404k 220.2 / **223.3** / 220.6 tok/s, step 26.59 / **26.23** / 26.54 ms (−0.33 ms,
+  +1.3 %, with every C1 step fully replayed on all 40 layers); C6 341.6 / 345.4 / 341.6; 25k 526.6 / 525.6 / 524.8.
+  Fills fail (C1 ×1.16, coding ×1.05), and the C1 free-VRAM floor is 200–270 MiB below the controls.
+- **Conclusion:** launch and host overhead of the attention + dense segment is not on the C1 critical path; the C1
+  step is paced by GPU work and the owner/peer dependency chain. B2 (one graph per layer) and fence trimming cannot
+  recover more than the measured ~0.3 ms plus the remaining ~1 ms of both-idle time.
 
 Summary:
 
