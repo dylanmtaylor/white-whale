@@ -9,6 +9,7 @@
 #include <mutex>
 #include <vector>
 #include <algorithm>
+#include <string>
 
 struct Context;
 extern "C" int ds_project(Context *ctx, const void *w, const float *x, float *y,
@@ -557,7 +558,14 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
     return int(cudaErrorInvalidValue);
   auto *x_landing = static_cast<float *>(ds_hop_landing(peer, TP_IN));
   auto *ret_landing = static_cast<float *>(ds_hop_landing(home, TP_RET));
-  const bool direct = mode == 3 || mode == 4 || mode == 7;
+  // `DS4_HOP_FUSION_TP_RETURN=push`: always project into `out_peer` and push
+  // (if stage 0's store-signal-kernel mode shows a visibility problem with
+  // producer-kernel remote stores; the push publishes from its own CTAs).
+  static const bool push_only = [] {
+    const char *v = std::getenv("DS4_HOP_FUSION_TP_RETURN");
+    return v && std::string(v) == "push";
+  }();
+  const bool direct = !push_only && (mode == 3 || mode == 4 || mode == 7);
   auto enqueue = [&]() -> int {
     TRY(cudaSetDevice(home));
     {

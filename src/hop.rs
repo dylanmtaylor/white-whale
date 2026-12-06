@@ -15,6 +15,10 @@
 //!   error path and turns fusion off for the process.
 //! - `DS4_HOP_FUSION_ROWS`: overrides the landing row bound (default: the
 //!   widest verification batch the boot can schedule, see `row_bound`).
+//! - `DS4_HOP_FUSION_TP_RETURN=push` (default `direct`): the TP return of
+//!   modes 3/4/7 is projected locally and pushed instead of stored straight
+//!   into the owner's landing by the projection's last kernel (read by
+//!   `native/parallel_dense.cu`; only `push` changes anything).
 //!
 //! All of this runs on the single decode-issuing thread.
 use anyhow::{bail, Context, Result};
