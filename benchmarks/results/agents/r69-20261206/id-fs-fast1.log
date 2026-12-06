@@ -1,0 +1,52 @@
+warning: variable does not need to be mutable
+   --> src/attention_flash_tests.rs:548:13
+    |
+548 |         let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+    |             ----^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/moe.rs:7008:13
+     |
+7008 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:158:8
+    |
+158 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `ids_start` is never read
+   --> src/batch.rs:258:13
+    |
+255 |         struct Lane<'i, 'b, 'a> {
+    |                ---- field in this struct
+...
+258 |             ids_start: usize,
+    |             ^^^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs" test) generated 4 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running unittests src/main.rs (/tmp/ds4-r69-target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+
+running 1 test
+fetch split: fetched [] staged false: resident routes 36 fetched routes 0 -> bit-identical
+fetch split: fetched [] staged true: resident routes 36 fetched routes 0 -> bit-identical
+fetch split: fetched [40] staged false: resident routes 30 fetched routes 6 -> bit-identical
+fetch split: fetched [40] staged true: resident routes 30 fetched routes 6 -> bit-identical
+fetch split: fetched [3, 100, 383] staged false: resident routes 25 fetched routes 11 -> bit-identical
+fetch split: fetched [3, 100, 383] staged true: resident routes 25 fetched routes 11 -> bit-identical
+fetch split: fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged false: resident routes 0 fetched routes 36 -> bit-identical
+fetch split: fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged true: resident routes 0 fetched routes 36 -> bit-identical
+test moe::tests::cuda_fetch_split_matches_single_pass ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.44s
+

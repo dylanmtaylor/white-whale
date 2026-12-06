@@ -381,6 +381,28 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r4-1-tp-dense-20261206.md) · [Raw](results/agents/r4-1-tp-dense-20261206/)
 
+
+**r69 measured and promoted: `DS4_EARLY_STAGING=1` (N1) and `DS4_FETCH_SPLIT=1` (R4-7) (2026-12-06 13:45–15:50 PST).** Round 4 ([design](../docs/vllm-gap-round4-2026-12-06.md)). Integration branch `candidate/r69` (`9cc88cf`: early staging + fetch hiding + decode-TP exactness, default-off), image `tp2-r69-cand-20261206`, `abx` on production env + `DS4_STEP_TIMING=1`, one boot each: poison PE / PF, then CA / X1 / X2 / X3 / CB, then nsys gates GC / GE / GF / GX.
+
+- **Identity first.** CPU suite 237 passed, MoE pressure harness clean, `override.yml` reproduces. GPU: `cuda_fetch_split_matches_single_pass` bit-identical with `DS4_FAST_BUILD=1` and `0`; its `FETCH_SPLIT_NO_JOIN=1` control shows `DIFFERENT` on all 6 fetched cases. `cuda_early_staging_copies_match_legacy` ok. Head-parallel (a) / (b) / (c) bit-identical (7.6 M / 1.67 M / 29.6 M outputs), also with `DS4_FUSED_GEMV=1` and (c) with `DS4_PREFILL_LT=1`.
+- **Poison boots clean** (547 k checks each, 0 failures).
+- **Bracket against CA / CB:**
+  - **X1 (early staging):** C1 238.3 against 227.6 / 227.8 (+4.7 %, step 27.85 → 26.60 ms), C6 `forward_ms` 64.98 against 66.55 / 66.24, 25k +3.1 %.
+  - **X2 (fetch split):** C6 forward 61.34 (−5.1 ms, 360.5 tok/s against 338.4 / 340.2), C1 +0.9 %, 25k +1.0 %.
+  - **X3 (both):** C6 forward 60.30 (−6.1 ms, 360.2 tok/s), C1 241.6 (+6.1 %, step 26.24 ms), 25k 548.1 (+3.8 %).
+  - Prime within +1.3 %, hashes identical everywhere, fills ≤ ×1.044, Xid 17 → 17, no core, fatal line or hang.
+  - Fetch split: `joins == late_launches`, `skipped_no_fork` 0.
+- **nsys** (traced C6 / C1 step: GC 80.19 / 28.34, GE 78.56 / 27.40, GF 74.71 / 28.10, GX 74.19 / 26.91):
+  - Early staging: copies end 33 / 22 µs after the top-k (was 97 / 63). The owner build's implicit binding on them is gone (26 → 0 per C6 step). The shared expert is not delayed (end +0.5 µs, doubt 1 not confirmed). Peer `res_acquire` idle at C1 2.8 / 3.0 → 2.1 / 2.3 ms; at C6 only −0.1 / −0.5 (host-bound).
+  - Fetch split: copy-engine-only idle on GPU 2 6.0 → 0.9 ms per C6 step, and the own-stream fetch cause is gone. Fetches on the critical path 6.4 → 1.5 ms.
+- **Promoted** both flags (`tp2-prefill.yml`, `production.env`, template). Image `tp2-r69-20261206` = `latest`; `candidate/r69` merged into `perf/prefill-round3`. Live, smoke OK.
+- **Open:**
+  - The GPU 1 coding-phase VRAM floor is lower in every early-staging boot (58–180 MiB against 190–970 in the controls), with no OOM. Watch it.
+  - Quality suites and 400k essays were not rerun (outputs bit-identical).
+  - Next: R4-6 C1 screen.
+
+[Report](reports/r69-early-staging-fetch-split-20261206.md) · [Raw](results/agents/r69-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

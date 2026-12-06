@@ -1,0 +1,278 @@
+/tmp/r69-nsys/GE-c1.sqlite
+full steps 93 (per device {0: 93, 1: 93}); step interval dev0 27.40 ms, dev1 27.40 ms; peer copies in the window with unmapped logical stream: 0
+
+== idle per GPU by cause (ms per step; 'both' = part of it while the other GPU is idle too)
+                                                               dev0   both     dev1   both
+kernel-busy                                                   13.58           14.93       
+IDLE total                                                    13.82   5.36    12.47   5.36
+(a) waiting on the other GPU                                  10.11   3.07     8.39   2.83
+   a hop latency (cross-device signal)                         2.55   1.99     2.41   1.81
+   a other GPU: owner attention/indexer                        1.92   0.00     1.76   0.00
+   a other GPU: owner attention dense                          0.88   0.00     0.94   0.00
+   a other GPU: expert pass                                    1.11   0.00     0.63   0.00
+   a other GPU: residual/hc/engram                             0.67   0.00     0.69   0.00
+   a TP-dense wire (in flight)                                 0.63   0.49     0.62   0.49
+   a other GPU: peer TP-dense half                             0.59   0.00     0.49   0.00
+   a other GPU: head/sampling/drafter                          0.92   0.00     0.09   0.00
+   a collect wire (in flight)                                  0.43   0.43     0.40   0.40
+   a other GPU: owner router/shared/staging                    0.19   0.00     0.17   0.00
+   a peer wire (tail) (in flight)                              0.07   0.04     0.11   0.11
+   a P2P expert fetch                                          0.12   0.12     0.00   0.00
+   a route/x staging wire (in flight)                          0.04   0.00     0.03   0.00
+   a peer wire (expand) (in flight)                            0.01   0.01     0.02   0.01
+(b) waiting on the host                                        2.19   1.13     1.95   1.01
+   b1 route read-back wait                                     0.76   0.26     0.79   0.28
+   b2 acquisition/launch decision (res_acquire)                0.35   0.22     0.31   0.17
+   b5 step tail / drafter host                                 0.53   0.28     0.12   0.10
+   b4 host sync cudaMemcpy (no range)                          0.09   0.09     0.26   0.18
+   b2 acquisition/launch decision (res_launch)                 0.16   0.03     0.17   0.02
+   b3 allocator/meminfo (cudaFree)                             0.15   0.15     0.15   0.15
+   b3 allocator/meminfo (cudaMemGetInfo)                       0.13   0.07     0.10   0.07
+   b3 allocator/meminfo (cudaMalloc)                           0.02   0.02     0.03   0.02
+(c) issue-bound: host issue, launch and back-to-back gaps      1.25   0.99     1.41   1.11
+   c back-to-back gap after a same-device op                   0.87   0.79     0.96   0.89
+   c launch-to-start latency                                   0.21   0.08     0.21   0.08
+   c host issue (moe entry)                                    0.05   0.04     0.12   0.06
+   c host issue (between ranges)                               0.09   0.06     0.08   0.06
+   c host issue (attn)                                         0.04   0.03     0.03   0.02
+(d) copy-engine only (own device)                              0.27   0.17     0.73   0.41
+   d own-stream P2P expert fetch                               0.00   0.00     0.53   0.21
+   d H2D expert fetch                                          0.17   0.07     0.10   0.10
+   d small H2D                                                 0.08   0.08     0.08   0.08
+   d route read-back D2H                                       0.01   0.01     0.01   0.01
+
+== idle per GPU by first-hop dependency of the work that ends the gap (ms per step)
+   TP-dense wire                                               7.32     6.82
+   host launch                                                 1.91     2.06
+   peer wire (tail)                                            1.55     0.29
+   collect wire                                                0.95     0.75
+   route/x staging wire                                        0.74     0.66
+   small H2D                                                   0.56     0.41
+   same-stream kernel                                          0.44     0.49
+   P2P expert fetch                                            0.00     0.64
+   route read-back D2H                                         0.16     0.19
+   H2D expert fetch                                            0.17     0.00
+   peer wire (expand)                                          0.01     0.13
+   D2H                                                         0.00     0.03
+   memset                                                      0.00     0.01
+   legacy-stream implicit sync on route/x staging wire         0.01     0.00
+   legacy-stream implicit sync on TP-dense wire                0.00     0.00
+   legacy-stream implicit sync on peer wire (tail)             0.00     0.00
+
+== idle per GPU by layer phase of the work that ends the gap (role of the device in that layer; ms per step)
+   peer attn                                                   6.00     5.68
+   peer res_acquire                                            2.12     2.29
+   owner attn                                                  1.81     1.64
+   - tail                                                      1.57     0.56
+   owner res_launch                                            1.15     0.80
+   owner res_acquire                                           0.09     0.50
+   owner moe_entry                                             0.29     0.25
+   peer res_launch                                             0.26     0.27
+   peer expand                                                 0.00     0.33
+   owner expand                                                0.19     0.09
+   - pre                                                       0.27     0.00
+   owner res_finish                                            0.05     0.06
+   - expand                                                    0.00     0.00
+
+== idle by (role, phase) x cause, both GPUs summed (ms per step)
+                                        a       b       c       d
+   peer attn                        11.32    0.17    0.11    0.09
+   peer res_acquire                  1.41    2.35    0.31    0.34
+   owner attn                        2.51    0.03    0.82    0.08
+   - tail                            1.56    0.36    0.13    0.07
+   owner res_launch                  1.66    0.20    0.07    0.03
+   owner res_acquire                 0.01    0.19    0.03    0.37
+   owner moe_entry                   0.01    0.00    0.52    0.02
+   peer res_launch                   0.00    0.32    0.21    0.00
+   peer expand                       0.01    0.26    0.06    0.00
+   owner expand                      0.01    0.00    0.27    0.00
+   - pre                             0.00    0.26    0.01    0.00
+   owner res_finish                  0.00    0.00    0.11    0.00
+
+== top 16 idle blocks (device, role, phase, cause): ms per step, occurrences per step, mean us
+   dev0 peer  attn        a other GPU: owner attention/indexer                    1.92   20.0    95.8
+   dev1 peer  attn        a other GPU: owner attention/indexer                    1.76   20.0    88.0
+   dev1 peer  attn        a hop latency (cross-device signal)                     1.41   20.0    70.3
+   dev0 peer  attn        a hop latency (cross-device signal)                     1.27   20.0    63.4
+   dev1 peer  attn        a other GPU: owner attention dense                      0.93   20.0    46.6
+   dev0 -     tail        a other GPU: head/sampling/drafter                      0.92    1.0   921.8
+   dev0 peer  attn        a other GPU: owner attention dense                      0.87   20.0    43.5
+   dev1 peer  res_acquire b1 route read-back wait                                 0.79   12.5    63.1
+   dev0 peer  res_acquire b1 route read-back wait                                 0.75   11.3    66.1
+   dev0 peer  attn        a other GPU: expert pass                                0.62   18.9    32.7
+   dev0 owner attn        a other GPU: peer TP-dense half                         0.59   20.0    29.7
+   dev1 peer  attn        a other GPU: residual/hc/engram                         0.53   19.0    27.9
+   dev0 owner attn        a hop latency (cross-device signal)                     0.51   20.0    25.5
+   dev0 peer  attn        a other GPU: residual/hc/engram                         0.49   19.9    24.6
+   dev1 owner attn        a other GPU: peer TP-dense half                         0.49   20.0    24.4
+   dev0 owner res_launch  a other GPU: expert pass                                0.45    9.7    46.7
+
+== idle per layer (ms per step), per device: a / b / c / d
+   layer  pre  dev0      0.00/0.26/0.01/0.00   dev1      0.00/0.00/0.00/0.00
+   layer    0  dev0      0.10/0.01/0.17/0.01   dev1      0.18/0.12/0.19/0.01
+   layer    1  dev0      0.13/0.00/0.04/0.00   dev1      0.25/0.06/0.02/0.00
+   layer    2  dev0      0.12/0.03/0.06/0.01   dev1      0.54/0.09/0.01/0.03
+   layer    3  dev0      0.12/0.03/0.04/0.01   dev1      0.28/0.09/0.01/0.03
+   layer    4  dev0      0.10/0.01/0.04/0.00   dev1      0.29/0.06/0.01/0.01
+   layer    5  dev0      0.11/0.01/0.04/0.00   dev1      0.30/0.06/0.01/0.01
+   layer    6  dev0      0.13/0.01/0.04/0.00   dev1      0.28/0.07/0.01/0.02
+   layer    7  dev0      0.14/0.00/0.04/0.01   dev1      0.27/0.06/0.01/0.00
+   layer    8  dev0      0.11/0.02/0.05/0.01   dev1      0.54/0.07/0.01/0.02
+   layer    9  dev0      0.12/0.02/0.04/0.01   dev1      0.27/0.08/0.01/0.03
+   layer   10  dev0      0.09/0.00/0.04/0.00   dev1      0.28/0.06/0.01/0.01
+   layer   11  dev0      0.14/0.01/0.04/0.00   dev1      0.30/0.06/0.01/0.02
+   layer   12  dev0      0.10/0.00/0.04/0.00   dev1      0.25/0.07/0.01/0.00
+   layer   13  dev0      0.13/0.01/0.08/0.00   dev1      0.29/0.11/0.03/0.01
+   layer   14  dev0      0.12/0.01/0.05/0.00   dev1      0.55/0.07/0.02/0.02
+   layer   15  dev0      0.12/0.02/0.04/0.00   dev1      0.27/0.08/0.01/0.02
+   layer   16  dev0      0.09/0.00/0.04/0.01   dev1      0.28/0.05/0.01/0.00
+   layer   17  dev0      0.12/0.01/0.04/0.00   dev1      0.28/0.07/0.01/0.02
+   layer   18  dev0      0.13/0.00/0.04/0.00   dev1      0.26/0.07/0.01/0.00
+   layer   19  dev0      0.09/0.00/0.03/0.00   dev1      0.26/0.23/0.03/0.01
+   layer   20  dev0      0.82/0.15/0.06/0.01   dev1      0.07/0.02/0.11/0.02
+   layer   21  dev0      0.31/0.06/0.01/0.00   dev1      0.09/0.01/0.04/0.02
+   layer   22  dev0      0.29/0.07/0.01/0.01   dev1      0.10/0.01/0.04/0.01
+   layer   23  dev0      0.27/0.05/0.01/0.00   dev1      0.09/0.00/0.04/0.01
+   layer   24  dev0      0.36/0.07/0.01/0.00   dev1      0.08/0.01/0.04/0.02
+   layer   25  dev0      0.31/0.06/0.01/0.01   dev1      0.09/0.01/0.04/0.01
+   layer   26  dev0      0.27/0.07/0.01/0.01   dev1      0.10/0.01/0.04/0.01
+   layer   27  dev0      0.27/0.06/0.01/0.00   dev1      0.11/0.00/0.04/0.01
+   layer   28  dev0      0.34/0.07/0.01/0.01   dev1      0.09/0.01/0.04/0.02
+   layer   29  dev0      0.29/0.07/0.01/0.00   dev1      0.09/0.01/0.04/0.02
+   layer   30  dev0      0.27/0.07/0.01/0.00   dev1      0.08/0.01/0.04/0.02
+   layer   31  dev0      0.31/0.07/0.01/0.01   dev1      0.10/0.01/0.04/0.02
+   layer   32  dev0      0.34/0.08/0.02/0.02   dev1      0.12/0.02/0.04/0.03
+   layer   33  dev0      0.27/0.09/0.01/0.01   dev1      0.10/0.02/0.04/0.03
+   layer   34  dev0      0.29/0.07/0.01/0.01   dev1      0.09/0.01/0.04/0.02
+   layer   35  dev0      0.29/0.06/0.01/0.01   dev1      0.09/0.01/0.04/0.01
+   layer   36  dev0      0.36/0.08/0.01/0.01   dev1      0.10/0.02/0.04/0.03
+   layer   37  dev0      0.28/0.07/0.01/0.01   dev1      0.09/0.01/0.04/0.01
+   layer   38  dev0      0.29/0.08/0.01/0.00   dev1      0.12/0.01/0.04/0.02
+   layer   39  dev0      0.28/0.06/0.01/0.01   dev1      0.09/0.01/0.03/0.01
+   layer tail  dev0      1.28/0.27/0.01/0.00   dev1      0.29/0.09/0.12/0.07
+
+== both GPUs idle (no kernel on either): 5.36 ms per step, by the cause of the device that resumes first
+   c back-to-back gap after a same-device op                       1.67
+   a hop latency (cross-device signal)                             1.44
+   a TP-dense wire (in flight)                                     0.51
+   a collect wire (in flight)                                      0.43
+   b2 acquisition/launch decision (res_acquire)                    0.20
+   b3 allocator/meminfo (cudaFree)                                 0.15
+   d own-stream P2P expert fetch                                   0.13
+   a peer wire (tail) (in flight)                                  0.12
+   c launch-to-start latency                                       0.11
+   d H2D expert fetch                                              0.10
+   b4 host sync cudaMemcpy (no range)                              0.09
+   d small H2D                                                     0.08
+   b5 step tail / drafter host                                     0.08
+   b3 allocator/meminfo (cudaMemGetInfo)                           0.07
+
+== critical path per step (device-0 gather_embed to gather_embed; 93 steps): 27.41 ms (step interval 27.40)
+   kernels on the path                                            19.11
+      dev1 expert pass                                             3.78
+      dev0 expert pass                                             3.06
+      dev1 owner attention/indexer                                 1.89
+      dev0 owner attention/indexer                                 1.72
+      dev1 head/sampling/drafter                                   1.10
+      dev1 residual/hc/engram                                      0.97
+      dev0 residual/hc/engram                                      0.95
+      dev0 owner attention dense                                   0.90
+      dev1 owner attention dense                                   0.88
+      dev0 peer TP-dense half                                      0.85
+      dev1 owner router/shared/staging                             0.84
+      dev1 peer TP-dense half                                      0.81
+      dev0 owner router/shared/staging                             0.76
+      dev0 head/sampling/drafter                                   0.59
+   copies on the path (no kernel on the path's device)             2.24
+      TP-dense wire                                                0.76
+      P2P expert fetch                                             0.51
+      collect wire                                                 0.43
+      H2D expert fetch                                             0.23
+      peer wire (tail)                                             0.14
+      small H2D                                                    0.08
+   host on the path                                                2.01
+      b2 acquisition/launch decision (res_acquire)                 0.43
+      c host issue (attn)                                          0.29
+      b2 acquisition/launch decision (res_launch)                  0.25
+      b5 step tail / drafter host                                  0.22
+      b3 allocator/meminfo (cudaMemGetInfo)                        0.16
+      c host issue (between ranges)                                0.15
+      b3 allocator/meminfo (cudaFree)                              0.15
+      c host issue (moe entry)                                     0.14
+      sync wake-up (route read-back)                               0.06
+      sync wake-up (other sync)                                    0.06
+      b3 allocator/meminfo (cudaMalloc)                            0.04
+      b4 host sync cudaMemcpy (no range)                           0.02
+   cross-device hop latency                                        2.41
+      hop: TP-dense wire start after its producer                  1.19   (154.6/step,  7.7 us each)
+      hop: consumer start after TP-dense wire                      0.54   (154.6/step,  3.5 us each)
+      hop: collect wire start after its producer                   0.29   ( 39.7/step,  7.3 us each)
+      hop: consumer start after collect wire                       0.12   ( 39.7/step,  3.1 us each)
+      hop: peer wire (tail) start after its producer               0.10   ( 15.2/step,  6.3 us each)
+      hop: consumer start after peer wire (tail)                   0.07   ( 15.2/step,  4.5 us each)
+      hop: route/x staging wire start after its producer           0.06   ( 10.0/step,  5.9 us each)
+   launch / back-to-back latency                                   1.65
+      back-to-back gap on the same device                          1.52
+      launch-to-start latency                                      0.13
+   top on-path segments by the op that waited on them (segment -> waiter), ms per step
+      dev1 expert pass                         -> expert pass                          3.70
+      dev0 expert pass                         -> expert pass                          2.99
+      dev1 owner attention/indexer             -> owner attention/indexer              1.34
+      dev0 owner attention/indexer             -> owner attention/indexer              1.20
+      dev1 head/sampling/drafter               -> head/sampling/drafter                1.02
+      dev1 residual/hc/engram                  -> residual/hc/engram                   0.86
+      dev0 residual/hc/engram                  -> residual/hc/engram                   0.82
+      dev0 peer TP-dense half                  -> peer TP-dense half                   0.81
+      dev0 owner attention dense               -> owner attention dense                0.80
+      dev1 owner attention dense               -> owner attention dense                0.78
+      dev1 peer TP-dense half                  -> peer TP-dense half                   0.77
+      dev1 owner router/shared/staging         -> owner router/shared/staging          0.62
+      dev0 head/sampling/drafter               -> head/sampling/drafter                0.58
+      dev0 owner router/shared/staging         -> owner router/shared/staging          0.56
+      P2P expert fetch                         -> expert pass                          0.51
+      TP-dense wire                            -> owner attention dense                0.49
+   by phase of the segment (rows) x group (columns), ms per step
+                                    K      C      H      A      L
+      owner attn                 5.40   0.35   0.00   0.93   0.68
+      owner res_launch           3.74   0.00   0.00   0.12   0.03
+      peer res_launch            2.95   0.43   0.00   0.29   0.09
+      peer attn                  1.66   0.49   0.00   0.80   0.04
+      tail                       1.68   0.21   0.22   0.16   0.11
+      owner expand               1.83   0.02   0.00   0.00   0.22
+      owner moe_entry            1.60   0.03   0.00   0.06   0.32
+      res_acquire                0.00   0.00   0.73   0.00   0.00
+      owner res_acquire          0.09   0.35   0.00   0.01   0.02
+      peer res_acquire           0.01   0.33   0.00   0.01   0.01
+      attn                       0.00   0.00   0.33   0.00   0.00
+      res_launch                 0.00   0.00   0.28   0.00   0.00
+      expand                     0.00   0.00   0.22   0.00   0.00
+      owner res_finish           0.04   0.00   0.00   0.00   0.11
+      peer expand                0.09   0.02   0.00   0.02   0.01
+      moe_entry                  0.00   0.00   0.14   0.00   0.00
+      res_wait                   0.00   0.00   0.07   0.00   0.00
+
+== MoE entry per layer, us after the owner's route_topk ends (3720 layer passes; ms per step = sum / steps)
+   shared expert end                        mean    49.3  p50    47.5  sum   1.97 ms/step
+   staging copies end                       mean    22.1  p50    21.8  sum   0.88 ms/step
+   owner build launched (API end)           mean    26.0  p50    17.3  sum   1.04 ms/step
+   peer build launched (API end)            mean    39.1  p50    25.0  sum   1.56 ms/step
+   owner build start                        mean    64.2  p50    47.9  sum   2.57 ms/step
+   peer build start                         mean    49.7  p50    27.6  sum   1.99 ms/step
+   owner start gain if staged early         mean     8.5  p50     0.0  sum   0.34 ms/step
+   peer start gain if staged early          mean     8.3  p50     0.0  sum   0.33 ms/step
+   peer pass end - owner pass end           mean    -6.0  p50    -7.9  sum  -0.24 ms/step
+   own expert passes: peer ends later in 43% of layers; owner waits for the later peer 0.84 ms/step, peer later than owner otherwise 1.08 ms/step
+
+== validation against the published definitions
+   nsys_families.py window (whole capture / gather_embed count): step_ms 27.57, both 6.50, dev0_alone 7.17, dev1_alone 8.50, neither 5.40, dev0_idle 13.90, dev1_idle 12.57
+   res_wait host range 9.20 ms/step (40.0/step); owner idle inside it 2.71 ms/step (ledger causes):
+      c back-to-back gap after a same-device op                      0.82
+      a other GPU: peer TP-dense half                                0.71
+      a hop latency (cross-device signal)                            0.68
+      a TP-dense wire (in flight)                                    0.28
+      a other GPU: expert pass                                       0.09
+      d small H2D                                                    0.05
+      a collect wire (in flight)                                     0.03
+      d route read-back D2H                                          0.02
+   legacy-stream implicit dependency binding 11.1 kernels per step; start lag after the copy: p10 -0.9 / p50 -0.3 / p90 0.2 us (tight lag = the implicit dependency is real)
+   ledger closure (sum of attributed idle vs step window minus kernel-busy, ms/step): dev0 13.82 vs 13.82, dev1 12.47 vs 12.47
