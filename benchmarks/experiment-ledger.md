@@ -222,6 +222,28 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/f2-resident-nowait-20261205.md) · [Raw](results/agents/f2-20261205/)
 
+**F2 measured: `DS4_RESIDENT_NOWAIT=1` with decode arena v2 (2026-12-05 23:59 – 2026-12-06 00:40 PST). Rejected on the measured no-wait path.** Image `nowait-arena-20261205` (`experiment/nowait-arena` `ee1ab1a`: arena v2 allow-list accepts NOWAIT, boot line `decode MoE path: …`, `/metrics` `decode_moe`). All arms ran production.env + `DS4_MOE_STATS=0`, at 600 W with core dumps on; each boot did a cold 404k coding prime, then coding with 2 measured waves, then 25k C6 with 2 waves.
+
+- **P1 (poison lifetime, NOWAIT + `DS4_DECODE_ARENA_POISON=1`): pass.**
+  - Prime 6/6, coding 18/18 and 25k 2/2 matched the r68c references.
+  - `poison_checked` 1,414,893, unchecked 0; survivors, foreign-thread and disabled-steps all 0; no `POISON CHECK FAILED`.
+  - `decode_moe` reported path `resident-nowait`, 44,160 no-wait layers, 0 waiting layers and 38.5 % fix-up layers.
+- **A/B/A, C1 / X1 / C2:**
+  - Coding: 341.5 / **315.4** / 340.4 tok/s (X −7.3 to −7.6 %; the C spread is 0.3 %).
+  - `forward_ms`: 66.4 / **71.7** / 66.7.
+  - 25k C6: 524 / 511 / 525 (−2.6 %).
+  - Coding expert fills: 16.8k / **26.9k** / 17.4k (×1.55–1.60); 25k fills ×1.09–1.10.
+  - Outputs identical, VRAM minima fine.
+  - The X arm ran no-wait on every resident layer (23,960 coding / 18,600 25k, waiting 0). 54.6 % of its coding layers needed the post-kernel fix-up.
+- **Cause (read from the code and counters, not traced).** The no-wait layer reads routes back only on a miss, so resident hits never reach `acquire` and are never LFU-touched. LFU then evicts hot experts. Fills rise ×1.6, and the serial fix-up (score read-back, `capacity()`, `acquire`, upload, second kernel) costs more than the saved read-back.
+- **Decision.**
+  - NOWAIT is rejected, which settles E1's void result.
+  - The branch is merged into `main` (`325b8ed`): it is diagnostics plus a safe allow-list entry, and the C arms on its image matched the r68c references at 340–342 tok/s.
+  - Production is unchanged.
+- **Checks.** 4 boots, Xid 17 → 17, no core, no fatal line. Production restored on `tp2-r68c-20261205` (healthy, smoke OK).
+
+[Report](reports/f2-nowait-arena-20261205.md) · [Raw](results/agents/f2-nowait-20261205/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

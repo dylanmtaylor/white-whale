@@ -4010,6 +4010,7 @@ fn forward_resident<const E: usize, const K: usize>(
         && expert_stats::path().is_none()
         && !rt.moe_cache.device(primary_id)?.metrics
     {
+        RESIDENT_NOWAIT_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return resident_nowait_layer::<E, K>(
             rt,
             layer,
@@ -4027,6 +4028,7 @@ fn forward_resident<const E: usize, const K: usize>(
             &build,
         );
     }
+    RESIDENT_WAIT_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (primary_code, peer_code) = parities(rt, layer);
     let primary_parity = if parallel { primary_code } else { -1 };
     // 3. Host side: compact routes for LFU touches and misses; the builds
@@ -4495,6 +4497,87 @@ fn resident_nowait() -> bool {
     *ON.get_or_init(|| std::env::var("DS4_RESIDENT_NOWAIT").as_deref() == Ok("1"))
 }
 
+/// Resident decode layers per branch of `forward_resident`, for `/metrics`
+/// (`decode_moe`): whether the no-wait path actually ran.
+static RESIDENT_NOWAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RESIDENT_NOWAIT_FIXUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RESIDENT_WAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident
+/// layers that ran each branch since then.
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct DecodeMoeStats {
+    path: &'static str,
+    resident_nowait_layers: u64,
+    resident_nowait_fixup_layers: u64,
+    resident_wait_layers: u64,
+}
+
+pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
+    DecodeMoeStats {
+        path: decode_moe_path().0,
+        resident_nowait_layers: RESIDENT_NOWAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
+        resident_nowait_fixup_layers: RESIDENT_NOWAIT_FIXUPS.load(std::sync::atomic::Ordering::Relaxed),
+        resident_wait_layers: RESIDENT_WAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// The decode MoE path the flags select, and the boot log line. The no-wait
+/// branch has three silent vetoes (`forward_resident`): `DS4_GPU_DISPATCH_VERIFY`,
+/// `DS4_EXPERT_STATS` and `DS4_MOE_STATS`.
+fn decode_moe_path_text(
+    nowait: bool,
+    device_dispatch: bool,
+    verify: bool,
+    expert_stats: bool,
+    moe_stats: bool,
+) -> (&'static str, String) {
+    if !device_dispatch {
+        let why = if nowait { "; DS4_RESIDENT_NOWAIT=1 has no effect" } else { "" };
+        return (
+            "host",
+            format!("decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=1 for the resident path){why}"),
+        );
+    }
+    let vetoes: Vec<&str> = [
+        (verify, "DS4_GPU_DISPATCH_VERIFY=1"),
+        (expert_stats, "DS4_EXPERT_STATS"),
+        (moe_stats, "DS4_MOE_STATS=1"),
+    ]
+    .into_iter()
+    .filter_map(|(on, flag)| on.then_some(flag))
+    .collect();
+    match (nowait, vetoes.is_empty()) {
+        (true, true) => ("resident-nowait", "decode MoE path: resident no-wait (DS4_RESIDENT_NOWAIT=1)".into()),
+        (true, false) => (
+            "resident-wait",
+            format!(
+                "decode MoE path: resident waiting; DS4_RESIDENT_NOWAIT=1 is disabled by {}",
+                vetoes.join(", ")
+            ),
+        ),
+        (false, _) => ("resident-wait", "decode MoE path: resident waiting (DS4_RESIDENT_NOWAIT unset)".into()),
+    }
+}
+
+fn decode_moe_path() -> &'static (&'static str, String) {
+    static PATH: std::sync::OnceLock<(&'static str, String)> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        decode_moe_path_text(
+            resident_nowait(),
+            gpu_dispatch() && gpu_slot_table(),
+            gpu_dispatch_verify(),
+            expert_stats::path().is_some(),
+            std::env::var("DS4_MOE_STATS").as_deref() == Ok("1"),
+        )
+    })
+}
+
+/// Boot log: which decode MoE path the flags select (`Runtime::open`).
+pub(crate) fn log_decode_moe_path() {
+    eprintln!("{}", decode_moe_path().1);
+}
+
 type BuildFn<'a> = dyn Fn(
         &mut Runtime,
         i32,
@@ -4702,6 +4785,7 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
     let mut peer_rows = rcnt[0] as usize;
     // 4. Fix-up for routes whose expert had no slot: upload, run the rows.
     if pcnt[2] > 0 || rcnt[2] > 0 {
+        RESIDENT_NOWAIT_FIXUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         crate::runtime::phase::count(crate::runtime::phase::ACQ_MISS);
         let packed_host = rt
             .moe_cache
@@ -7113,6 +7197,23 @@ mod tests {
         // Enough after the scratch trim: nothing else runs.
         let (s, _) = pressure(FakePressure { scratch: 100, arena: 7, slots: 3, slot_bytes: 1, ..Default::default() }, 50);
         assert_eq!(s.log, ["scratch"]);
+    }
+
+    #[test]
+    fn decode_moe_path_names_the_branch_and_its_vetoes() {
+        let (path, line) = decode_moe_path_text(true, true, false, false, false);
+        assert_eq!(path, "resident-nowait");
+        assert!(line.contains("resident no-wait"), "{line}");
+        let (path, line) = decode_moe_path_text(true, true, false, true, true);
+        assert_eq!(path, "resident-wait");
+        assert!(line.contains("disabled by DS4_EXPERT_STATS, DS4_MOE_STATS=1"), "{line}");
+        let (path, line) = decode_moe_path_text(true, true, true, false, false);
+        assert_eq!(path, "resident-wait");
+        assert!(line.contains("DS4_GPU_DISPATCH_VERIFY=1"), "{line}");
+        assert_eq!(decode_moe_path_text(false, true, false, false, true).0, "resident-wait");
+        let (path, line) = decode_moe_path_text(true, false, false, false, false);
+        assert_eq!(path, "host");
+        assert!(line.contains("no effect"), "{line}");
     }
 
     #[test]
