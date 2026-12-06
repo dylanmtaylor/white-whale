@@ -151,6 +151,12 @@ impl MoeCache {
             )
         })
         .with_context(|| format!("preflighting {bytes} scratch bytes on device {device}"));
+        if pass.drains > 0 {
+            // Drained, trimmed or evicted outside the free-memory estimator.
+            if let Some(cache) = self.devices.get_mut(&device) {
+                cache.meminfo_invalidate();
+            }
+        }
         if let Some(started) = started {
             let field =
                 |n: Option<usize>| n.map_or_else(|| "unknown".to_owned(), |v| v.to_string());

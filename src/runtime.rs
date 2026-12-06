@@ -1314,6 +1314,9 @@ impl Runtime {
             devices[0] != devices[1],
             "two distinct CUDA devices required"
         );
+        // `DS4_MEMINFO_CACHE`: decide (and arm the native allocation count)
+        // before the first device allocation.
+        crate::moe::init_meminfo();
         ensure!(
             !crate::attention::flash_prefill() || cfg!(feature = "flashinfer-prefill"),
             "DS4_FLASHINFER_PREFILL requires the flashinfer-prefill build feature"

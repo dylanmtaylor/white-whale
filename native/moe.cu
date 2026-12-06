@@ -602,6 +602,25 @@ extern "C" int ds_moe_transient_bytes(int device, size_t *free_bytes) {
 extern "C" int ds_moe_cache_bytes(int device, size_t *free_bytes) {
     return available_bytes(device, free_bytes, true);
 }
+// `DS4_MEMINFO_CACHE=1`: what the free-memory estimate is built from, read
+// without a device sync or a device switch: the net bytes of plain
+// cudaMalloc/cudaFree this process made on `device` (release_trace.cuh
+// wrappers), and the bytes the default (slot) mempool holds from the driver.
+extern "C" void ds_meminfo_enable(int on) { ds_meminfo::flag().store(on != 0, std::memory_order_relaxed); }
+extern "C" int ds_meminfo_sample(int device, long long *plain_net, unsigned long long *pool_reserved) {
+    if (device < 0 || device >= ds_meminfo::Devices) return int(cudaErrorInvalidDevice);
+    *plain_net = ds_meminfo::net(device);
+    static cudaMemPool_t pools[ds_meminfo::Devices] = {};
+    static std::once_flag once[ds_meminfo::Devices];
+    static cudaError_t pool_status[ds_meminfo::Devices] = {};
+    std::call_once(once[device], [&] { pool_status[device] = cudaDeviceGetDefaultMemPool(&pools[device], device); });
+    if (pool_status[device] != cudaSuccess) return int(pool_status[device]);
+    unsigned long long reserved = 0;
+    auto rc = cudaMemPoolGetAttribute(pools[device], cudaMemPoolAttrReservedMemCurrent, &reserved);
+    if (rc != cudaSuccess) return int(rc);
+    *pool_reserved = reserved;
+    return 0;
+}
 extern "C" int ds_moe_alloc(void **allocation) { return int(cudaMalloc(allocation, EXPERT)); }
 extern "C" void ds_free(int device, void *ptr);
 extern "C" void ds_moe_free(int device, void *allocation) {
@@ -1541,6 +1560,41 @@ extern "C" int ds_moe_peer_mark_compact(PeerEvents *p) {
     if (!p->copied) CHECK(cudaEventCreateWithFlags(&p->copied, cudaEventDisableTiming));
     CHECK(cudaEventRecord(p->compact_ready, ds_stream()));
     p->compact_marked = true;
+    return 0;
+}
+
+// `DS4_PEER_OUTPUT_RING`: a ring-slot collect must run on the primary's
+// legacy stream, where every earlier reader of the slot (the previous
+// collects' scatter kernels) is already queued. Clear any mark a failed prompt
+// layer may have left on the link so `peer_collect_copy` cannot take the
+// transfer stream with a stale `compact_ready`.
+// `*cleared` reports whether a live mark was found (counted in /metrics).
+extern "C" int ds_moe_peer_unmark_compact(PeerEvents *p, int *cleared) {
+    if (!p) return int(cudaErrorInvalidValue);
+    if (cleared) *cleared = p->compact_marked ? 1 : 0;
+    p->compact_marked = false;
+    return 0;
+}
+
+// The ring's consumed join: order everything queued on `reader` (null = the
+// device's legacy stream) before anything later queued on `writer` (null =
+// legacy). Recording at the time of the next write covers the slot's last
+// reader, which was enqueued earlier on the host. `*event` is created on first
+// use and reused.
+extern "C" int ds_peer_ring_join(int device, void *reader, void *writer, void **event) {
+    int old;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(device));
+    if (!*event) {
+        cudaEvent_t created = nullptr;
+        CHECK(cudaEventCreateWithFlags(&created, cudaEventDisableTiming));
+        *event = created;
+    }
+    auto r = reader ? static_cast<cudaStream_t>(reader) : ds_stream();
+    auto w = writer ? static_cast<cudaStream_t>(writer) : ds_stream();
+    CHECK(cudaEventRecord(static_cast<cudaEvent_t>(*event), r));
+    CHECK(cudaStreamWaitEvent(w, static_cast<cudaEvent_t>(*event), 0));
     return 0;
 }
 

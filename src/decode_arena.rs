@@ -378,7 +378,19 @@ static LIMIT: [AtomicUsize; DEVICES] = [const { AtomicUsize::new(0) }; DEVICES];
 
 /// Set by the model around the decode part of a scheduler step.
 pub(super) fn set_scope(on: bool) {
+    if on {
+        STEP.fetch_add(1, Relaxed);
+    }
     SCOPE.store(on, Relaxed);
+}
+
+/// Counts decode scopes entered (one per scheduler step with decoding).
+static STEP: AtomicU64 = AtomicU64::new(0);
+
+/// The current decode step while inside the decode scope (`DS4_MEMINFO_CACHE`
+/// serves estimates only inside one step), `None` outside it.
+pub(crate) fn scope_step() -> Option<u64> {
+    SCOPE.load(Relaxed).then(|| STEP.load(Relaxed))
 }
 
 pub(super) fn hit() {
