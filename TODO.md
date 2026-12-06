@@ -51,6 +51,7 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
          - A/B/A coding: 341.5 / **315.4** / 340.4 tok/s (−7.3 to −7.6 %). Forward time rose 5 ms, coding fills ×1.6, 25k −2.6 %.
          - Cause: the no-wait layer never LFU-touches resident hits, so hot experts are evicted, and 55 % of coding layers then pay the serial fix-up.
          - The branch is merged as diagnostics (`decode_moe`, boot path line). Production is unchanged.
+       - **F2b in code 2026-12-06** (branch `experiment/nowait-lfu-touch`, [note](docs/nowait-lfu-touch-2026-12-06.md)): the no-wait layer now reads the routes every layer after its kernels are queued (no new wait) and runs the waiting path's acquire loop, so resident hits are LFU-touched; a CPU test shows identical bookkeeping. Next on the GPUs: C / X / C at C1 404k and C6 (plan in the note, section 4).
     3. **F3** replace the per-miss `cudaMemGetInfo` (36.5 per step) with own-allocation accounting: 0.5–1 ms.
        - **Measured 2026-12-06: rejected as built** (same report). The verify boot found a 442 MiB in-step overestimate on device 0 (534 MiB across a step; gate 64 MiB), all at a coding-wave tail. An untracked ~450 MiB transient was allocated and released within 0.5 s; its source is not identified, and engine-kernel local memory is ≲ 20 MiB. Only 46 % of coding checks would have been served from the estimate (44 % are prompt-scope).
        - Retry only after `DS4_ALLOC_TRACE` + `DS4_MEMINFO_CACHE_VERIFY=1` locate the class. The code is in `main`, default-off.
