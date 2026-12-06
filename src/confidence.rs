@@ -110,7 +110,7 @@ impl Gate {
     ) -> Result<(Vec<u32>, Option<Vec<f32>>)> {
         let width = ids.len();
         ensure!(
-            (1..=16).contains(&width) && h.len() == width * 4 * DIM && mix.len() == width * 24,
+            (1..=super::MAX_DRAFT_WIDTH).contains(&width) && h.len() == width * 4 * DIM && mix.len() == width * 24,
             "invalid DSpark confidence dimensions"
         );
         let embedding = rt.raw_bf16("mtp.2.markov_head.embed.weight", 129280, 256)?;
@@ -150,7 +150,7 @@ impl Gate {
         scores: &[f32],
     ) -> Result<(Vec<u32>, Option<Vec<f32>>)> {
         ensure!(
-            (1..=16).contains(&ids.len()) && scores.len() == ids.len(),
+            (1..=super::MAX_DRAFT_WIDTH).contains(&ids.len()) && scores.len() == ids.len(),
             "invalid DSpark confidence dimensions"
         );
         let mut proposed = ids_from_host(ids)?;
@@ -197,7 +197,7 @@ pub(super) fn launch(
     out: *mut f32,
     width: usize,
 ) -> Result<()> {
-    ensure!((1..=16).contains(&width), "invalid DSpark confidence dimensions");
+    ensure!((1..=super::MAX_DRAFT_WIDTH).contains(&width), "invalid DSpark confidence dimensions");
     let embedding = rt.raw_bf16("mtp.2.markov_head.embed.weight", 129280, 256)?;
     let w = rt.vector_ptr("mtp.2.confidence_head.proj.weight", DIM + 256)?;
     let rc = unsafe {

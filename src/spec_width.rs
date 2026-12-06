@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// The drafter's proposal limit (`draft::propose_many`, the confidence head).
-pub(crate) const MAX_WIDTH: usize = 16;
+pub(crate) const MAX_WIDTH: usize = crate::draft::MAX_DRAFT_WIDTH;
 
 /// The learned drafter's width rule for one boot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,14 +54,15 @@ impl SpecWidth {
     /// mid-prompt, suspended or finished are not counted).
     pub(crate) fn for_step(&self, verifying: usize) -> usize {
         match self.solo {
-            Some(solo) if verifying == 1 => solo,
+            Some(solo) if self.solo_step(verifying) => solo,
             _ => self.multi,
         }
     }
 
     /// Whether `for_step(verifying)` came from the solo rule.
     pub(crate) fn solo_step(&self, verifying: usize) -> bool {
-        self.solo.is_some() && verifying == 1
+        // Never widen a boot (or a test) without a learned drafter.
+        self.solo.is_some() && self.multi > 0 && verifying == 1
     }
 
     /// The widest proposal this boot can draft: anything sized by the drafter
@@ -106,7 +107,7 @@ pub(crate) fn solo_width() -> Option<usize> {
 
 /// Count one decode step with `verifying` sessions (only with the flag on).
 pub(crate) fn count_step(width: &SpecWidth, verifying: usize) {
-    if width.solo.is_none() || verifying == 0 {
+    if !width.solo_step(1) || verifying == 0 {
         return;
     }
     if verifying == 1 {
@@ -128,9 +129,10 @@ pub(crate) fn reset() {
 pub(crate) struct Stats {
     pub(crate) spec_k: usize,
     pub(crate) spec_k_solo: usize,
-    /// Decode steps with exactly one verifying session (drafted at `spec_k_solo`).
+    /// Decode steps with one verifying session (the width was `spec_k_solo`;
+    /// includes lookup-only and no-proposal steps).
     pub(crate) spec_k_solo_steps: u64,
-    /// Decode steps with two or more verifying sessions (drafted at `spec_k`).
+    /// Decode steps with two or more verifying sessions (the width was `spec_k`).
     pub(crate) spec_k_multi_steps: u64,
 }
 
@@ -191,6 +193,18 @@ mod tests {
             assert!(w.max() >= w.for_step(1) && w.max() >= w.for_step(2));
             assert!(w.max() <= MAX_WIDTH);
         }
+    }
+
+    #[test]
+    fn the_rule_follows_the_current_spec_k() {
+        // `Model` keeps only the solo width and rebuilds the rule from its
+        // current `spec_k` every step (a test may lower `spec_k`).
+        let solo = SpecWidth::parse(7, Some("9")).unwrap().solo;
+        let lowered = SpecWidth { multi: 4, solo };
+        assert_eq!((lowered.for_step(1), lowered.for_step(2)), (9, 4));
+        let off = SpecWidth { multi: 0, solo };
+        assert_eq!((off.for_step(1), off.for_step(2)), (0, 0));
+        assert!(!off.solo_step(1));
     }
 
     #[test]

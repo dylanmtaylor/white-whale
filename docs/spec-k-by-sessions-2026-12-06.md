@@ -52,7 +52,7 @@ Counting the verifying sessions, rather than the sessions that use the learned d
 | 1 | `k` if `DS4_SPEC_K_SOLO` is set to 1–16, else `DS4_SPEC_K` |
 | ≥ 2 | `DS4_SPEC_K` (unchanged) |
 
-- **Accepted values:** unset or `0` means off. `1..=16` is the drafter's proposal limit (`propose_many`, the confidence head). Anything else fails at boot. Under `DS4_DRAFTER=none` the value is ignored, and the boot log says so.
+- **Accepted values:** unset or `0` means off. `1..=16` is the drafter's proposal limit (`draft::MAX_DRAFT_WIDTH`, shared by `DS4_SPEC_K`, `propose_many` and the confidence head). Anything else fails at boot, including an empty value. Under `DS4_DRAFTER=none` the value is ignored, and the boot log says so.
 - **Unchanged:** the prompt-lookup proposals (they never read `spec_k`), the confidence gate and its threshold (`concurrent_sessions == 1` already selects the unbatched threshold 0.4), `DS4_CONFIDENCE_BATCH_DELTA` and the adaptive and fixed batch budgets. The budgets only act with more than one drafted request, and in those steps the width is `K`.
 - **The width is still capped per session** by the remaining output (`step_k.min(remaining)`), as before.
 
@@ -81,7 +81,7 @@ Speculation is exact under greedy verification. `verify_proposals` (`src/model.r
 
 The committed sequence is therefore the target's greedy continuation, whatever the drafter proposed and however wide the proposal was. The one assumption is that the target's logits for a row do not depend on how many rows share the pass. R3-1 checked this for widths 7, 9 and 11: hashes were identical in all 10 boots, across prime, C6, C1 and 25k. The A/B below checks it again.
 
-With sampling (temperature > 0), the target draws one seeded sample per step, so a different number of steps changes the random stream. Outputs then follow the same distribution but are not byte-identical. This is true of any `DS4_SPEC_K` change too.
+With sampling (temperature > 0), each step draws one sample per verified row from a per-step seed, and the rows are consumed up to the first mismatch. A different width changes how many rows each step verifies and how many steps there are, so different random draws land on each position. Outputs then follow the same distribution but are not byte-identical. This is true of any `DS4_SPEC_K` change too.
 
 What changes in single-session steps:
 
@@ -135,12 +135,12 @@ So a ×1.00–1.05 rise per token is expected. R3-1's ×1.075 is a single sample
     - `boot_line()` builds the boot log line.
   - Step counters `count_step` / `reset` / `stats`, and the `/metrics` fields.
 - **`src/model.rs`:**
-  - `Model::open` resolves `SpecWidth`, publishes it for the counters and logs the boot line only when the flag is set.
+  - `Model::open` resolves `SpecWidth`, publishes it for the counters and logs the boot line only when the flag is set. The model keeps only `spec_k_solo: Option<usize>` beside `spec_k`. Each step rebuilds the rule from the current `spec_k`, so the two cannot disagree (the GPU test that lowers `spec_k` to 4 keeps full drafter coverage). The rule never widens when `spec_k` is 0.
   - `step_batch` counts `verifying` once, derives `single_client` from it (same value), computes `step_k` and uses it instead of `self.spec_k` for the learned width.
   - `Proposal` and `DecodePlan` carry `solo_width` to `finish_decode`, which records solo learned rounds.
   - The warm-up resets the counters.
   - The per-request `speculative source=learned …` line gains `solo_width=<k> solo_rounds=… solo_proposed=… solo_accepted=…`, only when the flag is on. The `source=… rounds=… proposed=… accepted=…` prefix is unchanged, so R3-1's `summarize.py` regex still matches.
-- **`src/api.rs`:** `/metrics` gains the top-level fields `spec_k`, `spec_k_solo`, `spec_k_solo_steps` (decode steps with one verifying session) and `spec_k_multi_steps` (steps with two or more), only when the flag is on.
+- **`src/api.rs`:** `/metrics` gains the top-level fields `spec_k`, `spec_k_solo`, `spec_k_solo_steps` (steps with one verifying session; this also counts lookup-only and no-proposal steps) and `spec_k_multi_steps` (steps with two or more verifying sessions), only when the flag is on.
 
 **Unset behaviour is byte-for-byte unchanged:**
 
@@ -150,7 +150,7 @@ So a ×1.00–1.05 rise per token is expected. R3-1's ×1.075 is a single sample
 
 ## 8. GPU validation plan (2-sample cap)
 
-Run only when GPUs 1 and 2 are free. Use the R3-1 harness (`benchmarks/results/agents/r3-spec-20261206/`) with an image built from this branch, and add `DS4_SPEC_K_SOLO` to the env forwarding (`override.yml`/`compose.yml`) if it is not forwarded already.
+Run only when GPUs 1 and 2 are free. Use the R3-1 harness (`benchmarks/results/agents/r3-spec-20261206/`) with an image built from this branch, The harness forwards `DS4_SPEC_K_SOLO` from `benchmarks/harness/override.yml` as a bare key (`DS4_SPEC_K_SOLO:`, generated from `gen_override.py` `EXTRA`), like `DS4_SPEC_K:`. Compose passes it only when it is set in the environment. It must not be forwarded as `${DS4_SPEC_K_SOLO:-}`: the control arms would then get an empty value, which fails boot.
 
 **Arms:** C / X / C on the same image, where X = `DS4_SPEC_K_SOLO=9`. Every boot uses the production env (`production.env`, r68c) plus `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, a fresh prefix tier, core dumps, the watchdog, and an env check confirming the flag reached the container (X only).
 

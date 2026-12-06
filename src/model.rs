@@ -46,7 +46,11 @@ pub(crate) fn spec_k() -> Result<usize> {
         Err(std::env::VarError::NotPresent) => default,
         Err(e) => return Err(e.into()),
     };
-    ensure!((1..=16).contains(&width), "DS4_SPEC_K must be in 1..=16");
+    ensure!(
+        (1..=draft::MAX_DRAFT_WIDTH).contains(&width),
+        "DS4_SPEC_K must be in 1..={}",
+        draft::MAX_DRAFT_WIDTH
+    );
     Ok(width)
 }
 
@@ -523,9 +527,10 @@ pub struct Model {
     idle_tool_limit: usize,
     prefix: PrefixCache,
     spec_k: usize,
-    /// `DS4_SPEC_K_SOLO`: the learned width per step (equal to `spec_k` for
-    /// every step when unset).
-    spec_width: spec_width::SpecWidth,
+    /// `DS4_SPEC_K_SOLO`: the learned width for steps with one verifying
+    /// session (`None` = `spec_k` for every step). The step rule is built
+    /// from `spec_k` each step, so the two cannot disagree.
+    spec_k_solo: Option<usize>,
     lookup: prompt_lookup::Config,
     batch_drafter: bool,
     adaptive_budget: bool,
@@ -608,7 +613,7 @@ impl Model {
             idle_tool_limit: idle_tool_limit.min(max_ctx),
             prefix: PrefixCache::new(pack, chunk, max_ctx)?,
             spec_k,
-            spec_width,
+            spec_k_solo: spec_width.solo,
             lookup: prompt_lookup::configured(tok)?,
             batch_drafter,
             adaptive_budget,
@@ -1165,9 +1170,13 @@ impl Model {
             .count();
         let single_client = verifying == 1;
         // `DS4_SPEC_K_SOLO`: the learned width for this step's session count.
-        let step_k = self.spec_width.for_step(verifying);
-        let solo_width = self.spec_width.solo_step(verifying);
-        spec_width::count_step(&self.spec_width, verifying);
+        let rule = spec_width::SpecWidth {
+            multi: self.spec_k,
+            solo: self.spec_k_solo,
+        };
+        let step_k = rule.for_step(verifying);
+        let solo_width = rule.solo_step(verifying);
+        spec_width::count_step(&rule, verifying);
         self.rt.moe_cache.set_decoders_active(
             sessions
                 .iter()
