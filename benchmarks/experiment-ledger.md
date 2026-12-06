@@ -365,6 +365,22 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r3-spec-k-solo-20261206.md) · [Raw](results/agents/r3-spec-k-solo-20261206/)
 
+**R4-1 measured: `DS4_TP_DENSE=0` (F5) and its decode-only form `DS4_DECODE_FULL_DENSE=1` (2026-12-06 10:40–12:21 PST). Not promoted; hop hypothesis confirmed.** TODO item 1, round 4 ([design](../docs/vllm-gap-round4-2026-12-06.md)). Production image `tp2-r68d-20261206` for every arm, `abx`, production env + `DS4_STEP_TIMING=1`, one boot each: A1 / X / XT / A2, then P / FD / A3.
+
+- **The binary refuses `--chunk-size` > 512 without TP dense** (`model.rs`; already noted in round 21, missed by the design), so X (`DS4_TP_DENSE=0`) and XT (+ `DS4_VERIFY_MX_TILES_UPTO=48`) ran at `DS4_PREFILL_CHUNK=512`. Prime 485 s against 214–217 (**+125 %**): fails the +3 % gate structurally.
+- **X / XT against controls:** C1 244.3 / 244.4 against 227.6–227.7 (step 25.73 against 27.85 ms), C6 396.2 / 392.9 against 342.0–349.8 (`forward_ms` 60.25 / 59.82 against 66.15–67.07), 25k 614 / 622 against 527–529, with a new output class (`3b519e8d`) in C6 / C1 / 25k (prime identical) and fills ×0.73 on coding.
+- **Attribution.** P (TP on, chunk 512) = the chunk alone: C1 step −0.34 ms, C6 forward −1.3 ms, coding fills ×0.71, floors +0.5–1.5 GiB, its own output class (`ce714d6d`). So the prompt path changes the outputs, and prompt-sized memory stays resident at chunk 12288 (suspect: TP staging, which only grows).
+  - **X against P (TP off at equal chunk and memory): C1 step −1.78 ms (−6.5 %), C6 forward −4.95 ms (−7.6 %)**, against the design's −1.1 / −0.5 to −2.6. Head on one GPU: finish +0.65 ms.
+- **FD (`DS4_DECODE_FULL_DENSE=1`, production chunk): hashes identical in every phase**, proving TP-off decode is bit-exact (as the CPU check of `mx_splits(full_rows, cols)` predicted). C1 234.2 (+2.9 %), 25k 552.1 (+4.6 %, forward −2.5 ms), prime +1.3 %. But the 4.34 GiB of owner copies cost expert cache: fills C1 ×1.98, coding ×1.59, 25k ×1.17; C6 338.7 below all controls, `draft_ms` +1.8. Fails the fills and C6 gates.
+- **Checks.** Controls hash-identical (6/6, 18/18, 3/3, 2/2). Xid 17 → 17, no core, no fatal line, `hang_watchdog.sh` silent, arena v2 clean in all 7 boots. No nsys gate (nothing promotes). Production unchanged on r68d (smoke OK), prefix tier deleted.
+- **Next.**
+  - R4-1b: decode-only TP-off that fits, i.e. `wq_b` / `wo_b` copies only, paid for by R4-1c.
+  - R4-1c: release prompt-sized resident buffers after prompts (lossless; P's ×0.71 fills).
+  - R4-6 reopens (C1 hop gain 1.78 ≥ 0.7 ms), and R4-9 is eligible.
+  - R4-10 stays parked (its trigger, `DS4_TP_DENSE=0` promoted, is not met).
+
+[Report](reports/r4-1-tp-dense-20261206.md) · [Raw](results/agents/r4-1-tp-dense-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

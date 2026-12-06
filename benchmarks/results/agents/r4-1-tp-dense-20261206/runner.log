@@ -1,0 +1,22 @@
+2026-12-06T10:40:10-08:00 run start xid=17 arms=all
+2026-12-06T10:40:10-08:00 begin A1 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T10:50:49-08:00 end A1 rc=0 check=ok prime_wall_s=213.913655355 | A1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1749536 grows=6 fallbacks=105 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T10:50:49-08:00 begin X abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 DS4_TP_DENSE=0 DS4_PREFILL_CHUNK=512 check=--off --arena2
+2026-12-06T11:10:17-08:00 end X rc=0 check=FAIL prime_wall_s=485.087627822 | X: prime ok; first diff c6 wave 0 row 0 3b519e8d != 330a1176; c6 0/18; first diff c1 wave 0 row 0 3b519e8d != 330a1176; c1 0/3; 25k 0/2 waves; arena2 enabled=True hits=1605067 grows=6 fallbacks=239 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; FAIL: c6, c1, 25k
+2026-12-06T11:10:17-08:00 begin XT abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 DS4_TP_DENSE=0 DS4_VERIFY_MX_TILES_UPTO=48 DS4_PREFILL_CHUNK=512 check=--off --arena2
+2026-12-06T11:29:44-08:00 end XT rc=0 check=FAIL prime_wall_s=484.638293731 | XT: prime ok; first diff c6 wave 0 row 0 3b519e8d != 330a1176; c6 0/18; first diff c1 wave 0 row 0 3b519e8d != 330a1176; c1 0/3; 25k 0/2 waves; arena2 enabled=True hits=1605422 grows=6 fallbacks=229 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; FAIL: c6, c1, 25k
+2026-12-06T11:29:44-08:00 begin A2 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T11:40:13-08:00 end A2 rc=0 check=ok prime_wall_s=216.967611470 | A2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1745981 grows=6 fallbacks=173 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T11:40:13-08:00 restoring production
+2026-12-06T11:40:13-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68d-20261206
+2026-12-06T11:40:14-08:00 run done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68d-20261206
+2026-12-06T11:40:26-08:00 run2 start xid=17 arms=all
+2026-12-06T11:40:26-08:00 begin P abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 DS4_PREFILL_CHUNK=512 check=--off --arena2
+2026-12-06T11:59:41-08:00 end P rc=0 check=FAIL prime_wall_s=475.027195637 | P: prime ok; first diff c6 wave 0 row 0 ce714d6d != 330a1176; c6 0/18; first diff c1 wave 0 row 0 ce714d6d != 330a1176; c1 0/3; 25k 0/2 waves; arena2 enabled=True hits=1640015 grows=6 fallbacks=142 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; FAIL: c6, c1, 25k
+2026-12-06T11:59:41-08:00 begin FD abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 DS4_DECODE_FULL_DENSE=1 check=--off --arena2
+2026-12-06T12:10:17-08:00 end FD rc=0 check=ok prime_wall_s=218.742371072 | FD: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1748584 grows=6 fallbacks=149 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T12:10:17-08:00 begin A3 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68d-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T12:20:51-08:00 end A3 rc=0 check=ok prime_wall_s=216.954614557 | A3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1749079 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T12:20:51-08:00 restoring production
+2026-12-06T12:20:51-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68d-20261206
+2026-12-06T12:20:51-08:00 run2 done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68d-20261206

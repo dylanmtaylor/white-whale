@@ -1,0 +1,26 @@
+start 2026-12-06T10:40:10-08:00 label=A1 kind=abx wt=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine image=ds4-flash-rs:tp2-r68d-20261206 image_id=sha256:7930f1fe4fc0fb48041ec5cb5b9d9594a891c00235b048b93175c954bcb7e4aa revision=5b07edeb9ff6f4432c45283a27b79879fa5e6b25 noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 89004 MiB, 8338 MiB
+2, 94660 MiB, 2682 MiB
+boot_start 2026-12-06T10:40:11-08:00
+serving 2026-12-06T10:41:41-08:00
+container_cmd=["serve","--host","0.0.0.0","--port","8001","--served-model-name","DeepSeek V4.1 Flash","--max-model-len","524288","--chunk-size","12288"]
+prime_wall_s=213.913655355 prime_rc=0 2026-12-06T10:45:15-08:00
+phase_prime 2026-12-06T10:45:15-08:00
+coding_rc=0 2026-12-06T10:49:37-08:00
+phase_coding 2026-12-06T10:49:37-08:00
+coding-c1_rc=0 2026-12-06T10:49:52-08:00
+phase_c1 2026-12-06T10:49:52-08:00
+c6_rc=0 2026-12-06T10:50:38-08:00
+phase_final25k 2026-12-06T10:50:38-08:00
+phase_final 2026-12-06T10:50:38-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+spec_width_lines=1 speculation width: DS4_SPEC_K_SOLO=9 when one session verifies in a step, DS4_SPEC_K=7 when two or more do (drafter width up to 9)
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48495360);      1 decode arena v2: device=0 step_high_water_bytes=103788032 step_live_peak_bytes=103778048 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=44726016 step_live_peak_bytes=44718592 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=88860416 step_live_peak_bytes=88846592 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48512000);      1 decode arena v2: device=1 step_high_water_bytes=100595200 step_live_peak_bytes=100595200 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=106733568 step_live_peak_bytes=106569984 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=4 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=17
+rc=0 end 2026-12-06T10:50:49-08:00

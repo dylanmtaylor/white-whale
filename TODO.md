@@ -94,7 +94,27 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
      - a C6-targeted repeat of the confidence gate: `DS4_CONFIDENCE_BATCH_DELTA=0` (batched threshold 0.4) against controls, with essays and 25k;
      - the owner's 2.85 ms idle behind the peer per C1 step (F9 gating profile) still points at F5 (`DS4_TP_DENSE=0` at decode).
      - **Multi-row indexer scorer (`DS4_DECODE_INDEX_MMA=3`, candidate B of R3-2) measured 2026-12-06: exact, held back by one hang, merged default-off** ([report](benchmarks/reports/r3-kernels-20261206.md)). Per launch 202k × 7 rows 114.6 → 70.1 µs, 404k × 5 rows 166.7 → 91.6 µs. C6 `forward_ms` −0.95 ms (65.29, below all controls), C1 step −0.21 ms (222.2 tok/s, +0.8 %), C6 tok/s +1.6 % inside the control band, 25k flat, essays +3.2 % (one pair), needles 5/5. The first mode-3 nsys gate stalled right after its C1 capture stop (watchdog; no Xid, no core, unsymbolised stacks). Not reproduced in the identical repeat or in four other mode-3 boots. **Next:** fix symbolisation in the gdb sidecar, repeat the gate schedule (mode 3 ×3–4, mode 1 ×2) and 2–3 core-dump abx boots; promote if they are clean.
+       - **Hang tooling for that schedule is in place:** [`benchmarks/harness/hang/`](benchmarks/harness/hang/). `hang_watchdog.sh` writes symbolised gdb-sidecar stacks (with `sysroot` through `/proc/<pid>/root`), triggers a user GPU core and runs cuda-gdb on it. `hang_stacks.sh` and `sidecar_dump.sh` are the helpers. [`benchmarks/harness/clear_mode3_hang.sh`](benchmarks/harness/clear_mode3_hang.sh) runs the clearing plan (5 light-nsys gates, mode 3 ×3 / mode 1 ×2, then 2 abx mode-3 boots with cores). See the harness README, "Hang and fault capture". R4-1 used the watchdog on all 7 boots; it stayed silent.
      - **CT3 repeat measured 2026-12-06: rejected.** C6 342.5 against 349.0 / 342.6, `forward_ms` +6.1 ms, 25k −1.1 %. R3-1's +3.0 % was one sample.
+- **Round 4 (removing idle time, not kernel time):** design, ranking and per-item gates in [docs/vllm-gap-round4-2026-12-06.md](docs/vllm-gap-round4-2026-12-06.md). Ranked items:
+  1. **R4-0, `DS4_SPEC_K_SOLO=9`: promoted** (= R3-4a above; live on `tp2-r68d-20261206`).
+  2. R4-2, GPU clock lock (needs the user's sudo step). Add `--gpu-metrics-devices` to the next nsys gate first.
+  3. **R4-1, `DS4_TP_DENSE=0`: measured 2026-12-06, not promoted; hop hypothesis confirmed** ([report](benchmarks/reports/r4-1-tp-dense-20261206.md)).
+     - **The flag cannot be deployed.** The binary refuses `--chunk-size` > 512 without TP dense, and at chunk 512 the six-client 404k prime takes 485 s against 214–217 (+125 %).
+     - **The decode effect at equal chunk and memory (X against a chunk-512 TP-on control) is large:** C1 step −1.78 ms (−6.5 %), C6 `forward_ms` −4.95 ms (−7.6 %).
+     - **Decode with TP off is bit-exact.** `DS4_DECODE_FULL_DENSE=1` kept every hash. But its 4.34 GiB of owner copies raise fills (C1 ×1.98, coding ×1.59) and C6 404k loses (338.7 against 342.0–349.8). C1 +2.9 %, 25k +4.6 %.
+     - **Chunk 512 alone frees prompt-sized resident memory:** coding fills ×0.71, C6 forward −1.3 ms.
+     - **New items:**
+       - **R4-1c (lossless, do first):** find and release the prompt-sized buffers that stay resident after a 12288-chunk prompt. Suspect: `parallel_dense.rs` TP staging, which only grows. Use `DS4_ALLOC_TRACE` or meminfo.
+       - **R4-1b:** decode-only TP-off that fits, i.e. `wq_b` / `wo_b` owner copies only (keep the head split: finish +0.4–0.65 ms without it), paid for by R4-1c. Exact by construction.
+  4. **R4-6, C1 screen of head-split TP attention: reopened.** Its precondition, R4-1 ≥ 0.7 ms at C1, is met (1.78 ms).
+  5. R4-3, clear the multi-row scorer through the fault rule (tooling above).
+  6. R4-5, F1 capped one-slot ring (`DS4_PEER_OUTPUT_RING=1 DS4_PEER_OUTPUT_RING_MAX_MIB=8`).
+  7. R4-7, fetch hiding (resident experts first, fetched experts in a late launch).
+  8. R4-8, F6 GPU-routed drafter MoE.
+  9. **R4-9, hop fusion: now eligible.** R4-1 confirmed that C1 pays for hops.
+  10. **R4-10, two session groups per layer: stage 0 NO-GO** ([stage 0](docs/r4-10-stage0-2026-12-06.md)). It re-opens only if a TP-off decode form promotes (`DS4_TP_DENSE=0` did not; R4-1b would re-trigger it).
+  11. R4-11, host-free resident MoE for C1 (after R4-1, R4-7 and R4-9).
 - **Quality gate on r68c passed 2026-12-06** ([report](benchmarks/reports/quality-r68c-20261206.md)). GSM8K 197/200 and HumanEval 159/164, with item-level results identical to the 2026-12-04 run. Needles: 400k 5/5; 100k 4/5 with the known depth-0.3 budget miss, which passes at 2,000 tokens. Xid 17 → 17. No regression entry is needed.
 - **What remains of the gap (after E3, re-measured 2026-12-05 night):** coding ~348 tok/s against vLLM's 375–430 (+8 to +23 %; vLLM climbs within a session); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. C1 404k: native ~222 against vLLM 272 (+22 %). 25k C1: native leads by 40 %. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
 

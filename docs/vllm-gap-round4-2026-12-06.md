@@ -18,6 +18,11 @@ CPU-only desk design: no GPU runs. Inputs: [round 1–3 list](vllm-gap-experimen
   - Expected: −1.1 ms per C1 step (+4 %) and −0.5 to −2.6 ms per C6 step.
   - Cost: one ~1.5 h GPU session.
   - Its result decides R4-6, R4-9 and part of R4-10.
+- **R4-1 measured 2026-12-06: not promoted; hop hypothesis confirmed** ([report](../benchmarks/reports/r4-1-tp-dense-20261206.md)). See "R4-1 result" below. In short:
+  - `DS4_TP_DENSE=0` forces `--chunk-size` ≤ 512, so the prime is +125 %.
+  - At equal chunk and memory the C1 step is −1.78 ms and C6 `forward_ms` −4.95 ms.
+  - The decode-only form (`DS4_DECODE_FULL_DENSE=1`) is bit-exact, but its 2.17 GiB per GPU of copies lose C6 through fills.
+  - R4-6 reopens, R4-9 is eligible, R4-10 stays parked. New items: R4-1b and R4-1c.
 
 ## 1. Plateau statement
 
@@ -202,6 +207,30 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - If hashes differ, run the quality probe.
 - **Risk.** Low for safety: fewer cross-device readers, and arena v2's allow-list does not involve the flag. Medium for promotion: the prime regression and the output class.
 - **Days.** 0.6: 0.1 CPU check, one ~1.5 h GPU session, report.
+- **R4-1 result (2026-12-06, [report](../benchmarks/reports/r4-1-tp-dense-20261206.md)).**
+  - **Two design assumptions were wrong.**
+    - The binary refuses `--chunk-size` > 512 without TP dense (`model.rs` `max_chunk`; ledger round 21). So the arm also needs `DS4_PREFILL_CHUNK=512`, and the prime takes 485 s against 214–217 (+125 %).
+    - The decode-only variant costs 4.34 GiB (2.17 per GPU), not 0.84 GB. `DS4_DECODE_FULL_DENSE=1` already implements it: owner copies used only when not prefilling.
+  - **Exactness.**
+    - The CPU check holds. Packed MX halves use `mx_splits(full_rows, cols)`, and the ignored two-GPU test asserts bit equality for modes 3/4/7.
+    - FD kept every hash on the GPU.
+    - X / XT / P changed outputs through the chunk-512 prompt path (X = XT class `3b519e8d`, P class `ce714d6d`; prime identical).
+  - **Measured, one boot each, controls A1 / A2 / A3:**
+
+    | Arm | Change | C1 step | C6 `forward_ms` | Other |
+    |---|---|---|---|---|
+    | Controls | | 27.84–27.85 ms | 66.15–67.07 | C1 227.6–227.7, C6 342.0–349.8, 25k 527.3–528.7 tok/s |
+    | P | TP on, chunk 512 | 27.51 | 65.20 | coding fills ×0.71 |
+    | X | TP off, chunk 512 | **25.73** | **60.25** | C1 244.3, C6 396.2 tok/s |
+    | XT | X + `VERIFY_MX_TILES_UPTO=48` | 25.73 | 59.82 | |
+    | FD | `DS4_DECODE_FULL_DENSE=1` | 27.07 | 66.41 | `draft_ms` +1.8; fills C1 ×1.98, coding ×1.59; C6 338.7, 25k 552.1 |
+
+  - **TP off at equal chunk (X against P): C1 −1.78 ms, C6 −4.95 ms.** That is ~11.8 µs per removed join at C1; owner compute for the full projections is cheaper than the joins.
+  - **The head split pays.** `finish_ms` is +0.65 ms with it off.
+  - **Decision: not promoted** (X: prime; FD: fills and C6). No nsys gate.
+  - **New items:**
+    - R4-1c: release prompt-sized resident buffers after prompts. Lossless; P measured coding fills ×0.71 and C6 forward −1.3 ms.
+    - R4-1b: owner copies of `wq_b` / `wo_b` only, paid for by R4-1c.
 
 ### R4-2: GPU clock lock (R3-3)
 
@@ -394,7 +423,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 | 1 | R4-0 (queued), then R4-1 with its XT arm | ~1.5 h + ~1.5 h |
 | 2 | R4-2 after the user's sudo step; R4-5 in the same session | ~1.5 h each |
 | 3 | R4-3 clearing boots (can interleave with any session's controls) | |
-| 4 | R4-6 screen, only if R4-1 gains ≥ 0.7 ms at C1 | |
+| 4 | R4-6 screen, only if R4-1 gains ≥ 0.7 ms at C1 (**met 2026-12-06: 1.78 ms at equal memory**) | |
 | — | R4-7 and R4-8 code in parallel on the CPU, then one session each | |
 | — | R4-10 stage 0 on the CPU at any time; stage 1 only on a stage-0 go | |
 | — | R4-9 only if R4-1 and R4-6 confirm that hops pay | |
