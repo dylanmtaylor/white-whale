@@ -283,6 +283,27 @@ the owner's legacy stream behind a host-function gate. Layer B then writes the s
 - `side-joined`: the plan must report `join_from = Legacy`; `ds_peer_ring_join` then runs the same side copy. The
   side stream must still be pending 50 ms into the hold, and layer A's combine must read `0x3f`.
 
+Run on 2026-12-06 (GPUs 1 and 2), the test as first written failed twice before it reached its assertions, both times
+as harness artefacts, and was corrected in the branch:
+
+- *Lazy module loading.* The first `ds_moe_peer_collect` behind the gate blocked the test thread for the whole 5 s
+  hold: the first launch of a lazily loaded kernel (`scatter_peer`) synchronizes the context. With
+  `CUDA_MODULE_LOADING=EAGER` the legacy mode passed. The test now runs one ungated collect before the loop.
+- *Peer copies serialize.* A `cudaMemcpyPeerAsync` on a non-blocking owner stream, queued after a peer copy that is
+  waiting on the held legacy stream, does not run until the gate opens (3.0 s in a standalone probe). Same-device
+  copies and memsets on the side stream are not serialized, and neither is a side peer copy when no legacy peer copy
+  is queued. A peer-copy side writer can therefore neither show the race nor exercise the join on this driver. The
+  side writer is now a same-device copy from an owner-resident buffer of `0x7f` rows.
+- *Observable window.* The fused collect writes and reads the slot in one call, so an unjoined write that lands
+  before layer A's gated copy is simply overwritten by it. In the side modes the slot is filled by a real (ungated)
+  layer-A collect, and layer A's combine is a legacy-stream read of the slot queued behind the gate: the
+  reader/writer pair the consumed join orders. The legacy mode keeps the real collect pair behind the gate.
+
+Result after the corrections (4 runs, default lazy loading): `legacy` combine A read `0x3f3f3f3f`, slot `0x7f7f7f7f`,
+B pending while held; `side-unjoined` combine A read `0x7f7f7f7f` (race detected); `side-joined` combine A read
+`0x3f3f3f3f`, slot `0x7f7f7f7f`, B pending while held. The production path itself (legacy) passed unchanged once the
+kernels were loaded.
+
 **0b. Estimator check (one boot, before the A/B).** `DS4_MEMINFO_CACHE=1 DS4_MEMINFO_CACHE_VERIFY=1`: prime, 2
 coding waves, 2 × 25k C6 waves. Pass if `compared` > 1000, `max_overestimate_bytes` ≤ 64 MiB on both devices (expected
 ~0), hashes equal A1, no Xid. Any overestimate > 64 MiB: stop and look at the log lines (they name the device) before

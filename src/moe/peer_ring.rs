@@ -478,6 +478,16 @@ mod tests {
     ///   (`ds_peer_ring_join`) must still be pending while the gate holds,
     ///   and layer A's combine must read layer A's rows.
     ///
+    /// The side writer is a same-device copy from an owner-resident copy of
+    /// layer B's rows, not a peer copy: on this driver (RTX PRO 6000 pair,
+    /// 2026-12-06) a peer copy on a non-blocking stream is serialized behind a
+    /// peer copy already queued on the held legacy stream (layer A's collect),
+    /// so a peer-copy side writer can neither show the race nor exercise the
+    /// join. Same-device copies and memsets on the side stream are not
+    /// serialized. The collect kernels are launched once before the gate: the
+    /// first launch of a lazily loaded module synchronizes the context and
+    /// would block the test thread behind the gate.
+    ///
     /// Run (GPU agent, both inference GPUs idle):
     /// DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
@@ -497,14 +507,7 @@ mod tests {
             fn cudaStreamSynchronize(stream: *mut c_void) -> i32;
             fn cudaStreamQuery(stream: *mut c_void) -> i32;
             fn cudaGetLastError() -> i32;
-            fn cudaMemcpyPeerAsync(
-                dst: *mut c_void,
-                dst_device: i32,
-                src: *const c_void,
-                src_device: i32,
-                bytes: usize,
-                stream: *mut c_void,
-            ) -> i32;
+            fn cudaMemcpyAsync(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32, stream: *mut c_void) -> i32;
             fn ds_set_device(device: i32) -> i32;
             fn ds_alloc_f32(device: i32, out: *mut *mut f32, len: usize) -> i32;
             fn ds_free(device: i32, ptr: *mut c_void);
@@ -576,9 +579,19 @@ mod tests {
         let word = |v: u8| u32::from_ne_bytes([v; 4]);
         let src_a = alloc(peer, Some(A))?;
         let src_b = alloc(peer, Some(B))?;
+        let local_b = alloc(owner, Some(B))?;
         let mut link = ptr::null_mut();
         ok(unsafe { ds_moe_peer_begin(&mut link, owner, peer) }, "peer begin")?;
         ok(unsafe { ds_moe_peer_end(link) }, "peer end")?;
+        {
+            // Load the collect kernels before any gate (lazy module loading).
+            let warm_slot = alloc(owner, Some(0))?;
+            let warm_out = alloc(owner, Some(0))?;
+            let ids = [0i32];
+            ok(unsafe { ds_moe_peer_collect(link, src_a.1, warm_slot.1, ids.as_ptr(), 1, warm_out.1) }, "warm collect")?;
+            ok(unsafe { ds_set_device(owner) }, "set device")?;
+            ok(unsafe { cudaDeviceSynchronize() }, "warm sync")?;
+        }
         ok(unsafe { ds_set_device(owner) }, "set device")?;
         let mut side = ptr::null_mut();
         ok(unsafe { ds_tracked_stream_create(&mut side, 1) }, "side stream")?; // non-blocking
@@ -598,6 +611,7 @@ mod tests {
             let slot = alloc(owner, Some(0))?;
             let weighted_a = alloc(owner, Some(0))?;
             let weighted_b = alloc(owner, Some(0))?;
+            let read_sink = alloc(owner, Some(0))?;
             ok(unsafe { ds_set_device(owner) }, "set device")?;
             ok(unsafe { cudaDeviceSynchronize() }, "setup sync")?;
             let mut ring = RingBook::new(Config { slots: 1, max_bytes: 64 << 20 });
@@ -606,6 +620,14 @@ mod tests {
             };
             ring.grown(index, bytes);
 
+            if mode != "legacy" {
+                // Side modes: layer A's collect writes the slot before the
+                // gate; only its reader queues behind the gate (below).
+                ok(unsafe { ds_moe_peer_unmark_compact(link, ptr::null_mut()) }, "unmark A")?;
+                ok(unsafe { ds_moe_peer_collect(link, src_a.1, slot.1, ids.as_ptr(), 1, read_sink.1) }, "collect A")?;
+                ok(unsafe { ds_set_device(owner) }, "set device")?;
+                ok(unsafe { cudaDeviceSynchronize() }, "collect A sync")?;
+            }
             // Hold the owner's legacy stream: layer A's collect queues behind it.
             let gate = Arc::new((AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)));
             let open = Open(gate.clone());
@@ -626,8 +648,21 @@ mod tests {
             // it. No begin/end here: the link's events would make the peer's
             // legacy stream wait on the held one, which the side modes must
             // not depend on (the sources were filled before the gate).
-            ok(unsafe { ds_moe_peer_unmark_compact(link, ptr::null_mut()) }, "unmark A")?;
-            ok(unsafe { ds_moe_peer_collect(link, src_a.1, slot.1, ids.as_ptr(), 1, weighted_a.1) }, "collect A")?;
+            //
+            // The fused collect writes and reads the slot in one call, so a
+            // writer can only race it between its copy and its scatter. The
+            // legacy mode runs the real pair behind the gate (production
+            // order). The side modes need the race window to be observable:
+            // the slot already holds layer A's rows, and layer A's combine is
+            // a legacy-stream read of the slot (slot -> weighted_a) queued
+            // behind the gate, which is the reader/writer pair the consumed
+            // join orders.
+            if mode == "legacy" {
+                ok(unsafe { ds_moe_peer_unmark_compact(link, ptr::null_mut()) }, "unmark A")?;
+                ok(unsafe { ds_moe_peer_collect(link, src_a.1, slot.1, ids.as_ptr(), 1, weighted_a.1) }, "collect A")?;
+            } else {
+                ok(unsafe { cudaMemcpyAsync(weighted_a.1.cast(), slot.1.cast(), H * 4, 3, ptr::null_mut()) }, "combine A")?;
+            }
             ring.consumed(index, StreamTag::Legacy);
             // Layer B writes the same slot.
             let writer = if mode == "legacy" { StreamTag::Legacy } else { StreamTag::Side(side.1 as usize) };
@@ -648,7 +683,7 @@ mod tests {
                 }
                 "side-unjoined" => {
                     ensure!(join_from == Some(StreamTag::Legacy), "side writer must be told to join");
-                    ok(unsafe { cudaMemcpyPeerAsync(slot.1.cast(), owner, src_b.1.cast(), peer, H * 4, side.1) }, "side copy")?;
+                    ok(unsafe { cudaMemcpyAsync(slot.1.cast(), local_b.1.cast(), H * 4, 3, side.1) }, "side copy")?;
                     // Not ordered behind the gate: it completes now.
                     ok(unsafe { cudaStreamSynchronize(side.1) }, "side sync")?;
                 }
@@ -657,7 +692,7 @@ mod tests {
                     ensure!(from == StreamTag::Legacy);
                     let mut event = ptr::null_mut();
                     ok(unsafe { ds_peer_ring_join(owner, ptr::null_mut(), side.1, &mut event) }, "consumed join")?;
-                    ok(unsafe { cudaMemcpyPeerAsync(slot.1.cast(), owner, src_b.1.cast(), peer, H * 4, side.1) }, "side copy")?;
+                    ok(unsafe { cudaMemcpyAsync(slot.1.cast(), local_b.1.cast(), H * 4, 3, side.1) }, "side copy")?;
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     pending_while_held = Some(unsafe { cudaStreamQuery(side.1) } != 0);
                     unsafe { cudaGetLastError() };
