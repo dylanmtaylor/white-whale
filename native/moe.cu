@@ -914,6 +914,109 @@ extern "C" int ds_moe_copy_h2d_async(void *dst, const void *src, size_t bytes) {
     return int(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, ds_stream()));
 }
 
+// `DS4_FETCH_SPLIT=1` (R4-7, docs/fetch-hiding-2026-12-06.md): resident
+// decode misses copy their cold expert on a per-device non-blocking fetch
+// stream instead of the legacy stream, so the layer's already-resident
+// experts can run while the copies land. Each copy first waits on an event
+// recorded on the legacy stream at the call, i.e. after everything this
+// device enqueued so far: the slot's previous readers (a reused evicted slot)
+// and its stream-ordered allocation (cudaMallocAsync on the legacy stream).
+// That is exactly the set the legacy-stream copy was ordered after. The
+// layer then makes the legacy stream wait for the fetch stream
+// (ds_fetch_join) before its late pass, and before any later work that could
+// free, reuse or read the slots; until the join nothing on the legacy stream
+// reads the fetched slots (the first pass builds from a view without them).
+namespace {
+struct FetchSplit {
+    cudaStream_t stream = nullptr;
+    cudaEvent_t fork = nullptr, join = nullptr;
+    bool pending = false;
+    int status = 0;
+    std::once_flag once;
+};
+FetchSplit fetch_split_state[16];
+}
+extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
+    int d = 0;
+    CHECK(cudaGetDevice(&d));
+    if (d < 0 || d >= 16) return int(cudaErrorInvalidDevice);
+    FetchSplit &f = fetch_split_state[d];
+    std::call_once(f.once, [&] {
+        auto rc = ds_create_stream(&f.stream, cudaStreamNonBlocking);
+        if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.fork, cudaEventDisableTiming);
+        if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.join, cudaEventDisableTiming);
+        f.status = int(rc);
+        if (rc != cudaSuccess) {
+            // Not sticky; this device copies on the legacy stream from now on.
+            cudaGetLastError();
+            std::fprintf(stderr, "fetch split: no fetch stream on device %d (%d); its copies stay on the legacy stream\n",
+                         d, int(rc));
+        }
+    });
+    // Fallback: the copy the flag-off path issues (the layer then sees no
+    // fork and keeps the single pass).
+    if (f.status) return ds_moe_copy_h2d_async(dst, src, bytes);
+    CHECK(cudaEventRecord(f.fork, ds_stream()));
+    CHECK(cudaStreamWaitEvent(f.stream, f.fork, 0));
+    // Pending from here on: a failed copy enqueue still leaves the wait.
+    f.pending = true;
+    CHECK(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, f.stream));
+    return 0;
+}
+// Whether `device` has fetch-stream copies not yet joined (set by
+// ds_fetch_copy_h2d, cleared by ds_fetch_join). Host state only.
+extern "C" int ds_fetch_pending(int device) {
+    return device >= 0 && device < 16 && fetch_split_state[device].pending;
+}
+// Order `device`'s legacy stream after every fetch issued so far (no host
+// wait). *joined = 1 if there was anything to join. Idempotent.
+extern "C" int ds_fetch_join(int device, int *joined) {
+    if (joined) *joined = 0;
+    if (device < 0 || device >= 16) return int(cudaErrorInvalidDevice);
+    FetchSplit &f = fetch_split_state[device];
+    if (!f.pending) return 0;
+    int old = 0;
+    CHECK(cudaGetDevice(&old));
+    auto rc = cudaSetDevice(device);
+    if (rc == cudaSuccess) rc = cudaEventRecord(f.join, f.stream);
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(ds_stream(), f.join, 0);
+    if (rc != cudaSuccess) {
+        // The legacy stream could not be ordered after the copies: drain them
+        // so no later slot free or reuse can overtake a copy.
+        auto drain = cudaStreamSynchronize(f.stream);
+        if (drain != cudaSuccess) {
+            std::fprintf(stderr, "Could not join expert fetches on device %d (%d); terminating worker\n", device, int(drain));
+            ds_release_trace_exit(__FILE__, __LINE__);
+        }
+    }
+    f.pending = false;
+    if (joined) *joined = 1;
+    auto restore = cudaSetDevice(old);
+    return int(rc != cudaSuccess ? rc : restore);
+}
+
+// A layer's slot-table slice for one half of a split resident pass: entries
+// whose bit is set in `mask` are kept when keep != 0 (the fetched experts,
+// late pass) or zeroed when keep == 0 (the resident experts, first pass).
+// The builder then skips routes without a slot (skip_missing = 1).
+struct FetchMask { unsigned long long w[6]; };
+__global__ void fetch_split_view(const unsigned long long *table, unsigned long long *view, int entries,
+                                 FetchMask mask, int keep) {
+    const int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= entries) return;
+    const bool listed = (mask.w[e >> 6] >> (e & 63)) & 1ull;
+    view[e] = listed == (keep != 0) ? table[e] : 0ull;
+}
+extern "C" int ds_fetch_split_view(const void *table, void *view, int entries, const unsigned long long *mask,
+                                   int keep) {
+    if (!table || !view || !mask || entries <= 0 || entries > 384) return int(cudaErrorInvalidValue);
+    FetchMask m{};
+    std::memcpy(m.w, mask, sizeof(m.w));
+    fetch_split_view<<<(entries + 127) / 128, 128, 0, ds_stream()>>>(
+        static_cast<const unsigned long long *>(table), static_cast<unsigned long long *>(view), entries, m, keep);
+    return int(cudaGetLastError());
+}
+
 extern "C" int ds_moe_upload(char *slot, const void *const *parts) {
     return ds_moe_upload_parts(slot, parts, 1);
 }
