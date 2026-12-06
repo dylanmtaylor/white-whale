@@ -40,6 +40,19 @@ extern "C" int ds_moe_peer_stage(PeerEvents *, const float *, size_t, size_t, fl
 extern "C" int ds_moe_peer_stage_decode(PeerEvents *, const float *, size_t, const float *, size_t, size_t,
                                          float **, float **, float **);
 extern "C" int ds_moe_peer_stage_early(PeerEvents *, const void *, size_t);
+extern "C" int ds_moe_peer_open(PeerEvents **, int, int);
+extern "C" int ds_moe_peer_stage_fused(PeerEvents *, const float *, size_t, const float *, size_t, size_t,
+                                        float **, float **, float **);
+extern "C" int ds_hop_init(int, int, const unsigned long long *, unsigned long long, int, int, int);
+extern "C" void ds_hop_shutdown();
+extern "C" int ds_hop_wait(int, int);
+extern "C" int ds_hop_signal(int, int);
+extern "C" int ds_hop_join_side(int);
+extern "C" int ds_hop_counters(unsigned long long *);
+extern "C" void *ds_hop_landing(int, int);
+extern "C" unsigned long long ds_hop_test_pending(int, int);
+extern "C" unsigned long long ds_hop_test_seq(int, int);
+extern "C" void *ds_hop_test_side_stream(int);
 extern "C" int ds_moe_peer_stage_bytes(PeerEvents *, const void *, size_t, size_t, void **, float **);
 struct ColdStream;
 extern "C" int ds_cold_stream_create(int, ColdStream **);
@@ -54,6 +67,9 @@ std::vector<int> *mirror_copy_clocks = nullptr;
 // Every peer copy: (device it was issued from, stream, that stream's clock).
 struct CopyIssue { int device; cudaStream_t stream; int clock; };
 std::vector<CopyIssue> *copy_log = nullptr;
+// Every kernel launch, event record and event wait while logging (hop fusion
+// case): (device, stream, that stream's clock before the operation).
+std::vector<CopyIssue> *launch_log = nullptr, *record_log = nullptr, *wait_log = nullptr;
 // While logging, each copy takes one clock tick on its stream (so an event
 // recorded before a copy is distinguishable from one recorded after it), and
 // the copy whose 1-based log position equals `fail_logged_copy` fails.
@@ -135,6 +151,7 @@ cudaError_t __wrap_cudaFree(void *v) {
 }
 cudaError_t __wrap_cudaHostAlloc(void **out, size_t size, unsigned) { return mock::alloc(out, size); }
 cudaError_t __wrap_cudaFreeHost(void *v) { return mock::release(v); }
+cudaError_t __wrap_cudaHostGetDevicePointer(void **out, void *host, unsigned) { *out = host; return cudaSuccess; }
 cudaError_t __wrap_cudaMemset(void *out, int value, size_t n) { memset(out, value, n); return cudaSuccess; }
 cudaError_t __wrap_cudaEventCreateWithFlags(cudaEvent_t *e, unsigned) {
     if (mock::device == mock::fail_event_create_on) {
@@ -166,12 +183,14 @@ cudaError_t __wrap_cudaEventRecord(cudaEvent_t e, cudaStream_t s) {
     if (mock::track_copies && s == mock::transfer_stream && mock::copy_attempt == mock::fail_record) return cudaErrorInvalidValue;
     if (mock::fail_join && e == publishers[0].join) return cudaErrorInvalidValue;
     assert(mock::owners.at(e) == mock::device);
+    if (mock::record_log) mock::record_log->push_back({mock::device, s, mock::clock(s)});
     mock::ready[e] = mock::clock(s);
     mock::event_work[e] = mock::stream_work[mock::stream_key(s)];
     return cudaSuccess;
 }
 cudaError_t __wrap_cudaStreamWaitEvent(cudaStream_t s, cudaEvent_t e, unsigned) {
     if (e == publishers[0].join) ++mock::join_waits;
+    if (mock::wait_log) mock::wait_log->push_back({mock::device, s, mock::clock(s)});
     mock::clock(s) = std::max(mock::clock(s), mock::ready[e]);
     mock::stream_work[mock::stream_key(s)] |= mock::event_work[e] | (1u << mock::owners.at(e));
     return cudaSuccess;
@@ -239,6 +258,7 @@ cudaError_t __wrap___cudaLaunchKernel(cudaKernel_t, dim3, dim3, void **, size_t,
     // either main stream must see its completion. The slower input publisher
     // can continue on the side stream independently.
     assert(mock::clock(s) >= 17);
+    if (mock::launch_log) mock::launch_log->push_back({mock::device, s, mock::clock(s)});
     mock::clock(s) += mock::launches == 1 ? 40 : 80;
     return cudaSuccess;
 }
@@ -549,7 +569,126 @@ static void early_staging_ordering() {
     device = owner;
 }
 
+// DS4_HOP_FUSION=staging (R4-9 stage 1): the fused staging issues exactly
+// one push (owner, hop side stream, forked after the owner's legacy stream)
+// and then one poller (peer, legacy stream), in that host order; no copy, no
+// cross-device event on either side. The fused link open records nothing.
+// The event path (begin + routes + stage) is unchanged with fusion booted.
+static void hop_staging_ordering() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1;
+    const size_t count = 72, nx = 6 * 5120, rows = 36;
+    std::vector<float> packed(count), x(nx);
+    const unsigned long long caps[4] = {256 + 48 * 5120 * 4, 0, 0, 0};
+    std::vector<CopyIssue> launches_seen, records, waits;
+    for (int flag_mode : {1, 0}) {
+        device = owner;
+        assert(ds_hop_init(owner, peer, caps, 1000000000ull, flag_mode, 0, /*canary*/ 0) == 0);
+        assert(device == owner);
+        auto *side = static_cast<cudaStream_t>(ds_hop_test_side_stream(owner));
+        assert(side && side != ds_hop_test_side_stream(peer));
+        PeerEvents *link = nullptr;
+        launch_log = &launches_seen; record_log = &records; wait_log = &waits;
+        // The fused open creates the link but records and waits nothing.
+        records.clear(); waits.clear();
+        assert(ds_moe_peer_open(&link, owner, peer) == 0 && device == owner);
+        assert(records.empty() && waits.empty());
+        size_t needed = 0;
+        assert(ds_moe_peer_prepare(link, 2, nullptr, nx, rows, &needed) == 0);
+        const int before_copies = transfers;
+        for (auto [owner_clock, peer_clock] : {std::pair{40, 25}, std::pair{50, 400}}) {
+            clocks[owner] = owner_clock;
+            clocks[peer] = peer_clock;
+            launches_seen.clear(); records.clear(); waits.clear();
+            const unsigned long long seq_before = ds_hop_test_seq(peer, 0);
+            float *routes = nullptr, *px = nullptr, *out = nullptr;
+            assert(ds_moe_peer_stage_fused(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) == 0);
+            assert(device == owner && transfers == before_copies);  // no copy
+            auto *landing = static_cast<char *>(ds_hop_landing(peer, 0));
+            assert(reinterpret_cast<char *>(routes) == landing && reinterpret_cast<char *>(px) == landing + 512);
+            assert(ds_hop_test_seq(peer, 0) == seq_before + 1 && ds_hop_test_pending(peer, 0) == 0);
+            // The push: owner device, side stream, after the owner's legacy position.
+            assert(!launches_seen.empty() && launches_seen[0].device == owner && launches_seen[0].stream == side);
+            assert(launches_seen[0].clock >= owner_clock);
+            assert(clocks[owner] == owner_clock);  // the owner's legacy stream is not held
+            // Events: only owner-local ones (the fork on the owner's legacy
+            // stream, the side stream's join point and, in event mode, the
+            // push's event); the side stream waits the fork. In event mode the
+            // peer's legacy stream waits the push's event, nothing else.
+            for (auto &r : records) assert(r.device == owner);
+            for (auto &w : waits)
+                assert((w.device == owner && w.stream == side) || (!flag_mode && w.device == peer && !w.stream));
+            assert(int(waits.size()) == (flag_mode ? 1 : 2));
+            if (flag_mode) {
+                // Then the poller: peer device, legacy stream, at the peer's own
+                // position (no cross-device event binds it to the owner).
+                assert(launches_seen.size() == 2);
+                assert(launches_seen[1].device == peer && launches_seen[1].stream == nullptr);
+                assert(launches_seen[1].clock == peer_clock);
+            } else {
+                // Event mode: the peer's legacy stream waits the push's event
+                // (recorded after the push on the side stream), no poller.
+                assert(launches_seen.size() == 1);
+                assert(clocks[peer] > launches_seen[0].clock);
+            }
+            // The side stream is joined into the owner's legacy stream on request.
+            records.clear(); waits.clear();
+            assert(ds_hop_join_side(owner) == 0 && device == owner);
+            assert(waits.size() == 1 && waits[0].device == owner && waits[0].stream == nullptr);
+            assert(clocks[owner] > launches_seen[0].clock);  // after the push
+            assert(ds_hop_join_side(owner) == 0 && waits.size() == 1);  // nothing outstanding
+        }
+        // Rows above the landing: refused before anything is issued.
+        launches_seen.clear(); records.clear(); waits.clear();
+        std::vector<float> wide(49 * 5120);
+        assert(ds_moe_peer_prepare(link, 2, nullptr, wide.size(), rows, &needed) == 0);
+        float *routes = nullptr, *px = nullptr, *out = nullptr;
+        assert(ds_moe_peer_stage_fused(link, packed.data(), count, wide.data(), wide.size(), rows, &routes, &px, &out) ==
+               cudaErrorInvalidValue);
+        assert(launches_seen.empty() && records.empty() && waits.empty() && device == owner);
+        // A wait without its producer is refused and counted, never enqueued.
+        unsigned long long counters[5] = {};
+        assert(ds_hop_wait(peer, 0) == cudaErrorInvalidValue && launches_seen.empty() && waits.empty());
+        assert(ds_hop_counters(counters) == 0 && counters[0] == 0 && counters[1] == 1);
+        // So is a second producer before the first one's wait.
+        assert(ds_hop_signal(owner, 2) == 0);
+        assert(ds_hop_signal(owner, 2) == cudaErrorInvalidValue);
+        assert(ds_hop_wait(owner, 2) == 0 && ds_hop_test_pending(owner, 2) == 0);
+        assert(ds_hop_counters(counters) == 0 && counters[1] == 2);
+        // The event path with fusion booted: the legacy pair, unchanged.
+        launches_seen.clear(); records.clear(); waits.clear();
+        std::vector<CopyIssue> copies;
+        copy_log = &copies;
+        clocks[owner] = 60;
+        clocks[peer] = 30;
+        assert(ds_moe_peer_begin(&link, owner, peer) == 0);
+        assert(ds_moe_peer_prepare(link, 0, nullptr, count, 0, &needed) == 0);
+        float *legacy_routes = nullptr, *legacy_x = nullptr, *legacy_out = nullptr;
+        assert(ds_moe_peer_routes(link, packed.data(), count, &legacy_routes) == 0);
+        assert(ds_moe_peer_stage(link, x.data(), nx, rows, &legacy_x, &legacy_out) == 0);
+        assert(launches_seen.empty());
+        assert(copies.size() == 2 && copies[0].device == peer && copies[0].stream == nullptr && copies[0].clock >= 60);
+        assert(records.size() == 2 && records[0].device == owner && records[1].device == owner);
+        assert(waits.size() == 2 && waits[0].device == peer && waits[1].device == peer);
+        // The fused path hands out the landing for routes and x but the same
+        // expert output region as the event path.
+        launches_seen.clear();
+        assert(ds_moe_peer_stage_fused(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) == 0);
+        assert(out == legacy_out && px != legacy_x && routes != legacy_routes && copies.size() == 2);
+        assert(ds_hop_join_side(owner) == 0);
+        copy_log = nullptr;
+        launch_log = record_log = wait_log = nullptr;
+        ds_moe_peer_free(link);
+        device = owner;
+        ds_hop_shutdown();
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "hop-staging") == 0) {
+        hop_staging_ordering();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "early-staging") == 0) {
         early_staging_ordering();
         return 0;
