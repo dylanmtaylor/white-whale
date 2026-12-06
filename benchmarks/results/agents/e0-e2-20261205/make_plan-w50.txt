@@ -1,0 +1,2 @@
+4900 cold experts -> plans/cold-coding404k.json; per layer min/max 39/196
+decode routings on cold experts: 1.28% of 9712800; prompt routings: 0.17% of 588322518

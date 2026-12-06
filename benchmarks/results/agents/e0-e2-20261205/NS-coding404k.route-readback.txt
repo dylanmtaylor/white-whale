@@ -1,0 +1,10 @@
+steps=67  range res_wait: 24.48 ms/step (40.0/step)
+  blocking calls: 24.44 ms/step  cudaEventSynchronize 40.0/step
+    GPU wait (call start -> awaited work end): 24.28 ms/step
+    API overhead (awaited work end -> return):  0.16 ms/step  (unresolved calls counted here: 0.0/step)
+    overhead per call: median 3.0 us, p90 4.1 us; awaited work already done at call: 3%
+  host time in range outside blocking calls: 0.04 ms/step
+  awaited op (last op on the event's stream before the record): count/step, wait ms/step
+    memcpy                                     40.0  24.28
+  route copies: wait until the op before the copy ends 24.08 ms/step, then copy + gap 0.20 ms/step
+  op before the route copy: route_topk_kernel 40.0/step

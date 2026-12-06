@@ -6,7 +6,7 @@ Early runs generally used two RTX PRO 6000 cards at 375 W, six measured code-edi
 
 Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and is flat (inside the control spread) on the rest; reject only if it is net-flat or something regresses beyond noise. Always bracket a candidate with controls from the same session: this host drifted ~3.5% within one evening.
 
-**Serving status after the 2026-12-04 benchmarks.** The previously selected Rust image remains `ds4-flash-rs:tp2-peer-cache-fence-20261204` / `ds4-flash-rs:latest`, source `dc75087` (image `sha256:e5e1c374e5e1028bf7222c98e370997c4a727c4da9ae252c8ac49914e94d3f1e`); that image reproduced Xid 31 and is not stability-qualified. A fenced candidate (`ds4-flash-rs:slot-fence-20261204`) passed the exact cold 400k needle gate 5/5 with no restart/Xid, and its batched successor completed the six-client 400k run with no request errors/restart/Xid. However, that run's long-context performance remains materially behind vLLM, so neither the production template nor `latest` has been moved. The evening fence-control run (`main` at `0615863`) then reproduced Xid 31 during a cold six-client 400k prime with ≥894 MiB free, so the slot fence is not a fix for the fault; see the [slot-pool report](reports/slot-pool-internal-deps-20261204.md). The benchmark harness stopped the candidate after testing; no inference container is running. See the [full native vs vLLM report and lifetime follow-up](reports/full-native-vs-vllm-20261204.md), the [prior lifetime work](reports/xid-scratch-cache-20261204.md), and [production settings](../deploy/profiles/tp2-prefill.yml).
+**Serving status (updated 2026-12-05 14:33 PST): production runs `ds4-flash-rs:tp2-r68b-20261205` (= `latest`, `sha256:807e1f45…`, source `4ce7554` = `candidate/r68`, merged into `main`) with `DS4_LAZY_CAPACITY=1 DS4_FREE_BATCH=1 DS4_WARMUP_DECODE=1`.** Six-stream 404k coding ~313 tok/s (was ~299), 25k C6 ~525 in the same session. `DS4_DRAFT_BATCH_SELECT`, `DS4_PIN_DRAFTS`, `DS4_SLOT_TABLE_BATCH` and `DS4_DECODE_ARENA` are in the image but off. The previous image `tp2-r68-lse-fix-20261205` (`191959e`) is kept for rollback. [Flags report](reports/candidate-r68-flags-20261205.md). **Status at 11:05 PST:** `ds4-flash-rs:tp2-r68-lse-fix-20261205` (`sha256:0c7edefe…`, source `191959e`) with `DS4_LAZY_CAPACITY=1`. That image is the production line without the slot fence, plus the FlashInfer LSE stride fix for the prompt-path Xid 31, which is now root-caused and fixed. `main` carries both through merges, so a build from `main` is production again. The previous image `tp2-peer-cache-fence-20261204` (`dc75087`) is kept for rollback. [Validation](reports/lse-stride-fix-validation-20261205.md). **Status at 08:00 PST:** `tp2-peer-cache-fence-20261204` with `DS4_LAZY_CAPACITY=1` (round 68a). **Earlier status after the 2026-12-04 benchmarks:** The previously selected Rust image remains `ds4-flash-rs:tp2-peer-cache-fence-20261204` / `ds4-flash-rs:latest`, source `dc75087` (image `sha256:e5e1c374e5e1028bf7222c98e370997c4a727c4da9ae252c8ac49914e94d3f1e`); that image reproduced Xid 31 and is not stability-qualified. A fenced candidate (`ds4-flash-rs:slot-fence-20261204`) passed the exact cold 400k needle gate 5/5 with no restart/Xid, and its batched successor completed the six-client 400k run with no request errors/restart/Xid. However, that run's long-context performance remains materially behind vLLM, so neither the production template nor `latest` has been moved. The evening fence-control run (`main` at `0615863`) then reproduced Xid 31 during a cold six-client 400k prime with ≥894 MiB free, so the slot fence is not a fix for the fault; see the [slot-pool report](reports/slot-pool-internal-deps-20261204.md). The benchmark harness stopped the candidate after testing; no inference container is running. See the [full native vs vLLM report and lifetime follow-up](reports/full-native-vs-vllm-20261204.md), the [prior lifetime work](reports/xid-scratch-cache-20261204.md), and [production settings](../deploy/profiles/tp2-prefill.yml).
 
 **Research history.** Rounds 44 and 45 retained the production expert placement and idle-prefill cap. Rounds 46–49 measured a cold shared-prefix gain and repaired CUDA lifetime gaps. Round 50 found a memory dip on initially successful scratch allocations. Round 51 protected large plain scratch allocations on both frozen Pi fixtures. Round 52 reproduced the cold-prefix benefit and captured pressure on smaller allocations during live edits. Rounds 53–54 found a substantial tool-return latency gain from earlier snapshots, but the live lookup changed greedy tool choices. Round 55 reproduced the change with an in-memory split and traced the tool decision to two shape-sensitive compressor projections on one exchange. Round 56 prevented the observed frozen-replay scratch OOMs and passed six live task grades, but the 2 GiB configuration missed one long-decode comparison. The 1.5 GiB follow-up passed both frozen memory workloads and missed reasoning parity on one response. Round 57 measured a reproducible streaming stall during simultaneous cold prefills on Round 43. Round 58 reduced this stall to about 1.31 seconds at both contention levels. [Current experiment queue](../TODO.md)
 
@@ -55,6 +55,102 @@ The exact R67 container and image were restored with restart count zero and heal
 **Profile of the native 404k coding decode step: host-bound, led by per-layer reclaim churn (2026-12-05).** TODO item 1 after step 1. Two boots of `latest` (`dc75087`) at production settings plus `DS4_NVTX=1 DS4_STEP_TIMING=1`, under `nsys launch` at 600 W per GPU. Boot 1 used `harness/nsys.yml` (backtraces). Boot 2 used CUDA + NVTX only, because backtraces inflated the 404k step from ~117 to 132 ms. Each boot ran a cold coding prime (213 s), `long_decode.py` on the gap report's histories with 6 s captures in waves 2 and 4, then `edit_scaling.py --clients 6` (25k) with two captures; boot 1 also ran a 404k essay wave. Outputs were hash-identical to the gap report's A1 in every wave, with no Xid and no request error. Light-trace step: **404k 116.9 ms** (untraced 98–107 ms per pass), **25k 89.4 ms** (~85 ms untraced with ~63 verify rows, so the step is not ~40 ms). At 404k both GPUs are idle for 56.3 ms per step (25k: 37.0), one GPU works alone for 42.7 (33.4) and both for 17.9 (19.0). Kernels total 78.4 GPU-ms against 71.4: expert `project` 38.1, dense 19.4, attention core 5.4, indexer 6.2 (scoring 0.6 → 3.4 ms, `score_mma_keys` 10–13 → 46–100 µs per launch, top-k +0.9). Context therefore adds only ~7 GPU-ms. The host adds the rest. Per-layer expert acquisition (`res_acquire`, after the route read-back, with both GPUs idle) takes 43.3 ms per step (25.1 at 25k). Inside it, **852 `cudaFree` per step (14.2 ms, all inside both-GPUs-idle windows; 25k: 485)** come from `capacity()` reclaiming pooled transients that the next layer's attention re-allocates (490 `cudaMalloc`, 11.0 ms), plus ~12.7 ms of per-free event bookkeeping and 12.0 ms of host code. The attention phase is owner-only: 27.4 ms of wall time per step. Expert fetches are 29.9 per step at 404k (0.75 per layer: 20.2 P2P into GPU 2, 9.7 host uploads) against 4.5 at 25k, mostly overlapped with other work. The drafter takes 7–9 ms of host time per step against 0.7 ms of kernels. Host CPU sampling was not permitted (`perf_event_paranoid=4`, nsys CPU sampling refused). Under CUPTI the driver disables GPU core dumps. Analysis fix: `nsys_gap_api.py` double-counted backtraced calls (outer plus `_v3020` rows), so earlier `p36`/`p38` allocator and sync gap times may be up to 2× high. Ranked levers (ms per 404k step): no decode reclaim/arena 15–22, overlap owner-only attention (two-home decode, stages B–C) 10–14, `res_acquire` host code 5–8, drafter host time 3–6, full-step graphs after those 5–10, fetch balance 2–4, indexer ≤3. TODO item 1 re-ranked: the arena comes first, then two-home decode, then graphs. The graph step now carries the review's correction (≈0% replay with step-level miss fallback, 4–8 weeks). Production unchanged. [Report](reports/profile-coding-404k-20261205.md) · [Raw runs](results/agents/profile-coding-404k-20261205/)
 
 **Allocator flags on the 404k coding fixture: lazy capacity +7% (2026-12-05).** TODO item 1 step 3, first experiments. `latest` (`dc75087`) at production settings plus `DS4_STEP_TIMING=1`, 600 W per GPU, GPU core dumps on (no `skip_abort`), fresh boot and empty prefix tier per arm. Each boot ran a cold coding prime (211.8–220.9 s), `long_decode.py` on the gap report's histories (six measured waves) and the 25k C6 check on the same boot. Order: `S0` trace, C1, RM64, RM256, C2, LAZY, PC1, C3, PC2, C4; then C5, LAZY, LAZY+PC2, C6, LAZY, LAZY+PC2, C7; then a trace boot under lazy. **Sizing** (`DS4_ALLOC_TRACE=1`): 704 fresh transient allocations per 404k step (17.6 per layer; 25k: 181), ≤ 6.0 GiB per step by count × site maximum. About 85% are ≤ 10.5 MiB; the bytes sit in the indexer selection (46 MiB), step-level scheduler (41 MiB), drafter (21 MiB) and attention projection (10.5 MiB) buffers. The estimated arena is ~0.5–1.5 GiB per GPU; peak live bytes were not measured. **Results** (coding median upstream; controls 275.2–282.1, 25k 532.1–537.4): `DS4_RECLAIM_MIN_MIB=64` 241.4 (−12 to −14%, 25k −12%) and `=256` 150.6 (−45%), because the kept transients evict experts and the drafter's step time doubles. `DS4_POOL_CLASSES=1` 276.2 (flat, 25k −3.5 to −4.1%) and `=2` 275.4 (flat, 25k −2.3%). **`DS4_LAZY_CAPACITY=1` 299.8 / 299.4 / 297.7 in three brackets over two sessions (+5.5 to +8.5% against both neighbours; 25k 558.5 / 561.1 / 564.5, +4.1 to +5.9%)**, with host forward time 80.5 → 74.2 ms per step and allocations 704 → 456 per step. `LAZY_CAPACITY=1 POOL_CLASSES=2` 296.8 / 299.6 (25k +2.4 to +3.9%). All outputs were hash-identical to the gap report's A1 (coding 42/42 per arm, 25k identical, primes byte-identical). The cost: in the 25k phase after the 404k waves, lazy arms reached 18–94 MiB free (controls 162–1,008; lazy+classes 134–446), with no extra OOM retry, error or Xid. No fault in 18 primes (Xid count 11 throughout), no core. **Lazy capacity is promotion material on throughput, pending the memory gates (400k needle, `mixed.sh`, Pi replay and cold burst, 400k essay A/B/A); lazy plus decode-only classes is the fallback.** Production unchanged. The arena is still worth building: 456 allocations per step remain, driven by the 0.75 misses per layer. [Report](reports/alloc-flags-coding-20261205.md) · [Raw runs](results/agents/alloc-flags-coding-20261205/)
+
+**Decode arena A/B on the 404k coding fixture: not promoted (2026-12-05).** TODO item 1 step 3. Image `ds4-flash-rs:decode-arena-20261205` (branch `experiment/decode-arena` at `d5617b1`, cut from `main`, which carries the unpromoted batched slot fence). The two-GPU peer-side-stream arena regression passed before any boot. Same protocol as the allocator-flag run: production settings plus `DS4_STEP_TIMING=1`, 600 W, a fresh boot and prefix tier per arm, GPU core dumps on, cold coding prime, `long_decode.py` (six measured waves), 25k C6 on the same boot, and `decode_arena` counters snapshotted per phase. Order: C (`DS4_DECODE_ARENA=0`), B1 512 MiB, C, B2 1024 MiB, B3 512 MiB + `DS4_LAZY_CAPACITY=1`, C, then `latest`. Results:
+
+- Outputs were hash-identical everywhere (coding 42/42 against A1, 25k identical), with 0 fallbacks, no OOM failure and no Xid in measured arms.
+- Controls: coding 214.0 / 206.7 / 224.6, 25k 516.2 / 525.8 / 520.1.
+- B1: coding 232.9 (+8.8 / +12.7%) but 25k **454.4 (−12 to −14%)**, with 25k expert fills per token 3.2×.
+- B2: coding 201.9 (−2 / −10%), 25k 481.6, coding fills 1.5–1.75×.
+- B3: coding 228.4 (inside the noise), 25k **576.4 (+10%)**, which lazy alone explains.
+- Every arena arm sits at its cap on both GPUs, growing and evicting ~45 buffers per 404k step (9 at 1 GiB) next to ~1,250 hits.
+- `latest` in the same session: **278.2 / 535.2**. The fence base costs −23% on coding (host draft time 17–19 ms against 7.9 per step).
+- Rejected as built; B4 not run; branch not pushed. Next: a fence-free rebuild, row-count-bucketed classes, and live-byte sizing.
+- Fault: the first control attempt (arena code off) faulted in the cold prime and wrote the first GPU core of the prompt-path Xid (next paragraph).
+
+[Report](reports/arena-ab-20261205.md) · [Raw](results/agents/arena-ab-20261205/)
+
+**First GPU core of the prompt-path Xid: a 64-head LSE stride on a 32-head workspace (2026-12-05).** The arena session's first control boot faulted 130 s into the cold coding prime (`Xid 13` MMU fault on host GPU 1 under coredump mode; count 11 → 17).
+
+- **Kernel and instruction:** `cuda-gdb` names `sparse_mla_prefill_mg_kernel<DSV4, BF16, 32, 64, 2>`, the head-parallel window attention from `native/flash_mla.cu`. The faulting instruction is the rope prefetch `LDG.E [entry + 0x1c0]` of a gathered window entry.
+- **Operand:** the index row the warps were reading held FP32 values (5.74, 6.79, 0.98, …).
+- **Cause:** `launch_heads<NUM_HEADS>` passes `stride_out_lse = 64` while `FlashWorkspace` sizes `lse` for 32 heads. The LSE of rows 128–255 therefore lands in the next slice, `swa_ids` rows 0–63, while those rows are still being read in the same launch. The workspace arithmetic in the core matches exactly.
+- **Consistency with the history:** a float read as an index lands ~550–600 GiB past the buffer, which matches the never-mapped addresses of the earlier catches. It also explains the timing sensitivity, the prompt-only and both-GPU pattern, and why lifetime fences never helped.
+- **Fix (not applied):** pass `NUM_HEADS` as the stride, then validate with a canary test and repeated cold coding primes.
+
+[Analysis](reports/release-trace-core-20261205.md#catch-on-2026-12-05-0644-pst-sparse_mla_prefill_mg_kernel-read-window-indices-that-held-lse-floats)
+
+**`DS4_LAZY_CAPACITY=1` promotion gates on `latest`: all pass (2026-12-05).** Production image (`dc75087`), production settings, 600 W, fresh boots, core dumps on. Results:
+
+- **Cold 400k needles:** 5/5.
+- **`mixed.sh`:** lazy 100k 198.0 / 201.4 / 207.4 and 400k 185.8, against controls 198.2 / 186.1 / 183.6 and 173.6, and 203.3 / 192.4 / 193.2 and 178.0. Outputs were identical to the repeat control; one control differed in stream 0, so boots of the same workload are not always identical.
+- **400k essay A/B/A:** 172.5 → **190.3** → 177.9 tok/s (mean over three waves, +7.0 to +10.3%; all waves identical to the second control). Round 35 found this flag flat on essays under an older image.
+- **Essay → 6 × 100k check:** clean (prime 48.3 s, 203.2 tok/s).
+- **Across eight boots:** no `out of memory`, `recovery=exhausted`, request error, core or Xid. The lowest free VRAM was 156 MiB (lazy essay) against 144 (control essay).
+- **Recommendation (not applied):** promote on `tp2-peer-cache-fence-20261204` by adding `DS4_LAZY_CAPACITY` (default 1) to `deploy/profiles/tp2-prefill.yml`, `"1"` to the model-cli template, and adding it to the harness `production.env`.
+
+[Report](reports/lazy-capacity-gates-20261205.md) · [Raw](results/agents/lazy-gates-20261205/)
+
+**Round 68a promoted (2026-12-05, ~08:00 PST): `DS4_LAZY_CAPACITY=1` on the unchanged production image.** All promotion gates passed (needles 5/5, mixed sequence clean and faster, 400k essay A/B/A +7–10 % with identical outputs, essay→6×100k OOM check clean, no OOM/Xid). Applied to `deploy/profiles/tp2-prefill.yml` (default 1), the harness `production.env` (removed from the experimental list), the model-cli template and the live service (`model-cli switch dsv41-flash-rust`). Image stays `ds4-flash-rs:tp2-peer-cache-fence-20261204` (`dc75087`). Six-stream 404k coding goes from ~276–282 to ~298–300 tok/s, 25k C6 from ~532–537 to ~558–564. [Gates](reports/lazy-capacity-gates-20261205.md) · [A/B/A](reports/alloc-flags-coding-20261205.md)
+
+**Prompt-path Xid 31 fixed and promoted (2026-12-05, 11:04 PST): `ds4-flash-rs:tp2-r68-lse-fix-20261205`.** The 32-head (head-parallel) FlashInfer prompt launch wrote its LSE with a row stride of 64 into a `rows × 32` slice, so rows 128–255 overwrote the window indices that the same launch reads. The fix (`191959e`) passes the head count as the stride and adds a launch guard.
+
+- **Canary.** The model-free canary fails on the old code (index row 0 = FP32 LSE 7.20, expected 1) and passes on the fix.
+- **Primes.** 17 of 17 cold six-client 404k coding primes on the fixed image were clean: Xid 17 → 17, no core, prime 212.3–213.7 s, all 102 responses equal to the reference.
+- **Fixed vs `latest` in the same session.** Coding decode 299.0 / 298.4 vs 299.8 tok/s with all 42 responses per arm identical. 25k C6 528.1 vs 520.4 tok/s, identical 12/12. Cold 196k TTFT 16.22 vs 16.13 s, identical hashes.
+- **Needles.** 400k 5/5. 100k 5/5 at 2,000 tokens; at 400 tokens it misses the known depth-0.3 case.
+
+The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14), so the clean primes are weak evidence on their own; the canary and the core are the proof.
+
+**Applied:**
+
+- `latest` retagged;
+- the `deploy/profiles/tp2-prefill.yml` default image and the model-cli template switched;
+- the live service switched;
+- `prod/drop-slot-fence` and the fix merged into `main`, so the stream-wide slot fence is gone from `main`.
+
+[Report](reports/lse-stride-fix-validation-20261205.md) · [Fix](../docs/flash-mla-lse-stride-fix-2026-12-05.md) · [Raw](results/agents/lse-fix-validation-20261205/)
+
+**Candidate r68 flags qualified; `DS4_FREE_BATCH=1` and `DS4_WARMUP_DECODE=1` promoted (2026-12-05, 14:33 PST): `ds4-flash-rs:tp2-r68b-20261205`.** TODO item 1, steps 3–6. Image `candidate-r68-20261205` (`candidate/r68` at `4ce7554`: the production line, the LSE fix and the five flag-gated features). All six pre-qualification GPU tests passed. The session ran A/B/A arms on the 404k coding fixture plus 25k C6 on the same boot, 600 W, `DS4_STEP_TIMING=1 DS4_MOE_STATS=1`, core dumps on. Control P was `DS4_WARMUP_DECODE=0 DS4_DECODE_ARENA=0`; six controls measured 300.0–302.2 tok/s on coding and 510.9–518.7 at 25k.
+
+- **`DS4_FREE_BATCH=1` (one all-stream fence per reclaim): promoted.** It won 3 of 3 brackets: 313.6 / 314.1 / 315.0 tok/s, +4.1 to +5.0 %. Host forward time fell 73.8 → 70.5–70.9 ms per step. 25k C6 +1.2 to +1.7 %. Expert fills ×1.00. 400k needles 5/5. 400k essays 186.6 → 198.4 (+6.3 %, identical outputs).
+- **`DS4_WARMUP_DECODE=1`: promoted.** Boot +4.9 s; hashes identical including wave 0; first-wave TTFT and decode unchanged within noise.
+- **`DS4_DRAFT_BATCH_SELECT=1`: flat.** +0.5 / 0.0 %, `draft_ms` −0.15 ms.
+- **`DS4_SLOT_TABLE_BATCH=1`: flat.** −0.1 / +0.1 %.
+- **`DS4_PIN_DRAFTS=owner`: rejected.** −3.6 / −3.4 %. The drafter's uploads went to 0, but target verify uploads rose +52 % and forward time +4.8 ms.
+- **Union confirmation.** `FREE_BATCH=1 WARMUP_DECODE=1` gave 312.7 tok/s.
+- **Faults.** All outputs were hash-identical to the references (prime, coding A1, 25k). There was no fault, core or Xid (17 → 17) in 18 boots, and no OOM beyond the controls' recovered retry lines.
+- **Applied.**
+  - `latest` retagged;
+  - the profile and model-cli template defaults (image `tp2-r68b-20261205`, both flags `1`);
+  - harness `production.env`;
+  - the live service;
+  - `candidate/r68` merged into `main`.
+- **Gap to vLLM.** Coding is now ~313 tok/s against vLLM's 430.
+
+[Report](reports/candidate-r68-flags-20261205.md) · [Raw](results/agents/candidate-r68-flags-20261205/)
+
+**E0–E2: re-profile, env re-tests and a 404k coding hot set; nothing promoted (2026-12-05, 14:41–17:27 PST).** TODO item 1. Production `tp2-r68b-20261205` (Round 68b settings), 14 boots, 600 W, core dumps on except the nsys boot.
+
+- **E0 (light nsys, CUDA + NVTX, 404k coding wave).**
+  - The step fell from 116.9 to 90.8 ms traced (~80 ms untraced: draft 7.8 + forward 70.7 + finish 1.5).
+  - Both-GPUs-idle time fell from 56.3 to 28.8 ms.
+  - `res_acquire` fell from 43.3 to 15.8 ms. Its event bookkeeping went from 12.7 to 0.3 ms and its host code from 12.0 to 2.7 ms. `cudaFree` went from 852 calls (14.2 ms) to 604 (10.7 ms) per step.
+  - Attention `cudaMalloc` went from 490 (11.0 ms) to 363 (8.6 ms).
+  - Kernels are unchanged (79.7 GPU-ms), and so are fetches (30.8 per step).
+  - The route read-back (`res_wait`) grew from 17.6 to 24.5 ms, but 24.1 ms of it is waiting for `route_topk_kernel` behind the owner-only attention. The API overhead is 0.16 ms per step (3 µs per call), so E6 is dropped (≤ 0.4 ms).
+  - The largest remaining host block is `cudaFree` in both-idle windows (11.7 ms, the E3 target), then the owner-only attention phase (27.3 ms wall, the E4 target).
+- **E1 (A/B/A on coding).**
+  - `DS4_RESIDENT_NOWAIT=1`: −0.8 / −0.9 %.
+  - `DS4_POOL_CLASSES=2`: −0.4 / −0.8 %.
+  - Both had flat 25k results, identical outputs and unchanged host forward time. Both rejected.
+- **E2 (hot set re-planned from `DS4_EXPERT_STATS` on the coding fixture).** Production's `cold-local.json` leaves 19.5 % of 404k coding decode routings on cold experts (0.17 % on its Nov 29 source workload).
+  - `cold-coding404k` (W = 50, 1,861 of 4,900 cold experts changed): coding +5.2 / +5.3 % (331.7 tok/s), coding fills ×0.58, forward −4.1 ms. But 25k C6 −4.3 / −5.0 % with 25k fills ×2.44. 400k essays −0.6 %.
+  - A merged plan (404k + Nov 29 coding stats, 1,308 changed): coding +3.7 / +4.4 %, 25k −3.4 / −3.4 %, 25k fills ×1.80.
+  - Both fail the 25k and fills gates and are not promoted. The fixed-size pinned set trades 404k coding against 25k edits. The plans are kept with the receipts.
+- **Checks.** All outputs were identical (prime, coding A1, 25k, essays). Xid 17 → 17, no core, no fatal line.
+
+[Report](reports/e0-e2-20261205.md) · [Raw](results/agents/e0-e2-20261205/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
