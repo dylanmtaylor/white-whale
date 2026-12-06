@@ -831,13 +831,27 @@ extern "C" int ds4_attn_scores(int dev, void *scratch, const void *cache, const 
     Layout l;
     const size_t ns = size_t(batch) * width;
     auto io=l.slice<int>(ids ? ns : 0), so=l.slice<float>(ns);
-    auto qo=l.slice<IndexFp8Query>(score_mode >= 3 ? batch : 0);
+    auto qo=l.slice<IndexFp8Query>(index_mode_fp8(score_mode) ? batch : 0);
     TRY(b->grow(l.used));
     if (ids) TRY(cudaMemcpy(at<int>(b,io),ids,ns*4,cudaMemcpyHostToDevice));
     auto *keys = static_cast<const uint8_t *>(static_cast<const Buffer *>(cache)->ptr);
     TRY(launch_index_scores(score_mode,keys,queries,weights,ids ? at<int>(b,io) : nullptr,
-                        width,batch,at<float>(b,so),score_mode >= 3 ? at<IndexFp8Query>(b,qo) : nullptr, ids == nullptr));
+                        width,batch,at<float>(b,so),index_mode_fp8(score_mode) ? at<IndexFp8Query>(b,qo) : nullptr, ids == nullptr));
     TRY(cudaMemcpy(out,at<float>(b,so),ns*4,cudaMemcpyDeviceToHost));
+    return 0;
+}
+
+// Test fixture: score `rows` dense rows on the device with the causal ids that
+// select_index_data builds (`pos < 0`: no ids, every key visible).
+extern "C" int ds4_attn_index_score_rows(int dev, const void *cache, const float *queries,
+        const float *weights, int *ids, int width, int pos, int ratio, int rows, float *scores, int score_mode) {
+    TRY(cudaSetDevice(dev));
+    if (pos >= 0) {
+        index_ids<<<dim3((width+block-1)/block,rows), block, 0, ds_stream()>>>(nullptr,ids,width,pos,ratio);
+        TRY(cudaGetLastError());
+    }
+    auto *keys = static_cast<const uint8_t *>(static_cast<const Buffer *>(cache)->ptr);
+    TRY(launch_index_scores(score_mode,keys,queries,weights,pos >= 0 ? ids : nullptr,width,rows,scores,nullptr,true));
     return 0;
 }
 

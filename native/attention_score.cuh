@@ -1,3 +1,6 @@
+#include <atomic>
+#include <mutex>
+
 // Blackwell's packed FP32 instructions round each half independently. Every
 // half follows score_keys' four FMAs, warp tree and ordered sum over heads.
 using ScorePair = unsigned long long;
@@ -249,15 +252,170 @@ __global__ void score_mma_keys(const uint8_t *keys, const float *queries,
     }
 }
 
+// Multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`, internal score mode 5).
+// Mode 2 (`score_mma_keys<false>`) runs one block row per query row, so every
+// row gathers and converts the same dense keys again. Here one warp loads the
+// A fragments of a 16-key tile once and keeps them in registers while it
+// scores the tile against every query row of its CTA.
+//
+// Exactness against mode 2, per (row, key):
+//  * A: the same key bytes, loaded as the same E4M3 pairs and converted by the
+//    same instruction. Dense keys only: an unmasked id equals its slot.
+//  * B: the row's FP32 query converted by fast_bf_pair into the same register
+//    layout, read from shared memory.
+//  * The same mma.sync m16n8k16 sequence per head group, k = 0..7 in order,
+//    each chain starting from zero. MMA elements are independent per (key,
+//    head), so neither the other rows of A nor the block decomposition change
+//    a score. Masked keys may differ in A (here the key at their slot, in mode
+//    2 key 0) but their result is discarded as -inf in both kernels.
+//  * The epilogue moves the dots by shuffles instead of the shared transpose
+//    and then runs mode 2's FP32 chain unchanged: one lane per key, heads in
+//    order, fmaf(max(0, dot * scale), weight, score) from 0.
+constexpr int multirow_warps = 16, multirow_rows = 8;
+constexpr int multirow_row_bytes = ih * idim / 2 * sizeof(unsigned) + ih * sizeof(float);
+
+__device__ __forceinline__ unsigned index_key_bits(uint16_t bits) {
+    const auto value = __nv_cvt_fp8x2_to_bf162raw(bits, __NV_E4M3);
+    return (unsigned(value.y) << 16) | value.x;
+}
+
+__global__ void __launch_bounds__(multirow_warps * 32, 1)
+score_mma_rows(const uint8_t *keys, const float *queries, const float *weights,
+               const int *ids, int width, int rows, int per_cta, float *scores) {
+    extern __shared__ __align__(16) unsigned char multirow_smem[];
+    using QueryTile = unsigned[ih / 8][idim / 16][2][32];
+    auto *q = reinterpret_cast<QueryTile *>(multirow_smem);
+    auto *weight = reinterpret_cast<float (*)[ih]>(multirow_smem + size_t(per_cta) * sizeof(QueryTile));
+    const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const int first_row = blockIdx.y * per_cta;
+    const int count = min(per_cta, rows - first_row);
+    if (count <= 0) return;
+    // Same B layout and conversion as score_mma_keys, one tile per row.
+    for (int i = threadIdx.x; i < count * ih * idim / 2; i += blockDim.x) {
+        const int j = i / (ih * idim / 2), e = i % (ih * idim / 2);
+        const int h = e / (idim / 2), k = e % (idim / 2);
+        const float2 pair = reinterpret_cast<const float2 *>(queries + size_t(first_row + j) * ih * idim)[e];
+        q[j][h / 8][k / 8][(k / 4) % 2][(h % 8) * 4 + k % 4] = fast_bf_pair(pair.x, pair.y);
+    }
+    for (int i = threadIdx.x; i < count * ih; i += blockDim.x) {
+        const int j = i / ih, h = i % ih;
+        weight[j][h] = bf16(bf16(weights[(first_row + j) * ih + h]) / 64.f);
+    }
+    __syncthreads();
+
+    const int tiles = (width + 15) / 16;
+    for (int tile = blockIdx.x * multirow_warps + warp; tile < tiles; tile += gridDim.x * multirow_warps) {
+        const int first = tile * 16;
+        const int slot = first + lane;
+        // Dense keys: every slot below width is a written key (it is visible to
+        // the call's last row); lanes past the end read key 0 as in mode 2.
+        const int key = lane < 16 && slot < width ? slot : -1;
+        const int lo = __shfl_sync(0xffffffffu, key, lane / 4);
+        const int hi = __shfl_sync(0xffffffffu, key, lane / 4 + 8);
+        const auto *low = keys + size_t(max(0, lo)) * 132 + 2 * (lane % 4);
+        const auto *high = keys + size_t(max(0, hi)) * 132 + 2 * (lane % 4);
+        unsigned a[idim / 16][4];
+        #pragma unroll
+        for (int k = 0; k < idim / 16; ++k) {
+            a[k][0] = index_key_bits(*reinterpret_cast<const uint16_t *>(low + k * 16));
+            a[k][1] = index_key_bits(*reinterpret_cast<const uint16_t *>(high + k * 16));
+            a[k][2] = index_key_bits(*reinterpret_cast<const uint16_t *>(low + k * 16 + 8));
+            a[k][3] = index_key_bits(*reinterpret_cast<const uint16_t *>(high + k * 16 + 8));
+        }
+        const float scale = key >= 0 ? *reinterpret_cast<const float *>(keys + size_t(key) * 132 + idim) : 0.f;
+        // Lane L < 16 owns key L. Its head h sits in lane 4 * (L % 8) + (h % 8) / 2,
+        // element h % 2 for keys 0..7 and 2 + h % 2 for keys 8..15.
+        const int source = 4 * (lane % 8);
+        for (int j = 0; j < count; ++j) {
+            const int row = first_row + j;
+            float c[ih / 8][4] = {};
+            #pragma unroll
+            for (int k = 0; k < idim / 16; ++k) {
+                #pragma unroll
+                for (int g = 0; g < ih / 8; ++g)
+                    fast_mma(a[k][0], a[k][1], a[k][2], a[k][3], q[j][g][k][0][lane], q[j][g][k][1][lane], c[g]);
+            }
+            float score = 0.f;
+            #pragma unroll
+            for (int h = 0; h < ih; ++h) {
+                const float upper = __shfl_sync(0xffffffffu, c[h / 8][h % 2], source + (h % 8) / 2);
+                const float lower = __shfl_sync(0xffffffffu, c[h / 8][2 + h % 2], source + (h % 8) / 2);
+                score = fmaf(fmaxf(0.f, (lane < 8 ? upper : lower) * scale), weight[j][h], score);
+            }
+            if (key >= 0) {
+                const int id = ids ? ids[size_t(row) * width + slot] : slot;
+                scores[size_t(row) * width + slot] = id < 0 ? -INFINITY : score;
+            }
+        }
+    }
+}
+
 #include "attention_mqa.cuh"
 #include "stream.cuh"
 
+constexpr int index_mode_multirow = 5;
+inline bool index_mode_fp8(int mode) { return mode == 3 || mode == 4; }
+
+// Row chunks per CTA and the resident CTA count. Long scans keep up to eight
+// rows per CTA; short ones split rows so that the grid still covers the GPU.
+struct MultirowShape { int per_cta, chunks, blocks; };
+inline cudaError_t multirow_shape(int width, int rows, MultirowShape &shape) {
+    int device = 0;
+    auto rc = cudaGetDevice(&device);
+    if (rc != cudaSuccess) return rc;
+    if (device < 0 || device >= 64) return cudaErrorInvalidDevice;
+    static std::atomic<int> sm_count[64]{}, resident[64][multirow_rows + 1]{};
+    static std::mutex init;
+    int sms = sm_count[device].load(std::memory_order_acquire);
+    if (!sms) {
+        std::lock_guard<std::mutex> lock(init);
+        sms = sm_count[device].load(std::memory_order_relaxed);
+        if (!sms) {
+            rc = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
+            if (rc == cudaSuccess)
+                rc = cudaFuncSetAttribute(score_mma_rows, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                          multirow_rows * multirow_row_bytes);
+            for (int r = 1; rc == cudaSuccess && r <= multirow_rows; ++r) {
+                int blocks = 0;
+                rc = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, score_mma_rows,
+                        multirow_warps * 32, size_t(r) * multirow_row_bytes);
+                resident[device][r].store(std::max(1, blocks), std::memory_order_relaxed);
+            }
+            if (rc != cudaSuccess) return rc;
+            sm_count[device].store(sms, std::memory_order_release);
+        }
+    }
+    const int block_tiles = (width + 16 * multirow_warps - 1) / (16 * multirow_warps);
+    int chunks = (rows + multirow_rows - 1) / multirow_rows;
+    if (block_tiles * chunks < sms)
+        chunks = std::max(chunks, std::min((rows + 1) / 2, (sms + block_tiles - 1) / block_tiles));
+    shape.per_cta = (rows + chunks - 1) / chunks;
+    shape.chunks = (rows + shape.per_cta - 1) / shape.per_cta;
+    const int slots = sms * resident[device][shape.per_cta].load(std::memory_order_relaxed);
+    shape.blocks = std::min(block_tiles, std::max(1, (slots + shape.chunks - 1) / shape.chunks));
+    return cudaSuccess;
+}
+
 cudaError_t launch_index_scores(int mode, const uint8_t *keys, const float *queries,
         const float *weights, const int *ids, int width, int rows, float *scores, IndexFp8Query *packed, bool dense_keys) {
+    if (mode == index_mode_multirow) {
+        // Only dense scans share keys between rows. Gathered candidate rows and
+        // single rows use mode 2, which produces the same bits.
+        if (dense_keys && rows >= 2 && width > 0) {
+            MultirowShape shape;
+            auto rc = multirow_shape(width, rows, shape);
+            if (rc != cudaSuccess) return rc;
+            score_mma_rows<<<dim3(shape.blocks, shape.chunks), multirow_warps * 32,
+                             size_t(shape.per_cta) * multirow_row_bytes, ds_stream()>>>(
+                keys, queries, weights, ids, width, rows, shape.per_cta, scores);
+            return cudaGetLastError();
+        }
+        mode = 2;
+    }
     if (mode >= 2) {
         constexpr int slots = mma_warps * mma_tiles * 16;
         dim3 grid((width + slots - 1) / slots, rows);
-        if (mode >= 3 && packed) {
+        if (index_mode_fp8(mode) && packed) {
             prepare_index_fp8<<<rows, ih*32, 0, ds_stream()>>>(queries,packed);
             auto rc = cudaGetLastError();
             if (rc != cudaSuccess) return rc;
