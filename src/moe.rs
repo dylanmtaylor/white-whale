@@ -4566,6 +4566,10 @@ static RESIDENT_NOWAIT_FIXUPS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// no-wait layer since the touch fix; the read follows the counts wait, which
 /// already covers the router's read-back, so it adds no wait).
 static RESIDENT_NOWAIT_ROUTE_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// No-wait sides whose host plan (routes without a slot in the host map)
+/// disagreed with the device builder's count (`counts[2]`, from the slot
+/// table): must stay 0.
+static RESIDENT_NOWAIT_PLAN_MISMATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESIDENT_WAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident
@@ -4576,6 +4580,7 @@ pub(crate) struct DecodeMoeStats {
     resident_nowait_layers: u64,
     resident_nowait_fixup_layers: u64,
     resident_nowait_route_reads: u64,
+    resident_nowait_plan_mismatches: u64,
     resident_wait_layers: u64,
 }
 
@@ -4585,6 +4590,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         resident_nowait_layers: RESIDENT_NOWAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
         resident_nowait_fixup_layers: RESIDENT_NOWAIT_FIXUPS.load(std::sync::atomic::Ordering::Relaxed),
         resident_nowait_route_reads: RESIDENT_NOWAIT_ROUTE_READS.load(std::sync::atomic::Ordering::Relaxed),
+        resident_nowait_plan_mismatches: RESIDENT_NOWAIT_PLAN_MISMATCHES.load(std::sync::atomic::Ordering::Relaxed),
         resident_wait_layers: RESIDENT_WAIT_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
     }
 }
@@ -4892,6 +4898,23 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
                     |e| cache.slots.contains_key(&layer.full(e)),
                 )
             };
+            // The fix-up runs from this host plan; the builder counted the
+            // routes it left out from the device slot table (`counts[2]`).
+            // They must agree, or the host map and the table disagree.
+            let device_missing = if primary_side { pcnt[2] } else { rcnt[2] };
+            if missing.len() as i64 != i64::from(device_missing) {
+                let n = RESIDENT_NOWAIT_PLAN_MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 20 {
+                    eprintln!(
+                        "resident no-wait: plan mismatch on device {device} (backbone layer {}): host plan {} slot-less routes, device builder {device_missing}",
+                        match layer {
+                            Layer::Backbone(index) => index as i64,
+                            _ => -1,
+                        },
+                        missing.len()
+                    );
+                }
+            }
             if experts.is_empty() {
                 continue;
             }

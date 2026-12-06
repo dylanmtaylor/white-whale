@@ -24,7 +24,8 @@ whose stamp is `<= group_start`, `eviction_candidate_matching` `:1623`/`:1627`, 
 `:4056`), partitions them per device, and for each device with routes runs the acquire loop over its distinct experts,
 ascending, in one group: `group_start = cache.clock` (`:4248`), `cache.acquire(...)` for every expert (`:4250`). So
 **every routed expert gets one touch per layer** (or one upload on a miss), all stamped after `group_start`, which
-also protects this layer's experts from this layer's evictions.
+protects the experts acquired so far in this layer from later evictions in the layer (not the ones later in the
+ascending loop, nor against `capacity()`'s shrink; see section 2).
 
 **No-wait path** (`resident_nowait_layer`, `:4618`, entered at `forward_resident`'s NOWAIT branch). It builds
 descriptors on the GPUs, launches the expert kernels (`:4714`, `:4736`), waits only for the counts mirrors
@@ -68,7 +69,7 @@ never measured and is not part of the plan below.
   and capacity calls are passed in (production passes `acquire` and `capacity(SLOT_BYTES)`; the CPU test passes fakes).
 - Waiting path (`forward_resident`, `:4259`): calls `acquire_routed` with the same experts in the same order
   (`unique_experts`, `:4530`). Same operations, same order, same error text.
-- No-wait path (`resident_nowait_layer`, step 4 from `:4853`):
+- No-wait path (`resident_nowait_layer`, step 4 from `:4859`):
   - after the counts wait it **always** reads the compact routes (`router.scores`). That read follows
     `ds_desc_counts_wait`, and the counts mirror is recorded on the same stream after the builders, which follow the
     router's D2H, so the event is already complete: no new wait. The expert kernels are already queued, so the
@@ -81,11 +82,36 @@ never measured and is not part of the plan below.
     missing;
   - new counter `resident_nowait_route_reads` in `/metrics` `decode_moe` (one relaxed add per no-wait layer). After the
     fix it must equal `resident_nowait_layers` minus the sync-free layers (0 in every planned arm).
-  - `resident_nowait_fixup_layers` keeps its meaning (layers whose device counts show a slot-less route).
+  - `resident_nowait_fixup_layers` keeps its meaning (layers whose device counts show a slot-less route);
+  - new counter `resident_nowait_plan_mismatches` (see the cross-check below).
 
-An expert that a miss upload evicts earlier in the same loop and that is routed later in the layer is re-acquired,
-exactly as on the waiting path. On the no-wait path its rows were already computed by the in-flight kernel from the
-old slot; the free/reuse is stream-ordered after that kernel (audit 3.3), so no fix-up row is needed for it.
+**In-flight protection (what the touches do and do not protect).** Touching before the fix-up does **not** protect
+every current-layer hit from this layer's evictions:
+
+- the loop runs in ascending expert order, so a miss upload early in the loop can evict a resident hit that is routed
+  later in the same layer and has not been touched yet (its stamp still predates `group_start`);
+- `capacity()`'s shrink loop (`evict_slot(u64::MAX)`), which runs when an expert is missing, evicts before any touch.
+
+The waiting path has both behaviours too. On the no-wait path the evicted hit's rows were already computed by the
+in-flight kernel from the old slot; its free or reuse is stream-ordered after that kernel (audit 3.3), so it is safe
+and needs no fix-up row. The loop then re-acquires it (an upload), exactly as the waiting path would, so fill counts
+stay equal between the two paths. What *is* fully protected is the fix-up's `ensure_scratch(bytes, group_start)`:
+every expert acquired in this layer, hit or miss, is stamped after `group_start`, so the scratch growth cannot evict it.
+
+**Plan cross-check.** The fix-up is driven by the host plan (`nowait_side_plan` over the host slot map), while the
+builder counted the routes it left out from the device slot table (`counts[2]`, which is a route count with
+`skip_missing=1`, the same unit as `missing.len()`). Each side compares the two; a disagreement increments
+`decode_moe.resident_nowait_plan_mismatches` and logs `resident no-wait: plan mismatch on device …` (first 20). It
+must stay 0: a mismatch means the host map and the slot table disagree, and rows would be lost or computed twice.
+
+**Host cost.** Every no-wait layer now pays, on the host and after the kernels are queued: one already-complete event
+synchronize, a copy of `batch * K * 2` floats out of pinned memory (≤ 72 floats at C1 with ~6 verification rows),
+`routes_from_gpu`, the per-side plan, and one `touch` per distinct routed expert (a `BTreeSet` remove/insert and a
+`KeyMap` update each; ~20-36 per layer at C1). That is a few microseconds per layer, ~0.1-0.2 ms of host time per C1
+step, off the GPU's critical path as long as it finishes before the expert kernels do. Without
+`DS4_LAZY_CAPACITY=1` the shared loop would also call `capacity()` (a free-VRAM query and pooled reclaim) per side per
+layer, as the waiting path does; before F2b the no-wait path called it only on fix-up layers. Production sets
+`DS4_LAZY_CAPACITY=1`, so the no-wait path queries only when an expert is missing; do not run X without it.
 
 **Arena v2.** No new allocation: the route read uses the existing pinned router buffer, `nowait_side_plan` and the
 acquire loop use host vectors, and the uploads are the same persistent slot allocations as before. The audit's
@@ -139,7 +165,7 @@ Snapshot `/metrics` before and after each phase, so fills and `decode_moe` are p
 | 25k C6 | within 3 % of the Cs |
 | Fills | `decode_expert_fills` per phase <= 1.05x the C mean, at C1 and at C6 (F2 failed this at x1.55-1.60) |
 | Outputs | prime, C6, C1 and 25k hashes identical to the references (C6 18/18 = A1, C1 3/3 = `330a1176`) |
-| Path ran | X: `decode_moe.path` = `resident-nowait`, `resident_wait_layers` 0, `resident_nowait_layers` > 0, `resident_nowait_route_reads` = `resident_nowait_layers`; report the fix-up share `resident_nowait_fixup_layers / resident_nowait_layers` per phase (expected roughly 10 % at C1; F2 had 54.6 % at C6 with the touch gap, so it should fall toward the waiting path's miss-layer share) |
+| Path ran | X: `decode_moe.path` = `resident-nowait`, `resident_wait_layers` 0, `resident_nowait_layers` > 0, `resident_nowait_route_reads` = `resident_nowait_layers`, `resident_nowait_plan_mismatches` = 0; report the fix-up share `resident_nowait_fixup_layers / resident_nowait_layers` per phase (expected roughly 10 % at C1; F2 had 54.6 % at C6 with the touch gap, so it should fall toward the waiting path's miss-layer share) |
 | VRAM | free-VRAM minimum >= C minimum - 100 MiB |
 | Faults | no fatal line, no core, Xid count unchanged, no `POISON CHECK FAILED` |
 
