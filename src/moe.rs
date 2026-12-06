@@ -13,7 +13,25 @@ use crate::{
     weights::Weights,
 };
 
+mod meminfo;
+mod peer_ring;
 mod scratch_preflight;
+
+pub(crate) use meminfo::Stats as MeminfoStats;
+pub(crate) use peer_ring::Stats as PeerRingStats;
+/// `/metrics` block for `DS4_PEER_OUTPUT_RING` (present when the variable is set).
+pub(crate) fn peer_ring_stats() -> Option<PeerRingStats> {
+    peer_ring::reported().then(peer_ring::stats)
+}
+/// Evaluate `DS4_MEMINFO_CACHE` (logs, arms the native allocation count when
+/// accepted). Called at `Runtime::open`, before the first device allocation.
+pub(crate) fn init_meminfo() {
+    meminfo::config();
+}
+/// `/metrics` block for `DS4_MEMINFO_CACHE` (present when the variable is set).
+pub(crate) fn meminfo_stats() -> Option<MeminfoStats> {
+    meminfo::reported().then(meminfo::stats)
+}
 
 const HIDDEN: usize = 5120;
 const INTER: usize = 2304;
@@ -320,6 +338,9 @@ unsafe extern "C" {
     fn ds_alloc_f32(device: i32, out: *mut *mut f32, len: usize) -> i32;
     fn ds_free(device: i32, ptr: *mut c_void);
     fn ds_moe_peer_begin(link: *mut *mut c_void, primary: i32, peer: i32) -> i32;
+    fn ds_moe_peer_unmark_compact(link: *mut c_void, cleared: *mut i32) -> i32;
+    fn ds_peer_ring_join(device: i32, reader: *mut c_void, writer: *mut c_void, event: *mut *mut c_void) -> i32;
+    fn ds_meminfo_sample(device: i32, plain_net: *mut i64, pool_reserved: *mut u64) -> i32;
     fn ds_prompt_desc_prepare(device: i32, batch: i32, bytes: *mut usize) -> i32;
     #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_scratch_bytes(jobs: i32, rows: i32, rank: bool) -> usize;
@@ -1201,6 +1222,11 @@ struct DeviceCache {
     // engine. Freeing its destination on the primary does not wait for that
     // copy, so the buffer lives until this device's next router read.
     retired_collect: Option<Dev>,
+    /// `DS4_PEER_OUTPUT_RING`: persistent decode peer-collect destinations
+    /// (they replace `retired_collect` for ring-served collects).
+    peer_ring: Option<peer_ring::PeerRing>,
+    /// `DS4_MEMINFO_CACHE=1`: the free-VRAM estimator for `capacity()`.
+    meminfo: meminfo::Model,
     /// The routed rows a deferred finish (`DS4_DEFER_FINISH`) still reads.
     retired_weighted: Option<Dev>,
     clock: u64,
@@ -1361,6 +1387,8 @@ impl DeviceCache {
                 Err(_) => 16384,
             },
             retired_collect: None,
+            peer_ring: peer_ring::config().map(peer_ring::PeerRing::new),
+            meminfo: meminfo::Model::default(),
             retired_weighted: None,
             decoding: false,
             clock: 0,
@@ -1403,6 +1431,12 @@ impl DeviceCache {
         group_start: u64,
     ) -> Result<bool> {
         let before = self.slots.len();
+        self.meminfo_invalidate();
+        if let (Pressure::Plain { .. }, Some(ring)) = (pressure, self.peer_ring.as_mut()) {
+            // Idle ring slots go back to the transient pool, which this pass
+            // reclaims below; the next decode collect re-grows them.
+            ring.release_idle(self.device);
+        }
         let mut original = 0;
         cuda(unsafe { cudaGetDevice(&mut original) })?;
         let mut first_free = None;
@@ -1657,10 +1691,69 @@ impl DeviceCache {
         self.limit_bytes
     }
 
+    /// Free VRAM as `capacity()` budgets it: a driver query, or with
+    /// `DS4_MEMINFO_CACHE=1` inside a decode step the accounting estimate
+    /// (see `meminfo`).
+    fn cache_free_bytes(&mut self) -> Result<usize> {
+        let query = |device| -> Result<usize> {
+            let mut free = 0;
+            cuda(unsafe { ds_moe_cache_bytes(device, &mut free) })?;
+            Ok(free)
+        };
+        let Some(config) = meminfo::config() else { return query(self.device) };
+        let sample = |device| -> Option<meminfo::Sample> {
+            let mut s = meminfo::Sample::default();
+            (unsafe { ds_meminfo_sample(device, &mut s.plain_net, &mut s.pool_reserved) } == 0).then_some(s)
+        };
+        let Some(before) = sample(self.device) else {
+            // No accounting this time: the driver answers, the anchor goes.
+            meminfo::count_real(meminfo::Reason::SampleFailed);
+            self.meminfo.invalidate();
+            return query(self.device);
+        };
+        let step = crate::runtime::decode_arena::scope_step();
+        match self.meminfo.decide(&config, before, step, expert_headroom() / 2) {
+            meminfo::Decision::Estimate(free) => {
+                meminfo::count_estimate();
+                Ok(free)
+            }
+            meminfo::Decision::Verify(estimate) => {
+                meminfo::count_real(meminfo::Reason::Verify);
+                let free = query(self.device)?;
+                let discrepancy = estimate - free as i64;
+                meminfo::record_discrepancy(self.device, meminfo::Comparison { discrepancy, in_step: true });
+                Ok(free)
+            }
+            meminfo::Decision::Real(reason) => {
+                meminfo::count_real(reason);
+                let free = query(self.device)?;
+                // Anchor only if nothing allocated during the driver query
+                // (e.g. another thread on this device).
+                if sample(self.device) == Some(before) {
+                    if let Some(c) = self.meminfo.resync(free, before, step) {
+                        meminfo::record_discrepancy(self.device, c);
+                    }
+                } else {
+                    meminfo::count_race();
+                    self.meminfo.invalidate();
+                }
+                Ok(free)
+            }
+        }
+    }
+
+    /// The estimator cannot follow what just happened (reclaimed or released
+    /// buffers behind fences, a pressure pass): the next check is real.
+    fn meminfo_invalidate(&mut self) {
+        if meminfo::config().is_some() {
+            self.meminfo.invalidate();
+            meminfo::count_invalidate();
+        }
+    }
+
     fn capacity(&mut self, slot_bytes: usize) -> Result<usize> {
-        let mut free = 0;
         let t = crate::runtime::phase::start();
-        cuda(unsafe { ds_moe_cache_bytes(self.device, &mut free) })?;
+        let mut free = self.cache_free_bytes()?;
         crate::runtime::phase::add(crate::runtime::phase::CAP_FREE, t);
         let t = crate::runtime::phase::start();
         let before = free;
@@ -1682,6 +1775,7 @@ impl DeviceCache {
         }
         if free != before {
             crate::runtime::phase::count(crate::runtime::phase::CAP_RECLAIMED);
+            self.meminfo_invalidate();
         }
         crate::runtime::phase::add(crate::runtime::phase::CAP_RECLAIM, t);
         let t = crate::runtime::phase::start();
@@ -3608,6 +3702,119 @@ impl DescLayout {
     }
 }
 
+/// A decode peer-collect destination: a ring slot (`DS4_PEER_OUTPUT_RING`)
+/// or, as before, a pooled buffer that `retired_collect` keeps until this
+/// device's next MoE call.
+enum CollectDest {
+    Pooled(Dev),
+    Ring { index: usize, dev: Dev },
+}
+
+impl CollectDest {
+    fn as_mut_ptr(&mut self) -> *mut f32 {
+        match self {
+            Self::Pooled(dev) | Self::Ring { dev, .. } => dev.as_mut_ptr(),
+        }
+    }
+
+    /// Right before the collect call. A ring slot's copy must run on the
+    /// primary's legacy stream, behind the slot's earlier readers: clear any
+    /// transfer-stream mark left on the link (see `ds_moe_peer_unmark_compact`).
+    fn prepare(&self, link: *mut c_void) -> Result<()> {
+        if let Self::Ring { .. } = self {
+            let mut cleared = 0;
+            cuda(unsafe { ds_moe_peer_unmark_compact(link, &mut cleared) })?;
+            if cleared != 0 {
+                peer_ring::stale_mark_cleared();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The destination for `rows` peer rows on `primary` (the current device).
+/// Prompt layers, and every layer without `DS4_PEER_OUTPUT_RING`, take the
+/// pooled path exactly as before.
+fn collect_dest(rt: &mut Runtime, primary: i32, rows: usize) -> Result<CollectDest> {
+    let len = rows.max(1) * HIDDEN;
+    let plan = match rt.moe_cache.device(primary)?.peer_ring.as_mut() {
+        Some(ring) if !rt.target_prefill => ring.book.plan(len * size_of::<f32>(), peer_ring::StreamTag::Legacy),
+        _ => return Ok(CollectDest::Pooled(rt.pooled_buffer(len)?)),
+    };
+    let peer_ring::Plan::Slot { index, grow_to, join_from } = plan else {
+        peer_ring::fallback();
+        return Ok(CollectDest::Pooled(rt.pooled_buffer(len)?));
+    };
+    let ring = rt.moe_cache.device(primary)?.peer_ring.as_mut().context("peer ring")?;
+    let mut dev = ring.bufs[index].take();
+    if let Some(from) = join_from {
+        // The slot's last reader ran on another stream than this write: order
+        // the write after it. Not reached while every collect and every
+        // scatter run on the legacy stream (counted as a slot wait).
+        let reader = match from {
+            peer_ring::StreamTag::Legacy => ptr::null_mut(),
+            peer_ring::StreamTag::Side(stream) => stream as *mut c_void,
+        };
+        let mut event = ring.events[index] as *mut c_void;
+        let status = unsafe { ds_peer_ring_join(primary, reader, ptr::null_mut(), &mut event) };
+        ring.events[index] = event as usize;
+        peer_ring::slot_wait();
+        if status != 0 {
+            ring.bufs[index] = dev;
+            return cuda(status).and_then(|_| unreachable!("nonzero CUDA status"));
+        }
+        ring.book.consumed(index, peer_ring::StreamTag::Legacy);
+    }
+    // A slot whose buffer was lost on an error path (dropped with its
+    // `CollectDest`) re-grows at its recorded size.
+    let regrow = grow_to.or_else(|| dev.is_none().then(|| ring.book.slot_bytes(index)));
+    if let Some(bytes) = regrow {
+        // The old buffer is parked in `retired_collect` like a pre-ring
+        // destination: it returns to the pool at this device's next router
+        // read, after every use enqueued so far.
+        let old = dev.take();
+        ring.book.released(index);
+        peer_ring::set_bytes(primary, ring.book.bytes());
+        if let Some(old) = old {
+            rt.moe_cache.device(primary)?.retired_collect = Some(old);
+        }
+        let grown = rt.pooled_buffer(bytes / size_of::<f32>())?;
+        let ring = rt.moe_cache.device(primary)?.peer_ring.as_mut().context("peer ring")?;
+        ring.book.grown(index, bytes);
+        peer_ring::set_bytes(primary, ring.book.bytes());
+        peer_ring::grew();
+        dev = Some(grown);
+    }
+    peer_ring::hit();
+    Ok(CollectDest::Ring { index, dev: dev.context("peer ring slot")? })
+}
+
+/// After the collect call enqueued its copy and readers (all on the primary's
+/// legacy stream): a ring slot goes back to its ring, a pooled destination is
+/// parked in `retired_collect` as before.
+fn retire_collect(rt: &mut Runtime, primary: i32, dest: CollectDest) -> Result<()> {
+    let cache = rt.moe_cache.device(primary)?;
+    match dest {
+        CollectDest::Pooled(dev) => cache.retired_collect = Some(dev),
+        CollectDest::Ring { index, dev } => {
+            let ring = cache.peer_ring.as_mut().context("peer ring")?;
+            ring.bufs[index] = Some(dev);
+            ring.book.consumed(index, peer_ring::StreamTag::Legacy);
+        }
+    }
+    Ok(())
+}
+
+/// A destination taken but not used: a pooled one is dropped (as before), a
+/// ring slot goes back unchanged.
+fn give_back_collect(rt: &mut Runtime, primary: i32, dest: CollectDest) -> Result<()> {
+    if let CollectDest::Ring { index, dev } = dest {
+        let ring = rt.moe_cache.device(primary)?.peer_ring.as_mut().context("peer ring")?;
+        ring.bufs[index] = Some(dev);
+    }
+    Ok(())
+}
+
 /// Decode FFN with device-built descriptors. Returns `Ok(None)` when this
 /// layer must take the host path (no slot table yet, too many experts for the
 /// slot capacity, or an unsupported mode).
@@ -4112,8 +4319,8 @@ fn forward_resident<const E: usize, const K: usize>(
         dispatch_sync(rt, "resident: peer expert kernels")?;
         let link = work.0;
         // Peer-collect destination (written by the peer's copy engine): pooled,
-        // never in the decode arena.
-        let mut compact = rt.pooled_buffer(remote.len().max(1) * HIDDEN)?;
+        // never in the decode arena; a ring slot with `DS4_PEER_OUTPUT_RING`.
+        let mut compact = collect_dest(rt, primary_id, remote.len())?;
         // Peer rows are numbered in expert-major, token-ascending order.
         let mut ordered: Vec<&Route> = remote.clone();
         ordered.sort_by_key(|r| (r.expert, r.token));
@@ -4124,6 +4331,7 @@ fn forward_resident<const E: usize, const K: usize>(
         peer_work.as_ref().unwrap();
         cuda(unsafe { ds_moe_peer_end(link) })?;
         if !remote.is_empty() {
+            compact.prepare(link)?;
             cuda(unsafe {
                 ds_moe_peer_collect(
                     link,
@@ -4135,7 +4343,7 @@ fn forward_resident<const E: usize, const K: usize>(
                 )
             })?;
         }
-        rt.moe_cache.device(primary_id)?.retired_collect = Some(compact);
+        retire_collect(rt, primary_id, compact)?;
         dispatch_sync(rt, "resident: peer collect")?;
     }
     drop(launch_range);
@@ -4413,7 +4621,7 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
     let (max_jobs, max_rows, splits, fused) = shape;
     let sync_free = sync_free_layer(layer, batch);
     let mut compact = if sync_free && peer_desc.is_some() {
-        Some(rt.pooled_buffer(max_rows * HIDDEN)?)
+        Some(collect_dest(rt, primary_id, max_rows)?)
     } else { None };
     if sync_free {
         let cache = rt.moe_cache.device(primary_id)?;
@@ -4531,6 +4739,7 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
             let link = work.0;
             cuda(unsafe { ds_moe_peer_end(link) })?;
             let mut compact = compact.take().unwrap();
+            compact.prepare(link)?;
             cuda(unsafe {
                 ds_moe_peer_collect_dev_n(
                     link,
@@ -4542,7 +4751,7 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
                     weighted.as_mut_ptr(),
                 )
             })?;
-            rt.moe_cache.device(primary_id)?.retired_collect = Some(compact);
+            retire_collect(rt, primary_id, compact)?;
         }
         drop(peer_work);
         cuda(unsafe {
@@ -4559,6 +4768,10 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
             )
         })?;
         return Ok(Some(shared_out));
+    }
+    // The upper-bound destination serves only the CPU-published collect above.
+    if let Some(unused) = compact.take() {
+        give_back_collect(rt, primary_id, unused)?;
     }
     // 3. Counts: ready as soon as the builders ran, long before the kernels end.
     let t = crate::runtime::phase::start();
@@ -4699,7 +4912,8 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
         let link = work.0;
         cuda(unsafe { ds_moe_peer_end(link) })?;
         if peer_rows > 0 {
-            let mut compact = rt.pooled_buffer(peer_rows * HIDDEN)?;
+            let mut compact = collect_dest(rt, primary_id, peer_rows)?;
+            compact.prepare(link)?;
             cuda(unsafe {
                 ds_moe_peer_collect_dev(
                     link,
@@ -4710,7 +4924,7 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
                     weighted.as_mut_ptr(),
                 )
             })?;
-            rt.moe_cache.device(primary_id)?.retired_collect = Some(compact);
+            retire_collect(rt, primary_id, compact)?;
         }
     }
     drop(peer_work);
@@ -6169,7 +6383,7 @@ fn forward<const E: usize, const K: usize>(
     // collect, so batch x H floats cross instead of rows x H (~3x fewer).
     let reduce = stage_copy && rt.target_prefill && batch >= 128 && peer_reduce();
     let mut compact = if stage_copy && !remote.is_empty() {
-        Some(rt.pooled_buffer(if reduce { batch } else { remote.len() } * HIDDEN)?)
+        Some(collect_dest(rt, rt.device, if reduce { batch } else { remote.len() })?)
     } else {
         None
     };
@@ -6476,6 +6690,7 @@ fn forward<const E: usize, const K: usize>(
         } else {
             work.finish()?;
             if let (Some(compact), Some(buffers)) = (compact.as_mut(), staged_buffers) {
+                compact.prepare(link)?;
                 let destinations: Vec<i32> = remote
                     .iter()
                     .map(|r| (r.token * K + r.rank) as i32)
@@ -6494,7 +6709,7 @@ fn forward<const E: usize, const K: usize>(
         }
     }
     if let Some(compact) = compact {
-        rt.moe_cache.device(primary.device)?.retired_collect = Some(compact);
+        retire_collect(rt, primary.device, compact)?;
     }
     if !finished {
         cuda(unsafe {
