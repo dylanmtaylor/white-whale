@@ -39,6 +39,7 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
     1. **F1** persistent per-device peer-collect buffers: 3–6 ms, ~1 day, low risk, lossless.
     2. **F2** re-test `DS4_RESIDENT_NOWAIT=1` on r68c: 0–5 ms, env-only. The host now waits on the GPU, so the regime changed since E1.
        - **Status 2026-12-05: blocked, not measured** ([report](benchmarks/reports/f2-resident-nowait-20261205.md)). Arena v2 refuses itself under `DS4_RESIDENT_NOWAIT=1` (confirmed at boot). The NOWAIT branch is also skipped whenever `DS4_MOE_STATS=1`, so E1's NOWAIT arm never ran it, and that rejection is void. Unblocking F2 needs a NOWAIT arena audit, then an allow-list change, then an A/B/A with `DS4_MOE_STATS` unset.
+       - **Unblocked in code 2026-12-05** (branch `experiment/nowait-arena`, [audit](docs/nowait-arena-audit-2026-12-05.md)): the no-wait layer does join the peer (the allow-list reason was wrong) and adds no arena allocation; the allow-list now accepts `DS4_RESIDENT_NOWAIT=1` (and refuses `DS4_SYNC_FREE`). Boot log `decode MoE path: …` and `/metrics` `decode_moe` show the path that ran. Next on the GPUs: one poison boot, then C, X, C with `DS4_MOE_STATS=0` (plan in the audit, section 5).
     3. **F3** replace the per-miss `cudaMemGetInfo` (36.5 per step) with own-allocation accounting: 0.5–1 ms.
     4. **F4** fetch placement and pin budget with any freed room (E2 trade against 25k): 2–4 ms.
     5. **F5** measure `DS4_TP_DENSE=0` at decode (owner idle 3.5 ms behind the peer's half; new output class): −2 to +2 ms.

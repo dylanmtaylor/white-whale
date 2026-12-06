@@ -482,6 +482,9 @@ struct Metrics {
     /// `DS4_DECODE_ARENA=2` counters; present under the same condition.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_arena_v2: Option<crate::runtime::decode_arena_v2::Stats>,
+    /// Decode MoE path chosen at boot and resident layers per branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_moe: Option<crate::moe::DecodeMoeStats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -490,6 +493,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.six_target_passes = crate::model::batch::six_target_passes();
     sample.decode_arena = crate::runtime::decode_arena::reported().then(crate::runtime::decode_arena::stats);
     sample.decode_arena_v2 = crate::runtime::decode_arena::reported().then(crate::runtime::decode_arena_v2::stats);
+    sample.decode_moe = Some(crate::moe::decode_moe_stats());
     sample.swap = s.swap.stats();
     Json(sample)
 }

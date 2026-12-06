@@ -1306,6 +1306,7 @@ impl Runtime {
             eprintln!("decode arena v2: on, limit_bytes={} per device, max_slice_bytes={}", c.limit, c.max_slice);
         }
         decode_arena_v2::publish_enabled(arena2.is_some());
+        crate::moe::log_decode_moe_path();
         let pools = scratch_pools(devices, limit, arena, arena2);
         let arena2_poison =
             arena2.is_some() && decode_arena_v2::poison_requested(std::env::var("DS4_DECODE_ARENA_POISON"))?;
