@@ -55,7 +55,7 @@ Source: [E0 on r68c and C1 404k](../benchmarks/reports/e0-r68c-c1-20261205.md).
 | Rank | Item | Block (traced ms per step) | Lever | Expected ms | Cost | Risk |
 |---:|---|---|---|---:|---|---|
 | 1 | F1 | Peer-collect destination in `forward_resident`: 34.8 `cudaMalloc` (4.5) + 5.5 `cudaFree` (3.8) in `res_launch`, then reclaimed by `capacity()` (most of `res_acquire`'s 56 frees, 1.8) | Persistent grow-only per-device collect buffers (two, for `retired_collect`), reused in owner-stream order | 3–6 | ~1 day + A/B/A | low, lossless |
-| 2 | F2 | Both-idle host acquisition after every read-back (17.5) | Re-test `DS4_RESIDENT_NOWAIT=1` on r68c: the host now waits on the GPU, unlike E1. **Blocked 2026-12-05:** arena v2 refuses itself under NOWAIT, and `DS4_MOE_STATS=1` disables the NOWAIT branch, which voids E1 ([report](../benchmarks/reports/f2-resident-nowait-20261205.md)) | 0–5 | arena audit + allow-list change, then 2 boots | low |
+| 2 | F2 | Both-idle host acquisition after every read-back (17.5) | Re-test `DS4_RESIDENT_NOWAIT=1` on r68c: the host now waits on the GPU, unlike E1. **Blocked 2026-12-05:** arena v2 refuses itself under NOWAIT, and `DS4_MOE_STATS=1` disables the NOWAIT branch, which voids E1 ([report](../benchmarks/reports/f2-resident-nowait-20261205.md)). **Measured and rejected 2026-12-06** ([report](../benchmarks/reports/f2-nowait-arena-20261205.md)): no-wait ran on every resident layer, but coding fell 7.3–7.6 %, forward time rose 5 ms and fills rose ×1.6. Resident hits are never LFU-touched on the no-wait path | 0–5 | arena audit + allow-list change, then 2 boots | low |
 | 3 | F3 | `cudaMemGetInfo` 36.5 calls (1.25, 0.74 GPU-synchronous) | Free-VRAM accounting from own allocations, one real query per step | 0.5–1 | 0.5 day | low |
 | 4 | F4 | Expert fetches: 31.9 per step, 5.6 ms of both-idle time with the copy engine busy | Pin budget and placement with freed room; issue the peer's P2P fetches at route time | 2–4 | 1–2 days | medium (trade with 25k, as in E2) |
 | 5 | F5 | Owner idle behind the peer's TP-dense half + wires (3.5) | Measure `DS4_TP_DENSE=0` at decode | −2 to +2 | 0.3 day + quality gates | medium (output class) |
@@ -81,6 +81,6 @@ The shared expert and peer staging are already issued before the read-back, so n
 
 **Order of execution.**
 
-- GPU: F1 + F3 once built; then F4. F2 is blocked until a NOWAIT arena audit and an allow-list change, then an A/B/A with `DS4_MOE_STATS` unset (2026-12-05).
+- GPU: F1 + F3 once built; then F4. F2 was measured and rejected 2026-12-06 (−7.5 % coding, fills ×1.6; [report](../benchmarks/reports/f2-nowait-arena-20261205.md)).
 - CPU in parallel: F1 and F3 on one branch.
 - Include one captured C1 wave in the next E0.
