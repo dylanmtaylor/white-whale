@@ -1,0 +1,24 @@
+start 2026-12-05T23:06:29-08:00 vllm boot: docker compose -f ~/llm/models/dsv41-flash-exl3.yml -f vllm-lmcache-fresh.yml up -d
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+ Container dsv41-flash-exl3 Creating
+ Container dsv41-flash-exl3 Created
+ Container dsv41-flash-exl3 Starting
+ Container dsv41-flash-exl3 Started
+serving=1 after 329 s 2026-12-05T23:11:58-08:00
+CUDA_VISIBLE_DEVICES=0,1
+DSV41_LMCACHE_DIR=/root/.cache/lmcache-e0-r68c-c1-20261205
+warmup 2026-12-05T23:11:59-08:00
+phase_c6 rc=0 2026-12-05T23:16:48-08:00
+phase_c1 rc=0 2026-12-05T23:17:02-08:00
+phase_25k rc=0 2026-12-05T23:17:18-08:00
+Stopping dsv41-flash-exl3...
+ Container dsv41-flash-exl3 Stopping
+ Container dsv41-flash-exl3 Stopped
+ Container dsv41-flash-exl3 Removing
+ Container dsv41-flash-exl3 Removed
+DeepSeek V4.1 Flash (EXL3 3bpw, TP2, 512k ctx, 6 seqs, DSpark, CPU experts, LMCache) stopped.
+xid_after=17
+rc=0 end 2026-12-05T23:17:25-08:00

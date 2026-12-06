@@ -178,6 +178,38 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/e3-e4-20261205.md) · [Raw](results/agents/e3-e4-20261205/)
 
+**E0 on r68c and C1 404k native vs vLLM (2026-12-05, 22:43–23:33 PST).** TODO item 1, the re-profile after the E3 promotion. Production `tp2-r68c-20261205` with `DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 DS4_FREE_BATCH=1 DS4_LAZY_CAPACITY=1 DS4_WARMUP_DECODE=1`. One session, 600 W: NS (nsys light), N1 (native C1), V1 (vLLM), N2 (native C1), T1 (`DS4_ALLOC_TRACE=1`). From 23:00 the user's budget capped samples at 2 waves; NS and N1 had already started with 6.
+
+- **E0.**
+  - Light-trace 404k coding step **80.0 ms** (was 90.8; w4 80.1). Both-idle 17.5 ms (was 28.8); both busy 17.9; one GPU alone 44.6.
+  - `res_acquire` 6.3 ms (was 15.8): 56 `cudaFree` (1.8 ms, was 604 / 10.7). Attention `cudaMalloc` 26 per step (0.19 ms, was 363 / 8.6).
+  - The host now waits **33.9 ms per step in `res_wait`** (was 24.5; API overhead 0.14 ms). The new `nsys_wait_split.py` shows what the owner GPU does in that wait: attention + indexer 15.7 ms, the previous layer's expert tail 3.8, residual 2.3, router and shared expert 2.0, and **9.8 ms idle waiting for the peer**. Of the idle time: peer experts and P2P fetches 3.4, the peer's TP-dense half plus wires 3.5, both idle 2.9.
+  - The largest remaining allocator site is the **peer-collect destination in `forward_resident`** (pooled because the peer's copy engine writes it): 34.8 `cudaMalloc` (4.5 ms) + 5.5 × 720 µs `cudaFree` (3.8 ms) in `res_launch`, re-reclaimed by `capacity()` each layer. The `DS4_ALLOC_TRACE` boot confirms it as the top pool-miss site.
+  - Unchanged: expert fetches 31.9 per step (5.6 ms of both-idle with the copy engine busy) and the owner-only attention phase (26.8 ms wall).
+  - Drafter window 7.65 ms (was 8.8). Arena v2: 0 fallbacks or grows in coding, high water 101 / 112 MiB.
+- **C1 404k (`long_decode.py --clients 1`).**
+  - Native 223.9 (N1, 6 waves, ±0.1 %) and 220.1 (N2, 2 waves) against **vLLM 271.8** (2 waves, 265.6 / 278.1): **vLLM +21 to +23 %**.
+  - Native commits 5.85–5.96 tokens per step against vLLM's 4.95–5.07 (code drafter 4.86–4.90 per round against DSpark 3.95–4.07), but its step is 26.6–26.7 ms against 18.2–18.6.
+  - Native first token 0.15 s against 0.42.
+- **25k C1: native +40 %** (332.8–339.8 against 238.0, same prompt, 1 wave each).
+- **C6 404k in-session.** vLLM 375.7 (358.9 / 392.5 right after its cold prime, 251.8 s) against native 336.5 (N2) and 350.8 (NS): +8 to +12 %, or +23 % against the earlier 6-wave vLLM 430. vLLM's waves climb within a session.
+- **N1 note.** N1 ran C1 first, so its C6 wave 0 restored client 1 while clients 2–6 prefilled cold together: a second, stable output class for clients 2–6. This is the pre-existing cold-prefix class effect of TODO item 6. N2 (C6 first) matched A1 18/18.
+- **Re-ranked levers** (replacing E1–E4; E5 parked, E6 dropped):
+  1. F1, persistent peer-collect buffers (3–6 ms, low risk);
+  2. F2, `DS4_RESIDENT_NOWAIT=1` re-test (0–5 ms, env-only);
+  3. F3, `cudaMemGetInfo` accounting (0.5–1 ms);
+  4. F4, fetch placement and pin budget (2–4 ms, 25k trade);
+  5. F5, `DS4_TP_DENSE=0` at decode (measure);
+  6. F6, GPU-routed drafter MoE;
+  7. F7, indexer top-k kernels;
+  8. F8, context-parallel decode attention;
+  9. F9, full-step graphs.
+
+  Overlapping the drafter of step N+1 with step N is impossible: it needs step N's verified hidden state.
+- **Checks.** 5 boots, Xid 17 → 17, no core, no fatal line. All primes matched. Production restored on r68c.
+
+[Report](reports/e0-r68c-c1-20261205.md) · [Raw](results/agents/e0-r68c-c1-20261205/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

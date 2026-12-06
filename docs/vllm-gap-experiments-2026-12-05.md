@@ -35,3 +35,52 @@ Not worth re-running: reclaim floors, pool classes alone, CPU experts, lookahead
 
 ## Order of execution
 GPU: finish the candidate-r68 flag qualification → E0 → E1 → E2 → E4 → (E3 when ready) → E0 again. **Status 2026-12-05 22:40 PST:** E3 promoted, E4 rejected; next on the GPUs is E0 on `tp2-r68c`. **Status 2026-12-05 17:27 PST:** r68 qualification, E0, E1 and E2 are done; next on the GPUs is E4, then E3. CPU in parallel: E3 implementation now (worktree from `candidate/r68`), E5 after E0 confirms the indexer workspace share.
+
+## Round 2 (2026-12-05, 23:40 PST): re-ranked after the r68c profile
+
+Source: [E0 on r68c and C1 404k](../benchmarks/reports/e0-r68c-c1-20261205.md).
+
+**The step.**
+
+- Light trace: 80.0 ms per 404k coding step; untraced ~71 ms (7.0 draft + 62.1 forward + 1.8 finish).
+- Both GPUs busy 17.9 ms, one alone 44.6, both idle 17.5.
+- The host waits 33.9 ms per step in the route read-back. During that wait the owner GPU runs attention and the indexer (15.7 ms) and idles 9.8 ms waiting for the peer: expert tail and P2P fetches 3.4, the TP-dense half and wires 3.5, both idle 2.9.
+
+**The gap.**
+
+- **C1 404k:** native ~222 against vLLM 272. Native lands more tokens per step (5.9 against 5.0), but its steps take 26.7 ms against 18.4.
+- **C6 404k:** native ~337–351 against vLLM 375–430.
+- **25k C1:** native leads by 40 %.
+
+| Rank | Item | Block (traced ms per step) | Lever | Expected ms | Cost | Risk |
+|---:|---|---|---|---:|---|---|
+| 1 | F1 | Peer-collect destination in `forward_resident`: 34.8 `cudaMalloc` (4.5) + 5.5 `cudaFree` (3.8) in `res_launch`, then reclaimed by `capacity()` (most of `res_acquire`'s 56 frees, 1.8) | Persistent grow-only per-device collect buffers (two, for `retired_collect`), reused in owner-stream order | 3–6 | ~1 day + A/B/A | low, lossless |
+| 2 | F2 | Both-idle host acquisition after every read-back (17.5) | Re-test `DS4_RESIDENT_NOWAIT=1` on r68c: the host now waits on the GPU, unlike E1 | 0–5 | env-only, 2 boots | low |
+| 3 | F3 | `cudaMemGetInfo` 36.5 calls (1.25, 0.74 GPU-synchronous) | Free-VRAM accounting from own allocations, one real query per step | 0.5–1 | 0.5 day | low |
+| 4 | F4 | Expert fetches: 31.9 per step, 5.6 ms of both-idle time with the copy engine busy | Pin budget and placement with freed room; issue the peer's P2P fetches at route time | 2–4 | 1–2 days | medium (trade with 25k, as in E2) |
+| 5 | F5 | Owner idle behind the peer's TP-dense half + wires (3.5) | Measure `DS4_TP_DENSE=0` at decode | −2 to +2 | 0.3 day + quality gates | medium (output class) |
+| 6 | F6 | Drafter `router_wait` (1.73 per window) | GPU-routed drafter MoE (the resident path) | 1–1.5 | 2 days | low-medium |
+| 7 | F7 | Indexer scoring 3.5 + top-k 2.9 GPU-ms (owner only) | One-pass radix select; fused score + threshold | 1–2 | 3 days | low if exact |
+| 8 | F8 | Owner-only attention phase (26.8 wall) | Context-parallel decode attention (phase-0 kernels exist; no KV mirror) | 2–5 | 2–3 weeks | high |
+| 9 | F9 | ~5,060 launches per step | Full-step graphs | 5–10 | 4–8 weeks | high |
+
+**Status of the earlier items.**
+
+- E1–E4 are done.
+- **E5 stays parked**: the arena has 0 coding fallbacks, and the indexer class peaks at 50 MiB.
+- **E6 stays dropped.**
+- Two-home decode and TP decode attention stay rejected.
+- E7 is moot.
+
+**Not possible.**
+
+- **Drafting step N+1 during step N.** The drafter needs step N's verified tokens and hidden state.
+- **Starting the router before attention ends.** The router reads the post-attention residual.
+
+The shared expert and peer staging are already issued before the read-back, so nothing routing-free is left to move ahead of it.
+
+**Order of execution.**
+
+- GPU: F2 (A/B/A, 2 waves per arm) now; then F1 + F3 once built; then F4.
+- CPU in parallel: F1 and F3 on one branch.
+- Include one captured C1 wave in the next E0.

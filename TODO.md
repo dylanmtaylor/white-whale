@@ -22,7 +22,33 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
   - **E3, decode arena v2 (`DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128`): production default.** Image `tp2-r68c-20261205` (`main` `9163b2b`). Coding +11.2 to +11.8 % (~348 tok/s), forward −8.6 ms per step (70.7 → 62.1), 25k C6 +6 %, 400k essays +12 to +13 %, needles 5/5, fills ×0.99–1.01, outputs identical, poison-mode lifetime run clean. The 256 MiB cap was as fast but cost coding fills ×1.08.
   - **E4, two-home threads: rejected.** The threads are clean and save 6.1 ms against serial two-home, but threaded two-home runs coding at 198 against 313 tok/s single home (−37 %), with fills ×5 and an 8 MiB VRAM floor. Serial two-home is not reproducible across boots on the coding fixture, changes single-session outputs, and fails the 25k content check. Branch pushed, not merged.
   - Next: E0 re-profile of `tp2-r68c` (the remaining step is ~62 ms forward + 7 ms drafter + 1.8 ms finish); E5 (indexer workspace) now matters less for the arena cap; E2's hot-set trade could be revisited with the VRAM the arena did not take.
-- **What remains of the gap (after E3):** coding ~348 tok/s against vLLM's 430 (+24 %); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
+- **E0 on r68c and C1 404k native vs vLLM (2026-12-05, 22:43–23:33 PST).** [Report](benchmarks/reports/e0-r68c-c1-20261205.md). The user capped samples at 2 waves from 23:00, so V1 and N2 have 2 measured waves (noise ±8 %).
+  - **Profile.**
+    - Light-trace 404k coding step 80.0 ms (was 90.8), ~71 ms untraced. Both-idle 17.5 ms (was 28.8).
+    - Arena v2 removed the per-layer churn: `res_acquire` `cudaFree` 604 → 56, attention `cudaMalloc` 363 → 26. In coding the arena had 0 fallbacks and 0 grows, high water 101 / 112 MiB.
+    - The host now waits 33.9 ms per step in the route read-back. The owner GPU spends 15.7 ms of it on attention and indexer and **9.8 ms idle waiting for the peer**: expert tail and P2P fetches 3.4, the peer's TP-dense half plus wires 3.5, both idle 2.9.
+    - Top remaining allocator site: the **peer-collect destination in `forward_resident`** (pooled, written by the peer's copy engine). It costs 34.8 `cudaMalloc` (4.5 ms) + 5.5 × 720 µs `cudaFree` (3.8 ms) in `res_launch`, then a `capacity()` reclaim every layer.
+    - Fetches are unchanged (31.9 per step, 5.6 ms of copy-busy both-idle time), as is the owner-only attention phase (26.8 ms). Drafter window 7.65 ms.
+  - **C1 404k.**
+    - Native 223.9 / 220.1 against **vLLM 271.8: vLLM +21 to +23 %**.
+    - Native commits more per step (5.9–6.0 against 5.0 tokens; code drafter 4.9 per round against DSpark 4.0), but its step is 26.6–26.7 ms against 18.2–18.6.
+    - Native first token 0.15 s against 0.42.
+  - **25k C1:** native +40 % (333–340 against 238).
+  - **C6 404k in-session:** vLLM 375.7 (two waves just after its cold prime) against native 336.5–350.8, i.e. +8 to +12 % (+23 % against the earlier 6-wave 430).
+  - **Re-ranked levers** (replace the E list; E5 parked, E6 dropped), by (ms × likelihood) / cost:
+    1. **F1** persistent per-device peer-collect buffers: 3–6 ms, ~1 day, low risk, lossless.
+    2. **F2** re-test `DS4_RESIDENT_NOWAIT=1` on r68c: 0–5 ms, env-only. The host now waits on the GPU, so the regime changed since E1.
+    3. **F3** replace the per-miss `cudaMemGetInfo` (36.5 per step) with own-allocation accounting: 0.5–1 ms.
+    4. **F4** fetch placement and pin budget with any freed room (E2 trade against 25k): 2–4 ms.
+    5. **F5** measure `DS4_TP_DENSE=0` at decode (owner idle 3.5 ms behind the peer's half; new output class): −2 to +2 ms.
+    6. **F6** GPU-routed drafter MoE: 1–1.5 ms.
+    7. **F7** indexer top-k and scoring kernels: 1–2 ms.
+    8. **F8** context-parallel decode attention: 2–5 ms, 2–3 weeks.
+    9. **F9** full-step graphs.
+
+    Two levers are not possible: drafting step N+1 during step N (it needs step N's verified hidden state), and starting the router before attention ends (it reads the post-attention residual).
+  - Next on the GPUs: F2 (A/B/A, 2 waves per arm); on the CPU: F1 and F3 on one branch, then A/B/A plus the 25k, essay and needle gates.
+- **What remains of the gap (after E3, re-measured 2026-12-05 night):** coding ~348 tok/s against vLLM's 375–430 (+8 to +23 %; vLLM climbs within a session); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. C1 404k: native ~222 against vLLM 272 (+22 %). 25k C1: native leads by 40 %. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
 
 Status: open. Research note: [closing the remaining gaps to vLLM](docs/research-vllm-gap-2026-12-05.md). **Update 2026-12-05: step 1 found a larger gap on the production 404k coding fixture (vLLM +55%); the essay-only picture below predates it.** Native now leads vLLM on cold prefill (7–81%), warm code-edit decode (9–22%), cache-hit TTFT, 100k essay decode and the 400k prime. The one regime where vLLM still leads is six-client decode at ~400k tokens per session on the prose essay fixture (native 166–200 vs vLLM 188–207 tok/s, both ±8% wave to wave), plus a 2.31 s versus 0.28 s first-token delay on the first single-client wave after other work. Profiles (rounds 32–42) show that regime is latency-bound: the code-tuned drafter lands 0.77 tokens per round on prose, the step carries a third of the rows, each GPU is busy 35–42%, one GPU works alone 42–59% of the window (owner/peer alternation), prose routing misses the code-tuned hot set (~14%), and launch latency plus host code take ~2.6 s of 12 GPU-seconds. Already ruled out there: allocator-call reduction (five forms), CPU experts, lookahead prefetch, tensor-parallel decode attention, two-home decode as built, async transients (unsafe), the stream-wide slot fence.
 

@@ -1,0 +1,35 @@
+== res_acquire: 6.27 ms/step (39.8/step); API 3.94, host code 2.33
+   cudaFree                       1.81 ms/step     56.0/step
+   cudaMemGetInfo                 1.25 ms/step     36.5/step
+   cudaLaunchKernel               0.41 ms/step    141.4/step
+   cudaMemcpyAsync                0.15 ms/step     30.8/step
+   cudaStreamWaitEvent            0.11 ms/step    172.1/step
+   cudaEventRecord                0.09 ms/step    184.3/step
+   cudaEventQuery                 0.04 ms/step     60.6/step
+   cudaMallocAsync                0.03 ms/step      4.8/step
+   cuKernelGetName                0.02 ms/step    141.4/step
+   cudaFreeAsync                  0.01 ms/step      5.0/step
+== attention: 12.30 ms/step (39.9/step); API 8.90, host code 3.40
+   cudaLaunchKernel               5.90 ms/step   2694.6/step
+   cudaMemcpyPeerAsync            0.72 ms/step    159.4/step
+   cudaMemcpyAsync                0.40 ms/step    161.2/step
+   cudaStreamWaitEvent            0.35 ms/step    324.2/step
+   cudaEventSynchronize           0.33 ms/step    161.2/step
+   cudaMemcpy                     0.29 ms/step     96.0/step
+   cuKernelGetName                0.23 ms/step   2694.6/step
+   cudaEventRecord                0.22 ms/step    485.7/step
+   cudaMalloc                     0.19 ms/step     26.2/step
+   cudaFree                       0.15 ms/step      0.3/step
+== res_wait: 33.91 ms/step (39.9/step); API 33.88, host code 0.04
+   cudaEventSynchronize          33.88 ms/step     39.8/step
+== res_launch: 10.34 ms/step (39.9/step); API 9.94, host code 0.40
+   cudaMalloc                     4.50 ms/step     34.8/step
+   cudaFree                       3.83 ms/step      5.5/step
+   cudaLaunchKernel               1.06 ms/step    438.4/step
+   cudaMemcpyPeerAsync            0.29 ms/step     39.9/step
+   cudaStreamWaitEvent            0.12 ms/step     76.9/step
+   cudaEventRecord                0.07 ms/step     79.5/step
+   cuKernelGetName                0.04 ms/step    438.4/step
+   cudaEventQuery                 0.02 ms/step     10.1/step
+   cudaEventDestroy               0.01 ms/step      7.4/step
+   cudaEventCreateWithFlags       0.00 ms/step      2.6/step

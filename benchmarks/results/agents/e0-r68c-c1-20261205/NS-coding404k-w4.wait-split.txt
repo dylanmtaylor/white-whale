@@ -1,0 +1,33 @@
+steps=76  res_wait: 40.2/step, 35.19 ms/step
+owner GPU inside the wait, by NVTX path at launch (ms/step):
+   attention/attn_q                                                         15.98
+   moe/res_launch                                                            4.27
+   (no range)                                                                2.34
+   moe                                                                       2.07
+   attention/attn_q/cub::DeviceTopK::MaxKeys                                 0.17
+   copy: attention/attn_q                                                    0.15
+   copy: moe/res_acquire                                                     0.10
+   moe/res_finish                                                            0.05
+   copy: moe                                                                 0.03
+   moe/res_acquire                                                           0.01
+   res_launch                                                                0.00
+   res_finish                                                                0.00
+   (owner idle)                                                             10.03
+owner idle inside the wait, by what the peer runs meanwhile (ms/step):
+   (peer idle too)                                                           2.97
+   moe/res_launch                                                            2.19
+   attention/attn_q                                                          1.89
+   copy: attention/attn_q                                                    1.72
+   copy: moe/res_launch                                                      1.21
+   copy: moe/res_acquire                                                     0.04
+   moe/res_acquire                                                           0.00
+   res_launch                                                                0.00
+peer GPU inside the wait (ms/step):
+   moe/res_launch                                                            4.80
+   attention/attn_q                                                          2.90
+   copy: attention/attn_q                                                    1.72
+   copy: moe/res_launch                                                      1.21
+   copy: moe/res_acquire                                                     0.08
+   moe/res_acquire                                                           0.00
+   res_launch                                                                0.00
+   copy: res_launch                                                          0.00
