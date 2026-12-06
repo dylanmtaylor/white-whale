@@ -98,6 +98,9 @@ pub(super) enum Audited {
     On,
     /// Unset, empty, `0` or `1`: both paths are audited.
     Either,
+    /// `DS4_HOP_FUSION`: unset, empty, or a comma list of the audited stages
+    /// (`staging`, `tp`).
+    HopStages,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -148,6 +151,16 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // dropped only after that wait is enqueued, so every later use of their
     // bytes is ordered after the side stream's last use.
     ("DS4_HC_SIDE_STREAM", Audited::Either, "only 0 and 1 are audited"),
+    // docs/r4-9-hop-fusion-2026-12-06.md, "Implementation notes", arena audit:
+    // no arena slice is ever the target of a P2P store (remote stores go only
+    // to the boot-allocated landing buffers). The pushes read arena slices:
+    // the staging push reads `x` on the owner's hop side stream, and
+    // `forward_resident` joins that stream into the owner's legacy stream
+    // (`hop::SideJoin`, every return path) before `x` can be dropped; the TP
+    // input push reads `qr` / `down` on the owner's legacy stream itself
+    // (stream order: same-stream reuse is safe). The peer reads only its
+    // landings; `interleave_split` writes `out` on the owner's legacy stream.
+    ("DS4_HOP_FUSION", Audited::HopStages, "only staging and tp are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -155,6 +168,10 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
         Audited::Off => matches!(value, None | Some("" | "0")),
         Audited::On => matches!(value, None | Some("1")),
         Audited::Either => matches!(value, None | Some("" | "0" | "1")),
+        Audited::HopStages => value.is_none_or(|v| {
+            v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp"))
+                || v.trim().is_empty()
+        }),
     }
 }
 
@@ -933,6 +950,7 @@ mod tests {
                 Audited::Off => &["1", "2", "yes"],
                 Audited::On => &["0", "", "2"],
                 Audited::Either => &["2", "yes"],
+                Audited::HopStages => &["collect", "staging,collect", "1", "staging;tp"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -943,6 +961,9 @@ mod tests {
             assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
         }
         assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
+        for good in ["", "staging", "tp", "staging,tp", " tp , staging "] {
+            assert_eq!(effective(c, env(&[("DS4_HOP_FUSION", good)])), (c, None), "{good:?}");
+        }
     }
 
     #[test]
@@ -970,7 +991,6 @@ mod tests {
 
     #[test]
     fn fetch_split_runs_with_the_arena() {
-    fn hc_side_stream_runs_with_the_arena() {
         use std::collections::HashMap;
         let c = Some(Config { limit: MIB, max_slice: MIB });
         let env = |pairs: &[(&str, &str)]| {
@@ -990,6 +1010,16 @@ mod tests {
         }
         let (off, reason) = effective(c, env(&[("DS4_FETCH_SPLIT", "yes")]));
         assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_FETCH_SPLIT")));
+    }
+
+    #[test]
+    fn hc_side_stream_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
         let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
         for value in ["0", "1", ""] {
             let mut flags = production.to_vec();

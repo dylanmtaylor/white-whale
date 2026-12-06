@@ -1491,6 +1491,9 @@ impl Runtime {
         if tp_dense() {
             rt.parallel = Some(parallel_dense::ParallelDense::new(devices)?);
         }
+        // `DS4_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
+        // before any decode (warm-up included). Off: nothing happens.
+        crate::hop::init(devices, rt.parallel.is_some())?;
         Ok(rt)
     }
     pub(crate) fn index_pool(&self, device: i32) -> Arc<Mutex<Pool>> {
@@ -2647,6 +2650,7 @@ impl Runtime {
                     batch,
                     !self.verification,
                     mx_tiles,
+                    !self.target_prefill,
                 )
                 .with_context(|| format!("parallel project {name}"))?;
             return Ok(out);

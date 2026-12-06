@@ -1657,8 +1657,14 @@ impl Model {
             .collect();
         self.rt.verification = items.len() > 1 || items[0].rows > 1;
         let forward_started = std::time::Instant::now();
-        let targets = self.forward_batch(&mut items);
+        let mut targets = self.forward_batch(&mut items);
         self.rt.verification = false;
+        // `DS4_HOP_FUSION`: a poller timeout anywhere in this step (the
+        // results above were read back, so every poller of the step has run)
+        // fails the step through the error path; nothing of it is committed.
+        if let Err(e) = crate::hop::check_step() {
+            targets = Err(e);
+        }
         if crate::moe::slot_table_verify() {
             if let Err(e) = self.rt.moe_cache.verify_slot_tables() {
                 eprintln!("slot table verify failed: {e:#}");

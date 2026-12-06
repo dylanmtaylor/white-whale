@@ -9,6 +9,7 @@
 #include <mutex>
 #include <vector>
 #include <algorithm>
+#include <string>
 
 struct Context;
 extern "C" int ds_project(Context *ctx, const void *w, const float *x, float *y,
@@ -512,6 +513,94 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
   if (result != 0) {
     // No queued access may survive an error when Rust returns activations to
     // the shared buffer pool. Normal dispatch only installs stream dependencies.
+    cudaSetDevice(peer); cudaDeviceSynchronize();
+    cudaSetDevice(home); cudaDeviceSynchronize();
+  }
+  return result;
+}
+
+extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *const *src,
+                           const unsigned long long *offset, const unsigned long long *bytes);
+extern "C" int ds_hop_signal(int consumer, int kind);
+extern "C" int ds_hop_wait(int consumer, int kind);
+extern "C" void *ds_hop_landing(int consumer, int kind);
+extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
+extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements);
+
+// R4-9 stage 3 (`DS4_HOP_FUSION=tp`): the decode form of `ds_tp_project`
+// with both wires fused (docs/r4-9-hop-fusion-2026-12-06.md §2.1).
+//   owner legacy: push x (fp32, raw) into the peer's TP-input landing, publish;
+//   peer legacy:  poll; project its half reading the landing into its local
+//                 `out_peer` and push it into the owner's TP-return landing
+//                 (default, every mode); with `DS4_HOP_FUSION_TP_RETURN=direct`
+//                 modes 3/4/7 store the result straight into the owner's
+//                 landing (the last writer, `mx_sum` / fused `mx_project` /
+//                 `head_gemv`, is a plain store of the same value; `out_peer`
+//                 is just the P2P address) and a one-thread signal publishes;
+//                 mode 2 (cuBLAS + `round_bf16`, a read-modify-write) always
+//                 projects locally and pushes;
+//   owner legacy: its own half into `parts_home`; poll; `interleave` with the
+//                 peer half read from the landing.
+// Same input bytes, same kernels, launch shapes and reduction order on both
+// halves, same output stores: bit-identical to the copy path. Decode only
+// (the BF16 wire is prompt-only, `packed` is never set here). The caller has
+// checked the capacities; they are re-checked before anything is issued.
+// Producers are always enqueued before their pollers (host order below).
+extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx,
+                                   const void *w_home, const void *w_peer,
+                                   const float *x, float *out, float *parts_home, float *out_peer,
+                                   int rows, int cols, int batch, int mode,
+                                   int round_output, int prefill, int mx_tiles) {
+  constexpr int TP_IN = 1, TP_RET = 2;
+  const int home = l->owner.device, peer = l->peer.device, half = rows / 2;
+  const unsigned long long x_bytes = (unsigned long long)batch * cols * sizeof(float);
+  const int n = batch * half;
+  const unsigned long long ret_bytes = (unsigned long long)n * sizeof(float);
+  if (ds_dg_capturing() || ds_hop_capacity(peer, TP_IN) < x_bytes || ds_hop_capacity(home, TP_RET) < ret_bytes)
+    return int(cudaErrorInvalidValue);
+  auto *x_landing = static_cast<float *>(ds_hop_landing(peer, TP_IN));
+  auto *ret_landing = static_cast<float *>(ds_hop_landing(home, TP_RET));
+  // `DS4_HOP_FUSION_TP_RETURN` (default `push`): every mode projects into
+  // `out_peer` and pushes it; the push's own CTAs fence and publish, so the
+  // payload-before-flag order follows from the PTX memory model alone.
+  // `direct` (modes 3/4/7 only) stores the projection straight into the
+  // owner's landing and publishes from a separate one-thread signal kernel:
+  // that order rests on the producing kernel's peer stores being visible
+  // system-wide at the kernel boundary, which the PTX model does not state.
+  // Opt-in until stage 0's `store-signal-kernel` mode has shown it on this
+  // platform (review 2026-12-06).
+  static const bool direct_on = [] {
+    const char *v = std::getenv("DS4_HOP_FUSION_TP_RETURN");
+    return v && std::string(v) == "direct";
+  }();
+  const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);
+  auto enqueue = [&]() -> int {
+    TRY(cudaSetDevice(home));
+    {
+      const void *src[1] = {x};
+      const unsigned long long offset[1] = {0}, bytes[1] = {x_bytes};
+      if (int rc = ds_hop_push(peer, TP_IN, 0, 1, src, offset, bytes)) return rc;
+    }
+    if (int rc = ds_hop_wait(peer, TP_IN)) return rc;
+    TRY(cudaSetDevice(peer));
+    if (ds_project(peer_ctx, w_peer, x_landing, direct ? ret_landing : out_peer, half, cols, batch, 1,
+                   mode, round_output, prefill, mx_tiles, rows)) return -1;
+    if (direct) {
+      if (int rc = ds_hop_signal(home, TP_RET)) return rc;
+    } else {
+      const void *src[1] = {out_peer};
+      const unsigned long long offset[1] = {0}, bytes[1] = {ret_bytes};
+      if (int rc = ds_hop_push(home, TP_RET, 0, 1, src, offset, bytes)) return rc;
+    }
+    TRY(cudaSetDevice(home));
+    if (ds_project(home_ctx, w_home, x, parts_home, half, cols, batch, 1,
+                   mode, round_output, prefill, mx_tiles, rows)) return -1;
+    if (int rc = ds_hop_wait(home, TP_RET)) return rc;
+    return ds_hop_interleave_split(parts_home, ret_landing, out, half, n);
+  };
+  int result = enqueue();
+  if (result != 0) {
+    // As ds_tp_project: nothing queued may outlive an error return.
     cudaSetDevice(peer); cudaDeviceSynchronize();
     cudaSetDevice(home); cudaDeviceSynchronize();
   }
