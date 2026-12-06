@@ -52,6 +52,8 @@ extern "C" int ds_cold_stream_create(int, ColdStream **);
 extern "C" void ds_cold_stream_destroy(ColdStream *);
 extern "C" size_t ds_recipe_scratch_bytes(int, int, bool);
 extern "C" int ds_cold_scratch_prepare(ColdStream *, size_t);
+extern "C" int ds_moe_peer_release(PeerEvents *, size_t, size_t *);
+extern "C" int ds_cold_scratch_release(ColdStream *, size_t, size_t *);
 extern "C" int ds_recipe_group_cold(ColdStream *, const Job *, int, const RoutedRow *, int,
                                      const void *, int, float *, int, int);
 
@@ -248,6 +250,81 @@ cudaError_t __wrap___cudaLaunchKernel(cudaKernel_t, dim3, dim3, void **, size_t,
     mock::clock(s) += mock::launches == 1 ? 40 : 80;
     return cudaSuccess;
 }
+}
+
+// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): the peer link frees only buffers
+// above the floor, drains both GPUs before the first free (growth's rule),
+// and a released kind regrows without a drain; the cold scratch drains its
+// stream before the deferred free and regrows on the next prepare.
+static void prompt_release() {
+    using namespace mock;
+    device = 0;
+    size_t bytes = 0, released = 0;
+    float x[16] = {};
+    PeerEvents *link = nullptr;
+    assert(ds_moe_peer_begin(&link, 0, 1) == 0);
+    assert(ds_moe_peer_prepare(link, 0, nullptr, 16, 0, &bytes) == 0);   // routes: 64 B
+    assert(ds_moe_peer_prepare(link, 2, x, 16, 64, &bytes) == 0);        // staging: 64 rows x 5120 f32
+    void *staging = nullptr;
+    float *out = nullptr;
+    assert(ds_moe_peer_stage_bytes(link, x, 16, 64, &staging, &out) == 0 && staging);
+    const size_t live = owners.size();
+    // Every buffer under the floor: no drain, nothing freed.
+    int before = drains;
+    assert(ds_moe_peer_release(link, 64 << 20, &released) == 0);
+    assert(released == 0 && drains == before && owners.size() == live && device == 0);
+    // The staging is above a 64 KiB floor: both devices drained before its free.
+    watched_plain = staging;
+    drained_devices = 0;
+    required_drains = 3;
+    assert(ds_moe_peer_release(link, 64 << 10, &released) == 0);
+    assert(!watched_plain && drains == before + 2 && device == 0);
+    assert(released >= 64 * 5120 * sizeof(float) && owners.size() == live - 1);
+    required_drains = 0;
+    // Nothing left above the floor: a second pass neither drains nor frees.
+    before = drains;
+    assert(ds_moe_peer_release(link, 64 << 10, &released) == 0 && released == 0 && drains == before);
+    // The released staging regrows on the next prepare, without a drain.
+    const int allocations = allocation;
+    assert(ds_moe_peer_prepare(link, 2, x, 16, 64, &bytes) == 0);
+    assert(drains == before && allocation == allocations + 1 && owners.size() == live);
+    assert(ds_moe_peer_stage_bytes(link, x, 16, 64, &staging, &out) == 0 && staging);
+    // An early-input marker never outlives its buffer.
+    assert(ds_moe_peer_prepare(link, 1, nullptr, 1 << 20, 0, &bytes) == 0);
+    assert(ds_moe_peer_stage_early(link, x, 1 << 20) == 0);
+    assert(ds_moe_peer_release(link, 64 << 20, &released) == 0 && released == 0);
+    assert(ds_moe_peer_release(link, 64 << 10, &released) == 0 && released >= (1u << 20));
+    // Staging the same input now copies it again instead of reading the freed early buffer.
+    void *restaged = nullptr;
+    assert(ds_moe_peer_prepare(link, 2, x, 1 << 20, 64, &bytes) == 0);
+    const int copies = transfers;
+    assert(ds_moe_peer_stage_bytes(link, x, 1 << 20, 64, &restaged, &out) == 0);
+    assert(transfers == copies + 1 && restaged && out != restaged);
+    ds_moe_peer_free(link);
+
+    ColdStream *cold = nullptr;
+    assert(ds_cold_stream_create(0, &cold) == 0);
+    auto fresh = [](const std::unordered_map<void *, int> &old) {
+        void *found = nullptr;
+        for (auto &[ptr, owner] : owners)
+            if (!old.count(ptr) && owner == 0) { assert(!found); found = ptr; }
+        return found;
+    };
+    auto snapshot = owners;
+    assert(ds_cold_scratch_prepare(cold, 1 << 20) == 0);
+    void *scratch = fresh(snapshot);
+    assert(scratch);
+    before = drains;
+    assert(ds_cold_scratch_release(cold, 2 << 20, &released) == 0 && released == 0 && drains == before);
+    assert(ds_cold_scratch_release(cold, 64 << 10, &released) == 0 && released == (1u << 20));
+    assert(drains >= before + 1 && device == 0);  // the stream drain precedes the deferred free
+    ds_free_collect(0, 1);
+    assert(!owners.count(scratch));
+    assert(ds_cold_scratch_release(cold, 64 << 10, &released) == 0 && released == 0);
+    snapshot = owners;
+    assert(ds_cold_scratch_prepare(cold, 1 << 20) == 0 && fresh(snapshot));
+    ds_cold_stream_destroy(cold);
+    ds_free_collect(0, 1);
 }
 
 static void plain_retirement() {
@@ -632,6 +709,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "cold-recipe") == 0) { cold_recipe_errors(); return 0; }
+    if (argc > 1 && std::strcmp(argv[1], "prompt-release") == 0) { prompt_release(); return 0; }
     if (argc > 1 && std::strcmp(argv[1], "slot-pressure") == 0) {
         using namespace mock;
         // Stream initialization is cached by call_once. A setup OOM must

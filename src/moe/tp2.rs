@@ -326,6 +326,20 @@ impl Workspace {
         }
     }
 
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free the prompt rank I/O (replicated
+    /// chunk input + all routed outputs, (1 + K) x rows x 5120 x 4 B) when it
+    /// holds more than `floor` bytes. `free` is growth's own (`ds_moe_free`);
+    /// the next prompt layer regrows it through `grow_rank_io`.
+    pub(super) fn release_io_above(&mut self, device: i32, floor: usize, free: impl FnOnce(i32, *mut c_void)) -> usize {
+        if self.io == 0 || !crate::runtime::prompt_release::above(self.io_bytes, floor) {
+            return 0;
+        }
+        let bytes = std::mem::take(&mut self.io_bytes);
+        let io = std::mem::take(&mut self.io) as *mut c_void;
+        free(device, io);
+        bytes
+    }
+
     fn direct_dma(&mut self, enabled: bool, owner: i32, peer: i32) -> Result<bool> {
         if !enabled {
             return Ok(false);
@@ -1067,6 +1081,27 @@ pub(super) fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_release_frees_rank_io_above_the_floor() {
+        let mut w = Workspace::default();
+        let mut fake = 0u8;
+        let p = &mut fake as *mut u8 as usize;
+        let floor = 128 << 20;
+        // A 12288-row chunk: replicated input + K=6 routed outputs, f32.
+        w.io = p;
+        w.io_bytes = 12288 * HIDDEN * 7 * 4;
+        let mut freed = None;
+        assert_eq!(w.release_io_above(1, floor, |d, ptr| freed = Some((d, ptr as usize))), 1_761_607_680);
+        assert_eq!(freed, Some((1, p)));
+        assert_eq!((w.io, w.io_bytes), (0, 0));
+        assert_eq!(w.release_io_above(1, floor, |_, _| panic!("double free")), 0);
+        // A 512-row chunk's 73 MB stays.
+        w.io = p;
+        w.io_bytes = 512 * HIDDEN * 7 * 4;
+        assert_eq!(w.release_io_above(1, floor, |_, _| panic!("chunk-512 I/O freed")), 0);
+        assert_eq!((w.io, w.io_bytes), (p, 73_400_320));
+    }
 
     #[test]
     fn startup_preload_preserves_resident_bytes_and_headroom() {

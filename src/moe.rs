@@ -235,6 +235,9 @@ unsafe extern "C" {
     ) -> i32;
     #[cfg(feature = "recipe-prefill")]
     fn ds_cold_scratch_prepare(stream: *mut c_void, bytes: usize) -> i32;
+    #[cfg(feature = "recipe-prefill")]
+    fn ds_cold_scratch_release(stream: *mut c_void, floor: usize, released: *mut usize) -> i32;
+    fn ds_moe_peer_release(link: *mut c_void, floor: usize, released: *mut usize) -> i32;
     fn ds_cold_ring_init(stream: *mut c_void, slots: i32) -> i32;
     fn ds_cold_stage(
         stream: *mut c_void,
@@ -719,6 +722,21 @@ fn reclaim_once<T>(source: &mut Option<T>, reclaim: impl FnOnce(T) -> Result<usi
     source.take().map_or(Ok(0), reclaim)
 }
 
+/// Bytes one `release_prompt_buffers` pass freed, per MoE buffer class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PromptMoeRelease {
+    pub rank_io: usize,
+    pub kernel_scratch: usize,
+    pub cold_scratch: usize,
+    pub peer_link: usize,
+}
+
+impl PromptMoeRelease {
+    fn total(&self) -> usize {
+        self.rank_io + self.kernel_scratch + self.cold_scratch + self.peer_link
+    }
+}
+
 type IdlePool = std::sync::Weak<std::sync::Mutex<Pool>>;
 pub(crate) fn reclaim_rank_headroom(
     device: i32,
@@ -806,6 +824,23 @@ impl MoeCache {
             }
         }
         freed
+    }
+
+    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free every device's prompt-sized
+    /// MoE buffers above `floor` bytes (see `DeviceCache::release_prompt_buffers`).
+    /// Devices in ascending order; the first error stops the pass.
+    pub(crate) fn release_prompt_buffers(&mut self, floor: usize) -> Result<PromptMoeRelease> {
+        let mut total = PromptMoeRelease::default();
+        let mut devices: Vec<_> = self.devices.keys().copied().collect();
+        devices.sort_unstable();
+        for device in devices {
+            let r = self.device(device)?.release_prompt_buffers(floor)?;
+            total.rank_io += r.rank_io;
+            total.kernel_scratch += r.kernel_scratch;
+            total.cold_scratch += r.cold_scratch;
+            total.peer_link += r.peer_link;
+        }
+        Ok(total)
     }
 
     /// Called before each prompt chunk with the prompt tokens still to ingest.
@@ -1583,6 +1618,58 @@ impl DeviceCache {
         self.scratch = raw as usize;
         self.scratch_bytes = bytes;
         Ok(())
+    }
+
+    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this device's grow-only
+    /// MoE buffers that a prompt sized and that hold more than `floor` bytes:
+    /// the expert-kernel scratch, the tensor-parallel prompt rank I/O, the
+    /// cold-group scratch and the expert-parallel peer link's buffers. Each
+    /// takes its growth's free (or a stricter one): the kernel scratch and
+    /// the rank I/O `ds_free` (all-stream fence), the cold scratch a stream
+    /// drain plus `ds_free`, the peer link a drain of both GPUs. The next use
+    /// regrows them as after boot. Callers hold no open link or prompt group.
+    fn release_prompt_buffers(&mut self, floor: usize) -> Result<PromptMoeRelease> {
+        cuda(unsafe { cudaSetDevice(self.device) })?;
+        let mut out = PromptMoeRelease {
+            kernel_scratch: self.release_kernel_scratch_with(floor, |device, ptr| unsafe {
+                ds_moe_graph_release(ptr);
+                ds_free(device, ptr);
+            }),
+            ..Default::default()
+        };
+        #[cfg(feature = "recipe-prefill")]
+        {
+            out.rank_io = self
+                .rank_workspace
+                .release_io_above(self.device, floor, |device, ptr| unsafe { ds_moe_free(device, ptr) });
+            if !self.cold_stream.is_null() {
+                let mut bytes = 0;
+                cuda(unsafe { ds_cold_scratch_release(self.cold_stream, floor, &mut bytes) })?;
+                out.cold_scratch = bytes;
+            }
+        }
+        if !self.peer_link.is_null() {
+            let mut bytes = 0;
+            let rc = unsafe { ds_moe_peer_release(self.peer_link, floor, &mut bytes) };
+            out.peer_link = bytes;
+            cuda(rc)?;
+        }
+        if out.total() > 0 {
+            // Freed memory reaches the driver behind fences; the next
+            // capacity check must ask it (as after any reclaim).
+            self.meminfo_invalidate();
+        }
+        Ok(out)
+    }
+
+    fn release_kernel_scratch_with(&mut self, floor: usize, free: impl FnOnce(i32, *mut c_void)) -> usize {
+        if self.scratch == 0 || !crate::runtime::prompt_release::above(self.scratch_bytes, floor) {
+            return 0;
+        }
+        let bytes = std::mem::take(&mut self.scratch_bytes);
+        let ptr = std::mem::take(&mut self.scratch) as *mut c_void;
+        free(self.device, ptr);
+        bytes
     }
 
     fn ensure_cold_stream(&mut self, group_start: u64) -> Result<()> {
@@ -7569,6 +7656,37 @@ mod tests {
             // uses the full group’s two splits at every VRAM/cache limit.
             assert_eq!(logical_plan(&owned[..n], false), (n, 8));
         }
+    }
+
+    #[test]
+    fn prompt_release_frees_only_prompt_sized_kernel_scratch() {
+        let mut cache = DeviceCache::new(0).unwrap();
+        let mut fake = 0u8;
+        let p = &mut fake as *mut u8 as usize;
+        let floor = 128 << 20;
+        let layer = Backbone(0);
+        let routes = [Route { expert: 0, token: 0, rank: 0, weight: 1. }];
+        cache.slots.insert(layer.full(0), (0, 1));
+        cache.cached_capacity = true;
+        // C6 decode scratch (~360 routed rows x 192,512 B) stays allocated.
+        cache.scratch = p;
+        cache.scratch_bytes = 360 * 192_512;
+        assert_eq!(cache.release_kernel_scratch_with(floor, |_, _| panic!("decode scratch freed")), 0);
+        assert_eq!((cache.scratch, cache.scratch_bytes), (p, 360 * 192_512));
+        assert!(cache.can_reuse_capacity(layer, &routes));
+        // R4-1 A1's prompt-group scratch (840,698,112 B): freed on its device.
+        cache.scratch_bytes = 840_698_112;
+        let mut freed = None;
+        assert_eq!(
+            cache.release_kernel_scratch_with(floor, |d, ptr| freed = Some((d, ptr as usize))),
+            840_698_112
+        );
+        assert_eq!(freed, Some((0, p)));
+        assert_eq!((cache.scratch, cache.scratch_bytes), (0, 0));
+        // The next resident layer re-asks the driver (it sees the freed bytes)
+        // and regrows the scratch through `ensure_scratch`.
+        assert!(!cache.can_reuse_capacity(layer, &routes));
+        assert_eq!(cache.release_kernel_scratch_with(floor, |_, _| panic!("double free")), 0);
     }
 
     #[test]

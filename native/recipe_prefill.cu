@@ -404,6 +404,28 @@ extern "C" int ds_cold_scratch_prepare(ColdStream *c, size_t bytes) {
     return 0;
 }
 
+// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the cold-group scratch when it
+// holds more than `floor` bytes (sized by the cold rows of one prompt group).
+// Growth drains the stream and frees; release drains the same stream, then
+// takes the deferred all-stream `ds_free`. The next group reallocates.
+extern "C" int ds_cold_scratch_release(ColdStream *c, size_t floor, size_t *released) {
+    if (!released) return int(cudaErrorInvalidValue);
+    *released = 0;
+    if (!c || !c->scratch || c->capacity <= floor) return 0;
+    int old;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(c->device));
+    CHECK(cudaStreamSynchronize(c->stream));
+    void *ptr = c->scratch;
+    const size_t bytes = c->capacity;
+    c->scratch = nullptr;
+    c->capacity = 0;
+    ds_free(c->device, ptr);
+    *released = bytes;
+    return 0;
+}
+
 // Current device must be c->device. `staged` > 0: the group's experts were
 // staged by ds_cold_stage, so wait for the copies and release their slots after.
 extern "C" int ds_recipe_group_cold(ColdStream *c, const Job *jobs, int nj, const RoutedRow *routes, int rows,

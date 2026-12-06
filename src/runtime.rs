@@ -6,6 +6,8 @@ mod scratch_epoch;
 pub(crate) mod decode_arena;
 #[path = "decode_arena_v2.rs"]
 pub(crate) mod decode_arena_v2;
+#[path = "prompt_release.rs"]
+pub(crate) mod prompt_release;
 use crate::{moe::{MoeCache, TRANSIENT_MARGIN}, weights::Weights};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -153,6 +155,7 @@ extern "C" {
     fn ds_dense_create(device: c_int, out: *mut *mut c_void) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
+    fn ds_dense_release_prompt(ctx: *mut c_void, floor: usize) -> usize;
     fn ds_dense_reuse_input_once(ctx: *mut c_void);
     fn ds_dense_reuse_input_clear(ctx: *mut c_void);
     fn ds_dense_x_bf16_once(ctx: *mut c_void);
@@ -164,6 +167,7 @@ extern "C" {
     fn ds_free(device: c_int, ptr: *mut c_void);
     fn ds_free_batch(device: c_int, ptrs: *const *mut c_void, count: usize, wait: usize);
     fn ds_free_collect(device: c_int, force: c_int);
+    fn ds_free_deferred_pending(device: c_int) -> usize;
     fn ds_dense_error() -> *const c_char;
     fn ds_set_device(device: c_int) -> c_int;
     #[cfg(test)]
@@ -1621,6 +1625,48 @@ impl Runtime {
     /// primary then takes the odd experts and the peer the even ones.
     pub(crate) fn swapped_roles(&self, layer: usize) -> bool {
         self.device != self.stage_owner(layer)
+    }
+    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the grow-only buffers a
+    /// prompt sized (see `prompt_release`) that hold more than `floor` bytes.
+    /// Call only between scheduler steps with no prompt chunk in flight: no
+    /// open MoE peer link, no TP projection and no prompt group is enqueued by
+    /// this thread past this point, and every free is fenced against (or
+    /// preceded by a drain of) the readers the buffer's own growth fences.
+    pub(crate) fn release_prompt_buffers(&mut self, floor: usize) -> Result<prompt_release::Released> {
+        let mut released = prompt_release::Released {
+            tp_staging: self.parallel.as_mut().map_or(0, |p| p.release_above(floor)),
+            ..Default::default()
+        };
+        let mut devices: Vec<_> = self.contexts.keys().copied().collect();
+        devices.sort_unstable();
+        for device in devices {
+            released.dense += unsafe { ds_dense_release_prompt(self.contexts[&device], floor) };
+        }
+        let moe = self.moe_cache.release_prompt_buffers(floor);
+        checked(unsafe { ds_set_device(self.device) })?;
+        let moe = moe?;
+        released.rank_io = moe.rank_io;
+        released.kernel_scratch = moe.kernel_scratch;
+        released.cold_scratch = moe.cold_scratch;
+        released.peer_link = moe.peer_link;
+        Ok(released)
+    }
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
+    /// all-stream fences have completed (non-blocking) on every device.
+    /// `true` once no deferred free is left on any device.
+    pub(crate) fn collect_released_frees(&self) -> bool {
+        let mut devices: Vec<_> = self.contexts.keys().copied().collect();
+        devices.sort_unstable();
+        let mut pending = 0;
+        for device in devices {
+            dev_free_collect(device);
+            #[cfg(test)]
+            if fake_cuda::on() {
+                continue;
+            }
+            pending += unsafe { ds_free_deferred_pending(device) };
+        }
+        pending == 0
     }
     /// Return every pool's idle transient buffers to the device, so the expert
     /// cache can use that memory again (a prompt grows the pools by evicting
@@ -4980,24 +5026,27 @@ mod tests {
             let dx = buffer(x.len())?;
             let dy = buffer(y.len())?;
             checked(unsafe { ds_copy_f32(device, dx.ptr.cast(), x.as_ptr(), x.len(), 0) })?;
-            checked(unsafe {
-                ds_project(
-                    ctx.0,
-                    weight.ptr,
-                    dx.ptr.cast(),
-                    dy.ptr.cast(),
-                    rows as i32,
-                    cols as i32,
-                    tokens as i32,
-                    groups as i32,
-                    4,
-                    1,
-                    1,
-                    4,
-                    rows as i32,
-                )
-            })?;
-            checked(unsafe { ds_copy_f32(device, y.as_mut_ptr(), dy.ptr.cast(), y.len(), 1) })?;
+            let project = |y: &mut Vec<f32>| -> Result<()> {
+                checked(unsafe {
+                    ds_project(
+                        ctx.0,
+                        weight.ptr,
+                        dx.ptr.cast(),
+                        dy.ptr.cast(),
+                        rows as i32,
+                        cols as i32,
+                        tokens as i32,
+                        groups as i32,
+                        4,
+                        1,
+                        1,
+                        4,
+                        rows as i32,
+                    )
+                })?;
+                checked(unsafe { ds_copy_f32(device, y.as_mut_ptr(), dy.ptr.cast(), y.len(), 1) })
+            };
+            project(&mut y)?;
             for (idx, actual) in y.iter().enumerate() {
                 let (t, r) = (idx / rows, idx % rows);
                 let k = (37 * r + 3) % cols;
@@ -5022,6 +5071,18 @@ mod tests {
                 },
                 0
             );
+            // R4-1c (`DS4_PROMPT_BUFFER_RELEASE`): a release above the floor
+            // frees the prompt workspace, the next call regrows it (the growth
+            // estimate is the whole workspace again) and is bit-identical.
+            assert_eq!(unsafe { ds_dense_release_prompt(ctx.0, usize::MAX) }, 0);
+            assert!(unsafe { ds_dense_release_prompt(ctx.0, 0) } > 0);
+            assert_eq!(unsafe { ds_dense_release_prompt(ctx.0, 0) }, 0, "released twice");
+            assert!(unsafe {
+                ds_dense_growth(ctx.0, rows as i32, cols as i32, tokens as i32, groups as i32, 4, rows as i32, 1)
+            } > 0);
+            let first = y.clone();
+            project(&mut y)?;
+            assert_eq!(y, first, "regrown workspace changed the result");
         }
         Ok(())
     }
