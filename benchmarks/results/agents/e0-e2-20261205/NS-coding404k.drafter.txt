@@ -1,0 +1,30 @@
+drafter windows 67
+per window (ms): window 8.764, forward 6.584, select 2.180, busy d0 1.707, busy d0 forward 0.653, busy d0 select 1.054, busy d1 5.643, busy d1 forward 4.046, busy d1 select 1.597
+drafter-window kernels (GPU ms, launches per window):
+   mx_project                   d1   1.664    99.8
+   mx_project                   d0   1.259    36.9
+   project                      d1   0.959     6.0
+   attend                       d1   0.855    18.0
+   markov_parts                 d1   0.566    41.9
+   prepare                      d1   0.151   106.8
+   stable_dot                   d1   0.145     9.0
+   mx_sum                       d1   0.137   108.8
+   normalize_rows               d1   0.137    35.9
+   transform_heads              d1   0.122    53.9
+   gather_embed                 d1   0.096     1.0
+   finish_parts                 d1   0.094    41.9
+   mx_sum                       d0   0.042    36.9
+   interleave                   d1   0.038    36.9
+   confidence                   d1   0.030     6.0
+   prepare                      d0   0.024    36.9
+CUDA API in forward (ms, calls per window):
+   cudaLaunchKernel             1.325   613.1
+   cudaMalloc                   1.078    51.9
+   cudaFree                     0.876    49.7
+   cudaEventSynchronize         0.742    10.0
+   cudaMemcpy                   0.677    39.1
+   cudaMemcpyPeerAsync          0.321    73.8
+   cudaStreamWaitEvent          0.219   257.3
+   cudaEventRecord              0.130   275.2
+   cudaMemGetInfo               0.076     1.8
+   cuKernelGetName              0.052   613.1

@@ -130,6 +130,28 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/candidate-r68-flags-20261205.md) · [Raw](results/agents/candidate-r68-flags-20261205/)
 
+**E0–E2: re-profile, env re-tests and a 404k coding hot set; nothing promoted (2026-12-05, 14:41–17:27 PST).** TODO item 1. Production `tp2-r68b-20261205` (Round 68b settings), 14 boots, 600 W, core dumps on except the nsys boot.
+
+- **E0 (light nsys, CUDA + NVTX, 404k coding wave).**
+  - The step fell from 116.9 to 90.8 ms traced (~80 ms untraced: draft 7.8 + forward 70.7 + finish 1.5).
+  - Both-GPUs-idle time fell from 56.3 to 28.8 ms.
+  - `res_acquire` fell from 43.3 to 15.8 ms. Its event bookkeeping went from 12.7 to 0.3 ms and its host code from 12.0 to 2.7 ms. `cudaFree` went from 852 calls (14.2 ms) to 604 (10.7 ms) per step.
+  - Attention `cudaMalloc` went from 490 (11.0 ms) to 363 (8.6 ms).
+  - Kernels are unchanged (79.7 GPU-ms), and so are fetches (30.8 per step).
+  - The route read-back (`res_wait`) grew from 17.6 to 24.5 ms, but 24.1 ms of it is waiting for `route_topk_kernel` behind the owner-only attention. The API overhead is 0.16 ms per step (3 µs per call), so E6 is dropped (≤ 0.4 ms).
+  - The largest remaining host block is `cudaFree` in both-idle windows (11.7 ms, the E3 target), then the owner-only attention phase (27.3 ms wall, the E4 target).
+- **E1 (A/B/A on coding).**
+  - `DS4_RESIDENT_NOWAIT=1`: −0.8 / −0.9 %.
+  - `DS4_POOL_CLASSES=2`: −0.4 / −0.8 %.
+  - Both had flat 25k results, identical outputs and unchanged host forward time. Both rejected.
+- **E2 (hot set re-planned from `DS4_EXPERT_STATS` on the coding fixture).** Production's `cold-local.json` leaves 19.5 % of 404k coding decode routings on cold experts (0.17 % on its Nov 29 source workload).
+  - `cold-coding404k` (W = 50, 1,861 of 4,900 cold experts changed): coding +5.2 / +5.3 % (331.7 tok/s), coding fills ×0.58, forward −4.1 ms. But 25k C6 −4.3 / −5.0 % with 25k fills ×2.44. 400k essays −0.6 %.
+  - A merged plan (404k + Nov 29 coding stats, 1,308 changed): coding +3.7 / +4.4 %, 25k −3.4 / −3.4 %, 25k fills ×1.80.
+  - Both fail the 25k and fills gates and are not promoted. The fixed-size pinned set trades 404k coding against 25k edits. The plans are kept with the receipts.
+- **Checks.** All outputs were identical (prime, coding A1, 25k, essays). Xid 17 → 17, no core, no fatal line.
+
+[Report](reports/e0-e2-20261205.md) · [Raw](results/agents/e0-e2-20261205/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

@@ -1,0 +1,36 @@
+2026-12-05T14:41:05-08:00 begin NS nsys
+2026-12-05T14:51:52-08:00 end NS rc=0 prime_wall_s=219.201142435
+2026-12-05T14:51:52-08:00 begin C1 coding
+2026-12-05T15:04:42-08:00 end C1 rc=0 prime_wall_s=219.809108044
+2026-12-05T15:04:42-08:00 begin N1 coding,DS4_RESIDENT_NOWAIT=1
+2026-12-05T15:17:31-08:00 end N1 rc=0 prime_wall_s=219.278392001
+2026-12-05T15:17:31-08:00 begin C2 coding
+2026-12-05T15:30:17-08:00 end C2 rc=0 prime_wall_s=218.296128956
+2026-12-05T15:30:17-08:00 begin P1 coding,DS4_POOL_CLASSES=2
+2026-12-05T15:43:04-08:00 end P1 rc=0 prime_wall_s=215.709926330
+2026-12-05T15:43:04-08:00 begin C3 coding
+2026-12-05T15:55:46-08:00 end C3 rc=0 prime_wall_s=216.991596248
+2026-12-05T15:55:46-08:00 begin S1 stats
+2026-12-05T16:07:36-08:00 end S1 rc=0 prime_wall_s=220.006381537
+2026-12-05T16:07:36-08:00 restoring production
+2026-12-05T16:07:37-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T16:09:21-08:00 begin C4 coding
+2026-12-05T16:22:12-08:00 end C4 rc=0 prime_wall_s=215.732900773
+2026-12-05T16:22:12-08:00 begin Q1 coding,DS4_COLD_PLAN=/plans/cold-coding404k.json
+2026-12-05T16:34:53-08:00 end Q1 rc=0 prime_wall_s=215.386743976
+2026-12-05T16:34:53-08:00 begin C5 coding
+2026-12-05T16:47:37-08:00 end C5 rc=0 prime_wall_s=214.808540677
+2026-12-05T16:47:37-08:00 restoring production
+2026-12-05T16:47:37-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T16:47:46-08:00 begin M1 coding,DS4_COLD_PLAN=/plans/cold-coding-merged.json
+2026-12-05T17:00:31-08:00 end M1 rc=0 prime_wall_s=216.835064420
+2026-12-05T17:00:31-08:00 begin C6 coding
+2026-12-05T17:13:17-08:00 end C6 rc=0 prime_wall_s=216.879336713
+2026-12-05T17:13:17-08:00 restoring production
+2026-12-05T17:13:17-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T17:13:48-08:00 begin EC essay
+2026-12-05T17:20:18-08:00 end EC rc=0
+2026-12-05T17:20:18-08:00 begin EQ essay,DS4_COLD_PLAN=/plans/cold-coding404k.json
+2026-12-05T17:26:39-08:00 end EQ rc=0
+2026-12-05T17:26:39-08:00 restoring production
+2026-12-05T17:26:39-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205

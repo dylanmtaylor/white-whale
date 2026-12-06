@@ -1,0 +1,2 @@
+4900 cold experts -> plans/cold-coding-merged.json; per layer min/max 42/184
+decode routings on cold experts: 1.47% of 20000000.0; prompt routings: 0.27% of 628856216.5553082

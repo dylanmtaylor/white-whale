@@ -1,0 +1,2 @@
+4900 cold experts -> benchmarks/results/agents/e0-e2-20261205/cold-coding404k-w200.json; per layer min/max 36/191
+decode routings on cold experts: 1.15% of 9712800; prompt routings: 0.39% of 588322518

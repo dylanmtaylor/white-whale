@@ -72,6 +72,8 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 | `nsys_gaps.py` | nsys sqlite | CUDA API totals, largest idle gaps by kernel transition |
 | `nsys_gap_api.py` | nsys sqlite | what the host did inside each GPU idle gap (API call, host code, latency, dependency) |
 | `nsys_families.py` | nsys sqlite (`DS4_NVTX=1`) | per decode step: busy / one-GPU-alone / both-idle ms, GPU ms by kernel family and by NVTX phase, host time per NVTX range, H2D/P2P copies by size (expert fetches), what the engine thread did while both GPUs were idle, per-layer phase windows |
+| `nsys_range_api.py` | nsys sqlite, comma-separated NVTX range names | per step: host time inside each range on the engine thread, split into CUDA API calls (one row per correlation id, calls and ms) and host code |
+| `nsys_route_readback.py` | nsys sqlite (`DS4_NVTX=1`) | route read-back (`res_wait`) split into GPU wait (until the awaited copy and the kernel before it finish) and API overhead (copy done → call returns), per step and per call, from CUPTI event-sync and event-record rows |
 | `nsys_dep_gaps.py` | nsys sqlite | which cross-GPU copy or kernel a dependency gap waited for |
 | `nsys_callchains.py` | nsys sqlite, API names | time per API call by native caller (CUDA backtraces) |
 | `nsys_kernel_shapes.py` | nsys sqlite | distinct launch shapes per kernel (CUDA-graph feasibility) |
