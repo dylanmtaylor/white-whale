@@ -1,0 +1,28 @@
+steps=77  res_wait: 39.8/step, 33.42 ms/step
+owner GPU inside the wait, by NVTX path at launch (ms/step):
+   attention/attn_q                                                         15.13
+   moe/res_launch                                                            3.80
+   (no range)                                                                2.23
+   moe                                                                       1.97
+   attention/attn_q/cub::DeviceTopK::MaxKeys                                 0.17
+   copy: attention/attn_q                                                    0.16
+   copy: moe/res_acquire                                                     0.08
+   moe/res_finish                                                            0.04
+   copy: moe                                                                 0.03
+   moe/res_acquire                                                           0.01
+   (owner idle)                                                              9.80
+owner idle inside the wait, by what the peer runs meanwhile (ms/step):
+   (peer idle too)                                                           2.93
+   moe/res_launch                                                            2.27
+   attention/attn_q                                                          1.78
+   copy: attention/attn_q                                                    1.62
+   copy: moe/res_launch                                                      1.14
+   copy: moe/res_acquire                                                     0.05
+   moe/res_acquire                                                           0.00
+peer GPU inside the wait (ms/step):
+   moe/res_launch                                                            4.54
+   attention/attn_q                                                          2.70
+   copy: attention/attn_q                                                    1.62
+   copy: moe/res_launch                                                      1.14
+   copy: moe/res_acquire                                                     0.10
+   moe/res_acquire                                                           0.01

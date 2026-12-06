@@ -62,7 +62,7 @@ Source: [E0 on r68c and C1 404k](../benchmarks/reports/e0-r68c-c1-20261205.md).
 | 6 | F6 | Drafter `router_wait` (1.73 per window) | GPU-routed drafter MoE (the resident path) | 1–1.5 | 2 days | low-medium |
 | 7 | F7 | Indexer scoring 3.5 + top-k 2.9 GPU-ms (owner only) | One-pass radix select; fused score + threshold | 1–2 | 3 days | low if exact |
 | 8 | F8 | Owner-only attention phase (26.8 wall) | Context-parallel decode attention (phase-0 kernels exist; no KV mirror) | 2–5 | 2–3 weeks | high |
-| 9 | F9 | ~5,060 launches per step | Full-step graphs | 5–10 | 4–8 weeks | high |
+| 9 | F9 | ~5,060 launches per step | Full-step graphs. **Stage B/C (attention + dense + router segment, `DS4_DECODE_GRAPH=2`) measured 2026-12-06, not promoted** ([report](../benchmarks/reports/f9-graph-stage-bc-20261206.md)): identity holds and multi-device captures work, but C1 404k gains only −0.33 ms per step (+1.3 %, inside cross-boot noise), because both GPUs idle just 1.14 ms per C1 step in the replaced segments (C6 0.76). Fills ×1.16 at C1. Merged default-off; B2 and indexer/compressor capture dropped | 5–10 (measured: 0.3 for stage B/C) | 4–8 weeks | high |
 
 **Status of the earlier items.**
 
@@ -81,6 +81,6 @@ The shared expert and peer staging are already issued before the read-back, so n
 
 **Order of execution.**
 
-- GPU: F4 next. F2 was measured and rejected 2026-12-06 (−7.5 % coding, fills ×1.6; [report](../benchmarks/reports/f2-nowait-arena-20261205.md)). F1 and F3 were measured 2026-12-06: F1 is not promoted and F3 is rejected as built ([report](../benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)).
+- GPU: F4 next. F9 stage B/C was measured 2026-12-06 and not promoted (C1 −0.33 ms per step; [report](../benchmarks/reports/f9-graph-stage-bc-20261206.md)); its gating profile puts the remaining C1 idle on the owner waiting for the peer (2.85 ms per step in `res_wait`), so F5 and F8 also apply to C1. F2 was measured and rejected 2026-12-06 (−7.5 % coding, fills ×1.6; [report](../benchmarks/reports/f2-nowait-arena-20261205.md)). F1 and F3 were measured 2026-12-06: F1 is not promoted and F3 is rejected as built ([report](../benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)).
 - CPU in parallel: locate F3's untracked ~450 MiB class (`DS4_ALLOC_TRACE` with the verify mode) before any F3 retry. F8 stage 1 is on `experiment/context-parallel-attention` (`86719f7`), estimated −0.5 to +2.8 ms after the corrected analysis; review and GPU time are deferred.
-- Include one captured C1 wave in the next E0.
+- C1 profile done (F9 gating, 2026-12-06): 26.7 ms per step, 4.2 ms both-idle, `res_wait` 9.2 ms with 2.85 ms owner idle behind the peer.

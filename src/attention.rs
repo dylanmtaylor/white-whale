@@ -2693,6 +2693,370 @@ pub(crate) fn forward_group(
     drop(o);
     project(rt, &prefix, "wo_b", &down, batch, HIDDEN, 1)
 }
+// ---------------------------------------------------------------------------
+// `DS4_DECODE_GRAPH=2` (see `decode_graph` and
+// docs/decode-graph-stage-bc-2026-12-06.md): the decode branch of
+// `forward_group` split into a routing- and position-free head (recorded as a
+// graph), the per-session body (eager: compressor, indexer, descriptors) and
+// a tail whose geometry is fixed by the row bucket and the descriptor column
+// count (recorded as a graph that reads its per-step descriptors and window
+// pairs from a fixed device table). The kernels, their order and their
+// arguments for the real rows are exactly `forward_group`'s grouped decode
+// path; padded rows only add work on rows nobody reads.
+
+/// Whether `layer`'s rotary tables use the compressed RoPE base (layers with
+/// a compressed source), as `forward_group` selects for its grouped rotations.
+pub(crate) fn rotary_compressed(layer: usize) -> bool {
+    source(layer).is_some()
+}
+
+/// Decode-step attention eligibility for the stage B/C graphs: the grouped
+/// tensor-core decode path with grouped rotations and window writes, GPU
+/// index selection, no tensor-parallel decode attention, and every session
+/// past the scalar-kernel prefix without a replay window (the conditions under
+/// which `forward_group` takes the `rotations` + `collect` route for every
+/// span).
+pub(crate) fn graph_eligible<'a>(sessions: impl IntoIterator<Item = (&'a AttentionState, usize)>) -> bool {
+    group_attn()
+        && group_rot()
+        && group_win()
+        && fast_attention()
+        && gpu_index()
+        && !decode_tp()
+        && sessions
+            .into_iter()
+            .all(|(state, pos)| pos >= 64 && state.replay_window.is_none())
+}
+
+/// Elements per row of each head-segment allocation, in allocation order:
+/// `wq_a` output, `wq_b` output, window keys, attention output, packed
+/// window rows.
+pub(crate) const GRAPH_HEAD_ROWS: [usize; 5] = [1280, HEADS * DIM, DIM, HEADS * DIM, DIM / 2];
+/// Elements per row of the attention part of the tail segment: `wo_a` and
+/// `wo_b` outputs.
+pub(crate) const GRAPH_TAIL_ROWS: [usize; 2] = [8 * 1024, HIDDEN];
+/// Rotary table elements per row (`Freq` flattened).
+pub(crate) const GRAPH_FREQ_ROW: usize = ROPE;
+/// Descriptor table words per row: one `FastTok` and one window pair.
+pub(crate) const GRAPH_TOK_WORDS: usize = size_of::<FastTok>() / 4;
+pub(crate) const GRAPH_PAIR_WORDS: usize = 4;
+/// One BF16 ring row: the sink for padded rows' window writes.
+pub(crate) const GRAPH_DUMMY_ROW: usize = DIM / 2;
+
+/// Head outputs (bucket rows each).
+#[derive(Clone, Copy)]
+pub(crate) struct GraphHead {
+    pub qr: *mut f32,
+    pub q: *mut f32,
+    pub kv: *mut f32,
+    pub packed: *mut f32,
+    pub o: *mut f32,
+}
+
+/// Head segment: `forward_group`'s decode prologue over `bucket` rows of `x`
+/// (`wq_a`, `q_norm`, `wq_b`, `wkv`, `kv_norm`, the attention output buffer,
+/// grouped query rotation and window packing). `freqs` is the step's rotary
+/// table for this layer's base, `bucket` rows.
+pub(crate) fn graph_head(
+    rt: &mut Runtime,
+    layer: usize,
+    x: &Dev,
+    bucket: usize,
+    freqs: *const f32,
+) -> Result<GraphHead> {
+    ensure!(
+        layer < 40 && bucket > 0 && x.len() == bucket * HIDDEN,
+        "invalid graph head shape"
+    );
+    let prefix = format!("layers.{layer}.attn");
+    let mut qr = project(rt, &prefix, "wq_a", x, bucket, 1280, 1)?;
+    let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
+    cuda_ok(
+        unsafe { ds4_attn_normalize(rt.device, qr.as_mut_ptr(), gamma, 1280, bucket as i32) },
+        "normalizing attention query projection",
+    )?;
+    let mut q = project(rt, &prefix, "wq_b", &qr, bucket, HEADS * DIM, 1)?;
+    crate::decode_graph::inject_fail_point()?;
+    let mut kv = project(rt, &prefix, "wkv", x, bucket, DIM, 1)?;
+    let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+    cuda_ok(
+        unsafe { ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, bucket as i32) },
+        "normalizing window keys",
+    )?;
+    let mut o = rt.buffer(q.len())?;
+    cuda_ok(
+        unsafe {
+            ds4_attn_transform(
+                rt.device,
+                q.as_mut_ptr(),
+                ptr::null_mut(),
+                freqs,
+                HEADS as i32,
+                DIM as i32,
+                0,
+                0,
+                bucket as i32,
+            )
+        },
+        "rotating attention queries (grouped)",
+    )?;
+    let mut packed = rt.buffer(bucket * DIM / 2)?;
+    cuda_ok(
+        unsafe {
+            ds4_attn_transform(
+                rt.device,
+                kv.as_mut_ptr(),
+                packed.as_mut_ptr().cast(),
+                freqs,
+                1,
+                DIM as i32,
+                64,
+                0,
+                bucket as i32,
+            )
+        },
+        "packing attention windows (grouped)",
+    )?;
+    Ok(GraphHead {
+        qr: qr.as_mut_ptr(),
+        q: q.as_mut_ptr(),
+        kv: kv.as_mut_ptr(),
+        packed: packed.as_mut_ptr(),
+        o: o.as_mut_ptr(),
+    })
+}
+
+/// What the eager body leaves for the tail.
+pub(crate) struct GraphBody {
+    /// `[FastTok; table_rows]` then, at word `table_rows * GRAPH_TOK_WORDS`,
+    /// `[(ring slot, packed row); table_rows]` (raw words for the f32 upload).
+    pub table: Vec<f32>,
+    /// Descriptors and window pairs to launch: `bucket` when padded (the tail
+    /// can replay), else the real counts (a failed span: eager tail).
+    pub toks: usize,
+    pub pairs: usize,
+    pub cols: usize,
+    /// Every session's rows are present and the table is padded to the bucket.
+    pub padded: bool,
+    /// The grouped-attention workspace handle, sized for `bucket`
+    /// descriptors, and its device address (which the kernels capture; a
+    /// regrown workspace keeps the handle but moves the address).
+    pub work: *mut c_void,
+    pub work_data: usize,
+}
+
+/// Body: `forward_group`'s per-session loop for the decode path (compressor,
+/// index selection, descriptor collection, window bookkeeping), over the
+/// head's fixed buffers, plus the descriptor/pair table for the tail.
+/// `table_rows` is the fixed table capacity (the largest bucket). Returns
+/// `None` when every session failed (the caller returns their errors).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn graph_body(
+    rt: &mut Runtime,
+    layer: usize,
+    spans: &mut [Span<'_>],
+    x: *mut f32,
+    head: &GraphHead,
+    bucket: usize,
+    table_rows: usize,
+    dummy: *mut f32,
+) -> Result<Option<GraphBody>> {
+    let batch: usize = spans.iter().map(|s| s.rows).sum();
+    ensure!(
+        batch > 0 && batch <= bucket && bucket <= table_rows,
+        "invalid graph body shape"
+    );
+    let prefix = format!("layers.{layer}.attn");
+    let device = rt.device;
+    let mut toks: Vec<FastTok> = Vec::new();
+    let mut pending: Vec<(usize, Deferred)> = Vec::new();
+    let mut start = 0;
+    for (i, s) in spans.iter_mut().enumerate() {
+        let count = s.rows * HEADS * DIM;
+        let out_ptr = unsafe { head.o.add(start * HEADS * DIM) };
+        if s.error.is_none() {
+            // Views of this span's rows: the same data `forward_group`'s
+            // `rt.slice` copies for the compressor and the indexer.
+            let xv = rt.borrow_dev(device, unsafe { x.add(start * HIDDEN) }, s.rows * HIDDEN);
+            let qrv = rt.borrow_dev(device, unsafe { head.qr.add(start * 1280) }, s.rows * 1280);
+            let result = apply_span(
+                rt,
+                s.state,
+                layer,
+                &prefix,
+                s.pos,
+                s.rows,
+                &xv,
+                &qrv,
+                0,
+                unsafe { head.q.add(start * HEADS * DIM) },
+                unsafe { head.kv.add(start * DIM) },
+                out_ptr,
+                None,
+                Some(&mut toks),
+                Some(unsafe { head.packed.add(start * DIM / 2) }),
+            );
+            match result {
+                Ok(Some(d)) => pending.push((i, d)),
+                Ok(None) => {}
+                Err(err) => {
+                    if !request_local(&err) {
+                        return Err(err);
+                    }
+                    *s.error = Some(err);
+                    *s.state = AttentionState::default();
+                }
+            }
+        }
+        if s.error.is_some() {
+            cuda_ok(
+                unsafe { ds4_attn_zero(rt.device, out_ptr, count) },
+                "clearing failed attention rows",
+            )?;
+        }
+        start += s.rows;
+    }
+    if toks.is_empty() {
+        return Ok(None);
+    }
+    let cols = toks
+        .iter()
+        .map(|t| ((t.span + t.width) as usize).next_multiple_of(64))
+        .max()
+        .unwrap_or(64);
+    let mut pairs: Vec<u64> = Vec::new();
+    for (i, d) in pending {
+        let s = &mut spans[i];
+        finish_span(rt, s.state, layer, s.pos, s.rows, d, Some(&mut pairs))?;
+    }
+    let padded = toks.len() == batch && pairs.len() == 2 * batch;
+    if padded {
+        // Padded rows repeat the last real descriptor with their own query and
+        // output rows (finite reads, writes only to padded rows), and write
+        // their window row into the dummy ring row.
+        let last = *toks.last().unwrap();
+        for r in batch..bucket {
+            let mut t = last;
+            t.q = unsafe { head.q.add(r * HEADS * DIM) };
+            t.out = unsafe { head.o.add(r * HEADS * DIM) };
+            toks.push(t);
+            pairs.push(dummy as u64);
+            pairs.push(unsafe { head.packed.cast::<u16>().add(r * DIM) } as u64);
+        }
+    }
+    let n = if padded { bucket } else { toks.len() };
+    let needed = unsafe { ds4_attn_sparse_group_bytes(cols as i32, n as i32) };
+    let work = scratch(rt, needed)?;
+    let table = graph_table(&toks, &pairs, table_rows);
+    Ok(Some(GraphBody {
+        table,
+        toks: toks.len(),
+        pairs: pairs.len() / 2,
+        cols,
+        padded,
+        work,
+        work_data: unsafe { ds4_attn_data(work) } as usize,
+    }))
+}
+
+/// The tail table as raw f32 words: descriptors, then the window pairs at
+/// word `table_rows * GRAPH_TOK_WORDS`.
+fn graph_table(toks: &[FastTok], pairs: &[u64], table_rows: usize) -> Vec<f32> {
+    let mut words = vec![0f32; table_rows * (GRAPH_TOK_WORDS + GRAPH_PAIR_WORDS)];
+    let bytes = unsafe {
+        std::slice::from_raw_parts(toks.as_ptr().cast::<u8>(), std::mem::size_of_val(toks))
+    };
+    for (w, c) in words.iter_mut().zip(bytes.chunks_exact(4)) {
+        *w = f32::from_bits(u32::from_ne_bytes([c[0], c[1], c[2], c[3]]));
+    }
+    let base = table_rows * GRAPH_TOK_WORDS;
+    for (i, &v) in pairs.iter().enumerate() {
+        words[base + 2 * i] = f32::from_bits(v as u32);
+        words[base + 2 * i + 1] = f32::from_bits((v >> 32) as u32);
+    }
+    words
+}
+
+/// Tail, attention part: grouped sparse attention over `toks` descriptors at
+/// `table`, the window-ring writes of `pairs` pairs, the grouped output
+/// rotation over `bucket` rows, `wo_a` and `wo_b`. Returns the attention
+/// branch output (`bucket` rows).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn graph_tail(
+    rt: &mut Runtime,
+    layer: usize,
+    bucket: usize,
+    table: *const f32,
+    table_rows: usize,
+    toks: usize,
+    pairs: usize,
+    cols: usize,
+    work: *mut c_void,
+    o: *mut f32,
+    freqs: *const f32,
+) -> Result<Dev> {
+    ensure!(toks > 0 && toks <= table_rows && pairs <= table_rows, "invalid graph tail shape");
+    let prefix = format!("layers.{layer}.attn");
+    cuda_ok(
+        unsafe {
+            ds4_attn_sparse_fast_group(rt.device, work, table.cast(), toks as i32, cols as i32)
+        },
+        "grouped sparse attention",
+    )?;
+    if pairs > 0 {
+        cuda_ok(
+            unsafe {
+                ds4_attn_window_rows(
+                    rt.device,
+                    table.add(table_rows * GRAPH_TOK_WORDS).cast(),
+                    pairs as i32,
+                )
+            },
+            "updating attention windows (grouped)",
+        )?;
+    }
+    cuda_ok(
+        unsafe {
+            ds4_attn_transform(
+                rt.device,
+                o,
+                ptr::null_mut(),
+                freqs,
+                HEADS as i32,
+                DIM as i32,
+                32,
+                1,
+                bucket as i32,
+            )
+        },
+        "rotating and quantizing attention outputs (grouped)",
+    )?;
+    let o = rt.borrow_dev(rt.device, o, bucket * HEADS * DIM);
+    let down = project(rt, &prefix, "wo_a", &o, bucket, 8 * 1024, 8)?;
+    project(rt, &prefix, "wo_b", &down, bucket, HIDDEN, 1)
+}
+
+/// The step's rotary rows for the grouped rotations, `rows` real rows (one
+/// per (session position, row)) padded to `table_rows` with the last row.
+pub(crate) fn graph_freqs(positions: &[(usize, usize)], compressed: bool, table_rows: usize) -> Vec<f32> {
+    if positions.iter().all(|&(_, rows)| rows == 0) {
+        return vec![0.; table_rows * ROPE];
+    }
+    let mut host: Vec<f32> = Vec::with_capacity(table_rows * ROPE);
+    for &(pos, rows) in positions {
+        for r in 0..rows {
+            for pair in rotary_freqs(pos + r, compressed) {
+                host.extend_from_slice(&pair);
+            }
+        }
+    }
+    let last: Vec<f32> = host[host.len().saturating_sub(ROPE)..].to_vec();
+    while host.len() < table_rows * ROPE {
+        host.extend_from_slice(&last);
+    }
+    host
+}
+
 /// `DS4_DECODE_TP=1`: decode attention with the query heads split across
 /// both GPUs (heads [0, 32) on the layer owner, [32, 64) on the peer, as the
 /// tensor-parallel `wq_b` already computes them). KV, compressed sources and
@@ -3827,6 +4191,62 @@ pub(crate) fn q_bf16() -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The stage B/C tail table: descriptors in order, then the window pairs
+    /// at the fixed pair offset, as raw words (`DS4_DECODE_GRAPH=2`).
+    #[test]
+    fn graph_table_layout() {
+        let tok = |i: usize| FastTok {
+            prior: ptr::null(),
+            current: ptr::null(),
+            cache: ptr::null(),
+            picks: ptr::null(),
+            sink: ptr::null(),
+            q: (0x1000 + i) as *const f32,
+            out: (0x2000 + i) as *mut f32,
+            width: 512,
+            pos: 400_000 + i as i32,
+            tile: i as i32,
+            span: 128,
+            decode: 1,
+            pad: 0,
+        };
+        let toks: Vec<_> = (0..3).map(tok).collect();
+        let pairs = [0x1_0000_0001u64, 0x2_0000_0002, 0x3_0000_0003, 0x4_0000_0004, 5, 6];
+        let rows = 8;
+        let words = graph_table(&toks, &pairs, rows);
+        assert_eq!(words.len(), rows * (GRAPH_TOK_WORDS + GRAPH_PAIR_WORDS));
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_bits().to_ne_bytes()).collect();
+        let raw = unsafe {
+            std::slice::from_raw_parts(toks.as_ptr().cast::<u8>(), std::mem::size_of_val(toks.as_slice()))
+        };
+        assert_eq!(&bytes[..raw.len()], raw);
+        assert!(bytes[raw.len()..rows * GRAPH_TOK_WORDS * 4].iter().all(|&b| b == 0));
+        let base = rows * GRAPH_TOK_WORDS;
+        for (i, &v) in pairs.iter().enumerate() {
+            let lo = words[base + 2 * i].to_bits() as u64;
+            let hi = words[base + 2 * i + 1].to_bits() as u64;
+            assert_eq!(lo | hi << 32, v);
+        }
+    }
+
+    /// Rotary rows follow the sessions in row order, then repeat the last
+    /// row up to the table capacity.
+    #[test]
+    fn graph_freqs_rows_and_padding() {
+        let positions = [(1000, 2), (5000, 1)];
+        let t = graph_freqs(&positions, true, 4);
+        assert_eq!(t.len(), 4 * ROPE);
+        let row = |pos: usize| -> Vec<f32> { rotary_freqs(pos, true).iter().flatten().copied().collect() };
+        assert_eq!(&t[..ROPE], row(1000).as_slice());
+        assert_eq!(&t[ROPE..2 * ROPE], row(1001).as_slice());
+        assert_eq!(&t[2 * ROPE..3 * ROPE], row(5000).as_slice());
+        assert_eq!(&t[3 * ROPE..], row(5000).as_slice());
+        assert_ne!(graph_freqs(&positions, false, 4), t);
+        assert_eq!(graph_freqs(&[], false, 2), vec![0.; 2 * ROPE]);
+        assert!(rotary_compressed(2) && rotary_compressed(39));
+        assert!(!rotary_compressed(0) && !rotary_compressed(1));
+    }
+
     #[cfg(feature = "flashinfer-prefill")]
     include!("attention_flash_tests.rs");
     use super::*;

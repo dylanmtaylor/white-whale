@@ -503,6 +503,29 @@ pub(crate) mod phase {
             }
         }
     }
+    /// `DS4_DECODE_PHASE_WINDOW=<steps>` (with `DS4_PREFILL_TIMING=1`):
+    /// print the accumulated phase split every `<steps>` decode steps, so
+    /// decode-only waves report too (the split is otherwise flushed only by
+    /// the next prompt chunk). Unset: off.
+    pub(crate) fn decode_step_done() {
+        static WINDOW: OnceLock<usize> = OnceLock::new();
+        let window = *WINDOW.get_or_init(|| {
+            std::env::var("DS4_DECODE_PHASE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+        });
+        if window == 0 {
+            return;
+        }
+        static STATE: std::sync::Mutex<Option<(Instant, usize)>> = std::sync::Mutex::new(None);
+        let Some(now) = start() else { return };
+        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let (since, steps) = state.get_or_insert((now, 0));
+        *steps += 1;
+        if *steps >= window {
+            let (since, steps) = (*since, *steps);
+            *state = None;
+            report(Some(since), &format!("decode-window steps={steps}"));
+        }
+    }
     pub(crate) fn report(started: Option<Instant>, label: &str) {
         let Some(t) = started else { return };
         let parts: Vec<String> = NAMES
@@ -1011,6 +1034,17 @@ fn buffer_fill() -> Option<c_int> {
         _ => None,
     })
 }
+/// Return the buffers parked by `Dev::drop` during a decode graph recording
+/// to their pools or arenas (called after the recording ends).
+pub(crate) fn release_capture_drops() {
+    let parked = CAPTURE_DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    drop(parked);
+}
+thread_local! {
+    /// Buffers dropped while a decode graph was being recorded.
+    static CAPTURE_DROPS: std::cell::RefCell<Vec<Dev>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 pub struct Dev {
     allocation: Option<Allocation>,
     pool: Arc<Mutex<Pool>>,
@@ -1020,6 +1054,9 @@ pub struct Dev {
     /// A slice of the pool's v2 arena (`DS4_DECODE_ARENA=2`): the allocation
     /// points into an arena chunk and is never freed on its own.
     slice: Option<decode_arena_v2::Slice>,
+    /// A view into storage owned elsewhere (a decode-graph arena or fixed
+    /// segment buffer): dropping it neither pools nor frees the memory.
+    borrowed: bool,
 }
 /// Synchronous read of a device range without a `Runtime` (snapshots of state
 /// kept on the device); restores the caller's current device.
@@ -1056,6 +1093,10 @@ impl Dev {
     }
     /// Release session storage at eviction, bypassing the transient buffer pool.
     pub(crate) fn release(mut self) {
+        if self.borrowed {
+            std::mem::forget(self.allocation.take());
+            return;
+        }
         if self.slice.is_some() {
             // Part of an arena chunk: it can only go back to the arena.
             return;
@@ -1073,6 +1114,25 @@ impl Drop for Dev {
         let Some(mut a) = self.allocation.take() else {
             return;
         };
+        if self.borrowed {
+            std::mem::forget(a);
+            return;
+        }
+        // While a decode graph is recorded nothing may reach the allocator
+        // (a full pool frees, and frees take the non-reentrant lifetime
+        // mutex): park the buffer and return it after the recording.
+        if crate::decode_graph::capturing() {
+            let parked = Dev {
+                allocation: Some(a),
+                pool: self.pool.clone(),
+                len: self.len,
+                arena: self.arena,
+                slice: self.slice.take(),
+                borrowed: false,
+            };
+            CAPTURE_DROPS.with(|d| d.borrow_mut().push(parked));
+            return;
+        }
         let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slice) = self.slice.take() {
             if pool.arena2.poisoning() {
@@ -1249,6 +1309,10 @@ pub struct Runtime {
     /// a standalone matrix on the owner (pointer kept for the process).
     lower_rows: HashMap<String, usize>,
     contexts: HashMap<i32, *mut c_void>,
+    /// `DS4_DECODE_GRAPH=1`: arena cursor of the segment being recorded or
+    /// warmed (see `decode_graph`).
+    pub(crate) graph_cursor: Option<crate::decode_graph::Cursor>,
+    pub(crate) decode_graphs: crate::decode_graph::DecodeGraphs,
 }
 // All CUDA handles and mutable caches belong to the single locked inference worker.
 // Native entry points bind the current OS thread to the requested CUDA device.
@@ -1389,6 +1453,8 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            graph_cursor: None,
+            decode_graphs: Default::default(),
         };
         if let Ok(path) = std::env::var("DS4_COLD_PLAN") {
             if !path.is_empty() {
@@ -1478,6 +1544,15 @@ impl Runtime {
     /// matrices can live on both GPUs when a session's home asks for them.
     fn mkey(&self, name: &str) -> String {
         format!("{name}@{}", self.device)
+    }
+    /// Whether tensor-parallel dense projections are set up (decode graphs
+    /// with such projections record and replay across both devices).
+    pub(crate) fn tensor_parallel(&self) -> bool {
+        self.parallel.is_some()
+    }
+    /// See `parallel_dense::staging_epoch`.
+    pub(crate) fn tp_staging_epoch() -> u64 {
+        parallel_dense::staging_epoch()
     }
     pub fn peer_device(&self) -> i32 {
         self.devices[usize::from(self.device == self.devices[0])]
@@ -1712,7 +1787,7 @@ impl Runtime {
                 decode_arena_v2::Fit::Slice(ptr) => {
                     decode_arena_v2::hit();
                     let allocation = Allocation { generation: 0, device: self.device, ptr, capacity: len };
-                    let dev = Dev { allocation: Some(allocation), pool: pool.clone(), len, arena: false, slice };
+                    let dev = Dev { allocation: Some(allocation), pool: pool.clone(), len, arena: false, slice, borrowed: false };
                     if self.arena2_poison {
                         // Canary the tail (rounding slack + pad); checked
                         // at the next step start after this slice returns.
@@ -1808,6 +1883,7 @@ impl Runtime {
             pool,
             arena,
             slice: None,
+            borrowed: false,
         })
     }
 
@@ -1815,6 +1891,17 @@ impl Runtime {
         ensure!(
             len > 0 && len <= isize::MAX as usize / 4,
             "invalid device buffer size"
+        );
+        // While a decode-graph segment is recorded (or warmed), every
+        // transient comes from the fixed arena so replays see the same
+        // addresses.
+        if let Some(cursor) = self.graph_cursor.as_mut() {
+            let ptr = cursor.take(self.device, len)?;
+            return Ok(self.borrow_dev(self.device, ptr, len));
+        }
+        ensure!(
+            !crate::decode_graph::capturing(),
+            "pool allocation inside a decode graph recording"
         );
         let pool = self.pools[&self.device].clone();
         let mut arena_miss = false;
@@ -1927,6 +2014,18 @@ impl Runtime {
             recovered.unwrap_or_else(|| Allocation { generation: 0, device: self.device, ptr: raw, capacity })
         };
         self.buffer_hand_out(allocation, len, pool, false)
+    }
+    /// A non-owning `Dev` over `len` elements at `ptr` on `device` (decode
+    /// graph arenas). The caller keeps the storage alive and stream-ordered.
+    pub(crate) fn borrow_dev(&self, device: i32, ptr: *mut f32, len: usize) -> Dev {
+        Dev {
+            allocation: Some(Allocation { generation: 0, device, ptr, capacity: len }),
+            pool: self.pools[&device].clone(),
+            len,
+            arena: false,
+            slice: None,
+            borrowed: true,
+        }
     }
     #[allow(clippy::wrong_self_convention)]
     pub fn to_device(&mut self, input: &[f32]) -> Result<Dev> {
@@ -2245,9 +2344,13 @@ impl Runtime {
         if !self.vectors.contains_key(&key) {
             let host = self.weights.vector(name)?;
             ensure!(host.len() == len, "invalid vector shape at {name}");
-            // Cached for the process: never part of the decode arena.
+            // Cached for the process: never part of the decode arena or a
+            // decode-graph segment's arena (inside a capture the upload fails
+            // and the segment runs eagerly).
             let bypass = std::mem::replace(&mut self.arena_bypass, true);
+            let cursor = self.graph_cursor.take();
             let data = self.to_device(&host);
+            self.graph_cursor = cursor;
             self.arena_bypass = bypass;
             let data = data?;
             self.vectors.insert(key.clone(), data);
@@ -2295,6 +2398,10 @@ impl Runtime {
         ensure!(groups > 0, "invalid group count");
         let key = self.mkey(name);
         if !self.matrices.contains_key(&key) {
+            ensure!(
+                !crate::decode_graph::capturing(),
+                "weight upload {name} inside a decode graph recording"
+            );
             let w = self.weights.tensor(name)?;
             ensure!(w.shape.len() == 2, "expected matrix {name}");
             let (rows, cols) = (w.shape[0], w.shape[1]);
@@ -2959,11 +3066,15 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            graph_cursor: None,
+            decode_graphs: Default::default(),
         }
     }
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
+        // Graphs reference dense scratch and the router read-back buffer.
+        self.decode_graphs.release();
         for ctx in self.contexts.values() {
             unsafe { ds_dense_destroy(*ctx) }
         }
@@ -2973,6 +3084,37 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake_allocation(capacity: usize) -> Allocation {
+        // Never dereferenced: the paths under test only move it into a pool.
+        Allocation { generation: 0, device: 0, ptr: ptr::NonNull::<f32>::dangling().as_ptr(), capacity }
+    }
+
+    #[test]
+    fn borrowed_dev_drop_neither_pools_nor_frees() {
+        let pool = Arc::new(Mutex::new(Pool { limit: 1 << 20, ..Pool::default() }));
+        drop(Dev { allocation: Some(fake_allocation(64)), pool: pool.clone(), len: 64, arena: false, slice: None, borrowed: true });
+        // A forgotten `forget` would have run `ds_free` on the fake pointer.
+        let p = pool.lock().unwrap();
+        assert!(p.idle.is_empty());
+        assert_eq!(p.elements, 0);
+    }
+
+    #[test]
+    fn pooled_drops_during_a_graph_recording_wait_for_its_end() {
+        let pool = Arc::new(Mutex::new(Pool { limit: 1 << 20, ..Pool::default() }));
+        crate::decode_graph::set_capturing_for_test(true);
+        drop(Dev { allocation: Some(fake_allocation(64)), pool: pool.clone(), len: 64, arena: false, slice: None, borrowed: false });
+        crate::decode_graph::set_capturing_for_test(false);
+        assert!(pool.lock().unwrap().idle.is_empty());
+        release_capture_drops();
+        let mut p = pool.lock().unwrap();
+        assert_eq!((p.idle.len(), p.elements), (1, 64));
+        // Leave nothing for `Allocation::drop` to free.
+        for a in p.idle.drain(..) {
+            std::mem::forget(a);
+        }
+    }
 
     #[test]
     fn scratch_preflight_gate_uses_rounded_capacity_and_skips_async_or_disabled() {
@@ -3083,10 +3225,12 @@ mod tests {
         for capacity in [class(5_000), class(70_000)] {
             assert!(pool.lock().unwrap().arena.admit(capacity, capacity).0);
             drop(Dev { allocation: Some(Allocation { generation: 0, device: 0, ptr: null, capacity }),
-                pool: pool.clone(), len: capacity, arena: true, slice: None });
+                pool: pool.clone(), len: capacity, arena: true, slice: None,
+                borrowed: false, });
         }
         drop(Dev { allocation: Some(Allocation { generation: 0, device: 0, ptr: null, capacity: 1000 }),
-            pool: pool.clone(), len: 1000, arena: false, slice: None });
+            pool: pool.clone(), len: 1000, arena: false, slice: None,
+            borrowed: false, });
         let mut p = pool.lock().unwrap();
         assert_eq!((p.arena.idle_len(), p.idle.len()), (2, 1));
         // The expert cache's reclaim and the post-prompt trim see only the pool.
@@ -3112,7 +3256,7 @@ mod tests {
         assert_eq!(p.arena.idle_len(), 0);
         drop(p);
         // A live arena buffer released as session storage leaves the arena.
-        let live = Dev { allocation: Some(hit), pool: pool.clone(), len: 5_000, arena: true, slice: None };
+        let live = Dev { allocation: Some(hit), pool: pool.clone(), len: 5_000, arena: true, slice: None, borrowed: false };
         live.release();
         assert_eq!(pool.lock().unwrap().arena.idle_len(), 0);
         assert!(pool.lock().unwrap().arena.admit(arena_limit, arena_limit).0, "all arena bytes were returned");
@@ -3416,6 +3560,7 @@ mod tests {
             len: capacity,
             arena: false,
             slice: None,
+            borrowed: false,
         };
 
         // Declared after the acquired resources so an error first opens this
@@ -3489,7 +3634,7 @@ mod tests {
         let mut observed = 0f32;
         checked(unsafe { ds_copy_f32(peer, &mut observed, peer_copy.raw.cast(), 1, 1) })?;
         if let Some(allocation) = reused {
-            drop(Dev { allocation: Some(allocation), pool: pool.clone(), len: capacity, arena: false, slice: None });
+            drop(Dev { allocation: Some(allocation), pool: pool.clone(), len: capacity, arena: false, slice: None, borrowed: false });
         }
         pool.lock().unwrap_or_else(|e| e.into_inner()).trim();
         ensure!(!premature_reuse, "pool reissued scratch while peer side-stream read was pending");
@@ -3801,6 +3946,7 @@ mod tests {
             len: capacity,
             arena: true,
             slice: None,
+            borrowed: false,
         };
 
         // Declared after the acquired resources so an error first opens this
@@ -3874,7 +4020,7 @@ mod tests {
         let mut observed = 0f32;
         checked(unsafe { ds_copy_f32(peer, &mut observed, peer_copy.raw.cast(), 1, 1) })?;
         if let Some(allocation) = reused {
-            drop(Dev { allocation: Some(allocation), pool: pool.clone(), len: capacity, arena: true, slice: None });
+            drop(Dev { allocation: Some(allocation), pool: pool.clone(), len: capacity, arena: true, slice: None, borrowed: false });
         }
         pool.lock().unwrap_or_else(|e| e.into_inner()).release_arena_idle();
         ensure!(!premature_reuse, "arena reissued scratch while peer side-stream read was pending");
@@ -4003,6 +4149,7 @@ mod tests {
                     len: N,
                     arena: false,
                     slice,
+                    borrowed: false,
                 })
             };
             {
@@ -4299,7 +4446,8 @@ mod tests {
         let give = |capacity: usize| {
             assert!(pool.lock().unwrap().arena.admit(capacity, capacity).0);
             drop(Dev { allocation: Some(Allocation { generation: 0, device: 0, ptr: ptr::null_mut(), capacity }),
-                pool: pool.clone(), len: capacity, arena: true, slice: None });
+                pool: pool.clone(), len: capacity, arena: true, slice: None,
+                borrowed: false, });
         };
         // Sixteen returns of class A trigger a snapshot at the next miss.
         for _ in 0..16 {
@@ -4383,6 +4531,7 @@ mod tests {
                 len: n,
                 arena: false,
                 slice: None,
+                borrowed: false,
             });
         }
         assert_eq!(pool.lock().unwrap().elements, 4 << 20);

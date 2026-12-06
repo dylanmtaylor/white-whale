@@ -494,6 +494,9 @@ struct Metrics {
     /// Decode MoE path chosen at boot and resident layers per branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_moe: Option<crate::moe::DecodeMoeStats>,
+    /// Present only when `DS4_DECODE_GRAPH` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_graph: Option<crate::decode_graph::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -507,6 +510,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.decode_moe = Some(crate::moe::decode_moe_stats());
     sample.cp_index = crate::attention::cp_index::stats();
     sample.swap = s.swap.stats();
+    sample.decode_graph = crate::decode_graph::stats();
     Json(sample)
 }
 fn router(state: Arc<ServerState>) -> Router {

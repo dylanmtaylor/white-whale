@@ -201,6 +201,8 @@ impl Staging {
             return Ok(());
         }
         let ptr = allocate(self.device, len)?;
+        // A decode graph may have captured the old address.
+        STAGING_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let old = std::mem::replace(
             self,
             Self {
@@ -219,6 +221,13 @@ impl Drop for Staging {
             unsafe { ds_free(self.device, self.ptr.cast()) };
         }
     }
+}
+
+static STAGING_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Bumped whenever a tensor-parallel staging buffer moves (decode graphs that
+/// captured a projection through it must be recaptured).
+pub(crate) fn staging_epoch() -> u64 {
+    STAGING_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 struct Link {

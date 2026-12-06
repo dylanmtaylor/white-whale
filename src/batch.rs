@@ -735,6 +735,39 @@ impl Model {
         let t = crate::runtime::phase::start();
         let mut h = residual::embed(&mut self.rt, ids)?;
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
+        // `DS4_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
+        // fixed decode-graph arena so the per-layer segments can replay (see
+        // `decode_graph`). `=2` also needs every session on the grouped
+        // tensor-core attention path.
+        let graph_mode = crate::decode_graph::mode();
+        let graph_bucket = if graph_mode != 0 {
+            let eligible = !self.rt.target_prefill
+                && !skip_decoder
+                && !bounded
+                && engram_rows.is_none()
+                && !residual::h_bf16(&self.rt)
+                && (self.rt.verification || rows == 1)
+                && (graph_mode != 2
+                    || attention::graph_eligible(items.iter().map(|s| (&*s.cache, s.pos))))
+                && moe::decode_graph_eligible(&mut self.rt)?;
+            crate::decode_graph::plan_step(rows, eligible)
+        } else {
+            None
+        };
+        if let Some(bucket) = graph_bucket {
+            use crate::decode_graph::{adopt, Part};
+            h = adopt(&mut self.rt, h, Part::H, rows, bucket)?;
+            mix = adopt(&mut self.rt, mix, Part::Mix, rows, bucket)?;
+        }
+        // `=2`: the whole attention and FFN entry of each layer go through
+        // `decode_graph::layer` (head graph, eager body, tail graph).
+        let graph_layers = graph_bucket.filter(|_| graph_mode == 2);
+        if graph_layers.is_some() {
+            crate::decode_graph::begin_step(
+                &mut self.rt,
+                items.iter().map(|s| (s.pos, s.rows)).collect(),
+            );
+        }
         crate::runtime::phase::add(crate::runtime::phase::EMBED, t);
         let mut gathered: Option<EngramRows> = None;
         // Fused residual path: the previous layer's expand already prepared
@@ -755,6 +788,11 @@ impl Model {
                 self.rt.layer(layer)?;
                 h = self.rt.move_activation_bf16(h)?;
                 mix = self.rt.move_activation(mix)?;
+                if let Some(bucket) = graph_bucket {
+                    use crate::decode_graph::{adopt, Part};
+                    h = adopt(&mut self.rt, h, Part::H, rows, bucket)?;
+                    mix = adopt(&mut self.rt, mix, Part::Mix, rows, bucket)?;
+                }
                 self.rt.debug_sync("layer-20 activation move")?;
                 crate::runtime::phase::add(crate::runtime::phase::MOVE20, t);
             }
@@ -810,23 +848,74 @@ impl Model {
             moe::lookahead_route(&mut self.rt, layer, &x, rows)?;
             moe::prefetch_start(&mut self.rt, layer, &x, rows)?;
             let t = crate::runtime::phase::start();
-            let y = {
+            // `=2`: attention and the FFN entry in one call; its result is the
+            // FFN input (`staged`) and there is no separate attention output.
+            let mut staged = None;
+            let y = if let Some(bucket) = graph_layers {
+                let mut spans = items
+                    .iter_mut()
+                    .zip(errors.iter_mut())
+                    .map(|(s, error)| attention::Span {
+                        state: s.cache,
+                        pos: s.pos,
+                        rows: s.rows,
+                        error,
+                    })
+                    .collect::<Vec<_>>();
+                staged = crate::decode_graph::layer(
+                    &mut self.rt,
+                    layer,
+                    &mut spans,
+                    &x,
+                    &mut h,
+                    &mut mix,
+                    rows,
+                    bucket,
+                )?;
+                drop(spans);
+                // One session: `attend` (`attention::forward_dev`) fails the
+                // whole call on a session error.
+                if let [Some(_)] = &mut errors[..] {
+                    return Err(errors[0].take().unwrap());
+                }
+                None
+            } else {
                 let _r = crate::runtime::phase::range(c"attention");
-                self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Attention, |rt| {
+                Some(self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Attention, |rt| {
                     attend(rt, items, &mut errors, layer, &x)
-                })?
+                })?)
             };
             moe::prefetch_issue(&mut self.rt, layer)?;
             crate::runtime::phase::add(crate::runtime::phase::ATTENTION, t);
             self.rt
                 .debug_sync(&format!("attention layer {layer} rows {rows}"))?;
-            self.rt.trace_act(&format!("attention layer {layer}"), &y)?;
+            if let Some(y) = &y {
+                self.rt.trace_act(&format!("attention layer {layer}"), y)?;
+            }
             if errors.iter().all(Option::is_some) {
                 return Ok(errors.into_iter().map(|e| Err(e.unwrap())).collect());
             }
             let t = crate::runtime::phase::start();
             let mut fused_ffn = None;
-            if fuse {
+            if graph_layers.is_some() {
+                drop(x);
+                fused_ffn = Some(staged.take().context("decode graph layer returned no FFN input")?);
+            } else if let Some(bucket) = graph_bucket {
+                let y = y.context("missing attention output")?;
+                // Expand, FFN prepare, router and shared expert: replayed or
+                // run eagerly over the bucket rows; MoE picks up the results.
+                drop(x);
+                fused_ffn = Some(crate::decode_graph::ffn_entry(
+                    &mut self.rt,
+                    layer,
+                    &mut h,
+                    y,
+                    &mut mix,
+                    rows,
+                    bucket,
+                )?);
+            } else if fuse {
+                let y = y.context("missing attention output")?;
                 fused_ffn = Some(residual::expand_prepare(
                     &mut self.rt,
                     &stem,
@@ -836,10 +925,12 @@ impl Model {
                     &mut mix,
                     rows,
                 )?);
+                drop((x, y));
             } else {
+                let y = y.context("missing attention output")?;
                 residual::expand(&self.rt, &mut h, &y, &mix, rows)?;
+                drop((x, y));
             }
-            drop((x, y));
             crate::runtime::phase::add(crate::runtime::phase::EXPAND, t);
             let t = crate::runtime::phase::start();
             if engram_rows.is_none() && matches!(layer, 0 | 13) {

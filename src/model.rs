@@ -1568,6 +1568,7 @@ impl Model {
             }
         }
         step_timing::add(step_timing::FINISH, finish_started);
+        crate::runtime::phase::decode_step_done();
         if self.adaptive_budget && observed && cost_profile_eligible {
             self.adaptive_costs.observe_verify(
                 context_bucket,

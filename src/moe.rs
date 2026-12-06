@@ -890,6 +890,7 @@ impl MoeCache {
     }
 
     fn reserve_storage(&mut self, device: i32, bytes: usize, pooled: bool, scratch_oom_target: Option<usize>) -> Result<()> {
+        ensure!(!crate::decode_graph::capturing(), "memory reservation inside a decode graph recording");
         let target = scratch_oom_target.unwrap_or_else(|| bytes.saturating_add(TRANSIENT_MARGIN));
         let pool = self.reclaimable.get(&device).and_then(|p| p.upgrade());
         let cache = self.devices.get_mut(&device);
@@ -2124,6 +2125,7 @@ impl DeviceCache {
         capacity: usize,
         group_start: u64,
     ) -> Result<usize> {
+        ensure!(!crate::decode_graph::capturing(), "expert acquire inside a decode graph recording");
         self.acquire_for_group(weights, key, capacity, group_start, false)
     }
 
@@ -3834,6 +3836,7 @@ fn forward_resident<const E: usize, const K: usize>(
     weighted: &mut Dev,
     peer_id: i32,
     parallel: bool,
+    graph_entry: &mut Option<crate::decode_graph::FfnEntry>,
 ) -> Result<Option<Dev>> {
     let primary_id = rt.device;
     let skip = |why: &str| {
@@ -3890,26 +3893,37 @@ fn forward_resident<const E: usize, const K: usize>(
         .moe_cache
         .device(primary_id)?
         .desc_storage(layout.total, peer_id)?;
-    let packed = unsafe { primary_desc.add(layout.packed) } as *mut f32;
-    cuda(unsafe {
-        ds_moe_route_topk(
-            logits.as_ptr(),
-            bias_dev,
-            batch as i32,
-            E as i32,
-            K as i32,
-            packed,
-        )
-    })?;
-    dispatch_sync(rt, "resident: router top-k")?;
-    rt.moe_cache
-        .device(primary_id)?
-        .router
-        .start_ptr(packed, batch * K * 2)?;
-    let t = crate::runtime::phase::start();
-    let mut shared_out = shared(rt, base, x, batch)?;
-    crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
-    dispatch_sync(rt, "resident: shared expert")?;
+    // A decode graph segment already routed (into its arena, with at least
+    // `batch` rows), started the read-back and ran the shared expert.
+    let entry = graph_entry.take();
+    let packed = match &entry {
+        Some(e) => e.packed,
+        None => unsafe { primary_desc.add(layout.packed) as *mut f32 },
+    };
+    let mut shared_out = if let Some(e) = &entry {
+        rt.borrow_dev(primary_id, e.shared, batch * HIDDEN)
+    } else {
+        cuda(unsafe {
+            ds_moe_route_topk(
+                logits.as_ptr(),
+                bias_dev,
+                batch as i32,
+                E as i32,
+                K as i32,
+                packed,
+            )
+        })?;
+        dispatch_sync(rt, "resident: router top-k")?;
+        rt.moe_cache
+            .device(primary_id)?
+            .router
+            .start_ptr(packed, batch * K * 2)?;
+        let t = crate::runtime::phase::start();
+        let shared_out = shared(rt, base, x, batch)?;
+        crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
+        dispatch_sync(rt, "resident: shared expert")?;
+        shared_out
+    };
     // 2. Peer link: ready after the router kernels; the peer copies the routes
     //    and the activation on its stream, then builds its descriptors.
     let peer_work = if parallel {
@@ -4047,6 +4061,14 @@ fn forward_resident<const E: usize, const K: usize>(
         .scores(batch * K * 2)?
         .to_vec();
     drop(wait_range);
+    if let (Some(_), Layer::Backbone(index)) = (&entry, layer) {
+        if crate::decode_graph::verify() {
+            // Synchronous copy on the legacy stream, behind the replay.
+            let view = rt.borrow_dev(primary_id, packed, batch * K * 2);
+            let synchronous = rt.to_host(&view)?;
+            crate::decode_graph::verify_routes(index, &packed_host, &synchronous);
+        }
+    }
     crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
     let acquire_range = crate::runtime::phase::range(c"res_acquire");
     let t = crate::runtime::phase::start();
@@ -5222,6 +5244,73 @@ fn shared(rt: &mut Runtime, base: &str, x: &Dev, batch: usize) -> Result<Dev> {
     rt.linear_dev(&format!("{base}.shared_experts.w2.weight"), &gate, batch, 1)
 }
 
+/// The decode graph segment of backbone `layer` (`DS4_DECODE_GRAPH=1`, see
+/// `decode_graph`): exactly the eager sequence of `forward_layers` and
+/// `forward_resident` from the attention-branch expand to the shared expert,
+/// over `batch` (bucket) rows: expand and FFN prepare (fused or not, as
+/// `DS4_FUSE_RESIDUAL` selects), router GEMM, top-k,
+/// read-back start, shared expert. Returns the FFN input, logits, packed
+/// routes and shared-expert output pointers (all arena transients).
+pub(crate) fn graph_ffn_segment(
+    rt: &mut Runtime,
+    layer: usize,
+    h: &mut Dev,
+    y: &Dev,
+    mix: &mut Dev,
+    batch: usize,
+) -> Result<[*mut f32; 4]> {
+    use crate::model::residual;
+    let stem = format!("layers.{layer}");
+    let mut x = if residual::fuse_residual() {
+        residual::expand_prepare(rt, &stem, "ffn", h, y, mix, batch)?
+    } else {
+        residual::expand(rt, h, y, mix, batch)?;
+        residual::prepare(rt, &stem, "ffn", h, mix, batch)?
+    };
+    let base = Layer::Backbone(layer).base();
+    let mut logits = rt.linear_dev(&format!("{base}.gate.weight"), &x, batch, 1)?;
+    let bias = rt.vector_ptr(&format!("{base}.gate.bias"), EXPERTS)?;
+    let mut packed = rt.buffer(batch * TOP_K * 2)?;
+    cuda(unsafe {
+        ds_moe_route_topk(
+            logits.as_ptr(),
+            bias,
+            batch as i32,
+            EXPERTS as i32,
+            TOP_K as i32,
+            packed.as_mut_ptr(),
+        )
+    })?;
+    rt.moe_cache
+        .device(rt.device)?
+        .router
+        .start_ptr(packed.as_ptr(), batch * TOP_K * 2)?;
+    let mut shared_out = shared(rt, &base, &x, batch)?;
+    Ok([
+        x.as_mut_ptr(),
+        logits.as_mut_ptr(),
+        packed.as_mut_ptr(),
+        shared_out.as_mut_ptr(),
+    ])
+}
+
+/// Whether backbone decode layers take the resident path that consumes a
+/// decode graph entry (the static half of `forward_resident`'s gate).
+pub(crate) fn decode_graph_eligible(rt: &mut Runtime) -> Result<bool> {
+    if !(gpu_dispatch() && gpu_slot_table()) {
+        return Ok(false);
+    }
+    let device = rt.device;
+    let cache = rt.moe_cache.device(device)?;
+    Ok(!cache.cuda_graph && cache.fused && (!cache.parallel || cache.staged))
+}
+
+/// Address of `device`'s pinned router read-back buffer (a decode graph
+/// captures it as its copy destination).
+pub(crate) fn router_host(rt: &mut Runtime, device: i32) -> Result<usize> {
+    Ok(rt.moe_cache.device(device)?.router.host as usize)
+}
+
 #[derive(Clone, Copy)]
 struct PeerBuffers {
     x: *mut f32,
@@ -6207,9 +6296,18 @@ fn forward<const E: usize, const K: usize>(
         .take()
         .filter(|p| p.layer == layer && p.x_ptr == x.as_ptr() as usize && p.batch == batch);
     let had_prelaunch = prelaunched.is_some();
-    let (logits, mut pre_packed) = match prelaunched {
-        Some(p) => (p.logits, p.packed),
-        None => (
+    // `DS4_DECODE_GRAPH=1`: the layer's router logits, routes, read-back and
+    // shared expert already ran in the decode graph segment.
+    let mut graph_entry = match layer {
+        Layer::Backbone(index) if prelaunched.is_none() && crate::decode_graph::enabled() => {
+            crate::decode_graph::take_entry(rt, index, x, batch)
+        }
+        _ => None,
+    };
+    let (logits, mut pre_packed) = match (prelaunched, &graph_entry) {
+        (Some(p), _) => (p.logits, p.packed),
+        (None, Some(e)) => (rt.borrow_dev(rt.device, e.logits, batch * E), None),
+        (None, None) => (
             rt.linear_dev(&format!("{base}.gate.weight"), x, batch, 1)?,
             None,
         ),
@@ -6232,12 +6330,16 @@ fn forward<const E: usize, const K: usize>(
             &mut weighted,
             peer_id,
             parallel,
+            &mut graph_entry,
         )? {
             drop(peer_work);
             dispatch_sync(rt, "resident: outer peer end")?;
             return Ok(out);
         }
     }
+    // Any other path recomputes the router read-back and the shared expert
+    // (the logits above are the segment's and stay valid).
+    crate::decode_graph::discard_entry(graph_entry);
     let bias = rt.weights.vector(&format!("{base}.gate.bias"))?;
     // Only router logits visit the CPU, which computes the checkpoint's top-k
     // and chooses mmap-backed expert weights for the GPU slot cache.

@@ -3,6 +3,7 @@
 thread_local cudaStream_t ds_capture_streams[16] = {};
 #include <unordered_set>
 #include <mutex>
+#include <atomic>
 #include <cstdlib>
 // Rust owns descriptors and model ordering. This unit implements dense
 // projections with cuBLAS.
@@ -37,6 +38,12 @@ extern "C" const char *ds_dense_error() { return error_message; }
       return -1;                                                               \
     }                                                                          \
   } while (0)
+// Every reallocation of a projection scratch buffer moves an address that a
+// captured decode graph may hold (native/decode_graph.cu).
+static std::atomic<unsigned long long> dense_scratch_epoch{0};
+extern "C" unsigned long long ds_dense_scratch_epoch() {
+  return dense_scratch_epoch.load(std::memory_order_relaxed);
+}
 struct Buffer {
   void *ptr = nullptr;
   size_t cap = 0;
@@ -48,6 +55,8 @@ struct Buffer {
     if (cap >= bytes)
       return 0;
     if (ptr) {
+      // Only a reallocation retires an address a graph could have captured.
+      dense_scratch_epoch.fetch_add(1, std::memory_order_relaxed);
       CUDA(cudaFree(ptr));
       ptr = nullptr;
       cap = 0;
