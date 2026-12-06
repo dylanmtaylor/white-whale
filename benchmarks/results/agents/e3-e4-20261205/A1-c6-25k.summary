@@ -1,0 +1,1 @@
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/e3-e4-20261205/A1-c6-25k-c6.jsonl: waves [525, 589, 564, 588, 546, 528] mean 556.9 tok/s; hashes ['52a3e960', '14dd0c90', 'afbabb68', 'e84abfb1']

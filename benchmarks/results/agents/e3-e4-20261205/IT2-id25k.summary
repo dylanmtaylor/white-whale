@@ -1,0 +1,20 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-two-home/tools/edit_scaling.py", line 107, in <module>
+    print(json.dumps(dict(wave=idx, warmup=not idx, **wave(args.base.rstrip("/")+"/v1/chat/completions", key, args.clients, idx * args.vary))), flush=True)
+                                                      ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/ds4-two-home/tools/edit_scaling.py", line 78, in wave
+    rows = [f.result() for f in futures]
+            ~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+    raise self._exception
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "/tmp/ds4-two-home/tools/edit_scaling.py", line 67, in stream
+    raise ValueError(f"mismatched prompt length or missing requested function {start}")
+ValueError: mismatched prompt length or missing requested function 297
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/e3-e4-20261205/IT2-id25k-c1.jsonl: waves [288, 320] mean 303.9 tok/s; hashes ['d2352990', 'ad9d679d']

@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r68b-20261205}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r68c-20261205}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -125,6 +125,10 @@ services:
       # Candidate r68 (2026-12-05): an idle-pool reclaim retires its buffers behind one all-stream fence (needs DS4_FREE_ALL_DEVICES=1);
       # +4 to +5% six-stream 404k coding in 3/3 brackets, +1 to +2% 25k C6, +6% 400k essays, outputs identical.
       DS4_FREE_BATCH: "${DS4_FREE_BATCH:-1}"
+      # E3 (2026-12-05): decode arena v2, a per-step bump arena with fence-free same-stream reuse, capped at 128 MiB per GPU;
+      # six-stream 404k coding +11 % (2/2 brackets), 25k C6 +6 %, 400k essays +12 to +13 %, needles 5/5, outputs identical.
+      DS4_DECODE_ARENA: "${DS4_DECODE_ARENA:-2}"
+      DS4_DECODE_ARENA_MIB: "${DS4_DECODE_ARENA_MIB:-128}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

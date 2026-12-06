@@ -1,8 +1,8 @@
 # Decode arena v2: per-step bump arena with same-stream reuse (`DS4_DECODE_ARENA=2`, 2026-12-05)
 
 Experiment E3 of [the vLLM-gap plan](vllm-gap-experiments-2026-12-05.md). Branch `experiment/decode-arena-v2`, cut
-from `candidate/r68` (`30112b9`). **Status: built and unit-tested on the CPU only. Nothing here has run on a GPU,
-and nothing here is a performance claim.** Default off. `DS4_DECODE_ARENA=1` (v1) and the unset/`0` path are
+from `candidate/r68` (`30112b9`). **Status (2026-12-05 22:40 PST): GPU-validated and deployed with `DS4_DECODE_ARENA_MIB=128`
+([E3 report](../benchmarks/reports/e3-e4-20261205.md)). The text below is the pre-GPU design note.** Off in the binary when unset; on in Compose (`DS4_DECODE_ARENA=2`). `DS4_DECODE_ARENA=1` (v1) and the unset/`0` path are
 unchanged (see "Identity").
 
 ## Why v1 lost, and what v2 changes

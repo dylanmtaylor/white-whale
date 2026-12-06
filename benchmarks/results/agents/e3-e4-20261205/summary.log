@@ -1,0 +1,4 @@
+EC-400k prime=210.40422987897182s decode=189.2 191.9 192.4  request_errors=0 xids=0
+EM-400k prime=209.55631927301874s decode=214.5 215.5 214.9  request_errors=0 xids=0
+EM2-400k prime=210.08112018596148s decode=218.2 225.4 218.7  request_errors=0 xids=0
+EC2-400k prime=211.73431349400198s decode=192.5 196.0 196.0  request_errors=0 xids=0

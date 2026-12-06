@@ -1,0 +1,67 @@
+2026-12-05T17:40:33-08:00 begin L0 life WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_POISON=1 DS4_BUFFER_FILL=nan check=--arena2
+2026-12-05T17:51:04-08:00 end L0 rc=0 prime_wall_s=225.672784508 | L0: prime ok; coding 12/12; 25k 2/2 waves; arena2 enabled=True bytes=536870912 high_water=370946304 hits=1160222 grows=6 fallbacks=0 oversize=39 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=1159329 poison_unchecked=0; PASS
+2026-12-05T17:51:04-08:00 begin C1 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T18:03:53-08:00 end C1 rc=0 prime_wall_s=218.859750495 | C1: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T18:03:53-08:00 begin A1 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 check=--arena2
+2026-12-05T18:16:22-08:00 end A1 rc=0 prime_wall_s=216.152415659 | A1: prime ok; coding 42/42; 25k 7/7 waves; arena2 enabled=True bytes=536870912 high_water=374265088 hits=3863721 grows=6 fallbacks=0 oversize=153 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T18:16:22-08:00 begin C2 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T18:29:11-08:00 end C2 rc=0 prime_wall_s=219.361668306 | C2: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T18:29:11-08:00 begin A2 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 check=--arena2
+2026-12-05T18:41:36-08:00 end A2 rc=0 prime_wall_s=214.406519578 | A2: prime ok; coding 42/42; 25k 7/7 waves; arena2 enabled=True bytes=536870912 high_water=375289600 hits=3862910 grows=6 fallbacks=0 oversize=156 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T18:41:36-08:00 restoring production
+2026-12-05T18:41:37-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T18:46:19-08:00 begin C3 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T18:59:13-08:00 end C3 rc=0 prime_wall_s=219.088806930 | C3: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T18:59:13-08:00 begin M1 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 check=--arena2
+2026-12-05T19:11:41-08:00 end M1 rc=0 prime_wall_s=217.946633371 | M1: prime ok; coding 42/42; 25k 7/7 waves; arena2 enabled=True bytes=268435456 high_water=267199744 hits=3867552 grows=6 fallbacks=582 oversize=140 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T19:11:41-08:00 begin C4 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T19:17:04-08:00 session 2 stopped by hand after M1 (C4 left to finish): EA/NA replaced by 128 MiB arms in session 3
+2026-12-05T19:24:42-08:00 end C4 rc=0  | C4: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T19:24:42-08:00 begin M2 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 check=--arena2
+2026-12-05T19:37:09-08:00 end M2 rc=0 prime_wall_s=213.987018083 | M2: prime ok; coding 42/42; 25k 7/7 waves; arena2 enabled=True bytes=268435456 high_water=266959360 hits=3866574 grows=6 fallbacks=443 oversize=157 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=2 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T19:37:09-08:00 begin C5 coding WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T19:49:56-08:00 end C5 rc=0 prime_wall_s=219.188983734 | C5: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T19:49:56-08:00 begin EC essay WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T19:56:23-08:00 end EC rc=0  | EC: ; PASS
+2026-12-05T19:56:23-08:00 begin EM essay WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 check=--arena2
+2026-12-05T20:02:41-08:00 end EM rc=0  | EM: arena2 enabled=True bytes=268435456 high_water=195593984 hits=2077687 grows=4 fallbacks=0 oversize=0 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T20:02:41-08:00 begin NM needle WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 check=--arena2
+2026-12-05T20:07:12-08:00 end NM rc=0  | NM: arena2 enabled=True bytes=268435456 high_water=195593984 hits=145244 grows=4 fallbacks=0 oversize=0 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T20:07:12-08:00 restoring production
+2026-12-05T20:07:12-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T20:07:45-08:00 begin EM2 essay WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 check=--arena2
+2026-12-05T20:14:06-08:00 end EM2 rc=0  | EM2: arena2 enabled=True bytes=268435456 high_water=195593984 hits=2075374 grows=4 fallbacks=0 oversize=0 foreign_thread=0 disabled_steps=0 survivors=0 consolidations=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-05T20:14:06-08:00 begin EC2 essay WT=arena DS4_IMAGE=ds4-flash-rs:arena-v2-20261205 DS4_DECODE_ARENA=0 check=
+2026-12-05T20:20:33-08:00 end EC2 rc=0  | EC2: ; PASS
+2026-12-05T20:20:33-08:00 restoring production
+2026-12-05T20:20:33-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T20:23:09-08:00 begin IT2 ident WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 check=--noA1
+2026-12-05T20:25:42-08:00 session 5 stopped by hand during IT2 (arm.sh: the warm-up's concurrent-decode failure is now fatal only for DS4_HOMES_THREADS=1 arms; IT2 hit it on the serial two-home path); continuing as session 6 after IT2
+2026-12-05T20:35:12-08:00 end IT2 rc=0 other_fatal=0 ok=1 | IT2: prime ok (info); coding vs A1 (info) 0/12; PASS
+2026-12-05T20:35:12-08:00 begin IT2T ident WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 DS4_HOMES_THREADS=1 check=--noA1 --ref IT2 --homes-threads
+2026-12-05T20:38:00-08:00 note: IT2T also logged 'warm-up concurrent decode failed ... out of memory' exactly as serial IT2; arm.sh now records it without failing the arm
+2026-12-05T20:38:11-08:00 session 6 stopped by hand during IT2T (its arm instance still counts the warm-up line as fatal); continuing as session 7 after IT2T
+2026-12-05T20:47:11-08:00 end IT2T rc=0 other_fatal=0 ok=0 | IT2T: prime ok (info); id25k-c1 vs IT2 same (3 waves); id25k-c6 vs IT2 same (1 waves); prime vs IT2 same; coding vs IT2 8/12; coding vs A1 (info) 0/12; homes_threads {"homes_threads_steps":716,"layers":28640,"serial_steps":0,"stopped_steps":0,"failed_steps":0,"wait_ms_per_step_main":3.2642094413407823,"wait_ms_per_step_helper":56.659665523743016,"max_wait_ms_main":23.611971,"max_wait_ms_helper":201.286243,"lend_ms_per_step":0.2612938687150838}; FAIL: coding vs IT2
+2026-12-05T20:49:16-08:00 begin IT2b ident WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 check=--noA1
+2026-12-05T20:49:19-08:00 session 7 stopped: IT2T coding differs from serial IT2 in 4/12 rows (clients 2 and 5, both waves). Session 8: IT2b, IT2Tb (reproducibility of each path across boots), IS (single home)
+2026-12-05T21:01:03-08:00 end IT2b rc=0 prime_wall_s=247.964866627 | IT2b: prime ok (info); coding vs A1 (info) 2/12; PASS
+2026-12-05T21:01:03-08:00 begin IT2Tb ident WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 DS4_HOMES_THREADS=1 check=--noA1 --homes-threads
+2026-12-05T21:12:47-08:00 end IT2Tb rc=0 prime_wall_s=251.413757660 | IT2Tb: prime ok (info); coding vs A1 (info) 2/12; homes_threads {"homes_threads_steps":694,"layers":27760,"serial_steps":0,"stopped_steps":0,"failed_steps":0,"wait_ms_per_step_main":2.918558314121037,"wait_ms_per_step_helper":58.53344816714697,"max_wait_ms_main":23.170779,"max_wait_ms_helper":229.036118,"lend_ms_per_step":0.26155950144092216}; PASS
+2026-12-05T21:12:47-08:00 begin IS ident WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 check=--noA1
+2026-12-05T21:19:49-08:00 identity finding: two-home coding hashes vary per boot on BOTH paths (IT2 vs IT2b differ in 4/6 clients; IT2T vs IT2Tb in 4/6); 25k c1 and c6 wave 0 identical in all four. Bitwise identity threaded-vs-serial is therefore not testable on 404k coding; continuing with the throughput arms
+2026-12-05T21:23:18-08:00 end IS rc=0 prime_wall_s=219.722119992 | IS: prime ok (info); coding vs A1 (info) 12/12; PASS
+2026-12-05T21:23:18-08:00 restoring production
+2026-12-05T21:23:18-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
+2026-12-05T21:23:19-08:00 begin S1 coding WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 check=
+2026-12-05T21:30:45-08:00 note: in IT2/IT2b/IT2T/IT2Tb the 6-client 25k wave 1 stopped on the client's content check (function 297's edit omits 'def func_297('); single-home IS passed all 3 waves. DS4_HOMES=2 also changes the single-client 25k hashes (IS ef32e7.. vs two-home 9b4238..). arm.sh (from T2 on) records a two-home 25k client failure as c6_rc without failing the arm
+2026-12-05T21:36:08-08:00 end S1 rc=0 prime_wall_s=218.938909131 | S1: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T21:36:08-08:00 begin T2 coding WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 check=--noA1
+2026-12-05T21:49:37-08:00 end T2 rc=0 prime_wall_s=240.168451334 | T2: prime ok (info); coding vs A1 (info) 0/42; 25k vs C2 (info) 0/1; PASS
+2026-12-05T21:49:37-08:00 begin T2T1 coding WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 DS4_HOMES_THREADS=1 check=--noA1 --homes-threads
+2026-12-05T22:03:00-08:00 end T2T1 rc=0 prime_wall_s=239.637873148 | T2T1: prime ok (info); coding vs A1 (info) 7/42; 25k vs C2 (info) 0/1; homes_threads {"homes_threads_steps":1497,"layers":59880,"serial_steps":0,"stopped_steps":0,"failed_steps":0,"wait_ms_per_step_main":2.726491644622578,"wait_ms_per_step_helper":58.21607101870407,"max_wait_ms_main":24.988563,"max_wait_ms_helper":210.146027,"lend_ms_per_step":0.28959941482965934}; PASS
+2026-12-05T22:03:00-08:00 begin S2 coding WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 check=
+2026-12-05T22:15:47-08:00 end S2 rc=0 prime_wall_s=215.539326948 | S2: prime ok; coding 42/42; 25k 7/7 waves; PASS
+2026-12-05T22:15:47-08:00 begin NT nsys WT=twohome DS4_IMAGE=ds4-flash-rs:two-home-threads-20261205 DS4_HOMES=2 DS4_HOMES_THREADS=1 check=--noA1 --homes-threads
+2026-12-05T22:28:17-08:00 end NT rc=0 prime_wall_s=240.569299770 | NT: prime ok (info); coding vs A1 (info) 7/42; homes_threads {"homes_threads_steps":1090,"layers":43600,"serial_steps":0,"stopped_steps":0,"failed_steps":0,"wait_ms_per_step_main":1.778028333027523,"wait_ms_per_step_helper":59.76016966055046,"max_wait_ms_main":16.658424,"max_wait_ms_helper":241.782275,"lend_ms_per_step":0.31661440458715595}; PASS
+2026-12-05T22:28:17-08:00 restoring production
+2026-12-05T22:28:17-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68b-20261205
