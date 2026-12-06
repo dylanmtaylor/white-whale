@@ -530,13 +530,15 @@ extern "C" int ds_hop_interleave_split(const float *home, const float *peer, flo
 // R4-9 stage 3 (`DS4_HOP_FUSION=tp`): the decode form of `ds_tp_project`
 // with both wires fused (docs/r4-9-hop-fusion-2026-12-06.md §2.1).
 //   owner legacy: push x (fp32, raw) into the peer's TP-input landing, publish;
-//   peer legacy:  poll; project its half reading the landing; the result goes
-//                 straight into the owner's TP-return landing (modes 3/4/7:
-//                 the last writer, `mx_sum` / fused `mx_project` /
+//   peer legacy:  poll; project its half reading the landing into its local
+//                 `out_peer` and push it into the owner's TP-return landing
+//                 (default, every mode); with `DS4_HOP_FUSION_TP_RETURN=direct`
+//                 modes 3/4/7 store the result straight into the owner's
+//                 landing (the last writer, `mx_sum` / fused `mx_project` /
 //                 `head_gemv`, is a plain store of the same value; `out_peer`
 //                 is just the P2P address) and a one-thread signal publishes;
-//                 mode 2 (cuBLAS + `round_bf16`, a read-modify-write) projects
-//                 into its local `out_peer` and pushes it instead;
+//                 mode 2 (cuBLAS + `round_bf16`, a read-modify-write) always
+//                 projects locally and pushes;
 //   owner legacy: its own half into `parts_home`; poll; `interleave` with the
 //                 peer half read from the landing.
 // Same input bytes, same kernels, launch shapes and reduction order on both
@@ -558,14 +560,20 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
     return int(cudaErrorInvalidValue);
   auto *x_landing = static_cast<float *>(ds_hop_landing(peer, TP_IN));
   auto *ret_landing = static_cast<float *>(ds_hop_landing(home, TP_RET));
-  // `DS4_HOP_FUSION_TP_RETURN=push`: always project into `out_peer` and push
-  // (if stage 0's store-signal-kernel mode shows a visibility problem with
-  // producer-kernel remote stores; the push publishes from its own CTAs).
-  static const bool push_only = [] {
+  // `DS4_HOP_FUSION_TP_RETURN` (default `push`): every mode projects into
+  // `out_peer` and pushes it; the push's own CTAs fence and publish, so the
+  // payload-before-flag order follows from the PTX memory model alone.
+  // `direct` (modes 3/4/7 only) stores the projection straight into the
+  // owner's landing and publishes from a separate one-thread signal kernel:
+  // that order rests on the producing kernel's peer stores being visible
+  // system-wide at the kernel boundary, which the PTX model does not state.
+  // Opt-in until stage 0's `store-signal-kernel` mode has shown it on this
+  // platform (review 2026-12-06).
+  static const bool direct_on = [] {
     const char *v = std::getenv("DS4_HOP_FUSION_TP_RETURN");
-    return v && std::string(v) == "push";
+    return v && std::string(v) == "direct";
   }();
-  const bool direct = !push_only && (mode == 3 || mode == 4 || mode == 7);
+  const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);
   auto enqueue = [&]() -> int {
     TRY(cudaSetDevice(home));
     {

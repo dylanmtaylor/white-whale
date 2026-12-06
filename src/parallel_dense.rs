@@ -877,8 +877,9 @@ mod tests {
 
     /// `DS4_HOP_FUSION=tp` identity on the hardware (R4-9 stage 3): the fused
     /// decode projection (`ds_tp_project_fused`: input push + peer poller,
-    /// the peer half stored straight into the owner's return landing for
-    /// modes 3/4/7 or pushed for mode 2, owner poller, `interleave_split`)
+    /// the peer half projected locally and pushed into the owner's return
+    /// landing, or with `DS4_HOP_FUSION_TP_RETURN=direct` stored straight
+    /// into it for modes 3/4/7; owner poller, `interleave_split`)
     /// produces exactly the bytes of the copy path (`ds_tp_project`), for
     /// modes 2/3/4/7, both owners, 1/8/48 rows, flag and event mode, with the
     /// landings poisoned and the peer held by a 20 ms spin so only the
@@ -888,6 +889,8 @@ mod tests {
     /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=... \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_hop_fusion_tp_wire_matches_copy -- --ignored --nocapture
+    /// (once more with `DS4_HOP_FUSION_TP_RETURN=direct` for the direct
+    /// return; the choice is read once per process).
     #[test]
     #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
     fn cuda_hop_fusion_tp_wire_matches_copy() -> Result<()> {

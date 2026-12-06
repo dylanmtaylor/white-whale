@@ -1909,14 +1909,31 @@ enum EngineDefect {
     PollBeforePush,
 }
 
+/// The fused TP return (`DS4_HOP_FUSION_TP_RETURN`): `Push` (default, every
+/// mode: the peer projects into its own buffer and pushes it) or `Direct`
+/// (modes 3/4/7 opt-in: the projection stores into the owner's landing, a
+/// one-thread signal kernel publishes; the model takes the kernel boundary
+/// as ordering those stores, which is what stage 0 has to show).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TpReturn {
+    Push,
+    Direct,
+}
+
 /// One decode step: `layers` layers, the first half owned by device 0 and the
 /// rest by device 1 (layers 0-19 / 20-39 in the engine). Per layer: TP
 /// `wq_b`, TP `wo_b`, then the MoE (staging, shared expert, peer experts,
 /// collect). `fused(layer)` says whether that layer's hops are fused (a
 /// per-call fallback otherwise: rows above the landing bound).
-fn engine_plan(layers: usize, seqs: &mut [u64; 8], fused: impl Fn(usize) -> bool, defect: EngineDefect) -> Vec<Op> {
+fn engine_plan(
+    layers: usize,
+    seqs: &mut [u64; 8],
+    fused: impl Fn(usize) -> bool,
+    defect: EngineDefect,
+    ret: TpReturn,
+) -> Vec<Op> {
     let mut ops = Vec::new();
-    let mut ev = |ops: &mut Vec<Op>, stream, ch, dst| ops.push(Op::Record { stream, ev: Ev { ch, dst } });
+    let ev = |ops: &mut Vec<Op>, stream, ch, dst| ops.push(Op::Record { stream, ev: Ev { ch, dst } });
     let words = 64;
     let out = |ch, seq, target| Some(Out { ch, seq, words, target, signal: Signal::None });
     let inp = |ch, seq| Some(In { ch, seq, words, wait: Wait::None });
@@ -1933,10 +1950,16 @@ fn engine_plan(layers: usize, seqs: &mut [u64; 8], fused: impl Fn(usize) -> bool
                 seqs[tin] += 1;
                 ops.push(Op::Push { stream: StreamId::Compute(o), ch: tin, seq: seqs[tin], words });
                 ops.push(Op::Poll { dev: p, ch: tin, seq: seqs[tin] });
-                // The peer's half stores straight into the owner's return landing.
-                ops.push(Op::Kernel { dev: p, input: inp(tin, seqs[tin]), output: out(tret, 0, Target::Remote), delay_ns: 0 });
                 seqs[tret] += 1;
-                ops.push(Op::Signal { dev: p, ch: tret, seq: seqs[tret] });
+                if ret == TpReturn::Direct {
+                    // The peer's half stores straight into the owner's return landing.
+                    ops.push(Op::Kernel { dev: p, input: inp(tin, seqs[tin]), output: out(tret, 0, Target::Remote), delay_ns: 0 });
+                    ops.push(Op::Signal { dev: p, ch: tret, seq: seqs[tret] });
+                } else {
+                    // The peer's half into its own `peer_parts`, then pushed.
+                    ops.push(Op::Kernel { dev: p, input: inp(tin, seqs[tin]), output: out(tret, 0, Target::Local), delay_ns: 0 });
+                    ops.push(Op::Push { stream: StreamId::Compute(p), ch: tret, seq: seqs[tret], words });
+                }
                 ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // own half
                 if defect != EngineDefect::NoReturnPoll {
                     ops.push(Op::Poll { dev: o, ch: tret, seq: seqs[tret] });
@@ -2003,20 +2026,22 @@ fn engine_plan(layers: usize, seqs: &mut [u64; 8], fused: impl Fn(usize) -> bool
 
 #[test]
 fn engine_protocol_is_race_and_deadlock_free_in_the_model() {
-    let mut seqs = [0u64; 8];
-    // All fused, all on the event path, and mixed (a per-call fallback every
-    // third layer), over two steps with continuing sequence numbers.
-    for pattern in [|_: usize| true, |_: usize| false, |l: usize| l % 3 != 1] {
-        for _ in 0..2 {
-            let ops = engine_plan(8, &mut seqs, pattern, EngineDefect::None);
-            let errors = check_plan(&ops);
-            assert!(errors.is_empty(), "{errors:#?}");
+    for ret in [TpReturn::Push, TpReturn::Direct] {
+        let mut seqs = [0u64; 8];
+        // All fused, all on the event path, and mixed (a per-call fallback
+        // every third layer), over two steps with continuing sequence numbers.
+        for pattern in [|_: usize| true, |_: usize| false, |l: usize| l % 3 != 1] {
+            for _ in 0..2 {
+                let ops = engine_plan(8, &mut seqs, pattern, EngineDefect::None, ret);
+                let errors = check_plan(&ops);
+                assert!(errors.is_empty(), "{ret:?}: {errors:#?}");
+            }
         }
-    }
-    // Fused hops numbered every channel of both links (TP twice per layer).
-    for l in 0..2 {
-        let (st, tin, tret, _) = engine_channels(l);
-        assert!(seqs[st] > 0 && seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{seqs:?}");
+        // Fused hops numbered every channel of both links (TP twice per layer).
+        for l in 0..2 {
+            let (st, tin, tret, _) = engine_channels(l);
+            assert!(seqs[st] > 0 && seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{seqs:?}");
+        }
     }
 }
 
@@ -2027,9 +2052,11 @@ fn the_model_catches_engine_protocol_defects() {
         (EngineDefect::NoReturnPoll, "Landing("),
         (EngineDefect::PollBeforePush, "enqueued later"),
     ] {
-        let mut seqs = [0u64; 8];
-        let errors = check_plan(&engine_plan(4, &mut seqs, |_| true, defect));
-        assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?}: {errors:#?}");
+        for ret in [TpReturn::Push, TpReturn::Direct] {
+            let mut seqs = [0u64; 8];
+            let errors = check_plan(&engine_plan(4, &mut seqs, |_| true, defect, ret));
+            assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?} {ret:?}: {errors:#?}");
+        }
     }
 }
 
