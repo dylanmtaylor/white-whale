@@ -265,6 +265,13 @@ fn channel_on(ch: Channel) -> bool {
     })
 }
 
+/// Whether `ch` is booted (cheap: no CUDA call, nothing counted). Callers
+/// test it before any other per-call work so the flag-unset path does
+/// exactly what it did before this change.
+pub(crate) fn channel_enabled(ch: Channel) -> bool {
+    channel_on(ch)
+}
+
 /// Decide (and count the fallbacks of) one target call of `ch` with `rows`
 /// rows. `None` when the channel is off (not a target: nothing counted).
 pub(crate) fn plan(ch: Channel, rows: usize) -> Option<Decision> {

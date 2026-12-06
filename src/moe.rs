@@ -6571,6 +6571,7 @@ fn forward<const E: usize, const K: usize>(
     // above the landing bound, a capture or a disabled process take the
     // event path (counted in `hop::plan`, which runs last).
     let fuse_staging = parallel
+        && crate::hop::channel_enabled(crate::hop::Channel::Staging)
         && !rt.target_prefill
         && !tp2
         && E == EXPERTS
