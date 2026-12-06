@@ -1313,6 +1313,10 @@ pub struct Runtime {
     /// a standalone matrix on the owner (pointer kept for the process).
     lower_rows: HashMap<String, usize>,
     contexts: HashMap<i32, *mut c_void>,
+    /// `DS4_HC_SIDE_STREAM=1`: a second dense context per device for the
+    /// hyper-connection projection on the side stream (its split-sum scratch
+    /// must not be shared with legacy-stream projections running meanwhile).
+    hc_contexts: HashMap<i32, *mut c_void>,
     /// `DS4_DECODE_GRAPH=1`: arena cursor of the segment being recorded or
     /// warmed (see `decode_graph`).
     pub(crate) graph_cursor: Option<crate::decode_graph::Cursor>,
@@ -1464,6 +1468,7 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
         };
@@ -2636,6 +2641,37 @@ impl Runtime {
         Ok(out)
     }
 }
+impl Runtime {
+    /// Create this device's side dense context (`DS4_HC_SIDE_STREAM`) on
+    /// first use, outside the side-stream section.
+    pub(crate) fn ensure_hc_context(&mut self) -> Result<()> {
+        if !self.hc_contexts.contains_key(&self.device) {
+            let mut ctx = ptr::null_mut();
+            checked(unsafe { ds_dense_create(self.device, &mut ctx) })?;
+            self.hc_contexts.insert(self.device, ctx);
+            checked(dev_set_device(self.device))?;
+        }
+        Ok(())
+    }
+
+    /// Run `f` with the side dense context as this device's context
+    /// (`DS4_HC_SIDE_STREAM`); the legacy context is restored on every exit.
+    pub(crate) fn with_hc_context<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let device = self.device;
+        let side = *self
+            .hc_contexts
+            .get(&device)
+            .context("hyper-connection side context not created")?;
+        let main = self
+            .contexts
+            .insert(device, side)
+            .context("missing dense context")?;
+        let result = f(self);
+        self.contexts.insert(device, main);
+        result
+    }
+}
+
 /// `DS4_HEAD_PARALLEL_PREFILL=1`: split prompt attention heads across both GPUs.
 pub(crate) fn head_parallel_prefill() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -3232,6 +3268,7 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
         }
@@ -3241,6 +3278,10 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         // Graphs reference dense scratch and the router read-back buffer.
         self.decode_graphs.release();
+        for (&device, ctx) in &self.hc_contexts {
+            crate::model::residual::hc_side_drain(device);
+            unsafe { ds_dense_destroy(*ctx) }
+        }
         for ctx in self.contexts.values() {
             unsafe { ds_dense_destroy(*ctx) }
         }

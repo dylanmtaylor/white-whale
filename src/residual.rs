@@ -50,6 +50,10 @@ extern "C" {
         base: *const f32,
         batch: c_int,
     ) -> c_int;
+    fn ds_hc_side_begin(device: c_int) -> c_int;
+    fn ds_hc_side_end(device: c_int) -> c_int;
+    fn ds_hc_side_join(device: c_int) -> c_int;
+    fn ds_hc_side_drain(device: c_int) -> c_int;
     fn ds_hc_final(
         device: c_int,
         h: *const f32,
@@ -352,6 +356,7 @@ pub(crate) fn prepare(
     mix: &mut Dev,
     batch: usize,
 ) -> Result<Dev> {
+    hc_join()?;
     let projection = projection(rt, stem, branch, h, batch)?;
     let b16 = is_b16(h, batch);
     ensure!(
@@ -399,6 +404,166 @@ pub(crate) fn prepare(
     Ok(input)
 }
 
+/// `DS4_HC_SIDE_STREAM`: `Some(on)` for unset, empty, `0` or `1`; `None`
+/// (a startup error at the first fused decode boundary) for anything else.
+fn parse_hc_side(value: Option<&str>) -> Option<bool> {
+    match value {
+        None | Some("" | "0") => Some(false),
+        Some("1") => Some(true),
+        Some(_) => None,
+    }
+}
+
+/// `DS4_HC_SIDE_STREAM=1` (decode only, default off): at a fused residual
+/// boundary the hyper-connection projection of the new streams and the
+/// deferred mix update run on a per-device side stream, overlapped with the
+/// next branch, instead of between `expand_prepare` and the next branch on
+/// the legacy stream. Only the next residual op reads `mix` or writes `h`,
+/// and it joins first. Same kernels and inputs: bit-identical.
+/// docs/c1-levers-2026-12-06.md (lever 2).
+pub(crate) fn hc_side_stream() -> Result<bool> {
+    static VALUE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    match *VALUE.get_or_init(|| {
+        let value = parse_hc_side(std::env::var("DS4_HC_SIDE_STREAM").ok().as_deref());
+        if value == Some(true) {
+            eprintln!(
+                "fused residual boundaries: hyper-connection projection and mix update on a side stream (DS4_HC_SIDE_STREAM=1)"
+            );
+        }
+        value
+    }) {
+        Some(on) => Ok(on),
+        None => bail!("DS4_HC_SIDE_STREAM must be 0 or 1"),
+    }
+}
+
+/// Where the side stream may be used: decode steps (no prompt chunk) with
+/// FP32 streams, no decode graph mode (its segments record `expand_prepare`
+/// into a graph and adopt `h`/`mix`), not while recording or warming a graph.
+fn hc_side_eligible(target_prefill: bool, b16: bool, graph_mode: u8, capturing: bool, graph_cursor: bool) -> bool {
+    !target_prefill && !b16 && graph_mode == 0 && !capturing && !graph_cursor
+}
+
+/// A side-stream tail not yet joined: the projection output and `h_inv` it
+/// reads stay alive until the legacy stream has waited for it (arena v2
+/// slices are free at drop; see `DS4_HC_SIDE_STREAM` in decode_arena_v2.rs).
+struct HcPending {
+    device: i32,
+    keep: Vec<Dev>,
+}
+
+thread_local! {
+    static HC_PENDING: std::cell::RefCell<Option<HcPending>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Join a pending side-stream tail (no CUDA call when none is pending, so
+/// with `DS4_HC_SIDE_STREAM` off this is a no-op). Every op that reads `mix`
+/// or writes `h` after a fused boundary calls it first: the residual entry
+/// points below, the Engram apply and the layer-20 move in `forward_layers`,
+/// and `HcJoinGuard` on every exit.
+pub(crate) fn hc_join() -> Result<()> {
+    let Some(pending) = HC_PENDING.with(|p| p.borrow_mut().take()) else {
+        return Ok(());
+    };
+    let code = unsafe { ds_hc_side_join(pending.device) };
+    if code != 0 {
+        // Neither waited for nor drained: the side stream may still use
+        // the buffers, so they must never be handed out again.
+        std::mem::forget(pending.keep);
+        return checked(code, "join the hyper-connection side stream");
+    }
+    drop(pending.keep);
+    Ok(())
+}
+
+/// Joins a pending side-stream tail when dropped (declare after `h` and
+/// `mix` so it drops first, on success and on every error path).
+pub(crate) struct HcJoinGuard;
+
+impl Drop for HcJoinGuard {
+    fn drop(&mut self) {
+        if let Err(error) = hc_join() {
+            eprintln!("hyper-connection side stream: {error:#}");
+        }
+    }
+}
+
+/// Before the side stream's dense context goes away: wait for the stream on
+/// the host, then release any buffers still held for it.
+pub(crate) fn hc_side_drain(device: i32) {
+    let code = unsafe { ds_hc_side_drain(device) };
+    let pending = HC_PENDING.with(|p| p.borrow_mut().take());
+    match (code, pending) {
+        (0, pending) => drop(pending),
+        (_, Some(pending)) => std::mem::forget(pending.keep),
+        (_, None) => {}
+    }
+}
+
+/// The side-stream half of `expand_prepare`: projection (on the runtime's
+/// side dense context: its split-sum scratch is private to that stream) and
+/// mix update, between `ds_hc_side_begin` and `ds_hc_side_end`.
+#[allow(clippy::too_many_arguments)]
+fn hc_tail_on_side(
+    rt: &mut Runtime,
+    stem: &str,
+    branch: &str,
+    h: &Dev,
+    mix: &mut Dev,
+    h_inv: Dev,
+    batch: usize,
+) -> Result<()> {
+    let device = rt.device;
+    // Persistent vectors first (a first use uploads synchronously).
+    let scale = rt.vector_ptr(&format!("{stem}.hc_{branch}_scale"), 3)?;
+    let base = rt.vector_ptr(&format!("{stem}.hc_{branch}_base"), CONTROLS)?;
+    rt.ensure_hc_context()?;
+    checked(unsafe { ds_hc_side_begin(device) }, "begin the hyper-connection side stream")?;
+    let work = (|| -> Result<Dev> {
+        let projection = rt.with_hc_context(|rt| projection(rt, stem, branch, h, batch))?;
+        ensure!(
+            projection.len() == batch * CONTROLS,
+            "invalid hyper-connection projection at {stem}.{branch}"
+        );
+        checked(
+            unsafe {
+                ds_hc_mix_update(
+                    device,
+                    mix.as_mut_ptr(),
+                    projection.as_ptr(),
+                    h_inv.as_ptr(),
+                    scale,
+                    base,
+                    batch.try_into()?,
+                )
+            },
+            "update residual mix",
+        )?;
+        Ok(projection)
+    })();
+    let end = unsafe { ds_hc_side_end(device) };
+    match (work, end) {
+        (Ok(projection), 0) => {
+            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep: vec![projection, h_inv] }));
+            Ok(())
+        }
+        (Err(error), 0) => {
+            // Recorded: order it before anything later, then let go. (A
+            // projection buffer dropped inside the closure is only reused by
+            // legacy-stream work issued after this join.)
+            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep: vec![h_inv] }));
+            hc_join()?;
+            Err(error)
+        }
+        (work, code) => {
+            // `done` was not recorded and the side stream was drained.
+            drop(work);
+            drop(h_inv);
+            checked(code, "end the hyper-connection side stream")
+        }
+    }
+}
+
 /// `DS4_FUSE_RESIDUAL=1`: one kernel expands a branch output into the streams
 /// and prepares the next branch's input (same arithmetic, one pass over h).
 pub(crate) fn fuse_residual() -> bool {
@@ -418,6 +583,7 @@ pub(crate) fn expand_prepare(
     mix: &mut Dev,
     batch: usize,
 ) -> Result<Dev> {
+    hc_join()?;
     let b16 = is_b16(h, batch);
     // A half-length `y` is a BF16 branch output (`DS4_Y_BF16`, BF16 streams only).
     let y16 = b16 && y.len() == (batch * DIM).div_ceil(2);
@@ -461,6 +627,18 @@ pub(crate) fn expand_prepare(
         },
         "expand residual branch and prepare the next",
     )?;
+    if hc_side_stream()?
+        && hc_side_eligible(
+            rt.target_prefill,
+            b16,
+            crate::decode_graph::mode(),
+            crate::decode_graph::capturing(),
+            rt.graph_cursor.is_some(),
+        )
+    {
+        hc_tail_on_side(rt, stem, branch, h, mix, h_inv, batch)?;
+        return Ok(input);
+    }
     let projection = projection(rt, stem, branch, h, batch)?;
     ensure!(
         projection.len() == batch * CONTROLS,
@@ -486,6 +664,7 @@ pub(crate) fn expand_prepare(
 }
 
 pub(crate) fn expand(rt: &Runtime, h: &mut Dev, x: &Dev, mix: &Dev, batch: usize) -> Result<()> {
+    hc_join()?;
     let b16 = is_b16(h, batch);
     ensure!(
         (h.len() == batch * 4 * DIM || b16) && x.len() == batch * DIM && mix.len() == batch * CONTROLS,
@@ -524,6 +703,7 @@ pub(crate) fn readout(
     start: usize,
     rows: usize,
 ) -> Result<Dev> {
+    hc_join()?;
     let total = mix.len() / CONTROLS;
     let b16 = is_b16(h, total);
     ensure!(
@@ -793,5 +973,197 @@ mod tests {
             assert_eq!(rt.to_host(&features)?, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn hc_side_parses_only_zero_and_one() {
+        assert_eq!(parse_hc_side(None), Some(false));
+        assert_eq!(parse_hc_side(Some("")), Some(false));
+        assert_eq!(parse_hc_side(Some("0")), Some(false));
+        assert_eq!(parse_hc_side(Some("1")), Some(true));
+        for bad in ["2", "yes", "true", " 1", "on"] {
+            assert_eq!(parse_hc_side(Some(bad)), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn hc_side_only_on_plain_fp32_decode_boundaries() {
+        // (target_prefill, b16, graph mode, capturing, graph cursor)
+        assert!(hc_side_eligible(false, false, 0, false, false));
+        assert!(!hc_side_eligible(true, false, 0, false, false), "prompt chunks keep the legacy order");
+        assert!(!hc_side_eligible(false, true, 0, false, false), "BF16 streams use the custom projection");
+        for mode in [1, 2] {
+            assert!(!hc_side_eligible(false, false, mode, false, false), "decode graph mode {mode}");
+        }
+        assert!(!hc_side_eligible(false, false, 0, true, false), "graph recording");
+        assert!(!hc_side_eligible(false, false, 0, false, true), "graph segment warm-up");
+    }
+
+    #[test]
+    fn hc_join_without_a_pending_tail_issues_nothing() {
+        // No pending tail: returns before any CUDA call (the default path
+        // with DS4_HC_SIDE_STREAM unset never has one), so this runs without a
+        // device and repeatedly.
+        assert!(HC_PENDING.with(|p| p.borrow().is_none()));
+        hc_join().unwrap();
+        hc_join().unwrap();
+        drop(HcJoinGuard);
+        assert!(HC_PENDING.with(|p| p.borrow().is_none()));
+    }
+
+    /// `DS4_HC_SIDE_STREAM=1` identity on the hardware (model-free, one GPU):
+    /// several fused boundaries back to back, each `expand_prepare` on the
+    /// legacy stream, then the hyper-connection projection (stable_dot +
+    /// split sum, mode 5 like the decode `hc_*_fn`) and the mix update either
+    /// on the legacy stream with the legacy dense context, or on the side
+    /// stream with a second context, joined before the next boundary. The
+    /// next-branch inputs, the streams and the mix must match bit for bit.
+    ///
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_hc_side_stream_matches_legacy -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires an RTX PRO 6000"]
+    fn cuda_hc_side_stream_matches_legacy() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaSetDevice(device: i32) -> i32;
+            fn cudaDeviceSynchronize() -> i32;
+            fn ds_dense_create(device: i32, out: *mut *mut c_void) -> i32;
+            fn ds_dense_destroy(ctx: *mut c_void);
+            fn ds_upload(dev: i32, out: *mut *mut c_void, src: *const c_void, scales: *const c_void,
+                         rows: i32, cols: i32, mode: i32) -> i32;
+            fn ds_project(ctx: *mut c_void, w: *const c_void, x: *const f32, y: *mut f32, rows: i32,
+                          cols: i32, batch: i32, groups: i32, mode: i32, round_output: i32, prefill: i32,
+                          mx_tiles: i32, full_rows: i32) -> i32;
+            fn ds_hc_side_pending(device: i32) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        let device = 0;
+        let (batch, boundaries) = (10usize, 6usize);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 24) as f32 // [0, 1)
+        };
+        let h0: Vec<f32> = (0..batch * 4 * DIM).map(|_| bf(next() * 2. - 1.)).collect();
+        let ys: Vec<Vec<f32>> = (0..boundaries)
+            .map(|_| (0..batch * DIM).map(|_| bf(next() * 0.5 - 0.25)).collect())
+            .collect();
+        let mix0: Vec<f32> = (0..batch * CONTROLS).map(|_| 0.05 + next() * 0.4).collect();
+        let norm: Vec<f32> = (0..DIM).map(|_| 0.5 + next()).collect();
+        let w: Vec<f32> = (0..CONTROLS * 4 * DIM).map(|_| (next() - 0.5) * 0.02).collect();
+        let scale: Vec<f32> = (0..3).map(|_| 0.5 + next()).collect();
+        let base: Vec<f32> = (0..CONTROLS).map(|_| next() - 0.5).collect();
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut contexts: Vec<*mut c_void> = Vec::new();
+        let mut weights = std::ptr::null_mut();
+        let result = (|| -> Result<()> {
+            checked(unsafe { cudaSetDevice(device) }, "set device")?;
+            let mut alloc = |floats: usize| -> Result<*mut f32> {
+                let mut p = std::ptr::null_mut();
+                checked(unsafe { cudaMalloc(&mut p, floats * 4) }, "cudaMalloc")?;
+                owned.push(p);
+                Ok(p.cast())
+            };
+            let up = |dst: *mut f32, src: &[f32]| {
+                checked(unsafe { cudaMemcpy(dst.cast(), src.as_ptr().cast(), src.len() * 4, H2D) }, "upload")
+            };
+            let down = |src: *const f32, n: usize| -> Result<Vec<u32>> {
+                let mut v = vec![0u32; n];
+                checked(unsafe { cudaMemcpy(v.as_mut_ptr().cast(), src.cast(), n * 4, D2H) }, "download")?;
+                Ok(v)
+            };
+            let (h, mix, y, normd, scaled, based) = (
+                alloc(h0.len())?,
+                alloc(mix0.len())?,
+                alloc(batch * DIM)?,
+                alloc(DIM)?,
+                alloc(3)?,
+                alloc(CONTROLS)?,
+            );
+            up(normd, &norm)?;
+            up(scaled, &scale)?;
+            up(based, &base)?;
+            checked(
+                unsafe { ds_upload(device, &mut weights, w.as_ptr().cast(), std::ptr::null(), CONTROLS as i32, (4 * DIM) as i32, 5) },
+                "upload projection",
+            )?;
+            for _ in 0..2 {
+                let mut ctx = std::ptr::null_mut();
+                checked(unsafe { ds_dense_create(device, &mut ctx) }, "dense context")?;
+                contexts.push(ctx);
+            }
+            let mut runs: Vec<(Vec<Vec<u32>>, Vec<u32>, Vec<u32>)> = Vec::new();
+            for side in [false, true, false, true] {
+                up(h, &h0)?;
+                up(mix, &mix0)?;
+                let mut inputs = Vec::new();
+                for (k, yk) in ys.iter().enumerate() {
+                    hc_join()?;
+                    up(y, yk)?;
+                    let out = alloc(batch * DIM)?;
+                    let h_inv = alloc(batch)?;
+                    let projection = alloc(batch * CONTROLS)?;
+                    checked(
+                        unsafe { ds_hc_expand_prepare(device, h, y, mix, normd, out, h_inv, batch as i32, 1) },
+                        "expand_prepare",
+                    )?;
+                    if side {
+                        checked(unsafe { ds_hc_side_begin(device) }, "begin")?;
+                        assert_eq!(unsafe { ds_hc_side_begin(device) }, 1, "nested begin refused");
+                    }
+                    let ctx = contexts[usize::from(side)];
+                    checked(
+                        unsafe {
+                            ds_project(ctx, weights, h, projection, CONTROLS as i32, (4 * DIM) as i32,
+                                       batch as i32, 1, 5, 0, 0, 0, CONTROLS as i32)
+                        },
+                        "projection",
+                    )?;
+                    checked(
+                        unsafe { ds_hc_mix_update(device, mix, projection, h_inv, scaled, based, batch as i32) },
+                        "mix update",
+                    )?;
+                    if side {
+                        checked(unsafe { ds_hc_side_end(device) }, "end")?;
+                        assert_eq!(unsafe { ds_hc_side_pending(device) }, 1);
+                        assert_eq!(unsafe { ds_hc_side_begin(device) }, 1, "begin before the join refused");
+                        // The tail's buffers are owned by the test, so the
+                        // pending record only has to join.
+                        HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep: Vec::new() }));
+                    }
+                    let _ = k;
+                    inputs.push(out);
+                }
+                hc_join()?;
+                assert_eq!(unsafe { ds_hc_side_pending(device) }, 0);
+                checked(unsafe { cudaDeviceSynchronize() }, "synchronize")?;
+                let inputs = inputs.into_iter().map(|p| down(p, batch * DIM)).collect::<Result<Vec<_>>>()?;
+                runs.push((inputs, down(h, h0.len())?, down(mix, mix0.len())?));
+            }
+            for (i, run) in runs.iter().enumerate().skip(1) {
+                assert!(run.0 == runs[0].0, "run {i}: next-branch inputs differ");
+                assert!(run.1 == runs[0].1, "run {i}: streams differ");
+                assert!(run.2 == runs[0].2, "run {i}: mix differs");
+            }
+            Ok(())
+        })();
+        for ctx in contexts {
+            hc_side_drain(device);
+            unsafe { ds_dense_destroy(ctx) };
+        }
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        if !weights.is_null() {
+            unsafe { cudaFree(weights) };
+        }
+        result
     }
 }
