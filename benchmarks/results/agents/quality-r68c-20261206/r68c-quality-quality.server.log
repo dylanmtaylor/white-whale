@@ -1,0 +1,963 @@
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+cold plan: 4900 experts (60.8 GiB) pinned in 24 s from /plans/cold-local.json
+hot set: 10460 experts loaded and pinned in 40 s; device 0: 5219 pinned (64.7 GiB), device 1: 5241 pinned (65.0 GiB)
+embedding table pinned: 1.23 GiB in 0.3 s
+Opened checkpoint in 66.47s
+prefill tokens=24776 reused=0 seconds=3.176
+decode arena v2: device=0 step_high_water_bytes=44726016 step_live_peak_bytes=44718592 limit_bytes=134217728
+decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728
+warm-up decode: 1 session at 24776 tokens, 21 tokens in 14 steps, 0.87 s
+speculative source=learned rounds=11 proposed=6 accepted=6
+speculative source=lookup rounds=3 proposed=208 accepted=0
+prefill tokens=2304 reused=0 seconds=0.463
+prefill tokens=2304 reused=0 seconds=0.897
+prefill tokens=2304 reused=0 seconds=1.327
+prefill tokens=2304 reused=0 seconds=1.760
+prefill tokens=2304 reused=0 seconds=2.192
+prefill tokens=2304 reused=0 seconds=2.617
+decode arena v2: device=0 step_high_water_bytes=88860416 step_live_peak_bytes=88846592 limit_bytes=134217728
+decode arena v2: device=1 step_high_water_bytes=100595200 step_live_peak_bytes=100595200 limit_bytes=134217728
+decode arena v2: device=1 step_high_water_bytes=106733568 step_live_peak_bytes=106569984 limit_bytes=134217728
+speculative source=learned rounds=9 proposed=6 accepted=6
+speculative source=lookup rounds=1 proposed=16 accepted=0
+speculative source=learned rounds=10 proposed=6 accepted=6
+speculative source=lookup rounds=1 proposed=16 accepted=0
+speculative source=learned rounds=11 proposed=5 accepted=5
+speculative source=lookup rounds=1 proposed=16 accepted=0
+speculative source=learned rounds=2 proposed=0 accepted=0
+speculative source=lookup rounds=1 proposed=16 accepted=0
+speculative source=learned rounds=6 proposed=2 accepted=1
+speculative source=lookup rounds=1 proposed=8 accepted=0
+speculative source=learned rounds=6 proposed=3 accepted=2
+speculative source=lookup rounds=1 proposed=8 accepted=0
+warm-up decode: 6 sessions (4 long) at 2304 tokens, up to 6 per step, 78 tokens in 13 steps, 3.27 s
+warm-up: 24776 tokens in 7.4 s, 13.6 GiB of idle transients released
+serving DeepSeek V4.1 Flash on 0.0.0.0:8001
+prefill tokens=48 reused=0 seconds=0.144
+prefill tokens=56 reused=0 seconds=0.115
+prefill tokens=86 reused=0 seconds=0.456
+prefill tokens=71 reused=0 seconds=0.487
+speculative source=learned rounds=16 proposed=77 accepted=49
+prefill tokens=129 reused=0 seconds=0.311
+speculative source=learned rounds=24 proposed=108 accepted=72
+prefill tokens=76 reused=0 seconds=0.193
+speculative source=learned rounds=42 proposed=199 accepted=114
+prefill tokens=63 reused=0 seconds=0.102
+speculative source=learned rounds=52 proposed=230 accepted=160
+prefill tokens=87 reused=0 seconds=0.229
+speculative source=learned rounds=38 proposed=148 accepted=111
+prefill tokens=123 reused=0 seconds=0.256
+speculative source=learned rounds=22 proposed=116 accepted=91
+prefill tokens=78 reused=0 seconds=0.169
+speculative source=learned rounds=64 proposed=240 accepted=159
+prefill tokens=80 reused=0 seconds=0.201
+speculative source=learned rounds=44 proposed=249 accepted=154
+prefill tokens=84 reused=0 seconds=0.184
+speculative source=learned rounds=63 proposed=255 accepted=174
+speculative source=learned rounds=28 proposed=133 accepted=101
+prefill tokens=80 reused=0 seconds=0.280
+prefill tokens=89 reused=0 seconds=0.336
+speculative source=learned rounds=72 proposed=281 accepted=194
+prefill tokens=71 reused=0 seconds=0.185
+speculative source=learned rounds=27 proposed=160 accepted=133
+prefill tokens=112 reused=0 seconds=0.242
+speculative source=learned rounds=38 proposed=192 accepted=143
+prefill tokens=71 reused=0 seconds=0.164
+speculative source=learned rounds=41 proposed=179 accepted=120
+prefill tokens=75 reused=0 seconds=0.172
+speculative source=learned rounds=96 proposed=336 accepted=210
+prefill tokens=50 reused=0 seconds=0.079
+speculative source=learned rounds=97 proposed=441 accepted=338
+speculative source=lookup rounds=1 proposed=24 accepted=2
+prefill tokens=86 reused=0 seconds=0.176
+speculative source=learned rounds=44 proposed=219 accepted=139
+prefill tokens=82 reused=0 seconds=0.178
+speculative source=learned rounds=77 proposed=302 accepted=200
+prefill tokens=66 reused=0 seconds=0.161
+speculative source=learned rounds=31 proposed=157 accepted=109
+prefill tokens=77 reused=0 seconds=0.170
+speculative source=learned rounds=24 proposed=101 accepted=65
+prefill tokens=58 reused=0 seconds=0.088
+speculative source=learned rounds=26 proposed=158 accepted=104
+speculative source=learned rounds=58 proposed=268 accepted=183
+prefill tokens=59 reused=0 seconds=0.089
+prefill tokens=85 reused=0 seconds=0.161
+speculative source=learned rounds=63 proposed=298 accepted=206
+prefill tokens=86 reused=0 seconds=0.184
+speculative source=learned rounds=31 proposed=155 accepted=78
+prefill tokens=78 reused=0 seconds=0.170
+speculative source=learned rounds=31 proposed=142 accepted=84
+prefill tokens=69 reused=0 seconds=0.155
+speculative source=learned rounds=38 proposed=179 accepted=134
+prefill tokens=90 reused=0 seconds=0.199
+speculative source=learned rounds=36 proposed=213 accepted=170
+prefill tokens=57 reused=0 seconds=0.086
+speculative source=learned rounds=24 proposed=129 accepted=91
+prefill tokens=82 reused=0 seconds=0.192
+speculative source=learned rounds=36 proposed=180 accepted=114
+prefill tokens=62 reused=0 seconds=0.090
+speculative source=learned rounds=40 proposed=203 accepted=127
+prefill tokens=50 reused=0 seconds=0.084
+speculative source=learned rounds=23 proposed=115 accepted=80
+prefill tokens=62 reused=0 seconds=0.089
+speculative source=learned rounds=35 proposed=177 accepted=119
+prefill tokens=71 reused=0 seconds=0.161
+speculative source=learned rounds=38 proposed=199 accepted=149
+prefill tokens=64 reused=0 seconds=0.088
+speculative source=learned rounds=25 proposed=131 accepted=107
+prefill tokens=82 reused=0 seconds=0.176
+speculative source=learned rounds=35 proposed=187 accepted=146
+speculative source=learned rounds=27 proposed=163 accepted=88
+prefill tokens=65 reused=0 seconds=0.148
+prefill tokens=95 reused=0 seconds=0.195
+speculative source=learned rounds=30 proposed=143 accepted=96
+prefill tokens=69 reused=0 seconds=0.162
+speculative source=learned rounds=40 proposed=200 accepted=122
+prefill tokens=148 reused=0 seconds=0.350
+speculative source=learned rounds=78 proposed=321 accepted=219
+prefill tokens=103 reused=0 seconds=0.210
+speculative source=learned rounds=78 proposed=356 accepted=256
+prefill tokens=75 reused=0 seconds=0.176
+speculative source=learned rounds=87 proposed=366 accepted=271
+speculative source=learned rounds=22 proposed=97 accepted=70
+prefill tokens=94 reused=0 seconds=0.289
+prefill tokens=114 reused=0 seconds=0.367
+speculative source=learned rounds=76 proposed=277 accepted=171
+prefill tokens=112 reused=0 seconds=0.223
+speculative source=learned rounds=41 proposed=179 accepted=134
+prefill tokens=68 reused=0 seconds=0.149
+speculative source=learned rounds=43 proposed=187 accepted=132
+prefill tokens=59 reused=0 seconds=0.089
+speculative source=learned rounds=54 proposed=257 accepted=182
+prefill tokens=64 reused=0 seconds=0.094
+speculative source=learned rounds=29 proposed=143 accepted=88
+prefill tokens=57 reused=0 seconds=0.087
+speculative source=learned rounds=53 proposed=256 accepted=178
+prefill tokens=70 reused=0 seconds=0.165
+speculative source=learned rounds=61 proposed=216 accepted=159
+speculative source=learned rounds=27 proposed=145 accepted=92
+prefill tokens=82 reused=0 seconds=0.179
+prefill tokens=119 reused=0 seconds=0.256
+speculative source=learned rounds=32 proposed=160 accepted=102
+speculative source=learned rounds=28 proposed=122 accepted=86
+prefill tokens=103 reused=0 seconds=0.240
+prefill tokens=71 reused=0 seconds=0.159
+speculative source=learned rounds=20 proposed=108 accepted=69
+prefill tokens=66 reused=0 seconds=0.156
+speculative source=learned rounds=53 proposed=251 accepted=184
+speculative source=learned rounds=53 proposed=266 accepted=170
+prefill tokens=94 reused=0 seconds=0.197
+prefill tokens=101 reused=0 seconds=0.260
+speculative source=learned rounds=35 proposed=154 accepted=99
+prefill tokens=53 reused=0 seconds=0.089
+speculative source=learned rounds=19 proposed=92 accepted=67
+prefill tokens=58 reused=0 seconds=0.086
+speculative source=learned rounds=20 proposed=101 accepted=65
+prefill tokens=79 reused=0 seconds=0.168
+speculative source=learned rounds=34 proposed=163 accepted=114
+prefill tokens=85 reused=0 seconds=0.173
+speculative source=learned rounds=37 proposed=170 accepted=125
+prefill tokens=88 reused=0 seconds=0.187
+speculative source=learned rounds=56 proposed=253 accepted=162
+speculative source=learned rounds=27 proposed=137 accepted=92
+prefill tokens=112 reused=0 seconds=0.213
+prefill tokens=69 reused=0 seconds=0.230
+speculative source=learned rounds=28 proposed=133 accepted=108
+prefill tokens=80 reused=0 seconds=0.189
+speculative source=learned rounds=50 proposed=209 accepted=108
+prefill tokens=73 reused=0 seconds=0.174
+speculative source=learned rounds=60 proposed=281 accepted=174
+prefill tokens=58 reused=0 seconds=0.090
+speculative source=learned rounds=82 proposed=307 accepted=193
+prefill tokens=72 reused=0 seconds=0.154
+speculative source=learned rounds=37 proposed=205 accepted=134
+prefill tokens=73 reused=0 seconds=0.161
+speculative source=learned rounds=27 proposed=145 accepted=107
+speculative source=learned rounds=21 proposed=105 accepted=71
+prefill tokens=71 reused=0 seconds=0.247
+prefill tokens=65 reused=0 seconds=0.272
+speculative source=learned rounds=30 proposed=144 accepted=88
+prefill tokens=66 reused=0 seconds=0.146
+speculative source=learned rounds=19 proposed=105 accepted=59
+prefill tokens=143 reused=0 seconds=0.317
+speculative source=learned rounds=28 proposed=152 accepted=97
+prefill tokens=87 reused=0 seconds=0.195
+speculative source=learned rounds=53 proposed=239 accepted=139
+prefill tokens=104 reused=0 seconds=0.202
+speculative source=learned rounds=31 proposed=167 accepted=124
+speculative source=learned rounds=40 proposed=181 accepted=102
+prefill tokens=65 reused=0 seconds=0.138
+prefill tokens=63 reused=0 seconds=0.113
+speculative source=learned rounds=50 proposed=228 accepted=140
+prefill tokens=67 reused=0 seconds=0.163
+speculative source=learned rounds=30 proposed=151 accepted=110
+prefill tokens=56 reused=0 seconds=0.080
+speculative source=learned rounds=48 proposed=231 accepted=155
+prefill tokens=77 reused=0 seconds=0.158
+speculative source=learned rounds=23 proposed=112 accepted=54
+prefill tokens=50 reused=0 seconds=0.076
+speculative source=learned rounds=23 proposed=134 accepted=102
+prefill tokens=53 reused=0 seconds=0.082
+speculative source=learned rounds=37 proposed=176 accepted=131
+prefill tokens=45 reused=0 seconds=0.071
+speculative source=learned rounds=71 proposed=317 accepted=215
+prefill tokens=103 reused=0 seconds=0.215
+speculative source=learned rounds=27 proposed=138 accepted=90
+speculative source=learned rounds=17 proposed=85 accepted=60
+prefill tokens=110 reused=0 seconds=0.228
+prefill tokens=98 reused=0 seconds=0.205
+speculative source=learned rounds=24 proposed=136 accepted=99
+prefill tokens=58 reused=0 seconds=0.092
+speculative source=learned rounds=36 proposed=154 accepted=102
+prefill tokens=70 reused=0 seconds=0.156
+speculative source=learned rounds=25 proposed=113 accepted=81
+prefill tokens=106 reused=0 seconds=0.195
+speculative source=learned rounds=55 proposed=204 accepted=159
+speculative source=lookup rounds=2 proposed=26 accepted=10
+prefill tokens=58 reused=0 seconds=0.077
+speculative source=learned rounds=19 proposed=113 accepted=89
+prefill tokens=72 reused=0 seconds=0.150
+speculative source=learned rounds=31 proposed=160 accepted=104
+prefill tokens=96 reused=0 seconds=0.203
+speculative source=learned rounds=66 proposed=254 accepted=164
+speculative source=learned rounds=110 proposed=398 accepted=296
+prefill tokens=72 reused=0 seconds=0.164
+prefill tokens=62 reused=0 seconds=0.092
+speculative source=learned rounds=25 proposed=120 accepted=78
+prefill tokens=54 reused=0 seconds=0.080
+speculative source=learned rounds=21 proposed=96 accepted=60
+prefill tokens=75 reused=0 seconds=0.166
+speculative source=learned rounds=35 proposed=173 accepted=117
+prefill tokens=114 reused=0 seconds=0.220
+speculative source=learned rounds=41 proposed=222 accepted=171
+prefill tokens=101 reused=0 seconds=0.218
+speculative source=learned rounds=79 proposed=337 accepted=241
+prefill tokens=114 reused=0 seconds=0.241
+speculative source=learned rounds=43 proposed=188 accepted=95
+speculative source=learned rounds=38 proposed=172 accepted=126
+prefill tokens=98 reused=0 seconds=0.200
+prefill tokens=87 reused=0 seconds=0.176
+speculative source=learned rounds=57 proposed=229 accepted=157
+prefill tokens=84 reused=0 seconds=0.193
+speculative source=learned rounds=34 proposed=169 accepted=107
+prefill tokens=68 reused=0 seconds=0.162
+speculative source=learned rounds=26 proposed=107 accepted=73
+prefill tokens=52 reused=0 seconds=0.077
+speculative source=learned rounds=52 proposed=249 accepted=194
+prefill tokens=66 reused=0 seconds=0.168
+speculative source=learned rounds=43 proposed=159 accepted=118
+prefill tokens=134 reused=0 seconds=0.312
+speculative source=learned rounds=14 proposed=72 accepted=59
+prefill tokens=99 reused=0 seconds=0.201
+speculative source=learned rounds=40 proposed=208 accepted=139
+prefill tokens=80 reused=0 seconds=0.177
+speculative source=learned rounds=39 proposed=188 accepted=151
+prefill tokens=105 reused=0 seconds=0.212
+speculative source=learned rounds=55 proposed=266 accepted=197
+prefill tokens=90 reused=0 seconds=0.200
+speculative source=learned rounds=30 proposed=157 accepted=105
+speculative source=learned rounds=56 proposed=256 accepted=187
+prefill tokens=84 reused=0 seconds=0.198
+prefill tokens=51 reused=0 seconds=0.076
+speculative source=learned rounds=50 proposed=211 accepted=149
+speculative source=learned rounds=21 proposed=97 accepted=69
+speculative source=learned rounds=22 proposed=100 accepted=62
+prefill tokens=103 reused=0 seconds=0.312
+prefill tokens=110 reused=0 seconds=0.389
+prefill tokens=71 reused=0 seconds=0.155
+speculative source=learned rounds=68 proposed=281 accepted=170
+prefill tokens=51 reused=0 seconds=0.074
+speculative source=learned rounds=43 proposed=189 accepted=135
+prefill tokens=94 reused=0 seconds=0.212
+speculative source=learned rounds=17 proposed=84 accepted=65
+speculative source=learned rounds=56 proposed=272 accepted=190
+speculative source=lookup rounds=1 proposed=16 accepted=9
+prefill tokens=100 reused=0 seconds=0.201
+prefill tokens=61 reused=0 seconds=0.159
+speculative source=learned rounds=70 proposed=349 accepted=279
+prefill tokens=75 reused=0 seconds=0.189
+speculative source=learned rounds=32 proposed=172 accepted=112
+prefill tokens=83 reused=0 seconds=0.175
+speculative source=learned rounds=30 proposed=118 accepted=81
+prefill tokens=58 reused=0 seconds=0.080
+speculative source=learned rounds=34 proposed=200 accepted=128
+prefill tokens=90 reused=0 seconds=0.203
+speculative source=learned rounds=32 proposed=181 accepted=124
+prefill tokens=137 reused=0 seconds=0.334
+speculative source=learned rounds=53 proposed=260 accepted=177
+prefill tokens=70 reused=0 seconds=0.158
+speculative source=learned rounds=17 proposed=89 accepted=65
+prefill tokens=55 reused=0 seconds=0.095
+speculative source=learned rounds=43 proposed=186 accepted=119
+speculative source=learned rounds=59 proposed=242 accepted=181
+prefill tokens=78 reused=0 seconds=0.276
+prefill tokens=102 reused=0 seconds=0.337
+speculative source=learned rounds=17 proposed=90 accepted=51
+prefill tokens=74 reused=0 seconds=0.190
+speculative source=learned rounds=135 proposed=570 accepted=400
+prefill tokens=53 reused=0 seconds=0.081
+speculative source=learned rounds=32 proposed=139 accepted=91
+speculative source=learned rounds=15 proposed=70 accepted=42
+prefill tokens=80 reused=0 seconds=0.173
+prefill tokens=67 reused=0 seconds=0.191
+speculative source=learned rounds=50 proposed=240 accepted=191
+prefill tokens=48 reused=0 seconds=0.073
+speculative source=learned rounds=52 proposed=242 accepted=162
+prefill tokens=67 reused=0 seconds=0.165
+speculative source=learned rounds=30 proposed=167 accepted=136
+speculative source=learned rounds=30 proposed=128 accepted=103
+speculative source=learned rounds=21 proposed=104 accepted=70
+prefill tokens=65 reused=0 seconds=0.170
+prefill tokens=93 reused=0 seconds=0.205
+prefill tokens=92 reused=0 seconds=0.250
+speculative source=learned rounds=37 proposed=178 accepted=113
+speculative source=learned rounds=19 proposed=99 accepted=70
+prefill tokens=66 reused=0 seconds=0.151
+prefill tokens=61 reused=0 seconds=0.119
+speculative source=learned rounds=35 proposed=202 accepted=169
+prefill tokens=60 reused=0 seconds=0.089
+speculative source=learned rounds=24 proposed=117 accepted=76
+speculative source=lookup rounds=1 proposed=16 accepted=5
+speculative source=learned rounds=46 proposed=206 accepted=154
+prefill tokens=67 reused=0 seconds=0.155
+speculative source=learned rounds=29 proposed=151 accepted=109
+prefill tokens=78 reused=0 seconds=0.162
+prefill tokens=155 reused=0 seconds=0.358
+speculative source=learned rounds=27 proposed=110 accepted=74
+prefill tokens=66 reused=0 seconds=0.160
+speculative source=learned rounds=47 proposed=254 accepted=186
+prefill tokens=102 reused=0 seconds=0.378
+speculative source=learned rounds=37 proposed=193 accepted=143
+prefill tokens=146 reused=0 seconds=0.401
+speculative source=learned rounds=53 proposed=231 accepted=157
+speculative source=learned rounds=28 proposed=157 accepted=125
+prefill tokens=89 reused=0 seconds=0.183
+prefill tokens=62 reused=0 seconds=0.137
+speculative source=learned rounds=34 proposed=160 accepted=121
+prefill tokens=112 reused=0 seconds=0.223
+speculative source=learned rounds=26 proposed=109 accepted=78
+prefill tokens=113 reused=0 seconds=0.245
+speculative source=learned rounds=29 proposed=116 accepted=63
+prefill tokens=61 reused=0 seconds=0.080
+speculative source=learned rounds=32 proposed=173 accepted=132
+speculative source=learned rounds=32 proposed=181 accepted=100
+prefill tokens=125 reused=0 seconds=0.230
+prefill tokens=95 reused=0 seconds=0.203
+speculative source=learned rounds=62 proposed=295 accepted=196
+prefill tokens=91 reused=0 seconds=0.175
+speculative source=learned rounds=100 proposed=377 accepted=246
+speculative source=lookup rounds=1 proposed=16 accepted=2
+prefill tokens=91 reused=0 seconds=0.187
+speculative source=learned rounds=40 proposed=169 accepted=119
+prefill tokens=120 reused=0 seconds=0.224
+speculative source=learned rounds=28 proposed=141 accepted=100
+prefill tokens=73 reused=0 seconds=0.166
+speculative source=learned rounds=55 proposed=237 accepted=177
+prefill tokens=78 reused=0 seconds=0.175
+speculative source=learned rounds=22 proposed=121 accepted=90
+prefill tokens=77 reused=0 seconds=0.175
+speculative source=learned rounds=24 proposed=108 accepted=60
+prefill tokens=93 reused=0 seconds=0.209
+speculative source=learned rounds=31 proposed=136 accepted=91
+prefill tokens=59 reused=0 seconds=0.080
+speculative source=learned rounds=110 proposed=485 accepted=349
+prefill tokens=78 reused=0 seconds=0.178
+speculative source=learned rounds=86 proposed=346 accepted=242
+prefill tokens=87 reused=0 seconds=0.183
+speculative source=learned rounds=40 proposed=200 accepted=159
+prefill tokens=129 reused=0 seconds=0.347
+speculative source=learned rounds=59 proposed=267 accepted=174
+prefill tokens=82 reused=0 seconds=0.178
+speculative source=learned rounds=43 proposed=150 accepted=100
+prefill tokens=51 reused=0 seconds=0.077
+speculative source=learned rounds=34 proposed=161 accepted=101
+prefill tokens=50 reused=0 seconds=0.073
+speculative source=learned rounds=91 proposed=373 accepted=260
+prefill tokens=51 reused=0 seconds=0.080
+speculative source=learned rounds=31 proposed=148 accepted=94
+prefill tokens=76 reused=0 seconds=0.163
+speculative source=learned rounds=17 proposed=76 accepted=47
+prefill tokens=73 reused=0 seconds=0.184
+speculative source=learned rounds=24 proposed=95 accepted=72
+prefill tokens=86 reused=0 seconds=0.186
+speculative source=learned rounds=54 proposed=278 accepted=224
+speculative source=learned rounds=30 proposed=172 accepted=114
+speculative source=learned rounds=22 proposed=113 accepted=78
+prefill tokens=119 reused=0 seconds=0.297
+prefill tokens=93 reused=0 seconds=0.348
+prefill tokens=84 reused=0 seconds=0.304
+speculative source=learned rounds=37 proposed=195 accepted=152
+prefill tokens=63 reused=0 seconds=0.107
+speculative source=learned rounds=31 proposed=148 accepted=114
+prefill tokens=109 reused=0 seconds=0.208
+speculative source=learned rounds=37 proposed=166 accepted=111
+prefill tokens=59 reused=0 seconds=0.085
+speculative source=learned rounds=18 proposed=87 accepted=62
+prefill tokens=64 reused=0 seconds=0.090
+speculative source=learned rounds=50 proposed=213 accepted=154
+prefill tokens=70 reused=0 seconds=0.171
+speculative source=learned rounds=26 proposed=141 accepted=114
+prefill tokens=115 reused=0 seconds=0.242
+speculative source=learned rounds=21 proposed=89 accepted=69
+prefill tokens=57 reused=0 seconds=0.082
+speculative source=learned rounds=18 proposed=81 accepted=67
+prefill tokens=146 reused=0 seconds=0.342
+speculative source=learned rounds=52 proposed=292 accepted=246
+prefill tokens=63 reused=0 seconds=0.091
+speculative source=learned rounds=52 proposed=243 accepted=180
+speculative source=lookup rounds=1 proposed=9 accepted=5
+prefill tokens=62 reused=0 seconds=0.086
+speculative source=learned rounds=69 proposed=311 accepted=247
+prefill tokens=132 reused=0 seconds=0.309
+speculative source=learned rounds=58 proposed=276 accepted=218
+speculative source=learned rounds=17 proposed=82 accepted=58
+prefill tokens=60 reused=0 seconds=0.086
+prefill tokens=87 reused=0 seconds=0.185
+speculative source=learned rounds=82 proposed=318 accepted=225
+speculative source=lookup rounds=1 proposed=16 accepted=2
+prefill tokens=86 reused=0 seconds=0.166
+speculative source=learned rounds=42 proposed=199 accepted=150
+prefill tokens=48 reused=0 seconds=0.074
+speculative source=learned rounds=45 proposed=230 accepted=166
+speculative source=learned rounds=57 proposed=260 accepted=210
+prefill tokens=59 reused=0 seconds=0.173
+prefill tokens=73 reused=0 seconds=0.241
+speculative source=learned rounds=54 proposed=235 accepted=164
+prefill tokens=142 reused=0 seconds=0.341
+speculative source=learned rounds=25 proposed=104 accepted=62
+prefill tokens=62 reused=0 seconds=0.097
+speculative source=learned rounds=24 proposed=118 accepted=88
+prefill tokens=60 reused=0 seconds=0.079
+speculative source=learned rounds=18 proposed=81 accepted=47
+prefill tokens=60 reused=0 seconds=0.088
+speculative source=learned rounds=42 proposed=189 accepted=131
+prefill tokens=69 reused=0 seconds=0.173
+speculative source=learned rounds=42 proposed=196 accepted=142
+prefill tokens=98 reused=0 seconds=0.195
+speculative source=learned rounds=26 proposed=133 accepted=78
+prefill tokens=99 reused=0 seconds=0.202
+speculative source=learned rounds=21 proposed=107 accepted=67
+speculative source=learned rounds=21 proposed=93 accepted=65
+speculative source=learned rounds=44 proposed=217 accepted=157
+speculative source=learned rounds=56 proposed=279 accepted=162
+prefill tokens=148 reused=0 seconds=0.486
+prefill tokens=157 reused=0 seconds=0.555
+prefill tokens=150 reused=0 seconds=0.524
+prefill tokens=114 reused=0 seconds=0.620
+speculative source=learned rounds=5 proposed=31 accepted=26
+speculative source=lookup rounds=2 proposed=60 accepted=57
+speculative source=learned rounds=8 proposed=55 accepted=40
+speculative source=lookup rounds=3 proposed=101 accepted=98
+speculative source=learned rounds=9 proposed=60 accepted=49
+speculative source=lookup rounds=3 proposed=110 accepted=107
+prefill tokens=146 reused=0 seconds=0.313
+prefill tokens=125 reused=0 seconds=0.524
+prefill tokens=145 reused=0 seconds=0.575
+decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 8791296)
+speculative source=learned rounds=18 proposed=118 accepted=86
+speculative source=lookup rounds=3 proposed=100 accepted=97
+speculative source=learned rounds=7 proposed=48 accepted=36
+speculative source=lookup rounds=3 proposed=99 accepted=96
+speculative source=learned rounds=8 proposed=54 accepted=44
+speculative source=lookup rounds=2 proposed=79 accepted=76
+prefill tokens=124 reused=0 seconds=0.265
+prefill tokens=140 reused=0 seconds=0.384
+prefill tokens=129 reused=0 seconds=0.329
+speculative source=learned rounds=15 proposed=101 accepted=86
+speculative source=lookup rounds=3 proposed=91 accepted=88
+prefill tokens=175 reused=0 seconds=0.362
+speculative source=learned rounds=6 proposed=41 accepted=29
+speculative source=lookup rounds=2 proposed=72 accepted=69
+speculative source=learned rounds=9 proposed=63 accepted=47
+speculative source=lookup rounds=3 proposed=93 accepted=90
+prefill tokens=107 reused=0 seconds=0.287
+speculative source=learned rounds=10 proposed=67 accepted=62
+speculative source=lookup rounds=2 proposed=80 accepted=80
+prefill tokens=132 reused=0 seconds=0.286
+prefill tokens=100 reused=0 seconds=0.277
+speculative source=learned rounds=7 proposed=41 accepted=34
+speculative source=lookup rounds=2 proposed=61 accepted=58
+speculative source=learned rounds=13 proposed=78 accepted=61
+speculative source=lookup rounds=3 proposed=124 accepted=121
+speculative source=learned rounds=6 proposed=40 accepted=34
+speculative source=lookup rounds=2 proposed=80 accepted=78
+speculative source=learned rounds=8 proposed=51 accepted=44
+speculative source=lookup rounds=2 proposed=48 accepted=45
+prefill tokens=88 reused=0 seconds=0.190
+prefill tokens=101 reused=0 seconds=0.259
+prefill tokens=101 reused=0 seconds=0.311
+prefill tokens=203 reused=0 seconds=0.394
+speculative source=learned rounds=6 proposed=39 accepted=31
+speculative source=lookup rounds=2 proposed=42 accepted=39
+speculative source=learned rounds=6 proposed=39 accepted=31
+speculative source=lookup rounds=2 proposed=51 accepted=48
+speculative source=learned rounds=5 proposed=33 accepted=26
+speculative source=lookup rounds=2 proposed=47 accepted=44
+prefill tokens=123 reused=0 seconds=0.252
+prefill tokens=134 reused=0 seconds=0.355
+prefill tokens=200 reused=0 seconds=0.316
+speculative source=learned rounds=13 proposed=85 accepted=74
+speculative source=lookup rounds=2 proposed=70 accepted=67
+speculative source=learned rounds=10 proposed=63 accepted=52
+speculative source=lookup rounds=4 proposed=99 accepted=84
+speculative source=learned rounds=27 proposed=174 accepted=142
+speculative source=lookup rounds=3 proposed=149 accepted=146
+prefill tokens=154 reused=0 seconds=0.302
+speculative source=learned rounds=18 proposed=109 accepted=92
+speculative source=lookup rounds=3 proposed=148 accepted=145
+prefill tokens=124 reused=0 seconds=0.303
+prefill tokens=71 reused=0 seconds=0.262
+prefill tokens=80 reused=0 seconds=0.257
+speculative source=learned rounds=4 proposed=26 accepted=24
+speculative source=lookup rounds=1 proposed=16 accepted=16
+speculative source=learned rounds=6 proposed=41 accepted=31
+speculative source=lookup rounds=2 proposed=78 accepted=75
+speculative source=learned rounds=8 proposed=55 accepted=43
+speculative source=lookup rounds=3 proposed=107 accepted=104
+prefill tokens=154 reused=0 seconds=0.299
+speculative source=learned rounds=9 proposed=63 accepted=50
+speculative source=lookup rounds=2 proposed=25 accepted=22
+prefill tokens=117 reused=0 seconds=0.408
+prefill tokens=77 reused=0 seconds=0.454
+prefill tokens=92 reused=0 seconds=0.235
+speculative source=learned rounds=5 proposed=33 accepted=26
+speculative source=lookup rounds=2 proposed=23 accepted=20
+speculative source=learned rounds=3 proposed=21 accepted=20
+speculative source=lookup rounds=2 proposed=46 accepted=43
+speculative source=learned rounds=9 proposed=53 accepted=49
+speculative source=lookup rounds=2 proposed=71 accepted=68
+prefill tokens=119 reused=0 seconds=0.240
+prefill tokens=146 reused=0 seconds=0.357
+prefill tokens=128 reused=0 seconds=0.303
+speculative source=learned rounds=15 proposed=96 accepted=71
+speculative source=lookup rounds=3 proposed=107 accepted=104
+speculative source=learned rounds=5 proposed=33 accepted=26
+speculative source=lookup rounds=2 proposed=73 accepted=70
+prefill tokens=293 reused=0 seconds=0.367
+speculative source=learned rounds=5 proposed=35 accepted=32
+speculative source=lookup rounds=3 proposed=92 accepted=89
+prefill tokens=182 reused=0 seconds=0.340
+prefill tokens=102 reused=0 seconds=0.309
+speculative source=learned rounds=4 proposed=23 accepted=22
+speculative source=lookup rounds=2 proposed=52 accepted=49
+speculative source=learned rounds=17 proposed=117 accepted=99
+speculative source=lookup rounds=2 proposed=78 accepted=75
+prefill tokens=109 reused=0 seconds=0.235
+prefill tokens=109 reused=0 seconds=0.254
+speculative source=learned rounds=5 proposed=27 accepted=19
+speculative source=lookup rounds=2 proposed=60 accepted=57
+speculative source=learned rounds=18 proposed=89 accepted=76
+speculative source=lookup rounds=3 proposed=128 accepted=125
+prefill tokens=155 reused=0 seconds=0.304
+prefill tokens=190 reused=0 seconds=0.413
+speculative source=learned rounds=10 proposed=69 accepted=58
+speculative source=lookup rounds=2 proposed=56 accepted=53
+prefill tokens=121 reused=0 seconds=0.309
+speculative source=learned rounds=35 proposed=187 accepted=146
+speculative source=lookup rounds=4 proposed=242 accepted=239
+prefill tokens=195 reused=0 seconds=0.288
+speculative source=learned rounds=14 proposed=83 accepted=66
+speculative source=lookup rounds=3 proposed=102 accepted=99
+speculative source=learned rounds=13 proposed=70 accepted=57
+speculative source=lookup rounds=6 proposed=236 accepted=157
+prefill tokens=183 reused=0 seconds=0.395
+prefill tokens=141 reused=0 seconds=0.431
+speculative source=learned rounds=5 proposed=22 accepted=20
+speculative source=lookup rounds=3 proposed=133 accepted=130
+speculative source=learned rounds=13 proposed=76 accepted=71
+speculative source=lookup rounds=3 proposed=142 accepted=139
+speculative source=learned rounds=6 proposed=39 accepted=32
+speculative source=lookup rounds=3 proposed=84 accepted=81
+speculative source=learned rounds=27 proposed=179 accepted=138
+speculative source=lookup rounds=2 proposed=68 accepted=65
+prefill tokens=186 reused=0 seconds=0.283
+prefill tokens=120 reused=0 seconds=0.379
+prefill tokens=74 reused=0 seconds=0.416
+prefill tokens=197 reused=0 seconds=0.371
+speculative source=learned rounds=5 proposed=31 accepted=24
+speculative source=lookup rounds=2 proposed=24 accepted=21
+speculative source=learned rounds=9 proposed=46 accepted=41
+speculative source=lookup rounds=3 proposed=136 accepted=133
+prefill tokens=103 reused=0 seconds=0.212
+speculative source=learned rounds=10 proposed=66 accepted=59
+speculative source=lookup rounds=2 proposed=67 accepted=64
+prefill tokens=106 reused=0 seconds=0.230
+prefill tokens=129 reused=0 seconds=0.358
+speculative source=learned rounds=19 proposed=104 accepted=87
+speculative source=lookup rounds=3 proposed=144 accepted=141
+speculative source=learned rounds=5 proposed=28 accepted=24
+speculative source=lookup rounds=2 proposed=55 accepted=52
+speculative source=learned rounds=5 proposed=34 accepted=28
+speculative source=lookup rounds=2 proposed=76 accepted=73
+speculative source=learned rounds=13 proposed=86 accepted=68
+speculative source=lookup rounds=2 proposed=54 accepted=51
+prefill tokens=124 reused=0 seconds=0.218
+prefill tokens=145 reused=0 seconds=0.352
+prefill tokens=111 reused=0 seconds=0.361
+prefill tokens=80 reused=0 seconds=0.406
+speculative source=learned rounds=4 proposed=28 accepted=25
+speculative source=lookup rounds=2 proposed=27 accepted=24
+speculative source=learned rounds=6 proposed=36 accepted=29
+speculative source=lookup rounds=2 proposed=57 accepted=54
+speculative source=learned rounds=8 proposed=52 accepted=48
+speculative source=lookup rounds=3 proposed=85 accepted=67
+speculative source=learned rounds=10 proposed=53 accepted=40
+speculative source=lookup rounds=3 proposed=89 accepted=86
+prefill tokens=181 reused=0 seconds=0.295
+prefill tokens=78 reused=0 seconds=0.246
+prefill tokens=124 reused=0 seconds=0.386
+prefill tokens=115 reused=0 seconds=0.471
+speculative source=learned rounds=5 proposed=30 accepted=25
+speculative source=lookup rounds=3 proposed=131 accepted=128
+prefill tokens=143 reused=0 seconds=0.294
+speculative source=learned rounds=12 proposed=74 accepted=55
+speculative source=lookup rounds=2 proposed=29 accepted=26
+speculative source=learned rounds=12 proposed=77 accepted=67
+speculative source=lookup rounds=2 proposed=70 accepted=67
+speculative source=learned rounds=14 proposed=87 accepted=77
+speculative source=lookup rounds=3 proposed=86 accepted=59
+prefill tokens=90 reused=0 seconds=0.186
+prefill tokens=118 reused=0 seconds=0.273
+speculative source=learned rounds=6 proposed=35 accepted=32
+speculative source=lookup rounds=3 proposed=86 accepted=83
+prefill tokens=124 reused=0 seconds=0.323
+prefill tokens=138 reused=0 seconds=0.297
+speculative source=learned rounds=6 proposed=36 accepted=27
+speculative source=lookup rounds=2 proposed=69 accepted=66
+prefill tokens=174 reused=0 seconds=0.331
+speculative source=learned rounds=11 proposed=76 accepted=67
+speculative source=lookup rounds=2 proposed=71 accepted=68
+speculative source=learned rounds=7 proposed=38 accepted=31
+speculative source=lookup rounds=3 proposed=88 accepted=85
+speculative source=learned rounds=15 proposed=97 accepted=77
+speculative source=lookup rounds=2 proposed=38 accepted=35
+prefill tokens=153 reused=0 seconds=0.454
+prefill tokens=115 reused=0 seconds=0.537
+prefill tokens=142 reused=0 seconds=0.426
+speculative source=learned rounds=7 proposed=42 accepted=34
+speculative source=lookup rounds=3 proposed=86 accepted=83
+speculative source=learned rounds=18 proposed=101 accepted=85
+speculative source=lookup rounds=4 proposed=133 accepted=122
+speculative source=learned rounds=11 proposed=65 accepted=58
+speculative source=lookup rounds=2 proposed=63 accepted=60
+speculative source=learned rounds=12 proposed=76 accepted=50
+speculative source=lookup rounds=3 proposed=91 accepted=88
+prefill tokens=244 reused=0 seconds=0.289
+prefill tokens=341 reused=0 seconds=0.562
+prefill tokens=194 reused=0 seconds=0.591
+prefill tokens=153 reused=0 seconds=0.397
+decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 40763648)
+speculative source=learned rounds=13 proposed=64 accepted=53
+speculative source=lookup rounds=3 proposed=188 accepted=185
+speculative source=learned rounds=11 proposed=62 accepted=53
+speculative source=lookup rounds=3 proposed=96 accepted=93
+speculative source=learned rounds=13 proposed=70 accepted=58
+speculative source=lookup rounds=3 proposed=144 accepted=141
+speculative source=learned rounds=17 proposed=90 accepted=81
+speculative source=lookup rounds=4 proposed=286 accepted=283
+prefill tokens=150 reused=0 seconds=0.267
+prefill tokens=257 reused=0 seconds=0.499
+prefill tokens=184 reused=0 seconds=0.587
+prefill tokens=224 reused=0 seconds=0.426
+speculative source=learned rounds=9 proposed=43 accepted=34
+speculative source=lookup rounds=3 proposed=199 accepted=196
+speculative source=learned rounds=12 proposed=67 accepted=55
+speculative source=lookup rounds=3 proposed=172 accepted=169
+speculative source=learned rounds=15 proposed=98 accepted=84
+speculative source=lookup rounds=3 proposed=95 accepted=92
+speculative source=learned rounds=14 proposed=75 accepted=64
+speculative source=lookup rounds=3 proposed=133 accepted=130
+prefill tokens=109 reused=0 seconds=0.185
+prefill tokens=185 reused=0 seconds=0.318
+prefill tokens=139 reused=0 seconds=0.589
+prefill tokens=328 reused=0 seconds=0.626
+speculative source=learned rounds=12 proposed=47 accepted=36
+speculative source=lookup rounds=4 proposed=275 accepted=272
+speculative source=learned rounds=15 proposed=91 accepted=70
+speculative source=lookup rounds=3 proposed=134 accepted=131
+speculative source=learned rounds=15 proposed=74 accepted=61
+speculative source=lookup rounds=3 proposed=85 accepted=82
+speculative source=learned rounds=24 proposed=147 accepted=125
+speculative source=lookup rounds=2 proposed=59 accepted=56
+prefill tokens=172 reused=0 seconds=0.299
+prefill tokens=151 reused=0 seconds=0.664
+prefill tokens=302 reused=0 seconds=0.756
+prefill tokens=111 reused=0 seconds=0.842
+speculative source=learned rounds=7 proposed=31 accepted=29
+speculative source=lookup rounds=3 proposed=121 accepted=118
+speculative source=learned rounds=10 proposed=68 accepted=68
+speculative source=lookup rounds=2 proposed=57 accepted=54
+speculative source=learned rounds=11 proposed=72 accepted=62
+speculative source=lookup rounds=3 proposed=94 accepted=91
+prefill tokens=74 reused=0 seconds=0.166
+prefill tokens=162 reused=0 seconds=0.299
+prefill tokens=84 reused=0 seconds=0.254
+speculative source=learned rounds=10 proposed=54 accepted=45
+speculative source=lookup rounds=2 proposed=25 accepted=22
+speculative source=learned rounds=9 proposed=51 accepted=46
+speculative source=lookup rounds=2 proposed=29 accepted=26
+speculative source=learned rounds=11 proposed=52 accepted=37
+speculative source=lookup rounds=3 proposed=106 accepted=103
+prefill tokens=163 reused=0 seconds=0.312
+prefill tokens=289 reused=0 seconds=0.385
+prefill tokens=232 reused=0 seconds=0.375
+speculative source=learned rounds=29 proposed=182 accepted=180
+speculative source=lookup rounds=9 proposed=286 accepted=277
+speculative source=learned rounds=6 proposed=31 accepted=23
+speculative source=learned rounds=9 proposed=58 accepted=53
+prefill tokens=140 reused=0 seconds=0.380
+prefill tokens=159 reused=0 seconds=0.336
+prefill tokens=137 reused=0 seconds=0.354
+speculative source=learned rounds=11 proposed=50 accepted=45
+speculative source=lookup rounds=3 proposed=180 accepted=177
+prefill tokens=164 reused=0 seconds=0.311
+speculative source=learned rounds=8 proposed=46 accepted=39
+speculative source=lookup rounds=3 proposed=108 accepted=105
+speculative source=learned rounds=14 proposed=73 accepted=62
+speculative source=learned rounds=12 proposed=78 accepted=65
+speculative source=lookup rounds=3 proposed=88 accepted=85
+prefill tokens=138 reused=0 seconds=0.321
+prefill tokens=315 reused=0 seconds=0.348
+prefill tokens=209 reused=0 seconds=0.409
+speculative source=learned rounds=12 proposed=71 accepted=61
+speculative source=lookup rounds=3 proposed=113 accepted=106
+prefill tokens=174 reused=0 seconds=0.440
+speculative source=learned rounds=15 proposed=70 accepted=58
+speculative source=learned rounds=14 proposed=89 accepted=69
+prefill tokens=127 reused=0 seconds=0.317
+prefill tokens=106 reused=0 seconds=0.392
+speculative source=learned rounds=6 proposed=36 accepted=29
+speculative source=lookup rounds=2 proposed=77 accepted=74
+speculative source=learned rounds=9 proposed=54 accepted=49
+speculative source=lookup rounds=2 proposed=53 accepted=50
+speculative source=learned rounds=30 proposed=167 accepted=129
+speculative source=lookup rounds=4 proposed=260 accepted=257
+speculative source=learned rounds=19 proposed=112 accepted=94
+speculative source=lookup rounds=3 proposed=124 accepted=121
+prefill tokens=185 reused=0 seconds=0.297
+prefill tokens=161 reused=0 seconds=0.517
+prefill tokens=145 reused=0 seconds=0.565
+prefill tokens=123 reused=0 seconds=0.356
+speculative source=learned rounds=7 proposed=32 accepted=28
+speculative source=lookup rounds=3 proposed=110 accepted=107
+speculative source=learned rounds=9 proposed=60 accepted=38
+speculative source=lookup rounds=3 proposed=91 accepted=88
+speculative source=learned rounds=10 proposed=57 accepted=55
+speculative source=lookup rounds=2 proposed=74 accepted=71
+prefill tokens=174 reused=0 seconds=0.316
+prefill tokens=135 reused=0 seconds=0.560
+prefill tokens=305 reused=0 seconds=0.645
+speculative source=learned rounds=17 proposed=100 accepted=73
+speculative source=lookup rounds=4 proposed=157 accepted=133
+prefill tokens=153 reused=0 seconds=0.338
+speculative source=learned rounds=7 proposed=40 accepted=37
+speculative source=lookup rounds=3 proposed=85 accepted=82
+speculative source=learned rounds=12 proposed=60 accepted=53
+speculative source=lookup rounds=3 proposed=119 accepted=116
+prefill tokens=238 reused=0 seconds=0.302
+speculative source=learned rounds=17 proposed=100 accepted=85
+prefill tokens=159 reused=0 seconds=0.314
+speculative source=learned rounds=11 proposed=69 accepted=67
+speculative source=lookup rounds=3 proposed=104 accepted=101
+prefill tokens=333 reused=0 seconds=0.316
+prefill tokens=226 reused=0 seconds=0.374
+speculative source=learned rounds=14 proposed=87 accepted=76
+prefill tokens=180 reused=0 seconds=0.335
+speculative source=learned rounds=13 proposed=71 accepted=56
+speculative source=lookup rounds=4 proposed=281 accepted=278
+speculative source=learned rounds=16 proposed=85 accepted=72
+speculative source=lookup rounds=3 proposed=176 accepted=173
+speculative source=learned rounds=23 proposed=120 accepted=81
+speculative source=lookup rounds=3 proposed=104 accepted=101
+prefill tokens=193 reused=0 seconds=0.279
+prefill tokens=204 reused=0 seconds=0.291
+prefill tokens=119 reused=0 seconds=0.280
+speculative source=learned rounds=14 proposed=76 accepted=72
+speculative source=lookup rounds=3 proposed=129 accepted=126
+speculative source=learned rounds=7 proposed=39 accepted=31
+prefill tokens=356 reused=0 seconds=0.401
+prefill tokens=200 reused=0 seconds=0.356
+speculative source=learned rounds=14 proposed=86 accepted=66
+speculative source=lookup rounds=2 proposed=63 accepted=60
+prefill tokens=209 reused=0 seconds=0.377
+speculative source=learned rounds=8 proposed=43 accepted=39
+speculative source=lookup rounds=4 proposed=305 accepted=302
+speculative source=learned rounds=9 proposed=37 accepted=30
+speculative source=lookup rounds=3 proposed=149 accepted=146
+speculative source=learned rounds=20 proposed=94 accepted=66
+speculative source=lookup rounds=3 proposed=151 accepted=148
+prefill tokens=177 reused=0 seconds=0.530
+prefill tokens=200 reused=0 seconds=0.565
+prefill tokens=243 reused=0 seconds=0.428
+speculative source=learned rounds=16 proposed=83 accepted=69
+speculative source=lookup rounds=3 proposed=159 accepted=156
+speculative source=learned rounds=11 proposed=71 accepted=65
+prefill tokens=126 reused=0 seconds=0.226
+speculative source=learned rounds=11 proposed=57 accepted=36
+speculative source=lookup rounds=3 proposed=191 accepted=188
+prefill tokens=156 reused=0 seconds=0.302
+speculative source=learned rounds=17 proposed=99 accepted=87
+prefill tokens=259 reused=0 seconds=0.327
+prefill tokens=290 reused=0 seconds=0.362
+speculative source=learned rounds=10 proposed=55 accepted=44
+speculative source=lookup rounds=2 proposed=71 accepted=68
+speculative source=learned rounds=10 proposed=63 accepted=45
+speculative source=lookup rounds=3 proposed=105 accepted=102
+prefill tokens=173 reused=0 seconds=0.388
+prefill tokens=287 reused=0 seconds=0.507
+speculative source=learned rounds=16 proposed=93 accepted=74
+speculative source=lookup rounds=3 proposed=208 accepted=206
+speculative source=learned rounds=12 proposed=71 accepted=56
+prefill tokens=284 reused=0 seconds=0.315
+prefill tokens=150 reused=0 seconds=0.371
+speculative source=learned rounds=16 proposed=86 accepted=71
+speculative source=lookup rounds=4 proposed=235 accepted=232
+speculative source=learned rounds=27 proposed=171 accepted=156
+speculative source=lookup rounds=4 proposed=239 accepted=236
+prefill tokens=425 reused=0 seconds=0.369
+prefill tokens=263 reused=0 seconds=0.363
+speculative source=learned rounds=14 proposed=89 accepted=77
+speculative source=lookup rounds=3 proposed=93 accepted=90
+speculative source=learned rounds=19 proposed=126 accepted=109
+prefill tokens=100 reused=0 seconds=0.206
+prefill tokens=170 reused=0 seconds=0.332
+speculative source=learned rounds=22 proposed=106 accepted=89
+speculative source=lookup rounds=4 proposed=212 accepted=209
+speculative source=learned rounds=11 proposed=76 accepted=72
+speculative source=lookup rounds=2 proposed=46 accepted=43
+speculative source=learned rounds=14 proposed=67 accepted=55
+speculative source=lookup rounds=3 proposed=119 accepted=116
+prefill tokens=187 reused=0 seconds=0.312
+prefill tokens=173 reused=0 seconds=0.408
+prefill tokens=132 reused=0 seconds=0.344
+speculative source=learned rounds=7 proposed=37 accepted=33
+speculative source=lookup rounds=3 proposed=135 accepted=132
+speculative source=learned rounds=9 proposed=58 accepted=49
+speculative source=lookup rounds=2 proposed=80 accepted=79
+speculative source=learned rounds=13 proposed=74 accepted=52
+speculative source=lookup rounds=3 proposed=123 accepted=120
+prefill tokens=175 reused=0 seconds=0.313
+prefill tokens=170 reused=0 seconds=0.391
+prefill tokens=110 reused=0 seconds=0.292
+speculative source=learned rounds=6 proposed=38 accepted=32
+speculative source=lookup rounds=2 proposed=57 accepted=54
+speculative source=learned rounds=13 proposed=73 accepted=62
+speculative source=learned rounds=12 proposed=72 accepted=70
+speculative source=lookup rounds=3 proposed=124 accepted=121
+prefill tokens=124 reused=0 seconds=0.238
+prefill tokens=140 reused=0 seconds=0.477
+prefill tokens=246 reused=0 seconds=0.591
+speculative source=learned rounds=10 proposed=60 accepted=50
+speculative source=lookup rounds=2 proposed=76 accepted=73
+speculative source=learned rounds=13 proposed=65 accepted=44
+speculative source=lookup rounds=3 proposed=88 accepted=85
+prefill tokens=199 reused=0 seconds=0.268
+speculative source=learned rounds=19 proposed=118 accepted=95
+prefill tokens=179 reused=0 seconds=0.344
+prefill tokens=186 reused=0 seconds=0.470
+speculative source=learned rounds=15 proposed=87 accepted=69
+speculative source=lookup rounds=3 proposed=147 accepted=144
+speculative source=learned rounds=9 proposed=42 accepted=37
+speculative source=lookup rounds=3 proposed=135 accepted=132
+prefill tokens=144 reused=0 seconds=0.299
+speculative source=learned rounds=16 proposed=94 accepted=76
+speculative source=lookup rounds=3 proposed=129 accepted=126
+prefill tokens=148 reused=0 seconds=0.340
+prefill tokens=196 reused=0 seconds=0.271
+speculative source=learned rounds=129 proposed=544 accepted=432
+speculative source=lookup rounds=1 proposed=24 accepted=3
+speculative source=learned rounds=14 proposed=79 accepted=57
+speculative source=lookup rounds=3 proposed=90 accepted=87
+speculative source=learned rounds=15 proposed=96 accepted=78
+speculative source=lookup rounds=3 proposed=93 accepted=90
+prefill tokens=242 reused=0 seconds=0.352
+prefill tokens=217 reused=0 seconds=0.489
+prefill tokens=115 reused=0 seconds=0.566
+speculative source=learned rounds=25 proposed=156 accepted=137
+speculative source=lookup rounds=4 proposed=176 accepted=151
+speculative source=learned rounds=10 proposed=55 accepted=39
+speculative source=lookup rounds=3 proposed=167 accepted=164
+speculative source=learned rounds=11 proposed=75 accepted=63
+speculative source=lookup rounds=2 proposed=59 accepted=56
+speculative source=learned rounds=17 proposed=112 accepted=98
+prefill tokens=173 reused=0 seconds=0.263
+prefill tokens=259 reused=0 seconds=0.787
+prefill tokens=304 reused=0 seconds=0.891
+prefill tokens=165 reused=0 seconds=0.964
+speculative source=learned rounds=7 proposed=36 accepted=21
+prefill tokens=97 reused=0 seconds=0.216
+speculative source=learned rounds=13 proposed=70 accepted=60
+speculative source=lookup rounds=3 proposed=120 accepted=117
+speculative source=learned rounds=18 proposed=110 accepted=96
+speculative source=learned rounds=15 proposed=77 accepted=61
+speculative source=lookup rounds=3 proposed=106 accepted=103
+prefill tokens=134 reused=0 seconds=0.276
+prefill tokens=142 reused=0 seconds=0.309
+prefill tokens=150 reused=0 seconds=0.354
+speculative source=learned rounds=11 proposed=71 accepted=64
+speculative source=lookup rounds=2 proposed=47 accepted=44
+prefill tokens=306 reused=0 seconds=0.413
+speculative source=learned rounds=7 proposed=48 accepted=48
+speculative source=lookup rounds=3 proposed=87 accepted=84
+speculative source=learned rounds=9 proposed=49 accepted=34
+speculative source=lookup rounds=3 proposed=98 accepted=89
+speculative source=learned rounds=8 proposed=40 accepted=34
+prefill tokens=236 reused=0 seconds=0.301
+prefill tokens=136 reused=0 seconds=0.345
+prefill tokens=107 reused=0 seconds=0.268
+speculative source=learned rounds=8 proposed=56 accepted=41
+speculative source=lookup rounds=2 proposed=57 accepted=54
+speculative source=learned rounds=10 proposed=60 accepted=54
+speculative source=lookup rounds=2 proposed=80 accepted=79
+speculative source=learned rounds=32 proposed=179 accepted=135
+speculative source=lookup rounds=3 proposed=83 accepted=80
+speculative source=learned rounds=13 proposed=56 accepted=48
+speculative source=lookup rounds=3 proposed=186 accepted=183
+prefill tokens=137 reused=0 seconds=0.232
+speculative source=learned rounds=11 proposed=75 accepted=57
+speculative source=lookup rounds=2 proposed=80 accepted=80
+MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=810811392 evicted_slots=94 recovery=retry
+MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=896794624 evicted_slots=0 recovery=retry
+TP2 prompt index active on owner 0 and peer 1
+prefill tokens=101054 reused=0 seconds=8.222
+speculative source=learned rounds=57 proposed=243 accepted=146
+prefill tokens=101255 reused=0 seconds=8.529
+speculative source=learned rounds=126 proposed=510 accepted=267
+speculative source=lookup rounds=2 proposed=48 accepted=3
+prefill tokens=101048 reused=0 seconds=8.285
+speculative source=learned rounds=23 proposed=100 accepted=58
+prefill tokens=101083 reused=0 seconds=8.043
+speculative source=learned rounds=20 proposed=81 accepted=38
+prefill tokens=101128 reused=0 seconds=8.345
+speculative source=learned rounds=24 proposed=100 accepted=47
+prefill tokens=400874 reused=0 seconds=35.071
+speculative source=learned rounds=23 proposed=109 accepted=68
+prefill tokens=401074 reused=0 seconds=34.825
+speculative source=learned rounds=22 proposed=93 accepted=50
+prefill tokens=400821 reused=0 seconds=35.123
+speculative source=learned rounds=29 proposed=126 accepted=71
+prefill tokens=400860 reused=0 seconds=34.330
+speculative source=learned rounds=15 proposed=75 accepted=40
+prefill tokens=400990 reused=0 seconds=34.594
+speculative source=learned rounds=35 proposed=155 accepted=85
+prefix tier=disk tokens=100992
+prefix DSpark tokens=100992
+prefill tokens=101054 reused=100992 seconds=0.105
+speculative source=learned rounds=57 proposed=243 accepted=146
+prefix tier=disk tokens=101248
+prefix DSpark tokens=101248
+prefill tokens=101255 reused=101248 seconds=0.047
+speculative source=learned rounds=138 proposed=561 accepted=295
+speculative source=lookup rounds=2 proposed=48 accepted=3
+prefix tier=disk tokens=100992
+prefix DSpark tokens=100992
+prefill tokens=101048 reused=100992 seconds=0.087
+speculative source=learned rounds=23 proposed=100 accepted=58
+prefix tier=disk tokens=101056
+prefix DSpark tokens=101056
+prefill tokens=101083 reused=101056 seconds=0.068
+speculative source=learned rounds=20 proposed=81 accepted=38
+prefix tier=disk tokens=101120
+prefix DSpark tokens=101120
+prefill tokens=101128 reused=101120 seconds=0.043
+speculative source=learned rounds=24 proposed=100 accepted=47

@@ -300,6 +300,18 @@ The pre-fix rate over all 42 recorded coding primes was 3 faults (about 1 in 14)
 
 [Report](reports/f9-graph-stage-bc-20261206.md) · [Raw](results/agents/f9-graph-bc-20261206/)
 
+## Quality gate on production r68c (2026-12-06 PST)
+
+No regression on the 2026-12-05 production line. The fresh boot used `ds4-flash-rs:tp2-r68c-20261205` with harness `production.env`, whose `DS4_` settings match the running production container. Results, against the round 43/67 baselines:
+
+- GSM8K 197/200 (98.5 %).
+- HumanEval 159/164 (97.0 %).
+- Needles: 400k 5/5; 100k 4/5 at the 400-token limit, with the known empty answer at depth 0.3; 100k 5/5 with 2,000 tokens.
+
+All 364 probe items have the same pass/fail result and the same output-token count as the 2026-12-04 `peer-cache-fence` native run. The 2026-12-05 promotions (lazy capacity, batched free, decode warm-up, arena v2, LSE-stride fix, slot-fence removal) therefore left the probe outputs unchanged. Xid stayed at 17. The run logged two recovered pooled-scratch retry lines during the first cold 100k needle and had a minimum free VRAM of 574 / 610 MiB. Production was restored and healthy.
+
+[Report](reports/quality-r68c-20261206.md) · [Raw](results/agents/quality-r68c-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)
