@@ -1,0 +1,52 @@
+2026-12-06T06:45:52-08:00 stopping production for identity tests xid=17
+2026-12-06T06:46:23-08:00 run start xid=17 arms=all
+2026-12-06T06:46:23-08:00 begin A1 abx WT=/tmp/ds4-owner-kernels DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T06:56:57-08:00 end A1 rc=0 prime_wall_s=216.095876615 | A1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1784736 grows=6 fallbacks=127 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T06:56:57-08:00 begin X64 abx WT=/tmp/ds4-owner-kernels DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=64 check=--off --arena2
+2026-12-06T07:07:27-08:00 end X64 rc=0 prime_wall_s=216.108156736 | X64: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1783020 grows=6 fallbacks=130 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T07:07:27-08:00 begin X48 abx WT=/tmp/ds4-owner-kernels DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-06T07:18:03-08:00 end X48 rc=0 prime_wall_s=217.583686959 | X48: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1784806 grows=6 fallbacks=110 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T07:18:03-08:00 begin A2 abx WT=/tmp/ds4-owner-kernels DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T07:28:36-08:00 end A2 rc=0 prime_wall_s=219.284610167 | A2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1782043 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T07:28:36-08:00 begin B1 abx WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T07:39:08-08:00 end B1 rc=0 prime_wall_s=219.176812743 | B1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1784539 grows=6 fallbacks=122 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T07:39:08-08:00 begin X3 abx WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 DS4_DECODE_INDEX_MMA=3 check=--off --arena2
+2026-12-06T07:49:29-08:00 end X3 rc=0 prime_wall_s=213.662312168 | X3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1784759 grows=6 fallbacks=76 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T07:49:29-08:00 begin B2 abx WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T08:00:00-08:00 end B2 rc=0 prime_wall_s=215.958134828 | B2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785650 grows=6 fallbacks=129 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T08:00:00-08:00 restoring production
+2026-12-06T08:00:00-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:00:01-08:00 run done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:01:29-08:00 run2 start xid=17 arms=all
+2026-12-06T08:01:29-08:00 begin GX3 gate WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 DS4_DECODE_INDEX_MMA=3 check=--off --arena2
+2026-12-06T08:17:05-08:00 end GX3 rc=fault prime_wall_s=215.477684390 | GX3: prime ok; c6 18/18; c1 1/1; arena2 enabled=None hits=None grows=None fallbacks=None foreign_thread=None disabled_steps=None survivors=None poison_checked=None poison_unchecked=None; FAIL: no final metrics, arena2 not enabled
+2026-12-06T08:17:05-08:00 stop after GX3
+2026-12-06T08:17:05-08:00 restoring production
+2026-12-06T08:17:06-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:17:06-08:00 run2 done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:21:13-08:00 run3 start xid=17 arms=all
+2026-12-06T08:21:13-08:00 begin GX64 gate WT=/tmp/ds4-owner-kernels DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=64 check=--off --arena2
+2026-12-06T08:31:52-08:00 end GX64 rc=0 prime_wall_s=217.657512579 | GX64: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1786674 grows=6 fallbacks=96 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T08:31:52-08:00 begin GB gate WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T08:42:24-08:00 end GB rc=0 prime_wall_s=216.024091293 | GB: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785087 grows=6 fallbacks=78 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T08:42:24-08:00 begin GX3b gate WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 DS4_DECODE_INDEX_MMA=3 check=--off --arena2
+2026-12-06T08:52:52-08:00 end GX3b rc=0 prime_wall_s=213.619767935 | GX3b: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1785276 grows=6 fallbacks=116 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T08:52:52-08:00 restoring production
+2026-12-06T08:52:52-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:52:52-08:00 run3 done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T08:57:30-08:00 run4 start xid=17 arms=all
+2026-12-06T08:57:30-08:00 begin P1 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 NOC1=1 check=--off --arena2
+2026-12-06T09:07:52-08:00 end P1 rc=0 prime_wall_s=217.001202062 | P1: prime ok; c6 18/18; 25k 2/2 waves; arena2 enabled=True hits=1417367 grows=6 fallbacks=120 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:07:52-08:00 begin CT3 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 NOC1=1 DS4_CONFIDENCE_THRESHOLD=0.3 check=--off --arena2
+2026-12-06T09:18:08-08:00 end CT3 rc=0 prime_wall_s=215.782716782 | CT3: prime ok; c6 18/18; 25k 2/2 waves; arena2 enabled=True hits=1315778 grows=6 fallbacks=132 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:18:08-08:00 begin P2 abx WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 DS4_STEP_TIMING=1 NOC1=1 check=--off --arena2
+2026-12-06T09:28:24-08:00 end P2 rc=0 prime_wall_s=217.341723507 | P2: prime ok; c6 18/18; 25k 2/2 waves; arena2 enabled=True hits=1417403 grows=6 fallbacks=91 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:28:24-08:00 begin EB essay WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-06T09:34:18-08:00 end EB rc=0  | EB: arena2 enabled=True hits=1396052 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:34:18-08:00 begin EX3 essay WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 DS4_DECODE_INDEX_MMA=3 check=--off --arena2
+2026-12-06T09:40:11-08:00 end EX3 rc=0  | EX3: arena2 enabled=True hits=1394660 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:40:11-08:00 begin NX3 needle WT=/tmp/ds4-multirow-scorer DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206 DS4_STEP_TIMING=1 DS4_DECODE_INDEX_MMA=3 check=--off --arena2
+2026-12-06T09:44:40-08:00 end NX3 rc=0  | NX3: arena2 enabled=True hits=145244 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-06T09:44:40-08:00 restoring production
+2026-12-06T09:44:40-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205
+2026-12-06T09:44:40-08:00 run4 done; xid=17 dsv41-flash-rust ds4-flash-rs:tp2-r68c-20261205

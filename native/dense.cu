@@ -819,7 +819,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   }
   const void *a = x;
   auto kind = CUDA_R_32F;
-  // `DS4_FUSED_GEMV` (default 1): packed MXFP8 projections without the
+  // `DS4_FUSED_GEMV` (default 0, see `fused_gemv_on`): packed MXFP8 projections without the
   // prefill-only MX input quantisation run as one fused launch.
   const bool fused_on = fused_gemv_on();
   const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;

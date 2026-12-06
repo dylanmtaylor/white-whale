@@ -92,9 +92,9 @@ Target: the C1 404k step. Native commits 5.86–5.96 tokens per step against vLL
 | Item | Lever | Status |
 |---|---|---|
 | R3-1 | Speculation settings, env-only: `DS4_SPEC_K` 9 / 11, `DS4_CONFIDENCE_THRESHOLD=0.3`, `DS4_ADAPTIVE_DRAFT_BUDGET=1` | **Measured 2026-12-06, nothing promoted** ([report](../benchmarks/reports/r3-speculation-c1-20261206.md)). K9: C1 227.7 against 220.4 / 220.7 (+3.2 %), 6.35 tokens per step at +1.27 ms, but 25k −3.3 % and C1 fills ×1.08. K11 is flat at C1 and costs C6 −4.1 %. Threshold 0.3: C1 flat, C6 +3.0 % (one sample). The adaptive budget is inert at one session. Hashes are identical in all 10 boots |
-| R3-2 | Kernel work on the owner-only attention/indexer phase: indexer scoring 3.4 + top-k 2.8 ms and attention core 7.9 GPU-ms per C6 step, all on the critical path | open |
+| R3-2 | Kernel work on the owner-only attention/indexer phase: indexer scoring 3.4 + top-k 2.8 ms and attention core 7.9 GPU-ms per C6 step, all on the critical path | **One-tile dense policy measured 2026-12-06, not promoted** ([report](../benchmarks/reports/r3-kernels-20261206.md)). `DS4_VERIFY_MX_TILES_UPTO=64/48`: exact; `wq_b` / `wo_b` halve at 33–40 rows (owner `mx_project` −1.5 ms per C6 step), but C6 `forward_ms` is flat. Each GPU is idle ~40 of ~79 ms per step. 25k runs 15–34 rows. Merged default-off |
 | R3-3 | GPU clock locking (needs sudo): production launches of `mx_project` ran ~2× slower than standalone, attributed to bursty load at stock clocks | open |
-| R3-4 | Session-count-specific drafter width (9 at one decoding session, 7 when batched; a code change). C6-targeted repeat of the confidence gate (`DS4_CONFIDENCE_BATCH_DELTA=0`). F5 for the owner's 2.85 ms peer wait | open |
+| R3-4 | Session-count-specific drafter width (9 at one decoding session, 7 when batched; a code change). C6-targeted repeat of the confidence gate (`DS4_CONFIDENCE_BATCH_DELTA=0`). F5 for the owner's 2.85 ms peer wait. Multi-row indexer scorer (`DS4_DECODE_INDEX_MMA=3`) | **Multi-row scorer measured 2026-12-06** ([report](../benchmarks/reports/r3-kernels-20261206.md)): exact; scorer −35 to −45 % per launch, C6 `forward_ms` −0.95 ms, C1 step −0.21 ms (+0.8 %), C6 tok/s inside the band. Held back by one unattributed stall at an nsys capture stop (not reproduced); merged default-off. The CT3 repeat was rejected (C6 −0.9 %, 25k −1.1 %). The drafter width, `DS4_CONFIDENCE_BATCH_DELTA=0` and F5 are open |
 
 What R3-1 established:
 
@@ -102,3 +102,9 @@ What R3-1 established:
 - Positions 8–9 of the code drafter still land ~0.49 tokens per step, which is why K9 wins at C1. Past 9 positions there is cost and no gain.
 - The batched regime (C6, 25k) loses with wider drafts, as in November. A width that depends on the number of decoding sessions is the remaining speculation lever for C1.
 - It is worth about +3 %, a seventh of the gap. The rest is step latency.
+
+What R3-2 and R3-4 established (2026-12-06):
+
+- The owner-phase kernels are not the C6 step's bottleneck. Removing 1.5 ms of owner `mx_project` time (and 1.4 ms on the peer) left C6 `forward_ms` flat; each GPU stays idle about half of every step. The step is held by host-side work and the per-layer route read-back, not by kernel time in the owner phase.
+- The multi-row scorer does reach the step: it removes 1.15 ms of scoring per C6 step and `forward_ms` drops 0.95 ms. Why this saving reaches the step and R3-2's does not is not established; one difference is that the scorer runs only on the four index layers, ahead of the selection chain.
+- Kernel levers in this phase are worth ≤ 1 ms per step. The gap to vLLM needs the host and synchronisation side: F5, graphs, the peer wait.
