@@ -1,0 +1,24 @@
+start 2026-12-06T06:17:09-08:00 label=KC kind=abx wt=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine image=ds4-flash-rs:tp2-r68c-20261205 image_id=sha256:416cc1bb545b032580be75821683da292b2c5aa9358cecb9ec64837138f46b08 revision=9163b2be231a7dc4d48c799a1a4f60d316a85bac noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 DS4_SPEC_K=9 DS4_CONFIDENCE_THRESHOLD=0.3
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 6302 MiB, 91040 MiB
+2, 6462 MiB, 90880 MiB
+boot_start 2026-12-06T06:17:09-08:00
+serving 2026-12-06T06:18:33-08:00
+prime_wall_s=217.369106642 prime_rc=0 2026-12-06T06:22:10-08:00
+phase_prime 2026-12-06T06:22:10-08:00
+coding_rc=0 2026-12-06T06:26:33-08:00
+phase_coding 2026-12-06T06:26:33-08:00
+coding-c1_rc=0 2026-12-06T06:26:48-08:00
+phase_c1 2026-12-06T06:26:48-08:00
+c6_rc=0 2026-12-06T06:27:35-08:00
+phase_final25k 2026-12-06T06:27:35-08:00
+phase_final 2026-12-06T06:27:35-08:00
+feature_lines=
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48493312);      1 decode arena v2: device=0 step_high_water_bytes=103623168 step_live_peak_bytes=103612672 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=44726016 step_live_peak_bytes=44718592 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=88860416 step_live_peak_bytes=88846592 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 9825536);      1 decode arena v2: device=1 step_high_water_bytes=100595200 step_live_peak_bytes=100595200 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=106733568 step_live_peak_bytes=106569984 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=3 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=17
+rc=0 end 2026-12-06T06:27:46-08:00

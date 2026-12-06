@@ -80,6 +80,17 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
 
     Two levers are not possible: drafting step N+1 during step N (it needs step N's verified hidden state), and starting the router before attention ends (it reads the post-attention residual).
   - Next on the GPUs: F4 (F1, F2, F2b, F3, F8 stage 1a and F9 stage B/C measured 2026-12-06: none promoted). The F9 gating profile shows the C1 step's remaining idle is the owner waiting on the peer (2.85 ms per step inside `res_wait`), which raises F5 (`DS4_TP_DENSE=0` at decode) and F8 for C1. F1's capped one-slot variant is optional. On the CPU: locate F3's untracked ~450 MiB class before any F3 retry.
+- **Round 3 (C1 404k step latency; native commits more per step than vLLM, so the step time is the gap):**
+  1. **R3-1, speculation settings: measured 2026-12-06 (04:52–06:38 PST), nothing promoted** ([report](benchmarks/reports/r3-speculation-c1-20261206.md)). Env-only arms on production r68c; five tight controls (C1 220.2–220.7 tok/s, C6 338.1–342.7, 25k 525.0–526.1); hashes identical in all 10 boots.
+     - `DS4_SPEC_K=9`: C1 **227.7 (+3.2 %)**, 6.35 tokens per step at +1.27 ms, but 25k −3.3 % and C1 fills ×1.08 (C6 −1.2 %). Not promoted.
+     - `DS4_SPEC_K=11`: C1 flat, C6 −4.1 %, 25k −5.1 %. `DS4_ADAPTIVE_DRAFT_BUDGET=1`: inert at C1 (grouped batches only), C6 −3.2 %. K9 + threshold 0.3: C1 +1.0 %, 25k −3.3 %. All rejected.
+     - `DS4_CONFIDENCE_THRESHOLD=0.3`: C1 −0.6 %, but C6 +3.0 % (352.5; accepted per round 4.12 → 4.41) and 25k −1.3 % (one sample; see R3-4).
+  2. **R3-2, kernel work on the owner-only attention/indexer phase.** Indexer scoring 3.4 + top-k 2.8 ms and attention core 7.9 GPU-ms per C6 step, all on the critical path (absorbs F7: one-pass radix select, fused score + threshold).
+  3. **R3-3, GPU clock locking** (needs sudo). Production launches of `mx_project` ran ~2× slower than standalone, attributed to bursty load at stock clocks; measure C1/C6 with locked graphics/memory clocks.
+  4. **R3-4, from the C1 profile and R3-1:**
+     - a session-count-specific drafter width (9 when one session decodes, 7 when batched; code change, `spec_k` is global today). K9's losses all come from batched steps, so this should keep its +3 % at C1 without the 25k cost. Check the C1 fills (×1.08) there;
+     - a C6-targeted repeat of the confidence gate: `DS4_CONFIDENCE_BATCH_DELTA=0` (batched threshold 0.4) against controls, with essays and 25k;
+     - the owner's 2.85 ms idle behind the peer per C1 step (F9 gating profile) still points at F5 (`DS4_TP_DENSE=0` at decode).
 - **Quality gate on r68c passed 2026-12-06** ([report](benchmarks/reports/quality-r68c-20261206.md)). GSM8K 197/200 and HumanEval 159/164, with item-level results identical to the 2026-12-04 run. Needles: 400k 5/5; 100k 4/5 with the known depth-0.3 budget miss, which passes at 2,000 tokens. Xid 17 → 17. No regression entry is needed.
 - **What remains of the gap (after E3, re-measured 2026-12-05 night):** coding ~348 tok/s against vLLM's 375–430 (+8 to +23 %; vLLM climbs within a session); the step is ~62 ms host forward + ~7 ms drafter + 1.8 ms finish. C1 404k: native ~222 against vLLM 272 (+22 %). 25k C1: native leads by 40 %. **Before E3:** coding ~313 tok/s against vLLM's 430 (+37 %). The step is ~70.5 ms host forward + 7.7 ms drafter at 404k, against 64–71 ms per vLLM step. The next lever is step 4: two-home decode, overlapping the owner-only attention phase, estimated 10–14 ms. Step 5 (graphs) comes after it.
 
