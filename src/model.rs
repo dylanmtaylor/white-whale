@@ -29,7 +29,7 @@ pub fn bf(x: f32) -> f32 {
 }
 
 struct Target {
-    logits: Option<Dev>,
+    logits: Option<crate::runtime::Logits>,
     features: Option<Dev>,
 }
 
@@ -454,7 +454,7 @@ impl Session {
     fn scores(&mut self, rt: &mut Runtime, target: &Target, rows: usize) -> Result<Scores> {
         let logits = target.logits.as_ref().context("missing target scores")?;
         let seed = self.rng.as_mut().map_or(0, RngCore::next_u64);
-        Ok(Scores(rt.sample(logits, rows, self.temperature, seed)?))
+        Ok(Scores(rt.sample_logits(logits, rows, self.temperature, seed)?))
     }
 
     pub(crate) fn is_prefill(&self) -> bool {

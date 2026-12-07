@@ -6,6 +6,7 @@ mod draft;
 mod draft_attention;
 mod engram;
 mod hop;
+mod upload_stream;
 mod model;
 mod moe;
 mod prefix;
