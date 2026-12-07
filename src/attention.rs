@@ -7157,7 +7157,7 @@ mod tests {
         let rows = 4;
         let angles: Vec<f32> =
             (0..rows).flat_map(|r| rotary_freqs(400_000 + r, true).into_iter().flatten()).collect();
-        let q0 = values(rows, 3)[..rows * HEADS * DIM].to_vec();
+        let q0 = values((rows * HEADS * DIM).div_ceil(HIDDEN), 3)[..rows * HEADS * DIM].to_vec();
         let rotate = |rt: &mut Runtime, freqs: *const f32| -> Result<Vec<f32>> {
             let mut q = rt.to_device(&q0)?;
             cuda_ok(
