@@ -1,0 +1,88 @@
+warning: variable does not need to be mutable
+    --> src/moe.rs:7235:13
+     |
+7235 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash` is never used
+  --> src/attention.rs:54:8
+   |
+54 |     fn ds4_attn_flash(
+   |        ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash_heads` is never used
+   --> src/attention.rs:144:8
+    |
+144 |     fn ds4_attn_flash_heads(
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:158:8
+    |
+158 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_tree` is never used
+   --> src/attention.rs:327:8
+    |
+327 |     fn ds4_attn_sparse_fast_tree(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_partial` is never used
+   --> src/attention.rs:345:8
+    |
+345 |     fn ds4_attn_sparse_fast_partial(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_merge` is never used
+   --> src/attention.rs:364:8
+    |
+364 |     fn ds4_attn_merge(
+    |        ^^^^^^^^^^^^^^
+
+warning: field `ids_start` is never read
+   --> src/batch.rs:258:13
+    |
+255 |         struct Lane<'i, 'b, 'a> {
+    |                ---- field in this struct
+...
+258 |             ids_start: usize,
+    |             ^^^^^^^^^
+
+warning: method `restore` is never used
+   --> src/prefix.rs:455:12
+    |
+135 | impl PrefixCache {
+    | ---------------- method in this implementation
+...
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: function `mx_splits` is never used
+    --> src/runtime.rs:3179:15
+     |
+3179 | pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+     |               ^^^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 10 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running tests/hop_fusion_stage0.rs (/tmp/ds4-r70-target/release/build/ds4-flash-rs/bedd4815ec96e305/out/hop_fusion_stage0-bedd4815ec96e305)
+
+running 1 test
+Error: cuModuleLoadData: CUDA driver error 222 (the provided PTX was compiled with an unsupported toolchain.)
+test cuda_hop_fusion_stage0_latency_and_ordering ... FAILED
+
+failures:
+
+failures:
+    cuda_hop_fusion_stage0_latency_and_ordering
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.48s
+
+error: test failed, to rerun pass `--test hop_fusion_stage0`

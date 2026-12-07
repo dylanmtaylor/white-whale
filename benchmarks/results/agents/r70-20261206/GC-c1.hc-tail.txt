@@ -1,0 +1,8 @@
+today    n 7329 per step 77.1  mean   9.96 us  p50   9.89  sum 0.768 ms/step
+busy     n 7329 per step 77.1  mean   8.69 us  p50   8.90  sum 0.670 ms/step
+after    n 7329 per step 77.1  mean   1.39 us  p50   1.00  sum 0.107 ms/step
+saving (today - after): 0.661 ms/step over 95 steps
+   next kernel stable_dot                   n/step  40.6  saving mean  8.36 us  sum 0.339 ms/step
+   next kernel prepare                      n/step  33.5  saving mean  8.81 us  sum 0.295 ms/step
+   next kernel capture_features             n/step   3.0  saving mean  8.77 us  sum 0.027 ms/step
+non-matching sequences: []

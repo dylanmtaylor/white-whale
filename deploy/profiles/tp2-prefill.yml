@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r69-20261206}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r70-20261206}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -137,6 +137,15 @@ services:
       # Both: C6 404k forward 66.4 -> 60.3 ms, C1 404k +6.1 %, 25k C6 +3.8 %, outputs identical, poison boots clean.
       DS4_EARLY_STAGING: "${DS4_EARLY_STAGING:-1}"
       DS4_FETCH_SPLIT: "${DS4_FETCH_SPLIT:-1}"
+      # r70 (2026-12-06): hyper-connection tail on a side stream (N2 / C1 lever 2), prompt-sized buffers released once no
+      # prompt is in flight (R4-1c), and hop fusion of the decode staging + TP-dense wires (R4-9 stages 1+3: P2P stores
+      # + flag pollers, direct TP return cleared by stage 0). All three: C1 404k step 26.45/26.27 -> 23.74 ms (267 tok/s),
+      # C6 404k forward 61.1 -> 55.0 ms, 25k C6 +4 %, coding fills x0.59, outputs identical, poison boots clean.
+      DS4_HC_SIDE_STREAM: "${DS4_HC_SIDE_STREAM:-1}"
+      DS4_PROMPT_BUFFER_RELEASE: "${DS4_PROMPT_BUFFER_RELEASE:-1}"
+      DS4_HOP_FUSION: "${DS4_HOP_FUSION:-staging,tp}"
+      DS4_HOP_FUSION_MODE: "${DS4_HOP_FUSION_MODE:-flag}"
+      DS4_HOP_FUSION_TP_RETURN: "${DS4_HOP_FUSION_TP_RETURN:-direct}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

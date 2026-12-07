@@ -403,6 +403,37 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r69-early-staging-fetch-split-20261206.md) · [Raw](results/agents/r69-20261206/)
 
+**r70 measured and promoted: `DS4_HOP_FUSION=staging,tp` (R4-9), `DS4_HC_SIDE_STREAM=1` (N2) and `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c); R4-6 screen failed (2026-12-06 15:50–19:05 PST).** Integration branch `candidate/r70` (`f47e2b7`, default-off), image `tp2-r70-cand-20261206`, `abx` on r69 production env + `DS4_STEP_TIMING=1`, one boot each: poison PH / PF, then CA / X1 / X2 / X3 / X4 / CB, nsys gates GC / G1 / G2 / G3 / G4 (+ C1 recaptures G1C / GSC), screen SA / XS / SB.
+
+- **Checks.** CPU suite 257 + 10 passed, pressure harness clean, `override.yml` reproduces.
+- **Stage 0: GO, mode `flag`.**
+  - The NVRTC 13.5 PTX was rejected by the 13.4 driver (error 222); the test now loads a SASS cubin.
+  - `store-flag-poller` −13.4 / −12.9 / −7.0 µs against copy + event at 40 / 160 / 512 KiB.
+  - Stress 0 errors in all 8 positive modes; negative controls saw 307 k / 287 k stale words.
+  - `store-signal-kernel` clean, so the direct TP return is used. `CAN_FLUSH_REMOTE_WRITES` 0. SM pushes lose at 3 MiB (+6–8 µs).
+- **Identity:** staging, TP (push and direct), HC side stream and the prompt-release LT workspace tests all ok, negative controls enforced. Poison PH / PF clean (548 k / 547 k checks).
+- **Bracket against CA / CB:**
+  - **C1 404k step 26.45 / 26.27 →** X1 25.38, X2 26.02, X3 24.77, **X4 23.74 ms (267.1 tok/s)**.
+  - **C6 `forward_ms` 61.06 / 61.04 →** 59.60 / 58.30 / 60.16 / **54.96 (404.9 tok/s)**.
+  - **25k** flat except X4 571.5 (+4 %). Coding fills ×0.59 with prompt release.
+  - Hashes identical everywhere, prime within +0.8 %, Xid 17 → 17. Hop fusion: 0 timeouts / violations / other fallbacks. Prompt release: 0 failures, ~7.7 GiB released per 404k turn.
+- **nsys:**
+  - Hop latency on the critical path C1 2.39 → 0.44 ms and C6 3.13 → 0.54 ms, TP wire copies off the path, flag wait ≈ 3.8 µs per fused hop.
+  - The HC tail left the legacy stream (owner-expand tail on the path 0.66 / 1.40 → 0.09 ms), but the router GEMM is +1.0–1.7 µs and attention `mx_project` +2.4–3.8 µs at C6 (contention).
+  - Prompt release halves host time on the C6 path (9.7 → 4.6 ms).
+- **Promoted** all three. Image `tp2-r70-20261206` = `latest`; `candidate/r70` merged into `perf/prefill-round3`; live, smoke OK.
+- **R4-6 screen (arena off in all arms):** XS `DS4_DECODE_TP=1` C1 step 27.27 against 27.42 / 27.47 (−0.15 / −0.20, gate ≥ 0.7): **fail**.
+  - Hashes identical (exactness fix confirmed).
+  - C6 forward +8.4 ms, coding fills ×1.54 (gating is required).
+  - nsys: kernels on the C1 path 18.9 → 13.7 ms, but host on the path 1.9 → 9.9 ms (attention host issue 3.8, allocator 2.0). The as-built path is host-bound.
+  - Arena v2 is worth ~1.1 ms at C1 by itself. R4-6 is closed as built.
+- **Open:**
+  - The C1 gap to vLLM's 23.3 ms is 0.44 ms.
+  - Quality suites and the 400k essay arm (prompt-release regrowth cost) were not rerun.
+  - `DS4_HOP_FUSION_ROWS` (25k row fallbacks 19–26 %), the X2b / X2c arms and stage 2 (collect) remain.
+
+[Report](reports/r70-c1-levers-20261206.md) · [Raw](results/agents/r70-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)
