@@ -1,0 +1,1 @@
+X4:abx,WT=/tmp/ds4-hop-collect,DS4_IMAGE=ds4-flash-rs:tp2-r71-cand-20261206,DS4_STEP_TIMING=1,DS4_HOP_FUSION=staging,tp,collect,CHECK=--hfcmode:push,DS4_HOP_FUSION_ROWS=128,CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--rows:128
