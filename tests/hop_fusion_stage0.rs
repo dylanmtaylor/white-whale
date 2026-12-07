@@ -837,6 +837,8 @@ struct Nvrtc {
     compile: unsafe extern "C" fn(Handle, c_int, *const *const c_char) -> c_int,
     ptx_size: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
     ptx: unsafe extern "C" fn(Handle, *mut c_char) -> c_int,
+    cubin_size: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
+    cubin: unsafe extern "C" fn(Handle, *mut c_char) -> c_int,
     log_size: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
     log: unsafe extern "C" fn(Handle, *mut c_char) -> c_int,
     destroy: unsafe extern "C" fn(*mut Handle) -> c_int,
@@ -861,6 +863,8 @@ impl Nvrtc {
             compile: sym!(lib, "nvrtcCompileProgram"),
             ptx_size: sym!(lib, "nvrtcGetPTXSize"),
             ptx: sym!(lib, "nvrtcGetPTX"),
+            cubin_size: sym!(lib, "nvrtcGetCUBINSize"),
+            cubin: sym!(lib, "nvrtcGetCUBIN"),
             log_size: sym!(lib, "nvrtcGetProgramLogSize"),
             log: sym!(lib, "nvrtcGetProgramLog"),
             destroy: sym!(lib, "nvrtcDestroyProgram"),
@@ -869,6 +873,18 @@ impl Nvrtc {
 
     /// PTX (NUL-terminated) of `KERNELS` for `compute_<cc>`.
     fn compile_kernels(&self, cc: u32) -> Result<Vec<u8>> {
+        self.compile(cc, false)
+    }
+
+    /// SASS cubin of `KERNELS` for `sm_<cc>`: what the GPU test loads, so the
+    /// driver never JIT-compiles PTX (a toolkit newer than the driver, e.g.
+    /// NVRTC 13.5 under a 13.4 driver, makes cuModuleLoadData reject the PTX
+    /// with error 222).
+    fn compile_cubin(&self, cc: u32) -> Result<Vec<u8>> {
+        self.compile(cc, true)
+    }
+
+    fn compile(&self, cc: u32, sass: bool) -> Result<Vec<u8>> {
         let src = CString::new(KERNELS)?;
         let name = CString::new("hop_fusion_stage0.cu")?;
         let mut prog: Handle = ptr::null_mut();
@@ -884,7 +900,7 @@ impl Nvrtc {
         };
         ensure!(rc == 0, "nvrtcCreateProgram failed ({rc})");
         let options = [
-            format!("--gpu-architecture=compute_{cc}"),
+            format!("--gpu-architecture={}_{cc}", if sass { "sm" } else { "compute" }),
             "--std=c++17".into(),
         ];
         let options: Vec<CString> = options
@@ -903,6 +919,16 @@ impl Nvrtc {
         if rc != 0 {
             unsafe { (self.destroy)(&mut prog) };
             bail!("NVRTC compile failed ({rc}):\n{log}");
+        }
+        if sass {
+            let mut size = 0usize;
+            let rc = unsafe { (self.cubin_size)(prog, &mut size) };
+            ensure!(rc == 0, "nvrtcGetCUBINSize failed ({rc})");
+            let mut cubin = vec![0u8; size];
+            let rc = unsafe { (self.cubin)(prog, cubin.as_mut_ptr().cast()) };
+            unsafe { (self.destroy)(&mut prog) };
+            ensure!(rc == 0, "nvrtcGetCUBIN failed ({rc})");
+            return Ok(cubin);
         }
         let mut size = 0usize;
         let rc = unsafe { (self.ptx_size)(prog, &mut size) };
@@ -1129,7 +1155,7 @@ impl Gpu {
             Ok(v)
         };
         let cc = attr(handles[0], ATTR_CC_MAJOR)? * 10 + attr(handles[0], ATTR_CC_MINOR)?;
-        let ptx = Nvrtc::open()?.compile_kernels(cc as u32)?;
+        let ptx = Nvrtc::open()?.compile_cubin(cc as u32)?;
         let mut go_host: *mut c_void = ptr::null_mut();
         let mut devs = Vec::new();
         for (i, &o) in ordinals.iter().enumerate() {
