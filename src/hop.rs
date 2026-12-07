@@ -559,6 +559,26 @@ pub(crate) fn take_direct(slot: usize, want: DirectRecord) -> bool {
     })
 }
 
+/// Drop the record of one slot (whatever it holds).
+pub(crate) fn clear_direct_slot(slot: usize) {
+    DIRECT.with(|d| {
+        let mut v = d.get();
+        v[slot] = None;
+        d.set(v);
+    });
+}
+
+/// Clears a record slot when dropped: held by the producer's caller from the
+/// record to the end of the consumer call it was made for, so the record
+/// cannot outlive that call on any path (success, `?` error before the
+/// consumer took it, or a dispatch that never reached the consumer).
+pub(crate) struct DirectSlotGuard(pub(crate) usize);
+impl Drop for DirectSlotGuard {
+    fn drop(&mut self) {
+        clear_direct_slot(self.0);
+    }
+}
+
 /// Step start: no record crosses a step boundary.
 pub(crate) fn clear_direct() {
     DIRECT.with(|d| d.set([None, None]));
@@ -1027,6 +1047,48 @@ mod tests {
         note_direct(DIRECT_TP_INPUT, Some(r));
         clear_direct();
         assert!(!take_direct(DIRECT_TP_INPUT, r));
+    }
+
+    #[test]
+    fn hop_fusion_tp_input_record_never_outlives_its_call() {
+        // Review m1: the q norm's record must be gone after the `wq_b` call
+        // whatever happened in it: an error before `ParallelDense::project`
+        // took it (a `?` in `linear_dev`), a non-fused dispatch, or success.
+        let r = DirectRecord { device: 1, key: 1280, ptr: 0x4000, rows: 8 };
+        fn wq_b_call(r: DirectRecord, outcome: u8) -> anyhow::Result<()> {
+            note_direct(DIRECT_TP_INPUT, Some(r));
+            let guard = DirectSlotGuard(DIRECT_TP_INPUT);
+            let result: anyhow::Result<()> = match outcome {
+                0 => Err(anyhow::anyhow!("upload failed before project")),
+                1 => Ok(()), // dispatched without reaching the TP project
+                _ => {
+                    assert!(take_direct(DIRECT_TP_INPUT, r));
+                    Ok(())
+                }
+            };
+            drop(guard);
+            result?;
+            Ok(())
+        }
+        clear_direct();
+        // The other slot is untouched by the guard.
+        note_direct(DIRECT_STAGING_X, Some(r));
+        assert!(wq_b_call(r, 0).is_err());
+        assert!(!take_direct(DIRECT_TP_INPUT, r), "record survived an error");
+        assert!(wq_b_call(r, 1).is_ok());
+        assert!(!take_direct(DIRECT_TP_INPUT, r), "record survived a non-fused call");
+        assert!(wq_b_call(r, 2).is_ok());
+        assert!(!take_direct(DIRECT_TP_INPUT, r));
+        // Early return via `?` with the guard still alive (drop on unwind of scope).
+        fn early(r: DirectRecord) -> anyhow::Result<()> {
+            note_direct(DIRECT_TP_INPUT, Some(r));
+            let _guard = DirectSlotGuard(DIRECT_TP_INPUT);
+            Err(anyhow::anyhow!("error"))?;
+            Ok(())
+        }
+        assert!(early(r).is_err());
+        assert!(!take_direct(DIRECT_TP_INPUT, r));
+        assert!(take_direct(DIRECT_STAGING_X, r));
     }
 
     #[test]

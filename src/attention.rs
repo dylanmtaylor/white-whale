@@ -2491,6 +2491,11 @@ pub(crate) fn forward_group(
             }),
         );
     }
+    // Review m1: the record must not outlive the `wq_b` call it was made for
+    // (a `?` inside `linear_dev` before `ParallelDense::project` would leave
+    // it for a later TP call, e.g. a drafter's): cleared when this guard
+    // drops, right after the call below and on every early return.
+    let tp_record = crate::hop::tp_input_direct().then(|| crate::hop::DirectSlotGuard(crate::hop::DIRECT_TP_INPUT));
     #[cfg(feature = "flashinfer-prefill")]
     // With decoders in the same step the peer is busy with their layers;
     // splitting the heads then only adds contention.
@@ -2539,7 +2544,9 @@ pub(crate) fn forward_group(
             return forward_group_tp(rt, layer, &prefix, x, &qr, q_home, q_peer, spans, early_kv.take());
         }
     }
-    let mut q = project(rt, &prefix, "wq_b", &qr, batch, HEADS * DIM, 1)?;
+    let q = project(rt, &prefix, "wq_b", &qr, batch, HEADS * DIM, 1);
+    drop(tp_record);
+    let mut q = q?;
     let mut kv = if spans.len() == 1 && spans[0].state.replay_window.is_some() {
         None
     } else if let Some(kv) = early_kv.take() {
