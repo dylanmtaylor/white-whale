@@ -812,7 +812,7 @@ mod gpu_tests {
         }
     }
 
-    /// One session's scan tile: `device_select`'s shapes at four classes.
+    /// One session's scan tile: `device_select`'s shapes at six classes.
     struct Case {
         width: usize,
         pos: usize,
@@ -824,7 +824,7 @@ mod gpu_tests {
 
     fn case(class: usize, rng: &mut Lcg) -> Case {
         let rows = 1 + rng.next() as usize % 9;
-        match class % 4 {
+        match class % 6 {
             // A 25k-like ratio-2 owner layer.
             0 => Case { width: (50_000 + rows) / 2, pos: 50_000, ratio: 2, rows, candidates: None, blocks: false },
             // 202k keys: a 404k ratio-2 owner layer.
@@ -834,6 +834,17 @@ mod gpu_tests {
                 let rows = rows.min(5);
                 Case { width: 404_000 + rows, pos: 404_000, ratio: 1, rows, candidates: None, blocks: true }
             }
+            // A short ratio-2 owner layer below the sampled floor (8,192
+            // keys): rows of at most 4,096 keys (final selection only) or
+            // 4,097..8,191 (one tile pass first).
+            4 => {
+                let width = if rows % 2 == 1 { 600 } else { 4_100 } + rng.next() as usize % 3_490;
+                let pos = 2 * width - rows;
+                Case { width: (pos + rows) / 2, pos, ratio: 2, rows, candidates: None, blocks: false }
+            }
+            // Just past the 512-key minimum: the first rows see fewer than
+            // 512 keys, so their picks end in -1.
+            5 => Case { width: 505 + 9, pos: 505, ratio: 1, rows: 9, candidates: None, blocks: false },
             // A filtered layer: 2048 candidate blocks per row (some -1).
             _ => {
                 let mut c = Vec::with_capacity(rows * TOP_BLOCKS);
