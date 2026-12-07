@@ -36,7 +36,7 @@
 typedef unsigned long long u64;
 
 namespace {
-constexpr int KINDS = 4;          // 0 staging, 1 TP input, 2 TP return, 3 collect (reserved)
+constexpr int KINDS = 4;          // 0 staging, 1 TP input, 2 TP return, 3 collect (stage 2)
 constexpr int FLAG_STRIDE = 16;   // u64 words between flags: 128 bytes
 constexpr int COUNTER_STRIDE = 32; // u32 words between last-CTA counters: 128 bytes
 constexpr int SCRATCH_FLAG = KINDS; // a flag slot nobody waits on (kernel warm-up)
@@ -349,7 +349,7 @@ static int canary() {
 
 // Allocate the landings (`capacity[kind]` bytes on EACH device: each GPU is
 // the consumer of one link's staging/TP-input hops and of the other link's
-// TP-return hops), flags, counters and status pages; enable peer access both
+// TP-return and collect hops), flags, counters and status pages; enable peer access both
 // ways; optionally run the boot canary. Called once at boot, before warm-up.
 extern "C" int ds_hop_init(int d0, int d1, const unsigned long long *capacity, unsigned long long timeout_ns,
                            int flag_mode, int timing, int run_canary) {

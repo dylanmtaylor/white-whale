@@ -60,6 +60,11 @@ extern "C" unsigned long long ds_hop_test_pending(int, int);
 extern "C" unsigned long long ds_hop_test_seq(int, int);
 extern "C" void *ds_hop_test_side_stream(int);
 extern "C" int ds_moe_peer_stage_bytes(PeerEvents *, const void *, size_t, size_t, void **, float **);
+extern "C" int ds_moe_peer_collect(PeerEvents *, const float *, float *, const int *, int, float *);
+extern "C" int ds_moe_peer_collect_fused(PeerEvents *, const float *, const int *, int, float *, int);
+extern "C" int ds_hop_debug_spin(int, unsigned long long);
+extern "C" int ds_fetch_copy_h2d(void *, const void *, size_t);
+extern "C" int ds_fetch_join(int, int *);
 struct ColdStream;
 extern "C" int ds_cold_stream_create(int, ColdStream **);
 extern "C" void ds_cold_stream_destroy(ColdStream *);
@@ -824,7 +829,145 @@ static void hop_staging_ordering() {
     }
 }
 
+// R4-9 stage 2 (`DS4_HOP_FUSION=staging,collect`): the fused collect issues
+// its producer (push, or signal in direct mode) on the PEER's legacy stream at
+// the call position (after the peer's fetch join and late pass, i.e. where the
+// event path records `done`), then the owner's poller and the scatter from the
+// landing on the owner's legacy stream: no copy, no `done` record/wait (flag
+// mode), no pooled destination. Refusals issue nothing. The event-path
+// collect with fusion booted is unchanged (`done` pair, one copy, scatter).
+static void hop_collect_ordering() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1;
+    const size_t count = 72, nx = 6 * 5120, rows = 36;
+    const int remote = 20;
+    std::vector<float> packed(count), x(nx), weighted(rows * 5120), compact(rows * 5120), slot(64);
+    std::vector<int> ids(remote);
+    for (int i = 0; i < remote; ++i) ids[i] = (i * 7) % int(rows);
+    const unsigned long long caps[4] = {256 + 48 * 5120 * 4, 0, 0, 48ull * 6 * 5120 * 4};
+    std::vector<CopyIssue> launches_seen, records, waits, copies;
+    for (int flag_mode : {1, 0}) {
+        for (int direct : {0, 1}) {
+            device = owner;
+            assert(ds_hop_init(owner, peer, caps, 1000000000ull, flag_mode, 0, /*canary*/ 0) == 0);
+            auto *landing = static_cast<float *>(ds_hop_landing(owner, 3));
+            assert(landing && landing != ds_hop_landing(peer, 3));
+            PeerEvents *link = nullptr;
+            assert(ds_moe_peer_open(&link, owner, peer) == 0);
+            size_t needed = 0;
+            assert(ds_moe_peer_prepare(link, 2, nullptr, nx, rows, &needed) == 0);
+            for (auto [owner_clock, peer_clock] : {std::pair{40, 25}, std::pair{50, 400}}) {
+                clocks[owner] = owner_clock;
+                clocks[peer] = peer_clock;
+                // The fused staging of this layer (its poller is consumed here).
+                float *routes = nullptr, *px = nullptr, *out = nullptr;
+                assert(ds_moe_peer_stage_fused(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) == 0);
+                assert(ds_hop_join_side(owner) == 0);
+                // The peer's fetch-stream copy, its join and its late pass.
+                launch_log = &launches_seen; record_log = &records; wait_log = &waits; copy_log = &copies;
+                launches_seen.clear(); records.clear(); waits.clear(); copies.clear();
+                device = peer;
+                int joined = 0;
+                assert(ds_fetch_copy_h2d(slot.data(), slot.data(), slot.size() * 4) == 0);
+                assert(ds_fetch_join(peer, &joined) == 0 && joined == 1);
+                assert(ds_hop_debug_spin(peer, 1) == 0);  // the late pass
+                assert(device == peer);
+                const int late_end = clocks[peer];
+                const size_t late_waits = waits.size();
+                device = owner;
+                launches_seen.clear(); records.clear();
+                const int transfers_before = transfers;
+                const int owner_at = clocks[owner];
+                const unsigned long long seq_before = ds_hop_test_seq(owner, 3);
+                const float *peer_output = direct ? landing : out;
+                assert(ds_moe_peer_collect_fused(link, peer_output, ids.data(), remote, weighted.data(), direct) == 0);
+                assert(device == owner && transfers == transfers_before && copies.empty());  // no copy
+                assert(ds_hop_test_seq(owner, 3) == seq_before + 1 && ds_hop_test_pending(owner, 3) == 0);
+                // The producer: peer device, legacy stream, after the late pass
+                // (and after the fetch join, earlier on the same stream).
+                if (!flag_mode && direct) {
+                    // Event mode, direct: the expert passes were the producers;
+                    // the signal is only the event, recorded on the peer's
+                    // legacy stream after the late pass and waited by the owner.
+                    assert(records.size() == 1 && records[0].device == peer && !records[0].stream);
+                    assert(records[0].clock >= late_end);
+                    assert(waits.size() == late_waits + 1 && waits.back().device == owner && !waits.back().stream);
+                    assert(launches_seen.size() == 1 && launches_seen[0].device == owner);
+                    assert(launches_seen[0].clock >= records[0].clock);
+                    launch_log = nullptr; record_log = nullptr; wait_log = nullptr; copy_log = nullptr;
+                    continue;
+                }
+                assert(!launches_seen.empty() && launches_seen[0].device == peer && launches_seen[0].stream == nullptr);
+                assert(launches_seen[0].clock >= late_end);
+                if (flag_mode) {
+                    // No event at all: neither `done` nor anything else.
+                    assert(records.empty() && waits.size() == late_waits);
+                    // Then the poller and the scatter, owner legacy stream, in order.
+                    assert(launches_seen.size() == 3);
+                    assert(launches_seen[1].device == owner && launches_seen[1].stream == nullptr);
+                    assert(launches_seen[1].clock == owner_at);  // not bound to the peer by any event
+                    assert(launches_seen[2].device == owner && launches_seen[2].stream == nullptr);
+                    assert(launches_seen[2].clock > launches_seen[1].clock);
+                } else {
+                    // Event mode: the producer's event, waited by the owner; no poller.
+                    assert(records.size() == 1 && records[0].device == peer && records[0].stream == nullptr);
+                    assert(records[0].clock > launches_seen[0].clock);
+                    assert(waits.size() == late_waits + 1 && waits.back().device == owner && !waits.back().stream);
+                    assert(launches_seen.size() == 2 && launches_seen[1].device == owner);
+                    assert(launches_seen[1].clock >= records[0].clock);  // scatter after the producer
+                }
+                launch_log = nullptr; record_log = nullptr; wait_log = nullptr; copy_log = nullptr;
+            }
+            // Refusals issue nothing: rows above the landing, the wrong direct
+            // pointer, no rows.
+            launch_log = &launches_seen; record_log = &records; wait_log = &waits;
+            launches_seen.clear(); records.clear(); waits.clear();
+            float *out = nullptr, *routes = nullptr, *px = nullptr;
+            assert(ds_moe_peer_stage_fused(link, packed.data(), count, x.data(), nx, rows, &routes, &px, &out) == 0);
+            assert(ds_hop_join_side(owner) == 0);
+            launches_seen.clear(); records.clear(); waits.clear();
+            const unsigned long long seq_before = ds_hop_test_seq(owner, 3);
+            std::vector<int> wide(48 * 6 + 1, 0);
+            assert(ds_moe_peer_collect_fused(link, direct ? landing : out, wide.data(), int(wide.size()), weighted.data(), direct) ==
+                   cudaErrorInvalidValue);
+            assert(ds_moe_peer_collect_fused(link, direct ? out : landing, ids.data(), remote, weighted.data(), 1) ==
+                   (direct ? cudaErrorInvalidValue : 0));
+            if (!direct) {
+                // `landing` passed as the direct pointer is accepted: one hop.
+                assert(ds_hop_test_seq(owner, 3) == seq_before + 1);
+                launches_seen.clear(); records.clear(); waits.clear();
+            }
+            assert(ds_moe_peer_collect_fused(link, out, ids.data(), 0, weighted.data(), 0) == cudaErrorInvalidValue);
+            assert(launches_seen.empty() && records.empty() && waits.empty() && device == owner);
+            // The event-path collect with fusion booted: the legacy `done` pair,
+            // one copy on the owner's legacy stream, the scatter; no hop kernel.
+            launches_seen.clear(); records.clear(); waits.clear();
+            copy_log = &copies;
+            copies.clear();
+            clocks[owner] = 70;
+            clocks[peer] = 90;
+            assert(ds_moe_peer_end(link) == 0);
+            assert(ds_moe_peer_collect(link, out, compact.data(), ids.data(), remote, weighted.data()) == 0);
+            assert(records.size() == 1 && records[0].device == peer);
+            assert(waits.size() == 1 && waits[0].device == owner && !waits[0].stream);
+            assert(copies.size() == 1 && copies[0].device == owner && copies[0].stream == nullptr && copies[0].clock >= 90);
+            assert(launches_seen.size() == 1 && launches_seen[0].device == owner);
+            unsigned long long counters[5] = {};
+            assert(ds_hop_counters(counters) == 0 && counters[0] == 0 && counters[1] == 0);
+            copy_log = nullptr;
+            launch_log = record_log = wait_log = nullptr;
+            ds_moe_peer_free(link);
+            device = owner;
+            ds_hop_shutdown();
+        }
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "hop-collect") == 0) {
+        hop_collect_ordering();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "hc-side") == 0) {
         hc_side_ordering();
         return 0;

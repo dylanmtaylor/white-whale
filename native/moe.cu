@@ -2201,6 +2201,7 @@ extern "C" int ds_moe_peer_stage_decode(PeerEvents *p, const float *packed, size
 extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *const *src,
                            const unsigned long long *offset, const unsigned long long *bytes);
 extern "C" int ds_hop_wait(int consumer, int kind);
+extern "C" int ds_hop_signal(int consumer, int kind);
 extern "C" void *ds_hop_landing(int consumer, int kind);
 extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
 // R4-9 stage 1 (`DS4_HOP_FUSION=staging`): the decode route/x staging as one
@@ -2389,6 +2390,60 @@ extern "C" int ds_moe_peer_collect(PeerEvents *p, const float *peer_output, floa
         Destinations targets{};
         std::memcpy(targets.index, ids + begin, count*sizeof(int));
         scatter_peer<<<dim3((H+255)/256,count), 256, 0, ds_stream()>>>(targets, compact + size_t(begin)*H, weighted);
+        CHECK(cudaGetLastError());
+    }
+    return 0;
+}
+
+// R4-9 stage 2 (`DS4_HOP_FUSION=staging,collect`): the decode peer collect as
+// one fused hop, at the host position (and on the stream) where the event
+// path records the link's `done` (`ds_moe_peer_end`). The producer runs on the
+// PEER's legacy stream right here, so it is ordered after everything `done`
+// orders today: the peer's staging poller, its builds, its first pass, its
+// fetch-stream join and late pass (DS4_FETCH_SPLIT) and every other peer
+// legacy-stream op enqueued before this call. Then:
+//   push (default): `hop_push_kernel` copies the `rows` fp32 expert-output
+//     rows from `peer_output` (the peer's persistent `p->staging + nx` tail)
+//     into the owner's collect landing and its last CTA publishes (fence +
+//     st.release.sys): the kernel that stores remotely publishes itself;
+//   direct (`DS4_HOP_FUSION_COLLECT=direct`, opt-in): the peer's expert passes
+//     already stored their rows into the landing (`peer_output` must BE the
+//     landing); a one-thread signal kernel publishes (relies on kernel-
+//     boundary visibility of remote stores, not stated by the PTX model).
+// The owner's legacy stream then gets the one-CTA poller (host order:
+// producer first, enforced by the hop pending slot) and `scatter_peer`
+// reading the landing instead of a pooled copy destination. Same fp32 bytes
+// (integer moves), same rows, same destinations, same scatter kernel and
+// launch shapes as `ds_moe_peer_collect`. No cross-device event, no copy, no
+// pooled allocation. Capacity and arguments are checked before anything is
+// issued; an error after the producer launched leaves the pending slot set
+// (the caller disables fusion for the process, so no later wait consumes it).
+extern "C" int ds_moe_peer_collect_fused(PeerEvents *p, const float *peer_output, const int *ids, int rows,
+                                          float *weighted, int direct) {
+    constexpr int COLLECT = 3;
+    if (!p || !peer_output || !ids || !weighted || rows <= 0) return int(cudaErrorInvalidValue);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
+    auto *landing = static_cast<char *>(ds_hop_landing(p->primary, COLLECT));
+    const unsigned long long bytes = (unsigned long long)rows * H * sizeof(float);
+    if (!landing || ds_hop_capacity(p->primary, COLLECT) < bytes) return int(cudaErrorInvalidValue);
+    if (direct && reinterpret_cast<const char *>(peer_output) != landing) return int(cudaErrorInvalidValue);
+    // A transfer-stream mark belongs to a copy collect; none follows here.
+    p->compact_marked = false;
+    if (direct) {
+        if (int rc = ds_hop_signal(p->primary, COLLECT)) return rc;
+    } else {
+        const void *src[1] = {peer_output};
+        const unsigned long long offset[1] = {0}, len[1] = {bytes};
+        if (int rc = ds_hop_push(p->primary, COLLECT, 0, 1, src, offset, len)) return rc;
+    }
+    if (int rc = ds_hop_wait(p->primary, COLLECT)) return rc;
+    CHECK(cudaSetDevice(p->primary));
+    const float *compact = reinterpret_cast<const float *>(landing);
+    for (int begin = 0; begin < rows; begin += 256) {
+        int count = std::min(256, rows - begin);
+        Destinations targets{};
+        std::memcpy(targets.index, ids + begin, count * sizeof(int));
+        scatter_peer<<<dim3((H + 255) / 256, count), 256, 0, ds_stream()>>>(targets, compact + size_t(begin) * H, weighted);
         CHECK(cudaGetLastError());
     }
     return 0;
