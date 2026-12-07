@@ -82,6 +82,8 @@ pub(crate) struct Config {
     pub verify: bool,
 }
 
+/// Test shorthand for `parse_with` without the mode 2 switches.
+#[cfg(test)]
 pub(crate) fn parse(
     on: Option<&str>,
     every: Option<&str>,

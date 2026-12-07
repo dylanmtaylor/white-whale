@@ -791,12 +791,19 @@ fn meminfo_sample(device: i32) -> Option<meminfo::Sample> {
 fn meminfo_route_wait_prequery(rt: &mut Runtime, ready: *mut c_void, devices: &[i32], current: i32) -> Result<()> {
     let Some(config) = meminfo::config().filter(|c| c.prequery) else { return Ok(()) };
     let Some(step) = crate::runtime::decode_arena::scope_step() else { return Ok(()) };
-    if ready.is_null() || unsafe { ds_event_done(ready) } != 0 {
+    if ready.is_null() {
         meminfo::count_prequery_skipped(true);
         return Ok(());
     }
     let mut result = Ok(());
     for &device in devices {
+        // Re-checked before each device: if the router finished during the
+        // previous device's query (~35 us), a further query would sit on the
+        // critical path; the capacity check then asks the driver as before.
+        if unsafe { ds_event_done(ready) } != 0 {
+            meminfo::count_prequery_skipped(true);
+            break;
+        }
         result = rt.moe_cache.device(device).and_then(|cache| cache.meminfo_prequery(&config, step));
         if result.is_err() {
             break;
@@ -9612,9 +9619,20 @@ mod tests {
     /// stamps, order, frequencies, rank bytes) is identical after every group.
     #[test]
     fn touch_lite_matches_touch() {
+        touch_lite_matches_touch_with(true);
+    }
+
+    /// The same in LRU mode (`frequencies = None`, `DS4_EXPERT_EVICTION`
+    /// not `lfu`): order entries carry frequency 0.
+    #[test]
+    fn touch_lite_matches_touch_lru() {
+        touch_lite_matches_touch_with(false);
+    }
+
+    fn touch_lite_matches_touch_with(lfu: bool) {
         let make = |lite: bool| {
             let mut cache = DeviceCache::new(0).unwrap();
-            cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
+            cache.frequencies = lfu.then(|| vec![0; EXPERT_KEYS].into_boxed_slice());
             cache.rank_first = true;
             cache.lite = lite;
             cache
@@ -9745,7 +9763,7 @@ mod tests {
             assert_eq!(plain.clock, lite.clock);
             assert_eq!(plain.rank_bytes, lite.rank_bytes);
             assert_eq!(plain.resident_bytes, lite.resident_bytes);
-            assert!(plain.eviction_order == lite.eviction_order, "order after step {step}");
+            assert!(plain.eviction_order == lite.eviction_order, "order after step {step} (lfu {lfu})");
             assert_eq!(plain.frequencies, lite.frequencies, "frequencies after step {step}");
             let sorted = |c: &DeviceCache| c.slots.iter().map(|(k, v)| (*k, *v)).collect::<std::collections::BTreeMap<_, _>>();
             assert!(sorted(&plain) == sorted(&lite), "slots after step {step}");
