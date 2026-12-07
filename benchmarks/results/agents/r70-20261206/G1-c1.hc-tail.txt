@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-r70/benchmarks/harness/analysis/nsys_hc_tail.py", line 16, in <module>
+    ks = [(s, e, d, S[n], cid, st_) for s, e, d, n, cid, st_ in c.execute(
+                                                                ~~~~~~~~~^
+        "select start,end,deviceId,shortName,correlationId,streamId from CUPTI_ACTIVITY_KIND_KERNEL order by start")]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such table: CUPTI_ACTIVITY_KIND_KERNEL

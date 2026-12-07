@@ -1,0 +1,6 @@
+today    n 85 per step 0.9  mean  42.00 us  p50  39.71  sum 0.038 ms/step
+busy     n 85 per step 0.9  mean   8.76 us  p50   9.09  sum 0.008 ms/step
+after    n 85 per step 0.9  mean  42.00 us  p50  39.71  sum 0.038 ms/step
+saving (today - after): 0.000 ms/step over 94 steps
+   next kernel stable_dot                   n/step   0.9  saving mean  0.00 us  sum 0.000 ms/step
+non-matching sequences: [(('stable_dot', 'stable_dot', 'mx_sum', 'route_topk_kernel'), 3364), (('prepare', 'mx_project', 'stable_dot', 'mx_sum'), 1742), (('prepare', 'stable_dot', 'mx_project', 'mx_sum'), 1372)]

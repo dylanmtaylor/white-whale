@@ -1,0 +1,107 @@
+   Compiling ds4-flash-rs v0.1.0 (/tmp/ds4-r70)
+warning: variable does not need to be mutable
+    --> src/moe.rs:7235:13
+     |
+7235 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash` is never used
+  --> src/attention.rs:54:8
+   |
+54 |     fn ds4_attn_flash(
+   |        ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash_heads` is never used
+   --> src/attention.rs:144:8
+    |
+144 |     fn ds4_attn_flash_heads(
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:158:8
+    |
+158 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_tree` is never used
+   --> src/attention.rs:327:8
+    |
+327 |     fn ds4_attn_sparse_fast_tree(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_partial` is never used
+   --> src/attention.rs:345:8
+    |
+345 |     fn ds4_attn_sparse_fast_partial(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_merge` is never used
+   --> src/attention.rs:364:8
+    |
+364 |     fn ds4_attn_merge(
+    |        ^^^^^^^^^^^^^^
+
+warning: field `ids_start` is never read
+   --> src/batch.rs:258:13
+    |
+255 |         struct Lane<'i, 'b, 'a> {
+    |                ---- field in this struct
+...
+258 |             ids_start: usize,
+    |             ^^^^^^^^^
+
+warning: method `restore` is never used
+   --> src/prefix.rs:455:12
+    |
+135 | impl PrefixCache {
+    | ---------------- method in this implementation
+...
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: function `mx_splits` is never used
+    --> src/runtime.rs:3179:15
+     |
+3179 | pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+     |               ^^^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 10 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1.04s
+     Running tests/hop_fusion_stage0.rs (/tmp/ds4-r70-target/release/build/ds4-flash-rs/bedd4815ec96e305/out/hop_fusion_stage0-bedd4815ec96e305)
+
+running 1 test
+devices [0, 1]: SMs 188 / 188, CAN_FLUSH_REMOTE_WRITES false / false, P2P both ways, landing 3145728 bytes per channel
+
+per-hop latency, us (median of batches; one hop = producer kernel -> consumer kernel on the other GPU)
+mode                           4 KiB      40 KiB     160 KiB     512 KiB    1024 KiB    3072 KiB
+copy-event              13.51 (+0.0)16.96 (+0.0)19.34 (+0.0)21.61 (+0.0)34.27 (+0.0)70.92 (+0.0)
+copy-legacy             17.67 (+4.2)19.16 (+2.2)19.54 (+0.2)24.05 (+2.4)32.48 (-1.8)69.42 (-1.5)
+store-event              8.06 (-5.4) 8.13 (-8.8) 9.95 (-9.4)15.35 (-6.3)27.38 (-6.9)76.94 (+6.0)
+store-flag-poller       3.08 (-10.4)3.55 (-13.4)6.41 (-12.9)14.56 (-7.0)26.89 (-7.4)75.29 (+4.4)
+store-flag-inline       2.35 (-11.2)2.73 (-14.2)5.45 (-13.9)13.86 (-7.7)26.39 (-7.9)75.01 (+4.1)
+store-flag-waitvalue     5.26 (-8.3)5.20 (-11.8)10.28 (-9.1)20.37 (-1.2)32.72 (-1.5)77.39 (+6.5)
+store-signal-kernel     3.31 (-10.2)3.58 (-13.4)6.19 (-13.2)14.63 (-7.0)26.67 (-7.6)75.34 (+4.4)
+push-flag-poller         4.10 (-9.4)5.07 (-11.9)7.44 (-11.9)15.60 (-6.0)28.16 (-6.1)77.29 (+6.4)
+push-side-flag-poller    5.46 (-8.1)6.17 (-10.8)9.15 (-10.2)17.43 (-4.2)29.91 (-4.4)79.06 (+8.1)
+(in brackets: difference to copy-event)
+stress copy-event               errors [0, 0, 0, 0]
+stress store-event              errors [0, 0, 0, 0]
+stress store-flag-poller        errors [0, 0, 0, 0]
+stress store-flag-inline        errors [0, 0, 0, 0]
+stress store-flag-waitvalue     errors [0, 0, 0, 0]
+stress store-signal-kernel      errors [0, 0, 0, 0]
+stress push-flag-poller         errors [0, 0, 0, 0]
+stress push-side-flag-poller    errors [0, 0, 0, 0]
+negative neg-no-wait            stale words seen 307426 (must be > 0)
+negative neg-flag-first         stale words seen 286656 (must be > 0)
+
+test cuda_hop_fusion_stage0_latency_and_ordering ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.10s
+

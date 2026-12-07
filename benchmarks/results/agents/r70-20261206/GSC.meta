@@ -1,0 +1,23 @@
+start 2026-12-06T18:54:19-08:00 label=GSC kind=gatec1 wt=/tmp/ds4-r70 image=ds4-flash-rs:tp2-r70-cand-20261206 image_id=sha256:d64d6f61deb21cfdf4087a7b3cc1b3c6cd4f2b29de89c5cbd17102cd1e7ac71d revision=f47e2b75ec5b8fe927af5f92bf707a63a280d12a noc6=0 args=DS4_MOE_STATS=0 DS4_NVTX=1 DS4_STEP_TIMING=1 DS4_DECODE_ARENA=0 DS4_DECODE_TP=1
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-06T18:54:19-08:00
+serving 2026-12-06T18:55:38-08:00
+container_cmd=["serve","--host","0.0.0.0","--port","8001","--served-model-name","DeepSeek V4.1 Flash","--max-model-len","524288","--chunk-size","12288"]
+nsys_start GSC-c1 2026-12-06T18:56:22-08:00
+nsys_started GSC-c1 2026-12-06T18:56:23-08:00
+nsys_stop GSC-c1 2026-12-06T18:56:32-08:00
+coding-c1_rc=0 2026-12-06T18:56:32-08:00
+phase_c1 2026-12-06T18:56:32-08:00
+phase_final 2026-12-06T18:56:32-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);      1 decode MoE entry: route/x staging before the shared expert, on the link's stage stream ;
+spec_width_lines=1 speculation width: DS4_SPEC_K_SOLO=9 when one session verifies in a step, DS4_SPEC_K=7 when two or more do (drafter width up to 9)
+arena_lines=
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=1 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=17
+rc=0 end 2026-12-06T18:56:43-08:00

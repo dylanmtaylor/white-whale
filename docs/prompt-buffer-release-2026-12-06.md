@@ -319,3 +319,20 @@ regrowth cost per prompt is largest.
   log shows frequent small passes, raise the floor (`DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB=256`).
 - **No metrics for expert-cache size.** Fills are the proxy. A resident-bytes gauge would make the A/B more direct;
   it was left out to keep the change minimal.
+
+## GPU results (r70, 2026-12-06)
+
+- The LT-workspace extension of `wide_mxfp8_checks_groups_scales_and_workspace_reuse` passes on GPU 1.
+- **Bracket, X2 against the controls:**
+  - coding fills ×0.59 (gate ≤ ×0.95, reference ×0.71);
+  - C6 `forward_ms` 61.1 → 58.3;
+  - C1 step −0.25 / −0.43 ms;
+  - 25k flat, prime +0.3 %, outputs identical, `failures` 0.
+- **Releases:**
+  - 8.75 GiB after the boot warm-up and ~7.7 GiB after each 404k turn, both GPUs together: TP staging 3.0, dense 1.6, kernel scratch 1.6, peer link 1.3, cold scratch 0.4 GiB. Rank I/O is 0, as the review predicted.
+  - Releasing passes: prime 3, C6 coding 1, C1 0, 25k 2. No per-turn thrash.
+- **Free VRAM right after the prime did not rise.** With `DS4_LAZY_CAPACITY=1` the expert cache absorbs the freed memory during the prime, so the effect shows as fills, not free VRAM.
+- Allocation-retry lines were 8 against 4 / 2. There was no OOM or recovery.
+- **nsys:** host time on the C6 critical path 9.7 → 4.6 ms.
+- **Promoted on `tp2-r70-20261206`.**
+- **Not run:** the 400k essay arm and the floor-512 / idle-32 arms. [r70 report](../benchmarks/reports/r70-c1-levers-20261206.md)
