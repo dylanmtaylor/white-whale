@@ -88,13 +88,56 @@ pub(crate) fn path(mode: Mode, temperature: f32) -> Path {
     }
 }
 
+/// One step's batched selections: which sessions (indices into the step's
+/// targets) share one `ds4_split_select_batch` call. `members[i]` is
+/// `Some((head, rows))` for a session whose logits are split by head pass
+/// `head` (any key identifying the shared halves) and whose path is
+/// `Path::Split`, `None` for any other session (full logits, the `greedy`
+/// gather, an error). Sessions keep their order; a head pass whose sessions
+/// exceed `max_sessions` or `max_rows` continues in a further call.
+pub(crate) fn batch_groups(members: &[Option<(usize, usize)>], max_sessions: usize, max_rows: usize) -> Vec<Vec<usize>> {
+    let mut heads: Vec<usize> = Vec::new();
+    for &(head, _) in members.iter().flatten() {
+        if !heads.contains(&head) {
+            heads.push(head);
+        }
+    }
+    let mut groups = Vec::new();
+    for head in heads {
+        let mut group: Vec<usize> = Vec::new();
+        let mut rows = 0;
+        for (i, m) in members.iter().enumerate() {
+            let Some((h, n)) = *m else { continue };
+            if h != head {
+                continue;
+            }
+            if !group.is_empty() && (group.len() == max_sessions || rows + n > max_rows) {
+                groups.push(std::mem::take(&mut group));
+                rows = 0;
+            }
+            group.push(i);
+            rows += n;
+        }
+        if !group.is_empty() {
+            groups.push(group);
+        }
+    }
+    groups
+}
+
 static HEADS: AtomicU64 = AtomicU64::new(0);
 static FULL_HEADS: AtomicU64 = AtomicU64::new(0);
 static SELECTS: AtomicU64 = AtomicU64::new(0);
 static FALLBACK_SAMPLED: AtomicU64 = AtomicU64::new(0);
+static BATCHES: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn count_head(split: bool) {
     if split { &HEADS } else { &FULL_HEADS }.fetch_add(1, Relaxed);
+}
+/// One batched selection call covering `sessions` per-session selections.
+pub(crate) fn count_batch(sessions: usize) {
+    BATCHES.fetch_add(1, Relaxed);
+    SELECTS.fetch_add(sessions as u64, Relaxed);
 }
 pub(crate) fn count_select(path: Path) {
     match path {
@@ -114,6 +157,9 @@ pub(crate) struct Stats {
     pub(crate) split_argmax_full_heads: u64,
     /// Per-session selections merged from per-half candidates.
     pub(crate) split_argmax_selects: u64,
+    /// Selection calls (one peer launch, one copy, one merge each); with the
+    /// step's sessions batched, one per head pass.
+    pub(crate) split_argmax_batches: u64,
     /// Per-session sampled selections that gathered the logits (`greedy`).
     pub(crate) split_argmax_fallback_sampled: u64,
 }
@@ -123,6 +169,7 @@ pub(crate) fn stats() -> Option<Stats> {
         split_argmax_steps: HEADS.load(Relaxed),
         split_argmax_full_heads: FULL_HEADS.load(Relaxed),
         split_argmax_selects: SELECTS.load(Relaxed),
+        split_argmax_batches: BATCHES.load(Relaxed),
         split_argmax_fallback_sampled: FALLBACK_SAMPLED.load(Relaxed),
     })
 }
@@ -218,6 +265,38 @@ pub(crate) mod model {
 
     pub(crate) fn split(row: &[f32], half: usize) -> i32 {
         split_with(row, half, best)
+    }
+
+    /// `score_rows`' session lookup for compact row `r` (`first` = the
+    /// sessions' first compact rows, ascending, `first[0]` = 0): the
+    /// session index and the row within it (the Gumbel key's row).
+    pub(crate) fn session_of(first: &[i32], r: i32) -> (usize, i32) {
+        let mut k = 0;
+        while k + 1 < first.len() && first[k + 1] <= r {
+            k += 1;
+        }
+        (k, r - first[k])
+    }
+
+    /// `ds4_split_select_batch` (greedy rows) over halves `home` / `peer`
+    /// ([n, half] each, row-major) for sessions `(src_row, rows)`: the ids
+    /// in compact order (session 0's rows, then session 1's, ...).
+    pub(crate) fn split_batch(home: &[f32], peer: &[f32], half: usize, sessions: &[(usize, usize)]) -> Vec<i32> {
+        let mut first = Vec::new();
+        let mut total = 0;
+        for &(_, rows) in sessions {
+            first.push(total as i32);
+            total += rows;
+        }
+        (0..total as i32)
+            .map(|r| {
+                let (k, local) = session_of(&first, r);
+                let src = sessions[k].0 + local as usize;
+                let h = finish(&score_parts(&home[src * half..(src + 1) * half], 0));
+                let p = finish(&score_parts(&peer[src * half..(src + 1) * half], half as i32));
+                best(h, p).id
+            })
+            .collect()
     }
 
     /// The specification: the first index of the maximum, -1 if any score
@@ -389,6 +468,77 @@ mod tests {
                 assert_eq!(split(&row, half), want, "n {n} half {half}");
             }
         }
+    }
+
+    /// The batched selection: several sessions' row ranges of one head
+    /// pass (any order, gaps, one row or many) give, row for row, the
+    /// per-session split selection and the full-row specification, and the
+    /// kernel's session lookup maps every compact row to its own session
+    /// and row within it (the Gumbel key the per-session call used).
+    #[test]
+    fn batched_selection_equals_per_session_on_multi_session_row_ranges() {
+        let mut r = Rng(0xa076_1d64_78bd_642f);
+        for case in 0..60 {
+            let half = 1 + r.below(900) as usize;
+            let n = 1 + r.below(40) as usize;
+            let full: Vec<f32> = (0..n * 2 * half)
+                .map(|_| match r.below(4000) {
+                    0 => f32::NAN,
+                    _ => bf([0., -0., 1., 2., 2.5][r.below(5) as usize]),
+                })
+                .collect();
+            let (mut home, mut peer) = (Vec::new(), Vec::new());
+            for row in full.chunks(2 * half) {
+                home.extend_from_slice(&row[..half]);
+                peer.extend_from_slice(&row[half..]);
+            }
+            // 1-6 sessions over disjoint ranges in a shuffled order.
+            let mut cuts: Vec<usize> = (0..1 + r.below(6)).map(|_| r.below(n as u64 + 1) as usize).collect();
+            cuts.extend([0, n]);
+            cuts.sort_unstable();
+            cuts.dedup();
+            let mut sessions: Vec<(usize, usize)> = cuts.windows(2).map(|w| (w[0], w[1] - w[0])).collect();
+            if case % 3 == 1 && sessions.len() > 1 {
+                sessions.remove(r.below(sessions.len() as u64) as usize); // a gap
+            }
+            for i in (1..sessions.len()).rev() {
+                sessions.swap(i, r.below(i as u64 + 1) as usize);
+            }
+            let got = split_batch(&home, &peer, half, &sessions);
+            let mut at = 0;
+            let mut first = Vec::new();
+            for &(src, rows) in &sessions {
+                first.push(at as i32);
+                for local in 0..rows {
+                    let row = &full[(src + local) * 2 * half..(src + local + 1) * 2 * half];
+                    assert_eq!(got[at + local], split(row, half), "case {case}: batch vs per-session split");
+                    assert_eq!(got[at + local], reference(row), "case {case}: batch vs specification");
+                }
+                at += rows;
+            }
+            assert_eq!(got.len(), at);
+            for (k, &(_, rows)) in sessions.iter().enumerate() {
+                for local in 0..rows as i32 {
+                    assert_eq!(session_of(&first, first[k] + local), (k, local), "case {case}: session lookup");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_groups_keep_order_and_split_only_at_the_bounds() {
+        // Sessions 1 and 4 are not batched (full logits, `greedy` gather).
+        let m = [Some((7, 8)), None, Some((7, 8)), Some((7, 8)), None, Some((7, 4)), Some((7, 8)), Some((7, 8))];
+        assert_eq!(batch_groups(&m, 64, 512), vec![vec![0, 2, 3, 5, 6, 7]]);
+        assert_eq!(batch_groups(&m, 4, 512), vec![vec![0, 2, 3, 5], vec![6, 7]]);
+        assert_eq!(batch_groups(&m, 64, 20), vec![vec![0, 2], vec![3, 5, 6], vec![7]]);
+        // Two head passes (two homes) never share a call.
+        let two = [Some((1, 1)), Some((2, 1)), Some((1, 1)), Some((2, 1))];
+        assert_eq!(batch_groups(&two, 64, 512), vec![vec![0, 2], vec![1, 3]]);
+        assert!(batch_groups(&[None, None], 64, 512).is_empty());
+        // Six C6 sessions of up to 10 rows: one call.
+        let c6: Vec<_> = (0..6).map(|_| Some((3, 10))).collect();
+        assert_eq!(batch_groups(&c6, 64, 512).len(), 1);
     }
 
     /// Negative control: a merge preferring the larger id on ties differs

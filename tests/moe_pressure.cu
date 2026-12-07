@@ -100,6 +100,8 @@ extern "C" int ds4_split_new(int, int, int, int, SplitSelect **);
 extern "C" void ds4_split_free(SplitSelect *);
 extern "C" int ds4_split_select(SplitSelect *, const float *, const float *, float *, int, float, unsigned long long, int);
 extern "C" int ds4_split_gather(SplitSelect *, const float *, const float *, float *, float *, int);
+extern "C" int ds4_split_select_batch(SplitSelect *, const float *, const float *, int, const int *, const int *,
+                                      const float *, const unsigned long long *, float *, int);
 
 namespace mock {
 std::vector<int> *mirror_copy_clocks = nullptr;
@@ -1327,6 +1329,42 @@ static void split_argmax_ordering() {
         // The copy stream is never the legacy stream and nothing else copies.
         for (auto &k : kernels) assert(k.stream != copy);
         assert(records.size() == 3 && waits.size() == 3);
+    }
+    // Batched: six sessions (greedy and sampled mixed, 1-4 rows each, any
+    // source rows) are ONE selection: one peer kernel on the peer's legacy
+    // stream after `start`, exactly one P2P copy on the owner's copy stream
+    // after it, one owner kernel and one merge on the owner's legacy stream,
+    // the merge after the copy; 3 records and 3 waits, as one session.
+    {
+        const int src[6] = {9, 0, 3, 12, 6, 14};
+        const int rows[6] = {2, 3, 1, 2, 3, 4};
+        const float temps[6] = {0.f, 0.7f, 0.f, 1.5f, 1.f, 0.f};
+        const unsigned long long seeds[6] = {1, 2, 3, 4, 5, 6};
+        for (int sessions : {1, 3, 6}) {
+            clocks[owner] += 500;
+            copies.clear(); kernels.clear(); records.clear(); waits.clear();
+            const int owner_at = clocks[owner];
+            assert(ds4_split_select_batch(s, home, half, sessions, src, rows, temps, seeds, ids, 0) == 0 && device == owner);
+            assert(copies.size() == 1 && copies[0].device == owner && copies[0].stream != nullptr);
+            assert(kernels.size() == 3);
+            assert(kernels[0].device == peer && kernels[0].stream == nullptr && kernels[0].clock >= owner_at);
+            assert(copies[0].clock > kernels[0].clock);
+            assert(kernels[1].device == owner && kernels[1].stream == nullptr);
+            assert(kernels[2].device == owner && kernels[2].stream == nullptr && kernels[2].clock > copies[0].clock);
+            for (auto &k : kernels) assert(k.stream != copies[0].stream);
+            assert(records.size() == 3 && waits.size() == 3);
+        }
+        // Refused before anything is issued: rows past the persistent
+        // capacity (16 here) summed over sessions, an empty or oversized
+        // session table, a session without rows or a negative source row.
+        const int big[2] = {9, 8}, zero[2] = {2, 0}, neg[1] = {-1};
+        copies.clear(); kernels.clear(); records.clear(); waits.clear();
+        assert(ds4_split_select_batch(s, home, half, 2, src, big, temps, seeds, ids, 0) == cudaErrorInvalidValue);
+        assert(ds4_split_select_batch(s, home, half, 0, src, rows, temps, seeds, ids, 0) == cudaErrorInvalidValue);
+        assert(ds4_split_select_batch(s, home, half, 65, src, rows, temps, seeds, ids, 0) == cudaErrorInvalidValue);
+        assert(ds4_split_select_batch(s, home, half, 2, src, zero, temps, seeds, ids, 0) == cudaErrorInvalidValue);
+        assert(ds4_split_select_batch(s, home, half, 1, neg, rows, temps, seeds, ids, 0) == cudaErrorInvalidValue);
+        assert(copies.empty() && kernels.empty() && records.empty() && waits.empty());
     }
     // Rows above the persistent capacity are refused before anything is issued.
     copies.clear(); kernels.clear();

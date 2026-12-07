@@ -33,6 +33,30 @@ __device__ void block_best(Winner v, Winner *out, float *id_out) {
         }
     }
 }
+// One block's winner over its 256 columns of one row (`row_scores` = the
+// row's first column). Column i is vocabulary id `offset + i`; `row` is the
+// row within the selection call (the Gumbel key's second word). Shared by
+// `score_parts` (one call = one row range) and `score_rows` (the batched
+// split selection), so both compute every score with the same operations.
+template<bool Sample>
+__device__ __forceinline__ void score_block(const float *row_scores, Winner *out, int cols, int offset, unsigned row,
+                                            float temperature, unsigned long long seed) {
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    Winner v{-INFINITY,INT_MAX};
+    if (i<cols) {
+        int id=offset+i;
+        float s=row_scores[i];
+        if constexpr(Sample) {
+            uint4 bits=curand_Philox4x32_10(make_uint4(id,row,0,0),make_uint2(unsigned(seed),unsigned(seed>>32)));
+            // Midpoints of 2^23 bins, strictly inside (0,1) in binary32.
+            float u=(float(bits.x>>9)+0.5f)*0x1p-23f;
+            float noise=logf(-logf(u));
+            s=temperature>=1.f ? s/temperature-noise : s-temperature*noise;
+        }
+        v={s,isfinite(s)?id:-1};
+    }
+    block_best(v,out,nullptr);
+}
 // One winner per 256 columns of `cols` columns per row (row stride `stride`).
 // Column i is vocabulary id `offset + i`: the full-vocabulary call passes
 // (vocab, vocab, 0); a tensor-parallel half (`DS4_SPLIT_ARGMAX`) passes its
@@ -41,21 +65,8 @@ __device__ void block_best(Winner v, Winner *out, float *id_out) {
 template<bool Sample>
 __global__ void score_parts(const float *scores, Winner *parts, int cols, int stride, int offset,
                             float temperature, unsigned long long seed) {
-    int i=blockIdx.x*blockDim.x+threadIdx.x;
-    Winner v{-INFINITY,INT_MAX};
-    if (i<cols) {
-        int id=offset+i;
-        float s=scores[size_t(blockIdx.y)*stride+i];
-        if constexpr(Sample) {
-            uint4 bits=curand_Philox4x32_10(make_uint4(id,blockIdx.y,0,0),make_uint2(unsigned(seed),unsigned(seed>>32)));
-            // Midpoints of 2^23 bins, strictly inside (0,1) in binary32.
-            float u=(float(bits.x>>9)+0.5f)*0x1p-23f;
-            float noise=logf(-logf(u));
-            s=temperature>=1.f ? s/temperature-noise : s-temperature*noise;
-        }
-        v={s,isfinite(s)?id:-1};
-    }
-    block_best(v,&parts[size_t(blockIdx.y)*gridDim.x+blockIdx.x],nullptr);
+    score_block<Sample>(scores+size_t(blockIdx.y)*stride,&parts[size_t(blockIdx.y)*gridDim.x+blockIdx.x],
+                        cols,offset,blockIdx.y,temperature,seed);
 }
 __global__ void finish_parts(const Winner *parts,int count,float *ids) {
     Winner w{-INFINITY,INT_MAX};
@@ -90,11 +101,12 @@ extern "C" int ds4_sample(int device,const float *logits,float *scratch,float *i
 // with an absorbing invalid id, so the winner does not depend on the
 // partition: the merged id equals `ds4_argmax` / `ds4_sample` of the full row.
 //
-// Ordering (no host sync; persistent buffers, events like the TP wires):
+// Ordering (no host sync; persistent buffers, events like the TP wires), once
+// per call over every row of every session in it (`ds4_split_select_batch`):
 //   owner legacy: record `start`
-//   peer legacy:  wait `start`; score_parts(peer half) -> peer_parts; record `peer_done`
+//   peer legacy:  wait `start`; score_rows(peer half) -> peer_parts; record `peer_done`
 //   owner copy:   wait `peer_done`; peer_parts -> landing (P2P); record `landed`
-//   owner legacy: score_parts(owner half) -> home_parts; wait `landed`; finish_split
+//   owner legacy: score_rows(owner half) -> home_parts; wait `landed`; finish_split
 // `start` orders the peer's rewrite of `peer_parts` (and through `peer_done`
 // the copy's rewrite of `landing`) after the previous call's copy and merge.
 struct SplitSelect {
@@ -177,41 +189,84 @@ extern "C" int ds4_split_new(int home, int peer, int max_rows, int half, SplitSe
 }
 
 #define SPLIT_TRY(call) do { cudaError_t e_ = (call); if (e_ != cudaSuccess) return int(e_); } while (0)
-// Token ids of `rows` rows whose logits are split in two halves: `home_logits`
-// ([rows, half] on the owner) holds ids [0, half), `peer_logits` ([rows, half]
-// on the peer) ids [half, 2*half). temperature 0 is the argmax, otherwise the
-// Gumbel-max draw of `ds4_sample` with the same seed. Ends on the owner.
-extern "C" int ds4_split_select(SplitSelect *s, const float *home_logits, const float *peer_logits,
-                                float *ids, int rows, float temperature, unsigned long long seed, int wrong_tie) {
-    if (!s || rows<=0 || rows>s->max_rows) return int(cudaErrorInvalidValue);
+
+// Sessions one batched selection handles (`SplitRows` travels as a kernel
+// parameter: 4 + 64 * 20 bytes, well inside the 4 KiB parameter limit).
+#define SPLIT_MAX_SESSIONS 64
+// The batched selection's per-session table. Session k owns the compact
+// rows [first[k], first[k] + rows_k) of the call (its winners, its ids) and
+// reads the logits rows [src[k], src[k] + rows_k) of the halves.
+// `temperature[k]` 0 is the argmax, otherwise the Gumbel-max draw of
+// `ds4_sample` with `seed[k]`; the Gumbel key's row is the row within the
+// session (as one `ds4_sample` call per session).
+struct SplitRows {
+    int count;
+    int first[SPLIT_MAX_SESSIONS];
+    int src[SPLIT_MAX_SESSIONS];
+    float temperature[SPLIT_MAX_SESSIONS];
+    unsigned long long seed[SPLIT_MAX_SESSIONS];
+};
+// `score_parts` over the rows of several sessions in one launch: grid.y =
+// every compact row of the call; each block finds its session (block-uniform,
+// so the `__syncthreads` inside `block_best` stay uniform) and scores its
+// 256 columns with that session's temperature and seed.
+__global__ void score_rows(const float *scores, Winner *parts, int cols, int stride, int offset, SplitRows t) {
+    const int r=blockIdx.y;
+    int k=0;
+    while (k+1<t.count && t.first[k+1]<=r) ++k;
+    const int local=r-t.first[k];
+    const float *row=scores+size_t(t.src[k]+local)*stride;
+    Winner *out=&parts[size_t(r)*gridDim.x+blockIdx.x];
+    if (t.temperature[k]!=0.f)
+        score_block<true>(row,out,cols,offset,unsigned(local),t.temperature[k],t.seed[k]);
+    else
+        score_block<false>(row,out,cols,offset,unsigned(local),0.f,0);
+}
+
+// Token ids of the rows of `sessions` sessions whose logits are split in two
+// halves: `home_logits` ([N, half] on the owner) holds ids [0, half),
+// `peer_logits` ([N, half] on the peer) ids [half, 2*half); session k selects
+// logits rows [src_row[k], src_row[k] + rows[k]) with `temperature[k]` /
+// `seed[k]` into `ids[first_k ..]`, first_k = rows[0] + ... + rows[k-1].
+// ONE peer launch over every row of every session, ONE candidate copy, ONE
+// `landed`, ONE owner launch and ONE `finish_split` per call, whatever the
+// session count (the per-session form put one event round trip per session
+// on the step tail). Ends on the owner. Ordering as described above.
+extern "C" int ds4_split_select_batch(SplitSelect *s, const float *home_logits, const float *peer_logits,
+                                      int sessions, const int *src_row, const int *rows,
+                                      const float *temperature, const unsigned long long *seed,
+                                      float *ids, int wrong_tie) {
+    if (!s || sessions<=0 || sessions>SPLIT_MAX_SESSIONS || !src_row || !rows || !temperature || !seed)
+        return int(cudaErrorInvalidValue);
+    SplitRows t{};
+    t.count=sessions;
+    int total=0;
+    for (int k=0;k<sessions;++k) {
+        if (rows[k]<=0 || src_row[k]<0 || rows[k]>s->max_rows-total) return int(cudaErrorInvalidValue);
+        t.first[k]=total; t.src[k]=src_row[k]; t.temperature[k]=temperature[k]; t.seed[k]=seed[k];
+        total+=rows[k];
+    }
     const int half=s->half, parts=split_parts(half);
-    const bool sample=temperature!=0.f;
     auto enqueue=[&]() -> int {
         SPLIT_TRY(cudaSetDevice(s->home));
         SPLIT_TRY(cudaEventRecord(s->start,ds_stream()));
         SPLIT_TRY(cudaSetDevice(s->peer));
         SPLIT_TRY(cudaStreamWaitEvent(ds_stream(),s->start,0));
-        if (sample)
-            score_parts<true><<<dim3(parts,rows),256,0,ds_stream()>>>(peer_logits,s->peer_parts,half,half,half,temperature,seed);
-        else
-            score_parts<false><<<dim3(parts,rows),256,0,ds_stream()>>>(peer_logits,s->peer_parts,half,half,half,0,0);
+        score_rows<<<dim3(parts,total),256,0,ds_stream()>>>(peer_logits,s->peer_parts,half,half,half,t);
         SPLIT_TRY(cudaGetLastError());
         SPLIT_TRY(cudaEventRecord(s->peer_done,ds_stream()));
         SPLIT_TRY(cudaSetDevice(s->home));
         SPLIT_TRY(cudaStreamWaitEvent(s->copy,s->peer_done,0));
         SPLIT_TRY(cudaMemcpyPeerAsync(s->landing,s->home,s->peer_parts,s->peer,
-                                      size_t(rows)*parts*sizeof(Winner),s->copy));
+                                      size_t(total)*parts*sizeof(Winner),s->copy));
         SPLIT_TRY(cudaEventRecord(s->landed,s->copy));
-        if (sample)
-            score_parts<true><<<dim3(parts,rows),256,0,ds_stream()>>>(home_logits,s->home_parts,half,half,0,temperature,seed);
-        else
-            score_parts<false><<<dim3(parts,rows),256,0,ds_stream()>>>(home_logits,s->home_parts,half,half,0,0,0);
+        score_rows<<<dim3(parts,total),256,0,ds_stream()>>>(home_logits,s->home_parts,half,half,0,t);
         SPLIT_TRY(cudaGetLastError());
         SPLIT_TRY(cudaStreamWaitEvent(ds_stream(),s->landed,0));
         if (wrong_tie)
-            finish_split<true><<<rows,256,0,ds_stream()>>>(s->home_parts,parts,s->landing,parts,ids);
+            finish_split<true><<<total,256,0,ds_stream()>>>(s->home_parts,parts,s->landing,parts,ids);
         else
-            finish_split<false><<<rows,256,0,ds_stream()>>>(s->home_parts,parts,s->landing,parts,ids);
+            finish_split<false><<<total,256,0,ds_stream()>>>(s->home_parts,parts,s->landing,parts,ids);
         return int(cudaGetLastError());
     };
     int result=enqueue();
@@ -221,6 +276,15 @@ extern "C" int ds4_split_select(SplitSelect *s, const float *home_logits, const 
         cudaSetDevice(s->home); cudaDeviceSynchronize();
     }
     return result;
+}
+
+// One session: `rows` rows of split logits (the halves' first row is the
+// session's first row) with one temperature and seed. The batched call with
+// one session.
+extern "C" int ds4_split_select(SplitSelect *s, const float *home_logits, const float *peer_logits,
+                                float *ids, int rows, float temperature, unsigned long long seed, int wrong_tie) {
+    const int src=0;
+    return ds4_split_select_batch(s,home_logits,peer_logits,1,&src,&rows,&temperature,&seed,ids,wrong_tie);
 }
 
 __global__ void split_interleave(const float *home, const float *peer, float *out, int half, int elements) {

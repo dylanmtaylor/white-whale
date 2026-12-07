@@ -1,5 +1,7 @@
 # Split argmax: select the target token from per-half candidates (`DS4_SPLIT_ARGMAX`, 2026-12-07)
 
+> **Follow-up (branch `experiment/r73-followups`, 2026-12-07): batched selection, §10.** All split sessions of a head pass now select in one call (one peer launch, one copy, one merge, one id read-back per step); not yet measured.
+>
 > **Result (r73, 2026-12-07): exact, not promoted.** Identity and poison (544,333 / 0) clean, `fallback_sampled` 0. Head wire and `interleave` gone, tail both-idle 50 → 17 µs (C1); C1 step flat (23.03); at C6 the per-session selection round trips (doubt 2) add +0.30 ms step-tail host and +0.11 ms `cudaEventSynchronize` to the traced path. Batch the per-session peer reductions before re-measuring. [Report](../benchmarks/reports/r73-host-upload-argmax-20261207.md)
 
 CPU-only implementation. No GPU, container or harness was touched. Branch `experiment/split-argmax` from `main` `fae6d6b` + `docs/c1-next-levers` (lever 5 / L3 of [C1 next levers](c1-next-levers-2026-12-06.md), question 2). Default off; with the flag unset every call takes today's code path.
@@ -164,9 +166,57 @@ r71 protocol, one session at 600 W, fresh prefix tier, every boot `DS4_STEP_TIMI
 ## 9. Doubts
 
 1. **`hop_fusion_tp_other_shapes`** no longer counts the target head with the flag on (the split path does not call `project`). Only a metrics difference; the drafter head still counts.
-2. **Per-session selections at C6.** Each session's `sample_logits` is its own event round trip (`start` → peer → copy → owner), sequential because each ends in today's synchronous read-back. Batching all sessions' peer reductions into one launch right after the head would need the per-session temperatures and seeds at head time (they live in `Session`); not done. If C6 shows the event pairs eating the gain, that is the follow-up.
+2. **Per-session selections at C6** (resolved by §10). Each session's `sample_logits` is its own event round trip (`start` → peer → copy → owner), sequential because each ends in today's synchronous read-back. Batching all sessions' peer reductions into one launch right after the head would need the per-session temperatures and seeds at head time (they live in `Session`); not done. If C6 shows the event pairs eating the gain, that is the follow-up.
 3. **`start` couples the peer's reduction to the owner's legacy stream.** In practice the owner has already waited `peer.done` in `ds_tp_project_split`, so `start` completes when both head halves are done. A double-buffered candidate set would let the peer start without it; not worth the state now.
 4. **Sampled identity** is proven only by the GPU test (three (T, seed) pairs, three row counts) and the shared-kernel argument; serving outputs at T > 0 are not reproducible across boots (entropy seeds). `greedy` is the fallback mode if anything about it is in doubt.
 5. **The first call of a process** (weight upload) and every prompt-chunk head take the gathered path; the first token after a prompt is therefore selected as today. Intended.
 6. **The drafter head copy** (2.3 MB, 52 µs at C1) stays (§4.4).
 7. **Sampled identity assumes both GPUs run the same `score_parts<true>` SASS** (same compute capability; `logf` and the Philox draw are then bit-identical on owner and peer). True for the two RTX PRO 6000; a mixed-architecture pair would need the identity test again (review 2026-12-06).
+
+## 10. Batched selection (r73 follow-up, branch `experiment/r73-followups`)
+
+r73 measured the per-session form at C6: the head wire was gone, but each of the ~6 selections ran its own `start` → peer `score_parts` → candidate copy → `landed` → owner merge → synchronous id read-back, interleaved with that session's drafter `observe`, so each read-back also waited on the previous session's observe work. Batching removes the per-session round trips; the selection rule is unchanged.
+
+### 10.1 Mechanism
+
+- **Native** (`native/sample.cu`). `score_block<Sample>` (`:42`) is the body of the old `score_parts` (one block's 256 columns of one row, `row` = the Gumbel key's row). `score_parts` (`:66`) now calls it with `blockIdx.y`. The SASS of `score_parts<true/false>` has the same FP instructions (identical multiset, constants and rounding modes; only register and address code differ), so `ds4_argmax` / `ds4_sample` compute the same values. `score_rows` (`:213`) scores every row of several sessions in one launch. `SplitRows` (`:202`) is passed as a kernel parameter: up to 64 sessions × (first compact row, source row, temperature, seed), 1.3 KB, so there is no upload. Each block finds its session (block-uniform), then runs `score_block<true>` with that session's temperature, seed and row-within-session, or `score_block<false>` for temperature 0. The greedy/sampled choice is made per session, not per call.
+- **`ds4_split_select_batch`** (`:235`) issues, for all sessions: `start` → ONE peer `score_rows` → `peer_done` → ONE `cudaMemcpyPeerAsync` of all rows' candidates on the copy stream → ONE `landed` → ONE owner `score_rows` → wait `landed` → ONE `finish_split` over all compact rows. The events, streams, persistent buffers and the write-after-read argument (§4.2) are unchanged. Validation (sessions 1–64, rows > 0, summed rows ≤ capacity, source row ≥ 0) runs before anything is issued. `ds4_split_select` (`:284`) is now the one-session call of the same function.
+- **Rust.** `Runtime::select_split_batch` (`src/runtime.rs:2592`) checks that every member is a `Path::Split` session on the same `SplitHalves` (`Rc::ptr_eq`) on this device. It calls the native function once and reads all ids back with today's synchronous D2H (`to_host`). It then applies `ids_from_host` per session, so a non-finite row fails only its own session, as before.
+- **Decode step.** `Model::preselect_split` (`src/model.rs:1727`, called at `:1689` before the per-session finish loop) groups the step's split sessions by head pass (`split_argmax::batch_groups`, `src/split_argmax.rs:98`; ≤ 64 sessions and ≤ 512 rows per call, otherwise a further call). For each session it draws the seed once, in session order, as `Session::scores` would. It stores the ids as `Logits::Selected` (`src/runtime.rs:277`), and `Session::scores` then draws no seed (`src/model.rs:459`). The following are not batched and keep the per-session path unchanged: full logits, `greedy`'s sampled gather, and sessions of different homes.
+- **Counters.** `/metrics` gains `split_argmax_batches` (selection calls). `split_argmax_selects` still counts sessions.
+
+### 10.2 Host syncs
+
+The batched path's only blocking call is the id read-back: one synchronous `cudaMemcpy` D2H of 4 × rows bytes per step, against one per session before and one per session in the control's `sample`. It adds no `cudaEventSynchronize`, and the events are device-side only.
+
+The r73 "+0.11 ms `cudaEventSynchronize` before the step" (GXC-c6) does not come from the selection. The selection path never calls `cudaEventSynchronize`; its read-back is a `cudaMemcpy`. The time came from GXC-c6's capture:
+- The capture's first step has NVTX ranges for only 26 of its 40 layers. The NVTX trace starts 20 ms after that step's `gather_embed`; GC-c6 starts 24 ms before.
+- That step's 14 unranged MoE route read-back waits (`cudaEventSynchronize` → `build_decode_descriptors_fast`, ~0.8–1 ms each) were therefore charged as "b4 host sync cudaEventSynchronize (no range)" at layer −1.
+- Pre-step syncs outside any range followed by the expert pass come to 0.100 + 0.019 ms per step in GXC-c6 against none in GC-c6, i.e. ~11 ms over 91 steps.
+
+The step-tail host rise (+0.30 ms) is real. In the r73 tail the per-session selection API calls and read-backs alternate with each session's drafter `observe`.
+
+### 10.3 Tests
+
+- **CPU.** `batched_selection_equals_per_session_on_multi_session_row_ranges` (`src/split_argmax.rs:479`) covers 60 cases of 1–7 sessions over disjoint row ranges in shuffled order, with gaps, ties, signed zeros and NaN:
+  - the batched merge equals the per-session split and the specification row by row;
+  - the kernel's session lookup (`model::session_of`) maps every compact row to its own session and row-within-session, i.e. the per-session Gumbel key.
+
+  `batch_groups_keep_order_and_split_only_at_the_bounds` checks the grouping. The merge-rule, partition-invariance and negative-control tests are unchanged.
+- **Mock** (`tests/moe_pressure.cu`, `split-argmax`). For 1, 3 and 6 sessions with mixed temperatures, each call issues exactly one peer kernel (peer legacy stream, after `start`), exactly one P2P copy (owner copy stream, after the peer kernel), one owner kernel and one merge (owner legacy, the merge after the copy), with 3 records and 3 waits. Over-capacity, empty, oversized, zero-row and negative-source tables issue nothing. Negative control: asserting 4 kernels aborts the harness.
+- **GPU** (ignored `cuda_split_argmax_matches_full`, same command as §6). At 1, 9 and 54 rows, with 1, 3 and 6 sessions in reversed order with a gap and temperatures 0 / 0.7 / 1.0 / 1.5 / 0 / 0.3 with per-session seeds:
+  - every session's ids must equal `ds4_argmax` / `ds4_sample` over its own full rows;
+  - negative control: rotating the seeds across sessions must change the ids.
+
+### 10.4 A/B (GPU owner; r71 protocol, 2-sample cap)
+
+Identity test first (GPUs 1, 2, `DS4_TEST_DEVICE=1 DS4_TEST_PEER=0`). Then bracket **C / X / C** with C = production r73 and X = `DS4_SPLIT_ARGMAX=1`, plus the poison boot `PS` as in §7.
+
+Gates:
+- `rows[*].sha256` identical in every arm and workload;
+- C6 `forward_ms` not worse than the controls;
+- nsys (C6 and C1 captures, `nsys_idle_ledger.py --pairs`): host on the path in the step tail (`b5` / layer 40) ≤ the control, and 1 `score_rows` per GPU, 1 candidate PtoP and 1 `finish_split` per step at C6 (was 5.8);
+- `split_argmax_batches` = `split_argmax_steps` after warm-up.
+
+Check that every capture's first step has all 40 layers' NVTX ranges (§10.2) before reading the host rows.
+
