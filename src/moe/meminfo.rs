@@ -217,6 +217,10 @@ pub(crate) struct Sample {
     pub allocated: u64,
     pub freed: u64,
     pub failures: u64,
+    /// Library objects created since boot that allocate device memory the
+    /// wrappers do not see (`note_untracked`: a dense context's
+    /// `cublasCreate` at serving time). A change drops the anchor.
+    pub untracked: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +241,9 @@ pub(crate) enum Reason {
     AllocFailure,
     /// Mode 2: an anchor taken in the route-wait window.
     Prequery,
+    /// An untracked library allocation (`note_untracked`) since the anchor:
+    /// the anchor is dropped, the driver answers.
+    Untracked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +321,10 @@ impl Model {
         self.mode = Mode::Anchored;
         let Some(epoch) = epoch else { return Decision::Real(Reason::OutOfScope) };
         let Some(sync) = self.synced.as_ref() else { return Decision::Real(Reason::NoSync) };
+        if s.untracked != sync.sample.untracked {
+            self.synced = None;
+            return Decision::Real(Reason::Untracked);
+        }
         if sync.epoch != epoch {
             return Decision::Real(Reason::NewStep);
         }
@@ -351,6 +362,7 @@ impl Model {
         let Some(sync) = self.synced.as_ref() else { return false };
         let charged = Self::charged_since(sync, s);
         sync.epoch == epoch
+            && s.untracked == sync.sample.untracked
             && s.failures == sync.sample.failures
             && self.since < config.every
             && !(config.strict && Self::moved(sync, s))
@@ -366,6 +378,10 @@ impl Model {
         self.mode = Mode::Net;
         let Some(epoch) = epoch else { return Decision::Real(Reason::OutOfScope) };
         let Some(sync) = self.synced.as_ref() else { return Decision::Real(Reason::NoSync) };
+        if s.untracked != sync.sample.untracked {
+            self.synced = None;
+            return Decision::Real(Reason::Untracked);
+        }
         if sync.epoch != epoch {
             return Decision::Real(Reason::NewStep);
         }
@@ -416,7 +432,7 @@ static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 static REAL: AtomicU64 = AtomicU64::new(0);
-const REASON_COUNT: usize = 11;
+const REASON_COUNT: usize = 12;
 static REASONS: [AtomicU64; REASON_COUNT] = [const { AtomicU64::new(0) }; REASON_COUNT];
 static PREQUERY_SKIPPED_READY: AtomicU64 = AtomicU64::new(0);
 static PREQUERY_NOT_NEEDED: AtomicU64 = AtomicU64::new(0);
@@ -442,6 +458,7 @@ fn reason_index(r: Reason) -> usize {
         Reason::Moved => 8,
         Reason::AllocFailure => 9,
         Reason::Prequery => 10,
+        Reason::Untracked => 11,
     }
 }
 
@@ -466,6 +483,25 @@ pub(crate) fn count_race() {
 }
 pub(crate) fn count_invalidate() {
     INVALIDATED.fetch_add(1, Relaxed);
+}
+
+/// Per device: untracked library allocations noted so far (`Sample::untracked`).
+static UNTRACKED: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
+
+/// A library object that allocates device memory outside the tracked
+/// wrappers was just created on `device` (`cublasCreate` inside
+/// `ds_dense_create`; see docs/eager-side-contexts-2026-12-07.md). Called
+/// after the creation returns: an anchor taken before it is stale and is
+/// dropped at its next check; one taken after it already includes the bytes.
+/// Cheap and unconditional (also with the cache off).
+pub(crate) fn note_untracked(device: i32) {
+    if let Some(slot) = usize::try_from(device).ok().and_then(|d| UNTRACKED.get(d)) {
+        slot.fetch_add(1, Relaxed);
+    }
+}
+
+pub(crate) fn untracked(device: i32) -> u64 {
+    usize::try_from(device).ok().and_then(|d| UNTRACKED.get(d)).map_or(0, |c| c.load(Relaxed))
 }
 
 /// Record a resync discrepancy (estimate − real). An overestimate is the
@@ -508,7 +544,7 @@ pub(crate) struct Stats {
     mode: u8,
     /// Real queries by reason: out_of_scope, no_sync, new_step, periodic,
     /// drift, low_water, verify, sample_failed, moved, alloc_failure,
-    /// prequery.
+    /// prequery, untracked.
     real_by_reason: [u64; REASON_COUNT],
     /// Mode 2 route-wait pre-queries not issued: router already done / the
     /// anchor was still servable.
@@ -650,6 +686,7 @@ mod tests {
                 allocated: self.allocated,
                 freed: self.freed,
                 failures: self.failures,
+                untracked: 0,
             }
         }
         fn malloc(&mut self, b: usize) {
@@ -1104,5 +1141,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A dense context created at serving time (`note_untracked`, after
+    /// `cublasCreate`) drops the anchor in both modes, in the same step and
+    /// across a step boundary, and makes it unservable for the pre-query; no
+    /// comparison is recorded against the stale anchor.
+    #[test]
+    fn untracked_library_allocation_drops_the_anchor() {
+        for config in [cfg(), cfg2(true), cfg2(false)] {
+            for next_epoch in [5, 6] {
+                let mut sim = Sim::new();
+                let mut m = Model::default();
+                m.resync(sim.real_free(), sim.sample(), Some(5));
+                assert!(m.servable(&config, sim.sample(), 5, 0) || config.mode == Mode::Net);
+                sim.untracked += 64 * MIB; // the cuBLAS default workspace
+                let after = Sample { untracked: 1, ..sim.sample() };
+                assert!(!m.servable(&config, after, next_epoch, 0));
+                assert_eq!(m.decide(&config, after, Some(next_epoch), 0), Decision::Real(Reason::Untracked));
+                assert_eq!(m.resync(sim.real_free(), after, Some(next_epoch)), None, "stale anchor compared");
+                // The new anchor includes the bytes: the next checks serve again.
+                assert!(matches!(m.decide(&config, after, Some(next_epoch), 0), Decision::Estimate(e) if e == sim.real_free()));
+            }
+        }
+        // The process-wide count per device (out-of-range devices ignored).
+        let before = untracked(3);
+        note_untracked(3);
+        note_untracked(-1);
+        note_untracked(DEVICES as i32);
+        assert_eq!(untracked(3), before + 1);
+        assert_eq!(untracked(-1), 0);
     }
 }
