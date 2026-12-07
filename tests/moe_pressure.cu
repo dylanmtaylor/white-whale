@@ -4,6 +4,8 @@
 #include "../native/moe_types.cuh"
 #include <cassert>
 #include <cstdlib>
+#include <cublas_v2.h>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -698,6 +700,103 @@ static void early_staging_ordering() {
 // for them at the join. A capture stream is never replaced, failures restore
 // the legacy stream, and a failed `done` record drains instead of leaving an
 // unjoined tail.
+// cuBLAS mock for the dense-context case: handles are tokens, every call on
+// them is logged as a string ("create", "stream", "workspace:<bytes>", "gemm",
+// "destroy:<workspace still allocated>").
+namespace cublas_mock {
+std::vector<std::string> calls;
+void *workspace = nullptr; // the last workspace pointer handed to cuBLAS
+int handles = 0;
+}
+extern "C" {
+cudaError_t __wrap_cudaGetDeviceProperties(cudaDeviceProp *prop, int) {
+    *prop = cudaDeviceProp{};
+    std::strcpy(prop->name, "NVIDIA RTX PRO 6000 Blackwell Workstation Edition");
+    prop->major = 12; prop->minor = 0;
+    return cudaSuccess;
+}
+cublasStatus_t __wrap_cublasCreate_v2(cublasHandle_t *out) {
+    *out = reinterpret_cast<cublasHandle_t>(static_cast<uintptr_t>(0x100 + ++cublas_mock::handles));
+    cublas_mock::calls.push_back("create");
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t __wrap_cublasDestroy_v2(cublasHandle_t) {
+    const bool live = cublas_mock::workspace && mock::owners.count(cublas_mock::workspace);
+    cublas_mock::calls.push_back(std::string("destroy:") + (live ? "1" : "0"));
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t __wrap_cublasSetStream_v2(cublasHandle_t, cudaStream_t) {
+    cublas_mock::calls.push_back("stream");
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t __wrap_cublasSetWorkspace_v2(cublasHandle_t, void *ptr, size_t bytes) {
+    // Engine-owned: a tracked (mock) device allocation of at least `bytes`.
+    assert(ptr && mock::owners.count(ptr));
+    cublas_mock::workspace = ptr;
+    cublas_mock::calls.push_back("workspace:" + std::to_string(bytes));
+    return CUBLAS_STATUS_SUCCESS;
+}
+cublasStatus_t __wrap_cublasGemmEx(cublasHandle_t, cublasOperation_t, cublasOperation_t, int, int, int,
+                                   const void *, const void *, cudaDataType, int, const void *, cudaDataType,
+                                   int, const void *, void *, cudaDataType, int, cublasComputeType_t,
+                                   cublasGemmAlgo_t) {
+    cublas_mock::calls.push_back("gemm");
+    return CUBLAS_STATUS_SUCCESS;
+}
+}
+extern "C" int ds_dense_create(int, void **);
+extern "C" void ds_dense_destroy(void *);
+extern "C" long long ds_dense_create_bytes(const void *);
+extern "C" int ds_dense_set_workspace(void *, size_t);
+extern "C" int ds_hc_side_prepare(int);
+extern "C" int ds_project(void *, const void *, const float *, float *, int, int, int, int, int, int, int, int, int);
+
+// DS4_CUBLAS_WORKSPACE_MIB: the engine-owned workspace is a tracked
+// allocation, installed right after creation and re-applied after every
+// cublasSetStream (which resets a handle to cuBLAS's default pool) before the
+// GEMM; it outlives the handle. Without it the call order is unchanged.
+static void dense_workspace_ordering() {
+    using namespace cublas_mock;
+    mock::device = 1;
+    void *plain = nullptr, *owned = nullptr;
+    assert(ds_dense_create(1, &plain) == 0 && plain);
+    assert(ds_dense_create_bytes(plain) == 0); // the mock driver reports no change
+    float x[4 * 2] = {}, y[2 * 2] = {}, w[2 * 4] = {};
+    // FP32 weights (mode 0) take the cuBLAS path: one GEMM per group.
+    assert(ds_project(plain, w, x, y, 2, 4, 2, 1, 0, 0, 1, 1, 2) == 0);
+    assert((calls == std::vector<std::string>{"create", "stream", "gemm"}));
+    calls.clear();
+    const int allocations = mock::allocation;
+    assert(ds_dense_create(1, &owned) == 0);
+    assert(ds_dense_set_workspace(owned, 8u << 20) == 0);
+    assert(mock::allocation == allocations + 1 && mock::owners.count(workspace) && mock::owners.at(workspace) == 1);
+    void *first = workspace;
+    assert(ds_dense_set_workspace(owned, 8u << 20) != 0); // only once
+    assert(ds_dense_set_workspace(plain, 0) != 0);
+    for (int round = 0; round < 2; ++round)
+        assert(ds_project(owned, w, x, y, 2, 4, 2, 1, 0, 0, 1, 1, 2) == 0);
+    const std::string ws = "workspace:" + std::to_string(8u << 20);
+    assert((calls == std::vector<std::string>{"create", ws, "stream", ws, "gemm", "stream", ws, "gemm"}));
+    assert(workspace == first);
+    calls.clear();
+    ds_dense_destroy(owned);
+    assert((calls == std::vector<std::string>{"destroy:1"})); // the handle goes first
+    assert(!mock::owners.count(first));                     // then the workspace
+    ds_dense_destroy(plain);
+    // Boot preparation of the HC side stream (Runtime::open with
+    // DS4_HC_SIDE_STREAM=1): the stream and events exist before the first
+    // ds_hc_side_begin, which then creates nothing; the caller's device is kept.
+    mock::device = 0;
+    const int before = mock::allocation;
+    assert(ds_hc_side_prepare(1) == 0 && mock::device == 0);
+    const int prepared = mock::allocation;
+    assert(prepared > before);
+    assert(ds_hc_side_prepare(1) == 0 && mock::allocation == prepared);
+    assert(ds_hc_side_begin(1) == 0 && mock::allocation == prepared && ds_capture_streams[1]);
+    assert(ds_hc_side_end(1) == 0 && ds_hc_side_join(1) == 0 && mock::device == 0);
+    assert(ds_hc_side_prepare(16) == cudaErrorInvalidDevice);
+}
+
 static void hc_side_ordering() {
     using namespace mock;
     constexpr int dev = 1;
@@ -1405,6 +1504,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && std::strcmp(argv[1], "hc-side") == 0) {
         hc_side_ordering();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "dense-workspace") == 0) {
+        dense_workspace_ordering();
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "hop-staging-direct") == 0) {
