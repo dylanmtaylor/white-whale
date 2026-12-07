@@ -96,7 +96,7 @@ __device__ __forceinline__ void sth(__nv_bfloat16 *p, float v) { *p = __float2bf
 template <bool UpdateMix, bool ParallelRms, typename H = float>
 __global__ void prepare(const H *h, float *mix, const float *projection,
                         const float *scale, const float *base,
-                        const float *norm, float *out) {
+                        const float *norm, float *out, float *remote) {
   const int t = blockIdx.x;
   const int tid = threadIdx.x;
   h += t * channels * width;
@@ -177,7 +177,12 @@ __global__ void prepare(const H *h, float *mix, const float *projection,
 #pragma unroll
   for (int j = 0; j < width / threads; ++j) {
     int d = tid + j * threads;
-    out[d] = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    out[d] = v;
+    // `DS4_HOP_FUSION_STAGING=direct`: the same value, once, with a plain
+    // store into the peer's staging landing (row t); null: no remote store.
+    if (remote)
+      remote[size_t(t) * width + d] = v;
   }
 }
 
@@ -188,7 +193,7 @@ __global__ void prepare(const H *h, float *mix, const float *projection,
 // new streams (a GEMM between the two kernels), so it runs in mix_update.
 template <bool ParallelRms, typename H = float, typename Y = float>
 __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *norm,
-                               float *out, float *h_inv_out) {
+                               float *out, float *h_inv_out, float *remote) {
   const int t = blockIdx.x;
   const int tid = threadIdx.x;
   h += t * channels * width;
@@ -286,7 +291,12 @@ __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *
 #pragma unroll
   for (int j = 0; j < width / threads; ++j) {
     const int d = tid + j * threads;
-    out[d] = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    out[d] = v;
+    // `DS4_HOP_FUSION_STAGING=direct`: the final FFN input, also stored once
+    // (plain store) into the peer's staging landing; null: no remote store.
+    if (remote)
+      remote[size_t(t) * width + d] = v;
   }
 }
 
@@ -366,16 +376,25 @@ __global__ void broadcast(const float *embedding, H *h) {
 }
 } // namespace
 
-extern "C" int ds_hc_prepare(int device, const float *h, float *mix, const float *projection,
-                             const float *scale, const float *base,
-                             const float *norm, float *out, int batch, int parallel_rms) {
+// `remote` (null: none): the peer staging landing's x region; the kernel
+// stores each output element there too (`DS4_HOP_FUSION_STAGING=direct`).
+extern "C" int ds_hc_prepare_to(int device, const float *h, float *mix, const float *projection,
+                                const float *scale, const float *base,
+                                const float *norm, float *out, int batch, int parallel_rms,
+                                float *remote) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess)
     return status;
   if (parallel_rms)
-    prepare<true, true><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out);
+    prepare<true, true><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out, remote);
   else
-    prepare<true, false><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out);
+    prepare<true, false><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out, remote);
   return cudaGetLastError();
+}
+
+extern "C" int ds_hc_prepare(int device, const float *h, float *mix, const float *projection,
+                             const float *scale, const float *base,
+                             const float *norm, float *out, int batch, int parallel_rms) {
+  return ds_hc_prepare_to(device, h, mix, projection, scale, base, norm, out, batch, parallel_rms, nullptr);
 }
 
 extern "C" int ds_hc_expand(int device, float *h, const float *x, const float *mix, int batch) {
@@ -392,9 +411,9 @@ extern "C" int ds_hc_final(int device, const float *h, float *mix, const float *
   h += start * channels * width;
   mix += start * controls;
   if (parallel_rms)
-    prepare<false, true><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out);
+    prepare<false, true><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
   else
-    prepare<false, false><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out);
+    prepare<false, false><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
   return cudaGetLastError();
 }
 
@@ -437,16 +456,22 @@ extern "C" int ds_hc_gather_embed(int device, const void *table, const unsigned 
   return cudaGetLastError();
 }
 
-extern "C" int ds_hc_expand_prepare(int device, float *h, const float *x, const float *mix,
-                                    const float *norm, float *out, float *h_inv, int batch,
-                                    int parallel_rms) {
+extern "C" int ds_hc_expand_prepare_to(int device, float *h, const float *x, const float *mix,
+                                       const float *norm, float *out, float *h_inv, int batch,
+                                       int parallel_rms, float *remote) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess)
     return status;
   if (parallel_rms)
-    expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv);
+    expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv, remote);
   else
-    expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv);
+    expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv, remote);
   return cudaGetLastError();
+}
+
+extern "C" int ds_hc_expand_prepare(int device, float *h, const float *x, const float *mix,
+                                    const float *norm, float *out, float *h_inv, int batch,
+                                    int parallel_rms) {
+  return ds_hc_expand_prepare_to(device, h, x, mix, norm, out, h_inv, batch, parallel_rms, nullptr);
 }
 
 extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
@@ -628,14 +653,19 @@ extern "C" int ds_hc_proj_b(int device, const void *h, const float *w, float *pa
   hc_proj_sum<<<unsigned((size_t(batch) * controls + 255) / 256), 256, 0, ds_stream()>>>(parts, out, batch);
   return cudaGetLastError();
 }
+extern "C" int ds_hc_prepare_b_to(int device, const void *h, float *mix, const float *projection,
+                                  const float *scale, const float *base, const float *norm, float *out,
+                                  int batch, int parallel_rms, float *remote) {
+  if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
+  auto *hb = static_cast<const __nv_bfloat16 *>(h);
+  if (parallel_rms) prepare<true, true><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out, remote);
+  else prepare<true, false><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out, remote);
+  return cudaGetLastError();
+}
 extern "C" int ds_hc_prepare_b(int device, const void *h, float *mix, const float *projection,
                                const float *scale, const float *base, const float *norm, float *out,
                                int batch, int parallel_rms) {
-  if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
-  auto *hb = static_cast<const __nv_bfloat16 *>(h);
-  if (parallel_rms) prepare<true, true><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out);
-  else prepare<true, false><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out);
-  return cudaGetLastError();
+  return ds_hc_prepare_b_to(device, h, mix, projection, scale, base, norm, out, batch, parallel_rms, nullptr);
 }
 extern "C" int ds_hc_expand_b(int device, void *h, const float *x, const float *mix, int batch) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
@@ -643,16 +673,16 @@ extern "C" int ds_hc_expand_b(int device, void *h, const float *x, const float *
   expand<<<dim3((width + threads - 1) / threads, batch), threads, 0, ds_stream()>>>(static_cast<__nv_bfloat16 *>(h), x, mix);
   return cudaGetLastError();
 }
-extern "C" int ds_hc_expand_prepare_b(int device, void *h, const float *x, const float *mix,
-                                      const float *norm, float *out, float *h_inv, int batch,
-                                      int parallel_rms, int y16) {
+extern "C" int ds_hc_expand_prepare_b_to(int device, void *h, const float *x, const float *mix,
+                                         const float *norm, float *out, float *h_inv, int batch,
+                                         int parallel_rms, int y16, float *remote) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
   auto *hb = static_cast<__nv_bfloat16 *>(h);
   if (y16) {
     if (int rc = ds_moe_deferred_flush(device)) return rc;
     auto *xb = reinterpret_cast<const __nv_bfloat16 *>(x);
-    if (parallel_rms) expand_prepare<true, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv);
-    else expand_prepare<false, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv);
+    if (parallel_rms) expand_prepare<true, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv, remote);
+    else expand_prepare<false, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv, remote);
     return cudaGetLastError();
   }
   int ns = 0, per = 0;
@@ -666,23 +696,28 @@ extern "C" int ds_hc_expand_prepare_b(int device, void *h, const float *x, const
       auto *hs = hb + size_t(a) * channels * width;
       const float *xs = x + size_t(a) * width, *ms = mix + size_t(a) * controls;
       float *os = out + size_t(a) * width, *is = h_inv + a;
-      if (parallel_rms) expand_prepare<true><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is);
-      else expand_prepare<false><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is);
+      if (parallel_rms) expand_prepare<true><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is, remote ? remote + size_t(a) * width : nullptr);
+      else expand_prepare<false><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is, remote ? remote + size_t(a) * width : nullptr);
       if (auto status = cudaGetLastError(); status != cudaSuccess) return status;
     }
     return cudaGetLastError();
   }
-  if (parallel_rms) expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv);
-  else expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv);
+  if (parallel_rms) expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv, remote);
+  else expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv, remote);
   return cudaGetLastError();
+}
+extern "C" int ds_hc_expand_prepare_b(int device, void *h, const float *x, const float *mix,
+                                      const float *norm, float *out, float *h_inv, int batch,
+                                      int parallel_rms, int y16) {
+  return ds_hc_expand_prepare_b_to(device, h, x, mix, norm, out, h_inv, batch, parallel_rms, y16, nullptr);
 }
 extern "C" int ds_hc_final_b(int device, const void *h, float *mix, const float *norm,
                              float *out, int start, int rows, int parallel_rms) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
   auto *hb = static_cast<const __nv_bfloat16 *>(h) + size_t(start) * channels * width;
   mix += start * controls;
-  if (parallel_rms) prepare<false, true><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out);
-  else prepare<false, false><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out);
+  if (parallel_rms) prepare<false, true><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
+  else prepare<false, false><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
   return cudaGetLastError();
 }
 extern "C" int ds_hc_capture_b(int device, const void *h, float *features, int slot, int batch) {

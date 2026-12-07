@@ -173,6 +173,19 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // peer reads only its staging landing and writes only persistent buffers.
     // Fallback layers keep `done`, which still joins the `DS4_EARLY_STAGING`
     // stage stream.
+    // Direct producers (§10.13; `DS4_HOP_FUSION_STAGING=direct`,
+    // `DS4_HOP_FUSION_TP_INPUT=direct`, no entry of their own: they only
+    // remove readers): the FFN-input kernel (`expand_prepare` / `prepare`)
+    // writes the arena `x` and the q norm writes the arena `qr` exactly as
+    // before, on the owner's legacy stream, and additionally store the same
+    // values into the peer's landing (never an arena slice); the top-k kernel
+    // writes the persistent routes and the landing. No push reads `x` or `qr`
+    // in a direct layer: the signal kernel reads nothing, so a direct staging
+    // layer uses no hop side stream and holds no `SideJoin`; every later
+    // reuse of `x` / `qr` is on the same legacy stream (same-stream reuse is
+    // safe). A layer whose `x` was not stored by its producer pushes `x` on
+    // the side stream as above (joined by `SideJoin`); `wo_b`'s input keeps
+    // its legacy-stream push.
     ("DS4_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
 ];
 

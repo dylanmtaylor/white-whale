@@ -270,6 +270,14 @@ unsafe extern "C" {
         width: i32,
         batch: i32,
     ) -> i32;
+    fn ds4_attn_normalize_to(
+        device: i32,
+        x: *mut f32,
+        gamma: *const f32,
+        width: i32,
+        batch: i32,
+        remote: *mut f32,
+    ) -> i32;
     fn ds4_attn_transform(
         device: i32,
         x: *mut f32,
@@ -2459,10 +2467,30 @@ pub(crate) fn forward_group(
         None
     };
     let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
+    // `DS4_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): when the `wq_b` call
+    // below takes the fused TP path, the q norm (the last writer of `qr`)
+    // also stores it into the peer's TP-input landing and the fused call
+    // signals instead of pushing. Null (no store) otherwise.
+    let q_remote = if !rt.target_prefill {
+        rt.tp_input_target(&format!("{prefix}.wq_b.weight"), batch)
+    } else {
+        ptr::null_mut()
+    };
     cuda_ok(
-        unsafe { ds4_attn_normalize(rt.device, qr.as_mut_ptr(), gamma, 1280, batch as i32) },
+        unsafe { ds4_attn_normalize_to(rt.device, qr.as_mut_ptr(), gamma, 1280, batch as i32, q_remote) },
         "normalizing attention query projection",
     )?;
+    if crate::hop::tp_input_direct() {
+        crate::hop::note_direct(
+            crate::hop::DIRECT_TP_INPUT,
+            (!q_remote.is_null()).then_some(crate::hop::DirectRecord {
+                device: rt.device,
+                key: 1280,
+                ptr: qr.as_ptr() as usize,
+                rows: batch,
+            }),
+        );
+    }
     #[cfg(feature = "flashinfer-prefill")]
     // With decoders in the same step the peer is busy with their layers;
     // splitting the heads then only adds contention.

@@ -31,6 +31,26 @@
 //!   publishes (review M1: not proven by the PTX model; opt-in until stage
 //!   0's `store-signal-kernel` mode passes).
 //!
+//! - `DS4_HOP_FUSION_STAGING=direct` (default `push`, §10.13 of the design
+//!   doc): in a fused staging layer the producers of the staged payload store
+//!   it into the peer's staging landing themselves: the router top-k kernel
+//!   the packed routes, and the FFN-input kernel (`expand_prepare` /
+//!   `prepare`, the last writer of `x`) the activations. A one-thread signal
+//!   kernel on the owner's legacy stream publishes; no push kernel, no hop
+//!   side stream, no `SideJoin`. When the layer's `x` did not come from a
+//!   producer that stored it (`direct_x` record missing or not matching) the
+//!   routes stay direct and `x` alone is pushed (counted).
+//!   `DS4_HOP_FUSION_STAGING_X_ROWS=<n>` (1..=128, default: no cap) keeps
+//!   the direct `x` store to steps of at most `n` rows (wider steps push `x`
+//!   on the side stream, overlapped with the shared expert, routes still
+//!   direct): the knob for C6 if the owner-side store time of a ~1 MB `x`
+//!   inside `expand_prepare` costs more than the push it replaces.
+//! - `DS4_HOP_FUSION_TP_INPUT=direct` (default `push`): the same for the
+//!   fused `wq_b` input (the q norm stores it into the peer's TP-input
+//!   landing; a signal replaces the input push). `wo_b`'s input (`wo_a`'s
+//!   grouped projection, mode-dependent last writers incl. cuBLAS) keeps the
+//!   push.
+//!
 //! All of this runs on the single decode-issuing thread.
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -141,6 +161,25 @@ pub(crate) fn parse_collect_mode(value: Option<&str>) -> Result<CollectMode> {
     }
 }
 
+/// `DS4_HOP_FUSION_STAGING` / `DS4_HOP_FUSION_TP_INPUT`: how a fused hop's
+/// payload reaches the consumer's landing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Producer {
+    /// A push kernel copies the producer's local output and publishes (today).
+    Push,
+    /// The producing kernels store into the landing themselves; a one-thread
+    /// signal kernel on the same (legacy) stream publishes after them.
+    Direct,
+}
+
+pub(crate) fn parse_producer(name: &str, value: Option<&str>) -> Result<Producer> {
+    match value.map(str::trim) {
+        None | Some("") | Some("push") => Ok(Producer::Push),
+        Some("direct") => Ok(Producer::Direct),
+        Some(other) => bail!("{name} must be push or direct (got {other:?})"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// Flag + one-CTA poller (the design).
@@ -171,16 +210,25 @@ pub(crate) fn parse_timeout_ms(value: Option<&str>) -> Result<u64> {
 }
 
 pub(crate) fn parse_rows(value: Option<&str>) -> Result<Option<usize>> {
+    parse_rows_named("DS4_HOP_FUSION_ROWS", value)
+}
+
+fn parse_rows_named(name: &str, value: Option<&str>) -> Result<Option<usize>> {
     let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
     let rows: usize = text
         .parse()
-        .with_context(|| format!("DS4_HOP_FUSION_ROWS must be an integer (got {text:?})"))?;
+        .with_context(|| format!("{name} must be an integer (got {text:?})"))?;
     if !(1..=MAX_ROWS).contains(&rows) {
-        bail!("DS4_HOP_FUSION_ROWS must be in 1..={MAX_ROWS}");
+        bail!("{name} must be in 1..={MAX_ROWS}");
     }
     Ok(Some(rows))
+}
+
+/// `DS4_HOP_FUSION_STAGING_X_ROWS`: unset or empty is no cap; else 1..=128.
+pub(crate) fn parse_staging_x_rows(value: Option<&str>) -> Result<Option<usize>> {
+    parse_rows_named("DS4_HOP_FUSION_STAGING_X_ROWS", value)
 }
 
 /// Landing row bound: the widest verification batch, max over n = 1..=max_seqs
@@ -249,6 +297,11 @@ pub(crate) struct Config {
     pub rows: usize,
     pub timeout_ms: u64,
     pub collect_mode: CollectMode,
+    pub staging_producer: Producer,
+    pub tp_input_producer: Producer,
+    /// `DS4_HOP_FUSION_STAGING_X_ROWS`: direct `x` stores only up to this
+    /// many rows (`None`: up to the landing bound).
+    pub staging_x_rows: Option<usize>,
 }
 
 static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
@@ -261,6 +314,14 @@ static FUSED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static FALLBACK_ROWS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static FALLBACK_OTHER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static TP_OTHER_SHAPES: AtomicU64 = AtomicU64::new(0);
+/// `DS4_HOP_FUSION_STAGING=direct`: fused layers whose routes AND `x` were
+/// stored by their producers; layers whose routes were direct but whose `x`
+/// was pushed (no matching producer record).
+static STAGING_DIRECT: AtomicU64 = AtomicU64::new(0);
+static STAGING_DIRECT_X_PUSH: AtomicU64 = AtomicU64::new(0);
+/// `DS4_HOP_FUSION_TP_INPUT=direct`: fused TP calls whose input was stored by
+/// its producer (signal instead of push).
+static TP_INPUT_DIRECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
@@ -382,6 +443,139 @@ pub(crate) fn collect_landing(owner: i32, rows: usize) -> *mut f32 {
     }
 }
 
+/// `DS4_HOP_FUSION_STAGING=direct` is booted (with `staging`).
+pub(crate) fn staging_direct() -> bool {
+    config().is_some_and(|c| c.channels.staging && c.staging_producer == Producer::Direct)
+}
+
+/// `DS4_HOP_FUSION_TP_INPUT=direct` is booted (with `tp`).
+pub(crate) fn tp_input_direct() -> bool {
+    config().is_some_and(|c| c.channels.tp && c.tp_input_producer == Producer::Direct)
+}
+
+/// Byte offset of `x` in the staging landing for `rows` rows: the packed
+/// routes (rows x TOP_K x 2 fp32) rounded up to 256 bytes, exactly as
+/// `ds_moe_peer_stage_fused` / `_direct` compute it from `count`.
+pub(crate) fn staging_x_offset(rows: usize) -> usize {
+    (rows * TOP_K * 2 * size_of::<f32>()).div_ceil(256) * 256
+}
+
+/// Pure: whether a producer may store a hop payload of `rows` rows into the
+/// landing now (the same rules as `decide` for a fused call: off when
+/// disabled, capturing, or above the row bound) and the landing holds it.
+pub(crate) fn direct_target_ok(rows: usize, bound: usize, capturing: bool, disabled: bool, fits: bool) -> bool {
+    rows > 0 && fits && decide(rows, bound, capturing, disabled) == Decision::Fuse
+}
+
+/// The peer's staging landing for a decode layer's routes (offset 0), when
+/// `DS4_HOP_FUSION_STAGING=direct` may store `rows` rows; null otherwise.
+/// Nothing counted (the layer's `plan` counts).
+pub(crate) fn staging_routes_target(peer: i32, rows: usize) -> *mut f32 {
+    staging_target(peer, rows, 0)
+}
+
+/// The x region of the peer's staging landing (`staging_x_offset(rows)`), for
+/// the FFN-input producer of a decode layer; null when not allowed now or
+/// above `DS4_HOP_FUSION_STAGING_X_ROWS` (that layer pushes `x`).
+pub(crate) fn staging_x_target(peer: i32, rows: usize) -> *mut f32 {
+    if config().and_then(|c| c.staging_x_rows).is_some_and(|cap| rows > cap) {
+        return std::ptr::null_mut();
+    }
+    staging_target(peer, rows, staging_x_offset(rows))
+}
+
+fn staging_target(peer: i32, rows: usize, offset: usize) -> *mut f32 {
+    let Some(c) = config() else { return std::ptr::null_mut() };
+    if !staging_direct() {
+        return std::ptr::null_mut();
+    }
+    let end = (staging_x_offset(rows) + rows * HIDDEN * size_of::<f32>()) as u64;
+    let fits = unsafe { ds_hop_capacity(peer, KIND_STAGING) } >= end;
+    if !direct_target_ok(rows, c.rows, unsafe { ds_dg_capturing() } != 0, DISABLED.load(Relaxed), fits) {
+        return std::ptr::null_mut();
+    }
+    let base = ds_hop_landing(peer, KIND_STAGING);
+    if base.is_null() {
+        return std::ptr::null_mut();
+    }
+    unsafe { base.cast::<u8>().add(offset).cast() }
+}
+
+/// The peer's TP-input landing for a fused `rows x cols` input, when
+/// `DS4_HOP_FUSION_TP_INPUT=direct` may store it now; null otherwise.
+pub(crate) fn tp_input_target(peer: i32, rows: usize, cols: usize) -> *mut f32 {
+    let Some(c) = config() else { return std::ptr::null_mut() };
+    if !tp_input_direct() || cols > TP_MAX_COLS {
+        return std::ptr::null_mut();
+    }
+    let fits = unsafe { ds_hop_capacity(peer, KIND_TP_IN) } >= (rows * cols * size_of::<f32>()) as u64;
+    if !direct_target_ok(rows, c.rows, unsafe { ds_dg_capturing() } != 0, DISABLED.load(Relaxed), fits) {
+        return std::ptr::null_mut();
+    }
+    ds_hop_landing(peer, KIND_TP_IN).cast()
+}
+
+/// What a direct producer stored: the local buffer it also wrote (`ptr`),
+/// its rows (and width), on which device, for which layer/kind. The consumer
+/// call takes the record (always, whatever it decides) and uses the direct
+/// path only on an exact match; anything else pushes. Process-wide state of
+/// the single decode-issuing thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DirectRecord {
+    pub device: i32,
+    /// Backbone layer (staging) or input width (TP input).
+    pub key: usize,
+    pub ptr: usize,
+    pub rows: usize,
+}
+
+thread_local! {
+    static DIRECT: std::cell::Cell<[Option<DirectRecord>; 2]> = const { std::cell::Cell::new([None, None]) };
+}
+
+/// Record slots.
+pub(crate) const DIRECT_STAGING_X: usize = 0;
+pub(crate) const DIRECT_TP_INPUT: usize = 1;
+
+/// A producer ran for `slot`: `record` is what it stored remotely, `None`
+/// when it did not (it must still call this, so a stale record never
+/// survives a producer that stored nothing).
+pub(crate) fn note_direct(slot: usize, record: Option<DirectRecord>) {
+    DIRECT.with(|d| {
+        let mut v = d.get();
+        v[slot] = record;
+        d.set(v);
+    });
+}
+
+/// The consumer of `slot`: takes the record (it is gone afterwards) and
+/// returns whether it matches `want` exactly.
+pub(crate) fn take_direct(slot: usize, want: DirectRecord) -> bool {
+    DIRECT.with(|d| {
+        let mut v = d.get();
+        let had = v[slot].take();
+        d.set(v);
+        had == Some(want)
+    })
+}
+
+/// Step start: no record crosses a step boundary.
+pub(crate) fn clear_direct() {
+    DIRECT.with(|d| d.set([None, None]));
+}
+
+pub(crate) fn staging_direct_done(x_direct: bool) {
+    if x_direct {
+        STAGING_DIRECT.fetch_add(1, Relaxed);
+    } else {
+        STAGING_DIRECT_X_PUSH.fetch_add(1, Relaxed);
+    }
+}
+
+pub(crate) fn tp_input_direct_done() {
+    TP_INPUT_DIRECT.fetch_add(1, Relaxed);
+}
+
 pub(crate) fn fused(ch: Channel) {
     FUSED[ch as usize].fetch_add(1, Relaxed);
 }
@@ -455,6 +649,9 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
     let mode = parse_mode(env("DS4_HOP_FUSION_MODE").as_deref())?;
     let timeout_ms = parse_timeout_ms(env("DS4_HOP_FUSION_TIMEOUT_MS").as_deref())?;
     let collect_mode = parse_collect_mode(env("DS4_HOP_FUSION_COLLECT").as_deref())?;
+    let staging_producer = parse_producer("DS4_HOP_FUSION_STAGING", env("DS4_HOP_FUSION_STAGING").as_deref())?;
+    let tp_input_producer = parse_producer("DS4_HOP_FUSION_TP_INPUT", env("DS4_HOP_FUSION_TP_INPUT").as_deref())?;
+    let staging_x_rows = parse_staging_x_rows(env("DS4_HOP_FUSION_STAGING_X_ROWS").as_deref())?;
     let rows_override = parse_rows(env("DS4_HOP_FUSION_ROWS").as_deref())?;
     if !requested.any() {
         let _ = CONFIG.set(None);
@@ -517,13 +714,24 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
     }
     let mib = caps.iter().sum::<u64>() as f64 / (1 << 20) as f64;
     let collect_mib = caps[KIND_COLLECT as usize] as f64 / (1 << 20) as f64;
+    let direct = [
+        (channels.staging && staging_producer == Producer::Direct).then(|| match staging_x_rows {
+            Some(cap) => format!("staging (x up to {cap} rows)"),
+            None => "staging".to_string(),
+        }),
+        (channels.tp && tp_input_producer == Producer::Direct).then(|| "tp input".to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     eprintln!(
-        "hop fusion: {} (mode {}, rows <= {rows}, landing {mib:.1} MiB per GPU{}, spin bound {timeout_ms} ms)",
+        "hop fusion: {} (mode {}, rows <= {rows}, landing {mib:.1} MiB per GPU{}{}, spin bound {timeout_ms} ms)",
         channels.names(),
         match mode {
             Mode::Flag => "flag",
             Mode::Event => "event",
         },
+        if direct.is_empty() { String::new() } else { format!(", direct {}", direct.join(" + ")) },
         if channels.collect {
             format!(
                 " incl. collect {collect_mib:.1} MiB, collect {}",
@@ -536,7 +744,16 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
             String::new()
         }
     );
-    let _ = CONFIG.set(Some(Config { channels, mode, rows, timeout_ms, collect_mode }));
+    let _ = CONFIG.set(Some(Config {
+        channels,
+        mode,
+        rows,
+        timeout_ms,
+        collect_mode,
+        staging_producer,
+        tp_input_producer,
+        staging_x_rows,
+    }));
     Ok(())
 }
 
@@ -554,6 +771,12 @@ pub(crate) struct Stats {
     pub hop_fusion_collect_fused: u64,
     pub hop_fusion_collect_fallback_rows: u64,
     pub hop_fusion_collect_fallback_other: u64,
+    /// `DS4_HOP_FUSION_STAGING=direct`: fused layers with routes and `x`
+    /// stored by their producers / with direct routes and a pushed `x`.
+    pub hop_fusion_staging_direct: u64,
+    pub hop_fusion_staging_direct_x_push: u64,
+    /// `DS4_HOP_FUSION_TP_INPUT=direct`: fused TP calls with a direct input.
+    pub hop_fusion_tp_input_direct: u64,
     pub hop_fusion_timeouts: u64,
     /// Waits refused because no producer was enqueued (must stay 0).
     pub hop_fusion_order_violations: u64,
@@ -603,6 +826,9 @@ pub(crate) fn stats() -> Option<Stats> {
         hop_fusion_collect_fused: get(&FUSED, 2),
         hop_fusion_collect_fallback_rows: get(&FALLBACK_ROWS, 2),
         hop_fusion_collect_fallback_other: get(&FALLBACK_OTHER, 2),
+        hop_fusion_staging_direct: STAGING_DIRECT.load(Relaxed),
+        hop_fusion_staging_direct_x_push: STAGING_DIRECT_X_PUSH.load(Relaxed),
+        hop_fusion_tp_input_direct: TP_INPUT_DIRECT.load(Relaxed),
         hop_fusion_timeouts: out[0],
         hop_fusion_order_violations: out[1],
         hop_fusion_staging_wait_us: timing.then_some(staging_us),
@@ -719,6 +945,88 @@ mod tests {
         for bad in ["1", "signal", "Push", "copy"] {
             assert!(parse_collect_mode(Some(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn hop_fusion_direct_producer_modes_parse() {
+        for name in ["DS4_HOP_FUSION_STAGING", "DS4_HOP_FUSION_TP_INPUT"] {
+            assert_eq!(parse_producer(name, None).unwrap(), Producer::Push);
+            assert_eq!(parse_producer(name, Some("")).unwrap(), Producer::Push);
+            assert_eq!(parse_producer(name, Some("push")).unwrap(), Producer::Push);
+            assert_eq!(parse_producer(name, Some(" direct ")).unwrap(), Producer::Direct);
+            for bad in ["1", "signal", "Direct", "copy", "push,direct"] {
+                let e = parse_producer(name, Some(bad)).unwrap_err().to_string();
+                assert!(e.starts_with(name), "{e}");
+            }
+        }
+        assert_eq!(parse_staging_x_rows(None).unwrap(), None);
+        assert_eq!(parse_staging_x_rows(Some(" ")).unwrap(), None);
+        assert_eq!(parse_staging_x_rows(Some("16")).unwrap(), Some(16));
+        for bad in ["0", "129", "x", "-1"] {
+            let e = parse_staging_x_rows(Some(bad)).unwrap_err().to_string();
+            assert!(e.starts_with("DS4_HOP_FUSION_STAGING_X_ROWS"), "{e}");
+        }
+    }
+
+    #[test]
+    fn hop_fusion_direct_staging_targets_and_records() {
+        // The x offset is the routes region rounded to 256 bytes (as the
+        // native staging computes it from `count = rows x 12`).
+        for rows in 1..=MAX_ROWS {
+            let count = rows * TOP_K * 2;
+            assert_eq!(staging_x_offset(rows), (count * 4).div_ceil(256) * 256);
+            assert_eq!(staging_x_offset(rows) % 256, 0);
+            // The landing sized for the bound holds routes + x for any rows <= bound.
+            let cap = capacities(Channels { staging: true, ..Channels::default() }, rows)[0] as usize;
+            assert!(cap >= staging_x_offset(rows) + rows * HIDDEN * 4);
+        }
+        assert_eq!(staging_x_offset(10), 512);
+        assert_eq!(staging_x_offset(48), 2304);
+        // A producer may store only when the fused call could fuse: within
+        // the bound, not capturing, not disabled, and the landing fits.
+        assert!(direct_target_ok(10, 48, false, false, true));
+        assert!(direct_target_ok(48, 48, false, false, true));
+        assert!(!direct_target_ok(49, 48, false, false, true));
+        assert!(!direct_target_ok(10, 48, true, false, true));
+        assert!(!direct_target_ok(10, 48, false, true, true));
+        assert!(!direct_target_ok(10, 48, false, false, false));
+        assert!(!direct_target_ok(0, 48, false, false, true));
+        // Unbooted process: never a target (the flag-unset path stores nothing).
+        if config().is_none() {
+            assert!(staging_x_target(1, 10).is_null() && staging_routes_target(1, 10).is_null());
+            assert!(tp_input_target(1, 10, 1280).is_null());
+            assert!(!staging_direct() && !tp_input_direct());
+        }
+        // Records: taken by the consumer whatever it decides; exact match only.
+        let r = DirectRecord { device: 0, key: 7, ptr: 0x1000, rows: 10 };
+        clear_direct();
+        assert!(!take_direct(DIRECT_STAGING_X, r));
+        note_direct(DIRECT_STAGING_X, Some(r));
+        assert!(take_direct(DIRECT_STAGING_X, r));
+        assert!(!take_direct(DIRECT_STAGING_X, r), "a record is consumed once");
+        for other in [
+            DirectRecord { device: 1, ..r },
+            DirectRecord { key: 8, ..r },
+            DirectRecord { ptr: 0x2000, ..r },
+            DirectRecord { rows: 9, ..r },
+        ] {
+            note_direct(DIRECT_STAGING_X, Some(r));
+            assert!(!take_direct(DIRECT_STAGING_X, other), "{other:?}");
+            // A mismatch consumed it too: a later exact query fails.
+            assert!(!take_direct(DIRECT_STAGING_X, r));
+        }
+        // A producer that stored nothing overwrites a stale record.
+        note_direct(DIRECT_STAGING_X, Some(r));
+        note_direct(DIRECT_STAGING_X, None);
+        assert!(!take_direct(DIRECT_STAGING_X, r));
+        // The slots are independent; the step start clears both.
+        note_direct(DIRECT_STAGING_X, Some(r));
+        note_direct(DIRECT_TP_INPUT, Some(DirectRecord { key: 1280, ..r }));
+        assert!(!take_direct(DIRECT_TP_INPUT, r));
+        assert!(take_direct(DIRECT_STAGING_X, r));
+        note_direct(DIRECT_TP_INPUT, Some(r));
+        clear_direct();
+        assert!(!take_direct(DIRECT_TP_INPUT, r));
     }
 
     #[test]

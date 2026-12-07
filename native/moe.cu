@@ -1373,7 +1373,7 @@ extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const 
 // weights 1.5*score/sum(scores)+1e-20 summed in rank order. One warp per
 // token. Output: per token K pairs (expert bits as float, weight).
 template <int E, int K>
-__global__ void route_topk_kernel(const float *logits, const float *bias, int batch, float *out) {
+__global__ void route_topk_kernel(const float *logits, const float *bias, int batch, float *out, float *remote) {
     const int warps = blockDim.x / 32;
     const int token = blockIdx.x * warps + threadIdx.x / 32;
     const int lane = threadIdx.x % 32;
@@ -1422,22 +1422,35 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
         float *dst = out + size_t(token) * K * 2;
 #pragma unroll
         for (int k = 0; k < K; ++k) {
-            dst[2 * k] = __int_as_float(we[k]);
-            dst[2 * k + 1] = 1.5f * ws[k] / norm;
+            const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
+            dst[2 * k] = e;
+            dst[2 * k + 1] = w;
+            // `DS4_HOP_FUSION_STAGING=direct`: the same two words, once each,
+            // plain stores into the peer's staging landing (null: none).
+            if (remote) {
+                remote[size_t(token) * K * 2 + 2 * k] = e;
+                remote[size_t(token) * K * 2 + 2 * k + 1] = w;
+            }
         }
     }
 }
 
-extern "C" int ds_moe_route_topk(const float *logits, const float *bias, int batch, int experts, int top_k,
-                                 float *out) {
+// `remote` (null: none): the peer's staging landing (routes region, offset
+// 0); the kernel stores the packed routes there too, with the same values.
+extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int batch, int experts, int top_k,
+                                    float *out, float *remote) {
     if (!logits || !bias || !out || batch <= 0) return int(cudaErrorInvalidValue);
     constexpr int threads = 256, warps = threads / 32;
     const int blocks = (batch + warps - 1) / warps;
     if (experts == 384 && top_k == 6)
-        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out);
+        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out, remote);
     else
         return int(cudaErrorInvalidValue);
     return int(cudaGetLastError());
+}
+extern "C" int ds_moe_route_topk(const float *logits, const float *bias, int batch, int experts, int top_k,
+                                 float *out) {
+    return ds_moe_route_topk_to(logits, bias, batch, experts, top_k, out, nullptr);
 }
 
 // Queue the small router read before launching the shared expert branch. The
@@ -2229,6 +2242,48 @@ extern "C" int ds_moe_peer_stage_fused(PeerEvents *p, const float *packed, size_
     const unsigned long long offset[2] = {0, x_offset}, bytes[2] = {routes_bytes, x_bytes};
     CHECK(cudaSetDevice(p->primary));
     if (int rc = ds_hop_push(p->peer, STAGING, 1, 2, src, offset, bytes)) return rc;
+    if (int rc = ds_hop_wait(p->peer, STAGING)) return rc;
+    auto *landing = static_cast<char *>(ds_hop_landing(p->peer, STAGING));
+    *peer_packed = reinterpret_cast<float *>(landing);
+    *peer_x = reinterpret_cast<float *>(landing + x_offset);
+    *peer_output = p->staging + nx;
+    return 0;
+}
+
+// `DS4_HOP_FUSION_STAGING=direct` (R4-9 direct staging, docs/r4-9-hop-fusion
+// §10.13): the producers already stored the payload into the peer's staging
+// landing earlier on the primary's LEGACY stream: the router top-k kernel the
+// `count` packed routes at offset 0 (always, the caller passed the landing to
+// `ds_moe_route_topk_to`), and, when `x_direct`, the FFN-input kernel
+// (`expand_prepare` / `prepare` with a remote pointer) the `nx` activations at
+// the next 256-byte boundary. Then:
+//   x_direct: a one-thread signal kernel on the primary's legacy stream
+//             (fence.sc.sys + st.release.sys after the producers, by stream
+//             order: stage 0's `store-signal-kernel`), no side stream, no copy;
+//   else:     the x push alone on the hop side stream (as `_fused`, routes
+//             already landed), which publishes; the caller joins the side
+//             stream (`ds_hop_join_side`).
+// Then the peer's poller (host order: producer first). Same bytes, offsets and
+// expert-output region as `ds_moe_peer_stage_fused`. Capacity is checked before
+// anything is issued.
+extern "C" int ds_moe_peer_stage_direct(PeerEvents *p, size_t count, const float *input, size_t nx, size_t rows,
+                                         int x_direct, float **peer_packed, float **peer_x, float **peer_output) {
+    constexpr int STAGING = 0;
+    if (!p) return int(cudaErrorInvalidValue);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
+    const unsigned long long routes_bytes = count * sizeof(float);
+    const unsigned long long x_offset = (routes_bytes + 255) / 256 * 256, x_bytes = nx * sizeof(float);
+    if (!p->staging || p->capacity < nx + rows * H || ds_hop_capacity(p->peer, STAGING) < x_offset + x_bytes ||
+        (!x_direct && !input))
+        return int(cudaErrorInvalidValue);
+    CHECK(cudaSetDevice(p->primary));
+    if (x_direct) {
+        if (int rc = ds_hop_signal(p->peer, STAGING)) return rc;
+    } else {
+        const void *src[1] = {input};
+        const unsigned long long offset[1] = {x_offset}, bytes[1] = {x_bytes};
+        if (int rc = ds_hop_push(p->peer, STAGING, 1, 1, src, offset, bytes)) return rc;
+    }
     if (int rc = ds_hop_wait(p->peer, STAGING)) return rc;
     auto *landing = static_cast<char *>(ds_hop_landing(p->peer, STAGING));
     *peer_packed = reinterpret_cast<float *>(landing);

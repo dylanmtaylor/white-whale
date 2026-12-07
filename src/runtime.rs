@@ -1568,6 +1568,29 @@ impl Runtime {
     fn mkey(&self, name: &str) -> String {
         format!("{name}@{}", self.device)
     }
+    /// `DS4_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): the peer's TP-input
+    /// landing when the next `linear_dev(name, x, batch, 1)` on this device
+    /// takes the fused TP path: the weight is uploaded, tensor-parallel, not
+    /// served from a full decode copy, in the fused shape class, and the row
+    /// bound / capture / disabled rules allow it (`hop::tp_input_target`).
+    /// Null otherwise (also before the weight's first upload); the producer
+    /// then stores nothing and the fused call pushes. A store for a call that
+    /// later does not fuse is harmless (§10.13.3).
+    pub(crate) fn tp_input_target(&self, name: &str, batch: usize) -> *mut f32 {
+        if !crate::hop::tp_input_direct() || self.target_prefill || self.parallel.is_none() {
+            return ptr::null_mut();
+        }
+        let Some(w) = self.matrices.get(&self.mkey(name)) else {
+            return ptr::null_mut();
+        };
+        let Some(peer) = w.peer.as_ref() else {
+            return ptr::null_mut();
+        };
+        if !w.full.is_null() || w.device != self.device || !parallel_dense::fused_class(w.rows, w.cols, w.mode) {
+            return ptr::null_mut();
+        }
+        crate::hop::tp_input_target(peer.device(), batch, w.cols)
+    }
     /// Whether tensor-parallel dense projections are set up (decode graphs
     /// with such projections record and replay across both devices).
     pub(crate) fn tensor_parallel(&self) -> bool {
