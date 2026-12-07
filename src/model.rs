@@ -20,6 +20,8 @@ mod prompt_lookup;
 pub(crate) mod residual;
 #[path = "spec_width.rs"]
 pub(crate) mod spec_width;
+#[path = "round_trace.rs"]
+mod round_trace;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -388,6 +390,10 @@ pub(crate) struct Session {
     /// Boot warm-up only: verify these tokens as a lookup proposal at the
     /// next decode step (consumed by `step_batch`; always empty otherwise).
     warm_proposal: Vec<u32>,
+    /// `DS4_CONFIDENCE_TRACE=1`: this session's trace id (0 when off) and
+    /// verified decode rounds so far.
+    trace_id: u64,
+    trace_rounds: u64,
 }
 
 #[derive(Default)]
@@ -506,6 +512,8 @@ struct DecodePlan {
     source: ProposalSource,
     rows: usize,
     solo_width: bool,
+    /// `DS4_CONFIDENCE_TRACE=1` only: the step this round verifies in.
+    trace: Option<round_trace::StepInfo>,
 }
 
 struct DecodeWork<'a> {
@@ -1038,6 +1046,8 @@ impl Model {
             emitted: 0,
             finished: limit == 0,
             warm_proposal: Vec::new(),
+            trace_id: round_trace::next_session(),
+            trace_rounds: 0,
         })
     }
 
@@ -1398,12 +1408,21 @@ impl Model {
         }
         let mut work = Vec::new();
         let mut rows = 0;
+        let trace_step = (round_trace::enabled() && concurrent_sessions > 0)
+            .then(round_trace::next_step);
         for (index, session, proposal) in decoding {
             if results[index].is_some() {
                 continue;
             }
+            let trace = trace_step.map(|step| round_trace::StepInfo {
+                step,
+                sessions: concurrent_sessions,
+                width: proposal.learned_width,
+                solo: proposal.solo_width,
+            });
             match Self::plan_decode(session, proposal) {
-                Ok(plan) => {
+                Ok(mut plan) => {
+                    plan.trace = trace;
                     if rows + plan.rows > 512 {
                         self.decode_group(&mut work, &mut results);
                         work.clear();
@@ -1633,6 +1652,7 @@ impl Model {
             source: proposal.source,
             rows,
             solo_width: proposal.solo_width,
+            trace: None,
         })
     }
 
@@ -1733,10 +1753,33 @@ impl Model {
         if plan.solo_width {
             session.stats.record_solo(plan.source, proposed.len(), accepted);
         }
+        let confidence = match session.draft.as_mut() {
+            Some(draft) if plan.source == ProposalSource::Learned => draft.take_confidence(),
+            _ => None,
+        };
+        if let Some(info) = &plan.trace {
+            let mut committed = proposed[..accepted].to_vec();
+            committed.push(next);
+            let source = match plan.source {
+                ProposalSource::Learned => "learned",
+                ProposalSource::Lookup => "lookup",
+                ProposalSource::Target => "target",
+            };
+            let round = round_trace::Round {
+                session: session.trace_id,
+                round: session.trace_rounds,
+                source,
+                pos,
+                prompt: session.prompt_len,
+                committed: &committed,
+            };
+            eprintln!(
+                "{}",
+                round_trace::line(proposed.len(), accepted, confidence.as_deref(), info, &round)
+            );
+            session.trace_rounds += 1;
+        }
         if let Some(draft) = session.draft.as_mut() {
-            if plan.source == ProposalSource::Learned {
-                draft.report_confidence(proposed.len(), accepted);
-            }
             let features = target
                 .features
                 .as_ref()
@@ -2127,6 +2170,8 @@ mod tests {
                 emitted: 0,
                 finished: false,
                 warm_proposal: vec![],
+                trace_id: 0,
+                trace_rounds: 0,
                 ids,
             }
         }

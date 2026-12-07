@@ -62,12 +62,12 @@ impl DraftState {
     ) -> Result<()> {
         self.attention.observe(rt, features, pos, committed_rows)
     }
-    pub fn report_confidence(&mut self, kept: usize, accepted: usize) {
-        if let Some(scores) = self.trace.take() {
-            if std::env::var("DS4_CONFIDENCE_TRACE").as_deref() == Ok("1") {
-                eprintln!("draft-confidence kept={kept} accepted={accepted} scores={scores:?}");
-            }
-        }
+    /// The confidence curve of the round just verified (the gate's own
+    /// read-back; `Some` only while `DS4_CONFIDENCE_TRACE=1` or a batch
+    /// allocator keeps curves). Taken once per learned round; the caller
+    /// prints the `draft-confidence` line (`model::round_trace`).
+    pub fn take_confidence(&mut self) -> Option<Vec<f32>> {
+        self.trace.take()
     }
     pub fn propose(
         &mut self,

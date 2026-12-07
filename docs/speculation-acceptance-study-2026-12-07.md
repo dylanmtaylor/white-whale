@@ -321,9 +321,9 @@ around 50 %, the head is leaving that much on the table.
    - prime, C6 404k, C1 404k, 25k: the R3-1 harness phases;
    - optionally a second boot with `DS4_SPEC_K_SOLO=11` for the width question.
 
-   Each learned round prints `draft-confidence kept=… accepted=… scores=[…]` (`src/draft.rs:64-70`). The line has no
-   session id. At C1 there is one session, so it can be used as is. For C6, add `session`/`pos` to the line in a tiny
-   default-off patch first, or attribute by phase only.
+   Each learned round prints `draft-confidence kept=… accepted=… scores=[…]`. The line used to have no session id; since
+   `experiment/confidence-trace-replay` it carries session, step, round, source, width, sessions and the committed ids
+   (Appendix A), so C6 can be replayed per session.
 
    Also set the boot to save generated token ids, either with a `long_decode.py` / `edit_scaling.py` option to dump the
    streamed text, or from the server log. This is the corpus for the lookup replay.
@@ -380,6 +380,129 @@ around 50 %, the head is leaving that much on the table.
 
 3b2 (head re-tuning) is decided after stage 0. 3a (tree) stays parked. 3c is folded into lever 1's replay and gets no
 separate A/B unless the history signal is strong.
+
+## Appendix A: the confidence trace and its replay (2026-12-07, `experiment/confidence-trace-replay`)
+
+Stage-0 tooling for §4, default-off. Code: `src/round_trace.rs`, emission in `Model::finish_decode` (`src/model.rs`),
+`DraftState::take_confidence` (`src/draft.rs`). Replay: `benchmarks/harness/analysis/confidence_replay.py` (tests:
+`tests/test_confidence_replay.py`, or `--self-test`). Boot: `benchmarks/harness/confidence_trace_boot.sh`.
+
+### A.1 Line format
+
+With `DS4_CONFIDENCE_TRACE=1`, every verified decode round (learned, lookup or target-only) prints one line:
+
+```
+draft-confidence kept=<K> accepted=<A> scores=[s1, ..., sW] session=<S> step=<N> round=<R> source=learned|lookup|target width=<W> sessions=<V> solo=<0|1> pos=<P> prompt=<L> committed=[t0, ..., tA]
+```
+
+| Field | Meaning |
+|---|---|
+| `kept` | proposal length after the gate (lookup: its proposal length; target-only: 0) |
+| `accepted` | proposals that landed (greedy verification, `verify_proposals`) |
+| `scores` | the confidence head's per-position probabilities for the whole drafted width (learned rounds; `[]` otherwise). With threshold 0, `len(scores) == kept` |
+| `session` | trace id of the request, 1, 2, ... in admission order (boot warm-up sessions included) |
+| `step` | decode-step index, shared by every round verified in that step: rows per step = sum of `kept + 1` |
+| `round` | the session's round index (0, 1, ...) |
+| `width` | learned width in force for the session in that step, `min(K, remaining)`: the drafted width of learned rounds |
+| `sessions` | sessions verifying in the step (1 = solo width `DS4_SPEC_K_SOLO` and solo threshold) |
+| `solo` | 1 when the step drafted at `DS4_SPEC_K_SOLO` |
+| `pos`, `prompt` | committed position before the round; prompt length (tells 404k from 25k sessions) |
+| `committed` | the accepted proposals plus the target's own token (A + 1 ids): the session's output stream, for the lookup replay of §3d |
+
+The first three fields are the previous line unchanged (that line printed learned rounds only, with no attribution; the
+replay still reads it: each such line is its own step of an unknown session).
+
+**No added sync.** With the flag off nothing prints and no counter moves (session ids stay 0). With it on, the gate
+exists even at threshold 0 (`Gate::configured` returns one when tracing), so the confidence head runs and is read back
+exactly as production's 0.4/0.5 gate does (`Gate::evaluate`: one `to_host` of the scores plus the ids read-back that
+every learned proposal has). Production pays the same two read-backs; the trace adds none. Everything else on the line
+is a host value `finish_decode` already holds. The cost is host-side formatting and a stderr write per round
+(~6 per C6 step), which is why the boot is not a timing run. Compared with an untraced *threshold 0* boot (no gate at all)
+the trace does add the confidence kernel and its read-back, but that boot is not a configuration anyone runs.
+
+### A.2 Why a replay is exact, and where it is not
+
+- **Per round: exact.** The gate truncates after the Markov chain has drafted the full width (`proposed.truncate(keep)`
+  in `Gate::evaluate` / `finish_host`). The threshold enters only through `select`, so at the same K a policy's
+  proposal is the length-k prefix of the traced one. Verification walks proposals front to back, and the target's
+  token at row i depends only on the committed prefix plus proposals 0..i-1 (causal target, greedy). So the policy
+  accepts `min(a, k)` and commits `min(a, k) + 1` tokens on `k + 1` verify rows.
+- **Other sessions' rows: no effect on acceptance.** In a multi-session step the gate changes how many rows the other
+  sessions verify. That changes expert reads and step time (the cost model), not any session's argmax: greedy outputs
+  are batch-invariant on this engine (identical `rows[*].sha256` across K7/K9/gate arms and across C1/C6).
+- **The exception: round boundaries.** When a policy cuts below the accepted length (`k < a`), it commits fewer tokens
+  in that round, so its next round starts at a position the trace never drafted from (the trace's next round starts at
+  `pos + a + 1`). From then on that session's real rounds are not in the trace. The replay keeps the traced round
+  sequence and treats each traced round as a sample of a policy round (tokens and rows per step averaged). This is
+  exact for policies that never cut below `a` and an approximation otherwise. The approximation is probably
+  conservative: the cut tokens were ones the drafter predicted correctly, and a real run would re-draft them in the
+  next round. The replay reports `cut` (rounds with `k < a`) per policy so the exposure is visible.
+  - In C6 the same shift moves session finish times, so the solo tail (16 % of coding steps, K = 9) can grow or
+    shrink. A round drafted at K = 7 is not a prefix of one drafted at K = 9 (the DSpark block is non-causal). Rounds
+    are replayed at the width they were drafted at.
+  - For the same reason a `cap:L` policy models truncating the K-wide draft, not drafting at K = L. A smaller K cannot
+    be replayed from a K = 9 trace.
+  - Lookup rounds are held fixed (the gate does not touch them). Their positions also shift with the round boundaries.
+- **Traces taken with a threshold above 0.** For rounds the boot itself gated (`kept < len(scores)`), acceptance past
+  `kept` is unknown. A policy that keeps more is counted `inexact` when every traced proposal landed, and its tokens are
+  then a lower bound.
+
+### A.3 Replay and cost model
+
+`confidence_replay.py LOG --phases META` assigns each line to the phase whose `phase_start_<name>` / `phase_<name>`
+markers bracket its `docker logs -t` timestamp. Each phase is a fixture: `prime`, `c6`, `c1`, `25k` and optionally
+`essay`. For a policy, per fixture, it reports:
+- rounds by source;
+- proposed and accepted per learned round;
+- tokens and verify rows per step;
+- the predicted step time `S_ref + row_ms × (rows − R_ref)` and tok/s.
+
+`R_ref` is the rows per step of the reference policy (production `fixed:0.4/fixed:0.5`) replayed on the same trace.
+`S_ref` and `row_ms` default to §1.1 / §1.4, and every value can be overridden:
+
+| Fixture | Default `S_ref` | Default `row_ms` | Override |
+|---|---:|---:|---|
+| C1 | 23.03 ms | 1.0 | `--row-ms-c1` |
+| C6 | 62.7 ms | 0.9 | `--row-ms-c6` |
+| 25k | 59.7 ms | 0.9 | `--row-ms-c6` |
+
+Any fixture also takes `--cost NAME=STEP_MS:ROW_MS`. `--calibrate-from-log` takes `S_ref` from the boot's own
+`step-timing` lines instead (against the trace's own rows).
+
+Policies are `SOLO[/MULTI]`. Each side joins components with `+`:
+- `fixed:T`
+- `depth:T1,T2,...` (the last value repeats)
+- `ramp:T0,D`
+- `survival:C` (stop when the product of the scores falls below C)
+- `cap:L`
+- `none`
+
+Other modes:
+- `--sweep` ranks a built-in grid by predicted C1 tok/s, subject to `c6` and `25k` ≥ −0.5 % (`--guard`, `--floor`).
+- `--histogram` gives, per fixture, the accepted-length histogram and the first-miss rate. It also gives P(miss |
+  previous round of the same session missed), the 3c question, and the acceptance rate and mean score per position.
+- `--per-session` gives per-session totals.
+- `--metrics` cross-checks traced steps against the `/metrics` decode-step counters of each phase.
+
+### A.4 Boot
+
+```bash
+# image from this branch (the production image prints the legacy line: C1 usable, C6 per phase only)
+cd /tmp/ds4-conf-trace && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
+  && docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t ds4-flash-rs:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
+env -u SHELLOPTS bash benchmarks/harness/confidence_trace_boot.sh DS4_IMAGE=ds4-flash-rs:tp2-r71-conftrace-<sha> [ESSAY=1]
+```
+
+The script:
+- uses `production.env` with `DS4_CONFIDENCE_THRESHOLD=0 DS4_CONFIDENCE_TRACE=1 DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, a
+  fresh prefix tier, core dumps and the hang watchdog;
+- runs the prime, C6 404k (`long_decode.py --clients 6 --output 768 --rounds 2`), C1 (`--clients 1 --rounds 2`) and
+  25k (`edit_scaling.py --clients 6 --waves 2 --vary 7`) phases, plus the 6 × 400k essays with `ESSAY=1`;
+- writes everything to `benchmarks/results/agents/conf-trace-<date>/`;
+- restores production;
+- runs r71's `check.py` (prime 6/6, C6 = A1, C1 = A1[0], 25k = e0-e2 C2). Threshold 0 must reproduce production's
+  hashes, because drafting and the gate change speed only. Any difference is flagged `TRACE-HASH-FAIL`;
+- finally runs the replay (`T.replay.txt`, `T.replay.json`).
 
 ## Sources
 
