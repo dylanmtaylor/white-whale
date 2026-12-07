@@ -90,6 +90,12 @@ extern "C" int ds_upload_test_next(int);
 extern "C" void ds_upload_test_skip_wait(int);
 extern "C" int ds_moe_router_start_up(float **, size_t *, cudaEvent_t *, const float *, size_t, int *, int);
 
+struct SplitSelect;
+extern "C" int ds4_split_new(int, int, int, int, SplitSelect **);
+extern "C" void ds4_split_free(SplitSelect *);
+extern "C" int ds4_split_select(SplitSelect *, const float *, const float *, float *, int, float, unsigned long long, int);
+extern "C" int ds4_split_gather(SplitSelect *, const float *, const float *, float *, float *, int);
+
 namespace mock {
 std::vector<int> *mirror_copy_clocks = nullptr;
 // Every peer copy: (device it was issued from, stream, that stream's clock).
@@ -1153,9 +1159,74 @@ static void upload_stream_ordering() {
     assert(!ds_upload_ready(dev));
 }
 
+// DS4_SPLIT_ARGMAX: the peer reduces its half on its legacy stream after the
+// owner's `start` (so the persistent candidate buffers are not rewritten
+// under the previous call's copy or merge); the only P2P copy is the
+// candidates', issued by the owner on its own non-blocking stream after the
+// peer's kernel; the owner merges after the copy. No legacy-stream copy, no
+// host sync. The greedy fallback gather copies on the peer's legacy stream
+// (the stream that owns the source) after `start`, and the owner's
+// interleave follows it. A failed record drains both devices.
+static void split_argmax_ordering() {
+    using namespace mock;
+    constexpr int owner = 1, peer = 0;
+    SplitSelect *s = nullptr;
+    device = owner;
+    assert(ds4_split_new(owner, peer, 16, 64640, &s) == 0 && s && device == owner);
+    std::vector<CopyIssue> copies, kernels, records, waits;
+    copy_log = &copies; launch_log = &kernels; record_log = &records; wait_log = &waits;
+    float home[4] = {}, half[4] = {}, ids[4] = {}, landing[4] = {}, out[4] = {};
+    clocks[peer] = 100;
+    for (float temperature : {0.f, 0.7f}) {
+        clocks[owner] += 500; // the owner's head half and earlier work
+        copies.clear(); kernels.clear(); records.clear(); waits.clear();
+        const int owner_at = clocks[owner];
+        assert(ds4_split_select(s, home, half, ids, 9, temperature, 7, 0) == 0 && device == owner);
+        assert(copies.size() == 1 && copies[0].device == owner && copies[0].stream != nullptr);
+        const cudaStream_t copy = copies[0].stream;
+        assert(kernels.size() == 3);
+        // Peer score: peer legacy stream, after the owner's `start`.
+        assert(kernels[0].device == peer && kernels[0].stream == nullptr && kernels[0].clock >= owner_at);
+        // The candidates' copy follows the peer's kernel.
+        assert(copies[0].clock > kernels[0].clock);
+        // Owner score and merge on the owner's legacy stream; the merge after the copy.
+        assert(kernels[1].device == owner && kernels[1].stream == nullptr);
+        assert(kernels[2].device == owner && kernels[2].stream == nullptr && kernels[2].clock > copies[0].clock);
+        // The copy stream is never the legacy stream and nothing else copies.
+        for (auto &k : kernels) assert(k.stream != copy);
+        assert(records.size() == 3 && waits.size() == 3);
+    }
+    // Rows above the persistent capacity are refused before anything is issued.
+    copies.clear(); kernels.clear();
+    assert(ds4_split_select(s, home, half, ids, 17, 0.f, 0, 0) == cudaErrorInvalidValue);
+    assert(copies.empty() && kernels.empty());
+    // Fallback gather.
+    clocks[owner] += 500;
+    copies.clear(); kernels.clear();
+    const int owner_at = clocks[owner];
+    assert(ds4_split_gather(s, home, half, landing, out, 9) == 0 && device == owner);
+    assert(copies.size() == 1 && copies[0].device == peer && copies[0].stream == nullptr && copies[0].clock >= owner_at);
+    assert(kernels.size() == 1 && kernels[0].device == owner && kernels[0].stream == nullptr &&
+           kernels[0].clock > copies[0].clock);
+    // A failed record on the peer drains both GPUs and reports the error.
+    const int before = drains;
+    fail_event_record_on = peer;
+    assert(ds4_split_select(s, home, half, ids, 9, 0.f, 0, 0) != 0);
+    fail_event_record_on = -1;
+    assert(drains == before + 2 && event_record_injected);
+    copy_log = nullptr; launch_log = nullptr; record_log = nullptr; wait_log = nullptr;
+    device = owner;
+    ds4_split_free(s);
+    assert(device == owner);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::strcmp(argv[1], "upload-stream") == 0) {
         upload_stream_ordering();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "split-argmax") == 0) {
+        split_argmax_ordering();
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "hop-collect") == 0) {

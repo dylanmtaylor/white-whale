@@ -104,6 +104,8 @@ pub(super) enum Audited {
     /// `DS4_UPLOAD_STREAM`: unset, empty, `0`, `attn` or `attn,route` (the
     /// values `upload_stream::parse` accepts).
     UploadStream,
+    /// `DS4_SPLIT_ARGMAX`: unset, empty, `0`, `1` or `greedy`.
+    SplitArgmax,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -192,6 +194,17 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // so it drops first); so every later legacy use of the slice's bytes
     // follows the copy stream's last read of them.
     ("DS4_UPLOAD_STREAM", Audited::UploadStream, "only attn and attn,route are audited"),
+    // docs/split-argmax-2026-12-07.md, arena audit: the owner's logits half
+    // is an ordinary owner buffer, written by the owner's head projection
+    // and read by the owner's `score_parts` (or the fallback `interleave`),
+    // both on the owner's legacy stream; the step input `x` is read by the
+    // peer's input copy as in `ds_tp_project`, and `ds_tp_project_split`
+    // makes the owner's legacy stream wait for the peer's projection before
+    // it returns. The peer half is a pooled peer buffer (`buffer_on`), the
+    // candidate buffers are persistent `cudaMalloc`s, and the fallback's
+    // peer-written landing is pooled (`pooled_buffer`). No arena slice is
+    // touched by the peer or a copy stream after the issuing call returns.
+    ("DS4_SPLIT_ARGMAX", Audited::SplitArgmax, "only 0, 1 and greedy are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -199,6 +212,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
         Audited::Off => matches!(value, None | Some("" | "0")),
         Audited::On => matches!(value, None | Some("1")),
         Audited::Either => matches!(value, None | Some("" | "0" | "1")),
+        Audited::SplitArgmax => matches!(value, None | Some("" | "0" | "1" | "greedy")),
         Audited::HopStages => value.is_none_or(|v| {
             v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp" | "collect"))
                 || v.trim().is_empty()
@@ -984,6 +998,7 @@ mod tests {
                 Audited::Either => &["2", "yes"],
                 Audited::HopStages => &["head", "staging,head", "1", "staging;tp", "staging,"],
                 Audited::UploadStream => &["1", "route", "attn,", "attn;route", "yes"],
+                Audited::SplitArgmax => &["2", "yes", "sampled", "Greedy"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -999,6 +1014,9 @@ mod tests {
         }
         for good in ["", "0", "attn", "attn,route", "route,attn"] {
             assert_eq!(effective(c, env(&[("DS4_UPLOAD_STREAM", good)])), (c, None), "{good:?}");
+        }
+        for good in ["", "0", "1", "greedy"] {
+            assert_eq!(effective(c, env(&[("DS4_SPLIT_ARGMAX", good)])), (c, None), "split argmax {good:?}");
         }
     }
 
