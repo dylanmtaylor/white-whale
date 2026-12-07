@@ -434,6 +434,23 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r70-c1-levers-20261206.md) · [Raw](results/agents/r70-20261206/)
 
+**r71 measured and promoted: `DS4_HOP_FUSION=staging,tp,collect` (R4-9 stage 2, push); `DS4_HOP_FUSION_COLLECT=direct` rejected; `DS4_HOP_FUSION_ROWS=128` flat (2026-12-06 19:00–21:20 PST).** Branch `experiment/hop-fusion-collect` (`0858e70`, default-off), image `tp2-r71-cand-20261206`, `abx` on r70 production env + `DS4_STEP_TIMING=1`, one boot each: poison PA / PC / PD, then C / X1 / X2 / X3 / X4 / D, nsys gates GC / GX1 (+ C1-only GX1C / GCC).
+
+- **Checks.** CPU suite 259 + 10 passed, pressure harness clean (incl. `hop-collect`), `override.yml` reproduces. One doc merge fallout fixed (`engine.md`).
+- **Identity:** `cuda_hop_fusion_collect_matches_copy` ok (push, direct, flag + event, 6 / 48 tokens; no-wait negative control scattered the poison); staging and TP-direct re-run ok.
+- **Poison:** PA (all r70 production flags together, first time) 547,974 checks, PC (+ collect) 548,190, PD (+ collect direct) 548,960: 0 failures, hashes identical.
+- **Bracket against C / D (23.75 / 23.74 ms, 54.97 / 54.89 ms: the control reproduces production):**
+  - **X1 collect push: C1 404k step 23.03 ms (275.2 tok/s, below vLLM's 23.3 ms / 272), C6 `forward_ms` 53.76, 25k 581.9 (+3 %).**
+  - X2 collect direct: C1 32.49 ms, C6 forward 91.5 ms (collect wait per layer 17 → 256 µs at C1, 49 → 903 µs at C6: the expert passes' remote stores stall). Exact, rejected.
+  - X3 ROWS=128: flat (23.72 / 54.76 / 569.8) although 25k row fallbacks fall 19–26 % → 6–8 % and C6 coding to 0. X4 (X1 + ROWS=128) = X1.
+  - Hashes identical everywhere, prime within 0.6 %, fills ≤ 1.03, Xid 17 → 17, 0 timeouts / violations / other fallbacks, `collect_fused` = `staging_fused`.
+- **nsys:** hop latency on the C1 path 0.45 → 0.08 ms (design −0.38), collect wire copies off the path (C6 1.70 → 0.04 ms), `cudaMalloc` / `cudaFree` 5.9 / 7.5 → 1.3 / 1.8 per C6 step, 145–170 fewer event records and waits per step; collect pushes ≈ 13 µs (C1) / 54 µs (C6) each. Traced step C1 −0.67 ms (same-state C1-only boots), C6 −2.26 ms.
+- **Baseline profile of r70 (GC):** C1 25.86 ms traced = kernels 19.87 (expert pass 6.39, attention 7.08, drafter/head 1.89, router/shared 1.70), copies 1.59, host 2.30, hops 0.45, back-to-back 1.65. C6 68.39 = kernels 57.13 (expert pass 22.0, attention 19.8), copies 3.22 (collect 1.70), host 4.50 (`res_acquire` 1.61, `cudaMemGetInfo` 0.63), hops 0.49, back-to-back 3.06.
+- **Promoted** `collect` (push). Image `tp2-r71-20261206` = `latest`; branch merged into `perf/prefill-round3`; live, smoke OK.
+- **Open:** quality suites not rerun; owner router/shared/staging on the C1 path rose 1.74 → 2.30 ms with collect (unexplained).
+
+[Report](reports/r71-collect-rows-20261206.md) · [Raw](results/agents/r71-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

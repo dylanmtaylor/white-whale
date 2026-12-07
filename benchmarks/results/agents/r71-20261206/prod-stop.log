@@ -1,0 +1,6 @@
+Stopping dsv41-flash-rust...
+ Container dsv41-flash-rust Stopping 
+ Container dsv41-flash-rust Stopped 
+ Container dsv41-flash-rust Removing 
+ Container dsv41-flash-rust Removed 
+DeepSeek V4.1 Flash (custom Rust TP2, 512k ctx, 6 sessions) stopped.

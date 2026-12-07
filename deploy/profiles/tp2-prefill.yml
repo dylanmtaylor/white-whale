@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r70-20261206}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r71-20261206}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -143,7 +143,10 @@ services:
       # C6 404k forward 61.1 -> 55.0 ms, 25k C6 +4 %, coding fills x0.59, outputs identical, poison boots clean.
       DS4_HC_SIDE_STREAM: "${DS4_HC_SIDE_STREAM:-1}"
       DS4_PROMPT_BUFFER_RELEASE: "${DS4_PROMPT_BUFFER_RELEASE:-1}"
-      DS4_HOP_FUSION: "${DS4_HOP_FUSION:-staging,tp}"
+      # r71 (2026-12-06): + `collect` (R4-9 stage 2: the MoE peer collect becomes a P2P push into a persistent landing + flag
+      # poller, no done event pair, no pooled collect destination; push mode, DS4_HOP_FUSION_COLLECT unset). C1 404k step
+      # 23.75/23.74 -> 23.03 ms (275 tok/s), C6 404k forward 54.97/54.89 -> 53.76 ms, 25k C6 +3 %, outputs identical, poison clean.
+      DS4_HOP_FUSION: "${DS4_HOP_FUSION:-staging,tp,collect}"
       DS4_HOP_FUSION_MODE: "${DS4_HOP_FUSION_MODE:-flag}"
       DS4_HOP_FUSION_TP_RETURN: "${DS4_HOP_FUSION_TP_RETURN:-direct}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"

@@ -1,0 +1,4 @@
+2026-12-07T03:28:50.836021497Z prompt buffers released: tp_staging=3648 dense=1640 rank_io=0 kernel_scratch=1442 cold_scratch=909 peer_link=1326 MiB (total 8.75 GiB)
+2026-12-07T03:28:54.375918132Z prompt buffers released: tp_staging=225 dense=440 rank_io=0 kernel_scratch=284 cold_scratch=0 peer_link=257 MiB (total 1.18 GiB)
+2026-12-07T03:32:37.433407339Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1585 cold_scratch=395 peer_link=1294 MiB (total 7.74 GiB)
+2026-12-07T03:36:20.799830657Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1584 cold_scratch=403 peer_link=1292 MiB (total 7.75 GiB)
