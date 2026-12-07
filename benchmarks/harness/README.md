@@ -93,7 +93,7 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 | `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to the production image + main checkout (`IMG=` / `WT=` override); run 2026-12-07 (r74): all clean, mode 3 promoted |
 
 The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
 (`set sysroot`); with gdb's default `target:` sysroot it needs `CAP_SYS_ADMIN` to `setns`, gets EIO for the executable and

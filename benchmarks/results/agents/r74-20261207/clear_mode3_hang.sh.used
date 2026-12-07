@@ -1,0 +1,95 @@
+#!/bin/bash
+# clear_mode3_hang.sh [--dry-run]: hang-clearance plan for R3-4 (DS4_DECODE_INDEX_MMA=3, multi-row indexer scorer).
+# FOR THE GPU OWNER. Takes both inference GPUs for ~1.5 h and stops production (restored at the end).
+#
+# Why: in r3-kernels-20261206 the first light-nsys gate boot with mode 3 (GX3) stopped decoding right after its C1
+# capture stop; the watchdog fired after 5 min but its gdb sidecar returned only `??` frames, so the hang could not be
+# attributed (benchmarks/reports/r3-kernels-20261206.md, "R3-4 fault"). The sidecar is fixed (hang/hang_stacks.sh:
+# sysroot = /proc/<pid>/root), so this repeats the report's clearance list with it armed:
+#   1. gate (light nsys, core dumps off): mode 3 x3 and mode 1 x2, interleaved H3a H1a H3b H1b H3c
+#      (does a capture stop ever stall, and only with mode 3?)
+#   2. abx with mode 3 and GPU core dumps on: HX3a HX3b (ABX=3 adds HX3c). These boots also arm a user-triggered GPU
+#      core (USER_CORE=1, default) so a hang on them yields a cuda-gdb view of what the GPUs were running.
+# Workloads and image are exactly r3-kernels' (run2.sh/run3.sh "GX3:gate,$CB,DS4_DECODE_INDEX_MMA=3,$K" and run.sh/runB.sh
+# "X3:abx,$CB,DS4_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
+# /tmp/ds4-multirow-scorer, DS4_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
+# WAVES=2 as in arm.sh, and the sidecar takes 2 stack samples. The session stops at the first fault or hang
+# (session.sh) and restores production (model-cli switch dsv41-flash-rust) either way; an interrupt also restores.
+#
+# Method: copies r3-kernels' arm.sh / session.sh / check.py / summarize.py / nsys-light.yml into a fresh results dir,
+# rewriting only the results path, and installs watchdog.sh there as a wrapper around hang/hang_watchdog.sh.
+# Outputs per hang: HANG-<label>, <label>.hang-<ts>.{stacks.1,stacks.2,threads,maps,summary}, any
+# <label>.hang-<ts>.core.*.cuda-gdb.txt, <label>.hang.server.log. summary.jsonl via summarize.py afterwards.
+#
+# Run (from the repo that has this script; production must be idle of other benchmark sessions):
+#   env -u SHELLOPTS bash benchmarks/harness/clear_mode3_hang.sh            # whole plan
+#   ARMS="H3a:gate,..." env -u SHELLOPTS bash benchmarks/harness/clear_mode3_hang.sh   # explicit arm list
+#   env -u SHELLOPTS bash benchmarks/harness/clear_mode3_hang.sh --dry-run  # CPU only: build the dir in /tmp, print the plan
+set -o pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MAIN=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine          # arm.sh hard-codes this REPO (histories, tools)
+SRC=$MAIN/benchmarks/results/agents/r3-kernels-20261206
+DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
+NAME=${NAME:-clear-mode3-hang-$(date +%Y%m%d)}
+if [ $DRY = 1 ]; then O=${OUT:-/tmp/$NAME-dryrun}; else O=$MAIN/benchmarks/results/agents/$NAME; fi  # check.py needs a sibling of e0-e2-20261205
+# 2026-12-07 (r74): the flag is merged into main, so the default is now the PRODUCTION image with the main checkout's
+# harness (production.env r73; mode-1 arms = production). IMG= / WT= restore the old pair
+# (IMG=ds4-flash-rs:multirow-scorer-20261206 WT=/tmp/ds4-multirow-scorer) or name another one.
+IMG=${IMG:-ds4-flash-rs:tp2-r73-20261207}; WT=${WT:-$MAIN}
+USER_CORE=${USER_CORE:-1}; ABX=${ABX:-2}
+
+die() { echo "clear_mode3_hang: $*" >&2; exit 1; }
+# --- preflight (CPU only) ---
+for f in arm.sh session.sh check.py summarize.py nsys-light.yml core-compose.yml; do [ -f "$SRC/$f" ] || die "missing $SRC/$f"; done
+[ -f "$WT/benchmarks/harness/lib.sh" ] || die "missing worktree $WT"
+docker image inspect "$IMG" >/dev/null 2>&1 || die "missing image $IMG"
+[ -x "$HERE/hang/hang_watchdog.sh" ] || die "missing $HERE/hang/hang_watchdog.sh"
+tmp=$(mktemp -d); c=$(docker create "$IMG") && docker cp "$c:/usr/local/bin/ds4-flash-rs" "$tmp/b" >/dev/null; docker rm "$c" >/dev/null 2>&1
+syms=$(readelf -S -W "$tmp/b" 2>/dev/null | grep -cE '\.symtab|\.debug_info|\.debug_line'); rm -rf "$tmp"
+[ "$syms" = 3 ] || die "$IMG binary lacks .symtab/.debug_info/.debug_line (found $syms of 3): stacks would be unsymbolised"
+docker image inspect "${DS4_GDB_IMAGE:-ds4-gdb:local}" >/dev/null 2>&1 || \
+    docker build -q -t "${DS4_GDB_IMAGE:-ds4-gdb:local}" -f "$HERE/hang/gdb-sidecar.Dockerfile" "$HERE/hang" >/dev/null || die "cannot build the gdb sidecar image"
+
+# --- results dir: r3-kernels scripts with only the results path rewritten ---
+mkdir -p "$O"; [ -e "$O/SESSION-DONE" ] && [ $DRY = 0 ] && die "$O already holds a finished session; set NAME="
+rewrite() { sed "s#\\\$REPO/benchmarks/results/agents/r3-kernels-20261206#$O#g; s#$SRC#$O#g" "$1"; }
+for f in arm.sh session.sh; do rewrite "$SRC/$f" > "$O/$f"; grep -q r3-kernels-20261206 "$O/$f" && die "path rewrite missed in $f"; done
+cp "$SRC/check.py" "$SRC/summarize.py" "$SRC/nsys-light.yml" "$O/"
+cat > "$O/watchdog.sh" <<WD
+#!/bin/bash
+# arm.sh calls \$O/watchdog.sh <out-dir> <label>; this run uses the fixed, symbolising watchdog.
+exec env -u SHELLOPTS bash $HERE/hang/hang_watchdog.sh "\$@"
+WD
+{ cat "$SRC/core-compose.yml"
+  [ "$USER_CORE" = 1 ] && cat <<'UC'
+      # user-triggered GPU core for hangs (hang_watchdog.sh writes to the pipe; prefix-scratch is /prefix)
+      CUDA_ENABLE_USER_TRIGGERED_COREDUMP: "1"
+      CUDA_COREDUMP_PIPE: "/prefix/corepipe.cuda.%h.%p"
+UC
+} > "$O/core-compose.yml"
+cp "$0" "$O/clear_mode3_hang.sh.used"
+for f in arm.sh session.sh watchdog.sh; do env -u SHELLOPTS bash -n "$O/$f" || die "syntax error in $O/$f"; done
+
+# --- schedule ---
+CB="WT=$WT,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
+G3="gate,$CB,DS4_DECODE_INDEX_MMA=3,$K"; G1="gate,$CB,DS4_DECODE_INDEX_MMA=1,$K"; X3="abx,$CB,DS4_DECODE_INDEX_MMA=3,$K"
+if [ -n "${ARMS:-}" ]; then read -r -a arms <<< "$ARMS"
+else
+    arms=("H3a:$G3" "H1a:$G1" "H3b:$G3" "H1b:$G1" "H3c:$G3" "HX3a:$X3" "HX3b:$X3")
+    [ "$ABX" -ge 3 ] && arms+=("HX3c:$X3")
+fi
+if [ $DRY = 1 ]; then
+    echo "dry run: results dir $O (scripts generated and syntax-checked; nothing started)"
+    echo "would run: env -u SHELLOPTS bash $O/session.sh ${arms[*]}"
+    diff "$SRC/arm.sh" "$O/arm.sh"; diff "$SRC/session.sh" "$O/session.sh"
+    diff "$SRC/core-compose.yml" "$O/core-compose.yml"
+    exit 0
+fi
+trap '[ -e "$O/SESSION-DONE" ] || { echo "$(date -Is) interrupted: restoring production" >> "$O/runner.log"; (export DS4_BENCH_OUT=$O; source $MAIN/benchmarks/harness/lib.sh; restore_production); }' EXIT
+rm -f "$O/RUN-DONE"
+echo "$(date -Is) clear_mode3_hang start xid=$(journalctl -k -b | grep -ci xid) user_core=$USER_CORE arms=${arms[*]}" >> "$O/runner.log"
+env -u SHELLOPTS bash "$O/session.sh" "${arms[@]}"
+echo "$(date -Is) clear_mode3_hang done; xid=$(journalctl -k -b | grep -ci xid) $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$O/runner.log"
+python3 -I "$O/summarize.py" "$O" $(for a in "${arms[@]}"; do echo "${a%%:*}"; done) > "$O/summary.jsonl" 2> "$O/summarize.err" || true
+touch "$O/RUN-DONE"
+tail -n 20 "$O/runner.log"

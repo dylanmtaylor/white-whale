@@ -483,6 +483,29 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r73-host-upload-argmax-20261207.md) · [Raw](results/agents/r73-20261207/)
 
+**r74 measured: confidence-trace replay GO (conditional), `DS4_DECODE_INDEX_MMA=3` cleared and promoted, the meminfo 62 MiB allocation identified (2026-12-07 02:09–04:13 PST).** 13 boots on GPUs 1 and 2, all clean (Xid 17 → 17, no core, fatal line, OOM or hang).
+
+- **Trace boot (Job 1).** Image `tp2-r73-conftrace-a8e638e` (`experiment/confidence-trace-replay` + main), production env + threshold 0 + trace. Hashes = production (prime 6/6, C6 18/18, C1 3/3, 25k 2/2), 5,051 attributed lines.
+  - First-miss rate: C1 7.6 %, C6 9.7 %, 25k 19.0 %. P(miss | previous miss) is 22–28 %. Head re-tuning (3b2) is not supported (< 15 %).
+  - Replay with the row cost calibrated against r73 (C1 1.24, C6 1.51, 25k 1.33 ms per row; upper bounds): best `survival:0.25/fixed:0.5` predicts **C1 +2.65 %**, C6 +0.27 %, 25k +0.01 %.
+  - Under the study's 1.0 ms per row the best is +1.47 %, so the GO is conditional. Stage 1 = a solo survival / threshold flag; also an arm with `fixed+survival` on both sides (C6 +1.4 %, 25k +1.2 % predicted).
+- **Multi-row scorer (Job 2).** All clean on the production image:
+  - 5 light-nsys gates: mode 3 ×3, mode 1 ×2, capture stops 5–7 s.
+  - 2 `abx` boots with cores, the user core pipe and the symbolising watchdog.
+  - GX3's stall does not reproduce (1 in 11 mode-3 boots, 0 in 7 with capture armed).
+- **Bracket C / X / C:**
+  - C1 step 22.51 / 22.51 → **22.23 ms** (285.1 tok/s);
+  - C6 `forward_ms` 53.40 / 53.04 → **51.68** (438.4 tok/s);
+  - 25k 578.0 inside 586.1 / 578.8, fills ×0.99–1.03, hashes identical.
+  - **Promoted** (env only, image `tp2-r73-20261207`); live, smoke OK.
+- **62 MiB (Job 3).** The default **cuBLAS 13.1 workspace (64 MiB per handle), allocated by `cublasCreate`**:
+  - Where: `ensure_hc_context` creates the `DS4_HC_SIDE_STREAM` side dense context lazily in the first decode step of the boot warm-up. cuBLAS log: two `cublasCreate_v2` 1.7–19 ms before the `65011712` overestimate line, and no GEMM on those handles.
+  - Proof: with `CUBLAS_WORKSPACE_CONFIG=:4096:2` the overestimate is 6 MiB.
+  - Fix for the next CPU round: create the side contexts at init and/or give them a small tracked workspace via `cublasSetWorkspace` (saves ~56–64 MiB VRAM per GPU).
+- **Merged:** `experiment/confidence-trace-replay` into `perf/prefill-round3`.
+
+[Report](reports/r74-trace-scorer-alloc-20261207.md) · [Raw](results/agents/r74-20261207/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

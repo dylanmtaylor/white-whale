@@ -1,0 +1,125 @@
+fixtures: 25k, c1, c6, prime; legacy lines: 0; reference: fixed:0.4/fixed:0.5
+
+trace as recorded:
+  fixture       steps learned lookup target prop/rd acc/rd tok/step rows/step  sess gated
+  prime            11      39     21      0    7.05   4.51    69.27     78.27  5.45     0
+  c6              516    2447     29      0    7.02   4.55    26.76     39.27  4.80     0
+  c1              357     357      0      0    8.94   5.45     6.45      9.94  1.00     0
+  25k             417    1829    275      0    7.01   2.78    43.14     67.57  5.05     0
+  /metrics decode steps per phase: {'start': 0, 'prime': 11, 'c6': 516, 'c1': 357, '25k': 417}
+  step-timing (>= 2 sessions): {'c6': {'windows': 1, 'sessions': 5.6, 'base_rows': 8.6, 'draft_width': 38.2, 'step_ms': 74.29}, '25k': {'windows': 2, 'sessions': 5.45, 'base_rows': 20.0, 'draft_width': 35.7, 'step_ms': 73.96}}
+
+policy fixed:0.4/fixed:0.5:
+  fixture      prop/rd acc/rd tok/step rows/step  step ms   tok/s  vs ref   cut inexact
+  prime           4.41   4.26    68.36     68.91    62.70  1090.3  +0.00%     9       0
+  c6              5.20   4.24    25.28     30.66    62.70   403.1  +0.00%   384       0
+  c1              7.41   5.34     6.34      8.41    23.03   275.5  +0.00%    21       0
+  25k             3.44   2.45    41.68     51.88    59.70   698.2  +0.00%   334       0
+
+histogram prime: 39 learned rounds, first-miss 0.0 %, miss after miss - (0 pairs), mean accepted | hit 4.51, full accept 38.5 %
+  accepted: 0:0 (0.0%)  1:6 (15.4%)  2:6 (15.4%)  3:1 (2.6%)  4:7 (17.9%)  5:2 (5.1%)  6:2 (5.1%)  7:15 (38.5%)  8:0 (0.0%)  9:0 (0.0%)
+  position  reached  accept   mean score
+         1       39   1.000      0.946
+         2       39   0.846      0.801
+         3       33   0.818      0.810
+         4       27   0.963      0.839
+         5       26   0.731      0.748
+         6       19   0.895      0.835
+         7       17   0.882      0.776
+
+histogram c6: 2447 learned rounds, first-miss 9.7 %, miss after miss 27.4 % (237 pairs), mean accepted | hit 5.04, full accept 39.1 %
+  accepted: 0:237 (9.7%)  1:217 (8.9%)  2:224 (9.2%)  3:193 (7.9%)  4:173 (7.1%)  5:193 (7.9%)  6:254 (10.4%)  7:944 (38.6%)  8:6 (0.2%)  9:6 (0.2%)
+  position  reached  accept   mean score
+         1     2447   0.903      0.910
+         2     2201   0.905      0.878
+         3     1993   0.888      0.854
+         4     1766   0.892      0.845
+         5     1576   0.890      0.814
+         6     1403   0.862      0.780
+         7     1207   0.792      0.721
+         8       21   0.571      0.507
+         9       12   0.500      0.512
+
+histogram c1: 357 learned rounds, first-miss 7.6 %, miss after miss 22.2 % (27 pairs), mean accepted | hit 5.89, full accept 27.7 %
+  accepted: 0:27 (7.6%)  1:21 (5.9%)  2:33 (9.2%)  3:15 (4.2%)  4:24 (6.7%)  5:45 (12.6%)  6:45 (12.6%)  7:51 (14.3%)  8:0 (0.0%)  9:96 (26.9%)
+  position  reached  accept   mean score
+         1      357   0.924      0.931
+         2      330   0.936      0.899
+         3      309   0.893      0.879
+         4      273   0.956      0.897
+         5      261   0.908      0.828
+         6      237   0.810      0.807
+         7      192   0.766      0.738
+         8      147   0.653      0.709
+         9       96   1.000      0.723
+
+histogram 25k: 1829 learned rounds, first-miss 19.0 %, miss after miss 28.0 % (347 pairs), mean accepted | hit 3.43, full accept 15.7 %
+  accepted: 0:347 (19.0%)  1:343 (18.8%)  2:326 (17.8%)  3:234 (12.8%)  4:151 (8.3%)  5:82 (4.5%)  6:57 (3.1%)  7:282 (15.4%)  8:1 (0.1%)  9:6 (0.3%)
+  position  reached  accept   mean score
+         1     1829   0.810      0.821
+         2     1482   0.769      0.744
+         3     1139   0.714      0.691
+         4      813   0.712      0.675
+         5      579   0.739      0.691
+         6      428   0.808      0.721
+         7      346   0.835      0.751
+         8        8   0.875      0.902
+         9        7   0.857      0.894
+
+per session:
+  prime        session 8 prompt 404000 rounds 10 (learned 6, lookup 4) proposed 136 accepted 117 tokens 127
+  prime        session 9 prompt 404000 rounds 10 (learned 6, lookup 4) proposed 131 accepted 117 tokens 127
+  prime        session 10 prompt 404000 rounds 10 (learned 7, lookup 3) proposed 133 accepted 117 tokens 127
+  prime        session 11 prompt 404000 rounds 10 (learned 7, lookup 3) proposed 134 accepted 117 tokens 127
+  prime        session 12 prompt 404000 rounds 10 (learned 6, lookup 4) proposed 134 accepted 117 tokens 127
+  prime        session 13 prompt 404000 rounds 10 (learned 7, lookup 3) proposed 133 accepted 117 tokens 127
+  c6           session 14 prompt 404165 rounds 118 (learned 118, lookup 0) proposed 819 accepted 649 tokens 767
+  c6           session 15 prompt 404170 rounds 151 (learned 150, lookup 1) proposed 1067 accepted 616 tokens 767
+  c6           session 16 prompt 404155 rounds 120 (learned 116, lookup 4) proposed 912 accepted 647 tokens 767
+  c6           session 17 prompt 404156 rounds 135 (learned 130, lookup 5) proposed 994 accepted 632 tokens 767
+  c6           session 18 prompt 404160 rounds 171 (learned 171, lookup 0) proposed 1229 accepted 596 tokens 767
+  c6           session 19 prompt 404151 rounds 130 (learned 130, lookup 0) proposed 906 accepted 637 tokens 767
+  c6           session 20 prompt 404165 rounds 118 (learned 118, lookup 0) proposed 819 accepted 649 tokens 767
+  c6           session 21 prompt 404170 rounds 151 (learned 150, lookup 1) proposed 1067 accepted 616 tokens 767
+  c6           session 22 prompt 404151 rounds 130 (learned 130, lookup 0) proposed 906 accepted 637 tokens 767
+  c6           session 23 prompt 404156 rounds 135 (learned 130, lookup 5) proposed 994 accepted 632 tokens 767
+  c6           session 24 prompt 404155 rounds 120 (learned 116, lookup 4) proposed 912 accepted 647 tokens 767
+  c6           session 25 prompt 404160 rounds 171 (learned 171, lookup 0) proposed 1229 accepted 596 tokens 767
+  c6           session 26 prompt 404160 rounds 172 (learned 172, lookup 0) proposed 1238 accepted 595 tokens 767
+  c6           session 27 prompt 404156 rounds 135 (learned 130, lookup 5) proposed 994 accepted 632 tokens 767
+  c6           session 28 prompt 404170 rounds 151 (learned 150, lookup 1) proposed 1067 accepted 616 tokens 767
+  c6           session 29 prompt 404165 rounds 118 (learned 118, lookup 0) proposed 817 accepted 649 tokens 767
+  c6           session 30 prompt 404155 rounds 120 (learned 117, lookup 3) proposed 913 accepted 647 tokens 767
+  c6           session 31 prompt 404151 rounds 130 (learned 130, lookup 0) proposed 906 accepted 637 tokens 767
+  c1           session 32 prompt 404151 rounds 119 (learned 119, lookup 0) proposed 1064 accepted 648 tokens 767
+  c1           session 33 prompt 404151 rounds 119 (learned 119, lookup 0) proposed 1064 accepted 648 tokens 767
+  c1           session 34 prompt 404151 rounds 119 (learned 119, lookup 0) proposed 1064 accepted 648 tokens 767
+  25k          session 35 prompt 25625 rounds 154 (learned 135, lookup 19) proposed 1979 accepted 1345 tokens 1499
+  25k          session 36 prompt 25625 rounds 148 (learned 134, lookup 14) proposed 1947 accepted 1351 tokens 1499
+  25k          session 37 prompt 25625 rounds 186 (learned 173, lookup 13) proposed 2089 accepted 1313 tokens 1499
+  25k          session 38 prompt 25625 rounds 179 (learned 161, lookup 18) proposed 2115 accepted 1320 tokens 1499
+  25k          session 39 prompt 25625 rounds 180 (learned 133, lookup 47) proposed 2604 accepted 1319 tokens 1499
+  25k          session 40 prompt 25625 rounds 157 (learned 133, lookup 24) proposed 2066 accepted 1342 tokens 1499
+  25k          session 41 prompt 25625 rounds 174 (learned 153, lookup 21) proposed 2143 accepted 1325 tokens 1499
+  25k          session 42 prompt 25625 rounds 161 (learned 142, lookup 19) proposed 1990 accepted 1338 tokens 1499
+  25k          session 43 prompt 25625 rounds 146 (learned 133, lookup 13) proposed 1917 accepted 1353 tokens 1499
+  25k          session 44 prompt 25625 rounds 229 (learned 211, lookup 18) proposed 2217 accepted 1270 tokens 1499
+  25k          session 45 prompt 25625 rounds 208 (learned 160, lookup 48) proposed 2850 accepted 1291 tokens 1499
+  25k          session 46 prompt 25625 rounds 182 (learned 161, lookup 21) proposed 2155 accepted 1317 tokens 1499
+
+sweep (top 15; ok = guards >= floor):
+  ok  survival:0.2/fixed:0.5                       C1 279.2 tok/s (+1.36%) c6 +0.10% 25k +0.01% cut 788 inexact 0
+  ok  survival:0.25/fixed:0.5                      C1 278.6 tok/s (+1.13%) c6 +0.09% 25k +0.01% cut 807 inexact 0
+  ok  fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 C1 278.5 tok/s (+1.10%) c6 +0.49% 25k +0.71% cut 871 inexact 0
+  ok  survival:0.1/fixed:0.5                       C1 277.4 tok/s (+0.70%) c6 +0.06% 25k +0.01% cut 756 inexact 0
+  ok  ramp:0.35,0.02/fixed:0.5                     C1 277.3 tok/s (+0.66%) c6 +0.02% 25k +0.00% cut 763 inexact 0
+  ok  ramp:0.35,0.02/ramp:0.45,0.02                C1 277.3 tok/s (+0.66%) c6 -0.30% 25k -0.13% cut 831 inexact 0
+  ok  fixed:0.5/fixed:0.5                          C1 277.1 tok/s (+0.57%) c6 +0.12% 25k +0.00% cut 789 inexact 0
+  ok  fixed:0.5/fixed:0.55                         C1 277.1 tok/s (+0.57%) c6 +0.01% 25k +1.08% cut 1011 inexact 0
+  ok  fixed:0.5/fixed:0.6                          C1 277.1 tok/s (+0.57%) c6 -0.44% 25k +1.95% cut 1230 inexact 0
+  ok  survival:0.15/fixed:0.5                      C1 277.0 tok/s (+0.54%) c6 +0.07% 25k +0.01% cut 782 inexact 0
+  ok  fixed:0.4+survival:0.1/fixed:0.5+survival:0.1 C1 276.9 tok/s (+0.52%) c6 +0.17% 25k +0.13% cut 785 inexact 0
+  ok  ramp:0.3,0.03/fixed:0.5                      C1 276.8 tok/s (+0.46%) c6 +0.00% 25k +0.01% cut 773 inexact 0
+  ok  ramp:0.3,0.05/fixed:0.5                      C1 276.7 tok/s (+0.45%) c6 +0.08% 25k +0.00% cut 809 inexact 0
+  ok  ramp:0.4,0.01/fixed:0.5                      C1 276.7 tok/s (+0.44%) c6 +0.00% 25k -0.00% cut 758 inexact 0
+  ok  ramp:0.35,0.01/fixed:0.5                     C1 276.5 tok/s (+0.38%) c6 -0.01% 25k +0.00% cut 748 inexact 0

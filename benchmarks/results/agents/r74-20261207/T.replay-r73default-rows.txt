@@ -1,0 +1,23 @@
+fixtures: 25k, c1, c6, prime; legacy lines: 0; reference: fixed:0.4/fixed:0.5
+
+trace as recorded:
+  fixture       steps learned lookup target prop/rd acc/rd tok/step rows/step  sess gated
+  prime            11      39     21      0    7.05   4.51    69.27     78.27  5.45     0
+  c6              516    2447     29      0    7.02   4.55    26.76     39.27  4.80     0
+  c1              357     357      0      0    8.94   5.45     6.45      9.94  1.00     0
+  25k             417    1829    275      0    7.01   2.78    43.14     67.57  5.05     0
+  step-timing (>= 2 sessions): {'c6': {'windows': 1, 'sessions': 5.6, 'base_rows': 8.6, 'draft_width': 38.2, 'step_ms': 74.29}, '25k': {'windows': 2, 'sessions': 5.45, 'base_rows': 20.0, 'draft_width': 35.7, 'step_ms': 73.96}}
+
+policy fixed:0.4/fixed:0.5:
+  fixture      prop/rd acc/rd tok/step rows/step  step ms   tok/s  vs ref   cut inexact
+  prime           4.41   4.26    68.36     68.91    62.70  1090.3  +0.00%     9       0
+  c6              5.20   4.24    25.28     30.66    61.27   412.5  +0.00%   384       0
+  c1              7.41   5.34     6.34      8.41    22.48   282.2  +0.00%    21       0
+  25k             3.44   2.45    41.68     51.88    61.97   672.6  +0.00%   334       0
+
+sweep (top 5; ok = guards >= floor):
+  ok  survival:0.2/fixed:0.5                       C1 286.4 tok/s (+1.47%) c6 +0.10% 25k +0.00% cut 788 inexact 0
+  ok  survival:0.25/fixed:0.5                      C1 285.8 tok/s (+1.27%) c6 +0.10% 25k +0.00% cut 807 inexact 0
+  ok  fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 C1 285.6 tok/s (+1.21%) c6 +0.52% 25k +0.67% cut 871 inexact 0
+  ok  survival:0.1/fixed:0.5                       C1 284.2 tok/s (+0.72%) c6 +0.06% 25k +0.01% cut 756 inexact 0
+  ok  ramp:0.35,0.02/fixed:0.5                     C1 284.2 tok/s (+0.69%) c6 +0.02% 25k +0.00% cut 763 inexact 0
