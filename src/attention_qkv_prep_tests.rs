@@ -197,7 +197,7 @@ fn cuda_qkv_prep_fuse_matches() -> Result<()> {
             let table = |ring: &GpuBuffer| -> Vec<u64> {
                 (0..rows)
                     .flat_map(|i| {
-                        let slot = (7 * i + 2) % ring_rows;
+                        let slot = (13 * i + 2) % ring_rows;
                         [ring.data::<u16>() as u64 + slot as u64 * row_bytes, wb.data::<u16>() as u64 + i as u64 * row_bytes]
                     })
                     .collect()

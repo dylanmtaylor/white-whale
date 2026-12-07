@@ -193,7 +193,7 @@ fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
                     } else if sp.special {
                         (n_rows + (t * sp.width + j) % SPECIAL) as i32
                     } else {
-                        // The unaligned-cache session reads one byte past each
+                        // The unaligned-cache session reads two bytes past each
                         // row: keep its picks off the last regular row.
                         ((j as u64 * 2_654_435_761 + t as u64 * 40_503 + seed as u64) % (n_rows as u64 - 1)) as i32
                     }
@@ -217,7 +217,7 @@ fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
                         toks.push(FastTok {
                             prior: side.prior.data::<u16>(),
                             current: unsafe { side.current.data::<u16>().add(usize::from(sp.odd_current)) },
-                            cache: unsafe { cache_data.cast::<u8>().add(usize::from(sp.odd_cache)).cast() },
+                            cache: unsafe { cache_data.cast::<u8>().add(2 * usize::from(sp.odd_cache)).cast() },
                             picks: unsafe { side.ids.data::<i32>().add(r * sp.width) },
                             sink: sink.data(),
                             q: unsafe { side.q.data::<f32>().add(r * HEADS * DIM + usize::from(sp.odd_q)) },
