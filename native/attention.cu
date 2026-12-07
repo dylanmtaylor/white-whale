@@ -900,38 +900,52 @@ extern "C" int ds4_attn_index_ids(int dev, int *out, int width, int pos, int rat
     return cudaGetLastError();
 }
 
-static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
-        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
-        int *picks, int *out_blocks, int score_mode) {
-    TRY(cudaSetDevice(dev));
-    IndexWorkspace s;
-    TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
+// Exact top-`keep` of `rows` rank rows of `stride` keys into `sorted`. The
+// segmented sort needs `offsets` (rows + 1) and `temp`; the tiled selection
+// borrows `winners` (the consumed id rows) for its tile winners.
+static cudaError_t select_rank_rows(unsigned long long *rank, unsigned long long *sorted,
+        unsigned long long *winners, int *offsets, uint8_t *temp, size_t temp_bytes,
+        int stride, int rows, int keep) {
+    if (use_tiled_selection(stride,rows,keep)) {
+        // rank_positions has consumed ids; its storage now holds tile winners.
+        return tiled_selection(rank,sorted,winners,stride,rows,keep);
+    }
+    if (!wide_index_sort(stride,rows)) {
+        index_bounds<<<(rows+block)/block, block, 0, ds_stream()>>>(offsets,stride,rows);
+        auto e=cudaGetLastError();
+        if (e!=cudaSuccess) return e;
+    }
+    size_t available=temp_bytes;
+    return sort_index_rows(temp,available,rank,sorted,stride,rows,offsets,keep);
+}
+
+// Layer 20's candidate blocks: the best 2048 eight-position blocks of every
+// scored row (each block ranked by its best visible score; the block holding
+// the causal boundary always qualifies), in chronological order.
+static cudaError_t select_index_blocks(const float *scores, unsigned long long *rank,
+        unsigned long long *sorted, unsigned long long *winners, int *offsets, uint8_t *temp,
+        size_t temp_bytes, int width, int pos, int ratio, int rows, int *out_blocks) {
+    int count=(width+index_block-1)/index_block;
+    rank_blocks<<<dim3((count+block-1)/block,rows), block, 0, ds_stream()>>>(scores,rank,width,pos,ratio);
+    auto e=cudaGetLastError();
+    if (e!=cudaSuccess) return e;
+    e=select_rank_rows(rank,sorted,winners,offsets,temp,temp_bytes,count,rows,candidate_limit);
+    if (e!=cudaSuccess) return e;
+    chronological_ids<candidate_limit><<<rows, block, 0, ds_stream()>>>(sorted,count,out_blocks);
+    return cudaGetLastError();
+}
+
+// The selection half of `select_index_data`: ids and scores are in place at
+// the plan's offsets.
+static int select_scored(uint8_t *work, const IndexWorkspace &s, int width, int pos, int ratio,
+        int rows, int *picks, int *out_blocks, int score_mode) {
     auto *ids=reinterpret_cast<int *>(work+s.ids);
     auto *scores=reinterpret_cast<float *>(work+s.scores);
     auto *rank=reinterpret_cast<unsigned long long *>(work+s.ranks);
     auto *sorted=reinterpret_cast<unsigned long long *>(work+s.sorted);
     auto *offsets=reinterpret_cast<int *>(work+s.offsets);
+    auto *winners=reinterpret_cast<unsigned long long *>(ids);
     dim3 grid((width+block-1)/block,rows);
-    index_ids<<<grid, block, 0, ds_stream()>>>(candidates,ids,width,pos,ratio);
-    TRY(cudaGetLastError());
-    // The adjacent rank/sorted buffers are idle until scoring has completed.
-    // Tiny fixtures without enough storage use the BF16 path.
-    auto *q8 = size_t(width)*2*sizeof(*rank) >= sizeof(IndexFp8Query)
-        ? reinterpret_cast<IndexFp8Query *>(rank) : nullptr;
-    TRY(launch_index_scores(score_mode,packed,queries,weights,ids,width,rows,scores,q8,candidates == nullptr));
-    auto select=[&](int stride, int keep)->cudaError_t {
-        if (use_tiled_selection(stride,rows,keep)) {
-            // rank_positions has consumed ids; its storage now holds tile winners.
-            return tiled_selection(rank,sorted,reinterpret_cast<unsigned long long *>(ids),stride,rows,keep);
-        }
-        if (!wide_index_sort(stride,rows)) {
-            index_bounds<<<(rows+block)/block, block, 0, ds_stream()>>>(offsets,stride,rows);
-            auto e=cudaGetLastError();
-            if (e!=cudaSuccess) return e;
-        }
-        size_t available=s.temp_bytes;
-        return sort_index_rows(work+s.temp,available,rank,sorted,stride,rows,offsets,keep);
-    };
     if (prompt_sampled_topk(score_mode,width,rows)) {
         // Only rescue rows need to write the full 64-bit rank matrix. After
         // materialization the original IDs can serve as temporary storage.
@@ -941,19 +955,34 @@ static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, cons
     } else {
         rank_positions<<<grid, block, 0, ds_stream()>>>(scores,ids,rank,width);
         TRY(cudaGetLastError());
-        TRY(select(width,top));
+        TRY(select_rank_rows(rank,sorted,winners,offsets,work+s.temp,s.temp_bytes,width,rows,top));
     }
     chronological_ids<top><<<rows, block, 0, ds_stream()>>>(sorted,width,picks);
     TRY(cudaGetLastError());
-    if(out_blocks) {
-        int count=(width+index_block-1)/index_block;
-        rank_blocks<<<dim3((count+block-1)/block,rows), block, 0, ds_stream()>>>(scores,rank,width,pos,ratio);
-        TRY(cudaGetLastError());
-        TRY(select(count,candidate_limit));
-        chronological_ids<candidate_limit><<<rows, block, 0, ds_stream()>>>(sorted,count,out_blocks);
-        TRY(cudaGetLastError());
-    }
+    if(out_blocks)
+        TRY(select_index_blocks(scores,rank,sorted,winners,offsets,work+s.temp,s.temp_bytes,
+                                width,pos,ratio,rows,out_blocks));
     return 0;
+}
+
+static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
+        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
+        int *picks, int *out_blocks, int score_mode) {
+    TRY(cudaSetDevice(dev));
+    IndexWorkspace s;
+    TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
+    auto *ids=reinterpret_cast<int *>(work+s.ids);
+    auto *scores=reinterpret_cast<float *>(work+s.scores);
+    auto *rank=reinterpret_cast<unsigned long long *>(work+s.ranks);
+    dim3 grid((width+block-1)/block,rows);
+    index_ids<<<grid, block, 0, ds_stream()>>>(candidates,ids,width,pos,ratio);
+    TRY(cudaGetLastError());
+    // The adjacent rank/sorted buffers are idle until scoring has completed.
+    // Tiny fixtures without enough storage use the BF16 path.
+    auto *q8 = size_t(width)*2*sizeof(*rank) >= sizeof(IndexFp8Query)
+        ? reinterpret_cast<IndexFp8Query *>(rank) : nullptr;
+    TRY(launch_index_scores(score_mode,packed,queries,weights,ids,width,rows,scores,q8,candidates == nullptr));
+    return select_scored(work,s,width,pos,ratio,rows,picks,out_blocks,score_mode);
 }
 
 extern "C" int ds4_attn_pool_pairs(int dev, const float *kv, const float *gates,
@@ -974,6 +1003,8 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
     auto *packed=static_cast<const uint8_t *>(static_cast<const Buffer *>(cache)->ptr);
     return select_index_data(dev,work,packed,queries,weights,candidates,width,pos,ratio,rows,picks,out_blocks,score_mode);
 }
+
+#include "attention_index_batch.cuh"
 
 #ifndef DS4_SELECTION_FIXTURE
 #include "attention_peer_index.cuh"

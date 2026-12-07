@@ -494,6 +494,9 @@ struct Metrics {
     /// `DS4_CP_INDEX` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     cp_index: Option<crate::attention::cp_index::Stats>,
+    /// `DS4_INDEX_SELECT_BATCH` counters; present when the flag is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index_select_batch: Option<crate::attention::index_batch::Stats>,
     /// Decode MoE path chosen at boot and resident layers per branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_moe: Option<crate::moe::DecodeMoeStats>,
@@ -526,6 +529,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prompt_buffer_release = crate::runtime::prompt_release::stats();
     sample.decode_moe = Some(crate::moe::decode_moe_stats());
     sample.cp_index = crate::attention::cp_index::stats();
+    sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();
     sample.spec_width = crate::model::spec_width::stats();
