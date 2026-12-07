@@ -7,7 +7,8 @@ flag waits and SM push wires (cross-device hops executed as kernels), the expert
 epilogues, owner dense projections, indexer score / top-k selection, attention core, q/kv prep,
 router, shared expert, route_topk, expand_prepare, small FP32 dots, and the head/drafter tail.
 `DS4_EXPAND_PREPARE_V2=1` kernels (`expand_prepare_v2`, the residual `prepare_v2`) count in the
-same families as their v1 kernels.
+same families as their v1 kernels, and the `DS4_QKV_PREP_FUSE=1` kernels (`normalize_rows_v2`,
+`qkv_prep`, `window_out_rot`) count in q/kv prep.
 Prints ms per step per family; the families sum to the ledger's "kernels on the path".
 """
 import json,sys,collections
@@ -21,7 +22,9 @@ F=[("flag wait (hop_poll)",lambda p,n:n=="hop_poll_kernel"),
  # DS4_INDEX_SELECT_BATCH / _RADIX (docs/index-select-batch-2026-12-07.md)
  "ib_index_ids","ib_sample","ib_merge","ib_collect","ib_finish","ib_rescue","ib_chrono","ib_hist","ib_rcollect","ib_rfinish")),
 ("attention core (fast_keys/qk/softmax/pv)",lambda p,n:n.startswith("fast_") or n=="flash_compressed_pages" or n.startswith("sparse_mla")),
-("q/kv prep (normalize/transform/interleave/window/compressor)",lambda p,n:n in("normalize_rows","transform_heads","hop_interleave_split","window_rows","pack_compressor","interleave","store")  and p!="tail"),
+("q/kv prep (normalize/transform/interleave/window/compressor)",lambda p,n:n in("normalize_rows","transform_heads","hop_interleave_split","window_rows","pack_compressor","interleave","store",
+ # DS4_QKV_PREP_FUSE (docs/qkv-prep-fuse-2026-12-07.md)
+ "normalize_rows_v2","qkv_prep","window_out_rot")  and p!="tail"),
 ("router stable_dot (moe_entry)",lambda p,n:p=="owner moe_entry" and n=="stable_dot"),
 ("shared expert (mx_project+sum+prepare+swiglu)",lambda p,n:p=="owner moe_entry" and n in("mx_project","mx_sum","prepare","prepare_v2","shared_swiglu")),
 ("route_topk",lambda p,n:n=="route_topk_kernel"),
