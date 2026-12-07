@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""usage: nsys_idle_ledger.py <sqlite> [--json out.json] [--csv out.csv] [--top N] [--layers]
+"""usage: nsys_idle_ledger.py <sqlite> [--json out.json] [--csv out.csv] [--top N] [--layers] [--pairs]
 
 Per-step, per-layer idle ledger for both GPUs of a DS4_NVTX=1 decode capture (light trace:
 `nsys launch -t cuda,nvtx`, exported with `nsys export --type sqlite`). Standard library only;
@@ -106,7 +106,8 @@ def opt(name, default=None, cast=str):
     return default
 JSON_OUT = opt("--json"); CSV_OUT = opt("--csv"); TOP = opt("--top", 12, int)
 LAYERS = "--layers" in argv
-argv = [a for a in argv if a != "--layers"]
+PAIRS = "--pairs" in argv  # per-kernel-pair breakdown of the on-path back-to-back gaps + tail
+argv = [a for a in argv if a not in ("--layers", "--pairs")]
 if not argv:
     sys.exit(__doc__)
 PATH = argv[0]
@@ -479,6 +480,15 @@ def running_class(p, d, top_dev):
         return ("a", "a " + cc + " (in flight)")
     return ("d", "d " + cc)
 
+idle_b2b = collections.Counter(); idle_b2b_n = collections.Counter(); idle_b2b_lay = collections.Counter()
+def _nm(x):
+    return x.name if x.kind == "kernel" else ("small H2D" if x.kind == "copy" and x.ckind == 1 and x.bytes <= 4_000_000 else x.kind + str(x.ckind))
+def idle_b2b_note(q, o, a, b):
+    p_, l_, ph_ = op_ctx(o)
+    role = "owner" if owner(l_) == o.dev else ("peer" if owner(l_) is not None else "-")
+    key = (f"{role} {ph_}", f"{_nm(q)} -> {_nm(o)}", "same stream" if q.pstream == o.pstream else f"s{q.pstream}->s{o.pstream}",
+           "API open" if o.Le > q.end else "issued")
+    idle_b2b[key] += b - a; idle_b2b_n[key] += 1; idle_b2b_lay[(key, l_)] += b - a
 def explain(o, a, b, top_dev):
     """Segments covering [a, b) explaining why op o had not started (o.start >= b).
     Walks the chain of binding producers back in time (iteratively)."""
@@ -504,6 +514,8 @@ def explain(o, a, b, top_dev):
                 out.append((lat0, b, "c", "c launch-to-start latency"))
             else:
                 out.append((lat0, b, "c", "c back-to-back gap after a same-device op"))
+                if PAIRS and top_dev == o.dev:
+                    idle_b2b_note(q, o, lat0, b)
         if lat0 <= a:
             break
         if kind == "launch":
@@ -778,6 +790,33 @@ def _edge(q, o):
     if q.kind == "copy" and q.ckind == 10:
         return f"consumer start after {_what(q)}"
     return f"consumer start after other-GPU kernel ({_what(q)})"
+# --pairs: on-path back-to-back gaps keyed by (phase of the waiter, producer -> waiter, binding
+# dependency type, stream switch, launch-call state). "launch API still open" = the waiter's
+# cudaLaunchKernel call had not RETURNED when its dependency ended (the tool's launch constraint is
+# the call's start, so this host time shows up as back-to-back); "pending wait" = a
+# cudaStreamWaitEvent on the waiter's stream is the binding dependency (cross-stream join).
+GRID = {c: (gx * gy * gz, bx * by * bz) for c, gx, gy, gz, bx, by, bz in db.execute(
+    "select correlationId,gridX,gridY,gridZ,blockX,blockY,blockZ from CUPTI_ACTIVITY_KIND_KERNEL")} if PAIRS else {}
+b2b = collections.Counter(); b2b_n = collections.Counter(); b2b_layer = collections.Counter()
+b2b_lat = collections.defaultdict(list)
+def b2b_note(q, o, a, b):
+    prev, prevp, prods = deps(o)
+    if q is prev and q.lstream == o.lstream:
+        dep = "same stream"
+    elif q is prevp:
+        dep = "same physical stream"
+    elif (id(o), id(q)) in legacy_dep:
+        dep = "legacy implicit"
+    else:
+        dep = "event wait"
+    sw = "" if q.pstream == o.pstream else f" (s{q.pstream}->s{o.pstream})"
+    api_open = o.Le > q.end
+    host = "launch API still open" if api_open else "launch issued"
+    gq = GRID.get(q.corr, (0, 0))[0] if q.kind == "kernel" else 0
+    key = (_ph(o), f"{q.name if q.kind == 'kernel' else _what(q)} -> {o.name if o.kind == 'kernel' else _what(o)}", dep + sw, host)
+    b2b[key] += b - a; b2b_n[key] += 1
+    b2b_layer[(_ph(o), layer_of(o.L))] += b - a
+    b2b_lat[key].append(((b - a), max(0, o.Le - q.end), gq, (o.Le - o.L)))
 crit_succ = collections.Counter()  # (segment detail, successor that waited on it) -> ns
 crit_n = collections.Counter()  # hop detail -> occurrences
 crit_kname = collections.Counter()  # (phase, kernel name) -> ns
@@ -799,6 +838,8 @@ def crit_walk(o_end, lo):
                 out.append((max(T, lo), t, "A", "hop: " + _edge(q, o), _ph(o))); crit_n["hop: " + _edge(q, o)] += 1
             else:
                 out.append((max(T, lo), t, "L", "back-to-back gap on the same device", _ph(o)))
+                if PAIRS:
+                    b2b_note(q, o, max(T, lo), t)
         if T <= lo:
             break
         if kind == "dep":
@@ -839,12 +880,17 @@ def crit_walk(o_end, lo):
     return out
 
 crit = collections.Counter(); crit_grp = collections.Counter(); crit_steps = 0; crit_ph = collections.Counter()
+crit_layer = collections.Counter(); crit_host_layer = collections.Counter()
 g0 = ge[DEVS[0]]
 for k in range(len(g0) - 1):
     crit_steps += 1
     for a, b, grp, det, ph in crit_walk(g0[k + 1], g0[k].start):
         if b > a:
             crit[(grp, det)] += b - a; crit_grp[grp] += b - a; crit_ph[(ph, grp)] += b - a
+            if PAIRS and grp in "HKL":
+                crit_layer[(grp, layer_of(a))] += b - a
+                if grp == "H":
+                    crit_host_layer[(layer_of(a), det)] += b - a
 GN = {"K": "kernels on the path", "C": "copies on the path (no kernel on the path's device)", "H": "host on the path",
       "A": "cross-device hop latency", "L": "launch / back-to-back latency", "X": "unresolved"}
 print(f"\n== critical path per step (device-0 gather_embed to gather_embed; {crit_steps} steps): "
@@ -874,6 +920,56 @@ for ph in sorted({p for p, g in crit_ph}, key=lambda p: -sum(crit_ph[(p, g)] for
     R["critical_path"]["by_phase"][ph] = {g: round(x, 3) for g, x in zip("KCHAL", row)}
     if sum(row) >= 0.05:
         print(f"      {ph:24}" + "".join(f"{x:7.2f}" for x in row))
+
+if PAIRS:
+    tot_b2b = sum(b2b.values())
+    print(f"\n== on-path back-to-back gaps by (waiter phase, producer -> waiter, dependency, launch state): {ms(tot_b2b, crit_steps):.2f} ms per step")
+    print(f"   {'phase':18} {'producer -> waiter':52} {'dependency':34} {'launch':22} {'ms/st':>6} {'n/st':>5} {'us':>5} {'api-late':>8} {'call us':>7} {'grid':>5}")
+    R["b2b_pairs"] = []
+    for key, v in b2b.most_common():
+        if ms(v, crit_steps) < 0.01:
+            continue
+        L_ = b2b_lat[key]; n_ = len(L_)
+        apil = sorted(x[1] for x in L_)[n_ // 2] / 1e3; call = sorted(x[3] for x in L_)[n_ // 2] / 1e3
+        gq = sorted(x[2] for x in L_)[n_ // 2]
+        print(f"   {key[0][:18]:18} {key[1][:52]:52} {key[2][:34]:34} {key[3][:22]:22} {ms(v, crit_steps):6.3f} {n_/crit_steps:5.1f} {v/n_/1e3:5.1f} {apil:8.1f} {call:7.1f} {gq:5d}")
+        R["b2b_pairs"].append({"phase": key[0], "pair": key[1], "dependency": key[2], "launch": key[3],
+                               "ms_per_step": round(ms(v, crit_steps), 4), "per_step": round(n_ / crit_steps, 2),
+                               "mean_us": round(v / n_ / 1e3, 2), "p50_launch_api_end_after_dep_us": apil,
+                               "p50_launch_call_us": call, "p50_producer_grid": gq})
+    print(f"\n== per-GPU idle charged as back-to-back (ledger cause c), by (phase, producer -> waiter, stream, launch state); both devices summed")
+    R["idle_b2b_pairs"] = []
+    for key, v in idle_b2b.most_common(20):
+        n_ = idle_b2b_n[key]
+        lays = sorted({l for (k2, l), w in idle_b2b_lay.items() if k2 == key and w / n_ * 20 > v / n_})
+        print(f"   {key[0][:18]:18} {key[1][:46]:46} {key[2][:14]:14} {key[3]:8} {ms(v):6.3f} ms {n_/NSTEPS:5.1f}/st {v/n_/1e3:6.1f} us")
+        R["idle_b2b_pairs"].append({"phase": key[0], "pair": key[1], "stream": key[2], "launch": key[3],
+                                    "ms_per_step": round(ms(v), 4), "per_step": round(n_ / NSTEPS, 2), "mean_us": round(v / n_ / 1e3, 2)})
+    print("\n== on-path host time by layer of the host instant (-1 pre, 40 tail) and cause, ms per step (>= 0.01)")
+    R["crit_host_by_layer"] = {}
+    for (l_, det), v in sorted(crit_host_layer.items(), key=lambda x: -x[1]):
+        if ms(v, crit_steps) >= 0.01:
+            print(f"   layer {l_ if l_ is not None else '-':>4}  {det[:50]:50} {ms(v, crit_steps):6.3f}")
+            R["crit_host_by_layer"][f"{l_} | {det}"] = round(ms(v, crit_steps), 4)
+    print("   by layer (owner attn / owner moe_entry / other), ms per step")
+    for l_ in range(-1, 41):
+        oa = ms(b2b_layer[("owner attn", l_)], crit_steps); om = ms(b2b_layer[("owner moe_entry", l_)], crit_steps)
+        ot = ms(sum(v for (ph, ll), v in b2b_layer.items() if ll == l_ and ph not in ("owner attn", "owner moe_entry")), crit_steps)
+        if oa + om + ot >= 0.005:
+            print(f"      layer {l_:3d}  {oa:6.3f} {om:6.3f} {ot:6.3f}")
+    # whole-step kernel time (not only on-path) by phase and name, per device: separates "a kernel got
+    # slower" from "the critical path moved onto it"
+    kt = collections.Counter(); kn = collections.Counter()
+    lo2 = max(ge[d][0].start for d in DEVS); hi2 = min(ge[d][-1].start for d in DEVS)
+    for o in ops:
+        if o.kind == "kernel" and lo2 <= o.start < hi2:
+            kt[(o.dev, _ph(o), o.name)] += o.end - o.start; kn[(o.dev, _ph(o), o.name)] += 1
+    R["kernel_time_by_dev_phase_name"] = {f"dev{d} | {ph} | {n}": [round(ms(v), 4), round(kn[(d, ph, n)] / NSTEPS, 2)]
+                                          for (d, ph, n), v in kt.most_common()}
+    print("\n== kernel time per step (all kernels, not only on-path) for owner moe_entry, owner res_launch and the tail, by device")
+    for (d, ph, n), v in kt.most_common():
+        if ph in ("owner moe_entry", "owner res_launch", "tail", "peer tail", "owner tail", "peer res_launch") and ms(v) >= 0.01:
+            print(f"   dev{d} {ph:18} {n[:40]:40} {ms(v):7.3f} ms  {kn[(d, ph, n)]/NSTEPS:6.1f}/step  {v/kn[(d, ph, n)]/1e3:7.1f} us")
 
 # ---------------------------------------------------------------------------- MoE entry per layer
 # Per (step, layer): when, after the owner's route_topk ends, the owner's shared expert ends, the
