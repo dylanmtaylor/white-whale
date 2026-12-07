@@ -84,7 +84,12 @@ HEURISTICS (explicit)
   - legacy NULL-stream implicit dependencies are modelled per device (see `implicit_deps`); the
     printed start-lag distribution is the evidence that the ones that bind are real;
   - expert fetches = copies > 4 MB (13.3 MB each); copy roles come from the NVTX path at launch;
-  - the layer owner is fixed (layers 0-19 device 0, 20-39 device 1).
+  - the layer owner is fixed (layers 0-19 device 0, 20-39 device 1);
+  - DS4_UPLOAD_STREAM's per-device copy stream (inferred: an engine stream the context flags non-blocking
+    that carries only <= 32 KiB H2D/D2H cudaMemcpyAsync copies) has no implicit legacy dependency in
+    either direction; its attention uploads and router read-back are joined by their events (legacy waits
+    `copied`, the stream waits `topk_done`, the host waits `ready`), and its copies are labelled
+    "(upload stream)". Captures without it are analysed exactly as before.
 
 VALIDATION (printed): the step interval, per-GPU kernel-busy / alone / both / neither times
 (nsys_families.py definitions), the res_wait host time (nsys_route_readback.py) and the owner
@@ -97,10 +102,11 @@ Never write exports or outputs of this tool into the repository: an nsys export 
 container environment (including keys); keep exports in /tmp or the gitignored results dirs.
 """
 import bisect, collections, json, re, sqlite3, sys
+from typing import Any, Callable
 
 # ------------------------------------------------------------------------------------------- args
 argv = sys.argv[1:]
-def opt(name, default=None, cast=str):
+def opt(name: str, default: Any = None, cast: Callable[[str], Any] = str) -> Any:
     if name in argv:
         i = argv.index(name); v = argv[i + 1]; del argv[i:i + 2]; return cast(v)
     return default
@@ -185,6 +191,29 @@ for st, c, ev in db.execute("select streamId,correlationId,eventId from CUPTI_AC
         waits.append((api[c][0], st, ev, c))
 
 wait_by_corr = {w[3]: w for w in waits}
+# DS4_UPLOAD_STREAM (r73, docs/upload-stream-2026-12-07.md): the per-device copy stream `up` carries the
+# attention uploads (small H2D, cudaMemcpyAsync) and, with `attn,route`, the router read-back D2H, each
+# followed by a cudaEventRecord on it (`copied` / `ready`); the legacy stream waits `copied`, `up` waits
+# `topk_done`, and the host waits `ready` (cudaEventSynchronize in res_wait). It is created non-blocking, so
+# it has NO legacy implicit synchronization with the NULL stream in either direction: a NULL-stream kernel
+# never waits for a copy on it just because the copy was issued earlier (and vice versa); the real edges
+# are the event waits above. Inferred like the other side streams, from the trace: an engine stream (some
+# event is recorded on it) whose context flags it non-blocking and whose ops are all <= 32 KiB H2D/D2H
+# cudaMemcpyAsync copies. Empty for captures without the upload stream (output unchanged there).
+try:
+    _flag = dict(db.execute("select streamId,flag from TARGET_INFO_CUDA_STREAM"))
+except sqlite3.Error:
+    _flag = {}
+_rec_streams = {st for _t, st, _ev in records.values()}
+_ops_by_stream = collections.defaultdict(list)
+for o in ops:
+    _ops_by_stream[(o.dev, o.pstream)].append(o)
+UPLOAD_STREAMS = {}  # physical stream id -> device
+for (dv, st), v in _ops_by_stream.items():
+    if (st in _rec_streams and _flag.get(st) == 2 and st != null_stream.get(dv)
+            and all(o.kind == "copy" and o.ckind in (1, 2) and o.bytes <= 32768
+                    and o.corr in api and api[o.corr][2] == "cudaMemcpyAsync" for o in v)):
+        UPLOAD_STREAMS[st] = dv
 # logical stream of copies issued on a non-null stream: the record right after the copy call
 corr_idx = {c: i for i, (s, e, n, c) in enumerate(calls)}
 unmapped_L = []
@@ -246,9 +275,11 @@ for k, v in phys.items():
 phys_L = {k: [o.L for o in v] for k, v in phys.items()}
 def implicit_deps(o):
     out = []
+    if o.pstream in UPLOAD_STREAMS:  # non-blocking: no implicit legacy dependency
+        return out
     nul = null_stream.get(o.dev)
     for (dv, ps), v in phys.items():
-        if dv != o.dev or ps == o.pstream:
+        if dv != o.dev or ps == o.pstream or ps in UPLOAD_STREAMS:
             continue
         if o.pstream != nul and ps != nul:
             continue
@@ -404,6 +435,10 @@ def copy_class(o):
             return "P2P expert fetch"
         return {"attn": "TP-dense wire", "moe_entry": "route/x staging wire", "res_launch": "collect wire",
                 "res_finish": "collect wire", "res_acquire": "staging wire"}.get(ph, f"peer wire ({ph})")
+    if o.pstream in UPLOAD_STREAMS:  # DS4_UPLOAD_STREAM copy stream
+        if o.ckind == 1:
+            return "small H2D (upload stream)"
+        return "route read-back D2H (upload stream)" if ph in ("moe_entry", "res_wait") else "D2H (upload stream)"
     if o.ckind == 1:
         return "H2D expert fetch" if o.bytes > 4_000_000 else "small H2D"
     if o.ckind == 2:
@@ -482,6 +517,8 @@ def running_class(p, d, top_dev):
 
 idle_b2b = collections.Counter(); idle_b2b_n = collections.Counter(); idle_b2b_lay = collections.Counter()
 def _nm(x):
+    if x.kind == "copy" and x.pstream in UPLOAD_STREAMS:
+        return "small H2D (up)" if x.ckind == 1 else "route D2H (up)"
     return x.name if x.kind == "kernel" else ("small H2D" if x.kind == "copy" and x.ckind == 1 and x.bytes <= 4_000_000 else x.kind + str(x.ckind))
 def idle_b2b_note(q, o, a, b):
     p_, l_, ph_ = op_ctx(o)
@@ -508,17 +545,17 @@ def explain(o, a, b, top_dev):
         kind, T, q = max(cands, key=lambda x: x[1])
         lat0 = max(a, min(T, b))
         if lat0 < b:  # binding constraint satisfied, op not started yet: latency
-            if kind != "launch" and (q.dev != top_dev or (q.kind == "copy" and q.ckind == 10) or (o.kind == "copy" and o.ckind == 10)):
-                out.append((lat0, b, "a", "a hop latency (cross-device signal)"))
-            elif kind == "launch":
+            if q is None:  # the launch candidate (the only one without an op)
                 out.append((lat0, b, "c", "c launch-to-start latency"))
+            elif q.dev != top_dev or (q.kind == "copy" and q.ckind == 10) or (o.kind == "copy" and o.ckind == 10):
+                out.append((lat0, b, "a", "a hop latency (cross-device signal)"))
             else:
                 out.append((lat0, b, "c", "c back-to-back gap after a same-device op"))
                 if PAIRS and top_dev == o.dev:
                     idle_b2b_note(q, o, lat0, b)
         if lat0 <= a:
             break
-        if kind == "launch":
+        if q is None:
             out.extend(host_segments(a, lat0)); break
         if q.start <= a:
             cat, det = running_class(q, None, top_dev); out.append((a, lat0, cat, det)); break
@@ -533,7 +570,7 @@ def via_of(o):
     prev, prevp, prods = deps(o)
     cands = [("launch", o.L, None)] + [("dep", q.end, q) for q in (prev, prevp) if q is not None and q is not o] + [("dep", q.end, q) for q in prods if q is not o]
     kind, T, q = max(cands, key=lambda x: x[1])
-    if kind == "launch":
+    if q is None:  # the launch candidate
         return "host launch"
     pre = "legacy-stream implicit sync on " if (id(o), id(q)) in legacy_dep and (q.lstream != o.lstream) else ""
     if q.kind == "kernel":
@@ -621,6 +658,10 @@ R["step_ms"] = step_ms
 print(f"{PATH}")
 print(f"full steps {NSTEPS} (per device {steps_dev}); step interval " + ", ".join(f"dev{d} {step_ms[d]:.2f} ms" for d in DEVS)
       + f"; peer copies in the window with unmapped logical stream: {unmapped}")
+if UPLOAD_STREAMS:
+    R["upload_streams"] = {str(st): dv for st, dv in sorted(UPLOAD_STREAMS.items())}
+    print("DS4_UPLOAD_STREAM copy streams (non-blocking: no legacy implicit sync; joined by their events): "
+          + ", ".join(f"dev{dv} s{st}" for st, dv in sorted(UPLOAD_STREAMS.items(), key=lambda x: (x[1], x[0]))))
 
 by_cat = {d: collections.Counter() for d in DEVS}; by_det = {d: collections.Counter() for d in DEVS}
 by_det_both = {d: collections.Counter() for d in DEVS}
@@ -629,16 +670,16 @@ by_via = {d: collections.Counter() for d in DEVS}
 blocks = collections.Counter(); block_n = collections.Counter()
 idle_tot = {}
 for d in DEVS:
-    tot = 0
+    idle_sum = 0
     for s, e, cat, det, l, ph, role, via, st in segs[d]:
-        dt = e - s; tot += dt
+        dt = e - s; idle_sum += dt
         by_cat[d][cat] += dt; by_det[d][det] += dt
         by_det_both[d][det] += dt - covered(other[d], s, e)
         by_phase[d][(role, ph)] += dt
         by_layer[d][(l, cat)] += dt
         by_via[d][via] += dt
         blocks[(d, role, ph, det)] += dt
-    idle_tot[d] = tot
+    idle_tot[d] = idle_sum
     # count gap occurrences per block key (one per gap & key)
 seen = set()
 for d in DEVS:
@@ -832,7 +873,7 @@ def crit_walk(o_end, lo):
         kind, T, q = max(cands, key=lambda x: x[1])
         T = min(T, t)
         if T < t:
-            if kind == "launch":
+            if q is None:  # the launch candidate
                 out.append((max(T, lo), t, "L", "launch-to-start latency", _ph(o)))
             elif q.dev != o.dev or (q.kind == "copy" and q.ckind == 10) or (o.kind == "copy" and o.ckind == 10):
                 out.append((max(T, lo), t, "A", "hop: " + _edge(q, o), _ph(o))); crit_n["hop: " + _edge(q, o)] += 1
@@ -842,7 +883,7 @@ def crit_walk(o_end, lo):
                     b2b_note(q, o, max(T, lo), t)
         if T <= lo:
             break
-        if kind == "dep":
+        if q is not None:  # kind == "dep"
             if q.start >= t:  # malformed ordering (clock skew): stop
                 out.append((lo, T, "X", "unresolved", "-")); break
             s0 = max(q.start, lo)
@@ -941,7 +982,6 @@ if PAIRS:
     R["idle_b2b_pairs"] = []
     for key, v in idle_b2b.most_common(20):
         n_ = idle_b2b_n[key]
-        lays = sorted({l for (k2, l), w in idle_b2b_lay.items() if k2 == key and w / n_ * 20 > v / n_})
         print(f"   {key[0][:18]:18} {key[1][:46]:46} {key[2][:14]:14} {key[3]:8} {ms(v):6.3f} ms {n_/NSTEPS:5.1f}/st {v/n_/1e3:6.1f} us")
         R["idle_b2b_pairs"].append({"phase": key[0], "pair": key[1], "stream": key[2], "launch": key[3],
                                     "ms_per_step": round(ms(v), 4), "per_step": round(n_ / NSTEPS, 2), "mean_us": round(v / n_ / 1e3, 2)})
@@ -1070,8 +1110,9 @@ for ws, we in rw:
 print(f"   res_wait host range {ms(rw_tot, nst):.2f} ms/step ({len(rw)/nst:.1f}/step); owner idle inside it {ms(own_idle, nst):.2f} ms/step (ledger causes):")
 for k2, v2 in own_idle_split.most_common(8):
     print(f"      {k2[:60]:60} {ms(v2, nst):6.2f}")
+def q_(f):
+    return leg_lag[min(len(leg_lag) - 1, int(f * len(leg_lag)))] / 1e3
 if leg_lag:
-    q_ = lambda f: leg_lag[min(len(leg_lag) - 1, int(f * len(leg_lag)))] / 1e3
     print(f"   legacy-stream implicit dependency binding {len(leg_lag)/NSTEPS:.1f} kernels per step; start lag after the copy: "
           f"p10 {q_(.1):.1f} / p50 {q_(.5):.1f} / p90 {q_(.9):.1f} us (tight lag = the implicit dependency is real)")
 R["validation_legacy_lag_us"] = [round(q_(f), 2) for f in (.1, .5, .9)] if leg_lag else None
