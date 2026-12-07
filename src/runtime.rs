@@ -1494,6 +1494,9 @@ impl Runtime {
         // `DS4_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
         // before any decode (warm-up included). Off: nothing happens.
         crate::hop::init(devices, rt.parallel.is_some())?;
+        // `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the copy
+        // stream and the per-device upload ring, once. Off: nothing happens.
+        crate::upload_stream::init(devices)?;
         Ok(rt)
     }
     pub(crate) fn index_pool(&self, device: i32) -> Arc<Mutex<Pool>> {
@@ -3328,6 +3331,11 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         // Graphs reference dense scratch and the router read-back buffer.
         self.decode_graphs.release();
+        // The ring stays allocated for the process (later runtimes reuse it);
+        // nothing of it is in flight once its copy streams are drained.
+        for &device in self.contexts.keys() {
+            crate::upload_stream::drain(device);
+        }
         for (&device, ctx) in &self.hc_contexts {
             crate::model::residual::hc_side_drain(device);
             unsafe { ds_dense_destroy(*ctx) }

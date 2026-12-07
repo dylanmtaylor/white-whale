@@ -74,6 +74,21 @@ extern "C" int ds_moe_peer_release(PeerEvents *, size_t, size_t *);
 extern "C" int ds_cold_scratch_release(ColdStream *, size_t, size_t *);
 extern "C" int ds_recipe_group_cold(ColdStream *, const Job *, int, const RoutedRow *, int,
                                      const void *, int, float *, int, int);
+extern "C" int ds_upload_init(int);
+extern "C" int ds_upload_ready(int);
+extern "C" int ds_upload_slots();
+extern "C" size_t ds_upload_slot_bytes();
+extern "C" int ds_upload_stage(int, const void *, size_t, void **, int *);
+extern "C" int ds_upload_release(int, int);
+extern "C" int ds_upload_drain(int);
+extern "C" void ds_upload_counters(unsigned long long *);
+extern "C" void ds_upload_shutdown();
+extern "C" void *ds_upload_test_stream(int);
+extern "C" void *ds_upload_test_event(int, int, int);
+extern "C" void *ds_upload_test_topk_done(int);
+extern "C" int ds_upload_test_next(int);
+extern "C" void ds_upload_test_skip_wait(int);
+extern "C" int ds_moe_router_start_up(float **, size_t *, cudaEvent_t *, const float *, size_t, int *, int);
 
 namespace mock {
 std::vector<int> *mirror_copy_clocks = nullptr;
@@ -83,6 +98,10 @@ std::vector<CopyIssue> *copy_log = nullptr;
 // Every kernel launch, event record and event wait while logging (hop fusion
 // case): (device, stream, that stream's clock before the operation).
 std::vector<CopyIssue> *launch_log = nullptr, *record_log = nullptr, *wait_log = nullptr;
+// Every cudaMemcpyAsync while logging (upload stream case): device, stream,
+// that stream's clock (each logged copy takes one tick), direction.
+struct MemcpyIssue { int device; cudaStream_t stream; int clock; cudaMemcpyKind kind; };
+std::vector<MemcpyIssue> *memcpy_log = nullptr;
 // While logging, each copy takes one clock tick on its stream (so an event
 // recorded before a copy is distinguishable from one recorded after it), and
 // the copy whose 1-based log position equals `fail_logged_copy` fails.
@@ -244,7 +263,9 @@ cudaError_t __wrap_cudaMemcpyPeerAsync(void *dst, int, const void *, int src_dev
 cudaError_t __wrap_cudaMemcpy2DAsync(void *, size_t, const void *, size_t, size_t, size_t, cudaMemcpyKind, cudaStream_t) {
     return cudaSuccess;
 }
-cudaError_t __wrap_cudaMemcpyAsync(void *dst, const void *, size_t, cudaMemcpyKind, cudaStream_t stream) {
+cudaError_t __wrap_cudaMallocHost(void **out, size_t size) { return mock::alloc(out, size); }
+cudaError_t __wrap_cudaMemcpyAsync(void *dst, const void *, size_t, cudaMemcpyKind kind, cudaStream_t stream) {
+    if (mock::memcpy_log) mock::memcpy_log->push_back({mock::device, stream, mock::clock(stream)++, kind});
     if (mock::recipe_copies) {
         mock::transfer_stream = stream;
         if (++mock::copy_attempt == mock::fail_copy) return cudaErrorInvalidValue;
@@ -963,7 +984,156 @@ static void hop_collect_ordering() {
     }
 }
 
+
+// DS4_UPLOAD_STREAM (docs/upload-stream-2026-12-07.md): an attention upload
+// is one H2D on the device's copy stream `up`, issued after `up` waited the
+// slot's `consumed` event; `copied` is recorded on `up` after the copy and
+// the legacy stream waits it before the consumer; nothing is copied on the
+// legacy stream. A release records `consumed` on the legacy stream; reusing
+// the slot a ring later makes the copy wait for it. A busy host slot is a
+// counted ring stall (the host waits its copy). Oversize uploads, captures
+// and an unbooted device fall back. The route read (`attn,route`) records
+// `topk_done` on the legacy stream, `up` waits it, the D2H and `ready` go to
+// `up`; a later legacy read of the same buffer first waits that `ready`.
+static void upload_stream_ordering() {
+    using namespace mock;
+    constexpr int dev = 1;
+    device = 0; // the caller's current device, restored by every call
+    float words[64] = {};
+    void *dst = nullptr;
+    int slot = 7;
+    unsigned long long c[5], c0[5];
+    ds_upload_counters(c0);
+    // Not booted: fallback, no copy.
+    assert(!ds_upload_ready(dev));
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == -1 && !dst);
+    assert(ds_upload_init(dev) == 0 && ds_upload_ready(dev) && device == 0);
+    assert(ds_upload_init(dev) == 0); // idempotent
+    auto up = static_cast<cudaStream_t>(ds_upload_test_stream(dev));
+    assert(up);
+    const int slots = ds_upload_slots();
+    std::vector<CopyIssue> waits, records;
+    std::vector<MemcpyIssue> copies;
+    wait_log = &waits;
+    record_log = &records;
+    memcpy_log = &copies;
+    clocks[dev] = 30; // the legacy stream so far (the producers of the upload's inputs)
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == 0 && dst && device == 0);
+    auto copied0 = static_cast<cudaEvent_t>(ds_upload_test_event(dev, 0, 0));
+    auto consumed0 = static_cast<cudaEvent_t>(ds_upload_test_event(dev, 0, 1));
+    assert(copies.size() == 1 && copies[0].device == dev && copies[0].stream == up &&
+           copies[0].kind == cudaMemcpyHostToDevice);
+    // up waits consumed[0] before the copy; the legacy stream waits after it.
+    assert(waits.size() == 2 && waits[0].stream == up && waits[1].stream == nullptr && waits[1].device == dev);
+    assert(records.size() == 1 && records[0].stream == up && ready[copied0] > copies[0].clock);
+    assert(clocks[dev] >= ready[copied0]); // the consumer is ordered after the copy
+    // Release after the consumer launch: consumed on the legacy stream.
+    clocks[dev] = 100;
+    assert(ds_upload_release(dev, slot) == 0 && ready[consumed0] == 100 && device == 0);
+    // Through the ring once; slot 0's next copy waits its consumer (clock 100).
+    for (int i = 1; i < slots; ++i) {
+        assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == i);
+        assert(ds_upload_release(dev, slot) == 0);
+    }
+    copies.clear();
+    waits.clear();
+    ready[up] = 0;
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == 0);
+    assert(copies.size() == 1 && copies[0].stream == up && copies[0].clock >= 100);
+    assert(ds_upload_release(dev, slot) == 0);
+    // Ring stall: the host slot's previous copy is still running.
+    ds_upload_counters(c);
+    const int drained = event_drains;
+    pending_event_on = dev;
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == 1);
+    pending_event_on = -1;
+    unsigned long long after[5];
+    ds_upload_counters(after);
+    assert(after[2] == c[2] + 1 && event_drains == drained + 1);
+    assert(ds_upload_release(dev, slot) == 0);
+    // Fallbacks: oversize, empty, a capture (or side) stream installed. No copy.
+    copies.clear();
+    ds_upload_counters(c);
+    static unsigned char big[64 << 10];
+    assert(ds_upload_stage(dev, big, ds_upload_slot_bytes() + 4, &dst, &slot) == 0 && slot == -1);
+    assert(ds_upload_stage(dev, words, 0, &dst, &slot) == 0 && slot == -1);
+    auto capture = reinterpret_cast<cudaStream_t>(uintptr_t(0x1234));
+    ds_capture_streams[dev] = capture;
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == -1);
+    ds_capture_streams[dev] = nullptr;
+    ds_upload_counters(after);
+    assert(copies.empty() && after[3] == c[3] + 3);
+    // A full slot still fits.
+    assert(ds_upload_stage(dev, big, ds_upload_slot_bytes(), &dst, &slot) == 0 && slot >= 0);
+    assert(ds_upload_release(dev, slot) == 0);
+    // Negative-control switch: no legacy wait.
+    waits.clear();
+    ds_upload_test_skip_wait(1);
+    assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot >= 0);
+    ds_upload_test_skip_wait(0);
+    assert(waits.size() == 1 && waits[0].stream == up);
+    assert(ds_upload_release(dev, slot) == 0);
+    // Every attention upload so far went to `up`; none to the legacy stream.
+    for (auto &m : copies) assert(m.stream == up);
+    ds_upload_counters(c);
+    assert(c[0] - c0[0] == unsigned(slots) + 4 && (c[0] - c0[0]) - (c[1] - c0[1]) == 1); // one skipped wait
+
+    // Route read-back (attn,route), issued on the device that owns the events.
+    device = dev;
+    float *host = nullptr;
+    size_t capacity = 0;
+    cudaEvent_t ready_ev = nullptr;
+    int on_up = 0;
+    float logits[12] = {};
+    copies.clear();
+    waits.clear();
+    records.clear();
+    clocks[dev] = 200; // route_topk enqueued
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, logits, 12, &on_up, 1) == 0 && on_up == 1 && host);
+    auto topk_done = static_cast<cudaEvent_t>(ds_upload_test_topk_done(dev));
+    assert(records.size() == 2 && records[0].stream == nullptr && records[0].clock == 200 && ready[topk_done] == 200);
+    assert(waits.size() == 1 && waits[0].stream == up);
+    assert(copies.size() == 1 && copies[0].stream == up && copies[0].kind == cudaMemcpyDeviceToHost &&
+           copies[0].clock >= 200);
+    assert(records[1].stream == up && ready[ready_ev] > copies[0].clock);
+    assert(clocks[dev] == 200); // the legacy stream is not held by the read
+    // A legacy read of the same buffer next (prompt chunk): waits the up read first.
+    copies.clear();
+    waits.clear();
+    const int up_read_done = ready[ready_ev];
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, logits, 12, &on_up, 0) == 0 && on_up == 0);
+    assert(waits.size() == 1 && waits[0].stream == nullptr && copies.size() == 1 && copies[0].stream == nullptr);
+    assert(copies[0].clock >= up_read_done);
+    // Legacy after legacy: no extra wait.
+    waits.clear();
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, logits, 12, &on_up, 0) == 0 && waits.empty());
+    // A capture stream installed: the decode read stays where today's read is.
+    copies.clear();
+    ds_capture_streams[dev] = capture;
+    ready[capture] = 0;
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, logits, 12, &on_up, 1) == 0 && on_up == 0);
+    assert(copies.size() == 1 && copies[0].stream == capture);
+    ds_capture_streams[dev] = nullptr;
+    // Growth after an up read drains `ready` before freeing the old buffer.
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, logits, 12, &on_up, 1) == 0 && on_up == 1);
+    const int drains_before = event_drains;
+    static float wide[64] = {};
+    assert(ds_moe_router_start_up(&host, &capacity, &ready_ev, wide, 64, &on_up, 1) == 0 && capacity == 64);
+    assert(event_drains == drains_before + 1);
+    device = 0;
+    wait_log = nullptr;
+    record_log = nullptr;
+    memcpy_log = nullptr;
+    assert(ds_upload_drain(dev) == 0);
+    ds_upload_shutdown();
+    assert(!ds_upload_ready(dev));
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "upload-stream") == 0) {
+        upload_stream_ordering();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "hop-collect") == 0) {
         hop_collect_ordering();
         return 0;

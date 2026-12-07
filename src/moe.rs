@@ -333,6 +333,15 @@ unsafe extern "C" {
         count: usize,
     ) -> i32;
     fn ds_moe_router_wait(ready: *mut c_void) -> i32;
+    fn ds_moe_router_start_up(
+        host: *mut *mut f32,
+        capacity: *mut usize,
+        ready: *mut *mut c_void,
+        logits: *const f32,
+        count: usize,
+        on_up: *mut i32,
+        use_up: i32,
+    ) -> i32;
     fn ds_moe_router_free(device: i32, host: *mut f32, ready: *mut c_void);
 
     fn ds_moe_free(device: i32, slot: *mut c_void);
@@ -1164,14 +1173,32 @@ struct RouterRead {
     host: *mut f32,
     capacity: usize,
     ready: *mut c_void,
+    /// `DS4_UPLOAD_STREAM=attn,route`: the last read went to the copy stream.
+    on_up: i32,
 }
 
 impl RouterRead {
-    fn start(&mut self, logits: &Dev) -> Result<()> {
-        self.start_ptr(logits.as_ptr(), logits.len())
+    /// `decode`: a resident decode layer's read, which `DS4_UPLOAD_STREAM=
+    /// attn,route` moves to the copy stream (prompt, graph and two-home reads
+    /// stay on the legacy stream).
+    fn start(&mut self, logits: &Dev, decode: bool) -> Result<()> {
+        self.start_ptr(logits.as_ptr(), logits.len(), decode)
     }
 
-    fn start_ptr(&mut self, logits: *const f32, len: usize) -> Result<()> {
+    fn start_ptr(&mut self, logits: *const f32, len: usize, decode: bool) -> Result<()> {
+        if crate::upload_stream::route() {
+            return cuda(unsafe {
+                ds_moe_router_start_up(
+                    &mut self.host,
+                    &mut self.capacity,
+                    &mut self.ready,
+                    logits,
+                    len,
+                    &mut self.on_up,
+                    i32::from(decode),
+                )
+            });
+        }
         cuda(unsafe {
             ds_moe_router_start(
                 &mut self.host,
@@ -1190,6 +1217,30 @@ impl RouterRead {
         );
         cuda(unsafe { ds_moe_router_wait(self.ready) })?;
         Ok(unsafe { std::slice::from_raw_parts(self.host, len) })
+    }
+}
+
+/// `DS4_UPLOAD_STREAM=attn,route`, `forward`'s decode branches: the read-back
+/// of an arena slice (`packed` / `logits`) runs on the copy stream, so a
+/// return between its start and the host wait (`scores`) must not let the
+/// slice go back to the arena while the copy may still read it. Armed only
+/// when the read went to the copy stream; disarmed after `scores`; on any
+/// other exit its drop waits for the read (declared after the slice, so it
+/// drops first).
+struct RouterDrain(*mut c_void);
+impl RouterDrain {
+    fn arm(read: &RouterRead) -> Option<Self> {
+        (read.on_up != 0).then_some(Self(read.ready))
+    }
+    fn disarm(drain: Option<Self>) {
+        if let Some(d) = drain {
+            std::mem::forget(d);
+        }
+    }
+}
+impl Drop for RouterDrain {
+    fn drop(&mut self) {
+        unsafe { ds_moe_router_wait(self.0) };
     }
 }
 
@@ -4170,10 +4221,14 @@ fn forward_resident<const E: usize, const K: usize>(
                     )
                 })?;
                 dispatch_sync(rt, "resident: router top-k")?;
+                // `packed` is persistent descriptor storage (not an arena
+                // slice); the next writer of it, the next layer's top-k, is
+                // enqueued after this layer's host wait.
+                let decode = !rt.target_prefill;
                 rt.moe_cache
                     .device(primary_id)?
                     .router
-                    .start_ptr(packed, batch * K * 2)?;
+                    .start_ptr(packed, batch * K * 2, decode)?;
             }
             EntryStep::Shared => {
                 let t = crate::runtime::phase::start();
@@ -6186,7 +6241,7 @@ pub(crate) fn graph_ffn_segment(
     rt.moe_cache
         .device(rt.device)?
         .router
-        .start_ptr(packed.as_ptr(), batch * TOP_K * 2)?;
+        .start_ptr(packed.as_ptr(), batch * TOP_K * 2, false)?;
     let mut shared_out = shared(rt, &base, &x, batch)?;
     Ok([
         x.as_mut_ptr(),
@@ -6788,11 +6843,11 @@ pub fn prelaunch_router(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -
             )
         })?;
         let cache = rt.moe_cache.device(rt.device)?;
-        cache.router.start(&packed)?;
+        cache.router.start(&packed, false)?;
         Some(packed)
     } else {
         let cache = rt.moe_cache.device(rt.device)?;
-        cache.router.start(&logits)?;
+        cache.router.start(&logits, false)?;
         None
     };
     rt.moe_cache.device(rt.device)?.prelaunched = Some(Prelaunched {
@@ -6907,7 +6962,7 @@ pub fn forward_two_homes(
         rt.moe_cache
             .device(devs[s])?
             .router
-            .start_ptr(p, rows[s] * K * 2)?;
+            .start_ptr(p, rows[s] * K * 2, false)?;
         let so = shared(rt, &base, xs[s], rows[s])?;
         // Two-home exchange buffers cross the link: pooled, never in the arena.
         let mut w = rt.pooled_buffer(total * K * HIDDEN)?;
@@ -7350,15 +7405,18 @@ fn forward<const E: usize, const K: usize>(
             );
         }
         if !had_prelaunch {
+            let decode = !rt.target_prefill;
             let cache = rt.moe_cache.device(rt.device)?;
-            cache.router.start(&packed)?;
+            cache.router.start(&packed, decode)?;
         }
+        let drain = RouterDrain::arm(&rt.moe_cache.device(rt.device)?.router);
         let t = crate::runtime::phase::start();
         let shared_out = shared(rt, &base, x, batch)?;
         crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
         let read = &rt.moe_cache.device(rt.device)?.router;
         let t = crate::runtime::phase::start();
         let packed_host = read.scores(batch * K * 2)?;
+        RouterDrain::disarm(drain);
         crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
         let t = crate::runtime::phase::start();
         let gpu_routes = routes_from_gpu::<E, K>(packed_host, batch)?;
@@ -7370,8 +7428,9 @@ fn forward<const E: usize, const K: usize>(
         (gpu_routes, shared_out)
     } else if cache.overlap_router {
         if !had_prelaunch {
-            cache.router.start(&logits)?;
+            cache.router.start(&logits, !rt.target_prefill)?;
         }
+        let drain = RouterDrain::arm(&rt.moe_cache.device(rt.device)?.router);
         let t = crate::runtime::phase::start();
         let shared_out = shared(rt, &base, x, batch)?;
         crate::runtime::phase::add(crate::runtime::phase::SHARED, t);
@@ -7381,6 +7440,7 @@ fn forward<const E: usize, const K: usize>(
             let _r = crate::runtime::phase::range(c"router_wait");
             read.scores(logits.len())?
         };
+        RouterDrain::disarm(drain);
         crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
         let t = crate::runtime::phase::start();
         let routes = {
