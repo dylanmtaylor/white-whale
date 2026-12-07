@@ -1,0 +1,26 @@
+start 2026-12-07T01:44:26-08:00 label=XAB kind=abx wt=/tmp/ds4-r73 image=ds4-flash-rs:tp2-r73-cand-20261207 image_id=sha256:f7e7db6f999b4f890310b541210c72fa39855bccb4e632aaf6efbc860761b94b revision=fea1148a202e6715eceddf1559dcd18ac0cc5b9d noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 DS4_MEMINFO_CACHE=2 DS4_RES_ACQUIRE_LITE=1 DS4_UPLOAD_STREAM=attn,route
+xid_before=17
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 85468 MiB, 11874 MiB
+2, 90482 MiB, 6860 MiB
+boot_start 2026-12-07T01:44:26-08:00
+serving 2026-12-07T01:45:54-08:00
+container_cmd=["serve","--host","0.0.0.0","--port","8001","--served-model-name","DeepSeek V4.1 Flash","--max-model-len","524288","--chunk-size","12288"]
+prime_wall_s=210.547804593 prime_rc=0 2026-12-07T01:49:25-08:00
+phase_prime 2026-12-07T01:49:25-08:00
+coding_rc=0 2026-12-07T01:53:40-08:00
+phase_coding 2026-12-07T01:53:40-08:00
+coding-c1_rc=0 2026-12-07T01:53:52-08:00
+phase_c1 2026-12-07T01:53:52-08:00
+c6_rc=0 2026-12-07T01:54:35-08:00
+phase_final25k 2026-12-07T01:54:35-08:00
+phase_final 2026-12-07T01:54:35-08:00
+feature_lines=      1 prompt buffer release: on, buffers above N MiB are freed after N step(s) with no prompt in progress;      1 hop fusion: staging,tp,collect (mode flag, rows <= N, landing N.N MiB per GPU incl. collect N.N MiB, collect push, spin bound N ms);      1 fused residual boundaries: hyper-connection projection and mix update on a side stream ;      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);      1 decode MoE entry: route/x staging before the shared expert, on the link's stage stream ;
+spec_width_lines=1 speculation width: DS4_SPEC_K_SOLO=9 when one session verifies in a step, DS4_SPEC_K=7 when two or more do (drafter width up to 9)
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48495360);      1 decode arena v2: device=0 step_high_water_bytes=103965696 step_live_peak_bytes=103793152 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=47056896 step_live_peak_bytes=44709120 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=90394880 step_live_peak_bytes=88860416 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48512000);      1 decode arena v2: device=1 step_high_water_bytes=102143488 step_live_peak_bytes=100609024 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64098816 step_live_peak_bytes=64092160 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=6 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=17
+rc=0 end 2026-12-07T01:54:46-08:00

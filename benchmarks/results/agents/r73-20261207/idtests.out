@@ -1,0 +1,5 @@
+=== upload-stream 2026-12-06T22:57:51-08:00 DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1
+=== upload-stream rc=0 2026-12-06T22:58:06-08:00
+test attention::tests::cuda_upload_stream_matches_legacy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 357 filtered out; finished in 2.97s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s

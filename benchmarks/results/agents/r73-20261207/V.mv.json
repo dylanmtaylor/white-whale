@@ -1,0 +1,137 @@
+{
+ "label": "V",
+ "phases": {
+  "prime": {
+   "real_by_reason": {
+    "out_of_scope": 20732,
+    "no_sync": 13,
+    "new_step": 43,
+    "verify": 1118,
+    "moved": 47,
+    "prequery": 819
+   },
+   "served_share": 0.925,
+   "skipped": 0,
+   "real": 22772,
+   "max_over": [
+    0,
+    65011712
+   ],
+   "max_under": [
+    201326592,
+    218103808
+   ],
+   "max_cross_over": []
+  },
+  "coding": {
+   "real_by_reason": {
+    "out_of_scope": 9932,
+    "no_sync": 6,
+    "new_step": 201,
+    "verify": 6244,
+    "moved": 24,
+    "prequery": 1711
+   },
+   "served_share": 0.965,
+   "skipped": 0,
+   "real": 18118,
+   "max_over": [
+    0,
+    65011712
+   ],
+   "max_under": [
+    226492416,
+    291504128
+   ],
+   "max_cross_over": []
+  },
+  "c1": {
+   "real_by_reason": {
+    "out_of_scope": 108,
+    "new_step": 27,
+    "verify": 639,
+    "prequery": 485
+   },
+   "served_share": 0.959,
+   "skipped": 0,
+   "real": 1259,
+   "max_over": [
+    0,
+    65011712
+   ],
+   "max_under": [
+    226492416,
+    291504128
+   ],
+   "max_cross_over": []
+  },
+  "final25k": {
+   "real_by_reason": {
+    "out_of_scope": 1500,
+    "no_sync": 1,
+    "new_step": 70,
+    "verify": 1553,
+    "moved": 16,
+    "prequery": 1916
+   },
+   "served_share": 0.948,
+   "skipped": 0,
+   "real": 5056,
+   "max_over": [
+    0,
+    65011712
+   ],
+   "max_under": [
+    436207616,
+    291504128
+   ],
+   "max_cross_over": []
+  }
+ },
+ "final": {
+  "max_overestimate_bytes": [
+   0,
+   65011712
+  ],
+  "max_underestimate_bytes": [
+   436207616,
+   291504128
+  ],
+  "max_cross_step_overestimate_bytes": [],
+  "max_cross_step_underestimate_bytes": [
+   1430257664,
+   910163968
+  ],
+  "compared": 12911,
+  "compared_cross_step": 1749,
+  "resync_races": 0,
+  "invalidations": 2453,
+  "prequery_skipped_router_ready": 772,
+  "prequery_not_needed": 64912
+ },
+ "new_max_lines": [
+  "?: 2026-12-07T07:01:16.499528583Z meminfo cache: device=1 new max underestimate 136314880 bytes (estimate below the driver at a resync)",
+  "?: 2026-12-07T07:01:16.545556937Z meminfo cache: device=1 new max overestimate 65011712 bytes (estimate above the driver at a resync)",
+  "?: 2026-12-07T07:01:16.928733112Z meminfo cache: device=0 new max cross-step underestimate 39845888 bytes (estimate below the driver at a resync)",
+  "?: 2026-12-07T07:01:16.929815438Z meminfo cache: device=1 new max cross-step underestimate 31457280 bytes (estimate below the driver at a resync)",
+  "?: 2026-12-07T07:01:17.104554825Z meminfo cache: device=0 new max cross-step underestimate 165675008 bytes (estimate below the driver at a resync)",
+  "?: 2026-12-07T07:01:17.105420249Z meminfo cache: device=1 new max cross-step underestimate 117440512 bytes (estimate below the driver at a resync)",
+  "?: 2026-12-07T07:01:17.114089173Z meminfo cache: device=0 new max underestimate 79691776 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.771060101Z meminfo cache: device=1 new max cross-step underestimate 310378496 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.773425833Z meminfo cache: device=0 new max cross-step underestimate 257949696 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.783921396Z meminfo cache: device=0 new max underestimate 201326592 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.900305327Z meminfo cache: device=1 new max underestimate 218103808 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.994343584Z meminfo cache: device=0 new max cross-step underestimate 683671552 bytes (estimate below the driver at a resync)",
+  "after serving: 2026-12-07T07:04:54.994374124Z meminfo cache: device=1 new max cross-step underestimate 549453824 bytes (estimate below the driver at a resync)",
+  "after phase_prime: 2026-12-07T07:04:55.142432525Z meminfo cache: device=0 new max cross-step underestimate 1430257664 bytes (estimate below the driver at a resync)",
+  "after phase_prime: 2026-12-07T07:04:55.143539780Z meminfo cache: device=1 new max cross-step underestimate 910163968 bytes (estimate below the driver at a resync)",
+  "after phase_prime: 2026-12-07T07:08:32.963868517Z meminfo cache: device=1 new max underestimate 291504128 bytes (estimate below the driver at a resync)",
+  "after phase_prime: 2026-12-07T07:08:33.711102576Z meminfo cache: device=0 new max underestimate 226492416 bytes (estimate below the driver at a resync)",
+  "after phase_c1: 2026-12-07T07:09:25.542034961Z meminfo cache: device=0 new max underestimate 436207616 bytes (estimate below the driver at a resync)"
+ ],
+ "gate": {
+  "max_in_step_over_mib": 62.0,
+  "coding_share": 0.965,
+  "pass": true
+ }
+}

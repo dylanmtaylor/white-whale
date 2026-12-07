@@ -2407,6 +2407,49 @@ pub(crate) fn write_last_source(
     Ok(())
 }
 
+/// A small read-only kernel input of the grouped decode attention: today's
+/// legacy-stream upload into a fresh buffer, or (`DS4_UPLOAD_STREAM=attn`) a
+/// ring slot written on the copy stream that the legacy stream has already
+/// been made to wait for. Either way the same bytes; hold it until every
+/// consumer is enqueued (the slot's drop marks it reusable after them).
+enum Staged {
+    Legacy(Dev),
+    Stream(crate::upload_stream::Slot),
+}
+
+impl Staged {
+    fn as_ptr(&self) -> *const f32 {
+        match self {
+            Staged::Legacy(d) => d.as_ptr(),
+            Staged::Stream(s) => s.as_ptr(),
+        }
+    }
+}
+
+/// Every caller is on `forward_group`'s grouped decode path (`grouping`
+/// requires `!target_prefill`); the check here keeps prompt chunks on the
+/// legacy upload even if a future caller is not.
+fn stage_upload(rt: &mut Runtime, words: &[f32]) -> Result<Staged> {
+    if crate::upload_stream::attn() && !rt.target_prefill {
+        if let Some(slot) = crate::upload_stream::stage(rt.device, words)? {
+            return Ok(Staged::Stream(slot));
+        }
+    }
+    Ok(Staged::Legacy(rt.to_device(words)?))
+}
+
+/// Floats per row of a rotary angle table (`rotary_freqs`, ROPE / 2 pairs).
+#[cfg(test)]
+pub(crate) fn rotary_row_floats() -> usize {
+    size_of::<Freq>() / size_of::<f32>()
+}
+
+/// Bytes of one grouped sparse-attention descriptor.
+#[cfg(test)]
+pub(crate) fn fast_tok_bytes() -> usize {
+    size_of::<FastTok>()
+}
+
 pub fn forward_dev(
     rt: &mut Runtime,
     state: &mut AttentionState,
@@ -2590,7 +2633,7 @@ pub(crate) fn forward_group(
                 }
             }
         }
-        let freqs = rt.to_device(&host)?;
+        let freqs = stage_upload(rt, &host)?;
         cuda_ok(
             unsafe {
                 ds4_attn_transform(
@@ -2720,7 +2763,7 @@ pub(crate) fn forward_group(
                 .map(|c| f32::from_bits(u32::from_ne_bytes([c[0], c[1], c[2], c[3]])))
                 .collect()
         };
-        let tok_dev = rt.to_device(&words)?;
+        let tok_dev = stage_upload(rt, &words)?;
         let needed = unsafe { ds4_attn_sparse_group_bytes(cols as i32, toks.len() as i32) };
         let work = scratch(rt, needed)?;
         cuda_ok(
@@ -2754,7 +2797,7 @@ pub(crate) fn forward_group(
                 .iter()
                 .flat_map(|&v| [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)])
                 .collect();
-            let table = rt.to_device(&words)?;
+            let table = stage_upload(rt, &words)?;
             cuda_ok(
                 unsafe {
                     ds4_attn_window_rows(rt.device, table.as_ptr().cast(), (pairs.len() / 2) as i32)
@@ -6991,6 +7034,177 @@ mod tests {
             }
         }
         assert!(distinguished > 0);
+        Ok(())
+    }
+
+    /// `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the grouped
+    /// decode attention with its three uploads on the copy stream is
+    /// bit-identical to the legacy uploads, over two consecutive decode
+    /// steps (the second reads the first's KV/window writes), for layers 0
+    /// (plain), 2 (index + compressed) and 20, one and six spans, alternating
+    /// off/on four times. Negative control: with the copy stream held for
+    /// 2 ms and the legacy wait skipped, the rotation reads the poisoned ring
+    /// (NaN); with the wait it reads the angles. L1b: the router read-back on
+    /// the copy stream lands the same bytes as the legacy read.
+    /// Run with the production grouping flags:
+    /// `DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1`.
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK, both inference GPUs and the production grouping flags"]
+    fn cuda_upload_stream_matches_legacy() -> Result<()> {
+        use crate::upload_stream::{self, Mode};
+        unsafe extern "C" {
+            fn cudaDeviceSynchronize() -> i32;
+            fn cudaSetDevice(device: i32) -> i32;
+            fn ds_upload_test_skip_wait(on: i32);
+            fn ds_upload_test_poison(device: i32, byte: i32) -> i32;
+            fn ds_upload_test_hold(device: i32, ns: u64) -> i32;
+            fn ds_moe_router_start_up(
+                host: *mut *mut f32,
+                capacity: *mut usize,
+                ready: *mut *mut c_void,
+                logits: *const f32,
+                count: usize,
+                on_up: *mut i32,
+                use_up: i32,
+            ) -> i32;
+            fn ds_moe_router_wait(ready: *mut c_void) -> i32;
+            fn ds_moe_router_free(device: i32, host: *mut f32, ready: *mut c_void);
+        }
+        ensure!(
+            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask to both inference GPUs"
+        );
+        ensure!(
+            group_attn() && group_rot() && group_win() && fast_attention(),
+            "set DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1"
+        );
+        let mut rt = Runtime::open(std::path::Path::new(&std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        rt.verification = true;
+        upload_stream::enable([0, 1], Mode { attn: true, route: true })?;
+        ensure!(upload_stream::attn(), "upload ring setup failed");
+        let counters = || upload_stream::stats().unwrap_or_default();
+        fn values(rows: usize, seed: usize) -> Vec<f32> {
+            (0..rows * HIDDEN)
+                .map(|i| b16((((i * 13 + seed) % 257) as f32 - 129.) / 97.))
+                .collect()
+        }
+        const HISTORY: usize = 80; // past the scalar-kernel prefix (pos >= 64)
+        for layer in [0, 2, 20] {
+            rt.layer(layer)?;
+            for (sessions, rows) in [(1usize, 1usize), (6, 4)] {
+                // Histories, built once with the legacy uploads.
+                upload_stream::set_mode_for_test(Mode::default());
+                let mut bases = Vec::new();
+                for s in 0..sessions {
+                    let mut state = AttentionState::default();
+                    state.begin_prefill_with_limit(HISTORY, 640);
+                    let input = rt.to_device(&values(HISTORY, 11 + 7 * s))?;
+                    forward_dev(&mut rt, &mut state, layer, 0, &input, HISTORY)?;
+                    bases.push(state.host_snapshot()?);
+                }
+                let mut reference: Option<Vec<Vec<u32>>> = None;
+                for run in 0..4 {
+                    let on = run % 2 == 1;
+                    upload_stream::set_mode_for_test(if on { Mode { attn: true, route: true } } else { Mode::default() });
+                    let before = counters();
+                    let mut states = Vec::new();
+                    for b in &bases {
+                        let mut s = b.host_snapshot()?;
+                        s.begin_prefill_with_limit(HISTORY, 640);
+                        states.push(s);
+                    }
+                    let mut outputs = Vec::new();
+                    for step in 0..2 {
+                        let pos = HISTORY + step * rows;
+                        let mut all = Vec::new();
+                        for s in 0..sessions {
+                            all.extend(values(rows, 101 + 31 * s + 7 * step));
+                        }
+                        let input = rt.to_device(&all)?;
+                        let mut errors: Vec<Option<anyhow::Error>> = (0..sessions).map(|_| None).collect();
+                        let mut spans: Vec<Span<'_>> = states
+                            .iter_mut()
+                            .zip(errors.iter_mut())
+                            .map(|(state, error)| Span { state, pos, rows, error })
+                            .collect();
+                        let y = forward_group(&mut rt, layer, &input, &mut spans)?;
+                        drop(spans);
+                        ensure!(errors.iter().all(Option::is_none), "a span failed");
+                        outputs.push(rt.to_host(&y)?.iter().map(|v| v.to_bits()).collect::<Vec<u32>>());
+                    }
+                    let after = counters();
+                    let uploads = after.upload_stream_uploads - before.upload_stream_uploads;
+                    if on {
+                        // rotary + descriptors + window pairs, per step.
+                        ensure!(uploads == 6, "layer {layer}: {uploads} ring uploads in an on run (expected 6)");
+                        ensure!(after.upload_stream_fallbacks == before.upload_stream_fallbacks, "fallbacks");
+                    } else {
+                        ensure!(uploads == 0, "ring used with the flag off");
+                    }
+                    match &reference {
+                        None => reference = Some(outputs),
+                        Some(r) => ensure!(
+                            r == &outputs,
+                            "layer {layer}, {sessions} sessions: run {run} differs from run 0"
+                        ),
+                    }
+                }
+            }
+        }
+        // Negative control on device 0: rotate 4 rows of queries.
+        unsafe { cudaSetDevice(0) };
+        rt.device = 0;
+        let rows = 4;
+        let angles: Vec<f32> =
+            (0..rows).flat_map(|r| rotary_freqs(400_000 + r, true).into_iter().flatten()).collect();
+        let q0 = values((rows * HEADS * DIM).div_ceil(HIDDEN), 3)[..rows * HEADS * DIM].to_vec();
+        let rotate = |rt: &mut Runtime, freqs: *const f32| -> Result<Vec<f32>> {
+            let mut q = rt.to_device(&q0)?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_transform(0, q.as_mut_ptr(), ptr::null_mut(), freqs, HEADS as i32, DIM as i32, 0, 0, rows as i32)
+                },
+                "rotating test queries",
+            )?;
+            rt.to_host(&q)
+        };
+        let legacy = rt.to_device(&angles)?;
+        let expected = rotate(&mut rt, legacy.as_ptr())?;
+        upload_stream::set_mode_for_test(Mode { attn: true, route: true });
+        for skip in [true, false] {
+            ensure!(unsafe { ds_upload_test_poison(0, 0xff) } == 0, "poison");
+            unsafe { ds_upload_test_skip_wait(i32::from(skip)) };
+            ensure!(unsafe { ds_upload_test_hold(0, 2_000_000) } == 0, "hold");
+            let slot = upload_stream::stage(0, &angles)?.context("stage refused")?;
+            let got = rotate(&mut rt, slot.as_ptr())?;
+            drop(slot);
+            unsafe { ds_upload_test_skip_wait(0) };
+            ensure!(unsafe { cudaDeviceSynchronize() } == 0, "sync");
+            if skip {
+                ensure!(got.iter().any(|v| v.is_nan()), "negative control: the unwaited read saw the angles");
+            } else {
+                ensure!(
+                    got.iter().map(|v| v.to_bits()).eq(expected.iter().map(|v| v.to_bits())),
+                    "waited read differs from the legacy upload"
+                );
+            }
+        }
+        // L1b: the read-back lands the same bytes on either stream.
+        let logits: Vec<f32> = (0..6 * 384).map(|i| (i as f32 * 0.37).sin()).collect();
+        let dev = rt.to_device(&logits)?;
+        let (mut host, mut capacity, mut ready, mut on_up) = (ptr::null_mut(), 0usize, ptr::null_mut(), 0i32);
+        for use_up in [1, 0, 1] {
+            let rc = unsafe {
+                ds_moe_router_start_up(&mut host, &mut capacity, &mut ready, dev.as_ptr(), logits.len(), &mut on_up, use_up)
+            };
+            ensure!(rc == 0 && unsafe { ds_moe_router_wait(ready) } == 0, "router read");
+            ensure!(on_up == use_up, "read went to the wrong stream");
+            let got = unsafe { std::slice::from_raw_parts(host, logits.len()) };
+            ensure!(got.iter().map(|v| v.to_bits()).eq(logits.iter().map(|v| v.to_bits())), "router read bytes");
+            unsafe { std::ptr::write_bytes(host, 0, logits.len()) };
+        }
+        unsafe { ds_moe_router_free(0, host, ready) };
+        upload_stream::set_mode_for_test(Mode::default());
         Ok(())
     }
 }

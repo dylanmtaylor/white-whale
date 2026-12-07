@@ -1,0 +1,129 @@
+/tmp/r71-nsys/GX1C-c1.sqlite
+
+== step tail, 103 steps (us per step)
+   sub-phase                                                                   wall    dev0    dev1 both idle
+   T1 head + sampling (layer-39 finish end -> sample read-back end)           324.8   232.1   260.4      56.0
+   T2 host commit + drafter state update (-> drafter gather_embed)            166.8    34.6    92.0      61.0
+   T3 drafter forward, 3 MTP stages + drafter head (-> first markov_parts)   1624.5   961.4  1383.2     206.5
+   T4 drafter select + proposal read-back (-> last D2H end)                   191.4     0.0   173.1      18.2
+   T5 plan / begin_verify (-> next target gather_embed, device 0)              18.6     0.0     0.0      18.6
+   total                                                                     2326.1  1228.1  1908.8     360.2
+
+== tail kernels (us per step, kernel time) by sub-phase, device, name (>= 2 us)
+   T1 dev1 mx_project                            238.2
+   T1 dev0 mx_project                            229.6
+   T1 dev1 prepare                                10.4
+   T1 dev1 score_parts                             4.3
+   T2 dev1 mx_project                             41.7
+   T2 dev0 mx_project                             32.6
+   T2 dev1 normalize_rows                         30.3
+   T2 dev1 transform_heads                         7.5
+   T2 dev1 mx_sum                                  6.5
+   T2 dev1 prepare                                 2.7
+   T2 dev1 store                                   2.6
+   T3 dev1 mx_project                            553.4
+   T3 dev0 hop_poll_kernel                       536.2
+   T3 dev0 mx_project                            362.9
+   T3 dev1 project                               280.6
+   T3 dev1 attend                                154.3
+   T3 dev1 prepare                                97.4
+   T3 dev1 hop_poll_kernel                        57.6
+   T3 dev0 mx_sum                                 51.4
+   T3 dev1 stable_dot                             50.3
+   T3 dev1 mx_sum                                 39.5
+   T3 dev1 hop_push_kernel                        32.2
+   T3 dev1 normalize_rows                         26.3
+   T3 dev1 transform_heads                        21.1
+   T3 dev1 gather_embed                           20.0
+   T3 dev1 prepare_down                           11.4
+   T3 dev1 expand                                  7.4
+   T3 dev1 rotate_output                           7.0
+   T3 dev0 hop_signal_kernel                       6.3
+   T3 dev1 hop_interleave_split                    5.8
+   T3 dev1 shared_swiglu                           5.3
+   T3 dev0 prepare                                 4.6
+   T3 dev1 rotate_input                            4.4
+   T3 dev1 write_descriptors                       3.6
+   T3 dev1 finish                                  3.3
+   T3 dev1 interleave                              2.1
+   T4 dev1 markov_parts                          143.4
+   T4 dev1 finish_parts                           20.4
+   T4 dev1 confidence                              9.3
+
+== host API time in the tail (us per step) by sub-phase (>= 2 us)
+   T2 cudaLaunchKernel                       60.3
+   T2 cudaMemcpyPeerAsync                     9.4
+   T2 cudaMemcpyAsync                         5.4
+   T2 cudaEventSynchronize                    4.7
+   T2 cudaStreamWaitEvent                     4.2
+   T2 cudaMemcpy                              3.6
+   T2 cudaEventRecord                         3.1
+   T3 cudaMemcpy                            599.7
+   T3 cudaLaunchKernel                      476.3
+   T3 cudaEventSynchronize                  406.8
+   T3 cudaMemcpyAsync                        12.6
+   T3 cudaMemcpyPeerAsync                    11.0
+   T3 cudaMemGetInfo                          7.0
+   T3 cudaStreamWaitEvent                     6.1
+   T3 cudaEventRecord                         5.6
+   T4 cudaMemcpy                              8.2
+   T5 cudaEventSynchronize                    3.2
+   T5 cudaMemcpyAsync                         2.9
+   T5 cudaLaunchKernel                        2.8
+
+== both-idle gaps in the tail by (sub-phase, kernel before -> kernel after, copies in flight), us per step (>= 2 us)
+   T3 slot_table_set           -> slot_table_set           H2D:13271040,H2D:44544                          82.7 ( 0.2/step)
+   T3 mx_sum                   -> interleave               P2P:2327040                                     52.3 ( 1.0/step)
+   T3 mx_sum                   -> prepare                  D2H:4608                                        28.4 ( 2.9/step)
+   T1 mx_sum                   -> interleave               P2P:2585600                                     27.4 ( 0.5/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:40                                   15.3 ( 0.5/step)
+   T3 store                    -> gather_embed             H2D:36                                          14.4 ( 1.0/step)
+   T2 finish_parts             -> prepare                  D2H:40,P2P:614400                                8.7 ( 0.2/step)
+   T3 mx_sum                   -> slot_table_set                                                            7.7 ( 0.1/step)
+   T3 prepare                  -> prepare                  H2D:2304                                         6.4 ( 0.8/step)
+   T1 mx_sum                   -> interleave               P2P:2327040                                      6.2 ( 0.1/step)
+   T1 mx_sum                   -> interleave               P2P:2068480                                      4.9 ( 0.1/step)
+   T1 mx_sum                   -> interleave               P2P:1551360                                      4.4 ( 0.1/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:36                                    3.9 ( 0.1/step)
+   T3 prepare                  -> mx_project                                                                3.9 (12.5/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:24                                    3.6 ( 0.1/step)
+   T2 finish_parts             -> prepare                  D2D:491520,D2H:40,P2P:491520                     3.4 ( 0.1/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:32                                    3.4 ( 0.1/step)
+   T3 mx_project               -> mx_sum                                                                    2.8 (11.8/step)
+   T3 gather_embed             -> stable_dot               H2D:864                                          2.5 ( 1.0/step)
+   T1 mx_sum                   -> interleave               P2P:1809920                                      2.5 ( 0.1/step)
+   T4 markov_parts             -> finish_parts                                                              2.2 ( 8.9/step)
+   T2 finish_parts             -> prepare                  D2D:430080,D2H:40,P2P:430080                     2.1 ( 0.1/step)
+
+== collect poller span (owner legacy stream, after its rotate_output): 4156 layer passes
+   p10/p25/p50/p75/p90 [1.4, 1.5, 6.7, 37.2, 66.0] us, mean 22.7; < 5 us (flag already set: owner late) 48.3%
+   u = owner pass end - peer collect push end: p10/p25/p50/p75/p90 [-65.1, -36.3, -5.9, 23.9, 50.4] us; owner late in 44.2% of layers, by 33.8 us mean (0.597 ms per step)
+   per-layer max model, ms per step (layer end = max(owner, peer)):
+      d =  3 us: owner chain -d -0.051 | peer chain -d -0.065 | both -d -0.120 | move d owner->peer always +0.020, per-layer oracle -0.048
+      d =  5 us: owner chain -d -0.084 | peer chain -d -0.106 | both -d -0.200 | move d owner->peer always +0.041, per-layer oracle -0.075
+      d =  8 us: owner chain -d -0.130 | peer chain -d -0.166 | both -d -0.320 | move d owner->peer always +0.081, per-layer oracle -0.108
+      d = 10 us: owner chain -d -0.159 | peer chain -d -0.204 | both -d -0.400 | move d owner->peer always +0.114, per-layer oracle -0.126
+      d = 15 us: owner chain -d -0.226 | peer chain -d -0.291 | both -d -0.600 | move d owner->peer always +0.217, per-layer oracle -0.157
+      d = 25 us: owner chain -d -0.338 | peer chain -d -0.438 | both -d -1.000 | move d owner->peer always +0.494, per-layer oracle -0.168
+      d = 37 us: owner chain -d -0.436 | peer chain -d -0.575 | both -d -1.480 | move d owner->peer always +0.911, per-layer oracle -0.134
+
+== same-stream gaps on the MoE chain: mean gap and its host-gated part (launch API returned after the predecessor ended)
+   hop_signal_kernel            -> hop_poll_kernel               85.7/step  gap   7.8 us, host-gated   7.4 us  (0.671 / 0.634 ms per step)
+   build_decode_descriptors_fas -> rotate_input                  80.7/step  gap   7.3 us, host-gated   6.2 us  (0.588 / 0.497 ms per step)
+   hop_poll_kernel              -> build_decode_descriptors_fas  39.6/step  gap  12.4 us, host-gated  10.5 us  (0.492 / 0.417 ms per step)
+   route_topk_kernel            -> prepare                       40.0/step  gap   8.1 us, host-gated   0.5 us  (0.324 / 0.019 ms per step)
+   mx_sum                       -> hop_poll_kernel               88.9/step  gap   2.0 us, host-gated   1.6 us  (0.178 / 0.139 ms per step)
+   mx_sum                       -> prepare                       58.1/step  gap   2.5 us, host-gated   1.5 us  (0.143 / 0.087 ms per step)
+   hop_push_kernel              -> prepare                       88.9/step  gap   1.5 us, host-gated   0.5 us  (0.130 / 0.043 ms per step)
+   hop_push_kernel              -> hop_poll_kernel               38.0/step  gap   2.3 us, host-gated   1.9 us  (0.087 / 0.071 ms per step)
+   rotate_input                 -> project                       85.3/step  gap   0.3 us, host-gated   0.0 us  (0.028 / 0.002 ms per step)
+   mx_sum                       -> build_decode_descriptors_fas  39.5/step  gap   0.6 us, host-gated   0.3 us  (0.023 / 0.012 ms per step)
+   prepare_down                 -> project                       85.3/step  gap   0.3 us, host-gated   0.0 us  (0.023 / 0.000 ms per step)
+   hop_poll_kernel              -> prepare                       87.9/step  gap   0.3 us, host-gated   0.0 us  (0.023 / 0.001 ms per step)
+   transform_heads              -> prepare                       52.0/step  gap   0.3 us, host-gated   0.0 us  (0.013 / 0.000 ms per step)
+   shared_swiglu                -> prepare                       43.3/step  gap   0.3 us, host-gated   0.0 us  (0.011 / 0.000 ms per step)
+   rotate_output                -> hop_poll_kernel               40.0/step  gap   0.3 us, host-gated   0.0 us  (0.010 / 0.000 ms per step)
+   scatter_peer                 -> finish                        40.3/step  gap   0.3 us, host-gated   0.0 us  (0.010 / 0.000 ms per step)
+   hop_poll_kernel              -> scatter_peer                  40.0/step  gap   0.3 us, host-gated   0.0 us  (0.010 / 0.000 ms per step)
+   hop_interleave_split         -> prepare                       40.0/step  gap   0.2 us, host-gated   0.0 us  (0.010 / 0.000 ms per step)
+   expand_prepare               -> prepare                       33.0/step  gap   0.3 us, host-gated   0.0 us  (0.009 / 0.001 ms per step)
