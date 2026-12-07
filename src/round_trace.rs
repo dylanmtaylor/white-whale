@@ -53,15 +53,18 @@ pub(super) struct Round<'a> {
 
 /// The trace line. The first three fields keep the pre-2026-12-07 layout
 /// (`kept`, `accepted`, `scores`), so older parsers still read it; lookup and
-/// target rounds print `scores=[]`.
+/// target rounds print `scores=[]`. With `DS4_CONFIDENCE_POLICY[_SOLO]` set,
+/// ` policy=SOLO/MULTI` (replay notation) follows `committed`; without it the
+/// line is unchanged.
 pub(super) fn line(
     kept: usize,
     accepted: usize,
     scores: Option<&[f32]>,
     info: &StepInfo,
     round: &Round<'_>,
+    policy: Option<&str>,
 ) -> String {
-    format!(
+    let mut text = format!(
         "draft-confidence kept={kept} accepted={accepted} scores={:?} session={} step={} round={} source={} width={} sessions={} solo={} pos={} prompt={} committed={:?}",
         scores.unwrap_or(&[]),
         round.session,
@@ -74,7 +77,12 @@ pub(super) fn line(
         round.pos,
         round.prompt,
         round.committed,
-    )
+    );
+    if let Some(policy) = policy {
+        text.push_str(" policy=");
+        text.push_str(policy);
+    }
+    text
 }
 
 #[cfg(test)]
@@ -98,7 +106,7 @@ mod tests {
             committed: &[11, 12, 13],
         };
         let scores = [0.9_f32, 0.75, 0.125, 0.5, 0.3, 0.2, 0.1];
-        let text = line(7, 2, Some(&scores), &info, &round);
+        let text = line(7, 2, Some(&scores), &info, &round, None);
         assert_eq!(
             text,
             "draft-confidence kept=7 accepted=2 scores=[0.9, 0.75, 0.125, 0.5, 0.3, 0.2, 0.1] session=3 step=41 round=17 source=learned width=7 sessions=6 solo=0 pos=404200 prompt=404151 committed=[11, 12, 13]"
@@ -119,8 +127,30 @@ mod tests {
             ..info
         };
         assert_eq!(
-            line(48, 39, None, &info, &lookup),
+            line(48, 39, None, &info, &lookup, None),
             "draft-confidence kept=48 accepted=39 scores=[] session=3 step=41 round=17 source=lookup width=7 sessions=1 solo=1 pos=404200 prompt=404151 committed=[11, 12, 13]"
+        );
+    }
+
+    #[test]
+    fn policy_name_follows_committed() {
+        let info = StepInfo {
+            step: 2,
+            sessions: 1,
+            width: 2,
+            solo: true,
+        };
+        let round = Round {
+            session: 1,
+            round: 0,
+            source: "learned",
+            pos: 10,
+            prompt: 8,
+            committed: &[5],
+        };
+        assert_eq!(
+            line(1, 0, Some(&[0.6, 0.3]), &info, &round, Some("survival:0.25/fixed:0.5")),
+            "draft-confidence kept=1 accepted=0 scores=[0.6, 0.3] session=1 step=2 round=0 source=learned width=2 sessions=1 solo=1 pos=10 prompt=8 committed=[5] policy=survival:0.25/fixed:0.5"
         );
     }
 
