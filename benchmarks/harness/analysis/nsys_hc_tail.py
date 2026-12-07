@@ -21,7 +21,7 @@ out = collections.defaultdict(list)
 for d in devs:
     L = [k for k in ks if k[2] == d]
     for i, k in enumerate(L):
-        if k[3] != 'expand_prepare': continue
+        if k[3] not in ('expand_prepare', 'expand_prepare_v2'): continue
         seq = L[i + 1:i + 5]
         names = [x[3] for x in seq]
         if names[:3] != ['stable_dot', 'mx_sum', 'mix_update']: out['other'].append(names); continue

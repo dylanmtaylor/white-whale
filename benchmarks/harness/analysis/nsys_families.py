@@ -26,7 +26,7 @@ FAMILIES = [  # (family, regex on short kernel name); first match wins
     ("attention: fast_* core", r"^fast_"),
     ("attention: flash/sparse MLA", r"^(flash_|attend$|sparse|.*mla)"),
     ("attention: q/kv prep, gathers, compressor", r"^(gather|window_rows|normalize_rows|rot_cast_q|cast_rot_out|transform_heads|pool_pair_rows|pack_compressor|store)$"),
-    ("residual / hyper-connections", r"^(expand|expand_prepare|hc_proj_parts|hc_proj_sum|mix_update|broadcast|capture_features|gather_embed|prepare|add_in_place)$"),
+    ("residual / hyper-connections", r"^(expand|expand_prepare|expand_prepare_v2|prepare_v2|hc_proj_parts|hc_proj_sum|mix_update|broadcast|capture_features|gather_embed|prepare|add_in_place)$"),
     ("head / sampling / drafter", r"^(head_gemv|pack_head|finish_parts.*|markov_parts.*|score_parts|confidence)$"),
     ("engram", r"^apply$"),
     ("cub / sort / memset", r"(cub|Radix|Sort|memset|Memset|DeviceScan|Reduce)"),

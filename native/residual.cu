@@ -1,5 +1,6 @@
 // Four-stream manifold hyper-connections. Each token keeps its previous
 // pre-weights until its branch input has been collapsed.
+#include <cstdlib>
 #include <cstring>
 #include "stream.cuh"
 #include <cuda_bf16.h>
@@ -93,15 +94,26 @@ __device__ __forceinline__ float ldh(const __nv_bfloat16 *p) { return __bfloat16
 __device__ __forceinline__ void sth(float *p, float v) { *p = v; }
 __device__ __forceinline__ void sth(__nv_bfloat16 *p, float v) { *p = __float2bfloat16_rn(v); }
 
-template <bool UpdateMix, bool ParallelRms, typename H = float>
-__global__ void prepare(const H *h, float *mix, const float *projection,
-                        const float *scale, const float *base,
-                        const float *norm, float *out, float *remote) {
+// `V2` (`DS4_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// the norm weights of the final loop are loaded into registers up front, so
+// the 20 load -> store iterations of the output loop no longer wait one full
+// load latency each (a store to `out`/`remote` may alias the next `norm`
+// load unless the pointers are restrict). Same arithmetic in the same order.
+template <bool UpdateMix, bool ParallelRms, bool V2, typename H>
+__device__ __forceinline__ void prepare_body(const H *h, float *mix, const float *projection,
+                                             const float *scale, const float *base,
+                                             const float *norm, float *out, float *remote) {
   const int t = blockIdx.x;
   const int tid = threadIdx.x;
   h += t * channels * width;
   mix += t * controls;
   out += t * width;
+  float weight[V2 ? width / threads : 1];
+  if constexpr (V2) {
+#pragma unroll
+    for (int j = 0; j < width / threads; ++j)
+      weight[j] = norm[tid + j * threads];
+  }
   __shared__ float squares[ParallelRms ? 1 : width];
   __shared__ float warp_h[threads / 32], warp_collapsed[threads / 32];
   __shared__ float h_inv, collapsed_inv;
@@ -177,7 +189,7 @@ __global__ void prepare(const H *h, float *mix, const float *projection,
 #pragma unroll
   for (int j = 0; j < width / threads; ++j) {
     int d = tid + j * threads;
-    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), V2 ? weight[j] : norm[d]));
     out[d] = v;
     // `DS4_HOP_FUSION_STAGING=direct`: the same value, once, with a plain
     // store into the peer's staging landing (row t); null: no remote store.
@@ -186,14 +198,42 @@ __global__ void prepare(const H *h, float *mix, const float *projection,
   }
 }
 
+template <bool UpdateMix, bool ParallelRms, typename H = float>
+__global__ void prepare(const H *h, float *mix, const float *projection,
+                        const float *scale, const float *base,
+                        const float *norm, float *out, float *remote) {
+  prepare_body<UpdateMix, ParallelRms, false>(h, mix, projection, scale, base, norm, out, remote);
+}
+
+// Every caller passes disjoint buffers: h (streams), mix (this row's
+// controls, read then rewritten only through `mix`), projection (a fresh
+// buffer), scale/base/norm (weights), out (a fresh buffer), remote (the peer
+// device's staging landing). See the aliasing table in the v2 doc.
+template <bool UpdateMix, bool ParallelRms, typename H = float>
+__global__ void __launch_bounds__(threads)
+prepare_v2(const H *__restrict__ h, float *__restrict__ mix, const float *__restrict__ projection,
+           const float *__restrict__ scale, const float *__restrict__ base,
+           const float *__restrict__ norm, float *__restrict__ out, float *__restrict__ remote) {
+  prepare_body<UpdateMix, ParallelRms, true>(h, mix, projection, scale, base, norm, out, remote);
+}
+
 // Fused residual expand of one branch and the prepare of the next. The new
 // streams are computed in registers and written once; the collapsed input,
 // the energies and the normalized output follow in prepare's exact order.
 // The next branch's mix update needs the hyper-connection projection of the
 // new streams (a GEMM between the two kernels), so it runs in mix_update.
-template <bool ParallelRms, typename H = float, typename Y = float>
-__global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *norm,
-                               float *out, float *h_inv_out, float *remote) {
+//
+// `V2` (`DS4_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// every global input of the row (x, the four old streams, the norm weights)
+// is loaded into registers before the first store. In v1 each iteration's
+// stores to `h` may alias the next iteration's `x` load (no restrict), so
+// the 20 iterations each wait one full load latency, and the same holds for
+// `norm` against the `out`/`remote` stores of the output loop. Values,
+// operations and their order are unchanged; only the load schedule moves.
+template <bool ParallelRms, bool V2, typename H, typename Y>
+__device__ __forceinline__ void expand_prepare_body(H *h, const Y *x, const float *mix,
+                                                    const float *norm, float *out,
+                                                    float *h_inv_out, float *remote) {
   const int t = blockIdx.x;
   const int tid = threadIdx.x;
   h += t * channels * width;
@@ -204,6 +244,21 @@ __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *
   __shared__ float squares[ParallelRms ? 1 : width];
   __shared__ float warp_h[threads / 32], warp_collapsed[threads / 32];
   __shared__ float h_inv, collapsed_inv;
+  constexpr int n = V2 ? width / threads : 1;
+  float early_y[n], early_old[channels][n], weight[n];
+  if constexpr (V2) {
+#pragma unroll
+    for (int j = 0; j < width / threads; ++j) {
+      const int d = tid + j * threads;
+      early_y[j] = ldh(&x[d]);
+#pragma unroll
+      for (int c = 0; c < channels; ++c)
+        early_old[c][j] = ldh(&h[c * width + d]);
+    }
+#pragma unroll
+    for (int j = 0; j < width / threads; ++j)
+      weight[j] = norm[tid + j * threads];
+  }
   if (tid < controls)
     m[tid] = mix[tid];
   __syncthreads();
@@ -211,11 +266,19 @@ __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *
 #pragma unroll
   for (int j = 0; j < width / threads; ++j) {
     const int d = tid + j * threads;
-    const float y = ldh(&x[d]);
+    float y;
     float old[channels];
+    if constexpr (V2) {
+      y = early_y[j];
 #pragma unroll
-    for (int c = 0; c < channels; ++c)
-      old[c] = ldh(&h[c * width + d]);
+      for (int c = 0; c < channels; ++c)
+        old[c] = early_old[c][j];
+    } else {
+      y = ldh(&x[d]);
+#pragma unroll
+      for (int c = 0; c < channels; ++c)
+        old[c] = ldh(&h[c * width + d]);
+    }
 #pragma unroll
     for (int c = 0; c < channels; ++c) {
       float sum = 0.f;
@@ -291,13 +354,32 @@ __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *
 #pragma unroll
   for (int j = 0; j < width / threads; ++j) {
     const int d = tid + j * threads;
-    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), norm[d]));
+    const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), V2 ? weight[j] : norm[d]));
     out[d] = v;
     // `DS4_HOP_FUSION_STAGING=direct`: the final FFN input, also stored once
     // (plain store) into the peer's staging landing; null: no remote store.
     if (remote)
       remote[size_t(t) * width + d] = v;
   }
+}
+
+template <bool ParallelRms, typename H = float, typename Y = float>
+__global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *norm,
+                               float *out, float *h_inv_out, float *remote) {
+  expand_prepare_body<ParallelRms, false>(h, x, mix, norm, out, h_inv_out, remote);
+}
+
+// Every caller passes disjoint buffers: h (the streams, read and rewritten
+// in place only through `h`, each element by the thread that read it), x
+// (the branch output), mix (read only), norm (weights), out and h_inv_out
+// (fresh buffers), remote (the peer device's staging landing). See the
+// aliasing table in the v2 doc.
+template <bool ParallelRms, typename H = float, typename Y = float>
+__global__ void __launch_bounds__(threads)
+expand_prepare_v2(H *__restrict__ h, const Y *__restrict__ x, const float *__restrict__ mix,
+                  const float *__restrict__ norm, float *__restrict__ out,
+                  float *__restrict__ h_inv_out, float *__restrict__ remote) {
+  expand_prepare_body<ParallelRms, true>(h, x, mix, norm, out, h_inv_out, remote);
 }
 
 // The deferred mix update of expand_prepare, once the projection exists.
@@ -376,19 +458,112 @@ __global__ void broadcast(const float *embedding, H *h) {
 }
 } // namespace
 
+// ---- `DS4_EXPAND_PREPARE_V2` (default off): kernel selection ----
+// "1" selects the load-hoisted kernels (expand_prepare_v2, prepare_v2) for
+// every fused expand/prepare and every branch prepare; unset or anything else
+// keeps v1. Read once per process. The selection functions below are the only
+// place the launches pick a kernel, so the CPU tests exercise the real table.
+extern "C" int ds_hc_v2_parse(const char *value) {
+  return value && value[0] == '1' && value[1] == '\0';
+}
+
+extern "C" int ds_hc_expand_prepare_v2_enabled() {
+  static const int on = ds_hc_v2_parse(std::getenv("DS4_EXPAND_PREPARE_V2"));
+  return on;
+}
+
+namespace {
+template <typename H, typename Y>
+using ExpandPrepareFn = void (*)(H *, const Y *, const float *, const float *, float *, float *, float *);
+template <typename H>
+using PrepareFn = void (*)(const H *, float *, const float *, const float *, const float *,
+                           const float *, float *, float *);
+
+template <typename H, typename Y>
+ExpandPrepareFn<H, Y> expand_prepare_kernel(bool v2, bool parallel_rms) {
+  if (v2)
+    return parallel_rms ? expand_prepare_v2<true, H, Y> : expand_prepare_v2<false, H, Y>;
+  return parallel_rms ? expand_prepare<true, H, Y> : expand_prepare<false, H, Y>;
+}
+
+template <typename H>
+PrepareFn<H> prepare_kernel(bool v2, bool parallel_rms) {
+  if (v2)
+    return parallel_rms ? prepare_v2<true, true, H> : prepare_v2<true, false, H>;
+  return parallel_rms ? prepare<true, true, H> : prepare<true, false, H>;
+}
+
+// One fused launch over `rows` rows starting at the given row pointers.
+template <typename H, typename Y>
+cudaError_t launch_expand_prepare(bool v2, bool parallel_rms, int rows, H *h, const Y *x,
+                                  const float *mix, const float *norm, float *out, float *h_inv,
+                                  float *remote) {
+  expand_prepare_kernel<H, Y>(v2, parallel_rms)<<<rows, threads, 0, ds_stream()>>>(
+      h, x, mix, norm, out, h_inv, remote);
+  return cudaGetLastError();
+}
+} // namespace
+
+// The kernel a launch with these arguments selects (CPU dispatch tests).
+// h16/y16: BF16 streams / BF16 branch output (y16 requires h16).
+extern "C" const void *ds_hc_expand_prepare_kernel(int v2, int parallel_rms, int h16, int y16) {
+  if (!h16)
+    return y16 ? nullptr : reinterpret_cast<const void *>(expand_prepare_kernel<float, float>(v2, parallel_rms));
+  if (y16)
+    return reinterpret_cast<const void *>(expand_prepare_kernel<__nv_bfloat16, __nv_bfloat16>(v2, parallel_rms));
+  return reinterpret_cast<const void *>(expand_prepare_kernel<__nv_bfloat16, float>(v2, parallel_rms));
+}
+
+extern "C" const void *ds_hc_prepare_kernel(int v2, int parallel_rms, int h16) {
+  return h16 ? reinterpret_cast<const void *>(prepare_kernel<__nv_bfloat16>(v2, parallel_rms))
+             : reinterpret_cast<const void *>(prepare_kernel<float>(v2, parallel_rms));
+}
+
+// Explicit-variant entries (the GPU identity test runs v1 and v2 side by
+// side; the production entries call them with the process flag).
+extern "C" int ds_hc_expand_prepare_variant(int device, void *h, const void *x, const float *mix,
+                                            const float *norm, float *out, float *h_inv, int batch,
+                                            int parallel_rms, int h16, int y16, float *remote,
+                                            int v2) {
+  if (auto status = cudaSetDevice(device); status != cudaSuccess)
+    return status;
+  if (!h16) {
+    if (y16)
+      return cudaErrorInvalidValue;
+    return launch_expand_prepare(v2, parallel_rms, batch, static_cast<float *>(h),
+                                 static_cast<const float *>(x), mix, norm, out, h_inv, remote);
+  }
+  auto *hb = static_cast<__nv_bfloat16 *>(h);
+  if (y16)
+    return launch_expand_prepare(v2, parallel_rms, batch, hb, static_cast<const __nv_bfloat16 *>(x),
+                                 mix, norm, out, h_inv, remote);
+  return launch_expand_prepare(v2, parallel_rms, batch, hb, static_cast<const float *>(x), mix, norm,
+                               out, h_inv, remote);
+}
+
+extern "C" int ds_hc_prepare_variant(int device, const void *h, float *mix, const float *projection,
+                                     const float *scale, const float *base, const float *norm,
+                                     float *out, int batch, int parallel_rms, int h16, float *remote,
+                                     int v2) {
+  if (auto status = cudaSetDevice(device); status != cudaSuccess)
+    return status;
+  if (h16)
+    prepare_kernel<__nv_bfloat16>(v2, parallel_rms)<<<batch, threads, 0, ds_stream()>>>(
+        static_cast<const __nv_bfloat16 *>(h), mix, projection, scale, base, norm, out, remote);
+  else
+    prepare_kernel<float>(v2, parallel_rms)<<<batch, threads, 0, ds_stream()>>>(
+        static_cast<const float *>(h), mix, projection, scale, base, norm, out, remote);
+  return cudaGetLastError();
+}
+
 // `remote` (null: none): the peer staging landing's x region; the kernel
 // stores each output element there too (`DS4_HOP_FUSION_STAGING=direct`).
 extern "C" int ds_hc_prepare_to(int device, const float *h, float *mix, const float *projection,
                                 const float *scale, const float *base,
                                 const float *norm, float *out, int batch, int parallel_rms,
                                 float *remote) {
-  if (auto status = cudaSetDevice(device); status != cudaSuccess)
-    return status;
-  if (parallel_rms)
-    prepare<true, true><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out, remote);
-  else
-    prepare<true, false><<<batch, threads, 0, ds_stream()>>>(h, mix, projection, scale, base, norm, out, remote);
-  return cudaGetLastError();
+  return ds_hc_prepare_variant(device, h, mix, projection, scale, base, norm, out, batch,
+                               parallel_rms, 0, remote, ds_hc_expand_prepare_v2_enabled());
 }
 
 extern "C" int ds_hc_prepare(int device, const float *h, float *mix, const float *projection,
@@ -459,13 +634,8 @@ extern "C" int ds_hc_gather_embed(int device, const void *table, const unsigned 
 extern "C" int ds_hc_expand_prepare_to(int device, float *h, const float *x, const float *mix,
                                        const float *norm, float *out, float *h_inv, int batch,
                                        int parallel_rms, float *remote) {
-  if (auto status = cudaSetDevice(device); status != cudaSuccess)
-    return status;
-  if (parallel_rms)
-    expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv, remote);
-  else
-    expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(h, x, mix, norm, out, h_inv, remote);
-  return cudaGetLastError();
+  return ds_hc_expand_prepare_variant(device, h, x, mix, norm, out, h_inv, batch, parallel_rms, 0, 0,
+                                      remote, ds_hc_expand_prepare_v2_enabled());
 }
 
 extern "C" int ds_hc_expand_prepare(int device, float *h, const float *x, const float *mix,
@@ -656,11 +826,8 @@ extern "C" int ds_hc_proj_b(int device, const void *h, const float *w, float *pa
 extern "C" int ds_hc_prepare_b_to(int device, const void *h, float *mix, const float *projection,
                                   const float *scale, const float *base, const float *norm, float *out,
                                   int batch, int parallel_rms, float *remote) {
-  if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
-  auto *hb = static_cast<const __nv_bfloat16 *>(h);
-  if (parallel_rms) prepare<true, true><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out, remote);
-  else prepare<true, false><<<batch, threads, 0, ds_stream()>>>(hb, mix, projection, scale, base, norm, out, remote);
-  return cudaGetLastError();
+  return ds_hc_prepare_variant(device, h, mix, projection, scale, base, norm, out, batch, parallel_rms,
+                               1, remote, ds_hc_expand_prepare_v2_enabled());
 }
 extern "C" int ds_hc_prepare_b(int device, const void *h, float *mix, const float *projection,
                                const float *scale, const float *base, const float *norm, float *out,
@@ -678,12 +845,11 @@ extern "C" int ds_hc_expand_prepare_b_to(int device, void *h, const float *x, co
                                          int parallel_rms, int y16, float *remote) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
   auto *hb = static_cast<__nv_bfloat16 *>(h);
+  const bool v2 = ds_hc_expand_prepare_v2_enabled();
   if (y16) {
     if (int rc = ds_moe_deferred_flush(device)) return rc;
     auto *xb = reinterpret_cast<const __nv_bfloat16 *>(x);
-    if (parallel_rms) expand_prepare<true, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv, remote);
-    else expand_prepare<false, __nv_bfloat16, __nv_bfloat16><<<batch, threads, 0, ds_stream()>>>(hb, xb, mix, norm, out, h_inv, remote);
-    return cudaGetLastError();
+    return launch_expand_prepare(v2, parallel_rms, batch, hb, xb, mix, norm, out, h_inv, remote);
   }
   int ns = 0, per = 0;
   if (ds_moe_deferred_take(device, x, &ns, &per)) {
@@ -696,15 +862,14 @@ extern "C" int ds_hc_expand_prepare_b_to(int device, void *h, const float *x, co
       auto *hs = hb + size_t(a) * channels * width;
       const float *xs = x + size_t(a) * width, *ms = mix + size_t(a) * controls;
       float *os = out + size_t(a) * width, *is = h_inv + a;
-      if (parallel_rms) expand_prepare<true><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is, remote ? remote + size_t(a) * width : nullptr);
-      else expand_prepare<false><<<b - a, threads, 0, ds_stream()>>>(hs, xs, ms, norm, os, is, remote ? remote + size_t(a) * width : nullptr);
-      if (auto status = cudaGetLastError(); status != cudaSuccess) return status;
+      if (auto status = launch_expand_prepare(v2, parallel_rms, b - a, hs, xs, ms, norm, os, is,
+                                              remote ? remote + size_t(a) * width : nullptr);
+          status != cudaSuccess)
+        return status;
     }
     return cudaGetLastError();
   }
-  if (parallel_rms) expand_prepare<true><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv, remote);
-  else expand_prepare<false><<<batch, threads, 0, ds_stream()>>>(hb, x, mix, norm, out, h_inv, remote);
-  return cudaGetLastError();
+  return launch_expand_prepare(v2, parallel_rms, batch, hb, x, mix, norm, out, h_inv, remote);
 }
 extern "C" int ds_hc_expand_prepare_b(int device, void *h, const float *x, const float *mix,
                                       const float *norm, float *out, float *h_inv, int batch,
