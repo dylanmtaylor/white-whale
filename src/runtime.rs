@@ -32,6 +32,18 @@ extern "C" {
         seed: u64,
         wrong_tie: i32,
     ) -> i32;
+    fn ds4_split_select_batch(
+        state: *mut c_void,
+        home_logits: *const f32,
+        peer_logits: *const f32,
+        sessions: i32,
+        src_row: *const i32,
+        rows: *const i32,
+        temperature: *const f32,
+        seed: *const u64,
+        ids: *mut f32,
+        wrong_tie: i32,
+    ) -> i32;
     fn ds4_split_gather(
         state: *mut c_void,
         home_logits: *const f32,
@@ -250,6 +262,9 @@ fn dev_upload_f32(device: c_int, dst: *mut f32, src: *const f32, len: usize) -> 
 }
 /// Rows one split selection handles (`sample`'s bound).
 const SPLIT_MAX_ROWS: usize = 512;
+/// Sessions one batched split selection handles (`SPLIT_MAX_SESSIONS`,
+/// `native/sample.cu`: the per-session table is a kernel parameter).
+pub(crate) const SPLIT_MAX_SESSIONS: usize = 64;
 
 /// A step's target logits (see `Runtime::head_logits`).
 pub(crate) enum Logits {
@@ -257,6 +272,27 @@ pub(crate) enum Logits {
     Full(Dev),
     /// Rows [row, row + rows) of tensor-parallel halves kept where computed.
     Split { halves: std::rc::Rc<SplitHalves>, row: usize, rows: usize },
+    /// The session's token ids, already selected from its `Split` rows by
+    /// the step's batched selection (`Runtime::select_split_batch`).
+    Selected(Vec<u32>),
+}
+
+impl Logits {
+    /// The halves and row range of split logits.
+    pub(crate) fn split_rows(&self) -> Option<(&std::rc::Rc<SplitHalves>, usize, usize)> {
+        match self {
+            Logits::Split { halves, row, rows } => Some((halves, *row, *rows)),
+            _ => None,
+        }
+    }
+}
+
+/// One session's share of a batched split selection.
+pub(crate) struct SplitRequest<'a> {
+    pub(crate) logits: &'a Logits,
+    pub(crate) rows: usize,
+    pub(crate) temperature: f32,
+    pub(crate) seed: u64,
 }
 
 /// The vocabulary head's halves: ids [0, half) on the owner (`home`), ids
@@ -2480,6 +2516,7 @@ impl Runtime {
                 ensure!(row + rows <= *count, "invalid split logits slice");
                 Ok(Logits::Split { halves: halves.clone(), row: first + row, rows })
             }
+            Logits::Selected(_) => anyhow::bail!("selected token ids cannot be sliced"),
         }
     }
 
@@ -2498,6 +2535,10 @@ impl Runtime {
         let (halves, row, count) = match logits {
             Logits::Full(all) => return self.sample(all, rows, temperature, seed),
             Logits::Split { halves, row, rows } => (halves.clone(), *row, *rows),
+            Logits::Selected(ids) => {
+                ensure!(ids.len() == rows, "selected ids for {} rows, {rows} requested", ids.len());
+                return Ok(ids.clone());
+            }
         };
         ensure!(
             rows == count
@@ -2511,7 +2552,10 @@ impl Runtime {
         let path = split_argmax::path(split_argmax::mode(), temperature);
         let state = self.split_state(halves.peer.device(), half)?;
         let (home, peer) = unsafe { (halves.home.as_ptr().add(row * half), halves.peer.as_ptr().add(row * half)) };
-        split_argmax::count_select(path);
+        match path {
+            split_argmax::Path::Split => split_argmax::count_batch(1),
+            split_argmax::Path::Gather => split_argmax::count_select(path),
+        }
         match path {
             split_argmax::Path::Gather => {
                 let mut landing = self.pooled_buffer(rows * half)?;
@@ -2533,6 +2577,79 @@ impl Runtime {
                 self.token_ids(&ids)
             }
         }
+    }
+
+    /// One split selection for several sessions' rows of the same head
+    /// pass (`ds4_split_select_batch`): one `start`, one peer `score_rows`
+    /// over every row of every session, one candidate copy, one `landed`,
+    /// one owner `score_rows` and one `finish_split`, then today's id
+    /// read-back once for all rows (a synchronous D2H on the owner's legacy
+    /// stream; no other host wait). Each session keeps its own temperature
+    /// (greedy or Gumbel-max per row) and seed, and its Gumbel key's row is
+    /// the row within the session, so every id equals the per-session
+    /// `sample_logits`. Callers pass only `Path::Split` sessions sharing one
+    /// `SplitHalves` on this runtime's device; at most `SPLIT_MAX_SESSIONS`.
+    pub(crate) fn select_split_batch(&mut self, requests: &[SplitRequest<'_>]) -> Result<Vec<Result<Vec<u32>>>> {
+        let first = requests.first().context("empty split selection batch")?;
+        let (halves, _, _) = first.logits.split_rows().context("batched selection of unsplit logits")?;
+        let halves = halves.clone();
+        let half = halves.half;
+        ensure!(
+            requests.len() <= SPLIT_MAX_SESSIONS
+                && halves.home.device() == self.device
+                && halves.peer.len() == halves.home.len(),
+            "invalid split selection batch"
+        );
+        let (mut src, mut rows, mut temperature, mut seed) = (vec![], vec![], vec![], vec![]);
+        for r in requests {
+            let (h, row, count) = r.logits.split_rows().context("batched selection of unsplit logits")?;
+            ensure!(
+                std::rc::Rc::ptr_eq(h, &halves)
+                    && r.rows == count
+                    && r.rows > 0
+                    && (row + count) * half <= halves.home.len()
+                    && split_argmax::path(split_argmax::mode(), r.temperature) == split_argmax::Path::Split,
+                "invalid split selection batch member"
+            );
+            src.push(i32::try_from(row)?);
+            rows.push(i32::try_from(count)?);
+            temperature.push(r.temperature);
+            seed.push(r.seed);
+        }
+        let total = rows.iter().map(|&r| r as usize).sum::<usize>();
+        ensure!(total <= SPLIT_MAX_ROWS, "split selection batch of {total} rows");
+        let state = self.split_state(halves.peer.device(), half)?;
+        let mut ids = self.buffer(total)?;
+        let e = unsafe {
+            ds4_split_select_batch(
+                state,
+                halves.home.as_ptr(),
+                halves.peer.as_ptr(),
+                requests.len() as i32,
+                src.as_ptr(),
+                rows.as_ptr(),
+                temperature.as_ptr(),
+                seed.as_ptr(),
+                ids.as_mut_ptr(),
+                0,
+            )
+        };
+        checked(unsafe { ds_set_device(self.device) })?;
+        ensure!(e == 0, "CUDA batched split selection failed ({e})");
+        split_argmax::count_batch(requests.len());
+        // `token_ids`' read-back once for every row; the id check per
+        // session, so a non-finite row fails only its own session (as the
+        // per-session selection did).
+        let all = self.to_host(&ids)?;
+        let mut at = 0;
+        Ok(rows
+            .iter()
+            .map(|&n| {
+                let n = n as usize;
+                at += n;
+                crate::draft::confidence::ids_from_host(&all[at - n..at])
+            })
+            .collect())
     }
 
     /// The persistent split-selection state of this owner (created once:
@@ -5571,7 +5688,9 @@ mod tests {
     /// rows' bytes. Negative control: the merge with the larger id on ties
     /// (`wrong_tie`) must differ on the cross-half tie rows. Runs on
     /// `DS4_TEST_DEVICE` (owner) and `DS4_TEST_PEER` (default: the owner
-    /// again; set it to the second GPU for the P2P copy).
+    /// again; set it to the second GPU for the P2P copy). The batched
+    /// selection (`ds4_split_select_batch`) is checked at 1, 3 and 6
+    /// sessions with mixed temperatures against per-session full calls.
     #[test]
     #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on an RTX PRO 6000"]
     fn cuda_split_argmax_matches_full() -> Result<()> {
@@ -5730,6 +5849,85 @@ mod tests {
                 "rows {rows}: wrong tie-break must differ on every cross-half tie row"
             );
             assert_eq!(crossed, predicted, "rows {rows}: wrong tie-break differs outside the predicted rows");
+            // The batched selection: 1, 3 and 6 sessions over row ranges of
+            // these halves (shuffled order, a gap when there is room), with
+            // mixed temperatures and per-session seeds. Every session's ids
+            // must equal `ds4_argmax` / `ds4_sample` over its own full rows
+            // (one call per session: the Gumbel row is the row within it).
+            let run_full_at = |src: usize, n: usize, temperature: f32, seed: u64| -> Result<Vec<f32>> {
+                let logits = unsafe { d_full.1.add(src * VOCAB) };
+                let e = unsafe {
+                    if temperature == 0. {
+                        ds4_argmax(home, logits, scratch.1, ids.1, n as i32, VOCAB as i32)
+                    } else {
+                        ds4_sample(home, logits, scratch.1, ids.1, n as i32, VOCAB as i32, temperature, seed)
+                    }
+                };
+                assert_eq!(e, 0);
+                read(&ids, n)
+            };
+            let run_batch = |sessions: &[(usize, usize, f32, u64)]| -> Result<Vec<f32>> {
+                let src: Vec<i32> = sessions.iter().map(|s| s.0 as i32).collect();
+                let count: Vec<i32> = sessions.iter().map(|s| s.1 as i32).collect();
+                let temperature: Vec<f32> = sessions.iter().map(|s| s.2).collect();
+                let seed: Vec<u64> = sessions.iter().map(|s| s.3).collect();
+                let e = unsafe {
+                    ds4_split_select_batch(
+                        split.raw,
+                        d_home.1,
+                        d_peer.1,
+                        sessions.len() as i32,
+                        src.as_ptr(),
+                        count.as_ptr(),
+                        temperature.as_ptr(),
+                        seed.as_ptr(),
+                        ids.1,
+                        0,
+                    )
+                };
+                assert_eq!(e, 0);
+                read(&ids, sessions.iter().map(|s| s.1).sum())
+            };
+            const TEMPS: [f32; 6] = [0., 0.7, 1.0, 1.5, 0., 0.3];
+            for want_sessions in [1usize, 3, 6] {
+                if want_sessions > rows {
+                    continue;
+                }
+                let mut cuts: Vec<usize> = (1..want_sessions).map(|k| k * rows / want_sessions).collect();
+                cuts.insert(0, 0);
+                cuts.push(rows);
+                let mut sessions: Vec<(usize, usize, f32, u64)> = cuts
+                    .windows(2)
+                    .enumerate()
+                    .map(|(k, w)| (w[0], w[1] - w[0], TEMPS[k % TEMPS.len()], 0x9e37_79b9 * (k as u64 + 1)))
+                    .collect();
+                if rows >= 2 * want_sessions && sessions[0].1 > 1 {
+                    sessions[0].0 += 1; // a gap: row 0 belongs to no session
+                    sessions[0].1 -= 1;
+                }
+                sessions.reverse();
+                let got = run_batch(&sessions)?;
+                let mut at = 0;
+                for &(src, n, temperature, seed) in &sessions {
+                    let want = run_full_at(src, n, temperature, seed)?;
+                    assert_eq!(
+                        got[at..at + n],
+                        want[..],
+                        "rows {rows}: batched session [{src}, +{n}) T={temperature} differs from the full selection"
+                    );
+                    at += n;
+                }
+                // Negative control: the same sessions with their seeds
+                // rotated must change some sampled session's ids.
+                if sessions.iter().filter(|s| s.2 != 0.).count() >= 2 {
+                    let mut rotated = sessions.clone();
+                    let seeds: Vec<u64> = rotated.iter().map(|s| s.3).collect();
+                    for (k, s) in rotated.iter_mut().enumerate() {
+                        s.3 = seeds[(k + 1) % seeds.len()];
+                    }
+                    assert_ne!(run_batch(&rotated)?, got, "rows {rows}: seeds are not per session");
+                }
+            }
             // The fallback gather returns the interleaved bytes exactly.
             let landing = alloc(home, rows * HALF)?;
             let out = alloc(home, rows * VOCAB)?;

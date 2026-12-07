@@ -181,8 +181,16 @@ impl Slot {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Release attempts issued by `Slot`'s drop on this thread (unit tests).
+    static RELEASE_ATTEMPTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Drop for Slot {
     fn drop(&mut self) {
+        #[cfg(test)]
+        RELEASE_ATTEMPTS.with(|n| n.set(n.get() + 1));
         let rc = unsafe { ds_upload_release(self.device, self.slot) };
         if rc != 0 {
             // The native side drained the legacy stream instead (the readers
@@ -204,7 +212,10 @@ pub(crate) fn stage(device: i32, words: &[f32]) -> Result<Option<Slot>> {
         let what = unsafe { std::ffi::CStr::from_ptr(cudaGetErrorString(rc)) }.to_string_lossy();
         bail!("upload stream: staging {} bytes on device {device} failed: {what}", size_of_val(words));
     }
-    Ok((slot >= 0).then_some(Slot { device, slot, ptr }))
+    // Lazy: a fallback (`slot` -1) builds no `Slot`, so its drop never calls
+    // `ds_upload_release(-1)` (a no-op `cudaErrorInvalidValue` that only
+    // logged a line per fallback).
+    Ok((slot >= 0).then(|| Slot { device, slot, ptr }))
 }
 
 /// `/metrics` fields (flattened); present only when the flag is on.
@@ -240,6 +251,23 @@ pub(crate) fn stats() -> Option<Stats> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_stream_fallback_stage_attempts_no_release() {
+        // Nothing booted (CPU test): the native stage takes the fallback
+        // (`slot` -1, return 0) before any CUDA call.
+        let before = RELEASE_ATTEMPTS.with(|n| n.get());
+        for words in [&[1.0f32, 2.0][..], &[][..], &vec![0.0f32; (32 << 10) / 4 + 1][..]] {
+            let staged = stage(0, words).expect("a fallback is not an error");
+            assert!(staged.is_none(), "nothing is booted: every stage falls back");
+            drop(staged);
+        }
+        assert_eq!(RELEASE_ATTEMPTS.with(|n| n.get()), before, "a fallback stage must not try to release a slot");
+        // Positive control: a taken slot's drop does attempt the release
+        // (device -1 is invalid, so the native side returns before any CUDA call).
+        drop(Slot { device: -1, slot: 0, ptr: std::ptr::null_mut() });
+        assert_eq!(RELEASE_ATTEMPTS.with(|n| n.get()), before + 1);
+    }
 
     #[test]
     fn upload_stream_parses_only_attn_and_attn_route() {

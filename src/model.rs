@@ -453,8 +453,18 @@ impl Session {
 
     fn scores(&mut self, rt: &mut Runtime, target: &Target, rows: usize) -> Result<Scores> {
         let logits = target.logits.as_ref().context("missing target scores")?;
-        let seed = self.rng.as_mut().map_or(0, RngCore::next_u64);
+        // Ids selected by the step's batched split selection already drew
+        // this step's seed (`Model::preselect_split`); one draw per step.
+        let seed = match logits {
+            crate::runtime::Logits::Selected(_) => 0,
+            _ => self.next_seed(),
+        };
         Ok(Scores(rt.sample_logits(logits, rows, self.temperature, seed)?))
+    }
+
+    /// The per-step selection seed (0 for greedy sessions without an rng).
+    fn next_seed(&mut self) -> u64 {
+        self.rng.as_mut().map_or(0, RngCore::next_u64)
     }
 
     pub(crate) fn is_prefill(&self) -> bool {
@@ -1674,7 +1684,10 @@ impl Model {
         let finish_started = std::time::Instant::now();
         let observed = matches!(&targets, Ok(targets) if targets.len() == work.len());
         match targets {
-            Ok(targets) if targets.len() == work.len() => {
+            Ok(mut targets) if targets.len() == work.len() => {
+                if crate::runtime::split_argmax::mode().on() {
+                    self.preselect_split(work, &mut targets);
+                }
                 for (one, target) in work.iter_mut().zip(targets) {
                     results[one.index] =
                         Some(target.and_then(|t| self.finish_decode(one.session, &one.plan, t)));
@@ -1700,6 +1713,71 @@ impl Model {
                 target_rows,
                 started.elapsed().as_secs_f64() * 1e9,
             );
+        }
+    }
+
+    /// `DS4_SPLIT_ARGMAX`: select every split session of the step in one
+    /// batched call per head pass (`Runtime::select_split_batch`) before the
+    /// per-session finish, instead of one selection round trip (event pair,
+    /// candidate copy, merge, read-back) per session. Each selected session's
+    /// target then carries its ids (`Logits::Selected`); its seed is drawn
+    /// here, in session order, exactly once, as `Session::scores` would. A
+    /// failed call fails only the sessions in it. Sessions not on the split
+    /// path (full logits, `greedy`'s sampled gather) are left untouched.
+    fn preselect_split(&mut self, work: &mut [DecodeWork<'_>], targets: &mut [Result<Target>]) {
+        use crate::runtime::split_argmax;
+        let mode = split_argmax::mode();
+        let members: Vec<Option<(usize, usize)>> = work
+            .iter()
+            .zip(targets.iter())
+            .map(|(one, target)| {
+                let (halves, _, rows) = target.as_ref().ok()?.logits.as_ref()?.split_rows()?;
+                (rows == one.plan.rows
+                    && split_argmax::path(mode, one.session.temperature) == split_argmax::Path::Split)
+                    .then(|| (std::rc::Rc::as_ptr(halves) as usize, rows))
+            })
+            .collect();
+        for group in split_argmax::batch_groups(&members, crate::runtime::SPLIT_MAX_SESSIONS, 512) {
+            // Every member shares one head pass, so one home.
+            let home = work[group[0]].session.home;
+            if group.iter().any(|&i| work[i].session.home != home) {
+                continue;
+            }
+            self.rt.set_home(home);
+            let seeds: Vec<u64> = group.iter().map(|&i| work[i].session.next_seed()).collect();
+            let result = {
+                let requests: Vec<_> = group
+                    .iter()
+                    .zip(&seeds)
+                    .map(|(&i, &seed)| crate::runtime::SplitRequest {
+                        logits: targets[i].as_ref().ok().and_then(|t| t.logits.as_ref()).expect("split member"),
+                        rows: work[i].plan.rows,
+                        temperature: work[i].session.temperature,
+                        seed,
+                    })
+                    .collect();
+                self.rt.select_split_batch(&requests)
+            };
+            match result {
+                Ok(ids) => {
+                    for (&i, ids) in group.iter().zip(ids) {
+                        match ids {
+                            Ok(ids) => {
+                                if let Ok(t) = targets[i].as_mut() {
+                                    t.logits = Some(crate::runtime::Logits::Selected(ids));
+                                }
+                            }
+                            Err(e) => targets[i] = Err(e.context("split selection")),
+                        }
+                    }
+                }
+                Err(e) => {
+                    let message = format!("{e:#}");
+                    for &i in &group {
+                        targets[i] = Err(anyhow::anyhow!("batched split selection failed: {message}"));
+                    }
+                }
+            }
         }
     }
 
