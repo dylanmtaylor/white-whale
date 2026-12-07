@@ -357,6 +357,7 @@ __global__ void attend(const float *queries, const __nv_bfloat16 *prior,
 }
 
 #include "attention_fast.cuh"
+#include "attention_fast_v2.cuh"
 
 // One warp scores one compressed index position against all 32 query heads.
 __global__ void score_keys(const uint8_t *keys, const float *queries, const float *weights,
@@ -534,12 +535,30 @@ extern "C" int ds4_attn_sparse_fast(int dev, void *scratch, const float *queries
     return (int)cudaGetLastError();
 }
 
-extern "C" size_t ds4_attn_sparse_group_bytes(int cols, int total) {
-    return FastWorkspace(cols, 0, total).layout.used;
+// DS4_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
+// data-movement kernels of attention_fast_v2.cuh (bit-identical, see there).
+extern "C" int ds4_attn_fast_v2_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
+static bool fast_attn_v2() {
+    static const bool on = ds4_attn_fast_v2_mode(std::getenv("DS4_FAST_ATTN_V2"));
+    return on;
 }
-// Grouped decode attention over the step's sessions (see FastTok); `cols` is
-// the common padded column count (the maximum over the tokens).
-extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
+// Host-only plan probe for tests: grids (x, y, z) of keys, qk, softmax, pv and
+// the static shared memory of qk / pv for `version` (1 or 2). Returns 0 when
+// the shape is launchable.
+extern "C" int ds4_attn_fast_group_plan(int version, int cols, int total, int nheads, int *grids, int *smem) {
+    if (cols <= 0 || cols % 64 || total <= 0 || nheads <= 0 || nheads > heads || nheads % 16) return 1;
+    const int tiles = cols / 64;
+    const int keys_x = version == 2 ? cols / fast2::keys_per_cta : cols;
+    const int g[12] = {keys_x, total, 1, tiles, nheads / 16, total, nheads, total, 1, dim / 64, nheads / 16, total};
+    std::memcpy(grids, g, sizeof g);
+    smem[0] = version == 2 ? fast2::qk_smem : 0;
+    smem[1] = version == 2 ? fast2::pv_smem : 0;
+    return 0;
+}
+// Grouped launch of the four core kernels over `nheads` heads; version 2
+// selects the stage-A kernels for keys, qk and pv (softmax is shared).
+static int fast_group_launch(int dev, void *scratch, const void *tok, int total, int cols, int nheads,
+                             int version) {
     TRY(cudaSetDevice(dev));
     auto *buf = static_cast<Buffer *>(scratch);
     FastWorkspace work(cols, 0, total);
@@ -548,29 +567,16 @@ extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *to
     auto *keys = at<__nv_bfloat16>(buf,work.ko), *probs = at<__nv_bfloat16>(buf,work.po);
     auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
     auto *d = static_cast<const FastTok *>(tok);
-    fast_keys_g<<<dim3(cols,total), block, 0, ds_stream()>>>(d, keys);
-    TRY(cudaGetLastError());
-    fast_qk_g<<<dim3(tiles,heads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
-    TRY(cudaGetLastError());
-    fast_softmax_g<<<dim3(heads,total), block, 0, ds_stream()>>>(d, scores, cols, probs, scales, norm);
-    TRY(cudaGetLastError());
-    fast_pv_g<<<dim3(dim/64,heads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
-    return (int)cudaGetLastError();
-}
-
-// Tensor-parallel decode: the same grouped launch over `nheads` heads (each
-// descriptor's q/out/sink already point at this device's half).
-extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
-                                                int nheads) {
-    if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
-    TRY(cudaSetDevice(dev));
-    auto *buf = static_cast<Buffer *>(scratch);
-    FastWorkspace work(cols, 0, total);
-    int tiles = work.tiles;
-    TRY(buf->grow(work.layout.used));
-    auto *keys = at<__nv_bfloat16>(buf,work.ko), *probs = at<__nv_bfloat16>(buf,work.po);
-    auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
-    auto *d = static_cast<const FastTok *>(tok);
+    if (version == 2 && cols % 64 == 0) {
+        fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
+        TRY(cudaGetLastError());
+        fast_qk_g2<<<dim3(tiles,nheads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
+        TRY(cudaGetLastError());
+        fast_softmax_g<<<dim3(nheads,total), block, 0, ds_stream()>>>(d, scores, cols, probs, scales, norm);
+        TRY(cudaGetLastError());
+        fast_pv_g2<<<dim3(dim/64,nheads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
+        return (int)cudaGetLastError();
+    }
     fast_keys_g<<<dim3(cols,total), block, 0, ds_stream()>>>(d, keys);
     TRY(cudaGetLastError());
     fast_qk_g<<<dim3(tiles,nheads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
@@ -579,6 +585,38 @@ extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const vo
     TRY(cudaGetLastError());
     fast_pv_g<<<dim3(dim/64,nheads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
     return (int)cudaGetLastError();
+}
+
+extern "C" size_t ds4_attn_sparse_group_bytes(int cols, int total) {
+    return FastWorkspace(cols, 0, total).layout.used;
+}
+// Host-only scratch layout probe for tests: byte offsets of the packed keys,
+// scores, probs, tile scales and divisors.
+extern "C" void ds4_attn_sparse_group_layout(int cols, int total, size_t *offsets) {
+    const FastWorkspace w(cols, 0, total);
+    offsets[0] = w.ko; offsets[1] = w.so; offsets[2] = w.po; offsets[3] = w.mo; offsets[4] = w.no;
+}
+// Grouped decode attention over the step's sessions (see FastTok); `cols` is
+// the common padded column count (the maximum over the tokens).
+extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
+    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_attn_v2() ? 2 : 1);
+}
+
+// Tensor-parallel decode: the same grouped launch over `nheads` heads (each
+// descriptor's q/out/sink already point at this device's half).
+extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
+                                                int nheads) {
+    if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_attn_v2() ? 2 : 1);
+}
+
+// Test entry: the grouped launch with an explicit kernel version (1 or 2),
+// independent of DS4_FAST_ATTN_V2, so one process can compare both.
+extern "C" int ds4_attn_sparse_fast_group_version(int dev, void *scratch, const void *tok, int total, int cols,
+                                                  int nheads, int version) {
+    if (nheads <= 0 || nheads > heads || nheads % 16 || (version != 1 && version != 2))
+        return (int)cudaErrorInvalidValue;
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, version);
 }
 
 // Tree verification: `n_tent` tentative node rows in `current` (by node
