@@ -466,6 +466,23 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r72-direct-staging-20261206.md) · [Raw](results/agents/r72-20261206/)
 
+**r73 measured: `DS4_MEMINFO_CACHE=2 DS4_RES_ACQUIRE_LITE=1` (C6 host path) and `DS4_UPLOAD_STREAM=attn,route` promoted; `DS4_SPLIT_ARGMAX=1` exact but not promoted (2026-12-06 22:50 – 2026-12-07 02:10 PST).** Branch `candidate/r73` (`fea1148` = `23f55e7` + an upload-stream identity-test fix), image `tp2-r73-cand-20261207`, `abx` on r71 production env + `DS4_STEP_TIMING=1`, one boot each: verify V, poison PB / PS, then C / XA / XB1 / XB2 / XC / XALL / D, confirming XAB, nsys gates GC / GXA / GXB1 / GXB2 / GXC / GXALL (+ C1-only GXB1C / GCC).
+
+- **Checks.** CPU suite 279 + 10 passed, pressure harness clean (incl. `upload-stream`, `split-argmax`), `override.yml` reproduces, no merge fallout. Identity: `cuda_upload_stream_matches_legacy` ok after a test-only fix (its negative control sliced `rows × HIDDEN` inputs as `rows × HEADS × DIM`), negative control reads the poisoned ring; `cuda_split_argmax_matches_full` ok incl. `wrong_tie`.
+- **Verify boot (mode 2 + `VERIFY`): pass.** In-step max overestimate 0 / 62.0 MiB (device 1, set in the boot warm-up; gate 64), would-be-served share 0.93–0.97 per phase, 0 alloc failures; no ~450 MiB wave-tail event.
+- **Poison:** PB (`attn,route`) 496,074 checks, PS (split argmax) 544,333: 0 failures.
+- **Bracket against C / D** (C1 23.02 / 23.09 ms, C6 `forward_ms` 53.86 / 53.83; reproduces r71 production):
+  - XA (meminfo 2 + lite): C1 22.93, **C6 52.65**.
+  - XB1 (`attn`): 22.85 / 53.30. **XB2 (`attn,route`): 22.63 / 53.21, 25k 586.6.**
+  - XC (split argmax): 23.03 / 53.42 (`finish_ms` 1.91 → 1.77).
+  - **XALL (XA + XB2 + XC): 22.47 / 52.21; XAB (XA + XB2): 22.48 ms (282.0 tok/s) / 52.16.**
+  - Hashes identical everywhere, fills ≤ 1.01, Xid 17 → 17, 0 timeouts / violations / ring stalls.
+- **nsys:** XA C6 host on the path 3.52 → 1.95 ms, `cudaMemGetInfo` 0.58 → 0.03, `res_acquire` 1.24 → 0.08, in-range meminfo calls 16.9 → 0.27 per step, traced step −1.73 ms. XB2: small-upload pairs 0.43 → ~0 and route read-back pairs 0.29 → 0 ms per C1 step, owner-attention back-to-back ~21 → ~13 µs per layer, host +0.1 / +0.3 ms, traced C1 −0.65 ms. XC: head wire and `interleave` gone, tail both-idle 50 → 17 µs (C1), but at C6 +0.30 ms step-tail host and +0.11 ms `cudaEventSynchronize` on the path (traced +0.39): not promoted.
+- **Promoted** XA + XB2. Image `tp2-r73-20261207` = `latest`; branch merged into `perf/prefill-round3`; live, smoke OK.
+- **Open:** verify margin 2 MiB (find the warm-up allocation), split argmax needs batched per-session reductions, the ledger cannot resolve `attn,route` steps.
+
+[Report](reports/r73-host-upload-argmax-20261207.md) · [Raw](results/agents/r73-20261207/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

@@ -1,5 +1,7 @@
 # Upload stream: attention uploads and the router read-back off the legacy stream (`DS4_UPLOAD_STREAM`, 2026-12-07)
 
+> **Result (r73, 2026-12-07): `attn,route` promoted** (live on `tp2-r73-20261207`). Identity ok after a test-only fix to the negative control's input size; poison 496,074 / 0. C1 404k step 23.02 / 23.09 → 22.63 ms, C6 `forward_ms` → 53.21, 25k +1–2 %; `attn` alone 22.85 / 53.30. nsys: small-upload pairs 0.43 → ~0 and route read-back pairs 0.29 → 0 ms per C1 step, owner-attention back-to-back ~21 → ~13 µs per layer, host +0.1 (C1) / +0.3 (C6) ms. [Report](../benchmarks/reports/r73-host-upload-argmax-20261207.md)
+
 CPU-only implementation of levers L1 and L1b of [C1 next levers](c1-next-levers-2026-12-06.md) §5. No GPU, container or harness was touched. Branch `experiment/upload-stream` = `main` (`fae6d6b`, r71) + `docs/c1-next-levers`. Default off: with the flag unset every call path is the one before this branch.
 
 ## 1. What it fixes

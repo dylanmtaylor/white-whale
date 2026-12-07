@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r73-20261207/fcheck.py", line 11, in <module>
+    ks = c.execute("select k.shortName, k.deviceId, k.start from CUPTI_ACTIVITY_KIND_KERNEL k").fetchall()
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such table: CUPTI_ACTIVITY_KIND_KERNEL

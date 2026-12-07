@@ -1,0 +1,10 @@
+=== upload-stream 2026-12-06T22:56:20-08:00 DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1
+=== upload-stream rc=101 2026-12-06T22:56:24-08:00
+thread 'attention::tests::cuda_upload_stream_matches_legacy' (2442420) panicked at src/attention.rs:7160:33:
+test attention::tests::cuda_upload_stream_matches_legacy ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 357 filtered out; finished in 3.04s
+=== split-argmax 2026-12-06T22:56:24-08:00 DS4_TEST_DEVICE=1 DS4_TEST_PEER=0
+=== split-argmax rc=0 2026-12-06T22:56:24-08:00
+test runtime::tests::cuda_split_argmax_matches_full ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 357 filtered out; finished in 0.46s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s

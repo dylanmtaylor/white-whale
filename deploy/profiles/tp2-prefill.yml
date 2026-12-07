@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r71-20261206}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r73-20261207}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -149,6 +149,13 @@ services:
       DS4_HOP_FUSION: "${DS4_HOP_FUSION:-staging,tp,collect}"
       DS4_HOP_FUSION_MODE: "${DS4_HOP_FUSION_MODE:-flag}"
       DS4_HOP_FUSION_TP_RETURN: "${DS4_HOP_FUSION_TP_RETURN:-direct}"
+      # r73 (2026-12-07): C6 host path (anchored never-crediting free-memory estimate + route-wait pre-query instead of
+      # ~17 cudaMemGetInfo per C6 step; cheaper res_acquire bookkeeping) and the attention uploads + router read-back on a
+      # copy stream. Verify boot: in-step overestimate 62 MiB (gate 64), served share 0.97. Both: C1 404k step 23.02/23.09
+      # -> 22.48 ms (282 tok/s), C6 404k forward 53.86/53.83 -> 52.16 ms, 25k flat, outputs identical, poison clean, fills x1.00.
+      DS4_MEMINFO_CACHE: "${DS4_MEMINFO_CACHE:-2}"
+      DS4_RES_ACQUIRE_LITE: "${DS4_RES_ACQUIRE_LITE:-1}"
+      DS4_UPLOAD_STREAM: "${DS4_UPLOAD_STREAM:-attn,route}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

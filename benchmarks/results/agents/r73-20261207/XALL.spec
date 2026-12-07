@@ -1,0 +1,1 @@
+XALL:abx,WT=/tmp/ds4-r73,DS4_IMAGE=ds4-flash-rs:tp2-r73-cand-20261207,DS4_STEP_TIMING=1,CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48,CHECK=--nosd,CHECK=--notpi,DS4_MEMINFO_CACHE=2,DS4_RES_ACQUIRE_LITE=1,CHECK=--mi,DS4_UPLOAD_STREAM=attn,route,CHECK=--us:route,DS4_SPLIT_ARGMAX=1,CHECK=--sa

@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-r73/benchmarks/harness/analysis/nsys_idle_ledger.py", line 157, in <module>
+    for s, e, d, st, n, c in db.execute("select start,end,deviceId,streamId,shortName,correlationId from CUPTI_ACTIVITY_KIND_KERNEL"):
+                             ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such table: CUPTI_ACTIVITY_KIND_KERNEL

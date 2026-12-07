@@ -1,0 +1,6 @@
+{"file": "GC-c1.sqlite", "steps": 102, "win_us": 288.475, "p2p_ge2": 0.755, "p2p_ge10": 0.0, "p2p_MB": 2.205, "interleave": 0.99, "both_idle_us": 50.527}
+{"file": "GXC-c1.sqlite", "steps": 102, "win_us": 261.6, "p2p_ge2": 0.0, "p2p_ge10": 0.0, "p2p_MB": 0.017, "interleave": 0.0, "both_idle_us": 16.829}
+{"file": "GXALL-c1.sqlite", "steps": 106, "win_us": 256.092, "p2p_ge2": 0.0, "p2p_ge10": 0.0, "p2p_MB": 0.017, "interleave": 0.0, "both_idle_us": 17.73}
+{"file": "GC-c6.sqlite", "steps": 91, "win_us": 737.198, "p2p_ge2": 1.0, "p2p_ge10": 0.396, "p2p_MB": 9.95, "interleave": 1.0, "both_idle_us": 211.309}
+{"file": "GXC-c6.sqlite", "steps": 91, "win_us": 552.33, "p2p_ge2": 0.0, "p2p_ge10": 0.0, "p2p_MB": 0.014, "interleave": 0.0, "both_idle_us": 27.222}
+{"file": "GXALL-c6.sqlite", "steps": 92, "win_us": 571.567, "p2p_ge2": 0.0, "p2p_ge10": 0.0, "p2p_MB": 0.015, "interleave": 0.0, "both_idle_us": 28.04}

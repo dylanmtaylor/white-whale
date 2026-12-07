@@ -1,0 +1,483 @@
+   Compiling ds4-flash-rs v0.1.0 (/tmp/ds4-r73)
+warning: variable does not need to be mutable
+    --> src/moe.rs:7702:13
+     |
+7702 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash` is never used
+  --> src/attention.rs:54:8
+   |
+54 |     fn ds4_attn_flash(
+   |        ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash_heads` is never used
+   --> src/attention.rs:144:8
+    |
+144 |     fn ds4_attn_flash_heads(
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:158:8
+    |
+158 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_tree` is never used
+   --> src/attention.rs:335:8
+    |
+335 |     fn ds4_attn_sparse_fast_tree(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_partial` is never used
+   --> src/attention.rs:353:8
+    |
+353 |     fn ds4_attn_sparse_fast_partial(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_merge` is never used
+   --> src/attention.rs:372:8
+    |
+372 |     fn ds4_attn_merge(
+    |        ^^^^^^^^^^^^^^
+
+warning: field `ids_start` is never read
+   --> src/batch.rs:258:13
+    |
+255 |         struct Lane<'i, 'b, 'a> {
+    |                ---- field in this struct
+...
+258 |             ids_start: usize,
+    |             ^^^^^^^^^
+
+warning: method `restore` is never used
+   --> src/prefix.rs:455:12
+    |
+135 | impl PrefixCache {
+    | ---------------- method in this implementation
+...
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: function `mx_splits` is never used
+    --> src/runtime.rs:3417:15
+     |
+3417 | pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+     |               ^^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> src/attention_flash_tests.rs:548:13
+    |
+548 |         let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+    |             ----^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/moe.rs:7702:13
+     |
+7702 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:158:8
+    |
+158 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 10 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+warning: `ds4-flash-rs` (bin "ds4-flash-rs" test) generated 4 warnings (1 duplicate) (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs --tests` to apply 2 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 56.63s
+     Running unittests src/main.rs (/tmp/ds4-r73-target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+
+running 358 tests
+test api::scheduler::prefix_overlap_tests::overlap_counts_unrestored_rows_once_and_requires_compatible_pending_points ... ok
+test api::tests::backed_up_stream_expires_without_waiting_on_the_compute_thread ... ok
+test api::context_tests::full_window_fits_and_shortened_output_limits_reach_worker_and_client ... ok
+test api::context_tests::overflow_is_json_before_streaming_or_admission_and_count_still_works ... ok
+test api::context_tests::text_cache_matches_full_encoding_across_edits_and_template_controls ... ok
+test api::tests::spec_width_metrics_are_absent_unless_the_solo_width_is_on ... ok
+test attention::cp_index::tests::block_geometry_keeps_pairs_and_candidate_blocks_whole ... ok
+test attention::cp_index::tests::cuda_cp_index_matches_the_unsharded_scan ... ignored, needs two peer-accessible GPUs (CUDA devices 0 and 1)
+test attention::cp_index::tests::candidate_blocks_merge_equals_unsharded_block_ranking ... ok
+test attention::cp_index::tests::descriptors_match_the_native_layout ... ok
+test attention::cp_index::tests::block_ownership_partitions_every_history ... ok
+test attention::cp_index::tests::first_shard_allocation_leaves_room_for_the_next_block ... ok
+test attention::cp_index::tests::candidate_merge_equals_unsharded_selection_with_ties ... ok
+test attention::cp_index::tests::only_the_width_independent_scorer_splits ... ok
+test attention::cp_index::tests::order_key_matches_total_cmp_then_earlier_position ... ok
+test attention::cp_index::tests::protocol_joins_the_peer_on_every_failure ... ok
+test attention::cp_index::tests::protocol_model_detects_a_missing_join - should panic ... ok
+test attention::cp_index::tests::protocol_model_detects_a_shard_write_without_the_drain - should panic ... ok
+test attention::cp_index::tests::protocol_orders_peer_reads_candidate_writes_reallocs_and_reclaims ... ok
+test attention::cp_index::tests::shard_truncate_rolls_back_mid_block_and_resyncs ... ok
+test attention::snapshot::tests::cuda_prefix_then_live_rotation_round_trip_wrapped_rings_and_compressed_rows ... ignored, set DS4_TEST_DEVICE to a visible inference GPU
+test attention::snapshot::tests::cuda_restore_profile_completes_once_after_the_last_successful_install ... ignored, requires both inference GPUs
+test attention::cp_index::tests::side_tiles_cover_the_batch_within_the_key_budget ... ok
+test attention::tests::attention_growth_retries_only_failed_malloc ... ok
+test attention::snapshot::tests::snapshot_round_trip_checks_position_sizes_and_order ... ok
+test attention::tests::batched_mqa_selects_large_contiguous_scans ... ok
+test attention::tests::cuda_checkpoint_compressor_matches_across_split_pairs ... ignored, requires DS4_TEST_PACK and both inference GPUs
+test attention::tests::cuda_checkpoint_prefill_pool_pairs_preserves_cache_and_orphans ... ignored, requires DS4_TEST_PACK and both inference GPUs
+test attention::tests::cuda_flash_head_parallel_lse_leaves_window_indices_intact ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_flash_mla_matches_cpu_mean_and_scalar_attention ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_flash_pair_error_drains_submitted_owner_and_peer_work ... ignored, requires two CUDA devices
+test attention::tests::changed_key_history_receives_a_new_peer_identity ... ok
+test attention::tests::cuda_grouped_attention_matches_live_spans_and_retires_only_failed_state ... ignored, requires DS4_TEST_PACK and both inference GPUs
+test attention::tests::cuda_grouped_sparse_fast_matches_per_session ... ignored, requires DS4_TEST_DEVICE
+test attention::tests::cuda_index_512k_timing_and_parity ... ignored, compares full 512k index selection timing on DS4_TEST_DEVICE
+test attention::tests::cuda_index_fp8_preserves_query_exponent_and_mixed_fallback_rows ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_matches_cpu_ranking_across_causal_thresholds ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_mma_matches_quantized_scores ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_packed_scores_match_scalar_bits ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_index_signed_heads_resolve_close_cutoff_and_exact_ties ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_markov_tree_matches_host_chain_and_runner_up ... ignored, requires DS4_TEST_DEVICE
+test attention::tests::cuda_multirow_index_scores_match_mode2_bit_for_bit ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_normalization_rope_and_quantization_match_reference ... ignored, set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_peer_index_matches_local_tiles_and_handles_changed_history ... ignored, needs DS4_TEST_PACK and two peer-accessible inference GPUs
+test attention::tests::cuda_peer_index_stage_timing ... ignored, times real prompt index scans on both inference GPUs
+test attention::tests::cuda_pool_pairs_matches_cpu_weighted_values_and_packed_bytes ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_resident_compressor_bytes_match_restored_and_rejected_prefixes ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test attention::tests::cuda_sparse_fast_split_kv_merge_matches_single_pass ... ignored, requires DS4_TEST_DEVICE
+test attention::tests::cuda_sparse_fast_tree_matches_host_mean ... ignored, requires DS4_TEST_DEVICE
+test attention::tests::cuda_sparse_places_compressed_values_after_masked_window_columns ... ignored, set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_tensor_core_sparse_matches_scalar_and_rowwise_verification ... ignored, set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::cuda_tp_head_split_attention_matches_single_gpu ... ignored, requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs
+test attention::tests::cuda_upload_stream_matches_legacy ... ignored, requires DS4_TEST_PACK, both inference GPUs and the production grouping flags
+test attention::tests::cuda_window_wrap_snapshot_and_speculative_rewind ... ignored, set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test attention::tests::flash_pair_retires_partial_submissions_before_reusing_page_state ... ok
+test attention::tests::flash_prefill_workspace_bounds_query_tiles_and_repacked_history ... ok
+test attention::tests::fp_quant_rounding_and_packed_scales ... ok
+test attention::tests::graph_freqs_rows_and_padding ... ok
+test attention::tests::graph_table_layout ... ok
+test attention::tests::host_snapshot_branches_from_an_unfinished_pair ... ok
+test attention::tests::multirow_index_mode_needs_a_shared_dense_scan ... ok
+test attention::tests::flash_lse_writes_stay_below_window_indices ... ok
+test attention::tests::only_state_continuity_and_session_memory_errors_are_request_local ... ok
+test attention::tests::pair_plan_honors_the_saved_orphan ... ok
+test attention::tests::pooling_across_unaligned_chunks_is_identical_to_prefill ... ok
+test attention::tests::prefill_column_layout_is_independent_of_chunk_size ... ok
+test attention::tests::six_full_sessions_reserve_only_their_live_compressed_bytes ... ok
+test attention::snapshot::tests::restore_profile_counts_only_initialized_gpu_payloads ... ok
+test attention::tests::two_stage_index_keeps_newest_partial_block ... ok
+test api::tests::prefix_wait_admits_unrelated_arrivals_past_held_requests_and_releases_on_decode ... ok
+test chat::tests::checkpoint_goldens_and_plain_control_spelling ... ignored, requires the checkpoint tokenizer and reference golden files
+test chat::tests::disabled_tools_cannot_emit_an_executable_call ... ok
+test chat::tests::finishes_partial_literal_without_losing_characters ... ok
+test chat::tests::recipe_effort_aliases ... ok
+test attention::tests::verification_restores_compressed_bytes_and_each_possible_pending_pair ... ok
+test api::tests::full_backing_keeps_residents_runnable_and_bounds_failed_eviction_attempts ... ok
+test chat::tests::split_markers_unicode_and_tool_json ... ok
+test chat::tests::tool_results_are_rendered_in_call_order ... ok
+test decode_graph::tests::arena_holds_the_largest_bucket ... ok
+test decode_graph::tests::bucket_spec_is_validated ... ok
+test attention::snapshot::tests::prefix_rows_share_the_image_until_mutated_or_released ... ok
+test decode_graph::tests::buckets_pad_without_crossing_a_tile_switch ... ok
+test attention::snapshot::tests::rotation_preserves_prefill_span_capacity_and_committed_pairs ... ok
+test api::tests::foreground_arrivals_and_shutdown_preempt_idle_prefill ... ok
+test api::tests::prefix_wait_holds_high_budget_tools_through_completion_once_per_follower ... ok
+test api::tests::releasing_small_tickets_does_not_retry_an_oversized_resident_every_round ... ok
+test api::tests::prefix_wait_releases_in_same_admission_pass_as_unrelated_decoder_resume ... ok
+test decode_graph::tests::fallback_reasons_have_unique_names ... ok
+test chat::text_cache_tests::concurrent_inserts_share_the_same_retained_entry ... ok
+test api::tests::continuous_admission_bounds_slots_and_isolates_a_failing_row ... ok
+test decode_graph::tests::inject_point_is_inert_outside_a_recording ... ok
+test decode_graph::tests::mode_parsing ... ok
+test decode_graph::tests::regions_report_outputs_as_offsets ... ok
+test decode_graph::tests::segment_state_machine ... ok
+test decode_graph::tests::stage_bc_regions_hold_every_bucket ... ok
+test draft::confidence::tests::confidence_uses_raw_collapse_and_previous_markov_embedding ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft::tests::cuda_batched_selection_matches_per_request_kernels ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs
+test draft_attention::rotation::tests::cuda_live_draft_rotation_keeps_only_observed_rows_and_their_physical_slots ... ignored, requires DS4_TEST_PACK and both inference GPUs
+test draft_attention::tests::cuda_draft_attention_reads_wrapped_target_and_all_proposal_rows ... ignored, set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal
+test draft_attention::tests::draft_prefix_round_trips_packed_words_across_window_wrap ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test draft::confidence::tests::confidence_threshold_rises_only_for_batched_decode ... ok
+test engram::tests::cuda_engram_matches_signed_nibbles_scales_and_scalar_update ... ignored, set DS4_TEST_DEVICE to an inference GPU ordinal
+test draft::confidence::tests::cost_aware_budget_prices_draft_yield_against_measured_step_cost ... ok
+test draft::confidence::tests::learned_gate_keeps_contiguous_verified_candidates ... ok
+test draft::confidence::tests::cost_profile_waits_for_repeated_draft_and_multiple_verify_shapes ... ok
+test draft::confidence::tests::shared_budget_requires_a_real_grouped_draft_batch ... ok
+test draft::tests::batched_selection_fails_on_the_same_invalid_values ... ok
+test draft::tests::selection_layout_and_read_back_size ... ok
+test hop::tests::hop_fusion_capacity_fallback_decision ... ok
+test draft_attention::rotation::tests::live_draft_header_bounds_and_wrap_ranges ... ok
+test hop::tests::hop_fusion_collect_decision_and_done_pairs ... ok
+test hop::tests::hop_fusion_collect_mode_parses ... ok
+test hop::tests::hop_fusion_direct_producer_modes_parse ... ok
+test draft_attention::tests::draft_snapshot_checks_position_and_window_layout ... ok
+test hop::tests::hop_fusion_mode_timeout_and_rows_parse ... ok
+test hop::tests::hop_fusion_refuses_unaudited_paths ... ok
+test hop::tests::hop_fusion_row_bound_matches_the_design ... ok
+test hop::tests::hop_fusion_sequence_numbers_are_monotonic_and_waits_follow_producers ... ok
+test model::batch::tests::cuda_mixed_requests_finish_around_an_invalid_kv_session ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test hop::tests::hop_fusion_tp_input_record_never_outlives_its_call ... ok
+test model::batch::tests::target_input_checks_engram_history_and_token_bounds ... ok
+test model::prompt_lookup::tests::concurrent_repetition_preserves_single_client_policy_and_learned_fallback ... ok
+test model::prompt_lookup::tests::consensus_drafts_from_short_suffixes_with_two_agreeing_continuations ... ok
+test model::prompt_lookup::tests::consensus_respects_client_count_and_preserves_strong_single_matches ... ok
+test model::prompt_lookup::tests::consensus_can_extend_a_verified_decimal_progression ... ok
+test model::prompt_lookup::tests::generated_lookup_requires_a_previous_matching_suffix_and_reads_only_committed_ids ... ok
+test model::prompt_lookup::tests::extended_repetition_uses_committed_witnesses_and_stops_at_the_budget ... ok
+test model::prompt_lookup::tests::longest_source_suffix_wins_and_never_crosses_prompt_end ... ok
+test decode_graph::tests::stage_bc_table_layout ... ok
+test draft::confidence::tests::batch_budget_allocates_by_cumulative_survival_and_keeps_prefixes ... ok
+test decode_graph::tests::verify_single_tile_limit_adds_its_own_switch ... ok
+test api::tests::unreadable_and_cancelled_swap_handles_release_and_leave_peers_running ... ok
+test hop::tests::hop_fusion_landings_are_sized_for_the_row_bound ... ok
+test hop::tests::hop_fusion_direct_staging_targets_and_records ... ok
+test hop::tests::hop_fusion_flag_parses_lists_and_rejects_others ... ok
+test model::residual::tests::cuda_hc_side_stream_matches_legacy ... ignored, requires an RTX PRO 6000
+test model::prompt_lookup::tests::lookup_width_tracks_the_contiguous_source_match ... ok
+test model::prompt_lookup::tests::single_client_lookup_leaves_concurrent_output_to_the_learned_drafter ... ok
+test chat::text_cache_tests::hits_promote_entries_and_inserts_obey_both_limits ... ok
+test api::tests::slow_stream_pauses_only_its_own_session ... ok
+test model::residual::tests::hc_join_without_a_pending_tail_issues_nothing ... ok
+test model::residual::tests::hc_side_only_on_plain_fp32_decode_boundaries ... ok
+test engram::tests::overlapping_engram_gathers_preserve_order_and_join_on_failures ... ok
+test api::tests::twelve_live_requests_take_fair_prefill_and_decode_quanta_across_both_tiers ... ok
+test model::residual::tests::resident_branches_match_scalar_mixing_and_final_readout ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::residual::tests::hc_side_parses_only_zero_and_one ... ok
+test model::spec_width::tests::boot_line_names_both_widths ... ok
+test model::spec_width::tests::no_learned_drafter_ignores_the_solo_width ... ok
+test model::spec_width::tests::one_verifying_session_gets_the_solo_width ... ok
+test model::spec_width::tests::parser_rejects_bad_values ... ok
+test model::spec_width::tests::sizing_covers_the_wider_of_the_two_widths ... ok
+test model::spec_width::tests::the_rule_follows_the_current_spec_k ... ok
+test model::tests::cuda_live_session_rotates_before_prefill_mid_prompt_and_during_sampled_decode ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs
+test model::spec_width::tests::unset_or_zero_keeps_k_for_every_step ... ok
+test model::tests::decode_warm_up_wave_respects_the_resident_limit ... ok
+test model::tests::deferred_decoder_rebuilds_every_target_and_draft_checkpoint ... ignored, requires DS4_TEST_PACK, DS4_DRAFTER=code, independent prefix tiers and both inference GPUs
+test model::tests::decoder_history_rounds_every_local_dependency_to_a_clean_chunk ... ok
+test model::tests::idle_checkpoints_are_aligned_bounded_and_include_the_last_reusable_token_block ... ok
+test model::tests::independent_sessions_emit_verified_tokens_and_count_eos_once ... ok
+test model::tests::learned_attempt_with_zero_confident_rows_counts_as_a_draft_round ... ok
+test model::tests::live_payload_checks_trailer_and_lengths ... ok
+test model::tests::prefix_boundaries_and_draft_observations_cover_each_live_window ... ok
+test model::tests::replay_prefix_matches_independent_physical_chunks ... ignored, requires both inference GPUs, bounded replay and a private RAM prefix tier
+test model::tests::prefix_wait_requires_a_pending_publishable_target_and_draft_boundary ... ok
+test model::tests::replay_preserves_encoder_chunks_and_short_final_dependencies ... ok
+test model::tests::speculative_acceptance_draws_once_per_position_until_mismatch_or_eos ... ok
+test model::tests::speculative_line_is_unchanged_without_the_solo_width ... ok
+test model::tests::warm_up_prompt_matches_the_prompt_only_generator ... ok
+test moe::meminfo::tests::anchored_resync_rules ... ok
+test moe::meminfo::tests::parse_defaults_and_refusals ... ok
+test moe::meminfo::tests::pool_trim_and_growth_are_followed ... ok
+test moe::meminfo::tests::resync_triggers ... ok
+test moe::meminfo::tests::servable_matches_decide ... ok
+test moe::meminfo::tests::session_free_with_late_driver_visibility_is_not_credited ... ok
+test moe::meminfo::tests::tracked_churn_is_exact ... ok
+test moe::meminfo::tests::untracked_allocation_is_bounded_by_the_resync_rules_and_measured ... ok
+test moe::meminfo::tests::verify_mode_keeps_the_anchor_and_measures_drift ... ok
+test moe::peer_ring::tests::cuda_peer_output_ring_orders_reuse_after_the_combine ... ignored, requires two peer-capable GPUs (DS4_TEST_DEVICE, DS4_TEST_PEER)
+test moe::peer_ring::tests::cross_stream_reuse_requires_the_consumed_join ... ok
+test moe::peer_ring::tests::one_slot_serves_every_layer ... ok
+test moe::peer_ring::tests::oversize_requests_stay_pooled_and_do_not_advance ... ok
+test moe::tests::acquire_host_bench ... ignored
+test moe::peer_ring::tests::release_forgets_size_and_reader ... ok
+test moe::scratch_preflight::tests::initial_check_at_target_skips_pressure_and_malloc_failure_forces_a_drain ... ok
+test moe::scratch_preflight::tests::insufficient_physical_bytes_and_cuda_failures_prevent_malloc ... ok
+test moe::scratch_preflight::tests::target_exceeding_physical_total_skips_pressure_and_malloc_on_initial_and_retry ... ok
+test moe::tests::cache_capacity_reclaims_headroom_and_honors_the_user_limit ... ok
+test moe::tests::cuda_early_staging_copies_match_legacy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_fetch_split_matches_single_pass ... ignored, requires a CUDA device
+test moe::tests::cached_capacity_needs_both_resident_experts_and_sufficient_scratch ... ok
+test moe::tests::correction_bias_selects_experts_but_does_not_weight_them ... ok
+test moe::tests::cached_hits_protect_their_slot_during_eviction ... ok
+test moe::tests::cuda_hop_fusion_collect_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_hop_fusion_staging_direct_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_hop_fusion_staging_matches_copy ... ignored, requires two peer-capable CUDA devices
+test moe::tests::cuda_slot_table_batch_matches_host_map ... ignored, requires a CUDA device and DS4_GPU_SLOT_TABLE=1
+test moe::tests::draft_routes_keep_expert_major_sums_for_each_token ... ok
+test moe::tests::early_staging_moves_only_the_staging_ahead_of_the_shared_expert ... ok
+test moe::tests::early_staging_parses_its_values_and_rejects_others ... ok
+test moe::peer_ring::tests::parity_slots_alternate_and_grow_only ... ok
+test moe::tests::encoder_preload_validates_bounds_and_tp2 ... ok
+test moe::tests::failed_promotion_publication_retains_slot_until_retry ... ok
+test moe::tests::failed_slot_publication_does_not_create_a_hit ... ok
+test moe::peer_ring::tests::parse_defaults_and_validation ... ok
+test moe::peer_ring::tests::refusal_list ... ok
+test moe::scratch_preflight::tests::scratch_reclamation_is_measured_before_any_slot_eviction ... ok
+test moe::tests::decode_moe_path_names_the_branch_and_its_vetoes ... ok
+test moe::tests::decode_misses_evict_prompt_shards_before_full_slots ... ok
+test moe::tests::fetch_split_halves_cover_the_single_pass ... ok
+test api::tests::prefix_wait_releases_backpressured_and_suspended_donors ... ok
+test moe::tests::fetch_split_plan_partitions_routes ... ok
+test moe::tests::lfu_preserves_group_slots_and_breaks_frequency_ties_by_recency ... ok
+test moe::tests::logical_job_count_survives_smaller_physical_cache_groups ... ok
+test draft::tests::batched_selection_matches_per_request_selection ... ok
+test moe::tests::peer_experts_match_single_device_in_both_directions ... ignored, requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tests::peer_staging_boundary_preserves_expert_outputs ... ignored, requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tests::plain_scratch_oom_retries_on_clean_exhaustion_but_preserves_eviction_errors ... ok
+test moe::tests::plain_scratch_reservation_uses_the_requested_recovery_target ... ok
+test moe::tests::pool_growth_requires_margin_and_more_physical_bytes_after_rejected_retry ... ok
+test moe::tests::pooled_preallocation_uses_available_slack_without_a_physical_margin ... ok
+test moe::tests::pressure_candidates_preserve_snapshot_pins_and_current_group ... ok
+test moe::tests::pressure_remeasures_without_retrimming_replenished_idle_sources ... ok
+test moe::tests::prompt_release_frees_only_prompt_sized_kernel_scratch ... ok
+test moe::tests::pressure_releases_the_decode_arena_only_after_expert_slots_run_out ... ok
+test moe::tests::prompt_shards_displace_full_slots_below_their_share ... ok
+test moe::tests::published_cpu_job_is_discarded_on_promotion_oom ... ok
+test moe::tests::rank_budget_only_limits_prefill_and_never_exceeds_the_shared_cap ... ok
+test moe::tests::real_checkpoint_eviction_and_reload ... ignored, needs DS4_TEST_CUDA_DEVICE and the EXL3 checkpoint
+test moe::tests::scratch_trace_counts_only_evictable_resident_experts_on_the_target_device ... ok
+test moe::tests::slot_oom_reuses_only_a_fenced_matching_eligible_victim ... ok
+test moe::tests::slot_table_batch_launches_queued_updates_in_order ... ok
+test moe::meminfo::tests::anchored_estimate_never_exceeds_the_driver ... ok
+test moe::tp2::tests::failed_rank_allocation_leaves_next_cuda_launch_clean ... ignored, requires DS4_TEST_DEVICE on an inference GPU
+test moe::tp2::tests::prompt_release_frees_rank_io_above_the_floor ... ok
+test moe::tp2::tests::peer_thread_exhaustion_fails_only_this_dispatch ... ok
+test moe::tp2::tests::startup_preload_reuses_exact_shards_without_routed_accesses ... ignored, requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tp2::tests::startup_preload_preserves_resident_bytes_and_headroom ... ok
+test moe::tp2::tests::tp2_prefill_matches_rank_reference ... ignored, requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES
+test moe::tp2::tests::tp2_only_runs_for_wide_target_prefill ... ok
+test moe::tp2::tests::tp2_grouping_respects_slot_capacity_and_job_boundaries ... ok
+test moe::tests::ranked_eviction_matches_reference_with_shared_expert_formats ... ok
+test moe::tests::counting_sort_matches_expert_token_order ... ok
+test prefix::tests::checkpoint_and_tokenizer_bind_prefixes_to_their_target ... ok
+test prefix::tests::sparse_prefix_lookup_keys_match_the_full_block_key_stream ... ok
+test restore_timing::tests::completed_record_sums_its_own_device_installs ... ok
+test restore_timing::tests::no_components_complete_immediately_and_abandoned_probes_release ... ok
+test runtime::decode_arena::tests::arena_is_refused_without_lifetime_tracking_or_with_async_transients ... ok
+test runtime::decode_arena::tests::config_is_off_by_default_and_validates_cap_and_aging ... ok
+test runtime::decode_arena::tests::cap_evicts_the_oldest_unfitting_idle_buffers_or_falls_back ... ok
+test runtime::decode_arena::tests::per_device_stats_are_published_at_creation ... ok
+test runtime::decode_arena::tests::release_idle_keeps_live_buffers_accounted ... ok
+test runtime::decode_arena_v2::tests::a_request_no_chunk_can_hold_consolidates_the_chunks_at_the_reset ... ok
+test runtime::decode_arena::tests::reuse_waits_for_the_reader_generation_and_prefers_best_fit ... ok
+test runtime::decode_arena::tests::idle_buffers_age_out_after_the_configured_steps ... ok
+test runtime::decode_arena_v2::tests::class_accounting_per_step_and_device ... ok
+test runtime::decode_arena_v2::tests::config_is_v2_only_with_a_256_mib_default ... ok
+test moe::tests::fetch_split_hits_keep_their_slots_through_the_group ... ok
+test runtime::decode_arena_v2::tests::cp_index_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::enabled_only_with_every_allow_listed_flag_at_its_audited_value ... ok
+test runtime::decode_arena::tests::classes_are_aligned_bounded_and_monotonic ... ok
+test runtime::decode_arena_v2::tests::fake_steps_reset_at_the_scope_boundary_and_size_the_high_water ... ok
+test runtime::decode_arena_v2::tests::fetch_split_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::freed_ranges_are_reused_at_once_and_coalesce_back_to_empty ... ok
+test runtime::decode_arena_v2::tests::growth_is_capped_and_over_the_cap_falls_back ... ok
+test runtime::decode_arena_v2::tests::hc_side_stream_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::last_resort_release_frees_idle_chunks_and_retires_live_ones ... ok
+test runtime::decode_arena_v2::tests::only_the_thread_that_opened_the_step_allocates ... ok
+test runtime::decode_arena_v2::tests::requests_above_the_slice_limit_never_grow_or_consolidate ... ok
+test runtime::decode_arena_v2::tests::resident_nowait_runs_with_the_arena ... ok
+test runtime::decode_arena_v2::tests::slices_are_256_byte_aligned_and_disjoint ... ok
+test runtime::decode_arena_v2::tests::poison_records_tails_and_finds_an_overrun ... ok
+test runtime::decode_arena_v2::tests::step_reset_empties_idle_chunks_and_keeps_survivors_occupied ... ok
+test runtime::parallel_dense::tests::cuda_hop_fusion_tp_input_direct_matches_copy ... ignored, requires DS4_TEST_PACK and two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::cuda_hop_fusion_tp_wire_matches_copy ... ignored, requires DS4_TEST_PACK and two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::cuda_tp_wo_b_halves_match_gathered_projection ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::peer_dense_preserves_shard_order_and_split_k_in_both_directions ... ignored, requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs
+test prefix::tests::concurrent_writers_and_lru_keep_the_disk_budget ... ok
+test runtime::decode_arena_v2::tests::upload_stream_runs_with_the_arena ... ok
+test runtime::parallel_dense::tests::wide_bf16_wire_matches_f32_transport_with_both_return_formats ... ignored, requires DS4_TEST_PACK and two peer-accessible inference GPUs
+test runtime::parallel_dense::tests::prompt_release_frees_only_buffers_above_the_floor_and_moves_the_epoch ... ok
+test runtime::parallel_dense::tests::tp_staging_growth_recovers_only_malloc_failure_before_replacing_storage ... ok
+test runtime::prompt_release::tests::floor_keeps_decode_sized_buffers ... ok
+test runtime::prompt_release::tests::flag_and_floor_parse ... ok
+test runtime::prompt_release::tests::idle_steps_need_an_unbroken_run_without_prompts ... ok
+test prefix::tests::disk_lru_corruption_and_cross_branch_restore ... ok
+test runtime::prompt_release::tests::refuses_outside_the_audited_flags ... ok
+test runtime::prompt_release::tests::release_waits_for_every_prompt_and_a_dirty_mark ... ok
+test runtime::prompt_release::tests::released_totals_and_display ... ok
+test runtime::scratch_epoch::tests::batches_retirements_and_excludes_later_drops ... ok
+test runtime::scratch_epoch::tests::sparse_progress_and_errors_do_not_publish ... ok
+test runtime::split_argmax::tests::parse_accepts_off_on_and_greedy_only ... ok
+test moe::tests::parallel_prefill_router_preserves_every_assignment ... ok
+test runtime::split_argmax::tests::path_is_decided_per_session_by_temperature ... ok
+test runtime::tests::batched_reclaim_frees_the_same_buffers_behind_one_fence ... ok
+test runtime::split_argmax::tests::best_is_an_order_on_finite_scores_with_an_absorbing_invalid_id ... ok
+test runtime::tests::borrowed_dev_drop_neither_pools_nor_frees ... ok
+test runtime::tests::cuda_batched_reclaim_waits_for_peer_side_stream ... ignored, requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads ... ignored, requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cached_scratch_lifetime_fence_follows_native_cross_device_tracking ... ok
+test runtime::tests::cuda_decode_arena_v2_peer_read_needs_a_join_before_drop ... ignored, requires two CUDA devices with peer access
+test runtime::tests::cuda_plain_scratch_pool_does_not_reuse_while_peer_side_stream_reads ... ignored, requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices
+test runtime::tests::cuda_scratch_oom_waits_for_peer_before_reusing_retired_buffer ... ignored, requires DS4_ASYNC_TRANSIENTS=1 and two CUDA devices
+test runtime::tests::cuda_split_argmax_matches_full ... ignored, requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on an RTX PRO 6000
+test runtime::tests::cuda_tp_wo_a_halves_match_full_matrix ... ignored, requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs
+test runtime::tests::cuda_verification_tiles_are_bit_identical_on_decode_shapes ... ignored, requires DS4_TEST_DEVICE on an inference GPU
+test moe::tests::wide_router_upper_bounds_preserve_every_expert_and_weight ... ok
+test runtime::tests::decode_arena_reuse_needs_a_completed_fence_covering_the_return ... ok
+test runtime::tests::decode_arena_survives_reclaim_and_trim_and_waits_for_readers ... ok
+test runtime::tests::decode_arena_cap_falls_back_to_the_pool_or_evicts_unfitting_idle ... ok
+test runtime::tests::failed_request_allocation_leaves_next_cuda_launch_clean ... ignored, requires DS4_TEST_DEVICE on an inference GPU
+test runtime::tests::dense_tile_selection_wiring ... ok
+test runtime::tests::markov_chain_and_greedy_reductions ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::decode_arena_v2_over_the_cap_falls_back_to_the_pool ... ok
+test runtime::tests::packed_dense_matches_mxfp8_and_is_batch_invariant ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::decode_arena_scope_and_bypasses_route_buffers ... ok
+test runtime::tests::packed_head_uses_independent_bf16_to_e4m3_group_scales ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::peer_boundary_copies_residual_bits_before_source_pool_reuse ... ignored, requires DS4_TEST_PACK and both inference GPUs
+test runtime::tests::plain_scratch_recovery_retries_only_malloc_oom ... ok
+test runtime::tests::plain_scratch_margin_checks_units_and_target ... ok
+test runtime::tests::mx_splits_mirrors_the_native_formula_and_full_rows_argument ... ok
+test runtime::tests::rank_headroom_reclaims_idle_device_allocations ... ignored, requires DS4_TEST_DEVICE
+test runtime::tests::pooled_drops_during_a_graph_recording_wait_for_its_end ... ok
+test runtime::tests::scratch_growth_covers_grouped_inputs_and_large_batch_head ... ignored, requires DS4_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::scratch_oom_preserves_singleton_retirement_error_and_transfers_ownership_once ... ok
+test runtime::tests::decode_arena_v2_scope_bypasses_and_fence_free_reuse ... ok
+test runtime::tests::repeated_scratch_checkout_shares_a_single_reader_snapshot ... ok
+test runtime::tests::scratch_oom_reuses_retired_and_oversize_only_after_successful_fence ... ok
+test runtime::tests::scratch_preflight_gate_uses_rounded_capacity_and_skips_async_or_disabled ... ok
+test runtime::tests::scratch_oom_wait_covers_siblings_but_excludes_new_returns ... ok
+test api::tests::prefix_wait_releases_on_timeout_and_cancellation ... ok
+test runtime::tests::scratch_preflight_reclaims_a_fitting_idle_buffer_and_does_not_retry_a_failed_free ... ok
+test runtime::tests::validates_transient_limit_in_bytes ... ok
+test runtime::tests::verification_tile_limit_is_parsed_strictly ... ok
+test runtime::tests::verification_tile_limit_warns_when_inert ... ok
+test runtime::tests::grouped_half_launch_keeps_the_full_matrix_split_count ... ok
+test runtime::tests::wide_blas_controls_match_grouped_dyadic_reference ... ignored, requires DS4_PREFILL_BLAS=1 and DS4_TEST_DEVICE
+test runtime::tests::wide_mxfp8_checks_groups_scales_and_workspace_reuse ... ignored, requires DS4_PREFILL_LT=1 and DS4_TEST_DEVICE on an RTX PRO 6000
+test runtime::tests::verification_tile_policy_keeps_configured_tiles_above_the_limit ... ok
+test swap::tests::full_store_leaves_target_on_device_and_snapshot_errors_return_the_reservation ... ok
+test upload_stream::tests::upload_stream_slot_holds_a_128_row_layer ... ok
+test upload_stream::tests::upload_stream_refuses_unaudited_paths ... ok
+test upload_stream::tests::upload_stream_parses_only_attn_and_attn_route ... ok
+test swap::tests::live_images_spill_into_private_files_and_hold_capacity_until_release ... ok
+test swap::tests::write_failure_releases_budget_and_damaged_images_fail_closed ... ok
+test runtime::split_argmax::tests::wrong_tie_break_merge_differs_on_cross_half_ties ... ok
+test upload_stream::tests::upload_stream_ring_bookkeeping_model ... ok
+test api::tests::prefix_wait_skips_independent_warm_and_long_prose ... ok
+test moe::tests::lfu_eviction_sequence_matches_reference_model ... ok
+test moe::tests::nowait_residency_bookkeeping_matches_waiting_path ... ok
+test runtime::split_argmax::tests::split_merge_is_partition_invariant_on_small_rows ... ok
+test moe::tests::touch_lite_matches_touch_lru ... ok
+test moe::tests::touch_lite_matches_touch ... ok
+test moe::tests::allocation_retry_only_handles_oom_once ... ok
+test moe::tests::failed_pressure_drain_suppresses_allocation_retry ... ok
+test moe::tests::only_proven_malloc_exhaustion_can_end_preload_early ... ok
+test moe::tests::slot_table_batch_retries_a_failed_launch_once ... ok
+test moe::tests::slot_table_batch_second_failure_is_fatal ... ok
+test runtime::split_argmax::tests::split_merge_equals_the_full_argmax_on_random_rows ... ok
+
+test result: ok. 279 passed; 0 failed; 79 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/hop_fusion_stage0.rs (/tmp/ds4-r73-target/release/build/ds4-flash-rs/bedd4815ec96e305/out/hop_fusion_stage0-bedd4815ec96e305)
+
+running 11 tests
+test cuda_hop_fusion_stage0_latency_and_ordering ... ignored, requires two peer-capable GPUs (DS4_TEST_DEVICE, DS4_TEST_PEER); see the file header
+test plan_alternates_devices_and_numbers_each_channel_monotonically ... ok
+test stamps_differ_between_sequence_numbers_and_words ... ok
+test every_fused_and_reference_mode_is_race_and_deadlock_free_in_the_model ... ok
+test the_model_rejects_a_poller_enqueued_before_its_producer ... ok
+test sizes_parse_and_validate ... ok
+test the_model_rejects_an_unjoined_copy_and_a_missing_event ... ok
+test the_model_sees_the_negative_controls_race ... ok
+test the_model_catches_engine_protocol_defects ... ok
+test engine_protocol_is_race_and_deadlock_free_in_the_model ... ok
+test kernels_compile_with_nvrtc ... ok
+
+test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.14s
+

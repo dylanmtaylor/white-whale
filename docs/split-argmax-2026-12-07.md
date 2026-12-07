@@ -1,5 +1,7 @@
 # Split argmax: select the target token from per-half candidates (`DS4_SPLIT_ARGMAX`, 2026-12-07)
 
+> **Result (r73, 2026-12-07): exact, not promoted.** Identity and poison (544,333 / 0) clean, `fallback_sampled` 0. Head wire and `interleave` gone, tail both-idle 50 → 17 µs (C1); C1 step flat (23.03); at C6 the per-session selection round trips (doubt 2) add +0.30 ms step-tail host and +0.11 ms `cudaEventSynchronize` to the traced path. Batch the per-session peer reductions before re-measuring. [Report](../benchmarks/reports/r73-host-upload-argmax-20261207.md)
+
 CPU-only implementation. No GPU, container or harness was touched. Branch `experiment/split-argmax` from `main` `fae6d6b` + `docs/c1-next-levers` (lever 5 / L3 of [C1 next levers](c1-next-levers-2026-12-06.md), question 2). Default off; with the flag unset every call takes today's code path.
 
 ## 1. What it removes

@@ -1,0 +1,7 @@
+CPU expert publisher on device 0 could not retire its activation reader (join=1, synchronize=999); terminating worker
+Could not retire plain CUDA memory (drain device after stream-fence failure, error 999); terminating worker
+Could not retire plain CUDA memory (drain device after stream-fence failure, error 999); terminating worker
+Could not retire plain CUDA memory (select device after stream-fence failure, error 101); terminating worker
+CUDA allocator publish allocation: out of memory
+Could not retire recipe descriptor copies (999); terminating worker
+Could not retire pageable recipe descriptor copies (999); terminating worker
