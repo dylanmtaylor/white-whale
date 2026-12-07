@@ -26,7 +26,7 @@ Both kernels reduce over the row: `h_inv` is the inverse RMS of the 4 × 5,120 n
 
 ## 4. Aliasing argument per call site
 
-`__restrict__` is a promise that, during the kernel, no element is accessed through two different parameters when one of the accesses is a write. In-place access through **one** pointer is allowed: `h` in `expand_prepare` (each element read and rewritten by the same thread) and `mix` in `prepare` (read by threads 0–3 before a barrier, rewritten by `update_mix` after it).
+`__restrict__` is a promise that, during the kernel, no element is accessed through two different parameters when one of the accesses is a write. In-place access through **one** pointer is allowed: `h` in `expand_prepare` (each element read and rewritten by the same thread) and `mix` in `prepare` (`mix[0..3]` read by every thread before a barrier, rewritten by `update_mix` after it; `mix` is written, so it stays a plain coherent load, not `.nc`).
 
 The production chain has a single FFI caller per kernel family. For `expand_prepare` it is `residual::expand_prepare_to` (`src/residual.rs:640` BF16, `:654` FP32); for `prepare` it is `residual::prepare_to` (`src/residual.rs:394`, `:408`). In both, the written buffers are allocated inside the function:
 - `input = rt.buffer(batch * DIM)` at `src/residual.rs:390` (prepare) and `:635` (expand_prepare);
@@ -42,12 +42,12 @@ None of these can overlap a live `Dev`.
 | `src/decode_graph.rs:1108` (`eager_entry`) and `src/moe.rs:6488` (`graph_ffn_segment`) | `borrow_dev(ah)` | `borrow_dev(arena_y)` (`src/decode_graph.rs:1190`, `:1201`) or the `graph_tail` output (`:1321`) | `borrow_dev(am)` | — | weight | fresh (arena slice) | null | No. `ah`, `am` and `y` are disjoint regions of one arena (`arena_layout`, `src/decode_graph.rs:510`; offsets at `:657`) |
 | `prepare_to` callers: `src/batch.rs:331`, `:379`, `:412`, `:600`, `:611`, `:628`, `:684`, `:835`, `:971` (`remote` = staging landing), `src/draft.rs:134`, `:153`, `src/decode_graph.rs:1111`, `src/moe.rs:6491` | `&h` | — | `&mut mix`, a distinct `Dev` (e.g. `h_a` / `mix_a` are separate `Option`s at `src/batch.rs:599`) | fresh (`src/residual.rs:379`) | weight | fresh (`:390`) | landing or null | No |
 | `DS4_DEFER_FINISH` slices (`native/residual.cu:855`) | row offset `a` of the same `h` | same offset of `x` | same offset | — | weight | same offset of `out` / `h_inv` | `remote + a·width` or null | No: each slice is a row range of the same disjoint buffers |
-| Tests: `src/residual.rs:1155`, `src/moe.rs:9404`, `tests/moe_pressure.cu:906`, new `cuda_expand_prepare_v2_matches_v1` | separate `cudaMalloc`s / vectors | separate | separate | separate | separate | separate | landing + offset or a separate buffer | No |
+| Tests: `src/residual.rs:928` (`ds_hc_prepare_to`), `:1155`, `src/moe.rs:9404`, `tests/moe_pressure.cu:906`, new `cuda_expand_prepare_v2_matches_v1` | separate `cudaMalloc`s / vectors | separate | separate | separate | separate | separate | landing + offset or a separate buffer | No |
 
 No call site passes the same buffer, or overlapping ranges, as an input and an output. Rust's borrow rules guarantee `&mut h` / `&y` and `&h` / `&mut mix` are different `Dev`s. Pool and arena allocations are disjoint while live, and the only borrowed views used here are the disjoint arena regions above. So `__restrict__` is valid on every call, and no unrestricted instantiation is needed.
 
 Two further assumptions, both kept:
-1. **`.nc` loads.** `x`, `norm`, `mix`, `projection`, `scale` and `base` become `const __restrict__`, so the compiler may use `LDG.E.CONSTANT` for them, which requires them to be read-only for the life of the kernel. They are: their producers (MoE finish or deferred slices, attention, `mix_update` including the HC side stream) are ordered before the launch on the same stream, or joined (`hc_join`) before it.
+1. **`.nc` loads.** `expand_prepare_v2`'s `x`, `mix` and `norm`, and `prepare_v2`'s `h`, `projection`, `scale`, `base` and `norm` are `const __restrict__`, so the compiler may use `LDG.E.CONSTANT` for them (PTX: 41 `ld.global.nc` in `expand_prepare_v2`, 106 in `prepare_v2`, i.e. the 80 stream loads too), which requires them to be read-only for the life of the kernel. They are: their producers (MoE finish or deferred slices, attention, `expand`/`expand_prepare`/Engram apply for `h`, `mix_update` including the HC side stream) are ordered before the launch on the same stream, or joined (`hc_join`, the first statement of `prepare_to` / `expand_prepare_to`) before it. The side stream begins with an event recorded on the legacy stream after the launch, so it never overlaps the kernel. Any agent writing these buffers during the kernel would already be a data race for v1.
 2. **`remote`.** The peer's landing is written only by this kernel during its run; the peer reads it after the signal, as before.
 
 ## 5. Exactness
@@ -121,7 +121,8 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
    - **Also checked:**
      - with a target, `remote` equals the input;
      - without one, it keeps its canary;
-     - the 3 spare rows past the batch keep their canary.
+     - the 3 spare rows past the batch keep their canary;
+     - `out` and `h_inv` are refilled with the canary before every run (v1 and v2), every batch row is written and the rows past the batch keep the canary.
    - **Expected output:** `expand_prepare v2 identity: 100 cases bit-identical`. Stop if it fails.
 2. **A/B: C / X / C**, one boot per arm, in one session, at 600 W. Use a fresh prefix tier and production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`. Respect the 2-sample cap: two measured waves or rounds per workload, no more.
    - C = production r73, on an image built from this branch with the flag unset;
@@ -142,7 +143,7 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
    - nothing else on the path worse by > 0.2 ms (C6) / 0.05 ms (C1).
 4. **nsys gate.** One light capture of X (`DS4_NVTX=1`, the r73 `nsys-light.yml`, 6 s C6 + 2.5 s C1). Steps:
    1. `nsys_phase_shapes.py <sqlite> expand_prepare,expand_prepare_v2,prepare,prepare_v2` (µs per launch at 10 and 37 rows);
-   2. `nsys_idle_ledger.py <sqlite> --layers --pairs --json` → `nsys_path_families.py <json>`. The families now count `expand_prepare_v2` / `prepare_v2` with their v1 kernels; `nsys_families.py` and `nsys_hc_tail.py` match the new names too.
+   2. `nsys_idle_ledger.py <sqlite> --layers --pairs --json ledger.json` → `nsys_path_families.py ledger.json`. The families now count `expand_prepare_v2` / `prepare_v2` with their v1 kernels; `nsys_families.py` and `nsys_hc_tail.py` match the new names too.
 
    Gate: **`expand_prepare` µs per launch on the path 13–15.5 → ≤ 8** (the study's estimate is 3–5). The family drops 1.17 → ≤ 0.6 ms (C6) and 1.05 → ≤ 0.55 ms (C1); the study's stretch target is ≤ 0.35 / ≤ 0.3. Also expect the residual `prepare` (`owner attn` / `owner moe_entry` phases) to be down a few µs per launch.
 5. **Promotion** follows the keep-gains rule:
