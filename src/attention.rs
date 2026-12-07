@@ -4,6 +4,8 @@
 pub(crate) mod peer_index;
 #[path = "attention_cp_index.rs"]
 pub(crate) mod cp_index;
+#[path = "attention_index_batch.rs"]
+pub(crate) mod index_batch;
 #[path = "attention_snapshot.rs"]
 mod snapshot;
 
@@ -1840,6 +1842,7 @@ fn select(
     n: usize,
     freqs: *const f32,
     cp: Option<&mut cp_index::Batch>,
+    sel: Option<&mut index_batch::Batch>,
 ) -> Result<()> {
     let max_len = (pos + n) / ratio;
     state.selected.clear();
@@ -1984,6 +1987,32 @@ fn select(
             .device_blocks
             .as_mut()
             .map_or(ptr::null_mut(), |v| v.data::<i32>());
+        // `DS4_INDEX_SELECT_BATCH=1`: grouped decode queues the session's
+        // tiles; the layer's sessions are selected together after the span
+        // loop, before the grouped attention launch reads the picks.
+        if let Some(batch) = sel.filter(|_| peer_id == 0 && !rt.target_prefill) {
+            let tiles = index_tiles(rt.target_prefill, layer, pos, n, ratio, max_len);
+            if index_batch::batchable(&tiles) {
+                require_state!(
+                    tiles.iter().all(|t| !t.filtered) || !blocks.is_null(),
+                    "missing GPU candidate blocks"
+                );
+                let jobs = index_batch::session_jobs(
+                    &tiles,
+                    layer,
+                    pos,
+                    ratio,
+                    keys,
+                    q.as_ptr(),
+                    w.as_ptr(),
+                    blocks,
+                    picks,
+                );
+                index_batch::queue(batch, jobs, q, w);
+                return Ok(());
+            }
+            index_batch::count_unbatched();
+        }
         return device_select(
             rt, layer, pos, n, ratio, max_len, keys, &q, &w, blocks, picks, peer_id,
         );
@@ -2161,30 +2190,25 @@ fn gpu_index() -> bool {
     *ON.get_or_init(|| std::env::var_os("DS4_GPU_INDEX").is_some_and(|v| v == "1"))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn device_select(
-    rt: &mut Runtime,
-    layer: usize,
-    pos: usize,
-    n: usize,
-    ratio: usize,
-    max_len: usize,
-    keys: *const c_void,
-    q: &Dev,
-    w: &Dev,
-    blocks: *mut i32,
-    picks: *mut i32,
-    peer_id: u64,
-) -> Result<()> {
+/// One `ds4_attn_index_select` call of `device_select`: rows [t, t + rows)
+/// of the span, scanned at `width` keys (candidate positions when filtered).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IndexTile {
+    pub t: usize,
+    pub rows: usize,
+    pub width: usize,
+    pub filtered: bool,
+    pub score_mode: i32,
+}
+
+/// The scan tiles of one span's selection. Each tile scores at most
+/// `INDEX_CALL_POSITIONS` positions.
+fn index_tiles(target_prefill: bool, layer: usize, pos: usize, n: usize, ratio: usize, max_len: usize) -> Vec<IndexTile> {
     let block_span = TOP_BLOCKS * BLOCK;
     // Layers after 20 use its candidate blocks only when the individual row
     // exceeds the block budget. A tile may straddle that boundary in prefill.
     let start_filtered = ((block_span + 1) * ratio - 1).saturating_sub(pos).min(n);
-    if n == 0 {
-        return Ok(());
-    }
     let mut tiles = Vec::new();
-    let mut workspace_bytes = 0;
     let mut t = 0;
     while t < n {
         let filtered = layer > CANDIDATE_LAYER && t >= start_filtered;
@@ -2200,7 +2224,37 @@ fn device_select(
         } else {
             (pos + t + rows) / ratio
         };
-        let score_mode = index_score_mode(rt.target_prefill, width, rows, filtered);
+        let score_mode = index_score_mode(target_prefill, width, rows, filtered);
+        tiles.push(IndexTile { t, rows, width, filtered, score_mode });
+        t += rows;
+    }
+    tiles
+}
+
+#[allow(clippy::too_many_arguments)]
+fn device_select(
+    rt: &mut Runtime,
+    layer: usize,
+    pos: usize,
+    n: usize,
+    ratio: usize,
+    max_len: usize,
+    keys: *const c_void,
+    q: &Dev,
+    w: &Dev,
+    blocks: *mut i32,
+    picks: *mut i32,
+    peer_id: u64,
+) -> Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    let tiles: Vec<_> = index_tiles(rt.target_prefill, layer, pos, n, ratio, max_len)
+        .into_iter()
+        .map(|v| (v.t, v.rows, v.width, v.filtered, v.score_mode))
+        .collect();
+    let mut workspace_bytes = 0;
+    for &(_, rows, width, filtered, score_mode) in &tiles {
         let mut bytes = 0;
         cuda_ok(
             unsafe {
@@ -2219,8 +2273,6 @@ fn device_select(
             !filtered || !blocks.is_null(),
             "missing GPU candidate blocks"
         );
-        tiles.push((t, rows, width, filtered, score_mode));
-        t += rows;
     }
     // Every tile is submitted to this device's default stream. The workspace
     // belongs to this call until the last launch and is then recyclable by
@@ -2680,8 +2732,19 @@ pub(crate) fn forward_group(
         }
         _ => None,
     };
+    // `DS4_INDEX_SELECT_BATCH=1`: grouped decode queues the sessions' index
+    // selections and runs them in one launch sequence after the span loop.
+    let mut sel_batch = (grouping
+        && fast_attention()
+        && gpu_index()
+        && index_batch::enabled()
+        && source(layer).is_some())
+    .then(index_batch::Batch::new);
     for (i, s) in spans.iter_mut().enumerate() {
         if let Some(batch) = cp_batch.as_mut() {
+            batch.set_span(i);
+        }
+        if let Some(batch) = sel_batch.as_mut() {
             batch.set_span(i);
         }
         let count = s.rows * HEADS * DIM;
@@ -2709,6 +2772,7 @@ pub(crate) fn forward_group(
                 if grouping { Some(&mut toks) } else { None },
                 pre,
                 cp_batch.as_mut(),
+                sel_batch.as_mut(),
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -2719,6 +2783,9 @@ pub(crate) fn forward_group(
                     }
                     // Its queued selection points into the state reset below.
                     if let Some(batch) = cp_batch.as_mut() {
+                        batch.discard_span(i);
+                    }
+                    if let Some(batch) = sel_batch.as_mut() {
                         batch.discard_span(i);
                     }
                     *s.error = Some(err);
@@ -2743,6 +2810,11 @@ pub(crate) fn forward_group(
                 src.keys.cp.mark_synced(d.synced);
             }
         }
+    }
+    if let Some(mut batch) = sel_batch.take() {
+        rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
+            index_batch::run_layer(rt, &mut batch)
+        })?;
     }
     if !toks.is_empty() {
         let cols = toks
@@ -3035,6 +3107,8 @@ pub(crate) fn graph_body(
                 // The graph body runs eagerly (outside capture); with
                 // DS4_CP_INDEX=1 each span takes the batch-of-one exchange.
                 None,
+                // Selections run per span (no batched index selection).
+                None,
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -3295,6 +3369,7 @@ fn forward_group_tp(
             Some(&mut toks),
             Some(pre),
             None,
+            None,
         )?;
         if let Some(d) = d {
             pending.push((i, d));
@@ -3551,6 +3626,7 @@ fn forward_head_parallel(
         None,
         None,
         None,
+        None,
     )
     .map(|_| ());
     if let Err(err) = result {
@@ -3756,10 +3832,19 @@ fn apply_span(
     mut collect: Option<&mut Vec<FastTok>>,
     pre: Option<*mut f32>,
     mut cp: Option<&mut cp_index::Batch>,
+    mut sel: Option<&mut index_batch::Batch>,
 ) -> Result<Option<Deferred>> {
     // Head-parallel prefill: this device owns heads [0, 32) at q_ptr/out_ptr
     // and the peer heads [32, 64); KV-side work stays here.
     let local_heads = if peer.is_some() { HEADS / 2 } else { HEADS };
+    // A queued (batched) index selection writes the picks after the span
+    // loop: only spans whose every row reaches the grouped attention launch
+    // (collected, tensor-core path from the first row) may defer it.
+    let deferred_picks = collect.is_some()
+        && peer.is_none()
+        && !rt.target_prefill
+        && fast_attention()
+        && pos >= 64;
     require_state!(
         batch > 0 && pos.checked_add(batch).is_some_and(|v| v <= MAX_POS),
         "invalid attention position {pos} and span {batch}"
@@ -3915,7 +4000,7 @@ fn apply_span(
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
-                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut())
+                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks))
             })?;
             if !gpu_index() {
                 require_state!(
