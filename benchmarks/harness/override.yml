@@ -237,6 +237,7 @@ services:
       DS4_SLOT_TABLE_BATCH:
       DS4_SLOT_TABLE_VERIFY:
       DS4_SPEC_K:
+      DS4_SPLIT_ARGMAX:
       DS4_STAGE_FULL:
       DS4_STEP_TIMING:
       DS4_SYNC_FREE:

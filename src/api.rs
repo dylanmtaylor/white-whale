@@ -507,6 +507,9 @@ struct Metrics {
     /// `hop_fusion_*` (top level); present only when `DS4_HOP_FUSION` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     hop_fusion: Option<crate::hop::Stats>,
+    /// `split_argmax_*` (top level); present only when `DS4_SPLIT_ARGMAX` is on.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    split_argmax: Option<crate::runtime::split_argmax::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -524,6 +527,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.decode_graph = crate::decode_graph::stats();
     sample.spec_width = crate::model::spec_width::stats();
     sample.hop_fusion = crate::hop::stats();
+    sample.split_argmax = crate::runtime::split_argmax::stats();
     Json(sample)
 }
 fn router(state: Arc<ServerState>) -> Router {

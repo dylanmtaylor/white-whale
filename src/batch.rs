@@ -481,8 +481,7 @@ impl Model {
                     selected
                 };
                 logits = Some(
-                    self.rt
-                        .linear_dev("head.weight", &inputs, logits_to_return, 1)?,
+                    self.rt.head_logits(&inputs, logits_to_return)?,
                 );
             }
             let mut feature_offset = 0;
@@ -497,10 +496,11 @@ impl Model {
                 }
                 out.push(Ok(Target {
                     logits: if logit_len > 0 {
-                        Some(
-                            self.rt
-                                .slice(logits.as_ref().unwrap(), logit_offset, logit_len)?,
-                        )
+                        Some(self.rt.slice_logits(
+                            logits.as_ref().unwrap(),
+                            logit_offset / 129280,
+                            s.logit_rows,
+                        )?)
                     } else {
                         None
                     },
@@ -707,8 +707,7 @@ impl Model {
                 item.logit_rows,
             )?;
             logits = Some(
-                self.rt
-                    .linear_dev("head.weight", &inputs, item.logit_rows, 1)?,
+                self.rt.head_logits(&inputs, item.logit_rows)?,
             );
         }
         PEAK_BATCH.fetch_max(1, Ordering::Relaxed);
@@ -1059,8 +1058,7 @@ impl Model {
                 selected
             };
             logits = Some(
-                self.rt
-                    .linear_dev("head.weight", &inputs, logits_to_return, 1)?,
+                self.rt.head_logits(&inputs, logits_to_return)?,
             );
         }
         crate::runtime::phase::add(crate::runtime::phase::TAIL, tail_timer);
@@ -1081,10 +1079,11 @@ impl Model {
             }
             targets.push(Ok(Target {
                 logits: if logit_len > 0 {
-                    Some(
-                        self.rt
-                            .slice(logits.as_ref().unwrap(), logit_offset, logit_len)?,
-                    )
+                    Some(self.rt.slice_logits(
+                        logits.as_ref().unwrap(),
+                        logit_offset / 129280,
+                        s.logit_rows,
+                    )?)
                 } else {
                     None
                 },

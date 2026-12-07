@@ -8,6 +8,8 @@ pub(crate) mod decode_arena;
 pub(crate) mod decode_arena_v2;
 #[path = "prompt_release.rs"]
 pub(crate) mod prompt_release;
+#[path = "split_argmax.rs"]
+pub(crate) mod split_argmax;
 use crate::{moe::{MoeCache, TRANSIENT_MARGIN}, weights::Weights};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -18,6 +20,26 @@ use std::{
     sync::{Arc, Mutex},
 };
 extern "C" {
+    fn ds4_split_new(home: i32, peer: i32, max_rows: i32, half: i32, out: *mut *mut c_void) -> i32;
+    fn ds4_split_free(state: *mut c_void);
+    fn ds4_split_select(
+        state: *mut c_void,
+        home_logits: *const f32,
+        peer_logits: *const f32,
+        ids: *mut f32,
+        rows: i32,
+        temperature: f32,
+        seed: u64,
+        wrong_tie: i32,
+    ) -> i32;
+    fn ds4_split_gather(
+        state: *mut c_void,
+        home_logits: *const f32,
+        peer_logits: *const f32,
+        landing: *mut f32,
+        out: *mut f32,
+        rows: i32,
+    ) -> i32;
     fn ds4_sample(
         device: i32,
         logits: *const f32,
@@ -226,6 +248,37 @@ fn dev_upload_f32(device: c_int, dst: *mut f32, src: *const f32, len: usize) -> 
     }
     unsafe { ds_copy_f32(device, dst, src, len, 0) }
 }
+/// Rows one split selection handles (`sample`'s bound).
+const SPLIT_MAX_ROWS: usize = 512;
+
+/// A step's target logits (see `Runtime::head_logits`).
+pub(crate) enum Logits {
+    /// [rows, vocabulary] on the owner.
+    Full(Dev),
+    /// Rows [row, row + rows) of tensor-parallel halves kept where computed.
+    Split { halves: std::rc::Rc<SplitHalves>, row: usize, rows: usize },
+}
+
+/// The vocabulary head's halves: ids [0, half) on the owner (`home`), ids
+/// [half, 2 * half) on the peer, both [rows, half].
+pub(crate) struct SplitHalves {
+    home: Dev,
+    peer: Dev,
+    half: usize,
+}
+
+/// `ds4_split_new` state (events, copy stream, persistent candidate buffers).
+struct SplitSelect {
+    raw: *mut c_void,
+    peer: i32,
+    half: usize,
+}
+impl Drop for SplitSelect {
+    fn drop(&mut self) {
+        unsafe { ds4_split_free(self.raw) };
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod fake_cuda {
     use std::cell::{Cell, RefCell};
@@ -1325,6 +1378,9 @@ pub struct Runtime {
     /// warmed (see `decode_graph`).
     pub(crate) graph_cursor: Option<crate::decode_graph::Cursor>,
     pub(crate) decode_graphs: crate::decode_graph::DecodeGraphs,
+    /// `DS4_SPLIT_ARGMAX`: persistent candidate buffers and events per owner
+    /// device (created at the first split selection on that owner).
+    split_select: HashMap<i32, SplitSelect>,
 }
 // All CUDA handles and mutable caches belong to the single locked inference worker.
 // Native entry points bind the current OS thread to the requested CUDA device.
@@ -1344,6 +1400,9 @@ impl Runtime {
         );
         crate::moe::recipe_prefill_enabled()?;
         crate::moe::tp2_prefill_enabled()?;
+        if let Some(line) = split_argmax::configured()? {
+            eprintln!("{line}");
+        }
         let scratch_margin = scratch_recovery_margin(std::env::var("DS4_SCRATCH_RECOVERY_MARGIN_MIB"))?;
         let scratch_trace = crate::moe::switch("DS4_SCRATCH_RECOVERY_TRACE", false)?;
         let scratch_preflight = crate::moe::switch("DS4_SCRATCH_PREFLIGHT", false)?;
@@ -1475,6 +1534,7 @@ impl Runtime {
             hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
+            split_select: HashMap::new(),
         };
         if let Ok(path) = std::env::var("DS4_COLD_PLAN") {
             if !path.is_empty() {
@@ -2316,6 +2376,158 @@ impl Runtime {
         ensure!(e == 0, "CUDA greedy selection failed ({e})");
         self.token_ids(&ids)
     }
+    /// The target's vocabulary head over `batch` rows of `x`: today's
+    /// gathered logits, or with `DS4_SPLIT_ARGMAX` (resident decode on the
+    /// tensor-parallel head) the two halves left on the GPUs that computed
+    /// them. The halves come from `ds_tp_project_split`, which runs the same
+    /// input copy and the same `ds_project` calls (rows, tiles, prompt flag)
+    /// as `ds_tp_project`, so every logit has today's bits; only the return
+    /// copy and the `interleave` are not issued.
+    pub(crate) fn head_logits(&mut self, x: &Dev, batch: usize) -> Result<Logits> {
+        if split_argmax::mode().on() {
+            let split = self.head_split(x, batch)?;
+            split_argmax::count_head(split.is_some());
+            if let Some(logits) = split {
+                return Ok(logits);
+            }
+        }
+        Ok(Logits::Full(self.linear_dev("head.weight", x, batch, 1)?))
+    }
+
+    fn head_split(&mut self, x: &Dev, batch: usize) -> Result<Option<Logits>> {
+        let key = self.mkey("head.weight");
+        // The first call uploads the weight through `linear_dev`.
+        let Some(w) = self.matrices.get(&key) else {
+            return Ok(None);
+        };
+        if w.peer.is_none()
+            || !w.full.is_null()
+            || !matches!(w.mode, 3 | 7)
+            || w.device != self.device
+            || self.parallel.is_none()
+            || self.target_prefill
+            || self.graph_cursor.is_some()
+            || crate::decode_graph::capturing()
+            || !(1..=SPLIT_MAX_ROWS).contains(&batch)
+            || x.device() != self.device
+            || x.len() != batch * w.cols
+        {
+            return Ok(None);
+        }
+        let half = w.rows / 2;
+        let peer_device = self.peer_device();
+        let mut home = self.buffer(batch * half)?;
+        // Written and read on the peer's legacy stream only: the pooled path
+        // (`buffer_on`), as head-parallel prefill's peer halves.
+        let mut peer = self.buffer_on(peer_device, batch * half)?;
+        let w = &self.matrices[&key];
+        let (prefill, mx_tiles) = (!self.verification, self.dense_tiles(w.mode, batch));
+        self.parallel
+            .as_mut()
+            .context("missing parallel projection")?
+            .project_split(
+                &mut self.moe_cache,
+                w,
+                self.contexts[&self.device],
+                self.contexts[&peer_device],
+                x.as_ptr(),
+                home.as_mut_ptr(),
+                peer.as_mut_ptr(),
+                batch,
+                prefill,
+                mx_tiles,
+            )
+            .context("split project head.weight")?;
+        Ok(Some(Logits::Split {
+            halves: std::rc::Rc::new(SplitHalves { home, peer, half }),
+            row: 0,
+            rows: batch,
+        }))
+    }
+
+    /// Rows [row, row + rows) of a step's logits (one session's share).
+    pub(crate) fn slice_logits(&mut self, logits: &Logits, row: usize, rows: usize) -> Result<Logits> {
+        const VOCAB: usize = 129280;
+        match logits {
+            Logits::Full(all) => Ok(Logits::Full(self.slice(all, row * VOCAB, rows * VOCAB)?)),
+            Logits::Split { halves, row: first, rows: count } => {
+                ensure!(row + rows <= *count, "invalid split logits slice");
+                Ok(Logits::Split { halves: halves.clone(), row: first + row, rows })
+            }
+        }
+    }
+
+    /// `sample` over either form of logits. Split logits select from
+    /// per-half candidates (`ds4_split_select`), except sampled rows under
+    /// `DS4_SPLIT_ARGMAX=greedy`, which gather the full rows first
+    /// (`ds4_split_gather`, the bytes `ds_tp_project` returns) and then run
+    /// `sample` unchanged.
+    pub(crate) fn sample_logits(
+        &mut self,
+        logits: &Logits,
+        rows: usize,
+        temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<u32>> {
+        let (halves, row, count) = match logits {
+            Logits::Full(all) => return self.sample(all, rows, temperature, seed),
+            Logits::Split { halves, row, rows } => (halves.clone(), *row, *rows),
+        };
+        ensure!(
+            rows == count
+                && (1..=SPLIT_MAX_ROWS).contains(&rows)
+                && halves.home.device() == self.device
+                && (row + rows) * halves.half <= halves.home.len()
+                && halves.peer.len() == halves.home.len(),
+            "invalid split logits shape"
+        );
+        let half = halves.half;
+        let path = split_argmax::path(split_argmax::mode(), temperature);
+        let state = self.split_state(halves.peer.device(), half)?;
+        let (home, peer) = unsafe { (halves.home.as_ptr().add(row * half), halves.peer.as_ptr().add(row * half)) };
+        split_argmax::count_select(path);
+        match path {
+            split_argmax::Path::Gather => {
+                let mut landing = self.pooled_buffer(rows * half)?;
+                let mut full = self.buffer(rows * 2 * half)?;
+                let e = unsafe {
+                    ds4_split_gather(state, home, peer, landing.as_mut_ptr(), full.as_mut_ptr(), rows as i32)
+                };
+                checked(unsafe { ds_set_device(self.device) })?;
+                ensure!(e == 0, "CUDA split logits gather failed ({e})");
+                self.sample(&full, rows, temperature, seed)
+            }
+            split_argmax::Path::Split => {
+                let mut ids = self.buffer(rows)?;
+                let e = unsafe {
+                    ds4_split_select(state, home, peer, ids.as_mut_ptr(), rows as i32, temperature, seed, 0)
+                };
+                checked(unsafe { ds_set_device(self.device) })?;
+                ensure!(e == 0, "CUDA split selection failed ({e})");
+                self.token_ids(&ids)
+            }
+        }
+    }
+
+    /// The persistent split-selection state of this owner (created once:
+    /// 3 x `SPLIT_MAX_ROWS` x 253 winners, ~1 MiB each, plain `cudaMalloc`).
+    fn split_state(&mut self, peer: i32, half: usize) -> Result<*mut c_void> {
+        let home = self.device;
+        if !self.split_select.contains_key(&home) {
+            let bytes = SPLIT_MAX_ROWS * half.div_ceil(256) * 8;
+            self.moe_cache.reserve(home, 2 * bytes)?;
+            self.moe_cache.reserve(peer, bytes)?;
+            let mut raw = ptr::null_mut();
+            let e = unsafe { ds4_split_new(home, peer, SPLIT_MAX_ROWS as i32, half.try_into()?, &mut raw) };
+            checked(unsafe { ds_set_device(home) })?;
+            ensure!(e == 0, "CUDA split selection setup failed ({e})");
+            self.split_select.insert(home, SplitSelect { raw, peer, half });
+        }
+        let s = &self.split_select[&home];
+        ensure!(s.peer == peer && s.half == half, "split selection pair mismatch");
+        Ok(s.raw)
+    }
+
     pub fn markov(&mut self, logits: &Dev, seed: u32, rows: usize) -> Result<Dev> {
         const VOCAB: usize = 129280;
         ensure!(
@@ -3321,6 +3533,7 @@ impl Runtime {
             hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
+            split_select: HashMap::new(),
         }
     }
 }
@@ -5318,6 +5531,174 @@ mod tests {
         let hot = draws[1..].iter().filter(|&&v| v == 1.).count();
         assert!((1800..2300).contains(&hot));
         Ok(())
+    }
+    /// `DS4_SPLIT_ARGMAX` identity on the hardware: per-half candidates
+    /// merged on the owner (`ds4_split_select`) give exactly the ids of
+    /// `ds4_argmax` / `ds4_sample` over the full rows at the vocabulary size,
+    /// with forced ties across and inside the halves, bf16-rounded values,
+    /// signed zeros and a NaN row; the fallback gather returns the full
+    /// rows' bytes. Negative control: the merge with the larger id on ties
+    /// (`wrong_tie`) must differ on the cross-half tie rows. Runs on
+    /// `DS4_TEST_DEVICE` (owner) and `DS4_TEST_PEER` (default: the owner
+    /// again; set it to the second GPU for the P2P copy).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on an RTX PRO 6000"]
+    fn cuda_split_argmax_matches_full() -> Result<()> {
+        use split_argmax::model;
+        const VOCAB: usize = 129280;
+        const HALF: usize = VOCAB / 2;
+        let home: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let peer: i32 = match std::env::var("DS4_TEST_PEER") {
+            Ok(v) => v.parse()?,
+            Err(_) => home,
+        };
+        if peer != home {
+            for (a, b) in [(home, peer), (peer, home)] {
+                checked(unsafe { ds_set_device(a) })?;
+                extern "C" {
+                    fn cudaDeviceEnablePeerAccess(peer: c_int, flags: u32) -> c_int;
+                    fn cudaGetLastError() -> c_int;
+                }
+                unsafe {
+                    cudaDeviceEnablePeerAccess(b, 0);
+                    cudaGetLastError();
+                }
+            }
+        }
+        let bf = |x: f32| half::bf16::from_f32(x).to_f32();
+        let mut state = 0x853c49e6748fea9bu64;
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        struct Buf(i32, *mut f32);
+        impl Drop for Buf {
+            fn drop(&mut self) {
+                unsafe { ds_free(self.0, self.1.cast()) };
+            }
+        }
+        let alloc = |dev: i32, len: usize| -> Result<Buf> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(dev, &mut p, len) })?;
+            Ok(Buf(dev, p))
+        };
+        let upload = |dev: i32, data: &[f32]| -> Result<Buf> {
+            let b = alloc(dev, data.len())?;
+            checked(dev_upload_f32(dev, b.1, data.as_ptr(), data.len()))?;
+            Ok(b)
+        };
+        let read = |b: &Buf, len: usize| -> Result<Vec<f32>> {
+            let mut out = vec![0f32; len];
+            checked(unsafe { ds_copy_f32(b.0, out.as_mut_ptr(), b.1, len, 1) })?;
+            Ok(out)
+        };
+        let mut raw = ptr::null_mut();
+        assert_eq!(unsafe { ds4_split_new(home, peer, SPLIT_MAX_ROWS as i32, HALF as i32, &mut raw) }, 0);
+        let split = SplitSelect { raw, peer, half: HALF };
+        for rows in [1usize, 9, 54] {
+            // Row kinds: 0 cross-half tie at the max, 1 tie inside the owner
+            // half, 2 tie inside the peer half, 3 signed zeros, 4 NaN,
+            // 5 values tying only after bf16 rounding, else random levels.
+            let mut full = vec![0f32; rows * VOCAB];
+            let mut ties = Vec::new();
+            for r in 0..rows {
+                let row = &mut full[r * VOCAB..(r + 1) * VOCAB];
+                let levels = 1 + next(5);
+                for v in row.iter_mut() {
+                    *v = bf(next(levels) as f32 * 0.5 - 2.);
+                }
+                let top = bf(11.);
+                match r % 7 {
+                    0 => {
+                        let (a, b) = (next(HALF as u64) as usize, HALF + next(HALF as u64) as usize);
+                        row[a] = top;
+                        row[b] = top;
+                        ties.push(r);
+                    }
+                    1 => {
+                        row[next(HALF as u64) as usize] = top;
+                        row[next(HALF as u64) as usize] = top;
+                    }
+                    2 => {
+                        row[HALF + next(HALF as u64) as usize] = top;
+                        row[HALF + next(HALF as u64) as usize] = top;
+                    }
+                    3 => {
+                        for v in row.iter_mut() {
+                            *v = -v.abs() - 1.;
+                        }
+                        row[HALF + 5] = 0.;
+                        row[77] = -0.;
+                        ties.push(r);
+                    }
+                    4 => row[next(VOCAB as u64) as usize] = f32::NAN,
+                    5 => {
+                        row[HALF + 3] = bf(9. - 1e-3);
+                        row[3] = bf(9. + 1e-3);
+                        ties.push(r);
+                    }
+                    _ => {}
+                }
+            }
+            let (mut home_half, mut peer_half) = (Vec::new(), Vec::new());
+            for r in 0..rows {
+                home_half.extend_from_slice(&full[r * VOCAB..r * VOCAB + HALF]);
+                peer_half.extend_from_slice(&full[r * VOCAB + HALF..(r + 1) * VOCAB]);
+            }
+            let d_full = upload(home, &full)?;
+            let d_home = upload(home, &home_half)?;
+            let d_peer = upload(peer, &peer_half)?;
+            let scratch = alloc(home, rows * VOCAB.div_ceil(256) * 2)?;
+            let ids = alloc(home, rows)?;
+            let run_full = |temperature: f32, seed: u64| -> Result<Vec<f32>> {
+                let e = unsafe {
+                    if temperature == 0. {
+                        ds4_argmax(home, d_full.1, scratch.1, ids.1, rows as i32, VOCAB as i32)
+                    } else {
+                        ds4_sample(home, d_full.1, scratch.1, ids.1, rows as i32, VOCAB as i32, temperature, seed)
+                    }
+                };
+                assert_eq!(e, 0);
+                read(&ids, rows)
+            };
+            let run_split = |temperature: f32, seed: u64, wrong: i32| -> Result<Vec<f32>> {
+                let e = unsafe {
+                    ds4_split_select(split.raw, d_home.1, d_peer.1, ids.1, rows as i32, temperature, seed, wrong)
+                };
+                assert_eq!(e, 0);
+                read(&ids, rows)
+            };
+            let want = run_full(0., 0)?;
+            for r in 0..rows {
+                let reference = model::reference(&full[r * VOCAB..(r + 1) * VOCAB]);
+                assert_eq!(want[r], reference as f32, "rows {rows} row {r}: ds4_argmax vs reference");
+            }
+            assert_eq!(run_split(0., 0, 0)?, want, "rows {rows}: greedy split differs");
+            for (temperature, seed) in [(0.7f32, 12345u64), (1.0, 99), (1.5, 0xdead_beef_cafe)] {
+                assert_eq!(
+                    run_split(temperature, seed, 0)?,
+                    run_full(temperature, seed)?,
+                    "rows {rows}: sampled split differs at T={temperature}"
+                );
+            }
+            // Negative control: the wrong merge picks the peer's tied id.
+            let wrong = run_split(0., 0, 1)?;
+            let crossed: Vec<usize> = ties.iter().copied().filter(|&r| wrong[r] != want[r]).collect();
+            assert_eq!(crossed, ties, "rows {rows}: wrong tie-break must differ on every cross-half tie row");
+            // The fallback gather returns the interleaved bytes exactly.
+            let landing = alloc(home, rows * HALF)?;
+            let out = alloc(home, rows * VOCAB)?;
+            assert_eq!(unsafe { ds4_split_gather(split.raw, d_home.1, d_peer.1, landing.1, out.1, rows as i32) }, 0);
+            let gathered = read(&out, rows * VOCAB)?;
+            assert!(
+                gathered.iter().zip(&full).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "rows {rows}: gathered logits differ"
+            );
+        }
+        drop(split);
+        checked(unsafe { ds_set_device(home) })
     }
     #[test]
     #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
