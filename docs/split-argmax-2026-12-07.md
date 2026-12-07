@@ -118,7 +118,7 @@ CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_DEVICE=1 DS4_TEST_PEER=0 \
 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_split_argmax_matches_full -- --ignored --nocapture
 ```
 
-At 1, 9 and 54 rows of 129,280 columns (rows with cross-half and in-half maximum ties, signed zeros, a NaN, BF16-rounding ties): `ds4_argmax` equals the specification; `ds4_split_select` greedy equals `ds4_argmax`; sampled at (T, seed) = (0.7, 12345), (1.0, 99), (1.5, 0xdeadbeefcafe) equals `ds4_sample`; the fallback gather returns the full rows bit for bit. **Negative control:** with `wrong_tie=1` (larger id on equal half winners) every cross-half tie row must differ, and only those.
+At 1, 9 and 54 rows of 129,280 columns (rows with cross-half and in-half maximum ties, signed zeros, a NaN, BF16-rounding ties): `ds4_argmax` equals the specification; `ds4_split_select` greedy equals `ds4_argmax`; sampled at (T, seed) = (0.7, 12345), (1.0, 99), (1.5, 0xdeadbeefcafe) equals `ds4_sample`; the fallback gather returns the full rows bit for bit. **Negative control:** with `wrong_tie=1` (larger id on equal half winners) every forced cross-half tie row must differ, and the set of differing rows must equal the one the host model of the wrong merge predicts (`model::split_with(.., wrong_tie)`; the random-level rows also tie across the halves, so they differ too).
 
 ## 7. A/B plan (2-sample cap)
 
@@ -167,3 +167,4 @@ r71 protocol, one session at 600 W, fresh prefix tier, every boot `DS4_STEP_TIMI
 4. **Sampled identity** is proven only by the GPU test (three (T, seed) pairs, three row counts) and the shared-kernel argument; serving outputs at T > 0 are not reproducible across boots (entropy seeds). `greedy` is the fallback mode if anything about it is in doubt.
 5. **The first call of a process** (weight upload) and every prompt-chunk head take the gathered path; the first token after a prompt is therefore selected as today. Intended.
 6. **The drafter head copy** (2.3 MB, 52 µs at C1) stays (§4.4).
+7. **Sampled identity assumes both GPUs run the same `score_parts<true>` SASS** (same compute capability; `logf` and the Philox draw are then bit-identical on owner and peer). True for the two RTX PRO 6000; a mixed-architecture pair would need the identity test again (review 2026-12-06).

@@ -5683,10 +5683,22 @@ mod tests {
                     "rows {rows}: sampled split differs at T={temperature}"
                 );
             }
-            // Negative control: the wrong merge picks the peer's tied id.
+            // Negative control: the wrong merge picks the peer's tied id. It
+            // must differ on every forced cross-half tie row and on exactly
+            // the rows the host model of the wrong merge predicts (random
+            // rows whose top level occurs in both halves tie across too).
             let wrong = run_split(0., 0, 1)?;
-            let crossed: Vec<usize> = ties.iter().copied().filter(|&r| wrong[r] != want[r]).collect();
-            assert_eq!(crossed, ties, "rows {rows}: wrong tie-break must differ on every cross-half tie row");
+            let crossed: Vec<usize> = (0..rows).filter(|&r| wrong[r] != want[r]).collect();
+            let predicted: Vec<usize> = (0..rows)
+                .filter(|&r| {
+                    model::split_with(&full[r * VOCAB..(r + 1) * VOCAB], HALF, model::wrong_tie) as f32 != want[r]
+                })
+                .collect();
+            assert!(
+                ties.iter().all(|r| crossed.contains(r)),
+                "rows {rows}: wrong tie-break must differ on every cross-half tie row"
+            );
+            assert_eq!(crossed, predicted, "rows {rows}: wrong tie-break differs outside the predicted rows");
             // The fallback gather returns the interleaved bytes exactly.
             let landing = alloc(home, rows * HALF)?;
             let out = alloc(home, rows * VOCAB)?;
