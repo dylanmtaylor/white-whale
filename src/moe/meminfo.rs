@@ -22,6 +22,33 @@
 //! estimates, after more than `DS4_MEMINFO_CACHE_DRIFT_MIB` of tracked change,
 //! whenever the estimate falls below half the expert headroom, outside the
 //! decode scope, and after any reclaim or pressure pass.
+//!
+//! `DS4_MEMINFO_CACHE=2` (C6 host path, 2026-12-06; design and safety
+//! argument in `docs/c6-host-path-2026-12-06.md`): an *anchored, never
+//! crediting* estimator. F3 failed its gate because it credited frees the
+//! moment the engine issued them (a finished session's attention storage,
+//! ~450 MiB), while the driver's free count caught up only later, so the
+//! estimate ran up to 442 MiB above the driver. Mode 2 never adds anything:
+//!
+//! `estimate = anchor_free - Δallocated_charged - max(0, Δpool_reserved)`
+//!
+//! with `allocated` a monotone count of charged plain allocations (2 MiB
+//! granules, never decremented by frees), and the pool term counting only
+//! growth. Every term the engine tracks can only lower the estimate, so the
+//! estimate is at most the driver's value plus the bytes of *untracked*
+//! allocations made since the anchor (library workspaces, lazy module loads,
+//! other processes), which verify mode measures. With
+//! `DS4_MEMINFO_CACHE_STRICT=1` (the default) an estimate is served only
+//! when nothing tracked moved at all since the anchor (the estimate is then
+//! the anchor itself, so every capacity decision equals the one the driver
+//! query would have produced, up to the untracked bytes); with `=0` the
+//! conservative formula is served after allocations too (frees are credited
+//! only at the next real query: more evictions, never fewer). Any failed
+//! device allocation since the anchor, a reclaim, a pressure pass or a
+//! prompt-buffer release forces a real query. `DS4_MEMINFO_CACHE_PREQUERY=1`
+//! (the default) takes the anchor in the route-wait window of a layer whose
+//! router has not finished yet (the host would block there anyway), so the
+//! queries leave the `res_acquire` critical path.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 const DEVICES: usize = 16;
@@ -30,8 +57,22 @@ unsafe extern "C" {
     fn ds_meminfo_enable(on: i32);
 }
 
+/// `DS4_MEMINFO_CACHE=1` (F3, net accounting) or `=2` (anchored, never
+/// crediting frees).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Net,
+    Anchored,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Config {
+    pub mode: Mode,
+    /// Mode 2: serve only when nothing tracked moved since the anchor.
+    pub strict: bool,
+    /// Mode 2: anchor in the route-wait window when the router is not done.
+    pub prequery: bool,
     /// Estimates served between two real queries at most.
     pub every: u32,
     /// Tracked change (plain + pool) since the last real query that forces one.
@@ -47,9 +88,31 @@ pub(crate) fn parse(
     drift_mib: Option<&str>,
     verify: Option<&str>,
 ) -> Result<Option<Config>, String> {
-    if on.map(str::trim) != Some("1") {
-        return Ok(None);
-    }
+    parse_with(on, every, drift_mib, verify, None, None)
+}
+
+/// `strict` and `prequery` (mode 2 only) default to on; `0` turns them off.
+pub(crate) fn parse_with(
+    on: Option<&str>,
+    every: Option<&str>,
+    drift_mib: Option<&str>,
+    verify: Option<&str>,
+    strict: Option<&str>,
+    prequery: Option<&str>,
+) -> Result<Option<Config>, String> {
+    let mode = match on.map(str::trim) {
+        Some("1") => Mode::Net,
+        Some("2") => Mode::Anchored,
+        None | Some("") | Some("0") => return Ok(None),
+        Some(v) => return Err(format!("DS4_MEMINFO_CACHE must be 0, 1 or 2, got {v:?}")),
+    };
+    let switch = |name: &str, v: Option<&str>| match v.map(str::trim) {
+        None | Some("") | Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        Some(v) => Err(format!("{name} must be 0 or 1, got {v:?}")),
+    };
+    let strict = switch("DS4_MEMINFO_CACHE_STRICT", strict)?;
+    let prequery = switch("DS4_MEMINFO_CACHE_PREQUERY", prequery)?;
     let every = match every.map(str::trim) {
         None | Some("") => 8,
         Some(v) => v
@@ -66,7 +129,14 @@ pub(crate) fn parse(
             .filter(|n| (1..=65536).contains(n))
             .ok_or_else(|| format!("DS4_MEMINFO_CACHE_DRIFT_MIB must be 1..=65536, got {v:?}"))?,
     };
-    Ok(Some(Config { every, drift_bytes: drift_mib << 20, verify: verify.map(str::trim) == Some("1") }))
+    Ok(Some(Config {
+        mode,
+        strict: mode == Mode::Anchored && strict,
+        prequery: mode == Mode::Anchored && prequery,
+        every,
+        drift_bytes: drift_mib << 20,
+        verify: verify.map(str::trim) == Some("1"),
+    }))
 }
 
 /// The settings under which a real query equals what the model tracks.
@@ -87,11 +157,13 @@ pub(crate) fn config() -> Option<Config> {
     *CONFIG.get_or_init(|| {
         let env = |k: &str| std::env::var(k).ok();
         REPORTED.store(env("DS4_MEMINFO_CACHE").is_some(), Relaxed);
-        let config = match parse(
+        let config = match parse_with(
             env("DS4_MEMINFO_CACHE").as_deref(),
             env("DS4_MEMINFO_CACHE_EVERY").as_deref(),
             env("DS4_MEMINFO_CACHE_DRIFT_MIB").as_deref(),
             env("DS4_MEMINFO_CACHE_VERIFY").as_deref(),
+            env("DS4_MEMINFO_CACHE_STRICT").as_deref(),
+            env("DS4_MEMINFO_CACHE_PREQUERY").as_deref(),
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -100,15 +172,31 @@ pub(crate) fn config() -> Option<Config> {
             }
         }?;
         if let Some((flag, value)) = refused(env) {
-            eprintln!("meminfo cache: DS4_MEMINFO_CACHE=1 refused: {flag}={value} is outside the accounting model");
+            eprintln!(
+                "meminfo cache: DS4_MEMINFO_CACHE={} refused: {flag}={value} is outside the accounting model",
+                if config.mode == Mode::Net { 1 } else { 2 }
+            );
             return None;
         }
-        eprintln!(
-            "meminfo cache: up to {} estimates between driver queries, resync after {} MiB of tracked change{}",
-            config.every,
-            config.drift_bytes >> 20,
-            if config.verify { " (verify: every query also hits the driver)" } else { "" }
-        );
+        match config.mode {
+            Mode::Net => eprintln!(
+                "meminfo cache: up to {} estimates between driver queries, resync after {} MiB of tracked change{}",
+                config.every,
+                config.drift_bytes >> 20,
+                if config.verify { " (verify: every query also hits the driver)" } else { "" }
+            ),
+            Mode::Anchored => eprintln!(
+                "meminfo cache: mode 2 (anchored, frees never credited), up to {} estimates per anchor, {}{}{}",
+                config.every,
+                if config.strict {
+                    "served only while nothing tracked moved".to_string()
+                } else {
+                    format!("conservative after allocations, resync after {} MiB", config.drift_bytes >> 20)
+                },
+                if config.prequery { ", anchors taken in the route wait" } else { "" },
+                if config.verify { " (verify: every query also hits the driver)" } else { "" }
+            ),
+        }
         ENABLED.store(true, Relaxed);
         // Arm the native per-allocation count only now: a refused or invalid
         // setting never pays for it.
@@ -122,6 +210,11 @@ pub(crate) fn config() -> Option<Config> {
 pub(crate) struct Sample {
     pub plain_net: i64,
     pub pool_reserved: u64,
+    /// Mode 2: monotone charged bytes of plain allocations / frees, and the
+    /// count of failed device allocations (plain or stream-ordered).
+    pub allocated: u64,
+    pub freed: u64,
+    pub failures: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +229,12 @@ pub(crate) enum Reason {
     Verify,
     /// `ds_meminfo_sample` failed: the driver answers, the anchor is dropped.
     SampleFailed,
+    /// Mode 2, strict: something tracked moved since the anchor.
+    Moved,
+    /// Mode 2: a device allocation failed since the anchor.
+    AllocFailure,
+    /// Mode 2: an anchor taken in the route-wait window.
+    Prequery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +272,8 @@ struct Synced {
 pub(crate) struct Model {
     synced: Option<Synced>,
     since: u32,
+    /// The estimator `estimate` and `resync` use (set by `decide*`).
+    mode: Mode,
 }
 
 impl Model {
@@ -182,14 +283,85 @@ impl Model {
         (plain + pool, plain.unsigned_abs() + pool.unsigned_abs())
     }
 
+    /// Mode 2: what the anchor's estimate subtracts (charged allocations and
+    /// pool growth since the anchor; frees and pool shrinkage never count).
+    fn charged_since(sync: &Synced, s: Sample) -> u64 {
+        s.allocated.saturating_sub(sync.sample.allocated)
+            + s.pool_reserved.saturating_sub(sync.sample.pool_reserved)
+    }
+
+    /// Mode 2: anything tracked changed since the anchor.
+    fn moved(sync: &Synced, s: Sample) -> bool {
+        s.allocated != sync.sample.allocated
+            || s.freed != sync.sample.freed
+            || s.pool_reserved != sync.sample.pool_reserved
+            || s.plain_net != sync.sample.plain_net
+    }
+
     /// The estimate from the last sync, if any (may be negative).
     pub(crate) fn estimate(&self, s: Sample) -> Option<i64> {
         let sync = self.synced.as_ref()?;
-        Some(sync.free as i64 - Self::tracked_change(sync, s).0)
+        Some(match self.mode {
+            Mode::Net => sync.free as i64 - Self::tracked_change(sync, s).0,
+            Mode::Anchored => sync.free as i64 - Self::charged_since(sync, s) as i64,
+        })
+    }
+
+    /// Mode 2 decision (`DS4_MEMINFO_CACHE=2`); `epoch` as in `decide`.
+    pub(crate) fn decide_anchored(&mut self, config: &Config, s: Sample, epoch: Option<u64>, low_water: usize) -> Decision {
+        self.mode = Mode::Anchored;
+        let Some(epoch) = epoch else { return Decision::Real(Reason::OutOfScope) };
+        let Some(sync) = self.synced.as_ref() else { return Decision::Real(Reason::NoSync) };
+        if sync.epoch != epoch {
+            return Decision::Real(Reason::NewStep);
+        }
+        if s.failures != sync.sample.failures {
+            // A failed allocation means the engine is at the edge: drop the
+            // anchor, the driver answers until the next resync.
+            self.synced = None;
+            return Decision::Real(Reason::AllocFailure);
+        }
+        if self.since >= config.every {
+            return Decision::Real(Reason::Periodic);
+        }
+        if config.strict && Self::moved(sync, s) {
+            return Decision::Real(Reason::Moved);
+        }
+        let charged = Self::charged_since(sync, s);
+        if !config.strict && charged > config.drift_bytes {
+            return Decision::Real(Reason::Drift);
+        }
+        let estimate = sync.free as i64 - charged as i64;
+        if estimate < low_water as i64 {
+            return Decision::Real(Reason::LowWater);
+        }
+        self.since += 1;
+        if config.verify {
+            return Decision::Verify(estimate);
+        }
+        Decision::Estimate(estimate as usize)
+    }
+
+    /// Mode 2: whether the next check in `epoch` could be served from the
+    /// current anchor (no state change). The route-wait pre-query anchors
+    /// only when this is false.
+    pub(crate) fn servable(&self, config: &Config, s: Sample, epoch: u64, low_water: usize) -> bool {
+        let Some(sync) = self.synced.as_ref() else { return false };
+        let charged = Self::charged_since(sync, s);
+        sync.epoch == epoch
+            && s.failures == sync.sample.failures
+            && self.since < config.every
+            && !(config.strict && Self::moved(sync, s))
+            && (config.strict || charged <= config.drift_bytes)
+            && sync.free as i64 - charged as i64 >= low_water as i64
     }
 
     /// `epoch`: the decode step (`None` outside the decode scope).
     pub(crate) fn decide(&mut self, config: &Config, s: Sample, epoch: Option<u64>, low_water: usize) -> Decision {
+        if config.mode == Mode::Anchored {
+            return self.decide_anchored(config, s, epoch, low_water);
+        }
+        self.mode = Mode::Net;
         let Some(epoch) = epoch else { return Decision::Real(Reason::OutOfScope) };
         let Some(sync) = self.synced.as_ref() else { return Decision::Real(Reason::NoSync) };
         if sync.epoch != epoch {
@@ -242,7 +414,10 @@ static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 static REAL: AtomicU64 = AtomicU64::new(0);
-static REASONS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+const REASON_COUNT: usize = 11;
+static REASONS: [AtomicU64; REASON_COUNT] = [const { AtomicU64::new(0) }; REASON_COUNT];
+static PREQUERY_SKIPPED_READY: AtomicU64 = AtomicU64::new(0);
+static PREQUERY_NOT_NEEDED: AtomicU64 = AtomicU64::new(0);
 static RACED: AtomicU64 = AtomicU64::new(0);
 static COMPARED: AtomicU64 = AtomicU64::new(0);
 static INVALIDATED: AtomicU64 = AtomicU64::new(0);
@@ -262,7 +437,17 @@ fn reason_index(r: Reason) -> usize {
         Reason::LowWater => 5,
         Reason::Verify => 6,
         Reason::SampleFailed => 7,
+        Reason::Moved => 8,
+        Reason::AllocFailure => 9,
+        Reason::Prequery => 10,
     }
+}
+
+/// Mode 2 pre-query outcomes that issued no driver query: the router had
+/// already finished (a query there would sit on the path), or the anchor
+/// was still servable.
+pub(crate) fn count_prequery_skipped(router_ready: bool) {
+    if router_ready { &PREQUERY_SKIPPED_READY } else { &PREQUERY_NOT_NEEDED }.fetch_add(1, Relaxed);
 }
 
 pub(crate) fn count_estimate() {
@@ -317,9 +502,16 @@ pub(crate) struct Stats {
     queries_skipped: u64,
     /// Capacity checks that queried the driver.
     queries_real: u64,
+    /// `1` or `2` (`0` when off).
+    mode: u8,
     /// Real queries by reason: out_of_scope, no_sync, new_step, periodic,
-    /// drift, low_water, verify, sample_failed.
-    real_by_reason: [u64; 8],
+    /// drift, low_water, verify, sample_failed, moved, alloc_failure,
+    /// prequery.
+    real_by_reason: [u64; REASON_COUNT],
+    /// Mode 2 route-wait pre-queries not issued: router already done / the
+    /// anchor was still servable.
+    prequery_skipped_router_ready: u64,
+    prequery_not_needed: u64,
     /// Comparisons of an in-step anchor with the driver (resyncs and verify
     /// checks).
     compared: u64,
@@ -344,9 +536,16 @@ pub(crate) fn stats() -> Stats {
     };
     Stats {
         enabled: ENABLED.load(Relaxed),
+        mode: match config() {
+            None => 0,
+            Some(c) if c.mode == Mode::Net => 1,
+            Some(_) => 2,
+        },
         queries_skipped: SKIPPED.load(Relaxed),
         queries_real: REAL.load(Relaxed),
         real_by_reason: std::array::from_fn(|i| REASONS[i].load(Relaxed)),
+        prequery_skipped_router_ready: PREQUERY_SKIPPED_READY.load(Relaxed),
+        prequery_not_needed: PREQUERY_NOT_NEEDED.load(Relaxed),
         compared: COMPARED.load(Relaxed),
         compared_cross_step: CROSS_COMPARED.load(Relaxed),
         invalidations: INVALIDATED.load(Relaxed),
@@ -366,18 +565,32 @@ mod tests {
     const SLOT: usize = 13_271_040;
 
     fn cfg() -> Config {
-        Config { every: 8, drift_bytes: 64 << 20, verify: false }
+        Config { mode: Mode::Net, strict: false, prequery: false, every: 8, drift_bytes: 64 << 20, verify: false }
+    }
+
+    fn cfg2(strict: bool) -> Config {
+        Config { mode: Mode::Anchored, strict, prequery: true, ..cfg() }
     }
 
     #[test]
     fn parse_defaults_and_refusals() {
         assert_eq!(parse(None, None, None, None), Ok(None));
         assert_eq!(parse(Some("0"), None, None, None), Ok(None));
-        assert_eq!(parse(Some("1"), None, None, None), Ok(Some(Config { every: 8, drift_bytes: 64 << 20, verify: false })));
+        assert_eq!(parse(Some("1"), None, None, None), Ok(Some(cfg())));
         assert_eq!(
             parse(Some("1"), Some("4"), Some("32"), Some("1")),
-            Ok(Some(Config { every: 4, drift_bytes: 32 << 20, verify: true }))
+            Ok(Some(Config { every: 4, drift_bytes: 32 << 20, verify: true, ..cfg() }))
         );
+        // Mode 2: strict and pre-query default on, each can be turned off;
+        // mode 1 never carries them.
+        assert_eq!(parse(Some("2"), None, None, None), Ok(Some(cfg2(true))));
+        assert_eq!(
+            parse_with(Some("2"), None, None, None, Some("0"), Some("0")),
+            Ok(Some(Config { strict: false, prequery: false, ..cfg2(true) }))
+        );
+        assert_eq!(parse_with(Some("1"), None, None, None, Some("1"), Some("1")), Ok(Some(cfg())));
+        assert!(parse(Some("3"), None, None, None).is_err());
+        assert!(parse_with(Some("2"), None, None, None, Some("x"), None).is_err());
         assert!(parse(Some("1"), Some("0"), None, None).is_err());
         assert!(parse(Some("1"), None, Some("x"), None).is_err());
         assert!(refused(|_| None).is_none());
@@ -390,6 +603,11 @@ mod tests {
     /// A device as the driver sees it: plain allocations (tracked), a slot
     /// mempool with a release threshold (reserved bytes tracked), and
     /// allocations the engine cannot see.
+    ///
+    /// Mode 2 additions: the monotone halves of the plain count, failed
+    /// allocations, frees the driver shows only later (`free_lagged` +
+    /// `settle`: the F3 wave-tail pattern) and allocations the driver
+    /// sub-allocates for less than the charged 2 MiB granules (`malloc_sub`).
     struct Sim {
         total: usize,
         plain: i64,
@@ -397,22 +615,66 @@ mod tests {
         pool_reserved: usize,
         release_threshold: usize,
         untracked: usize,
+        allocated: u64,
+        freed: u64,
+        failures: u64,
+        /// What the driver has actually consumed for plain allocations.
+        driver_plain: i64,
+        lagged: Vec<usize>,
     }
     impl Sim {
         fn new() -> Self {
-            Self { total: 96 << 30, plain: 0, pool_used: 0, pool_reserved: 0, release_threshold: 256 * MIB, untracked: 2 << 30 }
+            Self {
+                total: 96 << 30,
+                plain: 0,
+                pool_used: 0,
+                pool_reserved: 0,
+                release_threshold: 256 * MIB,
+                untracked: 2 << 30,
+                allocated: 0,
+                freed: 0,
+                failures: 0,
+                driver_plain: 0,
+                lagged: Vec::new(),
+            }
         }
         fn real_free(&self) -> usize {
-            self.total - self.untracked - self.plain as usize - self.pool_reserved
+            self.total - self.untracked - self.driver_plain as usize - self.pool_reserved
         }
         fn sample(&self) -> Sample {
-            Sample { plain_net: self.plain, pool_reserved: self.pool_reserved as u64 }
+            Sample {
+                plain_net: self.plain,
+                pool_reserved: self.pool_reserved as u64,
+                allocated: self.allocated,
+                freed: self.freed,
+                failures: self.failures,
+            }
         }
         fn malloc(&mut self, b: usize) {
+            self.malloc_sub(b, b);
+        }
+        /// Charged `b`, the driver consumed `actual <= b`.
+        fn malloc_sub(&mut self, b: usize, actual: usize) {
             self.plain += b as i64;
+            self.allocated += b as u64;
+            self.driver_plain += actual as i64;
         }
         fn free(&mut self, b: usize) {
             self.plain -= b as i64;
+            self.freed += b as u64;
+            self.driver_plain -= b as i64;
+        }
+        /// The engine's `cudaFree` returned, the driver's free count rises
+        /// only at the next `settle`.
+        fn free_lagged(&mut self, b: usize) {
+            self.plain -= b as i64;
+            self.freed += b as u64;
+            self.lagged.push(b);
+        }
+        fn settle(&mut self) {
+            for b in self.lagged.drain(..) {
+                self.driver_plain -= b as i64;
+            }
         }
         fn slot_alloc(&mut self) {
             self.pool_used += SLOT;
@@ -591,5 +853,254 @@ mod tests {
             sim.slot_alloc();
         }
         assert_eq!(m.estimate(sim.sample()), Some(sim.real_free() as i64));
+    }
+
+    // ---- `DS4_MEMINFO_CACHE=2` -------------------------------------------
+
+    /// The capacity check in mode 2, as `cache_free_bytes` runs it: served
+    /// estimates are recorded with the driver's value at that instant.
+    fn query2(
+        model: &mut Model,
+        config: &Config,
+        sim: &Sim,
+        epoch: Option<u64>,
+        low_water: usize,
+        served: &mut Vec<(i64, usize, usize)>,
+    ) -> usize {
+        match model.decide(config, sim.sample(), epoch, low_water) {
+            Decision::Estimate(e) => {
+                served.push((e as i64, sim.real_free(), sim.untracked));
+                e
+            }
+            Decision::Verify(e) => {
+                served.push((e, sim.real_free(), sim.untracked));
+                sim.real_free()
+            }
+            Decision::Real(_) => {
+                let real = sim.real_free();
+                model.resync(real, sim.sample(), epoch);
+                real
+            }
+        }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// The never-overestimate property: under every interleaving of the
+    /// tracked events (plain allocations charged in granules the driver may
+    /// sub-allocate, plain frees the driver may show late, slot-pool growth,
+    /// frees into the pool and trims at syncs) and of step boundaries and
+    /// anchors, a served estimate never exceeds the driver's free bytes,
+    /// except by allocations the engine cannot see; those are bounded by the
+    /// untracked bytes added since the anchor, and the next resync reports
+    /// them. In strict mode every served estimate is exactly its anchor.
+    #[test]
+    fn anchored_estimate_never_exceeds_the_driver() {
+        for strict in [true, false] {
+            for seed in 1..=40u64 {
+                let config = Config { every: 6, ..cfg2(strict) };
+                let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed * 0x1234_5678_9abc));
+                let mut sim = Sim::new();
+                for _ in 0..3000 {
+                    sim.slot_alloc();
+                }
+                sim.sync();
+                let mut live: Vec<usize> = Vec::new();
+                let mut model = Model::default();
+                let mut served = Vec::new();
+                let mut foreign = seed % 4 == 0; // a quarter of the runs see foreign allocations
+                let mut step = 0u64;
+                let mut anchor_untracked = sim.untracked;
+                for event in 0..4000 {
+                    match rng.below(14) {
+                        0 | 1 => {
+                            let charged = (1 + rng.below(16) as usize) * 2 * MIB;
+                            let actual = if rng.below(3) == 0 { charged - (rng.below(2 * MIB as u64) as usize) } else { charged };
+                            sim.malloc_sub(charged, actual);
+                            live.push(charged);
+                        }
+                        2 if !live.is_empty() => {
+                            let i = rng.below(live.len() as u64) as usize;
+                            let b = live.swap_remove(i);
+                            if rng.below(2) == 0 { sim.free_lagged(b) } else { sim.free(b) }
+                        }
+                        3 => sim.settle(),
+                        4 => sim.slot_free(),
+                        5 => sim.slot_alloc(),
+                        6 => sim.sync(),
+                        7 if foreign && rng.below(4) == 0 => sim.untracked += (1 + rng.below(8) as usize) * MIB,
+                        8 if rng.below(50) == 0 => step += 1,
+                        9 if rng.below(200) == 0 => sim.failures += 1,
+                        _ => {
+                            let before = served.len();
+                            let syncs_before = model.synced.map(|s| (s.free, s.sample));
+                            let _ = query2(&mut model, &config, &sim, Some(step), 512 * MIB, &mut served);
+                            if served.len() == before && model.synced.map(|s| (s.free, s.sample)) != syncs_before {
+                                anchor_untracked = sim.untracked;
+                            }
+                            if served.len() > before {
+                                let (estimate, real, untracked) = served[before];
+                                let since_anchor = (untracked - anchor_untracked) as i64;
+                                assert!(
+                                    estimate <= real as i64 + since_anchor,
+                                    "seed {seed} strict {strict} event {event}: estimate {estimate} above driver {real} + untracked {since_anchor}"
+                                );
+                                if strict {
+                                    assert_eq!(Some(estimate as usize), model.synced.map(|s| s.free), "strict serves the anchor itself");
+                                }
+                            }
+                        }
+                    }
+                    if event == 2000 {
+                        foreign = false;
+                    }
+                }
+                assert!(served.len() > 20, "seed {seed} strict {strict}: only {} estimates served", served.len());
+            }
+        }
+    }
+
+    /// The F3 failure (benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md):
+    /// a finished session frees ~450 MiB of attention storage, the driver
+    /// shows it later, and the expert cache refills the space from the slot
+    /// pool in between. Mode 1 credits the free at once and runs ~450 MiB
+    /// above the driver; mode 2 never credits it (estimate at or below).
+    #[test]
+    fn session_free_with_late_driver_visibility_is_not_credited() {
+        let session = 450 * MIB;
+        let run = |config: &Config| -> i64 {
+            let mut sim = Sim::new();
+            sim.malloc(session);
+            for _ in 0..3000 {
+                sim.slot_alloc();
+            }
+            sim.sync();
+            let mut model = Model::default();
+            assert_eq!(model.decide(config, sim.sample(), Some(1), 0), Decision::Real(Reason::NoSync));
+            model.resync(sim.real_free(), sim.sample(), Some(1));
+            sim.free_lagged(session);
+            // Mode 1 sees the free; mode 2 sees a tracked change.
+            match model.decide(config, sim.sample(), Some(1), 0) {
+                Decision::Estimate(e) => e as i64 - sim.real_free() as i64,
+                Decision::Real(_) => {
+                    let real = sim.real_free();
+                    model.resync(real, sim.sample(), Some(1));
+                    // The driver catches up; the refill grows the pool.
+                    sim.settle();
+                    for _ in 0..30 {
+                        sim.slot_alloc();
+                    }
+                    match model.decide(config, sim.sample(), Some(1), 0) {
+                        Decision::Estimate(e) => e as i64 - sim.real_free() as i64,
+                        Decision::Real(_) => 0,
+                        Decision::Verify(_) => unreachable!(),
+                    }
+                }
+                Decision::Verify(_) => unreachable!(),
+            }
+        };
+        let net = Config { drift_bytes: 1 << 40, ..cfg() };
+        assert_eq!(run(&net), session as i64, "mode 1 reproduces the F3 overestimate");
+        assert!(run(&cfg2(true)) <= 0);
+        assert!(run(&Config { drift_bytes: 1 << 40, ..cfg2(false) }) <= 0);
+    }
+
+    #[test]
+    fn anchored_resync_rules() {
+        let config = cfg2(true);
+        let mut sim = Sim::new();
+        let mut m = Model::default();
+        assert_eq!(m.decide(&config, sim.sample(), None, 0), Decision::Real(Reason::OutOfScope));
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Real(Reason::NoSync));
+        assert!(!m.servable(&config, sim.sample(), 5, 0));
+        m.resync(sim.real_free(), sim.sample(), Some(5));
+        assert!(m.servable(&config, sim.sample(), 5, 0));
+        assert!(!m.servable(&config, sim.sample(), 6, 0), "a new step needs a new anchor");
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Estimate(sim.real_free()));
+        // Strict: any tracked movement, a free included, forces the driver.
+        let mut moved = sim.sample();
+        moved.freed += 2 * MIB as u64;
+        moved.plain_net -= 2 * MIB as i64;
+        assert!(!m.servable(&config, moved, 5, 0));
+        assert_eq!(m.decide(&config, moved, Some(5), 0), Decision::Real(Reason::Moved));
+        // Non-strict: the same free is ignored (estimate unchanged, below
+        // the driver), an allocation is charged.
+        let loose = cfg2(false);
+        assert_eq!(m.decide(&loose, moved, Some(5), 0), Decision::Estimate(sim.real_free()));
+        let mut grown = sim.sample();
+        grown.allocated += 4 * MIB as u64;
+        grown.pool_reserved += SLOT as u64;
+        assert_eq!(m.decide(&loose, grown, Some(5), 0), Decision::Estimate(sim.real_free() - 4 * MIB - SLOT));
+        let mut shrunk = sim.sample();
+        shrunk.pool_reserved = shrunk.pool_reserved.saturating_sub(SLOT as u64);
+        assert!(matches!(m.decide(&loose, shrunk, Some(5), 0), Decision::Estimate(e) if e <= sim.real_free()));
+        let mut drift = sim.sample();
+        drift.allocated += 65 << 20;
+        assert_eq!(m.decide(&loose, drift, Some(5), 0), Decision::Real(Reason::Drift));
+        // A failed allocation drops the anchor.
+        sim.failures += 1;
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Real(Reason::AllocFailure));
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Real(Reason::NoSync));
+        // Periodic and low water.
+        m.resync(sim.real_free(), sim.sample(), Some(5));
+        for _ in 0..config.every {
+            assert!(matches!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Estimate(_)));
+        }
+        assert!(!m.servable(&config, sim.sample(), 5, 0));
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), 0), Decision::Real(Reason::Periodic));
+        m.resync(sim.real_free(), sim.sample(), Some(5));
+        assert!(!m.servable(&config, sim.sample(), 5, sim.real_free() + 1));
+        assert_eq!(m.decide(&config, sim.sample(), Some(5), sim.real_free() + 1), Decision::Real(Reason::LowWater));
+        // Verify keeps the anchor and reports the would-be estimate.
+        let verify = Config { verify: true, ..config };
+        m.resync(sim.real_free(), sim.sample(), Some(5));
+        sim.untracked += 3 * MIB;
+        assert_eq!(m.decide(&verify, sim.sample(), Some(5), 0), Decision::Verify(sim.real_free() as i64 + 3 * MIB as i64));
+        // The resync compares the anchored estimate (mode 2 formula).
+        assert_eq!(
+            m.resync(sim.real_free(), sim.sample(), Some(5)),
+            Some(Comparison { discrepancy: 3 * MIB as i64, in_step: true })
+        );
+    }
+
+    /// `servable` is exactly "the next `decide` would serve" (no state change).
+    #[test]
+    fn servable_matches_decide() {
+        let mut rng = Rng(77);
+        for strict in [true, false] {
+            let config = Config { every: 3, ..cfg2(strict) };
+            let mut sim = Sim::new();
+            let mut m = Model::default();
+            for _ in 0..3000 {
+                let epoch = rng.below(3);
+                match rng.below(6) {
+                    0 => sim.malloc(2 * MIB),
+                    1 => sim.free(2 * MIB),
+                    2 => sim.failures += u64::from(rng.below(20) == 0),
+                    3 => {
+                        m.resync(sim.real_free(), sim.sample(), Some(epoch));
+                    }
+                    _ => {}
+                }
+                let low = if rng.below(10) == 0 { sim.real_free() + 1 } else { 0 };
+                let servable = m.servable(&config, sim.sample(), epoch, low);
+                let decision = m.decide(&config, sim.sample(), Some(epoch), low);
+                assert_eq!(servable, matches!(decision, Decision::Estimate(_)), "{decision:?}");
+                if let Decision::Real(_) = decision {
+                    m.resync(sim.real_free(), sim.sample(), Some(epoch));
+                }
+            }
+        }
     }
 }

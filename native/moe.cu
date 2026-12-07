@@ -621,6 +621,31 @@ extern "C" int ds_meminfo_sample(int device, long long *plain_net, unsigned long
     *pool_reserved = reserved;
     return 0;
 }
+// `DS4_MEMINFO_CACHE=2`: the same reading plus the monotone allocated/freed
+// halves of the plain count and the failed-allocation count.
+extern "C" int ds_meminfo_sample2(int device, long long *plain_net, unsigned long long *allocated,
+                                  unsigned long long *freed, unsigned long long *failures,
+                                  unsigned long long *pool_reserved) {
+    if (device < 0 || device >= ds_meminfo::Devices) return int(cudaErrorInvalidDevice);
+    // Monotone counters first: a free racing this read can only make the
+    // sample look unchanged-but-older, which the caller's after-query
+    // re-sample detects as a race.
+    *failures = ds_meminfo::failures(device);
+    *freed = ds_meminfo::freed(device);
+    *allocated = ds_meminfo::allocated(device);
+    return ds_meminfo_sample(device, plain_net, pool_reserved);
+}
+// Whether a recorded event has completed: 1 done (or any error: the caller
+// then skips optional work and the following synchronize reports it), 0 not
+// yet. A not-ready answer leaves no last error behind.
+extern "C" int ds_event_done(void *event) {
+    auto rc = cudaEventQuery(static_cast<cudaEvent_t>(event));
+    if (rc == cudaErrorNotReady) {
+        if (cudaPeekAtLastError() == cudaErrorNotReady) cudaGetLastError();
+        return 0;
+    }
+    return 1;
+}
 extern "C" int ds_moe_alloc(void **allocation) { return int(cudaMalloc(allocation, EXPERT)); }
 extern "C" void ds_free(int device, void *ptr);
 extern "C" void ds_moe_free(int device, void *allocation) {
