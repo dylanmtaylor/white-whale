@@ -1,0 +1,5 @@
+services:
+  dsv41-flash-exl3:
+    environment:
+      CUBLAS_LOGINFO_DBG: "1"
+      CUBLAS_LOGDEST_DBG: "stderr"

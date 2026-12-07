@@ -32,13 +32,16 @@ SRC=$MAIN/benchmarks/results/agents/r3-kernels-20261206
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 NAME=${NAME:-clear-mode3-hang-$(date +%Y%m%d)}
 if [ $DRY = 1 ]; then O=${OUT:-/tmp/$NAME-dryrun}; else O=$MAIN/benchmarks/results/agents/$NAME; fi  # check.py needs a sibling of e0-e2-20261205
-IMG=ds4-flash-rs:multirow-scorer-20261206; WT=/tmp/ds4-multirow-scorer
+# 2026-12-07 (r74): the flag is merged into main, so the default is now the PRODUCTION image with the main checkout's
+# harness (production.env r73; mode-1 arms = production). IMG= / WT= restore the old pair
+# (IMG=ds4-flash-rs:multirow-scorer-20261206 WT=/tmp/ds4-multirow-scorer) or name another one.
+IMG=${IMG:-ds4-flash-rs:tp2-r73-20261207}; WT=${WT:-$MAIN}
 USER_CORE=${USER_CORE:-1}; ABX=${ABX:-2}
 
 die() { echo "clear_mode3_hang: $*" >&2; exit 1; }
 # --- preflight (CPU only) ---
 for f in arm.sh session.sh check.py summarize.py nsys-light.yml core-compose.yml; do [ -f "$SRC/$f" ] || die "missing $SRC/$f"; done
-[ -f "$WT/benchmarks/harness/lib.sh" ] || die "missing worktree $WT (git worktree add $WT experiment/multirow-index-scorer)"
+[ -f "$WT/benchmarks/harness/lib.sh" ] || die "missing worktree $WT"
 docker image inspect "$IMG" >/dev/null 2>&1 || die "missing image $IMG"
 [ -x "$HERE/hang/hang_watchdog.sh" ] || die "missing $HERE/hang/hang_watchdog.sh"
 tmp=$(mktemp -d); c=$(docker create "$IMG") && docker cp "$c:/usr/local/bin/ds4-flash-rs" "$tmp/b" >/dev/null; docker rm "$c" >/dev/null 2>&1

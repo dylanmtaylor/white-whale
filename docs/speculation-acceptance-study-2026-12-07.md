@@ -10,6 +10,11 @@ At C1, +0.5 tokens/step is worth +7.9 %.
 
 ## 0. Summary
 
+> **Stage 0 result (r74, 2026-12-07): GO, conditional on the row-cost model** ([report](../benchmarks/reports/r74-trace-scorer-alloc-20261207.md)).
+> - Threshold-0 trace boot, hashes = production. First miss: C1 7.6 %, C6 9.7 %, 25k 19.0 %, so 3b2 (head re-tune) is not supported. P(miss | previous miss) is 22–28 %.
+> - Replay with the row cost calibrated against r73 (C1 1.24 / C6 1.51 / 25k 1.33 ms per row): `survival:0.25/fixed:0.5` predicts C1 +2.65 %, C6 +0.27 %, 25k +0.01 %. At the default 1.0 ms per row the best is +1.47 %.
+> - Stage 1: a solo survival flag.
+
 - **The "MTP drafter" already runs.** The pack declares `num_nextn_predict_layers: 3` with DSpark parameters
   (`dspark_block_size 5`, `dspark_markov_rank 256`, `dspark_n_routed_experts 128`, `dspark_num_experts_per_tok 3`,
   `dspark_target_layer_ids [37, 38, 39]`, `dspark_noise_token_id 128799`; `/mnt/models/dsv41-flash-exl3/config.json`,

@@ -119,7 +119,8 @@ services:
       DS4_REUSE_QUANT: "${DS4_REUSE_QUANT:-1}"
       DS4_Y_BF16: "${DS4_Y_BF16:-1}"
       # Round 33: tensor-core indexer scorer in decode (new output class; GSM8K 98.5 %, HumanEval 159/164, needles 10/10).
-      DS4_DECODE_INDEX_MMA: "${DS4_DECODE_INDEX_MMA:-1}"
+      # r74 (2026-12-07): 3 = the same scorer with multi-row launches (bit-exact with 1; hang cleared in 7 boots; C1 -0.28 ms, C6 forward -1.4 ms).
+      DS4_DECODE_INDEX_MMA: "${DS4_DECODE_INDEX_MMA:-3}"
       # Round 34: deferred frees wait for both GPUs (hardening after the 2026-12-01 Xid 31).
       DS4_FREE_ALL_DEVICES: "${DS4_FREE_ALL_DEVICES:-1}"
       # Candidate r68 (2026-12-05): an idle-pool reclaim retires its buffers behind one all-stream fence (needs DS4_FREE_ALL_DEVICES=1);
