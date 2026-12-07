@@ -11,7 +11,7 @@ pub(crate) fn fast_rms() -> bool {
 }
 
 extern "C" {
-    fn ds_hc_prepare(
+    fn ds_hc_prepare_to(
         device: c_int,
         h: *const f32,
         mix: *mut f32,
@@ -22,6 +22,7 @@ extern "C" {
         out: *mut f32,
         batch: c_int,
         fast: c_int,
+        remote: *mut f32,
     ) -> c_int;
     fn ds_hc_expand(
         device: c_int,
@@ -30,7 +31,7 @@ extern "C" {
         mix: *const f32,
         batch: c_int,
     ) -> c_int;
-    fn ds_hc_expand_prepare(
+    fn ds_hc_expand_prepare_to(
         device: c_int,
         h: *mut f32,
         x: *const f32,
@@ -40,6 +41,7 @@ extern "C" {
         h_inv: *mut f32,
         batch: c_int,
         fast: c_int,
+        remote: *mut f32,
     ) -> c_int;
     fn ds_hc_mix_update(
         device: c_int,
@@ -74,7 +76,7 @@ extern "C" {
     fn ds_hc_broadcast(device: c_int, embeddings: *const f32, h: *mut f32, batch: c_int) -> c_int;
     fn ds_hc_proj_parts_floats(batch: c_int) -> usize;
     fn ds_hc_proj_b(device: c_int, h: *const c_void, w: *const f32, parts: *mut f32, out: *mut f32, batch: c_int) -> c_int;
-    fn ds_hc_prepare_b(
+    fn ds_hc_prepare_b_to(
         device: c_int,
         h: *const c_void,
         mix: *mut f32,
@@ -85,9 +87,10 @@ extern "C" {
         out: *mut f32,
         batch: c_int,
         fast: c_int,
+        remote: *mut f32,
     ) -> c_int;
     fn ds_hc_expand_b(device: c_int, h: *mut c_void, x: *const f32, mix: *const f32, batch: c_int) -> c_int;
-    fn ds_hc_expand_prepare_b(
+    fn ds_hc_expand_prepare_b_to(
         device: c_int,
         h: *mut c_void,
         x: *const f32,
@@ -98,6 +101,7 @@ extern "C" {
         batch: c_int,
         fast: c_int,
         y_bf16: c_int,
+        remote: *mut f32,
     ) -> c_int;
     fn ds_hc_final_b(
         device: c_int,
@@ -356,6 +360,21 @@ pub(crate) fn prepare(
     mix: &mut Dev,
     batch: usize,
 ) -> Result<Dev> {
+    prepare_to(rt, stem, branch, h, mix, batch, std::ptr::null_mut())
+}
+
+/// `prepare` whose kernel also stores the branch input into `remote` (a
+/// peer's hop landing, `DS4_HOP_FUSION_STAGING=direct`; null: none). Same
+/// kernel, same values; `remote` gets each element once with a plain store.
+pub(crate) fn prepare_to(
+    rt: &mut Runtime,
+    stem: &str,
+    branch: &str,
+    h: &Dev,
+    mix: &mut Dev,
+    batch: usize,
+    remote: *mut f32,
+) -> Result<Dev> {
     hc_join()?;
     let projection = projection(rt, stem, branch, h, batch)?;
     let b16 = is_b16(h, batch);
@@ -372,7 +391,7 @@ pub(crate) fn prepare(
     checked(
         unsafe {
             if b16 {
-                ds_hc_prepare_b(
+                ds_hc_prepare_b_to(
                     rt.device,
                     h.as_ptr().cast(),
                     mix.as_mut_ptr(),
@@ -383,9 +402,10 @@ pub(crate) fn prepare(
                     input.as_mut_ptr(),
                     batch.try_into()?,
                     fast_rms().into(),
+                    remote,
                 )
             } else {
-                ds_hc_prepare(
+                ds_hc_prepare_to(
                     rt.device,
                     h.as_ptr(),
                     mix.as_mut_ptr(),
@@ -396,6 +416,7 @@ pub(crate) fn prepare(
                     input.as_mut_ptr(),
                     batch.try_into()?,
                     fast_rms().into(),
+                    remote,
                 )
             }
         },
@@ -583,6 +604,23 @@ pub(crate) fn expand_prepare(
     mix: &mut Dev,
     batch: usize,
 ) -> Result<Dev> {
+    expand_prepare_to(rt, stem, branch, h, y, mix, batch, std::ptr::null_mut())
+}
+
+/// `expand_prepare` whose fused kernel (the last writer of the branch input)
+/// also stores it into `remote` (`DS4_HOP_FUSION_STAGING=direct`; null:
+/// none). Same kernel, same values, one plain store per element.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand_prepare_to(
+    rt: &mut Runtime,
+    stem: &str,
+    branch: &str,
+    h: &mut Dev,
+    y: &Dev,
+    mix: &mut Dev,
+    batch: usize,
+    remote: *mut f32,
+) -> Result<Dev> {
     hc_join()?;
     let b16 = is_b16(h, batch);
     // A half-length `y` is a BF16 branch output (`DS4_Y_BF16`, BF16 streams only).
@@ -599,7 +637,7 @@ pub(crate) fn expand_prepare(
     checked(
         unsafe {
             if b16 {
-                ds_hc_expand_prepare_b(
+                ds_hc_expand_prepare_b_to(
                     rt.device,
                     h.as_mut_ptr().cast(),
                     y.as_ptr(),
@@ -610,9 +648,10 @@ pub(crate) fn expand_prepare(
                     batch.try_into()?,
                     fast_rms().into(),
                     y16.into(),
+                    remote,
                 )
             } else {
-                ds_hc_expand_prepare(
+                ds_hc_expand_prepare_to(
                     rt.device,
                     h.as_mut_ptr(),
                     y.as_ptr(),
@@ -622,6 +661,7 @@ pub(crate) fn expand_prepare(
                     h_inv.as_mut_ptr(),
                     batch.try_into()?,
                     fast_rms().into(),
+                    remote,
                 )
             }
         },
@@ -885,7 +925,7 @@ mod tests {
                 for (candidate, fast) in [(&mut fast_weights, 1), (&mut weights, 0)] {
                     checked(
                         unsafe {
-                            ds_hc_prepare(
+                            ds_hc_prepare_to(
                                 rt.device,
                                 stream.as_ptr(),
                                 candidate.as_mut_ptr(),
@@ -896,6 +936,7 @@ mod tests {
                                 collapsed.as_mut_ptr(),
                                 batch.try_into()?,
                                 fast,
+                                std::ptr::null_mut(),
                             )
                         },
                         "prepare test branch",
@@ -1111,7 +1152,7 @@ mod tests {
                     let h_inv = alloc(batch)?;
                     let projection = alloc(batch * CONTROLS)?;
                     checked(
-                        unsafe { ds_hc_expand_prepare(device, h, y, mix, normd, out, h_inv, batch as i32, 1) },
+                        unsafe { ds_hc_expand_prepare_to(device, h, y, mix, normd, out, h_inv, batch as i32, 1, std::ptr::null_mut()) },
                         "expand_prepare",
                     )?;
                     if side {

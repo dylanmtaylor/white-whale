@@ -50,6 +50,7 @@ unsafe extern "C" {
         round: i32,
         prefill: i32,
         mx_tiles: i32,
+        x_direct: i32,
     ) -> i32;
     fn ds_tp_project_split(
         link: *mut c_void,
@@ -130,6 +131,18 @@ impl PeerWeight {
     pub(super) fn ptr(&self) -> *const c_void {
         self.ptr
     }
+    pub(super) fn device(&self) -> i32 {
+        self.device
+    }
+}
+
+/// R4-9 stage 3: the TP-dense decode projections whose wires are fused
+/// (`wq_b` 32768 x 1280, `wo_b` 5120 x 8192): inputs up to `TP_MAX_COLS`
+/// columns, peer halves up to `TP_MAX_HALF_ROWS` rows, modes 2/3/4/7. Shared
+/// by `ParallelDense::project` and `Runtime::tp_input_target` (the direct
+/// input producer must predict exactly the calls that fuse).
+pub(super) fn fused_class(rows: usize, cols: usize, mode: i32) -> bool {
+    cols <= crate::hop::TP_MAX_COLS && rows / 2 <= crate::hop::TP_MAX_HALF_ROWS && matches!(mode, 2 | 3 | 4 | 7)
 }
 impl Drop for PeerWeight {
     fn drop(&mut self) {
@@ -348,6 +361,14 @@ impl ParallelDense {
         decode: bool,
     ) -> Result<()> {
         let peer = w.peer.as_ref().context("missing peer weight")?;
+        // `DS4_HOP_FUSION_TP_INPUT=direct`: take the input producer's record
+        // (every call, so none outlives the call it was made for); a fused
+        // call signals instead of pushing only on an exact match.
+        let direct_input = crate::hop::tp_input_direct()
+            && crate::hop::take_direct(
+                crate::hop::DIRECT_TP_INPUT,
+                crate::hop::DirectRecord { device: w.device, key: w.cols, ptr: x as usize, rows: batch },
+            );
         let link = self
             .0
             .iter_mut()
@@ -389,9 +410,7 @@ impl ParallelDense {
             // bytes move; the staging buffers above are grown exactly as on
             // the copy path (mode 2 pushes from `peer_parts`).
             let fuse = decode && !packed && {
-                let class = w.cols <= crate::hop::TP_MAX_COLS
-                    && w.rows / 2 <= crate::hop::TP_MAX_HALF_ROWS
-                    && matches!(w.mode, 2 | 3 | 4 | 7);
+                let class = fused_class(w.rows, w.cols, w.mode);
                 if !class {
                     crate::hop::tp_other_shape();
                 }
@@ -418,6 +437,7 @@ impl ParallelDense {
                         w.round_output.into(),
                         prefill.into(),
                         mx_tiles,
+                        i32::from(direct_input),
                     )
                 };
                 if status != 0 {
@@ -425,6 +445,9 @@ impl ParallelDense {
                 }
                 cuda(status)?;
                 crate::hop::fused(crate::hop::Channel::Tp);
+                if direct_input {
+                    crate::hop::tp_input_direct_done();
+                }
                 return Ok(());
             }
             cuda(unsafe {
@@ -1136,7 +1159,7 @@ mod tests {
                                     ds_tp_project_fused(
                                         link.raw, ctx, other, shards.ptr, shards.peer.as_ref().unwrap().ptr(),
                                         x.as_ptr(), out.as_mut_ptr(), link.home_parts.ptr, link.peer_parts.ptr,
-                                        rows as i32, cols as i32, batch as i32, mode, shards.round_output.into(), 0, 1,
+                                        rows as i32, cols as i32, batch as i32, mode, shards.round_output.into(), 0, 1, 0,
                                     )
                                 })?;
                                 let got = rt.to_host(&out)?;
@@ -1163,6 +1186,163 @@ mod tests {
                                         got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()),
                                         "{what}: fused output differs from the copy path"
                                     );
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut counters = [0u64; 5];
+                cuda(unsafe { ds_hop_counters(counters.as_mut_ptr()) })?;
+                ensure!(counters[0] == 0 && counters[1] == 0, "timeouts/violations {counters:?}");
+                ensure!(unsafe { ds_hop_test_skipped_waits() } == 24, "negative controls run");
+                unsafe { ds_hop_shutdown() };
+                booted = false;
+            }
+            Ok(())
+        })();
+        if booted {
+            unsafe { ds_hop_shutdown() };
+        }
+        result
+    }
+
+    /// `DS4_HOP_FUSION_TP_INPUT=direct` identity on the hardware (R4-9
+    /// §10.13): the real `wq_b` input producer, the q norm
+    /// (`ds4_attn_normalize_to`, width 1280), runs late on the owner's legacy
+    /// stream (behind a 20 ms spin) and stores into the peer's TP-input
+    /// landing; `ds_tp_project_fused(.., x_direct = 1)` signals instead of
+    /// pushing. Against the copy path on the same normalized input: the
+    /// output, the landing and the owner's own normalized input are
+    /// bit-identical, modes 2/3/4/7, both owners, 1/8/48 rows, flag and event
+    /// mode. Negative control: skipping the peer's input wait makes the peer
+    /// half of every row differ (it projected the poison). Run (GPU agent):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=... \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_hop_fusion_tp_input_direct_matches_copy -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    fn cuda_hop_fusion_tp_input_direct_matches_copy() -> Result<()> {
+        use crate::hop::test_ffi::*;
+        unsafe extern "C" {
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+            fn cudaDeviceSynchronize() -> i32;
+            fn ds4_attn_normalize_to(dev: i32, x: *mut f32, gamma: *const f32, width: i32, batch: i32, remote: *mut f32) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+        }
+        const SPIN_NS: u64 = 20_000_000;
+        let _lock = crate::hop::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let pack = std::env::var("DS4_TEST_PACK")?;
+        let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
+        let mut parallel = ParallelDense::new([0, 1])?;
+        // `wq_b`'s input width; 4096 rows keep the test weights small.
+        let (rows, cols) = (4096usize, 1280usize);
+        let bound = 48usize;
+        let caps = crate::hop::capacities(crate::hop::Channels { tp: true, ..Default::default() }, bound);
+        let mut state = 31u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 23) as i32 - 256) as f32 / 32.
+        };
+        let mut booted = false;
+        let result = (|| -> Result<()> {
+            for flag_mode in [1, 0] {
+                checked(unsafe { ds_set_device(0) })?;
+                cuda(unsafe { ds_hop_init(0, 1, caps.as_ptr(), 10_000_000_000, flag_mode, 0, 1) })?;
+                booted = true;
+                for mode in [2, 3, 4, 7] {
+                    let (data, scales) = if mode == 2 || mode == 4 {
+                        let weights = (0..rows * cols)
+                            .map(|_| {
+                                let v = next();
+                                (((v.abs() * 9.) as u8) + 16) | if v < 0. { 0x80 } else { 0 }
+                            })
+                            .collect::<Vec<_>>();
+                        let scales = (0..(rows / 32) * (cols / 32)).map(|i| (125 + (i * 17) % 5) as u8).collect();
+                        (weights, scales)
+                    } else {
+                        let words = (0..rows * cols).flat_map(|_| half::bf16::from_f32(next()).to_le_bytes()).collect();
+                        (words, vec![])
+                    };
+                    for (owner, peer) in [(0i32, 1i32), (1, 0)] {
+                        rt.layer(if owner == 0 { 0 } else { 20 })?;
+                        let shards =
+                            upload_matrix(&mut rt.moe_cache, owner, peer, mode, &data, &scales, rows, cols, true)?;
+                        let ctx = rt.contexts[&owner];
+                        let other = rt.contexts[&peer];
+                        let gamma_host: Vec<f32> = (0..cols).map(|_| 1. + next() / 64.).collect();
+                        let gamma = rt.to_device(&gamma_host)?;
+                        for batch in [1usize, 8, bound] {
+                            let input: Vec<_> = (0..batch * cols).map(|_| next()).collect();
+                            // Reference: normalize locally, then the copy path.
+                            let mut x_ref = rt.to_device(&input)?;
+                            cuda(unsafe {
+                                ds4_attn_normalize_to(owner, x_ref.as_mut_ptr(), gamma.as_ptr(), cols as i32, batch as i32, ptr::null_mut())
+                            })?;
+                            let mut expected = rt.buffer(batch * rows)?;
+                            parallel.project(
+                                &mut rt.moe_cache, &shards, ctx, other, x_ref.as_ptr(), expected.as_mut_ptr(),
+                                batch, false, 1, false,
+                            )?;
+                            let want = rt.to_host(&expected)?;
+                            let want_x = rt.to_host(&x_ref)?;
+                            let link = parallel.link(&shards)?;
+                            let half = rows / 2;
+                            for skip in [false, true] {
+                                let mut out = rt.buffer(batch * rows)?;
+                                let mut x = rt.to_device(&input)?;
+                                for (device, kind) in [(peer, crate::hop::KIND_TP_IN), (owner, crate::hop::KIND_TP_RET)] {
+                                    checked(unsafe { ds_set_device(device) })?;
+                                    cuda(unsafe { cudaMemset(ds_hop_landing(device, kind), 0xff, caps[kind as usize] as usize) })?;
+                                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                                }
+                                checked(unsafe { ds_set_device(owner) })?;
+                                cuda(unsafe { cudaDeviceSynchronize() })?;
+                                // The producer, late: the q norm with the landing as remote.
+                                cuda(unsafe { ds_hop_debug_spin(owner, SPIN_NS) })?;
+                                let landing = ds_hop_landing(peer, crate::hop::KIND_TP_IN).cast::<f32>();
+                                cuda(unsafe {
+                                    ds4_attn_normalize_to(owner, x.as_mut_ptr(), gamma.as_ptr(), cols as i32, batch as i32, landing)
+                                })?;
+                                if skip {
+                                    ds_hop_test_skip_next_wait(crate::hop::KIND_TP_IN);
+                                }
+                                cuda(unsafe {
+                                    ds_tp_project_fused(
+                                        link.raw, ctx, other, shards.ptr, shards.peer.as_ref().unwrap().ptr(),
+                                        x.as_ptr(), out.as_mut_ptr(), link.home_parts.ptr, link.peer_parts.ptr,
+                                        rows as i32, cols as i32, batch as i32, mode, shards.round_output.into(), 0, 1, 1,
+                                    )
+                                })?;
+                                for device in [0, 1] {
+                                    checked(unsafe { ds_set_device(device) })?;
+                                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                                }
+                                checked(unsafe { ds_set_device(owner) })?;
+                                let got = rt.to_host(&out)?;
+                                let got_x = rt.to_host(&x)?;
+                                let mut landed = vec![0f32; batch * cols];
+                                checked(unsafe { ds_set_device(peer) })?;
+                                cuda(unsafe {
+                                    cudaMemcpy(landed.as_mut_ptr().cast(), landing.cast(), batch * cols * 4, 2)
+                                })?;
+                                checked(unsafe { ds_set_device(owner) })?;
+                                let what = format!("flag {flag_mode} mode {mode} owner {owner} batch {batch} skip {skip}");
+                                let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits());
+                                ensure!(same(&got_x, &want_x), "{what}: the owner's normalized input differs");
+                                ensure!(same(&landed, &want_x), "{what}: the landing differs from the owner's input");
+                                if skip {
+                                    ensure!(
+                                        got.chunks_exact(rows)
+                                            .zip(want.chunks_exact(rows))
+                                            .all(|(g, w)| !same(&g[half..], &w[half..])),
+                                        "{what}: the negative control's peer half matched (the harness cannot see races)"
+                                    );
+                                    ensure!(
+                                        got.chunks_exact(rows).zip(want.chunks_exact(rows)).all(|(g, w)| same(&g[..half], &w[..half])),
+                                        "{what}: the home half differs"
+                                    );
+                                } else {
+                                    ensure!(same(&got, &want), "{what}: fused output differs from the copy path");
                                 }
                             }
                         }
