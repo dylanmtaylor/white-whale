@@ -726,6 +726,8 @@ impl Model {
     ) -> Result<Vec<Result<Target>>> {
         let mut errors = (0..items.len()).map(|_| None).collect::<Vec<_>>();
         let mut rows = ids.len();
+        // R4-9 direct producers: no record crosses a step (§10.13).
+        crate::hop::clear_direct();
         let bounded =
             self.bounded_replay && self.rt.target_prefill && self.chunk > 128 && rows > 128;
         let capture = items.iter().any(|s| s.capture_features);
@@ -904,6 +906,10 @@ impl Model {
             }
             let t = crate::runtime::phase::start();
             let mut fused_ffn = None;
+            // `DS4_HOP_FUSION_STAGING=direct` (§10.13): the FFN-input kernel
+            // (the last writer of `x`) also stores it into the peer's staging
+            // landing; `moe::forward` of this layer takes the record.
+            let mut ffn_remote = false;
             if graph_layers.is_some() {
                 drop(x);
                 fused_ffn = Some(staged.take().context("decode graph layer returned no FFN input")?);
@@ -923,7 +929,8 @@ impl Model {
                 )?);
             } else if fuse {
                 let y = y.context("missing attention output")?;
-                fused_ffn = Some(residual::expand_prepare(
+                let remote = moe::staging_x_target(&mut self.rt, rows)?;
+                fused_ffn = Some(residual::expand_prepare_to(
                     &mut self.rt,
                     &stem,
                     "ffn",
@@ -931,7 +938,9 @@ impl Model {
                     &y,
                     &mut mix,
                     rows,
+                    remote,
                 )?);
+                ffn_remote = !remote.is_null();
                 drop((x, y));
             } else {
                 let y = y.context("missing attention output")?;
@@ -956,8 +965,13 @@ impl Model {
             let t = crate::runtime::phase::start();
             let x = match fused_ffn.take() {
                 Some(x) => x,
-                None => residual::prepare(&mut self.rt, &stem, "ffn", &h, &mut mix, rows)?,
+                None => {
+                    let remote = moe::staging_x_target(&mut self.rt, rows)?;
+                    ffn_remote = !remote.is_null();
+                    residual::prepare_to(&mut self.rt, &stem, "ffn", &h, &mut mix, rows, remote)?
+                }
             };
+            moe::note_staging_x(&self.rt, layer, &x, rows, ffn_remote);
             crate::runtime::phase::add(crate::runtime::phase::RESIDUAL, t);
             let next = layer + 1;
             let next_breaks = next == attention::FIRST_LOCAL_DECODER && skip_decoder && !bounded;

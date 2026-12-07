@@ -1936,8 +1936,10 @@ fn sizes_parse_and_validate() {
 }
 
 // ---------------------------------------------------------------------------
-// The engine's protocol (stages 1 and 3 as built: native/hop.cu,
-// `ds_moe_peer_stage_fused`, `ds_tp_project_fused`), model-checked with the
+// The engine's protocol (stages 1, 2 and 3 as built: native/hop.cu,
+// `ds_moe_peer_stage_fused`, `ds_moe_peer_collect_fused`,
+// `ds_tp_project_fused`; and the direct producers of §10.13:
+// `ds_moe_peer_stage_direct`, the `x_direct` TP input), model-checked with the
 // same `check_plan`. Kept in sync with the engine: change both together.
 // ---------------------------------------------------------------------------
 
@@ -1981,6 +1983,32 @@ enum EngineDefect {
     /// Stage 2 misapplied: the `done` pairs skipped in a staging-fallback
     /// layer (the early-staging stage stream's read of `x` loses its join).
     SkipDoneOnFallback,
+    /// Direct staging: the FFN-input producer's remote store issued on the
+    /// owner's side stream (not in legacy-stream order after the previous
+    /// layer's collect poller / `done`, nor before the signal).
+    DirectStoreOffStream,
+    /// Direct staging: the signal enqueued before the top-k kernel's remote
+    /// store (the flag can publish before the routes land).
+    SignalBeforeRouter,
+}
+
+/// `DS4_HOP_FUSION_STAGING` (§10.13): `Push` (stage 1: side-stream push of
+/// routes + x) or `Direct` (the top-k and FFN-input kernels store into the
+/// landing on the owner's legacy stream; a one-thread signal publishes; a
+/// layer whose `x` producer did not store pushes `x` alone on the side).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StagingPath {
+    Push,
+    Direct,
+}
+
+/// `DS4_HOP_FUSION_TP_INPUT` (§10.13): `Push` (stage 3) or `Direct` (the q
+/// norm stores `wq_b`'s input into the landing, a signal replaces the push;
+/// `wo_b`'s input keeps the push).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TpInput {
+    Push,
+    Direct,
 }
 
 /// The fused TP return (`DS4_HOP_FUSION_TP_RETURN`): `Push` (default, every
@@ -2017,6 +2045,10 @@ struct LayerHops {
     /// A staging fallback uses `DS4_EARLY_STAGING`'s stage stream (else the
     /// legacy copies on the peer's legacy stream).
     early: bool,
+    /// Direct producers stored this layer's payload (`x` / `wq_b`'s input)
+    /// into the landing. In a fused layer: `x` direct (else pushed); in a
+    /// fallback layer: a speculative store the layer then does not use.
+    direct_x: bool,
 }
 
 /// One decode step: `layers` layers, the first half owned by device 0 and the
@@ -2031,6 +2063,8 @@ fn engine_plan(
     defect: EngineDefect,
     ret: TpReturn,
     collect_path: CollectPath,
+    staging: StagingPath,
+    tp_input: TpInput,
 ) -> Vec<Op> {
     let mut ops = Vec::new();
     let ev = |ops: &mut Vec<Op>, stream, ch, dst| ops.push(Op::Record { stream, ev: Ev { ch, dst } });
@@ -2059,12 +2093,28 @@ fn engine_plan(
         assert!(!h.collect || h.fused, "the collect fuses only behind a fused staging");
         let fuse = h.fused;
         // TP wq_b and wo_b.
-        for _ in 0..2 {
+        for call in 0..2 {
             // The producer kernel (q norm / wo_a) writes the input on the owner.
             ops.push(Op::Kernel { dev: o, input: None, output: out(tin, 0, Target::Local), delay_ns: 0 });
+            // `DS4_HOP_FUSION_TP_INPUT=direct`: the q norm (wq_b only) also
+            // stores into the peer's TP-input landing, in its own kernel on the
+            // owner's legacy stream (fallback layers: a speculative store).
+            let tin_direct = tp_input == TpInput::Direct && call == 0 && (fuse || h.direct_x);
+            if tin_direct {
+                ops.push(Op::Access {
+                    stream: StreamId::Compute(o),
+                    reads: [None, None],
+                    writes: [Some(Buf::Landing(tin))],
+                    label: "q norm remote store",
+                });
+            }
             if fuse {
                 seqs[tin] += 1;
-                ops.push(Op::Push { stream: StreamId::Compute(o), ch: tin, seq: seqs[tin], words });
+                if tin_direct {
+                    ops.push(Op::Signal { dev: o, ch: tin, seq: seqs[tin] });
+                } else {
+                    ops.push(Op::Push { stream: StreamId::Compute(o), ch: tin, seq: seqs[tin], words });
+                }
                 ops.push(Op::Poll { dev: p, ch: tin, seq: seqs[tin] });
                 seqs[tret] += 1;
                 if ret == TpReturn::Direct {
@@ -2102,7 +2152,56 @@ fn engine_plan(
         }
         // MoE entry. The expand/router kernels write x and the packed routes.
         ops.push(Op::Kernel { dev: o, input: None, output: out(st, 0, Target::Local), delay_ns: 0 });
-        if fuse {
+        let direct = staging == StagingPath::Direct;
+        // Direct staging: the FFN-input kernel (expand_prepare) stores `x`
+        // into the landing too (a fused layer with a matching record, or a
+        // speculative store in a layer that then falls back).
+        let x_stored = direct && h.direct_x;
+        if x_stored {
+            ops.push(Op::Access {
+                stream: if defect == EngineDefect::DirectStoreOffStream {
+                    StreamId::Side(o)
+                } else {
+                    StreamId::Compute(o)
+                },
+                reads: [None, None],
+                writes: [Some(Buf::Landing(st))],
+                label: "x producer remote store",
+            });
+        }
+        if fuse && direct {
+            seqs[st] += 1;
+            let poll = Op::Poll { dev: p, ch: st, seq: seqs[st] };
+            if defect == EngineDefect::PollBeforePush {
+                ops.push(poll);
+            }
+            let router = Op::Access {
+                stream: StreamId::Compute(o),
+                reads: [None, None],
+                writes: [Some(Buf::Landing(st))],
+                label: "top-k remote store",
+            };
+            let signal_first = defect == EngineDefect::SignalBeforeRouter && x_stored;
+            if !signal_first {
+                ops.push(router);
+            }
+            if x_stored {
+                // One-thread signal on the owner's legacy stream: no side stream.
+                ops.push(Op::Signal { dev: o, ch: st, seq: seqs[st] });
+            } else {
+                // `x` not stored by its producer: the x push alone, on the side.
+                ev(&mut ops, StreamId::Compute(o), st, false);
+                ops.push(Op::WaitEvent { stream: StreamId::Side(o), ev: Ev { ch: st, dst: false } });
+                ops.push(Op::Push { stream: StreamId::Side(o), ch: st, seq: seqs[st], words });
+                ev(&mut ops, StreamId::Side(o), st, true);
+            }
+            if signal_first {
+                ops.push(router);
+            }
+            if !matches!(defect, EngineDefect::NoStagingPoll | EngineDefect::PollBeforePush) {
+                ops.push(poll);
+            }
+        } else if fuse {
             // ds_moe_peer_open records nothing; the push forks off the owner's
             // legacy stream onto its hop side stream.
             seqs[st] += 1;
@@ -2213,8 +2312,10 @@ fn engine_plan(
             wait(&mut ops, StreamId::Compute(o), eid(l, DONE));
         }
         ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // finish
-        if fuse && defect != EngineDefect::NoSideJoin {
-            // hop::SideJoin: the owner's legacy stream waits the push.
+        let side_push = fuse && !(staging == StagingPath::Direct && h.direct_x);
+        if side_push && defect != EngineDefect::NoSideJoin {
+            // hop::SideJoin: the owner's legacy stream waits the push (none in
+            // a direct layer: nothing ran on the side stream).
             ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: st, dst: true } });
         }
         if !skip_done {
@@ -2231,13 +2332,16 @@ fn engine_plan(
 
 /// The step patterns the engine can produce (per-call decisions).
 fn engine_patterns() -> Vec<(&'static str, Box<dyn Fn(usize) -> LayerHops>)> {
-    let all = |fused, collect, fetch, early| move |_: usize| LayerHops { fused, collect, fetch, early };
+    let all = |fused, collect, fetch, early, direct_x| move |_: usize| LayerHops { fused, collect, fetch, early, direct_x };
     vec![
-        ("all fused", Box::new(all(true, true, false, true))),
-        ("all fused + fetch split", Box::new(all(true, true, true, true))),
-        ("staging/tp fused, collect event path", Box::new(all(true, false, true, true))),
-        ("all event path (early staging)", Box::new(all(false, false, true, true))),
-        ("all event path (legacy copies)", Box::new(all(false, false, false, false))),
+        ("all fused", Box::new(all(true, true, false, true, true))),
+        ("all fused + fetch split", Box::new(all(true, true, true, true, true))),
+        ("all fused, x pushed (no producer record)", Box::new(all(true, true, true, true, false))),
+        ("staging/tp fused, collect event path", Box::new(all(true, false, true, true, true))),
+        ("all event path (early staging)", Box::new(all(false, false, true, true, false))),
+        ("all event path (legacy copies)", Box::new(all(false, false, false, false, false))),
+        // Producers stored speculatively, then every layer fell back.
+        ("all event path after speculative stores", Box::new(all(false, false, true, true, true))),
         (
             "mixed",
             Box::new(|l: usize| LayerHops {
@@ -2245,6 +2349,7 @@ fn engine_patterns() -> Vec<(&'static str, Box<dyn Fn(usize) -> LayerHops>)> {
                 collect: l % 3 != 1 && (l % 3 == 0 || l % 5 == 2),
                 fetch: l % 2 == 0,
                 early: l % 4 != 3,
+                direct_x: l % 2 == 1 || l % 7 == 0,
             }),
         ),
     ]
@@ -2252,43 +2357,83 @@ fn engine_patterns() -> Vec<(&'static str, Box<dyn Fn(usize) -> LayerHops>)> {
 
 #[test]
 fn engine_protocol_is_race_and_deadlock_free_in_the_model() {
-    for ret in [TpReturn::Push, TpReturn::Direct] {
-        for path in [CollectPath::Push, CollectPath::Direct] {
-            for (name, hops) in engine_patterns() {
-                let mut seqs = [0u64; 8];
-                // Two steps with continuing sequence numbers.
-                for _ in 0..2 {
-                    let ops = engine_plan(10, &mut seqs, &hops, EngineDefect::None, ret, path);
-                    let errors = check_plan(&ops);
-                    assert!(errors.is_empty(), "{name}, {ret:?}, {path:?}: {errors:#?}");
-                    // Fully fused layers record no `done` (no event id 101/117).
-                    let fully: usize = (0..10).filter(|&l| hops(l).collect).count();
-                    if fully == 10 {
+    for (ret, path, staging, tp_input) in engine_variants() {
+        for (name, hops) in engine_patterns() {
+            let mut seqs = [0u64; 8];
+            // Two steps with continuing sequence numbers.
+            for _ in 0..2 {
+                let ops = engine_plan(10, &mut seqs, &hops, EngineDefect::None, ret, path, staging, tp_input);
+                let errors = check_plan(&ops);
+                assert!(errors.is_empty(), "{name}, {ret:?}, {path:?}, {staging:?}, {tp_input:?}: {errors:#?}");
+                if staging == StagingPath::Direct {
+                    // Direct staging: no staging push (and nothing on the
+                    // owners' side streams) in a layer whose x was stored.
+                    let all_direct = (0..10).all(|l| hops(l).fused && hops(l).direct_x);
+                    if all_direct {
                         assert!(
-                            !ops.iter().any(|op| matches!(op, Op::Record { ev, .. } if ev.ch >= 100 && (ev.ch - 100) % 16 == 1)),
-                            "{name}: a fully fused step must record no `done`"
+                            !ops.iter().any(|op| matches!(op, Op::Push { stream: StreamId::Side(_), .. })
+                                || matches!(op, Op::Record { stream: StreamId::Side(_), .. })
+                                || matches!(op, Op::WaitEvent { stream: StreamId::Side(_), .. })),
+                            "{name}: a direct staging step uses no side stream"
                         );
+                        let staging_pushes = ops
+                            .iter()
+                            .filter(|op| matches!(op, Op::Push { ch, .. } if ch % 4 == 0))
+                            .count();
+                        assert_eq!(staging_pushes, 0, "{name}: no staging push");
                     }
                 }
-                for l in 0..2 {
-                    let (st, tin, tret, col) = engine_channels(l);
-                    let fused_layers: u64 = (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).fused).count() as u64;
-                    let collect_layers: u64 =
-                        (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).collect).count() as u64;
-                    assert_eq!(seqs[st], 2 * fused_layers, "{name} {seqs:?}");
-                    assert!(seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{name} {seqs:?}");
-                    assert_eq!(seqs[col], 2 * collect_layers, "{name} {seqs:?}");
+                if tp_input == TpInput::Direct {
+                    // `wq_b`'s input is signalled, `wo_b`'s pushed: one TP-input
+                    // push and one TP-input signal per fused layer.
+                    let fused_layers = (0..10).filter(|&l| hops(l).fused).count();
+                    let tin_pushes = ops.iter().filter(|op| matches!(op, Op::Push { ch, .. } if ch % 4 == 1)).count();
+                    let tin_signals = ops.iter().filter(|op| matches!(op, Op::Signal { ch, .. } if ch % 4 == 1)).count();
+                    assert!(tin_pushes == fused_layers && tin_signals == fused_layers, "{name}");
                 }
+                // Fully fused layers record no `done` (no event id 101/117).
+                let fully: usize = (0..10).filter(|&l| hops(l).collect).count();
+                if fully == 10 {
+                    assert!(
+                        !ops.iter().any(|op| matches!(op, Op::Record { ev, .. } if ev.ch >= 100 && (ev.ch - 100) % 16 == 1)),
+                        "{name}: a fully fused step must record no `done`"
+                    );
+                }
+            }
+            for l in 0..2 {
+                let (st, tin, tret, col) = engine_channels(l);
+                let fused_layers: u64 = (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).fused).count() as u64;
+                let collect_layers: u64 =
+                    (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).collect).count() as u64;
+                assert_eq!(seqs[st], 2 * fused_layers, "{name} {seqs:?}");
+                assert!(seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{name} {seqs:?}");
+                assert_eq!(seqs[col], 2 * collect_layers, "{name} {seqs:?}");
             }
         }
     }
 }
 
+/// Every protocol variant the flags can select: TP return x collect path x
+/// staging producer x TP-input producer.
+fn engine_variants() -> Vec<(TpReturn, CollectPath, StagingPath, TpInput)> {
+    let mut v = Vec::new();
+    for ret in [TpReturn::Push, TpReturn::Direct] {
+        for path in [CollectPath::Push, CollectPath::Direct] {
+            for staging in [StagingPath::Push, StagingPath::Direct] {
+                for tp_input in [TpInput::Push, TpInput::Direct] {
+                    v.push((ret, path, staging, tp_input));
+                }
+            }
+        }
+    }
+    v
+}
+
 #[test]
 fn the_model_catches_engine_protocol_defects() {
-    let fused = |_: usize| LayerHops { fused: true, collect: true, fetch: true, early: true };
-    let fallback = |_: usize| LayerHops { fused: false, collect: false, fetch: true, early: true };
-    let staging_only = |_: usize| LayerHops { fused: true, collect: false, fetch: true, early: true };
+    let fused = |_: usize| LayerHops { fused: true, collect: true, fetch: true, early: true, direct_x: true };
+    let fallback = |_: usize| LayerHops { fused: false, collect: false, fetch: true, early: true, direct_x: false };
+    let staging_only = |_: usize| LayerHops { fused: true, collect: false, fetch: true, early: true, direct_x: true };
     let cases: [(EngineDefect, &str, &dyn Fn(usize) -> LayerHops); 9] = [
         (EngineDefect::NoStagingPoll, "Landing(", &staging_only),
         (EngineDefect::NoReturnPoll, "Landing(", &staging_only),
@@ -2303,25 +2448,62 @@ fn the_model_catches_engine_protocol_defects() {
         (EngineDefect::PollBeforePush, "enqueued later", &fused),
     ];
     for (defect, expect, hops) in cases {
-        for ret in [TpReturn::Push, TpReturn::Direct] {
-            for path in [CollectPath::Push, CollectPath::Direct] {
+        for (ret, path, staging, tp_input) in engine_variants() {
+            let mut seqs = [0u64; 8];
+            let errors = check_plan(&engine_plan(4, &mut seqs, hops, defect, ret, path, staging, tp_input));
+            assert!(
+                errors.iter().any(|e| e.contains(expect)),
+                "{defect:?} {ret:?} {path:?} {staging:?} {tp_input:?}: {errors:#?}"
+            );
+        }
+    }
+    // Direct staging defects: the x producer's remote store off the owner's
+    // legacy stream, and the signal before the top-k's remote store, both
+    // race the landing (with and without a fused collect).
+    for defect in [EngineDefect::DirectStoreOffStream, EngineDefect::SignalBeforeRouter] {
+        for hops in [&fused as &dyn Fn(usize) -> LayerHops, &staging_only] {
+            for (ret, path, _, tp_input) in engine_variants() {
                 let mut seqs = [0u64; 8];
-                let errors = check_plan(&engine_plan(4, &mut seqs, hops, defect, ret, path));
-                assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?} {ret:?} {path:?}: {errors:#?}");
+                let errors =
+                    check_plan(&engine_plan(4, &mut seqs, hops, defect, ret, path, StagingPath::Direct, tp_input));
+                assert!(errors.iter().any(|e| e.contains("Landing(")), "{defect:?}: {errors:#?}");
+                // The same defect flag is inert on the push path.
+                let mut seqs = [0u64; 8];
+                let clean =
+                    check_plan(&engine_plan(4, &mut seqs, hops, defect, ret, path, StagingPath::Push, tp_input));
+                assert!(clean.is_empty(), "{defect:?} push: {clean:#?}");
             }
         }
     }
     // The collect push off the peer's legacy stream (forked before the late
     // pass) races the late pass's rows.
     let mut seqs = [0u64; 8];
-    let errors = check_plan(&engine_plan(4, &mut seqs, fused, EngineDefect::CollectPushOffStream, TpReturn::Push, CollectPath::Push));
+    let errors = check_plan(&engine_plan(
+        4,
+        &mut seqs,
+        fused,
+        EngineDefect::CollectPushOffStream,
+        TpReturn::Push,
+        CollectPath::Push,
+        StagingPath::Push,
+        TpInput::Push,
+    ));
     assert!(errors.iter().any(|e| e.contains("Outbox(") && e.contains("late pass")), "{errors:#?}");
     // A missing SideJoin is covered by the hop chain (collect poller) in a
     // fully fused layer and by `done` otherwise: redundant in the model, kept
     // in the engine.
     for hops in [&fused as &dyn Fn(usize) -> LayerHops, &staging_only] {
         let mut seqs = [0u64; 8];
-        let errors = check_plan(&engine_plan(4, &mut seqs, hops, EngineDefect::NoSideJoin, TpReturn::Push, CollectPath::Push));
+        let errors = check_plan(&engine_plan(
+            4,
+            &mut seqs,
+            hops,
+            EngineDefect::NoSideJoin,
+            TpReturn::Push,
+            CollectPath::Push,
+            StagingPath::Push,
+            TpInput::Push,
+        ));
         assert!(errors.is_empty(), "{errors:#?}");
     }
 }

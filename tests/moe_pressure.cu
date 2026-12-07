@@ -49,6 +49,11 @@ extern "C" int ds_hc_mix_update(int, float *, const float *, const float *, cons
 extern "C" int ds_moe_peer_open(PeerEvents **, int, int);
 extern "C" int ds_moe_peer_stage_fused(PeerEvents *, const float *, size_t, const float *, size_t, size_t,
                                         float **, float **, float **);
+extern "C" int ds_moe_peer_stage_direct(PeerEvents *, size_t, const float *, size_t, size_t, int,
+                                         float **, float **, float **);
+extern "C" int ds_moe_route_topk_to(const float *, const float *, int, int, int, float *, float *);
+extern "C" int ds_hc_prepare_to(int, const float *, float *, const float *, const float *, const float *,
+                                const float *, float *, int, int, float *);
 extern "C" int ds_hop_init(int, int, const unsigned long long *, unsigned long long, int, int, int);
 extern "C" void ds_hop_shutdown();
 extern "C" int ds_hop_wait(int, int);
@@ -856,6 +861,133 @@ static void hop_staging_ordering() {
     }
 }
 
+// R4-9 direct staging (`DS4_HOP_FUSION_STAGING=direct`, §10.13): the
+// producers (the FFN-input kernel and the top-k kernel, owner legacy stream)
+// store into the peer's landing; `ds_moe_peer_stage_direct` then issues ONE
+// signal kernel on the owner's legacy stream, after both producers, and the
+// peer's poller (legacy stream) after it, in that host order: no push
+// kernel, no side stream (nothing on it, nothing to join), no copy, no
+// cross-device event (flag mode). Event mode: the signal is the producer's
+// event recorded on the owner's legacy stream after the producers. Fallback
+// (`x_direct` 0): the routes stay direct, `x` alone is pushed on the side
+// stream (offset 512 for 36 rows' routes), then the poller. Refusals issue
+// nothing.
+static void hop_staging_direct_ordering() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1;
+    const size_t rows_tokens = 6, count = rows_tokens * 12, nx = rows_tokens * 5120, rows = 36;
+    std::vector<float> x(nx), logits(rows_tokens * 384), bias(384), packed(count), h(rows_tokens * 4 * 5120),
+        mix(rows_tokens * 24), proj(rows_tokens * 24), scale(3), base(24), norm(5120);
+    const unsigned long long caps[4] = {256 + 48 * 5120 * 4, 0, 0, 0};
+    std::vector<CopyIssue> launches_seen, records, waits, copies;
+    for (int flag_mode : {1, 0}) {
+        device = owner;
+        assert(ds_hop_init(owner, peer, caps, 1000000000ull, flag_mode, 0, /*canary*/ 0) == 0);
+        auto *side = static_cast<cudaStream_t>(ds_hop_test_side_stream(owner));
+        auto *landing = static_cast<char *>(ds_hop_landing(peer, 0));
+        assert(side && landing);
+        PeerEvents *link = nullptr;
+        assert(ds_moe_peer_open(&link, owner, peer) == 0 && device == owner);
+        size_t needed = 0;
+        assert(ds_moe_peer_prepare(link, 2, nullptr, nx, rows, &needed) == 0);
+        launch_log = &launches_seen; record_log = &records; wait_log = &waits; copy_log = &copies;
+        for (int x_direct : {1, 0}) {
+            for (auto [owner_clock, peer_clock] : {std::pair{40, 25}, std::pair{50, 400}}) {
+                clocks[owner] = owner_clock;
+                clocks[peer] = peer_clock;
+                launches_seen.clear(); records.clear(); waits.clear(); copies.clear();
+                const int before_copies = transfers;
+                // The producers, owner legacy stream: the FFN-input kernel
+                // (remote = the landing's x region when x_direct) and the top-k
+                // kernel (remote = the landing's routes region).
+                float *x_remote = x_direct ? reinterpret_cast<float *>(landing + 512) : nullptr;
+                assert(ds_hc_prepare_to(owner, h.data(), mix.data(), proj.data(), scale.data(), base.data(), norm.data(),
+                                        x.data(), int(rows_tokens), 1, x_remote) == 0);
+                assert(ds_moe_route_topk_to(logits.data(), bias.data(), int(rows_tokens), 384, 6, packed.data(),
+                                            reinterpret_cast<float *>(landing)) == 0);
+                assert(launches_seen.size() == 2 && device == owner);
+                for (auto &l : launches_seen) assert(l.device == owner && l.stream == nullptr);
+                const int producers_end = clocks[owner];
+                const unsigned long long seq_before = ds_hop_test_seq(peer, 0);
+                float *routes = nullptr, *px = nullptr, *out = nullptr;
+                assert(ds_moe_peer_stage_direct(link, count, x.data(), nx, rows, x_direct, &routes, &px, &out) == 0);
+                assert(device == owner && transfers == before_copies && copies.empty());  // no copy
+                assert(reinterpret_cast<char *>(routes) == landing && reinterpret_cast<char *>(px) == landing + 512);
+                assert(ds_hop_test_seq(peer, 0) == seq_before + 1 && ds_hop_test_pending(peer, 0) == 0);
+                const std::vector<CopyIssue> hop(launches_seen.begin() + 2, launches_seen.end());
+                if (x_direct) {
+                    // Nothing on the side stream, no fork/join event at all.
+                    for (auto &l : launches_seen) assert(l.stream != side);
+                    for (auto &r : records) assert(r.stream != side);
+                    for (auto &w : waits) assert(w.stream != side);
+                    if (flag_mode) {
+                        // Signal (owner legacy, after both producers), then the
+                        // poller (peer legacy, at the peer's own position).
+                        assert(records.empty() && waits.empty());
+                        assert(hop.size() == 2);
+                        assert(hop[0].device == owner && hop[0].stream == nullptr && hop[0].clock >= producers_end);
+                        assert(hop[1].device == peer && hop[1].stream == nullptr && hop[1].clock == peer_clock);
+                    } else {
+                        // Event mode: the producer's event, recorded on the
+                        // owner's legacy stream after the producers; the peer's
+                        // legacy stream waits it. No kernel.
+                        assert(hop.empty());
+                        assert(records.size() == 1 && records[0].device == owner && records[0].stream == nullptr);
+                        assert(records[0].clock >= producers_end);
+                        assert(waits.size() == 1 && waits[0].device == peer && waits[0].stream == nullptr);
+                        assert(clocks[peer] >= producers_end);
+                    }
+                    // Nothing to join: the join issues nothing.
+                    records.clear(); waits.clear();
+                    assert(ds_hop_join_side(owner) == 0 && records.empty() && waits.empty());
+                } else {
+                    // Fallback: the x push on the side stream, forked after the
+                    // producers on the owner's legacy stream; then the poller.
+                    assert(!hop.empty() && hop[0].device == owner && hop[0].stream == side);
+                    assert(hop[0].clock >= producers_end);
+                    assert(clocks[owner] == producers_end);  // the owner's legacy stream is not held
+                    if (flag_mode) {
+                        assert(hop.size() == 2 && hop[1].device == peer && hop[1].stream == nullptr);
+                        assert(hop[1].clock == peer_clock);
+                    } else {
+                        assert(hop.size() == 1 && clocks[peer] > hop[0].clock);
+                    }
+                    records.clear(); waits.clear();
+                    assert(ds_hop_join_side(owner) == 0);
+                    assert(waits.size() == 1 && waits[0].device == owner && waits[0].stream == nullptr);
+                    assert(clocks[owner] > hop[0].clock);
+                }
+            }
+        }
+        // Refusals issue nothing: rows above the landing, a pushed x without a
+        // source, no link.
+        launches_seen.clear(); records.clear(); waits.clear();
+        const unsigned long long seq_before = ds_hop_test_seq(peer, 0);
+        float *routes = nullptr, *px = nullptr, *out = nullptr;
+        std::vector<float> wide(49 * 5120);
+        assert(ds_moe_peer_prepare(link, 2, nullptr, wide.size(), rows, &needed) == 0);
+        assert(ds_moe_peer_stage_direct(link, count, wide.data(), wide.size(), rows, 1, &routes, &px, &out) ==
+               cudaErrorInvalidValue);
+        assert(ds_moe_peer_stage_direct(link, count, nullptr, nx, rows, 0, &routes, &px, &out) == cudaErrorInvalidValue);
+        assert(ds_moe_peer_stage_direct(nullptr, count, x.data(), nx, rows, 1, &routes, &px, &out) ==
+               cudaErrorInvalidValue);
+        assert(launches_seen.empty() && records.empty() && waits.empty() && device == owner);
+        assert(ds_hop_test_seq(peer, 0) == seq_before && ds_hop_test_pending(peer, 0) == 0);
+        unsigned long long counters[5] = {};
+        assert(ds_hop_counters(counters) == 0 && counters[0] == 0 && counters[1] == 0);
+        // A null remote pointer: the producers store nothing remotely and the
+        // push path is the stage-1 one (`ds_moe_peer_stage_fused`, unchanged).
+        launches_seen.clear();
+        assert(ds_moe_route_topk_to(logits.data(), bias.data(), int(rows_tokens), 384, 6, packed.data(), nullptr) == 0);
+        assert(launches_seen.size() == 1 && launches_seen[0].device == owner && launches_seen[0].stream == nullptr);
+        copy_log = nullptr;
+        launch_log = record_log = wait_log = nullptr;
+        ds_moe_peer_free(link);
+        device = owner;
+        ds_hop_shutdown();
+    }
+}
+
 // R4-9 stage 2 (`DS4_HOP_FUSION=staging,collect`): the fused collect issues
 // its producer (push, or signal in direct mode) on the PEER's legacy stream at
 // the call position (after the peer's fetch join and late pass, i.e. where the
@@ -1235,6 +1367,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && std::strcmp(argv[1], "hc-side") == 0) {
         hc_side_ordering();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "hop-staging-direct") == 0) {
+        hop_staging_direct_ordering();
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "hop-staging") == 0) {

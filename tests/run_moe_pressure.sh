@@ -26,6 +26,7 @@ DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" plain-reti
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" early-staging
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hc-side
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging
+DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging-direct
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-collect
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" upload-stream
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" split-argmax

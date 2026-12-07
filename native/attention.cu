@@ -92,7 +92,7 @@ __device__ float bf16(float x) {
 // The CPU reference accumulates squares in feature order without contraction.
 // Compute the products in parallel, then preserve that order for the single sum.
 template<bool RoundInput>
-__global__ void normalize_rows(float *x, const float *gamma, int width) {
+__global__ void normalize_rows(float *x, const float *gamma, int width, float *remote) {
     extern __shared__ float squares[];
     __shared__ float inv;
     float *row = x + size_t(blockIdx.x) * width;
@@ -107,8 +107,13 @@ __global__ void normalize_rows(float *x, const float *gamma, int width) {
         inv = __fdiv_rn(1.f, __fsqrt_rn(__fadd_rn(__fdiv_rn(sum, float(width)), 1e-20f)));
     }
     __syncthreads();
-    for (int j = threadIdx.x; j < width; j += blockDim.x)
-        row[j] = bf16(__fmul_rn(__fmul_rn(RoundInput ? bf16(row[j]) : row[j], inv), gamma[j]));
+    for (int j = threadIdx.x; j < width; j += blockDim.x) {
+        const float v = bf16(__fmul_rn(__fmul_rn(RoundInput ? bf16(row[j]) : row[j], inv), gamma[j]));
+        row[j] = v;
+        // `DS4_HOP_FUSION_TP_INPUT=direct`: the same value, once, plain store
+        // into the peer's TP-input landing (null: none).
+        if (remote) remote[size_t(blockIdx.x) * width + j] = v;
+    }
 }
 
 // One block per head. The sine/cosine pairs come from the same host sin_cos
@@ -449,11 +454,16 @@ extern "C" int ds4_attn_window_rows(int dev, const void *pairs, int rows) {
     return (int)cudaGetLastError();
 }
 
-extern "C" int ds4_attn_normalize(int dev, float *x, const float *gamma, int width, int batch) {
+// `remote` (null: none): the peer's TP-input landing; each normalized element
+// is also stored there (the fused `wq_b` input, `DS4_HOP_FUSION_TP_INPUT=direct`).
+extern "C" int ds4_attn_normalize_to(int dev, float *x, const float *gamma, int width, int batch, float *remote) {
     TRY(cudaSetDevice(dev));
     if (width < 1 || width > 5120) return (int)cudaErrorInvalidValue;
-    normalize_rows<true><<<batch, 256, width * sizeof(float), ds_stream()>>>(x, gamma, width);
+    normalize_rows<true><<<batch, 256, width * sizeof(float), ds_stream()>>>(x, gamma, width, remote);
     return (int)cudaGetLastError();
+}
+extern "C" int ds4_attn_normalize(int dev, float *x, const float *gamma, int width, int batch) {
+    return ds4_attn_normalize_to(dev, x, gamma, width, batch, nullptr);
 }
 
 extern "C" int ds4_attn_transform(int dev, float *x, uint16_t *window, const float *freqs,
@@ -972,7 +982,7 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
 
 extern "C" int ds4_attn_normalize_raw(int dev, float *x, const float *g, int n) {
     TRY(cudaSetDevice(dev));
-    normalize_rows<false><<<n, block, dim*sizeof(float), ds_stream()>>>(x,g,dim);
+    normalize_rows<false><<<n, block, dim*sizeof(float), ds_stream()>>>(x,g,dim,nullptr);
     return cudaGetLastError();
 }
 extern "C" int ds4_attn_prepare_buffer(int dev, void *cache, size_t capacity, size_t preserve, int *malloc_oom) {

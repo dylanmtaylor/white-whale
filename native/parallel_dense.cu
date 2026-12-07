@@ -541,6 +541,11 @@ extern "C" int ds_hop_interleave_split(const float *home, const float *peer, flo
 //                 projects locally and pushes;
 //   owner legacy: its own half into `parts_home`; poll; `interleave` with the
 //                 peer half read from the landing.
+// `x_direct` (`DS4_HOP_FUSION_TP_INPUT=direct`, docs/r4-9 §10.13): the input's
+// producer (the `wq_b` q norm, `ds4_attn_normalize_to`) already stored `x`
+// into the peer's TP-input landing earlier on the owner's legacy stream; the
+// input push is replaced by a one-thread signal kernel at the same position
+// (stage 0's `store-signal-kernel` pattern). Everything else is unchanged.
 // Same input bytes, same kernels, launch shapes and reduction order on both
 // halves, same output stores: bit-identical to the copy path. Decode only
 // (the BF16 wire is prompt-only, `packed` is never set here). The caller has
@@ -550,7 +555,7 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
                                    const void *w_home, const void *w_peer,
                                    const float *x, float *out, float *parts_home, float *out_peer,
                                    int rows, int cols, int batch, int mode,
-                                   int round_output, int prefill, int mx_tiles) {
+                                   int round_output, int prefill, int mx_tiles, int x_direct) {
   constexpr int TP_IN = 1, TP_RET = 2;
   const int home = l->owner.device, peer = l->peer.device, half = rows / 2;
   const unsigned long long x_bytes = (unsigned long long)batch * cols * sizeof(float);
@@ -576,7 +581,9 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
   const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);
   auto enqueue = [&]() -> int {
     TRY(cudaSetDevice(home));
-    {
+    if (x_direct) {
+      if (int rc = ds_hop_signal(peer, TP_IN)) return rc;
+    } else {
       const void *src[1] = {x};
       const unsigned long long offset[1] = {0}, bytes[1] = {x_bytes};
       if (int rc = ds_hop_push(peer, TP_IN, 0, 1, src, offset, bytes)) return rc;

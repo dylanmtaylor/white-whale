@@ -1,0 +1,20 @@
+=== hf-staging-direct 2026-12-06T21:16:11-08:00 
+=== hf-staging-direct rc=0 2026-12-06T21:16:13-08:00
+test moe::tests::cuda_hop_fusion_staging_direct_matches_copy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 1.36s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+=== hf-tp-input-direct 2026-12-06T21:16:13-08:00 DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3
+=== hf-tp-input-direct rc=0 2026-12-06T21:16:17-08:00
+test runtime::parallel_dense::tests::cuda_hop_fusion_tp_input_direct_matches_copy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 4.70s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+=== hf-staging 2026-12-06T21:16:17-08:00 
+=== hf-staging rc=0 2026-12-06T21:16:19-08:00
+test moe::tests::cuda_hop_fusion_staging_matches_copy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 1.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+=== hf-collect 2026-12-06T21:16:19-08:00 
+=== hf-collect rc=0 2026-12-06T21:16:20-08:00
+test moe::tests::cuda_hop_fusion_collect_matches_copy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 0.96s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
