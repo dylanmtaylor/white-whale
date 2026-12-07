@@ -312,12 +312,16 @@ enum StreamId {
     Compute(usize),
     /// The device's non-blocking side stream (transfer stream / push stream).
     Side(usize),
+    /// Engine model only: the device's expert fetch stream (`DS4_FETCH_SPLIT`).
+    Fetch(usize),
+    /// Engine model only: the link's peer stage stream (`DS4_EARLY_STAGING`).
+    Stage(usize),
 }
 
 impl StreamId {
     fn device(self) -> usize {
         match self {
-            StreamId::Compute(d) | StreamId::Side(d) => d,
+            StreamId::Compute(d) | StreamId::Side(d) | StreamId::Fetch(d) | StreamId::Stage(d) => d,
         }
     }
 }
@@ -389,6 +393,14 @@ enum Op {
         ch: usize,
         seq: u64,
         words: u32,
+    },
+    /// Engine model only (never executed): an operation on `stream` with the
+    /// given buffer accesses (expert fetches into slots, late passes).
+    Access {
+        stream: StreamId,
+        reads: [Option<Buf>; 2],
+        writes: [Option<Buf>; 1],
+        label: &'static str,
     },
 }
 
@@ -555,6 +567,8 @@ fn plan(
 enum Buf {
     Landing(usize),
     Outbox(usize),
+    /// Engine model: the expert slots a device fetches into (`DS4_FETCH_SPLIT`).
+    Slot(usize),
 }
 
 #[derive(Debug, Default)]
@@ -652,6 +666,18 @@ fn check_plan(ops: &[Op]) -> Vec<String> {
                 writes: vec![Buf::Landing(ch)],
                 publishes: Some((ch, seq)),
                 label: format!("#{i} push ch{ch} seq{seq}"),
+                ..Node::default()
+            }),
+            Op::Access {
+                stream,
+                reads,
+                writes,
+                label,
+            } => nodes.push(Node {
+                stream: Some(stream),
+                reads: reads.iter().flatten().copied().collect(),
+                writes: writes.iter().flatten().copied().collect(),
+                label: format!("#{i} {label} {stream:?}"),
                 ..Node::default()
             }),
         }
@@ -1346,6 +1372,7 @@ impl Gpu {
         match s {
             StreamId::Compute(_) => ptr::null_mut(), // the context's legacy stream
             StreamId::Side(d) => self.devs[d].side,
+            StreamId::Fetch(_) | StreamId::Stage(_) => unreachable!("engine-model streams are never executed"),
         }
     }
 
@@ -1597,6 +1624,7 @@ impl Gpu {
                     &mut args,
                 )
             }
+            Op::Access { .. } => bail!("engine-model operations are never executed"),
         }
     }
 
@@ -1889,11 +1917,13 @@ fn sizes_parse_and_validate() {
 
 /// Per link (owner `l` = device `l`, peer `1 - l`), the engine's channels:
 /// staging (owner -> peer), TP input (owner -> peer), TP return (peer ->
-/// owner), and the collect (peer -> owner, still the event path: `done` +
-/// copy on the owner's legacy stream). Event-path fallbacks of a hop reuse
-/// the hop's channel number for their destination buffer, which conflates
-/// `p->staging` / the TP `Staging` buffers with the landing: conservative
-/// (more accesses conflict), never weaker.
+/// owner), and the collect (peer -> owner). Event-path fallbacks of a hop
+/// reuse the hop's channel number for their destination buffer, which
+/// conflates `p->staging` / `p->routes` / the TP `Staging` buffers / the
+/// pooled collect destination with the landing: conservative (more accesses
+/// conflict), never weaker. `Outbox(staging)` stands for both the packed
+/// routes and the arena MoE input `x` (written by the owner's router/expand
+/// kernels every layer, read by the staging push or copy).
 fn engine_channels(l: usize) -> (usize, usize, usize, usize) {
     (4 * l, 4 * l + 1, 4 * l + 2, 4 * l + 3)
 }
@@ -1907,6 +1937,24 @@ enum EngineDefect {
     NoReturnPoll,
     /// The staging poller is enqueued before the push.
     PollBeforePush,
+    /// Stage 2: the owner's collect poller is not enqueued at all.
+    NoCollectPoll,
+    /// Stage 2: the collect poller is enqueued before the peer's push.
+    CollectPollBeforePush,
+    /// Stage 2: the collect push runs on a peer side stream forked before the
+    /// late pass (not at the `done` position on the peer's legacy stream).
+    CollectPushOffStream,
+    /// Fetch hiding: the late pass without the fetch-stream join.
+    LateWithoutFetchJoin,
+    /// Stage 1/2: a fused layer without `hop::SideJoin`. Not a race in the
+    /// model: the staging push publishes only after every CTA loaded its
+    /// share of `x`, and the owner's legacy stream is ordered after that
+    /// publish by the collect poller (fully fused) or by `done` (otherwise).
+    /// The engine keeps the join anyway (belt and braces).
+    NoSideJoin,
+    /// Stage 2 misapplied: the `done` pairs skipped in a staging-fallback
+    /// layer (the early-staging stage stream's read of `x` loses its join).
+    SkipDoneOnFallback,
 }
 
 /// The fused TP return (`DS4_HOP_FUSION_TP_RETURN`): `Push` (default, every
@@ -1920,20 +1968,60 @@ enum TpReturn {
     Direct,
 }
 
+/// The fused collect (`DS4_HOP_FUSION_COLLECT`): `Push` (default: the peer's
+/// passes write its own output, a push at the `done` position moves it and
+/// publishes) or `Direct` (opt-in: the passes store into the owner's
+/// landing, a signal kernel publishes).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CollectPath {
+    Push,
+    Direct,
+}
+
+/// What one layer does (per-call decisions of the engine).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct LayerHops {
+    /// Staging and TP fused (else the event path: rows above the bound).
+    fused: bool,
+    /// The collect fused (only behind a fused staging; else `done` + copy).
+    collect: bool,
+    /// The peer and the owner fetched experts (`DS4_FETCH_SPLIT`: fetch
+    /// stream, join, late pass).
+    fetch: bool,
+    /// A staging fallback uses `DS4_EARLY_STAGING`'s stage stream (else the
+    /// legacy copies on the peer's legacy stream).
+    early: bool,
+}
+
 /// One decode step: `layers` layers, the first half owned by device 0 and the
 /// rest by device 1 (layers 0-19 / 20-39 in the engine). Per layer: TP
-/// `wq_b`, TP `wo_b`, then the MoE (staging, shared expert, peer experts,
-/// collect). `fused(layer)` says whether that layer's hops are fused (a
-/// per-call fallback otherwise: rows above the landing bound).
+/// `wq_b`, TP `wo_b`, then the MoE (router, staging, shared expert, fetches,
+/// first passes, late passes, collect, finish, link ends) in the host order of
+/// `forward_resident` / `moe::forward`.
 fn engine_plan(
     layers: usize,
     seqs: &mut [u64; 8],
-    fused: impl Fn(usize) -> bool,
+    hops: impl Fn(usize) -> LayerHops,
     defect: EngineDefect,
     ret: TpReturn,
+    collect_path: CollectPath,
 ) -> Vec<Op> {
     let mut ops = Vec::new();
     let ev = |ops: &mut Vec<Op>, stream, ch, dst| ops.push(Op::Record { stream, ev: Ev { ch, dst } });
+    // Engine-only events (ids above the channels): per link `l` and kind.
+    const READY: usize = 0;
+    const DONE: usize = 1;
+    const STAGE_FREE: usize = 2;
+    const STAGE_SRC: usize = 3;
+    const STAGE_DONE: usize = 4;
+    const PEER_FORK: usize = 5;
+    const PEER_JOIN: usize = 6;
+    const OWNER_FORK: usize = 7;
+    const OWNER_JOIN: usize = 8;
+    const OFF_STREAM: usize = 9;
+    let eid = |l: usize, kind: usize| Ev { ch: 100 + 16 * l + kind, dst: false };
+    let record = |ops: &mut Vec<Op>, stream, e: Ev| ops.push(Op::Record { stream, ev: e });
+    let wait = |ops: &mut Vec<Op>, stream, e: Ev| ops.push(Op::WaitEvent { stream, ev: e });
     let words = 64;
     let out = |ch, seq, target| Some(Out { ch, seq, words, target, signal: Signal::None });
     let inp = |ch, seq| Some(In { ch, seq, words, wait: Wait::None });
@@ -1941,7 +2029,9 @@ fn engine_plan(
         let l = usize::from(layer >= layers / 2);
         let (o, p) = (l, 1 - l);
         let (st, tin, tret, col) = engine_channels(l);
-        let fuse = fused(layer);
+        let h = hops(layer);
+        assert!(!h.collect || h.fused, "the collect fuses only behind a fused staging");
+        let fuse = h.fused;
         // TP wq_b and wo_b.
         for _ in 0..2 {
             // The producer kernel (q norm / wo_a) writes the input on the owner.
@@ -1984,7 +2074,7 @@ fn engine_plan(
                 ops.push(Op::Kernel { dev: o, input: inp(tret, 0), output: None, delay_ns: 0 }); // interleave
             }
         }
-        // MoE: the router top-k writes the packed routes and x is final.
+        // MoE entry. The expand/router kernels write x and the packed routes.
         ops.push(Op::Kernel { dev: o, input: None, output: out(st, 0, Target::Local), delay_ns: 0 });
         if fuse {
             // ds_moe_peer_open records nothing; the push forks off the owner's
@@ -2002,61 +2092,211 @@ fn engine_plan(
                 ops.push(poll);
             }
         } else {
-            // Event path: `ready` (begin), copies on the peer's legacy stream.
-            ev(&mut ops, StreamId::Compute(o), col, true);
-            ops.push(Op::WaitEvent { stream: StreamId::Compute(p), ev: Ev { ch: col, dst: true } });
-            ops.push(Op::CopyPeer { stream: StreamId::Compute(p), ch: st, seq: 0, words });
+            // Event path: `ready` (the outer and inner begin).
+            record(&mut ops, StreamId::Compute(o), eid(l, READY));
+            wait(&mut ops, StreamId::Compute(p), eid(l, READY));
+            if h.early {
+                // DS4_EARLY_STAGING: the copies on the link's peer stage stream.
+                record(&mut ops, StreamId::Compute(p), eid(l, STAGE_FREE));
+                wait(&mut ops, StreamId::Stage(p), eid(l, STAGE_FREE));
+                record(&mut ops, StreamId::Compute(o), eid(l, STAGE_SRC));
+                wait(&mut ops, StreamId::Stage(p), eid(l, STAGE_SRC));
+                ops.push(Op::CopyPeer { stream: StreamId::Stage(p), ch: st, seq: 0, words });
+                record(&mut ops, StreamId::Stage(p), eid(l, STAGE_DONE));
+                wait(&mut ops, StreamId::Compute(p), eid(l, STAGE_DONE));
+            } else {
+                ops.push(Op::CopyPeer { stream: StreamId::Compute(p), ch: st, seq: 0, words });
+            }
         }
         ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // shared expert
-        // Peer build + experts read the staged bytes, write the staging tail.
-        ops.push(Op::Kernel { dev: p, input: inp(st, if fuse { seqs[st] } else { 0 }), output: out(col, 0, Target::Local), delay_ns: 0 });
-        ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // owner experts
-        // Collect (event path in stages 1 and 3): `done`, copy, scatter.
-        ev(&mut ops, StreamId::Compute(p), col, false);
-        ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: col, dst: false } });
-        ops.push(Op::CopyPeer { stream: StreamId::Compute(o), ch: col, seq: 0, words });
-        ops.push(Op::Kernel { dev: o, input: inp(col, 0), output: None, delay_ns: 0 });
-        if fuse {
+        // Acquires: fetch-stream copies into slots, forked off each legacy stream.
+        if h.fetch {
+            for (dev, fork) in [(o, OWNER_FORK), (p, PEER_FORK)] {
+                record(&mut ops, StreamId::Compute(dev), eid(l, fork));
+                wait(&mut ops, StreamId::Fetch(dev), eid(l, fork));
+                ops.push(Op::Access {
+                    stream: StreamId::Fetch(dev),
+                    reads: [None, None],
+                    writes: [Some(Buf::Slot(dev))],
+                    label: "expert fetch",
+                });
+            }
+        }
+        // Where the peer's passes put their rows: its own output (push / event
+        // path) or the owner's collect landing (direct).
+        let peer_out = if h.collect && collect_path == CollectPath::Direct { Buf::Landing(col) } else { Buf::Outbox(col) };
+        // First passes (resident experts): the owner's, then the peer's, which
+        // reads the staged routes/x and writes its rows.
+        ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 });
+        ops.push(Op::Access {
+            stream: StreamId::Compute(p),
+            reads: [Some(Buf::Landing(st)), None],
+            writes: [Some(peer_out)],
+            label: "peer first pass",
+        });
+        if h.collect && defect == EngineDefect::CollectPushOffStream {
+            record(&mut ops, StreamId::Compute(p), eid(l, OFF_STREAM));
+        }
+        // Late passes behind the fetch-stream joins.
+        if h.fetch {
+            for (dev, join) in [(o, OWNER_JOIN), (p, PEER_JOIN)] {
+                if defect != EngineDefect::LateWithoutFetchJoin {
+                    record(&mut ops, StreamId::Fetch(dev), eid(l, join));
+                    wait(&mut ops, StreamId::Compute(dev), eid(l, join));
+                }
+                ops.push(Op::Access {
+                    stream: StreamId::Compute(dev),
+                    reads: [Some(Buf::Slot(dev)), (dev == p).then_some(Buf::Landing(st))],
+                    writes: [(dev == p).then_some(peer_out)],
+                    label: "late pass",
+                });
+            }
+        }
+        // Collect, at the position of the explicit `ds_moe_peer_end`.
+        if h.collect {
+            seqs[col] += 1;
+            let poll = Op::Poll { dev: o, ch: col, seq: seqs[col] };
+            if defect == EngineDefect::CollectPollBeforePush {
+                ops.push(poll);
+            }
+            match collect_path {
+                CollectPath::Push if defect == EngineDefect::CollectPushOffStream => {
+                    wait(&mut ops, StreamId::Side(p), eid(l, OFF_STREAM));
+                    ops.push(Op::Push { stream: StreamId::Side(p), ch: col, seq: seqs[col], words });
+                }
+                CollectPath::Push => {
+                    ops.push(Op::Push { stream: StreamId::Compute(p), ch: col, seq: seqs[col], words });
+                }
+                CollectPath::Direct => ops.push(Op::Signal { dev: p, ch: col, seq: seqs[col] }),
+            }
+            if !matches!(defect, EngineDefect::NoCollectPoll | EngineDefect::CollectPollBeforePush) {
+                ops.push(poll);
+            }
+            ops.push(Op::Kernel { dev: o, input: inp(col, seqs[col]), output: None, delay_ns: 0 }); // scatter
+        } else {
+            record(&mut ops, StreamId::Compute(p), eid(l, DONE));
+            wait(&mut ops, StreamId::Compute(o), eid(l, DONE));
+            ops.push(Op::CopyPeer { stream: StreamId::Compute(o), ch: col, seq: 0, words });
+            ops.push(Op::Kernel { dev: o, input: inp(col, 0), output: None, delay_ns: 0 }); // scatter
+        }
+        // The inner link's drop (`done` unless fully fused), finish, the side
+        // join, then the outer link's drop (`done` unless fully fused).
+        let skip_done = h.collect || (defect == EngineDefect::SkipDoneOnFallback && !fuse);
+        if !skip_done {
+            record(&mut ops, StreamId::Compute(p), eid(l, DONE));
+            wait(&mut ops, StreamId::Compute(o), eid(l, DONE));
+        }
+        ops.push(Op::Kernel { dev: o, input: None, output: None, delay_ns: 0 }); // finish
+        if fuse && defect != EngineDefect::NoSideJoin {
             // hop::SideJoin: the owner's legacy stream waits the push.
             ops.push(Op::WaitEvent { stream: StreamId::Compute(o), ev: Ev { ch: st, dst: true } });
+        }
+        if !skip_done {
+            record(&mut ops, StreamId::Compute(p), eid(l, DONE));
+            wait(&mut ops, StreamId::Compute(o), eid(l, DONE));
+        }
+        if defect == EngineDefect::SkipDoneOnFallback && !fuse && !h.collect {
+            // The skipped explicit end too: nothing joins the peer this layer.
+            ops.retain(|op| !matches!(op, Op::WaitEvent { ev, .. } if *ev == eid(l, DONE)));
         }
     }
     ops
 }
 
+/// The step patterns the engine can produce (per-call decisions).
+fn engine_patterns() -> Vec<(&'static str, Box<dyn Fn(usize) -> LayerHops>)> {
+    let all = |fused, collect, fetch, early| move |_: usize| LayerHops { fused, collect, fetch, early };
+    vec![
+        ("all fused", Box::new(all(true, true, false, true))),
+        ("all fused + fetch split", Box::new(all(true, true, true, true))),
+        ("staging/tp fused, collect event path", Box::new(all(true, false, true, true))),
+        ("all event path (early staging)", Box::new(all(false, false, true, true))),
+        ("all event path (legacy copies)", Box::new(all(false, false, false, false))),
+        (
+            "mixed",
+            Box::new(|l: usize| LayerHops {
+                fused: l % 3 != 1,
+                collect: l % 3 != 1 && (l % 3 == 0 || l % 5 == 2),
+                fetch: l % 2 == 0,
+                early: l % 4 != 3,
+            }),
+        ),
+    ]
+}
+
 #[test]
 fn engine_protocol_is_race_and_deadlock_free_in_the_model() {
     for ret in [TpReturn::Push, TpReturn::Direct] {
-        let mut seqs = [0u64; 8];
-        // All fused, all on the event path, and mixed (a per-call fallback
-        // every third layer), over two steps with continuing sequence numbers.
-        for pattern in [|_: usize| true, |_: usize| false, |l: usize| l % 3 != 1] {
-            for _ in 0..2 {
-                let ops = engine_plan(8, &mut seqs, pattern, EngineDefect::None, ret);
-                let errors = check_plan(&ops);
-                assert!(errors.is_empty(), "{ret:?}: {errors:#?}");
+        for path in [CollectPath::Push, CollectPath::Direct] {
+            for (name, hops) in engine_patterns() {
+                let mut seqs = [0u64; 8];
+                // Two steps with continuing sequence numbers.
+                for _ in 0..2 {
+                    let ops = engine_plan(10, &mut seqs, &hops, EngineDefect::None, ret, path);
+                    let errors = check_plan(&ops);
+                    assert!(errors.is_empty(), "{name}, {ret:?}, {path:?}: {errors:#?}");
+                    // Fully fused layers record no `done` (no event id 101/117).
+                    let fully: usize = (0..10).filter(|&l| hops(l).collect).count();
+                    if fully == 10 {
+                        assert!(
+                            !ops.iter().any(|op| matches!(op, Op::Record { ev, .. } if ev.ch >= 100 && (ev.ch - 100) % 16 == 1)),
+                            "{name}: a fully fused step must record no `done`"
+                        );
+                    }
+                }
+                for l in 0..2 {
+                    let (st, tin, tret, col) = engine_channels(l);
+                    let fused_layers: u64 = (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).fused).count() as u64;
+                    let collect_layers: u64 =
+                        (0..10).filter(|&x| usize::from(x >= 5) == l && hops(x).collect).count() as u64;
+                    assert_eq!(seqs[st], 2 * fused_layers, "{name} {seqs:?}");
+                    assert!(seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{name} {seqs:?}");
+                    assert_eq!(seqs[col], 2 * collect_layers, "{name} {seqs:?}");
+                }
             }
-        }
-        // Fused hops numbered every channel of both links (TP twice per layer).
-        for l in 0..2 {
-            let (st, tin, tret, _) = engine_channels(l);
-            assert!(seqs[st] > 0 && seqs[tin] == 2 * seqs[st] && seqs[tret] == seqs[tin], "{seqs:?}");
         }
     }
 }
 
 #[test]
 fn the_model_catches_engine_protocol_defects() {
-    for (defect, expect) in [
-        (EngineDefect::NoStagingPoll, "Landing("),
-        (EngineDefect::NoReturnPoll, "Landing("),
-        (EngineDefect::PollBeforePush, "enqueued later"),
-    ] {
+    let fused = |_: usize| LayerHops { fused: true, collect: true, fetch: true, early: true };
+    let fallback = |_: usize| LayerHops { fused: false, collect: false, fetch: true, early: true };
+    let staging_only = |_: usize| LayerHops { fused: true, collect: false, fetch: true, early: true };
+    let cases: [(EngineDefect, &str, &dyn Fn(usize) -> LayerHops); 9] = [
+        (EngineDefect::NoStagingPoll, "Landing(", &staging_only),
+        (EngineDefect::NoReturnPoll, "Landing(", &staging_only),
+        (EngineDefect::PollBeforePush, "enqueued later", &staging_only),
+        (EngineDefect::NoStagingPoll, "Landing(", &fused),
+        (EngineDefect::NoCollectPoll, "Landing(", &fused),
+        (EngineDefect::CollectPollBeforePush, "enqueued later", &fused),
+        (EngineDefect::LateWithoutFetchJoin, "Slot(", &fused),
+        // Skipping `done` where the collect was not fused: the owner's copy
+        // reads the peer's rows unordered.
+        (EngineDefect::SkipDoneOnFallback, "Outbox(", &fallback),
+        (EngineDefect::PollBeforePush, "enqueued later", &fused),
+    ];
+    for (defect, expect, hops) in cases {
         for ret in [TpReturn::Push, TpReturn::Direct] {
-            let mut seqs = [0u64; 8];
-            let errors = check_plan(&engine_plan(4, &mut seqs, |_| true, defect, ret));
-            assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?} {ret:?}: {errors:#?}");
+            for path in [CollectPath::Push, CollectPath::Direct] {
+                let mut seqs = [0u64; 8];
+                let errors = check_plan(&engine_plan(4, &mut seqs, hops, defect, ret, path));
+                assert!(errors.iter().any(|e| e.contains(expect)), "{defect:?} {ret:?} {path:?}: {errors:#?}");
+            }
         }
+    }
+    // The collect push off the peer's legacy stream (forked before the late
+    // pass) races the late pass's rows.
+    let mut seqs = [0u64; 8];
+    let errors = check_plan(&engine_plan(4, &mut seqs, fused, EngineDefect::CollectPushOffStream, TpReturn::Push, CollectPath::Push));
+    assert!(errors.iter().any(|e| e.contains("Outbox(") && e.contains("late pass")), "{errors:#?}");
+    // A missing SideJoin is covered by the hop chain (collect poller) in a
+    // fully fused layer and by `done` otherwise: redundant in the model, kept
+    // in the engine.
+    for hops in [&fused as &dyn Fn(usize) -> LayerHops, &staging_only] {
+        let mut seqs = [0u64; 8];
+        let errors = check_plan(&engine_plan(4, &mut seqs, hops, EngineDefect::NoSideJoin, TpReturn::Push, CollectPath::Push));
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 }
 

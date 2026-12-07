@@ -5,7 +5,8 @@
 //!
 //! - `DS4_HOP_FUSION=<comma list>` of `staging` (stage 1: the decode MoE
 //!   route/x staging), `tp` (stage 3: the TP-dense `wq_b`/`wo_b` input and
-//!   return wires) and `collect` (stage 2, not built yet: a startup error).
+//!   return wires) and `collect` (stage 2: the decode MoE peer collect; needs
+//!   `staging`, whose hop chain orders the collect landing's reuse).
 //!   Unset or empty: off, and every call path is the one before this change.
 //! - `DS4_HOP_FUSION_MODE=flag|event` (default `flag`): `event` keeps the P2P
 //!   stores but waits a cross-device event recorded after the producer
@@ -22,6 +23,13 @@
 //!   `native/parallel_dense.cu`; only `direct` changes anything). Opt-in
 //!   until stage 0's `store-signal-kernel` mode shows that a producing
 //!   kernel's peer stores are visible before a later kernel's release.
+//! - `DS4_HOP_FUSION_COLLECT=direct` (default `push`): the same rule for the
+//!   collect. `push`: the peer's expert passes write their own persistent
+//!   output rows and a push kernel (which publishes itself) moves them into
+//!   the owner's collect landing. `direct`: the expert passes store their
+//!   rows straight into the owner's landing and a separate signal kernel
+//!   publishes (review M1: not proven by the PTX model; opt-in until stage
+//!   0's `store-signal-kernel` mode passes).
 //!
 //! All of this runs on the single decode-issuing thread.
 use anyhow::{bail, Context, Result};
@@ -41,6 +49,8 @@ unsafe extern "C" {
     fn ds_hop_counters(out: *mut u64) -> i32;
     fn ds_hop_wait_stats(kind: i32, ns: *mut u64, waits: *mut u64) -> i32;
     fn ds_hop_join_side(producer: i32) -> i32;
+    safe fn ds_hop_landing(consumer: i32, kind: i32) -> *mut std::ffi::c_void;
+    fn ds_hop_capacity(consumer: i32, kind: i32) -> u64;
     fn ds_dg_capturing() -> i32;
     fn cudaGetErrorString(code: i32) -> *const std::ffi::c_char;
 }
@@ -49,6 +59,7 @@ unsafe extern "C" {
 pub(crate) const KIND_STAGING: i32 = 0;
 pub(crate) const KIND_TP_IN: i32 = 1;
 pub(crate) const KIND_TP_RET: i32 = 2;
+pub(crate) const KIND_COLLECT: i32 = 3;
 const KINDS: usize = 4;
 
 /// Hidden size and router top-k of the backbone (`src/moe.rs`).
@@ -106,10 +117,28 @@ pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {
             _ => bail!("DS4_HOP_FUSION must be a comma list of staging, tp, collect (got {item:?})"),
         }
     }
-    if c.collect {
-        bail!("DS4_HOP_FUSION=collect (stage 2) is not built yet; use staging and/or tp");
-    }
     Ok(c)
+}
+
+/// `DS4_HOP_FUSION_COLLECT`: how the fused collect's payload reaches the
+/// owner's landing (`push`, the default, or `direct`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CollectMode {
+    /// The peer's passes write its own output rows; a push kernel copies
+    /// them into the owner's landing and its last CTA publishes (M1: the
+    /// kernel that stores remotely publishes itself).
+    Push,
+    /// The peer's passes store straight into the owner's landing; a separate
+    /// one-thread signal kernel publishes (opt-in, see the module docs).
+    Direct,
+}
+
+pub(crate) fn parse_collect_mode(value: Option<&str>) -> Result<CollectMode> {
+    match value.map(str::trim) {
+        None | Some("") | Some("push") => Ok(CollectMode::Push),
+        Some("direct") => Ok(CollectMode::Direct),
+        Some(other) => bail!("DS4_HOP_FUSION_COLLECT must be push or direct (got {other:?})"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +198,9 @@ pub(crate) fn row_bound(max_seqs: usize, multi: usize, solo: Option<usize>) -> u
 
 /// Landing bytes per device and kind for `rows` rows (`native/hop.cu`
 /// allocates each kind on both devices: each GPU consumes one link's staging
-/// and TP inputs and the other link's TP returns).
+/// and TP inputs and the other link's TP returns and collect). The collect
+/// carries at most one fp32 hidden row per (token, route): the peer's
+/// compact expert-output rows (`remote.len() <= rows x TOP_K`).
 pub(crate) fn capacities(c: Channels, rows: usize) -> [u64; KINDS] {
     let f = size_of::<f32>();
     let routes = (rows * TOP_K * 2 * f).div_ceil(256) * 256;
@@ -177,7 +208,7 @@ pub(crate) fn capacities(c: Channels, rows: usize) -> [u64; KINDS] {
         if c.staging { (routes + rows * HIDDEN * f) as u64 } else { 0 },
         if c.tp { (rows * TP_MAX_COLS * f) as u64 } else { 0 },
         if c.tp { (rows * TP_MAX_HALF_ROWS * f) as u64 } else { 0 },
-        0,
+        if c.collect { (rows * TOP_K * HIDDEN * f) as u64 } else { 0 },
     ]
 }
 
@@ -217,6 +248,7 @@ pub(crate) struct Config {
     pub mode: Mode,
     pub rows: usize,
     pub timeout_ms: u64,
+    pub collect_mode: CollectMode,
 }
 
 static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
@@ -234,6 +266,7 @@ static TP_OTHER_SHAPES: AtomicU64 = AtomicU64::new(0);
 pub(crate) enum Channel {
     Staging = 0,
     Tp = 1,
+    Collect = 2,
 }
 
 /// Per-call outcome, decided on the host before anything is enqueued.
@@ -265,6 +298,7 @@ fn channel_on(ch: Channel) -> bool {
     config().is_some_and(|c| match ch {
         Channel::Staging => c.channels.staging,
         Channel::Tp => c.channels.tp,
+        Channel::Collect => c.channels.collect,
     })
 }
 
@@ -293,6 +327,59 @@ pub(crate) fn plan(ch: Channel, rows: usize) -> Option<Decision> {
         }
     }
     Some(d)
+}
+
+/// Stage 2, the pure part of the per-layer collect decision: `plan` is the
+/// channel's decision for the layer's rows (`None`: channel off). The collect
+/// fuses only in a layer whose staging fused (its hop chain is what orders
+/// the collect landing's reuse, and the peer's first pass behind the staging
+/// poller) and that has no host-published (CPU expert) rows.
+pub(crate) fn collect_decision(plan: Option<Decision>, staging_fused: bool, host_rows: bool) -> Option<Decision> {
+    match plan? {
+        Decision::Fuse if staging_fused && !host_rows => Some(Decision::Fuse),
+        Decision::Fuse => Some(Decision::FallbackOther),
+        other => Some(other),
+    }
+}
+
+/// Decide (and count) the collect of one resident decode layer that has peer
+/// rows. `None` when the channel is off.
+pub(crate) fn plan_collect(rows: usize, staging_fused: bool, host_rows: bool) -> Option<Decision> {
+    let planned = plan(Channel::Collect, rows)?;
+    let d = collect_decision(Some(planned), staging_fused, host_rows);
+    if planned == Decision::Fuse && d != Some(Decision::Fuse) {
+        fallback_other(Channel::Collect);
+    }
+    d
+}
+
+/// Whether a resident decode layer may skip every `done` pair of its peer
+/// link (the inner explicit end, the inner `PeerWork` drop, the outer
+/// `PeerWork` drop) on its success path: only when the staging AND the
+/// collect fused. Then nothing on the owner needs the peer's position: the
+/// peer read only its staging landing (released by the collect chain) and
+/// wrote only its persistent output and the owner's collect landing (read
+/// after the poller). A layer with no peer rows, a collect fallback or a
+/// staging fallback keeps all of them.
+pub(crate) fn skip_done_pairs(staging_fused: bool, collect: Option<Decision>) -> bool {
+    staging_fused && collect == Some(Decision::Fuse)
+}
+
+/// `DS4_HOP_FUSION_COLLECT=direct` is booted.
+pub(crate) fn collect_direct() -> bool {
+    config().is_some_and(|c| c.channels.collect && c.collect_mode == CollectMode::Direct)
+}
+
+/// The owner's collect landing (direct mode: the peer's expert passes store
+/// into it) when it holds `rows` fp32 hidden rows; null otherwise.
+pub(crate) fn collect_landing(owner: i32, rows: usize) -> *mut f32 {
+    let bytes = (rows * HIDDEN * size_of::<f32>()) as u64;
+    unsafe {
+        if ds_hop_capacity(owner, KIND_COLLECT) < bytes {
+            return std::ptr::null_mut();
+        }
+        ds_hop_landing(owner, KIND_COLLECT).cast()
+    }
 }
 
 pub(crate) fn fused(ch: Channel) {
@@ -367,6 +454,7 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
     let requested = parse_channels(env("DS4_HOP_FUSION").as_deref())?;
     let mode = parse_mode(env("DS4_HOP_FUSION_MODE").as_deref())?;
     let timeout_ms = parse_timeout_ms(env("DS4_HOP_FUSION_TIMEOUT_MS").as_deref())?;
+    let collect_mode = parse_collect_mode(env("DS4_HOP_FUSION_COLLECT").as_deref())?;
     let rows_override = parse_rows(env("DS4_HOP_FUSION_ROWS").as_deref())?;
     if !requested.any() {
         let _ = CONFIG.set(None);
@@ -383,6 +471,10 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
     if channels.staging && !expert_parallel {
         eprintln!("hop fusion: staging inert (needs DS4_EXPERT_PARALLEL=1 with staged experts)");
         channels.staging = false;
+    }
+    if channels.collect && !channels.staging {
+        eprintln!("hop fusion: collect inert (needs staging: the staging hop chain orders the collect landing's reuse)");
+        channels.collect = false;
     }
     if channels.tp && !tp_dense {
         eprintln!("hop fusion: tp inert (needs DS4_TP_DENSE=1)");
@@ -424,15 +516,27 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
         return Ok(());
     }
     let mib = caps.iter().sum::<u64>() as f64 / (1 << 20) as f64;
+    let collect_mib = caps[KIND_COLLECT as usize] as f64 / (1 << 20) as f64;
     eprintln!(
-        "hop fusion: {} (mode {}, rows <= {rows}, landing {mib:.1} MiB per GPU, spin bound {timeout_ms} ms)",
+        "hop fusion: {} (mode {}, rows <= {rows}, landing {mib:.1} MiB per GPU{}, spin bound {timeout_ms} ms)",
         channels.names(),
         match mode {
             Mode::Flag => "flag",
             Mode::Event => "event",
+        },
+        if channels.collect {
+            format!(
+                " incl. collect {collect_mib:.1} MiB, collect {}",
+                match collect_mode {
+                    CollectMode::Push => "push",
+                    CollectMode::Direct => "direct",
+                }
+            )
+        } else {
+            String::new()
         }
     );
-    let _ = CONFIG.set(Some(Config { channels, mode, rows, timeout_ms }));
+    let _ = CONFIG.set(Some(Config { channels, mode, rows, timeout_ms, collect_mode }));
     Ok(())
 }
 
@@ -462,6 +566,10 @@ pub(crate) struct Stats {
     pub hop_fusion_tp_wait_us: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop_fusion_tp_waits: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_collect_wait_us: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_fusion_collect_waits: Option<u64>,
 }
 
 pub(crate) fn stats() -> Option<Stats> {
@@ -481,6 +589,7 @@ pub(crate) fn stats() -> Option<Stats> {
     let timing = c.mode == Mode::Flag && env("DS4_STEP_TIMING").as_deref() == Some("1");
     let (staging_us, staging_n) = wait(&[KIND_STAGING]);
     let (tp_us, tp_n) = wait(&[KIND_TP_IN, KIND_TP_RET]);
+    let (collect_us, collect_n) = wait(&[KIND_COLLECT]);
     let get = |a: &[AtomicU64; 3], i: usize| a[i].load(Relaxed);
     Some(Stats {
         hop_fusion_enabled: u64::from(!DISABLED.load(Relaxed)),
@@ -500,6 +609,8 @@ pub(crate) fn stats() -> Option<Stats> {
         hop_fusion_staging_waits: timing.then_some(staging_n),
         hop_fusion_tp_wait_us: timing.then_some(tp_us),
         hop_fusion_tp_waits: timing.then_some(tp_n),
+        hop_fusion_collect_wait_us: timing.then_some(collect_us),
+        hop_fusion_collect_waits: timing.then_some(collect_n),
     })
 }
 
@@ -589,8 +700,50 @@ mod tests {
         for bad in ["1", "0", "yes", "staging;tp", "staging,", "TP", "all"] {
             assert!(parse_channels(Some(bad)).is_err(), "{bad:?}");
         }
-        let e = parse_channels(Some("staging,collect")).unwrap_err().to_string();
-        assert!(e.contains("not built"), "{e}");
+        // Stage 2 is built: `collect` is accepted, alone or with the others.
+        let c = parse_channels(Some("staging,tp,collect")).unwrap();
+        assert!(c.staging && c.tp && c.collect);
+        assert_eq!(c.names(), "staging,tp,collect");
+        let c = parse_channels(Some("collect")).unwrap();
+        assert!(c.collect && !c.staging && !c.tp);
+        assert!(parse_channels(Some("staging,collect,")).is_err());
+        assert!(parse_channels(Some("Collect")).is_err());
+    }
+
+    #[test]
+    fn hop_fusion_collect_mode_parses() {
+        assert_eq!(parse_collect_mode(None).unwrap(), CollectMode::Push);
+        assert_eq!(parse_collect_mode(Some("")).unwrap(), CollectMode::Push);
+        assert_eq!(parse_collect_mode(Some("push")).unwrap(), CollectMode::Push);
+        assert_eq!(parse_collect_mode(Some(" direct ")).unwrap(), CollectMode::Direct);
+        for bad in ["1", "signal", "Push", "copy"] {
+            assert!(parse_collect_mode(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hop_fusion_collect_decision_and_done_pairs() {
+        use Decision::*;
+        // Channel off: not a target, nothing skipped.
+        assert_eq!(collect_decision(None, true, false), None);
+        assert!(!skip_done_pairs(true, None));
+        // Fused only behind a fused staging and without host-published rows.
+        assert_eq!(collect_decision(Some(Fuse), true, false), Some(Fuse));
+        assert_eq!(collect_decision(Some(Fuse), false, false), Some(FallbackOther));
+        assert_eq!(collect_decision(Some(Fuse), true, true), Some(FallbackOther));
+        // Rows above the landing (the staging fell back for the same rows) and
+        // other fallbacks pass through.
+        assert_eq!(collect_decision(Some(FallbackRows), false, false), Some(FallbackRows));
+        assert_eq!(collect_decision(Some(FallbackOther), true, false), Some(FallbackOther));
+        // The done pairs go only when both hops of the layer fused.
+        assert!(skip_done_pairs(true, Some(Fuse)));
+        for d in [None, Some(FallbackRows), Some(FallbackOther)] {
+            assert!(!skip_done_pairs(true, d), "{d:?}");
+        }
+        assert!(!skip_done_pairs(false, Some(Fuse)));
+        // The capacity rule of the landing: rows <= bound fuse, one more falls back.
+        assert_eq!(collect_decision(Some(decide(48, 48, false, false)), true, false), Some(Fuse));
+        assert_eq!(collect_decision(Some(decide(49, 48, false, false)), false, false), Some(FallbackRows));
     }
 
     #[test]
@@ -633,10 +786,23 @@ mod tests {
         assert_eq!(caps[1], 48 * 8192 * 4);
         assert_eq!(caps[2], 48 * 16384 * 4);
         assert_eq!(caps[3], 0);
-        // ~5.4 MiB per GPU for staging + TP at 48 rows (the design's 11.6 MiB
-        // includes the collect landing of stage 2).
+        // ~5.4 MiB per GPU for staging + TP at 48 rows.
         let mib = caps.iter().sum::<u64>() as f64 / (1 << 20) as f64;
         assert!((5.0..6.0).contains(&mib), "{mib}");
+        // Stage 2: the collect landing holds every (token, route) row: 48 x 6
+        // x 5120 fp32 = 5.625 MiB; all three stages ~11.1 MiB per GPU (the
+        // design's 11.6 MiB includes gaps and canaries that were not built).
+        let all = capacities(Channels { staging: true, tp: true, collect: true }, 48);
+        assert_eq!(all[3], 48 * 6 * 5120 * 4);
+        assert_eq!(all[3], 5_898_240);
+        let mib = all.iter().sum::<u64>() as f64 / (1 << 20) as f64;
+        assert!((11.0..11.2).contains(&mib), "{mib}");
+        // The landing holds the widest collect of a fused layer: every route
+        // of every token on the peer.
+        for rows in 1..=MAX_ROWS {
+            let c = capacities(Channels { collect: true, ..Channels::default() }, rows);
+            assert!(c[3] as usize >= rows * TOP_K * HIDDEN * 4);
+        }
         let staging = capacities(Channels { staging: true, ..Channels::default() }, 48);
         assert_eq!(staging[1] + staging[2], 0);
         // x starts 256-byte aligned after the routes for any row count.

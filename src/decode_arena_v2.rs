@@ -99,7 +99,7 @@ pub(super) enum Audited {
     /// Unset, empty, `0` or `1`: both paths are audited.
     Either,
     /// `DS4_HOP_FUSION`: unset, empty, or a comma list of the audited stages
-    /// (`staging`, `tp`).
+    /// (`staging`, `tp`, `collect`).
     HopStages,
 }
 
@@ -160,7 +160,20 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // input push reads `qr` / `down` on the owner's legacy stream itself
     // (stream order: same-stream reuse is safe). The peer reads only its
     // landings; `interleave_split` writes `out` on the owner's legacy stream.
-    ("DS4_HOP_FUSION", Audited::HopStages, "only staging and tp are audited"),
+    // Stage 2 (`collect`, §10.12): the peer's collect push reads its own
+    // persistent `p->staging` tail on its legacy stream (direct mode: its
+    // expert passes store into the owner's collect landing instead) and the
+    // owner's `scatter_peer` reads the persistent collect landing and writes
+    // `weighted` on the owner's legacy stream. The pooled collect destination
+    // (outside the arena, the v1 bypass) is not taken in a fused layer. A
+    // fully fused layer drops the link's `done` pairs: the only arena slice a
+    // hop of such a layer reads is `x`, read by the owner's side push and
+    // joined by `SideJoin` (also ordered by the collect chain: the push
+    // publishes after its loads, the collect poller follows that publish); the
+    // peer reads only its staging landing and writes only persistent buffers.
+    // Fallback layers keep `done`, which still joins the `DS4_EARLY_STAGING`
+    // stage stream.
+    ("DS4_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -169,7 +182,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
         Audited::On => matches!(value, None | Some("1")),
         Audited::Either => matches!(value, None | Some("" | "0" | "1")),
         Audited::HopStages => value.is_none_or(|v| {
-            v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp"))
+            v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp" | "collect"))
                 || v.trim().is_empty()
         }),
     }
@@ -950,7 +963,7 @@ mod tests {
                 Audited::Off => &["1", "2", "yes"],
                 Audited::On => &["0", "", "2"],
                 Audited::Either => &["2", "yes"],
-                Audited::HopStages => &["collect", "staging,collect", "1", "staging;tp"],
+                Audited::HopStages => &["head", "staging,head", "1", "staging;tp", "staging,"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -961,7 +974,7 @@ mod tests {
             assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
         }
         assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
-        for good in ["", "staging", "tp", "staging,tp", " tp , staging "] {
+        for good in ["", "staging", "tp", "staging,tp", " tp , staging ", "staging,tp,collect", "staging,collect"] {
             assert_eq!(effective(c, env(&[("DS4_HOP_FUSION", good)])), (c, None), "{good:?}");
         }
     }
