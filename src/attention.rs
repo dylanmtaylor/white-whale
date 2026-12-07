@@ -291,6 +291,35 @@ unsafe extern "C" {
         inverse: i32,
         batch: i32,
     ) -> i32;
+    // `DS4_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md).
+    fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
+    fn ds4_attn_normalize_to_v2(
+        device: i32,
+        x: *mut f32,
+        gamma: *const f32,
+        width: i32,
+        batch: i32,
+        remote: *mut f32,
+    ) -> i32;
+    fn ds4_attn_qkv_prep(
+        device: i32,
+        q: *mut f32,
+        nheads: i32,
+        kv: *mut f32,
+        gamma: *const f32,
+        window: *mut u16,
+        freqs: *const f32,
+        rows: i32,
+    ) -> i32;
+    fn ds4_attn_window_out_rot(
+        device: i32,
+        pairs: *const c_void,
+        npairs: i32,
+        o: *mut f32,
+        freqs: *const f32,
+        nheads: i32,
+        rows: i32,
+    ) -> i32;
     fn ds4_attn_sparse(
         device: i32,
         scratch: *mut c_void,
@@ -2572,7 +2601,7 @@ pub(crate) fn forward_group(
         ptr::null_mut()
     };
     cuda_ok(
-        unsafe { ds4_attn_normalize_to(rt.device, qr.as_mut_ptr(), gamma, 1280, batch as i32, q_remote) },
+        unsafe { normalize_q(qkv_prep_fuse(), rt.device, qr.as_mut_ptr(), gamma, batch, q_remote) },
         "normalizing attention query projection",
     )?;
     if crate::hop::tp_input_direct() {
@@ -2642,37 +2671,43 @@ pub(crate) fn forward_group(
     let q = project(rt, &prefix, "wq_b", &qr, batch, HEADS * DIM, 1);
     drop(tp_record);
     let mut q = q?;
-    let mut kv = if spans.len() == 1 && spans[0].state.replay_window.is_some() {
-        None
-    } else if let Some(kv) = early_kv.take() {
-        Some(kv)
-    } else {
-        let mut kv = project(rt, &prefix, "wkv", x, batch, DIM, 1)?;
-        let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
-        cuda_ok(
-            unsafe {
-                ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, batch as i32)
-            },
-            "normalizing window keys",
-        )?;
-        Some(kv)
-    };
-    let mut o = rt.buffer(q.len())?;
-    let mut start = 0;
     // Decode: the sessions' attention cores are collected into one grouped
     // launch per kernel; each span's window update and output rotation
     // follow it.
     let grouping = group_attn() && !rt.target_prefill;
+    let has_kv = !(spans.len() == 1 && spans[0].state.replay_window.is_some());
     // Grouped rotations: every span on the tensor-core decode path (no
     // replay window, past the scalar-kernel prefix) has its queries rotated,
     // its window rows packed and its outputs rotated in one launch each.
     let rotations = grouping
         && group_rot()
-        && kv.is_some()
+        && has_kv
         && fast_attention()
         && spans
             .iter()
             .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none());
+    let fuse = qkv_prep_fuse();
+    // `DS4_QKV_PREP_FUSE=1`: the key norm runs inside `qkv_prep` below.
+    let deferred_kv_norm = defer_kv_norm(fuse, rotations, early_kv.is_some());
+    let mut kv = if !has_kv {
+        None
+    } else if let Some(kv) = early_kv.take() {
+        Some(kv)
+    } else {
+        let mut kv = project(rt, &prefix, "wkv", x, batch, DIM, 1)?;
+        if !deferred_kv_norm {
+            let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, batch as i32)
+                },
+                "normalizing window keys",
+            )?;
+        }
+        Some(kv)
+    };
+    let mut o = rt.buffer(q.len())?;
+    let mut start = 0;
     let mut packed_all = None;
     let mut step_freqs = None;
     if rotations {
@@ -2686,44 +2721,64 @@ pub(crate) fn forward_group(
             }
         }
         let freqs = stage_upload(rt, &host)?;
-        cuda_ok(
-            unsafe {
-                ds4_attn_transform(
-                    rt.device,
-                    q.as_mut_ptr(),
-                    ptr::null_mut(),
-                    freqs.as_ptr(),
-                    HEADS as i32,
-                    DIM as i32,
-                    0,
-                    0,
-                    batch as i32,
-                )
-            },
-            "rotating attention queries (grouped)",
-        )?;
         let mut packed = rt.buffer(batch * DIM / 2)?;
-        cuda_ok(
-            unsafe {
-                ds4_attn_transform(
-                    rt.device,
-                    kv.as_mut().unwrap().as_mut_ptr(),
-                    packed.as_mut_ptr().cast(),
-                    freqs.as_ptr(),
-                    1,
-                    DIM as i32,
-                    64,
-                    0,
-                    batch as i32,
-                )
-            },
-            "packing attention windows (grouped)",
-        )?;
+        if deferred_kv_norm {
+            let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_qkv_prep(
+                        rt.device,
+                        q.as_mut_ptr(),
+                        HEADS as i32,
+                        kv.as_mut().unwrap().as_mut_ptr(),
+                        gamma,
+                        packed.as_mut_ptr().cast(),
+                        freqs.as_ptr(),
+                        batch as i32,
+                    )
+                },
+                "normalizing window keys, rotating queries and packing windows (grouped)",
+            )?;
+        } else {
+            cuda_ok(
+                unsafe {
+                    ds4_attn_transform(
+                        rt.device,
+                        q.as_mut_ptr(),
+                        ptr::null_mut(),
+                        freqs.as_ptr(),
+                        HEADS as i32,
+                        DIM as i32,
+                        0,
+                        0,
+                        batch as i32,
+                    )
+                },
+                "rotating attention queries (grouped)",
+            )?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_transform(
+                        rt.device,
+                        kv.as_mut().unwrap().as_mut_ptr(),
+                        packed.as_mut_ptr().cast(),
+                        freqs.as_ptr(),
+                        1,
+                        DIM as i32,
+                        64,
+                        0,
+                        batch as i32,
+                    )
+                },
+                "packing attention windows (grouped)",
+            )?;
+        }
         packed_all = Some(packed);
         step_freqs = Some(freqs);
     }
     let mut toks: Vec<FastTok> = Vec::new();
     let mut pending: Vec<(usize, Deferred)> = Vec::new();
+    let mut out_rotated = false;
     // `DS4_CP_INDEX=1`: grouped decode queues the sessions' split index scans
     // and runs them as one exchange before the grouped attention launch.
     let mut cp_batch = match source(layer) {
@@ -2870,15 +2925,36 @@ pub(crate) fn forward_group(
                 .flat_map(|&v| [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)])
                 .collect();
             let table = stage_upload(rt, &words)?;
-            cuda_ok(
-                unsafe {
-                    ds4_attn_window_rows(rt.device, table.as_ptr().cast(), (pairs.len() / 2) as i32)
-                },
-                "updating attention windows (grouped)",
-            )?;
+            match &step_freqs {
+                // `DS4_QKV_PREP_FUSE=1`: the copies and the output rotation
+                // (the next launch either way) share one launch.
+                Some(freqs) if fused_tail(fuse, rotations, pairs.len() / 2) => {
+                    cuda_ok(
+                        unsafe {
+                            ds4_attn_window_out_rot(
+                                rt.device,
+                                table.as_ptr().cast(),
+                                (pairs.len() / 2) as i32,
+                                o.as_mut_ptr(),
+                                freqs.as_ptr(),
+                                HEADS as i32,
+                                batch as i32,
+                            )
+                        },
+                        "updating attention windows, rotating and quantizing outputs (grouped)",
+                    )?;
+                    out_rotated = true;
+                }
+                _ => cuda_ok(
+                    unsafe {
+                        ds4_attn_window_rows(rt.device, table.as_ptr().cast(), (pairs.len() / 2) as i32)
+                    },
+                    "updating attention windows (grouped)",
+                )?,
+            }
         }
     }
-    if let Some(freqs) = &step_freqs {
+    if let (Some(freqs), false) = (&step_freqs, out_rotated) {
         cuda_ok(
             unsafe {
                 ds4_attn_transform(
@@ -2980,19 +3056,45 @@ pub(crate) fn graph_head(
     let prefix = format!("layers.{layer}.attn");
     let mut qr = project(rt, &prefix, "wq_a", x, bucket, 1280, 1)?;
     let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
+    let fuse = qkv_prep_fuse();
     cuda_ok(
-        unsafe { ds4_attn_normalize(rt.device, qr.as_mut_ptr(), gamma, 1280, bucket as i32) },
+        unsafe { normalize_q(fuse, rt.device, qr.as_mut_ptr(), gamma, bucket, ptr::null_mut()) },
         "normalizing attention query projection",
     )?;
     let mut q = project(rt, &prefix, "wq_b", &qr, bucket, HEADS * DIM, 1)?;
     crate::decode_graph::inject_fail_point()?;
     let mut kv = project(rt, &prefix, "wkv", x, bucket, DIM, 1)?;
     let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+    let mut o = rt.buffer(q.len())?;
+    if defer_kv_norm(fuse, true, false) {
+        let mut packed = rt.buffer(bucket * DIM / 2)?;
+        cuda_ok(
+            unsafe {
+                ds4_attn_qkv_prep(
+                    rt.device,
+                    q.as_mut_ptr(),
+                    HEADS as i32,
+                    kv.as_mut_ptr(),
+                    gamma,
+                    packed.as_mut_ptr().cast(),
+                    freqs,
+                    bucket as i32,
+                )
+            },
+            "normalizing window keys, rotating queries and packing windows (grouped)",
+        )?;
+        return Ok(GraphHead {
+            qr: qr.as_mut_ptr(),
+            q: q.as_mut_ptr(),
+            kv: kv.as_mut_ptr(),
+            packed: packed.as_mut_ptr(),
+            o: o.as_mut_ptr(),
+        });
+    }
     cuda_ok(
         unsafe { ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, bucket as i32) },
         "normalizing window keys",
     )?;
-    let mut o = rt.buffer(q.len())?;
     cuda_ok(
         unsafe {
             ds4_attn_transform(
@@ -3217,34 +3319,51 @@ pub(crate) fn graph_tail(
         },
         "grouped sparse attention",
     )?;
-    if pairs > 0 {
+    if fused_tail(qkv_prep_fuse(), true, pairs) {
         cuda_ok(
             unsafe {
-                ds4_attn_window_rows(
+                ds4_attn_window_out_rot(
                     rt.device,
                     table.add(table_rows * GRAPH_TOK_WORDS).cast(),
                     pairs as i32,
+                    o,
+                    freqs,
+                    HEADS as i32,
+                    bucket as i32,
                 )
             },
-            "updating attention windows (grouped)",
+            "updating attention windows, rotating and quantizing outputs (grouped)",
+        )?;
+    } else {
+        if pairs > 0 {
+            cuda_ok(
+                unsafe {
+                    ds4_attn_window_rows(
+                        rt.device,
+                        table.add(table_rows * GRAPH_TOK_WORDS).cast(),
+                        pairs as i32,
+                    )
+                },
+                "updating attention windows (grouped)",
+            )?;
+        }
+        cuda_ok(
+            unsafe {
+                ds4_attn_transform(
+                    rt.device,
+                    o,
+                    ptr::null_mut(),
+                    freqs,
+                    HEADS as i32,
+                    DIM as i32,
+                    32,
+                    1,
+                    bucket as i32,
+                )
+            },
+            "rotating and quantizing attention outputs (grouped)",
         )?;
     }
-    cuda_ok(
-        unsafe {
-            ds4_attn_transform(
-                rt.device,
-                o,
-                ptr::null_mut(),
-                freqs,
-                HEADS as i32,
-                DIM as i32,
-                32,
-                1,
-                bucket as i32,
-            )
-        },
-        "rotating and quantizing attention outputs (grouped)",
-    )?;
     let o = rt.borrow_dev(rt.device, o, bucket * HEADS * DIM);
     let down = project(rt, &prefix, "wo_a", &o, bucket, 8 * 1024, 8)?;
     project(rt, &prefix, "wo_b", &down, bucket, HIDDEN, 1)
@@ -3299,15 +3418,20 @@ fn forward_group_tp(
     let owner = rt.device;
     let peer = rt.peer_device();
     let batch: usize = spans.iter().map(|s| s.rows).sum();
+    // Every span here is on the grouped-rotation route (`forward_group`'s gate).
+    let fuse = qkv_prep_fuse();
+    let deferred_kv_norm = defer_kv_norm(fuse, true, early_kv.is_some());
     let mut kv = match early_kv {
         Some(kv) => kv,
         None => {
             let mut kv = project(rt, prefix, "wkv", x, batch, DIM, 1)?;
-            let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
-            cuda_ok(
-                unsafe { ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, batch as i32) },
-                "normalizing window keys",
-            )?;
+            if !deferred_kv_norm {
+                let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+                cuda_ok(
+                    unsafe { ds4_attn_normalize(rt.device, kv.as_mut_ptr(), gamma, DIM as i32, batch as i32) },
+                    "normalizing window keys",
+                )?;
+            }
             kv
         }
     };
@@ -3322,25 +3446,46 @@ fn forward_group_tp(
     }
     let freqs = rt.to_device(&host)?;
     let peer_freqs = rt.on_device(peer, |rt| rt.to_device(&host))?;
-    cuda_ok(
-        unsafe {
-            ds4_attn_transform(owner, q_home.as_mut_ptr(), ptr::null_mut(), freqs.as_ptr(), LOCAL as i32, DIM as i32, 0, 0, batch as i32)
-        },
-        "rotating attention queries (tp home)",
-    )?;
+    let mut packed = rt.buffer(batch * DIM / 2)?;
+    if deferred_kv_norm {
+        let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
+        cuda_ok(
+            unsafe {
+                ds4_attn_qkv_prep(
+                    owner,
+                    q_home.as_mut_ptr(),
+                    LOCAL as i32,
+                    kv.as_mut_ptr(),
+                    gamma,
+                    packed.as_mut_ptr().cast(),
+                    freqs.as_ptr(),
+                    batch as i32,
+                )
+            },
+            "normalizing window keys, rotating queries and packing windows (tp home)",
+        )?;
+    } else {
+        cuda_ok(
+            unsafe {
+                ds4_attn_transform(owner, q_home.as_mut_ptr(), ptr::null_mut(), freqs.as_ptr(), LOCAL as i32, DIM as i32, 0, 0, batch as i32)
+            },
+            "rotating attention queries (tp home)",
+        )?;
+    }
     cuda_ok(
         unsafe {
             ds4_attn_transform(peer, q_peer.as_mut_ptr(), ptr::null_mut(), peer_freqs.as_ptr(), LOCAL as i32, DIM as i32, 0, 0, batch as i32)
         },
         "rotating attention queries (tp peer)",
     )?;
-    let mut packed = rt.buffer(batch * DIM / 2)?;
-    cuda_ok(
-        unsafe {
-            ds4_attn_transform(owner, kv.as_mut_ptr(), packed.as_mut_ptr().cast(), freqs.as_ptr(), 1, DIM as i32, 64, 0, batch as i32)
-        },
-        "packing attention windows (tp)",
-    )?;
+    if !deferred_kv_norm {
+        cuda_ok(
+            unsafe {
+                ds4_attn_transform(owner, kv.as_mut_ptr(), packed.as_mut_ptr().cast(), freqs.as_ptr(), 1, DIM as i32, 64, 0, batch as i32)
+            },
+            "packing attention windows (tp)",
+        )?;
+    }
     // Full-width scratch for apply_span (it addresses rows at HEADS * DIM);
     // the real queries/outputs are the halves, patched into the descriptors.
     let mut o_home = rt.buffer(batch * LOCAL * DIM)?;
@@ -3500,6 +3645,7 @@ fn forward_group_tp(
         "grouped sparse attention (tp home)",
     )?;
     // Window updates on the owner, then the same rows into the peer ring.
+    let mut out_rotated = false;
     let mut pairs: Vec<u64> = Vec::new();
     for (i, d) in pending {
         let s = &mut spans[i];
@@ -3521,15 +3667,33 @@ fn forward_group_tp(
             v.iter().flat_map(|&v| [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)]).collect()
         };
         let table = rt.to_device(&to_words(&pairs))?;
-        cuda_ok(
-            unsafe { ds4_attn_window_rows(owner, table.as_ptr().cast(), (pairs.len() / 2) as i32) },
-            "updating attention windows (tp home)",
-        )?;
         let peer_table = rt.on_device(peer, |rt| rt.to_device(&to_words(&peer_pairs)))?;
-        cuda_ok(
-            unsafe { ds4_attn_window_rows(peer, peer_table.as_ptr().cast(), (peer_pairs.len() / 2) as i32) },
-            "updating attention windows (tp peer)",
-        )?;
+        if fused_tail(fuse, true, pairs.len() / 2) {
+            // Each device: its copies and its output rotation in one launch
+            // (in stream order the same work as the two launches below).
+            cuda_ok(
+                unsafe {
+                    ds4_attn_window_out_rot(owner, table.as_ptr().cast(), (pairs.len() / 2) as i32, o_home.as_mut_ptr(), freqs.as_ptr(), LOCAL as i32, batch as i32)
+                },
+                "updating attention windows, rotating outputs (tp home)",
+            )?;
+            cuda_ok(
+                unsafe {
+                    ds4_attn_window_out_rot(peer, peer_table.as_ptr().cast(), (peer_pairs.len() / 2) as i32, o_peer.as_mut_ptr(), peer_freqs.as_ptr(), LOCAL as i32, batch as i32)
+                },
+                "updating attention windows, rotating outputs (tp peer)",
+            )?;
+            out_rotated = true;
+        } else {
+            cuda_ok(
+                unsafe { ds4_attn_window_rows(owner, table.as_ptr().cast(), (pairs.len() / 2) as i32) },
+                "updating attention windows (tp home)",
+            )?;
+            cuda_ok(
+                unsafe { ds4_attn_window_rows(peer, peer_table.as_ptr().cast(), (peer_pairs.len() / 2) as i32) },
+                "updating attention windows (tp peer)",
+            )?;
+        }
         drop((table, peer_table));
     }
     for s in spans.iter_mut() {
@@ -3540,14 +3704,16 @@ fn forward_group_tp(
             }
         }
     }
-    cuda_ok(
-        unsafe { ds4_attn_transform(owner, o_home.as_mut_ptr(), ptr::null_mut(), freqs.as_ptr(), LOCAL as i32, DIM as i32, 32, 1, batch as i32) },
-        "rotating attention outputs (tp home)",
-    )?;
-    cuda_ok(
-        unsafe { ds4_attn_transform(peer, o_peer.as_mut_ptr(), ptr::null_mut(), peer_freqs.as_ptr(), LOCAL as i32, DIM as i32, 32, 1, batch as i32) },
-        "rotating attention outputs (tp peer)",
-    )?;
+    if !out_rotated {
+        cuda_ok(
+            unsafe { ds4_attn_transform(owner, o_home.as_mut_ptr(), ptr::null_mut(), freqs.as_ptr(), LOCAL as i32, DIM as i32, 32, 1, batch as i32) },
+            "rotating attention outputs (tp home)",
+        )?;
+        cuda_ok(
+            unsafe { ds4_attn_transform(peer, o_peer.as_mut_ptr(), ptr::null_mut(), peer_freqs.as_ptr(), LOCAL as i32, DIM as i32, 32, 1, batch as i32) },
+            "rotating attention outputs (tp peer)",
+        )?;
+    }
     drop((q_home, q_peer, kv, packed, scratch_q, scratch_o, tok_home, tok_peer, picks_peer, packed_peer, freqs, peer_freqs));
     let wo_a = format!("{prefix}.wo_a.weight");
     rt.decode_tp_active = true;
@@ -3704,6 +3870,89 @@ pub(crate) fn flash_rot() -> bool {
 pub(crate) fn group_win() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS4_GROUP_WIN").as_deref() == Ok("1"))
+}
+
+/// `DS4_QKV_PREP_FUSE` (default 0; docs/qkv-prep-fuse-2026-12-07.md): on
+/// the grouped decode path with grouped rotations, the window-key norm, the
+/// query rotation and the window packing run as one launch (`qkv_prep`), the
+/// window-row copies and the output rotation as another (`window_out_rot`),
+/// and the query norm uses `normalize_rows_v2` (same arithmetic, inputs kept
+/// in registers, same `remote` store). Only the exact value `1` enables it.
+pub(crate) fn qkv_prep_fuse() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| qkv_prep_fuse_value(std::env::var("DS4_QKV_PREP_FUSE").ok().as_deref()))
+}
+fn qkv_prep_fuse_value(v: Option<&str>) -> bool {
+    v == Some("1")
+}
+
+/// One q/kv preparation launch of a grouped decode layer (per device).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrepLaunch {
+    QNorm,
+    QNormV2,
+    KvNorm,
+    QRot,
+    KvPack,
+    QkvPrep,
+    WindowRows,
+    OutRot,
+    WindowOutRot,
+}
+
+/// The window-key norm moves into `qkv_prep` only when that launch will run:
+/// grouped rotations and a key row that is not already normalized (the
+/// prompt-only `DS4_REUSE_QUANT` early projection normalizes its own).
+fn defer_kv_norm(fuse: bool, rotations: bool, early_kv: bool) -> bool {
+    fuse && rotations && !early_kv
+}
+
+/// The window-row copies and the output rotation share a launch when both run.
+fn fused_tail(fuse: bool, rotations: bool, pairs: usize) -> bool {
+    fuse && rotations && pairs > 0
+}
+
+/// The launches `forward_group`'s grouped decode prologue/epilogue issues
+/// between `wq_a` and `wo_a` for the q/kv preparation family, in order
+/// (the attention core and per-span work in between omitted). Mirrors the
+/// dispatch through `defer_kv_norm` / `fused_tail`, which both use.
+#[cfg(test)]
+pub(crate) fn prep_launches(fuse: bool, rotations: bool, pairs: usize) -> Vec<PrepLaunch> {
+    use PrepLaunch::*;
+    let mut v = vec![if fuse { QNormV2 } else { QNorm }];
+    if !defer_kv_norm(fuse, rotations, false) {
+        v.push(KvNorm);
+    }
+    if rotations {
+        if defer_kv_norm(fuse, rotations, false) {
+            v.push(QkvPrep);
+        } else {
+            v.extend([QRot, KvPack]);
+        }
+    }
+    if fused_tail(fuse, rotations, pairs) {
+        v.push(WindowOutRot);
+    } else {
+        if pairs > 0 {
+            v.push(WindowRows);
+        }
+        if rotations {
+            v.push(OutRot);
+        }
+    }
+    v
+}
+
+/// The query norm (`remote`: the TP-input landing, null for none).
+unsafe fn normalize_q(fuse: bool, device: i32, x: *mut f32, gamma: *const f32, batch: usize, remote: *mut f32) -> i32 {
+    unsafe {
+        if fuse {
+            ds4_attn_normalize_to_v2(device, x, gamma, 1280, batch as i32, remote)
+        } else {
+            ds4_attn_normalize_to(device, x, gamma, 1280, batch as i32, remote)
+        }
+    }
 }
 
 /// `DS4_GROUP_ROT` (default 0): with grouped attention, the query rotation,
@@ -4475,6 +4724,7 @@ mod tests {
     #[cfg(feature = "flashinfer-prefill")]
     include!("attention_flash_tests.rs");
     include!("attention_fast_v2_tests.rs");
+    include!("attention_qkv_prep_tests.rs");
     use super::*;
 
     #[test]
