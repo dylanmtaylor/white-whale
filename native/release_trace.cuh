@@ -129,14 +129,30 @@ constexpr size_t Granule = size_t(2) << 20;
 inline std::atomic<bool> &flag() { static std::atomic<bool> on{false}; return on; }
 inline bool enabled() { return flag().load(std::memory_order_relaxed); }
 inline size_t charged(size_t bytes) { return (bytes + Granule - 1) / Granule * Granule; }
+// `DS4_MEMINFO_CACHE=2` also reads the monotone halves of `net` (charged bytes
+// allocated and freed since the flag was armed) and a count of failed device
+// allocations (plain or stream-ordered): any failure drops the anchor.
 struct State {
     std::mutex mutex;
     std::unordered_map<void *, std::pair<int, size_t>> live;
     std::atomic<long long> net[Devices] = {};
+    std::atomic<unsigned long long> allocated[Devices] = {};
+    std::atomic<unsigned long long> freed[Devices] = {};
+    std::atomic<unsigned long long> failures[Devices] = {};
 };
 inline State &state() { static State *s = new State; return *s; }
 inline long long net(int device) { return state().net[device].load(std::memory_order_relaxed); }
+inline unsigned long long allocated(int device) { return state().allocated[device].load(std::memory_order_relaxed); }
+inline unsigned long long freed(int device) { return state().freed[device].load(std::memory_order_relaxed); }
+inline unsigned long long failures(int device) { return state().failures[device].load(std::memory_order_relaxed); }
+inline void on_failure(cudaError_t rc) {
+    if (!enabled() || rc != cudaErrorMemoryAllocation) return;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= Devices) return;
+    state().failures[device].fetch_add(1, std::memory_order_relaxed);
+}
 inline void on_malloc(void *ptr, size_t bytes, cudaError_t rc) {
+    if (rc != cudaSuccess) on_failure(rc);
     if (!enabled() || rc != cudaSuccess || !ptr) return;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= Devices) return;
@@ -144,10 +160,13 @@ inline void on_malloc(void *ptr, size_t bytes, cudaError_t rc) {
     std::lock_guard<std::mutex> guard(s.mutex);
     const size_t page_bytes = charged(bytes);
     auto previous = s.live.find(ptr);
-    if (previous != s.live.end())  // reused address of a release we missed
+    if (previous != s.live.end()) {  // reused address of a release we missed
         s.net[previous->second.first].fetch_sub((long long)previous->second.second, std::memory_order_relaxed);
+        s.freed[previous->second.first].fetch_add(previous->second.second, std::memory_order_relaxed);
+    }
     s.live[ptr] = {device, page_bytes};
     s.net[device].fetch_add((long long)page_bytes, std::memory_order_relaxed);
+    s.allocated[device].fetch_add(page_bytes, std::memory_order_relaxed);
 }
 inline void on_free(void *ptr, cudaError_t rc) {
     if (!enabled() || rc != cudaSuccess || !ptr) return;
@@ -156,6 +175,7 @@ inline void on_free(void *ptr, cudaError_t rc) {
     auto it = s.live.find(ptr);
     if (it == s.live.end()) return;
     s.net[it->second.first].fetch_sub((long long)it->second.second, std::memory_order_relaxed);
+    s.freed[it->second.first].fetch_add(it->second.second, std::memory_order_relaxed);
     s.live.erase(it);
 }
 }  // namespace ds_meminfo
@@ -185,12 +205,14 @@ inline cudaError_t ds_trace_cudaMalloc(void **ptr, size_t bytes, const char *fil
 inline cudaError_t ds_trace_cudaMallocAsync(void **ptr, size_t bytes, cudaStream_t stream, const char *file, int line) {
     auto rc = cudaMallocAsync(ptr, bytes, stream);
     ds_trace::record(ds_trace::MallocAsync, rc == cudaSuccess ? *ptr : nullptr, bytes, stream, int(rc), file, line);
+    ds_meminfo::on_failure(rc);
     return rc;
 }
 inline cudaError_t ds_trace_cudaMallocFromPoolAsync(void **ptr, size_t bytes, cudaMemPool_t pool, cudaStream_t stream,
                                                     const char *file, int line) {
     auto rc = cudaMallocFromPoolAsync(ptr, bytes, pool, stream);
     ds_trace::record(ds_trace::MallocPool, rc == cudaSuccess ? *ptr : nullptr, bytes, stream, int(rc), file, line);
+    ds_meminfo::on_failure(rc);
     return rc;
 }
 inline cudaError_t ds_trace_cudaMemPoolTrimTo(cudaMemPool_t pool, size_t keep, const char *file, int line) {

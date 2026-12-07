@@ -348,7 +348,15 @@ unsafe extern "C" {
     fn ds_moe_peer_open(link: *mut *mut c_void, primary: i32, peer: i32) -> i32;
     fn ds_moe_peer_unmark_compact(link: *mut c_void, cleared: *mut i32) -> i32;
     fn ds_peer_ring_join(device: i32, reader: *mut c_void, writer: *mut c_void, event: *mut *mut c_void) -> i32;
-    fn ds_meminfo_sample(device: i32, plain_net: *mut i64, pool_reserved: *mut u64) -> i32;
+    fn ds_meminfo_sample2(
+        device: i32,
+        plain_net: *mut i64,
+        allocated: *mut u64,
+        freed: *mut u64,
+        failures: *mut u64,
+        pool_reserved: *mut u64,
+    ) -> i32;
+    fn ds_event_done(event: *mut c_void) -> i32;
     fn ds_prompt_desc_prepare(device: i32, batch: i32, bytes: *mut usize) -> i32;
     #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_scratch_bytes(jobs: i32, rows: i32, rank: bool) -> usize;
@@ -759,6 +767,52 @@ impl PromptMoeRelease {
 }
 
 type IdlePool = std::sync::Weak<std::sync::Mutex<Pool>>;
+/// The meminfo accounting of `device` (`DS4_MEMINFO_CACHE`), read without a
+/// device sync or switch; `None` if the native read failed.
+fn meminfo_sample(device: i32) -> Option<meminfo::Sample> {
+    let mut s = meminfo::Sample::default();
+    (unsafe {
+        ds_meminfo_sample2(
+            device,
+            &mut s.plain_net,
+            &mut s.allocated,
+            &mut s.freed,
+            &mut s.failures,
+            &mut s.pool_reserved,
+        )
+    } == 0)
+        .then_some(s)
+}
+
+/// `DS4_MEMINFO_CACHE=2` pre-query (see `DeviceCache::meminfo_prequery`):
+/// in the route wait of a decode layer, before blocking on `ready`, anchor
+/// the free-memory estimate of each listed device whose anchor could not
+/// serve the coming check, but only while the router is still running.
+fn meminfo_route_wait_prequery(rt: &mut Runtime, ready: *mut c_void, devices: &[i32], current: i32) -> Result<()> {
+    let Some(config) = meminfo::config().filter(|c| c.prequery) else { return Ok(()) };
+    let Some(step) = crate::runtime::decode_arena::scope_step() else { return Ok(()) };
+    if ready.is_null() {
+        meminfo::count_prequery_skipped(true);
+        return Ok(());
+    }
+    let mut result = Ok(());
+    for &device in devices {
+        // Re-checked before each device: if the router finished during the
+        // previous device's query (~35 us), a further query would sit on the
+        // critical path; the capacity check then asks the driver as before.
+        if unsafe { ds_event_done(ready) } != 0 {
+            meminfo::count_prequery_skipped(true);
+            break;
+        }
+        result = rt.moe_cache.device(device).and_then(|cache| cache.meminfo_prequery(&config, step));
+        if result.is_err() {
+            break;
+        }
+    }
+    let restore = cuda(unsafe { cudaSetDevice(current) });
+    result.and(restore)
+}
+
 pub(crate) fn reclaim_rank_headroom(
     device: i32,
     pool: Option<&IdlePool>,
@@ -1404,6 +1458,13 @@ struct DeviceCache {
     staged: bool,
     peer_link: *mut c_void,
     metrics: bool,
+    /// `DS4_RES_ACQUIRE_LITE=1`: the cheaper residency bookkeeping of a
+    /// decode layer's acquires (see `res_acquire_lite`). Every decision is
+    /// the same as without it.
+    lite: bool,
+    /// Pinned keys are known to be out of `eviction_order` (set once the hot
+    /// set's load removed them; pins are only ever added during that load).
+    order_excludes_pinned: bool,
 }
 
 fn expert_budget_bytes(raw: &str, name: &str) -> Result<usize> {
@@ -1520,6 +1581,8 @@ impl DeviceCache {
             staged: switch("DS4_EXPERT_STAGED", true)?,
             peer_link: ptr::null_mut(),
             metrics: switch("DS4_MOE_STATS", false)?,
+            lite: res_acquire_lite(),
+            order_excludes_pinned: false,
         })
     }
 
@@ -1805,8 +1868,11 @@ impl DeviceCache {
         let evictable = |&&(_, age, key): &&(u64, u64, Key)| {
             age <= group_start && matches(key) && self.can_evict_key(key)
         };
+        // `lite`: with no rank shard resident (`rank_bytes == 0`, which counts
+        // exactly the resident rank keys) this pass finds nothing; skip its
+        // scan over the whole order (~3 ns per evictable entry per eviction).
         #[cfg(feature = "recipe-prefill")]
-        let shard = (self.rank_first && self.decoding)
+        let shard = (self.rank_first && self.decoding && !(self.lite && self.rank_bytes == 0))
             .then(|| {
                 self.eviction_order
                     .iter()
@@ -1881,10 +1947,7 @@ impl DeviceCache {
             Ok(free)
         };
         let Some(config) = meminfo::config() else { return query(self.device) };
-        let sample = |device| -> Option<meminfo::Sample> {
-            let mut s = meminfo::Sample::default();
-            (unsafe { ds_meminfo_sample(device, &mut s.plain_net, &mut s.pool_reserved) } == 0).then_some(s)
-        };
+        let sample = meminfo_sample;
         let Some(before) = sample(self.device) else {
             // No accounting this time: the driver answers, the anchor goes.
             meminfo::count_real(meminfo::Reason::SampleFailed);
@@ -1920,6 +1983,32 @@ impl DeviceCache {
                 Ok(free)
             }
         }
+    }
+
+    /// `DS4_MEMINFO_CACHE=2` with `DS4_MEMINFO_CACHE_PREQUERY=1`: called in
+    /// the route-wait window (the router of this layer has not finished, so
+    /// the host would block anyway). If the next capacity check could not be
+    /// served from the current anchor, take a real query now and anchor on
+    /// it; the check in `res_acquire` then needs no driver call. Changes no
+    /// residency state. Leaves `self.device` selected; callers restore.
+    fn meminfo_prequery(&mut self, config: &meminfo::Config, step: u64) -> Result<()> {
+        let Some(before) = meminfo_sample(self.device) else { return Ok(()) };
+        if self.meminfo.servable(config, before, step, expert_headroom() / 2) {
+            meminfo::count_prequery_skipped(false);
+            return Ok(());
+        }
+        meminfo::count_real(meminfo::Reason::Prequery);
+        let mut free = 0;
+        cuda(unsafe { ds_moe_cache_bytes(self.device, &mut free) })?;
+        if meminfo_sample(self.device) == Some(before) {
+            if let Some(c) = self.meminfo.resync(free, before, Some(step)) {
+                meminfo::record_discrepancy(self.device, c);
+            }
+        } else {
+            meminfo::count_race();
+            self.meminfo.invalidate();
+        }
+        Ok(())
     }
 
     /// The estimator cannot follow what just happened (reclaimed or released
@@ -2253,9 +2342,51 @@ impl DeviceCache {
     }
 
     fn touch(&mut self, key: Key, stamp: u64) -> Option<usize> {
+        if self.lite && self.touch_lite_applies(key) {
+            return self.touch_lite(key, stamp);
+        }
         let (slot, age) = *self.slots.get(&key)?;
         self.record_access(key, Some(age), stamp);
         self.slots.insert(key, (slot, stamp));
+        Some(slot)
+    }
+
+    /// `touch_lite` is exact for this key: its format siblings (the rank
+    /// shards of a full key) cannot be resident, so `record_access`'s sibling
+    /// pass would change nothing.
+    fn touch_lite_applies(&self, key: Key) -> bool {
+        key.2 == SlotFormat::Full && self.rank_bytes == 0
+    }
+
+    /// `DS4_RES_ACQUIRE_LITE=1` hit path: the same state change as `touch`
+    /// (`record_access` + the stamp update) with fewer lookups. One mutable
+    /// slot lookup instead of a get and an insert; no sibling lookups (none
+    /// can be resident, `touch_lite_applies`); and for a pinned key, once the
+    /// hot-set load has taken pinned keys out of the order, no order removal
+    /// (the original's removal of an absent entry is a no-op). Tested
+    /// against `touch` in `touch_lite_matches_touch`.
+    fn touch_lite(&mut self, key: Key, stamp: u64) -> Option<usize> {
+        let (slot, age) = {
+            let entry = self.slots.get_mut(&key)?;
+            let previous = *entry;
+            entry.1 = stamp;
+            previous
+        };
+        let (old, new) = if let Some(frequencies) = &mut self.frequencies {
+            let counter = &mut frequencies[frequency_index(key)];
+            let old = *counter;
+            *counter = old.saturating_add(1);
+            (old, *counter)
+        } else {
+            (0, 0)
+        };
+        let pinned = self.pinned.contains(&key);
+        if !(pinned && self.order_excludes_pinned) {
+            self.eviction_order.remove(&(old, age, key));
+        }
+        if !pinned {
+            self.eviction_order.insert((new, stamp, key));
+        }
         Some(slot)
     }
 
@@ -2379,8 +2510,23 @@ impl DeviceCache {
         group_start: u64,
         stage_prompt_weights: bool,
     ) -> Result<PendingSlot> {
+        // `lite`: a full slot filled from its pinned cold copy reads no
+        // checkpoint page here (unless the wide-prompt pread warms them
+        // first), so neither the checkpoint lookups (12 names, ~3 us) nor
+        // the host-page release afterwards (9 madvise calls, ~5-8 us) have
+        // anything to do. The pinned copies were validated against the same
+        // checkpoint tensors when the cold plan loaded.
+        #[cfg(feature = "recipe-prefill")]
+        let warms = key.2 == SlotFormat::Full && stage_prompt_weights && full_pread();
+        #[cfg(not(feature = "recipe-prefill"))]
+        let warms = false;
+        let pinned_source = self.lite
+            && !warms
+            && key.2 == SlotFormat::Full
+            && cold_upload_pinned()
+            && cold_experts().contains_key(&key);
         // Check all sizes before passing mmap pointers over FFI.
-        let parts = checkpoint_parts(weights, key)?;
+        let parts = if pinned_source { [ptr::null(); 9] } else { checkpoint_parts(weights, key)? };
         let slot_bytes = key.2.bytes();
         let mut reuse = None;
         let t = crate::runtime::phase::start();
@@ -2476,7 +2622,7 @@ impl DeviceCache {
         };
         cuda(status).with_context(|| format!("uploading expert slot on device {} ({slot_bytes} bytes)", self.device))?;
         #[cfg(feature = "recipe-prefill")]
-        if key.2 == SlotFormat::Full && matches!(key.0, Layer::Backbone(_)) {
+        if key.2 == SlotFormat::Full && matches!(key.0, Layer::Backbone(_)) && !pinned_source {
             // The synchronous upload above has finished reading the pages.
             tp2::release_host_pages(weights, &parts);
         }
@@ -2812,6 +2958,18 @@ fn slot_table_batch() -> bool {
     *ON.get_or_init(|| std::env::var("DS4_SLOT_TABLE_BATCH").as_deref() == Ok("1"))
 }
 
+/// `DS4_RES_ACQUIRE_LITE=1` (C6 host path, 2026-12-06): cheaper host
+/// bookkeeping inside `res_acquire`, every residency decision unchanged:
+/// the rank-first eviction pass and the LFU sibling updates are skipped while
+/// no rank shard is resident (they find nothing then), a hit takes one
+/// mutable slot lookup and no order removal for pinned keys, and a decode
+/// miss filled from its pinned cold copy skips the checkpoint-name lookups
+/// and the page-cache release of pages it never read.
+fn res_acquire_lite() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS4_RES_ACQUIRE_LITE").as_deref() == Ok("1"))
+}
+
 fn gpu_slot_table() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS4_GPU_SLOT_TABLE").as_deref() == Ok("1"))
@@ -2832,9 +2990,13 @@ pub(crate) fn gpu_dispatch() -> bool {
 
 /// `DS4_GPU_DISPATCH_SYNC=1`: synchronize both devices after each stage of the
 /// resident dispatch and name the stage whose work faulted (diagnostic).
-fn dispatch_sync(rt: &Runtime, stage: &str) -> Result<()> {
+fn dispatch_sync_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("DS4_GPU_DISPATCH_SYNC").as_deref() == Ok("1")) {
+    *ON.get_or_init(|| std::env::var("DS4_GPU_DISPATCH_SYNC").as_deref() == Ok("1"))
+}
+
+fn dispatch_sync(rt: &Runtime, stage: &str) -> Result<()> {
+    if !dispatch_sync_on() {
         return Ok(());
     }
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -3144,6 +3306,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
         let pinned = std::mem::take(&mut cache.pinned);
         cache.eviction_order.retain(|(_, _, k)| !pinned.contains(k));
         cache.pinned = pinned;
+        cache.order_excludes_pinned = true;
     }
     eprintln!(
         "hot set: {loaded} experts loaded{} in {:.0} s; {}",
@@ -4405,6 +4568,11 @@ fn forward_resident<const E: usize, const K: usize>(
     //    follow the acquires so no descriptor can hold an evicted slot.
     let t = crate::runtime::phase::start();
     let wait_range = crate::runtime::phase::range(c"res_wait");
+    {
+        let ready = rt.moe_cache.device(primary_id)?.router.ready;
+        let devices = [primary_id, peer_id];
+        meminfo_route_wait_prequery(rt, ready, &devices[..if parallel { 2 } else { 1 }], primary_id)?;
+    }
     let packed_host = rt
         .moe_cache
         .device(primary_id)?
@@ -4679,7 +4847,9 @@ fn forward_resident<const E: usize, const K: usize>(
                 ptr::null_mut(),
             )?;
         }
-        dispatch_sync(rt, &format!("resident: build on device {device}"))?;
+        if dispatch_sync_on() {
+            dispatch_sync(rt, &format!("resident: build on device {device}"))?;
+        }
     }
     drop(acquire_range);
     if report {
@@ -9440,6 +9610,182 @@ mod tests {
         cache.slots.clear();
     }
 
+    /// `DS4_RES_ACQUIRE_LITE=1`: over a decode-like sequence with pinned
+    /// keys (published before they were pinned, then taken out of the order
+    /// as the hot-set load does), LFU evictions under group protection with
+    /// the rank-first pass on, and phases with resident rank shards (the
+    /// lite paths must fall back then), the lite cache makes exactly the same
+    /// hits, victims and slots as the plain one, and its full state (slots,
+    /// stamps, order, frequencies, rank bytes) is identical after every group.
+    #[test]
+    fn touch_lite_matches_touch() {
+        touch_lite_matches_touch_with(true);
+    }
+
+    /// The same in LRU mode (`frequencies = None`, `DS4_EXPERT_EVICTION`
+    /// not `lfu`): order entries carry frequency 0.
+    #[test]
+    fn touch_lite_matches_touch_lru() {
+        touch_lite_matches_touch_with(false);
+    }
+
+    fn touch_lite_matches_touch_with(lfu: bool) {
+        let make = |lite: bool| {
+            let mut cache = DeviceCache::new(0).unwrap();
+            cache.frequencies = lfu.then(|| vec![0; EXPERT_KEYS].into_boxed_slice());
+            cache.rank_first = true;
+            cache.lite = lite;
+            cache
+        };
+        let (mut plain, mut lite) = (make(false), make(true));
+        let mut state = 0x6a09_e667_f3bc_c909u64;
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let capacity = 160usize;
+        let mut next_slot = 0x1000usize;
+        let mut pinned = Vec::new();
+        let mut lite_hits = 0usize;
+        let mut evictions = 0usize;
+        let mut rank_groups = 0usize;
+        #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
+        let mut sibling_hits = 0usize;
+        // Hot-set load: publish, then pin (still in the order until the retain).
+        for _ in 0..24 {
+            let key = Backbone(next(4) as usize).full(next(48) as usize);
+            if plain.slots.contains_key(&key) {
+                continue;
+            }
+            for cache in [&mut plain, &mut lite] {
+                cache.clock += 1;
+                let stamp = cache.clock;
+                cache.publish_slot(key, 0x10 + pinned.len(), stamp, |_, _, _| Ok(())).unwrap();
+                cache.resident_bytes += SLOT_BYTES;
+                cache.pinned.insert(key);
+            }
+            pinned.push(key);
+        }
+        for step in 0..4000u64 {
+            if step == 300 {
+                // The hot-set load's end: pinned keys leave the order.
+                for cache in [&mut plain, &mut lite] {
+                    let set = std::mem::take(&mut cache.pinned);
+                    cache.eviction_order.retain(|(_, _, k)| !set.contains(k));
+                    cache.pinned = set;
+                    cache.order_excludes_pinned = true;
+                }
+            }
+            #[cfg(feature = "recipe-prefill")]
+            let rank_phase = (step / 250) % 3 == 1;
+            #[cfg(not(feature = "recipe-prefill"))]
+            let rank_phase = false;
+            #[cfg(feature = "recipe-prefill")]
+            if (step / 250) % 3 == 2 && step % 250 == 0 {
+                // A prompt ended: drop every rank shard (`drop_rank_slots`).
+                for cache in [&mut plain, &mut lite] {
+                    let victims: Vec<_> = cache
+                        .eviction_order
+                        .iter()
+                        .filter(|(_, _, k)| matches!(k.2, SlotFormat::Rank(_)))
+                        .copied()
+                        .collect();
+                    for victim in victims {
+                        cache.remove_victim(victim).unwrap();
+                    }
+                    assert_eq!(cache.rank_bytes, 0);
+                }
+            }
+            let layer = Backbone((step % 4) as usize);
+            let mut experts: Vec<usize> = (0..8).map(|_| next(48) as usize).collect();
+            experts.sort_unstable();
+            experts.dedup();
+            if rank_phase {
+                rank_groups += 1;
+            }
+            let group_start = plain.clock;
+            for expert in experts {
+                #[cfg(feature = "recipe-prefill")]
+                let key = if rank_phase && expert % 3 == 0 && step % 8 < 4 { Key(layer, expert, SlotFormat::Rank((step % 2) as u8)) } else { layer.full(expert) };
+                #[cfg(not(feature = "recipe-prefill"))]
+                let key = layer.full(expert);
+                let mut outcome = Vec::new();
+                for cache in [&mut plain, &mut lite] {
+                    cache.clock += 1;
+                    let stamp = cache.clock;
+                    cache.decoding = key.2 == SlotFormat::Full;
+                    let applies = cache.lite && cache.touch_lite_applies(key);
+                    #[cfg(feature = "recipe-prefill")]
+                    if !cache.lite && key.2 == SlotFormat::Full && cache.slots.contains_key(&key) {
+                        sibling_hits += usize::from(
+                            [SlotFormat::Rank(0), SlotFormat::Rank(1)]
+                                .iter()
+                                .any(|&f| cache.slots.contains_key(&Key(key.0, key.1, f))),
+                        );
+                    }
+                    let hit = cache.touch(key, stamp);
+                    if hit.is_some() && applies {
+                        lite_hits += 1;
+                    }
+                    let mut freed = Vec::new();
+                    if hit.is_none() {
+                        while cache.slots.len() >= capacity && cache.has_evictable() {
+                            let Ok((slot, bytes)) = cache.evict_slot(group_start) else { break };
+                            freed.push((slot, bytes));
+                        }
+                        let slot = freed.first().map_or_else(
+                            || {
+                                next_slot += 1;
+                                next_slot
+                            },
+                            |f| f.0,
+                        );
+                        cache.publish_slot(key, slot, stamp, |_, _, _| Ok(())).unwrap();
+                        cache.resident_bytes += key.2.bytes();
+                        if key.2 != SlotFormat::Full {
+                            cache.rank_bytes += key.2.bytes();
+                        }
+                    }
+                    outcome.push((hit, freed));
+                }
+                assert_eq!(outcome[0], outcome[1], "step {step} expert {expert}");
+                evictions += outcome[0].1.len();
+                // Undo the second fresh-slot draw: both caches got distinct
+                // fresh numbers only if they missed without a victim.
+                if outcome[0].0.is_none() && outcome[0].1.is_empty() {
+                    let fresh = lite.slots[&key].0;
+                    lite.slots.get_mut(&key).unwrap().0 = plain.slots[&key].0;
+                    assert_eq!(fresh, plain.slots[&key].0 + 1);
+                }
+            }
+            assert_eq!(plain.clock, lite.clock);
+            assert_eq!(plain.rank_bytes, lite.rank_bytes);
+            assert_eq!(plain.resident_bytes, lite.resident_bytes);
+            assert!(plain.eviction_order == lite.eviction_order, "order after step {step} (lfu {lfu})");
+            assert_eq!(plain.frequencies, lite.frequencies, "frequencies after step {step}");
+            let sorted = |c: &DeviceCache| c.slots.iter().map(|(k, v)| (*k, *v)).collect::<std::collections::BTreeMap<_, _>>();
+            assert!(sorted(&plain) == sorted(&lite), "slots after step {step}");
+            for cache in [&mut plain, &mut lite] {
+                cache.decoding = true;
+            }
+            assert!(plain.eviction_candidate(plain.clock / 2) == lite.eviction_candidate(lite.clock / 2), "candidate after step {step}");
+        }
+        assert!(lite_hits > 5000, "the lite path must serve most hits ({lite_hits})");
+        assert!(evictions > 1000, "the sequence must evict ({evictions})");
+        #[cfg(feature = "recipe-prefill")]
+        assert!(rank_groups > 1000, "rank phases must run ({rank_groups})");
+        // Full hits with a resident rank sibling: the fallback must run.
+        #[cfg(feature = "recipe-prefill")]
+        assert!(sibling_hits > 50, "full hits beside a rank shard ({sibling_hits})");
+        let _ = sibling_hits;
+        let _ = rank_groups;
+        // Fake slot addresses: nothing to free on drop.
+        plain.slots.clear();
+        lite.slots.clear();
+    }
+
     /// F2b: the no-wait layer's residency bookkeeping equals the waiting
     /// path's. Both drive `acquire_routed` per device with the experts of the
     /// same routes (the waiting path from its partition, the no-wait path from
@@ -9795,6 +10141,21 @@ mod tests {
             }
         }
         let touch_ns = start.elapsed().as_nanos() as f64 / touches as f64;
+        // `DS4_RES_ACQUIRE_LITE=1` hit path over the same keys.
+        cache.lite = true;
+        cache.order_excludes_pinned = true;
+        let start = std::time::Instant::now();
+        for _ in 0..steps {
+            for keys in &by_layer {
+                for &key in keys {
+                    cache.clock += 1;
+                    let stamp = cache.clock;
+                    assert!(cache.touch(key, stamp).is_some());
+                }
+            }
+        }
+        let lite_touch_ns = start.elapsed().as_nanos() as f64 / touches as f64;
+        cache.lite = false;
         let start = std::time::Instant::now();
         let searches = 2000;
         let mut found = 0;
@@ -9802,6 +10163,25 @@ mod tests {
             found += usize::from(cache.eviction_candidate(cache.clock / 2).is_some());
         }
         let search_ns = start.elapsed().as_nanos() as f64 / searches as f64;
+        // The decode eviction as production runs it (`DS4_EVICT_RANK_FIRST`
+        // default on, `decoding` set by every full-slot acquire): the
+        // rank-first pass scans the whole order when no rank shard is
+        // resident, then falls back to the plain search.
+        cache.decoding = true;
+        let start = std::time::Instant::now();
+        let mut decode_found = 0;
+        for _ in 0..searches {
+            decode_found += usize::from(cache.eviction_candidate(cache.clock / 2).is_some());
+        }
+        let decode_search_ns = start.elapsed().as_nanos() as f64 / searches as f64;
+        cache.lite = true;
+        let start = std::time::Instant::now();
+        for _ in 0..searches {
+            decode_found += usize::from(cache.eviction_candidate(cache.clock / 2).is_some());
+        }
+        let lite_search_ns = start.elapsed().as_nanos() as f64 / searches as f64;
+        cache.lite = false;
+        cache.decoding = false;
         // Route bookkeeping of one decode layer at the 404k coding shape
         // (~41 verified rows x top-6): decode, order, split by owner, unique.
         let rows = 41;
@@ -9823,7 +10203,9 @@ mod tests {
         }
         let route_ns = start.elapsed().as_nanos() as f64 / layers as f64;
         eprintln!(
-            "acquire_host_bench: pinned {pinned_n} evictable {evictable_n}: touch {touch_ns:.0} ns/hit ({touches} hits), eviction search {search_ns:.0} ns ({found}/{searches} found), order {}; route bookkeeping {route_ns:.0} ns/layer ({} unique experts/layer)",
+            "acquire_host_bench: pinned {pinned_n} evictable {evictable_n}: touch {touch_ns:.0} ns/hit (lite {lite_touch_ns:.0}; {touches} hits), eviction search {search_ns:.0} ns ({found}/{searches} found), decode eviction search {decode_search_ns:.0} ns (lite {lite_search_ns:.0}; {decode_found}/{} found, rank-first {}), order {}; route bookkeeping {route_ns:.0} ns/layer ({} unique experts/layer)",
+            2 * searches,
+            cache.rank_first,
             cache.eviction_order.len(),
             unique_total / layers
         );
