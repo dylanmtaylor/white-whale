@@ -101,6 +101,9 @@ pub(super) enum Audited {
     /// `DS4_HOP_FUSION`: unset, empty, or a comma list of the audited stages
     /// (`staging`, `tp`, `collect`).
     HopStages,
+    /// `DS4_UPLOAD_STREAM`: unset, empty, `0`, `attn` or `attn,route` (the
+    /// values `upload_stream::parse` accepts).
+    UploadStream,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -174,6 +177,21 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // Fallback layers keep `done`, which still joins the `DS4_EARLY_STAGING`
     // stage stream.
     ("DS4_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
+    // docs/upload-stream-2026-12-07.md: with `attn` the three grouped decode
+    // attention uploads no longer allocate an arena slice at all: the copy
+    // stream writes only the persistent ring (plain cudaMalloc at boot,
+    // outside the arena and the pools) from pinned host slots, and the
+    // consumers on the legacy stream read the ring after a wait on the
+    // copy's event. The copy stream reads and writes no arena slice. With
+    // `route` the copy stream also reads the router logits / packed routes
+    // (an arena slice in `moe::forward`, persistent descriptor storage in
+    // `forward_resident`) after an event recorded on the legacy stream right
+    // after the top-k. The host waits for that read (`RouterRead::scores`)
+    // before the slice can drop, and `RouterDrain` waits on every other exit
+    // of `forward` between the start and the wait (declared after the slice,
+    // so it drops first); so every later legacy use of the slice's bytes
+    // follows the copy stream's last read of them.
+    ("DS4_UPLOAD_STREAM", Audited::UploadStream, "only attn and attn,route are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -185,6 +203,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
             v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp" | "collect"))
                 || v.trim().is_empty()
         }),
+        Audited::UploadStream => crate::upload_stream::parse(value).is_ok(),
     }
 }
 
@@ -964,6 +983,7 @@ mod tests {
                 Audited::On => &["0", "", "2"],
                 Audited::Either => &["2", "yes"],
                 Audited::HopStages => &["head", "staging,head", "1", "staging;tp", "staging,"],
+                Audited::UploadStream => &["1", "route", "attn,", "attn;route", "yes"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -976,6 +996,9 @@ mod tests {
         assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
         for good in ["", "staging", "tp", "staging,tp", " tp , staging ", "staging,tp,collect", "staging,collect"] {
             assert_eq!(effective(c, env(&[("DS4_HOP_FUSION", good)])), (c, None), "{good:?}");
+        }
+        for good in ["", "0", "attn", "attn,route", "route,attn"] {
+            assert_eq!(effective(c, env(&[("DS4_UPLOAD_STREAM", good)])), (c, None), "{good:?}");
         }
     }
 
@@ -1046,6 +1069,37 @@ mod tests {
         for value in ["2", "yes", "true"] {
             let (off, reason) = effective(c, env(&[("DS4_HC_SIDE_STREAM", value)]));
             assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_HC_SIDE_STREAM")), "{value}");
+        }
+    }
+
+    #[test]
+    fn upload_stream_runs_with_the_arena() {
+        use std::collections::HashMap;
+        let c = Some(Config { limit: MIB, max_slice: MIB });
+        let env = |pairs: &[(&str, &str)]| {
+            let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+        // Production r71 plus each arm of the A/B, and the poison run.
+        let production = [
+            ("DS4_ASYNC_TRANSIENTS", "0"),
+            ("DS4_EXPERT_STAGED", "1"),
+            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
+            ("DS4_HOP_FUSION", "staging,tp,collect"),
+            ("DS4_HC_SIDE_STREAM", "1"),
+            ("DS4_EARLY_STAGING", "1"),
+            ("DS4_FETCH_SPLIT", "1"),
+        ];
+        for value in ["", "0", "attn", "attn,route"] {
+            let mut flags = production.to_vec();
+            flags.push(("DS4_UPLOAD_STREAM", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_UPLOAD_STREAM={value:?}");
+            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            assert_eq!(effective(c, env(&flags)), (c, None));
+        }
+        for value in ["1", "route", "attn,attn", "all"] {
+            let (off, reason) = effective(c, env(&[("DS4_UPLOAD_STREAM", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_UPLOAD_STREAM")), "{value}");
         }
     }
 
