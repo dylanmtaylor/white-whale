@@ -18,6 +18,8 @@
 //              up    H2D host[s] -> dev[s]; record copied[s]
 //              legacy waits copied[s]  (read-after-write, before the consumer)
 //   release(s): legacy records consumed[s] (after the consumer launches)
+//   A slot still held (staged, not released) is never re-staged: its
+//   consumed[s] would name the previous generation; that stage falls back.
 // The device regions are plain cudaMalloc at boot: never pooled, never in a
 // decode arena, never grown or released between steps, freed only by
 // ds_upload_shutdown (tests). `up` is created through ds_create_stream (a
@@ -41,6 +43,10 @@ struct Device {
     cudaEvent_t copied[SLOTS] = {};
     cudaEvent_t consumed[SLOTS] = {};
     cudaEvent_t topk_done = nullptr;
+    // A `Slot` for this region is alive on the host (staged, not released):
+    // its `consumed` record does not exist yet, so a copy into it would wait
+    // only the previous generation's record. Staging such a slot falls back.
+    bool held[SLOTS] = {};
     int next = 0;
     std::mutex mutex;
 };
@@ -65,6 +71,7 @@ void free_device(Device &d) {
     d.up = nullptr; d.host = nullptr; d.dev = nullptr; d.topk_done = nullptr;
     for (auto &e : d.copied) e = nullptr;
     for (auto &e : d.consumed) e = nullptr;
+    for (auto &h : d.held) h = false;
     d.next = 0;
     d.ready = false;
 }
@@ -120,6 +127,12 @@ extern "C" int ds_upload_stage(int device, const void *src, size_t bytes, void *
     Restore restore;
     UP_TRY(cudaSetDevice(device));
     const int s = d.next;
+    // The slot's previous `Slot` has not been released (more than SLOTS
+    // uploads staged while it was held): legacy upload, counted.
+    if (d.held[s]) {
+        counters[3].fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
     // Host write-after-read: the previous copy out of host[s] must be done.
     cudaError_t q = cudaEventQuery(d.copied[s]);
     if (q == cudaErrorNotReady) {
@@ -141,6 +154,7 @@ extern "C" int ds_upload_stage(int device, const void *src, size_t bytes, void *
         UP_TRY(cudaStreamWaitEvent(ds_stream(), d.copied[s], 0));
         counters[1].fetch_add(1, std::memory_order_relaxed);
     }
+    d.held[s] = true;
     *dst = dev;
     *slot = s;
     return 0;
@@ -155,8 +169,11 @@ extern "C" int ds_upload_release(int device, int slot) {
     auto &d = devices[device];
     std::lock_guard<std::mutex> guard(d.mutex);
     Restore restore;
+    // If the device cannot even be selected the slot stays held (retired:
+    // later stages of it fall back) since its readers are not ordered.
     UP_TRY(cudaSetDevice(device));
     cudaError_t e = cudaEventRecord(d.consumed[slot], ds_stream());
+    d.held[slot] = false;
     if (e != cudaSuccess) {
         cudaStreamSynchronize(ds_stream());
         return int(e);

@@ -30,7 +30,7 @@ Anything else (including `route` alone and repeats) is a startup error. Boot lin
 
 ### 3.1 Per device (`native/upload.cu`, booted once by `Runtime::open` → `upload_stream::init`)
 
-- `up`: a non-blocking stream from `ds_create_stream` (`native/upload.cu:82`): a registered reader stream for the `DS4_FREE_ALL_DEVICES=1` lifetime fence.
+- `up`: a non-blocking stream from `ds_create_stream` (`native/upload.cu:89`): a registered reader stream for the `DS4_FREE_ALL_DEVICES=1` lifetime fence.
 - A ring of `SLOTS = 96` slots of `SLOT_BYTES = 32 KiB`. Slot `s` pairs:
   - a pinned host region (`cudaHostAlloc`),
   - a persistent device region (plain `cudaMalloc` at boot: never pooled, never in decode arena v1/v2, never grown, never released between steps; freed only by `ds_upload_shutdown` in tests),
@@ -39,7 +39,7 @@ Anything else (including `route` alone and repeats) is a startup error. Boot lin
 
 Every region is at a 32 KiB offset (alignment ≫ 256 B). 3 MiB pinned + 3 MiB device per GPU.
 
-### 3.2 One attention upload (`ds_upload_stage`, `native/upload.cu:110`; Rust `upload_stream::stage`, `src/upload_stream.rs:198`; call sites `src/attention.rs:2601`, `:2731`, `:2765` through `stage_upload`, `:2424`)
+### 3.2 One attention upload (`ds_upload_stage`, `native/upload.cu:117`; Rust `upload_stream::stage`, `src/upload_stream.rs:198`; call sites `src/attention.rs:2601`, `:2731`, `:2765` through `stage_upload`, `:2424`)
 
 ```
 host     : s = next
@@ -49,7 +49,7 @@ up       : wait consumed[s]                                    (device WAR: prev
 up       : H2D host[s] -> dev[s]; record copied[s]
 legacy   : wait copied[s]                                      (RAW, right before the consumer launch)
 legacy   : consumer kernel(s) read dev[s]
-host     : Slot dropped -> legacy: record consumed[s]          (ds_upload_release, native/upload.cu:153)
+host     : Slot dropped -> legacy: record consumed[s]          (ds_upload_release, native/upload.cu:167)
 ```
 
 Stream/event picture for one owner layer (`→` = event edge):
@@ -65,9 +65,9 @@ The host issues the copy long before the legacy stream reaches the wait (the hos
 
 `Staged` (`src/attention.rs:2407`) is either today's `Dev` (`rt.to_device`) or the ring `Slot`; it is held exactly where the `Dev` was held (`step_freqs` until the output rotation, `tok_dev` and `table` until their block ends), so `consumed` is recorded after every consumer is enqueued.
 
-**Fallbacks** (counted, per upload, `stage` returns `None` → `rt.to_device`): upload larger than 32 KiB (> 128 rows of angles) or empty; a capture or side stream installed on the issuing thread (`ds_capture_streams[device]`, `native/upload.cu:114`); device not booted. Prompt chunks never stage (`stage_upload` checks `!target_prefill`; the three sites are on the grouped decode path anyway). The TP attention path (`forward_group_tp`), the decode-graph tables and the drafter's attention keep their own uploads.
+**Fallbacks** (counted, per upload, `stage` returns `None` → `rt.to_device`): upload larger than 32 KiB (> 128 rows of angles) or empty; a capture or side stream installed on the issuing thread (`ds_capture_streams[device]`, `native/upload.cu:121`); device not booted. The next slot's previous `Slot` is still held on the host (review 2026-12-07: without this guard a copy into it would wait only the generation-before's `consumed` record and could overwrite the bytes under a reader still to be enqueued; unreachable today, ≤ 3 slots are held per device, but no longer argued only from the call sites); the stage falls back until the release. Prompt chunks never stage (`stage_upload` checks `!target_prefill`; the three sites are on the grouped decode path anyway). The TP attention path (`forward_group_tp`), the decode-graph tables and the drafter's attention keep their own uploads.
 
-### 3.3 The router read-back (`attn,route`; `ds_moe_router_start_up`, `native/upload.cu:174`; `RouterRead::start_ptr`, `src/moe.rs:1189`)
+### 3.3 The router read-back (`attn,route`; `ds_moe_router_start_up`, `native/upload.cu:191`; `RouterRead::start_ptr`, `src/moe.rs:1189`)
 
 ```
 legacy : route_topk | rec topk_done | shared expert (mx_project, ...) | ...           (no D2H between them)
@@ -77,7 +77,7 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 
 - `topk_done` is recorded exactly where today's D2H was enqueued, so `ready` completing still implies the legacy stream passed that point. The comment's invariant at the router wait in `moe::forward` ("the router read waited for this device's stream, which orders the previous staged collect") holds unchanged.
 - Decode reads only: `forward_resident` (`src/moe.rs:4231`; the source is the persistent descriptor storage, whose next writer, the next layer's top-k, is enqueued after this layer's host wait) and `moe::forward`'s two decode branches (`src/moe.rs:7412`, `:7433`; arena slices, see §5). That covers the drafter's MoE router reads too (same code; exact). Prompt prelaunch, the decode-graph FFN entry and two-home reads pass `decode = false` and stay on the legacy stream.
-- A legacy read that follows an `up` read into the same pinned buffer makes the legacy stream wait the earlier `ready` first (`native/upload.cu:203`): two writers of the buffer are never in flight on different streams. An `up` read after a legacy read is ordered by `topk_done` (recorded after the legacy D2H).
+- A legacy read that follows an `up` read into the same pinned buffer makes the legacy stream wait the earlier `ready` first (`native/upload.cu:220`): two writers of the buffer are never in flight on different streams. An `up` read after a legacy read is ordered by `topk_done` (recorded after the legacy D2H).
 - Capacity growth keeps its `cudaEventSynchronize(ready)`; `ds_moe_router_free` synchronizes `ready` before freeing (either stream).
 
 ## 4. Ring sizing
@@ -90,7 +90,7 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 
 - **Same bytes, same kernels.** The host vectors are built by the unchanged code (`rotary_freqs` loop, `FastTok` words, pair words) and copied byte-for-byte (`memcpy` then H2D) instead of via `ds_pinned_h2d` (also a `memcpy` into pinned memory + H2D). The consumers, their launch shapes, grids and every reduction are unchanged; only the address of three small read-only inputs changes. The router read moves the same bytes into the same pinned buffer.
 - **Read after write:** the consumer is enqueued after the legacy stream's wait on `copied[s]`, recorded after the copy.
-- **Write after read:** device slot: the copy waits `consumed[s]`, recorded on the legacy stream after the previous use's consumers (`Slot` drop, every exit incl. errors). If `consumed` cannot be recorded, the release drains the legacy stream instead (`native/upload.cu:159`). Pinned slot: rewritten only after `copied[s]` (previous copy) completed.
+- **Write after read:** device slot: the copy waits `consumed[s]`, recorded on the legacy stream after the previous use's consumers (`Slot` drop, every exit incl. errors). If `consumed` cannot be recorded, the release drains the legacy stream instead (`native/upload.cu:175`). Pinned slot: rewritten only after `copied[s]` (previous copy) completed.
 - **Implicit legacy synchronization** does not apply to `up` (`cudaStreamNonBlocking`); no hidden ordering is added or removed. Today's `ds_pinned_h2d` is also asynchronous on the legacy stream, so no synchronous copy (and no implicit drain) disappears.
 - **Arena v2** (allow-list entry `DS4_UPLOAD_STREAM`, `Audited::UploadStream`, `src/decode_arena_v2.rs:194`): `attn` allocates fewer slices (the three upload buffers are gone) and the copy stream touches no arena slice. `route`: the copy stream reads `packed` / `logits` (arena slices in `moe::forward`) after `topk_done`; the slice drops only after the host waited `ready` (`scores`) or, on any other exit between the start and the wait, after `RouterDrain`'s drop waited it (`src/moe.rs:1230`; declared after the slice, so it drops first). Poison run in the A/B.
 - **Prompt-buffer release** (`DS4_PROMPT_BUFFER_RELEASE=1`) frees grow-only buffers between steps; the ring is fixed-size and boot-allocated, not registered with it, and nothing of it grows.
@@ -168,20 +168,21 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 - [x] Parse: only unset/empty/`0`/`attn`/`attn,route`; anything else is a startup error (`src/upload_stream.rs:60`, unit test).
 
 **Ordering**
-- [x] RAW: legacy waits `copied[s]` right before the consumer (`native/upload.cu:141`); `copied` recorded on `up` after the copy.
-- [x] Device WAR: `up` waits `consumed[s]` before the copy (`native/upload.cu:134`); `consumed` recorded on the legacy stream by `Slot`'s drop after every consumer (`native/upload.cu:159`, `src/upload_stream.rs:184`); held like the `Dev` it replaces (`src/attention.rs:2601`, `:2731`, `:2765`); release failure drains the legacy stream.
-- [x] Host WAR: query/synchronize `copied[s]` before the `memcpy` (`native/upload.cu:124`), counted as a ring stall.
+- [x] RAW: legacy waits `copied[s]` right before the consumer (`native/upload.cu:154`); `copied` recorded on `up` after the copy.
+- [x] Device WAR: `up` waits `consumed[s]` before the copy (`native/upload.cu:147`); `consumed` recorded on the legacy stream by `Slot`'s drop after every consumer (`native/upload.cu:175`, `src/upload_stream.rs:184`); held like the `Dev` it replaces (`src/attention.rs:2601`, `:2731`, `:2765`); release failure drains the legacy stream.
+- [x] Host WAR: query/synchronize `copied[s]` before the `memcpy` (`native/upload.cu:137`), counted as a ring stall.
+- [x] Held-slot guard (review 2026-12-07): a slot whose `Slot` has not been released is never re-staged (`held[s]`, fallback counted); mock case asserts it, and fails with the guard disabled.
 - [x] No host sync added on the success path (the ring-stall wait replaces `ds_pinned_h2d`'s identical slot wait; `RouterDrain` waits only on error exits; the route read's host wait is today's `scores`).
-- [x] Route: `topk_done` at the old D2H position, `up` waits it, D2H + `ready` on `up` (`native/upload.cu:195`); legacy-after-`up` read waits `ready` (`:203`).
+- [x] Route: `topk_done` at the old D2H position, `up` waits it, D2H + `ready` on `up` (`native/upload.cu:212`); legacy-after-`up` read waits `ready` (`:220`).
 - [x] No deadlock: every wait points to earlier-enqueued work; `up` runs only copies (and the test hold kernel).
 
 **Memory and lifetime**
-- [x] Ring: `cudaHostAlloc` + `cudaMalloc` at boot, fixed size, never pooled/arena/grown/released between steps (`native/upload.cu:75`); `up` from `ds_create_stream` non-blocking (`:82`).
+- [x] Ring: `cudaHostAlloc` + `cudaMalloc` at boot, fixed size, never pooled/arena/grown/released between steps (`native/upload.cu:82`); `up` from `ds_create_stream` non-blocking (`:89`).
 - [x] Arena v2 allow-list entry with the argument (`src/decode_arena_v2.rs:194`); route slices protected by `scores` / `RouterDrain` (`src/moe.rs:1230`, `:7412`, `:7433`).
 - [x] Teardown drains `up` (`src/runtime.rs:3337`).
 
 **Scope**
-- [x] Decode only (`!target_prefill`), grouped non-TP attention; captures/side streams fall back (`native/upload.cu:114`, `:178`); refusal list (`src/upload_stream.rs:80`).
+- [x] Decode only (`!target_prefill`), grouped non-TP attention; captures/side streams fall back (`native/upload.cu:121`, `:195`); refusal list (`src/upload_stream.rs:80`).
 - [x] Kernels, launch shapes and host vectors unchanged.
 
 **Tests / observability**

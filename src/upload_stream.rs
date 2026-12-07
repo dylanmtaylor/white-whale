@@ -193,7 +193,8 @@ impl Drop for Slot {
 }
 
 /// Stage `words` for the legacy stream of `device`. `None`: not taken (too
-/// large for a slot, capture or side stream installed): use the legacy
+/// large for a slot, capture or side stream installed, or the next slot
+/// still held by an unreleased `Slot`): use the legacy
 /// upload (counted as a fallback by the native side).
 pub(crate) fn stage(device: i32, words: &[f32]) -> Result<Option<Slot>> {
     let mut ptr = std::ptr::null_mut();

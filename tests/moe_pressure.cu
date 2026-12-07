@@ -1077,6 +1077,30 @@ static void upload_stream_ordering() {
     for (auto &m : copies) assert(m.stream == up);
     ds_upload_counters(c);
     assert(c[0] - c0[0] == unsigned(slots) + 4 && (c[0] - c0[0]) - (c[1] - c0[1]) == 1); // one skipped wait
+    // A slot whose `Slot` is still held a ring later is not reused: its
+    // `consumed` record does not exist yet (the copy would wait only the
+    // previous generation's). The stage falls back (counted, no copy) until
+    // the release; then the slot is taken again.
+    {
+        int held_slot = -1;
+        assert(ds_upload_stage(dev, words, sizeof words, &dst, &held_slot) == 0 && held_slot >= 0);
+        for (int i = 1; i < slots; ++i) {
+            assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot >= 0 && slot != held_slot);
+            assert(ds_upload_release(dev, slot) == 0);
+        }
+        assert(ds_upload_test_next(dev) == held_slot);
+        copies.clear();
+        unsigned long long g0[5], g1[5];
+        ds_upload_counters(g0);
+        assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == -1 && !dst);
+        assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == -1);
+        ds_upload_counters(g1);
+        assert(copies.empty() && g1[3] == g0[3] + 2 && g1[0] == g0[0]);
+        assert(ds_upload_release(dev, held_slot) == 0);
+        assert(ds_upload_stage(dev, words, sizeof words, &dst, &slot) == 0 && slot == held_slot);
+        assert(copies.size() == 1 && copies[0].stream == up);
+        assert(ds_upload_release(dev, slot) == 0);
+    }
 
     // Route read-back (attn,route), issued on the device that owns the events.
     device = dev;
