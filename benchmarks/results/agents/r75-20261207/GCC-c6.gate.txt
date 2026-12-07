@@ -1,0 +1,1 @@
+GCC-c6: no capture

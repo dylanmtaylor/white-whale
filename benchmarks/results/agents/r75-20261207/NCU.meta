@@ -1,0 +1,19 @@
+start 2026-12-07T10:16:02-08:00 image=ds4-flash-rs:tp2-r73-20261207 xid_before=519
+serving 2026-12-07T10:17:36-08:00
+window_on -c1 2026-12-07T10:18:30-08:00 profiled_before=0
+window_off -c1 2026-12-07T10:19:10-08:00 profiled=932
+wave-c1_rc=0 2026-12-07T10:19:13-08:00
+window_on -c6 2026-12-07T10:24:02-08:00 profiled_before=934
+window_off -c6 2026-12-07T10:24:42-08:00 profiled=918
+wave-c6_rc=0 2026-12-07T10:24:57-08:00
+stopping 2026-12-07T10:24:57-08:00
+stopped 2026-12-07T10:25:03-08:00
+xid_after=519
+total 7496
+drwxrwxr-x 2 theo theo    4096 Dec  7 10:18 .
+drwxrwxr-x 4 theo theo    4096 Dec  7 10:02 ..
+-rw-rw-r-- 1 theo theo     598 Dec  7 10:15 metrics-1pass.txt
+-rw-r--r-- 1 theo theo 7640846 Dec  7 10:24 ncu-r75-prod.ncu-repz
+-rw-rw-r-- 1 theo theo    1072 Dec  7 04:25 ncushim.c
+-rwxrwxr-x 1 theo theo   16296 Dec  7 04:25 ncushim.so
+restored 2026-12-07T10:25:03-08:00 dsv41-flash-rust ds4-flash-rs:tp2-r73-20261207

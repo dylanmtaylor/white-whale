@@ -367,3 +367,28 @@ Addendum: `experiment/indexer-topk-batch` (a5730f5, same base ef25086), merge co
 - `benchmarks/harness/gen_override.py`: `EXTRA` sorted union adds `DS4_INDEX_SELECT_BATCH`, `DS4_INDEX_SELECT_BATCH_MIB`, `DS4_INDEX_SELECT_RADIX` (r73-promoted keys stay removed); `override.yml` regenerated (143 production, 112 experimental; byte-identical on rerun). Only textual conflict.
 - Auto-merged and checked: `native/attention.cu`, `src/attention.rs` (merged delta over the previous candidate is exactly the topk-batch patch). The fast_group dispatch (`fast_attn_v2() ? 2 : 1` in `ds4_attn_sparse_fast_group`/`_heads`, plus the `_version` test entry) and the split `select_index_data` + `#include "attention_index_batch.cuh"` both survive. `forward_group` was read end to end: the `sel_batch` queue (`set_span`, `discard_span` on request-local errors, `index_batch::run_layer` under the Indexer arena class after `cp_batch` and before `ds4_attn_sparse_fast_group`) sits next to the `cp_batch` path, and the `include!("attention_fast_v2_tests.rs")` line is kept. `docs/engine.md`: the two INDEX_SELECT rows landed by the other index rows, away from the GROUP_* cluster, one row per flag. `nsys_path_families.py`: the `ib_*` select-family names sit next to expand-prepare's `prepare_v2`/`expand_prepare_v2`. `src/decode_arena_v2.rs` and `src/api.rs` are touched only by this branch.
 - Checks: CPU suite 296 passed / 85 ignored in the main binary (main 282 / 79), hop_fusion_stage0 10 passed; warnings 10 bin + 4 test, same text as main; `run_moe_pressure.sh` exit 0, output identical to main's; unittest 38 OK; `check_attention_v2_fragments.py` passes; no `sk-` outside checklist lines.
+
+## r75 outcome (2026-12-07)
+
+Items 1–6 of §4 (plus the q/kv prep fusion and the batched split argmax) were measured on the GPUs and all promoted ([r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md)). Every one is bit-exact: identity tests pass, and the hashes are identical in 36 boots.
+
+- **Together:** C1 404k step 22.31 → 19.52 ms (324.6 tok/s), C6 `forward_ms` 51.24 → 41.29. The individual gains add up.
+- **On-path families, C6 traced:**
+
+  | Family | Before | After |
+  |---|---:|---:|
+  | `expand_prepare` | 1.19 | 0.47 |
+  | router `stable_dot` | 1.45 | 0.44 |
+  | `route_topk` | 0.45 | 0.09 |
+  | attention core | 5.57 | 2.24 |
+  | top-k select | 2.86 | 0.69 |
+  | expert `project` | 18.38 | 16.84 |
+  | q/kv prep | 1.16 | 0.76 |
+  | owner attn `mx_project` | 4.90 | 3.58 |
+
+- **Gates missed:**
+  - router + HC `stable_dot` (1.07 against ≤ 0.6);
+  - `UPTO=48` flag wait (2.50 against ≤ 2.2);
+  - split argmax's step-tail host (+0.10 ms).
+- **§4.6 ncu session:** only a one-pass metric set works on this process. Multi-pass kernel replay cannot back up ~95 GiB per GPU plus the pinned host pools. Stall reasons were therefore not measured.
+- **Plateau:** C1 is now within ~8 % of the ~18 ms floor, with host on the path about equal to the remaining kernel headroom (stopping rule (b)). C6 has ~4.5 ms (untraced) of exact headroom left. The next ranked items are in TODO.md "After r75".

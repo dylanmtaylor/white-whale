@@ -1,0 +1,119 @@
+=== expand_prepare 2026-12-07T04:25:20-08:00 env=CUDA_VISIBLE_DEVICES=1 test=cuda_expand_prepare_v2_matches_v1 
+expand_prepare v2 identity: 100 cases bit-identical
+test model::residual::tests::cuda_expand_prepare_v2_matches_v1 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.69s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== stable_dot_ws 2026-12-07T04:25:21-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_stable_dot_ws_matches 
+stable_dot_ws: 570224 outputs bit-identical
+test runtime::tests::cuda_stable_dot_ws_matches ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.33s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== route_topk_v2 2026-12-07T04:25:21-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_route_topk_v2_matches 
+route_topk_v2: 58896 words bit-identical
+test moe::tests::cuda_route_topk_v2_matches ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== fast_attn_v2 2026-12-07T04:25:21-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_fast_attn_v2_matches_v1 --test-threads=1
+test attention::tests::cuda_fast_attn_v2_matches_v1 ... fast attention v2: 410317312 output floats + scratch bytes bit-identical to v1 (device 0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 1.13s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== grouped_v1 2026-12-07T04:25:23-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_grouped_sparse_fast_matches_per_session --test-threads=1
+test attention::tests::cuda_grouped_sparse_fast_matches_per_session ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== grouped_v2 2026-12-07T04:25:23-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 DS4_FAST_ATTN_V2=1 test=cuda_grouped_sparse_fast_matches_per_session --test-threads=1
+test attention::tests::cuda_grouped_sparse_fast_matches_per_session ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== tp_split_v1 2026-12-07T04:25:23-08:00 env=CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 test=cuda_tp_head_split_attention_matches_single_gpu --test-threads=1
+test attention::tests::cuda_tp_head_split_attention_matches_single_gpu ... tp head-split attention: 1671168 outputs bit-identical (devices 0/1)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.90s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== tp_split_v2 2026-12-07T04:25:25-08:00 env=CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 DS4_FAST_ATTN_V2=1 test=cuda_tp_head_split_attention_matches_single_gpu --test-threads=1
+test attention::tests::cuda_tp_head_split_attention_matches_single_gpu ... tp head-split attention: 1671168 outputs bit-identical (devices 0/1)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== index_select_s0 2026-12-07T04:25:26-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 DS4_PREFILL_SAMPLED_TOPK=0 DS4_BATCH_TOPK=1 test=cuda_index_select_ --test-threads=1
+test attention::index_batch::gpu_tests::cuda_index_select_batch_matches ... ok
+test attention::index_batch::gpu_tests::cuda_index_select_radix_matches ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 0.62s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== index_select_s1 2026-12-07T04:25:26-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 DS4_PREFILL_SAMPLED_TOPK=1 DS4_BATCH_TOPK=1 test=cuda_index_select_ --test-threads=1
+test attention::index_batch::gpu_tests::cuda_index_select_batch_matches ... ok
+test attention::index_batch::gpu_tests::cuda_index_select_radix_matches ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 0.63s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== expert_grid_fb1 2026-12-07T04:25:27-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 DS4_FAST_BUILD=1 test=cuda_expert_grid_fit_matches 
+expert grid fit: batch 1 single: grid 6 of 6 -> bit-identical
+expert grid fit: batch 1 parity 0 staged: grid 2 of 6 -> bit-identical
+expert grid fit: batch 1 parity 1 staged: grid 4 of 6 -> bit-identical
+expert grid fit: batch 1 split first: grid 3 of 6 -> bit-identical
+expert grid fit: batch 1 split late: grid 3 of 3 -> bit-identical
+expert grid fit: batch 6 single: grid 17 of 36 -> bit-identical
+expert grid fit: batch 6 parity 0 staged: grid 8 of 36 -> bit-identical
+expert grid fit: batch 6 parity 1 staged: grid 9 of 36 -> bit-identical
+expert grid fit: batch 6 split first: grid 15 of 36 -> bit-identical
+expert grid fit: batch 6 split late: grid 2 of 2 -> bit-identical
+expert grid fit: batch 36 single: grid 21 of 216 -> bit-identical
+expert grid fit: batch 36 parity 0 staged: grid 11 of 216 -> bit-identical
+expert grid fit: batch 36 parity 1 staged: grid 10 of 216 -> bit-identical
+expert grid fit: batch 36 split first: grid 13 of 216 -> bit-identical
+expert grid fit: batch 36 split late: grid 8 of 78 -> bit-identical
+expert grid fit: batch 48 single: grid 25 of 288 -> bit-identical
+expert grid fit: batch 48 parity 0 staged: grid 16 of 288 -> bit-identical
+expert grid fit: batch 48 parity 1 staged: grid 9 of 288 -> bit-identical
+expert grid fit: batch 48 split first: grid 17 of 288 -> bit-identical
+expert grid fit: batch 48 split late: grid 8 of 101 -> bit-identical
+expert grid fit: 20 passes bit-identical
+test moe::tests::cuda_expert_grid_fit_matches ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.28s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== expert_grid_fbunset 2026-12-07T04:25:28-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_expert_grid_fit_matches 
+expert grid fit: batch 1 single: grid 6 of 6 -> bit-identical
+expert grid fit: batch 1 parity 0 staged: grid 2 of 6 -> bit-identical
+expert grid fit: batch 1 parity 1 staged: grid 4 of 6 -> bit-identical
+expert grid fit: batch 1 split first: grid 3 of 6 -> bit-identical
+expert grid fit: batch 1 split late: grid 3 of 3 -> bit-identical
+expert grid fit: batch 6 single: grid 17 of 36 -> bit-identical
+expert grid fit: batch 6 parity 0 staged: grid 8 of 36 -> bit-identical
+expert grid fit: batch 6 parity 1 staged: grid 9 of 36 -> bit-identical
+expert grid fit: batch 6 split first: grid 15 of 36 -> bit-identical
+expert grid fit: batch 6 split late: grid 2 of 2 -> bit-identical
+expert grid fit: batch 36 single: grid 21 of 216 -> bit-identical
+expert grid fit: batch 36 parity 0 staged: grid 11 of 216 -> bit-identical
+expert grid fit: batch 36 parity 1 staged: grid 10 of 216 -> bit-identical
+expert grid fit: batch 36 split first: grid 13 of 216 -> bit-identical
+expert grid fit: batch 36 split late: grid 8 of 78 -> bit-identical
+expert grid fit: batch 48 single: grid 25 of 288 -> bit-identical
+expert grid fit: batch 48 parity 0 staged: grid 16 of 288 -> bit-identical
+expert grid fit: batch 48 parity 1 staged: grid 9 of 288 -> bit-identical
+expert grid fit: batch 48 split first: grid 17 of 288 -> bit-identical
+expert grid fit: batch 48 split late: grid 8 of 101 -> bit-identical
+expert grid fit: 20 passes bit-identical
+test moe::tests::cuda_expert_grid_fit_matches ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.28s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== qkv_prep 2026-12-07T04:25:28-08:00 env=CUDA_VISIBLE_DEVICES=1 DS4_TEST_DEVICE=0 test=cuda_qkv_prep_fuse_matches 
+qkv prep fuse: 23562240 outputs bit-identical (device 0)
+test attention::tests::cuda_qkv_prep_fuse_matches ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.60s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+=== split_argmax 2026-12-07T04:25:29-08:00 env=CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_DEVICE=1 DS4_TEST_PEER=0 test=cuda_split_argmax_matches_full 
+test runtime::tests::cuda_split_argmax_matches_full ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.47s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+rc=0
+IDENTITY-DONE 2026-12-07T04:25:29-08:00

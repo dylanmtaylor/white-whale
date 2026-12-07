@@ -1,0 +1,15 @@
+# r75 step 3: Nsight Compute under the production image (roofline doc 4.6). Captures stay in /tmp/r75/ncu.
+# Profiling is off until /prefix/ncu.on exists (ncushim.so calls cuProfilerStart/Stop on both primary contexts).
+# Attempt 1 ran as DS4_RUN_UID: ERR_NVGPUCTRPERM (RmProfilingAdminOnly=1). Attempt 2 (root, sections + stall metrics,
+# 3-5 passes per kernel) failed on the first kernel: multi-pass kernel replay backs up all device memory (~95 GiB per
+# GPU) plus the device-mapped pinned host pools into system memory. So: ONE-PASS metric set only (no replay, no
+# save/restore); stall reasons, L2 hit rate, sectors/request and bank conflicts each need >= 3 passes and are omitted.
+# DS4_HOP_FUSION_MODE=event: the same P2P stores, no spinning pollers.
+services:
+  dsv41-flash-exl3:
+    entrypoint: ["/opt/ncu/ncu", "--target-processes", "all", "--profile-from-start", "off", "--preload-library", "/ncu/ncushim.so", "--forward-signals", "--replay-mode", "kernel", "--cache-control", "none", "--clock-control", "none", "-k", "regex:(^|::)(fast_keys_g|fast_qk_g|fast_softmax_g|fast_pv_g|expand_prepare|prepare|stable_dot|route_topk_kernel|score_mma_keys|sample_threshold|finish_compact_top|merge_thresholds|collect_above_threshold|chronological_ids|DeviceTopKKernel|DeviceTopKHistogramKernel|DeviceTopKLastFilterKernel|project|mx_project|normalize_rows|transform_heads|window_rows|prepare_down)$$", "--metrics", "gpu__time_duration.sum,dram__bytes_op_read.sum,lts__t_bytes.sum,sm__warps_active.avg.pct_of_peak_sustained_active,sm__inst_executed_pipe_lsu.avg.pct_of_peak_sustained_active,smsp__issue_active.avg.pct_of_peak_sustained_active,sm__cycles_active.avg,sm__cycles_elapsed.avg,sm__ctas_launched.sum,launch__grid_size,launch__block_size,launch__registers_per_thread,launch__occupancy_limit_shared_mem,launch__occupancy_limit_registers,l1tex__t_bytes_pipe_lsu_mem_local_op_ld.sum,l1tex__t_bytes_pipe_lsu_mem_local_op_st.sum,dram__bytes_op_write.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed", "-o", "/ncu/ncu-r75-prod", "-f", "/usr/local/bin/ds4-flash-rs"]
+    volumes:
+      - /opt/nvidia/nsight-compute/2026.4.0:/opt/ncu:ro
+      - /tmp/r75/ncu:/ncu
+    cap_add: [SYS_ADMIN]
+    user: "0:0"  # GPU counters need root + SYS_ADMIN; prefix-scratch and /tmp/r75/ncu are chowned back after the boot
