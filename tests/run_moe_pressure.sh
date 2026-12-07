@@ -31,6 +31,7 @@ DS4_EXPAND_PREPARE_V2=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-stagi
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-collect
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" upload-stream
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" split-argmax
+DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" expert-grid-fit
 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" pooled-collect
 DS4_SLOT_ASYNC_ALLOC=1 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" slot-pressure
 DS4_RECIPE_ASYNC_META=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe

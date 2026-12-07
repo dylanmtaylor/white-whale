@@ -366,17 +366,26 @@ void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, 
     launch_projection<Down, mcg>(device_jobs, device_rows, n_jobs, rows, splits, gate, rotated,
                             partial, weighted, stream);
 }
+// `grid_jobs` (<= n_jobs): grid.y of the two `project` launches. `n_jobs` is
+// the descriptor bound; the builder writes its real jobs at 0..count-1 and
+// count-0 padding after them, which `project` exits on. A caller that knows
+// the real count (`DS4_EXPERT_GRID_FIT=1`) launches only those blocks; each
+// block reads jobs[blockIdx.y] and nothing depends on gridDim, so the
+// launched jobs compute exactly what they compute under the padded grid.
+// The row kernels keep `rows` (rotate_input strides its paired output by
+// gridDim.y, and `rows` is the partials' stride).
 template <bool mcg, bool packed_decode>
 void launch_fused(const Job *jobs, const RoutedRow *routes, int n_jobs, int rows, int splits,
                   const float *x, half *rotated, float *partial, float *weighted,
-                  cudaStream_t stream = nullptr) {
+                  cudaStream_t stream = nullptr, int grid_jobs = -1) {
+    if (grid_jobs < 0) grid_jobs = n_jobs;
     // The partial allocation is sized for H down columns, sufficient for
     // 2*I gate/up columns. The contiguous gate/up/rotated buffers hold 2*H halves.
     static_assert(2 * I <= H && 2 * I * sizeof(float) >= H * sizeof(half));
     rotate_input<Gate, true><<<dim3((H+511)/512,rows,2),128,0,stream>>>(routes, x, rotated);
-    project<Gate, mcg, true, packed_decode><<<dim3(I/64,n_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+    project<Gate, mcg, true, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
     prepare_down<<<dim3((I+511)/512,rows),128,0,stream>>>(routes, partial, rotated, rows, splits);
-    project<Down, mcg, false, packed_decode><<<dim3(H/64,n_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+    project<Down, mcg, false, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
     rotate_output<Down><<<dim3((H+511)/512,rows),128,0,stream>>>(routes, partial, weighted, rows, splits);
 }
 
@@ -523,7 +532,7 @@ static int graph_run(void *scratch, int device, const Job *jobs, int n_jobs,
                                  : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
                 launch(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                        reinterpret_cast<half *>(base + partial_size),
-                       reinterpret_cast<float *>(base), graph_y, ctx->stream);
+                       reinterpret_cast<float *>(base), graph_y, ctx->stream, n_jobs);
             } else if (mcg) {
                 launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                     reinterpret_cast<half *>(base + partial_size + 2 * inter_size),
@@ -1359,11 +1368,15 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
 // (built by build_decode_descriptors and padded to max_jobs/max_rows). The
 // scratch holds partials/intermediates for max_rows rows; descriptor storage
 // is the caller's. Padded jobs do no row work; padded rows do not write.
-extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
-                                   int max_jobs, const void *device_rows, int max_rows,
-                                   const float *x, float *weighted, int mcg, int splits, int fused) {
+// `grid_jobs`: the `project` grid.y, 1..max_jobs (the host's exact job count
+// under `DS4_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
+extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, const void *device_jobs,
+                                        int max_jobs, const void *device_rows, int max_rows,
+                                        const float *x, float *weighted, int mcg, int splits, int fused,
+                                        int grid_jobs) {
     if (splits != 2 && splits != 8) return int(cudaErrorInvalidValue);
     if (max_jobs <= 0 || max_rows <= 0 || !device_jobs || !device_rows) return int(cudaErrorInvalidValue);
+    if (grid_jobs <= 0 || grid_jobs > max_jobs) return int(cudaErrorInvalidValue);
     if (!fused || fused == 3) return int(cudaErrorNotSupported);
     size_t partial_size = size_t(max_rows) * H * splits * sizeof(float);
     size_t inter_size = size_t(max_rows) * I * sizeof(float);
@@ -1389,8 +1402,14 @@ extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const 
     auto rows = static_cast<const RoutedRow *>(device_rows);
     auto launch = mcg ? (fused == 2 ? launch_fused<true, true> : launch_fused<true, false>)
                       : (fused == 2 ? launch_fused<false, true> : launch_fused<false, false>);
-    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr);
+    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs);
     return int(cudaGetLastError());
+}
+extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
+                                   int max_jobs, const void *device_rows, int max_rows,
+                                   const float *x, float *weighted, int mcg, int splits, int fused) {
+    return ds_moe_run_resident_grid(scratch, scratch_bytes, device_jobs, max_jobs, device_rows, max_rows,
+                                    x, weighted, mcg, splits, fused, max_jobs);
 }
 
 // GPU router for prompt chunks: per token, the checkpoint's top-k over
@@ -1724,7 +1743,7 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
         // Mode 1 is the original fused reference, 2 packs codebook arithmetic by pairs.
         auto launch = mcg ? (fused == 2 ? launch_fused<true,true> : launch_fused<true,false>)
                           : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
-        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr);
+        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr, n_jobs);
     } else if (mcg)
         launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, x, rotated, partial, gate, up, weighted);
     else
