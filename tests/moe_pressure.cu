@@ -693,13 +693,6 @@ static void early_staging_ordering() {
     device = owner;
 }
 
-// DS4_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
-// are launched between ds_hc_side_begin and ds_hc_side_end. They must go to a
-// side stream that waits for everything already on the device's legacy
-// stream, must not advance the legacy stream, and the legacy stream must wait
-// for them at the join. A capture stream is never replaced, failures restore
-// the legacy stream, and a failed `done` record drains instead of leaving an
-// unjoined tail.
 // cuBLAS mock for the dense-context case: handles are tokens, every call on
 // them is logged as a string ("create", "stream", "workspace:<bytes>", "gemm",
 // "destroy:<workspace still allocated>").
@@ -797,6 +790,13 @@ static void dense_workspace_ordering() {
     assert(ds_hc_side_prepare(16) == cudaErrorInvalidDevice);
 }
 
+// DS4_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
+// are launched between ds_hc_side_begin and ds_hc_side_end. They must go to a
+// side stream that waits for everything already on the device's legacy
+// stream, must not advance the legacy stream, and the legacy stream must wait
+// for them at the join. A capture stream is never replaced, failures restore
+// the legacy stream, and a failed `done` record drains instead of leaving an
+// unjoined tail.
 static void hc_side_ordering() {
     using namespace mock;
     constexpr int dev = 1;

@@ -1,7 +1,8 @@
 //! Dense (cuBLAS) context creation policy (docs/eager-side-contexts-2026-12-07.md).
 //!
-//! - **Eager side contexts.** With `DS4_HC_SIDE_STREAM=1` (and no decode graph
-//!   mode, the only static condition under which the lazy path can fire) the
+//! - **Eager side contexts.** With `DS4_HC_SIDE_STREAM=1` (with
+//!   `DS4_FUSE_RESIDUAL=1` and no decode graph mode: the static conditions
+//!   under which the lazy path can fire) the
 //!   per-device side dense contexts are created in `Runtime::open`, next to
 //!   the legacy contexts, instead of in the first decode step. `cublasCreate`
 //!   allocates cuBLAS's default workspace (64 MiB per handle with cuBLAS 13.1
@@ -144,10 +145,12 @@ pub(crate) fn configure_cublas_pool() -> Result<()> {
 }
 
 /// Devices whose side context `Runtime::open` creates: both with
-/// `DS4_HC_SIDE_STREAM=1` and no decode graph mode (under a graph mode the
-/// side stream is never eligible, so the lazy path never fires either).
-pub(crate) fn eager_hc_devices(side_stream: bool, graph_mode: u8, devices: [i32; 2]) -> Vec<i32> {
-    if side_stream && graph_mode == 0 {
+/// `DS4_HC_SIDE_STREAM=1`, `DS4_FUSE_RESIDUAL=1` and no decode graph mode.
+/// These are the static conditions of the lazy path: the side tail runs only
+/// from `expand_prepare` (fused residual boundaries), and under a graph mode
+/// the side stream is never eligible.
+pub(crate) fn eager_hc_devices(side_stream: bool, fuse_residual: bool, graph_mode: u8, devices: [i32; 2]) -> Vec<i32> {
+    if side_stream && fuse_residual && graph_mode == 0 {
         devices.to_vec()
     } else {
         Vec::new()
@@ -206,10 +209,11 @@ mod tests {
 
     #[test]
     fn side_contexts_are_created_eagerly_exactly_when_the_lazy_path_could_fire() {
-        assert_eq!(eager_hc_devices(true, 0, [1, 2]), vec![1, 2]);
-        assert!(eager_hc_devices(false, 0, [1, 2]).is_empty(), "DS4_HC_SIDE_STREAM off");
+        assert_eq!(eager_hc_devices(true, true, 0, [1, 2]), vec![1, 2]);
+        assert!(eager_hc_devices(false, true, 0, [1, 2]).is_empty(), "DS4_HC_SIDE_STREAM off");
+        assert!(eager_hc_devices(true, false, 0, [1, 2]).is_empty(), "DS4_FUSE_RESIDUAL off: no fused boundary");
         for mode in [1, 2] {
-            assert!(eager_hc_devices(true, mode, [1, 2]).is_empty(), "decode graph mode {mode}");
+            assert!(eager_hc_devices(true, true, mode, [1, 2]).is_empty(), "decode graph mode {mode}");
         }
     }
 

@@ -1696,6 +1696,7 @@ impl Runtime {
         // and before any meminfo anchor (docs/eager-side-contexts-2026-12-07.md).
         rt.create_hc_contexts(
             crate::model::residual::hc_side_stream()?,
+            crate::model::residual::fuse_residual(),
             crate::decode_graph::mode(),
             workspace,
         )?;
@@ -3169,10 +3170,11 @@ impl Runtime {
     fn create_hc_contexts(
         &mut self,
         side_stream: bool,
+        fuse_residual: bool,
         graph_mode: u8,
         ws: Option<dense_contexts::Workspace>,
     ) -> Result<()> {
-        let devices = dense_contexts::eager_hc_devices(side_stream, graph_mode, self.devices);
+        let devices = dense_contexts::eager_hc_devices(side_stream, fuse_residual, graph_mode, self.devices);
         for &device in &devices {
             if !self.hc_contexts.contains_key(&device) {
                 let ctx = create_dense_context(device, dense_contexts::Role::HcSide, ws)?;
@@ -5009,27 +5011,29 @@ mod tests {
 
     /// `DS4_HC_SIDE_STREAM=1`: `Runtime::open` creates both side contexts
     /// (the same `create_hc_contexts` call), so the first decode step's
-    /// `ensure_hc_context` finds them and creates nothing. Without the flag
-    /// (or under a decode graph mode) nothing is created at boot. The lazy
-    /// fallback still works and marks the device's meminfo anchors stale.
+    /// `ensure_hc_context` finds them and creates nothing. Without the flag,
+    /// without `DS4_FUSE_RESIDUAL` or under a decode graph mode nothing is
+    /// created at boot. The lazy fallback still works and marks the device's
+    /// meminfo anchors stale.
     #[test]
     fn side_contexts_exist_before_the_first_decode_step() -> Result<()> {
         let _fake = fake_cuda::enable();
         let (_dir, weights) = tiny_weights()?;
         let mut rt = Runtime::for_cpu_test(weights, None);
         let creates = fake_cuda::dense_creates();
-        rt.create_hc_contexts(false, 0, None)?;
-        rt.create_hc_contexts(true, 1, None)?;
+        rt.create_hc_contexts(false, true, 0, None)?;
+        rt.create_hc_contexts(true, true, 1, None)?;
+        rt.create_hc_contexts(true, false, 0, None)?;
         assert!(rt.hc_contexts.is_empty() && fake_cuda::dense_creates() == creates);
         // Boot with the flag: both devices, before any decode.
-        rt.create_hc_contexts(true, 0, None)?;
+        rt.create_hc_contexts(true, true, 0, None)?;
         assert_eq!(fake_cuda::dense_creates(), creates + 2);
         for device in rt.devices {
             let ctx = rt.hc_contexts[&device];
             assert_eq!(fake_cuda::dense(ctx), Some((device, 0)), "cuBLAS default workspace when the flag is unset");
         }
         // Idempotent, and the decode step's ensure creates nothing.
-        rt.create_hc_contexts(true, 0, None)?;
+        rt.create_hc_contexts(true, true, 0, None)?;
         let untracked = [crate::moe::meminfo_untracked(0), crate::moe::meminfo_untracked(1)];
         for device in rt.devices {
             rt.device = device;

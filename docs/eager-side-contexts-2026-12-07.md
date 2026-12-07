@@ -23,12 +23,28 @@ handles (legacy and side), so cuBLAS holds 128 MiB of untracked workspace per GP
 
 | # | Change | Where | Default | Output effect |
 |---|---|---|---|---|
-| 1 | Side dense contexts are created in `Runtime::open`, right after the legacy contexts, when `DS4_HC_SIDE_STREAM=1` and `DS4_DECODE_GRAPH` is 0. This is the static part of the lazy condition: under a graph mode the side stream is never eligible. The creation happens before the warm-up and before any meminfo anchor. The side stream and its two events are created there too (`ds_hc_side_prepare`). The lazy path in `ensure_hc_context` remains as a fallback. | `src/runtime.rs:1697` (call), `:3169` `create_hc_contexts`, `:3195` `ensure_hc_context`; `src/dense_contexts.rs` `eager_hc_devices`; `native/residual.cu:516` `ds_hc_side_prepare` | **on** with `DS4_HC_SIDE_STREAM=1` | none. The same objects with the same flags are created earlier. Kernels, launch shapes and inputs are unchanged. |
+| 1 | Side dense contexts are created in `Runtime::open`, right after the legacy contexts, when `DS4_HC_SIDE_STREAM=1`, `DS4_FUSE_RESIDUAL=1` and `DS4_DECODE_GRAPH` is 0. This is the static part of the lazy condition: the side tail runs only from `expand_prepare` (fused boundaries), and under a graph mode the side stream is never eligible. The creation happens before the warm-up and before any meminfo anchor. The side stream and its two events are created there too (`ds_hc_side_prepare`). The lazy path in `ensure_hc_context` remains as a fallback. | `src/runtime.rs:1697` (call), `:3170` `create_hc_contexts`, `:3197` `ensure_hc_context`; `src/dense_contexts.rs` `eager_hc_devices`; `native/residual.cu:516` `ds_hc_side_prepare` | **on** with `DS4_HC_SIDE_STREAM=1` | none. The same objects with the same flags are created earlier. Kernels, launch shapes and inputs are unchanged. |
 | 2 | `DS4_CUBLAS_WORKSPACE_MIB=<n>` or `<legacy>,<side>` (each 1..=1024). Each context gets an engine-owned workspace through `ds_dense_set_workspace`: a `Buffer` allocated with the tracked `cudaMalloc` wrapper, then `cublasSetWorkspace`. The workspace is re-applied after every `cublasSetStream`, because that call resets the handle to the default pool. The cuBLAS default pool is shrunk to `CUBLAS_WORKSPACE_CONFIG=:64:1` (64 KiB) before the first `cublasCreate` (`main`, repeated in `open`). An explicit `CUBLAS_WORKSPACE_CONFIG` wins and is logged. | `native/dense.cu:147` `ds_dense_set_workspace`, `:960` re-apply in `ds_project`; `src/dense_contexts.rs` `parse_workspace` / `configure_cublas_pool`; `src/main.rs:122`; `src/runtime.rs:1689` | **off** (unset = cuBLAS default pool, today's behaviour) | side contexts: none (§4). Legacy contexts: the prompt GEMM algorithm may change (§4), so the A/B gates it. |
 | 3 | Defensive invalidation. Every `ds_dense_create`, at boot or at serving time, goes through `create_dense_context`, which calls `meminfo::note_untracked(device)` after `cublasCreate` returns. `Sample::untracked` carries the per-device count. When it changes, the anchor is dropped and the check goes to the driver, in both modes. A changed count also makes the anchor unservable for the pre-query. `real_by_reason` gains a 12th entry, `untracked`. At boot no anchor exists yet, so the call has no effect. | `src/runtime.rs:310` `create_dense_context`; `src/moe/meminfo.rs:497` `note_untracked`, `decide`/`decide_anchored`/`servable`; `src/moe.rs:810` `meminfo_sample` | on (inert unless a context is created at serving time) | none |
 | 4 | Diagnostic: `ds_dense_create` measures the driver's free bytes across `cublasCreate` (`ds_dense_create_bytes`). Each creation logs a line such as `dense context: device=D role=legacy\|hc-side\|hc-side (lazy, serving time) cublasCreate took N bytes (X MiB) of untracked VRAM, workspace …`. | `native/dense.cu:126`; `src/dense_contexts.rs` `creation_line` | on (4 lines per boot, 2 `cudaMemGetInfo` per creation) | none |
 
-**Behaviour changes beyond timing:**
+**Behaviour changes beyond timing (default-on, review 2026-12-07):**
+- **Expert cache budget.** There is no budget fixed at boot: `DeviceCache::capacity()` (`src/moe.rs`)
+  recomputes `min(DS4_MOE_CACHE_GIB, resident + driver free − DS4_MOE_HEADROOM_MIB)` at every
+  call. The hot set (`DS4_HOT_PIN=1`, `load_hot_set`) is loaded in `open` **before** any dense
+  context (legacy or side), so the pinned set is unchanged. The 64 MiB per GPU (about 5 full slots of
+  12.7 MiB) now leaves the free-VRAM term before the warm-up prompt instead of at the warm-up's first
+  decode step. Only the warm-up prompt sees 64 MiB less; from the first decode step on both versions
+  hold the same 64 MiB, and a free-bound cache then evicted ~5 slots to restore its headroom anyway.
+  Expected effect: at most a few slots of different LFU content after the warm-up (residency only,
+  outputs unaffected). The A/B gates it with a production-image control (§6).
+- The side stream is a registered lifetime reader (`ds_create_stream`) from boot, so the per-pointer
+  `ds_free` fences of the warm-up prompt include one more (idle) stream. From the first decode step on
+  this was already the case.
+- Boot time: the two side `cublasCreate` calls (and stream/event creation) move from the warm-up's
+  first decode step to `open`; the lazy path had no device synchronisation, so nothing else moves.
+  Expected net change in boot + warm-up time: ~0. A `cublasCreate` failure (e.g. OOM) now fails the
+  boot instead of the first decode step.
 - An invalid `DS4_HC_SIDE_STREAM` value is now a boot error. Before, it failed at the first fused
   decode boundary.
 - The flag's announcement line is printed at boot.
@@ -48,7 +64,7 @@ decode step, after that step's anchor**. Only there can an estimate be served:
 | Object | Created at | Tracked? | When | Can fire after an anchor (in-step)? | Action |
 |---|---|---|---|---|---|
 | Legacy dense context `cublasCreate` (64 MiB default workspace) | `src/runtime.rs:1692` → `native/dense.cu:126` | no (cuBLAS internal); with `DS4_CUBLAS_WORKSPACE_MIB` only a 64 KiB pool remains, and the workspace is tracked | boot (`open`) | no | already eager |
-| **HC side dense context** `cublasCreate` (64 MiB) | was `ensure_hc_context` (first decode step); now `src/runtime.rs:3169` from `open` | no (as above) | **was: first decode step of the warm-up. Now: boot** | was **yes** (the r73 62 MiB). Now only the fallback, which drops the anchor (change 3) | **moved to init** |
+| **HC side dense context** `cublasCreate` (64 MiB) | was `ensure_hc_context` (first decode step); now `src/runtime.rs:3170` from `open` | no (as above) | **was: first decode step of the warm-up. Now: boot** | was **yes** (the r73 62 MiB). Now only the fallback, which drops the anchor (change 3) | **moved to init** |
 | HC side stream + 2 events | `native/residual.cu:527` `ds_hc_side_begin` (first use); now also `:516` `ds_hc_side_prepare` from `open` | stream/events: no device allocation of note | was: first decode step. Now: boot | negligible (no measurable bytes: J3b's residual 6 MiB = 8 MiB pool − 2 MiB slack) | moved to init (deterministic, cheap) |
 | cuBLASLt handle `cublasLtCreate` | `native/prefill_dense.cuh:139`, at the first wide prompt GEMM per context | the Lt handle takes no workspace (the 16 MiB algorithm workspace is in the tracked `lt.scratch`) | first prompt chunk with more than 128 rows: the boot warm-up prompt (24,776 tokens) on each legacy context. The side contexts never run a prompt GEMM. | no: prompt chunks are outside the decode scope, and the next decode check is `NewStep` | not moved (fires at the warm-up prompt, before the first decode step; moving it would also create unused Lt handles on the side contexts) |
 | cuBLAS / cuBLASLt kernel modules (lazy module loading) at the first GEMM | inside cuBLAS, first `cublasGemmEx` / `cublasLtMatmul` | no | prompt chunks only (decode never runs a cuBLAS GEMM, §4) | no | none |
@@ -167,11 +183,17 @@ docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
 **Arms** (r74 `session.sh` / `arm.sh` kind `abx`, copied into a new results directory; production
 env plus `DS4_STEP_TIMING=1`). Cap: 2 samples, bracketed C / X / C.
 
+Change 1 is default-on, so every arm on the new image (V0, C1, C2) already has it. Its gate needs
+**production-image controls** in the same session: `P1` / `P2` on `ds4-flash-rs:tp2-r73-20261207`
+(the current production image, `DS4_DECODE_INDEX_MMA=3`), bracketing `C1`.
+
 ```bash
-I=ds4-flash-rs:tp2-r73-eagerws-<sha>; W=/tmp/ds4-cublas-ws
+I=ds4-flash-rs:tp2-r73-eagerws-<sha>; P=ds4-flash-rs:tp2-r73-20261207; W=/tmp/ds4-cublas-ws
 env -u SHELLOPTS bash session.sh \
   "V0:abx,WT=$W,DS4_IMAGE=$I,DS4_STEP_TIMING=1,DS4_MEMINFO_CACHE_VERIFY=1" \
+  "P1:abx,WT=$W,DS4_IMAGE=$P,DS4_STEP_TIMING=1" \
   "C1:abx,WT=$W,DS4_IMAGE=$I,DS4_STEP_TIMING=1" \
+  "P2:abx,WT=$W,DS4_IMAGE=$P,DS4_STEP_TIMING=1" \
   "X1:abx,WT=$W,DS4_IMAGE=$I,DS4_STEP_TIMING=1,DS4_CUBLAS_WORKSPACE_MIB=8" \
   "C2:abx,WT=$W,DS4_IMAGE=$I,DS4_STEP_TIMING=1"
 # optional second X sample, or the fallback if X1 fails identity / prime:
@@ -183,7 +205,12 @@ env -u SHELLOPTS bash session.sh \
     `hc-side (lazy, serving time)` line.
   - `meminfo_cache.max_overestimate_bytes` (in-step) must be **≤ 8 MiB** on both devices. It was
     62 MiB on r73.
-  - `real_by_reason[11]` (`untracked`) must be 0.
+  - `real_by_reason[11]` (`untracked`) must be 0. The r73/r74 `mv.py` names only 11 reasons and
+    silently skips index 11: read it from the raw `metrics-*.json`.
+- **Gates for change 1 (C vs P, default-on):** identical `rows[*].sha256` in every phase; expert
+  fills (`expert_stats` / fills per phase) ×1.00 ± noise; C6 404k `forward_ms` and the C1 404k step
+  within the ±8 % band of both P; free VRAM after boot equal within 2 MiB (the 64 MiB per GPU is
+  taken either way by then); boot-to-ready time flat.
 - **Gates for X vs C:**
   - identical `rows[*].sha256` in every phase (prime, C6, C1, 25k), against C1/C2 and the r73/r74
     references;
@@ -234,5 +261,20 @@ env -u SHELLOPTS bash session.sh \
    up to ~1.8 MiB in total. It is unchanged by this round and is below the granule slack.
 4. The create-time measurement (`cudaMemGetInfo` around `cublasCreate`) includes any concurrent
    allocation by another process. It is a diagnostic only.
-5. The meminfo hook is process-wide per device. A second `Runtime` creating contexts (tests only)
+5. **When cuBLAS reads `CUBLAS_WORKSPACE_CONFIG`** is not verified. `libcublas` is linked
+   dynamically (`build.rs`), so it is loaded before `main`; the in-process `set_var` only works if
+   cuBLAS reads the variable at `cublasCreate` (as assumed in §4), not in a load-time constructor.
+   J3b set it in the container environment, before the process started, so it does not prove the
+   in-process path. The X boot's `dense context:` lines answer it directly (`cublasCreate took ~0`
+   vs ~64 MiB). If it is read too late, X is still correct but holds 64 MiB default + the engine
+   workspace per handle (VRAM worse than C, not better).
+6. **Determinism.** cuBLAS documents bit-wise reproducibility per architecture when a handle uses a
+   single stream; the multi-stream caveat (needs `:16:8` / `:4096:2` or a user workspace) does not
+   apply because every handle here issues on one stream (legacy null stream; the side handle on the
+   side stream; `ds_capture_streams` is thread-local and only set for decode graphs and the side
+   tail). This matches the stable prime hashes across boots today. With an engine workspace, every
+   GEMM sees one fixed buffer size, which is also reproducible; `:64:1` is not one of the
+   documented reproducibility settings, but no GEMM runs on that pool (the only `cublasSetStream`
+   site, `ds_project`, re-installs the workspace).
+7. The meminfo hook is process-wide per device. A second `Runtime` creating contexts (tests only)
    would drop the first runtime's anchors once. That is harmless.
