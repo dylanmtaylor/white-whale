@@ -4,7 +4,18 @@ A ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL
 
 ## Headline benchmarks
 
-Warm 25.6k-token coding-edit decode throughput. Concurrent rates are aggregate across clients.
+**Production on 2026-12-06: `ds4-flash-rs:tp2-r71-20261206`.** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r71-collect-rows-20261206.md`):
+
+| Fixture | Native engine | vLLM reference |
+|---|---:|---:|
+| C1, one 404k coding session | **275 tok/s** (23.0 ms per step, 6.35 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
+| C6, six 404k coding sessions | **~405 tok/s** (forward 53.8 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
+| C6, 25.6k coding edits | **582 tok/s** | ~490–510 tok/s |
+| Cold six-client 404k prime | 214–218 s | 190 s |
+
+C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, and hop fusion: P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
+
+Earlier headline, warm 25.6k-token coding-edit decode (2026-11-29, locked clocks, prefixes pre-stored):
 
 | Clients | Native engine | vLLM reference |
 |---:|---:|---:|
@@ -18,6 +29,8 @@ Since round 19 every prompt runs on a static expert placement (hot set pinned in
 
 The native rates are medians of six waves at 375 W per GPU. C4/C6 are the round-14 image (`ds4-flash-rs:tp2-round14-20261129`, GPU-resident decode routing; the round-13 host-path controls in the same session measured 534 / 554): wide inline MoE descriptors, an 88 GiB expert cache with a 4 GiB VRAM reserve and the stream-ordered expert-slot allocator; C1 predates them and was not remeasured. Decode returns to these rates right after long cold prompts ([shard eviction](benchmarks/reports/expert-shard-eviction-20261127.md)). Cold first output on a fresh process (round 8: head-parallel prompt attention, sampled top-512 selection): ~2.5 s at 16k, ~8.5 s at 60k and 28–31 s at 196k tokens (vLLM on this host: 2.9 / 8.1 / 20.6 s). On a server that has been decoding, part of the 322 GB checkpoint has left the 246 GB page cache and prompts read it back from NVMe; round 9 cuts prompt expert shards from the GPUs' own full slots instead of host RAM, and round 10 marks those experts' host pages cold so decode evicts them instead of the Engram tables, round 12 stops a per-layer buffer-pool reclaim that synchronized the GPU, and round 13 orders the two-GPU expert exchange with events instead of host drains: 16k ~4.4 s (was 17–19), 60k 10–11 s, 196k ~26 s; fresh-process 196k 24–25 s (vLLM 20.6 s) ([round 8](benchmarks/reports/round8-20261129.md), [experiment ledger](benchmarks/experiment-ledger.md)). vLLM reference rates were published at 600 W per GPU. Six independent ~404k-token sessions measured 304.5 aggregate tok/s in a separate run. See the reports for methods and raw data.
 
+- [r69–r72: early staging, fetch hiding, hop fusion, collect hop, direct staging (2026-12-06)](benchmarks/reports/r71-collect-rows-20261206.md)
+- [Round 4 design and critical-path idle ledger (2026-12-06)](docs/vllm-gap-round4-2026-12-06.md)
 - [Round 67 peer-fence fix and matched vLLM bracket (2026-12-04)](benchmarks/reports/peer-lifetime-round67-followup-20261204.md)
 - [Full native vs vLLM suite and async slot-lifetime follow-up (2026-12-04)](benchmarks/reports/full-native-vs-vllm-20261204.md)
 - [Native engine vs the local vLLM recipe, same scripts (2026-11-29)](benchmarks/reports/vllm-comparison-20261129.md)
@@ -33,7 +46,7 @@ The native rates are medians of six waves at 375 W per GPU. C4/C6 are the round-
 
 Requirements: Linux, Rust, CUDA Toolkit, Docker Compose, NVIDIA Container Toolkit, and the model checkpoint downloaded to `/mnt/models/dsv41-flash-exl3`.
 
-The previously selected TP2 Rust image is `ds4-flash-rs:tp2-peer-cache-fence-20261204` (also tagged `ds4-flash-rs:latest`, image ID `sha256:e5e1c374e5e1028bf7222c98e370997c4a727c4da9ae252c8ac49914e94d3f1e`), built from source commit `dc75087`; it reproduced Xid 31 on the 400k retrieval gate and is not stability-qualified. A new fenced candidate passed the two-GPU delayed-reader probe and exact 400k retrieval gate 5/5, then completed six concurrent 400k requests without new Xids or errors. Its six-client long-context decode was materially slower than vLLM, so it has not been promoted to `latest` or the production template. The benchmark harness stopped the candidate afterward; no inference container is currently running. The async transient scratch allocator remains disabled (`DS4_ASYNC_TRANSIENTS=0`); only expert-slot allocation remains stream ordered. [Full native vs vLLM benchmark and lifetime follow-up](benchmarks/reports/full-native-vs-vllm-20261204.md) · [Xid lifetime history](benchmarks/reports/xid-scratch-cache-20261204.md) · [Round 67 measurements](benchmarks/reports/kernel-scratch-round67.md)
+The production TP2 image is `ds4-flash-rs:tp2-r71-20261206` (also tagged `ds4-flash-rs:latest`), selected 2026-12-06 after the r71 bracket; its defaults are listed in `deploy/profiles/tp2-prefill.yml` and mirrored in the model-cli template. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
 
 The benchmark workstation uses the pinned image alias. For a local build, prepare the exact runtime and export its own image override from this repository.
 
