@@ -4,16 +4,16 @@ A ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL
 
 ## Headline benchmarks
 
-**Production on 2026-12-06: `ds4-flash-rs:tp2-r71-20261206`.** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r71-collect-rows-20261206.md`):
+**Production on 2026-12-07: `ds4-flash-rs:tp2-r73-20261207`.** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r73-host-upload-argmax-20261207.md`):
 
 | Fixture | Native engine | vLLM reference |
 |---|---:|---:|
-| C1, one 404k coding session | **275 tok/s** (23.0 ms per step, 6.35 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
-| C6, six 404k coding sessions | **~405 tok/s** (forward 53.8 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
-| C6, 25.6k coding edits | **582 tok/s** | ~490–510 tok/s |
+| C1, one 404k coding session | **282 tok/s** (22.5 ms per step, 6.35 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
+| C6, six 404k coding sessions | **~405 tok/s** (forward 52.2 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
+| C6, 25.6k coding edits | **~580 tok/s** | ~490–510 tok/s |
 | Cold six-client 404k prime | 214–218 s | 190 s |
 
-C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, and hop fusion: P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
+C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, cached free-memory accounting, a copy stream for the attention uploads, and hop fusion: P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
 
 Earlier headline, warm 25.6k-token coding-edit decode (2026-11-29, locked clocks, prefixes pre-stored):
 
@@ -46,7 +46,7 @@ The native rates are medians of six waves at 375 W per GPU. C4/C6 are the round-
 
 Requirements: Linux, Rust, CUDA Toolkit, Docker Compose, NVIDIA Container Toolkit, and the model checkpoint downloaded to `/mnt/models/dsv41-flash-exl3`.
 
-The production TP2 image is `ds4-flash-rs:tp2-r71-20261206` (also tagged `ds4-flash-rs:latest`), selected 2026-12-06 after the r71 bracket; its defaults are listed in `deploy/profiles/tp2-prefill.yml` and mirrored in the model-cli template. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
+The production TP2 image is `ds4-flash-rs:tp2-r73-20261207` (also tagged `ds4-flash-rs:latest`), selected 2026-12-07 after the r73 bracket; its defaults are listed in `deploy/profiles/tp2-prefill.yml` and mirrored in the model-cli template. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
 
 The benchmark workstation uses the pinned image alias. For a local build, prepare the exact runtime and export its own image override from this repository.
 
