@@ -1355,6 +1355,10 @@ mod tests {
                                 up(mix.cast(), mix0.as_ptr().cast(), mix0.len() * 4)?;
                                 let canary = vec![CANARY; (max_rows + SPARE) * DIM];
                                 up(remote, canary.as_ptr().cast(), canary.len() * 4)?;
+                                // Fresh canaries in every output, so a variant
+                                // that skips a store cannot inherit the other's.
+                                up(out, canary.as_ptr().cast(), max_rows * DIM * 4)?;
+                                up(h_inv, canary.as_ptr().cast(), max_rows * 4)?;
                                 checked(
                                     unsafe {
                                         ds_hc_expand_prepare_variant(
@@ -1372,8 +1376,8 @@ mod tests {
                                     down(h, h0.len())?
                                 };
                                 runs.push((
-                                    down(out, rows * DIM)?,
-                                    down(h_inv, rows)?,
+                                    down(out, max_rows * DIM)?,
+                                    down(h_inv, max_rows)?,
                                     streams,
                                     down(remote, (max_rows + SPARE) * DIM)?,
                                 ));
@@ -1384,14 +1388,20 @@ mod tests {
                             assert!(a.1 == b.1, "{tag}: h_inv differs");
                             assert!(a.2 == b.2, "{tag}: streams differ");
                             assert!(a.3 == b.3, "{tag}: remote differs");
+                            let (written, spare) = b.0.split_at(rows * DIM);
+                            assert!(spare.iter().all(|&w| w == CANARY), "{tag}: input written past the batch");
+                            assert!(written.iter().all(|&w| w != CANARY), "{tag}: input row not written");
+                            let (inv, inv_spare) = b.1.split_at(rows);
+                            assert!(inv_spare.iter().all(|&w| w == CANARY), "{tag}: h_inv written past the batch");
+                            assert!(inv.iter().all(|&w| w != CANARY), "{tag}: h_inv row not written");
                             let (landed, rest) = b.3.split_at(rows * DIM);
                             if direct {
-                                assert!(landed == &b.0[..], "{tag}: remote is not the input");
+                                assert!(landed == written, "{tag}: remote is not the input");
                             } else {
                                 assert!(landed.iter().all(|&w| w == CANARY), "{tag}: remote written without a target");
                             }
                             assert!(rest.iter().all(|&w| w == CANARY), "{tag}: remote canary overwritten");
-                            assert!(b.0.iter().any(|&w| w != 0), "{tag}: empty output");
+                            assert!(written.iter().any(|&w| w != 0), "{tag}: empty output");
                             cases += 1;
                         }
                     }
@@ -1408,6 +1418,10 @@ mod tests {
                                 up(projection.cast(), proj0.as_ptr().cast(), proj0.len() * 4)?;
                                 let canary = vec![CANARY; (max_rows + SPARE) * DIM];
                                 up(remote, canary.as_ptr().cast(), canary.len() * 4)?;
+                                // Fresh canaries in every output, so a variant
+                                // that skips a store cannot inherit the other's.
+                                up(out, canary.as_ptr().cast(), max_rows * DIM * 4)?;
+                                up(h_inv, canary.as_ptr().cast(), max_rows * 4)?;
                                 checked(
                                     unsafe {
                                         ds_hc_prepare_variant(
@@ -1420,7 +1434,7 @@ mod tests {
                                 )?;
                                 checked(unsafe { cudaDeviceSynchronize() }, "synchronize")?;
                                 runs.push((
-                                    down(out, rows * DIM)?,
+                                    down(out, max_rows * DIM)?,
                                     down(mix, rows * CONTROLS)?,
                                     down(remote, (max_rows + SPARE) * DIM)?,
                                 ));
@@ -1430,9 +1444,12 @@ mod tests {
                             assert!(a.0 == b.0, "{tag}: branch input differs");
                             assert!(a.1 == b.1, "{tag}: updated mix differs");
                             assert!(a.2 == b.2, "{tag}: remote differs");
+                            let (written, spare) = b.0.split_at(rows * DIM);
+                            assert!(spare.iter().all(|&w| w == CANARY), "{tag}: input written past the batch");
+                            assert!(written.iter().all(|&w| w != CANARY), "{tag}: input row not written");
                             let (landed, rest) = b.2.split_at(rows * DIM);
                             if direct {
-                                assert!(landed == &b.0[..], "{tag}: remote is not the input");
+                                assert!(landed == written, "{tag}: remote is not the input");
                             } else {
                                 assert!(landed.iter().all(|&w| w == CANARY), "{tag}: remote written without a target");
                             }
