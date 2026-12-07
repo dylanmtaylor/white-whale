@@ -758,6 +758,9 @@ static bool fused_gemv_on() {
 // -1 = follow the environment, 0 = off, 1 = on.
 static std::atomic<int> stable_dot_ws_forced{-1};
 extern "C" void ds_stable_dot_ws_force(int v) { stable_dot_ws_forced.store(v); }
+// Launches of the weight-stationary kernel (tests assert it actually ran).
+static std::atomic<unsigned long long> stable_dot_ws_launches{0};
+extern "C" unsigned long long ds_stable_dot_ws_launches() { return stable_dot_ws_launches.load(); }
 static bool stable_dot_ws_on() {
   static const bool env = [] {
     const char *v = std::getenv("DS4_STABLE_DOT_WS");
@@ -854,6 +857,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       if (ws_rows == 16) ws(std::integral_constant<int, 16>{});
       else ws(std::integral_constant<int, 8>{});
       CUDA(cudaGetLastError());
+      stable_dot_ws_launches.fetch_add(1, std::memory_order_relaxed);
       mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(parts),y,ny,splits,round_output);
       CUDA(cudaGetLastError());
       return 0;

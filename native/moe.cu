@@ -1548,6 +1548,9 @@ __global__ void route_topk_kernel(RegisterState, const float *logits, const floa
 static std::atomic<int> route_topk_v2_forced{-1};
 // Tests: -1 = follow `DS4_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
 extern "C" void ds_route_topk_v2_force(int v) { route_topk_v2_forced.store(v); }
+// Launches of the register-state kernel (tests assert it actually ran).
+static std::atomic<unsigned long long> route_topk_v2_launches{0};
+extern "C" unsigned long long ds_route_topk_v2_launches() { return route_topk_v2_launches.load(); }
 static bool route_topk_v2_on() {
     static const bool env = [] {
         const char *v = std::getenv("DS4_ROUTE_TOPK_V2");
@@ -1564,9 +1567,10 @@ extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int 
     if (!logits || !bias || !out || batch <= 0) return int(cudaErrorInvalidValue);
     constexpr int threads = 256, warps = threads / 32;
     const int blocks = (batch + warps - 1) / warps;
-    if (experts == 384 && top_k == 6 && route_topk_v2_on())
+    if (experts == 384 && top_k == 6 && route_topk_v2_on()) {
         route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(RegisterState{}, logits, bias, batch, out, remote);
-    else if (experts == 384 && top_k == 6)
+        route_topk_v2_launches.fetch_add(1, std::memory_order_relaxed);
+    } else if (experts == 384 && top_k == 6)
         route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out, remote);
     else
         return int(cudaErrorInvalidValue);

@@ -6291,6 +6291,7 @@ mod tests {
     fn cuda_stable_dot_ws_matches() -> Result<()> {
         unsafe extern "C" {
             fn ds_stable_dot_ws_force(v: c_int);
+            fn ds_stable_dot_ws_launches() -> u64;
         }
         struct Restore;
         impl Drop for Restore {
@@ -6353,13 +6354,18 @@ mod tests {
             checked(unsafe { ds_copy_f32(dev, xd, x.as_ptr(), n_in, 0) })?;
             let run = |batch: usize, round: c_int, ws: c_int| -> Result<Vec<f32>> {
                 unsafe { ds_stable_dot_ws_force(ws) };
+                // 0xff bytes are NaN: an unwritten output fails the finite check.
                 checked(unsafe {
-                    ds_fill_bytes(dev, y.cast(), max_batch * rows * 4, 0x7f)
+                    ds_fill_bytes(dev, y.cast(), max_batch * rows * 4, 0xff)
                 })?;
+                let before = unsafe { ds_stable_dot_ws_launches() };
                 checked(unsafe {
                     ds_project(ctx.0, raw, xd, y, rows as c_int, cols as c_int, batch as c_int, 1, mode, round, 0, 1, rows as c_int)
                 })
                 .with_context(|| format!("{name} batch {batch} round {round} ws {ws}"))?;
+                // The weight-stationary kernel ran iff it was forced on (no silent fallback).
+                let launched = unsafe { ds_stable_dot_ws_launches() } - before;
+                assert_eq!(launched, ws as u64, "{name} batch {batch} round {round}: ws {ws} launched {launched}");
                 let mut out = vec![0f32; batch * rows];
                 checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), y, out.len(), 1) })?;
                 Ok(out)
@@ -6369,6 +6375,7 @@ mod tests {
                     let base = run(batch, round, 0)?;
                     let ws = run(batch, round, 1)?;
                     assert!(base.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite output");
+                    assert!(ws.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite ws output");
                     for (i, (a, b)) in base.iter().zip(&ws).enumerate() {
                         assert_eq!(
                             a.to_bits(),

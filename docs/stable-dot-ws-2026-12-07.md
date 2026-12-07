@@ -69,7 +69,7 @@ Fix an output (row, token) and split z. The baseline value is `P_z = (q_0 + q_1)
 1. **Same operands.**
    - `w[r][i]` holds `float(W[row][j_i])`: the same conversion of the same element (the conversion is exact).
    - `a[i]` is the same FP32 load with the same `__float2bfloat16_rn` → `__bfloat162float` round trip under the same `sizeof(W) == 2` condition.
-   - Lanes that would read past `end` hold 0, but they never enter an `fmaf` (next point).
+   - Lanes that would read past `end` hold 0. Their guarded `fmaf` steps do not contribute: the compiler may evaluate them and then discard the result with a select (`FSEL`), so an out-of-range thread still ends with the baseline's value (`+0.0f` when it has no in-range step).
 2. **Same per-thread chain.** The baseline loop visits `j_0 < j_1 < …` and stops at the first `j ≥ end`. Since `j_i` grows with i, the visited set is a prefix of i = 0..7. The new loop runs i = 0..7 with the guard `j_i < end`: the same prefix, in the same order, starting from `+0.0f`. `fmaf` is a single correctly rounded operation, so equal inputs give equal bits. That includes NaN, ±inf and signed zeros, on the same SM ISA.
 3. **Same tree.** Both kernels run with 128 threads and lane = tid mod 32, so lane l of warp w holds `s_{32w+l}` for this (row, token) in both. The tree is the same `__shfl_down_sync` with the same d sequence on that accumulator. Interleaving the R independent accumulators changes no value. The token loop is uniform across the CTA (`count` is per CTA), so all 32 lanes shuffle the same (r, t) together.
 4. **Same combine and split sum.**
@@ -155,13 +155,15 @@ Partial token tiles (e.g. the last 5 of 37 tokens) raise the W share for those C
 
 - **`cuda_stable_dot_ws_matches`** (`src/runtime.rs`, ignored, GPU).
   - Upload: random FP32 weights (uploaded as FP32 for mode 5 and BF16 for mode 6) for router 384 × 5,120 (mode 6), HC 24 × 20,480 (mode 5), compressor 512 × 5,120, indexer `weights_proj` 32 × 5,120 and `wk` 128 × 512, drafter router 128 × 5,120, and a 48 × 3,000 FP32 matrix (last split 952 columns).
-  - Runs: batches 1, 6, 8, 36, 48 and 128, `round_output` 0 and 1, output pre-filled with 0x7f bytes.
+  - Runs: batches 1, 6, 8, 36, 48 and 128, `round_output` 0 and 1, output pre-filled with 0xff bytes (NaN), so an unwritten output fails the finite check on either kernel.
+  - No silent fallback: a test-only launch counter (`ds_stable_dot_ws_launches`, bumped at the WS dispatch) must advance by exactly 1 on every forced-on call and by 0 on every forced-off call.
   - Check: `ds_project` with `ds_stable_dot_ws_force(0)` against `(1)`, every output bit compared.
   - Run with: `DS4_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_stable_dot_ws_matches -- --ignored --nocapture` (with `CUDA_VISIBLE_DEVICES` set to one inference GPU).
 - **`cuda_route_topk_v2_matches`** (`src/moe.rs`, ignored, GPU).
   - Inputs: four logit regimes: continuous; quantized to 0.25 steps with quantized biases (exact ties within and across lanes); all equal (every expert ties); ±inf and NaN mixed with quantized values.
   - Runs: batches 1, 6, 8, 36, 48, 128 and 1,000.
-  - Check: `ds_moe_route_topk_to` with `out` and `remote`, baseline against `RegisterState`, every word compared; `remote == out`; no poison left.
+  - Check: `ds_moe_route_topk_to` with `out` and `remote`, baseline against `RegisterState`, every word compared; `remote == out`; no poison left. A third run uses `remote = null`: `out` must equal the baseline, and the remote buffer must keep its poison.
+  - No silent fallback: a launch counter (`ds_route_topk_v2_launches`) must advance by 1 on forced-on calls and by 0 on forced-off calls.
   - Same command with the test name.
 - **Not run here (no GPU).** Both are written to fail on the first differing bit.
 - **Default path:** SASS of `stable_dot<bf16|float, false, 4>` and `route_topk_kernel<384, 6>` is byte-identical before and after this branch.

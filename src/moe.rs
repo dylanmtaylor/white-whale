@@ -11023,13 +11023,16 @@ mod tests {
     /// (expert, weight) pairs and on the `remote` copy, at 1 / 6 / 8 / 36 / 48
     /// / 128 / 1,000 tokens, over continuous logits, coarsely quantized logits
     /// and biases (exact ties inside a lane and across lanes), all-equal
-    /// scores, and rows with +-inf and NaN logits. Model-free, one GPU. Run:
+    /// scores, and rows with +-inf and NaN logits; also a null-`remote` launch.
+    /// A launch counter asserts the v2 kernel ran whenever it was forced on.
+    /// Model-free, one GPU. Run:
     /// DS4_TEST_DEVICE=0 cargo test --release --locked cuda_route_topk_v2_matches -- --ignored --nocapture
     #[test]
     #[ignore = "requires a CUDA device"]
     fn cuda_route_topk_v2_matches() -> Result<()> {
         unsafe extern "C" {
             fn ds_route_topk_v2_force(v: i32);
+            fn ds_route_topk_v2_launches() -> u64;
             fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
             fn cudaFree(ptr: *mut c_void) -> i32;
             fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
@@ -11094,23 +11097,33 @@ mod tests {
                 cuda(unsafe { cudaMemcpy(logits.cast(), l.as_ptr().cast(), l.len() * 4, H2D) })?;
                 cuda(unsafe { cudaMemcpy(bias.cast(), b.as_ptr().cast(), b.len() * 4, H2D) })?;
                 for batch in [1usize, 6, 8, 36, 48, 128, 1000] {
-                    let run = |v2: i32| -> Result<(Vec<u32>, Vec<u32>)> {
+                    // `with_remote` false: the null-`remote` launch (out only; the
+                    // remote buffer must keep its poison).
+                    let run = |v2: i32, with_remote: bool| -> Result<(Vec<u32>, Vec<u32>)> {
                         unsafe { ds_route_topk_v2_force(v2) };
                         let n = batch * TOP_K * 2;
                         let poison = vec![0x7fc0_dead_u32; n];
                         cuda(unsafe { cudaMemcpy(out.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
                         cuda(unsafe { cudaMemcpy(remote.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
+                        let before = unsafe { ds_route_topk_v2_launches() };
+                        let dst = if with_remote { remote } else { ptr::null_mut() };
                         cuda(unsafe {
-                            ds_moe_route_topk_to(logits, bias, batch as i32, EXPERTS as i32, TOP_K as i32, out, remote)
+                            ds_moe_route_topk_to(logits, bias, batch as i32, EXPERTS as i32, TOP_K as i32, out, dst)
                         })?;
+                        // The register-state kernel ran iff it was forced on (no silent fallback).
+                        let launched = unsafe { ds_route_topk_v2_launches() } - before;
+                        assert_eq!(launched, v2 as u64, "regime {regime} batch {batch}: v2 {v2} launched {launched}");
                         let mut o = vec![0u32; n];
                         let mut r = vec![0u32; n];
                         cuda(unsafe { cudaMemcpy(o.as_mut_ptr().cast(), out.cast(), n * 4, D2H) })?;
                         cuda(unsafe { cudaMemcpy(r.as_mut_ptr().cast(), remote.cast(), n * 4, D2H) })?;
                         Ok((o, r))
                     };
-                    let (base, base_remote) = run(0)?;
-                    let (v2, v2_remote) = run(1)?;
+                    let (base, base_remote) = run(0, true)?;
+                    let (v2, v2_remote) = run(1, true)?;
+                    let (v2_local, v2_untouched) = run(1, false)?;
+                    assert_eq!(base, v2_local, "regime {regime} batch {batch}: null-remote v2 differs");
+                    assert!(v2_untouched.iter().all(|&w| w == 0x7fc0_dead), "regime {regime} batch {batch}: null remote was written");
                     assert!(base.iter().all(|&w| w != 0x7fc0_dead), "regime {regime} batch {batch}: baseline left poison");
                     for (i, (a, c)) in base.iter().zip(&v2).enumerate() {
                         assert_eq!(a, c, "regime {regime} batch {batch} token {} slot {}: baseline {a:#x} v2 {c:#x}", i / (2 * TOP_K), i % (2 * TOP_K));
