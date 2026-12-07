@@ -735,6 +735,10 @@ impl Model {
         let t = crate::runtime::phase::start();
         let mut h = residual::embed(&mut self.rt, ids)?;
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
+        // `DS4_HC_SIDE_STREAM=1`: a fused boundary's side-stream tail reads h
+        // and writes mix; join it on every exit before they drop (declared
+        // after them, so dropped first).
+        let _hc_join = residual::HcJoinGuard;
         // `DS4_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
         // fixed decode-graph arena so the per-layer segments can replay (see
         // `decode_graph`). `=2` also needs every session on the grouped
@@ -785,6 +789,8 @@ impl Model {
             let stem = format!("layers.{layer}");
             if layer == 20 {
                 let t = crate::runtime::phase::start();
+                // The move reads mix and h (no-op unless a side tail is pending).
+                residual::hc_join()?;
                 self.rt.layer(layer)?;
                 h = self.rt.move_activation_bf16(h)?;
                 mix = self.rt.move_activation(mix)?;
@@ -809,6 +815,8 @@ impl Model {
             }
             if let Some(engram) = gathered.take() {
                 let t = crate::runtime::phase::start();
+                // Writes h (no-op unless a side tail is pending).
+                residual::hc_join()?;
                 engram.apply(&mut self.rt, &mut h)?;
                 self.rt.debug_sync(&format!("engram layer {layer}"))?;
                 self.rt.trace_act(&format!("engram layer {layer}"), &h)?;

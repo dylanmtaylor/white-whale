@@ -546,6 +546,15 @@ pub struct Model {
     warming: bool,
     /// A large prompt chunk ran since the transient pools were last trimmed.
     prompt_dirty: bool,
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: a prompt chunk ran since the last
+    /// release of the prompt-sized buffers.
+    prompt_buffers_dirty: bool,
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: consecutive steps with no prompt in
+    /// flight (`DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`).
+    prompt_release_streak: usize,
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: steps left in which the scheduler issues
+    /// the released buffers' completed deferred frees.
+    prompt_release_collect: usize,
     /// Sessions admitted so far (alternates homes under `DS4_HOMES=2`).
     homes_assigned: usize,
 }
@@ -635,6 +644,9 @@ impl Model {
             chunk,
             warming: false,
             prompt_dirty: false,
+            prompt_buffers_dirty: false,
+            prompt_release_streak: 0,
+            prompt_release_collect: 0,
         };
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
@@ -732,6 +744,8 @@ impl Model {
         } else {
             0
         };
+        // The warm-up prompt (two production chunks) sized the prompt buffers.
+        self.release_prompt_buffers();
         eprintln!(
             "warm-up: {len} tokens in {:.1} s, {:.1} GiB of idle transients released",
             started.elapsed().as_secs_f64(),
@@ -745,6 +759,31 @@ impl Model {
             );
         }
         Ok(())
+    }
+
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: one release pass (no-op when the flag
+    /// is off or refused). A failed pass is logged and counted; buffers whose
+    /// free was not submitted stay owned and are reused or regrown as before.
+    fn release_prompt_buffers(&mut self) {
+        let Some(config) = crate::runtime::prompt_release::config() else { return };
+        self.prompt_buffers_dirty = false;
+        match self.rt.release_prompt_buffers(config.floor) {
+            Ok(released) => {
+                crate::runtime::prompt_release::record(&released);
+                if released.total() >= 64 << 20 {
+                    eprintln!("prompt buffers released: {released}");
+                }
+                if released.total() > 0 {
+                    // The plain frees wait behind their fences; issue them
+                    // from the next steps so the expert cache sees the bytes.
+                    self.prompt_release_collect = crate::runtime::prompt_release::COLLECT_STEPS;
+                }
+            }
+            Err(error) => {
+                crate::runtime::prompt_release::record_failure();
+                eprintln!("prompt buffer release failed: {error:#}");
+            }
+        }
     }
 
     /// The boot prompt with the drafter on (a limit above two), then a short
@@ -1209,6 +1248,29 @@ impl Model {
                 eprintln!("transient pools trimmed: {:.1} GiB", freed as f64 / (1u64 << 30) as f64);
             }
         }
+        // `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): once no prompt is in
+        // progress, free the grow-only buffers its chunks sized (TP staging,
+        // dense prompt scratch, rank I/O, MoE kernel/cold scratch, peer link)
+        // so the expert cache can grow into that memory during decode.
+        if let Some(config) = crate::runtime::prompt_release::config() {
+            if self.prompt_release_collect > 0 {
+                self.prompt_release_collect = if self.rt.collect_released_frees() {
+                    0
+                } else {
+                    self.prompt_release_collect - 1
+                };
+            }
+            if crate::runtime::prompt_release::due(
+                config.idle_steps,
+                &mut self.prompt_release_streak,
+                self.prompt_buffers_dirty,
+                sessions
+                    .iter()
+                    .any(|s| !s.is_suspended() && !s.finished && s.is_prefill()),
+            ) {
+                self.release_prompt_buffers();
+            }
+        }
         let mut decoding = Vec::new();
         for (index, session) in sessions.iter_mut().enumerate() {
             if session.is_suspended() {
@@ -1438,6 +1500,7 @@ impl Model {
         if n >= 4096 {
             self.prompt_dirty = true;
         }
+        self.prompt_buffers_dirty = true;
         self.rt
             .moe_cache
             .set_prompt_full_path(prompt.len() - session.reused);
@@ -1594,8 +1657,14 @@ impl Model {
             .collect();
         self.rt.verification = items.len() > 1 || items[0].rows > 1;
         let forward_started = std::time::Instant::now();
-        let targets = self.forward_batch(&mut items);
+        let mut targets = self.forward_batch(&mut items);
         self.rt.verification = false;
+        // `DS4_HOP_FUSION`: a poller timeout anywhere in this step (the
+        // results above were read back, so every poller of the step has run)
+        // fails the step through the error path; nothing of it is committed.
+        if let Err(e) = crate::hop::check_step() {
+            targets = Err(e);
+        }
         if crate::moe::slot_table_verify() {
             if let Err(e) = self.rt.moe_cache.verify_slot_tables() {
                 eprintln!("slot table verify failed: {e:#}");

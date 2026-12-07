@@ -2068,6 +2068,52 @@ extern "C" void ds_moe_peer_free(PeerEvents *p) {
     delete p;
 }
 
+// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the link's grow-only buffers
+// that hold more than `floor` bytes (a full-slot prompt chunk sizes the peer
+// staging at its routed rows x 5120 floats). Same rule as their growth
+// (`grow_peer_buffer`): earlier layers may still read them on either GPU's
+// compute or transfer stream, so both devices are drained before the frees.
+// Ownership leaves the link before each cudaFree, so an error never frees twice.
+// The next `ds_moe_peer_prepare` of a released kind reallocates (no drain: the
+// pointer is null). Call only with no link use open (between scheduler steps).
+extern "C" int ds_moe_peer_release(PeerEvents *p, size_t floor, size_t *released) {
+    if (!released) return int(cudaErrorInvalidValue);
+    *released = 0;
+    if (!p) return 0;
+    auto big = [floor](const void *ptr, size_t count, size_t element) {
+        return ptr && count * element > floor;
+    };
+    if (!big(p->staging, p->capacity, sizeof(float)) && !big(p->routes, p->routes_capacity, sizeof(float)) &&
+        !big(p->x_early, p->x_early_capacity, 1) && !big(p->peer_meta, p->peer_meta_capacity, sizeof(int)) &&
+        !big(p->primary_meta, p->primary_meta_capacity, sizeof(int)))
+        return 0;
+    int old;
+    CHECK(cudaGetDevice(&old));
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{old};
+    CHECK(cudaSetDevice(p->primary)); CHECK(cudaDeviceSynchronize());
+    CHECK(cudaSetDevice(p->peer)); CHECK(cudaDeviceSynchronize());
+    auto release = [&](int device, auto *&ptr, size_t &capacity, size_t element) -> int {
+        if (!big(ptr, capacity, element)) return 0;
+        void *owned = ptr;
+        const size_t bytes = capacity * element;
+        ptr = nullptr;
+        capacity = 0;
+        *released += bytes;
+        CHECK(cudaSetDevice(device));
+        CHECK(cudaFree(owned));
+        return 0;
+    };
+    if (big(p->x_early, p->x_early_capacity, 1)) {
+        p->x_early_src = nullptr;  // no early copy survives its buffer
+        p->x_early_bytes = 0;
+    }
+    if (int rc = release(p->peer, p->staging, p->capacity, sizeof(float))) return rc;
+    if (int rc = release(p->peer, p->routes, p->routes_capacity, sizeof(float))) return rc;
+    if (int rc = release(p->peer, p->x_early, p->x_early_capacity, 1)) return rc;
+    if (int rc = release(p->peer, p->peer_meta, p->peer_meta_capacity, sizeof(int))) return rc;
+    return release(p->primary, p->primary_meta, p->primary_meta_capacity, sizeof(int));
+}
+
 // kind matches Rust PeerStorage. Preparing never copies or dispatches; the
 // early-input marker belongs to the consuming transfer, including on OOM.
 extern "C" int ds_moe_peer_prepare(PeerEvents *p, int kind, const void *half, size_t count,
@@ -2152,8 +2198,47 @@ extern "C" int ds_moe_peer_stage_decode(PeerEvents *p, const float *packed, size
     return 0;
 }
 
-extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
-    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{primary};
+extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *const *src,
+                           const unsigned long long *offset, const unsigned long long *bytes);
+extern "C" int ds_hop_wait(int consumer, int kind);
+extern "C" void *ds_hop_landing(int consumer, int kind);
+extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
+// R4-9 stage 1 (`DS4_HOP_FUSION=staging`): the decode route/x staging as one
+// fused hop. The primary's hop side stream (forked from its legacy stream
+// here, i.e. right after the router top-k) pushes the packed routes and x
+// into the peer's persistent staging landing with SM stores and publishes the
+// staging flag; the peer's legacy stream gets a one-CTA poller right after
+// (host order: producer first). No copy, no cross-device event. Same bytes
+// as `ds_moe_peer_routes` + `ds_moe_peer_stage`: `count` fp32 routes and
+// `nx` fp32 activations, raw. The expert output region stays where the event
+// path puts it (`p->staging + nx`, persistent, same capacity check). The
+// caller joins the side stream (`ds_hop_join_side`) before x can be dropped.
+// Capacity is checked before anything is issued.
+extern "C" int ds_moe_peer_stage_fused(PeerEvents *p, const float *packed, size_t count,
+                                        const float *input, size_t nx, size_t rows,
+                                        float **peer_packed, float **peer_x, float **peer_output) {
+    constexpr int STAGING = 0;
+    if (!p) return int(cudaErrorInvalidValue);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
+    const unsigned long long routes_bytes = count * sizeof(float);
+    const unsigned long long x_offset = (routes_bytes + 255) / 256 * 256, x_bytes = nx * sizeof(float);
+    if (!p->staging || p->capacity < nx + rows * H || ds_hop_capacity(p->peer, STAGING) < x_offset + x_bytes)
+        return int(cudaErrorInvalidValue);
+    const void *src[2] = {packed, input};
+    const unsigned long long offset[2] = {0, x_offset}, bytes[2] = {routes_bytes, x_bytes};
+    CHECK(cudaSetDevice(p->primary));
+    if (int rc = ds_hop_push(p->peer, STAGING, 1, 2, src, offset, bytes)) return rc;
+    if (int rc = ds_hop_wait(p->peer, STAGING)) return rc;
+    auto *landing = static_cast<char *>(ds_hop_landing(p->peer, STAGING));
+    *peer_packed = reinterpret_cast<float *>(landing);
+    *peer_x = reinterpret_cast<float *>(landing + x_offset);
+    *peer_output = p->staging + nx;
+    return 0;
+}
+
+// Create the link on first use (peer access, events) without recording or
+// waiting anything; the current device is left on the peer or the primary.
+static int peer_open(PeerEvents **link, int primary, int peer) {
     if (!*link) {
         *link = new (std::nothrow) PeerEvents{primary, peer};
         if (!*link) return int(cudaErrorMemoryAllocation);
@@ -2172,10 +2257,28 @@ extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
     }
     CHECK(cudaSetDevice(primary));
     if (!p->ready) CHECK(cudaEventCreateWithFlags(&p->ready, cudaEventDisableTiming));
+    return 0;
+}
+
+extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{primary};
+    if (int rc = peer_open(link, primary, peer)) return rc;
+    auto *p = *link;
     CHECK(cudaEventRecord(p->ready, ds_stream()));
     CHECK(cudaSetDevice(peer));
     CHECK(cudaStreamWaitEvent(ds_stream(), p->ready, 0));
     return 0;
+}
+
+// R4-9 hop fusion (`DS4_HOP_FUSION=staging`): open the link like
+// `ds_moe_peer_begin` but record and wait nothing. A fused layer's peer reads
+// only its own landing buffer (ordered by the staging flag), so the `ready`
+// pair has nothing left to order. `ds_moe_peer_end` (the `done` join) is
+// unchanged. A layer that falls back after an open calls
+// `ds_moe_peer_begin` on the same link, which records the pair then.
+extern "C" int ds_moe_peer_open(PeerEvents **link, int primary, int peer) {
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{primary};
+    return peer_open(link, primary, peer);
 }
 
 // The primary consumes the peer's disjoint output slots and can then reuse

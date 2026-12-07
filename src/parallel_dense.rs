@@ -32,6 +32,25 @@ unsafe extern "C" {
         prefill: i32,
         mx_tiles: i32,
     ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn ds_tp_project_fused(
+        link: *mut c_void,
+        owner_ctx: *mut c_void,
+        peer_ctx: *mut c_void,
+        home_weight: *const c_void,
+        peer_weight: *const c_void,
+        input: *const f32,
+        out: *mut f32,
+        home_parts: *mut f32,
+        peer_parts: *mut f32,
+        rows: i32,
+        cols: i32,
+        batch: i32,
+        mode: i32,
+        round: i32,
+        prefill: i32,
+        mx_tiles: i32,
+    ) -> i32;
     fn ds_tp_project_split(
         link: *mut c_void,
         owner_ctx: *mut c_void,
@@ -214,6 +233,26 @@ impl Staging {
         drop(old);
         Ok(())
     }
+
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free a buffer above `floor` bytes; the
+    /// next projection regrows it. Same free as growth's (`Drop`: `ds_free`,
+    /// fenced against every stream of both GPUs under `DS4_FREE_ALL_DEVICES=1`).
+    fn release_above(&mut self, floor: usize) -> usize {
+        self.release_with(floor, |device, ptr| unsafe { ds_free(device, ptr.cast()) })
+    }
+
+    fn release_with(&mut self, floor: usize, free: impl FnOnce(i32, *mut f32)) -> usize {
+        let bytes = self.capacity * size_of::<f32>();
+        if self.ptr.is_null() || !crate::runtime::prompt_release::above(bytes, floor) {
+            return 0;
+        }
+        // A decode graph may have captured the address (as in `grow_with`).
+        STAGING_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ptr = std::mem::replace(&mut self.ptr, ptr::null_mut());
+        self.capacity = 0;
+        free(self.device, ptr);
+        bytes
+    }
 }
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -262,6 +301,24 @@ impl Link {
         })
     }
 }
+impl Link {
+    fn release_above(&mut self, floor: usize) -> usize {
+        [
+            &mut self.home_input,
+            &mut self.home_receive,
+            &mut self.peer_receive,
+            &mut self.peer_result,
+            &mut self.home_parts,
+            &mut self.peer_input,
+            &mut self.peer_parts,
+            &mut self.home_wire,
+            &mut self.peer_wire,
+        ]
+        .into_iter()
+        .map(|s| s.release_above(floor))
+        .sum()
+    }
+}
 impl Drop for Link {
     fn drop(&mut self) {
         unsafe { ds_tp_destroy(self.raw) };
@@ -288,6 +345,7 @@ impl ParallelDense {
         batch: usize,
         prefill: bool,
         mx_tiles: i32,
+        decode: bool,
     ) -> Result<()> {
         let peer = w.peer.as_ref().context("missing peer weight")?;
         let link = self
@@ -324,6 +382,51 @@ impl ParallelDense {
                     cache.reserve(dev, extra)?;
                 }
             }
+            // `DS4_HOP_FUSION=tp` (R4-9 stage 3): decode calls of the fused
+            // shape class (`wq_b`, `wo_b`) with rows within the landing bound
+            // run both wires as fused hops. Decode wires are fp32 both ways
+            // (`packed` needs > 128 rows and a prompt call), so the same
+            // bytes move; the staging buffers above are grown exactly as on
+            // the copy path (mode 2 pushes from `peer_parts`).
+            let fuse = decode && !packed && {
+                let class = w.cols <= crate::hop::TP_MAX_COLS
+                    && w.rows / 2 <= crate::hop::TP_MAX_HALF_ROWS
+                    && matches!(w.mode, 2 | 3 | 4 | 7);
+                if !class {
+                    crate::hop::tp_other_shape();
+                }
+                class
+                    && crate::hop::plan(crate::hop::Channel::Tp, batch as usize)
+                        == Some(crate::hop::Decision::Fuse)
+            };
+            if fuse {
+                let status = unsafe {
+                    ds_tp_project_fused(
+                        link.raw,
+                        home_ctx,
+                        peer_ctx,
+                        w.ptr,
+                        peer.ptr,
+                        x,
+                        y,
+                        link.home_parts.ptr,
+                        link.peer_parts.ptr,
+                        rows,
+                        cols,
+                        batch,
+                        w.mode,
+                        w.round_output.into(),
+                        prefill.into(),
+                        mx_tiles,
+                    )
+                };
+                if status != 0 {
+                    crate::hop::disable("fused TP projection failed");
+                }
+                cuda(status)?;
+                crate::hop::fused(crate::hop::Channel::Tp);
+                return Ok(());
+            }
             cuda(unsafe {
                 ds_tp_project(
                     link.raw,
@@ -355,6 +458,12 @@ impl ParallelDense {
 }
 
 impl ParallelDense {
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free both links' staging buffers above
+    /// `floor` bytes (prompt-sized; decode needs a few MiB). Returns bytes.
+    pub(super) fn release_above(&mut self, floor: usize) -> usize {
+        self.0.iter_mut().map(|l| l.release_above(floor)).sum()
+    }
+
     fn link(&mut self, w: &Matrix) -> Result<&mut Link> {
         self.0
             .iter_mut()
@@ -556,6 +665,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn prompt_release_frees_only_buffers_above_the_floor_and_moves_the_epoch() {
+        use std::mem::ManuallyDrop;
+        let mut sentinel = 0f32;
+        let floor = 128 << 20;
+        // A 12288-row wq_b gather (12288 x 32768 f32), as after a mixed prompt step.
+        let big = 12288 * 32768;
+        let mut staging = ManuallyDrop::new(Staging { device: 1, ptr: &mut sentinel, capacity: big });
+        let before = staging_epoch();
+        let mut freed = Vec::new();
+        assert_eq!(staging.release_with(floor, |d, p| freed.push((d, p))), big * 4);
+        assert_eq!(freed, vec![(1, &mut sentinel as *mut f32)]);
+        assert!(staging.ptr.is_null() && staging.capacity == 0);
+        assert!(staging_epoch() > before, "captured graphs must see the move");
+        // Released again: nothing left to free.
+        assert_eq!(staging.release_with(floor, |_, _| panic!("double free")), 0);
+        // Decode-sized (a 60-row head gather: 60 x 129280 f32 = 31 MB) stays.
+        let mut small = ManuallyDrop::new(Staging { device: 0, ptr: &mut sentinel, capacity: 60 * 129_280 });
+        assert_eq!(small.release_with(floor, |_, _| panic!("decode buffer freed")), 0);
+        assert_eq!((small.ptr, small.capacity), (&mut sentinel as *mut f32, 60 * 129_280));
+        // The freed buffer regrows on the next projection like a fresh one.
+        let mut regrown = 0f32;
+        staging.grow_with(512 * 32768, |d, len| {
+            assert_eq!((d, len), (1, 512 * 32768));
+            Ok(&mut regrown)
+        }).unwrap();
+        assert_eq!((staging.ptr, staging.capacity), (&mut regrown as *mut f32, 512 * 32768));
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn upload_matrix(
         cache: &mut MoeCache,
@@ -651,6 +789,7 @@ mod tests {
                         batch,
                         true,
                         1,
+                        false,
                     )?;
                     results.push(rt.to_host(&out)?);
                 }
@@ -788,6 +927,7 @@ mod tests {
                         batch,
                         prefill,
                         tiles,
+                        false,
                     )?;
                     pending.push((expected, out));
                 }
@@ -868,7 +1008,7 @@ mod tests {
                             let mut want = rt.buffer(batch * rows)?;
                             let mut got = rt.buffer(batch * rows)?;
                             let (home_ctx, peer_ctx) = (rt.contexts[&owner], rt.contexts[&peer]);
-                            parallel.project(&mut rt.moe_cache, &matrix, home_ctx, peer_ctx, x.as_ptr(), want.as_mut_ptr(), batch, prefill, 1)?;
+                            parallel.project(&mut rt.moe_cache, &matrix, home_ctx, peer_ctx, x.as_ptr(), want.as_mut_ptr(), batch, prefill, 1, false)?;
                             parallel.project_halves(
                                 &mut rt.moe_cache,
                                 &matrix,
@@ -896,5 +1036,150 @@ mod tests {
         }
         eprintln!("tp wo_b halves: {compared} outputs bit-identical");
         Ok(())
+    }
+
+    /// `DS4_HOP_FUSION=tp` identity on the hardware (R4-9 stage 3): the fused
+    /// decode projection (`ds_tp_project_fused`: input push + peer poller,
+    /// the peer half projected locally and pushed into the owner's return
+    /// landing, or with `DS4_HOP_FUSION_TP_RETURN=direct` stored straight
+    /// into it for modes 3/4/7; owner poller, `interleave_split`)
+    /// produces exactly the bytes of the copy path (`ds_tp_project`), for
+    /// modes 2/3/4/7, both owners, 1/8/48 rows, flag and event mode, with the
+    /// landings poisoned and the peer held by a 20 ms spin so only the
+    /// waits order the reads. Negative control: skipping the owner's return
+    /// wait must leave the poison in the peer half of every row.
+    /// Run (GPU agent, `DS4_TEST_PACK` as for the other TP tests):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=... \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_hop_fusion_tp_wire_matches_copy -- --ignored --nocapture
+    /// (once more with `DS4_HOP_FUSION_TP_RETURN=direct` for the direct
+    /// return; the choice is read once per process).
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    fn cuda_hop_fusion_tp_wire_matches_copy() -> Result<()> {
+        use crate::hop::test_ffi::*;
+        unsafe extern "C" {
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+            fn cudaDeviceSynchronize() -> i32;
+        }
+        const SPIN_NS: u64 = 20_000_000;
+        let _lock = crate::hop::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let pack = std::env::var("DS4_TEST_PACK")?;
+        let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
+        let mut parallel = ParallelDense::new([0, 1])?;
+        // The fused class at its widest: 2 x 16384 rows would need 4 GiB of
+        // test weights per mode; 4096 x 8192 covers the widest input and a
+        // 2048-row half (the class bound is a capacity check, not a shape).
+        let (rows, cols) = (4096usize, 8192usize);
+        let bound = 48usize;
+        let caps = crate::hop::capacities(
+            crate::hop::Channels { tp: true, ..Default::default() },
+            bound,
+        );
+        let mut state = 29u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((state >> 23) as i32 - 256) as f32 / 32.
+        };
+        let mut booted = false;
+        let result = (|| -> Result<()> {
+            for flag_mode in [1, 0] {
+                checked(unsafe { ds_set_device(0) })?;
+                cuda(unsafe { ds_hop_init(0, 1, caps.as_ptr(), 10_000_000_000, flag_mode, 0, 1) })?;
+                booted = true;
+                for mode in [2, 3, 4, 7] {
+                    let (data, scales) = if mode == 2 || mode == 4 {
+                        let weights = (0..rows * cols)
+                            .map(|_| {
+                                let v = next();
+                                (((v.abs() * 9.) as u8) + 16) | if v < 0. { 0x80 } else { 0 }
+                            })
+                            .collect::<Vec<_>>();
+                        let scales = (0..(rows / 32) * (cols / 32)).map(|i| (125 + (i * 17) % 5) as u8).collect();
+                        (weights, scales)
+                    } else {
+                        let words = (0..rows * cols).flat_map(|_| half::bf16::from_f32(next()).to_le_bytes()).collect();
+                        (words, vec![])
+                    };
+                    for (owner, peer) in [(0i32, 1i32), (1, 0)] {
+                        rt.layer(if owner == 0 { 0 } else { 20 })?;
+                        let shards =
+                            upload_matrix(&mut rt.moe_cache, owner, peer, mode, &data, &scales, rows, cols, true)?;
+                        let ctx = rt.contexts[&owner];
+                        let other = rt.contexts[&peer];
+                        for batch in [1usize, 8, bound] {
+                            let input: Vec<_> = (0..batch * cols).map(|_| next()).collect();
+                            let x = rt.to_device(&input)?;
+                            let mut expected = rt.buffer(batch * rows)?;
+                            // The copy path (decode-shaped: not a prompt call).
+                            parallel.project(
+                                &mut rt.moe_cache, &shards, ctx, other, x.as_ptr(), expected.as_mut_ptr(),
+                                batch, false, 1, false,
+                            )?;
+                            let want = rt.to_host(&expected)?;
+                            let link = parallel.link(&shards)?;
+                            let half = rows / 2;
+                            for skip in [false, true] {
+                                let mut out = rt.buffer(batch * rows)?;
+                                for (device, kind) in [(peer, crate::hop::KIND_TP_IN), (owner, crate::hop::KIND_TP_RET)] {
+                                    checked(unsafe { ds_set_device(device) })?;
+                                    cuda(unsafe { cudaMemset(ds_hop_landing(device, kind), 0xff, caps[kind as usize] as usize) })?;
+                                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                                }
+                                // Hold the peer: its half lands late.
+                                cuda(unsafe { ds_hop_debug_spin(peer, SPIN_NS) })?;
+                                if skip {
+                                    ds_hop_test_skip_next_wait(crate::hop::KIND_TP_RET);
+                                }
+                                checked(unsafe { ds_set_device(owner) })?;
+                                cuda(unsafe {
+                                    ds_tp_project_fused(
+                                        link.raw, ctx, other, shards.ptr, shards.peer.as_ref().unwrap().ptr(),
+                                        x.as_ptr(), out.as_mut_ptr(), link.home_parts.ptr, link.peer_parts.ptr,
+                                        rows as i32, cols as i32, batch as i32, mode, shards.round_output.into(), 0, 1,
+                                    )
+                                })?;
+                                let got = rt.to_host(&out)?;
+                                for device in [0, 1] {
+                                    checked(unsafe { ds_set_device(device) })?;
+                                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                                }
+                                checked(unsafe { ds_set_device(owner) })?;
+                                let what = format!("flag {flag_mode} mode {mode} owner {owner} batch {batch}");
+                                if skip {
+                                    ensure!(
+                                        got.chunks_exact(rows)
+                                            .all(|row| row[half..].iter().all(|v| v.to_bits() == u32::MAX)),
+                                        "{what}: the negative control saw the peer half (the harness cannot see races)"
+                                    );
+                                    ensure!(
+                                        got.chunks_exact(rows).zip(want.chunks_exact(rows)).all(|(g, w)| {
+                                            g[..half].iter().zip(&w[..half]).all(|(a, b)| a.to_bits() == b.to_bits())
+                                        }),
+                                        "{what}: the home half differs"
+                                    );
+                                } else {
+                                    ensure!(
+                                        got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()),
+                                        "{what}: fused output differs from the copy path"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut counters = [0u64; 5];
+                cuda(unsafe { ds_hop_counters(counters.as_mut_ptr()) })?;
+                ensure!(counters[0] == 0 && counters[1] == 0, "timeouts/violations {counters:?}");
+                ensure!(unsafe { ds_hop_test_skipped_waits() } == 24, "negative controls run");
+                unsafe { ds_hop_shutdown() };
+                booted = false;
+            }
+            Ok(())
+        })();
+        if booted {
+            unsafe { ds_hop_shutdown() };
+        }
+        result
     }
 }

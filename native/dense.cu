@@ -363,6 +363,33 @@ extern "C" void ds_free(int device, void *ptr) {
   if (current != device)
     require_retirement(cudaSetDevice(current), "restore caller");
 }
+// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this context's grow-only
+// scratch buffers that hold more than `floor` bytes once no prompt is in
+// progress: the cuBLASLt prompt workspace (a 12288-row `wq_b` half alone is
+// 12288 x 16384 x 4 B in its result slice), the BF16 input copy and the split-K
+// partials. Growth frees the old buffer with a plain cudaFree; this takes the
+// stricter deferred `ds_free` (every registered stream of both GPUs under
+// DS4_FREE_ALL_DEVICES=1). The next projection reallocates what it needs.
+// Bumps the scratch epoch (captured decode graphs) and drops the executor's
+// quantized-input reuse. Returns the bytes released.
+extern "C" size_t ds_dense_release_prompt(Context *c, size_t floor) {
+  if (!c) return 0;
+  size_t released = 0;
+  for (Buffer *b : {&c->lt.scratch, &c->short_input, &c->partial}) {
+    if (!b->ptr || b->cap <= floor) continue;
+    dense_scratch_epoch.fetch_add(1, std::memory_order_relaxed);
+    void *ptr = b->ptr;
+    released += b->cap;
+    b->ptr = nullptr;
+    b->cap = 0;
+    ds_free(c->device, ptr);
+  }
+  if (released) {
+    c->lt.last_valid = false;
+    c->lt.last_scratch = nullptr;
+  }
+  return released;
+}
 // `DS4_FREE_BATCH=1`: retire several plain allocations of one device (an
 // idle transient pool's reclaim) behind ONE all-stream fence instead of one
 // per pointer. Per pointer, ds_free joins every registered stream of both

@@ -6,6 +6,8 @@ mod scratch_epoch;
 pub(crate) mod decode_arena;
 #[path = "decode_arena_v2.rs"]
 pub(crate) mod decode_arena_v2;
+#[path = "prompt_release.rs"]
+pub(crate) mod prompt_release;
 use crate::{moe::{MoeCache, TRANSIENT_MARGIN}, weights::Weights};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -153,6 +155,7 @@ extern "C" {
     fn ds_dense_create(device: c_int, out: *mut *mut c_void) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
+    fn ds_dense_release_prompt(ctx: *mut c_void, floor: usize) -> usize;
     fn ds_dense_reuse_input_once(ctx: *mut c_void);
     fn ds_dense_reuse_input_clear(ctx: *mut c_void);
     fn ds_dense_x_bf16_once(ctx: *mut c_void);
@@ -164,6 +167,7 @@ extern "C" {
     fn ds_free(device: c_int, ptr: *mut c_void);
     fn ds_free_batch(device: c_int, ptrs: *const *mut c_void, count: usize, wait: usize);
     fn ds_free_collect(device: c_int, force: c_int);
+    fn ds_free_deferred_pending(device: c_int) -> usize;
     fn ds_dense_error() -> *const c_char;
     fn ds_set_device(device: c_int) -> c_int;
     #[cfg(test)]
@@ -1313,6 +1317,10 @@ pub struct Runtime {
     /// a standalone matrix on the owner (pointer kept for the process).
     lower_rows: HashMap<String, usize>,
     contexts: HashMap<i32, *mut c_void>,
+    /// `DS4_HC_SIDE_STREAM=1`: a second dense context per device for the
+    /// hyper-connection projection on the side stream (its split-sum scratch
+    /// must not be shared with legacy-stream projections running meanwhile).
+    hc_contexts: HashMap<i32, *mut c_void>,
     /// `DS4_DECODE_GRAPH=1`: arena cursor of the segment being recorded or
     /// warmed (see `decode_graph`).
     pub(crate) graph_cursor: Option<crate::decode_graph::Cursor>,
@@ -1464,6 +1472,7 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
         };
@@ -1482,6 +1491,9 @@ impl Runtime {
         if tp_dense() {
             rt.parallel = Some(parallel_dense::ParallelDense::new(devices)?);
         }
+        // `DS4_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
+        // before any decode (warm-up included). Off: nothing happens.
+        crate::hop::init(devices, rt.parallel.is_some())?;
         Ok(rt)
     }
     pub(crate) fn index_pool(&self, device: i32) -> Arc<Mutex<Pool>> {
@@ -1616,6 +1628,48 @@ impl Runtime {
     /// primary then takes the odd experts and the peer the even ones.
     pub(crate) fn swapped_roles(&self, layer: usize) -> bool {
         self.device != self.stage_owner(layer)
+    }
+    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the grow-only buffers a
+    /// prompt sized (see `prompt_release`) that hold more than `floor` bytes.
+    /// Call only between scheduler steps with no prompt chunk in flight: no
+    /// open MoE peer link, no TP projection and no prompt group is enqueued by
+    /// this thread past this point, and every free is fenced against (or
+    /// preceded by a drain of) the readers the buffer's own growth fences.
+    pub(crate) fn release_prompt_buffers(&mut self, floor: usize) -> Result<prompt_release::Released> {
+        let mut released = prompt_release::Released {
+            tp_staging: self.parallel.as_mut().map_or(0, |p| p.release_above(floor)),
+            ..Default::default()
+        };
+        let mut devices: Vec<_> = self.contexts.keys().copied().collect();
+        devices.sort_unstable();
+        for device in devices {
+            released.dense += unsafe { ds_dense_release_prompt(self.contexts[&device], floor) };
+        }
+        let moe = self.moe_cache.release_prompt_buffers(floor);
+        checked(unsafe { ds_set_device(self.device) })?;
+        let moe = moe?;
+        released.rank_io = moe.rank_io;
+        released.kernel_scratch = moe.kernel_scratch;
+        released.cold_scratch = moe.cold_scratch;
+        released.peer_link = moe.peer_link;
+        Ok(released)
+    }
+    /// `DS4_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
+    /// all-stream fences have completed (non-blocking) on every device.
+    /// `true` once no deferred free is left on any device.
+    pub(crate) fn collect_released_frees(&self) -> bool {
+        let mut devices: Vec<_> = self.contexts.keys().copied().collect();
+        devices.sort_unstable();
+        let mut pending = 0;
+        for device in devices {
+            dev_free_collect(device);
+            #[cfg(test)]
+            if fake_cuda::on() {
+                continue;
+            }
+            pending += unsafe { ds_free_deferred_pending(device) };
+        }
+        pending == 0
     }
     /// Return every pool's idle transient buffers to the device, so the expert
     /// cache can use that memory again (a prompt grows the pools by evicting
@@ -2596,6 +2650,7 @@ impl Runtime {
                     batch,
                     !self.verification,
                     mx_tiles,
+                    !self.target_prefill,
                 )
                 .with_context(|| format!("parallel project {name}"))?;
             return Ok(out);
@@ -2636,6 +2691,37 @@ impl Runtime {
         Ok(out)
     }
 }
+impl Runtime {
+    /// Create this device's side dense context (`DS4_HC_SIDE_STREAM`) on
+    /// first use, outside the side-stream section.
+    pub(crate) fn ensure_hc_context(&mut self) -> Result<()> {
+        if !self.hc_contexts.contains_key(&self.device) {
+            let mut ctx = ptr::null_mut();
+            checked(unsafe { ds_dense_create(self.device, &mut ctx) })?;
+            self.hc_contexts.insert(self.device, ctx);
+            checked(dev_set_device(self.device))?;
+        }
+        Ok(())
+    }
+
+    /// Run `f` with the side dense context as this device's context
+    /// (`DS4_HC_SIDE_STREAM`); the legacy context is restored on every exit.
+    pub(crate) fn with_hc_context<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let device = self.device;
+        let side = *self
+            .hc_contexts
+            .get(&device)
+            .context("hyper-connection side context not created")?;
+        let main = self
+            .contexts
+            .insert(device, side)
+            .context("missing dense context")?;
+        let result = f(self);
+        self.contexts.insert(device, main);
+        result
+    }
+}
+
 /// `DS4_HEAD_PARALLEL_PREFILL=1`: split prompt attention heads across both GPUs.
 pub(crate) fn head_parallel_prefill() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -3232,6 +3318,7 @@ impl Runtime {
             upper_rows: HashMap::new(),
             lower_rows: HashMap::new(),
             contexts: HashMap::new(),
+            hc_contexts: HashMap::new(),
             graph_cursor: None,
             decode_graphs: Default::default(),
         }
@@ -3241,6 +3328,10 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         // Graphs reference dense scratch and the router read-back buffer.
         self.decode_graphs.release();
+        for (&device, ctx) in &self.hc_contexts {
+            crate::model::residual::hc_side_drain(device);
+            unsafe { ds_dense_destroy(*ctx) }
+        }
         for ctx in self.contexts.values() {
             unsafe { ds_dense_destroy(*ctx) }
         }
@@ -4939,24 +5030,27 @@ mod tests {
             let dx = buffer(x.len())?;
             let dy = buffer(y.len())?;
             checked(unsafe { ds_copy_f32(device, dx.ptr.cast(), x.as_ptr(), x.len(), 0) })?;
-            checked(unsafe {
-                ds_project(
-                    ctx.0,
-                    weight.ptr,
-                    dx.ptr.cast(),
-                    dy.ptr.cast(),
-                    rows as i32,
-                    cols as i32,
-                    tokens as i32,
-                    groups as i32,
-                    4,
-                    1,
-                    1,
-                    4,
-                    rows as i32,
-                )
-            })?;
-            checked(unsafe { ds_copy_f32(device, y.as_mut_ptr(), dy.ptr.cast(), y.len(), 1) })?;
+            let project = |y: &mut Vec<f32>| -> Result<()> {
+                checked(unsafe {
+                    ds_project(
+                        ctx.0,
+                        weight.ptr,
+                        dx.ptr.cast(),
+                        dy.ptr.cast(),
+                        rows as i32,
+                        cols as i32,
+                        tokens as i32,
+                        groups as i32,
+                        4,
+                        1,
+                        1,
+                        4,
+                        rows as i32,
+                    )
+                })?;
+                checked(unsafe { ds_copy_f32(device, y.as_mut_ptr(), dy.ptr.cast(), y.len(), 1) })
+            };
+            project(&mut y)?;
             for (idx, actual) in y.iter().enumerate() {
                 let (t, r) = (idx / rows, idx % rows);
                 let k = (37 * r + 3) % cols;
@@ -4981,6 +5075,18 @@ mod tests {
                 },
                 0
             );
+            // R4-1c (`DS4_PROMPT_BUFFER_RELEASE`): a release above the floor
+            // frees the prompt workspace, the next call regrows it (the growth
+            // estimate is the whole workspace again) and is bit-identical.
+            assert_eq!(unsafe { ds_dense_release_prompt(ctx.0, usize::MAX) }, 0);
+            assert!(unsafe { ds_dense_release_prompt(ctx.0, 0) } > 0);
+            assert_eq!(unsafe { ds_dense_release_prompt(ctx.0, 0) }, 0, "released twice");
+            assert!(unsafe {
+                ds_dense_growth(ctx.0, rows as i32, cols as i32, tokens as i32, groups as i32, 4, rows as i32, 1)
+            } > 0);
+            let first = y.clone();
+            project(&mut y)?;
+            assert_eq!(y, first, "regrown workspace changed the result");
         }
         Ok(())
     }
