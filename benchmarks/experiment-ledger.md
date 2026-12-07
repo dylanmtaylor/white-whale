@@ -451,6 +451,21 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r71-collect-rows-20261206.md) · [Raw](results/agents/r71-20261206/)
 
+**r72 measured, not promoted: direct staging / direct TP input (R4-9 stage 1b / 3c, `DS4_HOP_FUSION_STAGING=direct`, `DS4_HOP_FUSION_TP_INPUT=direct`, cap `DS4_HOP_FUSION_STAGING_X_ROWS`) (2026-12-06 21:05–22:50 PST).** Branch `experiment/hop-fusion-direct-staging` (`3a243b6`, default-off), image `tp2-r72-cand-20261206`, `abx` on r71 production env + `DS4_STEP_TIMING=1`, one boot each: poison PF, then C / X1 / X2 / X3 / D, diagnostic nsys GC / GX2 (+ C1-only GX2C / GCC).
+
+- **Checks.** CPU suite 262 + 10 passed, pressure harness clean (incl. `hop-staging-direct`), `override.yml` reproduces, no merge fallout.
+- **Identity:** both direct tests ok, with the negative controls seeing the poison; staging and collect re-run ok.
+- **Poison:** PF 547,112 checks, 0 failures; `staging_direct` = `staging_fused`, `x_push` 0.
+- **Bracket against C / D** (C1 23.19 / 23.02 ms, C6 `forward_ms` 53.62 / 53.60; D reproduces r71 production):
+  - X1 (staging direct): C1 23.06, C6 forward **54.53 (+0.9)**.
+  - X2 (+ TP input direct): C1 23.02, C6 53.96 (+0.35), 25k +1.6 / +2.2 %.
+  - X3 (X2 + 16-row `x` cap): C1 23.05, C6 53.52 (flat).
+  - Hashes identical everywhere, prime within 0.5 %, fills ≤ 1.01, Xid 17 → 17, 0 timeouts / violations.
+- **nsys:** pushes per step 167 → 88 (C1) and 192 → 113 (C6), as designed, but the same-state traced C1 step is flat (24.51 → 24.54): with collect live, those pushes were off the critical path. C6: `expand_prepare` 15 → 22 µs from the remote `x` store (design doubt 1), traced step +0.86 ms. No stall in `expand_prepare` / `route_topk` at C1; hop latency 0.08 ms unchanged.
+- **Not promoted.** Branch merged into `perf/prefill-round3` (`c24d37f`) default-off; production stays `tp2-r71-20261206`, healthy, smoke OK. Stage 1b / 3c closed.
+
+[Report](reports/r72-direct-staging-20261206.md) · [Raw](results/agents/r72-20261206/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

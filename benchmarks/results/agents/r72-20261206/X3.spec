@@ -1,0 +1,1 @@
+X3:abx,WT=/tmp/ds4-direct-staging,DS4_IMAGE=ds4-flash-rs:tp2-r72-cand-20261206,DS4_STEP_TIMING=1,DS4_HOP_FUSION_STAGING=direct,DS4_HOP_FUSION_TP_INPUT=direct,DS4_HOP_FUSION_STAGING_X_ROWS=16,CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48,CHECK=--sdcap,CHECK=--tpi

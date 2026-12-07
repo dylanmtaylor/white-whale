@@ -1,0 +1,1965 @@
+{
+ "capture": "/tmp/r72-nsys/GX2-c6.sqlite",
+ "steps": 90,
+ "devices": [
+  0,
+  1
+ ],
+ "unmapped_copies": 10,
+ "step_ms": {
+  "0": 66.78065574725275,
+  "1": 66.80986002222222
+ },
+ "idle_total": {
+  "0": 9.785244488888889,
+  "1": 7.292998133333333
+ },
+ "by_detail": {
+  "a other GPU: owner attention/indexer": {
+   "0": [
+    0.343,
+    0.0
+   ],
+   "1": [
+    0.314,
+    0.0
+   ]
+  },
+  "a P2P expert fetch": {
+   "0": [
+    0.13,
+    0.13
+   ],
+   "1": [
+    0.525,
+    0.497
+   ]
+  },
+  "a other GPU: head/sampling/drafter": {
+   "0": [
+    0.293,
+    0.0
+   ],
+   "1": [
+    0.043,
+    0.0
+   ]
+  },
+  "a hop latency (cross-device signal)": {
+   "0": [
+    0.137,
+    0.09
+   ],
+   "1": [
+    0.11,
+    0.085
+   ]
+  },
+  "a other GPU: owner attention dense": {
+   "0": [
+    0.068,
+    0.0
+   ],
+   "1": [
+    0.08,
+    0.0
+   ]
+  },
+  "a other GPU: expert pass": {
+   "0": [
+    0.084,
+    0.0
+   ],
+   "1": [
+    0.055,
+    0.0
+   ]
+  },
+  "a TP-dense wire (in flight)": {
+   "0": [
+    0.066,
+    0.037
+   ],
+   "1": [
+    0.064,
+    0.036
+   ]
+  },
+  "a collect wire (in flight)": {
+   "0": [
+    0.044,
+    0.044
+   ],
+   "1": [
+    0.043,
+    0.043
+   ]
+  },
+  "a other GPU: peer TP-dense half": {
+   "0": [
+    0.042,
+    0.0
+   ],
+   "1": [
+    0.039,
+    0.0
+   ]
+  },
+  "a peer wire (tail) (in flight)": {
+   "0": [
+    0.066,
+    0.036
+   ],
+   "1": [
+    0.001,
+    0.001
+   ]
+  },
+  "a other GPU: residual/hc/engram": {
+   "0": [
+    0.015,
+    0.0
+   ],
+   "1": [
+    0.016,
+    0.0
+   ]
+  },
+  "b5 step tail / drafter host": {
+   "0": [
+    2.878,
+    1.346
+   ],
+   "1": [
+    0.615,
+    0.551
+   ]
+  },
+  "b2 acquisition/launch decision (res_acquire)": {
+   "0": [
+    1.243,
+    0.654
+   ],
+   "1": [
+    1.079,
+    0.547
+   ]
+  },
+  "b3 allocator/meminfo (cudaMemGetInfo)": {
+   "0": [
+    0.35,
+    0.09
+   ],
+   "1": [
+    0.333,
+    0.089
+   ]
+  },
+  "b4 host sync cudaMemcpy (no range)": {
+   "0": [
+    0.276,
+    0.27
+   ],
+   "1": [
+    0.332,
+    0.279
+   ]
+  },
+  "b3 allocator/meminfo (cudaFree)": {
+   "0": [
+    0.089,
+    0.087
+   ],
+   "1": [
+    0.102,
+    0.09
+   ]
+  },
+  "b1 route read-back wait": {
+   "0": [
+    0.089,
+    0.025
+   ],
+   "1": [
+    0.087,
+    0.026
+   ]
+  },
+  "b2 acquisition/launch decision (res_launch)": {
+   "0": [
+    0.065,
+    0.007
+   ],
+   "1": [
+    0.075,
+    0.008
+   ]
+  },
+  "b3 allocator/meminfo (cudaMalloc)": {
+   "0": [
+    0.044,
+    0.041
+   ],
+   "1": [
+    0.048,
+    0.042
+   ]
+  },
+  "b4 host sync cudaMemcpy (attn_q)": {
+   "0": [
+    0.029,
+    0.004
+   ],
+   "1": [
+    0.026,
+    0.004
+   ]
+  },
+  "b4 host sync cudaEventSynchronize (attn_q)": {
+   "0": [
+    0.019,
+    0.002
+   ],
+   "1": [
+    0.015,
+    0.002
+   ]
+  },
+  "c back-to-back gap after a same-device op": {
+   "0": [
+    1.148,
+    0.23
+   ],
+   "1": [
+    1.516,
+    0.451
+   ]
+  },
+  "c host issue (attn)": {
+   "0": [
+    1.651,
+    0.147
+   ],
+   "1": [
+    0.644,
+    0.073
+   ]
+  },
+  "c launch-to-start latency": {
+   "0": [
+    0.389,
+    0.177
+   ],
+   "1": [
+    0.508,
+    0.26
+   ]
+  },
+  "c host issue (between ranges)": {
+   "0": [
+    0.066,
+    0.052
+   ],
+   "1": [
+    0.094,
+    0.061
+   ]
+  },
+  "c host issue (moe entry)": {
+   "0": [
+    0.019,
+    0.018
+   ],
+   "1": [
+    0.083,
+    0.031
+   ]
+  },
+  "d H2D expert fetch": {
+   "0": [
+    0.002,
+    0.0
+   ],
+   "1": [
+    0.21,
+    0.21
+   ]
+  },
+  "d small H2D": {
+   "0": [
+    0.077,
+    0.021
+   ],
+   "1": [
+    0.078,
+    0.027
+   ]
+  },
+  "d D2D copy": {
+   "0": [
+    0.028,
+    0.008
+   ],
+   "1": [
+    0.1,
+    0.052
+   ]
+  },
+  "d route read-back D2H": {
+   "0": [
+    0.011,
+    0.001
+   ],
+   "1": [
+    0.012,
+    0.001
+   ]
+  },
+  "d memset": {
+   "0": [
+    0.001,
+    0.001
+   ],
+   "1": [
+    0.021,
+    0.012
+   ]
+  }
+ },
+ "by_via": {
+  "host launch": {
+   "0": 5.459,
+   "1": 3.869
+  },
+  "small H2D": {
+   "0": 1.305,
+   "1": 0.696
+  },
+  "TP-dense wire": {
+   "0": 0.738,
+   "1": 0.719
+  },
+  "same-stream kernel": {
+   "0": 0.594,
+   "1": 0.851
+  },
+  "peer wire (tail)": {
+   "0": 1.271,
+   "1": 0.002
+  },
+  "P2P expert fetch": {
+   "0": 0.107,
+   "1": 0.534
+  },
+  "D2D copy": {
+   "0": 0.068,
+   "1": 0.291
+  },
+  "route read-back D2H": {
+   "0": 0.167,
+   "1": 0.169
+  },
+  "collect wire": {
+   "0": 0.039,
+   "1": 0.036
+  },
+  "memset": {
+   "0": 0.0,
+   "1": 0.04
+  },
+  "route/x staging wire": {
+   "0": 0.017,
+   "1": 0.018
+  },
+  "legacy-stream implicit sync on P2P expert fetch": {
+   "0": 0.0,
+   "1": 0.029
+  },
+  "D2H": {
+   "0": 0.001,
+   "1": 0.026
+  },
+  "peer wire (expand)": {
+   "0": 0.013,
+   "1": 0.012
+  },
+  "legacy-stream implicit sync on same-stream kernel": {
+   "0": 0.002,
+   "1": 0.0
+  },
+  "legacy-stream implicit sync on H2D expert fetch": {
+   "0": 0.002,
+   "1": 0.0
+  },
+  "legacy-stream implicit sync on peer wire (expand)": {
+   "0": 0.001,
+   "1": 0.0
+  },
+  "legacy-stream implicit sync on route/x staging wire": {
+   "0": 0.001,
+   "1": 0.0
+  },
+  "legacy-stream implicit sync on TP-dense wire": {
+   "0": 0.0,
+   "1": 0.0
+  }
+ },
+ "by_phase": {
+  "peer attn": {
+   "0": 2.705,
+   "1": 1.507
+  },
+  "- tail": {
+   "0": 2.321,
+   "1": 1.714
+  },
+  "peer res_acquire": {
+   "0": 1.475,
+   "1": 1.46
+  },
+  "owner attn": {
+   "0": 0.913,
+   "1": 0.948
+  },
+  "- pre": {
+   "0": 1.115,
+   "1": 0.0
+  },
+  "owner res_launch": {
+   "0": 0.47,
+   "1": 0.374
+  },
+  "owner moe_entry": {
+   "0": 0.293,
+   "1": 0.223
+  },
+  "owner res_acquire": {
+   "0": 0.168,
+   "1": 0.269
+  },
+  "peer expand": {
+   "0": 0.028,
+   "1": 0.404
+  },
+  "peer res_launch": {
+   "0": 0.191,
+   "1": 0.213
+  },
+  "owner expand": {
+   "0": 0.095,
+   "1": 0.046
+  },
+  "peer moe_entry": {
+   "0": 0.005,
+   "1": 0.123
+  },
+  "owner res_finish": {
+   "0": 0.007,
+   "1": 0.007
+  },
+  "owner tail": {
+   "0": 0.0,
+   "1": 0.007
+  }
+ },
+ "top_blocks": [
+  {
+   "dev": 0,
+   "role": "-",
+   "phase": "tail",
+   "cause": "b5 step tail / drafter host",
+   "ms": 1.793,
+   "per_step": 1.0
+  },
+  {
+   "dev": 0,
+   "role": "peer",
+   "phase": "attn",
+   "cause": "c host issue (attn)",
+   "ms": 1.63,
+   "per_step": 1.0
+  },
+  {
+   "dev": 0,
+   "role": "-",
+   "phase": "pre",
+   "cause": "b5 step tail / drafter host",
+   "ms": 1.074,
+   "per_step": 1.0
+  },
+  {
+   "dev": 0,
+   "role": "peer",
+   "phase": "res_acquire",
+   "cause": "b2 acquisition/launch decision (res_acquire)",
+   "ms": 0.916,
+   "per_step": 20.0
+  },
+  {
+   "dev": 1,
+   "role": "peer",
+   "phase": "res_acquire",
+   "cause": "b2 acquisition/launch decision (res_acquire)",
+   "ms": 0.825,
+   "per_step": 19.9
+  },
+  {
+   "dev": 1,
+   "role": "owner",
+   "phase": "attn",
+   "cause": "c back-to-back gap after a same-device op",
+   "ms": 0.681,
+   "per_step": 20.0
+  },
+  {
+   "dev": 1,
+   "role": "peer",
+   "phase": "attn",
+   "cause": "c host issue (attn)",
+   "ms": 0.643,
+   "per_step": 3.3
+  },
+  {
+   "dev": 0,
+   "role": "owner",
+   "phase": "attn",
+   "cause": "c back-to-back gap after a same-device op",
+   "ms": 0.611,
+   "per_step": 20.2
+  },
+  {
+   "dev": 1,
+   "role": "-",
+   "phase": "tail",
+   "cause": "b5 step tail / drafter host",
+   "ms": 0.562,
+   "per_step": 1.0
+  },
+  {
+   "dev": 1,
+   "role": "-",
+   "phase": "tail",
+   "cause": "a P2P expert fetch",
+   "ms": 0.368,
+   "per_step": 1.0
+  },
+  {
+   "dev": 1,
+   "role": "-",
+   "phase": "tail",
+   "cause": "c back-to-back gap after a same-device op",
+   "ms": 0.366,
+   "per_step": 1.0
+  },
+  {
+   "dev": 0,
+   "role": "peer",
+   "phase": "attn",
+   "cause": "a other GPU: owner attention/indexer",
+   "ms": 0.343,
+   "per_step": 0.7
+  },
+  {
+   "dev": 1,
+   "role": "peer",
+   "phase": "expand",
+   "cause": "b4 host sync cudaMemcpy (no range)",
+   "ms": 0.331,
+   "per_step": 2.9
+  },
+  {
+   "dev": 1,
+   "role": "peer",
+   "phase": "attn",
+   "cause": "a other GPU: owner attention/indexer",
+   "ms": 0.314,
+   "per_step": 0.7
+  },
+  {
+   "dev": 0,
+   "role": "peer",
+   "phase": "res_acquire",
+   "cause": "b3 allocator/meminfo (cudaMemGetInfo)",
+   "ms": 0.299,
+   "per_step": 7.9
+  },
+  {
+   "dev": 1,
+   "role": "peer",
+   "phase": "res_acquire",
+   "cause": "b3 allocator/meminfo (cudaMemGetInfo)",
+   "ms": 0.292,
+   "per_step": 6.8
+  }
+ ],
+ "by_layer": {
+  "-1": {
+   "0": {
+    "a": 0.0,
+    "b": 1.0856,
+    "c": 0.0276,
+    "d": 0.0022
+   },
+   "1": {
+    "a": 0.0,
+    "b": 0.0,
+    "c": 0.0,
+    "d": 0.0
+   }
+  },
+  "0": {
+   "0": {
+    "a": 0.0118,
+    "b": 0.0583,
+    "c": 0.1357,
+    "d": 0.0117
+   },
+   "1": {
+    "a": 0.0128,
+    "b": 0.1892,
+    "c": 0.2405,
+    "d": 0.0003
+   }
+  },
+  "1": {
+   "0": {
+    "a": 0.0113,
+    "b": 0.0057,
+    "c": 0.0353,
+    "d": 0.003
+   },
+   "1": {
+    "a": 0.0155,
+    "b": 0.0463,
+    "c": 0.0139,
+    "d": 0.0001
+   }
+  },
+  "2": {
+   "0": {
+    "a": 0.0095,
+    "b": 0.0668,
+    "c": 0.1248,
+    "d": 0.0198
+   },
+   "1": {
+    "a": 0.0849,
+    "b": 0.1304,
+    "c": 0.06,
+    "d": 0.0007
+   }
+  },
+  "3": {
+   "0": {
+    "a": 0.0125,
+    "b": 0.0219,
+    "c": 0.0398,
+    "d": 0.0029
+   },
+   "1": {
+    "a": 0.0259,
+    "b": 0.0631,
+    "c": 0.0185,
+    "d": 0.0001
+   }
+  },
+  "4": {
+   "0": {
+    "a": 0.0085,
+    "b": 0.0187,
+    "c": 0.0391,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.022,
+    "b": 0.0643,
+    "c": 0.0202,
+    "d": 0.0001
+   }
+  },
+  "5": {
+   "0": {
+    "a": 0.0106,
+    "b": 0.0191,
+    "c": 0.0398,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0261,
+    "b": 0.059,
+    "c": 0.0203,
+    "d": 0.0001
+   }
+  },
+  "6": {
+   "0": {
+    "a": 0.0132,
+    "b": 0.0317,
+    "c": 0.0427,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0245,
+    "b": 0.0813,
+    "c": 0.0245,
+    "d": 0.0001
+   }
+  },
+  "7": {
+   "0": {
+    "a": 0.0112,
+    "b": 0.0223,
+    "c": 0.063,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0236,
+    "b": 0.0652,
+    "c": 0.0182,
+    "d": 0.0001
+   }
+  },
+  "8": {
+   "0": {
+    "a": 0.0109,
+    "b": 0.0395,
+    "c": 0.0967,
+    "d": 0.0149
+   },
+   "1": {
+    "a": 0.0831,
+    "b": 0.1012,
+    "c": 0.163,
+    "d": 0.0005
+   }
+  },
+  "9": {
+   "0": {
+    "a": 0.0086,
+    "b": 0.019,
+    "c": 0.0423,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0254,
+    "b": 0.0643,
+    "c": 0.0207,
+    "d": 0.0001
+   }
+  },
+  "10": {
+   "0": {
+    "a": 0.0101,
+    "b": 0.0112,
+    "c": 0.0419,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.028,
+    "b": 0.0561,
+    "c": 0.0155,
+    "d": 0.0001
+   }
+  },
+  "11": {
+   "0": {
+    "a": 0.013,
+    "b": 0.0133,
+    "c": 0.0412,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0218,
+    "b": 0.0559,
+    "c": 0.0176,
+    "d": 0.0001
+   }
+  },
+  "12": {
+   "0": {
+    "a": 0.0103,
+    "b": 0.0119,
+    "c": 0.0389,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0216,
+    "b": 0.0532,
+    "c": 0.0183,
+    "d": 0.0001
+   }
+  },
+  "13": {
+   "0": {
+    "a": 0.0138,
+    "b": 0.0123,
+    "c": 0.0632,
+    "d": 0.0063
+   },
+   "1": {
+    "a": 0.03,
+    "b": 0.0778,
+    "c": 0.0302,
+    "d": 0.0003
+   }
+  },
+  "14": {
+   "0": {
+    "a": 0.0162,
+    "b": 0.0379,
+    "c": 0.0965,
+    "d": 0.0151
+   },
+   "1": {
+    "a": 0.0823,
+    "b": 0.1181,
+    "c": 0.4407,
+    "d": 0.0005
+   }
+  },
+  "15": {
+   "0": {
+    "a": 0.0122,
+    "b": 0.0174,
+    "c": 0.0388,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0219,
+    "b": 0.0621,
+    "c": 0.0193,
+    "d": 0.0001
+   }
+  },
+  "16": {
+   "0": {
+    "a": 0.0082,
+    "b": 0.0141,
+    "c": 0.0406,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0254,
+    "b": 0.0559,
+    "c": 0.0169,
+    "d": 0.0001
+   }
+  },
+  "17": {
+   "0": {
+    "a": 0.0094,
+    "b": 0.024,
+    "c": 0.0441,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0248,
+    "b": 0.0752,
+    "c": 0.0208,
+    "d": 0.0001
+   }
+  },
+  "18": {
+   "0": {
+    "a": 0.009,
+    "b": 0.0158,
+    "c": 0.0421,
+    "d": 0.0045
+   },
+   "1": {
+    "a": 0.0227,
+    "b": 0.0632,
+    "c": 0.0193,
+    "d": 0.0001
+   }
+  },
+  "19": {
+   "0": {
+    "a": 0.0084,
+    "b": 0.0091,
+    "c": 0.0383,
+    "d": 0.0028
+   },
+   "1": {
+    "a": 0.0219,
+    "b": 0.3319,
+    "c": 0.0368,
+    "d": 0.0095
+   }
+  },
+  "20": {
+   "0": {
+    "a": 0.1585,
+    "b": 0.4392,
+    "c": 1.6796,
+    "d": 0.0018
+   },
+   "1": {
+    "a": 0.0133,
+    "b": 0.0671,
+    "c": 0.2292,
+    "d": 0.0428
+   }
+  },
+  "21": {
+   "0": {
+    "a": 0.0229,
+    "b": 0.0761,
+    "c": 0.0178,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0098,
+    "b": 0.02,
+    "c": 0.0475,
+    "d": 0.0029
+   }
+  },
+  "22": {
+   "0": {
+    "a": 0.0237,
+    "b": 0.0638,
+    "c": 0.0165,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0088,
+    "b": 0.0136,
+    "c": 0.0432,
+    "d": 0.0029
+   }
+  },
+  "23": {
+   "0": {
+    "a": 0.025,
+    "b": 0.0597,
+    "c": 0.0154,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0081,
+    "b": 0.0131,
+    "c": 0.042,
+    "d": 0.0028
+   }
+  },
+  "24": {
+   "0": {
+    "a": 0.0376,
+    "b": 0.0807,
+    "c": 0.016,
+    "d": 0.0004
+   },
+   "1": {
+    "a": 0.0162,
+    "b": 0.0165,
+    "c": 0.073,
+    "d": 0.01
+   }
+  },
+  "25": {
+   "0": {
+    "a": 0.0212,
+    "b": 0.0674,
+    "c": 0.0175,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0121,
+    "b": 0.0128,
+    "c": 0.0451,
+    "d": 0.0029
+   }
+  },
+  "26": {
+   "0": {
+    "a": 0.0281,
+    "b": 0.0762,
+    "c": 0.0262,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0169,
+    "b": 0.0134,
+    "c": 0.0479,
+    "d": 0.0082
+   }
+  },
+  "27": {
+   "0": {
+    "a": 0.0215,
+    "b": 0.0489,
+    "c": 0.0157,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.009,
+    "b": 0.007,
+    "c": 0.0387,
+    "d": 0.0028
+   }
+  },
+  "28": {
+   "0": {
+    "a": 0.0374,
+    "b": 0.0757,
+    "c": 0.0184,
+    "d": 0.001
+   },
+   "1": {
+    "a": 0.013,
+    "b": 0.0224,
+    "c": 0.0701,
+    "d": 0.0101
+   }
+  },
+  "29": {
+   "0": {
+    "a": 0.0215,
+    "b": 0.0783,
+    "c": 0.0151,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0157,
+    "b": 0.0191,
+    "c": 0.0472,
+    "d": 0.0029
+   }
+  },
+  "30": {
+   "0": {
+    "a": 0.0213,
+    "b": 0.0687,
+    "c": 0.0164,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0095,
+    "b": 0.0151,
+    "c": 0.0445,
+    "d": 0.0029
+   }
+  },
+  "31": {
+   "0": {
+    "a": 0.0248,
+    "b": 0.063,
+    "c": 0.0163,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0094,
+    "b": 0.0128,
+    "c": 0.0451,
+    "d": 0.0028
+   }
+  },
+  "32": {
+   "0": {
+    "a": 0.0362,
+    "b": 0.0809,
+    "c": 0.0189,
+    "d": 0.0004
+   },
+   "1": {
+    "a": 0.015,
+    "b": 0.0235,
+    "c": 0.069,
+    "d": 0.0101
+   }
+  },
+  "33": {
+   "0": {
+    "a": 0.0242,
+    "b": 0.067,
+    "c": 0.0179,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0125,
+    "b": 0.016,
+    "c": 0.0436,
+    "d": 0.0028
+   }
+  },
+  "34": {
+   "0": {
+    "a": 0.0236,
+    "b": 0.0611,
+    "c": 0.0157,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0096,
+    "b": 0.0088,
+    "c": 0.0438,
+    "d": 0.0028
+   }
+  },
+  "35": {
+   "0": {
+    "a": 0.0214,
+    "b": 0.0607,
+    "c": 0.0151,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.008,
+    "b": 0.0101,
+    "c": 0.0433,
+    "d": 0.0028
+   }
+  },
+  "36": {
+   "0": {
+    "a": 0.0378,
+    "b": 0.0805,
+    "c": 0.016,
+    "d": 0.0004
+   },
+   "1": {
+    "a": 0.0088,
+    "b": 0.0167,
+    "c": 0.0731,
+    "d": 0.0101
+   }
+  },
+  "37": {
+   "0": {
+    "a": 0.0213,
+    "b": 0.0624,
+    "c": 0.0173,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0079,
+    "b": 0.012,
+    "c": 0.0417,
+    "d": 0.0029
+   }
+  },
+  "38": {
+   "0": {
+    "a": 0.0258,
+    "b": 0.0663,
+    "c": 0.0156,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0143,
+    "b": 0.0117,
+    "c": 0.0442,
+    "d": 0.0028
+   }
+  },
+  "39": {
+   "0": {
+    "a": 0.0214,
+    "b": 0.0611,
+    "c": 0.018,
+    "d": 0.0001
+   },
+   "1": {
+    "a": 0.0092,
+    "b": 0.012,
+    "c": 0.0388,
+    "d": 0.0029
+   }
+  },
+  "40": {
+   "0": {
+    "a": 0.4304,
+    "b": 1.7935,
+    "c": 0.0962,
+    "d": 0.0004
+   },
+   "1": {
+    "a": 0.4338,
+    "b": 0.5616,
+    "c": 0.4391,
+    "d": 0.2793
+   }
+  }
+ },
+ "both_idle": {
+  "total": 3.487,
+  "by_cause": {
+   "c back-to-back gap after a same-device op": 0.661,
+   "a P2P expert fetch": 0.499,
+   "b5 step tail / drafter host": 0.457,
+   "b2 acquisition/launch decision (res_acquire)": 0.41,
+   "c launch-to-start latency": 0.398,
+   "b4 host sync cudaMemcpy (no range)": 0.249,
+   "d H2D expert fetch": 0.21,
+   "b3 allocator/meminfo (cudaFree)": 0.086,
+   "a hop latency (cross-device signal)": 0.078,
+   "b3 allocator/meminfo (cudaMemGetInfo)": 0.078,
+   "d D2D copy": 0.057,
+   "a TP-dense wire (in flight)": 0.045,
+   "a collect wire (in flight)": 0.044,
+   "c host issue (between ranges)": 0.043,
+   "d small H2D": 0.042,
+   "b3 allocator/meminfo (cudaMalloc)": 0.041,
+   "a peer wire (tail) (in flight)": 0.036,
+   "c host issue (moe entry)": 0.015,
+   "d memset": 0.012,
+   "b1 route read-back wait": 0.008,
+   "c host issue (attn)": 0.005,
+   "a peer wire (expand) (in flight)": 0.003,
+   "b4 host sync cudaEventSynchronize (no range)": 0.002,
+   "d D2H": 0.002,
+   "b4 host sync cudaMemcpy (attn_q)": 0.002,
+   "d route read-back D2H": 0.001,
+   "b3 allocator/meminfo (cudaEventQuery)": 0.0,
+   "a route/x staging wire (in flight)": 0.0,
+   "b4 host sync cudaEventSynchronize (attn_q)": 0.0,
+   "b4 host sync cudaDeviceSynchronize (moe)": 0.0,
+   "b3 allocator/meminfo (cudaEventCreateWithFlags)": 0.0,
+   "b3 allocator/meminfo (cudaEventDestroy)": 0.0,
+   "b2 acquisition/launch decision (res_wait)": 0.0
+  }
+ },
+ "critical_path": {
+  "total": 66.888,
+  "groups": {
+   "kernels on the path": 58.868,
+   "copies on the path (no kernel on the path's device)": 1.51,
+   "host on the path": 3.615,
+   "cross-device hop latency": 0.126,
+   "launch / back-to-back latency": 2.77
+  },
+  "by_cause": {
+   "K: dev0 expert pass": 10.301,
+   "K: dev1 expert pass": 10.264,
+   "K: dev1 owner attention/indexer": 6.995,
+   "K: dev0 owner attention/indexer": 6.227,
+   "K: dev1 head/sampling/drafter": 4.24,
+   "K: dev0 owner attention dense": 3.352,
+   "K: dev1 owner attention dense": 3.185,
+   "K: dev1 owner router/shared/staging": 1.747,
+   "K: dev0 owner router/shared/staging": 1.724,
+   "K: dev1 flag wait (res_launch)": 1.362,
+   "K: dev0 flag wait (res_launch)": 1.342,
+   "K: dev0 head/sampling/drafter": 1.338,
+   "K: dev1 flag wait (attn)": 1.321,
+   "K: dev0 flag wait (attn)": 1.277,
+   "K: dev0 residual/hc/engram": 1.135,
+   "K: dev1 residual/hc/engram": 0.93,
+   "K: dev1 SM push wire (attn)": 0.591,
+   "K: dev0 SM push wire (attn)": 0.565,
+   "K: dev1 flag wait (tail)": 0.3,
+   "K: dev1 SM push wire (tail)": 0.162,
+   "K: dev1 peer TP-dense half": 0.143,
+   "K: dev0 embed (pre)": 0.1,
+   "K: dev0 flag wait (expand)": 0.088,
+   "K: dev0 peer TP-dense half": 0.063,
+   "K: dev0 SM push wire (expand)": 0.042,
+   "K: dev1 SM push wire (moe_entry)": 0.016,
+   "K: dev0 SM push wire (moe_entry)": 0.016,
+   "K: dev0 flag wait (pre)": 0.014,
+   "K: dev1 peer router/shared/staging": 0.01,
+   "K: dev1 res_launch misc": 0.006,
+   "K: dev1 flag wait (expand)": 0.003,
+   "K: dev0 res_launch misc": 0.003,
+   "K: dev1 SM push wire (expand)": 0.002,
+   "K: dev0 SM push wire (pre)": 0.001,
+   "K: dev1 res_acquire misc": 0.001,
+   "K: dev0 res_acquire misc": 0.001,
+   "C: P2P expert fetch": 0.655,
+   "C: H2D expert fetch": 0.226,
+   "C: D2D copy": 0.154,
+   "C: small H2D": 0.142,
+   "C: D2H": 0.106,
+   "C: TP-dense wire": 0.099,
+   "C: collect wire": 0.044,
+   "C: peer wire (tail)": 0.033,
+   "C: route read-back D2H": 0.023,
+   "C: memset": 0.021,
+   "C: peer wire (expand)": 0.005,
+   "C: route/x staging wire": 0.002,
+   "H: b2 acquisition/launch decision (res_acquire)": 1.287,
+   "H: b5 step tail / drafter host": 0.747,
+   "H: b3 allocator/meminfo (cudaMemGetInfo)": 0.602,
+   "H: c host issue (between ranges)": 0.182,
+   "H: c host issue (attn)": 0.159,
+   "H: b3 allocator/meminfo (cudaFree)": 0.131,
+   "H: sync wake-up (other sync)": 0.117,
+   "H: b4 host sync cudaMemcpy (no range)": 0.095,
+   "H: c host issue (moe entry)": 0.082,
+   "H: b4 host sync cudaEventSynchronize (no range)": 0.08,
+   "H: sync wake-up (route read-back)": 0.052,
+   "H: b3 allocator/meminfo (cudaMalloc)": 0.044,
+   "H: b4 host sync cudaEventSynchronize (attn_q)": 0.013,
+   "H: b2 acquisition/launch decision (res_launch)": 0.012,
+   "H: b2 acquisition/launch decision (res_wait)": 0.008,
+   "H: b1 route read-back wait": 0.002,
+   "H: b3 allocator/meminfo (cudaEventQuery)": 0.0,
+   "H: b4 host sync cudaDeviceSynchronize (moe)": 0.0,
+   "H: b3 allocator/meminfo (cudaEventCreateWithFlags)": 0.0,
+   "H: b3 allocator/meminfo (cudaEventDestroy)": 0.0,
+   "H: b2 acquisition/launch decision (res_finish)": 0.0,
+   "A: hop: TP-dense wire start after its producer": 0.035,
+   "A: hop: P2P expert fetch start after its producer": 0.025,
+   "A: hop: peer wire (tail) start after its producer": 0.018,
+   "A: hop: consumer start after P2P expert fetch": 0.013,
+   "A: hop: consumer start after peer wire (tail)": 0.012,
+   "A: hop: consumer start after TP-dense wire": 0.011,
+   "A: hop: collect wire start after its producer": 0.005,
+   "A: hop: consumer start after collect wire": 0.002,
+   "A: hop: route/x staging wire start after its producer": 0.001,
+   "A: hop: peer wire (expand) start after its producer": 0.001,
+   "A: hop: consumer start after peer wire (expand)": 0.001,
+   "A: hop: consumer start after route/x staging wire": 0.0,
+   "L: back-to-back gap on the same device": 2.55,
+   "L: launch-to-start latency": 0.219
+  },
+  "by_phase": {
+   "owner attn": {
+    "K": 23.5,
+    "C": 0.284,
+    "H": 0.0,
+    "A": 0.028,
+    "L": 1.415
+   },
+   "owner res_launch": {
+    "K": 22.312,
+    "C": 0.0,
+    "H": 0.0,
+    "A": 0.004,
+    "L": 0.177
+   },
+   "tail": {
+    "K": 6.028,
+    "C": 0.683,
+    "H": 0.759,
+    "A": 0.051,
+    "L": 0.487
+   },
+   "owner moe_entry": {
+    "K": 3.503,
+    "C": 0.025,
+    "H": 0.0,
+    "A": 0.001,
+    "L": 0.478
+   },
+   "owner expand": {
+    "K": 2.146,
+    "C": 0.108,
+    "H": 0.0,
+    "A": 0.001,
+    "L": 0.131
+   },
+   "res_acquire": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 1.894,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "peer res_launch": {
+    "K": 0.639,
+    "C": 0.096,
+    "H": 0.0,
+    "A": 0.009,
+    "L": 0.005
+   },
+   "owner res_acquire": {
+    "K": 0.255,
+    "C": 0.161,
+    "H": 0.0,
+    "A": 0.001,
+    "L": 0.029
+   },
+   "peer attn": {
+    "K": 0.219,
+    "C": 0.115,
+    "H": 0.0,
+    "A": 0.029,
+    "L": 0.008
+   },
+   "expand": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.33,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "attn": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.323,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "pre": {
+    "K": 0.115,
+    "C": 0.001,
+    "H": 0.139,
+    "A": 0.0,
+    "L": 0.011
+   },
+   "moe_entry": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.094,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "peer expand": {
+    "K": 0.055,
+    "C": 0.016,
+    "H": 0.0,
+    "A": 0.001,
+    "L": 0.009
+   },
+   "owner res_finish": {
+    "K": 0.065,
+    "C": 0.0,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.013
+   },
+   "res_wait": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.062,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "peer res_acquire": {
+    "K": 0.009,
+    "C": 0.016,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.004
+   },
+   "owner tail": {
+    "K": 0.012,
+    "C": 0.005,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.001
+   },
+   "res_launch": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.012,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "peer moe_entry": {
+    "K": 0.01,
+    "C": 0.0,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.001
+   },
+   "peer res_finish": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.0
+   },
+   "res_finish": {
+    "K": 0.0,
+    "C": 0.0,
+    "H": 0.0,
+    "A": 0.0,
+    "L": 0.0
+   }
+  },
+  "hop_counts_per_step": {
+   "hop: consumer start after TP-dense wire": 4.3,
+   "hop: TP-dense wire start after its producer": 4.3,
+   "hop: P2P expert fetch start after its producer": 4.0,
+   "hop: consumer start after P2P expert fetch": 3.7,
+   "hop: consumer start after peer wire (tail)": 2.5,
+   "hop: peer wire (tail) start after its producer": 2.2,
+   "hop: consumer start after collect wire": 0.7,
+   "hop: collect wire start after its producer": 0.7,
+   "hop: route/x staging wire start after its producer": 0.2,
+   "hop: consumer start after peer wire (expand)": 0.1,
+   "hop: peer wire (expand) start after its producer": 0.1,
+   "hop: consumer start after route/x staging wire": 0.1
+  },
+  "kernels_by_phase_name": {
+   "owner res_launch | project": 18.1683,
+   "owner attn | mx_project": 5.1841,
+   "owner attn | score_mma_keys": 3.4647,
+   "owner res_launch | hop_poll_kernel": 2.6979,
+   "owner attn | hop_poll_kernel": 2.5886,
+   "owner attn | fast_qk_g": 2.5491,
+   "tail | mx_project": 2.1014,
+   "owner attn | fast_pv_g": 1.6831,
+   "owner expand | expand_prepare": 1.6207,
+   "owner moe_entry | stable_dot": 1.4751,
+   "owner moe_entry | mx_project": 1.1826,
+   "owner attn | hop_push_kernel": 1.1011,
+   "owner attn | fast_keys_g": 1.0895,
+   "tail | project": 0.8836,
+   "tail | attend": 0.817,
+   "owner res_launch | prepare_down": 0.7898,
+   "owner attn | sample_threshold": 0.7804,
+   "owner attn | finish_compact_top": 0.6134,
+   "owner attn | stable_dot": 0.61,
+   "peer res_launch | project": 0.5793,
+   "owner attn | normalize_rows": 0.5401,
+   "tail | markov_parts": 0.5354,
+   "owner attn | transform_heads": 0.531,
+   "owner moe_entry | route_topk_kernel": 0.4647,
+   "owner attn | mx_sum": 0.4547,
+   "owner attn | DeviceTopKKernel": 0.342,
+   "owner res_launch | rotate_output": 0.3199,
+   "tail | hop_poll_kernel": 0.2999,
+   "owner attn | prepare": 0.283,
+   "owner attn | fast_softmax_g": 0.2699,
+   "owner attn | chronological_ids": 0.2655,
+   "owner attn | merge_thresholds": 0.2547,
+   "tail | normalize_rows": 0.2545,
+   "owner res_acquire | build_decode_descriptors_fast": 0.2524,
+   "owner moe_entry | mx_sum": 0.2151,
+   "owner expand | mx_project": 0.1992,
+   "owner res_launch | rotate_input": 0.1829,
+   "owner attn | collect_above_threshold": 0.1749,
+   "tail | prepare": 0.1634,
+   "tail | hop_push_kernel": 0.1618,
+   "tail | mx_sum": 0.1548,
+   "tail | transform_heads": 0.1515,
+   "tail | stable_dot": 0.1428,
+   "peer attn | mx_project": 0.1366,
+   "owner attn | hop_interleave_split": 0.1128,
+   "owner attn | index_ids": 0.1087,
+   "tail | finish_parts": 0.0969,
+   "owner attn | materialize_rescue_ranks": 0.0964,
+   "owner attn | DeviceTopKHistogramKernel": 0.0956,
+   "owner expand | hop_poll_kernel": 0.0916,
+   "tail | gather_embed": 0.0907,
+   "owner attn | select_tile": 0.0757,
+   "owner res_launch | scatter_peer": 0.0741,
+   "owner moe_entry | shared_swiglu": 0.0716,
+   "owner res_launch | build_decode_descriptors_fast": 0.071,
+   "owner attn | pool_pair_rows": 0.0685,
+   "owner res_finish | finish": 0.0651,
+   "owner moe_entry | prepare": 0.062,
+   "owner expand | apply": 0.0545,
+   "owner expand | stable_dot": 0.0506,
+   "owner attn | hop_signal_kernel": 0.0503,
+   "owner expand | hop_push_kernel": 0.0441,
+   "pre | project": 0.0416,
+   "owner attn | window_rows": 0.0346,
+   "owner moe_entry | hop_signal_kernel": 0.0314,
+   "tail | confidence": 0.0292,
+   "tail | hop_interleave_split": 0.0289,
+   "peer res_launch | prepare_down": 0.0286,
+   "owner expand | prepare": 0.0273,
+   "owner attn | DeviceTopKLastFilterKernel": 0.0253,
+   "owner attn | pack_compressor": 0.0239,
+   "peer expand | mx_project": 0.0228,
+   "owner attn | rank_blocks": 0.0214,
+   "tail | score_parts": 0.0199,
+   "tail | expand": 0.018,
+   "tail | interleave": 0.0162,
+   "tail | rotate_output": 0.0155,
+   "tail | prepare_down": 0.0152,
+   "peer attn | score_mma_keys": 0.0152,
+   "peer expand | stable_dot": 0.0138,
+   "pre | hop_poll_kernel": 0.0138,
+   "peer res_launch | rotate_output": 0.0137,
+   "tail | store": 0.0114,
+   "owner tail | project": 0.0112,
+   "peer expand | prepare": 0.0108,
+   "pre | score_mma_keys": 0.01,
+   "owner expand | expand": 0.0097,
+   "owner expand | attend": 0.0094,
+   "pre | mx_project": 0.0092,
+   "peer attn | hop_poll_kernel": 0.0091,
+   "owner expand | mx_sum": 0.0091,
+   "pre | stable_dot": 0.0089,
+   "tail | rotate_input": 0.0088,
+   "peer attn | fast_qk_g": 0.0088,
+   "peer res_acquire | build_decode_descriptors_fast": 0.0086,
+   "owner res_launch | fetch_split_view": 0.0084,
+   "peer attn | mx_sum": 0.0073,
+   "peer res_launch | hop_poll_kernel": 0.0067,
+   "owner expand | mix_update": 0.0064,
+   "owner expand | markov_parts": 0.0062,
+   "peer expand | expand_prepare": 0.0059,
+   "peer res_launch | rotate_input": 0.0054,
+   "owner attn | interleave": 0.0053,
+   "peer attn | fast_pv_g": 0.0052,
+   "peer moe_entry | stable_dot": 0.0049,
+   "tail | finish": 0.0049,
+   "tail | write_descriptors": 0.0047,
+   "peer attn | sample_threshold": 0.0045,
+   "peer res_launch | build_decode_descriptors_fast": 0.0044,
+   "pre | prepare": 0.0041,
+   "peer attn | prepare": 0.0041,
+   "pre | gather_embed": 0.004,
+   "owner expand | hop_interleave_split": 0.0039,
+   "peer attn | hop_push_kernel": 0.0038,
+   "peer attn | finish_compact_top": 0.0037,
+   "peer attn | fast_keys_g": 0.0036,
+   "peer attn | DeviceTopKKernel": 0.0036,
+   "owner expand | capture_features": 0.0035,
+   "owner expand | normalize_rows": 0.0029,
+   "peer moe_entry | mx_project": 0.0027,
+   "pre | fast_qk_g": 0.0027,
+   "pre | expand_prepare": 0.0024,
+   "owner res_acquire | fetch_split_view": 0.0021,
+   "peer attn | chronological_ids": 0.0019,
+   "pre | sample_threshold": 0.0019,
+   "peer attn | normalize_rows": 0.0019,
+   "owner attn | rank_positions": 0.0018,
+   "peer attn | transform_heads": 0.0018,
+   "owner expand | unpack": 0.0018,
+   "owner expand | transform_heads": 0.0017,
+   "pre | prepare_down": 0.0017,
+   "peer moe_entry | route_topk_kernel": 0.0016,
+   "pre | fast_pv_g": 0.0016,
+   "peer attn | stable_dot": 0.0016,
+   "pre | mx_sum": 0.0015,
+   "tail | shared_swiglu": 0.0014,
+   "pre | finish_compact_top": 0.0014,
+   "peer expand | mx_sum": 0.0013,
+   "pre | hop_push_kernel": 0.0013,
+   "pre | fast_keys_g": 0.0012,
+   "pre | normalize_rows": 0.0012,
+   "owner expand | finish_parts": 0.0011,
+   "owner expand | gather_embed": 0.0011,
+   "pre | merge_thresholds": 0.001,
+   "peer attn | collect_above_threshold": 0.001,
+   "peer attn | DeviceTopKHistogramKernel": 0.001,
+   "peer attn | merge_thresholds": 0.0009,
+   "pre | transform_heads": 0.0009,
+   "peer attn | fast_softmax_g": 0.0009,
+   "pre | rotate_output": 0.0006,
+   "peer moe_entry | mx_sum": 0.0006,
+   "peer attn | index_ids": 0.0005,
+   "pre | route_topk_kernel": 0.0005,
+   "pre | build_decode_descriptors_fast": 0.0005,
+   "peer attn | materialize_rescue_ranks": 0.0004,
+   "peer attn | select_tile": 0.0004,
+   "pre | pool_pair_rows": 0.0004,
+   "pre | chronological_ids": 0.0004,
+   "pre | collect_above_threshold": 0.0004,
+   "peer attn | hop_interleave_split": 0.0004,
+   "pre | rotate_input": 0.0004,
+   "peer res_launch | fetch_split_view": 0.0004,
+   "owner res_acquire | slot_table_set": 0.0004,
+   "owner expand | interleave": 0.0003,
+   "owner expand | confidence": 0.0003,
+   "pre | index_ids": 0.0003,
+   "pre | materialize_rescue_ranks": 0.0003,
+   "pre | fast_softmax_g": 0.0003,
+   "peer res_acquire | fetch_split_view": 0.0003,
+   "peer attn | DeviceTopKLastFilterKernel": 0.0003,
+   "peer res_launch | scatter_peer": 0.0002,
+   "peer attn | rank_blocks": 0.0002,
+   "peer res_finish | finish": 0.0002,
+   "owner expand | score_parts": 0.0002,
+   "tail | slot_table_set": 0.0002,
+   "peer attn | hop_signal_kernel": 0.0002,
+   "pre | select_tile": 0.0002,
+   "pre | hop_interleave_split": 0.0002,
+   "owner tail | rotate_output": 0.0002,
+   "owner tail | prepare_down": 0.0002,
+   "pre | scatter_peer": 0.0002,
+   "peer moe_entry | shared_swiglu": 0.0002,
+   "peer attn | window_rows": 0.0001,
+   "pre | finish": 0.0001,
+   "peer moe_entry | prepare": 0.0001,
+   "pre | hop_signal_kernel": 0.0001,
+   "owner expand | store": 0.0001,
+   "pre | pack_compressor": 0.0001,
+   "owner tail | rotate_input": 0.0001,
+   "pre | shared_swiglu": 0.0001,
+   "peer moe_entry | hop_signal_kernel": 0.0001,
+   "peer attn | pack_compressor": 0.0001,
+   "owner tail | write_descriptors": 0.0001,
+   "owner tail | finish": 0.0001,
+   "pre | window_rows": 0.0,
+   "peer res_acquire | slot_table_set": 0.0,
+   "pre | expand": 0.0,
+   "pre | fetch_split_view": 0.0,
+   "peer attn | rank_positions": 0.0,
+   "owner tail | slot_table_set": 0.0
+  },
+  "segment_then_waiter": {
+   "dev0 expert pass -> expert pass": 10.1028,
+   "dev1 expert pass -> expert pass": 10.0624,
+   "dev1 owner attention/indexer -> owner attention/indexer": 5.4922,
+   "dev0 owner attention/indexer -> owner attention/indexer": 4.853,
+   "dev1 head/sampling/drafter -> head/sampling/drafter": 3.7928,
+   "dev0 owner attention dense -> owner attention dense": 3.1489,
+   "dev1 owner attention dense -> owner attention dense": 2.9851,
+   "dev1 owner router/shared/staging -> owner router/shared/staging": 1.4906,
+   "dev0 owner router/shared/staging -> owner router/shared/staging": 1.477,
+   "dev1 flag wait (res_launch) -> expert pass": 1.3622,
+   "dev0 flag wait (res_launch) -> expert pass": 1.3424,
+   "dev0 head/sampling/drafter -> head/sampling/drafter": 1.3253,
+   "dev1 flag wait (attn) -> owner attention/indexer": 1.3117,
+   "dev0 flag wait (attn) -> owner attention/indexer": 1.277,
+   "dev1 owner attention/indexer -> small H2D": 1.0294,
+   "dev0 owner attention/indexer -> small H2D": 0.9489,
+   "dev1 SM push wire (attn) -> owner attention dense": 0.5866,
+   "dev0 SM push wire (attn) -> owner attention dense": 0.5648,
+   "dev1 residual/hc/engram -> owner router/shared/staging": 0.5313,
+   "dev0 residual/hc/engram -> owner router/shared/staging": 0.5144,
+   "P2P expert fetch -> head/sampling/drafter": 0.3651,
+   "dev0 residual/hc/engram -> residual/hc/engram": 0.3071,
+   "dev1 flag wait (tail) -> head/sampling/drafter": 0.2999,
+   "dev0 residual/hc/engram -> owner attention dense": 0.2848,
+   "dev1 residual/hc/engram -> owner attention dense": 0.2636,
+   "dev1 owner router/shared/staging -> route read-back D2H": 0.2375,
+   "dev0 owner router/shared/staging -> route read-back D2H": 0.2271,
+   "H2D expert fetch -> small H2D": 0.2076,
+   "dev0 owner attention/indexer -> owner attention dense": 0.1997,
+   "dev1 head/sampling/drafter -> small H2D": 0.1806,
+   "dev1 owner attention/indexer -> SM push wire (attn)": 0.1692,
+   "dev0 owner attention/indexer -> SM push wire (attn)": 0.1637,
+   "dev1 SM push wire (tail) -> head/sampling/drafter": 0.1618,
+   "dev1 owner attention/indexer -> owner attention dense": 0.1608,
+   "dev0 expert pass -> flag wait (res_launch)": 0.1348,
+   "dev1 peer TP-dense half -> peer TP-dense half": 0.1303,
+   "dev0 owner attention dense -> owner attention/indexer": 0.1194,
+   "dev1 expert pass -> flag wait (res_launch)": 0.1158,
+   "dev1 owner attention dense -> owner attention/indexer": 0.1135,
+   "dev1 residual/hc/engram -> residual/hc/engram": 0.1081,
+   "small H2D -> owner attention/indexer": 0.1039,
+   "dev1 head/sampling/drafter -> SM push wire (tail)": 0.1019,
+   "P2P expert fetch -> P2P expert fetch": 0.0972,
+   "dev0 flag wait (expand) -> residual/hc/engram": 0.0881,
+   "dev0 embed (pre) -> embed (pre)": 0.0881,
+   "dev1 owner attention/indexer -> D2D copy": 0.0814,
+   "P2P expert fetch -> owner attention dense": 0.0733,
+   "dev1 head/sampling/drafter -> D2D copy": 0.0729,
+   "D2D copy -> D2D copy": 0.0643,
+   "P2P expert fetch -> legacy-sync res_launch misc": 0.0611,
+   "dev0 peer TP-dense half -> peer TP-dense half": 0.0605,
+   "dev1 owner attention dense -> flag wait (attn)": 0.0582,
+   "TP-dense wire -> peer TP-dense half": 0.0577,
+   "dev0 owner attention dense -> flag wait (attn)": 0.0562,
+   "P2P expert fetch -> expert pass": 0.0524,
+   "dev1 expert pass -> res_launch misc": 0.0464,
+   "collect wire -> expert pass": 0.0438,
+   "dev0 SM push wire (expand) -> residual/hc/engram": 0.0422,
+   "TP-dense wire -> owner attention dense": 0.0412,
+   "dev0 owner attention/indexer -> D2D copy": 0.041,
+   "dev1 owner attention/indexer -> memset": 0.0407,
+   "dev1 head/sampling/drafter -> D2H": 0.039,
+   "dev1 head/sampling/drafter -> flag wait (tail)": 0.0332,
+   "peer wire (tail) -> head/sampling/drafter": 0.0331,
+   "dev0 expert pass -> residual/hc/engram": 0.0326,
+   "dev1 expert pass -> residual/hc/engram": 0.0311,
+   "D2D copy -> owner attention dense": 0.031,
+   "dev1 owner attention dense -> SM push wire (attn)": 0.0266,
+   "D2D copy -> head/sampling/drafter": 0.026,
+   "dev0 owner attention dense -> SM push wire (attn)": 0.0254,
+   "dev0 expert pass -> res_launch misc": 0.0229,
+   "memset -> owner attention/indexer": 0.0206,
+   "dev0 owner router/shared/staging -> expert pass": 0.0199,
+   "dev1 head/sampling/drafter -> legacy-sync peer wire (tail)": 0.0193,
+   "dev1 owner router/shared/staging -> expert pass": 0.0189,
+   "dev1 owner attention/indexer -> residual/hc/engram": 0.0173,
+   "dev0 owner attention/indexer -> residual/hc/engram": 0.0165,
+   "dev0 SM push wire (moe_entry) -> owner router/shared/staging": 0.0157,
+   "dev1 SM push wire (moe_entry) -> owner router/shared/staging": 0.0157,
+   "route read-back D2H -> SM push wire (moe_entry)": 0.0139,
+   "dev0 flag wait (pre) -> embed (pre)": 0.0138,
+   "dev0 head/sampling/drafter -> legacy-sync P2P expert fetch": 0.0126,
+   "dev1 residual/hc/engram -> legacy-sync residual/hc/engram": 0.0119,
+   "dev0 residual/hc/engram -> legacy-sync residual/hc/engram": 0.0112,
+   "small H2D -> head/sampling/drafter": 0.01,
+   "small H2D -> small H2D": 0.0097,
+   "small H2D -> D2D copy": 0.0092,
+   "dev1 flag wait (attn) -> peer TP-dense half": 0.0091,
+   "dev1 peer router/shared/staging -> peer router/shared/staging": 0.0085,
+   "H2D expert fetch -> H2D expert fetch": 0.0077,
+   "small H2D -> residual/hc/engram": 0.0067,
+   "dev1 peer TP-dense half -> small H2D": 0.0065,
+   "dev0 residual/hc/engram -> small H2D": 0.0063,
+   "dev0 embed (pre) -> small H2D": 0.0063,
+   "dev1 res_launch misc -> expert pass": 0.0059,
+   "P2P expert fetch -> residual/hc/engram": 0.0056,
+   "H2D expert fetch -> legacy-sync res_launch misc": 0.0056,
+   "H2D expert fetch -> legacy-sync expert pass": 0.0051,
+   "peer wire (expand) -> residual/hc/engram": 0.0047,
+   "dev1 owner attention/indexer -> legacy-sync TP-dense wire": 0.0045,
+   "dev0 owner attention/indexer -> legacy-sync TP-dense wire": 0.0042,
+   "dev1 SM push wire (attn) -> peer TP-dense half": 0.004,
+   "dev0 embed (pre) -> owner attention dense": 0.0038,
+   "dev1 residual/hc/engram -> peer router/shared/staging": 0.0036,
+   "dev0 residual/hc/engram -> flag wait (expand)": 0.0035,
+   "dev1 flag wait (expand) -> residual/hc/engram": 0.0035,
+   "D2D copy -> small H2D": 0.0033,
+   "dev0 residual/hc/engram -> D2H": 0.0032,
+   "dev0 expert pass -> legacy-sync P2P expert fetch": 0.0029,
+   "dev0 res_launch misc -> expert pass": 0.0028,
+   "dev1 residual/hc/engram -> legacy-sync owner attention/indexer": 0.0027,
+   "dev1 residual/hc/engram -> peer TP-dense half": 0.0022,
+   "dev1 expert pass -> legacy-sync P2P expert fetch": 0.0022,
+   "dev1 residual/hc/engram -> small H2D": 0.0021,
+   "dev1 expert pass -> collect wire": 0.002,
+   "route/x staging wire -> expert pass": 0.0019,
+   "dev0 expert pass -> collect wire": 0.0019,
+   "dev1 SM push wire (expand) -> residual/hc/engram": 0.0019,
+   "dev0 residual/hc/engram -> SM push wire (expand)": 0.0017,
+   "dev1 peer router/shared/staging -> route read-back D2H": 0.0016,
+   "dev1 expert pass -> head/sampling/drafter": 0.0016,
+   "dev0 peer TP-dense half -> legacy-sync TP-dense wire": 0.0016,
+   "dev0 expert pass -> legacy-sync collect wire": 0.0016,
+   "dev1 peer TP-dense half -> legacy-sync TP-dense wire": 0.0015,
+   "dev1 expert pass -> legacy-sync collect wire": 0.0015,
+   "dev0 residual/hc/engram -> legacy-sync owner attention/indexer": 0.0014,
+   "dev0 expert pass -> P2P expert fetch": 0.0014,
+   "dev1 peer TP-dense half -> SM push wire (attn)": 0.0014,
+   "dev0 SM push wire (pre) -> embed (pre)": 0.0014,
+   "dev1 res_acquire misc -> expert pass": 0.0013,
+   "dev0 peer TP-dense half -> legacy-sync P2P expert fetch": 0.0013,
+   "dev1 peer TP-dense half -> legacy-sync P2P expert fetch": 0.0012,
+   "dev1 owner attention dense -> legacy-sync TP-dense wire": 0.0012,
+   "dev1 residual/hc/engram -> SM push wire (expand)": 0.0012,
+   "dev0 owner attention dense -> legacy-sync TP-dense wire": 0.0012,
+   "dev1 residual/hc/engram -> legacy-sync owner attention dense": 0.0011,
+   "dev0 res_acquire misc -> expert pass": 0.001,
+   "dev0 residual/hc/engram -> legacy-sync owner attention dense": 0.0009,
+   "dev1 residual/hc/engram -> D2D copy": 0.0008,
+   "small H2D -> embed (pre)": 0.0008,
+   "dev1 peer TP-dense half -> D2D copy": 0.0007,
+   "dev0 owner attention dense -> residual/hc/engram": 0.0007,
+   "dev1 owner attention dense -> residual/hc/engram": 0.0007,
+   "dev0 embed (pre) -> flag wait (pre)": 0.0007,
+   "dev0 embed (pre) -> SM push wire (pre)": 0.0006,
+   "dev0 embed (pre) -> D2H": 0.0005,
+   "dev1 expert pass -> P2P expert fetch": 0.0005,
+   "dev1 residual/hc/engram -> D2H": 0.0005,
+   "dev1 peer TP-dense half -> memset": 0.0004,
+   "dev1 peer TP-dense half -> flag wait (attn)": 0.0004,
+   "dev0 owner attention/indexer -> memset": 0.0004,
+   "dev1 residual/hc/engram -> flag wait (expand)": 0.0004,
+   "small H2D -> peer TP-dense half": 0.0004,
+   "dev1 residual/hc/engram -> legacy-sync peer wire (expand)": 0.0003,
+   "D2D copy -> residual/hc/engram": 0.0003,
+   "dev0 residual/hc/engram -> legacy-sync owner router/shared/staging": 0.0003,
+   "dev0 head/sampling/drafter -> legacy-sync peer wire (tail)": 0.0003,
+   "D2H -> head/sampling/drafter": 0.0003,
+   "dev0 embed (pre) -> D2D copy": 0.0002,
+   "dev1 head/sampling/drafter -> H2D expert fetch": 0.0002,
+   "memset -> peer TP-dense half": 0.0002,
+   "route/x staging wire -> legacy-sync owner router/shared/staging": 0.0002,
+   "dev1 expert pass -> res_acquire misc": 0.0002,
+   "D2D copy -> peer TP-dense half": 0.0002,
+   "route read-back D2H -> owner router/shared/staging": 0.0002,
+   "dev0 expert pass -> res_acquire misc": 0.0001,
+   "dev0 residual/hc/engram -> legacy-sync P2P expert fetch": 0.0001,
+   "dev1 peer TP-dense half -> residual/hc/engram": 0.0001,
+   "dev1 peer router/shared/staging -> expert pass": 0.0001,
+   "dev1 SM push wire (moe_entry) -> peer router/shared/staging": 0.0001,
+   "D2D copy -> embed (pre)": 0.0001,
+   "dev1 residual/hc/engram -> legacy-sync P2P expert fetch": 0.0001,
+   "dev0 residual/hc/engram -> legacy-sync peer wire (expand)": 0.0001,
+   "route read-back D2H -> legacy-sync route/x staging wire": 0.0001,
+   "dev1 head/sampling/drafter -> residual/hc/engram": 0.0001,
+   "route/x staging wire -> route/x staging wire": 0.0001,
+   "D2H -> SM push wire (pre)": 0.0,
+   "dev0 expert pass -> legacy-sync H2D expert fetch": 0.0
+  }
+ },
+ "moe_entry": {
+  "shared expert end": {
+   "mean_us": 88.3,
+   "p50_us": 81.4,
+   "ms_per_step": 0.118
+  },
+  "staging copies end": {
+   "mean_us": 46.1,
+   "p50_us": 42.8,
+   "ms_per_step": 0.061
+  },
+  "owner build launched (API end)": {
+   "mean_us": 82.7,
+   "p50_us": 34.8,
+   "ms_per_step": 0.11
+  },
+  "peer build launched (API end)": {
+   "mean_us": 131.9,
+   "p50_us": 115.0,
+   "ms_per_step": 0.176
+  },
+  "owner build start": {
+   "mean_us": 117.2,
+   "p50_us": 85.7,
+   "ms_per_step": 0.156
+  },
+  "peer build start": {
+   "mean_us": 135.0,
+   "p50_us": 117.4,
+   "ms_per_step": 0.18
+  },
+  "owner start gain if staged early": {
+   "mean_us": 0.6,
+   "p50_us": 0.0,
+   "ms_per_step": 0.001
+  },
+  "peer start gain if staged early": {
+   "mean_us": 0.6,
+   "p50_us": 0.0,
+   "ms_per_step": 0.001
+  },
+  "peer pass end - owner pass end": {
+   "mean_us": 16.0,
+   "p50_us": 19.7,
+   "ms_per_step": 0.021
+  },
+  "owner_waits_for_later_peer_ms": 0.069,
+  "owner_later_ms": 0.048
+ },
+ "validation_legacy_lag_us": [
+  1.18,
+  16.7,
+  34.08
+ ],
+ "validation": {
+  "families": {
+   "step_ms": 66.20487408695652,
+   "both": 52.82673094565217,
+   "dev0_alone": 3.773631913043478,
+   "dev1_alone": 6.141314163043478,
+   "neither": 3.463197065217391,
+   "dev0_idle": 9.60451122826087,
+   "dev1_idle": 7.23682897826087
+  },
+  "res_wait_ms": 34.47882618478261,
+  "owner_idle_in_res_wait": 1.974183793478261,
+  "owner_idle_in_res_wait_split": {
+   "c back-to-back gap after a same-device op": 1.415,
+   "a P2P expert fetch": 0.133,
+   "d small H2D": 0.096,
+   "a other GPU: peer TP-dense half": 0.076,
+   "a other GPU: expert pass": 0.053,
+   "d D2D copy": 0.048,
+   "a TP-dense wire (in flight)": 0.04,
+   "a hop latency (cross-device signal)": 0.039,
+   "a collect wire (in flight)": 0.034,
+   "d route read-back D2H": 0.022,
+   "d memset": 0.008,
+   "b1 route read-back wait": 0.008,
+   "d H2D expert fetch": 0.002,
+   "a other GPU: res_launch misc": 0.0,
+   "b2 acquisition/launch decision (res_wait)": 0.0,
+   "d D2H": 0.0
+  }
+ },
+ "ledger_idle_check": {
+  "0": {
+   "ledger": 9.785,
+   "window_minus_busy": 9.785
+  },
+  "1": {
+   "ledger": 7.293,
+   "window_minus_busy": 7.293
+  }
+ }
+}
