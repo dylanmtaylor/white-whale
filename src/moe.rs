@@ -11018,6 +11018,117 @@ mod tests {
         split.0.slots.clear();
     }
 
+    /// `DS4_ROUTE_TOPK_V2`: the register-state `route_topk_kernel` overload
+    /// against the baseline `route_topk_kernel`, bit for bit on the packed
+    /// (expert, weight) pairs and on the `remote` copy, at 1 / 6 / 8 / 36 / 48
+    /// / 128 / 1,000 tokens, over continuous logits, coarsely quantized logits
+    /// and biases (exact ties inside a lane and across lanes), all-equal
+    /// scores, and rows with +-inf and NaN logits. Model-free, one GPU. Run:
+    /// DS4_TEST_DEVICE=0 cargo test --release --locked cuda_route_topk_v2_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_route_topk_v2_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_route_topk_v2_force(v: i32);
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+        }
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { ds_route_topk_v2_force(-1) }
+            }
+        }
+        let _restore = Restore;
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        let dev: i32 = std::env::var("DS4_TEST_DEVICE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        cuda(unsafe { cudaSetDevice(dev) })?;
+        let mut state = 0xbb67_ae85_84ca_a73bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let max_batch = 1000usize;
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let result = (|| -> Result<()> {
+            let mut alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                owned.push(p);
+                Ok(p)
+            };
+            let logits = alloc(max_batch * EXPERTS * 4)? as *mut f32;
+            let bias = alloc(EXPERTS * 4)? as *mut f32;
+            let out = alloc(max_batch * TOP_K * 2 * 4)? as *mut f32;
+            let remote = alloc(max_batch * TOP_K * 2 * 4)? as *mut f32;
+            let mut compared = 0usize;
+            for regime in 0..4 {
+                let mut l = vec![0f32; max_batch * EXPERTS];
+                let mut b = vec![0f32; EXPERTS];
+                for (i, v) in l.iter_mut().enumerate() {
+                    let r = next();
+                    *v = match regime {
+                        0 => ((r % 200_001) as f32 / 100_000. - 1.) * 6.,
+                        1 => ((r % 33) as f32 - 16.) * 0.25,
+                        2 => 0.5,
+                        _ => match r % 64 {
+                            0 => f32::INFINITY,
+                            1 => f32::NEG_INFINITY,
+                            2 => f32::NAN,
+                            _ => ((r % 17) as f32 - 8.) * 0.5 + (i % 3) as f32 * 0.125,
+                        },
+                    };
+                }
+                for v in b.iter_mut() {
+                    let r = next();
+                    *v = match regime {
+                        0 => ((r % 2001) as f32 / 1000. - 1.) * 0.1,
+                        1 | 3 => ((r % 5) as f32 - 2.) * 0.25,
+                        _ => 0.,
+                    };
+                }
+                cuda(unsafe { cudaMemcpy(logits.cast(), l.as_ptr().cast(), l.len() * 4, H2D) })?;
+                cuda(unsafe { cudaMemcpy(bias.cast(), b.as_ptr().cast(), b.len() * 4, H2D) })?;
+                for batch in [1usize, 6, 8, 36, 48, 128, 1000] {
+                    let run = |v2: i32| -> Result<(Vec<u32>, Vec<u32>)> {
+                        unsafe { ds_route_topk_v2_force(v2) };
+                        let n = batch * TOP_K * 2;
+                        let poison = vec![0x7fc0_dead_u32; n];
+                        cuda(unsafe { cudaMemcpy(out.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
+                        cuda(unsafe { cudaMemcpy(remote.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
+                        cuda(unsafe {
+                            ds_moe_route_topk_to(logits, bias, batch as i32, EXPERTS as i32, TOP_K as i32, out, remote)
+                        })?;
+                        let mut o = vec![0u32; n];
+                        let mut r = vec![0u32; n];
+                        cuda(unsafe { cudaMemcpy(o.as_mut_ptr().cast(), out.cast(), n * 4, D2H) })?;
+                        cuda(unsafe { cudaMemcpy(r.as_mut_ptr().cast(), remote.cast(), n * 4, D2H) })?;
+                        Ok((o, r))
+                    };
+                    let (base, base_remote) = run(0)?;
+                    let (v2, v2_remote) = run(1)?;
+                    assert!(base.iter().all(|&w| w != 0x7fc0_dead), "regime {regime} batch {batch}: baseline left poison");
+                    for (i, (a, c)) in base.iter().zip(&v2).enumerate() {
+                        assert_eq!(a, c, "regime {regime} batch {batch} token {} slot {}: baseline {a:#x} v2 {c:#x}", i / (2 * TOP_K), i % (2 * TOP_K));
+                    }
+                    assert_eq!(base_remote, v2_remote, "regime {regime} batch {batch}: remote copies differ");
+                    assert_eq!(base, base_remote, "regime {regime} batch {batch}: remote differs from out");
+                    compared += base.len();
+                }
+            }
+            eprintln!("route_topk_v2: {compared} words bit-identical");
+            Ok(())
+        })();
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
+    }
+
     /// R4-7 device identity check (model-free, one GPU, ~0.5 GB): synthetic
     /// expert slots, six tokens x top-6 over ten experts. The single pass
     /// (every slot uploaded, full table) is the reference. The split pass

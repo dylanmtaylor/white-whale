@@ -750,6 +750,30 @@ static bool fused_gemv_on() {
   }();
   return on;
 }
+// `DS4_STABLE_DOT_WS=1` (default off): mode 5/6 projections run the
+// weight-stationary `stable_dot(WeightStationary, ...)` overload
+// (native/mxfp8.cuh) followed by the same
+// `mx_sum`; bit-identical to `stable_dot` (and to its fused form, whose last
+// CTA sums the splits in `mx_sum`'s order). `ds_stable_dot_ws_force` (tests):
+// -1 = follow the environment, 0 = off, 1 = on.
+static std::atomic<int> stable_dot_ws_forced{-1};
+extern "C" void ds_stable_dot_ws_force(int v) { stable_dot_ws_forced.store(v); }
+static bool stable_dot_ws_on() {
+  static const bool env = [] {
+    const char *v = std::getenv("DS4_STABLE_DOT_WS");
+    return v && v[0] == '1';
+  }();
+  const int f = stable_dot_ws_forced.load(std::memory_order_relaxed);
+  return f < 0 ? env : f != 0;
+}
+// Rows per CTA of the weight-stationary `stable_dot`, 0 = not eligible (keep `stable_dot`):
+// all of a CTA's rows must read one input group.
+static int stable_dot_ws_rows(int rows, int groups, int batch) {
+  if (groups <= 0 || rows % groups) return 0;
+  const int per_group = rows / groups;
+  if (batch > 16 && per_group % 16 == 0) return 16;
+  return per_group % 8 == 0 ? 8 : 0;
+}
 // Stable verification kernels and dense cuBLAS use the same weight storage.
 static int projection_mode(Context *c, int mode, int batch, int prefill) {
   if (c->wide_blas && prefill && batch > 128 && (mode == 5 || mode == 6))
@@ -817,6 +841,23 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     const int tile = !adaptive ? 4 : batch >= 32 ? 16 : batch >= 12 ? 8 : 4;
     dim3 grid(rows,(batch+tile-1)/tile,splits);
     auto parts=static_cast<float*>(c->partial.ptr);
+    if (const int ws_rows = stable_dot_ws_on() ? stable_dot_ws_rows(rows, groups, batch) : 0) {
+      constexpr int TB = 8;
+      const dim3 ws_grid(rows / ws_rows, splits, (batch + TB - 1) / TB);
+      auto ws = [&](auto rows_tag) {
+        constexpr int R = decltype(rows_tag)::value;
+        if (mode == 5)
+          stable_dot<float, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const float *>(w), x, parts, rows, cols, batch, groups);
+        else
+          stable_dot<__nv_bfloat16, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const __nv_bfloat16 *>(w), x, parts, rows, cols, batch, groups);
+      };
+      if (ws_rows == 16) ws(std::integral_constant<int, 16>{});
+      else ws(std::integral_constant<int, 8>{});
+      CUDA(cudaGetLastError());
+      mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(parts),y,ny,splits,round_output);
+      CUDA(cudaGetLastError());
+      return 0;
+    }
     auto launch = [&](auto fused_tag, auto tile_tag, int *counters) {
       constexpr bool F = decltype(fused_tag)::value;
       constexpr int T = decltype(tile_tag)::value;

@@ -184,3 +184,71 @@ __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows
         if (tid == 0) counters[blockIdx.y * gridDim.x + blockIdx.x] = 0;
     }
 }
+
+// `DS4_STABLE_DOT_WS=1`: weight-stationary form of `stable_dot` (an overload
+// selected by the `WeightStationary` tag, so nsys/ncu short names and the
+// analysis families keep matching `stable_dot`; same
+// `parts` layout, same `mx_sum` afterwards). A CTA owns R consecutive rows of
+// one 1024-column split and TB tokens. Thread `tid` keeps the R x 8 weights
+// it multiplies in registers (columns start + tid + 128 i, i = 0..7, the
+// columns `stable_dot`'s thread `tid` visits) and streams each token's x
+// chunk once, instead of every row's CTA re-reading x.
+// The arithmetic of every (row, token, split) partial is `stable_dot`'s:
+//   acc = 0; for i = 0..7 with j = start + tid + 128 i < end:
+//            acc = fmaf(a_j, w_j, acc)   (a_j rounded to BF16 when W is BF16)
+//   the same five-step `__shfl_down_sync` tree (d = 16, 8, 4, 2, 1) in each
+//   of the four warps, then (p0 + p1) + (p2 + p3).
+// Only which CTA loads which data changes. Requires blockDim.x == 128 and all
+// R rows in one input group ((rows / groups) % R == 0, checked by the host).
+struct WeightStationary {};
+template<typename W, int R, int TB>
+__global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *weights, const float *x, float *parts,
+                                                     int rows, int cols, int batch, int groups) {
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    const int row0 = blockIdx.x * R;
+    const int z = blockIdx.y;
+    const int first = blockIdx.z * TB;
+    const int start = z * 1024, end = min(start + 1024, cols);
+    const int group = row0 / (rows / groups);
+    float w[R][8];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const int j = start + tid + 128 * i;
+            w[r][i] = j < end ? float(weights[size_t(row0 + r) * cols + j]) : 0.f;
+        }
+    __shared__ float partial[TB][R][4];
+    const int count = min(TB, batch - first);
+    for (int t = 0; t < count; ++t) {
+        const float *xr = x + (size_t(first + t) * groups + group) * cols;
+        float a[8];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const int j = start + tid + 128 * i;
+            a[i] = j < end ? xr[j] : 0.f;
+            if constexpr (sizeof(W) == 2) a[i] = __bfloat162float(__float2bfloat16_rn(a[i]));
+        }
+        float acc[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            acc[r] = 0.f;
+#pragma unroll
+            for (int i = 0; i < 8; ++i)
+                if (start + tid + 128 * i < end) acc[r] = fmaf(a[i], w[r][i], acc[r]);
+        }
+#pragma unroll
+        for (int d = 16; d; d /= 2)
+#pragma unroll
+            for (int r = 0; r < R; ++r) acc[r] += __shfl_down_sync(0xffffffff, acc[r], d);
+        if (lane == 0)
+#pragma unroll
+            for (int r = 0; r < R; ++r) partial[t][r][warp] = acc[r];
+    }
+    __syncthreads();
+    for (int o = tid; o < count * R; o += blockDim.x) {
+        const int t = o / R, r = o % R;
+        const float *p = partial[t][r];
+        parts[(size_t(z) * batch + first + t) * rows + row0 + r] = (p[0] + p[1]) + (p[2] + p[3]);
+    }
+}

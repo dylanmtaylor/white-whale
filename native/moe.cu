@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <new>
+#include <atomic>
 #include <mutex>
 #include <memory>
 #include <tuple>
@@ -1460,6 +1461,102 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
     }
 }
 
+// `DS4_ROUTE_TOPK_V2=1`: `route_topk_kernel` with the per-lane top-K state
+// in registers (an overload selected by the `RegisterState` tag, so the nsys
+// short name the ledgers key on, `route_topk_kernel`, is unchanged). The baseline's data-dependent `while` insertion indexes
+// tc/ts/te dynamically, so ptxas keeps them in a 72-byte local frame (186
+// LDL / 253 STL in its SASS). Here the E/32 logits and biases are loaded up
+// front, and the insertion is the same scan written with static indices: the
+// baseline shifts slot i-1 into i for i = K-1, K-2, ... while
+// `corrected > tc[i-1]` (on the original tc[i-1], which the downward scan has
+// not overwritten yet) and stores the new entry at the slot where the scan
+// stopped; `moving` carries "the scan reached slot i". Scores, the
+// cross-lane merge, the pop and the weights are the baseline's code.
+struct RegisterState {};
+template <int E, int K>
+__global__ void route_topk_kernel(RegisterState, const float *logits, const float *bias, int batch, float *out, float *remote) {
+    static_assert(E % 32 == 0, "whole lanes");
+    constexpr int PER_LANE = E / 32;
+    const int warps = blockDim.x / 32;
+    const int token = blockIdx.x * warps + threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    if (token >= batch) return;
+    const float *row = logits + size_t(token) * E;
+    float lv[PER_LANE], bv[PER_LANE];
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) { lv[n] = row[lane + 32 * n]; bv[n] = bias[lane + 32 * n]; }
+    float tc[K], ts[K];
+    int te[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) { tc[k] = -INFINITY; ts[k] = 0.f; te[k] = 0x7fffffff; }
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) {
+        const int e = lane + 32 * n;
+        float l = lv[n];
+        float score = sqrtf(fmaxf(l, 0.f) + log1pf(expf(-fabsf(l))));
+        float corrected = score + bv[n];
+        if (corrected > tc[K - 1]) {
+            bool moving = true;
+#pragma unroll
+            for (int i = K - 1; i != 0; --i) {
+                const bool shift = moving && corrected > tc[i - 1];
+                if (shift) { tc[i] = tc[i - 1]; ts[i] = ts[i - 1]; te[i] = te[i - 1]; }
+                else if (moving) { tc[i] = corrected; ts[i] = score; te[i] = e; }
+                moving = shift;
+            }
+            if (moving) { tc[0] = corrected; ts[0] = score; te[0] = e; }
+        }
+    }
+    float ws[K];
+    int we[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) {
+        float c = tc[0], sc = ts[0];
+        int e = te[0];
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float oc = __shfl_xor_sync(0xffffffffu, c, off);
+            float osc = __shfl_xor_sync(0xffffffffu, sc, off);
+            int oe = __shfl_xor_sync(0xffffffffu, e, off);
+            if (oc > c || (oc == c && oe < e)) { c = oc; sc = osc; e = oe; }
+        }
+        if (te[0] == e && tc[0] == c) {
+#pragma unroll
+            for (int i = 0; i < K - 1; ++i) { tc[i] = tc[i + 1]; ts[i] = ts[i + 1]; te[i] = te[i + 1]; }
+            tc[K - 1] = -INFINITY; ts[K - 1] = 0.f; te[K - 1] = 0x7fffffff;
+        }
+        ws[k] = sc; we[k] = e;
+    }
+    if (lane == 0) {
+        float norm = 0.f;
+#pragma unroll
+        for (int k = 0; k < K; ++k) norm += ws[k];
+        norm += 1e-20f;
+        float *dst = out + size_t(token) * K * 2;
+#pragma unroll
+        for (int k = 0; k < K; ++k) {
+            const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
+            dst[2 * k] = e;
+            dst[2 * k + 1] = w;
+            if (remote) {
+                remote[size_t(token) * K * 2 + 2 * k] = e;
+                remote[size_t(token) * K * 2 + 2 * k + 1] = w;
+            }
+        }
+    }
+}
+static std::atomic<int> route_topk_v2_forced{-1};
+// Tests: -1 = follow `DS4_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
+extern "C" void ds_route_topk_v2_force(int v) { route_topk_v2_forced.store(v); }
+static bool route_topk_v2_on() {
+    static const bool env = [] {
+        const char *v = std::getenv("DS4_ROUTE_TOPK_V2");
+        return v && v[0] == '1';
+    }();
+    const int f = route_topk_v2_forced.load(std::memory_order_relaxed);
+    return f < 0 ? env : f != 0;
+}
+
 // `remote` (null: none): the peer's staging landing (routes region, offset
 // 0); the kernel stores the packed routes there too, with the same values.
 extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int batch, int experts, int top_k,
@@ -1467,7 +1564,9 @@ extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int 
     if (!logits || !bias || !out || batch <= 0) return int(cudaErrorInvalidValue);
     constexpr int threads = 256, warps = threads / 32;
     const int blocks = (batch + warps - 1) / warps;
-    if (experts == 384 && top_k == 6)
+    if (experts == 384 && top_k == 6 && route_topk_v2_on())
+        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(RegisterState{}, logits, bias, batch, out, remote);
+    else if (experts == 384 && top_k == 6)
         route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out, remote);
     else
         return int(cudaErrorInvalidValue);
