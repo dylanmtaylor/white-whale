@@ -357,6 +357,7 @@ __global__ void attend(const float *queries, const __nv_bfloat16 *prior,
 }
 
 #include "attention_fast.cuh"
+#include "attention_fast_v2.cuh"
 
 // One warp scores one compressed index position against all 32 query heads.
 __global__ void score_keys(const uint8_t *keys, const float *queries, const float *weights,
@@ -474,6 +475,199 @@ extern "C" int ds4_attn_transform(int dev, float *x, uint16_t *window, const flo
     return (int)cudaGetLastError();
 }
 
+// ---------------------------------------------------------------------------
+namespace {
+// `DS4_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md). New kernels only;
+// normalize_rows / transform_heads / window_rows above are untouched so the
+// A/B compares like with like. Every element sees the same FP32 operations,
+// in the same order, with the same rounding points as the old kernels:
+//  - norm_row: normalize_rows<RoundInput>. Each thread keeps its inputs (and
+//    gamma) in registers instead of reloading them (same values: the row is
+//    only written in the last phase, by the thread that read it); thread 0
+//    still sums the squares serially in feature order from 0, with __fadd_rn,
+//    only with the loop fully unrolled so the shared loads run ahead.
+//  - head_rotate / head_quant: transform_heads' body, parameterized by the
+//    logical block index instead of blockIdx.x.
+// The q norm stays a separate launch: it normalizes `qr` (wq_a's output, the
+// `wq_b` input and, with DS4_HOP_FUSION_TP_INPUT=direct, the TP wire), while
+// the q rotation acts on wq_b's output; a GEMM sits between them.
+template <bool RoundInput, int Width, int Threads>
+__device__ __forceinline__ void norm_row(float *row, const float *gamma, float *remote,
+                                         float *squares, float *inv_s, float (&out)[Width / Threads]) {
+    static_assert(Width % Threads == 0 && Width % 32 == 0, "norm_row partition");
+    constexpr int per = Width / Threads;
+    float v[per], g[per];
+#pragma unroll
+    for (int k = 0; k < per; ++k) {
+        const int j = threadIdx.x + k * Threads;
+        v[k] = RoundInput ? bf16(row[j]) : row[j];
+        g[k] = gamma[j];
+        squares[j] = __fmul_rn(v[k], v[k]);
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        // Fully unrolled so the scheduler can issue the shared loads ahead
+        // of the dependent __fadd_rn chain; the chain itself is unchanged.
+        const float4 *s4 = reinterpret_cast<const float4 *>(squares);
+        float sum = 0;
+#pragma unroll
+        for (int i = 0; i < Width / 4; ++i) {
+            const float4 q = s4[i];
+            sum = __fadd_rn(sum, q.x);
+            sum = __fadd_rn(sum, q.y);
+            sum = __fadd_rn(sum, q.z);
+            sum = __fadd_rn(sum, q.w);
+        }
+        *inv_s = __fdiv_rn(1.f, __fsqrt_rn(__fadd_rn(__fdiv_rn(sum, float(Width)), 1e-20f)));
+    }
+    __syncthreads();
+    const float inv = *inv_s;
+#pragma unroll
+    for (int k = 0; k < per; ++k) {
+        const int j = threadIdx.x + k * Threads;
+        out[k] = bf16(__fmul_rn(__fmul_rn(v[k], inv), g[k]));
+        row[j] = out[k];
+        if (remote) remote[j] = out[k];
+    }
+}
+
+// transform_heads' rotation of the last 64 columns; `f` = the logical block's
+// frequency row (blockIdx.x / nheads there).
+__device__ __forceinline__ void head_rotate(float *row, const float2 *f, int cols, bool inverse) {
+    if (threadIdx.x < 32) {
+        const int k = cols - 64 + threadIdx.x * 2;
+        const float2 p = f[threadIdx.x];
+        const float s = inverse ? -p.x : p.x;
+        const float a = row[k], b = row[k + 1];
+        row[k] = bf16(__fsub_rn(__fmul_rn(a, p.y), __fmul_rn(b, s)));
+        row[k + 1] = bf16(__fadd_rn(__fmul_rn(a, s), __fmul_rn(b, p.y)));
+    }
+}
+// transform_heads' group FP8 QDQ (one warp per group; blockDim.x = 128 as there).
+__device__ __forceinline__ void head_quant(float *row, int quant_cols, int group) {
+    const int lane = threadIdx.x % 32;
+    for (int start = (threadIdx.x / 32) * group; start < quant_cols;
+         start += (blockDim.x / 32) * group) {
+        float peak = 1e-4f;
+        for (int j = lane; j < group; j += 32) peak = fmaxf(peak, fabsf(row[start+j]));
+        for (int d = 16; d; d /= 2) peak = fmaxf(peak, __shfl_xor_sync(0xffffffffu, peak, d));
+        const unsigned bits = __float_as_uint(__fmul_rn(peak, 1.f / 448.f));
+        const float scale = __uint_as_float((bits + 0x7fffffu) & 0x7f800000u);
+        for (int j = lane; j < group; j += 32) {
+            const float v = __fdiv_rn(row[start+j], scale);
+            row[start+j] = float(__nv_fp8_e4m3(v)) * scale;
+        }
+    }
+}
+// One transform_heads block (window null) at logical index `b`.
+__device__ __forceinline__ void head_block(float *data, const float2 *freqs, int b, int nheads,
+                                           int group, bool inverse, float *row) {
+    const size_t off = size_t(b) * dim;
+    for (int j = threadIdx.x; j < dim; j += blockDim.x) row[j] = bf16(data[off + j]);
+    __syncthreads();
+    head_rotate(row, freqs + size_t(b / nheads) * 32, dim, inverse);
+    __syncthreads();
+    if (group) {
+        head_quant(row, dim, group);
+        __syncthreads();
+    }
+    for (int j = threadIdx.x; j < dim; j += blockDim.x) data[off + j] = row[j];
+}
+
+// q norm (normalize_rows<true>, width 1280) with the TP-input `remote` store
+// at the same point as normalize_rows (null: none).
+template <int Width, int Threads>
+__global__ void __launch_bounds__(Threads) normalize_rows_v2(float *x, const float *gamma, float *remote) {
+    __shared__ __align__(16) float squares[Width];
+    __shared__ float inv;
+    float out[Width / Threads];
+    norm_row<true, Width, Threads>(x + size_t(blockIdx.x) * Width, gamma,
+                                   remote ? remote + size_t(blockIdx.x) * Width : nullptr, squares, &inv, out);
+}
+
+constexpr int prep_threads = 128;
+// Grouped decode q/kv preparation in one launch over rows * (1 + nheads)
+// blocks: blocks [0, rows) = the window key row (normalize_rows<true> over
+// `dim` in place, then transform_heads(kv, window, freqs, 1, dim, 64, 0)),
+// blocks [rows, rows * (1 + nheads)) = transform_heads(q, null, freqs,
+// nheads, dim, 0, 0) head blocks in their original order. The key blocks
+// come first: they carry the serial norm sum, the longest chain.
+__global__ void __launch_bounds__(prep_threads)
+qkv_prep(float *q, int nheads, float *kv, const float *gamma, __nv_bfloat16 *window,
+         const float2 *freqs, int rows) {
+    __shared__ __align__(16) float row[dim];
+    __shared__ float inv;
+    if (int(blockIdx.x) >= rows) {
+        head_block(q, freqs, int(blockIdx.x) - rows, nheads, 0, false, row);
+        return;
+    }
+    const int r = blockIdx.x;
+    float out[dim / prep_threads];
+    norm_row<true, dim, prep_threads>(kv + size_t(r) * dim, gamma, nullptr, row, &inv, out);
+    __syncthreads();  // thread 0's last reads of `row` (the squares) are done
+    // transform_heads reads the stored row back and rounds it to BF16 again.
+#pragma unroll
+    for (int k = 0; k < dim / prep_threads; ++k) row[threadIdx.x + k * prep_threads] = bf16(out[k]);
+    __syncthreads();
+    head_rotate(row, freqs + size_t(r) * 32, dim, false);
+    __syncthreads();
+    head_quant(row, dim - 64, 64);
+    __syncthreads();
+    for (int j = threadIdx.x; j < dim; j += blockDim.x) window[size_t(r) * dim + j] = __float2bfloat16_rn(row[j]);
+}
+
+// Grouped decode tail in one launch: blocks [0, pairs) = window_rows (BF16
+// row copies, (dst, src) pairs), blocks [pairs, pairs + rows * nheads) =
+// transform_heads(o, null, freqs, nheads, dim, 32, 1). The two touch
+// disjoint memory (window ring rows vs the attention output).
+__global__ void __launch_bounds__(prep_threads)
+window_out_rot(const unsigned long long *pairs, int npairs, float *o, const float2 *freqs, int nheads) {
+    __shared__ __align__(16) float row[dim];
+    if (int(blockIdx.x) < npairs) {
+        auto *dst = reinterpret_cast<uint4 *>(pairs[2 * blockIdx.x]);
+        const auto *src = reinterpret_cast<const uint4 *>(pairs[2 * blockIdx.x + 1]);
+        constexpr int words = dim * sizeof(__nv_bfloat16) / sizeof(uint4);
+        for (int i = threadIdx.x; i < words; i += blockDim.x) dst[i] = src[i];
+        return;
+    }
+    head_block(o, freqs, int(blockIdx.x) - npairs, nheads, 32, true, row);
+}
+} // namespace
+
+// Launch geometry (CPU-testable): grids[0] = q/kv prep blocks, grids[1] =
+// window + output-rotation blocks, grids[2] = threads per block.
+extern "C" int ds4_attn_qkv_prep_plan(int rows, int nheads, int npairs, int *grids) {
+    if (rows < 1 || nheads < 1 || npairs < 0) return (int)cudaErrorInvalidValue;
+    grids[0] = rows * (1 + nheads);
+    grids[1] = npairs + rows * nheads;
+    grids[2] = prep_threads;
+    return 0;
+}
+extern "C" int ds4_attn_normalize_to_v2(int dev, float *x, const float *gamma, int width, int batch, float *remote) {
+    if (width != 1280) return ds4_attn_normalize_to(dev, x, gamma, width, batch, remote);
+    TRY(cudaSetDevice(dev));
+    normalize_rows_v2<1280, 256><<<batch, 256, 0, ds_stream()>>>(x, gamma, remote);
+    return (int)cudaGetLastError();
+}
+extern "C" int ds4_attn_qkv_prep(int dev, float *q, int nheads, float *kv, const float *gamma, uint16_t *window,
+                                 const float *freqs, int rows) {
+    int g[3];
+    if (int rc = ds4_attn_qkv_prep_plan(rows, nheads, 0, g)) return rc;
+    TRY(cudaSetDevice(dev));
+    qkv_prep<<<g[0], g[2], 0, ds_stream()>>>(q, nheads, kv, gamma, reinterpret_cast<__nv_bfloat16 *>(window),
+        reinterpret_cast<const float2 *>(freqs), rows);
+    return (int)cudaGetLastError();
+}
+extern "C" int ds4_attn_window_out_rot(int dev, const void *pairs, int npairs, float *o, const float *freqs,
+                                       int nheads, int rows) {
+    int g[3];
+    if (int rc = ds4_attn_qkv_prep_plan(rows, nheads, npairs, g)) return rc;
+    TRY(cudaSetDevice(dev));
+    window_out_rot<<<g[1], g[2], 0, ds_stream()>>>(static_cast<const unsigned long long *>(pairs), npairs, o,
+        reinterpret_cast<const float2 *>(freqs), nheads);
+    return (int)cudaGetLastError();
+}
+
 extern "C" int ds4_attn_sparse(int dev, void *scratch, const float *queries, const uint16_t *prior,
         const uint16_t *current, int pos, int tile, int span, int decode, const void *cache,
         const int *ids, int width, const float *sinks, int batch, float *out) {
@@ -534,12 +728,30 @@ extern "C" int ds4_attn_sparse_fast(int dev, void *scratch, const float *queries
     return (int)cudaGetLastError();
 }
 
-extern "C" size_t ds4_attn_sparse_group_bytes(int cols, int total) {
-    return FastWorkspace(cols, 0, total).layout.used;
+// DS4_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
+// data-movement kernels of attention_fast_v2.cuh (bit-identical, see there).
+extern "C" int ds4_attn_fast_v2_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
+static bool fast_attn_v2() {
+    static const bool on = ds4_attn_fast_v2_mode(std::getenv("DS4_FAST_ATTN_V2"));
+    return on;
 }
-// Grouped decode attention over the step's sessions (see FastTok); `cols` is
-// the common padded column count (the maximum over the tokens).
-extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
+// Host-only plan probe for tests: grids (x, y, z) of keys, qk, softmax, pv and
+// the static shared memory of qk / pv for `version` (1 or 2). Returns 0 when
+// the shape is launchable.
+extern "C" int ds4_attn_fast_group_plan(int version, int cols, int total, int nheads, int *grids, int *smem) {
+    if (cols <= 0 || cols % 64 || total <= 0 || nheads <= 0 || nheads > heads || nheads % 16) return 1;
+    const int tiles = cols / 64;
+    const int keys_x = version == 2 ? cols / fast2::keys_per_cta : cols;
+    const int g[12] = {keys_x, total, 1, tiles, nheads / 16, total, nheads, total, 1, dim / 64, nheads / 16, total};
+    std::memcpy(grids, g, sizeof g);
+    smem[0] = version == 2 ? fast2::qk_smem : 0;
+    smem[1] = version == 2 ? fast2::pv_smem : 0;
+    return 0;
+}
+// Grouped launch of the four core kernels over `nheads` heads; version 2
+// selects the stage-A kernels for keys, qk and pv (softmax is shared).
+static int fast_group_launch(int dev, void *scratch, const void *tok, int total, int cols, int nheads,
+                             int version) {
     TRY(cudaSetDevice(dev));
     auto *buf = static_cast<Buffer *>(scratch);
     FastWorkspace work(cols, 0, total);
@@ -548,29 +760,16 @@ extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *to
     auto *keys = at<__nv_bfloat16>(buf,work.ko), *probs = at<__nv_bfloat16>(buf,work.po);
     auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
     auto *d = static_cast<const FastTok *>(tok);
-    fast_keys_g<<<dim3(cols,total), block, 0, ds_stream()>>>(d, keys);
-    TRY(cudaGetLastError());
-    fast_qk_g<<<dim3(tiles,heads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
-    TRY(cudaGetLastError());
-    fast_softmax_g<<<dim3(heads,total), block, 0, ds_stream()>>>(d, scores, cols, probs, scales, norm);
-    TRY(cudaGetLastError());
-    fast_pv_g<<<dim3(dim/64,heads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
-    return (int)cudaGetLastError();
-}
-
-// Tensor-parallel decode: the same grouped launch over `nheads` heads (each
-// descriptor's q/out/sink already point at this device's half).
-extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
-                                                int nheads) {
-    if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
-    TRY(cudaSetDevice(dev));
-    auto *buf = static_cast<Buffer *>(scratch);
-    FastWorkspace work(cols, 0, total);
-    int tiles = work.tiles;
-    TRY(buf->grow(work.layout.used));
-    auto *keys = at<__nv_bfloat16>(buf,work.ko), *probs = at<__nv_bfloat16>(buf,work.po);
-    auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
-    auto *d = static_cast<const FastTok *>(tok);
+    if (version == 2 && cols % 64 == 0) {
+        fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
+        TRY(cudaGetLastError());
+        fast_qk_g2<<<dim3(tiles,nheads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
+        TRY(cudaGetLastError());
+        fast_softmax_g<<<dim3(nheads,total), block, 0, ds_stream()>>>(d, scores, cols, probs, scales, norm);
+        TRY(cudaGetLastError());
+        fast_pv_g2<<<dim3(dim/64,nheads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
+        return (int)cudaGetLastError();
+    }
     fast_keys_g<<<dim3(cols,total), block, 0, ds_stream()>>>(d, keys);
     TRY(cudaGetLastError());
     fast_qk_g<<<dim3(tiles,nheads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
@@ -579,6 +778,38 @@ extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const vo
     TRY(cudaGetLastError());
     fast_pv_g<<<dim3(dim/64,nheads/16,total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
     return (int)cudaGetLastError();
+}
+
+extern "C" size_t ds4_attn_sparse_group_bytes(int cols, int total) {
+    return FastWorkspace(cols, 0, total).layout.used;
+}
+// Host-only scratch layout probe for tests: byte offsets of the packed keys,
+// scores, probs, tile scales and divisors.
+extern "C" void ds4_attn_sparse_group_layout(int cols, int total, size_t *offsets) {
+    const FastWorkspace w(cols, 0, total);
+    offsets[0] = w.ko; offsets[1] = w.so; offsets[2] = w.po; offsets[3] = w.mo; offsets[4] = w.no;
+}
+// Grouped decode attention over the step's sessions (see FastTok); `cols` is
+// the common padded column count (the maximum over the tokens).
+extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
+    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_attn_v2() ? 2 : 1);
+}
+
+// Tensor-parallel decode: the same grouped launch over `nheads` heads (each
+// descriptor's q/out/sink already point at this device's half).
+extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
+                                                int nheads) {
+    if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_attn_v2() ? 2 : 1);
+}
+
+// Test entry: the grouped launch with an explicit kernel version (1 or 2),
+// independent of DS4_FAST_ATTN_V2, so one process can compare both.
+extern "C" int ds4_attn_sparse_fast_group_version(int dev, void *scratch, const void *tok, int total, int cols,
+                                                  int nheads, int version) {
+    if (nheads <= 0 || nheads > heads || nheads % 16 || (version != 1 && version != 2))
+        return (int)cudaErrorInvalidValue;
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, version);
 }
 
 // Tree verification: `n_tent` tentative node rows in `current` (by node
@@ -900,38 +1131,52 @@ extern "C" int ds4_attn_index_ids(int dev, int *out, int width, int pos, int rat
     return cudaGetLastError();
 }
 
-static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
-        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
-        int *picks, int *out_blocks, int score_mode) {
-    TRY(cudaSetDevice(dev));
-    IndexWorkspace s;
-    TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
+// Exact top-`keep` of `rows` rank rows of `stride` keys into `sorted`. The
+// segmented sort needs `offsets` (rows + 1) and `temp`; the tiled selection
+// borrows `winners` (the consumed id rows) for its tile winners.
+static cudaError_t select_rank_rows(unsigned long long *rank, unsigned long long *sorted,
+        unsigned long long *winners, int *offsets, uint8_t *temp, size_t temp_bytes,
+        int stride, int rows, int keep) {
+    if (use_tiled_selection(stride,rows,keep)) {
+        // rank_positions has consumed ids; its storage now holds tile winners.
+        return tiled_selection(rank,sorted,winners,stride,rows,keep);
+    }
+    if (!wide_index_sort(stride,rows)) {
+        index_bounds<<<(rows+block)/block, block, 0, ds_stream()>>>(offsets,stride,rows);
+        auto e=cudaGetLastError();
+        if (e!=cudaSuccess) return e;
+    }
+    size_t available=temp_bytes;
+    return sort_index_rows(temp,available,rank,sorted,stride,rows,offsets,keep);
+}
+
+// Layer 20's candidate blocks: the best 2048 eight-position blocks of every
+// scored row (each block ranked by its best visible score; the block holding
+// the causal boundary always qualifies), in chronological order.
+static cudaError_t select_index_blocks(const float *scores, unsigned long long *rank,
+        unsigned long long *sorted, unsigned long long *winners, int *offsets, uint8_t *temp,
+        size_t temp_bytes, int width, int pos, int ratio, int rows, int *out_blocks) {
+    int count=(width+index_block-1)/index_block;
+    rank_blocks<<<dim3((count+block-1)/block,rows), block, 0, ds_stream()>>>(scores,rank,width,pos,ratio);
+    auto e=cudaGetLastError();
+    if (e!=cudaSuccess) return e;
+    e=select_rank_rows(rank,sorted,winners,offsets,temp,temp_bytes,count,rows,candidate_limit);
+    if (e!=cudaSuccess) return e;
+    chronological_ids<candidate_limit><<<rows, block, 0, ds_stream()>>>(sorted,count,out_blocks);
+    return cudaGetLastError();
+}
+
+// The selection half of `select_index_data`: ids and scores are in place at
+// the plan's offsets.
+static int select_scored(uint8_t *work, const IndexWorkspace &s, int width, int pos, int ratio,
+        int rows, int *picks, int *out_blocks, int score_mode) {
     auto *ids=reinterpret_cast<int *>(work+s.ids);
     auto *scores=reinterpret_cast<float *>(work+s.scores);
     auto *rank=reinterpret_cast<unsigned long long *>(work+s.ranks);
     auto *sorted=reinterpret_cast<unsigned long long *>(work+s.sorted);
     auto *offsets=reinterpret_cast<int *>(work+s.offsets);
+    auto *winners=reinterpret_cast<unsigned long long *>(ids);
     dim3 grid((width+block-1)/block,rows);
-    index_ids<<<grid, block, 0, ds_stream()>>>(candidates,ids,width,pos,ratio);
-    TRY(cudaGetLastError());
-    // The adjacent rank/sorted buffers are idle until scoring has completed.
-    // Tiny fixtures without enough storage use the BF16 path.
-    auto *q8 = size_t(width)*2*sizeof(*rank) >= sizeof(IndexFp8Query)
-        ? reinterpret_cast<IndexFp8Query *>(rank) : nullptr;
-    TRY(launch_index_scores(score_mode,packed,queries,weights,ids,width,rows,scores,q8,candidates == nullptr));
-    auto select=[&](int stride, int keep)->cudaError_t {
-        if (use_tiled_selection(stride,rows,keep)) {
-            // rank_positions has consumed ids; its storage now holds tile winners.
-            return tiled_selection(rank,sorted,reinterpret_cast<unsigned long long *>(ids),stride,rows,keep);
-        }
-        if (!wide_index_sort(stride,rows)) {
-            index_bounds<<<(rows+block)/block, block, 0, ds_stream()>>>(offsets,stride,rows);
-            auto e=cudaGetLastError();
-            if (e!=cudaSuccess) return e;
-        }
-        size_t available=s.temp_bytes;
-        return sort_index_rows(work+s.temp,available,rank,sorted,stride,rows,offsets,keep);
-    };
     if (prompt_sampled_topk(score_mode,width,rows)) {
         // Only rescue rows need to write the full 64-bit rank matrix. After
         // materialization the original IDs can serve as temporary storage.
@@ -941,19 +1186,34 @@ static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, cons
     } else {
         rank_positions<<<grid, block, 0, ds_stream()>>>(scores,ids,rank,width);
         TRY(cudaGetLastError());
-        TRY(select(width,top));
+        TRY(select_rank_rows(rank,sorted,winners,offsets,work+s.temp,s.temp_bytes,width,rows,top));
     }
     chronological_ids<top><<<rows, block, 0, ds_stream()>>>(sorted,width,picks);
     TRY(cudaGetLastError());
-    if(out_blocks) {
-        int count=(width+index_block-1)/index_block;
-        rank_blocks<<<dim3((count+block-1)/block,rows), block, 0, ds_stream()>>>(scores,rank,width,pos,ratio);
-        TRY(cudaGetLastError());
-        TRY(select(count,candidate_limit));
-        chronological_ids<candidate_limit><<<rows, block, 0, ds_stream()>>>(sorted,count,out_blocks);
-        TRY(cudaGetLastError());
-    }
+    if(out_blocks)
+        TRY(select_index_blocks(scores,rank,sorted,winners,offsets,work+s.temp,s.temp_bytes,
+                                width,pos,ratio,rows,out_blocks));
     return 0;
+}
+
+static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
+        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
+        int *picks, int *out_blocks, int score_mode) {
+    TRY(cudaSetDevice(dev));
+    IndexWorkspace s;
+    TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
+    auto *ids=reinterpret_cast<int *>(work+s.ids);
+    auto *scores=reinterpret_cast<float *>(work+s.scores);
+    auto *rank=reinterpret_cast<unsigned long long *>(work+s.ranks);
+    dim3 grid((width+block-1)/block,rows);
+    index_ids<<<grid, block, 0, ds_stream()>>>(candidates,ids,width,pos,ratio);
+    TRY(cudaGetLastError());
+    // The adjacent rank/sorted buffers are idle until scoring has completed.
+    // Tiny fixtures without enough storage use the BF16 path.
+    auto *q8 = size_t(width)*2*sizeof(*rank) >= sizeof(IndexFp8Query)
+        ? reinterpret_cast<IndexFp8Query *>(rank) : nullptr;
+    TRY(launch_index_scores(score_mode,packed,queries,weights,ids,width,rows,scores,q8,candidates == nullptr));
+    return select_scored(work,s,width,pos,ratio,rows,picks,out_blocks,score_mode);
 }
 
 extern "C" int ds4_attn_pool_pairs(int dev, const float *kv, const float *gates,
@@ -974,6 +1234,8 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
     auto *packed=static_cast<const uint8_t *>(static_cast<const Buffer *>(cache)->ptr);
     return select_index_data(dev,work,packed,queries,weights,candidates,width,pos,ratio,rows,picks,out_blocks,score_mode);
 }
+
+#include "attention_index_batch.cuh"
 
 #ifndef DS4_SELECTION_FIXTURE
 #include "attention_peer_index.cuh"

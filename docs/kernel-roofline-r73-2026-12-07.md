@@ -348,3 +348,22 @@ Today the remaining realistic headroom is ~5.0 ms traced at C1 and ~17.3 ms at C
 - **The expert pass's in-process bandwidth** (1.32 TB/s) against standalone (1.42) is a 7 % gap that may be interference (concurrent copies, L2 pollution) rather than kernel. The ncu DRAM % in process answers it.
 - **No drafter byte accounting.** Drafter MoE counters are not in the logs; the drafter rows (#14, #15) are kernel-time estimates only.
 - **GXB2 vs production XAB:** production adds XA (host) to XB2. GXALL (XA + XB2 + XC) matches GXB2 within 0.1 ms per family, so the family ms above hold for production.
+
+## MERGE-NOTES (candidate/r75, 2026-12-07)
+
+Base: origin/main `ef25086`. Merge order: `experiment/r73-followups` (567e1d4, already contained in main: no-op), `experiment/expand-prepare-hoist` (1b8466f, fast-forward: it sat directly on main), `experiment/stable-dot-ws` (beca0df), `experiment/attention-core-a` (4752633). All flags default off.
+
+Manual resolutions:
+
+- `benchmarks/harness/gen_override.py` (stable-dot and attention-core merges): `EXTRA` = sorted union, no duplicates. Added `DS4_EXPAND_PREPARE_V2`, `DS4_ROUTE_TOPK_V2`, `DS4_STABLE_DOT_WS`, `DS4_FAST_ATTN_V2`. The keys r73 promoted to production defaults (`DS4_MEMINFO_CACHE`, `DS4_RES_ACQUIRE_LITE`, `DS4_UPLOAD_STREAM`) stay removed. `override.yml` regenerated with the script (143 production, 109 experimental; byte-identical on rerun).
+- `docs/engine.md` (attention-core merge, auto-merged text): the `DS4_FAST_ATTN_V2` row landed between `DS4_GROUP_ROT` and `DS4_GROUP_WIN`; moved after `DS4_GROUP_WIN` so the GROUP_* cluster stays together, and "proven by the ignored GPU test" corrected to "to be proven by". One row per flag (checked).
+
+No other conflicts. Every native/Rust source file in the set is touched by exactly one branch (residual.cu/.rs: expand-prepare; moe.rs, runtime.rs, moe.cu, dense.cu, mxfp8.cuh: stable-dot; attention.cu, attention.rs, attention_fast_v2*: attention-core), and the merged files are identical to the owning branch's version, so no call can have been dropped or duplicated. `tests/run_moe_pressure.sh` gains only the `DS4_EXPAND_PREPARE_V2=1 hop-staging-direct` mode; `src/decode_arena_v2.rs`, `tests/moe_pressure.cu` and `native/sample.cu` are untouched by this set.
+
+Checks (CPU only): `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 286 passed / 83 ignored in the main binary (main: 282 / 79; the set adds 4 CPU + 4 GPU-ignored tests), hop_fusion_stage0 10 passed; warnings 10 bin + 4 test, same text as main. `run_moe_pressure.sh` exit 0, output identical to main's archive. `python3 -m unittest discover -s tests` 38 OK. `tools/check_attention_v2_fragments.py` passes. No `sk-` in the diff outside checklist lines.
+
+Addendum: `experiment/indexer-topk-batch` (a5730f5, same base ef25086), merge commit `a12a642`.
+
+- `benchmarks/harness/gen_override.py`: `EXTRA` sorted union adds `DS4_INDEX_SELECT_BATCH`, `DS4_INDEX_SELECT_BATCH_MIB`, `DS4_INDEX_SELECT_RADIX` (r73-promoted keys stay removed); `override.yml` regenerated (143 production, 112 experimental; byte-identical on rerun). Only textual conflict.
+- Auto-merged and checked: `native/attention.cu`, `src/attention.rs` (merged delta over the previous candidate is exactly the topk-batch patch). The fast_group dispatch (`fast_attn_v2() ? 2 : 1` in `ds4_attn_sparse_fast_group`/`_heads`, plus the `_version` test entry) and the split `select_index_data` + `#include "attention_index_batch.cuh"` both survive. `forward_group` was read end to end: the `sel_batch` queue (`set_span`, `discard_span` on request-local errors, `index_batch::run_layer` under the Indexer arena class after `cp_batch` and before `ds4_attn_sparse_fast_group`) sits next to the `cp_batch` path, and the `include!("attention_fast_v2_tests.rs")` line is kept. `docs/engine.md`: the two INDEX_SELECT rows landed by the other index rows, away from the GROUP_* cluster, one row per flag. `nsys_path_families.py`: the `ib_*` select-family names sit next to expand-prepare's `prepare_v2`/`expand_prepare_v2`. `src/decode_arena_v2.rs` and `src/api.rs` are touched only by this branch.
+- Checks: CPU suite 296 passed / 85 ignored in the main binary (main 282 / 79), hop_fusion_stage0 10 passed; warnings 10 bin + 4 test, same text as main; `run_moe_pressure.sh` exit 0, output identical to main's; unittest 38 OK; `check_attention_v2_fragments.py` passes; no `sk-` outside checklist lines.

@@ -317,6 +317,20 @@ unsafe extern "C" {
         splits: i32,
         fused: i32,
     ) -> i32;
+    fn ds_moe_run_resident_grid(
+        scratch: *mut *mut c_void,
+        scratch_bytes: *mut usize,
+        device_jobs: *const c_void,
+        max_jobs: i32,
+        device_rows: *const c_void,
+        max_rows: i32,
+        x: *const f32,
+        weighted: *mut f32,
+        mcg: i32,
+        splits: i32,
+        fused: i32,
+        grid_jobs: i32,
+    ) -> i32;
     fn ds_moe_route_topk(
         logits: *const f32,
         bias: *const f32,
@@ -4648,7 +4662,7 @@ fn forward_resident<const E: usize, const K: usize>(
                 parity,
                 device_div(),
                 staged.into(),
-                16,
+                JOB_ROWS as i32,
                 jobs,
                 rows,
                 counts,
@@ -5028,11 +5042,15 @@ fn forward_resident<const E: usize, const K: usize>(
         }
         first
     };
+    // `DS4_EXPERT_GRID_FIT=1`: each pass's `project` grid is its exact job
+    // count from the host routes (`pass_jobs`), not the padded bound.
+    let grid_fit = expert_grid_fit();
     if first_pass(&primary_plan, &local) {
+        let grid = expert_grid(grid_fit, max_jobs, || pass_jobs(&local, primary_plan.as_ref(), false), splits);
         let cache = rt.moe_cache.device(primary_id)?;
         let mut scratch = cache.scratch as *mut c_void;
         let status = unsafe {
-            ds_moe_run_resident(
+            ds_moe_run_resident_grid(
                 &mut scratch,
                 &mut cache.scratch_bytes,
                 jobs as *const c_void,
@@ -5044,6 +5062,7 @@ fn forward_resident<const E: usize, const K: usize>(
                 0,
                 splits,
                 fused,
+                grid as i32,
             )
         };
         cache.scratch = scratch as usize;
@@ -5056,11 +5075,12 @@ fn forward_resident<const E: usize, const K: usize>(
         &peer_work,
         peer_desc.as_ref().filter(|_| !remote.is_empty() && first_pass(&peer_plan, &remote)),
     ) {
+        let grid = expert_grid(grid_fit, max_jobs, || pass_jobs(&remote, peer_plan.as_ref(), false), splits);
         cuda(unsafe { cudaSetDevice(peer_id) })?;
         let cache = rt.moe_cache.device(peer_id)?;
         let mut scratch = cache.scratch as *mut c_void;
         let status = unsafe {
-            ds_moe_run_resident(
+            ds_moe_run_resident_grid(
                 &mut scratch,
                 &mut cache.scratch_bytes,
                 *pj as *const c_void,
@@ -5072,6 +5092,7 @@ fn forward_resident<const E: usize, const K: usize>(
                 0,
                 splits,
                 fused,
+                grid as i32,
             )
         };
         cache.scratch = scratch as usize;
@@ -5110,6 +5131,7 @@ fn forward_resident<const E: usize, const K: usize>(
             primary_id,
             (jobs, rows),
             (late, late, splits, fused),
+            expert_grid(grid_fit, late, || pass_jobs(&local, Some(plan), true), splits),
             x.as_ptr(),
             weighted.as_mut_ptr(),
         )?;
@@ -5144,6 +5166,7 @@ fn forward_resident<const E: usize, const K: usize>(
                 primary_id,
                 (*pj, *pr),
                 (late, late, splits, fused),
+                expert_grid(grid_fit, late, || pass_jobs(&remote, Some(plan), true), splits),
                 buffers.x,
                 // In bounds: resident + fetched routes = remote.len() <= max_rows.
                 unsafe { buffers.output.add(plan.resident_routes * HIDDEN) },
@@ -5521,7 +5544,7 @@ fn fetch_split_build<const E: usize, const K: usize>(
                 parity,
                 device_div(),
                 staged.into(),
-                16,
+                JOB_ROWS as i32,
                 jobs,
                 rows,
                 counts,
@@ -5536,6 +5559,70 @@ fn fetch_split_build<const E: usize, const K: usize>(
     cuda(status)
 }
 
+/// Rows per expert job in the decode descriptors (the builders' `job_size`).
+const JOB_ROWS: usize = 16;
+
+/// `DS4_EXPERT_GRID_FIT=1`: the waiting path's expert passes launch `project`
+/// with grid.y = the pass's exact job count, computed on the host from the
+/// routes it already read back, instead of the descriptor bound (batch * K,
+/// or the late pass's fetched routes). docs/expert-grid-fit-2026-12-07.md.
+fn expert_grid_fit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS4_EXPERT_GRID_FIT").as_deref() == Ok("1"))
+}
+
+/// The jobs `build_decode_descriptors{,_fast}` emits for a pass over these
+/// routes' experts: per distinct expert, ceil(routes / JOB_ROWS). Duplicates
+/// (several tokens on one expert) count once per route, as in the builder.
+fn decode_job_count(experts: impl IntoIterator<Item = usize>) -> usize {
+    let mut experts: Vec<usize> = experts.into_iter().collect();
+    experts.sort_unstable();
+    experts.chunk_by(|a, b| a == b).map(|run| run.len().div_ceil(JOB_ROWS)).sum()
+}
+
+/// One device's pass of a waiting layer: the jobs its builder emits. `part`
+/// is the device's routes (the builder's parity filter, CPU routes already
+/// removed, which the builder skips as slot-less); with a fetch-split `plan`
+/// the first pass (`late = false`) keeps the resident experts and the late
+/// pass the fetched ones, as `ds_fetch_split_view` does for the builder.
+fn pass_jobs(part: &[&Route], plan: Option<&FetchPlan>, late: bool) -> usize {
+    decode_job_count(
+        part.iter()
+            .filter(|r| plan.is_none_or(|p| p.fetched(r.expert) == late))
+            .map(|r| r.expert),
+    )
+}
+
+/// `project` CTAs per job: gate and up (paired, I/64 column blocks each)
+/// plus down (H/64), each over `splits` K-splits.
+fn blocks_per_job(splits: i32) -> u64 {
+    ((2 * INTER / 64 + HIDDEN / 64) * splits.max(0) as usize) as u64
+}
+
+fn record_expert_grid(launched_jobs: usize, needed_jobs: usize, splits: i32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    EXPERT_GRID_PASSES.fetch_add(1, Relaxed);
+    EXPERT_GRID_BLOCKS_LAUNCHED.fetch_add(launched_jobs as u64 * blocks_per_job(splits), Relaxed);
+    EXPERT_GRID_BLOCKS_NEEDED.fetch_add(needed_jobs as u64 * blocks_per_job(splits), Relaxed);
+}
+
+/// The `project` grid.y for one pass whose descriptors are padded to `bound`
+/// jobs: `bound` by default, the exact count with `DS4_EXPERT_GRID_FIT=1`.
+/// `needed` is only evaluated when the flag or `DS4_STEP_TIMING=1` (the
+/// launched/needed counters) asks for it.
+fn expert_grid(fit: bool, bound: usize, needed: impl FnOnce() -> usize, splits: i32) -> usize {
+    let timing = step_timing_on();
+    if !fit && !timing {
+        return bound;
+    }
+    let needed = needed();
+    let grid = if fit { needed.clamp(1, bound) } else { bound };
+    if timing {
+        record_expert_grid(grid, needed, splits);
+    }
+    grid
+}
+
 /// One resident expert pass on `device` over its descriptors (current device
 /// restored to `primary`), as the waiting path launches it.
 #[allow(clippy::too_many_arguments)]
@@ -5545,6 +5632,7 @@ fn fetch_split_pass(
     primary: i32,
     (jobs, rows): (*mut c_void, *mut c_void),
     (max_jobs, max_rows, splits, fused): (usize, usize, i32, i32),
+    grid_jobs: usize,
     x: *const f32,
     out: *mut f32,
 ) -> Result<()> {
@@ -5552,7 +5640,7 @@ fn fetch_split_pass(
     let cache = rt.moe_cache.device(device)?;
     let mut scratch = cache.scratch as *mut c_void;
     let status = unsafe {
-        ds_moe_run_resident(
+        ds_moe_run_resident_grid(
             &mut scratch,
             &mut cache.scratch_bytes,
             jobs as *const c_void,
@@ -5564,6 +5652,7 @@ fn fetch_split_pass(
             0,
             splits,
             fused,
+            grid_jobs as i32,
         )
     };
     cache.scratch = scratch as usize;
@@ -5690,6 +5779,15 @@ static FETCH_SPLIT_SKIPPED_NO_FORK: std::sync::atomic::AtomicU64 = std::sync::at
 static FETCH_SPLIT_FIRST_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FETCH_SPLIT_LATE_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// `DS4_STEP_TIMING=1`: resident expert passes and their `project` CTAs,
+/// launched (the grid) and needed (the builder's real jobs). Waiting passes
+/// count at launch from the host routes, no-wait passes after the counts
+/// mirror (they always launch the bound). Divide by the decode steps for a
+/// per-step figure; launched == needed with `DS4_EXPERT_GRID_FIT=1`.
+static EXPERT_GRID_PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static EXPERT_GRID_BLOCKS_LAUNCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static EXPERT_GRID_BLOCKS_NEEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// `DS4_STEP_TIMING=1` (read here for the fetch-split host timers only).
 fn step_timing_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -5716,6 +5814,12 @@ pub(crate) struct DecodeMoeStats {
     /// Host time, only with `DS4_STEP_TIMING=1` (0 otherwise).
     fetch_split_first_launch_ms: f64,
     fetch_split_late_launch_ms: f64,
+    /// `DS4_EXPERT_GRID_FIT=1`.
+    expert_grid_fit: bool,
+    /// Only with `DS4_STEP_TIMING=1` (0 otherwise).
+    expert_grid_passes: u64,
+    expert_grid_blocks_launched: u64,
+    expert_grid_blocks_needed: u64,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -5735,6 +5839,10 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         fetch_split_skipped_no_fork: FETCH_SPLIT_SKIPPED_NO_FORK.load(std::sync::atomic::Ordering::Relaxed),
         fetch_split_first_launch_ms: FETCH_SPLIT_FIRST_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
         fetch_split_late_launch_ms: FETCH_SPLIT_LATE_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
+        expert_grid_fit: expert_grid_fit(),
+        expert_grid_passes: EXPERT_GRID_PASSES.load(std::sync::atomic::Ordering::Relaxed),
+        expert_grid_blocks_launched: EXPERT_GRID_BLOCKS_LAUNCHED.load(std::sync::atomic::Ordering::Relaxed),
+        expert_grid_blocks_needed: EXPERT_GRID_BLOCKS_NEEDED.load(std::sync::atomic::Ordering::Relaxed),
     }
 }
 
@@ -5998,6 +6106,14 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
         cuda(unsafe { ds_desc_counts_wait(peer_id, rcnt.as_mut_ptr()) })?;
     }
     crate::runtime::phase::add(crate::runtime::phase::ROUTER_WAIT, t);
+    // No-wait passes launch the bound (the host has no routes before the
+    // launch); count them against the builders' real jobs (`counts[1]`).
+    if step_timing_on() {
+        record_expert_grid(max_jobs, pcnt[1].max(0) as usize, splits);
+        if peer_desc.is_some() {
+            record_expert_grid(max_jobs, rcnt[1].max(0) as usize, splits);
+        }
+    }
     let mut peer_rows = rcnt[0] as usize;
     // 4. Routes on the host, every layer, for the same LFU bookkeeping as the
     //    waiting path: one touch per resident routed expert and an upload per
@@ -10758,6 +10874,153 @@ mod tests {
         routes
     }
 
+    /// `build_decode_descriptors{,_fast}` on the host, job list only:
+    /// `packed` is the router's per-token (expert bits, weight) pairs, `view`
+    /// the slot table (or a fetch-split view) and the parity / div / skip
+    /// rules are the kernel's. Returns (expert, begin, count) per job.
+    fn model_builder_jobs(
+        packed: &[f32],
+        parity: i32,
+        div: i32,
+        view: &[u64],
+        skip_missing: bool,
+    ) -> Vec<(usize, usize, usize)> {
+        let owner = |e: i32| if div > 0 { e % div == 0 } else { e % -div != 0 };
+        let mut counts = vec![0usize; EXPERTS];
+        for e in 0..EXPERTS {
+            let mine = parity < 0 || (owner(e as i32) == (parity == 0));
+            if !mine {
+                continue;
+            }
+            let c = packed.chunks_exact(2).filter(|p| p[0].to_bits() as usize == e).count();
+            counts[e] = if skip_missing && view[e] == 0 { 0 } else { c };
+        }
+        let mut jobs = Vec::new();
+        let mut row = 0;
+        for (e, &c) in counts.iter().enumerate() {
+            let mut start = row;
+            while start < row + c {
+                jobs.push((e, start, (row + c - start).min(JOB_ROWS)));
+                start += JOB_ROWS;
+            }
+            row += c;
+        }
+        jobs
+    }
+
+    /// Random router output: `batch` tokens of TOP_K experts drawn from a
+    /// pool (small pools put > 16 routes on one expert: several jobs). With
+    /// `distinct` false a token may repeat an expert (the builder and the
+    /// host count every pair, so the counts must still agree).
+    fn random_packed(next: &mut impl FnMut() -> u64, batch: usize, pool: &[usize], distinct: bool) -> Vec<f32> {
+        let mut packed = Vec::with_capacity(batch * TOP_K * 2);
+        for _ in 0..batch {
+            let mut picked: Vec<usize> = Vec::new();
+            while picked.len() < TOP_K {
+                let e = pool[(next() % pool.len() as u64) as usize];
+                if !distinct || !picked.contains(&e) {
+                    picked.push(e);
+                }
+            }
+            for e in picked {
+                packed.extend([f32::from_bits(e as u32), 0.25]);
+            }
+        }
+        packed
+    }
+
+    /// `DS4_EXPERT_GRID_FIT`: the host job count of every waiting-path pass
+    /// (`pass_jobs` over the host routes) equals the device builder's job
+    /// count (`counts[1]`, modelled by `model_builder_jobs`), over random
+    /// routes with heavy duplication across tokens (and within tokens), for
+    /// the single device (parity -1), the owner's and the peer's shares
+    /// (div 2, 3, inverted 3), CPU-served routes (slot-less, skipped), and the
+    /// fetch-split first and late passes. The fitted grid never exceeds the
+    /// pass's bound, and the padded jobs it drops all have count 0.
+    #[test]
+    fn expert_grid_fit_counts_match_the_builder() {
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let wide: Vec<usize> = (0..EXPERTS).collect();
+        let pools: [Vec<usize>; 4] = [vec![7], vec![3, 4, 17, 40, 64, 100, 127, 128], (0..24).map(|i| i * 16 + 1).collect(), wide];
+        let mut checked = 0;
+        for batch in [1usize, 2, 6, 7, 36, 48] {
+            for pool in &pools {
+                for distinct in [true, false] {
+                    if distinct && pool.len() < TOP_K {
+                        continue;
+                    }
+                    let packed = random_packed(&mut next, batch, pool, distinct);
+                    let routes = routes_from_gpu::<EXPERTS, TOP_K>(&packed, batch).unwrap();
+                    let bound = batch * TOP_K;
+                    for div in [2i32, 3, -3] {
+                        let owner = |e: usize| if div > 0 { e as i32 % div == 0 } else { e as i32 % -div != 0 };
+                        // Slot-less experts: CPU-served (removed from the parts
+                        // on the host, skipped by the builder via skip_missing).
+                        let cold: Vec<bool> = (0..EXPERTS).map(|_| next() % 5 == 0).collect();
+                        for with_cpu in [false, true] {
+                            let table: Vec<u64> =
+                                (0..EXPERTS).map(|e| if with_cpu && cold[e] { 0 } else { 0x1000 + e as u64 }).collect();
+                            let served = |r: &&Route| !(with_cpu && cold[r.expert]);
+                            for parity in [-1i32, 0, 1] {
+                                let part: Vec<&Route> = routes
+                                    .iter()
+                                    .filter(served)
+                                    .filter(|r| parity < 0 || owner(r.expert) == (parity == 0))
+                                    .collect();
+                                let device = model_builder_jobs(&packed, parity, div, &table, with_cpu);
+                                assert_eq!(pass_jobs(&part, None, false), device.len(), "batch {batch} div {div} parity {parity} cpu {with_cpu}");
+                                assert!(device.len() <= bound);
+                                assert!(device.iter().all(|j| j.2 >= 1 && j.2 <= JOB_ROWS));
+                                checked += 1;
+                                // Fetch split: random fetched subsets of the part's experts.
+                                let unique = unique_experts(part.iter().copied());
+                                for _ in 0..3 {
+                                    let fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+                                    let plan = FetchPlan::new(&part, &fetched).unwrap();
+                                    let first = model_builder_jobs(&packed, parity, div, &model_view(&table, &plan, false), true);
+                                    let late = model_builder_jobs(&packed, parity, div, &model_view(&table, &plan, true), true);
+                                    assert_eq!(pass_jobs(&part, Some(&plan), false), first.len());
+                                    assert_eq!(pass_jobs(&part, Some(&plan), true), late.len());
+                                    // The late pass's bound (late_rows) covers its jobs.
+                                    assert!(late.len() <= late_rows(&routes, &plan));
+                                    // Whole experts go to one pass: the halves' jobs sum to the single pass's.
+                                    assert_eq!(first.len() + late.len(), device.len());
+                                    checked += 2;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{checked}");
+        // Hand-checked: 17 routes on one expert = 2 jobs; 16 = 1; plus singles.
+        let mut experts = vec![5usize; 17];
+        experts.extend([9, 9, 300]);
+        assert_eq!(decode_job_count(experts.iter().copied()), 4);
+        assert_eq!(decode_job_count(std::iter::repeat_n(5usize, 16)), 1);
+        assert_eq!(decode_job_count(std::iter::repeat_n(5usize, 33)), 3);
+        assert_eq!(decode_job_count(std::iter::empty()), 0);
+    }
+
+    /// The grid rule: the bound without the flag, the exact count (at least
+    /// one block, at most the bound) with it.
+    #[test]
+    fn expert_grid_fit_grid_rule() {
+        assert_eq!(expert_grid(false, 36, || 7, 8), 36);
+        assert_eq!(expert_grid(true, 36, || 7, 8), 7);
+        assert_eq!(expert_grid(true, 36, || 36, 8), 36);
+        assert_eq!(expert_grid(true, 36, || 0, 8), 1);
+        assert_eq!(expert_grid(true, 12, || 40, 8), 12);
+        assert_eq!(blocks_per_job(8), 1216);
+    }
+
     /// R4-7 partition: resident vs fetched routes, the empty, all-resident
     /// and all-fetched cases, and the mask bounds.
     #[test]
@@ -11016,6 +11279,288 @@ mod tests {
         // Fake slot addresses: nothing to free on drop.
         plain.0.slots.clear();
         split.0.slots.clear();
+    }
+
+    /// `DS4_ROUTE_TOPK_V2`: the register-state `route_topk_kernel` overload
+    /// against the baseline `route_topk_kernel`, bit for bit on the packed
+    /// (expert, weight) pairs and on the `remote` copy, at 1 / 6 / 8 / 36 / 48
+    /// / 128 / 1,000 tokens, over continuous logits, coarsely quantized logits
+    /// and biases (exact ties inside a lane and across lanes), all-equal
+    /// scores, and rows with +-inf and NaN logits; also a null-`remote` launch.
+    /// A launch counter asserts the v2 kernel ran whenever it was forced on.
+    /// Model-free, one GPU. Run:
+    /// DS4_TEST_DEVICE=0 cargo test --release --locked cuda_route_topk_v2_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_route_topk_v2_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_route_topk_v2_force(v: i32);
+            fn ds_route_topk_v2_launches() -> u64;
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+        }
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { ds_route_topk_v2_force(-1) }
+            }
+        }
+        let _restore = Restore;
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        let dev: i32 = std::env::var("DS4_TEST_DEVICE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        cuda(unsafe { cudaSetDevice(dev) })?;
+        let mut state = 0xbb67_ae85_84ca_a73bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let max_batch = 1000usize;
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let result = (|| -> Result<()> {
+            let mut alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                owned.push(p);
+                Ok(p)
+            };
+            let logits = alloc(max_batch * EXPERTS * 4)? as *mut f32;
+            let bias = alloc(EXPERTS * 4)? as *mut f32;
+            let out = alloc(max_batch * TOP_K * 2 * 4)? as *mut f32;
+            let remote = alloc(max_batch * TOP_K * 2 * 4)? as *mut f32;
+            let mut compared = 0usize;
+            for regime in 0..4 {
+                let mut l = vec![0f32; max_batch * EXPERTS];
+                let mut b = vec![0f32; EXPERTS];
+                for (i, v) in l.iter_mut().enumerate() {
+                    let r = next();
+                    *v = match regime {
+                        0 => ((r % 200_001) as f32 / 100_000. - 1.) * 6.,
+                        1 => ((r % 33) as f32 - 16.) * 0.25,
+                        2 => 0.5,
+                        _ => match r % 64 {
+                            0 => f32::INFINITY,
+                            1 => f32::NEG_INFINITY,
+                            2 => f32::NAN,
+                            _ => ((r % 17) as f32 - 8.) * 0.5 + (i % 3) as f32 * 0.125,
+                        },
+                    };
+                }
+                for v in b.iter_mut() {
+                    let r = next();
+                    *v = match regime {
+                        0 => ((r % 2001) as f32 / 1000. - 1.) * 0.1,
+                        1 | 3 => ((r % 5) as f32 - 2.) * 0.25,
+                        _ => 0.,
+                    };
+                }
+                cuda(unsafe { cudaMemcpy(logits.cast(), l.as_ptr().cast(), l.len() * 4, H2D) })?;
+                cuda(unsafe { cudaMemcpy(bias.cast(), b.as_ptr().cast(), b.len() * 4, H2D) })?;
+                for batch in [1usize, 6, 8, 36, 48, 128, 1000] {
+                    // `with_remote` false: the null-`remote` launch (out only; the
+                    // remote buffer must keep its poison).
+                    let run = |v2: i32, with_remote: bool| -> Result<(Vec<u32>, Vec<u32>)> {
+                        unsafe { ds_route_topk_v2_force(v2) };
+                        let n = batch * TOP_K * 2;
+                        let poison = vec![0x7fc0_dead_u32; n];
+                        cuda(unsafe { cudaMemcpy(out.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
+                        cuda(unsafe { cudaMemcpy(remote.cast(), poison.as_ptr().cast(), n * 4, H2D) })?;
+                        let before = unsafe { ds_route_topk_v2_launches() };
+                        let dst = if with_remote { remote } else { ptr::null_mut() };
+                        cuda(unsafe {
+                            ds_moe_route_topk_to(logits, bias, batch as i32, EXPERTS as i32, TOP_K as i32, out, dst)
+                        })?;
+                        // The register-state kernel ran iff it was forced on (no silent fallback).
+                        let launched = unsafe { ds_route_topk_v2_launches() } - before;
+                        assert_eq!(launched, v2 as u64, "regime {regime} batch {batch}: v2 {v2} launched {launched}");
+                        let mut o = vec![0u32; n];
+                        let mut r = vec![0u32; n];
+                        cuda(unsafe { cudaMemcpy(o.as_mut_ptr().cast(), out.cast(), n * 4, D2H) })?;
+                        cuda(unsafe { cudaMemcpy(r.as_mut_ptr().cast(), remote.cast(), n * 4, D2H) })?;
+                        Ok((o, r))
+                    };
+                    let (base, base_remote) = run(0, true)?;
+                    let (v2, v2_remote) = run(1, true)?;
+                    let (v2_local, v2_untouched) = run(1, false)?;
+                    assert_eq!(base, v2_local, "regime {regime} batch {batch}: null-remote v2 differs");
+                    assert!(v2_untouched.iter().all(|&w| w == 0x7fc0_dead), "regime {regime} batch {batch}: null remote was written");
+                    assert!(base.iter().all(|&w| w != 0x7fc0_dead), "regime {regime} batch {batch}: baseline left poison");
+                    for (i, (a, c)) in base.iter().zip(&v2).enumerate() {
+                        assert_eq!(a, c, "regime {regime} batch {batch} token {} slot {}: baseline {a:#x} v2 {c:#x}", i / (2 * TOP_K), i % (2 * TOP_K));
+                    }
+                    assert_eq!(base_remote, v2_remote, "regime {regime} batch {batch}: remote copies differ");
+                    assert_eq!(base, base_remote, "regime {regime} batch {batch}: remote differs from out");
+                    compared += base.len();
+                }
+            }
+            eprintln!("route_topk_v2: {compared} words bit-identical");
+            Ok(())
+        })();
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
+    }
+
+    /// `DS4_EXPERT_GRID_FIT` device identity check (model-free, one GPU,
+    /// ~0.4 GB): synthetic expert slots for 20 experts, random routes (six
+    /// distinct experts per token) at 1, 6, 36 and 48 tokens. For each pass
+    /// shape the waiting path launches (single device parity -1 into rank
+    /// slots; owner parity 0 and peer parity 1 into staged compact rows; the
+    /// fetch-split first and late passes of a random fetched subset, with the
+    /// late pass at its `late_rows` bound), the descriptors are built once,
+    /// the device job count (`counts[1]`) must equal the host's `pass_jobs`,
+    /// and the pass run at the fitted grid must give bit-identical output
+    /// words to the padded launch (output poisoned before each run). Run
+    /// (GPU agent):
+    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_expert_grid_fit_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_expert_grid_fit_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let k = TOP_K;
+        let pool: Vec<usize> = vec![2, 3, 8, 17, 40, 63, 64, 99, 100, 127, 128, 150, 151, 200, 255, 256, 300, 301, 382, 383];
+        let mut state = 0xb7e1_5162_8aed_2a6bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let contents: Vec<Vec<u8>> = pool
+            .iter()
+            .map(|_| {
+                let mut bytes = vec![0u8; SLOT_BYTES];
+                for chunk in bytes[..3 * TRELLIS].chunks_mut(8) {
+                    let v = next().to_le_bytes();
+                    chunk.copy_from_slice(&v[..chunk.len()]);
+                }
+                for chunk in bytes[3 * TRELLIS..].chunks_mut(2) {
+                    let h = half::f16::from_f32(0.5 + (next() % 1024) as f32 / 1024.0);
+                    chunk.copy_from_slice(&h.to_bits().to_le_bytes()[..chunk.len()]);
+                }
+                bytes
+            })
+            .collect();
+        let alloc = |bytes: usize| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+            Ok(p)
+        };
+        let upload = |dst: *mut c_void, src: *const c_void, bytes: usize| cuda(unsafe { cudaMemcpy(dst, src, bytes, H2D) });
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut scratch = ptr::null_mut();
+        let mut scratch_bytes = 0usize;
+        let result = (|| -> Result<()> {
+            let mut table_host = vec![0u64; EXPERTS];
+            for (i, c) in contents.iter().enumerate() {
+                let p = alloc(SLOT_BYTES)?;
+                owned.push(p);
+                upload(p, c.as_ptr() as *const c_void, SLOT_BYTES)?;
+                table_host[pool[i]] = p as u64;
+            }
+            let mut table = ptr::null_mut();
+            cuda(unsafe { ds_slot_table_alloc(0, EXPERTS as i32, &mut table) })?;
+            owned.push(table);
+            let index: Vec<i32> = (0..EXPERTS as i32).collect();
+            cuda(unsafe { ds_slot_table_set_many(table, index.as_ptr(), table_host.as_ptr(), EXPERTS as i32) })?;
+            let view = alloc(EXPERTS * 8)?;
+            owned.push(view);
+            let div = device_div();
+            let owner = |e: usize| if div > 0 { e as i32 % div == 0 } else { e as i32 % -div != 0 };
+            let mut compared = 0usize;
+            for batch in [1usize, 6, 36, 48] {
+                let max_rows = batch * k;
+                let packed = random_packed(&mut next, batch, &pool, true);
+                let routes = routes_from_gpu::<EXPERTS, TOP_K>(&packed, batch)?;
+                let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+                let x = alloc(x_host.len() * 4)? as *mut f32;
+                owned.push(x as *mut c_void);
+                upload(x as *mut c_void, x_host.as_ptr() as *const c_void, x_host.len() * 4)?;
+                let packed_dev = alloc(packed.len() * 4)? as *mut f32;
+                owned.push(packed_dev as *mut c_void);
+                upload(packed_dev as *mut c_void, packed.as_ptr() as *const c_void, packed.len() * 4)?;
+                let layout = DescLayout::new(batch, k);
+                let desc = alloc(layout.total)?;
+                owned.push(desc);
+                let (jobs, rows, counts) = layout.pointers(desc);
+                let out = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+                owned.push(out as *mut c_void);
+                // One pass: build at `bound`, check the device job count, run
+                // padded and fitted, compare the output words.
+                let mut pass = |label: &str, slots: *const c_void, parity: i32, staged: bool, skip: i32, bound: usize, needed: usize| -> Result<()> {
+                    cuda(unsafe {
+                        ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, parity, div, staged.into(), JOB_ROWS as i32, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
+                    })?;
+                    cuda(unsafe { cudaDeviceSynchronize() })?;
+                    let mut device_counts = [0i32; 3];
+                    cuda(unsafe { cudaMemcpy(device_counts.as_mut_ptr() as *mut c_void, counts as *const c_void, 12, D2H) })?;
+                    ensure!(device_counts[1] as usize == needed, "batch {batch} {label}: device jobs {} host {needed}", device_counts[1]);
+                    if needed == 0 {
+                        return Ok(());
+                    }
+                    let mut outputs = Vec::new();
+                    for grid in [bound, needed] {
+                        cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) })?;
+                        cuda(unsafe { ds_moe_run_resident_grid(&mut scratch, &mut scratch_bytes, jobs, bound as i32, rows, bound as i32, x, out, 0, 8, 2, grid as i32) })?;
+                        cuda(unsafe { cudaDeviceSynchronize() })?;
+                        let mut host = vec![0u32; max_rows * HIDDEN];
+                        cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, out as *const c_void, host.len() * 4, D2H) })?;
+                        outputs.push(host);
+                    }
+                    let equal = outputs[0] == outputs[1];
+                    eprintln!("expert grid fit: batch {batch} {label}: grid {needed} of {bound} -> {}", if equal { "bit-identical" } else { "DIFFERENT" });
+                    ensure!(equal, "batch {batch} {label}: fitted grid differs from the padded launch");
+                    compared += 1;
+                    Ok(())
+                };
+                let all: Vec<&Route> = routes.iter().collect();
+                pass("single", table, -1, false, 0, max_rows, pass_jobs(&all, None, false))?;
+                for parity in [0, 1] {
+                    let part: Vec<&Route> = routes.iter().filter(|r| owner(r.expert) == (parity == 0)).collect();
+                    pass(&format!("parity {parity} staged"), table, parity, true, 0, max_rows, pass_jobs(&part, None, false))?;
+                }
+                // Fetch split over the whole device: a random fetched subset.
+                let unique = unique_experts(all.iter().copied());
+                let mut fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+                if fetched.is_empty() {
+                    fetched.push(unique[0]);
+                }
+                let plan = FetchPlan::new(&all, &fetched)?;
+                if plan.resident_routes > 0 {
+                    cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
+                    pass("split first", view, -1, false, 1, max_rows, pass_jobs(&all, Some(&plan), false))?;
+                }
+                cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
+                let late = late_rows(&routes, &plan);
+                pass("split late", view, -1, false, 1, late, pass_jobs(&all, Some(&plan), true))?;
+            }
+            eprintln!("expert grid fit: {compared} passes bit-identical");
+            Ok(())
+        })();
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        if !scratch.is_null() {
+            unsafe { ds_moe_graph_release(scratch) };
+            owned.push(scratch);
+        }
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
     }
 
     /// R4-7 device identity check (model-free, one GPU, ~0.5 GB): synthetic

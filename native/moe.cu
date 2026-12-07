@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <new>
+#include <atomic>
 #include <mutex>
 #include <memory>
 #include <tuple>
@@ -365,17 +366,26 @@ void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, 
     launch_projection<Down, mcg>(device_jobs, device_rows, n_jobs, rows, splits, gate, rotated,
                             partial, weighted, stream);
 }
+// `grid_jobs` (<= n_jobs): grid.y of the two `project` launches. `n_jobs` is
+// the descriptor bound; the builder writes its real jobs at 0..count-1 and
+// count-0 padding after them, which `project` exits on. A caller that knows
+// the real count (`DS4_EXPERT_GRID_FIT=1`) launches only those blocks; each
+// block reads jobs[blockIdx.y] and nothing depends on gridDim, so the
+// launched jobs compute exactly what they compute under the padded grid.
+// The row kernels keep `rows` (rotate_input strides its paired output by
+// gridDim.y, and `rows` is the partials' stride).
 template <bool mcg, bool packed_decode>
 void launch_fused(const Job *jobs, const RoutedRow *routes, int n_jobs, int rows, int splits,
                   const float *x, half *rotated, float *partial, float *weighted,
-                  cudaStream_t stream = nullptr) {
+                  cudaStream_t stream = nullptr, int grid_jobs = -1) {
+    if (grid_jobs < 0) grid_jobs = n_jobs;
     // The partial allocation is sized for H down columns, sufficient for
     // 2*I gate/up columns. The contiguous gate/up/rotated buffers hold 2*H halves.
     static_assert(2 * I <= H && 2 * I * sizeof(float) >= H * sizeof(half));
     rotate_input<Gate, true><<<dim3((H+511)/512,rows,2),128,0,stream>>>(routes, x, rotated);
-    project<Gate, mcg, true, packed_decode><<<dim3(I/64,n_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+    project<Gate, mcg, true, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
     prepare_down<<<dim3((I+511)/512,rows),128,0,stream>>>(routes, partial, rotated, rows, splits);
-    project<Down, mcg, false, packed_decode><<<dim3(H/64,n_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+    project<Down, mcg, false, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
     rotate_output<Down><<<dim3((H+511)/512,rows),128,0,stream>>>(routes, partial, weighted, rows, splits);
 }
 
@@ -522,7 +532,7 @@ static int graph_run(void *scratch, int device, const Job *jobs, int n_jobs,
                                  : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
                 launch(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                        reinterpret_cast<half *>(base + partial_size),
-                       reinterpret_cast<float *>(base), graph_y, ctx->stream);
+                       reinterpret_cast<float *>(base), graph_y, ctx->stream, n_jobs);
             } else if (mcg) {
                 launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                     reinterpret_cast<half *>(base + partial_size + 2 * inter_size),
@@ -1358,11 +1368,15 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
 // (built by build_decode_descriptors and padded to max_jobs/max_rows). The
 // scratch holds partials/intermediates for max_rows rows; descriptor storage
 // is the caller's. Padded jobs do no row work; padded rows do not write.
-extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
-                                   int max_jobs, const void *device_rows, int max_rows,
-                                   const float *x, float *weighted, int mcg, int splits, int fused) {
+// `grid_jobs`: the `project` grid.y, 1..max_jobs (the host's exact job count
+// under `DS4_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
+extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, const void *device_jobs,
+                                        int max_jobs, const void *device_rows, int max_rows,
+                                        const float *x, float *weighted, int mcg, int splits, int fused,
+                                        int grid_jobs) {
     if (splits != 2 && splits != 8) return int(cudaErrorInvalidValue);
     if (max_jobs <= 0 || max_rows <= 0 || !device_jobs || !device_rows) return int(cudaErrorInvalidValue);
+    if (grid_jobs <= 0 || grid_jobs > max_jobs) return int(cudaErrorInvalidValue);
     if (!fused || fused == 3) return int(cudaErrorNotSupported);
     size_t partial_size = size_t(max_rows) * H * splits * sizeof(float);
     size_t inter_size = size_t(max_rows) * I * sizeof(float);
@@ -1388,8 +1402,14 @@ extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const 
     auto rows = static_cast<const RoutedRow *>(device_rows);
     auto launch = mcg ? (fused == 2 ? launch_fused<true, true> : launch_fused<true, false>)
                       : (fused == 2 ? launch_fused<false, true> : launch_fused<false, false>);
-    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr);
+    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs);
     return int(cudaGetLastError());
+}
+extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
+                                   int max_jobs, const void *device_rows, int max_rows,
+                                   const float *x, float *weighted, int mcg, int splits, int fused) {
+    return ds_moe_run_resident_grid(scratch, scratch_bytes, device_jobs, max_jobs, device_rows, max_rows,
+                                    x, weighted, mcg, splits, fused, max_jobs);
 }
 
 // GPU router for prompt chunks: per token, the checkpoint's top-k over
@@ -1460,6 +1480,105 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
     }
 }
 
+// `DS4_ROUTE_TOPK_V2=1`: `route_topk_kernel` with the per-lane top-K state
+// in registers (an overload selected by the `RegisterState` tag, so the nsys
+// short name the ledgers key on, `route_topk_kernel`, is unchanged). The baseline's data-dependent `while` insertion indexes
+// tc/ts/te dynamically, so ptxas keeps them in a 72-byte local frame (186
+// LDL / 253 STL in its SASS). Here the E/32 logits and biases are loaded up
+// front, and the insertion is the same scan written with static indices: the
+// baseline shifts slot i-1 into i for i = K-1, K-2, ... while
+// `corrected > tc[i-1]` (on the original tc[i-1], which the downward scan has
+// not overwritten yet) and stores the new entry at the slot where the scan
+// stopped; `moving` carries "the scan reached slot i". Scores, the
+// cross-lane merge, the pop and the weights are the baseline's code.
+struct RegisterState {};
+template <int E, int K>
+__global__ void route_topk_kernel(RegisterState, const float *logits, const float *bias, int batch, float *out, float *remote) {
+    static_assert(E % 32 == 0, "whole lanes");
+    constexpr int PER_LANE = E / 32;
+    const int warps = blockDim.x / 32;
+    const int token = blockIdx.x * warps + threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    if (token >= batch) return;
+    const float *row = logits + size_t(token) * E;
+    float lv[PER_LANE], bv[PER_LANE];
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) { lv[n] = row[lane + 32 * n]; bv[n] = bias[lane + 32 * n]; }
+    float tc[K], ts[K];
+    int te[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) { tc[k] = -INFINITY; ts[k] = 0.f; te[k] = 0x7fffffff; }
+#pragma unroll
+    for (int n = 0; n < PER_LANE; ++n) {
+        const int e = lane + 32 * n;
+        float l = lv[n];
+        float score = sqrtf(fmaxf(l, 0.f) + log1pf(expf(-fabsf(l))));
+        float corrected = score + bv[n];
+        if (corrected > tc[K - 1]) {
+            bool moving = true;
+#pragma unroll
+            for (int i = K - 1; i != 0; --i) {
+                const bool shift = moving && corrected > tc[i - 1];
+                if (shift) { tc[i] = tc[i - 1]; ts[i] = ts[i - 1]; te[i] = te[i - 1]; }
+                else if (moving) { tc[i] = corrected; ts[i] = score; te[i] = e; }
+                moving = shift;
+            }
+            if (moving) { tc[0] = corrected; ts[0] = score; te[0] = e; }
+        }
+    }
+    float ws[K];
+    int we[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) {
+        float c = tc[0], sc = ts[0];
+        int e = te[0];
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float oc = __shfl_xor_sync(0xffffffffu, c, off);
+            float osc = __shfl_xor_sync(0xffffffffu, sc, off);
+            int oe = __shfl_xor_sync(0xffffffffu, e, off);
+            if (oc > c || (oc == c && oe < e)) { c = oc; sc = osc; e = oe; }
+        }
+        if (te[0] == e && tc[0] == c) {
+#pragma unroll
+            for (int i = 0; i < K - 1; ++i) { tc[i] = tc[i + 1]; ts[i] = ts[i + 1]; te[i] = te[i + 1]; }
+            tc[K - 1] = -INFINITY; ts[K - 1] = 0.f; te[K - 1] = 0x7fffffff;
+        }
+        ws[k] = sc; we[k] = e;
+    }
+    if (lane == 0) {
+        float norm = 0.f;
+#pragma unroll
+        for (int k = 0; k < K; ++k) norm += ws[k];
+        norm += 1e-20f;
+        float *dst = out + size_t(token) * K * 2;
+#pragma unroll
+        for (int k = 0; k < K; ++k) {
+            const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
+            dst[2 * k] = e;
+            dst[2 * k + 1] = w;
+            if (remote) {
+                remote[size_t(token) * K * 2 + 2 * k] = e;
+                remote[size_t(token) * K * 2 + 2 * k + 1] = w;
+            }
+        }
+    }
+}
+static std::atomic<int> route_topk_v2_forced{-1};
+// Tests: -1 = follow `DS4_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
+extern "C" void ds_route_topk_v2_force(int v) { route_topk_v2_forced.store(v); }
+// Launches of the register-state kernel (tests assert it actually ran).
+static std::atomic<unsigned long long> route_topk_v2_launches{0};
+extern "C" unsigned long long ds_route_topk_v2_launches() { return route_topk_v2_launches.load(); }
+static bool route_topk_v2_on() {
+    static const bool env = [] {
+        const char *v = std::getenv("DS4_ROUTE_TOPK_V2");
+        return v && v[0] == '1';
+    }();
+    const int f = route_topk_v2_forced.load(std::memory_order_relaxed);
+    return f < 0 ? env : f != 0;
+}
+
 // `remote` (null: none): the peer's staging landing (routes region, offset
 // 0); the kernel stores the packed routes there too, with the same values.
 extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int batch, int experts, int top_k,
@@ -1467,7 +1586,10 @@ extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int 
     if (!logits || !bias || !out || batch <= 0) return int(cudaErrorInvalidValue);
     constexpr int threads = 256, warps = threads / 32;
     const int blocks = (batch + warps - 1) / warps;
-    if (experts == 384 && top_k == 6)
+    if (experts == 384 && top_k == 6 && route_topk_v2_on()) {
+        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(RegisterState{}, logits, bias, batch, out, remote);
+        route_topk_v2_launches.fetch_add(1, std::memory_order_relaxed);
+    } else if (experts == 384 && top_k == 6)
         route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out, remote);
     else
         return int(cudaErrorInvalidValue);
@@ -1621,7 +1743,7 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
         // Mode 1 is the original fused reference, 2 packs codebook arithmetic by pairs.
         auto launch = mcg ? (fused == 2 ? launch_fused<true,true> : launch_fused<true,false>)
                           : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
-        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr);
+        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr, n_jobs);
     } else if (mcg)
         launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, x, rotated, partial, gate, up, weighted);
     else

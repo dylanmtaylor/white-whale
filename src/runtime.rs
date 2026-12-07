@@ -6279,6 +6279,125 @@ mod tests {
         Ok(())
     }
 
+    /// `DS4_STABLE_DOT_WS`: the weight-stationary `stable_dot` overload against
+    /// today's `stable_dot<W, false, 4>` (both followed by `mx_sum`), bit for
+    /// bit, on the router (BF16 384 x 5,120, mode 6) and hyper-connection
+    /// (FP32 24 x 20,480, mode 5) shapes, plus the other mode 5/6 matrices
+    /// (compressor, indexer, drafter router) and a K that is not a multiple of
+    /// 1,024, at 1 / 6 / 8 / 36 / 48 / 128 rows with `round_output` 0 and 1.
+    /// Selects the kernel per call through `ds_stable_dot_ws_force`.
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    fn cuda_stable_dot_ws_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_stable_dot_ws_force(v: c_int);
+            fn ds_stable_dot_ws_launches() -> u64;
+        }
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe { ds_stable_dot_ws_force(-1) }
+            }
+        }
+        let _restore = Restore;
+        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let mut ctx = ptr::null_mut();
+        checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
+        struct Ctx(*mut c_void);
+        impl Drop for Ctx {
+            fn drop(&mut self) {
+                unsafe { ds_dense_destroy(self.0) }
+            }
+        }
+        let ctx = Ctx(ctx);
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut value = move || {
+            let r = next();
+            let m = (r % 20001) as f32 / 10000. - 1.;
+            m * 2f32.powi(((r >> 32) % 9) as i32 - 4)
+        };
+        // (name, rows, cols, mode): mode 5 = FP32 weights, 6 = BF16 weights.
+        let shapes = [
+            ("router", 384usize, 5120usize, 6),
+            ("hc", 24, 20480, 5),
+            ("compressor", 512, 5120, 6),
+            ("indexer weights_proj", 32, 5120, 6),
+            ("indexer wk", 128, 512, 6),
+            ("drafter router", 128, 5120, 6),
+            ("odd K fp32", 48, 3000, 5),
+        ];
+        let batches = [1usize, 6, 8, 36, 48, 128];
+        let max_batch = *batches.iter().max().unwrap();
+        let mut compared = 0usize;
+        for (name, rows, cols, mode) in shapes {
+            let wf: Vec<f32> = (0..rows * cols).map(|_| value()).collect();
+            let bytes: Vec<u8> = if mode == 5 {
+                wf.iter().flat_map(|v| v.to_le_bytes()).collect()
+            } else {
+                wf.iter().flat_map(|v| half::bf16::from_f32(*v).to_bits().to_le_bytes()).collect()
+            };
+            let mut raw = ptr::null_mut();
+            checked(unsafe {
+                ds_upload(dev, &mut raw, bytes.as_ptr().cast(), ptr::null(), rows as c_int, cols as c_int, mode)
+            })?;
+            let n_in = max_batch * cols;
+            let x: Vec<f32> = (0..n_in).map(|_| value()).collect();
+            let (mut xd, mut y) = (ptr::null_mut(), ptr::null_mut());
+            checked(unsafe { ds_alloc_f32(dev, &mut xd, n_in) })?;
+            checked(unsafe { ds_alloc_f32(dev, &mut y, max_batch * rows) })?;
+            checked(unsafe { ds_copy_f32(dev, xd, x.as_ptr(), n_in, 0) })?;
+            let run = |batch: usize, round: c_int, ws: c_int| -> Result<Vec<f32>> {
+                unsafe { ds_stable_dot_ws_force(ws) };
+                // 0xff bytes are NaN: an unwritten output fails the finite check.
+                checked(unsafe {
+                    ds_fill_bytes(dev, y.cast(), max_batch * rows * 4, 0xff)
+                })?;
+                let before = unsafe { ds_stable_dot_ws_launches() };
+                checked(unsafe {
+                    ds_project(ctx.0, raw, xd, y, rows as c_int, cols as c_int, batch as c_int, 1, mode, round, 0, 1, rows as c_int)
+                })
+                .with_context(|| format!("{name} batch {batch} round {round} ws {ws}"))?;
+                // The weight-stationary kernel ran iff it was forced on (no silent fallback).
+                let launched = unsafe { ds_stable_dot_ws_launches() } - before;
+                assert_eq!(launched, ws as u64, "{name} batch {batch} round {round}: ws {ws} launched {launched}");
+                let mut out = vec![0f32; batch * rows];
+                checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), y, out.len(), 1) })?;
+                Ok(out)
+            };
+            for round in [0, 1] {
+                for &batch in &batches {
+                    let base = run(batch, round, 0)?;
+                    let ws = run(batch, round, 1)?;
+                    assert!(base.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite output");
+                    assert!(ws.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite ws output");
+                    for (i, (a, b)) in base.iter().zip(&ws).enumerate() {
+                        assert_eq!(
+                            a.to_bits(),
+                            b.to_bits(),
+                            "{name} round {round} batch {batch} token {} row {}: stable_dot {a} ws {b}",
+                            i / rows,
+                            i % rows
+                        );
+                    }
+                    compared += base.len();
+                }
+            }
+            unsafe {
+                ds_free(dev, xd.cast());
+                ds_free(dev, y.cast());
+                ds_free(dev, raw);
+            }
+        }
+        eprintln!("stable_dot_ws: {compared} outputs bit-identical");
+        Ok(())
+    }
+
     /// CPU model of the `mx_project` launch (native/mxfp8.cuh): for an output
     /// row, the group whose input it reads and the K range of every split
     /// partial. Two launches give an output row the same bits iff these agree

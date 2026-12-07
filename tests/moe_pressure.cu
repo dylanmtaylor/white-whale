@@ -93,6 +93,10 @@ extern "C" void *ds_upload_test_event(int, int, int);
 extern "C" void *ds_upload_test_topk_done(int);
 extern "C" int ds_upload_test_next(int);
 extern "C" void ds_upload_test_skip_wait(int);
+extern "C" int ds_moe_run_resident(void **, size_t *, const void *, int, const void *, int, const float *, float *,
+                                   int, int, int);
+extern "C" int ds_moe_run_resident_grid(void **, size_t *, const void *, int, const void *, int, const float *,
+                                        float *, int, int, int, int);
 extern "C" int ds_moe_router_start_up(float **, size_t *, cudaEvent_t *, const float *, size_t, int *, int);
 
 struct SplitSelect;
@@ -115,6 +119,8 @@ std::vector<CopyIssue> *launch_log = nullptr, *record_log = nullptr, *wait_log =
 // that stream's clock (each logged copy takes one tick), direction.
 struct MemcpyIssue { int device; cudaStream_t stream; int clock; cudaMemcpyKind kind; };
 std::vector<MemcpyIssue> *memcpy_log = nullptr;
+// Every launch's grid while logging (expert grid fit case).
+std::vector<dim3> *grid_log = nullptr;
 // While logging, each copy takes one clock tick on its stream (so an event
 // recorded before a copy is distinguishable from one recorded after it), and
 // the copy whose 1-based log position equals `fail_logged_copy` fails.
@@ -287,7 +293,8 @@ cudaError_t __wrap_cudaMemcpyAsync(void *dst, const void *, size_t, cudaMemcpyKi
     return cudaSuccess;
 }
 
-unsigned __wrap___cudaPushCallConfiguration(dim3, dim3, size_t, cudaStream_t s) {
+unsigned __wrap___cudaPushCallConfiguration(dim3 grid, dim3, size_t, cudaStream_t s) {
+    if (mock::grid_log) mock::grid_log->push_back(grid);
     mock::launching = s; return 0;
 }
 cudaError_t __wrap___cudaPopCallConfiguration(dim3 *grid, dim3 *block, size_t *smem, void *s) {
@@ -1390,7 +1397,71 @@ static void split_argmax_ordering() {
     assert(device == owner);
 }
 
+// `DS4_EXPERT_GRID_FIT` launch shape: the resident pass launches rotate_input,
+// project (gate+up), prepare_down, project (down), rotate_output. Only the two
+// `project` grids take grid.y = the job count the host derived from the routes
+// (per expert ceil(routes / 16)); the row kernels keep the padded row bound
+// (rotate_input strides its paired output by gridDim.y), and the default entry
+// point keeps today's padded bound. Out-of-range grids are rejected before
+// any launch.
+static void expert_grid_fit() {
+    using namespace mock;
+    device = 0;
+    clocks[0] = 100; // the launch hook asserts clock >= 17
+    // Canned routes (a 36-row bound): expert 5 on six tokens, 9 on two, 17
+    // alone and 20 routes on expert 40 (more than 16 rows: 2 jobs) ->
+    // needed = 1 + 1 + 1 + 2 = 5 of the 36-job bound.
+    std::vector<int> routes = {5, 5, 5, 5, 5, 5, 9, 9, 17};
+    routes.insert(routes.end(), 20, 40);
+    std::unordered_map<int, int> per_expert;
+    for (int e : routes) ++per_expert[e];
+    int needed = 0;
+    for (auto &kv : per_expert) needed += (kv.second + 15) / 16;
+    assert(needed == 5);
+    const int bound = 36, rows = 36;
+    std::vector<Job> jobs(bound);
+    std::vector<RoutedRow> routed(rows);
+    std::vector<float> x(1), w(1);
+    void *scratch = nullptr;
+    size_t bytes = 0;
+    std::vector<dim3> grids;
+    grid_log = &grids;
+    auto check = [&](int want_jobs) {
+        assert(grids.size() == 5);
+        assert(grids[0].x == 10 && grids[0].y == unsigned(rows) && grids[0].z == 2); // rotate_input
+        assert(grids[1].x == 2304 / 64 && grids[1].y == unsigned(want_jobs) && grids[1].z == 16); // gate+up
+        assert(grids[2].x == 5 && grids[2].y == unsigned(rows)); // prepare_down
+        assert(grids[3].x == 5120 / 64 && grids[3].y == unsigned(want_jobs) && grids[3].z == 8); // down
+        assert(grids[4].x == 10 && grids[4].y == unsigned(rows)); // rotate_output
+        grids.clear();
+    };
+    for (int fused : {1, 2}) {
+        assert(ds_moe_run_resident(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(), w.data(), 0, 8,
+                                   fused) == 0);
+        check(bound);
+        assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(), w.data(),
+                                        0, 8, fused, needed) == 0);
+        check(needed);
+        assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(), w.data(),
+                                        0, 8, fused, bound) == 0);
+        check(bound);
+    }
+    for (int bad : {0, -1, bound + 1}) {
+        int before = launches;
+        assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(), w.data(),
+                                        0, 8, 2, bad) == cudaErrorInvalidValue);
+        assert(launches == before && grids.empty());
+    }
+    grid_log = nullptr;
+    assert(__wrap_cudaFree(scratch) == cudaSuccess);
+    std::printf("expert grid fit: project grid.y %d of bound %d, row kernels %d\n", needed, bound, rows);
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "expert-grid-fit") == 0) {
+        expert_grid_fit();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "upload-stream") == 0) {
         upload_stream_ordering();
         return 0;
