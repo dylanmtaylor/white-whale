@@ -324,6 +324,22 @@ mod tests {
         keys
     }
 
+    /// Score plateaus for the radix boundary paths: key k is a copy of key
+    /// `k / group` x `group` of `fixture_keys`, so every row's visible scores
+    /// take few values, each repeated `group` times (ties broken by the id).
+    /// The boundary bin of the 512th best key then holds thousands of keys
+    /// (`group` 8,192: `ib_rfinish` refines from the global list, > 3,072)
+    /// or every visible key (`group` = count: > 32,768 keys, the row rescan).
+    fn fixture_plateau_keys(count: usize, seed: u64, group: usize) -> Vec<u8> {
+        let base = fixture_keys(count, seed);
+        let mut keys = vec![0u8; count * INDEX_BYTES];
+        for k in 0..count {
+            let src = k / group * group;
+            keys[k * INDEX_BYTES..(k + 1) * INDEX_BYTES].copy_from_slice(&base[src * INDEX_BYTES..(src + 1) * INDEX_BYTES]);
+        }
+        keys
+    }
+
     /// Queries as the index transform produces them: per head, E4M3 values
     /// times a power of two whose largest magnitude is 448 x that power (so
     /// `prepare_index_fp8` takes the FP8 path). Every 16th row is arbitrary
@@ -394,21 +410,30 @@ mod tests {
         let budget = parse_budget(std::env::var("DS4_PROMPT_INDEX_V2_MIB").ok().as_deref());
         let mut compared_picks = 0usize;
         let mut compared_scores = 0usize;
-        for (case, &(pos, n, ratio)) in [
-            (0usize, 12_288usize, 2usize),
-            (52_224, 12_288, 2),
-            (218_112, 12_288, 2),
-            (380_928, 12_288, 2),
-            (391_680 + 1_536, 10_752, 2),
-            (403_968, 32, 2),
-            (52_224, 12_288, 1),
+        // (pos, rows, ratio, plateau group: 0 = distinct keys).
+        for (case, &(pos, n, ratio, group)) in [
+            (0usize, 12_288usize, 2usize, 0usize),
+            (52_224, 12_288, 2, 0),
+            (218_112, 12_288, 2, 0),
+            (380_928, 12_288, 2, 0),
+            (391_680 + 1_536, 10_752, 2, 0),
+            (403_968, 32, 2, 0),
+            (52_224, 12_288, 1, 0),
+            // Radix boundary paths at a prompt shape: the global boundary
+            // list (plateaus of 8,192 equal keys) and the row rescan (every
+            // key equal: the boundary bin holds all ~110k visible keys).
+            (218_112, 2_048, 2, 8_192),
+            (218_112, 2_048, 2, usize::MAX),
         ]
         .iter()
         .enumerate()
         {
             let seed = 0x9f00 + case as u64;
             let max_len = (pos + n) / ratio;
-            let keys = upload(owner, &fixture_keys(max_len, seed))?;
+            let keys = upload(
+                owner,
+                &if group == 0 { fixture_keys(max_len, seed) } else { fixture_plateau_keys(max_len, seed, group.min(max_len)) },
+            )?;
             let q = upload(owner, &fixture_queries(n, seed))?;
             let w = upload(owner, &fixture_weights(n, seed))?;
             let (old, _) = plans(2, pos, n, ratio, Config { mode: MODE, budget });

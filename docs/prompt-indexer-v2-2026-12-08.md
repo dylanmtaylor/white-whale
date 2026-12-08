@@ -216,7 +216,9 @@ ignored** (+ `hop_fusion_stage0` 10 passed); `env -u SHELLOPTS bash tests/run_mo
 GPU (ignored; **not run**): `cuda_prompt_index_v2_matches`. One chunk per case — pos 0 / 52,224 / 218,112 / 380,928
 × 12,288 rows, the last-chunk shapes 393,216 × 10,752 and 403,968 × 32 (ratio 2: layers 2/8/14), and 52,224 × 12,288
 at ratio 1 (the dense rows of layers 24–36). Keys: random finite E4M3, scales 2^-12..2^3 (half not powers of two),
-every 61st key zero, every 97th a copy of its predecessor (exact score ties). Queries: E4M3 × per-head power of two
+every 61st key zero, every 97th a copy of its predecessor (exact score ties). Two plateau cases at 218,112 × 2,048 (added in review): keys in runs of 8,192 identical copies (the 512th key's
+boundary bin holds thousands of keys: `ib_rfinish` refines from the global list) and every key identical (all ~110k
+visible keys in one bin: past the 32,768-key list, the row rescan); neither radix path had run on a GPU before. Queries: E4M3 × per-head power of two
 (the FP8 path), every 16th row arbitrary FP32 (the BF16 fallback), every 41st with a zero head. Signed weights, some
 zero. Today's tiles in mode 3 (selection as `DS4_PREFILL_SAMPLED_TOPK` is set) vs v2 tiles in modes 8 and 9, on the
 owner alone and with odd tiles on the peer (`ds4_index_peer_*`, as `device_select`): all 12,288 × 512 picks compared in
