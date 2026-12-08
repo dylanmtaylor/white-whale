@@ -4724,6 +4724,7 @@ mod tests {
     #[cfg(feature = "flashinfer-prefill")]
     include!("attention_flash_tests.rs");
     include!("attention_fast_v2_tests.rs");
+    include!("attention_fast_v3_tests.rs");
     include!("attention_qkv_prep_tests.rs");
     use super::*;
 

@@ -96,6 +96,14 @@ fn fast_group_scratch_layout_is_ordered() {
 #[test]
 #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
 fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
+    fast_attn_versions_identical([1, 2])
+}
+
+/// The identity comparison behind `cuda_fast_attn_v2_matches_v1` (and v3's
+/// `cuda_fast_attn_v3_matches_v2`): `versions[0]` is the reference, run
+/// through `ds4_attn_sparse_fast_group_version` on the same descriptors and
+/// identically pre-filled scratch as `versions[1]`.
+fn fast_attn_versions_identical(versions: [i32; 2]) -> Result<()> {
     const CANARY: usize = 4096;
     const SPECIAL: usize = 1024;
     let canary = f32::from_bits(0x7fa5_5a5a);
@@ -242,9 +250,9 @@ fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
                 let dev_table = upload(dev, &words(table))?;
                 cuda_ok(
                     unsafe {
-                        ds4_attn_sparse_fast_group_version(dev, work.ptr.as_ptr(), dev_table.data(), total as i32, cols as i32, nheads as i32, v as i32 + 1)
+                        ds4_attn_sparse_fast_group_version(dev, work.ptr.as_ptr(), dev_table.data(), total as i32, cols as i32, nheads as i32, versions[v])
                     },
-                    "grouped attention (v1 / v2)",
+                    "grouped attention (reference / candidate version)",
                 )?;
                 // Each table must outlive its launch.
                 let mut sync = [0u8; 1];
@@ -287,6 +295,9 @@ fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
             compared += out[0].len() + needed;
         }
     }
-    eprintln!("fast attention v2: {compared} output floats + scratch bytes bit-identical to v1 (device {dev})");
+    eprintln!(
+        "fast attention v{}: {compared} output floats + scratch bytes bit-identical to v{} (device {dev})",
+        versions[1], versions[0]
+    );
     Ok(())
 }
