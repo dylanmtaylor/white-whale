@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 FAMILIES = [  # first match wins (on the demangled/short name); names from the r78 prime captures
     ("expert_ep", r"dof_gemm|dof::|k_d_out|recipe_scatter|recipe_rows|k_gather_blk|k_guad_blk|unpack_weight|s8b|exl3"),
     ("attn_core", r"sparse_mla|prefill_mg|flash_indices|rot_cast_q|cast_rot_out|fmha"),
-    ("indexer", r"score_mma|sample_threshold|collect_above|finish_compact|stage_index|merge_threshold|chronological|radix|ib_"),
+    ("indexer", r"score_mma|score_fp8_rows|score_bf16_rows|prepare_index_fp8|index_ids|sample_threshold|collect_above|finish_compact|materialize_rescue|select_tile|stage_index|merge_threshold|chronological|radix|ib_"),
     ("dense_gemm", r"cutlass|nvjet|gemm|Kernel2|xmma|mx_project"),
     ("quant_pack", r"quantize|pack_bf16|unpack_cols|f32_to_half|cast|convert"),
     ("tp_peer_reduce", r"finish_peer|reduce_rows|scatter_result|interleave|gather_rows"),

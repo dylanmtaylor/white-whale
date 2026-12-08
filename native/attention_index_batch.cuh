@@ -338,12 +338,17 @@ __device__ void ib_find_bin(Load h, unsigned need, typename IbScan::TempStorage 
 // candidate blocks, block ranks (`rank_blocks`: the best visible score of
 // each eight-position block; the block holding the causal boundary always
 // qualifies). Both are unique except for the zero of masked keys.
-struct IbKeys {
+// `Causal` (prompt index v2, `attention_prompt_index.cuh`): a dense causal
+// row without an ids array; slot i has id i when i < visible, else it is
+// masked: the ids `index_ids` writes for a dense row (no candidates).
+template<bool Causal = false>
+struct IbKeysT {
     const float *scores;
     const int *ids;
     int visible;
     bool blocks;
     __device__ unsigned long long operator()(int i) const {
+        if constexpr (Causal) return i < visible ? index_order(scores[i], i) : 0;
         if (!blocks) {
             const int id = ids[i];
             return id < 0 ? 0 : index_order(scores[i], id);
@@ -355,16 +360,18 @@ struct IbKeys {
         return first < visible ? index_order(peak, i) : 0;
     }
 };
+using IbKeys = IbKeysT<>;
 
 // Radix stage per selection: K winners of n keys per row.
-template<bool Blocks> struct IbRadix {
+template<bool Blocks, bool Causal = false> struct IbRadix {
+    static_assert(!(Blocks && Causal), "causal rows have no candidate blocks");
     static constexpr int k = Blocks ? candidate_limit : top;
     static constexpr int smem_keys = Blocks ? 2048 : 3072;   // boundary keys kept in shared memory
     __device__ static bool active(const IbEntry &e) { return !Blocks || e.out_blocks; }
     __device__ static int keys(const IbEntry &e) { return Blocks ? ib_block_count(e.width) : e.width; }
-    __device__ static IbKeys source(const IbEntry &e, int row) {
+    __device__ static IbKeysT<Causal> source(const IbEntry &e, int row) {
         const size_t base = size_t(row) * e.width;
-        return IbKeys{e.scores + base, e.ids + base, (e.pos + row + 1) / e.ratio, Blocks};
+        return IbKeysT<Causal>{e.scores + base, Causal ? nullptr : e.ids + base, (e.pos + row + 1) / e.ratio, Blocks};
     }
     __device__ static unsigned long long *sure(const IbEntry &e, int row) {
         return (Blocks ? e.bsel : e.sel) + size_t(row) * k;
@@ -378,9 +385,9 @@ template<bool Blocks> struct IbRadix {
 };
 
 // First-digit histogram of every row (counts zeroed by the caller).
-template<bool Blocks>
+template<bool Blocks, bool Causal = false>
 __global__ void ib_hist(const __grid_constant__ IbTable t, unsigned *hist) {
-    using R = IbRadix<Blocks>;
+    using R = IbRadix<Blocks, Causal>;
     __shared__ unsigned h[ib_radix_bins];
     const int r = blockIdx.y;
     const IbEntry &e = t.e[ib_find(t, r)];
@@ -389,7 +396,7 @@ __global__ void ib_hist(const __grid_constant__ IbTable t, unsigned *hist) {
     const int end = min(first + ib_radix_keys, n);
     for (int i = threadIdx.x; i < ib_radix_bins; i += block) h[i] = 0;
     __syncthreads();
-    const IbKeys key = R::source(e, r - e.first);
+    const auto key = R::source(e, r - e.first);
     for (int i = first + threadIdx.x; i < end; i += block) atomicAdd(&h[key(i) >> 52], 1u);
     __syncthreads();
     unsigned *g = hist + size_t(r) * ib_radix_bins;
@@ -399,9 +406,9 @@ __global__ void ib_hist(const __grid_constant__ IbTable t, unsigned *hist) {
 
 // Keys above the boundary bin are winners ("sure", fewer than K); keys in
 // it are kept for the refinement (the count is exact even past the cap).
-template<bool Blocks>
+template<bool Blocks, bool Causal = false>
 __global__ void ib_rcollect(const __grid_constant__ IbTable t, const unsigned *hist, int *counters) {
-    using R = IbRadix<Blocks>;
+    using R = IbRadix<Blocks, Causal>;
     __shared__ typename IbScan::TempStorage scan;
     __shared__ int s_bin;
     __shared__ unsigned s_above;
@@ -415,7 +422,7 @@ __global__ void ib_rcollect(const __grid_constant__ IbTable t, const unsigned *h
     const int row = r - e.first;
     int *n = counters + size_t(r) * ib_counter_words;
     if (!blockIdx.x && !threadIdx.x) n[2] = s_bin;
-    const IbKeys key = R::source(e, row);
+    const auto key = R::source(e, row);
     unsigned long long *sure = R::sure(e, row), *bnd = R::bnd(e, row);
     const int cap = ib_boundary(width), lane = threadIdx.x % 32;
     for (int j = 0; j < ib_radix_keys / block; ++j) {
@@ -447,9 +454,9 @@ __device__ inline unsigned ib_digit_mask(int level) { return level < 4 ? 0x7ffu 
 // One row: resolve the boundary bin to the exact `need` best keys (digits of
 // 11 bits below the first 12; a digit whose bin holds exactly the remaining
 // need ends early), then sort the K ids chronologically.
-template<bool Blocks>
+template<bool Blocks, bool Causal = false>
 __global__ void ib_rfinish(const __grid_constant__ IbTable t, const int *counters) {
-    using R = IbRadix<Blocks>;
+    using R = IbRadix<Blocks, Causal>;
     constexpr int K = R::k, items = K / block;
     using Sort = cub::BlockRadixSort<unsigned, block, items>;
     __shared__ union {
@@ -471,7 +478,7 @@ __global__ void ib_rfinish(const __grid_constant__ IbTable t, const int *counter
     const int selected = min(width, K);
     const int need = selected - sure_count;
     const unsigned long long *sure = R::sure(e, row), *bnd = R::bnd(e, row);
-    const IbKeys key = R::source(e, row);
+    const auto key = R::source(e, row);
     const int cap = ib_boundary(width);
     const bool in_smem = bnd_count <= R::smem_keys, in_bnd = bnd_count <= cap;
     if (in_smem)

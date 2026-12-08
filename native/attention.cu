@@ -1332,7 +1332,17 @@ extern "C" int ds4_attn_index_bytes(int width, int rows, size_t *bytes) {
     return 0;
 }
 
+// `DS4_PROMPT_INDEX_V2` (internal score modes 8 and 9): dense causal prompt
+// tiles, `attention_prompt_index.cuh` (included below).
+static inline bool prompt_v2_mode(int score_mode) { return score_mode == 8 || score_mode == 9; }
+static int prompt_index_v2_bytes(int width, int rows, size_t *bytes);
+static int prompt_index_v2(int dev, uint8_t *work, const uint8_t *keys, const float *queries,
+        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
+        int *picks, int *out_blocks, int score_mode);
+
 extern "C" int ds4_attn_scan_bytes(int width,int rows,int score_mode,int out_blocks,size_t *bytes) {
+    if (prompt_v2_mode(score_mode))
+        return out_blocks ? int(cudaErrorInvalidValue) : prompt_index_v2_bytes(width,rows,bytes);
     IndexWorkspace plan;
     TRY(plan.plan(width,rows,score_mode,out_blocks!=0));
     *bytes=plan.bytes;
@@ -1413,6 +1423,8 @@ static int select_scored(uint8_t *work, const IndexWorkspace &s, int width, int 
 static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
         const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
         int *picks, int *out_blocks, int score_mode) {
+    if (prompt_v2_mode(score_mode))
+        return prompt_index_v2(dev,work,packed,queries,weights,candidates,width,pos,ratio,rows,picks,out_blocks,score_mode);
     TRY(cudaSetDevice(dev));
     IndexWorkspace s;
     TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
@@ -1450,6 +1462,7 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
 }
 
 #include "attention_index_batch.cuh"
+#include "attention_prompt_index.cuh"
 
 #ifndef DS4_SELECTION_FIXTURE
 #include "attention_peer_index.cuh"

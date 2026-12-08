@@ -21,7 +21,7 @@ FAMILIES = [  # (family, regex on short kernel name); first match wins
     ("shared expert", r"^shared_swiglu$"),
     ("dense: mx_project/mx_sum", r"^(mx_project|mx_sum|mx_retile|stable_dot)$"),
     ("dense: TP wire/pack", r"^(interleave|pack_bf16|unpack_bf16|unpack_cols|round_bf16|unpack|quantize_input|scatter_result.*|unpack_weight)$"),
-    ("indexer: scoring", r"^(score_packed_keys|score_mma_keys|prepare_index_fp8|score_batched_mqa|score_keys)$"),
+    ("indexer: scoring", r"^(score_packed_keys|score_mma_keys|prepare_index_fp8|score_batched_mqa|score_keys|score_fp8_rows|score_bf16_rows_fallback)$"),
     ("indexer: top-k/select", r"^(select_tile|rank_blocks|rank_positions|sample_threshold|collect_above_threshold|merge_thresholds|finish_compact_top|index_bounds|index_ids|chronological_ids|materialize_rescue_ranks|stage_index_inputs)$"),
     ("attention: fast_* core", r"^fast_"),
     ("attention: flash/sparse MLA", r"^(flash_|attend$|sparse|.*mla)"),
