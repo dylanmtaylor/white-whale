@@ -4,14 +4,17 @@ A ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL
 
 ## Headline benchmarks
 
-**Production on 2026-12-07: `ds4-flash-rs:tp2-r77-20261207` with the r77 env (r75 kernel levers, confidence-gate policy `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`, 8 MiB tracked cuBLAS workspaces, r77 scorer epilogue, 8-tile heads and weight-stationary dot tiles).** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r73-host-upload-argmax-20261207.md`, `benchmarks/reports/r74-trace-scorer-alloc-20261207.md`, `benchmarks/reports/r77-warm-kernels-20261207.md`):
+**Production on 2026-12-08: `ds4-flash-rs:tp2-r79-20261208` with the r79 env (r75 kernel levers, confidence-gate policy `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`, 32 MiB tracked cuBLAS workspaces, r77 scorer epilogue, 8-tile heads and weight-stationary dot tiles, attention core v3 for launches of 16+ rows).** Greedy outputs are bit-identical to r68c again, including the 100k needle that r76's 8 MiB workspace had changed (r79). Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture; `benchmarks/reports/r73-host-upload-argmax-20261207.md`, `benchmarks/reports/r77-warm-kernels-20261207.md`, `benchmarks/reports/r78-quality-prefill-20261208.md`, `benchmarks/reports/r79-exactness-v3-20261208.md`):
 
 | Fixture | Native engine | vLLM reference |
 |---|---:|---:|
 | C1, one 404k coding session | **331 tok/s** (18.7 ms per step, 6.19 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
-| C6, six 404k coding sessions | **~505–545 tok/s** (forward 40.2–40.4 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
-| C6, 25.6k coding edits | **~734 tok/s** | ~490–510 tok/s |
-| Cold six-client 404k prime | 214–218 s | 190 s |
+| C6, six 404k coding sessions | **~505–545 tok/s** (forward 40.2–40.4 ms per step at r77; r79's v3 threshold −0.4 to −0.5 ms) | 376 tok/s same-session; 430 in an earlier six-wave run |
+| C6, 25.6k coding edits | **~734 tok/s** (r79: +1.2 % against interleaved controls) | ~490–510 tok/s |
+| Cold six-client ~401k prime, last first token | **204 s** (all six together) | 238 s (second run after boot) / 452 s (first run after boot), prompts served one after another |
+| Fresh single cold prompt, 60k / 196k / 505k tokens | **5.0–5.2 / 15.8–16.7 / 48.3–48.4 s** | 8.6 / 19.9 / 50.6 s |
+
+The prime rows are from r78 (2026-12-08): both servers freshly booted, prompts with new seeds. The single-prompt rows are r78's native numbers on a fresh boot (the Dec 4 seeds) against vLLM's Dec 4 numbers for the same prompts. vLLM prefills the six prompts one at a time. Its mean first token is earlier (161 s against 204 s), and its steady prompt rate (~13.3k tok/s) is ~12 % above native's 11.8k. The earlier "vLLM 190 s" prime figure is not a cold number: it came from a vLLM whose LMCache already held prompt blocks, and fresh-tier vLLM primes on 2026-12-05 took 447–472 s. The single-prompt times are 0–9 % slower than the Dec 4 native numbers (4.7 / 15.7 / 47.0 s) and still ahead of vLLM.
 
 C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, cached free-memory accounting, a copy stream for the attention uploads, hop fusion, and the round-75 bit-exact kernel set (load-hoisted residual prepare, weight-stationary router, register-only top-k, shared-memory attention core, batched radix indexer select, exact expert grids, fused q/kv prep, split argmax), a confidence-gate policy for the drafter, eager cuBLAS contexts with a small tracked workspace, the round-77 indexer-score epilogue, 8-tile vocabulary heads and weight-stationary dot tiles: P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
 

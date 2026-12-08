@@ -345,3 +345,15 @@ Gates (2 samples per measured phase, the cap):
 - **dispatch check:** per phase, `fast_attn_v3_launches` delta ≈ 0 in C1 and dominant in C6 for X1.
 
 Expected: C6 keeps v3's ~−0.5 ms and 25k its +1.3 %, C1 stays on v2 (control timing). If X1 and X2 tie, prefer 16 (more C6 steps on v3). Promotion (not on this branch): `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS=<n>` into `production.env`, then the usual override / profile / engine.md / `~/llm` template steps.
+
+**Result (r79, 2026-12-08, [report](../benchmarks/reports/r79-exactness-v3-20261208.md)).** Warm bracket on `tp2-r79-cand-20261208` with the r79 env (cuBLAS workspace 32), `PHASES=pre,c6,c1,25k,needle`:
+
+| Arm | C1 step ms | C6 `forward_ms` | 25k tok/s | v3 / v2 launches C1 | v3 / v2 launches C6 |
+|---|---:|---:|---:|---|---|
+| C | 18.69 | 37.71 | 738.6 | 0 / 14,760 | 0 / 23,800 |
+| n = 16 | **18.66** | **37.28** | **747.1** | 0 / 14,760 | 18,320 / 5,520 |
+| n = 32 | 18.74 | 37.48 | 745.2 | 0 / 14,760 | 11,760 / 12,120 |
+| C | 18.75 | 37.69 | 737.7 | 0 / 14,760 | 0 / 23,920 |
+
+n = 16 passes every gate (C6 −0.41 ms, C1 below both controls, 25k +1.2 %, hashes identical); n = 32 misses the C6 gate (−0.21), as expected from its trimmed steps. Cold nsys gate (GC / GX1 / GCC): attention family on the C6 path 1.75 / **1.46** / 1.72 ms (gate ≤ 1.5; the 2.24 baseline of §11 was before r77's promotions). **Promoted:** `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS=16`, image `tp2-r79-20261208`.
+

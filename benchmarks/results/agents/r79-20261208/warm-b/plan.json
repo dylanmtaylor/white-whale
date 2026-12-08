@@ -1,0 +1,42 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X1",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_FAST_ATTN_V3": "1",
+    "DS4_FAST_ATTN_V3_MIN_ROWS": "16"
+   }
+  },
+  {
+   "name": "X2",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_FAST_ATTN_V3": "1",
+    "DS4_FAST_ATTN_V3_MIN_ROWS": "32"
+   }
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "pre",
+  "c6",
+  "c1",
+  "25k",
+  "needle"
+ ],
+ "warnings": []
+}

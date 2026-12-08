@@ -1,0 +1,9 @@
+2026-12-08T01:10:07-08:00 gate session start xid=519
+2026-12-08T01:10:07-08:00 begin GC gate WT=/tmp/ds4-r79 DS4_IMAGE=ds4-flash-rs:tp2-r79-cand-20261208 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-08T01:20:10-08:00 end GC rc=0 prime_wall_s=211.957932983 | GC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1548153 grows=6 fallbacks=121 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T01:20:10-08:00 begin GX1 gate WT=/tmp/ds4-r79 DS4_IMAGE=ds4-flash-rs:tp2-r79-cand-20261208 DS4_STEP_TIMING=1 DS4_FAST_ATTN_V3=1 DS4_FAST_ATTN_V3_MIN_ROWS=16 check=--off --arena2
+2026-12-08T01:30:11-08:00 end GX1 rc=0 prime_wall_s=210.760482689 | GX1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1547339 grows=6 fallbacks=128 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T01:30:11-08:00 begin GCC gate WT=/tmp/ds4-r79 DS4_IMAGE=ds4-flash-rs:tp2-r79-cand-20261208 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-08T01:40:08-08:00 end GCC rc=0 prime_wall_s=211.234138051 | GCC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1545771 grows=6 fallbacks=129 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T01:40:08-08:00 restoring production
+2026-12-08T01:40:08-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207

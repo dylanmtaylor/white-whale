@@ -1,0 +1,30 @@
+2026-12-08T00:54:01-08:00 session start: 4 warm arms, phases pre,c6,c1,25k,needle, prime warm
+2026-12-08T00:57:31-08:00 prime prime: 210.2 s, hashes ok, prefix_reused_tokens=0
+2026-12-08T01:01:23-08:00 prime prime-coding: 232.3 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-08T01:02:00-08:00 prime prime-25k: 36.8 s, hashes ok, prefix_reused_tokens=153600
+2026-12-08T01:02:01-08:00 arm C1: generation 1, set {}
+2026-12-08T01:02:26-08:00   pre: 24.8 s, hashes 12/12, step_ms=43.41, forward_ms=37.972, tokens_per_step=23.04, fills=5871
+2026-12-08T01:03:00-08:00   c6: 33.3 s, hashes 18/18, step_ms=42.95, forward_ms=37.706, tokens_per_step=23.12, fills=7519
+2026-12-08T01:03:11-08:00   c1: 11.4 s, hashes 3/3, step_ms=18.69, tokens_per_step=6.19, fills=978
+2026-12-08T01:03:35-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.471, tok_s=738.6, tokens_per_step=38.38, fills=3931
+2026-12-08T01:03:55-08:00   needle: 20.0 s, hashes 2/2, fills=1547
+2026-12-08T01:03:56-08:00 arm X1: generation 3, set {"DS4_FAST_ATTN_V3": "1", "DS4_FAST_ATTN_V3_MIN_ROWS": "16"}
+2026-12-08T01:04:20-08:00   pre: 24.3 s, hashes 12/12, step_ms=42.91, forward_ms=37.606, tokens_per_step=23.04, fills=6024
+2026-12-08T01:04:54-08:00   c6: 33.3 s, hashes 18/18, step_ms=43.11, forward_ms=37.278, tokens_per_step=23.08, fills=7365
+2026-12-08T01:05:06-08:00   c1: 11.8 s, hashes 3/3, step_ms=18.66, tokens_per_step=6.19, fills=920
+2026-12-08T01:05:29-08:00   25k: 23.2 s, hashes 2/2, forward_ms=42.673, tok_s=747.1, tokens_per_step=38.38, fills=3907
+2026-12-08T01:05:32-08:00   needle: 3.2 s, hashes 2/2, fills=2798
+2026-12-08T01:05:33-08:00 arm X2: generation 5, set {"DS4_FAST_ATTN_V3": "1", "DS4_FAST_ATTN_V3_MIN_ROWS": "32"}
+2026-12-08T01:05:58-08:00   pre: 24.6 s, hashes 12/12, step_ms=43.01, forward_ms=37.624, tokens_per_step=23.04, fills=5088
+2026-12-08T01:06:31-08:00   c6: 33.3 s, hashes 18/18, step_ms=42.91, forward_ms=37.479, tokens_per_step=23.04, fills=7457
+2026-12-08T01:06:43-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.74, tokens_per_step=6.19, fills=938
+2026-12-08T01:07:06-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.989, tok_s=745.2, tokens_per_step=38.46, fills=3886
+2026-12-08T01:07:09-08:00   needle: 3.1 s, hashes 2/2, fills=2644
+2026-12-08T01:07:10-08:00 arm C2: generation 6, set {}
+2026-12-08T01:07:35-08:00   pre: 24.5 s, hashes 12/12, step_ms=43.29, forward_ms=37.676, tokens_per_step=23.04, fills=5068
+2026-12-08T01:08:08-08:00   c6: 33.2 s, hashes 18/18, step_ms=43.26, forward_ms=37.692, tokens_per_step=23.0, fills=7488
+2026-12-08T01:08:20-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.75, tokens_per_step=6.19, fills=919
+2026-12-08T01:08:43-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.425, tok_s=737.7, tokens_per_step=38.46, fills=3907
+2026-12-08T01:08:46-08:00   needle: 3.1 s, hashes 2/2, fills=2558
+2026-12-08T01:08:55-08:00 restoring production
+2026-12-08T01:08:55-08:00 restored: dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207

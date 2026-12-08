@@ -626,6 +626,23 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r78-quality-prefill-20261208.md) · [Profile](../docs/prefill-profile-2026-12-08.md) · [Raw](results/agents/r78-20261208/)
 
+**r79: bit-exactness restored (workspace 32), attention v3 above 16 rows, admin switch (2026-12-08 00:05–01:45 PST).** Candidate `candidate/r79` = `main` `66b49bd` + `experiment/admin-switch-v3-threshold` (`ff4364f`) + harness (`e69d84d`), image `tp2-r79-20261208` = `latest`. 3 cold A arms, 1 warm session (4 arms), 3 nsys gate boots, 1 admin-off boot. Xid 519 → 519, no core, fatal line, hang or `recovery=exhausted`.
+
+- **(A) `DS4_CUBLAS_WORKSPACE_MIB=32`** (cold `abxn` = abx + 100k needle on the same boot, production image; AC1 8 / AX 32 / AC2 8):
+  - hashes identical everywhere; needle = r68c under 32 (0.3 `e3b0c44298fc` / `061524684184`, 0.95 `4a6fdf5d7a52` / `c7a81ed537b4`), r77 class under 8;
+  - prime 204.6 / 205.8 / 206.0 s; C1 18.76 / **18.66** / 18.80 ms; C6 `forward_ms` 39.37 / **38.38** / 38.48; 25k 713.9 / 736.6 / 737.8 (AC1 perturbed by host CPU load from harness unit tests; against AC2 alone: C1 −0.14, C6 −0.10, 25k −0.2 %);
+  - +24 MiB tracked per context (+48 per GPU), untracked unchanged (2.0 MiB).
+  - **Promoted** (env, profile, override, engine.md, template). The 100k needle joins the identity gates (`tools/needle_hash.py`, warm phase `needle`, cold kind `abxn`, `check.py --needle-r77` for 8 MiB controls).
+- **(B) `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS`** (warm, r79 image, workspace 32; `C / 16 / 32 / C`):
+  - C1 18.69 / **18.66** / 18.74 / 18.75 ms; C6 `forward_ms` 37.71 / **37.28** / 37.48 / 37.69; 25k 738.6 / **747.1** / 745.2 / 737.7; control spread C1 0.32 %, C6 0.04 %, 25k 0.12 %;
+  - v3 launches: C1 0 (both); C6 77 % at 16, 49 % at 32;
+  - cold nsys gate GC / GX1 / GCC: attention family on the C6 path 1.75 / **1.46** / 1.72 ms (≤ 1.5 ✓), C6 `forward_ms` 38.62 / 38.14 / 38.63, 25k 735.6 / 738.4 / 730.1; the traced 6 s critical path is +0.35 / +0.80 in families v3 does not touch, and GX1's C1 wave 2 ran under a 9 s nsys stop (v3 launches 0).
+  - **Promoted: n = 16.** n = 32 misses the C6 gate (−0.21 ms).
+- **`DS4_ADMIN_FLAGS=0`:** one boot, 404 on all three routes, `runtime_flags_enabled` false, chat served. Production keeps the default (on).
+- `candidate/r79` merged into `perf/prefill-round3`; production `tp2-r79-20261208`, smoke OK.
+
+[Report](reports/r79-exactness-v3-20261208.md) · [Raw](results/agents/r79-20261208/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

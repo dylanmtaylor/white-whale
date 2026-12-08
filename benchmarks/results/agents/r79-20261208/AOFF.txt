@@ -1,0 +1,10 @@
+start 2026-12-08T01:40:20-08:00 image=ds4-flash-rs:tp2-r79-cand-20261208 id=sha256:af03860c9baa6d8998598c7c0e93449767b092eaa6dbe3ee024cd87bd43ff31c xid_before=519
+serving 2026-12-08T01:41:41-08:00
+DS4_ADMIN_FLAGS=0
+runtime flags: admin endpoint disabled (DS4_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)
+GET /admin/flags -> 404
+POST /admin/flags -> 404
+POST /admin/flags/reset -> 404
+metrics runtime_flags_enabled False generation 0 split_argmax 1
+chat: 391 stop
+xid_after=519 end 2026-12-08T01:41:48-08:00

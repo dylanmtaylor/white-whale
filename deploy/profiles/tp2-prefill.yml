@@ -180,6 +180,12 @@ services:
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
       DS4_CUBLAS_WORKSPACE_MIB: "${DS4_CUBLAS_WORKSPACE_MIB:-32}"
+      # r79 (2026-12-08, image tp2-r79-20261208): attention core v3 only for grouped launches of >= 16 rows (v2 below), so
+      # C1 (~10 rows) keeps v2 and C6 (~36 rows) gets v3; bit-identical either way. Warm bracket C/X1/X2/C: C1 18.69 /
+      # 18.66 / 18.74 / 18.75 ms, C6 forward 37.71 / 37.28 / 37.48 / 37.69, 25k 738.6 / 747.1 / 745.2 / 737.7; v3 launches
+      # 0 in C1, 77 % in C6; cold gate: C6 attention family 1.75 / 1.72 -> 1.46 ms, C6 forward 38.62 / 38.63 -> 38.14.
+      DS4_FAST_ATTN_V3: "${DS4_FAST_ATTN_V3:-1}"
+      DS4_FAST_ATTN_V3_MIN_ROWS: "${DS4_FAST_ATTN_V3_MIN_ROWS:-16}"
       # r77 (2026-12-07, image tp2-r77-20261207: runtime-flags admin endpoint + four default-off kernel branches): three
       # bit-exact dispatch levers from the warm bracket (one boot, flags flipped via /admin/flags, interleaved controls),
       # all three together (XA, 2 samples): C1 404k step 18.91/18.92 -> 18.69/18.70 ms, C6 404k forward 37.92/37.91 ->

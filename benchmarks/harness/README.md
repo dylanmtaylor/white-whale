@@ -91,9 +91,9 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:DS4_MOCK_SP
   `e3b0c44298fc` / `061524684184`, empty at the 400-token limit; depth 0.95: `4a6fdf5d7a52` / `c7a81ed537b4`).
   Identity only (no verdict metric; ~25 s). The prime, coding and 25k references do not see prompt-path GEMM
   algorithm changes: r76's 8 MiB cuBLAS workspace moved exactly these two outputs (`reports/r78-...` section 1) and
-  passed every other fixture. In a warm session only the first computation is cold; later arms (and later sessions on
-  a warm tier) restore the 12288-row checkpoints and recompute the ~2.5k-row tail, so a runtime-flipped prompt-path
-  flag is checked on that tail only. Boot-level settings (workspace, chunk, prefill flags) need a cold boot: use the
+  passed every other fixture. In a warm session only the first computation is cold (r79: 20 s, nothing reused); later
+  arms (and later sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 prompt
+  tokens reused, 3 s), so they check the decode path and the last few prompt rows only. Boot-level settings (workspace, chunk, prefill flags) need a cold boot: use the
   cold driver below.
 - **Output**: `runner.log`, `session.json` (boot flags, switchable list, boot/prime times, whether the prime
   restored), `arms.jsonl`, `<arm>/` (phase JSONL, metrics snapshots), `bracket.txt` (table: C1 step ms, C6 forward

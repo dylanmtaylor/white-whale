@@ -75,7 +75,7 @@ PHASES = {
     "25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
     # "needle": the 100k needle probe (two ~101k prompts, 400 tokens each), identity only (hashes vs NEEDLE_REF), no
     # verdict metric. Prompt-path output-class check: the first computation of a session is cold; later arms (and
-    # sessions on a warm tier) restore the 12288-row checkpoints and recompute only the tail (~2.5k rows).
+    # sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 tokens reused).
     "needle": dict(tool="needle_hash", clients=1),
 }
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
