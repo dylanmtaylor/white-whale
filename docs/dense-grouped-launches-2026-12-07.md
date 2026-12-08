@@ -109,7 +109,7 @@ Fix a job and an output (token τ, row ρ):
 4. **No cross-job effect.** Jobs write disjoint partial slices and disjoint outputs. A job reads only its own input rows, weights and partial slice.
 5. **Same SASS families.** Grouped vs plain:
    - `mx_project` <1/2/4>: HMMA 5/6/12, LDG 20/18/30, F2F 20/12/12, identical counts.
-   - WS `stable_dot`: FFMA, SHFL, LDG, F2F and FSEL identical. FADD is 12 lower in the grouped kernels, because the final combine loop is unrolled differently. Each output is still the one `(p0+p1)+(p2+p3)` expression.
+   - WS `stable_dot`: FFMA, SHFL, LDG, F2F and FSEL identical. FADD is 12 lower in the grouped kernels, and LDS.128 and STG.E are 5 → 1: the plain kernel unrolls the final combine loop (`for o = tid; o < count·R; o += blockDim.x`) into one remainder copy plus a 4× body, the grouped kernel keeps one copy. Every copy, in both kernels, is `LDS.128 {p0,p1,p2,p3}; a = p0+p1; b = p2+p3; a+b; STG` (4 extra copies × 3 FADD = 12). No add is dropped and no association changes: each output is the one `(p0+p1)+(p2+p3)` expression (independent review, `cuobjdump -sass`, all 18 pairs).
    - `mx_sum`: FADD 29, LDG 29, identical.
    - No FFMA appears that is not in the plain kernel, so there is no new contraction.
 
@@ -197,7 +197,7 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 - `dense_job_mirrors_the_native_layout_and_split_rules`: `DenseJob` ↔ `DsDenseJob` layout (48 bytes), and the native split and tile rules.
 
 **GPU (ignored; not run here).** Every check compares bits. Outputs start as NaN bytes. Launch counters prove that the new kernel ran.
-- `cuda_dense_grouped_matches`: groups G1–G4 on the model shapes at 1 / 6 / 36 / 48 / 128 rows. The per-span groups split into up to six spans (1×1 … 6×21–22). Checked with `round` 0/1, packed tiles 1 and 4, and every WS (R, TB) plus automatic R, against one `ds_project` per job. For the dots the reference is the plain `stable_dot<W, false, 4>`. `ds_dense_grouped_launches` must advance by 1 per grouped call, and the (R, TB) counter by 1.
+- `cuda_dense_grouped_matches`: groups G1–G4 on the model shapes at 1 / 6 / 36 / 48 / 128 rows. The per-span groups split into up to six spans (1×1 … 6×21–22). Checked with `round` 0/1, packed tiles 1, 2 and 4, and every WS (R, TB) plus automatic R, against one `ds_project` per job. For the dots the reference is the plain `stable_dot<W, false, 4>`. `ds_dense_grouped_launches` must advance by 1 per grouped call, and the (R, TB) counter by 1.
 - `cuda_head_token_tiles_matches`: the production head half (64,640 × 5,120, 1 split) and a 1,024-row slice (32 splits), rows 1..=128. Tile counts come from `dense_mx_tiles` for today's rule and for `DS4_HEAD_TOKEN_TILES` = 2 / 4 / 8, each compared with one tile. The eight-tile counter must advance exactly when 8 tiles were requested.
 - `cuda_stable_dot_ws_tiles_match`: the seven mode-5/6 shapes of `cuda_stable_dot_ws_matches` × rows 1 / 6 / 36 / 48 / 128 × round 0/1 × all 10 (R, TB) settings, against the plain `stable_dot`, with the pair's counter asserted.
 
@@ -279,8 +279,8 @@ env -u SHELLOPTS bash $O/session.sh \
 
 1. **G1 delays the TP `wq_b` start** by `wkv`'s GPU time (≈ 3–5 µs per layer at C6, ≈ 2 µs at C1). If the peer's `wq_b` half is on the critical path, that can cancel G1's launch savings. Then the fallback is to keep G2 + G3 + G4 and drop G1: `wkv` cannot join a launch after `wq_b`, because the only later projections on `x` are dots. The gate reads the `attn_q` range.
 2. **Launch savings ≠ time** unless those launches are on the critical path and launch-bound. The r75 ledger has the owner dense family at 4.66 ms (C6), and the ~1 ms estimate assumed ~3 µs per removed launch. The per-CTA job lookup (≤ 16 compares) and index decomposition add ~150 instructions per CTA. That is negligible against the MMA loop but not zero for `mx_sum`.
-3. **The WS grouped kernels unroll the final combine loop differently** (FADD −12 per kernel). Per-output arithmetic is the same single expression. The GPU test is the proof.
+3. **The WS grouped kernels unroll the final combine loop differently** (FADD −12 per kernel). Settled in SASS (§4 item 5): 5 vs 1 copies of the same 3-FADD combine body; per-output arithmetic is the same single expression. The GPU test confirms it on data.
 4. **The fused 8-tile head kernel** (`DS4_FUSED_GEMV=1`) is argued, not tested: the fused flag is a static environment read, as in r75's WS doubt 4. Production does not set it.
 5. **`DS4_HEAD_TOKEN_TILES=8` reduces the head grid to 1,010 CTAs** with 8× the work each. The DRAM model says ~0.24 ms per head, but a 5.4-wave tail could eat part of it. The 4-tile setting is the fallback arm.
 6. **Mixed span sizes across the 16-row WS boundary** (e.g. one 20-row span among 8-row spans) make G3 fall back for that layer: the plan needs one R for all jobs. C6 at speculative width ≤ 9 never hits this.
-7. **The decode-graph path (`DS4_DECODE_GRAPH=2`, not production) is unchanged:** `graph_head` / `graph_body` keep their per-projection calls.
+7. **The decode-graph path (`DS4_DECODE_GRAPH=2`, not production):** `graph_head` keeps its per-projection calls (no G1), and `graph_body` passes no pre-computed index projections (no G2/G3). G4 does apply there: `graph_body` → `apply_span` → `append_source` on the compressor layers. The graph body runs eagerly (outside capture), and G4's outputs are bit-identical, so this is exact; it is untested in that mode.

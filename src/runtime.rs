@@ -6658,7 +6658,7 @@ mod tests {
     /// input `qr`), `indexer.weights_proj` per span (BF16 dot) and the
     /// compressor `wkv` + `wgate` pair (BF16 dot), at 1 / 6 / 36 / 48 / 128
     /// rows (split into up to six spans for the per-span groups), with
-    /// `round_output` 0 and 1, packed token tiles 1 and 4, and every
+    /// `round_output` 0 and 1, packed token tiles 1, 2 and 4, and every
     /// weight-stationary (R, TB) pair (reference: the plain `stable_dot`).
     /// Outputs start as NaN bytes; the grouped-launch counter must advance by
     /// exactly one per grouped call (no silent fallback).
@@ -6738,7 +6738,7 @@ mod tests {
                     .flat_map(|&(row, len)| shapes.iter().zip(&weights).map(move |(&(name, rows, _), &w)| (name, w, rows, row, len)))
                     .collect();
                 let settings: Vec<(c_int, c_int, c_int)> = if mode == 4 {
-                    vec![(1, 0, 8), (4, 0, 8)]
+                    vec![(1, 0, 8), (2, 0, 8), (4, 0, 8)]
                 } else {
                     let mut v = vec![(1, 0, 8)];
                     for r in [4, 8, 16] {
