@@ -3,6 +3,10 @@
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
+// `DS4_MXFP8_TILES_ONLY` (native/dense_grouped.cu): only the device bodies
+// and templates; the non-template kernels below are defined once, in
+// native/dense.cu's translation unit.
+#ifndef DS4_MXFP8_TILES_ONLY
 // Store the four FP8 pairs that feed the A operand of m16n8k16 together
 // for each lane. Adjacent warps share one 64-output tile.
 __global__ void mx_retile(const unsigned char *src, uint2 *dst, int rows,int cols) {
@@ -17,6 +21,7 @@ __global__ void mx_retile(const unsigned char *src, uint2 *dst, int rows,int col
     const size_t i=(size_t(blockIdx.x)*(cols/16)+blockIdx.y)*128+threadIdx.x;
     dst[i]=make_uint2((unsigned(a[1])<<16)|a[0],(unsigned(a[3])<<16)|a[2]);
 }
+#endif
 __device__ __forceinline__ unsigned mx_bf_pair(unsigned short q, __nv_bfloat162 scale) {
     const auto raw=__nv_cvt_fp8x2_to_bf162raw(q,__NV_E4M3);
     __nv_bfloat162_raw pair=__hmul2(__nv_bfloat162(raw),scale);
@@ -28,19 +33,33 @@ __device__ __forceinline__ unsigned mx_bf_pair(unsigned short q, __nv_bfloat162 
 // 0..splits-1 and writes the result (what `mx_sum` did), so one launch
 // replaces three with the same arithmetic. `counters` holds one int per
 // (row tile, token tile), zero between launches (the last CTA resets it).
-template<bool PerRowScale, int TokenTiles = 1, bool Fused = false>
-__global__ void mx_project(const uint2 *weights,const unsigned char *scales,
+//
+// The body reads its tile coordinates through `TileCoord` (`x` = 64-row tile,
+// `y` = token tile, `z` = split, `gx` = row tiles of the launch; unsigned, as
+// the built-in coordinates are), so the grouped launch below
+// (`DS4_DENSE_GROUPED=1`) runs exactly this code for each job's tiles. The
+// plain kernel's `TileCoord<true>` reads the built-in registers where the
+// kernel always read them (its SASS is unchanged).
+template<bool Builtin> struct TileCoord {
+    unsigned bx, by, bz, gdx;
+    __device__ __forceinline__ unsigned x() const { if constexpr (Builtin) return blockIdx.x; else return bx; }
+    __device__ __forceinline__ unsigned y() const { if constexpr (Builtin) return blockIdx.y; else return by; }
+    __device__ __forceinline__ unsigned z() const { if constexpr (Builtin) return blockIdx.z; else return bz; }
+    __device__ __forceinline__ unsigned gx() const { if constexpr (Builtin) return gridDim.x; else return gdx; }
+};
+template<bool PerRowScale, int TokenTiles, bool Fused, bool Builtin>
+__device__ __forceinline__ void mx_project_tile(const uint2 *weights,const unsigned char *scales,
         const __nv_bfloat16 *input,float *partial,int rows,int cols,int batch,int groups,int splits,
-        const float *x32 = nullptr, float *result = nullptr, int *counters = nullptr, int round = 0) {
+        const float *x32, float *result, int *counters, int round, const TileCoord<Builtin> tc) {
     int lane=threadIdx.x%32,warp=threadIdx.x/32;
-    int row=blockIdx.x*64+warp*16;
+    int row=tc.x()*64+warp*16;
     int group=row/(rows/groups);
-    const int first_token = blockIdx.y * (8 * TokenTiles);
+    const int first_token = tc.y() * (8 * TokenTiles);
     int kt=cols/16;
-    int kbeg=(blockIdx.z*kt/splits),kend=((blockIdx.z+1)*kt/splits);
+    int kbeg=(tc.z()*kt/splits),kend=((tc.z()+1)*kt/splits);
     float c[TokenTiles][4] = {};
     for(int tile=kbeg;tile<kend;++tile) {
-        uint2 w=weights[(size_t(blockIdx.x)*kt+tile)*128+threadIdx.x];
+        uint2 w=weights[(size_t(tc.x())*kt+tile)*128+threadIdx.x];
         const int scale_row=PerRowScale ? row+lane/4 : row/32;
         unsigned exp=scales[scale_row*(cols/32)+tile/2];
         __nv_bfloat16 scale=__ushort_as_bfloat16(exp==0 ? 0x40u : exp<<7);
@@ -86,7 +105,7 @@ __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
     for (int t = 0; t < TokenTiles; ++t) {
         const int token = first_token + 8 * t + 2 * (lane % 4);
         if (token < batch) {
-            float *out = partial + (size_t(blockIdx.z) * batch + token) * rows + row;
+            float *out = partial + (size_t(tc.z()) * batch + token) * rows + row;
             out[0] = c[t][0];
             out[8] = c[t][2];
             if (token + 1 < batch) {
@@ -100,13 +119,13 @@ __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
         __threadfence();
         __syncthreads();
         if (threadIdx.x == 0) {
-            const int slot = blockIdx.y * gridDim.x + blockIdx.x;
+            const int slot = tc.y() * tc.gx() + tc.x();
             last = atomicAdd(counters + slot, 1) == splits - 1;
         }
         __syncthreads();
         if (!last) return;
         __threadfence();
-        const int row0 = blockIdx.x * 64;
+        const int row0 = tc.x() * 64;
         constexpr int tokens = 8 * TokenTiles;
         for (int i = threadIdx.x; i < 64 * tokens; i += blockDim.x) {
             const int r = i % 64, token = first_token + i / 64;
@@ -117,9 +136,17 @@ __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
             result[size_t(token) * rows + row0 + r] =
                 round ? __bfloat162float(__float2bfloat16_rn(v)) : v;
         }
-        if (threadIdx.x == 0) counters[blockIdx.y * gridDim.x + blockIdx.x] = 0;
+        if (threadIdx.x == 0) counters[tc.y() * tc.gx() + tc.x()] = 0;
     }
 }
+template<bool PerRowScale, int TokenTiles = 1, bool Fused = false>
+__global__ void mx_project(const uint2 *weights,const unsigned char *scales,
+        const __nv_bfloat16 *input,float *partial,int rows,int cols,int batch,int groups,int splits,
+        const float *x32 = nullptr, float *result = nullptr, int *counters = nullptr, int round = 0) {
+    mx_project_tile<PerRowScale, TokenTiles, Fused, true>(weights, scales, input, partial, rows, cols, batch,
+        groups, splits, x32, result, counters, round, TileCoord<true>{});
+}
+#ifndef DS4_MXFP8_TILES_ONLY
 __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,bool round) {
     size_t i=size_t(blockIdx.x)*blockDim.x+threadIdx.x;
     if(i<count){
@@ -128,6 +155,7 @@ __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,
         result[i]=round?__bfloat162float(__float2bfloat16_rn(v)):v;
     }
 }
+#endif
 
 // Router, HC and compressor weights are small enough to use a deterministic
 // split dot product. Splits and FP32 reduction order depend only on K.
@@ -201,13 +229,19 @@ __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows
 // Only which CTA loads which data changes. Requires blockDim.x == 128 and all
 // R rows in one input group ((rows / groups) % R == 0, checked by the host).
 struct WeightStationary {};
-template<typename W, int R, int TB>
-__global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *weights, const float *x, float *parts,
-                                                     int rows, int cols, int batch, int groups) {
-    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    const int row0 = blockIdx.x * R;
-    const int z = blockIdx.y;
-    const int first = blockIdx.z * TB;
+// Body of the weight-stationary kernel; `tc.x()` = R-row tile, `tc.y()` =
+// split, `tc.z()` = TB-token tile (the plain kernel reads its built-in
+// coordinates, the grouped launch passes each job's). `tid` is read by the
+// calling kernel, where `__launch_bounds__(128)` bounds it (keeps the plain
+// kernel's SASS byte-identical).
+template<typename W, int R, int TB, bool Builtin>
+__device__ __forceinline__ void stable_dot_ws_tile(const W *weights, const float *x, float *parts, int rows,
+                                                   int cols, int batch, int groups, const TileCoord<Builtin> tc,
+                                                   const int tid) {
+    const int lane = tid & 31, warp = tid >> 5;
+    const int row0 = tc.x() * R;
+    const int z = tc.y();
+    const int first = tc.z() * TB;
     const int start = z * 1024, end = min(start + 1024, cols);
     const int group = row0 / (rows / groups);
     float w[R][8];
@@ -251,4 +285,14 @@ __global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *wei
         const float *p = partial[t][r];
         parts[(size_t(z) * batch + first + t) * rows + row0 + r] = (p[0] + p[1]) + (p[2] + p[3]);
     }
+}
+// `DS4_STABLE_DOT_WS_R` / `DS4_STABLE_DOT_WS_TB` select R and TB from
+// {4, 8, 16} x {4, 8, 16} (native/dense.cu). Every pair is exact: a thread's
+// columns (start + tid + 128 i), its `fmaf` chain, the warp tree and the
+// combine depend on neither R nor TB; R only sets how many rows share a
+// thread's x registers and TB how many tokens a CTA loops over.
+template<typename W, int R, int TB>
+__global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *weights, const float *x, float *parts,
+                                                     int rows, int cols, int batch, int groups) {
+    stable_dot_ws_tile<W, R, TB, true>(weights, x, parts, rows, cols, batch, groups, TileCoord<true>{}, threadIdx.x);
 }

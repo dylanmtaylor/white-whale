@@ -186,6 +186,16 @@ extern "C" {
         groups: c_int,
         mode: c_int,
     ) -> c_int;
+    fn ds_project_grouped(
+        ctx: *mut c_void,
+        x: *const f32,
+        x_elems: usize,
+        jobs: *const DenseJob,
+        n: c_int,
+        mode: c_int,
+        growth: *mut usize,
+    ) -> c_int;
+    fn ds_stable_dot_ws_set_tiles(r: c_int, tb: c_int) -> c_int;
     fn ds_dense_create(device: c_int, out: *mut *mut c_void) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
@@ -1371,6 +1381,11 @@ pub struct Runtime {
     /// [`verification_mx_tiles`].
     verification_single_upto: usize,
     head_row_tiles: bool,
+    /// `DS4_HEAD_TOKEN_TILES` (unset: today's head tiling). See
+    /// [`head_token_tiles`].
+    head_token_tiles: Option<i32>,
+    /// `DS4_DENSE_GROUPED=1`: see [`Runtime::linear_dev_grouped`].
+    dense_grouped: bool,
     packed: bool,
     parallel: Option<parallel_dense::ParallelDense>,
     pub(crate) devices: [i32; 2],
@@ -1449,6 +1464,11 @@ impl Runtime {
             Ok(name) => anyhow::bail!("unknown DS4_DRAFTER {name}"),
         }
         weights.lock_engram()?;
+        // `DS4_STABLE_DOT_WS_R` / `_TB`: process-wide weight-stationary tile
+        // sizes (native/dense.cu reads them at every launch).
+        let (ws_r, ws_tb) =
+            stable_dot_ws_tiles(std::env::var("DS4_STABLE_DOT_WS_R"), std::env::var("DS4_STABLE_DOT_WS_TB"))?;
+        checked(unsafe { ds_stable_dot_ws_set_tiles(ws_r, ws_tb) })?;
         let configured_tiles = |name: &str| -> Result<i32> {
             match std::env::var(name).as_deref() {
                 Ok("4") => Ok(4),
@@ -1547,6 +1567,8 @@ impl Runtime {
                 Ok("0") | Err(std::env::VarError::NotPresent) => false,
                 _ => anyhow::bail!("DS4_HEAD_ROW_TILES must be 0 or 1"),
             },
+            head_token_tiles: head_token_tiles(std::env::var("DS4_HEAD_TOKEN_TILES"))?,
+            dense_grouped: dense_grouped(std::env::var("DS4_DENSE_GROUPED"))?,
             packed: packed_dense(),
             parallel: None,
             pools,
@@ -2979,6 +3001,7 @@ impl Runtime {
         let mx_tiles = dense_mx_tiles(
             TileConfig {
                 head_row_tiles: self.head_row_tiles,
+                head_token_tiles: self.head_token_tiles,
                 prefill_tiles: self.prefill_tiles,
                 verification_tiles: self.verification_tiles,
                 verification_single_upto: self.verification_single_upto,
@@ -3047,6 +3070,84 @@ impl Runtime {
     }
 }
 impl Runtime {
+    /// `DS4_DENSE_GROUPED=1` on this runtime.
+    pub(crate) fn dense_grouped_on(&self) -> bool {
+        self.dense_grouped
+    }
+
+    /// `DS4_DENSE_GROUPED=1`: independent decode / verification projections
+    /// that read the same device input `x` (each its own rows,
+    /// `GroupedProjection::row`) in one grouped launch sequence
+    /// (`ds_project_grouped`, native/dense.cu). Packed MXFP8 matrices (mode 4)
+    /// share one `prepare`, one `mx_project` and one `mx_sum`; FP32/BF16 dots
+    /// (modes 5/6, weight-stationary `stable_dot` only) one `stable_dot` and
+    /// one `mx_sum`. Each output has the bits of the `linear_dev` call it
+    /// replaces (same split count, token tiling, partial layout, rounding).
+    ///
+    /// `Ok(None)`, with nothing launched or allocated, when the flag is off,
+    /// on prompt ingestion, for fewer than two projections, when a matrix is
+    /// not uploaded yet (the first step's `linear_dev` uploads it), is
+    /// tensor-parallel or on another device, when the modes differ, or when
+    /// the kernels cannot share a launch (`ds_project_grouped` returns -2).
+    /// The caller then runs `linear_dev` per projection.
+    pub(crate) fn linear_dev_grouped(&mut self, x: &Dev, jobs: &[GroupedProjection<'_>]) -> Result<Option<Vec<Dev>>> {
+        if !self.dense_grouped || self.target_prefill || jobs.len() < 2 || x.device() != self.device {
+            return Ok(None);
+        }
+        let mut table = Vec::with_capacity(jobs.len());
+        let mut mode = None;
+        for job in jobs {
+            let Some(w) = self.matrices.get(&self.mkey(job.name)) else {
+                return Ok(None);
+            };
+            let fits = job
+                .row
+                .checked_add(job.batch)
+                .and_then(|end| end.checked_mul(w.cols))
+                .is_some_and(|end| end <= x.len());
+            if w.peer.is_some()
+                || !w.full.is_null()
+                || w.device != self.device
+                || !matches!(w.mode, 4..=6)
+                || mode.is_some_and(|m| m != w.mode)
+                || job.batch == 0
+                || !fits
+            {
+                return Ok(None);
+            }
+            mode = Some(w.mode);
+            table.push(DenseJob {
+                w: w.ptr,
+                y: ptr::null_mut(),
+                in_offset: (job.row * w.cols).try_into()?,
+                rows: w.rows.try_into()?,
+                cols: w.cols.try_into()?,
+                batch: job.batch.try_into()?,
+                round: w.round_output.into(),
+                mx_tiles: self.dense_tiles(w.mode, job.batch),
+            });
+        }
+        let mode = mode.context("empty grouped projection")?;
+        let ctx = self.contexts[&self.device];
+        let n: c_int = table.len().try_into()?;
+        let mut growth = 0usize;
+        if unsafe { ds_project_grouped(ctx, x.as_ptr(), x.len(), table.as_ptr(), n, mode, &mut growth) } != 0 {
+            return Ok(None);
+        }
+        if growth > 0 {
+            self.moe_cache.reserve(self.device, growth)?;
+        }
+        let mut outs = Vec::with_capacity(jobs.len());
+        for (job, entry) in jobs.iter().zip(table.iter_mut()) {
+            let mut out = self.buffer(job.batch * entry.rows as usize)?;
+            entry.y = out.as_mut_ptr();
+            outs.push(out);
+        }
+        checked(unsafe { ds_project_grouped(ctx, x.as_ptr(), x.len(), table.as_ptr(), n, mode, ptr::null_mut()) })
+            .with_context(|| format!("grouped projection {:?}", jobs.iter().map(|j| j.name).collect::<Vec<_>>()))?;
+        Ok(Some(outs))
+    }
+
     /// Create this device's side dense context (`DS4_HC_SIDE_STREAM`) on
     /// first use, outside the side-stream section.
     pub(crate) fn ensure_hc_context(&mut self) -> Result<()> {
@@ -3160,6 +3261,7 @@ impl Runtime {
         dense_mx_tiles(
             TileConfig {
                 head_row_tiles: self.head_row_tiles,
+                head_token_tiles: self.head_token_tiles,
                 prefill_tiles: self.prefill_tiles,
                 verification_tiles: self.verification_tiles,
                 verification_single_upto: self.verification_single_upto,
@@ -3560,13 +3662,103 @@ pub(crate) fn grouped_half_launch(rows: usize, groups: usize) -> Result<HalfLaun
 #[derive(Clone, Copy)]
 pub(crate) struct TileConfig {
     pub(crate) head_row_tiles: bool,
+    pub(crate) head_token_tiles: Option<i32>,
     pub(crate) prefill_tiles: i32,
     pub(crate) verification_tiles: i32,
     pub(crate) verification_single_upto: usize,
 }
 
+/// `DS4_HEAD_TOKEN_TILES` (unset or empty: today's head tiling, i.e.
+/// `DS4_HEAD_ROW_TILES` for verification and one tile otherwise): the most
+/// token tiles (8 rows each) one vocabulary-head CTA covers, 1, 2, 4 or 8.
+/// With 8 a 64-row step reads the 331 MB head half once per CTA wave instead
+/// of once per 8 or 32 rows. Applies to every `mode` 7 projection (target
+/// head, drafter head, prompt logits).
+pub(crate) fn head_token_tiles(var: std::result::Result<String, std::env::VarError>) -> Result<Option<i32>> {
+    match var {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok(v) => match v.trim() {
+            "" => Ok(None),
+            "1" => Ok(Some(1)),
+            "2" => Ok(Some(2)),
+            "4" => Ok(Some(4)),
+            "8" => Ok(Some(8)),
+            _ => anyhow::bail!("DS4_HEAD_TOKEN_TILES must be 1, 2, 4 or 8, got {v:?}"),
+        },
+        Err(e) => anyhow::bail!("DS4_HEAD_TOKEN_TILES: {e}"),
+    }
+}
+
+/// Token tiles of a vocabulary-head projection of `batch` rows under
+/// `DS4_HEAD_TOKEN_TILES=limit`: the fewest tiles (a power of two) that cover
+/// the rows in one CTA, capped at `limit`. Empty tiles would only add MMAs on
+/// zero rows. Exact at any count (`mx_project`: each token is one column of
+/// the same `m16n8k16` sequence over the same split-K ranges).
+pub(crate) fn head_tiles_for(limit: i32, batch: usize) -> i32 {
+    let need = batch.div_ceil(8).max(1).next_power_of_two();
+    (need.min(limit.max(1) as usize)) as i32
+}
+
+/// `DS4_DENSE_GROUPED` (`1` on, unset/`0` off).
+pub(crate) fn dense_grouped(var: std::result::Result<String, std::env::VarError>) -> Result<bool> {
+    match var.as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Ok("") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => anyhow::bail!("DS4_DENSE_GROUPED must be 0 or 1"),
+    }
+}
+
+/// `DS4_STABLE_DOT_WS_R` (unset: 0 = the automatic 8/16 choice; else 4, 8 or
+/// 16 rows per CTA) and `DS4_STABLE_DOT_WS_TB` (unset: 8; else 4, 8 or 16
+/// tokens per CTA) for the weight-stationary `stable_dot`
+/// (`DS4_STABLE_DOT_WS=1`). Any pair is exact (docs/dense-grouped-launches-2026-12-07.md §5).
+pub(crate) fn stable_dot_ws_tiles(
+    r: std::result::Result<String, std::env::VarError>,
+    tb: std::result::Result<String, std::env::VarError>,
+) -> Result<(i32, i32)> {
+    let parse = |name: &str, var: std::result::Result<String, std::env::VarError>, unset: i32| -> Result<i32> {
+        match var {
+            Err(std::env::VarError::NotPresent) => Ok(unset),
+            Ok(v) => match v.trim() {
+                "" => Ok(unset),
+                "4" => Ok(4),
+                "8" => Ok(8),
+                "16" => Ok(16),
+                _ => anyhow::bail!("{name} must be 4, 8 or 16, got {v:?}"),
+            },
+            Err(e) => anyhow::bail!("{name}: {e}"),
+        }
+    };
+    Ok((parse("DS4_STABLE_DOT_WS_R", r, 0)?, parse("DS4_STABLE_DOT_WS_TB", tb, 8)?))
+}
+
+/// One job of a grouped dense launch (`ds_project_grouped`, native/dense.cu;
+/// same layout as its `DsDenseJob`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DenseJob {
+    w: *const c_void,
+    y: *mut f32,
+    in_offset: i64,
+    rows: c_int,
+    cols: c_int,
+    batch: c_int,
+    round: c_int,
+    mx_tiles: c_int,
+}
+
+/// A projection for [`Runtime::linear_dev_grouped`]: matrix `name` over rows
+/// `[row, row + batch)` of the shared input.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GroupedProjection<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) row: usize,
+    pub(crate) batch: usize,
+}
+
 /// `mx_tiles` for one dense projection: the vocabulary head (`mode` 7) has its
-/// own row-tile rule and ignores both MX tile settings; prompt ingestion
+/// own row-tile rule (`DS4_HEAD_TOKEN_TILES` when set, else
+/// `DS4_HEAD_ROW_TILES`) and ignores both MX tile settings; prompt ingestion
 /// (`target_prefill`) takes precedence over verification; everything else
 /// (drafter, single-row decode) runs one tile.
 pub(crate) fn dense_mx_tiles(
@@ -3577,7 +3769,9 @@ pub(crate) fn dense_mx_tiles(
     batch: usize,
 ) -> i32 {
     if mode == 7 {
-        if c.head_row_tiles && verification {
+        if let Some(limit) = c.head_token_tiles {
+            head_tiles_for(limit, batch)
+        } else if c.head_row_tiles && verification {
             match batch {
                 0..=8 => 1,
                 9..=16 => 2,
@@ -3652,6 +3846,8 @@ impl Runtime {
             verification_tiles: 1,
             verification_single_upto: 0,
             head_row_tiles: false,
+            head_token_tiles: None,
+            dense_grouped: false,
             packed: false,
             parallel: None,
             devices,
@@ -6108,6 +6304,7 @@ mod tests {
     fn dense_tile_selection_wiring() {
         let c = TileConfig {
             head_row_tiles: true,
+            head_token_tiles: None,
             prefill_tiles: 2,
             verification_tiles: 4,
             verification_single_upto: 64,
@@ -6396,6 +6593,523 @@ mod tests {
         }
         eprintln!("stable_dot_ws: {compared} outputs bit-identical");
         Ok(())
+    }
+
+    /// Rows per CTA the weight-stationary dispatch picks (native/dense.cu
+    /// `stable_dot_ws_rows`) for `rows` x one group under a configured R.
+    fn ws_rows_for(forced: i32, rows: usize, batch: usize) -> i32 {
+        if forced != 0 && rows.is_multiple_of(forced as usize) {
+            forced
+        } else if batch > 16 && rows.is_multiple_of(16) {
+            16
+        } else if rows.is_multiple_of(8) {
+            8
+        } else {
+            0
+        }
+    }
+
+    struct TestRng(u64);
+    impl TestRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        /// Values in (-1, 1) x 2^[-4, 4]: sums carry rounding.
+        fn value(&mut self) -> f32 {
+            let r = self.next();
+            ((r % 20001) as f32 / 10000. - 1.) * 2f32.powi(((r >> 32) % 9) as i32 - 4)
+        }
+        /// Finite E4M3 bytes (0x7f / 0xff are NaN).
+        fn e4m3(&mut self) -> u8 {
+            let b = self.next() as u8;
+            if b & 0x7f == 0x7f { b ^ 1 } else { b }
+        }
+    }
+
+    /// Upload a random matrix in `mode` (4: packed MXFP8, 5: FP32, 6: BF16, 7:
+    /// packed head from BF16).
+    fn upload_random(dev: c_int, rng: &mut TestRng, rows: usize, cols: usize, mode: c_int) -> Result<*mut c_void> {
+        let mut raw = ptr::null_mut();
+        match mode {
+            4 => {
+                let w: Vec<u8> = (0..rows * cols).map(|_| rng.e4m3()).collect();
+                let sc: Vec<u8> = (0..rows / 32 * cols / 32).map(|_| 112 + (rng.next() % 24) as u8).collect();
+                checked(unsafe { ds_upload(dev, &mut raw, w.as_ptr().cast(), sc.as_ptr().cast(), rows as c_int, cols as c_int, 4) })?;
+            }
+            5 => {
+                let w: Vec<f32> = (0..rows * cols).map(|_| rng.value()).collect();
+                checked(unsafe { ds_upload(dev, &mut raw, w.as_ptr().cast(), ptr::null(), rows as c_int, cols as c_int, 5) })?;
+            }
+            6 | 7 => {
+                let w: Vec<u16> = (0..rows * cols).map(|_| half::bf16::from_f32(rng.value()).to_bits()).collect();
+                checked(unsafe { ds_upload(dev, &mut raw, w.as_ptr().cast(), ptr::null(), rows as c_int, cols as c_int, mode) })?;
+            }
+            _ => anyhow::bail!("mode {mode}"),
+        }
+        Ok(raw)
+    }
+
+    /// `DS4_DENSE_GROUPED`: `ds_project_grouped` against one `ds_project` per
+    /// job, bit for bit, on every group the decode layer launches:
+    /// `wq_a` + `wkv` (packed, all rows), `indexer.wq_b` per span (packed,
+    /// input `qr`), `indexer.weights_proj` per span (BF16 dot) and the
+    /// compressor `wkv` + `wgate` pair (BF16 dot), at 1 / 6 / 36 / 48 / 128
+    /// rows (split into up to six spans for the per-span groups), with
+    /// `round_output` 0 and 1, packed token tiles 1, 2 and 4, and every
+    /// weight-stationary (R, TB) pair (reference: the plain `stable_dot`).
+    /// Outputs start as NaN bytes; the grouped-launch counter must advance by
+    /// exactly one per grouped call (no silent fallback).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    fn cuda_dense_grouped_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_stable_dot_ws_force(v: c_int);
+            fn ds_dense_grouped_launches() -> u64;
+            fn ds_stable_dot_ws_tile_launches(r: c_int, tb: c_int) -> u64;
+        }
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe {
+                    ds_stable_dot_ws_force(-1);
+                    ds_stable_dot_ws_set_tiles(0, 8);
+                }
+            }
+        }
+        let _restore = Restore;
+        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let mut ctx = ptr::null_mut();
+        checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
+        struct Ctx(*mut c_void);
+        impl Drop for Ctx {
+            fn drop(&mut self) {
+                unsafe { ds_dense_destroy(self.0) }
+            }
+        }
+        let ctx = Ctx(ctx);
+        let mut rng = TestRng(0x6a09_e667_f3bc_c908);
+        let max_batch = 128usize;
+        // Inputs: x (5,120 columns) and qr (1,280 columns), random, on the device.
+        let mut inputs = HashMap::new();
+        for cols in [5120usize, 1280] {
+            let host: Vec<f32> = (0..max_batch * cols).map(|_| rng.value()).collect();
+            let mut d = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(dev, &mut d, host.len()) })?;
+            checked(unsafe { ds_copy_f32(dev, d, host.as_ptr(), host.len(), 0) })?;
+            inputs.insert(cols, d);
+        }
+        // (group, [(name, rows, mode)], input cols, one job per span).
+        let groups: [(&str, &[(&str, usize, c_int)], usize, bool); 4] = [
+            ("wq_a + wkv", &[("wq_a", 1280, 4), ("wkv", 512, 4)], 5120, false),
+            ("indexer.wq_b per span", &[("indexer.wq_b", 4096, 4)], 1280, true),
+            ("indexer.weights_proj per span", &[("indexer.weights_proj", 32, 6)], 5120, true),
+            ("compressor wkv + wgate", &[("compressor.wkv", 512, 6), ("compressor.wgate", 512, 6)], 5120, false),
+        ];
+        let mut compared = 0usize;
+        let mut grouped_calls = 0usize;
+        for (group, shapes, cols, per_span) in groups {
+            let weights: Vec<_> = shapes
+                .iter()
+                .map(|&(_, rows, mode)| upload_random(dev, &mut rng, rows, cols, mode))
+                .collect::<Result<_>>()?;
+            let mode = shapes[0].2;
+            let x = inputs[&cols];
+            for batch in [1usize, 6, 36, 48, 128] {
+                // Per-span groups: up to six spans as equal as possible.
+                let parts: Vec<(usize, usize)> = if per_span {
+                    let n = batch.min(6);
+                    let mut row = 0;
+                    (0..n)
+                        .map(|i| {
+                            let len = batch / n + usize::from(i < batch % n);
+                            row += len;
+                            (row - len, len)
+                        })
+                        .collect()
+                } else {
+                    vec![(0, batch)]
+                };
+                // (name, weight, rows, first row, rows of the job)
+                let jobs: Vec<(&str, *mut c_void, usize, usize, usize)> = parts
+                    .iter()
+                    .flat_map(|&(row, len)| shapes.iter().zip(&weights).map(move |(&(name, rows, _), &w)| (name, w, rows, row, len)))
+                    .collect();
+                let settings: Vec<(c_int, c_int, c_int)> = if mode == 4 {
+                    vec![(1, 0, 8), (2, 0, 8), (4, 0, 8)]
+                } else {
+                    let mut v = vec![(1, 0, 8)];
+                    for r in [4, 8, 16] {
+                        for tb in [4, 8, 16] {
+                            v.push((1, r, tb));
+                        }
+                    }
+                    v
+                };
+                for round in [0, 1] {
+                    for &(tiles, r, tb) in &settings {
+                        let mut outs = Vec::new();
+                        let mut table = Vec::new();
+                        for &(name, w, rows, row, len) in &jobs {
+                            let (mut a, mut b) = (ptr::null_mut(), ptr::null_mut());
+                            checked(unsafe { ds_alloc_f32(dev, &mut a, len * rows) })?;
+                            checked(unsafe { ds_alloc_f32(dev, &mut b, len * rows) })?;
+                            for y in [a, b] {
+                                checked(unsafe { ds_fill_bytes(dev, y.cast(), len * rows * 4, 0xff) })?;
+                            }
+                            // Reference: today's path, one `ds_project` per job
+                            // (the plain `stable_dot` for dots).
+                            unsafe { ds_stable_dot_ws_force(0) };
+                            checked(unsafe {
+                                ds_project(ctx.0, w, x.add(row * cols), a, rows as c_int, cols as c_int, len as c_int, 1, mode, round, 0, tiles, rows as c_int)
+                            })
+                            .with_context(|| format!("{group} {name} batch {batch}"))?;
+                            table.push(DenseJob {
+                                w,
+                                y: b,
+                                in_offset: (row * cols) as i64,
+                                rows: rows as c_int,
+                                cols: cols as c_int,
+                                batch: len as c_int,
+                                round,
+                                mx_tiles: tiles,
+                            });
+                            outs.push((name, rows, row, len, a, b));
+                        }
+                        unsafe {
+                            ds_stable_dot_ws_force(1);
+                            checked(ds_stable_dot_ws_set_tiles(r, tb))?;
+                        }
+                        let r_eff = ws_rows_for(r, jobs[0].2, jobs[0].4);
+                        let uniform = jobs.iter().all(|j| ws_rows_for(r, j.2, j.4) == r_eff);
+                        let before = unsafe { ds_dense_grouped_launches() };
+                        let tiles_before = unsafe { ds_stable_dot_ws_tile_launches(r_eff, tb) };
+                        let rc = unsafe {
+                            ds_project_grouped(ctx.0, x, max_batch * cols, table.as_ptr(), table.len() as c_int, mode, ptr::null_mut())
+                        };
+                        let expect = if table.len() > 16 || (mode != 4 && !uniform) { -2 } else { 0 };
+                        assert_eq!(rc, expect, "{group} batch {batch} jobs {}: grouped status", table.len());
+                        let launched = unsafe { ds_dense_grouped_launches() } - before;
+                        assert_eq!(launched, u64::from(rc == 0), "{group} batch {batch}: grouped launches");
+                        if rc == 0 {
+                            grouped_calls += 1;
+                            if mode != 4 {
+                                let ran = unsafe { ds_stable_dot_ws_tile_launches(r_eff, tb) } - tiles_before;
+                                assert_eq!(ran, 1, "{group} batch {batch}: WS R={r_eff} TB={tb} did not run");
+                            }
+                        }
+                        for (name, rows, row, len, a, b) in outs {
+                            let (mut ra, mut rb) = (vec![0f32; len * rows], vec![0f32; len * rows]);
+                            checked(unsafe { ds_copy_f32(dev, ra.as_mut_ptr(), a, ra.len(), 1) })?;
+                            checked(unsafe { ds_copy_f32(dev, rb.as_mut_ptr(), b, rb.len(), 1) })?;
+                            assert!(ra.iter().all(|v| v.is_finite()), "{group} {name} batch {batch}: non-finite reference");
+                            if rc == 0 {
+                                for (i, (p, q)) in ra.iter().zip(&rb).enumerate() {
+                                    assert_eq!(
+                                        p.to_bits(),
+                                        q.to_bits(),
+                                        "{group} {name} batch {batch} rows {row}+{len} round {round} tiles {tiles} R {r} TB {tb} token {} row {}: {p} vs grouped {q}",
+                                        i / rows,
+                                        i % rows
+                                    );
+                                }
+                                compared += ra.len();
+                            }
+                            unsafe {
+                                ds_free(dev, a.cast());
+                                ds_free(dev, b.cast());
+                            }
+                        }
+                    }
+                }
+            }
+            for w in weights {
+                unsafe { ds_free(dev, w) };
+            }
+        }
+        for (_, d) in inputs {
+            unsafe { ds_free(dev, d.cast()) };
+        }
+        eprintln!("dense grouped: {grouped_calls} grouped launches, {compared} outputs bit-identical");
+        Ok(())
+    }
+
+    /// `DS4_HEAD_TOKEN_TILES`: the vocabulary head (`mode` 7, packed per-row
+    /// scales, always rounded) with 2, 4 and 8 token tiles against one tile and
+    /// against today's `DS4_HEAD_ROW_TILES` choice, bit for bit, at every row
+    /// count 1..=128, on the production head half (64,640 x 5,120: one split)
+    /// and a 1,024-row slice (32 splits). The tile count comes from
+    /// `dense_mx_tiles` with the knob set, so the wiring is covered too. The
+    /// eight-tile kernel's launch counter must advance whenever eight tiles
+    /// were requested.
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    fn cuda_head_token_tiles_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_head_tiles8_launches() -> u64;
+        }
+        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let mut ctx = ptr::null_mut();
+        checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
+        struct Ctx(*mut c_void);
+        impl Drop for Ctx {
+            fn drop(&mut self) {
+                unsafe { ds_dense_destroy(self.0) }
+            }
+        }
+        let ctx = Ctx(ctx);
+        let mut rng = TestRng(0xbb67_ae85_84ca_a73b);
+        let cols = 5120usize;
+        let max_batch = 128usize;
+        let host: Vec<f32> = (0..max_batch * cols).map(|_| rng.value()).collect();
+        let mut x = ptr::null_mut();
+        checked(unsafe { ds_alloc_f32(dev, &mut x, host.len()) })?;
+        checked(unsafe { ds_copy_f32(dev, x, host.as_ptr(), host.len(), 0) })?;
+        let base = TileConfig {
+            head_row_tiles: true,
+            head_token_tiles: None,
+            prefill_tiles: 4,
+            verification_tiles: 4,
+            verification_single_upto: 48,
+        };
+        let mut compared = 0usize;
+        let mut eight = 0u64;
+        for rows in [64640usize, 1024] {
+            let w = upload_random(dev, &mut rng, rows, cols, 7)?;
+            let (mut ya, mut yb) = (ptr::null_mut(), ptr::null_mut());
+            checked(unsafe { ds_alloc_f32(dev, &mut ya, max_batch * rows) })?;
+            checked(unsafe { ds_alloc_f32(dev, &mut yb, max_batch * rows) })?;
+            let run = |y: *mut f32, batch: usize, tiles: c_int| -> Result<Vec<f32>> {
+                checked(unsafe { ds_fill_bytes(dev, y.cast(), batch * rows * 4, 0xff) })?;
+                checked(unsafe {
+                    ds_project(ctx.0, w, x, y, rows as c_int, cols as c_int, batch as c_int, 1, 7, 1, 0, tiles, rows as c_int)
+                })
+                .with_context(|| format!("head {rows} batch {batch} tiles {tiles}"))?;
+                let mut out = vec![0f32; batch * rows];
+                checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), y, out.len(), 1) })?;
+                Ok(out)
+            };
+            for batch in 1..=max_batch {
+                let one = run(ya, batch, 1)?;
+                assert!(one.iter().all(|v| v.is_finite()), "head {rows} batch {batch}: non-finite output");
+                let today = dense_mx_tiles(base, 7, false, true, batch);
+                let mut settings = vec![today];
+                for limit in [2, 4, 8] {
+                    settings.push(dense_mx_tiles(TileConfig { head_token_tiles: Some(limit), ..base }, 7, false, true, batch));
+                }
+                settings.dedup();
+                for tiles in settings {
+                    let before = unsafe { ds_head_tiles8_launches() };
+                    let got = run(yb, batch, tiles)?;
+                    let ran = unsafe { ds_head_tiles8_launches() } - before;
+                    assert_eq!(ran, u64::from(tiles == 8), "head {rows} batch {batch} tiles {tiles}: eight-tile launches");
+                    eight += ran;
+                    for (i, (a, b)) in one.iter().zip(&got).enumerate() {
+                        assert_eq!(
+                            a.to_bits(),
+                            b.to_bits(),
+                            "head {rows} batch {batch} tiles {tiles} token {} row {}: one tile {a}, {b}",
+                            i / rows,
+                            i % rows
+                        );
+                    }
+                    compared += got.len();
+                }
+            }
+            unsafe {
+                ds_free(dev, ya.cast());
+                ds_free(dev, yb.cast());
+                ds_free(dev, w);
+            }
+        }
+        unsafe { ds_free(dev, x.cast()) };
+        assert!(eight > 0, "the eight-tile kernel never ran");
+        eprintln!("head token tiles: {eight} eight-tile launches, {compared} outputs bit-identical");
+        Ok(())
+    }
+
+    /// `DS4_STABLE_DOT_WS_R` / `_TB`: every weight-stationary (R, TB) pair in
+    /// {4, 8, 16} x {4, 8, 16} (plus the automatic R) against today's
+    /// `stable_dot<W, false, 4>`, bit for bit, on the same mode 5/6 shapes as
+    /// `cuda_stable_dot_ws_matches`, at 1 / 6 / 36 / 48 / 128 rows with
+    /// `round_output` 0 and 1. The per-(R, TB) launch counter must advance by
+    /// one for the pair the dispatch picks (a configured R that does not divide
+    /// the rows falls back to the automatic one).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    fn cuda_stable_dot_ws_tiles_match() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_stable_dot_ws_force(v: c_int);
+            fn ds_stable_dot_ws_tile_launches(r: c_int, tb: c_int) -> u64;
+        }
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe {
+                    ds_stable_dot_ws_force(-1);
+                    ds_stable_dot_ws_set_tiles(0, 8);
+                }
+            }
+        }
+        let _restore = Restore;
+        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let mut ctx = ptr::null_mut();
+        checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
+        struct Ctx(*mut c_void);
+        impl Drop for Ctx {
+            fn drop(&mut self) {
+                unsafe { ds_dense_destroy(self.0) }
+            }
+        }
+        let ctx = Ctx(ctx);
+        let mut rng = TestRng(0x3c6e_f372_fe94_f82b);
+        let shapes = [
+            ("router", 384usize, 5120usize, 6),
+            ("hc", 24, 20480, 5),
+            ("compressor", 512, 5120, 6),
+            ("indexer weights_proj", 32, 5120, 6),
+            ("indexer wk", 128, 512, 6),
+            ("drafter router", 128, 5120, 6),
+            ("odd K fp32", 48, 3000, 5),
+        ];
+        let batches = [1usize, 6, 36, 48, 128];
+        let max_batch = 128usize;
+        let mut pairs = vec![(0, 8)];
+        for r in [4, 8, 16] {
+            for tb in [4, 8, 16] {
+                pairs.push((r, tb));
+            }
+        }
+        let mut compared = 0usize;
+        for (name, rows, cols, mode) in shapes {
+            let raw = upload_random(dev, &mut rng, rows, cols, mode)?;
+            let host: Vec<f32> = (0..max_batch * cols).map(|_| rng.value()).collect();
+            let (mut xd, mut y) = (ptr::null_mut(), ptr::null_mut());
+            checked(unsafe { ds_alloc_f32(dev, &mut xd, host.len()) })?;
+            checked(unsafe { ds_alloc_f32(dev, &mut y, max_batch * rows) })?;
+            checked(unsafe { ds_copy_f32(dev, xd, host.as_ptr(), host.len(), 0) })?;
+            let run = |batch: usize, round: c_int| -> Result<Vec<f32>> {
+                checked(unsafe { ds_fill_bytes(dev, y.cast(), max_batch * rows * 4, 0xff) })?;
+                checked(unsafe {
+                    ds_project(ctx.0, raw, xd, y, rows as c_int, cols as c_int, batch as c_int, 1, mode, round, 0, 1, rows as c_int)
+                })
+                .with_context(|| format!("{name} batch {batch} round {round}"))?;
+                let mut out = vec![0f32; batch * rows];
+                checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), y, out.len(), 1) })?;
+                Ok(out)
+            };
+            for round in [0, 1] {
+                for &batch in &batches {
+                    unsafe { ds_stable_dot_ws_force(0) };
+                    let base = run(batch, round)?;
+                    assert!(base.iter().all(|v| v.is_finite()), "{name} batch {batch}: non-finite output");
+                    unsafe { ds_stable_dot_ws_force(1) };
+                    for &(r, tb) in &pairs {
+                        checked(unsafe { ds_stable_dot_ws_set_tiles(r, tb) })?;
+                        let r_eff = ws_rows_for(r, rows, batch);
+                        assert!(r_eff != 0, "{name}: no weight-stationary row tile");
+                        let before = unsafe { ds_stable_dot_ws_tile_launches(r_eff, tb) };
+                        let ws = run(batch, round)?;
+                        let ran = unsafe { ds_stable_dot_ws_tile_launches(r_eff, tb) } - before;
+                        assert_eq!(ran, 1, "{name} batch {batch}: R={r_eff} TB={tb} did not run");
+                        for (i, (a, b)) in base.iter().zip(&ws).enumerate() {
+                            assert_eq!(
+                                a.to_bits(),
+                                b.to_bits(),
+                                "{name} round {round} batch {batch} R {r_eff} TB {tb} token {} row {}: stable_dot {a} ws {b}",
+                                i / rows,
+                                i % rows
+                            );
+                        }
+                        compared += ws.len();
+                    }
+                }
+            }
+            unsafe {
+                ds_free(dev, xd.cast());
+                ds_free(dev, y.cast());
+                ds_free(dev, raw);
+            }
+        }
+        eprintln!("stable_dot_ws tiles: {compared} outputs bit-identical");
+        Ok(())
+    }
+
+    #[test]
+    fn dense_group_knobs_are_parsed_strictly() {
+        use std::env::VarError;
+        let unset = || Err(VarError::NotPresent);
+        assert_eq!(head_token_tiles(unset()).unwrap(), None);
+        assert_eq!(head_token_tiles(Ok("".into())).unwrap(), None);
+        for n in [1, 2, 4, 8] {
+            assert_eq!(head_token_tiles(Ok(format!(" {n} "))).unwrap(), Some(n));
+        }
+        for bad in ["0", "3", "16", "x", "-1"] {
+            assert!(head_token_tiles(Ok(bad.into())).is_err(), "{bad:?}");
+        }
+        assert!(!dense_grouped(unset()).unwrap());
+        assert!(!dense_grouped(Ok("0".into())).unwrap());
+        assert!(dense_grouped(Ok("1".into())).unwrap());
+        assert!(dense_grouped(Ok("yes".into())).is_err());
+        assert_eq!(stable_dot_ws_tiles(unset(), unset()).unwrap(), (0, 8));
+        for r in [4, 8, 16] {
+            for tb in [4, 8, 16] {
+                assert_eq!(stable_dot_ws_tiles(Ok(r.to_string()), Ok(tb.to_string())).unwrap(), (r, tb));
+            }
+        }
+        assert_eq!(stable_dot_ws_tiles(Ok("16".into()), unset()).unwrap(), (16, 8));
+        assert_eq!(stable_dot_ws_tiles(unset(), Ok("4".into())).unwrap(), (0, 4));
+        for bad in ["0", "2", "32", "eight"] {
+            assert!(stable_dot_ws_tiles(Ok(bad.into()), unset()).is_err(), "R {bad:?}");
+            assert!(stable_dot_ws_tiles(unset(), Ok(bad.into())).is_err(), "TB {bad:?}");
+        }
+    }
+
+    #[test]
+    fn head_token_tiles_cover_the_rows_up_to_the_limit() {
+        for (batch, want8, want4) in [(1, 1, 1), (8, 1, 1), (9, 2, 2), (16, 2, 2), (17, 4, 4), (32, 4, 4), (33, 8, 4), (36, 8, 4), (48, 8, 4), (64, 8, 4), (65, 8, 4), (128, 8, 4)] {
+            assert_eq!(head_tiles_for(8, batch), want8, "limit 8 batch {batch}");
+            assert_eq!(head_tiles_for(4, batch), want4, "limit 4 batch {batch}");
+            assert_eq!(head_tiles_for(1, batch), 1);
+        }
+        let c = TileConfig {
+            head_row_tiles: true,
+            head_token_tiles: None,
+            prefill_tiles: 4,
+            verification_tiles: 4,
+            verification_single_upto: 48,
+        };
+        // Unset: today's rule (row tiles for verification, one tile otherwise).
+        assert_eq!(dense_mx_tiles(c, 7, false, true, 48), 4);
+        assert_eq!(dense_mx_tiles(c, 7, false, false, 48), 1);
+        // Set: every head projection (target verification, drafter, prompt).
+        let on = TileConfig { head_token_tiles: Some(8), ..c };
+        for (prefill, verification) in [(false, true), (false, false), (true, false)] {
+            assert_eq!(dense_mx_tiles(on, 7, prefill, verification, 48), 8);
+            assert_eq!(dense_mx_tiles(on, 7, prefill, verification, 6), 1);
+        }
+        // Other modes ignore it.
+        assert_eq!(dense_mx_tiles(on, 4, false, true, 48), 1);
+        assert_eq!(dense_mx_tiles(on, 4, false, true, 64), 4);
+    }
+
+    /// `DenseJob` mirrors native/dense.cu's `DsDenseJob` (field order and size),
+    /// and the grouped plan keeps `ds_project`'s split counts and tile rule.
+    #[test]
+    fn dense_job_mirrors_the_native_layout_and_split_rules() {
+        assert_eq!(std::mem::size_of::<DenseJob>(), 48);
+        assert_eq!(std::mem::offset_of!(DenseJob, in_offset), 16);
+        assert_eq!(std::mem::offset_of!(DenseJob, mx_tiles), 40);
+        let dense = include_str!("../native/dense.cu");
+        assert!(dense.contains(
+            "struct DsDenseJob {\n  const void *w;\n  float *y;\n  long long in_offset;\n  int rows, cols, batch, round, mx_tiles;\n};"
+        ));
+        assert!(dense.contains("return mode == 4 ? mx_splits(rows, cols) : (cols + 1023) / 1024;"));
+        assert!(dense.contains("kernel = j.batch >= 32 ? j.mx_tiles : 1;"));
+        assert!(dense.contains("const int tiles = (mode == 7 || batch >= 32) ? mx_tiles : 1;"));
+        assert!(dense.contains("int splits=(cols+1023)/1024;"));
     }
 
     /// CPU model of the `mx_project` launch (native/mxfp8.cuh): for an output
