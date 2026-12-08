@@ -528,9 +528,13 @@ def control_spread(arms):
 class DockerBackend:
     service = "dsv41-flash-exl3"
 
+    def logs_cmd(self, since):
+        # Epoch seconds: docker reads a zone-less ISO timestamp as LOCAL time, which on a UTC-8 host pointed 8 h into
+        # the future and returned no lines at all (fatal-line and step-timing scans silently empty).
+        return ["docker", "logs", "-t", "--since", f"{max(since - 2, 0):.3f}", self.service]
+
     def logs_since(self, since):
-        iso = datetime.fromtimestamp(since - 2, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-        r = subprocess.run(["docker", "logs", "-t", "--since", iso, self.service], capture_output=True, text=True)
+        r = subprocess.run(self.logs_cmd(since), capture_output=True, text=True)
         return r.stdout + r.stderr
 
     def running(self):

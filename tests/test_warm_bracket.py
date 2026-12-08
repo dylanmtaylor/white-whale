@@ -211,6 +211,15 @@ class FaultTests(unittest.TestCase):
             self.session(dead).check_fault(0, 0, "x")
 
 
+    def test_docker_logs_since_is_zone_independent(self):
+        # docker parses a zone-less ISO --since in LOCAL time: on a UTC-8 host that is 8 h in the future and every
+        # fatal-line scan came back empty. The backend passes epoch seconds instead.
+        cmd = wb.DockerBackend().logs_cmd(1796694668.25)
+        self.assertEqual(cmd[:4], ["docker", "logs", "-t", "--since"])
+        self.assertEqual(float(cmd[4]), 1796694666.25)
+        self.assertNotIn("T", cmd[4])
+
+
 class MockEngine:
     def __init__(self, d, **opts):
         ns = types.SimpleNamespace(port=0, log=str(Path(d) / "engine.log"), prefix_dir=str(Path(d) / "prefix"),
