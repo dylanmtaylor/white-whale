@@ -147,6 +147,19 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(ps["counters"]["fast_attn_v2_launches"], 4840)
         self.assertEqual(ps["counters"]["fast_attn_v3_launches"], 0)
 
+    def test_needle_hashes_against_the_r68c_reference(self):
+        ok = [dict(depth=0.3, content_sha="e3b0c44298fc", reasoning_sha="061524684184"),
+              dict(depth=0.95, content_sha="4a6fdf5d7a52", reasoning_sha="c7a81ed537b4")]
+        self.assertTrue(wb.phase_summary("needle", ok, {}, "", 0, 1)["hashes"]["ok"])
+        r77 = [dict(depth=0.3, content_sha="8cc7e58933b4", reasoning_sha="bad6440fb197"), ok[1]]   # 8 MiB workspace
+        h = wb.phase_summary("needle", r77, {}, "", 0, 1)["hashes"]
+        self.assertEqual((h["ok"], h["good"], h["first_diff"]), (False, 1, 0.3))
+        self.assertFalse(wb.phase_summary("needle", ok[:1], {}, "", 0, 1)["hashes"]["ok"])   # a missing depth fails
+        self.assertEqual(wb.tool_cmd("needle", "http://h:1", "tools"), ["python3", "needle_hash.py", "--base", "http://h:1"])
+        sys.path.insert(0, str(wb.REPO / "tools"))
+        import needle_hash
+        self.assertEqual(needle_hash.REFERENCE, wb.NEEDLE_REF)
+
     def test_25k_signature_against_reference(self):
         ref = {0: {"rows": [{"content_sha256": "a", "reasoning_sha256": "b"}]},
                1: {"rows": [{"content_sha256": "c", "reasoning_sha256": "d"}]}}
@@ -282,12 +295,12 @@ class MockRunTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def run_session(self, specs, out="s1", **opts):
+    def run_session(self, specs, out="s1", phases="c6,c1,25k", **opts):
         eng = MockEngine(self.d, **opts)
         try:
             o = self.d / out
             o.mkdir()
-            (o / "plan.json").write_text(json.dumps(wb.parse_plan(specs)))
+            (o / "plan.json").write_text(json.dumps(wb.parse_plan(specs, phases)))
             with patch.object(wb, "drain", lambda e, **k: None), contextlib.redirect_stdout(io.StringIO()):
                 rc = wb.main(["run", "--backend", "mock", "--plan", str(o / "plan.json"), "--out", str(o),
                               "--base", eng.base, "--log-file", eng.log, "--prefix-dir", str(self.d / "prefix")])
@@ -357,6 +370,17 @@ class MockRunTests(unittest.TestCase):
         rc, o2, _ = self.run_session(["C", "X:DS4_MOCK_SPEED=0.9", "C"], out="s2")
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads((o2 / "session.json").read_text())["prime_result"]["restored"])
+
+    def test_needle_phase_is_hash_checked(self):
+        # r79: the 100k needle probe (output class of the prompt path) as an identity-only phase
+        rc, o, _ = self.run_session(["C", "X1:DS4_MOCK_BREAK_HASH=1", "C"], phases="c1,needle")
+        self.assertEqual(rc, 0)
+        arms = wb.jsonl(o / "arms.jsonl")
+        self.assertTrue(arms[0]["phases"]["needle"]["hashes"]["ok"])
+        self.assertEqual(arms[1]["phases"]["needle"]["hashes"]["first_diff"], 0.3)
+        self.assertFalse(arms[1]["hashes_ok"])
+        self.assertTrue(arms[2]["hashes_ok"])
+        self.assertEqual(wb.report(o)[1]["verdicts"]["X1"]["verdict"], "invalid")
 
     def test_fault_stops_the_session(self):
         rc, o, _ = self.run_session(["C", "X1:DS4_MOCK_FAULT=1", "C"])

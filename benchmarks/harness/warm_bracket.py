@@ -48,6 +48,9 @@ GATE_TEMPLATE = AGENTS / "r75-20261207"
 # six-stream 404k prime replies; coding rows per client (C1 = agent 0).
 PRIME_REF = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
 A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
+# r79: 100k needle probe (tools/needle_hash.py, seed 3901, 32,000 words, 400 tokens): (content, reasoning) hash per depth,
+# the r68c output class (r78: the 8 MiB cuBLAS workspace of r76 / r77 changed both; 32 MiB or unset restores them).
+NEEDLE_REF = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
 PRIME_SEED = 26611502719397
 PRIME_INPUT = 404000
 OUTPUT = 768
@@ -70,6 +73,10 @@ PHASES = {
     "c6": dict(tool="long_decode", clients=6, rounds=2),
     "c1": dict(tool="long_decode", clients=1, rounds=2),
     "25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
+    # "needle": the 100k needle probe (two ~101k prompts, 400 tokens each), identity only (hashes vs NEEDLE_REF), no
+    # verdict metric. Prompt-path output-class check: the first computation of a session is cold; later arms (and
+    # sessions on a warm tier) restore the 12288-row checkpoints and recompute only the tail (~2.5k rows).
+    "needle": dict(tool="needle_hash", clients=1),
 }
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
 # that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
@@ -80,7 +87,7 @@ PRIME_STEPS = {
 }
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
-       "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "flip": 20}
+       "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "needle": 25, "flip": 20}
 
 
 class PlanError(ValueError):
@@ -404,12 +411,24 @@ def coding_hashes(records, clients):
                 rows=[[x["sha256"] for x in r["rows"]] for r in waves])
 
 
+def needle_hashes(records):
+    rows = [r for r in records if "depth" in r]
+    bad = [r["depth"] for r in rows if NEEDLE_REF.get(r["depth"]) != (r.get("content_sha"), r.get("reasoning_sha"))]
+    return dict(ok={r["depth"] for r in rows} == set(NEEDLE_REF) and not bad, good=len(rows) - len(bad),
+                total=len(NEEDLE_REF), first_diff=bad[0] if bad else None,
+                rows=[[r["depth"], r.get("content_sha"), r.get("reasoning_sha")] for r in rows])
+
+
 def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
     """Per-phase numbers for one arm. delta = metrics_delta over the phase window."""
     out: dict[str, Any] = dict(phase=phase, seconds=round(t1 - t0, 1), batch_steps=delta.get("batch_steps"),
                fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
+    if phase == "needle":
+        out["hashes"] = needle_hashes(records)
+        out["counters"] = {k: v for k, v in delta.items() if k.startswith(("prefix_reused", "requests_started"))}
+        return out
     if phase in ("c6", "c1", "pre"):
         spec = PHASES[phase]
         waves = [r for r in records if "aggregate_decode_tok_s" in r]
@@ -621,6 +640,8 @@ def tool_cmd(step, base, tools_dir):
     if spec["tool"] == "six_streams":
         return uv + ["six_streams.py", "--seed", str(PRIME_SEED), "--input", str(PRIME_INPUT), "--output", "128",
                      "--rounds", "1", "--base", base]
+    if spec["tool"] == "needle_hash":
+        return ["python3", "needle_hash.py", "--base", base]
     if spec["tool"] == "long_decode":
         return uv + ["long_decode.py", "--histories", str(HIST), "--clients", str(spec["clients"]),
                      "--output", str(OUTPUT), "--rounds", str(spec["rounds"]), "--base", base]
@@ -1011,6 +1032,8 @@ def dry_run(plan, a):
     for s in steps:
         P(f"  {s:<13} (cd tools && {shlex.join(tool_cmd(s, base, 'tools'))})")
     P(f"  check: prime hashes == {PRIME_REF}; coding rows == A1; 25k signatures == {REF25.name}")
+    if "needle" in plan["phases"]:
+        P(f"  needle phase: (content, reasoning) hashes per depth == {NEEDLE_REF}")
     P("\n== arms")
     P(f"  each arm: drain -> {curl('POST', base, '/admin/flags/reset', {})}")
     for x in warm:

@@ -85,6 +85,16 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:DS4_MOCK_SP
   stream, split argmax, meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms,
   C6 forward ms and rows/step (step timing), tokens/step, 25k tok/s, VRAM floor, row hashes vs the frozen
   references (prime, A1 per client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`), Xid before/after, recovery lines.
+- **100k needle phase** (`needle`, r79, optional: `PHASES=pre,c6,c1,25k,needle`): `tools/needle_hash.py` sends the
+  `needles.py` prompts of seed 3901 (32,000 words, ~101k tokens, depths 0.3 and 0.95, 400 tokens, greedy) and the
+  phase compares each depth's (content, reasoning) hash with `NEEDLE_REF`, the r68c output class (depth 0.3:
+  `e3b0c44298fc` / `061524684184`, empty at the 400-token limit; depth 0.95: `4a6fdf5d7a52` / `c7a81ed537b4`).
+  Identity only (no verdict metric; ~25 s). The prime, coding and 25k references do not see prompt-path GEMM
+  algorithm changes: r76's 8 MiB cuBLAS workspace moved exactly these two outputs (`reports/r78-...` section 1) and
+  passed every other fixture. In a warm session only the first computation is cold; later arms (and later sessions on
+  a warm tier) restore the 12288-row checkpoints and recompute the ~2.5k-row tail, so a runtime-flipped prompt-path
+  flag is checked on that tail only. Boot-level settings (workspace, chunk, prefill flags) need a cold boot: use the
+  cold driver below.
 - **Output**: `runner.log`, `session.json` (boot flags, switchable list, boot/prime times, whether the prime
   restored), `arms.jsonl`, `<arm>/` (phase JSONL, metrics snapshots), `bracket.txt` (table: C1 step ms, C6 forward
   and step ms, 25k tok/s, tokens/step, rows/step, fills, hashes, Xid delta, generation, verdict) and
@@ -111,6 +121,11 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:DS4_MOCK_SP
   while another process uses GPUs 1,2 (checked again after production is stopped), or while another warm-bracket run
   holds `DS4_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it). No `pkill`; runs under `env -u SHELLOPTS`; the API key is read from `DS4_ENV_FILE` at run
   time and only ever appears in output as `$API_KEY`.
+- **Cold identity gate with the needle** (r79): `results/agents/r79-20261208/arm.sh` kind `abxn` = the r77 cold
+  `abx` arm (prime, C6 404k x2, C1 x2, 25k x2) plus `needle_hash.py` on the same boot (fresh prefix tier, so the
+  needle prompts are computed cold), and its `check.py` fails an arm whose `<label>-nhash.jsonl` differs from the
+  r68c needle hashes (besides prime / A1 / 25k). Use `abxn` for every cold bracket that touches the prompt path or a
+  boot-time setting.
 - **Cold nsys gate** (`gate_cmds.sh`, written by the report, never run automatically): tracing needs a profiled
   boot per arm, so the winners (and `GATE:` arms) get the r75 gate flow: `GC`, `G<arm>`..., `GCC` through copies of
   `r75-20261207/{session,arm,watchdog}.sh`, `check.py`, `nsys-light.yml` in `agents/<session>-gate/`, then
