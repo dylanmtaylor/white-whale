@@ -569,6 +569,51 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r76-gate-policy-contexts-20261207.md) · [Raw](results/agents/r76-20261207/)
 
+**r77 measured: warm bracket mode, four kernel branches, combined gate policy (2026-12-07 18:45–21:45 PST).** `candidate/r77` (`0af8a86`), image `tp2-r77-cand-20261207` → `tp2-r77-20261207`. 10 cold boots (CC, poison PZ, 5 light-nsys gates, CP1 / XP / CP2) and 4 warm sessions (36 arms). All `check.py` PASS, hashes identical in every arm and boot. Xid 519 → 519, no core, fatal line, OOM, hop timeout, ring stall, poison failure or watchdog trigger.
+
+- **Warm mode** (one boot + prime, flags via `POST /admin/flags`):
+  - Arm cost 94–99 s (full phases) against a 9.8 min cold arm; 36 warm arms in 62.7 min against ~353 min cold.
+  - Validation: warm controls agree with each other to 0.00 / 0.06 ms (C1 / C6). They agree with the cold arm CC on C1 (+0.03) and 25k.
+  - X0 `DS4_FAST_ATTN_V2=0` reproduces r75 (C6 +2.78, C1 +0.81 ms).
+  - The warm C6 level sits 0.5 ms below CC like for like (cold prefill in CC's C6 phase: 10.4k against 7.2k fills), missing the ±0.3 gate by 0.2 ms. Interleaved deltas only.
+  - Harness: `PHASES=pre,…` adds a hash-checked warm-up pass after each flip.
+- **Identity:** all GPU tests of the four branches pass (v3 at 64 / 32 / 16 / 48 heads, TP entry with a peer). Poison boot: 15 flips (11 mid-C6), 911,504 poison checks, 0 failures.
+- **Warm bracket** (2 samples each; C1 step ms, C6 draft / forward / finish, 25k):
+
+  | Arm | C1 | C6 | 25k |
+  |---|---|---|---|
+  | controls (K1 / K3) | 18.85–18.92 | 5.72 / 37.87–37.96 / 1.42 | 732–736 |
+  | **`INDEX_SCORE_EPILOGUE=2`** | **18.77** | 5.71 / **37.44** / 1.42 | 736 |
+  | **`HEAD_TOKEN_TILES=8`** | 18.86 / 18.92 | **5.42** / 37.94 / 1.38 (d+f+f −0.26 / −0.22) | 737 / 739 |
+  | **`STABLE_DOT_WS_R=8 _TB=4`** (best of a 9-pair sweep) | **18.74 / 18.81** | flat | flat |
+  | **XA = the three** | **18.69 / 18.70** | 5.42 / **37.56 / 37.53** / 1.38 (d+f+f 44.36 / 44.32 against 45.05) | 737 |
+  | `FAST_ATTN_V3=1` | **19.02 / 18.99** | 5.72 / **37.42 / 37.44** / 1.41 | **744 / 746** |
+  | XB = XA + v3 | 18.77 | 5.41 / **37.08** / 1.38 | **750** |
+  | `DENSE_GROUPED=1` | 18.85 | flat | flat |
+  | `EXPERT_EPILOGUE_FUSE=1` | 19.19 | 5.73 / 39.28 / 1.46 | 712 |
+  | `DRAFT_EXPERT_GROUP=1` | 18.95 | 5.90 / 37.98 / 1.42 | 735 |
+
+- **nsys gates** (C6 traced on-path families, GC / GCC → GX):
+  - indexer score 1.60 / 1.61 → 1.26; `score_mma_rows` 67.9 → 49.7 and 76.6 → 58.8 µs per launch.
+  - Head + drafter `mx_project` 1.52 / 1.56 → 1.27; critical path 40.33 → 39.93.
+  - Router + HC 0.94 / 0.93 → 0.87; C1 HC dots 0.47 → 0.38.
+  - Missed sub-gates: scorer family −0.5 (target on r75's 2.29 baseline; −21 % achieved); WS router ≤ 12 µs per launch (17.4, wider grid, path flat).
+- **XP `fixed:0.4+survival:0.2/fixed:0.55+survival:0.2`** (cold, on the r77 env):
+  - C1 18.67 against 18.66 / 18.67;
+  - C6 ms per committed token 2.118 against 2.205 / 2.194;
+  - 25k 729.1 against 734.2 / 734.4 (**−0.7 %, gate −0.5**).
+  - Not promoted.
+- **Promoted** (env, profile, template, image `tp2-r77-20261207` = `latest`): the three kernel flags.
+  - Cold CP1 / CP2 against CC: C1 18.89 → 18.66 / 18.67 ms (**331.4 tok/s**), C6 per committed token 2.233 → 2.205 / 2.194, 25k flat.
+  - Live, smoke OK. `candidate/r77` merged into `perf/prefill-round3`.
+- **Not adopted:** v3 (C1 +0.1), dense grouped, expert / drafter epilogue fusion, XP.
+- **Plateau rule met for exact kernel levers:**
+  - C6 ~1.9 ms traced left, largest item v3-by-rows ~0.5;
+  - C1 ~0.3 ms left in ≤ 0.1 ms items against 2.2–2.6 ms host on the path.
+  - Next: launch removal (graphs / device-side hops) and speculation policy.
+
+[Report](reports/r77-warm-kernels-20261207.md) · [Raw](results/agents/r77-20261207/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

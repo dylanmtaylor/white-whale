@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r76-20261207}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r77-20261207}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -176,6 +176,15 @@ services:
       # untracked default pools 130 -> 2 MiB per GPU, prime and decode flat). benchmarks/reports/r76-gate-policy-contexts-20261207.md
       DS4_CONFIDENCE_POLICY: "${DS4_CONFIDENCE_POLICY:-fixed:0.4+survival:0.2/fixed:0.5+survival:0.2}"
       DS4_CUBLAS_WORKSPACE_MIB: "${DS4_CUBLAS_WORKSPACE_MIB:-8}"
+      # r77 (2026-12-07, image tp2-r77-20261207: runtime-flags admin endpoint + four default-off kernel branches): three
+      # bit-exact dispatch levers from the warm bracket (one boot, flags flipped via /admin/flags, interleaved controls),
+      # all three together (XA, 2 samples): C1 404k step 18.91/18.92 -> 18.69/18.70 ms, C6 404k forward 37.92/37.91 ->
+      # 37.56/37.53 and draft+forward+finish 45.05 -> 44.36/44.32 ms, 25k +0.5 %, outputs identical.
+      # benchmarks/reports/r77-warm-kernels-20261207.md
+      DS4_INDEX_SCORE_EPILOGUE: "${DS4_INDEX_SCORE_EPILOGUE:-2}"
+      DS4_HEAD_TOKEN_TILES: "${DS4_HEAD_TOKEN_TILES:-8}"
+      DS4_STABLE_DOT_WS_R: "${DS4_STABLE_DOT_WS_R:-8}"
+      DS4_STABLE_DOT_WS_TB: "${DS4_STABLE_DOT_WS_TB:-4}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

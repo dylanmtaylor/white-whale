@@ -1,0 +1,27 @@
+2026-12-07T18:55:00-08:00 CC start xid=519
+2026-12-07T18:55:00-08:00 begin CC abx WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T19:04:49-08:00 end CC rc=0 prime_wall_s=211.589665325 | CC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1544219 grows=6 fallbacks=120 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T19:04:49-08:00 restoring production
+2026-12-07T19:04:49-08:00 session done; 
+2026-12-07T20:14:43-08:00 gate session start xid=519
+2026-12-07T20:14:43-08:00 begin GC gate WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T20:24:35-08:00 end GC rc=0 prime_wall_s=210.104626053 | GC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1547449 grows=6 fallbacks=112 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T20:24:35-08:00 begin GX2 gate WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SCORE_EPILOGUE=2 check=--off --arena2
+2026-12-07T20:34:30-08:00 end GX2 rc=0 prime_wall_s=210.312292634 | GX2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1547186 grows=6 fallbacks=110 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T20:34:30-08:00 begin GX4 gate WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_HEAD_TOKEN_TILES=8 check=--off --arena2
+2026-12-07T20:44:24-08:00 end GX4 rc=0 prime_wall_s=210.763212678 | GX4: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1544078 grows=6 fallbacks=143 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T20:44:24-08:00 begin GX7 gate WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_STABLE_DOT_WS_R=8 DS4_STABLE_DOT_WS_TB=4 check=--off --arena2
+2026-12-07T20:54:33-08:00 end GX7 rc=0 prime_wall_s=211.103869454 | GX7: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1545375 grows=6 fallbacks=138 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T20:54:33-08:00 begin GCC gate WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T21:04:27-08:00 end GCC rc=0 prime_wall_s=211.162794778 | GCC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1547415 grows=6 fallbacks=121 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T21:04:27-08:00 restoring production
+2026-12-07T21:04:27-08:00 session done; 
+2026-12-07T21:09:32-08:00 XP session start xid=519
+2026-12-07T21:09:32-08:00 begin CP1 abx WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SCORE_EPILOGUE=2 DS4_HEAD_TOKEN_TILES=8 DS4_STABLE_DOT_WS_R=8 DS4_STABLE_DOT_WS_TB=4 check=--off --arena2
+2026-12-07T21:19:20-08:00 end CP1 rc=0 prime_wall_s=210.913558955 | CP1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1546644 grows=6 fallbacks=120 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T21:19:20-08:00 begin XP abx WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SCORE_EPILOGUE=2 DS4_HEAD_TOKEN_TILES=8 DS4_STABLE_DOT_WS_R=8 DS4_STABLE_DOT_WS_TB=4 DS4_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.55+survival:0.2 check=--off --arena2
+2026-12-07T21:29:24-08:00 end XP rc=0 prime_wall_s=217.857505907 | XP: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1580509 grows=6 fallbacks=122 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T21:29:24-08:00 begin CP2 abx WT=/tmp/ds4-r77 DS4_IMAGE=ds4-flash-rs:tp2-r77-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SCORE_EPILOGUE=2 DS4_HEAD_TOKEN_TILES=8 DS4_STABLE_DOT_WS_R=8 DS4_STABLE_DOT_WS_TB=4 check=--off --arena2
+2026-12-07T21:39:20-08:00 end CP2 rc=0 prime_wall_s=218.119368158 | CP2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1546452 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T21:39:20-08:00 restoring production
+2026-12-07T21:39:20-08:00 session done; 

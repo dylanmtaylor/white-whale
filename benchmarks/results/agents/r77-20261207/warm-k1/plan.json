@@ -1,0 +1,83 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X1",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_FAST_ATTN_V3": "1"
+   }
+  },
+  {
+   "name": "X2",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_INDEX_SCORE_EPILOGUE": "2"
+   }
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X3",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_DENSE_GROUPED": "1"
+   }
+  },
+  {
+   "name": "X4",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_HEAD_TOKEN_TILES": "8"
+   }
+  },
+  {
+   "name": "X5",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_EXPERT_EPILOGUE_FUSE": "1"
+   }
+  },
+  {
+   "name": "C3",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X6",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_DRAFT_EXPERT_GROUP": "1"
+   }
+  },
+  {
+   "name": "C4",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "pre",
+  "c6",
+  "c1",
+  "25k"
+ ],
+ "warnings": []
+}

@@ -1,0 +1,51 @@
+== c6  GC vs GX4
+    4.32  flag wait (hop_poll)	4.32	+0.00
+    1.33  SM push wire (hop_push)	1.32	-0.01
+   12.58  expert pass project (target)	12.55	-0.03
+    1.39  expert pass epilogues (rotate/prepare_down/build/scatter/finish)	1.38	-0.01
+    3.96  attn dense mx_project (+mx_sum/prepare)	3.93	-0.03
+    1.60  indexer score (score_mma_*)	1.59	-0.01
+    0.53  indexer top-k select	0.53	+0.00
+    1.73  attention core (fast_keys/qk/softmax/pv)	1.72	-0.01
+    0.61  q/kv prep (normalize/transform/interleave/window/compressor)	0.61	+0.00
+    0.38  router stable_dot (moe_entry)	0.38	+0.00
+    1.78  shared expert (mx_project+sum+prepare+swiglu)	1.78	+0.00
+    0.10  route_topk	0.10	+0.00
+    0.44  expand_prepare	0.43	-0.01
+    0.56  HC/residual dots + mix (stable_dot/apply/hc_proj/mix_update)	0.55	-0.01
+    1.52  tail: head+drafter mx_project	1.27	-0.25
+    0.72  tail: drafter experts (project+epilogues)	0.72	+0.00
+    0.56  tail: drafter attend	0.56	+0.00
+    0.48  tail: markov/sampling	0.48	+0.00
+    0.58  tail: other	0.58	+0.00
+    0.08  other	0.00	-0.08
+== critical path per step (device-0 gather_embed to gather_embed; 151 steps): 40.33 ms (step interval 40.28)
+   kernels on the path                                            35.25
+   host on the path                                                2.57
+== critical path per step (device-0 gather_embed to gather_embed; 148 steps): 39.93 ms (step interval 39.88)
+   kernels on the path                                            34.80
+   host on the path                                                2.63
+== c1  GC vs GX4
+  File "/tmp/ds4-r77/benchmarks/harness/analysis/nsys_path_families.py", line 43, in <module>	0.31	+0.31
+    d=json.load(open(f));k=d['critical_path']['kernels_by_phase_name']	0.08	+0.08
+                ~~~~^^^	0.81	+0.81
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/r77/nsys/GC-c1.ledger.json'	0.11	+0.11
+== phase shapes GC-c1	0.53	+0.53
+Traceback (most recent call last):	0.06	+0.06
+  File "/tmp/ds4-r77/benchmarks/harness/analysis/nsys_phase_shapes.py", line 22, in <module>	0.06	+0.06
+    rows=c.execute("select s.value,k.deviceId,k.end-k.start,k.gridX,k.gridY,k.gridZ,k.blockX,k.correlationId from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.shortName").fetchall()	0.19	+0.19
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^	0.06	+0.06
+sqlite3.OperationalError: no such table: CUPTI_ACTIVITY_KIND_KERNEL	0.03	+0.03
+	0.22	+0.22
+	0.01	+0.01
+	0.06	+0.06
+	0.13	+0.13
+	0.59	+0.59
+	0.44	+0.44
+	0.11	+0.11
+	0.17	+0.17
+	0.16	+0.16
+	0.02	+0.02
+== critical path per step (device-0 gather_embed to gather_embed; 126 steps): 20.54 ms (step interval 20.53)
+   kernels on the path                                             4.17
+   host on the path                                                0.87

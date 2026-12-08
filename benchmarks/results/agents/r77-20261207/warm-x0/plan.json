@@ -1,0 +1,31 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X0",
+   "control": false,
+   "gate": false,
+   "set": {
+    "DS4_FAST_ATTN_V2": "0"
+   }
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "pre",
+  "c6",
+  "c1",
+  "25k"
+ ],
+ "warnings": []
+}

@@ -77,7 +77,9 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:DS4_MOCK_SP
   pass, so every arm, including the first, starts from the same restored prefixes. Per arm: drain, reset, set,
   `GET /admin/flags` must show exactly boot values + the arm's set (generation recorded), drain, `/metrics`
   snapshot, then `PHASES` (default `c6,c1,25k`: `long_decode.py --clients 6 --output 768 --rounds 2`,
-  `--clients 1 --rounds 2`, `edit_scaling.py --clients 6 --waves 2 --vary 7`), a `/metrics` snapshot after
+  `--clients 1 --rounds 2`, `edit_scaling.py --clients 6 --waves 2 --vary 7`; optional `pre` first, a C6
+  `--rounds 1` warm-up pass after the flip that absorbs the arm's first-use costs, hash-checked but never used for a
+  verdict: r77 ran every kernel bracket as `PHASES=pre,c6,c1,25k`), a `/metrics` snapshot after
   every phase (`runtime_flags_generation` must stay at the arm's generation), Xid / fatal-line / hang / container
   checks after every phase. Per arm and phase: counter deltas (batch steps, fills, arena v2, hop fusion, upload
   stream, split argmax, meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms,
@@ -164,6 +166,19 @@ use for already-allocated resources, drafter or verification widths, host bookke
 The endpoint itself refuses non-switchable flags (400), so warm mode cannot silently apply a boot-time setting.
 Interleaved controls also absorb state drift across the session (fragmentation, live sessions, page cache); a
 control spread above the usual ±5 % C6 noise means the session is not usable for close calls.
+
+### Measured (r77, 2026-12-07)
+
+Validation against a cold `abx` arm of the same image (`reports/r77-warm-kernels-20261207.md` §3): warm controls agree
+with each other to 0.00 ms (C1) / 0.06 ms (C6 `forward_ms`), with the cold arm on C1 (+0.03 ms) and 25k, and the known
+lever `DS4_FAST_ATTN_V2=0` reproduces r75's cold delta (C6 +2.78 / C1 +0.81 ms against +3.15 / +0.84). The warm C6 level is
+~0.5 ms (1.3 %) below the cold arm's like-for-like value (the cold C6 phase contains the cold prefill of the coding
+prompts: 10.4k against ~7.2k fills), so compare warm arms only with their neighbouring warm controls. Times: a warm arm
+94–99 s with `pre,c6,c1,25k` (46 s with `c6,c1`), a cold arm 9.8 min; the first session on an image primes cold (479 s),
+later ones restore the tier (40–64 s; the six 404k prompts in ~10 s). The first control of a session shows ~5 % more C6
+fills, and sweeping many tile shapes grows persistent scratch (VRAM floor −55 MiB per new `DS4_STABLE_DOT_WS_R/_TB` pair,
+not released by `reset`). The verdict uses `forward_ms`: a lever whose gain is in `draft_ms` (`DS4_HEAD_TOKEN_TILES=8`,
+the drafter head) shows as "mixed"; read the per-arm draft / finish columns in `arms.jsonl` as well.
 
 ### Expected session time
 

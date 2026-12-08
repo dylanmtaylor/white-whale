@@ -1,0 +1,6 @@
+start 2026-12-07T19:20:54-08:00 image=ds4-flash-rs:tp2-r77-cand-20261207 image_id=sha256:f66221cff75204efcec8aea16c0d9c336a97cd941854780aff2eb028502c4288 tier=/home/theo/.cache/ds4-warm-bracket/f66221cff75204ef xid_before=519
+serving 2026-12-07T19:22:12-08:00
+coding_rc=0 2026-12-07T19:22:57-08:00
+coding-c1_rc=0 2026-12-07T19:23:07-08:00
+flips=15 flip_errors=1 poison_failed=0 fatal_lines=0 cores=0 client_rc=0 xid_after=519 end 2026-12-07T19:23:19-08:00
+check_rc=0

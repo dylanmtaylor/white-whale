@@ -1,0 +1,90 @@
+{
+ "start": "2026-12-07T19:44:07-08:00",
+ "image": "ds4-flash-rs:tp2-r77-cand-20261207",
+ "image_id": "sha256:f66221cff75204efcec8aea16c0d9c336a97cd941854780aff2eb028502c4288",
+ "boot_s": "78",
+ "prime": "warm",
+ "prefix_dir": "/home/theo/.cache/ds4-warm-bracket/f66221cff75204ef",
+ "prefix_kv_before": "174 files, 25906052304 bytes",
+ "phases": [
+  "c6",
+  "c1"
+ ],
+ "boot_flags": {
+  "DS4_FAST_ATTN_V2": "1",
+  "DS4_EXPAND_PREPARE_V2": "1",
+  "DS4_STABLE_DOT_WS": "1",
+  "DS4_ROUTE_TOPK_V2": "1",
+  "DS4_DECODE_INDEX_MMA": "3",
+  "DS4_INDEX_SELECT_BATCH": "1",
+  "DS4_INDEX_SELECT_RADIX": "1",
+  "DS4_QKV_PREP_FUSE": "1",
+  "DS4_EXPERT_GRID_FIT": "1",
+  "DS4_HEAD_ROW_TILES": "1",
+  "DS4_VERIFY_MX_TILES": "4",
+  "DS4_VERIFY_MX_TILES_UPTO": "48",
+  "DS4_SPLIT_ARGMAX": "1",
+  "DS4_CONFIDENCE_THRESHOLD": "0.4",
+  "DS4_CONFIDENCE_BATCH_DELTA": "0.1",
+  "DS4_STEP_TIMING": "1"
+ },
+ "switchable": [
+  "DS4_CONFIDENCE_BATCH_DELTA",
+  "DS4_CONFIDENCE_THRESHOLD",
+  "DS4_DECODE_INDEX_MMA",
+  "DS4_DENSE_GROUPED",
+  "DS4_DRAFT_EXPERT_GROUP",
+  "DS4_EXPAND_PREPARE_V2",
+  "DS4_EXPERT_EPILOGUE_FUSE",
+  "DS4_EXPERT_GRID_FIT",
+  "DS4_FAST_ATTN_V2",
+  "DS4_FAST_ATTN_V3",
+  "DS4_HEAD_ROW_TILES",
+  "DS4_HEAD_TOKEN_TILES",
+  "DS4_INDEX_SCORE_EPILOGUE",
+  "DS4_INDEX_SELECT_BATCH",
+  "DS4_INDEX_SELECT_BATCH_MIB",
+  "DS4_INDEX_SELECT_RADIX",
+  "DS4_QKV_PREP_FUSE",
+  "DS4_ROUTE_TOPK_V2",
+  "DS4_SPLIT_ARGMAX",
+  "DS4_STABLE_DOT_WS",
+  "DS4_STABLE_DOT_WS_R",
+  "DS4_STABLE_DOT_WS_TB",
+  "DS4_STEP_TIMING",
+  "DS4_VERIFY_MX_TILES",
+  "DS4_VERIFY_MX_TILES_UPTO"
+ ],
+ "boot_generation": 0,
+ "backend": "docker",
+ "base": "http://127.0.0.1:8001",
+ "session_env": "DS4_STEP_TIMING=1 DS4_MOE_STATS=0",
+ "prime_result": {
+  "prime": {
+   "wall_s": 9.8,
+   "prefix_reused_tokens": 2423808,
+   "requests_started": 6,
+   "hashes": [
+    "1aaacc0f",
+    "8f09b580",
+    "5d7f1662",
+    "88a83d2a",
+    "5ce94bd7",
+    "a104425f"
+   ],
+   "hashes_ok": true,
+   "restored": true
+  },
+  "prime-coding": {
+   "wall_s": 30.2,
+   "prefix_reused_tokens": 4849408,
+   "requests_started": 12,
+   "hashes_ok": true,
+   "hashes": "12/12"
+  },
+  "total_s": 40.0,
+  "kind": "warm",
+  "restored": true
+ },
+ "end": "2026-12-07T19:54:50-08:00"
+}

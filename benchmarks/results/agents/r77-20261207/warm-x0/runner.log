@@ -1,0 +1,19 @@
+2026-12-07T19:06:50-08:00 session start: 3 warm arms, phases pre,c6,c1,25k, prime warm
+2026-12-07T19:10:21-08:00 prime prime: 210.7 s, hashes ok, prefix_reused_tokens=0
+2026-12-07T19:14:13-08:00 prime prime-coding: 231.8 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-07T19:14:49-08:00 prime prime-25k: 36.5 s, hashes ok, prefix_reused_tokens=153600
+2026-12-07T19:14:50-08:00 arm C1: generation 1, set {}
+2026-12-07T19:15:15-08:00   pre: 25.0 s, hashes 12/12, step_ms=43.78, forward_ms=38.117, tokens_per_step=23.16, fills=5842
+2026-12-07T19:15:49-08:00   c6: 33.7 s, hashes 18/18, step_ms=43.85, forward_ms=38.068, tokens_per_step=23.0, fills=7499
+2026-12-07T19:16:01-08:00   c1: 11.6 s, hashes 3/3, step_ms=18.92, tokens_per_step=6.19, fills=994
+2026-12-07T19:16:24-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.138, tok_s=736.3, tokens_per_step=38.46, fills=3920
+2026-12-07T19:16:25-08:00 arm X0: generation 3, set {"DS4_FAST_ATTN_V2": "0"}
+2026-12-07T19:16:51-08:00   pre: 25.9 s, hashes 12/12, step_ms=46.36, forward_ms=40.802, tokens_per_step=23.04, fills=4993
+2026-12-07T19:17:26-08:00   c6: 35.0 s, hashes 18/18, step_ms=46.33, forward_ms=40.817, tokens_per_step=23.04, fills=7264
+2026-12-07T19:17:38-08:00   c1: 11.8 s, hashes 3/3, step_ms=19.73, tokens_per_step=6.19, fills=910
+2026-12-07T19:18:04-08:00   25k: 25.3 s, hashes 2/2, forward_ms=47.364, tok_s=684.2, tokens_per_step=38.38, fills=3911
+2026-12-07T19:18:05-08:00 arm C2: generation 4, set {}
+2026-12-07T19:18:30-08:00   pre: 24.7 s, hashes 12/12, step_ms=42.93, forward_ms=37.985, tokens_per_step=23.1, fills=4883
+2026-12-07T19:19:03-08:00   c6: 33.7 s, hashes 18/18, step_ms=43.63, forward_ms=38.009, tokens_per_step=23.08, fills=7195
+2026-12-07T19:19:15-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.92, tokens_per_step=6.19, fills=871
+2026-12-07T19:19:38-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.086, tok_s=739.0, tokens_per_step=38.54, fills=3940

@@ -1,0 +1,17 @@
+warm bracket warm-ws: image ds4-flash-rs:tp2-r77-cand-20261207 prime warm (40.0 s, restored=True) boot 78 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.86    37.92    43.64        -     6.19      6.4     7546      ok    0  control
+W4x4          3    18.72    38.03    43.64        -     6.19      6.4     7110      ok    0  mixed  [c1_step_ms:-0.7% c6_ms:+0.3%]
+W4x8          5    18.82    37.93    43.57        -     6.19      6.4     6987      ok    0  mixed  [c1_step_ms:-0.2% c6_ms:+0.1%]
+W4x16         7    18.82    37.96    43.61        -     6.19      6.4     6943      ok    0  mixed  [c1_step_ms:-0.2% c6_ms:+0.1%]
+C2            8    18.84    37.90    43.65        -     6.19      6.4     6932      ok    0  control
+W8x4         10    18.74    37.88    43.33        -     6.19      6.4     6939      ok    0  beats both neighbouring controls  [c1_step_ms:-0.6% c6_ms:-0.0%]
+W8x8         12    18.83    37.81    43.52        -     6.19      6.4     6901      ok    0  beats both neighbouring controls  [c1_step_ms:-0.1% c6_ms:-0.2%]
+W8x16        14    18.85    37.91    43.14        -     6.19      6.4     6914      ok    0  worse than both  [c1_step_ms:+0.0% c6_ms:+0.1%]
+C3           15    18.85    37.87    43.53        -     6.19      6.4     6912      ok    0  control
+W16x4        17    18.81    37.98    43.59        -     6.19      6.4     6920      ok    0  mixed  [c1_step_ms:-0.2% c6_ms:+0.3%]
+W16x8        19    18.89    37.87    43.28        -     6.19      6.4     6910      ok    0  worse than both  [c1_step_ms:+0.2% c6_ms:+0.0%]
+W16x16       21    18.88    37.98    43.69        -     6.19      6.4     6901      ok    0  worse than both  [c1_step_ms:+0.2% c6_ms:+0.3%]
+C4           22    18.85    37.86    43.48        -     6.19      6.4     6910      ok    0  control
+control spread: c1_step_ms 0.11%, c6_ms 0.16%
+cold nsys gate for GW8x4, GW8x8: run `env -u SHELLOPTS bash /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r77-20261207/warm-ws/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

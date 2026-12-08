@@ -1,0 +1,12 @@
+== path families GC-c1
+Traceback (most recent call last):
+  File "/tmp/ds4-r77/benchmarks/harness/analysis/nsys_path_families.py", line 43, in <module>
+    d=json.load(open(f));k=d['critical_path']['kernels_by_phase_name']
+                ~~~~^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/r77/nsys/GC-c1.ledger.json'
+== phase shapes GC-c1
+Traceback (most recent call last):
+  File "/tmp/ds4-r77/benchmarks/harness/analysis/nsys_phase_shapes.py", line 22, in <module>
+    rows=c.execute("select s.value,k.deviceId,k.end-k.start,k.gridX,k.gridY,k.gridZ,k.blockX,k.correlationId from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.shortName").fetchall()
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such table: CUPTI_ACTIVITY_KIND_KERNEL

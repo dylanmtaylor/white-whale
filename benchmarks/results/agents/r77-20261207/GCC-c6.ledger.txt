@@ -1,0 +1,459 @@
+/tmp/r77/nsys/GCC-c6.sqlite
+full steps 147 (per device {0: 148, 1: 147}); step interval dev0 40.28 ms, dev1 40.18 ms; peer copies in the window with unmapped logical stream: 0
+DS4_UPLOAD_STREAM copy streams (non-blocking: no legacy implicit sync; joined by their events): dev0 s30, dev1 s31
+
+== idle per GPU by cause (ms per step; 'both' = part of it while the other GPU is idle too)
+                                                               dev0   both     dev1   both
+kernel-busy                                                   35.47           36.33       
+IDLE total                                                     5.08   2.17     3.85   1.85
+(a) waiting on the other GPU                                   0.84   0.20     0.66   0.31
+   a other GPU: head/sampling/drafter                          0.40   0.00     0.09   0.00
+   a P2P expert fetch                                          0.04   0.04     0.27   0.16
+   a hop latency (cross-device signal)                         0.14   0.09     0.09   0.08
+   a other GPU: owner attention/indexer                        0.06   0.00     0.06   0.00
+   a peer wire (tail) (in flight)                              0.05   0.02     0.03   0.03
+   a other GPU: expert pass                                    0.05   0.00     0.02   0.00
+   a TP-dense wire (in flight)                                 0.03   0.02     0.03   0.02
+   a other GPU: owner attention dense                          0.03   0.00     0.03   0.00
+   a collect wire (in flight)                                  0.02   0.02     0.02   0.02
+   a other GPU: peer TP-dense half                             0.02   0.00     0.02   0.00
+(b) waiting on the host                                        2.63   1.38     1.13   0.69
+   b5 step tail / drafter host                                 1.96   1.06     0.41   0.38
+   b4 host sync cudaMemcpy (no range)                          0.20   0.20     0.25   0.21
+   b2 acquisition/launch decision (res_acquire)                0.24   0.03     0.21   0.03
+   b2 acquisition/launch decision (res_launch)                 0.13   0.01     0.14   0.01
+   b1 route read-back wait                                     0.02   0.01     0.02   0.01
+   b4 host sync cudaMemcpy (attn_q)                            0.02   0.02     0.01   0.01
+   b3 allocator/meminfo (cudaMemGetInfo)                       0.01   0.01     0.02   0.01
+   b3 allocator/meminfo (cudaFree)                             0.02   0.02     0.02   0.02
+   b4 host sync cudaEventSynchronize (attn_q)                  0.01   0.01     0.01   0.01
+   b3 allocator/meminfo (cudaEventQuery)                       0.01   0.00     0.01   0.00
+(c) issue-bound: host issue, launch and back-to-back gaps      1.54   0.57     1.86   0.68
+   c back-to-back gap after a same-device op                   0.64   0.20     0.84   0.30
+   c host issue (attn)                                         0.43   0.16     0.46   0.12
+   c launch-to-start latency                                   0.29   0.07     0.31   0.09
+   c host issue (between ranges)                               0.13   0.12     0.15   0.13
+   c host issue (moe entry)                                    0.04   0.03     0.10   0.04
+(d) copy-engine only (own device)                              0.08   0.03     0.21   0.17
+   d H2D expert fetch                                          0.03   0.00     0.12   0.12
+   d D2D copy                                                  0.02   0.01     0.06   0.03
+   d small H2D                                                 0.02   0.01     0.02   0.02
+
+== idle per GPU by first-hop dependency of the work that ends the gap (ms per step)
+   host launch                                                 2.68     2.02
+   same-stream kernel                                          0.53     0.68
+   small H2D                                                   0.75     0.27
+   peer wire (tail)                                            0.75     0.09
+   TP-dense wire                                               0.21     0.20
+   D2D copy                                                    0.05     0.25
+   P2P expert fetch                                            0.04     0.18
+   legacy-stream implicit sync on P2P expert fetch             0.00     0.11
+   legacy-stream implicit sync on H2D expert fetch             0.03     0.00
+   collect wire                                                0.01     0.02
+   memset                                                      0.01     0.01
+   legacy-stream implicit sync on peer wire (tail)             0.00     0.01
+   route/x staging wire                                        0.00     0.00
+   peer wire (expand)                                          0.00     0.00
+   legacy-stream implicit sync on same-stream kernel           0.00     0.00
+   cross-device event on kernel                                0.00     0.00
+   legacy-stream implicit sync on peer wire (expand)           0.00     0.00
+   legacy-stream implicit sync on TP-dense wire                0.00     0.00
+
+== idle per GPU by layer phase of the work that ends the gap (role of the device in that layer; ms per step)
+   - tail                                                      1.54     1.08
+   peer attn                                                   0.90     0.78
+   - pre                                                       1.09     0.00
+   owner attn                                                  0.44     0.46
+   peer res_acquire                                            0.38     0.43
+   peer res_launch                                             0.27     0.29
+   peer expand                                                 0.00     0.32
+   owner res_launch                                            0.12     0.18
+   owner moe_entry                                             0.19     0.05
+   peer moe_entry                                              0.02     0.19
+   owner expand                                                0.10     0.04
+   owner res_acquire                                           0.03     0.02
+   owner res_finish                                            0.01     0.01
+   - expand                                                    0.00     0.00
+
+== idle by (role, phase) x cause, both GPUs summed (ms per step)
+                                        a       b       c       d
+   - tail                            0.87    1.24    0.34    0.17
+   peer attn                         0.34    0.34    1.01    0.00
+   - pre                             0.00    1.07    0.02    0.00
+   owner attn                        0.09    0.03    0.71    0.06
+   peer res_acquire                  0.01    0.50    0.30    0.00
+   peer res_launch                   0.02    0.27    0.26    0.02
+   peer expand                       0.00    0.25    0.05    0.01
+   owner res_launch                  0.16    0.02    0.10    0.02
+   owner moe_entry                   0.00    0.00    0.24    0.00
+   peer moe_entry                    0.00    0.00    0.20    0.00
+   owner expand                      0.00    0.00    0.13    0.01
+
+== top 12 idle blocks (device, role, phase, cause): ms per step, occurrences per step, mean us
+   dev0 -     pre         b5 step tail / drafter host                             1.07    1.0  1066.8
+   dev0 -     tail        b5 step tail / drafter host                             0.88    1.0   877.0
+   dev1 peer  attn        c host issue (attn)                                     0.44    3.6   121.7
+   dev0 peer  attn        c host issue (attn)                                     0.41    1.9   214.7
+   dev0 -     tail        a other GPU: head/sampling/drafter                      0.40    1.0   393.9
+   dev1 -     tail        b5 step tail / drafter host                             0.36    1.0   357.7
+   dev1 owner attn        c back-to-back gap after a same-device op               0.33   20.0    16.5
+   dev0 owner attn        c back-to-back gap after a same-device op               0.30   20.1    15.0
+   dev1 peer  expand      b4 host sync cudaMemcpy (no range)                      0.25    3.0    84.4
+   dev1 -     tail        c back-to-back gap after a same-device op               0.23    1.0   227.5
+   dev0 peer  res_acquire b2 acquisition/launch decision (res_acquire)            0.22   17.1    13.1
+   dev1 peer  res_acquire b2 acquisition/launch decision (res_acquire)            0.20   16.3    12.4
+
+== idle per layer (ms per step), per device: a / b / c / d
+   layer  pre  dev0      0.00/1.07/0.02/0.00   dev1      0.00/0.00/0.00/0.00
+   layer    0  dev0      0.01/0.02/0.22/0.00   dev1      0.01/0.13/0.32/0.00
+   layer    1  dev0      0.01/0.01/0.02/0.00   dev1      0.01/0.03/0.02/0.00
+   layer    2  dev0      0.00/0.01/0.07/0.01   dev1      0.02/0.03/0.04/0.00
+   layer    3  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer    4  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer    5  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer    6  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer    7  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer    8  dev0      0.00/0.00/0.05/0.01   dev1      0.02/0.02/0.08/0.00
+   layer    9  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   10  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   11  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   12  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.01/0.02/0.00
+   layer   13  dev0      0.01/0.00/0.05/0.00   dev1      0.01/0.05/0.04/0.00
+   layer   14  dev0      0.01/0.01/0.07/0.01   dev1      0.02/0.04/0.29/0.00
+   layer   15  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   16  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.01/0.00
+   layer   17  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   18  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.02/0.02/0.00
+   layer   19  dev0      0.00/0.00/0.02/0.00   dev1      0.01/0.23/0.04/0.01
+   layer   20  dev0      0.03/0.26/0.43/0.00   dev1      0.01/0.01/0.17/0.01
+   layer   21  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   22  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   23  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   24  dev0      0.01/0.02/0.02/0.00   dev1      0.02/0.00/0.03/0.01
+   layer   25  dev0      0.01/0.02/0.02/0.00   dev1      0.02/0.00/0.02/0.00
+   layer   26  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   27  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   28  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.03/0.01
+   layer   29  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   30  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   31  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   32  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.03/0.01
+   layer   33  dev0      0.01/0.02/0.02/0.00   dev1      0.01/0.00/0.02/0.00
+   layer   34  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   35  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   36  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.03/0.01
+   layer   37  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   38  dev0      0.01/0.02/0.01/0.00   dev1      0.00/0.00/0.02/0.00
+   layer   39  dev0      0.01/0.02/0.02/0.00   dev1      0.00/0.00/0.02/0.00
+   layer tail  dev0      0.58/0.88/0.06/0.01   dev1      0.28/0.36/0.27/0.17
+
+== both GPUs idle (no kernel on either): 1.85 ms per step, by the cause of the device that resumes first
+   c back-to-back gap after a same-device op                       0.47
+   b5 step tail / drafter host                                     0.35
+   b4 host sync cudaMemcpy (no range)                              0.18
+   a P2P expert fetch                                              0.16
+   c launch-to-start latency                                       0.13
+   d H2D expert fetch                                              0.12
+   c host issue (between ranges)                                   0.11
+   a hop latency (cross-device signal)                             0.08
+   a peer wire (tail) (in flight)                                  0.04
+   d D2D copy                                                      0.03
+   d small H2D                                                     0.03
+   a TP-dense wire (in flight)                                     0.03
+   c host issue (attn)                                             0.02
+   c host issue (moe entry)                                        0.02
+
+== critical path per step (device-0 gather_embed to gather_embed; 148 steps): 40.33 ms (step interval 40.28)
+   kernels on the path                                            35.40
+      dev0 expert pass                                             7.09
+      dev1 expert pass                                             6.98
+      dev1 head/sampling/drafter                                   2.90
+      dev1 owner attention/indexer                                 2.26
+      dev0 owner attention/indexer                                 2.21
+      dev0 owner attention dense                                   2.01
+      dev1 owner attention dense                                   2.01
+      dev0 flag wait (res_launch)                                  1.17
+      dev1 owner router/shared/staging                             1.16
+      dev0 owner router/shared/staging                             1.09
+      dev1 flag wait (res_launch)                                  1.07
+      dev0 head/sampling/drafter                                   1.03
+      dev1 flag wait (attn)                                        0.94
+      dev0 flag wait (attn)                                        0.91
+      dev0 residual/hc/engram                                      0.52
+      dev1 SM push wire (attn)                                     0.50
+      dev0 SM push wire (attn)                                     0.47
+      dev1 residual/hc/engram                                      0.38
+      dev1 flag wait (tail)                                        0.21
+      dev1 SM push wire (tail)                                     0.11
+      dev0 SM push wire (moe_entry)                                0.11
+      dev1 SM push wire (moe_entry)                                0.11
+      dev0 flag wait (expand)                                      0.06
+      dev0 peer TP-dense half                                      0.02
+      dev0 SM push wire (expand)                                   0.02
+      dev1 peer TP-dense half                                      0.02
+   copies on the path (no kernel on the path's device)             0.97
+      P2P expert fetch                                             0.48
+      H2D expert fetch                                             0.19
+      D2D copy                                                     0.08
+      D2H                                                          0.07
+      peer wire (tail)                                             0.05
+      TP-dense wire                                                0.05
+      small H2D                                                    0.02
+   host on the path                                                2.45
+      b5 step tail / drafter host                                  0.98
+      c host issue (attn)                                          0.62
+      c host issue (between ranges)                                0.28
+      c host issue (moe entry)                                     0.16
+      b2 acquisition/launch decision (res_acquire)                 0.09
+      sync wake-up (other sync)                                    0.08
+      b4 host sync cudaMemcpy (no range)                           0.07
+      b2 acquisition/launch decision (res_launch)                  0.04
+      b3 allocator/meminfo (cudaMemGetInfo)                        0.03
+      b3 allocator/meminfo (cudaFree)                              0.03
+   cross-device hop latency                                        0.11
+      hop: peer wire (tail) start after its producer               0.04   (  5.6/step,  6.9 us each)
+      hop: consumer start after peer wire (tail)                   0.03   (  5.6/step,  4.6 us each)
+   launch / back-to-back latency                                   1.40
+      back-to-back gap on the same device                          1.31
+      launch-to-start latency                                      0.10
+   top on-path segments by the op that waited on them (segment -> waiter), ms per step
+      dev0 expert pass                         -> expert pass                          6.94
+      dev1 expert pass                         -> expert pass                          6.83
+      dev1 head/sampling/drafter               -> head/sampling/drafter                2.63
+      dev1 owner attention/indexer             -> owner attention/indexer              2.01
+      dev0 owner attention/indexer             -> owner attention/indexer              1.95
+      dev1 owner attention dense               -> owner attention dense                1.86
+      dev0 owner attention dense               -> owner attention dense                1.85
+      dev0 flag wait (res_launch)              -> expert pass                          1.17
+      dev1 owner router/shared/staging         -> owner router/shared/staging          1.11
+      dev1 flag wait (res_launch)              -> expert pass                          1.07
+      dev0 owner router/shared/staging         -> owner router/shared/staging          1.04
+      dev0 head/sampling/drafter               -> head/sampling/drafter                1.02
+   by phase of the segment (rows) x group (columns), ms per step
+                                    K      C      H      A      L
+      owner res_launch          15.76   0.00   0.00   0.00   0.10
+      owner attn                11.31   0.09   0.00   0.01   0.57
+      tail                       4.25   0.33   1.00   0.08   0.29
+      owner moe_entry            2.48   0.00   0.00   0.00   0.22
+      owner expand               0.99   0.07   0.00   0.00   0.19
+      owner res_acquire          0.29   0.39   0.00   0.00   0.01
+      attn                       0.00   0.00   0.68   0.00   0.00
+      expand                     0.00   0.00   0.40   0.00   0.00
+      peer res_launch            0.21   0.04   0.00   0.00   0.00
+      moe_entry                  0.00   0.00   0.16   0.00   0.00
+      peer attn                  0.05   0.05   0.00   0.01   0.00
+      res_acquire                0.00   0.00   0.10   0.00   0.00
+      owner res_finish           0.06   0.00   0.00   0.00   0.01
+
+== on-path back-to-back gaps by (waiter phase, producer -> waiter, dependency, launch state): 1.31 ms per step
+   phase              producer -> waiter                                   dependency                         launch                  ms/st  n/st    us api-late call us  grid
+   owner moe_entry    route_topk_kernel -> hop_push_kernel                 legacy implicit (s7->s28)          launch issued           0.059   6.1   9.5      0.0     2.2     5
+   owner moe_entry    route_topk_kernel -> hop_push_kernel                 legacy implicit (s15->s29)         launch issued           0.057   5.8   9.8      0.0     2.0     5
+   owner attn         mx_project -> mx_sum                                 same stream                        launch issued           0.052 207.4   0.3      0.0     2.0  1280
+   owner attn         prepare -> mx_project                                same stream                        launch issued           0.051 204.9   0.3      0.0     2.1   512
+   owner expand       hop_interleave_split -> expand_prepare_v2            same stream                        launch issued           0.048  37.3   1.3      0.0     2.2   320
+   owner attn         mx_sum -> qkv_prep                                   same stream                        launch issued           0.043  37.6   1.2      0.0     2.4    64
+   owner expand       expand_prepare_v2 -> stable_dot                      legacy implicit (s15->s23)         launch issued           0.039  12.7   3.1      0.0     2.2    23
+   owner expand       expand_prepare_v2 -> stable_dot                      legacy implicit (s7->s22)          launch issued           0.030  10.0   3.0      0.0     2.4    22
+   owner attn         mx_sum -> hop_poll_kernel                            same stream                        launch issued           0.030  74.4   0.4      0.0     2.1   410
+   owner attn         fast_pv_g2 -> window_out_rot                         same stream                        launch issued           0.025  37.8   0.7      0.0     2.3  1024
+   owner moe_entry    mx_project -> mx_sum                                 same stream                        launch issued           0.024  99.3   0.2      0.0     2.0  2160
+   owner moe_entry    prepare -> mx_project                                same stream                        launch issued           0.024  93.3   0.3      0.0     2.1   342
+   owner expand       expand -> small H2D                                  same stream                        launch API still open   0.022   2.0  11.2     10.8   509.7   640
+   owner attn         normalize_rows -> small H2D                          same stream                        launch issued           0.022  11.9   1.8      0.0     2.2     4
+   tail               confidence -> D2H                                    same stream                        launch API still open   0.021   4.0   5.3      9.4    81.1     7
+   owner attn         hop_poll_kernel -> hop_interleave_split              same stream                        launch issued           0.018  74.4   0.2      0.0     2.1     1
+   owner attn         hop_push_kernel -> prepare                           same stream                        launch issued           0.018  73.5   0.2      0.0     2.0    53
+   tail               prepare -> mx_project                                same stream                        launch issued           0.018  71.0   0.3      0.0     2.1   140
+   tail               mx_project -> mx_sum                                 same stream                        launch issued           0.017  71.7   0.2      0.0     2.0   512
+   tail               slot_table_set -> H2D expert fetch                   same stream                        launch API still open   0.017   0.3  61.5    491.5   493.3     1
+   owner attn         stable_dot -> mx_sum                                 same stream                        launch issued           0.017  67.1   0.2      0.0     2.1    20
+   owner attn         qkv_prep -> fast_keys_g2                             same stream                        launch issued           0.016  29.9   0.5      0.0     2.4  2080
+   owner expand       mx_sum -> mix_update                                 same stream                        launch issued           0.015  22.7   0.7      0.0     2.2     3
+   tail               D2D copy -> small H2D                                same stream                        launch issued           0.013   3.7   3.7      0.0     2.5     0
+   owner res_launch   project -> prepare_down                              same stream                        launch issued           0.012  43.8   0.3      0.0     2.2 19008
+   owner res_launch   prepare_down -> project                              same stream                        launch issued           0.011  43.8   0.3      0.0     2.2   840
+   owner res_launch   project -> rotate_output                             same stream                        launch issued           0.011  43.8   0.3      0.0     2.2 21120
+   owner res_launch   build_decode_descriptors_fast -> rotate_input        same stream                        launch issued           0.011  41.6   0.3      0.0     2.3     1
+   owner res_finish   scatter_peer -> finish                               same stream                        launch issued           0.011  39.1   0.3      0.0     2.2  1900
+   owner res_launch   rotate_input -> project                              same stream                        launch issued           0.011  43.6   0.3      0.0     2.2  3360
+   owner attn         small H2D -> D2D copy                                same stream                        launch API still open   0.011   2.7   4.0      2.3     2.9     0
+   owner expand       finish -> expand_prepare_v2                          same stream                        launch issued           0.010  35.1   0.3      0.0     2.4   640
+   owner res_launch   rotate_output -> hop_poll_kernel                     same stream                        launch issued           0.010  38.6   0.3      0.0     2.2  1380
+   owner attn         mx_sum -> stable_dot                                 same stream                        launch issued           0.010  40.1   0.3      0.0     2.1    80
+
+== per-GPU idle charged as back-to-back (ledger cause c), by (phase, producer -> waiter, stream, launch state); both devices summed
+   owner attn         prepare -> mx_project                          same stream    issued    0.055 ms 216.7/st    0.3 us
+   owner attn         mx_project -> mx_sum                           same stream    issued    0.051 ms 200.1/st    0.3 us
+   owner expand       hop_interleave_split -> expand_prepare_v2      same stream    issued    0.049 ms  39.6/st    1.2 us
+   owner attn         mx_sum -> qkv_prep                             same stream    issued    0.044 ms  40.0/st    1.1 us
+   owner attn         mx_sum -> hop_poll_kernel                      same stream    issued    0.031 ms  79.2/st    0.4 us
+   - tail             prepare -> mx_project                          same stream    issued    0.030 ms 114.2/st    0.3 us
+   - tail             mx_project -> mx_sum                           same stream    issued    0.029 ms 117.5/st    0.2 us
+   owner attn         fast_pv_g2 -> window_out_rot                   same stream    issued    0.026 ms  39.4/st    0.6 us
+   owner moe_entry    mx_project -> mx_sum                           same stream    issued    0.025 ms 103.4/st    0.2 us
+   owner moe_entry    prepare -> mx_project                          same stream    issued    0.023 ms  92.8/st    0.2 us
+   owner attn         normalize_rows -> small H2D                    same stream    issued    0.022 ms  12.5/st    1.8 us
+   owner expand       expand -> small H2D                            same stream    API open  0.021 ms   1.9/st   11.0 us
+   peer attn          hop_poll_kernel -> prepare                     same stream    issued    0.020 ms  78.9/st    0.3 us
+   peer attn          mx_sum -> hop_signal_kernel                    same stream    issued    0.020 ms  79.2/st    0.3 us
+   peer attn          prepare -> mx_project                          same stream    issued    0.020 ms  79.6/st    0.3 us
+   owner attn         hop_poll_kernel -> hop_interleave_split        same stream    issued    0.020 ms  79.2/st    0.2 us
+   owner attn         hop_push_kernel -> prepare                     same stream    issued    0.020 ms  77.4/st    0.3 us
+   owner attn         stable_dot -> mx_sum                           same stream    issued    0.019 ms  77.9/st    0.2 us
+   peer attn          mx_project -> mx_sum                           same stream    issued    0.019 ms  80.3/st    0.2 us
+   - tail             slot_table_set -> copy1                        same stream    API open  0.017 ms   0.3/st   61.5 us
+
+== on-path host time by layer of the host instant (-1 pre, 40 tail) and cause, ms per step (>= 0.01)
+   layer   40  b5 step tail / drafter host                         0.965
+   layer   20  c host issue (attn)                                 0.197
+   layer    0  c host issue (between ranges)                       0.193
+   layer    0  c host issue (attn)                                 0.188
+   layer    0  c host issue (moe entry)                            0.086
+   layer   19  b4 host sync cudaMemcpy (no range)                  0.074
+   layer    1  c host issue (attn)                                 0.053
+   layer   19  sync wake-up (other sync)                           0.047
+   layer   40  sync wake-up (other sync)                           0.038
+   layer   14  c host issue (attn)                                 0.029
+   layer    0  b2 acquisition/launch decision (res_acquire)        0.027
+   layer   19  c host issue (between ranges)                       0.022
+   layer   13  c host issue (between ranges)                       0.021
+   layer    1  b3 allocator/meminfo (cudaMemGetInfo)               0.021
+   layer    1  c host issue (moe entry)                            0.019
+   layer   -1  b5 step tail / drafter host                         0.017
+   layer    2  c host issue (attn)                                 0.017
+   layer    2  b3 allocator/meminfo (cudaFree)                     0.010
+   by layer (owner attn / owner moe_entry / other), ms per step
+      layer   0   0.000  0.001  0.018
+      layer   1   0.005  0.005  0.005
+      layer   2   0.055  0.005  0.006
+      layer   3   0.009  0.006  0.006
+      layer   4   0.008  0.005  0.006
+      layer   5   0.008  0.006  0.007
+      layer   6   0.008  0.006  0.007
+      layer   7   0.008  0.006  0.006
+      layer   8   0.041  0.007  0.005
+      layer   9   0.008  0.006  0.007
+      layer  10   0.009  0.006  0.007
+      layer  11   0.008  0.006  0.006
+      layer  12   0.008  0.006  0.006
+      layer  13   0.008  0.005  0.023
+      layer  14   0.054  0.005  0.006
+      layer  15   0.008  0.006  0.007
+      layer  16   0.008  0.006  0.007
+      layer  17   0.008  0.006  0.006
+      layer  18   0.008  0.006  0.007
+      layer  19   0.008  0.006  0.010
+      layer  20   0.067  0.006  0.006
+      layer  21   0.009  0.005  0.008
+      layer  22   0.009  0.006  0.007
+      layer  23   0.009  0.005  0.008
+      layer  24   0.019  0.006  0.007
+      layer  25   0.009  0.006  0.007
+      layer  26   0.009  0.006  0.007
+      layer  27   0.009  0.006  0.007
+      layer  28   0.019  0.005  0.008
+      layer  29   0.009  0.006  0.008
+      layer  30   0.009  0.005  0.007
+      layer  31   0.009  0.005  0.007
+      layer  32   0.019  0.005  0.007
+      layer  33   0.008  0.006  0.007
+      layer  34   0.009  0.005  0.007
+      layer  35   0.009  0.006  0.007
+      layer  36   0.019  0.005  0.009
+      layer  37   0.009  0.006  0.008
+      layer  38   0.009  0.006  0.008
+      layer  39   0.009  0.005  0.006
+      layer  40   0.000  0.000  0.229
+
+== kernel time per step (all kernels, not only on-path) for owner moe_entry, owner res_launch and the tail, by device
+   dev1 peer res_launch    project                                    6.846 ms    46.7/step    146.5 us
+   dev0 peer res_launch    project                                    6.789 ms    44.2/step    153.6 us
+   dev0 owner res_launch   project                                    6.534 ms    43.5/step    150.1 us
+   dev1 owner res_launch   project                                    6.523 ms    48.7/step    134.1 us
+   dev0 tail               hop_poll_kernel                            1.783 ms    24.0/step     74.2 us
+   dev1 tail               mx_project                                 1.694 ms    87.5/step     19.4 us
+   dev0 tail               mx_project                                 1.366 ms    30.1/step     45.3 us
+   dev0 owner res_launch   hop_poll_kernel                            1.179 ms    19.7/step     59.7 us
+   dev1 owner res_launch   hop_poll_kernel                            1.082 ms    19.7/step     54.8 us
+   dev1 owner moe_entry    mx_project                                 0.936 ms    60.0/step     15.6 us
+   dev0 owner moe_entry    mx_project                                 0.932 ms    60.0/step     15.5 us
+   dev0 peer res_launch    hop_push_kernel                            0.799 ms    19.7/step     40.5 us
+   dev1 peer res_launch    hop_push_kernel                            0.765 ms    19.7/step     38.8 us
+   dev1 tail               project                                    0.683 ms     6.0/step    114.5 us
+   dev1 tail               attend                                     0.574 ms    12.0/step     47.7 us
+   dev1 tail               markov_parts                               0.391 ms    28.4/step     13.8 us
+   dev1 peer res_launch    prepare_down                               0.301 ms    23.4/step     12.9 us
+   dev0 peer res_launch    prepare_down                               0.297 ms    22.1/step     13.4 us
+   dev1 owner res_launch   prepare_down                               0.287 ms    24.3/step     11.8 us
+   dev0 owner res_launch   prepare_down                               0.277 ms    21.8/step     12.7 us
+   dev0 owner moe_entry    hop_push_kernel                            0.275 ms    19.7/step     14.0 us
+   dev1 owner moe_entry    hop_push_kernel                            0.274 ms    19.7/step     13.9 us
+   dev1 owner moe_entry    stable_dot                                 0.263 ms    20.0/step     13.1 us
+   dev0 owner moe_entry    stable_dot                                 0.260 ms    20.0/step     13.0 us
+   dev1 tail               hop_poll_kernel                            0.210 ms    24.0/step      8.7 us
+   dev1 tail               normalize_rows                             0.202 ms    40.5/step      5.0 us
+   dev0 tail               mx_sum                                     0.172 ms    30.1/step      5.7 us
+   dev1 tail               mx_sum                                     0.129 ms    96.4/step      1.3 us
+   dev0 peer res_launch    rotate_output                              0.129 ms    22.1/step      5.8 us
+   dev1 peer res_launch    rotate_output                              0.128 ms    23.4/step      5.5 us
+   dev1 owner res_launch   rotate_output                              0.124 ms    24.3/step      5.1 us
+   dev0 owner res_launch   rotate_output                              0.123 ms    21.8/step      5.6 us
+   dev1 tail               hop_push_kernel                            0.115 ms    24.0/step      4.8 us
+   dev1 owner moe_entry    mx_sum                                     0.113 ms    80.0/step      1.4 us
+   dev1 tail               transform_heads                            0.112 ms    48.4/step      2.3 us
+   dev0 owner moe_entry    mx_sum                                     0.112 ms    80.0/step      1.4 us
+   dev1 tail               prepare                                    0.081 ms    89.5/step      0.9 us
+   dev1 owner res_launch   rotate_input                               0.077 ms    24.3/step      3.2 us
+   dev1 owner moe_entry    route_topk_kernel                          0.075 ms    20.0/step      3.7 us
+   dev0 owner res_launch   rotate_input                               0.074 ms    21.8/step      3.4 us
+   dev0 owner moe_entry    route_topk_kernel                          0.074 ms    20.0/step      3.7 us
+   dev1 peer res_launch    rotate_input                               0.067 ms    23.4/step      2.9 us
+   dev0 peer res_launch    rotate_input                               0.064 ms    22.1/step      2.9 us
+   dev1 tail               finish_parts                               0.064 ms    28.4/step      2.3 us
+   dev1 tail               gather_embed                               0.064 ms     1.0/step     64.2 us
+   dev1 tail               stable_dot                                 0.054 ms     8.9/step      6.0 us
+   dev0 owner moe_entry    shared_swiglu                              0.051 ms    20.0/step      2.6 us
+   dev1 owner moe_entry    shared_swiglu                              0.051 ms    20.0/step      2.5 us
+   dev1 owner moe_entry    prepare                                    0.050 ms    60.0/step      0.8 us
+   dev0 owner moe_entry    prepare                                    0.049 ms    60.0/step      0.8 us
+   dev1 owner res_launch   build_decode_descriptors_fast              0.034 ms     4.3/step      7.8 us
+   dev0 owner res_launch   scatter_peer                               0.031 ms    20.0/step      1.6 us
+   dev1 owner res_launch   scatter_peer                               0.031 ms    20.0/step      1.5 us
+   dev1 tail               prepare_v2                                 0.030 ms     6.0/step      5.0 us
+   dev1 peer res_launch    build_decode_descriptors_fast              0.027 ms     3.4/step      8.0 us
+   dev0 tail               hop_signal_kernel                          0.026 ms    24.0/step      1.1 us
+   dev1 tail               confidence                                 0.022 ms     4.0/step      5.5 us
+   dev1 tail               hop_interleave_split                       0.021 ms    24.0/step      0.9 us
+   dev0 tail               prepare                                    0.020 ms    30.1/step      0.7 us
+   dev0 peer res_launch    build_decode_descriptors_fast              0.017 ms     2.1/step      8.0 us
+   dev1 tail               expand                                     0.015 ms     7.0/step      2.2 us
+   dev1 tail               prepare_down                               0.015 ms     3.0/step      4.9 us
+   dev0 owner res_launch   build_decode_descriptors_fast              0.014 ms     1.8/step      8.1 us
+   dev1 tail               rotate_output                              0.013 ms     3.0/step      4.4 us
+
+== MoE entry per layer, us after the owner's route_topk ends (80 layer passes; ms per step = sum / steps)
+   shared expert end                        mean    76.9  p50    78.7  sum   0.04 ms/step
+   staging copies end                       mean    33.9  p50    35.1  sum   0.02 ms/step
+   owner build launched (API end)           mean    43.0  p50    29.6  sum   0.02 ms/step
+   peer build launched (API end)            mean    61.9  p50    51.1  sum   0.03 ms/step
+   owner build start                        mean    86.3  p50    79.0  sum   0.05 ms/step
+   peer build start                         mean    64.9  p50    55.3  sum   0.04 ms/step
+   owner start gain if staged early         mean     0.6  p50     0.0  sum   0.00 ms/step
+   peer start gain if staged early          mean     0.5  p50     0.0  sum   0.00 ms/step
+   peer pass end - owner pass end           mean     3.5  p50    14.4  sum   0.00 ms/step
+   own expert passes: peer ends later in 55% of layers; owner waits for the later peer 0.02 ms/step, peer later than owner otherwise 0.02 ms/step
+
+== validation against the published definitions
+   nsys_families.py window (whole capture / gather_embed count): step_ms 40.86, both 33.31, dev0_alone 2.11, dev1_alone 3.02, neither 2.42, dev0_idle 5.44, dev1_idle 4.53
+   res_wait host range 16.60 ms/step (39.9/step); owner idle inside it 0.71 ms/step (ledger causes):
+      c back-to-back gap after a same-device op                      0.47
+      a P2P expert fetch                                             0.09
+      a other GPU: peer TP-dense half                                0.03
+      d D2D copy                                                     0.02
+      a TP-dense wire (in flight)                                    0.02
+      a other GPU: expert pass                                       0.02
+      a hop latency (cross-device signal)                            0.02
+      a collect wire (in flight)                                     0.02
+   legacy-stream implicit dependency binding 160.0 kernels per step; start lag after the copy: p10 -0.5 / p50 1.9 / p90 10.3 us (tight lag = the implicit dependency is real)
+   ledger closure (sum of attributed idle vs step window minus kernel-busy, ms/step): dev0 5.08 vs 5.08, dev1 3.85 vs 3.85

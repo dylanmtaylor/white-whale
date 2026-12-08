@@ -1,0 +1,6 @@
+warm bracket warm-x0: image ds4-flash-rs:tp2-r77-cand-20261207 prime warm (479.0 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.92    38.07    43.85    736.3     6.19      6.4     7499      ok    0  control
+X0            3    19.73    40.82    46.33    684.2     6.19      6.4     7264      ok    0  worse than both  [c1_step_ms:+4.3% c6_ms:+7.3% k25_tok_s:-7.2%]
+C2            4    18.92    38.01    43.63    739.0     6.19      6.4     7195      ok    0  control
+control spread: c1_step_ms 0.0%, c6_ms 0.16%, k25_tok_s 0.37%

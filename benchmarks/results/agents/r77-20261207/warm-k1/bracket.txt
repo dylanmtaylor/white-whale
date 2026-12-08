@@ -1,0 +1,14 @@
+warm bracket warm-k1: image ds4-flash-rs:tp2-r77-cand-20261207 prime warm (63.0 s, restored=True) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.91    37.89    43.56    736.1     6.19      6.4     7496      ok    0  control
+X1            3    18.99    37.44    43.16    745.5     6.19      6.4     7303      ok    0  mixed  [c1_step_ms:+0.5% c6_ms:-1.2% k25_tok_s:+1.4%]
+X2            5    18.77    37.44    42.83    736.0     6.19      6.4     7188      ok    0  beats both neighbouring controls  [c1_step_ms:-0.6% c6_ms:-1.2% k25_tok_s:+0.2%]
+C2            6    18.87    37.87    43.59    733.6     6.19      6.4     7169      ok    0  control
+X3            8    18.85    37.92    43.63    732.4     6.19      6.4     7174      ok    0  mixed  [c1_step_ms:-0.1% c6_ms:+0.1% k25_tok_s:-0.2%]
+X4           10    18.86    37.94    43.23    737.2     6.19      6.4     7174      ok    0  mixed  [c1_step_ms:-0.0% c6_ms:+0.2% k25_tok_s:+0.5%]
+X5           12    19.19    39.28    44.79    711.6     6.19      6.4     7160      ok    0  worse than both  [c1_step_ms:+1.7% c6_ms:+3.7% k25_tok_s:-3.0%]
+C3           13    18.86    37.88    43.69    733.5     6.19      6.4     7153      ok    0  control
+X6           15    18.95    37.98    43.83    734.7     6.19      6.4     7169      ok    0  mixed  [c1_step_ms:+0.5% c6_ms:+0.2% k25_tok_s:+0.2%]
+C4           16    18.85    37.90    43.56    732.9     6.19      6.4     7158      ok    0  control
+control spread: c1_step_ms 0.32%, c6_ms 0.09%, k25_tok_s 0.44%
+cold nsys gate for GX2: run `env -u SHELLOPTS bash /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r77-20261207/warm-k1/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)
