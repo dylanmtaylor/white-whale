@@ -526,6 +526,12 @@ struct Metrics {
     /// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     prefill_copy_hide: Option<crate::copy_hide::Stats>,
+    /// `prompt_hc_side_tails`, `prefix_store_*`, `engram_return_*` (top
+    /// level); present only when `DS4_PROMPT_PEER_WORK`,
+    /// `DS4_PREFIX_STORE_ASYNC` or `DS4_ENGRAM_RETURN_SLICED` is on
+    /// (docs/prompt-owner-rebalance-2026-12-08.md).
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    prompt_rebalance: Option<crate::prompt_rebalance::Stats>,
     /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
     /// harness splits counter deltas per arm on it.
     runtime_flags_generation: u64,
@@ -565,6 +571,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.upload_stream = crate::upload_stream::stats();
     sample.split_argmax = crate::runtime::split_argmax::stats();
     sample.prefill_copy_hide = crate::copy_hide::stats();
+    sample.prompt_rebalance = crate::prompt_rebalance::stats();
     let store = crate::runtime_flags::global();
     let flags = store.snapshot();
     sample.runtime_flags_generation = flags["generation"].as_u64().unwrap_or_default();

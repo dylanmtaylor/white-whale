@@ -736,9 +736,12 @@ impl Model {
         let t = crate::runtime::phase::start();
         let mut h = residual::embed(&mut self.rt, ids)?;
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
-        // `DS4_HC_SIDE_STREAM=1`: a fused boundary's side-stream tail reads h
-        // and writes mix; join it on every exit before they drop (declared
-        // after them, so dropped first).
+        // `DS4_HC_SIDE_STREAM=1` (decode) / `DS4_PROMPT_PEER_WORK=1` (prompt
+        // chunks): a fused boundary's side-stream tail reads h and writes
+        // mix; join it on every exit before they drop (declared after them,
+        // so dropped first). Every other reader of mix / writer of h below
+        // joins first (residual entry points, Engram apply, layer-20 move;
+        // the bounded-replay slice of h and mix follows a `prepare`).
         let _hc_join = residual::HcJoinGuard;
         // `DS4_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
         // fixed decode-graph arena so the per-layer segments can replay (see
@@ -1296,6 +1299,128 @@ mod tests {
         eprintln!("copy hide on arm: x stages {}, mirrors {}, picks skipped {}, hand-offs {}; checkpoints {}",
             on[0], on[1], on[2], on[3], b.1.len());
         ensure!(on.iter().all(|&n| n > 0), "the on arm did not take every moved copy: {on:?} (production flags set?)");
+        Ok(())
+    }
+
+    /// docs/prompt-owner-rebalance-2026-12-08.md: A/B identity of the three
+    /// prompt flags on one model (weights), production flags (fused residual,
+    /// BF16 streams, TP dense with the BF16 wire, overlapped Engram, stream
+    /// tracking), no disk prefix directory. A 3 x 12288 + 77-token prompt runs
+    /// with every flag off, each flag alone, all three, and off again: the
+    /// greedy tokens, the KV + DSpark snapshots at every prefix checkpoint and
+    /// the RAM prefix tier (keys, LRU order and bytes: the asynchronous store
+    /// must publish exactly what the synchronous store wrote) must be
+    /// identical, the two off arms must agree, and each on arm must have taken
+    /// its path (counters). Run (GPU agent):
+    /// set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_prompt_rebalance_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    fn cuda_prompt_rebalance_matches() -> Result<()> {
+        use crate::prefix::PrefixCache;
+        use crate::prompt_rebalance::{force, raw_stats, Flag, Stats};
+        use std::path::PathBuf;
+        use tokenizers::Tokenizer;
+        ensure!(
+            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(
+            std::env::var_os("DS4_PREFIX_DIR").is_none(),
+            "unset DS4_PREFIX_DIR: a disk prefix would let the later arms restore"
+        );
+        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let chunk = 12288;
+        let mut model = Model::open(&pack, &tok, [0, 1], 65536, chunk)?;
+        let text: String = (0..9000)
+            .map(|i| format!("fn mix_{i}(x: u64) -> u64 {{ (x ^ {}) .rotate_left({}) }}\n", i * 2654435761u64 % 65521, i % 61))
+            .collect();
+        let prompt = tok.encode(text, false).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let len = 3 * chunk + 77;
+        ensure!(prompt.get_ids().len() >= len, "test prompt too short");
+        let ids = prompt.get_ids()[..len].to_vec();
+        type Arm = (Vec<u32>, Vec<(usize, Vec<u8>, Vec<u8>)>, Vec<([u8; 32], Vec<u8>)>);
+        let mut arm = |on: [bool; 3]| -> Result<Arm> {
+            for (flag, on) in Flag::ALL.into_iter().zip(on) {
+                force(flag, Some(on));
+            }
+            let fresh = PrefixCache::new(&pack, chunk, 65536)?;
+            drop(std::mem::replace(&mut model.prefix, fresh));
+            let mut session = model.start_request(ids.clone(), 16, 0.)?;
+            ensure!(session.pos == 0, "arm restored from a prefix cache");
+            let (mut tokens, mut snapshots) = (Vec::new(), Vec::new());
+            while !session.finished {
+                let step = model.step_batch(&mut [&mut session]).pop().unwrap()?;
+                tokens.extend(step.tokens);
+                let pos = session.pos;
+                if session.points.contains(&pos) && !snapshots.iter().any(|(p, _, _)| *p == pos) {
+                    let draft = match session.draft.as_ref() {
+                        Some(d) if d.ready(pos) => d.snapshot(&mut model.rt, pos)?,
+                        _ => Vec::new(),
+                    };
+                    snapshots.push((pos, session.cache.encode_snapshot(pos)?, draft));
+                }
+            }
+            model.finish_store_copies();
+            Ok((tokens, snapshots, model.prefix.ram_entries()))
+        };
+        let delta = |x: &Stats, y: &Stats| {
+            [
+                y.prompt_hc_side_tails - x.prompt_hc_side_tails,
+                y.prefix_store_async - x.prefix_store_async,
+                y.engram_return_sliced - x.engram_return_sliced,
+                y.prefix_store_landed - x.prefix_store_landed,
+                y.prefix_store_failed - x.prefix_store_failed,
+                y.prefix_store_sync_fallback - x.prefix_store_sync_fallback,
+            ]
+        };
+        let plan: [(&str, [bool; 3]); 6] = [
+            ("C", [false; 3]),
+            ("X1 peer work", [true, false, false]),
+            ("X2 async store", [false, true, false]),
+            ("X3 engram sliced", [false, false, true]),
+            ("X all", [true; 3]),
+            ("C again", [false; 3]),
+        ];
+        let mut results = Vec::new();
+        for (name, on) in plan {
+            let before = raw_stats();
+            let result = arm(on);
+            let counted = delta(&before, &raw_stats());
+            results.push((name, on, result, counted));
+        }
+        for flag in Flag::ALL {
+            force(flag, None);
+        }
+        let mut arms = Vec::new();
+        for (name, on, result, counted) in results {
+            arms.push((name, on, result.with_context(|| format!("arm {name}"))?, counted));
+        }
+        let reference = &arms[0].2;
+        ensure!(!reference.1.is_empty(), "no prefix checkpoint was compared");
+        ensure!(!reference.2.is_empty(), "the RAM prefix tier stayed empty");
+        ensure!(arms[5].2 == *reference, "the two off arms differ: the harness is not deterministic");
+        for (name, on, got, counted) in &arms {
+            ensure!(got.0 == reference.0, "{name}: tokens differ: {:?} vs {:?}", got.0, reference.0);
+            ensure!(got.1.len() == reference.1.len(), "{name}: checkpoint count differs");
+            for ((pa, ta, da), (pb, tb, db)) in reference.1.iter().zip(&got.1) {
+                ensure!(pa == pb && ta == tb, "{name}: KV snapshot differs at {pa}");
+                ensure!(da == db, "{name}: DSpark snapshot differs at {pa}");
+            }
+            ensure!(got.2 == reference.2, "{name}: RAM prefix tier differs (keys, order or bytes)");
+            eprintln!(
+                "{name}: hc side tails {}, async stores {} (landed {}, failed {}, sync fallback {}), engram sliced {}; checkpoints {}, tier entries {}",
+                counted[0], counted[1], counted[3], counted[4], counted[5], counted[2], got.1.len(), got.2.len()
+            );
+            ensure!((counted[0] > 0) == on[0], "{name}: prompt HC side tails {}", counted[0]);
+            ensure!((counted[1] > 0) == on[1], "{name}: async stores {}", counted[1]);
+            ensure!((counted[2] > 0) == on[2], "{name}: sliced Engram returns {}", counted[2]);
+            ensure!(counted[3] == counted[1] && counted[4] == 0, "{name}: async stores not all published");
+        }
         Ok(())
     }
 }

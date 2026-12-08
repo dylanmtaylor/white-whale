@@ -125,6 +125,14 @@ impl EngramRows {
         };
         ensure!(status == 0, "CUDA Engram unpack failed ({status})");
         drop(packed);
+        // `DS4_ENGRAM_RETURN_SLICED=1`: the peer's half of the projection
+        // comes back in token slices and each slice's rows are applied as
+        // soon as they landed. `apply` is row-local (one block per token and
+        // stream), so a launch over rows [t0, t1) computes exactly those rows
+        // of the full launch. Flag off: the calls below, in today's order.
+        if crate::prompt_rebalance::engram_sliced() && self.apply_sliced(rt, h, &embeddings, batch, bf16_h)? {
+            return Ok(());
+        }
         let kv = rt.linear_dev(
             &format!("{}.wkv.weight", self.prefix),
             &embeddings,
@@ -157,6 +165,40 @@ impl EngramRows {
         };
         ensure!(status == 0, "CUDA Engram update failed ({status})");
         Ok(())
+    }
+
+    /// The sliced form of the projection + update (`apply`). `Ok(false)`
+    /// with nothing launched when the call is not eligible.
+    fn apply_sliced(&self, rt: &mut Runtime, h: &mut Dev, embeddings: &Dev, batch: usize, bf16_h: bool) -> Result<bool> {
+        let q = rt.vector_ptr(&format!("{}.q_weight", self.prefix), 4 * DIM)?;
+        let k = rt.vector_ptr(&format!("{}.k_weight", self.prefix), 4 * DIM)?;
+        let device = rt.device;
+        let h_ptr = h.as_mut_ptr();
+        let kv = rt.linear_dev_tp_sliced(
+            &format!("{}.wkv.weight", self.prefix),
+            embeddings,
+            batch,
+            5 * DIM,
+            crate::prompt_rebalance::engram_slices(),
+            |kv, t0, t1| {
+                let rows: i32 = (t1 - t0).try_into()?;
+                let kv = unsafe { kv.add(t0 * 5 * DIM) }.cast_const();
+                let status = unsafe {
+                    if bf16_h {
+                        // BF16 streams: 4 * DIM halves per token.
+                        let hb = h_ptr.cast::<u16>().add(t0 * 4 * DIM);
+                        ds_engram_apply_b(device, hb.cast(), kv, q, k, rows)
+                    } else {
+                        ds_engram_apply(device, h_ptr.add(t0 * 4 * DIM), kv, q, k, rows)
+                    }
+                };
+                ensure!(status == 0, "CUDA Engram update failed ({status})");
+                Ok(())
+            },
+        )?;
+        // The projection output drops here, after every slice's update was
+        // queued (its pool return is fenced behind them).
+        Ok(kv.is_some())
     }
 }
 

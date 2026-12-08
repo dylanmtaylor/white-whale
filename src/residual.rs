@@ -193,8 +193,15 @@ pub(crate) fn h_row(h: &Dev, batch: usize) -> usize {
 }
 
 fn projection(rt: &mut Runtime, stem: &str, branch: &str, h: &Dev, batch: usize) -> Result<Dev> {
+    Ok(projection_parts(rt, stem, branch, h, batch)?.0)
+}
+
+/// `projection` that also returns the BF16 path's split-sum scratch (`parts`),
+/// which a side-stream tail must keep alive until its join (the projection
+/// kernels read and write it on the side stream). FP32 streams: `None`.
+fn projection_parts(rt: &mut Runtime, stem: &str, branch: &str, h: &Dev, batch: usize) -> Result<(Dev, Option<Dev>)> {
     if !is_b16(h, batch) {
-        return rt.linear_dev(&format!("{stem}.hc_{branch}_fn"), h, batch, 1);
+        return Ok((rt.linear_dev(&format!("{stem}.hc_{branch}_fn"), h, batch, 1)?, None));
     }
     let w = rt.vector_ptr(&format!("{stem}.hc_{branch}_fn"), CONTROLS * 4 * DIM)?;
     let mut parts = rt.buffer(unsafe { ds_hc_proj_parts_floats(batch.try_into()?) })?;
@@ -212,7 +219,7 @@ fn projection(rt: &mut Runtime, stem: &str, branch: &str, h: &Dev, batch: usize)
         },
         "BF16 hyper-connection projection",
     )?;
-    Ok(out)
+    Ok((out, Some(parts)))
 }
 
 pub(crate) fn embed(rt: &mut Runtime, ids: &[u32]) -> Result<Dev> {
@@ -435,7 +442,9 @@ fn parse_hc_side(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// `DS4_HC_SIDE_STREAM=1` (decode only, default off): at a fused residual
+/// `DS4_HC_SIDE_STREAM=1` (decode boundaries, default off; prompt chunks
+/// take the same mechanism under `DS4_PROMPT_PEER_WORK=1`, see
+/// `prompt_rebalance::hc_tail`): at a fused residual
 /// boundary the hyper-connection projection of the new streams and the
 /// deferred mix update run on a per-device side stream, overlapped with the
 /// next branch, instead of between `expand_prepare` and the next branch on
@@ -461,8 +470,10 @@ pub(crate) fn hc_side_stream() -> Result<bool> {
 /// Where the side stream may be used: decode steps (no prompt chunk) with
 /// FP32 streams, no decode graph mode (its segments record `expand_prepare`
 /// into a graph and adopt `h`/`mix`), not while recording or warming a graph.
+#[cfg_attr(not(test), allow(dead_code))]
 fn hc_side_eligible(target_prefill: bool, b16: bool, graph_mode: u8, capturing: bool, graph_cursor: bool) -> bool {
-    !target_prefill && !b16 && graph_mode == 0 && !capturing && !graph_cursor
+    crate::prompt_rebalance::hc_tail(true, false, target_prefill, b16, graph_mode, capturing, graph_cursor)
+        == crate::prompt_rebalance::HcTail::DecodeSide
 }
 
 /// A side-stream tail not yet joined: the projection output and `h_inv` it
@@ -538,10 +549,23 @@ fn hc_tail_on_side(
     // Persistent vectors first (a first use uploads synchronously).
     let scale = rt.vector_ptr(&format!("{stem}.hc_{branch}_scale"), 3)?;
     let base = rt.vector_ptr(&format!("{stem}.hc_{branch}_base"), CONTROLS)?;
-    rt.ensure_hc_context()?;
+    // BF16 streams (prompt chunks, `DS4_PROMPT_PEER_WORK`) use the custom
+    // projection kernels, not a dense context: its split-sum scratch is a
+    // fresh buffer kept with the tail instead.
+    let b16 = is_b16(h, batch);
+    if !b16 {
+        rt.ensure_hc_context()?;
+    }
     checked(unsafe { ds_hc_side_begin(device) }, "begin the hyper-connection side stream")?;
+    let mut parts = None;
     let work = (|| -> Result<Dev> {
-        let projection = rt.with_hc_context(|rt| projection(rt, stem, branch, h, batch))?;
+        let projection = if b16 {
+            let (projection, scratch) = projection_parts(rt, stem, branch, h, batch)?;
+            parts = scratch;
+            projection
+        } else {
+            rt.with_hc_context(|rt| projection(rt, stem, branch, h, batch))?
+        };
         ensure!(
             projection.len() == batch * CONTROLS,
             "invalid hyper-connection projection at {stem}.{branch}"
@@ -565,20 +589,25 @@ fn hc_tail_on_side(
     let end = unsafe { ds_hc_side_end(device) };
     match (work, end) {
         (Ok(projection), 0) => {
-            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep: vec![projection, h_inv] }));
+            let mut keep = vec![projection, h_inv];
+            keep.extend(parts);
+            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep }));
             Ok(())
         }
         (Err(error), 0) => {
             // Recorded: order it before anything later, then let go. (A
             // projection buffer dropped inside the closure is only reused by
             // legacy-stream work issued after this join.)
-            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep: vec![h_inv] }));
+            let mut keep = vec![h_inv];
+            keep.extend(parts);
+            HC_PENDING.with(|p| *p.borrow_mut() = Some(HcPending { device, keep }));
             hc_join()?;
             Err(error)
         }
         (work, code) => {
             // `done` was not recorded and the side stream was drained.
             drop(work);
+            drop(parts);
             drop(h_inv);
             checked(code, "end the hyper-connection side stream")
         }
@@ -667,16 +696,26 @@ pub(crate) fn expand_prepare_to(
         },
         "expand residual branch and prepare the next",
     )?;
-    if hc_side_stream()?
-        && hc_side_eligible(
-            rt.target_prefill,
-            b16,
-            crate::decode_graph::mode(),
-            crate::decode_graph::capturing(),
-            rt.graph_cursor.is_some(),
-        )
-    {
+    // `DS4_HC_SIDE_STREAM=1` (decode) / `DS4_PROMPT_PEER_WORK=1` (prompt
+    // chunks): the projection and mix update go to the side stream; only
+    // the next residual op (which joins first) reads `mix` or writes `h`.
+    let tail = crate::prompt_rebalance::hc_tail(
+        hc_side_stream()?,
+        crate::prompt_rebalance::peer_work(),
+        rt.target_prefill,
+        b16,
+        crate::decode_graph::mode(),
+        // A prompt lane (`DS4_PROMPT_LANES=2`) redirects `ds_stream()` to the
+        // lane's stream; the side stream orders against the legacy stream
+        // only, so lanes keep the legacy order (as a capture does).
+        crate::decode_graph::capturing() || crate::runtime::lanes::current() >= 0,
+        rt.graph_cursor.is_some(),
+    );
+    if tail != crate::prompt_rebalance::HcTail::Legacy {
         hc_tail_on_side(rt, stem, branch, h, mix, h_inv, batch)?;
+        if tail == crate::prompt_rebalance::HcTail::PromptSide {
+            crate::prompt_rebalance::PROMPT_HC_SIDE_TAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         return Ok(input);
     }
     let projection = projection(rt, stem, branch, h, batch)?;

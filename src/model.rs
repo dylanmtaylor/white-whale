@@ -647,6 +647,12 @@ pub struct Model {
     prompt_lanes: usize,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
     force_lanes: Option<usize>,
+    /// `DS4_PREFIX_STORE_ASYNC=1`: pinned image slots and the stores whose
+    /// copies are queued (waited for at the end of the chunk that follows).
+    /// (Declared in this order: pending stores wait for their copies before
+    /// the pinned slots are freed; `prefix` above lands its workers first.)
+    store_pending: Vec<crate::prefix_store::GpuPending>,
+    store_stager: crate::prefix_store::Stager,
 }
 impl Model {
     pub fn open(
@@ -766,6 +772,8 @@ impl Model {
             prompt_buffers_dirty: false,
             prompt_release_streak: 0,
             prompt_release_collect: 0,
+            store_stager: Default::default(),
+            store_pending: Vec::new(),
         };
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
@@ -1244,6 +1252,7 @@ impl Model {
         if before >= last {
             if before > warm.reused {
                 self.store_prefill(&warm, true)?;
+                self.finish_store_copies();
             }
             return Ok(0);
         }
@@ -1343,6 +1352,12 @@ impl Model {
             return (0..sessions.len())
                 .map(|_| Err(anyhow::anyhow!(message.clone())))
                 .collect();
+        }
+        // `DS4_PREFIX_STORE_ASYNC=1`: no store copy crosses a step boundary
+        // (normally none is pending here: the chunk after the store point
+        // waited for it), and finished images are published.
+        if crate::prompt_rebalance::store_async() {
+            self.finish_store_copies();
         }
         let mut results: Vec<_> = (0..sessions.len()).map(|_| None).collect();
         // Sessions that verify in this step: exactly the ones the loop below
@@ -1715,6 +1730,21 @@ impl Model {
 
     fn store_prefill(&mut self, session: &Session, ram_only: bool) -> Result<()> {
         self.rt.set_home(session.home);
+        // `DS4_PREFIX_STORE_ASYNC=1`: copy-stream store, published when the
+        // bytes landed; anything it cannot take runs the synchronous store.
+        if crate::prompt_rebalance::store_async() && self.prompt_lanes < 2 && crate::runtime::lanes::current() < 0 {
+            match self.store_prefill_async(session, ram_only) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) => {
+                    if self.gpu_fault.is_some() {
+                        return Err(error);
+                    }
+                    crate::prompt_rebalance::STORE_SYNC_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("prefix store: asynchronous copy declined ({error:#}); storing synchronously");
+                }
+            }
+        }
         let pos = session.pos;
         let prompt = &session.ids[..session.prompt_len];
         let span = prompt.len().min(128);
@@ -1743,6 +1773,53 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    /// `DS4_PREFIX_STORE_ASYNC=1`: queue the store's copies (`Ok(true)`), or
+    /// `Ok(false)` for the synchronous store (nothing to encode, or a part
+    /// that can only be read synchronously). The DSpark sidecar is
+    /// snapshotted now, as the synchronous store does, and written when the
+    /// target lands.
+    fn store_prefill_async(&mut self, session: &Session, ram_only: bool) -> Result<bool> {
+        let pos = session.pos;
+        let prompt = &session.ids[..session.prompt_len];
+        let span = prompt.len().min(128);
+        let Some(key) = self.prefix.needs_encode(prompt, pos, span, ram_only, false)? else {
+            return Ok(false);
+        };
+        let Some(plan) = session.cache.snapshot_copy_plan(pos)? else {
+            crate::prompt_rebalance::STORE_SYNC_FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(false);
+        };
+        let draft = match session.draft.as_ref().filter(|d| d.ready(pos)) {
+            Some(draft) => match draft.snapshot(&mut self.rt, pos) {
+                Ok(data) => Some((self.prefix.draft_key_at(prompt, pos, span)?, pos, data)),
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    self.gpu_fault = Some(message);
+                    return Err(error).context("snapshotting cached DSpark state; engine marked unavailable");
+                }
+            },
+            None => None,
+        };
+        let pending = crate::prefix_store::issue(&mut self.store_stager, plan, key, ram_only, draft)?;
+        self.store_pending.push(pending);
+        Ok(true)
+    }
+
+    /// `DS4_PREFIX_STORE_ASYNC=1`: wait (host) for the queued store copies
+    /// and hand their images to the workers; the tier publishes them when
+    /// ready (non-blocking here, blocking before any lookup). Called after
+    /// the forward of the chunk that follows a store point, at the start of
+    /// every step and after a store outside a prompt chunk, so no copy
+    /// outlives the chunk it overlapped.
+    pub(crate) fn finish_store_copies(&mut self) {
+        for mut pending in std::mem::take(&mut self.store_pending) {
+            let (key, ram_only, draft) = (pending.key, pending.ram_only, pending.draft.take());
+            let image = crate::prefix_store::finish(&mut self.store_stager, pending);
+            self.prefix.push_inflight(crate::prefix::Inflight { key, ram_only, image, draft });
+        }
+        self.prefix.land(false);
     }
 
     /// `prefill_step` up to its forward: the prefix store due at this chunk's
@@ -1875,6 +1952,9 @@ impl Model {
         );
         self.rt.target_prefill = false;
         session.cache.replay_fresh_window = false;
+        if !self.store_pending.is_empty() {
+            self.finish_store_copies();
+        }
         crate::runtime::phase::report(
             chunk_timer,
             &format!("pos={pos} rows={n} skip_decoder={skip_decoder}"),

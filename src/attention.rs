@@ -27,6 +27,8 @@ const HEADS: usize = 64;
 const DIM: usize = 512;
 const ROPE: usize = 64;
 const WINDOW: usize = 128;
+/// Bytes of one BF16 window row (`DS4_PREFIX_STORE_ASYNC` image parts).
+pub(crate) const WINDOW_ROW_BYTES: usize = DIM * 2;
 const INDEX_HEADS: usize = 32;
 const INDEX_DIM: usize = 128;
 const TOP: usize = 512;
@@ -738,6 +740,18 @@ impl Rows {
             out.extend_from_slice(&self.packed);
         }
         Ok(())
+    }
+
+    /// The `append_snapshot` bytes as an image part: the writer device's
+    /// range, or the host-resident rows (`DS4_PREFIX_STORE_ASYNC`).
+    fn snapshot_part(&self) -> crate::prefix_store::CopyPart {
+        match self.writer {
+            Some(dev) => {
+                let (buffer, bytes) = &self.devices[&dev];
+                crate::prefix_store::CopyPart::Device { dev, src: buffer.data::<c_void>(), bytes: *bytes }
+            }
+            None => crate::prefix_store::CopyPart::Host(self.packed.to_vec()),
+        }
     }
 
     fn prepare_tail(&mut self, rt: &mut Runtime, bytes: usize) -> Result<*mut u8> {
