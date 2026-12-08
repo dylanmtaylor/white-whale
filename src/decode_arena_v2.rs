@@ -230,6 +230,20 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // session-owned `GpuBuffer`s outside the arena. `DS4_INDEX_SELECT_RADIX`
     // only changes the kernels inside the same workspace.
     ("DS4_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
+    // docs/expert-epilogue-2026-12-07.md, arena audit: with `1` the expert
+    // passes' fused projections read and write the same scratch (the per-
+    // device `DeviceCache` scratch, outside the arena) as the standalone
+    // row kernels, on the same legacy stream, plus a persistent per-(device,
+    // stream) counter block (plain cudaMalloc on first use, never freed). The
+    // gathered finish reads the peer-collect destination (pooled or a peer
+    // ring slot: the v1 bypass, never an arena slice) and `weighted` on the
+    // owner's legacy stream instead of `scatter_peer` writing one into the
+    // other there; the destination is retired after the finish is enqueued.
+    // `DS4_DRAFT_EXPERT_GROUP=1` only moves the drafter's descriptor write
+    // into its rotation kernel (same scratch, same stream). No new arena
+    // slice, side stream, copy engine or peer access.
+    ("DS4_EXPERT_EPILOGUE_FUSE", Audited::Either, "only 0 and 1 are audited"),
+    ("DS4_DRAFT_EXPERT_GROUP", Audited::Either, "only 0 and 1 are audited"),
     ("DS4_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
 ];
 

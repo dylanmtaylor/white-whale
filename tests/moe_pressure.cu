@@ -97,6 +97,12 @@ extern "C" int ds_moe_run_resident(void **, size_t *, const void *, int, const v
                                    int, int, int);
 extern "C" int ds_moe_run_resident_grid(void **, size_t *, const void *, int, const void *, int, const float *,
                                         float *, int, int, int, int);
+extern "C" void ds_expert_epilogue_force(int);
+extern "C" void ds_draft_expert_group_force(int);
+extern "C" void ds_expert_pass_counts(unsigned long long *);
+extern "C" int ds_moe_run_dev(void **, size_t *, const Job *, int, const RoutedRow *, int, const float *, float *, int,
+                              int, int, int, int, int);
+extern "C" int ds_moe_finish_gather(const float *, const float *, const int *, int, float *, size_t, int);
 extern "C" int ds_moe_router_start_up(float **, size_t *, cudaEvent_t *, const float *, size_t, int *, int);
 
 struct SplitSelect;
@@ -204,6 +210,11 @@ cudaError_t __wrap_cudaHostAlloc(void **out, size_t size, unsigned) { return moc
 cudaError_t __wrap_cudaFreeHost(void *v) { return mock::release(v); }
 cudaError_t __wrap_cudaHostGetDevicePointer(void **out, void *host, unsigned) { *out = host; return cudaSuccess; }
 cudaError_t __wrap_cudaMemset(void *out, int value, size_t n) { memset(out, value, n); return cudaSuccess; }
+cudaError_t __wrap_cudaMemsetAsync(void *out, int value, size_t n, cudaStream_t) { memset(out, value, n); return cudaSuccess; }
+cudaError_t __wrap_cudaStreamIsCapturing(cudaStream_t, cudaStreamCaptureStatus *status) {
+    *status = cudaStreamCaptureStatusNone;
+    return cudaSuccess;
+}
 cudaError_t __wrap_cudaEventCreateWithFlags(cudaEvent_t *e, unsigned) {
     if (mock::device == mock::fail_event_create_on) {
         mock::event_create_injected = true;
@@ -1457,7 +1468,103 @@ static void expert_grid_fit() {
     std::printf("expert grid fit: project grid.y %d of bound %d, row kernels %d\n", needed, bound, rows);
 }
 
+// `DS4_EXPERT_EPILOGUE_FUSE` / `DS4_DRAFT_EXPERT_GROUP` launch sequence. A
+// resident target pass is rotate_input + 5 kernels standalone and
+// rotate_input + the two fused projections with the flag (same grids for the
+// projections, no row kernels); a grid above the counters' 1024 jobs falls
+// back to the standalone sequence. A drafter (MCG) group through
+// ds_moe_run_dev is write_descriptors + 5 standalone and the staged rotation
+// (descriptor write folded in, the row grid of rotate_input) + the two fused
+// projections with its flag. Each flag governs only its family. The gathered
+// finish is one launch over the finish grid.
+static void expert_epilogue() {
+    using namespace mock;
+    device = 0;
+    clocks[0] = 100;
+    const int bound = 36, rows = 36, needed = 5;
+    std::vector<Job> jobs(1100);
+    std::vector<RoutedRow> routed(1100);
+    std::vector<float> x(1), w(1);
+    void *scratch = nullptr;
+    size_t bytes = 0;
+    std::vector<dim3> grids;
+    grid_log = &grids;
+    unsigned long long before[4], after[4];
+    auto standalone = [&](int want_jobs, int want_rows) {
+        assert(grids.size() == 5);
+        assert(grids[0].x == 10 && grids[0].y == unsigned(want_rows) && grids[0].z == 2);
+        assert(grids[1].x == 36 && grids[1].y == unsigned(want_jobs) && grids[1].z == 16);
+        assert(grids[2].x == 5 && grids[2].y == unsigned(want_rows));
+        assert(grids[3].x == 80 && grids[3].y == unsigned(want_jobs) && grids[3].z == 8);
+        assert(grids[4].x == 10 && grids[4].y == unsigned(want_rows));
+        grids.clear();
+    };
+    auto fused = [&](int want_jobs, int want_rows, int splits) {
+        assert(grids.size() == 3);
+        assert(grids[0].x == 10 && grids[0].y == unsigned(want_rows) && grids[0].z == 2);
+        assert(grids[1].x == 36 && grids[1].y == unsigned(want_jobs) && grids[1].z == unsigned(2 * splits));
+        assert(grids[2].x == 80 && grids[2].y == unsigned(want_jobs) && grids[2].z == unsigned(splits));
+        grids.clear();
+    };
+    for (int draft : {0, 1}) {
+        ds_draft_expert_group_force(draft);
+        ds_expert_epilogue_force(0);
+        assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(), w.data(),
+                                        0, 8, 2, needed) == 0);
+        standalone(needed, rows);
+        ds_expert_epilogue_force(1);
+        ds_expert_pass_counts(before);
+        for (int pass = 0; pass < 2; ++pass) {  // the counters are allocated once
+            assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), bound, routed.data(), rows, x.data(),
+                                            w.data(), 0, 8, 2, needed) == 0);
+            fused(needed, rows, 8);
+        }
+        assert(ds_moe_run_resident_grid(&scratch, &bytes, jobs.data(), 1100, routed.data(), 1100, x.data(), w.data(), 0,
+                                        8, 2, 1025) == 0);
+        standalone(1025, 1100);
+        ds_expert_pass_counts(after);
+        assert(after[0] - before[0] == 2 && after[3] - before[3] == 1);
+    }
+    // Drafter groups (host descriptors, inline): 27 rows, 9 jobs.
+    std::vector<Job> djobs(9);
+    for (int i = 0; i < 9; ++i) djobs[i] = {nullptr, 3 * i, 3};
+    std::vector<RoutedRow> drows(27);
+    for (int i = 0; i < 27; ++i) drows[i] = {nullptr, i / 3, i, 1.f};
+    for (int epi : {0, 1}) {
+        ds_expert_epilogue_force(epi);
+        ds_draft_expert_group_force(0);
+        assert(ds_moe_run_dev(&scratch, &bytes, djobs.data(), 9, drows.data(), 27, x.data(), w.data(), 1, 8, 1, 2, 0,
+                              0) == 0);
+        assert(grids.size() == 6 && grids[0].x == 1 && grids[0].y == 1);  // write_descriptors
+        grids.erase(grids.begin());
+        standalone(9, 27);
+        ds_draft_expert_group_force(1);
+        assert(ds_moe_run_dev(&scratch, &bytes, djobs.data(), 9, drows.data(), 27, x.data(), w.data(), 1, 2, 1, 2, 0,
+                              0) == 0);
+        fused(9, 27, 2);  // rotate_input_staged has rotate_input's grid
+    }
+    ds_expert_epilogue_force(-1);
+    ds_draft_expert_group_force(-1);
+    // Gathered finish: one kernel over tokens * H.
+    std::vector<int> src = {-1, 0, -1, 1, -1, -1, 2, -1, -1, -1, -1, -1};
+    std::vector<float> out(1);
+    assert(ds_moe_finish_gather(w.data(), x.data(), src.data(), 12, out.data(), 2 * 5120, 6) == 0);
+    assert(grids.size() == 1 && grids[0].x == (2 * 5120 + 255) / 256);
+    grids.clear();
+    assert(ds_moe_finish_gather(w.data(), x.data(), src.data(), 12, out.data(), 3 * 5120, 6) == cudaErrorInvalidValue);
+    src[1] = 32768;
+    assert(ds_moe_finish_gather(w.data(), x.data(), src.data(), 12, out.data(), 2 * 5120, 6) == cudaErrorInvalidValue);
+    assert(grids.empty());
+    grid_log = nullptr;
+    assert(__wrap_cudaFree(scratch) == cudaSuccess);
+    std::printf("expert epilogue: pass 5 -> 3 launches, drafter group 6 -> 3, gathered finish 2 -> 1\n");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "expert-epilogue") == 0) {
+        expert_epilogue();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "expert-grid-fit") == 0) {
         expert_grid_fit();
         return 0;
