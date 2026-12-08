@@ -335,3 +335,34 @@ cold-upload waits behind the slices (try `DS4_PREFILL_COPY_HIDE_SLICES=16`) befo
    the guarantee is the epoch, not the address.
 6. The x staging slices are counted but no overlap time is measured (`_overlapped_ms` would need events read back
    on the host, i.e. a sync); use the nsys arm instead.
+
+## MERGE-NOTES (candidate/r80, 2026-12-08)
+
+Merged on `origin/main` 66b49bd, in order: `experiment/prefill-interleave` (c71f106, fast-forward; docs + simulator
+only), `experiment/prefill-copy-hiding` (d6af37f, clean), `experiment/prompt-arrival-order` (0782153; it already
+contains c71f106). All flags default off; CPU-only, nothing measured on the GPUs.
+
+- **Only conflict:** `benchmarks/harness/gen_override.py` `EXTRA` (both branches inserted keys). Resolved as the sorted
+  union: main's list + `DS4_HEAD_PARALLEL_MIXED`, `DS4_PREFILL_COPY_HIDE`, `DS4_PREFILL_COPY_HIDE_SLICES`,
+  `DS4_PROMPT_ORDER`; no key that main removed as a production default reappears, none of the four is in
+  `production.env`. `override.yml` regenerated (159 production, 113 experimental; byte-identical on rerun).
+- **Auto-merged, read end to end:** `docs/engine.md` (one row each for `DS4_PREFILL_COPY_HIDE`, `DS4_PROMPT_ORDER`,
+  `DS4_HEAD_PARALLEL_MIXED`; the `DS4_HEAD_PARALLEL_PREFILL` row carries the mixed-step note), `src/attention.rs`
+  (the head-parallel gate in `forward_group` has the `head_parallel_mixed()` clause; `apply_span` has the hidden
+  mirror, persistent peer picks and join; `select` bumps the picks epoch), `src/api.rs` (`prompt_order` metrics
+  field + sample beside the copy-hide counters), `src/model.rs` `step_batch` (arrival mask, deferred/chunk stats,
+  first-token watch), `src/moe.rs` `stage_hidden` and its five call sites, `src/runtime.rs` `move_activation` hidden
+  hand-off and the `peer_picks` field (both constructors) and its release. Nothing dropped or duplicated.
+- **Follow-up fix (own commit):** the copy-hide branch's test-only `extern` declared `ds_moe_peer_prepare` with
+  `kind: i32`, a new `clashing_extern_declarations` warning against `moe.rs`. It now uses `moe::PeerStorage`
+  (made `pub(crate)`); the call values are unchanged (`EarlyInput` = 1, `Staging` = 2).
+- **Interaction to watch in the A/B:** with `DS4_PROMPT_ORDER=arrival` (implies `DS4_HEAD_PARALLEL_MIXED=1`) most
+  head-parallel prompt chunks share a step with decode, and decode index selections go through `select`, which
+  bumps the picks epoch. The persistent peer picks then get recopied more often: correct (the epoch is the
+  guarantee), but the `picks_skipped` = 15 x head-parallel-chunks gate in section 10 only holds for the
+  copy-hide-alone arm, not for a combined arm.
+- **Verification (merged tree):** `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`
+  366 + 10 passed, 98 + 1 ignored (origin/main: 355 + 10, 96 + 1); warnings identical to origin/main (11 bin + 4
+  test, same list); `tests/run_moe_pressure.sh` exit 0 (both `prefill-copy-hide` modes ok);
+  `python3 -m unittest discover -s tests` 89 OK (main 88); `tools/check_attention_v2_fragments.py` passes; no `sk-`
+  in the diff except the doc checklist line.
