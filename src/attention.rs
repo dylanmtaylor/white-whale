@@ -2948,11 +2948,16 @@ pub(crate) fn forward_group(
     // drops, right after the call below and on every early return.
     let tp_record = crate::hop::tp_input_direct().then(|| crate::hop::DirectSlotGuard(crate::hop::DIRECT_TP_INPUT));
     #[cfg(feature = "flashinfer-prefill")]
-    // With decoders in the same step the peer is busy with their layers;
-    // splitting the heads then only adds contention.
+    // Round 7 (2026-11-28) turned the split off in steps that also decode
+    // ("the peer is busy with the decoders' layers"; one mixed run, TTFT
+    // +5-7 %). A performance choice, not a correctness one: the prompt chunk
+    // runs to completion before the step's decode group is issued, on the
+    // same per-device streams. `DS4_HEAD_PARALLEL_MIXED` (on with
+    // `DS4_PROMPT_ORDER=arrival`) keeps it on in those steps
+    // (docs/prompt-arrival-order-2026-12-08.md).
     if crate::runtime::head_parallel_prefill()
         && rt.target_prefill
-        && !rt.moe_cache.decoders_active()
+        && (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())
         && flash_prefill()
         && batch > 128
         && spans.len() == 1
