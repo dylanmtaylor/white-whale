@@ -149,6 +149,7 @@ extern "C" {
         rows: usize,
         slices: i32,
     ) -> i32;
+    #[cfg(test)]
     fn ds_dense_growth(
         ctx: *mut c_void,
         rows: i32,
@@ -159,6 +160,29 @@ extern "C" {
         full_rows: i32,
         prefill: i32,
     ) -> usize;
+    fn ds_dense_need_growth(
+        ctx: *mut c_void,
+        rows: i32,
+        cols: i32,
+        batch: i32,
+        groups: i32,
+        mode: i32,
+        full_rows: i32,
+        prefill: i32,
+        lt_only: i32,
+    ) -> usize;
+    fn ds_dense_prepare(
+        ctx: *mut c_void,
+        rows: i32,
+        cols: i32,
+        batch: i32,
+        groups: i32,
+        mode: i32,
+        full_rows: i32,
+        prefill: i32,
+        lt_only: i32,
+        malloc_oom: *mut i32,
+    ) -> i32;
     fn ds_project_groups(
         ctx: *mut c_void,
         w: *const c_void,
@@ -217,6 +241,7 @@ extern "C" {
     fn ds_dense_set_workspace(ctx: *mut c_void, bytes: usize) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
+    fn ds_dense_y_bf16_clear(ctx: *mut c_void);
     fn ds_dense_release_prompt(ctx: *mut c_void, floor: usize) -> usize;
     fn ds_dense_reuse_input_once(ctx: *mut c_void);
     fn ds_dense_reuse_input_clear(ctx: *mut c_void);
@@ -568,8 +593,78 @@ fn finish_transient_allocation(
     cache: &mut MoeCache, device: i32, len: usize, raw: &mut *mut f32, status: i32, resource: &'static str,
 ) -> Result<()> {
     let pooled = async_transients();
-    finish_f32_allocation(status, pooled, || unsafe { ds_alloc_f32(device, raw, len) },
-        |retry_failed| cache.recover_transient_allocation(device, len * size_of::<f32>(), resource, pooled, retry_failed))
+    let resident = (status == 2).then(|| cache.resident_slots(device));
+    let result = finish_f32_allocation(status, pooled, || unsafe { ds_alloc_f32(device, raw, len) },
+        |retry_failed| cache.recover_transient_allocation(device, len * size_of::<f32>(), resource, pooled, retry_failed));
+    if let Some(resident) = resident {
+        let evicted = resident.saturating_sub(cache.resident_slots(device));
+        crate::scratch_recovery::note(resource, device, len * size_of::<f32>(), evicted, result.is_ok());
+    }
+    result
+}
+/// One dense projection call on one context, as `ds_dense_prepare` sizes it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DenseShape {
+    pub rows: i32,
+    pub cols: i32,
+    pub batch: i32,
+    pub groups: i32,
+    pub mode: i32,
+    pub full_rows: i32,
+    pub prefill: bool,
+    /// A `ds_project_groups` call (wide prompt path only).
+    pub lt_only: bool,
+}
+
+/// Grow `ctx`'s projection scratch (cuBLASLt prompt workspace, BF16 input
+/// copy, split-K partials; native/dense.cu `ds_dense_prepare`) to what one
+/// call of `shape` uses, before the call is enqueued. The net growth is
+/// reserved first (preflight eviction, as before); a refused cudaMalloc then
+/// gets one evict-and-retry (src/scratch_recovery.rs) instead of failing the
+/// request. The projection itself afterwards allocates nothing.
+pub(crate) fn prepare_dense_scratch(
+    cache: &mut MoeCache,
+    ctx: *mut c_void,
+    device: i32,
+    shape: DenseShape,
+    name: &str,
+) -> Result<()> {
+    let s = shape;
+    let growth = || unsafe {
+        ds_dense_need_growth(ctx, s.rows, s.cols, s.batch, s.groups, s.mode, s.full_rows, s.prefill.into(), s.lt_only.into())
+    };
+    let extra = growth();
+    if extra == 0 {
+        return Ok(());
+    }
+    checked(unsafe { ds_set_device(device) })?;
+    cache.reserve(device, extra)?;
+    let buffer = format!("dense-scratch {name}");
+    let status = crate::scratch_recovery::grow_with_recovery(
+        &buffer,
+        device,
+        crate::scratch_recovery::margin(),
+        |oom| unsafe {
+            ds_dense_prepare(ctx, s.rows, s.cols, s.batch, s.groups, s.mode, s.full_rows, s.prefill.into(), s.lt_only.into(), oom)
+        },
+        growth,
+        |target| cache.recover_scratch(device, target, "dense-scratch"),
+    )?;
+    checked(status).with_context(|| format!("growing {buffer} on device {device} ({extra} bytes)"))
+}
+/// Consume a pending cudaErrorMemoryAllocation on `device` (a refused
+/// cudaMalloc the caller recovers from); any other pending error stays for
+/// its own caller. Leaves `device` selected.
+fn clear_malloc_error(device: i32) {
+    unsafe extern "C" {
+        fn cudaPeekAtLastError() -> i32;
+        fn cudaGetLastError() -> i32;
+    }
+    unsafe {
+        if ds_set_device(device) == 0 && cudaPeekAtLastError() == 2 {
+            cudaGetLastError();
+        }
+    }
 }
 pub fn packed_dense() -> bool {
     std::env::var_os("DS4_PACKED_DENSE").is_some_and(|v| v == "1")
@@ -865,7 +960,7 @@ fn transient_pool_limit(value: Result<String, std::env::VarError>) -> Result<usi
         .context("transient pool byte limit overflow")?
         / size_of::<f32>())
 }
-fn scratch_recovery_margin(value: Result<String, std::env::VarError>) -> Result<usize> {
+pub(crate) fn scratch_recovery_margin(value: Result<String, std::env::VarError>) -> Result<usize> {
     match value {
         Ok(raw) => raw.parse::<usize>()
             .context("DS4_SCRATCH_RECOVERY_MARGIN_MIB must be a nonnegative integer")?
@@ -1983,7 +2078,12 @@ impl Runtime {
     }
 
     fn new_plain_scratch(&mut self, len: usize, capacity: usize, bytes: usize, raw: &mut *mut f32, optimistic: bool, preflight: bool) -> Result<()> {
-        allocate_plain_scratch(optimistic && !preflight, |attempt| {
+        // Resident expert slots before the first recovery (only on that path).
+        let mut resident = None;
+        let result = allocate_plain_scratch(optimistic && !preflight, |attempt| {
+            if attempt != ScratchAttempt::Initial && resident.is_none() {
+                resident = Some(self.moe_cache.resident_slots(self.device));
+            }
             let trace = self.scratch_trace && (attempt != ScratchAttempt::Initial || bytes >= LARGE_SCRATCH_BYTES);
             if preflight {
                 let target = scratch_recovery_target(bytes, self.scratch_margin)?;
@@ -2013,7 +2113,12 @@ impl Runtime {
                 self.trace_plain_scratch(len, bytes, attempt, "after-allocation", &status.to_string());
             }
             Ok(status)
-        })
+        });
+        if let Some(resident) = resident {
+            let evicted = resident.saturating_sub(self.moe_cache.resident_slots(self.device));
+            crate::scratch_recovery::note("pooled-scratch", self.device, bytes, evicted, result.is_ok());
+        }
+        result
     }
 
     /// Enter or leave the decode part of a scheduler step (drafting and the
@@ -2848,8 +2953,32 @@ impl Runtime {
             self.moe_cache.reserve(home, 2 * bytes)?;
             self.moe_cache.reserve(peer, bytes)?;
             let mut raw = ptr::null_mut();
-            let e = unsafe { ds4_split_new(home, peer, SPLIT_MAX_ROWS as i32, half.try_into()?, &mut raw) };
+            let half_i32: i32 = half.try_into()?;
+            // ds4_split_new frees everything and submits nothing on failure:
+            // a refused allocation (2) gets one evict-and-retry on both GPUs.
+            let margin = crate::scratch_recovery::margin();
+            let cache = &mut self.moe_cache;
+            let e = crate::scratch_recovery::grow_with_recovery(
+                "split-select",
+                home,
+                margin,
+                |oom| {
+                    let e = unsafe { ds4_split_new(home, peer, SPLIT_MAX_ROWS as i32, half_i32, &mut raw) };
+                    if e == 2 {
+                        *oom = 1;
+                        clear_malloc_error(home);
+                        clear_malloc_error(peer);
+                    }
+                    e
+                },
+                || 2 * bytes,
+                |target| {
+                    let home_evicted = cache.recover_scratch(home, target, "split-select")?;
+                    Ok(home_evicted + cache.recover_scratch(peer, bytes + margin, "split-select")?)
+                },
+            );
             checked(unsafe { ds_set_device(home) })?;
+            let e = e?;
             ensure!(e == 0, "CUDA split selection setup failed ({e})");
             self.split_select.insert(home, SplitSelect { raw, peer, half });
         }
@@ -3194,21 +3323,17 @@ impl Runtime {
                 .with_context(|| format!("parallel project {name}"))?;
             return Ok(out);
         }
-        let extra = unsafe {
-            ds_dense_growth(
-                self.contexts[&self.device],
-                w.rows.try_into()?,
-                w.cols.try_into()?,
-                batch.try_into()?,
-                groups.try_into()?,
-                w.mode,
-                w.rows.try_into()?,
-                (!self.verification).into(),
-            )
+        let shape = DenseShape {
+            rows: w.rows.try_into()?,
+            cols: w.cols.try_into()?,
+            batch: batch.try_into()?,
+            groups: groups.try_into()?,
+            mode: w.mode,
+            full_rows: w.rows.try_into()?,
+            prefill: !self.verification,
+            lt_only: false,
         };
-        if extra > 0 {
-            self.moe_cache.reserve(self.device, extra)?;
-        }
+        prepare_dense_scratch(&mut self.moe_cache, self.contexts[&self.device], self.device, shape, name)?;
         checked(unsafe {
             ds_project(
                 self.contexts[&self.device],
@@ -3579,22 +3704,33 @@ impl Runtime {
         // decode tensor-parallel halves keep its arithmetic at every row count.
         let w = &self.matrices[&key];
         let (prefill, mx_tiles) = (!self.verification, self.dense_tiles(w.mode, batch));
-        self.parallel
-            .as_mut()
-            .context("missing parallel projection")?
-            .project_split(
+        let (home_ctx, peer_ctx) = (self.contexts[&self.device], self.contexts[&peer_device]);
+        let result = match self.parallel.as_mut() {
+            Some(parallel) => parallel.project_split(
                 &mut self.moe_cache,
                 w,
-                self.contexts[&self.device],
-                self.contexts[&peer_device],
+                home_ctx,
+                peer_ctx,
                 x.as_ptr(),
                 home.as_mut_ptr(),
                 peer.as_mut_ptr(),
                 batch,
                 prefill,
                 mx_tiles,
-            )
-            .with_context(|| format!("split project {name}"))?;
+            ),
+            None => Err(anyhow::anyhow!("missing parallel projection")),
+        };
+        if result.is_err() && b16 {
+            // The one-shot BF16 output flags are consumed only by the
+            // projections themselves; a failure before them (staging growth,
+            // an unrecovered dense scratch prepare) must not leave them set
+            // for the next request's projection on these contexts.
+            unsafe {
+                ds_dense_y_bf16_clear(home_ctx);
+                ds_dense_y_bf16_clear(peer_ctx);
+            }
+        }
+        result.with_context(|| format!("split project {name}"))?;
         Ok(Some((home, peer)))
     }
 
@@ -3681,6 +3817,11 @@ impl Runtime {
         );
         let (rows, cols, mode, round, ptr) = (w.rows, w.cols, w.mode, w.round_output, w.ptr);
         let mut out = self.buffer(batch * group_rows * count)?;
+        let shape = DenseShape {
+            rows: rows.try_into()?, cols: cols.try_into()?, batch: batch.try_into()?, groups: groups.try_into()?,
+            mode, full_rows: rows.try_into()?, prefill: true, lt_only: true,
+        };
+        prepare_dense_scratch(&mut self.moe_cache, self.contexts[&self.device], self.device, shape, name)?;
         if x_b16 {
             unsafe { ds_dense_x_bf16_once(self.contexts[&self.device]) };
         }
@@ -3766,14 +3907,11 @@ impl Runtime {
             (peer, self.upper_rows[&key].ptr(), x_peer.as_ptr(), out_peer.as_mut_ptr()),
         ] {
             let ctx = self.contexts[&dev];
-            let extra = unsafe {
-                ds_dense_growth(
-                    ctx, launch.rows, cols as i32, batch as i32, launch.groups, mode, launch.full_rows, prefill,
-                )
+            let shape = DenseShape {
+                rows: launch.rows, cols: cols as i32, batch: batch as i32, groups: launch.groups, mode,
+                full_rows: launch.full_rows, prefill: prefill != 0, lt_only: false,
             };
-            if extra > 0 {
-                self.moe_cache.reserve(dev, extra)?;
-            }
+            prepare_dense_scratch(&mut self.moe_cache, ctx, dev, shape, name)?;
             let status = unsafe {
                 ds_project(
                     ctx,
@@ -3847,6 +3985,11 @@ impl Runtime {
         let mut out = self.buffer_on(peer_device, batch * half)?;
         let ptr = self.upper_rows[&key].ptr();
         let ctx = self.contexts[&peer_device];
+        let shape = DenseShape {
+            rows: half.try_into()?, cols: cols.try_into()?, batch: batch.try_into()?,
+            groups: (groups / 2).try_into()?, mode, full_rows: half.try_into()?, prefill: true, lt_only: true,
+        };
+        prepare_dense_scratch(&mut self.moe_cache, ctx, peer_device, shape, name)?;
         if x_b16 {
             unsafe { ds_dense_x_bf16_once(ctx) };
         }

@@ -1,0 +1,67 @@
+2026-12-08T10:34:37-08:00 A session start xid=519
+2026-12-08T10:34:37-08:00 begin AC1 oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 check=--off --arena2 --allow-oom
+2026-12-08T10:45:50-08:00 end AC1 rc=0 prime_wall_s=211.059339809 | AC1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1965765 grows=6 fallbacks=127 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T10:45:50-08:00 begin AX1 oom WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 check=--off --arena2 --scratch
+2026-12-08T10:57:00-08:00 end AX1 rc=0 prime_wall_s=210.529768208 | AX1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1965657 grows=6 fallbacks=134 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 23, 'scratch_recovery_failures': 0} request_errors {'total': 2, 'out_of_memory': 0, 'internal': 0, 'bad_request': 1, 'overloaded': 0, 'unauthorized': 1} dense-scratch lines 0; PASS
+2026-12-08T10:57:00-08:00 begin AC2 oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 check=--off --arena2 --allow-oom
+2026-12-08T11:08:06-08:00 end AC2 rc=0 prime_wall_s=211.193922095 | AC2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1966490 grows=6 fallbacks=103 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T11:08:06-08:00 restoring production
+2026-12-08T11:08:06-08:00 session done; 
+2026-12-08T11:08:13-08:00 A2 session start HR=256 xid=519
+2026-12-08T11:08:13-08:00 begin AHC oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 DS4_MOE_HEADROOM_MIB=256 check=--off --arena2 --allow-oom
+2026-12-08T11:20:53-08:00 end AHC rc=0 prime_wall_s=235.861897069 | AHC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1963200 grows=6 fallbacks=136 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T11:20:53-08:00 begin AHX oom WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_MOE_HEADROOM_MIB=256 check=--off --arena2 --scratch
+2026-12-08T11:33:38-08:00 end AHX rc=0 prime_wall_s=243.980138971 | AHX: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1965874 grows=6 fallbacks=117 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 194, 'scratch_recovery_failures': 0} request_errors {'total': 2, 'out_of_memory': 0, 'internal': 0, 'bad_request': 1, 'overloaded': 0, 'unauthorized': 1} dense-scratch lines 0; PASS
+2026-12-08T11:33:38-08:00 restoring production
+2026-12-08T11:33:38-08:00 session done; 
+2026-12-08T11:34:09-08:00 A3 session start AP1 WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1 xid=519
+2026-12-08T11:34:10-08:00 begin AP1 oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 check=--off --arena2 --allow-oom
+2026-12-08T11:45:16-08:00 end AP1 rc=0 prime_wall_s=211.118402477 | AP1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1963431 grows=6 fallbacks=124 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T11:45:16-08:00 restoring production
+2026-12-08T11:45:16-08:00 session done; 
+2026-12-08T11:45:34-08:00 A3 session start AP0 WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1,DS4_MOE_HEADROOM_MIB=0 xid=519
+2026-12-08T11:45:34-08:00 begin AP0 oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_MOE_HEADROOM_MIB=0 check=--off --arena2 --allow-oom
+2026-12-08T11:59:17-08:00 end AP0 rc=0 prime_wall_s=270.234156525 | AP0: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1951915 grows=6 fallbacks=106 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T11:59:17-08:00 restoring production
+2026-12-08T11:59:17-08:00 session done; 
+2026-12-08T11:59:34-08:00 A3 session start AR80 WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r80-cand-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1 xid=519
+2026-12-08T11:59:34-08:00 begin AR80 oom WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r80-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 check=--off --arena2 --allow-oom
+2026-12-08T12:10:41-08:00 end AR80 rc=0 prime_wall_s=211.579539131 | AR80: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; nhashx-3902 2/2 answered; nhashx-3903 2/2 answered; nhashx-3904 2/2 answered; arena2 enabled=True hits=1963442 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T12:10:41-08:00 restoring production
+2026-12-08T12:10:41-08:00 session done; 
+2026-12-08T12:11:40-08:00 A4 session start AGC WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208,DS4_STEP_TIMING=1 keep=200 xid=519
+2026-12-08T12:11:40-08:00 begin AGC hog WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r79-20261208 DS4_STEP_TIMING=1 check=--off
+2026-12-08T12:13:51-08:00 end AGC rc=0  | AGC: ; PASS
+2026-12-08T12:13:51-08:00 restoring production
+2026-12-08T12:13:51-08:00 session done; 
+2026-12-08T12:15:14-08:00 A4 session start AGX WT=/tmp/ds4-r81,DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208,DS4_STEP_TIMING=1 keep=200 xid=519
+2026-12-08T12:15:14-08:00 begin AGX hog WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 check=--off
+2026-12-08T12:17:25-08:00 end AGX rc=0  | AGX: ; PASS
+2026-12-08T12:17:25-08:00 restoring production
+2026-12-08T12:17:25-08:00 session done; 
+2026-12-08T12:19:23-08:00 B session start xid=519
+2026-12-08T12:19:23-08:00 begin BC1 full WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=rr ESSAY=1 check=--off --arena2 --scratch
+2026-12-08T12:36:09-08:00 end BC1 rc=0 prime_wall_s=210.289447602 | BC1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; arena2 enabled=True hits=2936771 grows=6 fallbacks=130 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 91, 'scratch_recovery_failures': 0} request_errors {'total': 0, 'out_of_memory': 0, 'internal': 0, 'bad_request': 0, 'overloaded': 0, 'unauthorized': 0} dense-scratch lines 0; PASS
+2026-12-08T12:36:09-08:00 begin BC1M mixed WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=rr AGENTS=1 check=--off
+2026-12-08T12:41:09-08:00 end BC1M rc=0  | BC1M: ; PASS
+2026-12-08T12:41:09-08:00 begin BX1 full WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=16384 ESSAY=1 check=--off --arena2 --scratch
+2026-12-08T12:58:04-08:00 end BX1 rc=0 prime_wall_s=212.361458669 | BX1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; arena2 enabled=True hits=3122839 grows=6 fallbacks=101 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 116, 'scratch_recovery_failures': 0} request_errors {'total': 0, 'out_of_memory': 0, 'internal': 0, 'bad_request': 0, 'overloaded': 0, 'unauthorized': 0} dense-scratch lines 0; PASS
+2026-12-08T12:58:04-08:00 begin BX1M mixed WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=16384 AGENTS=1 check=--off
+2026-12-08T13:02:44-08:00 end BX1M rc=0  | BX1M: ; PASS
+2026-12-08T13:02:44-08:00 begin BC2 full WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=rr ESSAY=1 check=--off --arena2 --scratch
+2026-12-08T13:19:31-08:00 end BC2 rc=0 prime_wall_s=211.355165136 | BC2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; arena2 enabled=True hits=2939935 grows=6 fallbacks=130 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 33, 'scratch_recovery_failures': 0} request_errors {'total': 0, 'out_of_memory': 0, 'internal': 0, 'bad_request': 0, 'overloaded': 0, 'unauthorized': 0} dense-scratch lines 0; PASS
+2026-12-08T13:19:31-08:00 begin BC2M mixed WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=rr AGENTS=1 check=--off
+2026-12-08T13:24:41-08:00 end BC2M rc=0  | BC2M: ; PASS
+2026-12-08T13:24:41-08:00 begin BXP primet WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=16384 DS4_DECODE_ARENA_POISON=1 check=--off --arena2 --scratch
+2026-12-08T13:29:43-08:00 end BXP rc=0 prime_wall_s=213.549301628 | BXP: prime ok; arena2 enabled=True hits=75949 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=75176 poison_unchecked=0; scratch {'scratch_recoveries': 4, 'scratch_recovery_failures': 0} request_errors {'total': 0, 'out_of_memory': 0, 'internal': 0, 'bad_request': 0, 'overloaded': 0, 'unauthorized': 0} dense-scratch lines 0; PASS
+2026-12-08T13:29:43-08:00 restoring production
+2026-12-08T13:29:43-08:00 session done; 
+2026-12-08T13:29:58-08:00 B2 session start xid=519
+2026-12-08T13:29:58-08:00 begin BXNP abxn WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=16384 DS4_PREFIX_PENDING_PIN=0 check=--off --arena2 --scratch
+2026-12-08T13:40:20-08:00 end BXNP rc=0 prime_wall_s=215.705195234 | BXNP: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; arena2 enabled=True hits=1798779 grows=6 fallbacks=73 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; scratch {'scratch_recoveries': 20, 'scratch_recovery_failures': 0} request_errors {'total': 0, 'out_of_memory': 0, 'internal': 0, 'bad_request': 0, 'overloaded': 0, 'unauthorized': 0} dense-scratch lines 0; PASS
+2026-12-08T13:40:20-08:00 begin BX2M mixed WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=16384 AGENTS=1 check=--off
+2026-12-08T13:45:01-08:00 end BX2M rc=0  | BX2M: ; PASS
+2026-12-08T13:45:01-08:00 begin BC3M mixed WT=/tmp/ds4-r81 DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=rr AGENTS=1 check=--off
+2026-12-08T13:50:11-08:00 end BC3M rc=0  | BC3M: ; PASS
+2026-12-08T13:50:11-08:00 restoring production
+2026-12-08T13:50:11-08:00 session done; 

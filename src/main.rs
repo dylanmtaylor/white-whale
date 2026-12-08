@@ -16,6 +16,7 @@ mod prefix;
 mod restore_timing;
 mod runtime;
 mod runtime_flags;
+mod scratch_recovery;
 mod swap;
 mod weights;
 

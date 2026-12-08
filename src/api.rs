@@ -5,7 +5,9 @@ use crate::{
 };
 #[cfg(test)]
 mod context_tests;
+mod request_errors;
 mod scheduler;
+use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
 use crate::swap::{SwapStats, SwapStore};
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{
@@ -101,6 +103,19 @@ impl Wire {
             Self::OpenAi => json!({"error":{"message":msg,"type":ty,"param":null,"code":null}}),
         };
         (code, Json(body)).into_response()
+    }
+
+    /// `error` for a response produced here, before the scheduler assigns a
+    /// request id: logged and counted (request_errors) with id "-".
+    fn logged_error(self, code: StatusCode, phase: ErrorPhase, msg: &str) -> Response {
+        let class = match code {
+            StatusCode::BAD_REQUEST => ErrorClass::BadRequest,
+            StatusCode::TOO_MANY_REQUESTS => ErrorClass::Overloaded,
+            StatusCode::UNAUTHORIZED => ErrorClass::Unauthorized,
+            _ => ErrorClass::of_internal(msg),
+        };
+        request_errors::record("-", phase, class, msg);
+        self.error(code, msg)
     }
 
     fn bad_request(self, error: anyhow::Error) -> Response {
@@ -345,7 +360,7 @@ struct Job {
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
-        Err(_) => return wire.error(StatusCode::TOO_MANY_REQUESTS, "too many pending requests"),
+        Err(_) => return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "too many pending requests"),
     };
     let task_state = state.clone();
     let input = tokio::task::spawn_blocking(move || {
@@ -356,8 +371,13 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
     .await;
     let input = match input {
         Ok(Ok(i)) => i,
-        Ok(Err(e)) => return wire.bad_request(e),
-        Err(_) => return wire.error(StatusCode::INTERNAL_SERVER_ERROR, "tokenizer worker failed"),
+        Ok(Err(e)) => {
+            request_errors::record("-", ErrorPhase::Request, ErrorClass::BadRequest, &format!("{e:#}"));
+            return wire.bad_request(e);
+        }
+        Err(_) => {
+            return wire.logged_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorPhase::Request, "tokenizer worker failed")
+        }
     };
     if count {
         return Json(json!({"input_tokens":input.ids.len()})).into_response();
@@ -365,11 +385,12 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
     let slot = match state.queue.try_reserve() {
         Ok(s) => s,
         Err(mpsc::error::TrySendError::Full(_)) => {
-            return wire.error(StatusCode::TOO_MANY_REQUESTS, "inference queue is full")
+            return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "inference queue is full")
         }
         Err(_) => {
-            return wire.error(
+            return wire.logged_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorPhase::Queue,
                 "inference worker is unavailable",
             )
         }
@@ -395,9 +416,11 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
         });
         match recv.await {
             Ok(Ok(v)) => Json(v).into_response(),
+            // The scheduler logged this error where it arose (request_errors).
             Ok(Err(e)) => wire.error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
-            Err(_) => wire.error(
+            Err(_) => wire.logged_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorPhase::Queue,
                 "inference worker stopped",
             ),
         }
@@ -431,7 +454,7 @@ async fn authenticate(State(state): State<Arc<ServerState>>, req: Request, next:
         } else {
             Wire::OpenAi
         };
-        wire.error(StatusCode::UNAUTHORIZED, "a valid API key is required")
+        wire.logged_error(StatusCode::UNAUTHORIZED, ErrorPhase::Request, "a valid API key is required")
     }
 }
 async fn models() -> Json<Value> {
@@ -532,6 +555,12 @@ struct Metrics {
     /// (docs/prompt-owner-rebalance-2026-12-08.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     prompt_rebalance: Option<crate::prompt_rebalance::Stats>,
+    /// Requests that ended in an error response, by class (src/api/request_errors.rs).
+    request_errors: request_errors::Stats,
+    /// `scratch_recoveries`, `scratch_recovery_failures` (top level):
+    /// evict-and-retry of plain scratch growth (src/scratch_recovery.rs).
+    #[serde(flatten)]
+    scratch_recovery: crate::scratch_recovery::Stats,
     /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
     /// harness splits counter deltas per arm on it.
     runtime_flags_generation: u64,
@@ -572,6 +601,8 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.split_argmax = crate::runtime::split_argmax::stats();
     sample.prefill_copy_hide = crate::copy_hide::stats();
     sample.prompt_rebalance = crate::prompt_rebalance::stats();
+    sample.request_errors = request_errors::stats();
+    sample.scratch_recovery = crate::scratch_recovery::stats();
     let store = crate::runtime_flags::global();
     let flags = store.snapshot();
     sample.runtime_flags_generation = flags["generation"].as_u64().unwrap_or_default();
@@ -1355,6 +1386,13 @@ mod tests {
             let result = reply.blocking_recv().unwrap();
             if index == 2 {
                 assert!(result.unwrap_err().to_string().contains("bad session"));
+                // Logged server-side where the step failed, with its id and phase.
+                let lines = request_errors::test_log::matching("bad session");
+                assert!(
+                    lines.iter().any(|l| l.starts_with("request error id=")
+                        && l.contains(" phase=prefill class=internal: bad session")),
+                    "{lines:?}"
+                );
             } else {
                 assert_eq!(result.unwrap()["usage"]["completion_tokens"], 3);
             }

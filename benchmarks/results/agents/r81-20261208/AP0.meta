@@ -1,0 +1,36 @@
+start 2026-12-08T11:45:34-08:00 label=AP0 kind=oom xcompose= wt=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine image=ds4-flash-rs:tp2-r79-20261208 image_id=sha256:af03860c9baa6d8998598c7c0e93449767b092eaa6dbe3ee024cd87bd43ff31c revision=e69d84dca12282cb904646dc1f23f330bd8089cd noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_MOE_HEADROOM_MIB=0
+xid_before=519
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-08T11:45:34-08:00
+serving 2026-12-08T11:46:53-08:00
+vram_after_boot 1, 11212, 86130 2, 8544, 88798 
+phase_boot 2026-12-08T11:46:54-08:00
+prime_wall_s=270.234156525 prime_rc=0 2026-12-08T11:51:24-08:00
+phase_prime 2026-12-08T11:51:24-08:00
+coding_rc=0 2026-12-08T11:56:36-08:00
+phase_coding 2026-12-08T11:56:36-08:00
+coding-c1_rc=0 2026-12-08T11:56:47-08:00
+phase_c1 2026-12-08T11:56:47-08:00
+c6_rc=0 2026-12-08T11:57:27-08:00
+phase_final25k 2026-12-08T11:57:27-08:00
+nhash_rc=0 nhash_oom_nhash=0 nhash_err_nhash=0 2026-12-08T11:57:52-08:00
+phase_nhash 2026-12-08T11:57:52-08:00
+nhashx-3902_rc=0 nhash_oom_nhashx-3902=0 nhash_err_nhashx-3902=0 2026-12-08T11:58:18-08:00
+phase_nhashx-3902 2026-12-08T11:58:18-08:00
+nhashx-3903_rc=0 nhash_oom_nhashx-3903=0 nhash_err_nhashx-3903=0 2026-12-08T11:58:42-08:00
+phase_nhashx-3903 2026-12-08T11:58:42-08:00
+nhashx-3904_rc=0 nhash_oom_nhashx-3904=0 nhash_err_nhashx-3904=0 2026-12-08T11:59:06-08:00
+phase_nhashx-3904 2026-12-08T11:59:06-08:00
+errreq http_400=400 http_401=401 2026-12-08T11:59:06-08:00
+phase_errreq 2026-12-08T11:59:07-08:00
+phase_final 2026-12-08T11:59:07-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 66466816);      1 decode arena v2: device=0 step_high_water_bytes=123786496 step_live_peak_bytes=122587904 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=41924864 step_live_peak_bytes=39577088 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=80176128 step_live_peak_bytes=78641664 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 64780544);      1 decode arena v2: device=1 step_high_water_bytes=111743232 step_live_peak_bytes=111730432 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=56250880 step_live_peak_bytes=56244224 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=1 moe_oom_retry_lines=121 exhausted=0 scratch_recovery_lines=0 dense_scratch_recovery_lines=0 request_error_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=519
+rc=0 end 2026-12-08T11:59:17-08:00

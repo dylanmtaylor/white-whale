@@ -504,8 +504,10 @@ impl GpuBuffer {
             |oom| unsafe {
                 ds4_attn_prepare_buffer(self.device, self.ptr.as_ptr(), capacity, preserve, oom)
             },
-            || cache.recover_plain(self.device, capacity, op),
+            || cache.recover_scratch(self.device, capacity, op),
             op,
+            self.device,
+            capacity,
         )
     }
     fn writable(&self, cache: &mut crate::moe::MoeCache, bytes: usize, op: &'static str) -> Result<()> {
@@ -535,16 +537,28 @@ impl GpuBuffer {
 }
 // Only a failed cudaMalloc leaves all work unsubmitted. A copy failure may
 // report the same CUDA status; propagate it without replaying the copy.
+// `recover` (the expert cache's pressure pass toward `capacity` free bytes,
+// `MoeCache::recover_scratch` with no margin, the pass it always was) returns the slots it evicted; each
+// recovery is logged and counted (src/scratch_recovery.rs).
 fn prepare_buffer(
     mut allocate: impl FnMut(&mut i32) -> i32,
-    recover: impl FnOnce() -> Result<()>,
+    recover: impl FnOnce() -> Result<usize>,
     op: &'static str,
+    device: i32,
+    capacity: usize,
 ) -> Result<()> {
     let mut malloc_oom = 0;
     let mut rc = allocate(&mut malloc_oom);
     if malloc_oom != 0 {
-        recover()?;
+        let evicted = match recover() {
+            Ok(n) => n,
+            Err(e) => {
+                crate::scratch_recovery::note(op, device, capacity, 0, false);
+                return Err(e);
+            }
+        };
         rc = allocate(&mut malloc_oom);
+        crate::scratch_recovery::note(op, device, capacity, evicted, rc == 0);
     }
     state_allocation(rc, op)
 }
@@ -5229,7 +5243,7 @@ mod tests {
                 calls += 1;
                 *oom = malloc_oom;
                 if calls == 1 { first } else { second }
-            }, || { drains += 1; Ok(()) }, "test");
+            }, || { drains += 1; Ok(0) }, "test", 0, 1);
             assert_eq!((calls, drains, result.is_ok()), (attempts, attempts - 1, success));
         }
     }

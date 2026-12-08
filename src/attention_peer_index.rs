@@ -20,6 +20,7 @@ unsafe extern "C" {
         work: usize,
         rows: i32,
     ) -> usize;
+    fn ds4_index_peer_malloc_oom(cache: *const c_void) -> i32;
     fn ds4_index_peer_begin(
         cache: *mut c_void,
         id: u64,
@@ -130,8 +131,24 @@ impl Scan {
             if growth > 0 {
                 rt.moe_cache.reserve(peer, growth)?;
             }
-            let rc = unsafe { ds4_index_peer_begin(scan.raw(), id, keys, key_bytes, work, rows) };
-            Ok(rc)
+            // A refused stage or mirror cudaMalloc gets one evict-and-retry
+            // (src/scratch_recovery.rs) before the owner-only fallback.
+            let raw = scan.raw();
+            crate::scratch_recovery::grow_with_recovery(
+                "peer-index",
+                peer,
+                crate::scratch_recovery::margin(),
+                |oom| {
+                    let rc = unsafe { ds4_index_peer_begin(raw, id, keys, key_bytes, work, rows) };
+                    *oom = i32::from(rc == UNAVAILABLE && unsafe { ds4_index_peer_malloc_oom(raw) } != 0);
+                    rc
+                },
+                || match unsafe { ds4_index_peer_growth(raw, id, key_bytes, work, rows) } {
+                    usize::MAX => 0,
+                    bytes => bytes,
+                },
+                |target| rt.moe_cache.recover_scratch(peer, target, "peer-index"),
+            )
         })();
         scan.active = matches!(result, Ok(0));
         cuda_ok(

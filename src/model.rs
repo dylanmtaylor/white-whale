@@ -152,6 +152,26 @@ fn checkpoints(prompt: usize, chunk: usize) -> Vec<usize> {
     points
 }
 
+/// `DS4_PREFIX_PENDING_PIN`: the checkpoints of a finished prompt to pin,
+/// among those it passed (`passed` = `points[..next_point]`, ascending):
+/// `last_compute`, the last full-chunk checkpoint, which an agent's next,
+/// longer turn restores while its prompt ends in the same chunk (its own
+/// `checkpoints()` list contains it), and the final checkpoint, which only an
+/// identical re-send restores. `Compute` first; at the pin cap `Final` pins
+/// are dropped first.
+fn pin_targets(passed: &[usize], prompt: usize, chunk: usize) -> Vec<(usize, crate::prefix::PinKind)> {
+    use crate::prefix::PinKind;
+    let mut out = Vec::new();
+    let last_compute = prompt.saturating_sub(1) / chunk * chunk;
+    if last_compute > 0 && passed.contains(&last_compute) {
+        out.push((last_compute, PinKind::Compute));
+    }
+    if let Some(&last) = passed.last().filter(|&&last| last != last_compute) {
+        out.push((last, PinKind::Final));
+    }
+    out
+}
+
 // At most eight RAM checkpoints for an idle replay, even at the full window.
 fn idle_checkpoints(start: usize, last: usize) -> Vec<usize> {
     if start >= last {
@@ -642,6 +662,10 @@ pub struct Model {
     arrivals: u64,
     /// `DS4_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
     prompt_order: prompt_order::Scheduler,
+    /// `DS4_PREFIX_PENDING_PIN`: pin a finished prompt's last checkpoint in
+    /// the RAM prefix tier until no prompt is left prefilling (or a later
+    /// admission restores it).
+    pending_pin: bool,
     /// `DS4_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
     /// else 1 (today's path).
     prompt_lanes: usize,
@@ -719,12 +743,14 @@ impl Model {
         // `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED`: parsed once here (a
         // bad value fails the boot); unset prints and reports nothing.
         let order = prompt_order::configured()?;
-        if order.reported {
+        if order.reported || order.pending_pin {
             prompt_order::stats::enable();
             eprintln!(
-                "prompt order: {} (head-parallel prompt attention in steps that also decode: {})",
+                "prompt order: {} (head-parallel prompt attention in steps that also decode: {}; \
+                 pending prefix pins: {})",
                 order.order.label(),
-                if order.head_parallel_mixed { "on" } else { "off" }
+                if order.head_parallel_mixed { "on" } else { "off" },
+                if order.pending_pin { "on" } else { "off" }
             );
         }
         // `DS4_PROMPT_LANES`: parsed once here (a bad value fails the boot);
@@ -733,6 +759,7 @@ impl Model {
         if lanes.lanes == 2 {
             prompt_lanes::check_refusals()?;
         }
+        prompt_order::check_lanes(order.order, lanes.lanes)?;
         if lanes.reported {
             prompt_lanes::stats::enable(lanes.lanes);
         }
@@ -742,6 +769,7 @@ impl Model {
             homes_assigned: 0,
             arrivals: 0,
             prompt_order: prompt_order::Scheduler::new(order.order),
+            pending_pin: order.pending_pin,
             gpu_fault: None,
             idle_tool_prefill: None,
             idle_tool_limit: idle_tool_limit.min(max_ctx),
@@ -1437,15 +1465,23 @@ impl Model {
         let prompt_mask = if self.warming {
             None
         } else {
-            let prefilling: Vec<Option<u64>> = sessions
+            // `remaining` is read every step: a prompt's class under
+            // `arrival:short=T` follows its progress.
+            let prefilling: Vec<Option<prompt_order::Candidate>> = sessions
                 .iter()
-                .map(|s| (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(s.arrival))
+                .map(|s| {
+                    (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(prompt_order::Candidate {
+                        arrival: s.arrival,
+                        remaining: s.prompt_len - s.pos,
+                    })
+                })
                 .collect();
-            self.prompt_order.select_lanes(&prefilling, self.lanes_now())
+            self.prompt_order.select_lanes_candidates(&prefilling, self.lanes_now())
         };
         let decoders_active = self.rt.moe_cache.decoders_active();
-        let first_token_watch: Option<Vec<bool>> = (prompt_order::stats::enabled() && !self.warming)
-            .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
+        let first_token_watch: Option<Vec<bool>> =
+            ((prompt_order::stats::enabled() || self.pending_pin) && !self.warming)
+                .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
         // `DS4_PROMPT_LANES=2`: this step's prompt chunks run here, paired
         // where they can be (`prompt_lanes`); the loop below skips them.
         let mut lanes_ran = vec![false; sessions.len()];
@@ -1639,13 +1675,42 @@ impl Model {
         // Server-side first-token time: admission to the end of the step that
         // returns the token (the API streams it right after this returns).
         if let Some(was_prefill) = first_token_watch {
-            for ((session, was), result) in sessions.iter().zip(was_prefill).zip(&results) {
-                if was && !session.is_prefill() && matches!(result, Some(Ok(_))) {
-                    prompt_order::stats::first_token(session.started.elapsed());
+            let views: Vec<prompt_order::PinView> = sessions
+                .iter()
+                .zip(was_prefill)
+                .zip(&results)
+                .map(|((s, was_prefill), result)| prompt_order::PinView {
+                    was_prefill,
+                    is_prefill: s.is_prefill(),
+                    live_prefill: !s.is_suspended() && !s.finished && s.is_prefill(),
+                    ok: matches!(result, Some(Ok(_))),
+                })
+                .collect();
+            let (ended, burst_over) = prompt_order::pin_events(&views);
+            for index in ended {
+                if prompt_order::stats::enabled() {
+                    prompt_order::stats::first_token(sessions[index].started.elapsed());
                 }
+                if self.pending_pin {
+                    self.pin_finished_prompt(&*sessions[index]);
+                }
+            }
+            // The burst is over: plain LRU from here, pinned entries newest.
+            if self.pending_pin && burst_over {
+                self.prefix.release_pending();
             }
         }
         results.into_iter().map(Option::unwrap).collect()
+    }
+
+    /// `DS4_PREFIX_PENDING_PIN`: the session's prompt ended in this step; pin
+    /// its last full-chunk checkpoint and its final checkpoint (stored or
+    /// restored) in the RAM prefix tier (`pin_targets`).
+    fn pin_finished_prompt(&mut self, session: &Session) {
+        let prompt = &session.ids[..session.prompt_len];
+        for (point, kind) in pin_targets(&session.points[..session.next_point], prompt.len(), self.chunk) {
+            cached(self.prefix.pin_pending(prompt, point, prompt.len().min(128), kind), "pin");
+        }
     }
 
     /// Lanes for this step: 2 only when lane B was created at boot (tests may
@@ -2650,6 +2715,110 @@ mod tests {
         assert_eq!(last.tokens, [90, 91]);
         assert!(last.finished && last.eos);
         assert_eq!(stop.emitted, 4);
+    }
+
+    #[test]
+    fn pin_targets_take_last_compute_and_the_final_checkpoint() {
+        use crate::prefix::PinKind::{Compute, Final};
+        let points = checkpoints(404_000, 12288);
+        assert_eq!(&points[points.len() - 2..], [393_216, 403_968]);
+        assert_eq!(pin_targets(&points, 404_000, 12288), [(393_216, Compute), (403_968, Final)]);
+        // A prompt ending on a chunk + 1: last_compute is the final checkpoint.
+        let points = checkpoints(24_577, 12288);
+        assert_eq!(pin_targets(&points, 24_577, 12288), [(24_576, Compute)]);
+        // Restored past last_compute (not in the passed list): final only.
+        assert_eq!(pin_targets(&[403_968], 404_000, 12288), [(403_968, Final)]);
+        // A short prompt with no full chunk.
+        assert_eq!(pin_targets(&checkpoints(4793, 12288), 4793, 12288), [(4736, Final)]);
+        assert!(pin_targets(&[], 100, 12288).is_empty());
+    }
+
+    /// Review 2026-12-08: an agent's next turn (history + 1.8k-10k tokens)
+    /// restores at a point of its own `checkpoints()` list, which holds the
+    /// previous turn's `last_compute` while the prompt stays in the same
+    /// chunk, almost never its final checkpoint. Six sessions finish one after
+    /// another (arrival order) while two cold 404k prompts keep storing; the
+    /// RAM tier is scaled 1/1000 (6 GiB, 1790 B per token). With pins on
+    /// `last_compute` + final, every next turn whose list contains the old
+    /// `last_compute` restores it from a pinned RAM entry; pinning only the
+    /// final checkpoint (d35beef) loses most of them.
+    #[test]
+    fn pending_pins_serve_an_agents_growing_next_turn() -> Result<()> {
+        use crate::prefix::{PinKind, PrefixCache};
+        const CHUNK: usize = 12288;
+        let bytes = |pos: usize| pos * 1790 / 1000;
+        let ram = (6144usize << 20) / 1000;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut rand = |lo: usize, hi: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            lo + (state % (hi - lo + 1) as u64) as usize
+        };
+        let ids = |seed: usize, len: usize| -> Vec<u32> {
+            (0..len).map(|t| (t as u32).wrapping_mul(2_654_435_761) ^ (seed as u32).wrapping_mul(40_503)).collect()
+        };
+        let (mut same_chunk, mut turns) = (0, 0);
+        let (mut pinned_hits, mut final_only_hits) = (0, 0);
+        for round in 0..6 {
+            let sessions: Vec<(usize, usize)> =
+                (0..6).map(|_| (rand(120_000, 400_000), rand(1_800, 10_000))).collect();
+            for pin_compute in [true, false] {
+                let mut tier = PrefixCache::ram_only_for_tests(ram);
+                let store = |tier: &mut PrefixCache, prompt: &[u32]| -> Result<()> {
+                    for p in checkpoints(prompt.len(), CHUNK) {
+                        tier.insert_for_tests(prompt, p, bytes(p), 0)?;
+                    }
+                    Ok(())
+                };
+                for (i, &(history, _)) in sessions.iter().enumerate() {
+                    let prompt = ids(round * 10 + i, history);
+                    store(&mut tier, &prompt)?;
+                    let points = checkpoints(history, CHUNK);
+                    let targets = if pin_compute {
+                        pin_targets(&points, history, CHUNK)
+                    } else {
+                        vec![(*points.last().unwrap(), PinKind::Final)]
+                    };
+                    for (point, kind) in targets {
+                        tier.pin_pending(&prompt, point, 128, kind)?;
+                    }
+                }
+                // Two cold 404k prompts still prefilling (the burst goes on).
+                for cold in 0..2 {
+                    store(&mut tier, &ids(1000 + round * 10 + cold, 404_000))?;
+                }
+                for (i, &(history, growth)) in sessions.iter().enumerate() {
+                    let mut next = ids(round * 10 + i, history);
+                    next.extend((0..growth as u32).map(|t| t ^ 0x5a5a_0000));
+                    let points = checkpoints(next.len(), CHUNK);
+                    let old_compute = (history - 1) / CHUNK * CHUNK;
+                    let restored = tier.best_present(&next, &points, 128)?;
+                    let pins_before = tier.pending_pins().0;
+                    if restored > 0 {
+                        assert!(tier.consume_for_tests(&next, restored)?);
+                    }
+                    let hit_pin = tier.pending_pins().0 < pins_before;
+                    if pin_compute {
+                        turns += 1;
+                        if points.contains(&old_compute) {
+                            same_chunk += 1;
+                            assert_eq!(restored, old_compute, "round {round} session {i}: history {history} + {growth}");
+                            assert!(hit_pin, "round {round} session {i}: the restore did not hit a pinned entry");
+                            pinned_hits += 1;
+                        }
+                    } else if points.contains(&old_compute) && restored == old_compute {
+                        final_only_hits += 1;
+                    }
+                }
+            }
+        }
+        // ~57 % of growing turns stay in their chunk (review sample: 2,000 turns).
+        assert!(same_chunk * 4 >= turns && same_chunk < turns, "{same_chunk} of {turns}");
+        assert_eq!(pinned_hits, same_chunk);
+        assert!(final_only_hits * 2 < pinned_hits, "final-only pins: {final_only_hits} of {pinned_hits}");
+        eprintln!("growing turns: {turns}, same chunk {same_chunk}, pinned RAM hits {pinned_hits}, final-only pins {final_only_hits}");
+        Ok(())
     }
 
     #[test]

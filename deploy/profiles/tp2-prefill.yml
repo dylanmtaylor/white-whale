@@ -180,6 +180,9 @@ services:
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
       DS4_CUBLAS_WORKSPACE_MIB: "${DS4_CUBLAS_WORKSPACE_MIB:-32}"
+      # r81 (2026-12-08, image tp2-r81-20261208, no env change): dense prefill scratch regrows get one evict-and-retry
+      # (counted in /metrics scratch_recoveries, logged as `scratch recovery: <family> ...`) and every error response
+      # logs one `request error id=.. phase=.. class=..` line (/metrics request_errors). Cold C/X/C flat, hashes identical.
       # r79 (2026-12-08, image tp2-r79-20261208): attention core v3 only for grouped launches of >= 16 rows (v2 below), so
       # C1 (~10 rows) keeps v2 and C6 (~36 rows) gets v3; bit-identical either way. Warm bracket C/X1/X2/C: C1 18.69 /
       # 18.66 / 18.74 / 18.75 ms, C6 forward 37.71 / 37.28 / 37.48 / 37.69, 25k 738.6 / 747.1 / 745.2 / 737.7; v3 launches

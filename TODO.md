@@ -245,13 +245,29 @@ Ranked levers (expected seconds on the prime; measure each with `six_cold.py` / 
   identical, poison clean, but a short request behind a cold 196k prompt waits 12.6 s instead of 2.5 s. **Next:**
   `arrival:N` or a short-prompt bypass, gated on `r80-20261208/mixed_short.py` + the six-client prime together; keep
   early finishers' prefix checkpoints in the RAM tier (wave 1 after an arrival prime restored 3–4 of 6 from disk).
-- **New, from r80:** a prompt's first chunk after decode-phase VRAM pressure can fail with HTTP 500 `split project
-  layers.0.attn.wq_b.weight: allocated: out of memory` (no Xid; one control and one arrival arm, 2 of 8 needle
-  phases). The dense cuBLASLt prefill scratch regrow (`native/dense.cu` `Buffer::resize`, after the prompt-buffer
-  release) is a plain `cudaMalloc` without the evict-and-retry the MoE / TP-staging allocations have. Add that
-  recovery and log request errors server-side (today only the HTTP body has them).
+- ~~**New, from r80:** a prompt's first chunk after decode-phase VRAM pressure can fail with HTTP 500 `split project
+  layers.0.attn.wq_b.weight: allocated: out of memory`~~ **Closed in r81 (2026-12-08):** dense prefill scratch regrows
+  get one evict-and-retry and every error response logs a `request error` line (`/metrics request_errors`,
+  `scratch_recoveries`); production `tp2-r81-20261208`. The failure did not reproduce in 7 boots (52 cold 100k needles,
+  headroom 256 / 0, the r80 image, a 202 MiB VRAM hog), so the dense retry is verified on the CPU mock only; cold
+  C / X / C flat, hashes identical. [r81 report](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md)
 - Racecheck on the full model is not feasible on this host (> 20 min per arm, then 180–200 GB host RSS); a lane or
   kernel race check needs a model-free harness.
+
+**r81 (2026-12-08): arrival order v2 measured, not promoted** ([r81 report](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §5):
+`DS4_PROMPT_ORDER=arrival:short=16384` (+ pending pins) gives prime +0.7 %, mean first token −41 %, the starvation
+probe fixed (short TTFT 0.66–1.37 s vs rr 2.43–3.24), agents-probe median short TTFT −55 to −65 % and the cold 404k
+prompt −22 %; but (a) the first C6 wave after an arrival-ordered cold wave is −19 % (6 of 12 restores from disk; the
+`last_compute` pins displace the final checkpoints identical re-sends need; pins off: −9 %), and (b) an agent turn
+with more than 16,384 tokens left after its restore (a restored turn leaves up to 12,287 + its new tokens) is "long"
+and waits behind a cold prompt: 29 / 37 s vs rr ≤ 10 s. **Next (worth one short round before the vLLM comparison):**
+arrival v3 = a threshold that covers restored agent turns (`short=32768` or remaining against the previous turn) and
+a pin policy that keeps final checkpoints (or pins off); same bracket, agents probe seed 730011 as the tail gate.
+
+Prefill list status after r81: copy hiding (needs a cold-ring-aware schedule), lanes (stage 2 not planned), owner-work
+rebalance (−5 to −10 s), prompt indexer kernels (−5 to −8 s), async prefix stores (2.5 s), Engram `wkv` TP return
+(2.4 s) remain open; none of them is worth a round before the final vLLM comparison (native already wins the cold
+prime wall, 204 s vs 238–452 s).
 
 ~~Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact.~~ **Closed in r79 (2026-12-08): 32 MiB is
 production**, so the outputs are r68c's again. Cold bracket 8 / 32 / 8 (`abxn`): all hashes identical, 100k needle =

@@ -1,6 +1,9 @@
 //! Output-row tensor parallelism. Each direction owns independent, growing
 //! staging buffers; DEFAULT streams own the input and joined output lifetimes.
-use super::{checked, ds_alloc_f32, finish_transient_allocation, ds_dense_growth, ds_free, ds_set_device, ds_upload, Matrix};
+use super::{
+    checked, ds_alloc_f32, ds_free, ds_set_device, ds_upload, finish_transient_allocation, prepare_dense_scratch, DenseShape,
+    Matrix,
+};
 use crate::moe::MoeCache;
 use anyhow::{bail, ensure, Context, Result};
 use std::{
@@ -9,6 +12,9 @@ use std::{
 };
 
 unsafe extern "C" {
+    /// Tokens per `ds_project` call of a `ds_tp_project_halves` call (the
+    /// `DS4_WOB_SLICES` slice length when it slices).
+    fn ds_tp_halves_rows(batch: i32, packed: i32) -> i32;
     fn ds_tp_new(owner: i32, peer: i32, out: *mut *mut c_void) -> i32;
     fn ds_tp_destroy(link: *mut c_void);
     fn ds_tp_project(
@@ -386,8 +392,9 @@ impl Drop for Link {
 
 pub(super) struct ParallelDense([Link; 2]);
 impl ParallelDense {
-    /// Grow the link's staging for one call and reserve the dense contexts'
-    /// growth (the same buffers and decisions for every projection kind).
+    /// Grow the link's staging for one call and prepare the dense contexts'
+    /// scratch (evict-and-retry, `prepare_dense_scratch`; the same buffers
+    /// and decisions for every projection kind).
     #[allow(clippy::too_many_arguments)]
     fn stage(
         link: &mut Link,
@@ -419,13 +426,10 @@ impl ParallelDense {
             (ptr::null_mut(), ptr::null_mut())
         };
         for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer_device)] {
-            let extra = unsafe {
-                ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, prefill.into())
+            let shape = DenseShape {
+                rows: rows / 2, cols, batch, groups: 1, mode: w.mode, full_rows: rows, prefill, lt_only: false,
             };
-            if extra > 0 {
-                checked(unsafe { ds_set_device(dev) })?;
-                cache.reserve(dev, extra)?;
-            }
+            prepare_dense_scratch(cache, ctx, dev, shape, "tp")?;
         }
         Ok(Staged { rows, cols, batch, packed, home_wire, peer_wire })
     }
@@ -699,13 +703,10 @@ impl ParallelDense {
             };
             let batch: i32 = batch.try_into()?;
             for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
-                let extra = unsafe {
-                    ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, prefill.into())
+                let shape = DenseShape {
+                    rows: rows / 2, cols, batch, groups: 1, mode: w.mode, full_rows: rows, prefill, lt_only: false,
                 };
-                if extra > 0 {
-                    checked(unsafe { ds_set_device(dev) })?;
-                    cache.reserve(dev, extra)?;
-                }
+                prepare_dense_scratch(cache, ctx, dev, shape, "tp")?;
             }
             cuda(unsafe {
                 ds_tp_project_split(
@@ -769,14 +770,14 @@ impl ParallelDense {
             link.peer_receive.grow(wire, cache)?;
             link.peer_result.grow(n_output.div_ceil(4), cache)?;
             let batch: i32 = batch.try_into()?;
+            // `DS4_WOB_SLICES`: each projection of a sliced call sees one slice.
+            let rows_per_call = unsafe { ds_tp_halves_rows(batch, w.round_output.into()) };
             for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
-                let extra = unsafe {
-                    ds_dense_growth(ctx, rows / 2, cols, batch, 1, w.mode, rows, prefill.into())
+                let shape = DenseShape {
+                    rows: rows / 2, cols, batch: rows_per_call, groups: 1, mode: w.mode, full_rows: rows, prefill,
+                    lt_only: false,
                 };
-                if extra > 0 {
-                    checked(unsafe { ds_set_device(dev) })?;
-                    cache.reserve(dev, extra)?;
-                }
+                prepare_dense_scratch(cache, ctx, dev, shape, "tp-halves")?;
             }
             cuda(unsafe {
                 ds_tp_project_halves(

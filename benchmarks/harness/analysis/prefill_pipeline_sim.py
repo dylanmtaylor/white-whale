@@ -24,6 +24,17 @@ link 1->0; plus each GPU's own PCIe link for exposed host copies):
                 the head-parallel penalty while finished sessions decode;
   fcfs-lanes2   arrival order with two sessions prefilling at once on lanes2.
 
+  prefill_pipeline_sim.py policies [--json out.json]
+  prefill_pipeline_sim.py fixture tests/prompt_order_fixture.json
+
+`policies` (no input file; the chunk-time table below is the r78 prime's per-position median) is a step-level model
+of `Model::step_batch` under the `DS4_PROMPT_ORDER` policies (rr, arrival, arrival:N, arrival:short=T[:burst=K]).
+`pick()` mirrors `prompt_order::Scheduler` line for line (the shared fixture `tests/prompt_order_fixture.json` is
+checked by both the Rust and the Python tests). Workloads: the six-client 404k prime, the r80 starvation probe
+(cold 196k at t = 0, cold 4.8k at t = 4 s), agents (one cold 404k while five agents send short turns on restored
+histories) and a stream of short prompts behind a cold 196k (the burst bound). See
+docs/prompt-order-v2-2026-12-08.md.
+
 Task dependencies inside a chunk come from the measured timeline: a task depends on the previous task of its own
 resource (stream order) and, when its resource sat idle before it (gap > GAP_MS), on the latest task of any other
 resource that ended before it started (what it was waiting for), with the measured latency kept. A single chunk
@@ -583,11 +594,379 @@ def simulate(path, out_json=None, quick=False):
         json.dump(results, open(out_json, "w"), indent=1)
 
 
+# ---------------------------------------------------------------------------------------------- policies
+# Step-level model of `Model::step_batch` under DS4_PROMPT_ORDER (CPU only, deterministic).
+
+CHUNK = 12288
+PREFIX_BLOCK = 64
+# r78 prime (DS4_PREFILL_TIMING, untraced): median full-chunk ms by start position.
+FULL_MS = {0: 938, 12288: 936, 24576: 874, 36864: 942, 49152: 900, 61440: 893, 73728: 909, 86016: 973, 98304: 930,
+           110592: 944, 122880: 953, 135168: 950, 147456: 959, 159744: 970, 172032: 976, 184320: 1052, 196608: 996,
+           208896: 1007, 221184: 1015, 233472: 1025, 245760: 1038, 258048: 1042, 270336: 1059, 282624: 1061,
+           294912: 1075, 307200: 1080, 319488: 1093, 331776: 1099, 344064: 1114, 356352: 1121, 368640: 1126,
+           380928: 1213}
+CHUNK_FIXED_MS = 70.0      # a 32-57-row tail chunk (r78 prime / r80 MR, MA)
+STORE_MS_PER_TOKEN = 150.0 / 403968   # prefix store before a checkpoint chunk (r78: 150 ms at 404k, linear)
+MIXED_CHUNK_MS = 20.0      # r80: +19.7 ms host time per full chunk in a step that also decodes (head-parallel on)
+RR_MIXED_FACTOR = 1.45     # r80 MR: rr turns head-parallel off in mixed steps (1.30-1.55 s against ~0.95 s)
+DECODE_BASE_MS, DECODE_PER_SESSION_MS = 14.3, 4.4   # C1 18.7 ms, C6 forward 40.7 ms per step
+TOKENS_PER_STEP = 2.5      # greedy agentic decode with DSpark (r79 C1: ~330 tok/s at 18.7 ms ~ 6; prompts vary)
+SHORT_DEFAULT, BURST_DEFAULT = 16384, 2
+
+
+def full_ms(pos):
+    keys = sorted(FULL_MS)
+    i = max(0, bisect.bisect_right(keys, pos) - 1)
+    return FULL_MS[keys[i]] if pos <= keys[-1] else FULL_MS[keys[-1]] * (1 + (pos - keys[-1]) / 2e6)
+
+
+def chunk_ms(pos, rows):
+    return CHUNK_FIXED_MS + rows / CHUNK * (full_ms(pos) - CHUNK_FIXED_MS)
+
+
+def checkpoints(prompt, chunk=CHUNK):
+    """`model.rs` `checkpoints()`."""
+    last_compute = (prompt - 1) // chunk * chunk
+    last_prefix = (prompt - 1) // PREFIX_BLOCK * PREFIX_BLOCK
+    last = min(last_compute, last_prefix)
+    points, boundary = [], chunk
+    while boundary < last:
+        if boundary >= 256 and boundary % PREFIX_BLOCK == 0:
+            points.append(boundary)
+        boundary *= 2
+    if last_compute > 0 and last_compute % PREFIX_BLOCK == 0 and (not points or points[-1] != last_compute):
+        points.append(last_compute)
+    if last_prefix > 0 and (not points or points[-1] != last_prefix):
+        points.append(last_prefix)
+    return sorted(set(points))
+
+
+def parse_order(text):
+    """`prompt_order::Order::parse`: ('rr',) or ('arrival', guard, short, burst)."""
+    text = (text or "").strip()
+    if text in ("", "rr"):
+        return ("rr",)
+    parts = text.split(":")
+    if parts[0] != "arrival":
+        raise ValueError(text)
+    guard = short = burst = None
+    for part in parts[1:]:
+        if part.isdigit() and guard is None and int(part) >= 1:
+            guard = int(part)
+        elif part == "short" and short is None:
+            short = SHORT_DEFAULT
+        elif part.startswith("short=") and short is None and part[6:].isdigit() and int(part[6:]) >= 1:
+            short = int(part[6:])
+        elif part.startswith("burst=") and burst is None and part[6:].isdigit() and int(part[6:]) >= 1:
+            burst = int(part[6:])
+        else:
+            raise ValueError(text)
+    if burst is not None and short is None:
+        raise ValueError(text)
+    if short is not None and burst is None:
+        burst = BURST_DEFAULT
+    return ("arrival", guard, short, burst)
+
+
+class Picker:
+    """`prompt_order::Scheduler::select_candidates` (one lane)."""
+
+    def __init__(self, order):
+        self.order = order
+        self.last = None
+        self.streak = 0
+        self.short_run = 0
+
+    def note(self, key):
+        if self.last == key:
+            self.streak += 1
+        else:
+            self.last, self.streak = key, 1
+
+    def pick(self, cands):
+        """cands: list of None or (arrival, remaining) per slot. Returns None (rr) or the picked slot (or -1).
+
+        `short`: the short candidate (remaining <= short) with the fewest remaining tokens (then the earliest
+        arrival) runs first. Burst bound: a short pick that passes over an earlier arrival counts; after `burst`
+        such picks in a row the next chunk follows the plain arrival rule over all candidates (the earliest arrival,
+        or the second-earliest when the `N` guard yields), which resets the count. So the oldest waiting prompt, long
+        or a long one whose tail has become short, runs at least one chunk in every `burst + 1`."""
+        if self.order[0] == "rr":
+            return None
+        _, guard, short, burst = self.order
+        if short is not None:
+            best = earliest = None
+            for slot, c in enumerate(cands):
+                if c is None:
+                    continue
+                if earliest is None or c[0] < earliest:
+                    earliest = c[0]
+                if c[1] <= short and (best is None or (c[1], c[0]) < (best[0], best[1])):
+                    best = (c[1], c[0], slot)
+            if best is not None:
+                if best[1] == earliest:
+                    self.short_run = 0
+                    self.note(best[1])
+                    return best[2]
+                if self.short_run < burst:
+                    self.short_run += 1
+                    self.note(best[1])
+                    return best[2]
+            self.short_run = 0
+        first = second = None
+        for slot, c in enumerate(cands):
+            if c is None:
+                continue
+            if first is None or c[0] < first[0]:
+                second, first = first, (c[0], slot)
+            elif second is None or c[0] < second[0]:
+                second = (c[0], slot)
+        if first is None:
+            return -1
+        pick = second if (second is not None and guard is not None and self.last == first[0]
+                          and self.streak >= guard) else first
+        self.note(pick[0])
+        return pick[1]
+
+
+def run_policy(order_text, requests, rr_mixed_factor=RR_MIXED_FACTOR, mixed_ms=MIXED_CHUNK_MS, events=None):
+    """requests: list of dicts {t (arrival s), prompt, restored, out (tokens), name}; `on_done(req, t)` may append
+    follow-up turns (returned by a callable in req['next'], optional). Returns per-request results."""
+    order = parse_order(order_text)
+    picker = Picker(order)
+    pending = sorted(requests, key=lambda r: r["t"])
+    for i, r in enumerate(pending):
+        r.setdefault("seq", i)
+    live, done, t, key = [], [], 0.0, 0
+    while pending or live:
+        while pending and pending[0]["t"] <= t + 1e-12:
+            r = pending.pop(0)
+            pts = checkpoints(r["prompt"])
+            live.append(dict(req=r, key=key, pos=r.get("restored", 0), points=pts,
+                             nxt=bisect.bisect_right(pts, r.get("restored", 0)),
+                             steps=max(1, -(-r["out"] // TOKENS_PER_STEP) if r["out"] else 0), first=None))
+            key += 1
+        prefilling = [s for s in live if s["pos"] < s["req"]["prompt"]]
+        decoding = [s for s in live if s["pos"] >= s["req"]["prompt"]]
+        if not prefilling and not decoding:
+            t = pending[0]["t"]
+            continue
+        cands = [(s["key"], s["req"]["prompt"] - s["pos"]) if s in prefilling else None for s in live]
+        picked = picker.pick(cands)
+        run = prefilling if picked is None else ([live[picked]] if picked >= 0 else [])
+        step = 0.0
+        for s in run:
+            pos, prompt = s["pos"], s["req"]["prompt"]
+            point = s["points"][s["nxt"]] if s["nxt"] < len(s["points"]) else None
+            if point == pos:
+                step += pos * STORE_MS_PER_TOKEN
+                if events is not None:
+                    events.append(("store", s["key"], pos))
+                s["nxt"] += 1
+                point = s["points"][s["nxt"]] if s["nxt"] < len(s["points"]) else None
+            rows = min(CHUNK, prompt - pos)
+            if point is not None and point > pos:
+                rows = min(rows, point - pos)
+            ms = chunk_ms(pos, rows)
+            if decoding:
+                ms = ms * rr_mixed_factor if picked is None else ms + mixed_ms
+            step += ms
+            s["pos"] += rows
+        if decoding:
+            step += DECODE_BASE_MS + DECODE_PER_SESSION_MS * len(decoding)
+        t += step / 1e3
+        for s in decoding:
+            s["steps"] -= 1
+        for s in run:
+            if s["pos"] >= s["req"]["prompt"]:
+                s["first"] = t
+                if events is not None:
+                    stored = [p for p in s["points"] if p <= s["pos"]]
+                    events.append(("prompt_end", s["key"], stored[-1] if stored else None))
+        if events is not None and not any(s["pos"] < s["req"]["prompt"] for s in live):
+            events.append(("burst_end", None, None))
+        finished = [s for s in live if s["pos"] >= s["req"]["prompt"] and s["steps"] <= 0 and s["first"] is not None
+                    and s not in run]
+        for s in finished:
+            live.remove(s)
+            r = s["req"]
+            done.append(dict(name=r.get("name", ""), kind=r.get("kind", ""), arrive=r["t"],
+                             ttft=s["first"] - r["t"], first=s["first"], end=t, prompt=r["prompt"],
+                             remaining=r["prompt"] - r.get("restored", 0)))
+            nxt = r.get("next")
+            if nxt:
+                follow = nxt(r, t)
+                if follow:
+                    bisect.insort(pending, follow, key=lambda q: (q["t"], q["seq"]))
+    return done
+
+
+def wl_prime(out=128):
+    return [dict(t=0.0, prompt=404000, out=out, name=f"p{i}", kind="long", seq=i) for i in range(6)]
+
+
+def wl_probe():
+    return [dict(t=0.0, prompt=195743, out=16, name="long", kind="long", seq=0),
+            dict(t=4.0, prompt=4793, out=16, name="short", kind="short", seq=1)]
+
+
+def wl_agents(horizon_s=420.0, seed=7):
+    """One agent cold-starts a 404k history at t = 0; five agents run turns on restored histories (120k-380k, the
+    new suffix 1.5k-9k tokens, 300-900 output tokens, 2-8 s of tool time between turns) until `horizon_s`."""
+    import random
+    rng = random.Random(seed)
+    reqs = [dict(t=0.0, prompt=404000, out=256, name="cold", kind="long", seq=0)]
+    seq = [1]
+
+    def turn(agent, t, history):
+        suffix = rng.randint(1500, 9000)
+        r = dict(t=t, prompt=history + suffix, restored=history // PREFIX_BLOCK * PREFIX_BLOCK,
+                 out=rng.randint(300, 900), name=f"a{agent}", kind="short", seq=seq[0], agent=agent)
+        seq[0] += 1
+
+        def follow(req, end):
+            nt = end + rng.uniform(2.0, 8.0)
+            return turn(agent, nt, req["prompt"] + req["out"]) if nt < horizon_s else None
+        r["next"] = follow
+        return r
+    for a in range(5):
+        reqs.append(turn(a, rng.uniform(0.0, 6.0), rng.randint(120_000, 380_000)))
+    return reqs
+
+
+def wl_stream(period_s=0.6, count=60):
+    """A cold 196k prompt at t = 0 and a cold 4.8k prompt every `period_s` (a burst of short work)."""
+    reqs = [dict(t=0.0, prompt=195743, out=16, name="long", kind="long", seq=0)]
+    for i in range(count):
+        reqs.append(dict(t=1.0 + i * period_s, prompt=4793, out=16, name=f"s{i}", kind="short", seq=i + 1))
+    return reqs
+
+
+def snapshot_bytes(pos):
+    """`attention_snapshot.rs` `payload_size` (+ the DSpark sidecar, 3 stages x 128 rows x 512 x 2 B)."""
+    window = 16 + 40 * min(pos, 127) * 512 * 2
+    sources = sum((pos // r) * (584 + 132) + 2 * (pos % r) * 512 * 4 for r in (2, 2, 2, 1))
+    return window + sources + 16 + 3 * 128 * 512 * 2
+
+
+def ram_tier(events, ram_mib=6144, pin=False, pin_share=0.75):
+    """Replay store events through the RAM prefix tier (`PrefixCache::remember`: FIFO-LRU by insertion) with or
+    without pending pins (pin the final checkpoint at prompt end, released at the burst end or when the pinned
+    bytes would exceed `pin_share` of the tier). Returns the sessions whose final checkpoint is in RAM afterwards."""
+    limit = ram_mib << 20
+    ram, pins, finals = [], [], {}
+    used = lambda: sum(b for _, b in ram)
+
+    def remember(key, size):
+        if size > limit:
+            return
+        while used() + size > limit:
+            victim = next((i for i, (k, _) in enumerate(ram) if k not in pins), None)
+            if victim is None:
+                return
+            ram.pop(victim)
+        ram.append((key, size))
+    for kind, sess, pos in events:
+        if kind == "store":
+            remember((sess, pos), snapshot_bytes(pos))
+        elif kind == "prompt_end" and pos is not None:
+            finals[sess] = (sess, pos)
+            if pin and any(k == (sess, pos) for k, _ in ram):
+                size = snapshot_bytes(pos)
+                while pins and sum(snapshot_bytes(k[1]) for k in pins) + size > pin_share * limit:
+                    pins.pop(0)
+                pins.append((sess, pos))
+        elif kind == "burst_end" and pins:
+            for key in pins:
+                i = next(i for i, (k, _) in enumerate(ram) if k == key)
+                ram.append(ram.pop(i))
+            pins.clear()
+    keys = {k for k, _ in ram}
+    return sorted(s for s, key in finals.items() if key in keys)
+
+
+POLICIES = ["rr", "arrival", "arrival:4", "arrival:short=16384:burst=1", "arrival:short=16384",
+            "arrival:short=16384:burst=4", "arrival:short=16384:burst=1000000", "arrival:4:short=16384"]
+
+
+def summarize(done):
+    mean = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+    short = [d["ttft"] for d in done if d["kind"] == "short"]
+    long_ = [d for d in done if d["kind"] == "long"]
+    return dict(n_short=len(short), short_ttft_mean_s=mean(short),
+                short_ttft_max_s=round(max(short), 2) if short else None,
+                long_ttft_s=[round(d["ttft"], 1) for d in sorted(long_, key=lambda d: d["first"])],
+                long_ttft_mean_s=mean([d["ttft"] for d in long_]),
+                wall_s=round(max(d["first"] for d in done), 1))
+
+
+def policies(out_json=None, quiet=False):
+    results = {}
+    for wl_name, make in (("prime6", wl_prime), ("probe", wl_probe), ("agents", wl_agents), ("stream", wl_stream)):
+        results[wl_name] = {}
+        if not quiet:
+            print(f"\n{wl_name}:")
+        for pol in POLICIES:
+            r = summarize(run_policy(pol, make()))
+            results[wl_name][pol] = r
+            if not quiet:
+                lt = r["long_ttft_s"]
+                print(f"  {pol:34s} short TTFT mean {r['short_ttft_mean_s']!s:>6} max {r['short_ttft_max_s']!s:>6} "
+                      f"(n={r['n_short']:3d})  long TTFT mean {r['long_ttft_mean_s']!s:>7} "
+                      f"[{' '.join(f'{x:.1f}' for x in lt[:6])}]  wall {r['wall_s']}")
+    results["ram_tier_prime6"] = {}
+    if not quiet:
+        print("\nRAM prefix tier (6 GiB) after the six-client 404k cold wave: sessions whose final checkpoint is in RAM")
+    for pol in ("rr", "arrival", "arrival:short=16384"):
+        events = []
+        run_policy(pol, wl_prime(), events=events)
+        for pin in (False, True):
+            kept = ram_tier(events, pin=pin)
+            results["ram_tier_prime6"][f"{pol}{' +pin' if pin else ''}"] = kept
+            if not quiet:
+                print(f"  {pol:22s} {'pins' if pin else 'no pins':8s} {len(kept)}/6 {kept}")
+    if out_json:
+        json.dump(results, open(out_json, "w"), indent=1)
+    return results
+
+
+FIXTURE_ORDERS = ["rr", "arrival", "arrival:2", "arrival:short=16384", "arrival:short=16384:burst=1",
+                  "arrival:3:short=8192:burst=3", "arrival:short=16384:burst=1000000"]
+
+
+def fixture():
+    """Pick sequences for `tests/prompt_order_fixture.json`: every `Picker.pick` of the probe, stream and agents
+    workloads (first 60 steps each) under each order. The Rust test replays them through `Scheduler`."""
+    cases = []
+    for order in FIXTURE_ORDERS:
+        for wl_name, make in (("probe", wl_probe), ("stream", wl_stream), ("agents", wl_agents)):
+            steps = []
+            orig = Picker.pick
+
+            def pick(self, cands, steps=steps, orig=orig):
+                r = orig(self, cands)
+                if len(steps) < 60:
+                    steps.append(dict(cands=[list(c) if c else None for c in cands], pick=r))
+                return r
+            Picker.pick = pick
+            try:
+                run_policy(order, make())
+            finally:
+                Picker.pick = orig
+            cases.append(dict(order=order, workload=wl_name, steps=steps))
+    return dict(note="generated by benchmarks/harness/analysis/prefill_pipeline_sim.py fixture; pick = slot, "
+                     "null = round robin (every prefilling session), -1 = none", cases=cases)
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if not a or a[0] not in ("extract", "simulate"):
+    if not a or a[0] not in ("extract", "simulate", "policies", "fixture"):
         sys.exit(__doc__)
-    if a[0] == "extract":
+    if a[0] == "fixture":
+        json.dump(fixture(), open(a[1], "w"), separators=(",", ":"))
+    elif a[0] == "policies":
+        policies(a[a.index("--json") + 1] if "--json" in a else None)
+    elif a[0] == "extract":
         extract(a[1], a[2], a[3:])
     else:
         simulate(a[1], a[a.index("--json") + 1] if "--json" in a else None, "--quick" in a)

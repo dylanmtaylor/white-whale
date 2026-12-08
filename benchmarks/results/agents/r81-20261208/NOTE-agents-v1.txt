@@ -1,0 +1,1 @@
+BC1M agents probe = agents_probe.py v1 (/tmp/r81/agents_probe_v1.py copy: 300 output tokens, start-time classification); later arms v2

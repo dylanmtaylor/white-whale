@@ -1,0 +1,1 @@
+{"error":{"message":"This model's maximum context length is 524288 tokens (DeepSeek V4.1 Flash). The prompt contains 31 tokens and max_tokens requests 100000000 output tokens. At most 524257 output tokens fit with this prompt.","type":"invalid_request_error","param":"max_tokens","code":"context_length_exceeded"}}

@@ -52,7 +52,11 @@ struct Buffer {
     if (ptr)
       cudaFree(ptr);
   }
-  int resize(size_t bytes) {
+  // `malloc_oom` (optional): set to 1 when the cudaMalloc itself was refused
+  // (cudaErrorMemoryAllocation). The old allocation is already freed then
+  // (ptr null, cap 0) and nothing was submitted, so the caller may release
+  // memory and call again (ds_dense_prepare, docs/prefill-scratch-recovery).
+  int resize(size_t bytes, int *malloc_oom = nullptr) {
     if (cap >= bytes)
       return 0;
     if (ptr) {
@@ -65,6 +69,10 @@ struct Buffer {
     auto allocated = cudaMalloc(&ptr, bytes);
     if (allocated == cudaErrorMemoryAllocation && cudaPeekAtLastError() == allocated)
       cudaGetLastError();
+    if (allocated != cudaSuccess) {
+      ptr = nullptr;
+      if (malloc_oom && allocated == cudaErrorMemoryAllocation) *malloc_oom = 1;
+    }
     CUDA(allocated);
     cap = bytes;
     return 0;
@@ -946,25 +954,73 @@ static int projection_mode(Context *c, int mode, int batch, int prefill) {
     return mode == 5 ? 0 : 1;
   return mode;
 }
-// Scratch buffers release their old allocation before growing. Reserve the
-// net increase on this device while packed expert slots can still be evicted.
-extern "C" size_t ds_dense_growth(Context *c, int rows, int cols, int batch,
-                                  int groups, int mode, int full_rows, int prefill) {
+// The grow-only scratch a `ds_project` / `ds_project_groups` call of this
+// shape uses on this context (mirrors their resize calls): the cuBLASLt
+// prompt workspace on the wide MXFP8 prompt path, else the BF16 input copy
+// and the split-K partials. `lt_only`: a `ds_project_groups` call, which runs
+// only on the wide path (anything else returns -2 and grows nothing).
+namespace {
+struct DenseNeed {
+  size_t lt = 0, input = 0, parts = 0;
+};
+DenseNeed dense_need(Context *c, int rows, int cols, int batch, int groups,
+                     int mode, int full_rows, int prefill, int lt_only) {
+  DenseNeed need;
   mode = projection_mode(c, mode, batch, prefill);
+  if (c->wide_mx && mode == 4 && prefill && batch > 128) {
+    prefill_dense::Workspace work(rows / groups, cols, batch);
+    need.lt = work.bytes;
+    return need;
+  }
+  if (lt_only || mode == 3) return need;
   const bool stable = mode == 5 || mode == 6;
   const bool packed = mode == 4 || mode == 7;
-  size_t input = mode != 0 && mode != 3 && !stable
-                     ? size_t(batch) * groups * cols * sizeof(__nv_bfloat16)
-                     : 0;
-  int splits = stable ? (cols + 1023) / 1024
-                      : (packed ? mx_splits(full_rows, cols) : 0);
-  size_t parts = size_t(batch) * rows * splits * sizeof(float);
-  if (c->wide_mx && mode == 4 && prefill && batch > 128) {
-    prefill_dense::Workspace work(rows / groups,cols,batch);
-    return work.bytes > c->lt.scratch.cap ? work.bytes - c->lt.scratch.cap : 0;
+  // `ds_project`'s fused MXFP8 launch (`DS4_FUSED_GEMV=1`) reads FP32 input.
+  const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;
+  const bool fused = fused_gemv_on() && packed && !quant_input && cols % 16 == 0;
+  if (mode != 0 && !stable && !fused)
+    need.input = size_t(batch) * groups * cols * sizeof(__nv_bfloat16);
+  const int splits = stable ? (cols + 1023) / 1024 : (packed ? mx_splits(full_rows, cols) : 0);
+  need.parts = size_t(batch) * rows * splits * sizeof(float);
+  return need;
+}
+size_t net(size_t want, const Buffer &b) { return want > b.cap ? want - b.cap : 0; }
+} // namespace
+// Scratch buffers release their old allocation before growing. Reserve the
+// net increase on this device while packed expert slots can still be evicted.
+extern "C" size_t ds_dense_need_growth(Context *c, int rows, int cols, int batch, int groups,
+                                       int mode, int full_rows, int prefill, int lt_only) {
+  const DenseNeed need = dense_need(c, rows, cols, batch, groups, mode, full_rows, prefill, lt_only);
+  return net(need.lt, c->lt.scratch) + net(need.input, c->short_input) + net(need.parts, c->partial);
+}
+extern "C" size_t ds_dense_growth(Context *c, int rows, int cols, int batch,
+                                  int groups, int mode, int full_rows, int prefill) {
+  return ds_dense_need_growth(c, rows, cols, batch, groups, mode, full_rows, prefill, 0);
+}
+// Grow this context's scratch to what the coming projection of this shape
+// uses, before it is enqueued, so a refused cudaMalloc can be recovered
+// (evict expert slots, call again) without replaying any submitted work:
+// the projection then finds its buffers large enough and allocates nothing.
+// Returns 0, or -1 with the error text set; `*malloc_oom` = 1 only when a
+// cudaMalloc was refused (that buffer is then empty, the others keep their
+// size). A regrown cuBLASLt workspace drops the quantized-input reuse (a new
+// allocation can land at the old address).
+extern "C" int ds_dense_prepare(Context *c, int rows, int cols, int batch, int groups, int mode,
+                                int full_rows, int prefill, int lt_only, int *malloc_oom) {
+  *malloc_oom = 0;
+  LANE_CHECK(c);
+  const DenseNeed need = dense_need(c, rows, cols, batch, groups, mode, full_rows, prefill, lt_only);
+  if (!net(need.lt, c->lt.scratch) && !net(need.input, c->short_input) && !net(need.parts, c->partial))
+    return 0;
+  CUDA(cudaSetDevice(c->device));
+  if (need.lt > c->lt.scratch.cap) {
+    c->lt.last_valid = false;
+    c->lt.last_scratch = nullptr;
+    if (c->lt.scratch.resize(need.lt, malloc_oom)) return -1;
   }
-  return (input > c->short_input.cap ? input - c->short_input.cap : 0) +
-         (parts > c->partial.cap ? parts - c->partial.cap : 0);
+  if (c->short_input.resize(need.input, malloc_oom)) return -1;
+  if (c->partial.resize(need.parts, malloc_oom)) return -1;
+  return 0;
 }
 
 extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
@@ -1341,6 +1397,11 @@ extern "C" int ds_gemm(Context *c, const void *w, const float *x, float *y,
 }
 
 extern "C" void ds_dense_y_bf16_once(Context *c) { if (c) c->y_bf16 = true; }
+// Drop a pending `ds_dense_y_bf16_once` that no projection consumed (the
+// caller failed before the call, e.g. a dense scratch prepare that could not
+// be recovered): a stale flag would make the next wide prompt GEMM on this
+// context write BF16 into an FP32 output.
+extern "C" void ds_dense_y_bf16_clear(Context *c) { if (c) c->y_bf16 = false; }
 extern "C" void ds_dense_x_bf16_once(Context *c) { if (c) c->x_bf16 = true; }
 
 // Print the release trace on demand (tests, future signal handlers).
