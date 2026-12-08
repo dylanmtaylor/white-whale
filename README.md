@@ -4,13 +4,13 @@ A ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL
 
 ## Headline benchmarks
 
-**Production on 2026-12-07: `ds4-flash-rs:tp2-r73-20261207` with the r74 env (`DS4_DECODE_INDEX_MMA=3`, multi-row indexer scorer).** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r73-host-upload-argmax-20261207.md`, `benchmarks/reports/r74-trace-scorer-alloc-20261207.md`):
+**Production on 2026-12-07: `ds4-flash-rs:tp2-r76-20261207` with the r76 env (r75 kernel levers, confidence-gate policy `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`, 8 MiB tracked cuBLAS workspaces).** Long-context agentic decode against the local vLLM recipe (same scripts, same GPUs, two measured waves per fixture, greedy outputs bit-identical across every promoted change; `benchmarks/reports/r73-host-upload-argmax-20261207.md`, `benchmarks/reports/r74-trace-scorer-alloc-20261207.md`):
 
 | Fixture | Native engine | vLLM reference |
 |---|---:|---:|
-| C1, one 404k coding session | **285 tok/s** (22.2 ms per step, 6.35 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
-| C6, six 404k coding sessions | **~405–435 tok/s** (forward 51.7 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
-| C6, 25.6k coding edits | **~727 tok/s** | ~490–510 tok/s |
+| C1, one 404k coding session | **328 tok/s** (18.9 ms per step, 6.19 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
+| C6, six 404k coding sessions | **~495–530 tok/s** (forward 40.7 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
+| C6, 25.6k coding edits | **~730 tok/s** | ~490–510 tok/s |
 | Cold six-client 404k prime | 214–218 s | 190 s |
 
 C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, cached free-memory accounting, a copy stream for the attention uploads, hop fusion, and the round-75 bit-exact kernel set (load-hoisted residual prepare, weight-stationary router, register-only top-k, shared-memory attention core, batched radix indexer select, exact expert grids, fused q/kv prep, split argmax): P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
