@@ -347,16 +347,164 @@ score_mma_rows(const uint8_t *keys, const float *queries, const float *weights,
     }
 }
 
+// Quad-relay epilogue for the multi-row scorer (`DS4_INDEX_SCORE_EPILOGUE=2`,
+// internal score mode 6; `=3`, mode 7, is the variant without the column
+// permutation). Same scores as `score_mma_rows` above, bit for bit.
+//
+// Mode 5's epilogue gathers each key's 32 head dots into one lane with 64
+// shuffles per row and tile (two per head, half of them discarded) and leaves
+// lanes 16..31 idle in the FP32 chain. Here the dots stay where the MMA put
+// them, and the chain score = fmaf(max(0, dot_h * scale), w_h, score), h =
+// 0..31 from 0, travels instead: a relay inside each quad of lanes, which
+// holds every head of keys L / 4 (C elements 0, 1) and L / 4 + 8 (2, 3).
+//  * Permuted (mode 6): the B columns are permuted so that column n of head
+//    group g carries head 8 (n / 2) + 2 g + n % 2. Lane L then holds heads
+//    8 (L % 4) .. 8 (L % 4) + 7, its k-th in c[k / 2][k % 2] (+2). Four stages
+//    of eight heads, three hand-offs: 6 shuffles per tile and row.
+//  * In place (mode 7): mode 5's B layout, lane L holds heads 8 g + 2 (L % 4)
+//    + e, its k-th (by head) again in c[k / 2][k % 2] (+2). Sixteen stages of
+//    two heads, 15 hand-offs: 30 shuffles per tile and row.
+// The lane 4 k + 3 runs the last stage in both and commits the score.
+//
+// Exactness against mode 5, per (row, key, head): the same A registers and
+// the same B values (mode 6 moves a head to another column of the m16n8k16 B
+// tile), the same k = 0..7 MMA chain from zero, so the same FP32 dot; the same
+// scale, fmul, fmaxf and weight; the same fmaf chain over h = 0..31 in order
+// from 0. Shuffles move bits. Mode 6 assumes that an MMA output element does
+// not depend on its column position; mode 7 does not need that. The GPU
+// identity test checks both against mode 5.
+template<bool Permuted> struct QuadRelay {};
+
+template<bool Permuted>
+__global__ void __launch_bounds__(multirow_warps * 32, 1)
+score_mma_rows(QuadRelay<Permuted>, const uint8_t *keys, const float *queries, const float *weights,
+               const int *ids, int width, int rows, int per_cta, float *scores) {
+    extern __shared__ __align__(16) unsigned char multirow_smem[];
+    // Same size as mode 5's tile. A lane's four B words of MMA k steps 2 s and
+    // 2 s + 1 are adjacent, so one 16-byte load feeds two MMAs.
+    using QueryTile = uint4[ih / 8][idim / 32][32];
+    static_assert(sizeof(QueryTile) == ih * idim / 2 * sizeof(unsigned));
+    auto *q = reinterpret_cast<QueryTile *>(multirow_smem);
+    auto *weight = reinterpret_cast<float (*)[ih]>(multirow_smem + size_t(per_cta) * sizeof(QueryTile));
+    const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const int first_row = blockIdx.y * per_cta;
+    const int count = min(per_cta, rows - first_row);
+    if (count <= 0) return;
+    // Mode 5's B values. Head h goes to group g, column n (mode 5: h / 8,
+    // h % 8). Feature pair k feeds k step k / 8, register (k / 4) % 2 of lane
+    // 4 n + k % 4, as in mode 5.
+    for (int i = threadIdx.x; i < count * ih * idim / 2; i += blockDim.x) {
+        const int j = i / (ih * idim / 2), e = i % (ih * idim / 2);
+        const int h = e / (idim / 2), k = e % (idim / 2), step = k / 8;
+        const int g = Permuted ? (h % 8) / 2 : h / 8;
+        const int n = Permuted ? 2 * (h / 8) + h % 2 : h % 8;
+        const float2 pair = reinterpret_cast<const float2 *>(queries + size_t(first_row + j) * ih * idim)[e];
+        reinterpret_cast<unsigned *>(&q[j][g][step / 2][n * 4 + k % 4])[2 * (step % 2) + (k / 4) % 2] =
+            fast_bf_pair(pair.x, pair.y);
+    }
+    for (int i = threadIdx.x; i < count * ih; i += blockDim.x) {
+        const int j = i / ih, h = i % ih;
+        weight[j][h] = bf16(bf16(weights[(first_row + j) * ih + h]) / 64.f);
+    }
+    __syncthreads();
+
+    // Heads per stage; the lane's k-th head (ascending) and the lane that ran
+    // the previous stage.
+    constexpr int run = Permuted ? 8 : 2, stages = ih / run;
+    const int quad = lane % 4, pair = lane / 4;
+    auto head = [&](int k) { return Permuted ? 8 * quad + k : 8 * (k / 2) + 2 * quad + k % 2; };
+    const int tiles = (width + 15) / 16;
+    for (int tile = blockIdx.x * multirow_warps + warp; tile < tiles; tile += gridDim.x * multirow_warps) {
+        const int first = tile * 16;
+        const int slot = first + lane;
+        const int key = lane < 16 && slot < width ? slot : -1;
+        const int lo = __shfl_sync(0xffffffffu, key, lane / 4);
+        const int hi = __shfl_sync(0xffffffffu, key, lane / 4 + 8);
+        const auto *low = keys + size_t(max(0, lo)) * 132 + 2 * (lane % 4);
+        const auto *high = keys + size_t(max(0, hi)) * 132 + 2 * (lane % 4);
+        unsigned a[idim / 16][4];
+        #pragma unroll
+        for (int k = 0; k < idim / 16; ++k) {
+            a[k][0] = index_key_bits(*reinterpret_cast<const uint16_t *>(low + k * 16));
+            a[k][1] = index_key_bits(*reinterpret_cast<const uint16_t *>(high + k * 16));
+            a[k][2] = index_key_bits(*reinterpret_cast<const uint16_t *>(low + k * 16 + 8));
+            a[k][3] = index_key_bits(*reinterpret_cast<const uint16_t *>(high + k * 16 + 8));
+        }
+        const float scale = key >= 0 ? *reinterpret_cast<const float *>(keys + size_t(key) * 132 + idim) : 0.f;
+        // This lane's keys: `pair` (C elements 0, 1) and `pair + 8` (2, 3),
+        // with mode 5's scale (0 for a key past the end, never committed).
+        const float scale_lo = __shfl_sync(0xffffffffu, scale, pair);
+        const float scale_hi = __shfl_sync(0xffffffffu, scale, pair + 8);
+        const int slot_lo = first + pair, slot_hi = first + pair + 8;
+        for (int j = 0; j < count; ++j) {
+            const int row = first_row + j;
+            // Mode 5's MMA sequence: per group, k = 0..7 in order from zero.
+            float c[ih / 8][4] = {};
+            #pragma unroll
+            for (int s = 0; s < idim / 32; ++s) {
+                #pragma unroll
+                for (int g = 0; g < ih / 8; ++g) {
+                    const uint4 b = q[j][g][s][lane];
+                    fast_mma(a[2*s][0], a[2*s][1], a[2*s][2], a[2*s][3], b.x, b.y, c[g]);
+                    fast_mma(a[2*s+1][0], a[2*s+1][1], a[2*s+1][2], a[2*s+1][3], b.z, b.w, c[g]);
+                }
+            }
+            // The lane's k-th head is element k % 2 (key pair) or 2 + k % 2
+            // (key pair + 8) of group k / 2 in both layouts.
+            float x_lo[8], x_hi[8], w[8];
+            #pragma unroll
+            for (int k = 0; k < 8; ++k) {
+                x_lo[k] = fmaxf(0.f, c[k / 2][k % 2] * scale_lo);
+                x_hi[k] = fmaxf(0.f, c[k / 2][2 + k % 2] * scale_hi);
+                w[k] = weight[j][head(k)];
+            }
+            // Stage t runs on lane quad t % 4 over its heads (t / 4) run + i,
+            // i < run, i.e. heads t run .. t run + run - 1.
+            float score_lo = 0.f, score_hi = 0.f;
+            #pragma unroll
+            for (int t = 0; t < stages; ++t) {
+                const int from = (lane & ~3) | ((t + 3) % 4);
+                float s_lo = t ? __shfl_sync(0xffffffffu, score_lo, from) : 0.f;
+                float s_hi = t ? __shfl_sync(0xffffffffu, score_hi, from) : 0.f;
+                if (quad == t % 4) {
+                    #pragma unroll
+                    for (int i = 0; i < run; ++i) {
+                        s_lo = fmaf(x_lo[(t / 4) * run + i], w[(t / 4) * run + i], s_lo);
+                        s_hi = fmaf(x_hi[(t / 4) * run + i], w[(t / 4) * run + i], s_hi);
+                    }
+                    score_lo = s_lo;
+                    score_hi = s_hi;
+                }
+            }
+            static_assert((stages - 1) % 4 == 3);
+            if (quad == 3) {
+                if (slot_lo < width) {
+                    const int id = ids ? ids[size_t(row) * width + slot_lo] : slot_lo;
+                    scores[size_t(row) * width + slot_lo] = id < 0 ? -INFINITY : score_lo;
+                }
+                if (slot_hi < width) {
+                    const int id = ids ? ids[size_t(row) * width + slot_hi] : slot_hi;
+                    scores[size_t(row) * width + slot_hi] = id < 0 ? -INFINITY : score_hi;
+                }
+            }
+        }
+    }
+}
+
 #include "attention_mqa.cuh"
 #include "stream.cuh"
 
-constexpr int index_mode_multirow = 5;
+constexpr int index_mode_multirow = 5, index_mode_multirow_relay = 6, index_mode_multirow_inplace = 7;
 inline bool index_mode_fp8(int mode) { return mode == 3 || mode == 4; }
 
 // Row chunks per CTA and the resident CTA count. Long scans keep up to eight
 // rows per CTA; short ones split rows so that the grid still covers the GPU.
 struct MultirowShape { int per_cta, chunks, blocks; };
-inline cudaError_t multirow_shape(int width, int rows, MultirowShape &shape) {
+// `Kernel` is the score_mma_rows overload that will run (mode 5 or the
+// quad-relay epilogue of mode 6); each one gets its own shared-memory opt-in
+// and occupancy table.
+template<class Kernel>
+inline cudaError_t multirow_shape(Kernel kernel, int width, int rows, MultirowShape &shape) {
     int device = 0;
     auto rc = cudaGetDevice(&device);
     if (rc != cudaSuccess) return rc;
@@ -370,11 +518,11 @@ inline cudaError_t multirow_shape(int width, int rows, MultirowShape &shape) {
         if (!sms) {
             rc = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
             if (rc == cudaSuccess)
-                rc = cudaFuncSetAttribute(score_mma_rows, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                rc = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                           multirow_rows * multirow_row_bytes);
             for (int r = 1; rc == cudaSuccess && r <= multirow_rows; ++r) {
                 int blocks = 0;
-                rc = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, score_mma_rows,
+                rc = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, kernel,
                         multirow_warps * 32, size_t(r) * multirow_row_bytes);
                 resident[device][r].store(std::max(1, blocks), std::memory_order_relaxed);
             }
@@ -395,12 +543,28 @@ inline cudaError_t multirow_shape(int width, int rows, MultirowShape &shape) {
 
 cudaError_t launch_index_scores(int mode, const uint8_t *keys, const float *queries,
         const float *weights, const int *ids, int width, int rows, float *scores, IndexFp8Query *packed, bool dense_keys) {
-    if (mode == index_mode_multirow) {
+    if (mode == index_mode_multirow || mode == index_mode_multirow_relay || mode == index_mode_multirow_inplace) {
         // Only dense scans share keys between rows. Gathered candidate rows and
         // single rows use mode 2, which produces the same bits.
         if (dense_keys && rows >= 2 && width > 0) {
             MultirowShape shape;
-            auto rc = multirow_shape(width, rows, shape);
+            auto relay = [&](auto tag) {
+                using Relay = void (*)(decltype(tag), const uint8_t *, const float *, const float *,
+                                       const int *, int, int, int, float *);
+                const Relay kernel = score_mma_rows;
+                auto rc = multirow_shape(kernel, width, rows, shape);
+                if (rc != cudaSuccess) return rc;
+                kernel<<<dim3(shape.blocks, shape.chunks), multirow_warps * 32,
+                         size_t(shape.per_cta) * multirow_row_bytes, ds_stream()>>>(
+                    tag, keys, queries, weights, ids, width, rows, shape.per_cta, scores);
+                return cudaGetLastError();
+            };
+            if (mode == index_mode_multirow_relay) return relay(QuadRelay<true>{});
+            if (mode == index_mode_multirow_inplace) return relay(QuadRelay<false>{});
+            using Multirow = void (*)(const uint8_t *, const float *, const float *,
+                                      const int *, int, int, int, float *);
+            const Multirow multirow = score_mma_rows;
+            auto rc = multirow_shape(multirow, width, rows, shape);
             if (rc != cudaSuccess) return rc;
             score_mma_rows<<<dim3(shape.blocks, shape.chunks), multirow_warps * 32,
                              size_t(shape.per_cta) * multirow_row_bytes, ds_stream()>>>(

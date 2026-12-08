@@ -1039,7 +1039,7 @@ mod gpu_tests {
             row[INDEX_DIM..].copy_from_slice(&scale.to_le_bytes());
         }
         let keys = upload(dev, &data)?;
-        for mode in [2, 5] {
+        for mode in [2, 5, 6, 7] {
             for sessions in [1usize, 3, 6] {
                 let cases: Vec<Case> = (0..sessions).map(|s| case(s + 2 * sessions, &mut rng)).collect();
                 let inputs: Vec<(GpuBuffer, GpuBuffer, Option<GpuBuffer>)> = cases

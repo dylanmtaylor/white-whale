@@ -36,6 +36,12 @@ const INDEX_CALL_POSITIONS: usize = 2_097_152;
 /// Internal score mode of the multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`):
 /// mode 2's bits, with one key load shared by all rows of a dense scan.
 const INDEX_MODE_MULTIROW: i32 = 5;
+/// Mode 5 with the quad-relay epilogue (`DS4_INDEX_SCORE_EPILOGUE=2`): the
+/// same score bits with 6 instead of 64 shuffles per key tile and row.
+const INDEX_MODE_MULTIROW_RELAY: i32 = 6;
+/// The relay without mode 6's B column permutation (`DS4_INDEX_SCORE_EPILOGUE=3`,
+/// 30 shuffles): the fallback if mode 6's column assumption fails on a GPU.
+const INDEX_MODE_MULTIROW_INPLACE: i32 = 7;
 /// Shorter scans keep mode 2: they are cheap and fill the GPU with one block
 /// row per query row.
 const MULTIROW_MIN_WIDTH: usize = 16_384;
@@ -2152,6 +2158,31 @@ pub(crate) fn decode_index_mma() -> bool {
     decode_index_mma_level() != 0
 }
 
+/// `DS4_INDEX_SCORE_EPILOGUE`: 2 = the multi-row scorer (mode 5) runs the
+/// quad-relay epilogue (mode 6, same bits), 3 = the relay without the column
+/// permutation (mode 7, same bits); anything else keeps mode 5's.
+fn index_score_epilogue() -> u8 {
+    static VALUE: OnceLock<u8> = OnceLock::new();
+    *VALUE.get_or_init(|| parse_index_score_epilogue(std::env::var_os("DS4_INDEX_SCORE_EPILOGUE").as_deref()))
+}
+
+fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {
+    match value.and_then(|v| v.to_str()) {
+        Some("2") => 2,
+        Some("3") => 3,
+        _ => 1,
+    }
+}
+
+/// The multi-row scorer's epilogue: only mode 5 has a second one.
+fn with_score_epilogue(mode: i32, epilogue: u8) -> i32 {
+    match (mode, epilogue) {
+        (INDEX_MODE_MULTIROW, 2) => INDEX_MODE_MULTIROW_RELAY,
+        (INDEX_MODE_MULTIROW, 3) => INDEX_MODE_MULTIROW_INPLACE,
+        _ => mode,
+    }
+}
+
 /// Decode score mode for one call. The multi-row scorer needs a dense key
 /// stream shared by at least two rows (gathered candidate rows differ per
 /// row) within the per-call position cap; everything else runs mode 2.
@@ -2171,7 +2202,7 @@ fn decode_score_mode(level: u8, width: usize, rows: usize, filtered: bool) -> i3
 /// Context-parallel scans give every row its own key stream and use mode 2's
 /// kernel, which the multi-row mode reproduces bit for bit.
 fn cp_score_mode(mode: i32) -> i32 {
-    if mode == INDEX_MODE_MULTIROW { 2 } else { mode }
+    if matches!(mode, INDEX_MODE_MULTIROW | INDEX_MODE_MULTIROW_RELAY | INDEX_MODE_MULTIROW_INPLACE) { 2 } else { mode }
 }
 
 pub(crate) fn prefill_index_fp8() -> bool {
@@ -2206,7 +2237,7 @@ fn index_score_mode(target_prefill: bool, width: usize, rows: usize, filtered: b
         // `DS4_DECODE_INDEX_MMA=1`: decode scores keys with the same tensor-core
         // scorer as prompts (the scalar FP32 scorer grows with context length).
         // `=3` shares each key tile between a session's rows (same bits).
-        decode_score_mode(decode_index_mma_level(), width, rows, filtered)
+        with_score_epilogue(decode_score_mode(decode_index_mma_level(), width, rows, filtered), index_score_epilogue())
     } else {
         i32::from(
             *PACKED.get_or_init(|| std::env::var_os("DS4_PACKED_INDEX").is_none_or(|v| v != "0")),
@@ -6091,7 +6122,43 @@ mod tests {
         check_index_ranking(device, 2)?;
         check_index_ranking(device, 3)?;
         check_index_ranking(device, 4)?;
-        check_index_ranking(device, INDEX_MODE_MULTIROW)
+        check_index_ranking(device, INDEX_MODE_MULTIROW)?;
+        check_index_ranking(device, INDEX_MODE_MULTIROW_RELAY)?;
+        check_index_ranking(device, INDEX_MODE_MULTIROW_INPLACE)
+    }
+
+    #[test]
+    fn score_epilogue_flag_selects_the_relay_only_for_mode5() {
+        // Strict parse: "2" selects the quad relay, "3" its in-place variant.
+        for (value, epilogue) in [(None, 1), (Some("0"), 1), (Some("1"), 1), (Some("2"), 2), (Some(" 2"), 1), (Some("3"), 3), (Some("4"), 1)] {
+            assert_eq!(parse_index_score_epilogue(value.map(std::ffi::OsStr::new)), epilogue, "{value:?}");
+        }
+        let layer20 = 404_224;
+        // The relay replaces mode 5 exactly where level 3 picks mode 5.
+        for (width, rows, filtered) in [(layer20 / 2, 7, false), (layer20, 5, false), (layer20, 1, false), (TOP_BLOCKS * BLOCK, 8, true), (MULTIROW_MIN_WIDTH - 1, 8, false)] {
+            for level in [0, 1, 3] {
+                let mode = decode_score_mode(level, width, rows, filtered);
+                assert_eq!(with_score_epilogue(mode, 1), mode);
+                let expected = if mode == INDEX_MODE_MULTIROW { INDEX_MODE_MULTIROW_RELAY } else { mode };
+                assert_eq!(with_score_epilogue(mode, 2), expected, "{level} {width}x{rows} {filtered}");
+                let expected = if mode == INDEX_MODE_MULTIROW { INDEX_MODE_MULTIROW_INPLACE } else { mode };
+                assert_eq!(with_score_epilogue(mode, 3), expected, "{level} {width}x{rows} {filtered}");
+            }
+        }
+        assert_eq!(with_score_epilogue(decode_score_mode(3, layer20, 5, false), 2), INDEX_MODE_MULTIROW_RELAY);
+        // Prompt and scalar modes never change.
+        for mode in 0..=4 {
+            assert_eq!(with_score_epilogue(mode, 2), mode);
+            assert_eq!(with_score_epilogue(mode, 3), mode);
+        }
+        for relay in [INDEX_MODE_MULTIROW_RELAY, INDEX_MODE_MULTIROW_INPLACE] {
+            // Context-parallel scans keep mode 2's kernel under either epilogue.
+            assert_eq!(cp_score_mode(relay), 2);
+            assert!(cp_index::mode_supported(cp_score_mode(relay)));
+            // The FP8 batch exclusion does not catch it: the batched selection takes relay tiles.
+            let tile = IndexTile { t: 0, rows: 5, width: layer20, filtered: false, score_mode: relay };
+            assert!(index_batch::batchable(&[tile]));
+        }
     }
 
     #[test]
@@ -6234,6 +6301,127 @@ mod tests {
             }
         }
         eprintln!("multi-row scorer: {checked} scores identical to mode 2");
+        Ok(())
+    }
+
+    /// Modes 6 and 7 (quad-relay epilogues) write the same score bits as mode 5 (the
+    /// production `DS4_DECODE_INDEX_MMA=3` scorer) for every row, key and
+    /// masked tail: 25k, 202k and 404k keys, 1..9 rows, causal ids and none,
+    /// on every device in `DS4_TEST_DEVICES` (default `DS4_TEST_DEVICE`).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    fn cuda_index_score_epilogue_matches_mode3() -> Result<()> {
+        let devices: Vec<i32> = match std::env::var("DS4_TEST_DEVICES") {
+            Ok(list) => list.split(',').map(|d| d.trim().parse()).collect::<Result<_, _>>()?,
+            Err(_) => vec![std::env::var("DS4_TEST_DEVICE")?.parse()?],
+        };
+        let hash = |i: u64| {
+            let mut z = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let max_rows = 9;
+        let max_width = 404_224 + max_rows;
+        for &device in &devices {
+            let seed = 0x0e91_1000 + device as u64;
+            // Finite E4M3 keys (0x7f/0xff are NaN), positive scales 2^-12..2^3,
+            // half of them not powers of two. Every 61st key is all zero.
+            let mut keys = vec![0u8; max_width * INDEX_BYTES];
+            for (k, row) in keys.as_chunks_mut::<INDEX_BYTES>().0.iter_mut().enumerate() {
+                if k % 61 != 7 {
+                    for (j, b) in row[..INDEX_DIM].iter_mut().enumerate() {
+                        let v = hash((k * INDEX_DIM + j) as u64 ^ seed) as u8;
+                        *b = if v & 0x7f == 0x7f { v ^ 1 } else { v };
+                    }
+                }
+                let h = hash(!(k as u64) ^ seed);
+                let scale = 2f32.powi((h % 16) as i32 - 12) * if h & 16 != 0 { 1.0 + (h >> 40) as f32 / 16_777_216.0 } else { 1.0 };
+                row[INDEX_DIM..].copy_from_slice(&scale.to_le_bytes());
+            }
+            let keys = upload(device, &keys)?;
+            let q: Vec<f32> = (0..max_rows * INDEX_HEADS * INDEX_DIM)
+                .map(|i| {
+                    let h = hash(i as u64 ^ 0x5152 ^ seed);
+                    let mag = 2f32.powi((h % 9) as i32 - 6) * (1.0 + ((h >> 8) & 0xffff) as f32 / 65_536.0);
+                    if h & (1 << 40) != 0 { -mag } else { mag }
+                })
+                .collect();
+            // Signed weights, some zero, so the chain's cancellations depend on order.
+            let w: Vec<f32> = (0..max_rows * INDEX_HEADS)
+                .map(|i| {
+                    let h = hash(i as u64 ^ 0xa12 ^ seed);
+                    if h % 13 == 0 { 0.0 } else { ((h >> 40) as f32 / 16_777_216.0 - 0.5) * 96.0 }
+                })
+                .collect();
+            let q = upload(device, &q)?;
+            let w = upload(device, &w)?;
+            let ids = upload(device, &vec![0i32; max_rows * max_width])?;
+            let mut checked = 0usize;
+            let mut positive = 0usize;
+            for (ratio, context) in [(1, 25_000), (2, 50_000), (2, 404_224), (1, 404_224)] {
+                for rows in 1..=max_rows {
+                    let width = (context + rows) / ratio;
+                    let pos = context as i32;
+                    for masked in [true, false] {
+                        let run = |mode: i32, fill: u32| -> Result<Vec<f32>> {
+                            let out = upload(device, &vec![f32::from_bits(fill); rows * width])?;
+                            cuda_ok(
+                                unsafe {
+                                    ds4_attn_index_score_rows(
+                                        device,
+                                        keys.ptr.as_ptr(),
+                                        q.data(),
+                                        w.data(),
+                                        ids.data(),
+                                        width as i32,
+                                        if masked { pos } else { -1 },
+                                        ratio as i32,
+                                        rows as i32,
+                                        out.data(),
+                                        mode,
+                                    )
+                                },
+                                "index score epilogue",
+                            )?;
+                            let mut host = vec![0f32; rows * width];
+                            read(&out, &mut host)?;
+                            Ok(host)
+                        };
+                        // Distinct NaN fills expose any score a kernel leaves unwritten.
+                        let want = run(INDEX_MODE_MULTIROW, 0x7fc0_0001)?;
+                        let relay = run(INDEX_MODE_MULTIROW_RELAY, 0x7fc0_0002)?;
+                        let inplace = run(INDEX_MODE_MULTIROW_INPLACE, 0x7fc0_0003)?;
+                        let mut masked_count = 0;
+                        for i in 0..rows * width {
+                            for (mode, got) in [(INDEX_MODE_MULTIROW_RELAY, &relay), (INDEX_MODE_MULTIROW_INPLACE, &inplace)] {
+                                assert_eq!(
+                                    got[i].to_bits(),
+                                    want[i].to_bits(),
+                                    "mode {mode} device {device} ratio {ratio} width {width} rows {rows} masked {masked}: row {} key {}: {} vs {}",
+                                    i / width,
+                                    i % width,
+                                    got[i],
+                                    want[i]
+                                );
+                            }
+                            masked_count += usize::from(want[i] == f32::NEG_INFINITY);
+                            positive += usize::from(want[i] > 0.0);
+                        }
+                        let expected_masked: usize = if masked {
+                            (0..rows).map(|j| width - (context + j + 1) / ratio).sum()
+                        } else {
+                            0
+                        };
+                        assert_eq!(masked_count, expected_masked, "masked tail {width}x{rows}");
+                        checked += rows * width;
+                    }
+                }
+            }
+            // The fixture must exercise real (non-zero, non-masked) scores.
+            assert!(positive > checked / 8, "device {device}: {positive} positive of {checked}");
+            eprintln!("device {device}: {checked} scores of modes 6 and 7 identical to mode 5 ({positive} positive)");
+        }
         Ok(())
     }
 
