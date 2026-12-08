@@ -445,6 +445,16 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     runtime: &tokio::runtime::Handle,
     flags: &crate::runtime_flags::Store,
 ) {
+    // Answer queued and later flag requests once nothing adopts them any
+    // more: on every exit, including a panic inside an engine call (the
+    // handler would otherwise wait for an adoption that never comes).
+    struct CloseOnExit<'a>(&'a crate::runtime_flags::Store);
+    impl Drop for CloseOnExit<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+    let _close = CloseOnExit(flags);
     let mut slots: Vec<Option<Box<Active<'_, E::Session>>>> =
         (0..limits.resident).map(|_| None).collect();
     let mut waiting = VecDeque::new();
@@ -668,8 +678,6 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             }
         }
     }
-    // Answer queued and later flag requests: nothing adopts them any more.
-    flags.close();
 }
 
 #[cfg(test)]

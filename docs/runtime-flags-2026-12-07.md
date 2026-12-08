@@ -136,7 +136,7 @@ The task asked for a snapshot taken once at step start and read consistently wit
 | `src/runtime_flags.rs` (new) | `Override`, `Flag`/`Target`, `Store` (parse/validate, submit, service, reset, close, snapshot), the registry `FLAGS` (25 entries), the graph guard and arena audit hooks |
 | `src/runtime_flags/tests.rs` (new) | 18 unit tests (§8) |
 | `src/api.rs` | Routes `GET/POST /admin/flags`, `POST /admin/flags/reset` inside the authenticated router; `flags_post` / `flags_adopt`; `/metrics` `runtime_flags_generation`, `runtime_flags`, `step_timing`; `serve` records the boot values first; 3 tests; `TestEngine::step_hook` |
-| `src/api/scheduler.rs` | `schedule` → `schedule_with_flags(.., &Store)`; `flags.service(busy)` at the loop top; the idle waits also select on `flags.woken()`; `flags.close()` on exit |
+| `src/api/scheduler.rs` | `schedule` → `schedule_with_flags(.., &Store)`; `flags.service(busy)` at the loop top; the idle waits also select on `flags.woken()`; `flags.close()` on every exit, including a panic (drop guard) |
 | `native/attention.cu` | `fast_attn_v2_forced` / `fast_attn_v3_forced`, `ds_set_flag_fast_attn_v2/_v3`, `fast_version()` keeps its static on the default path; host probe `ds4_attn_fast_version_now` |
 | `native/residual.cu` | `hc_v2_forced`, `ds_set_flag_expand_prepare_v2`; `#include <atomic>` |
 | `src/attention.rs`, `src/attention_index_batch.rs`, `src/moe.rs`, `src/split_argmax.rs`, `src/model.rs` | Override check in front of the boot read of each reader. Parsers made `pub(crate)`. `split_argmax::Mode::code`/`from_code`. `model.rs` `step_timing`: generation-tagged windows and cumulative `Stats` |
@@ -172,6 +172,7 @@ Real registry:
 - `runtime_flags_never_change_inside_a_step`
 - `idle_scheduler_adopts_flag_changes_and_busy_one_refuses_idle_only_flags`: an idle scheduler wakes and adopts (200 body checked); a boot-only name and invalid JSON give 400; after worker exit the answer is 503; while busy, the idle-only request gets 409 with nothing applied, and an ordinary request is applied.
 - `metrics_carry_the_runtime_flag_generation_and_block`
+- `a_panicking_worker_answers_queued_flag_requests`: a panic inside an engine call still answers the queued request and later ones with 503 (the scheduler closes the store from a drop guard on every exit; review fix).
 
 Results (CPU):
 - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: **336 + 10 passed, 0 failed** (96 + 1 ignored). `candidate/r77` gives 315 + 10, so this adds 21 tests. The suite was repeated 8 times with no flake.
@@ -195,7 +196,7 @@ Results (CPU):
 - [x] Changes refused under `DS4_DECODE_GRAPH` / `DS4_MOE_CUDA_GRAPH=1`; arena v2 audit re-checked on the merged view.
 - [x] No class-A flag sizes a persistent buffer. Lazily created buffers (epilogue counters, split-select candidates, multi-row smem opt-in) have flag-independent sizes.
 - [x] The idle scheduler wakes on a change; a request never waits for a step that does not come.
-- [x] Worker exit answers queued and later requests (503), so no handler hangs.
+- [x] Worker exit answers queued and later requests (503), so no handler hangs. This includes a panic inside an engine call (drop guard in `schedule_with_flags`).
 - [x] `generation` is monotonic, read with the values, and logged once per adoption.
 
 **Process**

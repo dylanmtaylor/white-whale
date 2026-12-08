@@ -1876,6 +1876,39 @@ mod tests {
         assert_eq!((RF_X.get(), RF_IDLE.get()), (Some(1), None));
     }
 
+    /// A panic inside an engine call ends the worker without reaching the
+    /// loop's exit: queued and later flag requests still answer (503)
+    /// instead of waiting for an adoption that never comes.
+    #[test]
+    fn a_panicking_worker_answers_queued_flag_requests() {
+        let _g = RF_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = rf_store();
+        let queued = Arc::new(Mutex::new(None));
+        let queued2 = queued.clone();
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        engine.step_hook = Some(Box::new(move |_| {
+            *queued2.lock().unwrap() = Some(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+            panic!("engine fault (test)");
+        }));
+        let (tx, rx) = mpsc::channel(1);
+        let (j, _done) = job(7, 3);
+        tx.try_send(j).unwrap_or_else(|_| panic!("empty queue"));
+        let metrics = Mutex::new(Metrics::default());
+        let limits = Limits { resident: 1, live: 1, quantum: 32 };
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scheduler::schedule_with_flags(&mut engine, &tok, rx, limits, &metrics, runtime.handle(), store)
+        }));
+        assert!(run.is_err());
+        let answer = queued.lock().unwrap().take().unwrap().blocking_recv().unwrap();
+        assert_eq!(answer, crate::runtime_flags::Outcome::Stopped);
+        let late = runtime.block_on(flags_post(store, br#"{"set": {"DS4_TEST_X": "1"}}"#));
+        assert_eq!(late.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(RF_X.get(), None);
+        drop(tx);
+    }
+
     #[test]
     fn metrics_carry_the_runtime_flag_generation_and_block() {
         let mut m = Metrics::default();
