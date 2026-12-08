@@ -156,6 +156,18 @@ pub(crate) mod tier_stats {
     }
 }
 
+/// Which checkpoint of a finished prompt a pending pin holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PinKind {
+    /// The last full-chunk checkpoint (`last_compute`): what an agent's next,
+    /// longer turn restores while its prompt stays in the same chunk. Kept in
+    /// preference when the pins reach their cap.
+    Compute,
+    /// The prompt's final checkpoint (`last_prefix`): what an identical
+    /// re-send restores. Dropped first at the cap.
+    Final,
+}
+
 pub struct PrefixCache {
     identity: Sha256,
     draft_identity: Key,
@@ -168,7 +180,7 @@ pub struct PrefixCache {
     ram_bytes: usize,
     /// `DS4_PREFIX_PENDING_PIN`: RAM entries `remember` may not evict, in pin
     /// order, with their sizes. Every pinned key is in `ram`.
-    pins: Vec<(Key, usize)>,
+    pins: Vec<(Key, usize, PinKind)>,
     pinned_bytes: usize,
     /// Disk persists in flight (`save` hashes and writes off the serving
     /// thread; the GPUs idled ~0.6 s per store point while it ran inline).
@@ -422,7 +434,7 @@ impl PrefixCache {
     }
 
     fn pinned(&self, key: &Key) -> bool {
-        self.pins.iter().any(|(k, _)| k == key)
+        self.pins.iter().any(|(k, _, _)| k == key)
     }
 
     fn publish_pins(&self) {
@@ -437,7 +449,10 @@ impl PrefixCache {
         self.ram_limit / 4 * 3
     }
 
-    fn pin_key(&mut self, key: Key) -> bool {
+    /// Pin `key` if it is in RAM. At the cap the oldest `Final` pins go
+    /// first; `Compute` pins are dropped (oldest first) only for another
+    /// `Compute` pin, and a `Final` pin that would need that is refused.
+    fn pin_key(&mut self, key: Key, kind: PinKind) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         if self.pinned(&key) {
             return false;
@@ -449,11 +464,20 @@ impl PrefixCache {
             return false;
         }
         while self.pinned_bytes + size > self.pin_cap() {
-            let (_, old) = self.pins.remove(0);
+            let victim = self
+                .pins
+                .iter()
+                .position(|p| p.2 == PinKind::Final)
+                .or((kind == PinKind::Compute).then_some(0));
+            let Some(i) = victim else {
+                tier_stats::PINS_CAPPED.fetch_add(1, Relaxed);
+                return false;
+            };
+            let (_, old, _) = self.pins.remove(i);
             self.pinned_bytes -= old;
             tier_stats::PINS_CAPPED.fetch_add(1, Relaxed);
         }
-        self.pins.push((key, size));
+        self.pins.push((key, size, kind));
         self.pinned_bytes += size;
         tier_stats::PINS.fetch_add(1, Relaxed);
         true
@@ -464,13 +488,13 @@ impl PrefixCache {
     /// so that other prompts' checkpoints cannot evict it before its next
     /// turn restores it. Entries not in RAM are not pinned (nothing is read
     /// from disk). Returns the entries pinned.
-    pub(crate) fn pin_pending(&mut self, tokens: &[u32], pos: usize, span: usize) -> Result<usize> {
+    pub(crate) fn pin_pending(&mut self, tokens: &[u32], pos: usize, span: usize, kind: PinKind) -> Result<usize> {
         if self.ram_limit == 0 || pos == 0 {
             return Ok(0);
         }
         let target = self.keys_at(tokens, &[pos], span)?[0].1;
         let draft = self.draft_key(tokens, pos, span)?;
-        let pinned = usize::from(self.pin_key(target)) + usize::from(self.pin_key(draft));
+        let pinned = usize::from(self.pin_key(target, kind)) + usize::from(self.pin_key(draft, kind));
         self.publish_pins();
         Ok(pinned)
     }
@@ -482,7 +506,7 @@ impl PrefixCache {
     pub(crate) fn release_pending(&mut self) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
         let released = self.pins.len();
-        for (key, _) in std::mem::take(&mut self.pins) {
+        for (key, _, _) in std::mem::take(&mut self.pins) {
             if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
                 let entry = self.ram.remove(i).unwrap();
                 self.ram.push_back(entry);
@@ -499,8 +523,8 @@ impl PrefixCache {
     /// A pinned entry was restored (its next turn arrived): unpin it.
     fn unpin_consumed(&mut self, key: &Key) {
         use std::sync::atomic::Ordering::Relaxed;
-        if let Some(i) = self.pins.iter().position(|(k, _)| k == key) {
-            let (_, size) = self.pins.remove(i);
+        if let Some(i) = self.pins.iter().position(|(k, _, _)| k == key) {
+            let (_, size, _) = self.pins.remove(i);
             self.pinned_bytes -= size;
             tier_stats::PINS_CONSUMED.fetch_add(1, Relaxed);
             self.publish_pins();
@@ -797,9 +821,9 @@ impl PrefixCache {
     fn check_invariants(&self) {
         assert_eq!(self.ram_bytes, self.ram.iter().map(|(_, d)| d.len()).sum::<usize>());
         assert!(self.ram_bytes <= self.ram_limit);
-        assert_eq!(self.pinned_bytes, self.pins.iter().map(|(_, n)| n).sum::<usize>());
+        assert_eq!(self.pinned_bytes, self.pins.iter().map(|(_, n, _)| n).sum::<usize>());
         assert!(self.pinned_bytes <= self.pin_cap());
-        for (key, size) in &self.pins {
+        for (key, size, _) in &self.pins {
             assert_eq!(self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.len()), Some(*size), "pinned key left RAM");
         }
     }
@@ -997,10 +1021,10 @@ mod tests {
         let mut c = PrefixCache::ram_only_for_tests(8 * U);
         let a: Vec<u32> = vec![1, 2, 3];
         // Not in RAM: nothing to pin.
-        assert_eq!(c.pin_pending(&a, 3, 3)?, 0);
+        assert_eq!(c.pin_pending(&a, 3, 3, PinKind::Final)?, 0);
         c.insert_for_tests(&a, 3, 2 * U, 10)?;
-        assert_eq!(c.pin_pending(&a, 3, 3)?, 2, "target and draft sidecar");
-        assert_eq!(c.pin_pending(&a, 3, 3)?, 0, "pinning twice is a no-op");
+        assert_eq!(c.pin_pending(&a, 3, 3, PinKind::Final)?, 2, "target and draft sidecar");
+        assert_eq!(c.pin_pending(&a, 3, 3, PinKind::Final)?, 0, "pinning twice is a no-op");
         assert_eq!(c.pending_pins(), (2, 2 * U + 10));
         // Other prompts' checkpoints stream through: the pinned pair stays,
         // the oldest unpinned entries go.
@@ -1026,7 +1050,7 @@ mod tests {
         // Consumed: a restore of the pinned entry ends its pin.
         let b: Vec<u32> = vec![7, 7, 7, 7];
         c.insert_for_tests(&b, 4, U, 0)?;
-        assert_eq!(c.pin_pending(&b, 4, 4)?, 1);
+        assert_eq!(c.pin_pending(&b, 4, 4, PinKind::Final)?, 1);
         assert!(c.consume_for_tests(&b, 4)?);
         assert_eq!(c.pending_pins(), (0, 0));
         c.check_invariants();
@@ -1039,7 +1063,7 @@ mod tests {
         let a: Vec<u32> = vec![1, 2, 3];
         // Zero bytes are not a valid snapshot: the RAM restore fails.
         c.insert_for_tests(&a, 3, 2000, 0)?;
-        assert_eq!(c.pin_pending(&a, 3, 3)?, 1);
+        assert_eq!(c.pin_pending(&a, 3, 3, PinKind::Final)?, 1);
         assert!(c.restore_at(&a, &[3], 3).is_err());
         assert_eq!(c.pending_pins(), (0, 0));
         assert!(!c.in_ram_for_tests(&a, 3)?);
@@ -1055,18 +1079,18 @@ mod tests {
         // Cap = 6 U. Pin four 2 U entries: the oldest pin is dropped.
         for t in 1..=4u32 {
             c.insert_for_tests(&[t], 1, 2 * U, 0)?;
-            assert_eq!(c.pin_pending(&[t], 1, 1)?, 1);
+            assert_eq!(c.pin_pending(&[t], 1, 1, PinKind::Final)?, 1);
             c.check_invariants();
         }
         assert_eq!(c.pending_pins(), (3, 6 * U));
         // An entry larger than the cap is never pinned.
         let mut big = PrefixCache::ram_only_for_tests(8 * U);
         big.insert_for_tests(&[5], 1, 7 * U, 0)?;
-        assert_eq!(big.pin_pending(&[5], 1, 1)?, 0);
+        assert_eq!(big.pin_pending(&[5], 1, 1, PinKind::Final)?, 0);
         // A store that only fits by evicting a pinned entry stays out of RAM.
         let mut full = PrefixCache::ram_only_for_tests(4 * U);
         full.insert_for_tests(&[1], 1, 3 * U, 0)?;
-        assert_eq!(full.pin_pending(&[1], 1, 1)?, 1);
+        assert_eq!(full.pin_pending(&[1], 1, 1, PinKind::Final)?, 1);
         full.insert_for_tests(&[2], 1, 2 * U, 0)?;
         full.check_invariants();
         assert!(full.in_ram_for_tests(&[1], 1)? && !full.in_ram_for_tests(&[2], 1)?);
@@ -1077,7 +1101,47 @@ mod tests {
         full.check_invariants();
         // No RAM tier: nothing to pin.
         let mut none = PrefixCache::ram_only_for_tests(0);
-        assert_eq!(none.pin_pending(&[1], 1, 1)?, 0);
+        assert_eq!(none.pin_pending(&[1], 1, 1, PinKind::Final)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn at_the_cap_final_pins_go_first_and_compute_pins_stay() -> Result<()> {
+        const U: usize = 1000;
+        // RAM 8 U, cap 6 U.
+        let mut c = PrefixCache::ram_only_for_tests(8 * U);
+        c.insert_for_tests(&[1], 1, 2 * U, 0)?;
+        c.insert_for_tests(&[2], 1, 2 * U, 0)?;
+        c.insert_for_tests(&[3], 1, 2 * U, 0)?;
+        c.insert_for_tests(&[4], 1, 2 * U, 0)?;
+        assert_eq!(c.pin_pending(&[1], 1, 1, PinKind::Final)?, 1);
+        assert_eq!(c.pin_pending(&[2], 1, 1, PinKind::Compute)?, 1);
+        assert_eq!(c.pin_pending(&[3], 1, 1, PinKind::Compute)?, 1);
+        // A Compute pin over the cap drops the Final pin, not the older Computes.
+        assert_eq!(c.pin_pending(&[4], 1, 1, PinKind::Compute)?, 1);
+        let kinds: Vec<PinKind> = c.pins.iter().map(|p| p.2).collect();
+        assert_eq!(kinds, [PinKind::Compute; 3]);
+        c.check_invariants();
+        // A Final pin that would need a Compute pin's room is refused.
+        let mut d = PrefixCache::ram_only_for_tests(8 * U);
+        for t in 1..=4u32 {
+            d.insert_for_tests(&[t], 1, 2 * U, 0)?;
+        }
+        for t in 1..=3u32 {
+            assert_eq!(d.pin_pending(&[t], 1, 1, PinKind::Compute)?, 1);
+        }
+        assert_eq!(d.pin_pending(&[4], 1, 1, PinKind::Final)?, 0);
+        assert_eq!(d.pending_pins(), (3, 6 * U));
+        // Only Computes left and another Compute: the oldest Compute goes.
+        let mut e = PrefixCache::ram_only_for_tests(8 * U);
+        for t in 1..=4u32 {
+            e.insert_for_tests(&[t], 1, 2 * U, 0)?;
+        }
+        for t in 1..=4u32 {
+            assert_eq!(e.pin_pending(&[t], 1, 1, PinKind::Compute)?, 1);
+        }
+        assert!(!e.pinned(&e.keys_at(&[1], &[1], 1)?[0].1));
+        e.check_invariants();
         Ok(())
     }
 }

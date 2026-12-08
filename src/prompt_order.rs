@@ -376,6 +376,22 @@ impl Scheduler {
     }
 }
 
+/// `DS4_PROMPT_LANES=2` with a `short=` order is refused at boot: the
+/// two-lane selection (`select_lanes_candidates`) has no burst bound, so a
+/// stream of short prompts could hold both lanes.
+pub(crate) fn check_lanes(order: Order, lanes: usize) -> Result<()> {
+    if lanes >= 2 {
+        if let Order::Arrival { short: Some(_), .. } = order {
+            bail!(
+                "DS4_PROMPT_LANES={lanes} is not supported with DS4_PROMPT_ORDER={} (the two-lane selection has no \
+                 burst bound)",
+                order.label()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// One session's view at the end of a scheduler step, for
 /// `DS4_PREFIX_PENDING_PIN` (`pin_events`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -1152,7 +1168,7 @@ mod tests {
             for n in ended {
                 let s = &sessions[live[n]];
                 if let Some(point) = s.last_point {
-                    tier.pin_pending(&s.ids, point, s.ids.len().min(128))?;
+                    tier.pin_pending(&s.ids, point, s.ids.len().min(128), crate::prefix::PinKind::Final)?;
                     first_pinned_at.get_or_insert(step);
                 }
             }
@@ -1199,10 +1215,22 @@ mod tests {
         assert!(!plain.in_ram_for_tests(&ids0, 36)?);
         // A new burst: a pin consumed by the next turn's restore ends there.
         let a = &sessions[0];
-        tier.pin_pending(&a.ids, a.last_point.unwrap(), a.ids.len())?;
+        tier.pin_pending(&a.ids, a.last_point.unwrap(), a.ids.len(), crate::prefix::PinKind::Final)?;
         assert_eq!(tier.pending_pins().0, 1);
         assert!(tier.consume_for_tests(&a.ids, a.last_point.unwrap())?);
         assert_eq!(tier.pending_pins(), (0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn two_lanes_are_refused_with_a_short_order() -> Result<()> {
+        let short = Order::parse(Some("arrival:short=16384"))?;
+        assert!(check_lanes(short, 2).is_err());
+        assert!(check_lanes(Order::parse(Some("arrival:3:short"))?, 2).is_err());
+        assert!(check_lanes(short, 1).is_ok());
+        assert!(check_lanes(Order::arrival(None), 2).is_ok());
+        assert!(check_lanes(Order::arrival(Some(2)), 2).is_ok());
+        assert!(check_lanes(Order::RoundRobin, 2).is_ok());
         Ok(())
     }
 }

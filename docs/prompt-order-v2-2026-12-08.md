@@ -14,12 +14,14 @@ out of the RAM prefix tier, so the first measured C6 wave restored 3–4 of 6 se
   step) are ≤ `T` runs before longer ones: shortest remaining first, then earlier arrival. Long prompts keep arrival
   order (and the `:N` guard). **Burst bound:** a short pick that passes over an earlier arrival counts; after `K` of
   them in a row the next chunk follows the plain arrival rule over all candidates, which resets the count. So the
-  oldest waiting prompt runs at least one chunk in every `K + 1` — including a long prompt whose own tail has dropped
-  under `T`.
+  oldest waiting prompt runs at least one chunk in every `K + 1` picks (every `K + 2` with a `:N` guard, §1) —
+  including a long prompt whose own tail has dropped under `T`. `DS4_PROMPT_LANES=2` with `short=` is refused at boot.
 - `DS4_PREFIX_PENDING_PIN=0|1` (unset = on with a `short=` order, off otherwise, so `rr` and r80's `arrival` /
-  `arrival:N` are unchanged). When a prompt finishes, its last prefix checkpoint (target + DSpark sidecar) is pinned
-  in the RAM tier until it is restored by a later admission, until a step ends with no prompt prefilling, or until
-  the pins would exceed 3/4 of the RAM tier (oldest pin dropped first).
+  `arrival:N` are unchanged). When a prompt finishes, two of its prefix checkpoints (target + DSpark sidecar each)
+  are pinned in the RAM tier: `last_compute` (the last full-chunk checkpoint, what an agent's next, longer turn
+  restores) and the final one (what an identical re-send restores). A pin ends when a later admission restores the
+  entry, when a step ends with no prompt prefilling, or at the cap of 3/4 of the RAM tier (final-checkpoint pins
+  dropped first, `last_compute` pins kept).
 - Simulated (calibrated on r80): starvation probe short TTFT **1.1 s** (rr 2.9, arrival 11.9; measured rr 2.37 /
   arrival 12.4 server-side), prime identical to `arrival` (mean first token 121.9 vs 203.1 s, wall +3.4 % in the
   model, +2.0 % measured in r80), agents workload short-turn TTFT mean / max 1.16 / 6.0 s (rr 1.68 / 7.2, arrival
@@ -56,8 +58,12 @@ Notes:
   short picks can follow: with a guard the bound is one chunk in every `K + 2` picks (review 2026-12-08, randomized
   check of the Rust rule), still live. A short candidate that is itself the earliest arrival bypasses the guard (it
   finishes within `T` / chunk picks).
-- **Two prompt lanes** (`DS4_PROMPT_LANES=2`, default off, r80 go-on failed): the lanes take the first two candidates
-  in short-first order (short by remaining, then long by arrival). The burst bound is not applied there.
+- **Bound with a `:N` guard: one chunk of the oldest prompt in every `K + 2` picks** (not `K + 1`): a guard yield is an
+  arrival-rule pick that resets the burst count without running the oldest prompt.
+- **Two prompt lanes** (`DS4_PROMPT_LANES=2`, default off, r80 go-on failed): the two-lane selection takes the first
+  two candidates in short-first order and has no burst bound, so `DS4_PROMPT_LANES=2` together with a `short=` order
+  is **refused at boot** (`prompt_order::check_lanes`, test `two_lanes_are_refused_with_a_short_order`). `arrival` /
+  `arrival:N` with two lanes stay allowed as in r80.
 - **Warm-up** keeps round robin (`self.warming`), as in v1.
 - Same per-chunk work as round robin: only the step a chunk runs in changes.
 
@@ -155,10 +161,15 @@ first client had finished before the last one started prefilling. The pin theref
 must stay bounded. Lifecycle (`src/prefix.rs`, `src/model.rs`):
 
 - **Pin:** at the end of the step in which a session's prompt finishes with an `Ok` result
-  (`prompt_order::pin_events`), `Model::pin_finished_prompt` pins the session's last passed checkpoint
-  (`points[..next_point].last()`, stored at the start of the tail chunk or restored at admission) —
-  `PrefixCache::pin_pending` pins the target entry and the DSpark sidecar if they are in RAM (nothing is read from
-  disk). An error at the last chunk pins nothing.
+  (`prompt_order::pin_events`), `Model::pin_finished_prompt` pins, among the checkpoints the session passed
+  (`points[..next_point]`), `model::pin_targets`: **`last_compute`** = `(prompt_len − 1) / chunk × chunk` (kind
+  `Compute`; e.g. 393,216 for a 404,000-token prompt) and the **final** checkpoint `points[..next_point].last()`
+  (kind `Final`; 403,968), stored at chunk starts or restored at admission. Why both (review 2026-12-08): an agent's
+  next turn is the history plus 1.8k–10k tokens; its own `checkpoints()` list contains the old `last_compute` whenever
+  the prompt still ends in the same chunk (~57 % of sampled turns) and the old final checkpoint almost never
+  (~0.6 %); an identical re-send (the C6 waves) restores the final one. `PrefixCache::pin_pending` pins the target
+  entry and the DSpark sidecar if they are in RAM (nothing is read from disk). An error at the last chunk pins
+  nothing. Cost: a second ~700 MB entry per 400k session.
 - **While pinned:** `remember` evicts the oldest *unpinned* entries; if only pinned entries are left, the new entry
   stays out of RAM (its disk copy, if any, was already written by `save`). With no pins, `remember` runs its old loop
   unchanged.
@@ -168,8 +179,11 @@ must stay bounded. Lifecycle (`src/prefix.rs`, `src/model.rs`):
   2. *burst over* — a step ends in which no session of the step is prefilling (finished, errored, cancelled or
      swapped-out sessions do not count): all pins end and the pinned entries move to the newest end of the LRU in pin
      order, so plain LRU continues from the moment the last prompt finished;
-  3. *cap* — pins hold at most 3/4 of `DS4_PREFIX_RAM_MIB` (4.5 GiB at 6 GiB: six 404k finals = 4.0 GiB fit);
-     a new pin drops the oldest pins until it fits; an entry larger than the cap is never pinned.
+  3. *cap* — pins hold at most 3/4 of `DS4_PREFIX_RAM_MIB` (4.5 GiB at 6 GiB). Over the cap the oldest `Final` pins
+     are dropped first; a `Compute` pin may then drop the oldest `Compute` pins, a `Final` pin that would need that is
+     refused. Six 404k sessions pin 6 × 2 × ~0.7 GB = 8.6 GB: the six `last_compute` pins (4.0 GiB) fit, most final
+     pins are dropped, so identical re-sends of early finishers may again restore from disk while agent-style next
+     turns hit RAM. An entry larger than the cap is never pinned.
 - **No leak:** a session that errors or is dropped holds nothing itself; its pin (if its prompt had finished) ends at
   the next step without a prefilling prompt, by restore, or by the cap. Pins only reorder eviction inside the RAM
   budget (`ram_bytes ≤ ram_limit` always; checked by `check_invariants` in the tests). If the server goes idle with
@@ -208,7 +222,7 @@ Not touched: `native/dense.cu`, `src/moe.rs`, `src/api.rs` (the `/metrics` block
 ## 6. Tests (CPU)
 
 - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`CUDA_VISIBLE_DEVICES=`):
-  **396 passed, 0 failed, 100 ignored** (bin; 395 before the review added `an_undecodable_ram_entry_leaves_ram_with_its_bytes_and_its_pin`) + 10 passed (lib); warnings: the same 11 bin + 4 test as `main`.
+  **400 passed, 0 failed, 100 ignored** (bin; 395 before the review added `an_undecodable_ram_entry_leaves_ram_with_its_bytes_and_its_pin`, then `pin_targets_take_last_compute_and_the_final_checkpoint`, `pending_pins_serve_an_agents_growing_next_turn`, `prefix::at_the_cap_final_pins_go_first_and_compute_pins_stay`, `two_lanes_are_refused_with_a_short_order`) + 10 passed (lib); warnings: the same 11 bin + 4 test as `main`.
   New: `parses_short_orders_labels_and_the_pin_default`, `short_prompts_run_first_fewest_remaining_then_arrival`,
   `burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one`,
   `remaining_counts_drive_the_class_and_the_bound_follows_the_oldest`,
@@ -276,7 +290,7 @@ Gates (X against the mean of C1 / C2):
       and on a short pick of the earliest arrival.
 - [ ] `PrefixCache::remember` with no pins is the old loop; with pins it never evicts a pinned key and never exceeds
       `ram_limit`; every pinned key stays in `ram` (the restore error path unpins before the entry is dropped).
-- [ ] The pinned point is the one an **identical re-send** restores (`points[..next_point].last()`, same span as
+- [ ] (Resolved, §9: `last_compute` is pinned too.) The final pinned point is the one an **identical re-send** restores (`points[..next_point].last()`, same span as
       `store_prefill`). Review 2026-12-08: an agent's next turn (longer prompt) restores at its own `checkpoints()`
       list, which contains the pinned final point only ~0.6 % of the time (120k–400k histories, +1.8k–10k tokens);
       it restores the previous `last_compute` (~57 %, not pinned) or a geometric boundary. See §9.
@@ -286,16 +300,18 @@ Gates (X against the mean of C1 / C2):
 
 ## 9. Doubts and open points
 
-- **The pin protects re-sends, not growing agent turns (review 2026-12-08, Major for promotion).** The pinned entry
-  is the prompt's final checkpoint (`last_prefix`, e.g. 403,968 for a 404,000-token prompt). A next turn of
-  407,500 tokens has restore points `…, 393216, 405504, 407488`: the pinned 403,968 is not among them, so the restore
-  uses 393,216 (unpinned) and the pin is never consumed by that turn. Over 2,000 sampled turns (history 120k–400k,
-  growth 1.8k–10k, chunk 12,288) the pinned point is restorable 0.6 % of the time, the previous `last_compute` 57 %.
-  The cold A/B's C6 waves re-send identical prompts, so its wave-1 restore gate does exercise the pin; a fleet of
-  agents would instead hold up to 3/4 of the tier in pins nobody restores until a step with no prompt prefilling,
-  leaving 1/4 (1.5 GiB, ~2 entries of 400k) of LRU for the checkpoints the next turns do restore. Before any
-  promotion: measure an agents-pattern arm (growing histories) with and without `DS4_PREFIX_PENDING_PIN`, or pin
-  the previous `last_compute` alongside (costs a second ~700 MB entry per 400k session against the cap).
+- **Resolved: pin target for growing agent turns (review 2026-12-08, Major).** The first version pinned only the
+  final checkpoint (`last_prefix`, e.g. 403,968 for a 404,000-token prompt). A next turn of 407,500 tokens has restore
+  points `…, 393216, 405504, 407488`, so it restores 393,216 and never the pinned entry (restorable in 0.6 % of 2,000
+  sampled turns, `last_compute` in 57 %). Now `last_compute` is pinned as well and kept in preference at the cap (§3).
+  Test `model::tests::pending_pins_serve_an_agents_growing_next_turn`: six sessions finish in arrival order while two
+  cold 404k prompts keep storing (RAM tier scaled 1/1000); every next turn (history + 1.8k–10k) whose list contains
+  the old `last_compute` restores it from a pinned RAM entry (15 of 15 in 36 turns); with final-only pins 0 of 15
+  restore it from RAM. Negative control: dropping the `Compute` target fails it.
+- **Six-session re-sends under the cap.** With two pins per session, six 404k sessions exceed the cap, so final pins
+  are dropped first: the C6 wave-1 gate (identical re-sends, `prefix_restored_from_disk` 0) may now see some disk
+  restores for early finishers. If it does, the A/B should report it beside an agents-pattern measurement; the cap
+  preference favours the agent pattern by design.
 
 - **The prime gate is at the edge.** r80 measured arrival's prime at +2.0 % (208.6 vs 204.6 s); the simulator says
   +3.4 %. v2 does not change the prime (no short prompts), so the "+2 %" gate may fail on noise alone. The lever's
