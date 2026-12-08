@@ -16,6 +16,8 @@ use tokenizers::Tokenizer;
 pub(crate) mod batch;
 #[path = "prompt_lookup.rs"]
 mod prompt_lookup;
+#[path = "prompt_order.rs"]
+pub(crate) mod prompt_order;
 #[path = "residual.rs"]
 pub(crate) mod residual;
 #[path = "spec_width.rs"]
@@ -427,6 +429,9 @@ pub(crate) struct Session {
     next_point: usize,
     reused: usize,
     started: std::time::Instant,
+    /// Admission number (`Model::arrivals`): `DS4_PROMPT_ORDER=arrival` runs
+    /// the prompt chunk of the smallest one first.
+    arrival: u64,
     emitted: usize,
     finished: bool,
     /// Boot warm-up only: verify these tokens as a lookup proposal at the
@@ -617,6 +622,10 @@ pub struct Model {
     prompt_release_collect: usize,
     /// Sessions admitted so far (alternates homes under `DS4_HOMES=2`).
     homes_assigned: usize,
+    /// Admissions so far: the next `Session::arrival`.
+    arrivals: u64,
+    /// `DS4_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
+    prompt_order: prompt_order::Scheduler,
 }
 impl Model {
     pub fn open(
@@ -680,8 +689,21 @@ impl Model {
         if let Some(policy) = draft::confidence::policy::configured()? {
             eprintln!("{}", policy.boot_line());
         }
+        // `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED`: parsed once here (a
+        // bad value fails the boot); unset prints and reports nothing.
+        let order = prompt_order::configured()?;
+        if order.reported {
+            prompt_order::stats::enable();
+            eprintln!(
+                "prompt order: {} (head-parallel prompt attention in steps that also decode: {})",
+                order.order.label(),
+                if order.head_parallel_mixed { "on" } else { "off" }
+            );
+        }
         let model = Self {
             homes_assigned: 0,
+            arrivals: 0,
+            prompt_order: prompt_order::Scheduler::new(order.order),
             gpu_fault: None,
             idle_tool_prefill: None,
             idle_tool_limit: idle_tool_limit.min(max_ctx),
@@ -1100,6 +1122,10 @@ impl Model {
             next_point,
             reused: pos,
             started: std::time::Instant::now(),
+            arrival: {
+                self.arrivals += 1;
+                self.arrivals - 1
+            },
             emitted: 0,
             finished: limit == 0,
             warm_proposal: Vec::new(),
@@ -1338,6 +1364,22 @@ impl Model {
                 self.release_prompt_buffers();
             }
         }
+        // `DS4_PROMPT_ORDER=arrival[:N]`: the one prefilling session that runs
+        // a chunk this step (`None` = round robin: all of them, unchanged).
+        // The boot warm-up keeps round robin: its concurrent wave relies on
+        // one joint prompt step.
+        let prompt_mask = if self.warming {
+            None
+        } else {
+            let prefilling: Vec<Option<u64>> = sessions
+                .iter()
+                .map(|s| (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(s.arrival))
+                .collect();
+            self.prompt_order.select(&prefilling)
+        };
+        let decoders_active = self.rt.moe_cache.decoders_active();
+        let first_token_watch: Option<Vec<bool>> = (prompt_order::stats::enabled() && !self.warming)
+            .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
         let mut decoding = Vec::new();
         for (index, session) in sessions.iter_mut().enumerate() {
             if session.is_suspended() {
@@ -1349,7 +1391,16 @@ impl Model {
                     finished: true,
                     ..Step::default()
                 }));
+            } else if session.is_prefill()
+                && prompt_mask.as_ref().is_some_and(|mask| !mask[index])
+            {
+                // Waits for the earlier arrival's prompt: no work, no tokens.
+                prompt_order::stats::deferred();
+                results[index] = Some(Ok(Step::default()));
             } else if session.is_prefill() {
+                if !self.warming {
+                    prompt_order::stats::chunk(decoders_active);
+                }
                 results[index] = Some(self.prefill_step(session, false));
                 if self.gpu_fault.is_some() {
                     let fault = self.gpu_fault.as_deref().unwrap_or_default();
@@ -1501,6 +1552,15 @@ impl Model {
         self.rt.set_decode_arena_scope(false);
         if concurrent_sessions > 0 {
             step_timing::step(concurrent_sessions, base_rows, draft_tokens);
+        }
+        // Server-side first-token time: admission to the end of the step that
+        // returns the token (the API streams it right after this returns).
+        if let Some(was_prefill) = first_token_watch {
+            for ((session, was), result) in sessions.iter().zip(was_prefill).zip(&results) {
+                if was && !session.is_prefill() && matches!(result, Some(Ok(_))) {
+                    prompt_order::stats::first_token(session.started.elapsed());
+                }
+            }
         }
         results.into_iter().map(Option::unwrap).collect()
     }
@@ -2299,6 +2359,7 @@ mod tests {
                 next_point: 0,
                 reused: 0,
                 started: std::time::Instant::now(),
+                arrival: 0,
                 emitted: 0,
                 finished: false,
                 warm_proposal: vec![],
