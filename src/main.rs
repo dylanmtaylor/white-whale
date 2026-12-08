@@ -1,6 +1,7 @@
 mod api;
 mod attention;
 mod chat;
+mod copy_hide;
 mod decode_graph;
 mod draft;
 mod draft_attention;

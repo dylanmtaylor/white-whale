@@ -38,10 +38,14 @@ struct Buffer {
     void *ptr = nullptr;
     size_t capacity = 0;
     cudaEvent_t flash_copied = nullptr, flash_dst_ready = nullptr;
+    // `DS4_PREFILL_COPY_HIDE`: the owner legacy point the hidden mirror's copy
+    // stream waits for (`ds4_attn_flash_peer_rot_hidden`).
+    cudaEvent_t flash_src_ready = nullptr;
     ~Buffer() {
         if (ptr) cudaFree(ptr);
         if (flash_copied) cudaEventDestroy(flash_copied);
         if (flash_dst_ready) cudaEventDestroy(flash_dst_ready);
+        if (flash_src_ready) cudaEventDestroy(flash_src_ready);
     }
 
     cudaError_t grow(size_t bytes, size_t preserve = 0, bool exact = false, int *malloc_oom = nullptr) {
@@ -1112,6 +1116,116 @@ extern "C" int ds4_attn_flash_rot(int dev, void *scratch, const float *queries, 
         const int *picks, int width, const float *sink, float *out, const float *freqs) {
     if (int e = ds4_attn_flash_pages(dev,scratch,prior,current,pos,batch,cache,compressed_rows,width,heads)) return e;
     return ds4_attn_flash_heads_rot(dev,scratch,queries,pos,batch,compressed_rows,picks,width,sink,out,heads,freqs,false,false,nullptr);
+}
+// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// head-parallel mirror of `ds4_attn_flash_peer_rot` (window / compressed pages
+// and the index picks, owner -> peer) on a registered non-blocking copy stream
+// of the owner instead of the owner's legacy stream, where it ran between the
+// owner's page build and its own heads (r78: 7.3 MB + 25.2 MB per layer, both
+// GPUs idle). Ordering:
+//   copy stream waits flash_src_ready (owner legacy: pages, picks) and
+//     flash_dst_ready (peer legacy: earlier readers of the destinations);
+//   the copies `ds4_attn_flash_mirror` makes, except the picks when
+//     `copy_picks` is 0 (the caller's persistent peer picks already hold the
+//     same bytes: same picks buffer, no index selection since its copy);
+//   flash_copied on the copy stream; the peer legacy stream waits it before
+//     its heads (same consumers as before).
+// The owner's legacy stream no longer waits for the peer or the copies: its
+// heads read the same pages and picks concurrently (reads only; the copy
+// reads the page slices, the heads also write their q / result / lse slices,
+// which the copy does not touch). The caller joins with
+// `ds4_attn_flash_peer_join` after queueing the local heads, so every later
+// owner writer of the sources (the next layer's pages, the next selection)
+// is ordered after the copy. A peer scratch growth first drains the copy
+// streams that may still write the old peer buffer.
+static cudaStream_t mirror_streams[16];
+extern "C" void ds_copy_hide_add(int index, unsigned long long n);
+extern "C" int ds_copy_hide_fault();
+// The hidden mirror alone (also the mock harness's entry point): everything
+// up to the peer legacy stream's wait for `flash_copied`.
+extern "C" int ds4_attn_flash_mirror_hidden(int dev, void *scratch, int peer, void *peer_scratch,
+        int pos, int batch, int compressed_rows, const int *picks, int *peer_picks, int width, int nheads,
+        uint8_t *store, int mirrored, int copy_picks) {
+    if (dev < 0 || dev >= 16 || peer < 0 || peer >= 16 || dev == peer) return int(cudaErrorInvalidDevice);
+    auto *own = static_cast<Buffer *>(scratch);
+    auto *dst = static_cast<Buffer *>(peer_scratch);
+    FlashWorkspace w(pos,batch,compressed_rows,width,nheads);
+    if (!width) store = nullptr;
+    TRY(cudaSetDevice(dev));
+    if (!mirror_streams[dev]) TRY(ds_create_stream(&mirror_streams[dev], cudaStreamNonBlocking));
+    cudaStream_t s = mirror_streams[dev];
+    if (!own->flash_copied) TRY(cudaEventCreateWithFlags(&own->flash_copied, cudaEventDisableTiming));
+    if (!own->flash_src_ready) TRY(cudaEventCreateWithFlags(&own->flash_src_ready, cudaEventDisableTiming));
+    TRY(cudaEventRecord(own->flash_src_ready, ds_stream()));
+    TRY(cudaStreamWaitEvent(s, own->flash_src_ready, 0));
+    TRY(cudaSetDevice(peer));
+    if (w.layout.used > dst->capacity) {
+        // The old peer buffer may still be the target of a queued mirror.
+        for (int d = 0; d < 16; ++d) {
+            if (!mirror_streams[d]) continue;
+            TRY(cudaSetDevice(d));
+            TRY(cudaStreamSynchronize(mirror_streams[d]));
+        }
+        TRY(cudaSetDevice(peer));
+    }
+    TRY(dst->grow(w.layout.used));
+    if (!dst->flash_dst_ready) TRY(cudaEventCreateWithFlags(&dst->flash_dst_ready, cudaEventDisableTiming));
+    TRY(cudaEventRecord(dst->flash_dst_ready, ds_stream()));
+    TRY(cudaSetDevice(dev));
+    TRY(cudaStreamWaitEvent(s, dst->flash_dst_ready, 0));
+    if (store) {
+        TRY(cudaMemcpyPeerAsync(at<uint8_t>(dst,w.swa), peer, at<uint8_t>(own,w.swa), dev, w.compressed - w.swa, s));
+        const size_t page_bytes = size_t(flash_page) * flash_record;
+        const size_t from = size_t(std::min(mirrored, compressed_rows) + 1) / flash_page * page_bytes;
+        const size_t end = ds4_attn_flash_page_bytes(compressed_rows);
+        if (end > from)
+            TRY(cudaMemcpyPeerAsync(store + from, peer, at<uint8_t>(own,w.compressed) + from, dev, end - from, s));
+    } else {
+        size_t pages = w.q - w.swa;
+        TRY(cudaMemcpyPeerAsync(at<uint8_t>(dst,w.swa), peer, at<uint8_t>(own,w.swa), dev, pages, s));
+    }
+    const bool send_picks = width && peer_picks && picks;
+    if (ds_copy_hide_fault() == 3) {
+        // Negative control (mock harness only): the peer is released before
+        // the picks copy.
+        TRY(cudaEventRecord(own->flash_copied, s));
+        TRY(cudaSetDevice(peer));
+        TRY(cudaStreamWaitEvent(ds_stream(), own->flash_copied, 0));
+        TRY(cudaSetDevice(dev));
+        if (send_picks && copy_picks)
+            TRY(cudaMemcpyPeerAsync(peer_picks, peer, picks, dev, size_t(batch) * width * sizeof(int), s));
+        return 0;
+    }
+    if (send_picks && copy_picks)
+        TRY(cudaMemcpyPeerAsync(peer_picks, peer, picks, dev, size_t(batch) * width * sizeof(int), s));
+    TRY(cudaEventRecord(own->flash_copied, s));
+    TRY(cudaSetDevice(peer));
+    TRY(cudaStreamWaitEvent(ds_stream(), own->flash_copied, 0));
+    TRY(cudaSetDevice(dev));
+    ds_copy_hide_add(2, 1);
+    if (send_picks) ds_copy_hide_add(copy_picks ? 3 : 4, 1);
+    return 0;
+}
+extern "C" int ds4_attn_flash_peer_rot_hidden(int dev, void *scratch, int peer, void *peer_scratch,
+        int pos, int batch, int compressed_rows, const int *picks, int *peer_picks, int width,
+        const float *queries, const float *sink, float *out, int nheads, const float *freqs, bool q_b16, bool o_b16,
+        uint8_t *store, int mirrored, int copy_picks) {
+    if (int e = ds4_attn_flash_mirror_hidden(dev, scratch, peer, peer_scratch, pos, batch, compressed_rows, picks,
+                                             peer_picks, width, nheads, store, mirrored, copy_picks)) return e;
+    if (!width) store = nullptr;
+    if (int e = ds4_attn_flash_heads_rot(peer, peer_scratch, queries, pos, batch, compressed_rows,
+                                         width ? peer_picks : nullptr, width, sink, out, nheads, freqs, q_b16, o_b16, store)) return e;
+    TRY(cudaSetDevice(dev));
+    return 0;
+}
+// The owner's legacy stream waits for the last hidden mirror of `scratch`
+// (queued after the owner's own heads, so the heads overlap the copy).
+extern "C" int ds4_attn_flash_peer_join(int dev, void *scratch) {
+    auto *own = static_cast<Buffer *>(scratch);
+    if (!own || !own->flash_copied) return int(cudaErrorInvalidValue);
+    TRY(cudaSetDevice(dev));
+    TRY(cudaStreamWaitEvent(ds_stream(), own->flash_copied, 0));
+    return 0;
 }
 #endif
 extern "C" size_t ds4_attn_fp8_query_bytes(int rows) {

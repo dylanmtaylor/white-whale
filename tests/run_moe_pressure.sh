@@ -39,4 +39,6 @@ DS4_SLOT_ASYNC_ALLOC=1 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" slot-press
 DS4_RECIPE_ASYNC_META=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
 DS4_RECIPE_ASYNC_META=0 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" prompt-release
+DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefill-copy-hide
+DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefill-copy-hide
 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prompt-release

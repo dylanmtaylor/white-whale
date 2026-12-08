@@ -769,6 +769,77 @@ extern "C" int ds_copy_peer_f32_async(int dst_dev, float *dst, int src_dev,
   CUDA(cudaMemcpyPeerAsync(dst, dst_dev, src, src_dev, n * sizeof(float), ds_stream()));
   return 0;
 }
+// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// prompt layer-20 hand-off without the host wait of `ds_copy_peer_f32`. The
+// copy runs on a registered (`ds_create_stream`) non-blocking stream of the
+// destination device:
+//   stream waits src_ready (source legacy stream: the last writer of `src`,
+//     layer 19's residual expand) and dst_free (destination legacy stream:
+//     earlier users of `dst`);
+//   `rows` row-range slices of the `n` floats, in order;
+//   done; the destination legacy stream waits done (layer 20's prepare).
+// No host wait: the engine thread goes on to queue layer 20 and the next
+// chunk while the copy runs. The source is dropped by the caller right after
+// the call; its reuse or free is ordered after this copy by the all-stream
+// fences (pool reissue snapshot / deferred `ds_free`), which see the stream
+// because it is registered. Without stream tracking (`ds_track_streams()`
+// false) those fences do not exist: returns 1 and issues nothing (the caller
+// takes the synchronous copy). Same bytes into the same destination.
+extern "C" void ds_copy_hide_add(int index, unsigned long long n);
+extern "C" int ds_copy_hide_slices(size_t rows, int n);
+extern "C" void ds_copy_hide_slice(size_t rows, int n, int i, size_t *begin, size_t *end);
+static cudaStream_t handoff_streams[16];
+extern "C" int ds_copy_peer_f32_hidden(int dst_dev, float *dst, int src_dev, const float *src, size_t n,
+                                       size_t rows, int slices) {
+  if (dst_dev < 0 || dst_dev >= 16 || src_dev < 0 || src_dev >= 16 || !dst || !src)
+    return int(cudaErrorInvalidValue);
+  if (!ds_track_streams()) {
+    ds_copy_hide_add(7, 1);
+    return 1;
+  }
+  if (rows == 0 || n % rows != 0) rows = 1;
+  const int count = ds_copy_hide_slices(rows, slices);
+  const size_t row_floats = n / rows;
+  cudaEvent_t src_ready = nullptr, dst_free = nullptr, done = nullptr;
+  cudaStream_t stream = nullptr;
+  bool issued = false;
+  auto enqueue = [&]() -> cudaError_t {
+    cudaError_t rc = cudaSetDevice(dst_dev);
+    if (rc == cudaSuccess && !handoff_streams[dst_dev])
+      rc = ds_create_stream(&handoff_streams[dst_dev], cudaStreamNonBlocking);
+    stream = handoff_streams[dst_dev];
+    if (rc == cudaSuccess) rc = cudaSetDevice(src_dev);
+    if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&src_ready, cudaEventDisableTiming);
+    if (rc == cudaSuccess) rc = cudaEventRecord(src_ready, ds_stream());
+    if (rc == cudaSuccess) rc = cudaSetDevice(dst_dev);
+    if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&dst_free, cudaEventDisableTiming);
+    if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&done, cudaEventDisableTiming);
+    if (rc == cudaSuccess) rc = cudaEventRecord(dst_free, ds_stream());
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(stream, src_ready, 0);
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(stream, dst_free, 0);
+    for (int i = 0; rc == cudaSuccess && i < count; ++i) {
+      size_t begin = 0, end = 0;
+      ds_copy_hide_slice(rows, count, i, &begin, &end);
+      issued = true;
+      rc = cudaMemcpyPeerAsync(dst + begin * row_floats, dst_dev, src + begin * row_floats, src_dev,
+                               (end - begin) * row_floats * sizeof(float), stream);
+    }
+    if (rc == cudaSuccess) rc = cudaEventRecord(done, stream);
+    if (rc == cudaSuccess) rc = cudaStreamWaitEvent(ds_stream(), done, 0);
+    return rc;
+  };
+  cudaError_t rc = enqueue();
+  // A failure after the first slice must not leave a copy running into or
+  // out of buffers the caller drops on the error.
+  if (rc != cudaSuccess && issued && stream) cudaStreamSynchronize(stream);
+  for (cudaEvent_t e : {src_ready, dst_free, done})
+    if (e) cudaEventDestroy(e);  // released once the recorded work completes
+  cudaSetDevice(dst_dev);
+  if (rc != cudaSuccess) return int(rc);
+  ds_copy_hide_add(5, 1);
+  ds_copy_hide_add(6, n * sizeof(float));
+  return 0;
+}
 __global__ void round_bf16(float *data, size_t n) {
   size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i < n)

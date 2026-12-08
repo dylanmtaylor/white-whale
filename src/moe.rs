@@ -221,6 +221,15 @@ unsafe extern "C" {
         bytes: *mut usize,
     ) -> i32;
     fn ds_moe_peer_stage_early(link: *mut c_void, input: *const c_void, bytes: usize) -> i32;
+    /// `DS4_PREFILL_COPY_HIDE=1`: the early staging in `slices` row slices,
+    /// issued after the router read-back (`stage_hidden`).
+    fn ds_moe_peer_stage_sliced(
+        link: *mut c_void,
+        input: *const c_void,
+        bytes: usize,
+        rows: usize,
+        slices: i32,
+    ) -> i32;
     fn ds_moe_peer_stage_bytes(
         link: *mut c_void,
         input: *const c_void,
@@ -7729,6 +7738,37 @@ pub fn draft_forward(rt: &mut Runtime, stage: usize, x: &Dev, batch: usize) -> R
     forward::<DRAFT_EXPERTS, DRAFT_TOP_K>(rt, Layer::Draft(stage), x, batch)
 }
 
+/// `DS4_PREFILL_COPY_HIDE=1`: the deferred early x staging of a prompt layer
+/// (`forward`), at most once per layer (`pending` is cleared). Called right
+/// after the router read-back is queued on the owner's legacy stream, so the
+/// staging's source event (`x_src_ready`) follows the read-back and the copy
+/// no longer holds the copy engine in front of it. Same buffer, bytes and
+/// peer-side wait as `DS4_EARLY_STAGE` + `DS4_STAGE_STREAM`, in row slices.
+fn stage_hidden(
+    rt: &mut Runtime,
+    work: &Option<PeerWork>,
+    x_half: &Option<Dev>,
+    rows: usize,
+    peer_id: i32,
+    pending: &mut bool,
+) -> Result<()> {
+    if !std::mem::take(pending) {
+        return Ok(());
+    }
+    let (Some(work), Some(xh)) = (work, x_half) else {
+        return Ok(());
+    };
+    // `x_half` holds rows x HIDDEN halves in `len()` f32 slots.
+    let bytes = rows * HIDDEN * 2;
+    ensure!(xh.len() * 4 >= bytes, "hidden x staging: short half activation");
+    rt.moe_cache
+        .device(peer_id)?
+        .prepare_peer(work.0, PeerStorage::EarlyInput, ptr::null(), bytes, 0)?;
+    cuda(unsafe {
+        ds_moe_peer_stage_sliced(work.0, xh.as_ptr().cast(), bytes, rows, crate::copy_hide::slices())
+    })
+}
+
 fn forward<const E: usize, const K: usize>(
     rt: &mut Runtime,
     layer: Layer,
@@ -7838,10 +7878,17 @@ fn forward<const E: usize, const K: usize>(
     } else {
         None
     };
+    // `DS4_PREFILL_COPY_HIDE=1`: the early staging below waits until the
+    // router read-back is queued (`stage_hidden`), so that small D2H no longer
+    // queues behind the 125.8 MB push on the copy engine (r78 capture).
+    let mut hidden_stage = early_stage()
+        && crate::copy_hide::enabled()
+        && peer_work.is_some()
+        && x_half_dev.is_some();
     // `DS4_EARLY_STAGE=1`: send the half-precision activation to the peer now,
     // so the copy overlaps the router and shared expert instead of following them.
     if let (Some(work), Some(xh)) = (&peer_work, &x_half_dev) {
-        if early_stage() {
+        if early_stage() && !hidden_stage {
             rt.moe_cache.device(peer_id)?.prepare_peer(
                 work.0,
                 PeerStorage::EarlyInput,
@@ -7977,6 +8024,7 @@ fn forward<const E: usize, const K: usize>(
             }
         };
         if device_prompt {
+            stage_hidden(rt, &peer_work, &x_half_dev, batch, peer_id, &mut hidden_stage)?;
             let work = peer_work
                 .take()
                 .context("peer link for the device prompt path")?;
@@ -7998,6 +8046,8 @@ fn forward<const E: usize, const K: usize>(
             let cache = rt.moe_cache.device(rt.device)?;
             cache.router.start(&packed, decode)?;
         }
+        // The read-back is queued: the x staging goes behind it.
+        stage_hidden(rt, &peer_work, &x_half_dev, batch, peer_id, &mut hidden_stage)?;
         let drain = RouterDrain::arm(&rt.moe_cache.device(rt.device)?.router);
         let t = crate::runtime::phase::start();
         let shared_out = shared(rt, &base, x, batch)?;
@@ -8019,6 +8069,7 @@ fn forward<const E: usize, const K: usize>(
         if !had_prelaunch {
             cache.router.start(&logits, !rt.target_prefill)?;
         }
+        stage_hidden(rt, &peer_work, &x_half_dev, batch, peer_id, &mut hidden_stage)?;
         let drain = RouterDrain::arm(&rt.moe_cache.device(rt.device)?.router);
         let t = crate::runtime::phase::start();
         let shared_out = shared(rt, &base, x, batch)?;
@@ -8039,9 +8090,14 @@ fn forward<const E: usize, const K: usize>(
         crate::runtime::phase::add(crate::runtime::phase::ROUTES, t);
         (routes, shared_out)
     } else {
-        let routes = routes::<E, K>(&rt.to_host(&logits)?, &bias, batch, parallel_router)?;
+        let logits_host = rt.to_host(&logits)?;
+        stage_hidden(rt, &peer_work, &x_half_dev, batch, peer_id, &mut hidden_stage)?;
+        let routes = routes::<E, K>(&logits_host, &bias, batch, parallel_router)?;
         (routes, shared(rt, &base, x, batch)?)
     };
+    // Every branch above staged it; a path added later still stages before
+    // the consumer below looks for the early copy.
+    stage_hidden(rt, &peer_work, &x_half_dev, batch, peer_id, &mut hidden_stage)?;
     if let Layer::Backbone(index) = layer {
         expert_stats::record(index, routes.iter().map(|r| r.expert), rt.target_prefill);
     }

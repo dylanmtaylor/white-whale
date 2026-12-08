@@ -136,6 +136,17 @@ extern "C" {
         src: *const f32,
         len: usize,
     ) -> i32;
+    /// `DS4_PREFILL_COPY_HIDE=1` layer-20 hand-off (native/dense.cu): 0 queued,
+    /// 1 declined (stream tracking off), else a CUDA error.
+    fn ds_copy_peer_f32_hidden(
+        dst_dev: i32,
+        dst: *mut f32,
+        src_dev: i32,
+        src: *const f32,
+        len: usize,
+        rows: usize,
+        slices: i32,
+    ) -> i32;
     fn ds_dense_growth(
         ctx: *mut c_void,
         rows: i32,
@@ -1462,6 +1473,9 @@ pub struct Runtime {
     pub device: i32,
     pub moe_cache: MoeCache,
     pub(crate) attention_scratch: crate::attention::Workspace,
+    /// `DS4_PREFILL_COPY_HIDE=1`: the peer's persistent copy of the owner's
+    /// index picks (head-parallel prompt attention, `crate::copy_hide`).
+    pub(crate) peer_picks: crate::copy_hide::PeerPicks,
     pub verification: bool,
     pub(crate) target_prefill: bool,
     /// One-shot (`DS4_Y_BF16`): the next MoE forward returns its output as
@@ -1643,6 +1657,7 @@ impl Runtime {
             devices,
             moe_cache,
             attention_scratch: Default::default(),
+            peer_picks: Default::default(),
             verification: false,
             target_prefill: false,
             moe_y_b16: false,
@@ -1906,6 +1921,8 @@ impl Runtime {
         for device in devices {
             released.dense += unsafe { ds_dense_release_prompt(self.contexts[&device], floor) };
         }
+        // `DS4_PREFILL_COPY_HIDE`: no prompt chunk is in flight here.
+        self.peer_picks.release();
         let moe = self.moe_cache.release_prompt_buffers(floor);
         checked(unsafe { ds_set_device(self.device) })?;
         let moe = moe?;
@@ -2396,6 +2413,29 @@ impl Runtime {
         }
         if self.target_prefill && self.peer_prefill_boundary {
             let mut out = self.buffer(input.len())?;
+            // `DS4_PREFILL_COPY_HIDE=1`: stream-ordered on the destination's
+            // copy stream, no host wait (1 = declined: no stream tracking, so
+            // the source's reuse would not be fenced; take the sync copy).
+            if crate::copy_hide::enabled() {
+                let n = input.len();
+                let status = unsafe {
+                    ds_copy_peer_f32_hidden(
+                        self.device,
+                        out.as_mut_ptr(),
+                        input.device(),
+                        input.as_ptr(),
+                        n,
+                        crate::copy_hide::handoff_rows(n),
+                        crate::copy_hide::slices(),
+                    )
+                };
+                if status == 0 {
+                    return Ok(out);
+                }
+                if status != 1 {
+                    checked(status)?;
+                }
+            }
             checked(unsafe {
                 ds_copy_peer_f32(
                     self.device,
@@ -4005,6 +4045,7 @@ impl Runtime {
             device: devices[0],
             moe_cache: MoeCache::default(),
             attention_scratch: Default::default(),
+            peer_picks: Default::default(),
             verification: false,
             target_prefill: false,
             moe_y_b16: false,
