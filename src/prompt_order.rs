@@ -186,6 +186,41 @@ impl Scheduler {
     }
 }
 
+impl Scheduler {
+    /// `DS4_PROMPT_LANES`: `select` for `lanes` prompt lanes. One lane is
+    /// exactly `select`. Two lanes under `arrival` run the two earliest
+    /// arrivals (one session if only one is prefilling); the `arrival:N`
+    /// guard has nothing to yield then (the second-earliest runs every step
+    /// anyway) and is not consulted. Round robin returns `None` as before.
+    pub(crate) fn select_lanes(&mut self, prefilling: &[Option<u64>], lanes: usize) -> Option<Vec<bool>> {
+        if lanes < 2 {
+            return self.select(prefilling);
+        }
+        if !matches!(self.order, Order::Arrival { .. }) {
+            return None;
+        }
+        let mut keyed: Vec<(u64, usize)> = prefilling
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, key)| key.map(|k| (k, slot)))
+            .collect();
+        keyed.sort_unstable();
+        let mut mask = vec![false; prefilling.len()];
+        for &(_, slot) in keyed.iter().take(lanes) {
+            mask[slot] = true;
+        }
+        if let Some(&(first, _)) = keyed.first() {
+            if self.last == Some(first) {
+                self.streak += 1;
+            } else {
+                self.last = Some(first);
+                self.streak = 1;
+            }
+        }
+        Some(mask)
+    }
+}
+
 /// `/metrics` `prompt_order` (present whenever `DS4_PROMPT_ORDER` is set).
 pub(crate) mod stats {
     use super::*;

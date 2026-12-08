@@ -49,7 +49,7 @@ fn decode_pipeline() -> bool {
     *ON.get_or_init(|| std::env::var("DS4_DECODE_PIPELINE").as_deref() == Ok("1"))
 }
 
-fn history<'a>(item: &ForwardItem<'a>) -> Result<&'a [u32]> {
+pub(super) fn history<'a>(item: &ForwardItem<'a>) -> Result<&'a [u32]> {
     ensure!(
         item.rows > 0 && item.logit_rows <= item.rows,
         "invalid target span"

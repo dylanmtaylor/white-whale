@@ -1134,10 +1134,20 @@ static bool slot_free_all() {
     }();
     return on;
 }
+extern "C" void ds_prompt_lanes_note_fenced_free();
 extern "C" void ds_slot_free(int device, void *slot) {
     if (!slot) return;
     if (!slot_async()) return ds_moe_free(device, slot);
     if (ds_async_transients()) return ds_pool_free(device, slot);
+    // `DS4_PROMPT_LANES=2`: an expert slot is shared by both lanes, and the
+    // other lane's issued expert groups may still read it on the other lane's
+    // stream. Retire it behind every registered stream of every device (both
+    // lanes' streams, the legacy streams, side streams): the all-stream fence
+    // of the pooled transients (stream tracking is required for lanes).
+    if (ds_prompt_lane >= 0) {
+        ds_prompt_lanes_note_fenced_free();
+        return ds_pool_free(device, slot);
+    }
     int old;
     if (cudaGetDevice(&old) != cudaSuccess) return;
     if (cudaSetDevice(device) != cudaSuccess) { cudaSetDevice(old); return; }
@@ -1259,7 +1269,7 @@ extern "C" int ds_moe_stage_full_commit(FullUploads *state, void *slot) {
     const int i = work.next++ % 2;
     CHECK(cudaMemcpyAsync(slot, work.slab[i], EXPERT, cudaMemcpyHostToDevice, ds_stream()));
     auto recorded = cudaEventRecord(work.ready[i], ds_stream());
-    if (recorded != cudaSuccess) cudaStreamSynchronize(nullptr);
+    if (recorded != cudaSuccess) cudaStreamSynchronize(ds_lane_or_legacy());
     return int(recorded);
 }
 
@@ -2198,6 +2208,9 @@ struct PeerEvents {
     // once-per-layer implicit dependency the idle ledger found).
     cudaStream_t stage_stream = nullptr;
     cudaEvent_t stage_src = nullptr, stage_free = nullptr, stage_done = nullptr;
+    // `DS4_PROMPT_LANES=2`: the lane this link belongs to (-1 untagged: the
+    // peer index cache's own link, host-synchronised per scan).
+    int lane_tag = -1;
 };
 
 // Called on the primary right after the compact buffer is taken from the
@@ -2579,7 +2592,7 @@ extern "C" void ds_moe_peer_free(PeerEvents *p) {
     int old;
     if (cudaGetDevice(&old) == cudaSuccess) {
         cudaSetDevice(p->primary);
-        if (p->staging) cudaStreamSynchronize(nullptr); // retire the return DMA
+        if (p->staging) cudaStreamSynchronize(ds_lane_or_legacy()); // retire the return DMA
         if (p->xfer) { cudaStreamSynchronize(p->xfer); ds_destroy_stream(p->xfer); }
         if (p->compact_ready) cudaEventDestroy(p->compact_ready);
         if (p->copied) cudaEventDestroy(p->copied);
@@ -2847,6 +2860,7 @@ extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
     struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{primary};
     if (int rc = peer_open(link, primary, peer)) return rc;
     auto *p = *link;
+    if (int rc = ds_prompt_lane_check(p->lane_tag)) return rc;
     CHECK(cudaEventRecord(p->ready, ds_stream()));
     CHECK(cudaSetDevice(peer));
     CHECK(cudaStreamWaitEvent(ds_stream(), p->ready, 0));
@@ -2861,7 +2875,17 @@ extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
 // `ds_moe_peer_begin` on the same link, which records the pair then.
 extern "C" int ds_moe_peer_open(PeerEvents **link, int primary, int peer) {
     struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{primary};
-    return peer_open(link, primary, peer);
+    if (int rc = peer_open(link, primary, peer)) return rc;
+    return ds_prompt_lane_check((*link)->lane_tag);
+}
+
+// `DS4_PROMPT_LANES=2`: tag a link with its lane (set once by the owner of the
+// link, `DeviceCache::peer_link`), and the device bytes it holds.
+extern "C" void ds_moe_peer_tag(PeerEvents *p, int lane) { if (p) p->lane_tag = lane; }
+extern "C" size_t ds_moe_peer_bytes(const PeerEvents *p) {
+    if (!p) return 0;
+    return p->capacity * sizeof(float) + p->routes_capacity * sizeof(float) + p->x_early_capacity +
+           p->peer_meta_capacity * sizeof(int) + p->primary_meta_capacity * sizeof(int);
 }
 
 // The primary consumes the peer's disjoint output slots and can then reuse
@@ -3224,7 +3248,10 @@ struct PromptDesc {
     ColdRow *host_cold = nullptr;          // pinned mirror of `cold`, copied with the counts
     cudaEvent_t counts_ready = nullptr;
 };
-PromptDesc prompt_descs[16];
+// Indexed [ds_lane_slot()][device] (`DS4_PROMPT_LANES=2`: lane B builds its
+// own descriptors; the counts read-back of one lane is never overwritten by
+// the other lane's build).
+PromptDesc prompt_descs[2][16];
 
 template <int E, int K>
 __global__ void pd_block_count(const float *packed, int batch, int parity, int div, int *blk, int nb, int *tok_remote) {
@@ -3392,7 +3419,7 @@ int pd_ensure(PromptDesc &d, int device, int batch, size_t *needed = nullptr) {
 // device builds descriptors from the slot table. Caller selects the device.
 extern "C" int ds_prompt_desc_prepare(int device, int batch, size_t *needed) {
     if (device < 0 || device >= 16 || batch <= 0 || !needed) return int(cudaErrorInvalidValue);
-    return pd_ensure(prompt_descs[device], device, batch, needed);
+    return pd_ensure(prompt_descs[ds_lane_slot()][device], device, batch, needed);
 }
 
 struct PromptDescOut {
@@ -3407,7 +3434,7 @@ extern "C" int ds_prompt_desc_build(int device, const float *packed, int batch, 
         return int(cudaErrorInvalidValue);
     int old; CHECK(cudaGetDevice(&old));
     CHECK(cudaSetDevice(device));
-    PromptDesc &d = prompt_descs[device];
+    PromptDesc &d = prompt_descs[ds_lane_slot()][device];
     if (int rc = pd_ensure(d, device, batch)) { cudaSetDevice(old); return rc; }
     const int nb = (batch + PD_TB - 1) / PD_TB;
     auto slots = static_cast<const unsigned long long *>(slots_layer);
@@ -3435,7 +3462,7 @@ extern "C" int ds_prompt_desc_build(int device, const float *packed, int batch, 
 // Wait for the counts: [0] hot rows [1] jobs [2] cold rows [3] cold experts [4] n_zero [5] rows of this share.
 extern "C" int ds_prompt_desc_counts(int device, int *counts) {
     if (device < 0 || device >= 16 || !counts) return int(cudaErrorInvalidValue);
-    PromptDesc &d = prompt_descs[device];
+    PromptDesc &d = prompt_descs[ds_lane_slot()][device];
     if (!d.counts_ready) return int(cudaErrorInvalidValue);
     CHECK(cudaEventSynchronize(d.counts_ready));
     for (int i = 0; i < 16; ++i) counts[i] = d.host_counts[i];
@@ -3446,7 +3473,7 @@ extern "C" int ds_prompt_desc_counts(int device, int *counts) {
 extern "C" int ds_prompt_desc_cold(int device, int n, void *host) {
     if (device < 0 || device >= 16 || n < 0 || !host) return int(cudaErrorInvalidValue);
     if (n == 0) return 0;
-    PromptDesc &d = prompt_descs[device];
+    PromptDesc &d = prompt_descs[ds_lane_slot()][device];
     if (!d.host_cold || size_t(n) > size_t(d.batch_cap) * PD_K) return int(cudaErrorInvalidValue);
     std::memcpy(host, d.host_cold, size_t(n) * sizeof(ColdRow));
     return 0;

@@ -92,12 +92,26 @@ struct Context {
   // after, 2 MiB pages; another process allocating meanwhile adds to it).
   // -1: not measured.
   long long create_bytes = -1;
+  // `DS4_PROMPT_LANES=2`: the prompt lane this context belongs to (-1 =
+  // untagged). A context used by the other lane is a cross-lane alias of its
+  // scratch and fails the projection (ds_prompt_lane_check).
+  int lane_tag = -1;
   // Destroyed before the members, so the handle never outlives `workspace`.
   ~Context() {
     if (blas)
       cublasDestroy(blas);
   }
 };
+#define LANE_CHECK(c)                                                          \
+  do {                                                                         \
+    if (ds_prompt_lane_check((c)->lane_tag)) {                                 \
+      snprintf(error_message, sizeof(error_message),                           \
+               "dense context of prompt lane %d used by lane %d",              \
+               (c)->lane_tag, ds_prompt_lane);                                 \
+      return -1;                                                               \
+    }                                                                          \
+  } while (0)
+extern "C" void ds_dense_set_lane(void *ctx, int lane) { if (ctx) static_cast<Context *>(ctx)->lane_tag = lane; }
 extern "C" void ds_dense_reuse_input_once(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = true; }
 extern "C" void ds_dense_reuse_input_clear(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = false; }
 extern "C" int ds_dense_create(int device, void **out) {
@@ -411,6 +425,12 @@ extern "C" void ds_free(int device, void *ptr) {
 // DS4_FREE_ALL_DEVICES=1). The next projection reallocates what it needs.
 // Bumps the scratch epoch (captured decode graphs) and drops the executor's
 // quantized-input reuse. Returns the bytes released.
+// Device bytes a context's grow-only buffers hold (lane accounting).
+extern "C" size_t ds_dense_buffer_bytes(const Context *c) {
+  if (!c) return 0;
+  return c->lt.scratch.cap + c->short_input.cap + c->partial.cap + c->input.cap +
+         c->output.cap + c->counters.cap + c->workspace.cap;
+}
 extern "C" size_t ds_dense_release_prompt(Context *c, size_t floor) {
   if (!c) return 0;
   size_t released = 0;
@@ -950,6 +970,7 @@ extern "C" size_t ds_dense_growth(Context *c, int rows, int cols, int batch,
 extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
                           int rows, int cols, int batch, int groups, int mode,
                           int round_output, int prefill, int mx_tiles, int full_rows) {
+  LANE_CHECK(c);
   CUDA(cudaSetDevice(c->device));
   const bool y_bf16 = c->y_bf16;
   c->y_bf16 = false;
@@ -1295,6 +1316,7 @@ extern "C" int ds_project_grouped(Context *c, const float *x, size_t x_elems, co
 extern "C" int ds_project_groups(Context *c, const void *w, const float *x, float *y,
                                  int rows, int cols, int batch, int groups, int first, int count,
                                  int mode, int round_output, int prefill) {
+  LANE_CHECK(c);
   CUDA(cudaSetDevice(c->device));
   const bool x_bf16 = c->x_bf16;
   c->x_bf16 = false;

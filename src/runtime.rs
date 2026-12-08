@@ -12,6 +12,8 @@ pub(crate) mod prompt_release;
 pub(crate) mod split_argmax;
 #[path = "dense_contexts.rs"]
 pub(crate) mod dense_contexts;
+#[path = "runtime_lanes.rs"]
+pub(crate) mod lanes;
 use crate::{moe::{MoeCache, TRANSIENT_MARGIN}, weights::Weights};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -1552,6 +1554,8 @@ pub struct Runtime {
     /// `DS4_SPLIT_ARGMAX`: persistent candidate buffers and events per owner
     /// device (created at the first split selection on that owner).
     split_select: HashMap<i32, SplitSelect>,
+    /// `DS4_PROMPT_LANES=2`: the second prompt lane's resources (`lanes`).
+    lanes: Option<Box<lanes::Lanes>>,
 }
 // All CUDA handles and mutable caches belong to the single locked inference worker.
 // Native entry points bind the current OS thread to the requested CUDA device.
@@ -1715,6 +1719,7 @@ impl Runtime {
             graph_cursor: None,
             decode_graphs: Default::default(),
             split_select: HashMap::new(),
+            lanes: None,
         };
         if let Ok(path) = std::env::var("DS4_COLD_PLAN") {
             if !path.is_empty() {
@@ -1930,6 +1935,9 @@ impl Runtime {
         released.kernel_scratch = moe.kernel_scratch;
         released.cold_scratch = moe.cold_scratch;
         released.peer_link = moe.peer_link;
+        // `DS4_PROMPT_LANES=2`: the second lane's buffers of the same classes
+        // (no-op without lanes).
+        released.lane_b = self.release_lane_b(floor)?;
         Ok(released)
     }
     /// `DS4_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
@@ -2953,6 +2961,8 @@ impl Runtime {
             self.arena_bypass = bypass;
             let data = data?;
             self.vectors.insert(key.clone(), data);
+            // `DS4_PROMPT_LANES=2`: the other lane may read it next.
+            lanes::publish(self.device)?;
         }
         let v = &self.vectors[&key];
         ensure!(
@@ -4086,6 +4096,7 @@ impl Runtime {
             graph_cursor: None,
             decode_graphs: Default::default(),
             split_select: HashMap::new(),
+            lanes: None,
         }
     }
 }

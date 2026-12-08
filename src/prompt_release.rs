@@ -150,11 +150,20 @@ pub(crate) struct Released {
     pub kernel_scratch: usize,
     pub cold_scratch: usize,
     pub peer_link: usize,
+    /// `DS4_PROMPT_LANES=2`: the second prompt lane's buffers of every class
+    /// above (plus its attention workspace and peer picks). Omitted from
+    /// `/metrics` and the log line while zero, so one lane reads as before.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lane_b: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Released {
     pub(crate) fn total(&self) -> usize {
-        self.tp_staging + self.dense + self.rank_io + self.kernel_scratch + self.cold_scratch + self.peer_link
+        self.tp_staging + self.dense + self.rank_io + self.kernel_scratch + self.cold_scratch + self.peer_link + self.lane_b
     }
 }
 
@@ -163,13 +172,14 @@ impl std::fmt::Display for Released {
         let mib = |b: usize| b as f64 / (1u64 << 20) as f64;
         write!(
             f,
-            "tp_staging={:.0} dense={:.0} rank_io={:.0} kernel_scratch={:.0} cold_scratch={:.0} peer_link={:.0} MiB (total {:.2} GiB)",
+            "tp_staging={:.0} dense={:.0} rank_io={:.0} kernel_scratch={:.0} cold_scratch={:.0} peer_link={:.0}{} MiB (total {:.2} GiB)",
             mib(self.tp_staging),
             mib(self.dense),
             mib(self.rank_io),
             mib(self.kernel_scratch),
             mib(self.cold_scratch),
             mib(self.peer_link),
+            if self.lane_b > 0 { format!(" lane_b={:.0}", mib(self.lane_b)) } else { String::new() },
             self.total() as f64 / (1u64 << 30) as f64
         )
     }
@@ -179,7 +189,7 @@ static ENABLED: AtomicU64 = AtomicU64::new(0);
 static PASSES: AtomicU64 = AtomicU64::new(0);
 static RELEASING_PASSES: AtomicU64 = AtomicU64::new(0);
 static FAILURES: AtomicU64 = AtomicU64::new(0);
-static BYTES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static BYTES: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 /// Count one pass (`released.total() == 0` when nothing was above the floor).
 pub(crate) fn record(released: &Released) {
@@ -194,6 +204,7 @@ pub(crate) fn record(released: &Released) {
         released.kernel_scratch,
         released.cold_scratch,
         released.peer_link,
+        released.lane_b,
     ];
     for (total, bytes) in BYTES.iter().zip(parts) {
         total.fetch_add(bytes as u64, Relaxed);
@@ -230,6 +241,7 @@ pub(crate) fn stats() -> Option<Stats> {
             kernel_scratch: b(3),
             cold_scratch: b(4),
             peer_link: b(5),
+            lane_b: b(6),
         },
     })
 }
@@ -312,7 +324,7 @@ mod tests {
 
     #[test]
     fn released_totals_and_display() {
-        let r = Released { tp_staging: 1 << 30, dense: 1 << 20, rank_io: 2 << 20, kernel_scratch: 0, cold_scratch: 0, peer_link: 3 << 20 };
+        let r = Released { tp_staging: 1 << 30, dense: 1 << 20, rank_io: 2 << 20, kernel_scratch: 0, cold_scratch: 0, peer_link: 3 << 20, lane_b: 0 };
         assert_eq!(r.total(), (1 << 30) + (6 << 20));
         let text = r.to_string();
         assert!(text.contains("tp_staging=1024") && text.contains("peer_link=3") && text.contains("total 1.01 GiB"), "{text}");

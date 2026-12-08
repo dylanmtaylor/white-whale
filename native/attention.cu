@@ -1138,7 +1138,8 @@ extern "C" int ds4_attn_flash_rot(int dev, void *scratch, const float *queries, 
 // owner writer of the sources (the next layer's pages, the next selection)
 // is ordered after the copy. A peer scratch growth first drains the copy
 // streams that may still write the old peer buffer.
-static cudaStream_t mirror_streams[16];
+// Indexed [ds_lane_slot()][dev] (`DS4_PROMPT_LANES=2`: one mirror stream per lane).
+static cudaStream_t mirror_streams[2][16];
 extern "C" void ds_copy_hide_add(int index, unsigned long long n);
 extern "C" int ds_copy_hide_fault();
 // The hidden mirror alone (also the mock harness's entry point): everything
@@ -1152,8 +1153,8 @@ extern "C" int ds4_attn_flash_mirror_hidden(int dev, void *scratch, int peer, vo
     FlashWorkspace w(pos,batch,compressed_rows,width,nheads);
     if (!width) store = nullptr;
     TRY(cudaSetDevice(dev));
-    if (!mirror_streams[dev]) TRY(ds_create_stream(&mirror_streams[dev], cudaStreamNonBlocking));
-    cudaStream_t s = mirror_streams[dev];
+    if (!mirror_streams[ds_lane_slot()][dev]) TRY(ds_create_stream(&mirror_streams[ds_lane_slot()][dev], cudaStreamNonBlocking));
+    cudaStream_t s = mirror_streams[ds_lane_slot()][dev];
     if (!own->flash_copied) TRY(cudaEventCreateWithFlags(&own->flash_copied, cudaEventDisableTiming));
     if (!own->flash_src_ready) TRY(cudaEventCreateWithFlags(&own->flash_src_ready, cudaEventDisableTiming));
     TRY(cudaEventRecord(own->flash_src_ready, ds_stream()));
@@ -1161,11 +1162,12 @@ extern "C" int ds4_attn_flash_mirror_hidden(int dev, void *scratch, int peer, vo
     TRY(cudaSetDevice(peer));
     if (w.layout.used > dst->capacity) {
         // The old peer buffer may still be the target of a queued mirror.
-        for (int d = 0; d < 16; ++d) {
-            if (!mirror_streams[d]) continue;
-            TRY(cudaSetDevice(d));
-            TRY(cudaStreamSynchronize(mirror_streams[d]));
-        }
+        for (int l = 0; l < 2; ++l)
+            for (int d = 0; d < 16; ++d) {
+                if (!mirror_streams[l][d]) continue;
+                TRY(cudaSetDevice(d));
+                TRY(cudaStreamSynchronize(mirror_streams[l][d]));
+            }
         TRY(cudaSetDevice(peer));
     }
     TRY(dst->grow(w.layout.used));

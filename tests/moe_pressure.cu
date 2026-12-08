@@ -132,6 +132,8 @@ struct MemcpyIssue { int device; cudaStream_t stream; int clock; cudaMemcpyKind 
 std::vector<MemcpyIssue> *memcpy_log = nullptr;
 // Every launch's grid while logging (expert grid fit case).
 std::vector<dim3> *grid_log = nullptr;
+// Every stream creation's flags while logging (prompt lanes case).
+std::vector<unsigned> *stream_flags_log = nullptr;
 // While logging, each copy takes one clock tick on its stream (so an event
 // recorded before a copy is distinguishable from one recorded after it), and
 // the copy whose 1-based log position equals `fail_logged_copy` fails.
@@ -231,7 +233,10 @@ cudaError_t __wrap_cudaEventDestroy(cudaEvent_t e) {
     mock::event_work.erase(e);
     return mock::release(e, false);
 }
-cudaError_t __wrap_cudaStreamCreateWithFlags(cudaStream_t *s, unsigned) { return mock::alloc((void **)s, 1); }
+cudaError_t __wrap_cudaStreamCreateWithFlags(cudaStream_t *s, unsigned flags) {
+    if (mock::stream_flags_log) mock::stream_flags_log->push_back(flags);
+    return mock::alloc((void **)s, 1);
+}
 cudaError_t __wrap_cudaStreamDestroy(cudaStream_t s) { return mock::release(s); }
 cudaError_t __wrap_cudaEventQuery(cudaEvent_t e) {
     if (mock::owners.at(e) == mock::pending_event_on) return cudaErrorNotReady;
@@ -1929,7 +1934,218 @@ static void expert_epilogue() {
     std::printf("expert epilogue: pass 5 -> 3 launches, drafter group 6 -> 3, gathered finish 2 -> 1\n");
 }
 
+// DS4_PROMPT_LANES=2 (docs/prompt-lanes-2026-12-08.md, native/lanes.cu): the
+// lane stream protocol. Each lane has one blocking, registered stream per
+// device; entering a lane installs them as this thread's streams on both
+// devices; two lanes' launches interleave with no cross-lane wait; the only
+// cross-lane orderings are the publish fence (a shared fill) and the fenced
+// slot free; lane-private objects used by the other lane are refused
+// (negative controls); join and drain cover both lanes.
+extern "C" int ds_prompt_lanes_prepare(const int *, int);
+extern "C" int ds_prompt_lane_enter(int);
+extern "C" void ds_prompt_lane_exit();
+extern "C" int ds_prompt_lane_current();
+extern "C" int ds_prompt_lanes_join();
+extern "C" int ds_prompt_lanes_drain();
+extern "C" int ds_prompt_lanes_publish(int);
+extern "C" void ds_prompt_lanes_counters(unsigned long long *);
+extern "C" void *ds_prompt_lanes_test_stream(int, int);
+extern "C" void *ds_prompt_lanes_test_legacy_or_lane();
+extern "C" int ds_prompt_lanes_test_slot();
+extern "C" int ds_f32_to_half(const float *, void *, size_t);
+extern "C" void ds_moe_peer_tag(PeerEvents *, int);
+extern "C" void ds_cold_stream_tag(ColdStream *, int);
+extern "C" int ds_cold_ring_init(ColdStream *, int);
+extern "C" int ds_cold_stage(ColdStream *, const void *const *, int, void **);
+extern "C" void ds_slot_free(int, void *);
+static void prompt_lanes_protocol() {
+    using namespace mock;
+    const int devices[2] = {0, 1};
+    unsigned long long c0[8], c1[8];
+    if (!ds_track_streams()) {
+        // Lanes need stream tracking (every fence covers registered streams only).
+        assert(ds_prompt_lanes_prepare(devices, 2) == cudaErrorNotSupported);
+        assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue && ds_prompt_lane_current() == -1);
+        assert(ds_capture_streams[0] == nullptr && ds_capture_streams[1] == nullptr);
+        std::fprintf(stderr, "prompt lanes: refused without stream tracking ok\n");
+        return;
+    }
+    std::vector<unsigned> flags;
+    stream_flags_log = &flags;
+    device = 0;
+    assert(ds_prompt_lanes_prepare(devices, 2) == 0 && device == 0);
+    stream_flags_log = nullptr;
+    // Four streams (2 lanes x 2 devices), all blocking: a missed legacy-stream
+    // call is then a barrier with both lanes, never a race.
+    assert(flags.size() == 4);
+    for (unsigned f : flags) assert(f == cudaStreamDefault);
+    cudaStream_t lane[2][2];
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) {
+            lane[l][d] = static_cast<cudaStream_t>(ds_prompt_lanes_test_stream(l, d));
+            assert(lane[l][d]);
+            ready[lane[l][d]] = 20; // past the harness's launch floor
+        }
+    assert(lane[0][0] != lane[1][0] && lane[0][1] != lane[1][1] && lane[0][0] != lane[0][1]);
+    assert(ds_prompt_lanes_prepare(devices, 2) == 0); // idempotent
+    // Enter / exit: both devices' streams, the legacy-or-lane stream, the slot.
+    assert(ds_prompt_lanes_test_legacy_or_lane() == nullptr && ds_prompt_lanes_test_slot() == 0);
+    assert(ds_prompt_lane_enter(1) == 0 && ds_prompt_lane_current() == 1);
+    assert(ds_capture_streams[0] == lane[1][0] && ds_capture_streams[1] == lane[1][1]);
+    device = 1;
+    assert(ds_prompt_lanes_test_legacy_or_lane() == lane[1][1] && ds_prompt_lanes_test_slot() == 1);
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue); // nested: leave first
+    ds_prompt_lanes_counters(c1);
+    assert(c1[7] == c0[7] + 1 && ds_capture_streams[0] == lane[1][0]);
+    ds_prompt_lane_exit();
+    assert(ds_prompt_lane_current() == -1 && ds_capture_streams[0] == nullptr && ds_capture_streams[1] == nullptr);
+    assert(ds_prompt_lanes_test_legacy_or_lane() == nullptr && ds_prompt_lanes_test_slot() == 0);
+    ds_prompt_lane_exit(); // no-op outside
+    // A decode-graph capture (or HC side) stream is never replaced.
+    auto capture = reinterpret_cast<cudaStream_t>(uintptr_t(0x4321));
+    ds_capture_streams[1] = capture;
+    assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue && ds_capture_streams[1] == capture);
+    assert(ds_capture_streams[0] == nullptr && ds_prompt_lane_current() == -1);
+    ds_capture_streams[1] = nullptr;
+
+    // Interleaved issue (A, B, A, B on both devices): every launch lands on
+    // its lane's stream of its device; nothing waits across lanes.
+    float src[8] = {}; uint16_t dst[8] = {};
+    std::vector<CopyIssue> launches_seen, records, waits;
+    launch_log = &launches_seen; record_log = &records; wait_log = &waits;
+    for (int round = 0; round < 2; ++round)
+        for (int l = 0; l < 2; ++l) {
+            assert(ds_prompt_lane_enter(l) == 0);
+            for (int d = 0; d < 2; ++d) {
+                device = d;
+                assert(ds_f32_to_half(src, dst, 8) == 0);
+                assert(launching == lane[l][d]);
+            }
+            ds_prompt_lane_exit();
+        }
+    assert(launches_seen.size() == 8);
+    for (size_t i = 0; i < launches_seen.size(); ++i) {
+        const int l = int(i / 2) % 2, d = int(i % 2);
+        assert(launches_seen[i].device == d && launches_seen[i].stream == lane[l][d]);
+    }
+    assert(waits.empty() && records.empty());
+    // Outside the lanes the same call is back on the legacy stream.
+    device = 0;
+    clocks[0] = 20;
+    assert(ds_f32_to_half(src, dst, 8) == 0 && launching == nullptr);
+    launches_seen.clear();
+
+    // The publish fence: a shared fill by lane A on device 1 makes lane B's
+    // stream on device 1 (only) wait for it. The only cross-lane wait.
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) ready[lane[l][d]] = 20;
+    assert(ds_prompt_lane_enter(0) == 0);
+    device = 1;
+    ready[lane[0][1]] = 90; // lane A's upload queued up to 90
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lanes_publish(1) == 0 && device == 1);
+    ds_prompt_lanes_counters(c1);
+    assert(c1[2] == c0[2] + 1);
+    assert(records.size() == 1 && records[0].stream == lane[0][1] && records[0].clock == 90);
+    assert(waits.size() == 1 && waits[0].stream == lane[1][1]);
+    assert(ready[lane[1][1]] >= 90 && ready[lane[1][0]] == 20 && ready[lane[0][0]] == 20);
+    assert(ds_prompt_lanes_publish(5) == cudaErrorInvalidDevice); // not a lane device
+    ds_prompt_lane_exit();
+    records.clear(); waits.clear();
+    assert(ds_prompt_lanes_publish(1) == 0 && records.empty() && waits.empty()); // no-op outside
+
+    // A slot freed inside a lane (expert eviction) is retired behind every
+    // registered stream of every device: both lanes' streams on both GPUs.
+    void *slot = std::malloc(64);
+    pool_idle = nullptr;
+    assert(ds_prompt_lane_enter(1) == 0);
+    device = 0;
+    ds_prompt_lanes_counters(c0);
+    ds_slot_free(0, slot);
+    ds_prompt_lanes_counters(c1);
+    ds_prompt_lane_exit();
+    assert(c1[6] == c0[6] + 1 && pool_idle == slot);
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) {
+            bool seen = false;
+            for (auto &r : records) seen |= r.stream == lane[l][d] && r.device == d;
+            assert(seen); // lane l's tail on device d joined the retirement
+        }
+    // Negative control: the same free outside a lane is the stream-ordered
+    // free of the freeing stream only; lane B's stream is not consulted.
+    pool_idle = nullptr; records.clear(); waits.clear();
+    device = 0;
+    ds_slot_free(0, slot);
+    assert(pool_idle == slot);
+    for (auto &r : records) assert(r.stream != lane[1][0] && r.stream != lane[1][1]);
+    pool_idle = nullptr; std::free(slot);
+    records.clear(); waits.clear();
+
+    // Lane-private objects: a link or cold stream of one lane used by the
+    // other lane is refused and counted (negative controls); untagged
+    // objects (the peer index cache's link) and use outside the lanes are
+    // never refused.
+    device = 0;
+    PeerEvents *link_a = nullptr, *link_b = nullptr, *shared = nullptr;
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0 && ds_moe_peer_begin(&link_b, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&shared, 0, 1) == 0);
+    ds_moe_peer_tag(link_a, 0);
+    ds_moe_peer_tag(link_b, 1);
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lane_enter(1) == 0);
+    assert(ds_moe_peer_begin(&link_b, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&shared, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == cudaErrorIllegalState); // lane A's link in lane B
+    ds_prompt_lane_exit();
+    assert(ds_prompt_lane_enter(0) == 0);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&link_b, 0, 1) == cudaErrorIllegalState); // lane B's link in lane A
+    ColdStream *cold = nullptr;
+    device = 0;
+    assert(ds_cold_stream_create(0, &cold) == 0 && ds_cold_ring_init(cold, 2) == 0);
+    ds_cold_stream_tag(cold, 1);
+    char pinned_expert[8] = {};
+    const void *pinned[1] = {pinned_expert};
+    void *slots_out[1] = {};
+    assert(ds_cold_stage(cold, pinned, 1, slots_out) == cudaErrorIllegalState); // lane B's ring in lane A
+    ds_prompt_lane_exit();
+    ds_prompt_lanes_counters(c1);
+    assert(c1[5] == c0[5] + 3);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0 && ds_moe_peer_begin(&link_b, 0, 1) == 0); // outside: unchecked
+    assert(ds_prompt_lane_enter(1) == 0);
+    device = 0;
+    assert(ds_cold_stage(cold, pinned, 1, slots_out) == 0 && slots_out[0]);
+    ds_prompt_lane_exit();
+    for (auto *l : {link_a, link_b, shared}) assert(ds_moe_peer_end(l) == 0);
+    ds_moe_peer_free(link_a); ds_moe_peer_free(link_b); ds_moe_peer_free(shared);
+    ds_cold_stream_destroy(cold);
+
+    // Join (outside the lanes): each device's legacy stream waits for both
+    // lanes' streams. Refused inside a lane.
+    records.clear(); waits.clear();
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) ready[lane[l][d]] = 100 + 10 * l + d;
+    clocks[0] = clocks[1] = 0;
+    device = 0;
+    assert(ds_prompt_lanes_join() == 0 && device == 0);
+    assert(records.size() == 4 && waits.size() == 4);
+    for (auto &w : waits) assert(w.stream == nullptr);
+    assert(clocks[0] >= 110 && clocks[1] >= 111);
+    assert(ds_prompt_lane_enter(0) == 0 && ds_prompt_lanes_join() == cudaErrorInvalidValue);
+    ds_prompt_lane_exit();
+    // Drain: both lanes' streams on both devices.
+    const int before = drains;
+    assert(ds_prompt_lanes_drain() == 0 && drains == before + 4 && device == 0);
+    launch_log = nullptr; record_log = nullptr; wait_log = nullptr;
+    std::fprintf(stderr, "prompt lanes: stream protocol, publish fence, fenced slot free, lane tags, join, drain ok\n");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "prompt-lanes") == 0) {
+        prompt_lanes_protocol();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "expert-epilogue") == 0) {
         expert_epilogue();
         return 0;

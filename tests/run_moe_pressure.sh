@@ -42,3 +42,5 @@ DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" prompt-release
 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefill-copy-hide
 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefill-copy-hide
 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prompt-release
+DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 DS4_SLOT_ASYNC_ALLOC=1 "$scratch/moe_pressure" prompt-lanes
+DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prompt-lanes
