@@ -1204,4 +1204,99 @@ mod tests {
         assert_eq!(delivered[2], expected[1]);
         Ok(())
     }
+
+    /// `DS4_PREFILL_COPY_HIDE` model identity (A/B/A on one model): the same
+    /// 3 x 12288 + 77-token prompt with the flag forced off, on, off must give
+    /// the same greedy tokens and the same KV snapshot at every prefix
+    /// checkpoint (target and DSpark state), and the on arm must actually have
+    /// taken the three moved copies (counters). Each arm uses a fresh RAM
+    /// prefix cache and must start at position 0 (no restore). Run with the
+    /// production flag set (head-parallel prompt attention, early staging,
+    /// stream tracking), no disk prefix directory (GPU agent):
+    /// set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_prefill_copy_hide_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    fn cuda_prefill_copy_hide_matches() -> Result<()> {
+        use crate::prefix::PrefixCache;
+        use std::path::PathBuf;
+        use tokenizers::Tokenizer;
+        ensure!(
+            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(
+            std::env::var_os("DS4_PREFIX_DIR").is_none(),
+            "unset DS4_PREFIX_DIR: a disk prefix would let the later arms restore"
+        );
+        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let chunk = 12288;
+        let mut model = Model::open(&pack, &tok, [0, 1], 65536, chunk)?;
+        let text: String = (0..9000)
+            .map(|i| format!("fn mix_{i}(x: u64) -> u64 {{ (x ^ {}) .rotate_left({}) }}\n", i * 2654435761u64 % 65521, i % 61))
+            .collect();
+        let prompt = tok.encode(text, false).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let len = 3 * chunk + 77;
+        ensure!(prompt.get_ids().len() >= len, "test prompt too short");
+        let ids = prompt.get_ids()[..len].to_vec();
+        let counters = || crate::copy_hide::stats().unwrap_or_default();
+        let mut arm = |on: bool| -> Result<(Vec<u32>, Vec<(usize, Vec<u8>, Vec<u8>)>)> {
+            crate::copy_hide::force(Some(on));
+            let fresh = PrefixCache::new(&pack, chunk, 65536)?;
+            drop(std::mem::replace(&mut model.prefix, fresh));
+            let mut session = model.start_request(ids.clone(), 16, 0.)?;
+            ensure!(session.pos == 0, "arm restored from a prefix cache");
+            let (mut tokens, mut snapshots) = (Vec::new(), Vec::new());
+            while !session.finished {
+                let step = model.step_batch(&mut [&mut session]).pop().unwrap()?;
+                tokens.extend(step.tokens);
+                let pos = session.pos;
+                if session.points.contains(&pos) && !snapshots.iter().any(|(p, _, _)| *p == pos) {
+                    let draft = match session.draft.as_ref() {
+                        Some(d) if d.ready(pos) => d.snapshot(&mut model.rt, pos)?,
+                        _ => Vec::new(),
+                    };
+                    snapshots.push((pos, session.cache.encode_snapshot(pos)?, draft));
+                }
+            }
+            Ok((tokens, snapshots))
+        };
+        let c0 = counters();
+        let a = arm(false);
+        let c1 = counters();
+        let b = arm(true);
+        let c2 = counters();
+        let c = arm(false);
+        let c3 = counters();
+        crate::copy_hide::force(None);
+        let (a, b, c) = (a?, b?, c?);
+        ensure!(a.0 == c.0 && a.1 == c.1, "the two off arms differ: the harness is not deterministic");
+        ensure!(!a.1.is_empty(), "no prefix checkpoint was compared");
+        ensure!(a.0 == b.0, "tokens differ with DS4_PREFILL_COPY_HIDE=1: {:?} vs {:?}", a.0, b.0);
+        for ((pa, ta, da), (pb, tb, db)) in a.1.iter().zip(&b.1) {
+            ensure!(pa == pb && ta == tb, "KV snapshot differs at {pa}");
+            ensure!(da == db, "DSpark snapshot differs at {pa}");
+        }
+        ensure!(a.1.len() == b.1.len(), "checkpoint count differs");
+        // Off arms leave the counters alone; the on arm took every moved copy.
+        let delta = |x: &crate::copy_hide::Stats, y: &crate::copy_hide::Stats| {
+            [
+                y.prefill_copy_hide_x_stages - x.prefill_copy_hide_x_stages,
+                y.prefill_copy_hide_mirrors - x.prefill_copy_hide_mirrors,
+                y.prefill_copy_hide_picks_skipped - x.prefill_copy_hide_picks_skipped,
+                y.prefill_copy_hide_handoffs - x.prefill_copy_hide_handoffs,
+            ]
+        };
+        ensure!(delta(&c0, &c1) == [0; 4] && delta(&c2, &c3) == [0; 4], "an off arm counted hidden copies");
+        let on = delta(&c1, &c2);
+        eprintln!("copy hide on arm: x stages {}, mirrors {}, picks skipped {}, hand-offs {}; checkpoints {}",
+            on[0], on[1], on[2], on[3], b.1.len());
+        ensure!(on.iter().all(|&n| n > 0), "the on arm did not take every moved copy: {on:?} (production flags set?)");
+        Ok(())
+    }
 }
+

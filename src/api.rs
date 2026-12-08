@@ -516,6 +516,10 @@ struct Metrics {
     /// `split_argmax_*` (top level); present only when `DS4_SPLIT_ARGMAX` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     split_argmax: Option<crate::runtime::split_argmax::Stats>,
+    /// `prefill_copy_hide_*` (top level); present only when
+    /// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md).
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    prefill_copy_hide: Option<crate::copy_hide::Stats>,
     /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
     /// harness splits counter deltas per arm on it.
     runtime_flags_generation: u64,
@@ -545,6 +549,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.hop_fusion = crate::hop::stats();
     sample.upload_stream = crate::upload_stream::stats();
     sample.split_argmax = crate::runtime::split_argmax::stats();
+    sample.prefill_copy_hide = crate::copy_hide::stats();
     let flags = crate::runtime_flags::global().snapshot();
     sample.runtime_flags_generation = flags["generation"].as_u64().unwrap_or_default();
     sample.runtime_flags = Some(flags);

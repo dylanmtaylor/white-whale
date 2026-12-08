@@ -2925,6 +2925,109 @@ extern "C" int ds_moe_peer_stage_early(PeerEvents *p, const void *input, size_t 
     return 0;
 }
 
+// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): shared
+// counters of the three hidden prompt-path copies, read by `/metrics`:
+//   0 x stagings issued sliced (`ds_moe_peer_stage_sliced`), 1 their slice
+//   copies, 2 hidden head-parallel mirrors, 3 their picks copies, 4 picks
+//   copies skipped (the peer already holds the same picks), 5 asynchronous
+//   layer-20 hand-off moves, 6 their bytes, 7 hand-offs that fell back to the
+//   synchronous copy (stream tracking off).
+static std::atomic<unsigned long long> copy_hide_counts[8];
+extern "C" void ds_copy_hide_add(int index, unsigned long long n) {
+    if (index >= 0 && index < 8) copy_hide_counts[index].fetch_add(n, std::memory_order_relaxed);
+}
+extern "C" void ds_copy_hide_counters(unsigned long long *out) {
+    for (int i = 0; i < 8; ++i) out[i] = copy_hide_counts[i].load(std::memory_order_relaxed);
+}
+// Mock-harness negative controls only (tests/moe_pressure.cu
+// `prefill-copy-hide`): 1 = the x staging signals the peer after its first
+// slice, 2 = it skips the owner-side source wait, 3 = the hidden attention
+// mirror signals the peer before its picks copy. 0 (always in production).
+static std::atomic<int> copy_hide_fault{0};
+extern "C" void ds_copy_hide_test_fault(int fault) { copy_hide_fault.store(fault); }
+extern "C" int ds_copy_hide_fault() { return copy_hide_fault.load(std::memory_order_relaxed); }
+// Row range of slice `i` of `n` over `rows` rows (`n` clamped to [1, 16] and to
+// `rows`): [rows * i / n, rows * (i + 1) / n). Every row is in exactly one
+// slice and the slices are in row order (CPU test `x_slice_plan_*` mirrors it).
+extern "C" int ds_copy_hide_slices(size_t rows, int n) {
+    if (rows == 0) return 1;
+    n = std::max(1, std::min(n, 16));
+    return int(std::min<size_t>(size_t(n), rows));
+}
+extern "C" void ds_copy_hide_slice(size_t rows, int n, int i, size_t *begin, size_t *end) {
+    n = ds_copy_hide_slices(rows, n);
+    *begin = rows * size_t(i) / size_t(n);
+    *end = rows * size_t(i + 1) / size_t(n);
+}
+
+// `DS4_PREFILL_COPY_HIDE=1`: the early x staging of a prompt layer. The caller
+// issues it after the router read-back was queued on the owner's legacy
+// stream (r78 capture: that 0.59 MB D2H waited ~2.1 ms for the copy engine
+// behind the 125.8 MB push, and the host's route wait and the shared expert,
+// queued behind the D2H, waited with it). The copy is cut into `slices` row
+// ranges so a copy that becomes ready on the same engine meanwhile (cold
+// expert uploads) waits for at most one slice. Same buffer, stream and events
+// as `ds_moe_peer_stage_early` under DS4_STAGE_STREAM=1:
+//   x_stream waits x_free (peer legacy stream: earlier readers of x_early)
+//     and x_src_ready (owner legacy stream, now after the read-back);
+//   the slice copies, in row order, on x_stream;
+//   x_staged after the last slice; the peer legacy stream waits x_staged
+//     (its expert groups gather arbitrary rows, so nothing can start on a
+//     prefix of the rows).
+// Same source, destination and bytes as the unsliced copy. `bytes` must be a
+// whole number of `rows`; otherwise the copy is one slice.
+extern "C" int ds_moe_peer_stage_sliced(PeerEvents *p, const void *input, size_t bytes, size_t rows,
+                                         int slices) {
+    if (!p || !input) return int(cudaErrorInvalidValue);
+    struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
+    CHECK(cudaSetDevice(p->peer));
+    if (p->x_early_capacity < bytes) return int(cudaErrorInvalidValue);
+    if (rows == 0 || bytes % rows != 0) rows = 1;
+    const int n = ds_copy_hide_slices(rows, slices);
+    const size_t row_bytes = bytes / rows;
+    if (!p->x_stream) CHECK(ds_create_stream(&p->x_stream, cudaStreamNonBlocking));
+    if (!p->x_free) CHECK(cudaEventCreateWithFlags(&p->x_free, cudaEventDisableTiming));
+    if (!p->x_staged) CHECK(cudaEventCreateWithFlags(&p->x_staged, cudaEventDisableTiming));
+    if (!p->x_src_ready) {
+        CHECK(cudaSetDevice(p->primary));
+        CHECK(cudaEventCreateWithFlags(&p->x_src_ready, cudaEventDisableTiming));
+        CHECK(cudaSetDevice(p->peer));
+    }
+    CHECK(cudaEventRecord(p->x_free, ds_stream()));
+    CHECK(cudaStreamWaitEvent(p->x_stream, p->x_free, 0));
+    const int fault = ds_copy_hide_fault();
+    CHECK(cudaSetDevice(p->primary));
+    CHECK(cudaEventRecord(p->x_src_ready, ds_stream()));
+    CHECK(cudaSetDevice(p->peer));
+    if (fault != 2) CHECK(cudaStreamWaitEvent(p->x_stream, p->x_src_ready, 0));
+    // From the first slice on, an error must not leave a copy running into a
+    // buffer the caller may reuse: the guard drains the stream.
+    UnjoinedTransfer transfer{p->x_stream};
+    bool signalled = false;
+    for (int i = 0; i < n; ++i) {
+        size_t begin = 0, end = 0;
+        ds_copy_hide_slice(rows, n, i, &begin, &end);
+        CHECK(cudaMemcpyPeerAsync(static_cast<char *>(p->x_early) + begin * row_bytes, p->peer,
+                                  static_cast<const char *>(input) + begin * row_bytes, p->primary,
+                                  (end - begin) * row_bytes, p->x_stream));
+        if (fault == 1 && i == 0) {
+            CHECK(cudaEventRecord(p->x_staged, p->x_stream));
+            CHECK(cudaStreamWaitEvent(ds_stream(), p->x_staged, 0));
+            signalled = true;
+        }
+    }
+    if (!signalled) {
+        CHECK(cudaEventRecord(p->x_staged, p->x_stream));
+        CHECK(cudaStreamWaitEvent(ds_stream(), p->x_staged, 0));
+    }
+    transfer.joined();
+    p->x_early_bytes = bytes;
+    p->x_early_src = input;
+    ds_copy_hide_add(0, 1);
+    ds_copy_hide_add(1, unsigned(n));
+    return 0;
+}
+
 extern "C" int ds_moe_peer_stage_bytes(PeerEvents *p, const void *input, size_t bytes,
                                         size_t rows, void **peer_x, float **peer_output) {
     struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
