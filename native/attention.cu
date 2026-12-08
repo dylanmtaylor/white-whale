@@ -358,6 +358,7 @@ __global__ void attend(const float *queries, const __nv_bfloat16 *prior,
 
 #include "attention_fast.cuh"
 #include "attention_fast_v2.cuh"
+#include "attention_fast_v3.cuh"
 
 // One warp scores one compressed index position against all 32 query heads.
 __global__ void score_keys(const uint8_t *keys, const float *queries, const float *weights,
@@ -731,25 +732,67 @@ extern "C" int ds4_attn_sparse_fast(int dev, void *scratch, const float *queries
 // DS4_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
 // data-movement kernels of attention_fast_v2.cuh (bit-identical, see there).
 extern "C" int ds4_attn_fast_v2_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
-static bool fast_attn_v2() {
+// Runtime overrides (`POST /admin/flags`, src/runtime_flags.rs): -1 = follow
+// the environment (the boot value), 0 = off, 1 = on. Written only between
+// steps on the inference thread; every launch of a step sees one value.
+static std::atomic<int> fast_attn_v2_forced{-1}, fast_attn_v3_forced{-1};
+extern "C" void ds_set_flag_fast_attn_v2(int v) { fast_attn_v2_forced.store(v, std::memory_order_relaxed); }
+extern "C" void ds_set_flag_fast_attn_v3(int v) { fast_attn_v3_forced.store(v, std::memory_order_relaxed); }
+static bool fast_attn_v2_env() {
     static const bool on = ds4_attn_fast_v2_mode(std::getenv("DS4_FAST_ATTN_V2"));
     return on;
 }
+static bool fast_attn_v2() {
+    const int f = fast_attn_v2_forced.load(std::memory_order_relaxed);
+    return f < 0 ? fast_attn_v2_env() : f != 0;
+}
+// DS4_FAST_ATTN_V3=1 (default off): head-group sharing (attention_fast_v3.cuh)
+// on top of v2's gather and v1's softmax. Only "1" enables it; it wins over
+// DS4_FAST_ATTN_V2 (v3 reuses fast_keys_g2, so V2 need not be set).
+extern "C" int ds4_attn_fast_v3_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
+extern "C" int ds4_attn_fast_version(int v2, int v3) { return v3 ? 3 : v2 ? 2 : 1; }
+static int fast_version() {
+    const int f2 = fast_attn_v2_forced.load(std::memory_order_relaxed);
+    const int f3 = fast_attn_v3_forced.load(std::memory_order_relaxed);
+    static const bool v3_env = ds4_attn_fast_v3_mode(std::getenv("DS4_FAST_ATTN_V3"));
+    if (f2 < 0 && f3 < 0) {
+        static const int version = ds4_attn_fast_version(fast_attn_v2_env(), v3_env);
+        return version;
+    }
+    return ds4_attn_fast_version(fast_attn_v2(), f3 < 0 ? v3_env : f3 != 0);
+}
+// Host-only probe for the runtime-flag tests: the version the next grouped
+// launch would run.
+extern "C" int ds4_attn_fast_version_now() { return fast_version(); }
 // Host-only plan probe for tests: grids (x, y, z) of keys, qk, softmax, pv and
-// the static shared memory of qk / pv for `version` (1 or 2). Returns 0 when
-// the shape is launchable.
+// the static shared memory of qk / pv for `version` (1, 2 or 3). Returns 0
+// when the shape is launchable.
 extern "C" int ds4_attn_fast_group_plan(int version, int cols, int total, int nheads, int *grids, int *smem) {
     if (cols <= 0 || cols % 64 || total <= 0 || nheads <= 0 || nheads > heads || nheads % 16) return 1;
-    const int tiles = cols / 64;
-    const int keys_x = version == 2 ? cols / fast2::keys_per_cta : cols;
-    const int g[12] = {keys_x, total, 1, tiles, nheads / 16, total, nheads, total, 1, dim / 64, nheads / 16, total};
+    if (version < 1 || version > 3) return 1;
+    const int tiles = cols / 64, groups = nheads / 16;
+    const int keys_x = version >= 2 ? cols / fast2::keys_per_cta : cols;
+    const int gy = version == 3 ? 1 : groups;  // v3: one CTA covers every head group
+    const int g[12] = {keys_x, total, 1, tiles, gy, total, nheads, total, 1, dim / 64, gy, total};
     std::memcpy(grids, g, sizeof g);
-    smem[0] = version == 2 ? fast2::qk_smem : 0;
-    smem[1] = version == 2 ? fast2::pv_smem : 0;
+    smem[0] = version == 3 ? fast3::qk_smem(groups) : version == 2 ? fast2::qk_smem : 0;
+    smem[1] = version == 3 ? fast3::pv_smem(groups) : version == 2 ? fast2::pv_smem : 0;
     return 0;
 }
+// v3 qk, v1's softmax, v3 pv for G = nheads / 16 head groups (grids (x, 1, rows)).
+template <int G>
+static int fast_v3_core(const FastTok *d, const __nv_bfloat16 *keys, int cols, int tiles, int total,
+                        float *scores, __nv_bfloat16 *probs, float *scales, float *norm) {
+    fast_qk_g3<G><<<dim3(tiles, 1, total), block, 0, ds_stream()>>>(d, keys, cols, scores);
+    TRY(cudaGetLastError());
+    fast_softmax_g<<<dim3(16 * G, total), block, 0, ds_stream()>>>(d, scores, cols, probs, scales, norm);
+    TRY(cudaGetLastError());
+    fast_pv_g3<G><<<dim3(dim / 64, 1, total), block, 0, ds_stream()>>>(d, keys, probs, scales, norm, cols);
+    return (int)cudaGetLastError();
+}
 // Grouped launch of the four core kernels over `nheads` heads; version 2
-// selects the stage-A kernels for keys, qk and pv (softmax is shared).
+// selects the stage-A kernels for keys, qk and pv (softmax is shared);
+// version 3 = v2's keys, then the head-group-sharing qk / pv (v1's softmax).
 static int fast_group_launch(int dev, void *scratch, const void *tok, int total, int cols, int nheads,
                              int version) {
     TRY(cudaSetDevice(dev));
@@ -760,6 +803,16 @@ static int fast_group_launch(int dev, void *scratch, const void *tok, int total,
     auto *keys = at<__nv_bfloat16>(buf,work.ko), *probs = at<__nv_bfloat16>(buf,work.po);
     auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
     auto *d = static_cast<const FastTok *>(tok);
+    if (version == 3 && cols % 64 == 0) {
+        fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
+        TRY(cudaGetLastError());
+        switch (nheads / 16) {
+        case 1: return fast_v3_core<1>(d, keys, cols, tiles, total, scores, probs, scales, norm);
+        case 2: return fast_v3_core<2>(d, keys, cols, tiles, total, scores, probs, scales, norm);
+        case 3: return fast_v3_core<3>(d, keys, cols, tiles, total, scores, probs, scales, norm);
+        default: return fast_v3_core<4>(d, keys, cols, tiles, total, scores, probs, scales, norm);
+        }
+    }
     if (version == 2 && cols % 64 == 0) {
         fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
         TRY(cudaGetLastError());
@@ -792,7 +845,7 @@ extern "C" void ds4_attn_sparse_group_layout(int cols, int total, size_t *offset
 // Grouped decode attention over the step's sessions (see FastTok); `cols` is
 // the common padded column count (the maximum over the tokens).
 extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
-    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_attn_v2() ? 2 : 1);
+    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_version());
 }
 
 // Tensor-parallel decode: the same grouped launch over `nheads` heads (each
@@ -800,14 +853,14 @@ extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *to
 extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
                                                 int nheads) {
     if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
-    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_attn_v2() ? 2 : 1);
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_version());
 }
 
-// Test entry: the grouped launch with an explicit kernel version (1 or 2),
-// independent of DS4_FAST_ATTN_V2, so one process can compare both.
+// Test entry: the grouped launch with an explicit kernel version (1, 2 or 3),
+// independent of DS4_FAST_ATTN_V2 / _V3, so one process can compare them.
 extern "C" int ds4_attn_sparse_fast_group_version(int dev, void *scratch, const void *tok, int total, int cols,
                                                   int nheads, int version) {
-    if (nheads <= 0 || nheads > heads || nheads % 16 || (version != 1 && version != 2))
+    if (nheads <= 0 || nheads > heads || nheads % 16 || version < 1 || version > 3)
         return (int)cudaErrorInvalidValue;
     return fast_group_launch(dev, scratch, tok, total, cols, nheads, version);
 }

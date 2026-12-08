@@ -393,7 +393,7 @@ def phase_of_path(p, layer):
     return "expand"  # between attention and moe (residual, hyper-connection, Engram) or between layers
 
 DENSE = re.compile(r"^(mx_project|mx_sum|mx_retile|stable_dot|prepare|interleave|pack_bf16|unpack_bf16|unpack_cols|round_bf16|unpack|quantize_input)$")
-EXPERT = re.compile(r"^(project|prepare_down|rotate_input|rotate_output|swiglu|scatter_sum.*|reduce_rows.*|finish|finish_peer|scatter_peer.*|zero_slots|write_descriptors|build_decode_descriptors.*|pd_.*|f32_to_half_kernel|slot_table_set)$")
+EXPERT = re.compile(r"^(project|project_gate_up_fused|project_down_fused|prepare_down|rotate_input|rotate_input_staged|rotate_output|swiglu|scatter_sum.*|reduce_rows.*|finish|finish_peer|finish_gather|scatter_peer.*|zero_slots|write_descriptors|build_decode_descriptors.*|pd_.*|f32_to_half_kernel|slot_table_set)$")
 _ctx_memo = {}
 def op_ctx(o):
     if id(o) not in _ctx_memo:

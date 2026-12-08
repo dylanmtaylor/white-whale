@@ -501,6 +501,18 @@ unsafe extern "C" {
         rows: i32,
         weighted: *mut f32,
     ) -> i32;
+    fn ds_moe_peer_collect_copy(link: *mut c_void, peer_output: *const f32, compact: *mut f32, rows: i32) -> i32;
+    fn ds_moe_finish_gather(
+        routed: *const f32,
+        compact: *const f32,
+        src: *const i32,
+        n_src: i32,
+        shared_out: *mut f32,
+        count: usize,
+        top_k: i32,
+    ) -> i32;
+    fn ds_moe_gather_slots() -> i32;
+    fn ds_expert_epilogue_on() -> i32;
     fn ds_moe_peer_collect_fused(
         link: *mut c_void,
         peer_output: *const f32,
@@ -5112,6 +5124,9 @@ fn forward_resident<const E: usize, const K: usize>(
     // stream, then builds and runs only the fetched experts. The primary's
     // rows land in their rank slots of `weighted`; the peer's follow its
     // first-pass rows in its staged output.
+    // `DS4_EXPERT_EPILOGUE_FUSE=1`: the collected peer rows and their rank
+    // slots, read by the fused finish below instead of being scattered.
+    let mut gathered: Option<(CollectDest, Vec<i32>)> = None;
     let late_started = split_started.filter(|_| primary_plan.is_some() || peer_plan.is_some()).map(|t| {
         FETCH_SPLIT_FIRST_LAUNCH_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         std::time::Instant::now()
@@ -5224,20 +5239,41 @@ fn forward_resident<const E: usize, const K: usize>(
             // `DS4_PEER_OUTPUT_RING`.
             let mut compact = collect_dest(rt, primary_id, remote.len())?;
             cuda(unsafe { ds_moe_peer_end(link) })?;
+            // `DS4_EXPERT_EPILOGUE_FUSE=1`: copy only; the finish below reads
+            // the compact rows (CPU-expert layers keep the scatter: their
+            // combine writes `weighted` between the collect and the finish).
+            let fuse = expert_epilogue_fuse();
+            let map = if fuse && published.is_none() && !remote.is_empty() {
+                gather_map::<K>(batch, &ordered, unsafe { ds_moe_gather_slots() } as usize)
+            } else {
+                None
+            };
+            let steps = collect_finish_plan(fuse, published.is_some(), remote.len(), map.is_some());
             if !remote.is_empty() {
                 compact.prepare(link)?;
-                cuda(unsafe {
-                    ds_moe_peer_collect(
-                        link,
-                        buffers.output,
-                        compact.as_mut_ptr(),
-                        destinations.as_ptr(),
-                        remote.len().try_into()?,
-                        weighted.as_mut_ptr(),
-                    )
-                })?;
+                if steps[0] == CollectStep::CollectCopy {
+                    cuda(unsafe {
+                        ds_moe_peer_collect_copy(link, buffers.output, compact.as_mut_ptr(), remote.len().try_into()?)
+                    })?;
+                } else {
+                    cuda(unsafe {
+                        ds_moe_peer_collect(
+                            link,
+                            buffers.output,
+                            compact.as_mut_ptr(),
+                            destinations.as_ptr(),
+                            remote.len().try_into()?,
+                            weighted.as_mut_ptr(),
+                        )
+                    })?;
+                }
             }
-            retire_collect(rt, primary_id, compact)?;
+            match map {
+                // Retired after the finish that reads it (all on the
+                // primary's legacy stream).
+                Some(map) => gathered = Some((compact, map)),
+                None => retire_collect(rt, primary_id, compact)?,
+            }
         }
         dispatch_sync(rt, "resident: peer collect")?;
     }
@@ -5312,14 +5348,30 @@ fn forward_resident<const E: usize, const K: usize>(
             }
         }
     }
-    cuda(unsafe {
-        ds_moe_finish(
-            weighted.as_ptr(),
-            shared_out.as_mut_ptr(),
-            shared_out.len(),
-            K as i32,
-        )
-    })?;
+    if let Some((mut compact, map)) = gathered {
+        let status = unsafe {
+            ds_moe_finish_gather(
+                weighted.as_ptr(),
+                compact.as_mut_ptr(),
+                map.as_ptr(),
+                map.len() as i32,
+                shared_out.as_mut_ptr(),
+                shared_out.len(),
+                K as i32,
+            )
+        };
+        retire_collect(rt, primary_id, compact)?;
+        cuda(status)?;
+    } else {
+        cuda(unsafe {
+            ds_moe_finish(
+                weighted.as_ptr(),
+                shared_out.as_mut_ptr(),
+                shared_out.len(),
+                K as i32,
+            )
+        })?;
+    }
     dispatch_sync(rt, "resident: finish")?;
     *skip_ends = fully_fused;
     Ok(Some(shared_out))
@@ -5576,6 +5628,9 @@ const JOB_ROWS: usize = 16;
 /// or the late pass's fetched routes). docs/expert-grid-fit-2026-12-07.md.
 fn expert_grid_fit() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::EXPERT_GRID_FIT.flag() {
+        return on;
+    }
     *ON.get_or_init(|| std::env::var("DS4_EXPERT_GRID_FIT").as_deref() == Ok("1"))
 }
 
@@ -5629,6 +5684,77 @@ fn expert_grid(fit: bool, bound: usize, needed: impl FnOnce() -> usize, splits: 
         record_expert_grid(grid, needed, splits);
     }
     grid
+}
+
+/// `DS4_EXPERT_EPILOGUE_FUSE=1` (read once by the native side, which also
+/// fuses the expert passes' split-K epilogues into their projections): the
+/// waiting path's peer collect copies the peer rows only, and the finish
+/// reads them in place of the scattered rank slots (`ds_moe_finish_gather`,
+/// one kernel instead of `scatter_peer` + `finish`).
+/// docs/expert-epilogue-2026-12-07.md.
+fn expert_epilogue_fuse() -> bool {
+    unsafe { ds_expert_epilogue_on() != 0 }
+}
+
+/// The fused finish's source per rank slot (`ds_moe_finish_gather`): -1 for
+/// a slot this device wrote, else the compact row `scatter_peer` would have
+/// copied into it. `ordered` is the peer's collect order (compact row i is
+/// `ordered[i]`, written to slot token * K + rank by the scatter). `None` when
+/// a slot would receive two rows (never, for top-k routes), or the map does
+/// not fit the kernel parameter.
+fn gather_map<const K: usize>(batch: usize, ordered: &[&Route], max_slots: usize) -> Option<Vec<i32>> {
+    let slots = batch.checked_mul(K)?;
+    if slots == 0 || slots > max_slots || ordered.len() > i16::MAX as usize {
+        return None;
+    }
+    let mut src = vec![-1i32; slots];
+    for (i, r) in ordered.iter().enumerate() {
+        let slot = r.token.checked_mul(K)?.checked_add(r.rank)?;
+        if r.rank >= K || slot >= slots || src[slot] >= 0 {
+            return None;
+        }
+        src[slot] = i as i32;
+    }
+    Some(src)
+}
+
+/// One step of the waiting decode layer's peer collect and finish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CollectStep {
+    /// `ds_moe_peer_collect`: copy + `scatter_peer` into the rank slots.
+    CollectScatter,
+    /// `ds_moe_peer_collect_copy`: the copy alone.
+    CollectCopy,
+    /// `ds_moe_finish`: rank-slot sum + shared output.
+    Finish,
+    /// `ds_moe_finish_gather`: the same sum reading peer slots from the copy.
+    FinishGather,
+}
+
+/// The waiting layer's collect/finish sequence. `fuse`: the epilogue flag;
+/// `cpu_combine`: CPU-expert rows are combined into `weighted` between the
+/// collect and the finish (they need the scattered slots); `peer_rows`: rows
+/// the peer computed; `map_fits`: `gather_map` accepted the slots.
+fn collect_finish_plan(fuse: bool, cpu_combine: bool, peer_rows: usize, map_fits: bool) -> &'static [CollectStep] {
+    use CollectStep::*;
+    match (peer_rows > 0, fuse && !cpu_combine && map_fits) {
+        (false, _) => &[Finish],
+        (true, true) => &[CollectCopy, FinishGather],
+        (true, false) => &[CollectScatter, Finish],
+    }
+}
+
+/// Launches of one waiting decode layer's expert work on the critical
+/// stream(s), for the accounting in docs/expert-epilogue-2026-12-07.md and
+/// its CPU test. `passes`: expert passes (primary + peer first passes, plus
+/// a late pass per fetch-split device); `builds`: descriptor builds (with a
+/// fetch split also the `fetch_split_view` per pass); `peer_rows`: whether
+/// the peer produced rows (one `scatter_peer` per 256 rows).
+#[cfg_attr(not(test), allow(dead_code))]
+fn resident_layer_launches(fuse: bool, passes: usize, builds: usize, peer_rows: usize) -> usize {
+    let per_pass = if fuse { 3 } else { 5 };
+    let scatter = if fuse { 0 } else { peer_rows.div_ceil(256) };
+    builds + passes * per_pass + scatter + 1
 }
 
 /// One resident expert pass on `device` over its descriptors (current device
@@ -5799,6 +5925,9 @@ static EXPERT_GRID_BLOCKS_NEEDED: std::sync::atomic::AtomicU64 = std::sync::atom
 /// `DS4_STEP_TIMING=1` (read here for the fetch-split host timers only).
 fn step_timing_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::STEP_TIMING.flag() {
+        return on;
+    }
     *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
 }
 
@@ -5908,6 +6037,12 @@ fn decode_moe_path() -> &'static (&'static str, String) {
 /// Boot log: which decode MoE path the flags select (`Runtime::open`).
 pub(crate) fn log_decode_moe_path() {
     eprintln!("{}", decode_moe_path().1);
+    if expert_epilogue_fuse() {
+        eprintln!("expert passes: split-K epilogues fused into the target projections, peer collect gathered by the finish (DS4_EXPERT_EPILOGUE_FUSE=1)");
+    }
+    if std::env::var("DS4_DRAFT_EXPERT_GROUP").as_deref() == Ok("1") {
+        eprintln!("drafter experts: descriptor write folded into the input rotation, split-K epilogues fused (DS4_DRAFT_EXPERT_GROUP=1)");
+    }
 }
 
 type BuildFn<'a> = dyn Fn(
@@ -11804,5 +11939,547 @@ mod tests {
             unsafe { cudaFreeHost(p) };
         }
         result
+    }
+
+    // ---- DS4_EXPERT_EPILOGUE_FUSE / DS4_DRAFT_EXPERT_GROUP -----------------
+    // docs/expert-epilogue-2026-12-07.md.
+    unsafe extern "C" {
+        fn ds_expert_epilogue_force(v: i32);
+        fn ds_draft_expert_group_force(v: i32);
+        fn ds_expert_pass_plan(mcg: i32, inline_desc: i32, grid_jobs: i32, counters_ok: i32, out: *mut i32, cap: i32) -> i32;
+        fn ds_expert_pass_counts(out: *mut u64);
+    }
+    // `PassKernel` ids (native/moe.cu).
+    const PK_WRITE: i32 = 1;
+    const PK_ROT: i32 = 2;
+    const PK_ROT_STAGED: i32 = 3;
+    const PK_GU: i32 = 4;
+    const PK_PREP: i32 = 5;
+    const PK_DOWN: i32 = 6;
+    const PK_ROT_OUT: i32 = 7;
+    const PK_GU_FUSED: i32 = 8;
+    const PK_DOWN_FUSED: i32 = 9;
+
+    fn pass_plan_now(mcg: bool, inline_desc: bool, grid_jobs: i32, counters_ok: bool) -> Vec<i32> {
+        let mut out = [0i32; 8];
+        let n = unsafe {
+            ds_expert_pass_plan(i32::from(mcg), i32::from(inline_desc), grid_jobs, i32::from(counters_ok), out.as_mut_ptr(), 8)
+        };
+        out[..n as usize].to_vec()
+    }
+
+    /// The kernel sequence of one expert pass under every flag combination
+    /// (the sequence `launch_fused` / `ds_moe_run_dev` issue): the target's
+    /// passes follow DS4_EXPERT_EPILOGUE_FUSE only, the drafter's
+    /// DS4_DRAFT_EXPERT_GROUP only; a refused counter set (capture, grid
+    /// above the counters' 1024 jobs) keeps the standalone epilogues.
+    #[test]
+    fn expert_pass_plan_sequences() {
+        let standalone = vec![PK_ROT, PK_GU, PK_PREP, PK_DOWN, PK_ROT_OUT];
+        let standalone_inline = vec![PK_WRITE, PK_ROT, PK_GU, PK_PREP, PK_DOWN, PK_ROT_OUT];
+        let fused = vec![PK_ROT, PK_GU_FUSED, PK_DOWN_FUSED];
+        let staged_fused = vec![PK_ROT_STAGED, PK_GU_FUSED, PK_DOWN_FUSED];
+        let staged = vec![PK_ROT_STAGED, PK_GU, PK_PREP, PK_DOWN, PK_ROT_OUT];
+        for (epi, draft) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            unsafe {
+                ds_expert_epilogue_force(epi);
+                ds_draft_expert_group_force(draft);
+            }
+            // Target: resident passes (device descriptors) and inline groups.
+            let target = pass_plan_now(false, false, 60, true);
+            let target_inline = pass_plan_now(false, true, 60, true);
+            assert_eq!(target, if epi == 1 { fused.clone() } else { standalone.clone() }, "{epi} {draft}");
+            let mut want_inline = target.clone();
+            want_inline.insert(0, PK_WRITE);
+            assert_eq!(target_inline, want_inline, "{epi} {draft}");
+            assert_eq!(pass_plan_now(false, false, 1024, true), target, "a 1024-job grid still fits");
+            assert_eq!(pass_plan_now(false, false, 1025, true), standalone, "above the counters");
+            assert_eq!(pass_plan_now(false, false, 60, false), standalone, "no counters");
+            // Drafter: inline descriptor groups (ds_moe_run_dev) and the rest.
+            let drafter = pass_plan_now(true, true, 13, true);
+            assert_eq!(drafter, if draft == 1 { staged_fused.clone() } else { standalone_inline.clone() }, "{epi} {draft}");
+            assert_eq!(pass_plan_now(true, false, 13, true), if draft == 1 { fused.clone() } else { standalone.clone() });
+            assert_eq!(pass_plan_now(true, true, 13, false), if draft == 1 { staged.clone() } else { standalone_inline.clone() });
+            // Every plan: one input rotation first, each projection once,
+            // gate+up before down, standalone epilogues only without fusion.
+            for plan in [target, target_inline, drafter] {
+                let at = |k: &[i32]| plan.iter().position(|x| k.contains(x));
+                assert_eq!(plan.iter().filter(|k| [PK_ROT, PK_ROT_STAGED].contains(k)).count(), 1);
+                assert!(at(&[PK_ROT, PK_ROT_STAGED]) < at(&[PK_GU, PK_GU_FUSED]));
+                assert!(at(&[PK_GU, PK_GU_FUSED]) < at(&[PK_DOWN, PK_DOWN_FUSED]));
+                let fused_plan = plan.contains(&PK_GU_FUSED);
+                assert_eq!(fused_plan, plan.contains(&PK_DOWN_FUSED));
+                assert_eq!(fused_plan, !plan.contains(&PK_PREP) && !plan.contains(&PK_ROT_OUT));
+                assert!(!(plan.contains(&PK_WRITE) && plan.contains(&PK_ROT_STAGED)));
+            }
+        }
+        unsafe {
+            ds_expert_epilogue_force(-1);
+            ds_draft_expert_group_force(-1);
+        }
+    }
+
+    /// Launch accounting of one waiting decode layer (docs table): the fused
+    /// pass is 3 kernels instead of 5, and the gathered finish drops the
+    /// `scatter_peer` launch; the collect plan keeps the scatter whenever the
+    /// CPU-expert combine needs the slots or the map does not fit.
+    #[test]
+    fn expert_epilogue_launch_accounting() {
+        use CollectStep::*;
+        assert_eq!(collect_finish_plan(false, false, 24, true), [CollectScatter, Finish]);
+        assert_eq!(collect_finish_plan(true, false, 24, true), [CollectCopy, FinishGather]);
+        assert_eq!(collect_finish_plan(true, true, 24, true), [CollectScatter, Finish]);
+        assert_eq!(collect_finish_plan(true, false, 24, false), [CollectScatter, Finish]);
+        for fuse in [false, true] {
+            assert_eq!(collect_finish_plan(fuse, false, 0, true), [Finish]);
+        }
+        // C1 (8 rows, 48 routes, ~24 per device): two builds, two passes.
+        assert_eq!(resident_layer_launches(false, 2, 2, 24), 14);
+        assert_eq!(resident_layer_launches(true, 2, 2, 24), 9);
+        // With a fetch-split late pass on one device: + view/build pair and a pass.
+        assert_eq!(resident_layer_launches(false, 3, 5, 24), 22);
+        assert_eq!(resident_layer_launches(true, 3, 5, 24), 15);
+        // C6 (40 rows, 240 routes, ~120 per device).
+        assert_eq!(resident_layer_launches(false, 2, 2, 120), 14);
+        assert_eq!(resident_layer_launches(true, 2, 2, 120), 9);
+        // > 256 peer rows: the scatter splits into launches of 256 rows.
+        assert_eq!(resident_layer_launches(false, 2, 2, 257), 15);
+        assert_eq!(resident_layer_launches(true, 2, 2, 257), 9);
+    }
+
+    /// `gather_map` against the scatter it replaces: a CPU model of
+    /// `scatter_peer` + `finish` and of `finish_gather` over random rank
+    /// slots, peer subsets and collect orders (single pass and fetch split)
+    /// gives the same bits. Bad maps are refused (the caller then scatters).
+    #[test]
+    fn gather_map_reproduces_the_scatter() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        const K: usize = TOP_K;
+        const W: usize = 8; // features modelled per slot
+        for batch in [1usize, 6, 8, 36, 40, 48] {
+            let mut routes = Vec::new();
+            for t in 0..batch {
+                let mut picked: Vec<usize> = Vec::new();
+                while picked.len() < K {
+                    let e = (next() % EXPERTS as u64) as usize;
+                    if !picked.contains(&e) {
+                        picked.push(e);
+                    }
+                }
+                let mut sorted = picked.clone();
+                sorted.sort_unstable();
+                for &e in &picked {
+                    routes.push(Route { expert: e, token: t, rank: sorted.iter().position(|&s| s == e).unwrap(), weight: 0.1 });
+                }
+            }
+            let remote: Vec<&Route> = routes.iter().filter(|r| r.expert % 2 == 1).collect();
+            let unique = unique_experts(remote.iter().copied());
+            let fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+            let plan = FetchPlan::new(&remote, &fetched).unwrap();
+            for ordered in [split_collect_order(&remote, None), split_collect_order(&remote, Some(&plan))] {
+                let map = gather_map::<K>(batch, &ordered, 1024).expect("map fits");
+                let value = |next: &mut dyn FnMut() -> u64| f32::from_bits((next() as u32 & 0x807f_ffff) | 0x3c00_0000);
+                let weighted: Vec<f32> = (0..batch * K * W).map(|_| value(&mut next)).collect();
+                let compact: Vec<f32> = (0..ordered.len() * W).map(|_| value(&mut next)).collect();
+                let shared: Vec<f32> = (0..batch * W).map(|_| value(&mut next)).collect();
+                // scatter_peer + finish
+                let mut scattered = weighted.clone();
+                for (i, r) in ordered.iter().enumerate() {
+                    let slot = r.token * K + r.rank;
+                    scattered[slot * W..(slot + 1) * W].copy_from_slice(&compact[i * W..(i + 1) * W]);
+                }
+                let finish = |src: &dyn Fn(usize, usize, usize) -> f32| -> Vec<u32> {
+                    (0..batch * W)
+                        .map(|i| {
+                            let (t, h) = (i / W, i % W);
+                            let mut sum = 0f32;
+                            for r in 0..K {
+                                sum += src(t, r, h);
+                            }
+                            half::bf16::from_f32(sum + shared[i]).to_f32().to_bits()
+                        })
+                        .collect()
+                };
+                let reference = finish(&|t, r, h| scattered[(t * K + r) * W + h]);
+                let gathered = finish(&|t, r, h| {
+                    let s = map[t * K + r];
+                    if s < 0 { weighted[(t * K + r) * W + h] } else { compact[s as usize * W + h] }
+                });
+                assert_eq!(reference, gathered, "batch {batch}");
+                assert_eq!(map.iter().filter(|&&s| s >= 0).count(), ordered.len());
+            }
+            assert!(gather_map::<K>(batch, &[], 1024).is_some());
+            assert!(gather_map::<K>(batch, &split_collect_order(&remote, None), batch * K - 1).is_none() || remote.is_empty());
+        }
+        let r = Route { expert: 1, token: 0, rank: 2, weight: 0. };
+        assert!(gather_map::<TOP_K>(1, &[&r, &r], 1024).is_none(), "two rows for one slot");
+        let bad = Route { expert: 1, token: 0, rank: TOP_K, weight: 0. };
+        assert!(gather_map::<TOP_K>(2, &[&bad], 1024).is_none(), "rank out of range");
+        let far = Route { expert: 1, token: 3, rank: 0, weight: 0. };
+        assert!(gather_map::<TOP_K>(2, &[&far], 1024).is_none(), "token out of range");
+        assert!(gather_map::<TOP_K>(171, &[], 1024).is_none(), "171 x 6 slots exceed the parameter map");
+    }
+
+    /// Synthetic expert slot bytes: random trellis words, scales in [0.5, 1.5).
+    fn random_slot(next: &mut impl FnMut() -> u64) -> Vec<u8> {
+        const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
+        let mut bytes = vec![0u8; SLOT_BYTES];
+        for chunk in bytes[..3 * TRELLIS].chunks_mut(8) {
+            let v = next().to_le_bytes();
+            chunk.copy_from_slice(&v[..chunk.len()]);
+        }
+        for chunk in bytes[3 * TRELLIS..].chunks_mut(2) {
+            let h = half::f16::from_f32(0.5 + (next() % 1024) as f32 / 1024.0);
+            chunk.copy_from_slice(&h.to_bits().to_le_bytes()[..chunk.len()]);
+        }
+        bytes
+    }
+
+    /// DS4_EXPERT_EPILOGUE_FUSE identity on the hardware (model-free, ~0.5 GB
+    /// per device): synthetic slots, random routes at 1 / 6 / 36 / 48 tokens,
+    /// the resident passes of a waiting layer (single, both parity-staged
+    /// peer layouts, fetch-split first and late passes) at the padded and the
+    /// fitted grid, on every visible device (two with
+    /// CUDA_VISIBLE_DEVICES=1,2). Each pass runs standalone, then fused
+    /// twice (the second run checks that the arrival counters were left at
+    /// zero); the `weighted` words must be identical. Then the gathered
+    /// finish against copy + `ds_moe_finish` (the scatter is a plain fp32
+    /// copy) with random peer slots, the peer slots of `weighted` poisoned.
+    /// Run (GPU agent):
+    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_expert_epilogue_fuse_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_expert_epilogue_fuse_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+            fn cudaGetDeviceCount(count: *mut i32) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const D2D: i32 = 3;
+        let mut devices = 0;
+        cuda(unsafe { cudaGetDeviceCount(&mut devices) })?;
+        let k = TOP_K;
+        let pool: Vec<usize> = vec![2, 3, 8, 17, 40, 63, 64, 99, 100, 127, 128, 150, 151, 200, 255, 256, 300, 301, 382, 383];
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let contents: Vec<Vec<u8>> = pool.iter().map(|_| random_slot(&mut next)).collect();
+        let mut compared = 0usize;
+        let mut counts_before = [0u64; 4];
+        unsafe { ds_expert_pass_counts(counts_before.as_mut_ptr()) };
+        for device in 0..devices.min(2) {
+            cuda(unsafe { cudaSetDevice(device) })?;
+            let alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+                Ok(p)
+            };
+            let upload = |dst: *mut c_void, src: *const c_void, bytes: usize| cuda(unsafe { cudaMemcpy(dst, src, bytes, H2D) });
+            let download = |src: *const c_void, words: usize| -> Result<Vec<u32>> {
+                cuda(unsafe { cudaDeviceSynchronize() })?;
+                let mut host = vec![0u32; words];
+                cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, src, words * 4, D2H) })?;
+                Ok(host)
+            };
+            let mut owned: Vec<*mut c_void> = Vec::new();
+            let mut scratch = ptr::null_mut();
+            let mut scratch_bytes = 0usize;
+            let result = (|| -> Result<()> {
+                let mut table_host = vec![0u64; EXPERTS];
+                for (i, c) in contents.iter().enumerate() {
+                    let p = alloc(SLOT_BYTES)?;
+                    owned.push(p);
+                    upload(p, c.as_ptr() as *const c_void, SLOT_BYTES)?;
+                    table_host[pool[i]] = p as u64;
+                }
+                let mut table = ptr::null_mut();
+                cuda(unsafe { ds_slot_table_alloc(device, EXPERTS as i32, &mut table) })?;
+                owned.push(table);
+                let index: Vec<i32> = (0..EXPERTS as i32).collect();
+                cuda(unsafe { ds_slot_table_set_many(table, index.as_ptr(), table_host.as_ptr(), EXPERTS as i32) })?;
+                let view = alloc(EXPERTS * 8)?;
+                owned.push(view);
+                let div = device_div();
+                let owner = |e: usize| if div > 0 { e as i32 % div == 0 } else { e as i32 % -div != 0 };
+                for batch in [1usize, 6, 36, 48] {
+                    let max_rows = batch * k;
+                    let packed = random_packed(&mut next, batch, &pool, true);
+                    let routes = routes_from_gpu::<EXPERTS, TOP_K>(&packed, batch)?;
+                    let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+                    let x = alloc(x_host.len() * 4)? as *mut f32;
+                    owned.push(x as *mut c_void);
+                    upload(x as *mut c_void, x_host.as_ptr() as *const c_void, x_host.len() * 4)?;
+                    let packed_dev = alloc(packed.len() * 4)? as *mut f32;
+                    owned.push(packed_dev as *mut c_void);
+                    upload(packed_dev as *mut c_void, packed.as_ptr() as *const c_void, packed.len() * 4)?;
+                    let layout = DescLayout::new(batch, k);
+                    let desc = alloc(layout.total)?;
+                    owned.push(desc);
+                    let (jobs, rows, counts) = layout.pointers(desc);
+                    let out = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+                    owned.push(out as *mut c_void);
+                    let mut pass = |label: &str, slots: *const c_void, parity: i32, staged: bool, skip: i32, bound: usize, needed: usize| -> Result<()> {
+                        cuda(unsafe {
+                            ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, parity, div, staged.into(), JOB_ROWS as i32, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
+                        })?;
+                        if needed == 0 {
+                            return Ok(());
+                        }
+                        for grid in [bound, needed] {
+                            let mut outputs = Vec::new();
+                            for force in [0, 1, 1] {
+                                unsafe { ds_expert_epilogue_force(force) };
+                                cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) })?;
+                                cuda(unsafe { ds_moe_run_resident_grid(&mut scratch, &mut scratch_bytes, jobs, bound as i32, rows, bound as i32, x, out, 0, 8, 2, grid as i32) })?;
+                                outputs.push(download(out as *const c_void, max_rows * HIDDEN)?);
+                            }
+                            let equal = outputs[0] == outputs[1] && outputs[0] == outputs[2];
+                            eprintln!("expert epilogue fuse: device {device} batch {batch} {label} grid {grid} of {bound} -> {}", if equal { "bit-identical" } else { "DIFFERENT" });
+                            ensure!(equal, "device {device} batch {batch} {label} grid {grid}: fused epilogues differ");
+                            compared += 1;
+                        }
+                        Ok(())
+                    };
+                    let all: Vec<&Route> = routes.iter().collect();
+                    pass("single", table, -1, false, 0, max_rows, pass_jobs(&all, None, false))?;
+                    for parity in [0, 1] {
+                        let part: Vec<&Route> = routes.iter().filter(|r| owner(r.expert) == (parity == 0)).collect();
+                        pass(&format!("parity {parity} staged"), table, parity, true, 0, max_rows, pass_jobs(&part, None, false))?;
+                    }
+                    let unique = unique_experts(all.iter().copied());
+                    let mut fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+                    if fetched.is_empty() {
+                        fetched.push(unique[0]);
+                    }
+                    let plan = FetchPlan::new(&all, &fetched)?;
+                    if plan.resident_routes > 0 {
+                        cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
+                        pass("split first", view, -1, false, 1, max_rows, pass_jobs(&all, Some(&plan), false))?;
+                    }
+                    cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
+                    let late = late_rows(&routes, &plan);
+                    pass("split late", view, -1, false, 1, late, pass_jobs(&all, Some(&plan), true))?;
+
+                    // Gathered finish: `weighted` from the single pass (every
+                    // rank slot written), the odd-parity slots as peer rows.
+                    unsafe { ds_expert_epilogue_force(0) };
+                    cuda(unsafe { ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, table, -1, div, 0, JOB_ROWS as i32, jobs, rows, counts, max_rows as i32, max_rows as i32, 0, ptr::null_mut()) })?;
+                    cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })?;
+                    let remote: Vec<&Route> = routes.iter().filter(|r| !owner(r.expert)).collect();
+                    let ordered = split_collect_order(&remote, None);
+                    let Some(map) = gather_map::<TOP_K>(batch, &ordered, unsafe { ds_moe_gather_slots() } as usize) else {
+                        bail!("batch {batch}: gather map refused");
+                    };
+                    let compact_host: Vec<f32> = (0..ordered.len().max(1) * HIDDEN).map(|_| ((next() % 4001) as f32 - 2000.0) / 997.0).collect();
+                    let shared_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 4001) as f32 - 2000.0) / 1013.0).collect();
+                    let compact = alloc(compact_host.len() * 4)?;
+                    owned.push(compact);
+                    upload(compact, compact_host.as_ptr() as *const c_void, compact_host.len() * 4)?;
+                    let scattered = alloc(max_rows * HIDDEN * 4)?;
+                    owned.push(scattered);
+                    cuda(unsafe { cudaMemcpy(scattered, out as *const c_void, max_rows * HIDDEN * 4, D2D) })?;
+                    for (i, r) in ordered.iter().enumerate() {
+                        let slot = r.token * k + r.rank;
+                        cuda(unsafe {
+                            cudaMemcpy((scattered as *mut f32).add(slot * HIDDEN).cast(), (compact as *const f32).add(i * HIDDEN).cast(), HIDDEN * 4, D2D)
+                        })?;
+                        // The gathered finish must not read the peer slots.
+                        cuda(unsafe { cudaMemset((out as *mut f32).add(slot * HIDDEN).cast(), 0x7f, HIDDEN * 4) })?;
+                    }
+                    let shared_a = alloc(shared_host.len() * 4)? as *mut f32;
+                    let shared_b = alloc(shared_host.len() * 4)? as *mut f32;
+                    owned.push(shared_a.cast());
+                    owned.push(shared_b.cast());
+                    upload(shared_a.cast(), shared_host.as_ptr() as *const c_void, shared_host.len() * 4)?;
+                    upload(shared_b.cast(), shared_host.as_ptr() as *const c_void, shared_host.len() * 4)?;
+                    cuda(unsafe { ds_moe_finish(scattered as *const f32, shared_a, batch * HIDDEN, TOP_K as i32) })?;
+                    cuda(unsafe {
+                        ds_moe_finish_gather(out as *const f32, compact as *const f32, map.as_ptr(), map.len() as i32, shared_b, batch * HIDDEN, TOP_K as i32)
+                    })?;
+                    let a = download(shared_a as *const c_void, batch * HIDDEN)?;
+                    let b = download(shared_b as *const c_void, batch * HIDDEN)?;
+                    eprintln!("expert epilogue fuse: device {device} batch {batch} gathered finish ({} peer rows) -> {}", ordered.len(), if a == b { "bit-identical" } else { "DIFFERENT" });
+                    ensure!(a == b, "device {device} batch {batch}: gathered finish differs from scatter + finish");
+                    compared += 1;
+                }
+                Ok(())
+            })();
+            unsafe { ds_expert_epilogue_force(-1) };
+            cuda(unsafe { cudaDeviceSynchronize() })?;
+            if !scratch.is_null() {
+                unsafe { ds_moe_graph_release(scratch) };
+                owned.push(scratch);
+            }
+            for p in owned {
+                unsafe { cudaFree(p) };
+            }
+            result?;
+        }
+        let mut counts = [0u64; 4];
+        unsafe { ds_expert_pass_counts(counts.as_mut_ptr()) };
+        eprintln!(
+            "expert epilogue fuse: {compared} comparisons bit-identical; fused passes {} standalone {} refused {}",
+            counts[0] - counts_before[0],
+            counts[1] - counts_before[1],
+            counts[3] - counts_before[3]
+        );
+        ensure!(counts[0] > counts_before[0] && counts[3] == counts_before[3], "the fused passes did not run");
+        Ok(())
+    }
+
+    /// DS4_DRAFT_EXPERT_GROUP (and DS4_EXPERT_EPILOGUE_FUSE through the same
+    /// grouped entry) identity on the hardware, model-free: host-built groups
+    /// like `Dispatch::run_group` (expert-major rows, 16-row jobs, rank
+    /// slots) through `ds_moe_run_dev` with the drafter's MCG codebook (128
+    /// experts, top-3) and the target's, at 1 / 9 / 27 / 54 / 100 tokens
+    /// (inline descriptor capacities 8 / 64 / 256 and the copied path above
+    /// 256 rows), splits 8 and 2, inline descriptors on and off. Standalone
+    /// against fused (run twice) must be bit-identical. Run (GPU agent):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_draft_expert_group_dev_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_draft_expert_group_dev_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let mut state = 0xc2b2_ae3d_27d4_eb4fu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let experts = 24usize; // distinct slots shared by the 128 expert ids
+        let contents: Vec<Vec<u8>> = (0..experts).map(|_| random_slot(&mut next)).collect();
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut scratch = ptr::null_mut();
+        let mut scratch_bytes = 0usize;
+        let mut compared = 0;
+        let result = (|| -> Result<()> {
+            let mut slots = Vec::new();
+            for c in &contents {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { cudaMalloc(&mut p, SLOT_BYTES) })?;
+                owned.push(p);
+                cuda(unsafe { cudaMemcpy(p, c.as_ptr() as *const c_void, SLOT_BYTES, H2D) })?;
+                slots.push(p as usize);
+            }
+            for (mcg, experts_n, k) in [(1, DRAFT_EXPERTS, DRAFT_TOP_K), (0, EXPERTS, TOP_K)] {
+                for batch in [1usize, 9, 27, 54, 100] {
+                    // Routes: per token k distinct experts, expert-major order.
+                    let mut routes = Vec::new();
+                    for t in 0..batch {
+                        let mut picked: Vec<usize> = Vec::new();
+                        while picked.len() < k {
+                            // Concentrated like the drafter's noise rows: a small hot set.
+                            let e = if next() % 2 == 0 { (next() % 8) as usize } else { (next() % experts_n as u64) as usize };
+                            if !picked.contains(&e) {
+                                picked.push(e);
+                            }
+                        }
+                        let mut sorted = picked.clone();
+                        sorted.sort_unstable();
+                        for &e in &picked {
+                            let w = 0.05 + (next() % 1000) as f32 / 4000.0;
+                            routes.push(Route { expert: e, token: t, rank: sorted.iter().position(|&s| s == e).unwrap(), weight: w });
+                        }
+                    }
+                    routes.sort_by_key(|r| (r.expert, r.token));
+                    let mut jobs = Vec::new();
+                    let mut rows = Vec::new();
+                    for group in routes.chunk_by(|a, b| a.expert == b.expert) {
+                        let slot = slots[group[0].expert % experts];
+                        let first = rows.len();
+                        for start in (0..group.len()).step_by(16) {
+                            jobs.push(Job { expert: slot, begin: (first + start) as i32, count: (group.len() - start).min(16) as i32 });
+                        }
+                        for r in group {
+                            rows.push(RoutedRow {
+                                expert: slot,
+                                token: r.token as i32,
+                                output: (r.token * k + r.rank) as i32,
+                                weight: half::f16::from_f32(r.weight).to_f32(),
+                            });
+                        }
+                    }
+                    let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+                    let mut x = ptr::null_mut();
+                    cuda(unsafe { cudaMalloc(&mut x, x_host.len() * 4) })?;
+                    owned.push(x);
+                    cuda(unsafe { cudaMemcpy(x, x_host.as_ptr() as *const c_void, x_host.len() * 4, H2D) })?;
+                    let words = batch * k * HIDDEN;
+                    let mut out = ptr::null_mut();
+                    cuda(unsafe { cudaMalloc(&mut out, words * 4) })?;
+                    owned.push(out);
+                    for splits in [8, 2] {
+                        for inline in [1, 0] {
+                            let mut outputs = Vec::new();
+                            for force in [0, 1, 1] {
+                                unsafe {
+                                    if mcg == 1 { ds_draft_expert_group_force(force) } else { ds_expert_epilogue_force(force) }
+                                }
+                                cuda(unsafe { cudaMemset(out, 0x7f, words * 4) })?;
+                                cuda(unsafe {
+                                    ds_moe_run_dev(&mut scratch, &mut scratch_bytes, jobs.as_ptr(), jobs.len() as i32, rows.as_ptr(), rows.len() as i32, x as *const f32, out as *mut f32, mcg, splits, inline, 2, 0, 0)
+                                })?;
+                                cuda(unsafe { cudaDeviceSynchronize() })?;
+                                let mut host = vec![0u32; words];
+                                cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, out, words * 4, D2H) })?;
+                                outputs.push(host);
+                            }
+                            let equal = outputs[0] == outputs[1] && outputs[0] == outputs[2];
+                            eprintln!(
+                                "draft expert group: mcg {mcg} batch {batch} rows {} jobs {} splits {splits} inline {inline} -> {}",
+                                rows.len(),
+                                jobs.len(),
+                                if equal { "bit-identical" } else { "DIFFERENT" }
+                            );
+                            ensure!(equal, "mcg {mcg} batch {batch} splits {splits} inline {inline}: fused group differs");
+                            compared += 1;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        unsafe {
+            ds_draft_expert_group_force(-1);
+            ds_expert_epilogue_force(-1);
+        }
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        if !scratch.is_null() {
+            unsafe { ds_moe_graph_release(scratch) };
+            owned.push(scratch);
+        }
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result?;
+        eprintln!("draft expert group: {compared} groups bit-identical");
+        Ok(())
     }
 }

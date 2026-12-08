@@ -33,6 +33,21 @@ impl Mode {
     pub(crate) fn on(self) -> bool {
         self != Mode::Off
     }
+    /// The runtime-flag cell encoding (`runtime_flags::SPLIT_ARGMAX`).
+    pub(crate) fn code(self) -> u64 {
+        match self {
+            Mode::Off => 0,
+            Mode::All => 1,
+            Mode::Greedy => 2,
+        }
+    }
+    pub(crate) fn from_code(code: u64) -> Self {
+        match code {
+            1 => Mode::All,
+            2 => Mode::Greedy,
+            _ => Mode::Off,
+        }
+    }
 }
 
 pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
@@ -65,6 +80,9 @@ fn boot_line(mode: Mode) -> Option<String> {
 }
 
 pub(crate) fn mode() -> Mode {
+    if let Some(code) = crate::runtime_flags::SPLIT_ARGMAX.get() {
+        return Mode::from_code(code);
+    }
     *MODE.get_or_init(|| parse(std::env::var("DS4_SPLIT_ARGMAX").ok().as_deref()).unwrap_or(Mode::Off))
 }
 

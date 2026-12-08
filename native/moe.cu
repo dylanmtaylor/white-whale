@@ -90,8 +90,14 @@ __device__ __forceinline__ void mma(const unsigned (&a)[4], unsigned b0, unsigne
 // Four warps cover 64 output columns. Each job covers up to 16 inputs routed
 // to one expert, sharing the decoded weights. Split K keeps a one-token job
 // large enough to distribute across the SMs. Partials are reduced in order.
+// The body of one `project` CTA (job blockIdx.y, 64 output columns at
+// blockIdx.x, K split blockIdx.z). Returns false for a padded (count 0) job,
+// which stores nothing. Shared by `project` and the fused-epilogue kernels
+// (`project_gate_up_fused`, `project_down_fused`), so every partial they
+// store is computed by the same instructions.
 template <int projection, bool mcg, bool paired = false, bool packed_decode = false>
-__global__ void project(const Job *jobs, const half *x, float *partial, int rows, int splits) {
+__device__ __forceinline__ bool project_tile(const Job *jobs, const half *x, float *partial, int rows,
+                                             int splits) {
     constexpr int K = projection == Down ? I : H;
     constexpr int N = projection == Down ? H : I;
     constexpr int KT = K / 16;
@@ -101,7 +107,7 @@ __global__ void project(const Job *jobs, const half *x, float *partial, int rows
     // Device-built job lists are padded to an upper bound; padded jobs have
     // no rows and must not stream the dummy expert's tiles.
     if (job.count == 0)
-        return;
+        return false;
     int split = blockIdx.z;
     int which = projection;
     if constexpr (paired) {
@@ -160,6 +166,12 @@ __global__ void project(const Job *jobs, const half *x, float *partial, int rows
             *reinterpret_cast<float2 *>(out + ar1 * N + side * 8) =
                 make_float2(c[side][2], c[side][3]);
     }
+    return true;
+}
+
+template <int projection, bool mcg, bool paired = false, bool packed_decode = false>
+__global__ void project(const Job *jobs, const half *x, float *partial, int rows, int splits) {
+    project_tile<projection, mcg, paired, packed_decode>(jobs, x, partial, rows, splits);
 }
 
 // Each warp rotates 128 consecutive features; each lane owns four features.
@@ -184,8 +196,8 @@ __device__ __forceinline__ void had(float (&v)[4]) {
         v[i] *= HAD_SCALE;
 }
 
-template <int projection, bool paired = false>
-__global__ void rotate_input(const RoutedRow *routes, const float *in, half *out) {
+template <int projection, bool paired>
+__device__ __forceinline__ void rotate_input_at(const RoutedRow *routes, const float *in, half *out) {
     constexpr int K = projection == Down ? I : H;
     int row = blockIdx.y, k = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
     if (k >= K)
@@ -203,14 +215,26 @@ __global__ void rotate_input(const RoutedRow *routes, const float *in, half *out
     for (int i = 0; i < 4; ++i)
         out[row * K + k + i] = __float2half(v[i]);
 }
+template <int projection, bool paired = false>
+__global__ void rotate_input(const RoutedRow *routes, const float *in, half *out) {
+    rotate_input_at<projection, paired>(routes, in, out);
+}
 
-template <int projection>
-__global__ void rotate_output(const RoutedRow *routes, const float *partial, float *out,
-                              int rows, int splits) {
+// Split-K partial loads. A fused epilogue (`cg`) reads partials that other
+// CTAs of the same kernel stored: L2 only (ld.global.cg), never a stale L1
+// line. The loaded bits are the same either way.
+template <bool cg>
+__device__ __forceinline__ float load_partial(const float *p) {
+    if constexpr (cg) return __ldcg(p);
+    else return *p;
+}
+
+// One row's four output features n..n+3 of a `rotate_output` (the warp holds
+// the 128 features of one Hadamard block, lane l features 4l..4l+3).
+template <int projection, bool cg = false>
+__device__ __forceinline__ void rotate_output_row(const RoutedRow *routes, const float *partial, float *out,
+                                                  int rows, int splits, int row, int n) {
     constexpr int N = projection == Down ? H : I;
-    int row = blockIdx.y, n = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
-    if (n >= N)
-        return;
     // Device-built descriptor lists are padded to an upper bound; padded rows
     // carry output -1 and must not write.
     if (projection == Down && routes[row].output < 0)
@@ -220,7 +244,7 @@ __global__ void rotate_output(const RoutedRow *routes, const float *partial, flo
     for (int split = 0; split < splits; ++split) {
 #pragma unroll
         for (int i = 0; i < 4; ++i)
-            v[i] += partial[(size_t(split) * rows) * N + offset + i];
+            v[i] += load_partial<cg>(&partial[(size_t(split) * rows) * N + offset + i]);
     }
 #pragma unroll
     for (int i = 0; i < 4; ++i)
@@ -237,6 +261,16 @@ __global__ void rotate_output(const RoutedRow *routes, const float *partial, flo
     }
 }
 
+template <int projection>
+__global__ void rotate_output(const RoutedRow *routes, const float *partial, float *out,
+                              int rows, int splits) {
+    constexpr int N = projection == Down ? H : I;
+    int row = blockIdx.y, n = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
+    if (n >= N)
+        return;
+    rotate_output_row<projection>(routes, partial, out, rows, splits, row, n);
+}
+
 __device__ __forceinline__ half routed_activation(half g, half u) {
     const half limit = __float2half(10.f);
     const half silu = __hmul(g, hrcp(__hadd(__float2half(1.f), hexp(__hneg(g)))));
@@ -251,10 +285,11 @@ __global__ void swiglu(float *gate, const float *up, int length) {
 
 // Finish both output transforms and immediately run the input transform of
 // the down projection. Every Hadamard spans the same warp and 128 features.
-__global__ void prepare_down(const RoutedRow *routes, const float *partial, half *down,
-                             int rows, int splits) {
-    int row = blockIdx.y, col = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
-    if (col >= I) return;
+// One row's four features col..col+3 of `prepare_down` (warp = one
+// 128-feature Hadamard block, as in `rotate_output_row`).
+template <bool cg = false>
+__device__ __forceinline__ void prepare_down_row(const RoutedRow *routes, const float *partial, half *down,
+                                                 int rows, int splits, int row, int col) {
     size_t off = size_t(row) * I + col;
     size_t stride = size_t(rows) * I;
     const float *gp = partial + off, *up = gp + size_t(splits) * stride;
@@ -262,8 +297,8 @@ __global__ void prepare_down(const RoutedRow *routes, const float *partial, half
     for (int split = 0; split < splits; ++split) {
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            g[j] += gp[size_t(split) * stride + j];
-            u[j] += up[size_t(split) * stride + j];
+            g[j] += load_partial<cg>(&gp[size_t(split) * stride + j]);
+            u[j] += load_partial<cg>(&up[size_t(split) * stride + j]);
         }
     }
 #pragma unroll
@@ -285,6 +320,86 @@ __global__ void prepare_down(const RoutedRow *routes, const float *partial, half
     had(d);
 #pragma unroll
     for (int j = 0; j < 4; ++j) down[off+j] = __float2half(d[j]);
+}
+__global__ void prepare_down(const RoutedRow *routes, const float *partial, half *down,
+                             int rows, int splits) {
+    int row = blockIdx.y, col = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
+    if (col >= I) return;
+    prepare_down_row(routes, partial, down, rows, splits, row, col);
+}
+
+// ---------------------------------------------------------------------------
+// Fused expert epilogues (`DS4_EXPERT_EPILOGUE_FUSE=1` for the target's
+// experts, `DS4_DRAFT_EXPERT_GROUP=1` for the drafter's): the split-K reduce
+// + epilogue row kernels (`prepare_down` after gate+up, `rotate_output`
+// after down) run inside the projection kernel, by the CTA that completes a
+// (job, 128-feature block). Each such group is 2 column CTAs (64 features
+// each) x the K splits (x gate/up for the paired projection). Every CTA
+// stores its partials exactly as `project` does, fences, and counts itself
+// in the group's arrival counter; the last arrival resets the counter (so
+// it is zero again for the next launch on this stream) and runs the row
+// function of the standalone epilogue kernel for the job's rows, one warp
+// per row, over the block's 128 features: the same per-element operations
+// in the same order (split 0..splits-1 from 0.f, the same rounding points
+// and Hadamard butterfly), reading the same partial words. Only which CTA
+// runs it, and when, changes. docs/expert-epilogue-2026-12-07.md.
+constexpr int GU_BLOCKS = I / 128, DOWN_BLOCKS = H / 128;
+static_assert(I % 128 == 0 && H % 128 == 0, "Hadamard blocks per projection");
+// Jobs per launch the arrival counters cover; a wider grid falls back to the
+// standalone epilogue kernels.
+constexpr int EPI_JOBS = 1024;
+constexpr size_t EPI_COUNTERS = size_t(EPI_JOBS) * (GU_BLOCKS + DOWN_BLOCKS);
+
+// True in every thread of the group's last-arriving CTA. All of this CTA's
+// partial stores are fenced before its arrival is counted, and the last CTA
+// fences again before it reads the others' partials.
+__device__ __forceinline__ bool last_arrival(unsigned *counter, unsigned arrivals) {
+    __shared__ unsigned last;
+    __threadfence();
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        last = atomicAdd(counter, 1u) + 1u == arrivals;
+        if (last) atomicExch(counter, 0u);
+    }
+    __syncthreads();
+    if (!last) return false;
+    __threadfence();
+    return true;
+}
+
+// Gate+up `project` (paired) + `prepare_down`. `down` must not alias `x`:
+// CTAs of other jobs may still read their gate/up input while a finished
+// group writes its down-projection input.
+// `__launch_bounds__(128, 12)`: the 40 registers of `project`, so the fused
+// kernel keeps the 12 resident CTAs per SM (1536 threads) of the standalone
+// projection; it is bandwidth-bound on the expert weights.
+template <bool mcg, bool packed_decode>
+__global__ void __launch_bounds__(128, 12) project_gate_up_fused(const Job *jobs, const RoutedRow *routes, const half *x, float *partial,
+                                      half *down, int rows, int splits, unsigned *counters) {
+    if (!project_tile<Gate, mcg, true, packed_decode>(jobs, x, partial, rows, splits))
+        return;
+    const int block = blockIdx.x >> 1;
+    if (!last_arrival(counters + size_t(blockIdx.y) * GU_BLOCKS + block, 4u * unsigned(splits)))
+        return;
+    const Job job = jobs[blockIdx.y];
+    const int warp = threadIdx.x / 32, col = block * 128 + 4 * (threadIdx.x % 32);
+    for (int r = warp; r < job.count; r += 4)
+        prepare_down_row<true>(routes, partial, down, rows, splits, job.begin + r, col);
+}
+
+// Down `project` + `rotate_output<Down>` (route weight, rank-slot scatter).
+template <bool mcg, bool packed_decode>
+__global__ void __launch_bounds__(128, 12) project_down_fused(const Job *jobs, const RoutedRow *routes, const half *x, float *partial,
+                                   float *weighted, int rows, int splits, unsigned *counters) {
+    if (!project_tile<Down, mcg, false, packed_decode>(jobs, x, partial, rows, splits))
+        return;
+    const int block = blockIdx.x >> 1;
+    if (!last_arrival(counters + size_t(blockIdx.y) * DOWN_BLOCKS + block, 2u * unsigned(splits)))
+        return;
+    const Job job = jobs[blockIdx.y];
+    const int warp = threadIdx.x / 32, n = block * 128 + 4 * (threadIdx.x % 32);
+    for (int r = warp; r < job.count; r += 4)
+        rotate_output_row<Down, true>(routes, partial, weighted, rows, splits, job.begin + r, n);
 }
 
 // Shared experts use FP32 SiLU on the clipped gate. Widen the exponential
@@ -309,6 +424,32 @@ __global__ void finish(const float *routed, float *shared_out, size_t count) {
 #pragma unroll
         for (int r = 0; r < top_k; ++r)
             sum = __fadd_rn(sum, routed[base + size_t(r) * H]);
+        shared_out[i] = __bfloat162float(__float2bfloat16_rn(__fadd_rn(sum, shared_out[i])));
+    }
+}
+
+// `DS4_EXPERT_EPILOGUE_FUSE=1`, decode collect: `scatter_peer` + `finish` in
+// one kernel. src[t*top_k + r] < 0: rank slot r of token t holds this
+// device's row in `routed`; otherwise it is compact row src[..] (the peer's
+// collected row that `scatter_peer` would have copied into the slot). The
+// copy is a plain move of the fp32 bits, so `finish` over the scattered
+// slots and this kernel over (slot or compact row) add the same values in
+// the same rank order from 0.f, then the shared output, then round to BF16.
+constexpr int GATHER_SLOTS = 1024;
+struct GatherMap { short src[GATHER_SLOTS]; };
+template <int top_k>
+__global__ void finish_gather(const float *routed, const float *compact, const __grid_constant__ GatherMap map,
+                              float *shared_out, size_t count) {
+    size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < count) {
+        const size_t t = i / H, h = i % H;
+        size_t base = t * top_k * H + h;
+        float sum = 0.f;
+#pragma unroll
+        for (int r = 0; r < top_k; ++r) {
+            const int s = map.src[t * top_k + r];
+            sum = __fadd_rn(sum, s < 0 ? routed[base + size_t(r) * H] : compact[size_t(s) * H + h]);
+        }
         shared_out[i] = __bfloat162float(__float2bfloat16_rn(__fadd_rn(sum, shared_out[i])));
     }
 }
@@ -354,6 +495,157 @@ void stage_descriptors(const Job *jobs, int njobs, const RoutedRow *routes, int 
     std::memcpy(plan.routes, routes, rows * sizeof(RoutedRow));
     write_descriptors<<<1, capacity, 0, stream>>>(plan, njobs, rows, dst_jobs, dst_routes);
 }
+// `DS4_DRAFT_EXPERT_GROUP=1`: `write_descriptors` folded into the paired
+// input rotation of the same (inline-descriptor) group. Block (0,0,0) stores
+// the descriptors exactly as `write_descriptors` does (the later kernels read
+// them after the launch boundary); every block rotates its row from the
+// parameter copy of the same routes.
+template <int capacity>
+__global__ void rotate_input_staged(const __grid_constant__ Descriptors<capacity> plan, int njobs, int nrows,
+                                    Job *jobs, RoutedRow *routes, const float *in, half *out) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && blockIdx.z == 0)
+        for (int i = threadIdx.x; i < capacity; i += blockDim.x) {
+            if (i < njobs) jobs[i] = plan.jobs[i];
+            if (i < nrows) routes[i] = plan.routes[i];
+        }
+    rotate_input_at<Gate, true>(plan.routes, in, out);
+}
+template <int capacity>
+void stage_rotate_input(const Job *jobs, int njobs, const RoutedRow *routes, int rows, Job *dst_jobs,
+                        RoutedRow *dst_routes, const float *x, half *rotated, cudaStream_t stream = nullptr) {
+    Descriptors<capacity> plan{};
+    std::memcpy(plan.jobs, jobs, njobs * sizeof(Job));
+    std::memcpy(plan.routes, routes, rows * sizeof(RoutedRow));
+    rotate_input_staged<capacity><<<dim3((H + 511) / 512, rows, 2), 128, 0, stream>>>(plan, njobs, rows, dst_jobs,
+                                                                                    dst_routes, x, rotated);
+}
+
+// The kernels of one fused expert pass, in launch order. `pass_plan` is the
+// single source of the sequence: `launch_fused` and `ds_moe_run_dev` follow
+// it, and the CPU tests check it (`ds_expert_pass_plan`).
+enum PassKernel : int {
+    PK_WRITE_DESCRIPTORS = 1,   // write_descriptors (inline descriptors)
+    PK_ROTATE_INPUT = 2,        // rotate_input<Gate, true>
+    PK_ROTATE_INPUT_STAGED = 3, // rotate_input_staged (descriptors + rotation)
+    PK_PROJECT_GATE_UP = 4,     // project<Gate, paired>
+    PK_PREPARE_DOWN = 5,        // prepare_down
+    PK_PROJECT_DOWN = 6,        // project<Down>
+    PK_ROTATE_OUTPUT = 7,       // rotate_output<Down>
+    PK_PROJECT_GATE_UP_FUSED = 8, // project_gate_up_fused (+ prepare_down)
+    PK_PROJECT_DOWN_FUSED = 9,  // project_down_fused (+ rotate_output)
+};
+struct PassPlan {
+    int n = 0;
+    int k[6] = {};
+    bool fused = false, staged = false;
+};
+// `inline_desc`: the caller stages descriptors as a kernel parameter
+// (ds_moe_run_dev's inline path); `fuse`: the arrival counters are available
+// and the epilogue flag of this expert family is on; `stage`: fold the
+// descriptor write into the input rotation (inline descriptors only).
+static PassPlan pass_plan(bool inline_desc, bool fuse, bool stage) {
+    PassPlan p;
+    p.fused = fuse;
+    p.staged = inline_desc && stage;
+    if (inline_desc && !p.staged) p.k[p.n++] = PK_WRITE_DESCRIPTORS;
+    p.k[p.n++] = p.staged ? PK_ROTATE_INPUT_STAGED : PK_ROTATE_INPUT;
+    if (fuse) {
+        p.k[p.n++] = PK_PROJECT_GATE_UP_FUSED;
+        p.k[p.n++] = PK_PROJECT_DOWN_FUSED;
+    } else {
+        p.k[p.n++] = PK_PROJECT_GATE_UP;
+        p.k[p.n++] = PK_PREPARE_DOWN;
+        p.k[p.n++] = PK_PROJECT_DOWN;
+        p.k[p.n++] = PK_ROTATE_OUTPUT;
+    }
+    return p;
+}
+
+// Flags. `ds_expert_epilogue_force` / `ds_draft_expert_group_force` (tests)
+// override the environment: -1 = environment, 0 = off, 1 = on.
+static std::atomic<int> epilogue_forced{-1}, draft_group_forced{-1};
+static bool epilogue_fuse_on() {
+    const int f = epilogue_forced.load(std::memory_order_relaxed);
+    if (f >= 0) return f != 0;
+    static const bool on = [] { const char *v = std::getenv("DS4_EXPERT_EPILOGUE_FUSE"); return v && v[0] == '1' && !v[1]; }();
+    return on;
+}
+static bool draft_group_on() {
+    const int f = draft_group_forced.load(std::memory_order_relaxed);
+    if (f >= 0) return f != 0;
+    static const bool on = [] { const char *v = std::getenv("DS4_DRAFT_EXPERT_GROUP"); return v && v[0] == '1' && !v[1]; }();
+    return on;
+}
+// The epilogue flag that governs a pass: the target's experts (MUL1 codebook)
+// follow DS4_EXPERT_EPILOGUE_FUSE, the drafter's (MCG) DS4_DRAFT_EXPERT_GROUP.
+static bool family_fuse_on(int mcg) { return mcg ? draft_group_on() : epilogue_fuse_on(); }
+
+// Passes per kernel sequence, for the tests and DS4_STEP_TIMING-style reports:
+// [0] fused passes, [1] standalone-epilogue passes, [2] staged rotations,
+// [3] fused passes refused for lack of counters (capture or grid > EPI_JOBS).
+static std::atomic<unsigned long long> pass_counts[4];
+}  // namespace
+extern "C" int ds_dg_capturing();
+namespace {
+
+// Arrival counters for the fused epilogues, one zeroed set per (device,
+// stream): launches on one stream are ordered, and each group's last CTA
+// leaves its counter at zero. Allocated on first use outside any capture
+// (a capture falls back to the standalone kernels).
+static unsigned *epilogue_counters(cudaStream_t stream) {
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return nullptr;
+    struct Entry { int device; cudaStream_t stream; unsigned *ptr; };
+    thread_local Entry recent[4];
+    thread_local int recent_n = 0;
+    for (int i = 0; i < recent_n; ++i)
+        if (recent[i].device == device && recent[i].stream == stream) return recent[i].ptr;
+    static std::mutex mutex;
+    static std::vector<Entry> all;
+    std::lock_guard<std::mutex> lock(mutex);
+    unsigned *found = nullptr;
+    for (const Entry &e : all)
+        if (e.device == device && e.stream == stream) found = e.ptr;
+    if (!found) {
+        cudaStreamCaptureStatus capture = cudaStreamCaptureStatusNone;
+        if (ds_dg_capturing() || cudaStreamIsCapturing(stream, &capture) != cudaSuccess ||
+            capture != cudaStreamCaptureStatusNone) {
+            cudaGetLastError();
+            return nullptr;
+        }
+        void *p = nullptr;
+        if (cudaMalloc(&p, EPI_COUNTERS * sizeof(unsigned)) != cudaSuccess) {
+            cudaGetLastError();
+            return nullptr;
+        }
+        if (cudaMemsetAsync(p, 0, EPI_COUNTERS * sizeof(unsigned), stream) != cudaSuccess) {
+            cudaFree(p);
+            cudaGetLastError();
+            return nullptr;
+        }
+        found = static_cast<unsigned *>(p);
+        all.push_back({device, stream, found});
+    }
+    recent[recent_n < 4 ? recent_n++ : 3] = {device, stream, found};
+    return found;
+}
+
+// The plan for one pass of `mcg`'s family, with the counters it needs.
+static PassPlan plan_for(int mcg, bool inline_desc, int grid_jobs, cudaStream_t stream, unsigned **counters) {
+    *counters = nullptr;
+    bool fuse = family_fuse_on(mcg);
+    if (fuse) {
+        *counters = grid_jobs <= EPI_JOBS ? epilogue_counters(stream) : nullptr;
+        if (!*counters) {
+            fuse = false;
+            pass_counts[3].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    PassPlan p = pass_plan(inline_desc, fuse, mcg && draft_group_on());
+    pass_counts[p.fused ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
+    if (p.staged) pass_counts[2].fetch_add(1, std::memory_order_relaxed);
+    return p;
+}
 
 template <bool mcg>
 void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, int splits,
@@ -374,19 +666,54 @@ void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, 
 // launched jobs compute exactly what they compute under the padded grid.
 // The row kernels keep `rows` (rotate_input strides its paired output by
 // gridDim.y, and `rows` is the partials' stride).
+// `plan` (default: the standalone sequence) selects the fused epilogues; its
+// descriptor entries (write / staged rotation) are the caller's, issued
+// before this call. The fused down-projection input lives after the paired
+// gate/up input (2*rows*H halves) in the same work region, which the scratch
+// sizes 2*I floats + H halves per row for: the gate+up kernel must not
+// overwrite its own input while other jobs still read it.
 template <bool mcg, bool packed_decode>
 void launch_fused(const Job *jobs, const RoutedRow *routes, int n_jobs, int rows, int splits,
                   const float *x, half *rotated, float *partial, float *weighted,
-                  cudaStream_t stream = nullptr, int grid_jobs = -1) {
+                  cudaStream_t stream = nullptr, int grid_jobs = -1,
+                  const PassPlan &plan = pass_plan(false, false, false), unsigned *counters = nullptr) {
     if (grid_jobs < 0) grid_jobs = n_jobs;
     // The partial allocation is sized for H down columns, sufficient for
     // 2*I gate/up columns. The contiguous gate/up/rotated buffers hold 2*H halves.
     static_assert(2 * I <= H && 2 * I * sizeof(float) >= H * sizeof(half));
-    rotate_input<Gate, true><<<dim3((H+511)/512,rows,2),128,0,stream>>>(routes, x, rotated);
-    project<Gate, mcg, true, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
-    prepare_down<<<dim3((I+511)/512,rows),128,0,stream>>>(routes, partial, rotated, rows, splits);
-    project<Down, mcg, false, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
-    rotate_output<Down><<<dim3((H+511)/512,rows),128,0,stream>>>(routes, partial, weighted, rows, splits);
+    static_assert((2 * size_t(H) + I) * sizeof(half) <= 2 * I * sizeof(float) + H * sizeof(half),
+                  "fused down input fits the work region");
+    half *down = rotated + size_t(2) * rows * H;
+    unsigned *gu_counters = counters, *down_counters = counters ? counters + size_t(EPI_JOBS) * GU_BLOCKS : nullptr;
+    for (int i = 0; i < plan.n; ++i) {
+        switch (plan.k[i]) {
+        case PK_ROTATE_INPUT:
+            rotate_input<Gate, true><<<dim3((H+511)/512,rows,2),128,0,stream>>>(routes, x, rotated);
+            break;
+        case PK_PROJECT_GATE_UP:
+            project<Gate, mcg, true, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+            break;
+        case PK_PREPARE_DOWN:
+            prepare_down<<<dim3((I+511)/512,rows),128,0,stream>>>(routes, partial, rotated, rows, splits);
+            break;
+        case PK_PROJECT_DOWN:
+            project<Down, mcg, false, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
+            break;
+        case PK_ROTATE_OUTPUT:
+            rotate_output<Down><<<dim3((H+511)/512,rows),128,0,stream>>>(routes, partial, weighted, rows, splits);
+            break;
+        case PK_PROJECT_GATE_UP_FUSED:
+            project_gate_up_fused<mcg, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(
+                jobs, routes, rotated, partial, down, rows, splits, gu_counters);
+            break;
+        case PK_PROJECT_DOWN_FUSED:
+            project_down_fused<mcg, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(
+                jobs, routes, down, partial, weighted, rows, splits, down_counters);
+            break;
+        default:  // PK_WRITE_DESCRIPTORS / PK_ROTATE_INPUT_STAGED: issued by the caller
+            break;
+        }
+    }
 }
 
 struct GraphShape {
@@ -530,9 +857,12 @@ static int graph_run(void *scratch, int device, const Job *jobs, int n_jobs,
             if (fused) {
                 auto launch = mcg ? (fused == 2 ? launch_fused<true,true> : launch_fused<true,false>)
                                  : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
+                // Captured graphs keep the standalone epilogues (the arrival
+                // counters are not allocated inside a capture).
                 launch(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                        reinterpret_cast<half *>(base + partial_size),
-                       reinterpret_cast<float *>(base), graph_y, ctx->stream, n_jobs);
+                       reinterpret_cast<float *>(base), graph_y, ctx->stream, n_jobs,
+                       pass_plan(false, false, false), nullptr);
             } else if (mcg) {
                 launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                     reinterpret_cast<half *>(base + partial_size + 2 * inter_size),
@@ -1402,7 +1732,9 @@ extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, c
     auto rows = static_cast<const RoutedRow *>(device_rows);
     auto launch = mcg ? (fused == 2 ? launch_fused<true, true> : launch_fused<true, false>)
                       : (fused == 2 ? launch_fused<false, true> : launch_fused<false, false>);
-    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs);
+    unsigned *counters = nullptr;
+    const PassPlan plan = plan_for(mcg, false, grid_jobs, nullptr, &counters);
+    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs, plan, counters);
     return int(cudaGetLastError());
 }
 extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
@@ -1640,6 +1972,40 @@ extern "C" int ds_moe_shared_swiglu(float *gate, const float *up, size_t count) 
     shared_swiglu<<<(count + 255) / 256, 256, 0, ds_stream()>>>(gate, up, count);
     return int(cudaGetLastError());
 }
+// Fused-epilogue controls and accounting (docs/expert-epilogue-2026-12-07.md).
+extern "C" void ds_expert_epilogue_force(int v) { epilogue_forced.store(v); }
+extern "C" void ds_draft_expert_group_force(int v) { draft_group_forced.store(v); }
+extern "C" int ds_expert_epilogue_on() { return epilogue_fuse_on() ? 1 : 0; }
+// The kernel sequence of one fused pass under the current flags (`mcg` picks
+// the flag; `counters_ok` = 0 models a capture / counter allocation failure).
+// Writes up to `cap` PassKernel ids; returns the count. No CUDA call.
+extern "C" int ds_expert_pass_plan(int mcg, int inline_desc, int grid_jobs, int counters_ok, int *out, int cap) {
+    const bool fuse = family_fuse_on(mcg) && counters_ok && grid_jobs <= EPI_JOBS;
+    const PassPlan p = pass_plan(inline_desc != 0, fuse, mcg && draft_group_on());
+    for (int i = 0; i < p.n && i < cap; ++i) out[i] = p.k[i];
+    return p.n;
+}
+extern "C" void ds_expert_pass_counts(unsigned long long *out) {
+    for (int i = 0; i < 4; ++i) out[i] = pass_counts[i].load(std::memory_order_relaxed);
+}
+extern "C" int ds_moe_gather_slots() { return GATHER_SLOTS; }
+// `src`: tokens*top_k entries (count = tokens * H), -1 or a compact row < 32768.
+extern "C" int ds_moe_finish_gather(const float *routed, const float *compact, const int *src, int n_src,
+                                    float *shared_out, size_t count, int top_k) {
+    if ((top_k != 3 && top_k != 6) || n_src <= 0 || n_src > GATHER_SLOTS || count != size_t(n_src / top_k) * H ||
+        n_src % top_k != 0)
+        return int(cudaErrorInvalidValue);
+    GatherMap map{};
+    for (int i = 0; i < n_src; ++i) {
+        if (src[i] < -1 || src[i] > 32767 || (src[i] >= 0 && !compact)) return int(cudaErrorInvalidValue);
+        map.src[i] = short(src[i]);
+    }
+    if (top_k == 3)
+        finish_gather<3><<<(count + 255) / 256, 256, 0, ds_stream()>>>(routed, compact, map, shared_out, count);
+    else
+        finish_gather<6><<<(count + 255) / 256, 256, 0, ds_stream()>>>(routed, compact, map, shared_out, count);
+    return int(cudaGetLastError());
+}
 extern "C" int ds_moe_finish(const float *routed, float *shared_out, size_t count, int top_k) {
     if (top_k == 3)
         finish<3><<<(count + 255) / 256, 256, 0, ds_stream()>>>(routed, shared_out, count);
@@ -1726,7 +2092,21 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
         const char *v = std::getenv("DS4_MOE_INLINE_WIDE");
         return !v || v[0] != '0';
     }();
-    if (inline_metadata && (rows <= 64 || (wide_inline && rows <= 256))) {
+    const bool inline_desc = inline_metadata && (rows <= 64 || (wide_inline && rows <= 256));
+    unsigned *counters = nullptr;
+    const PassPlan plan = fused ? plan_for(mcg, inline_desc, n_jobs, nullptr, &counters)
+                                : pass_plan(inline_desc, false, false);
+    // The fused kernels' half-precision work buffer (see launch_fused).
+    half *work = reinterpret_cast<half *>(gate);
+    if (inline_desc && plan.staged) {
+        if (rows <= 8)
+            stage_rotate_input<8>(jobs, n_jobs, routes, rows, device_jobs, device_rows, x, work);
+        else if (rows <= 64)
+            stage_rotate_input<64>(jobs, n_jobs, routes, rows, device_jobs, device_rows, x, work);
+        else
+            stage_rotate_input<256>(jobs, n_jobs, routes, rows, device_jobs, device_rows, x, work);
+        CHECK(cudaGetLastError());
+    } else if (inline_desc) {
         if (rows <= 8)
             stage_descriptors<8>(jobs, n_jobs, routes, rows, device_jobs, device_rows);
         else if (rows <= 64)
@@ -1739,11 +2119,11 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
         CHECK(cudaMemcpy(device_rows, routes, size_t(rows) * sizeof(RoutedRow), cudaMemcpyHostToDevice));
     }
     if (fused) {
-        half *work = reinterpret_cast<half *>(gate);
         // Mode 1 is the original fused reference, 2 packs codebook arithmetic by pairs.
         auto launch = mcg ? (fused == 2 ? launch_fused<true,true> : launch_fused<true,false>)
                           : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
-        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr, n_jobs);
+        launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr, n_jobs,
+               plan, counters);
     } else if (mcg)
         launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, x, rotated, partial, gate, up, weighted);
     else
@@ -2580,6 +2960,14 @@ struct Destinations { int index[256]; };
 __global__ void scatter_peer(const __grid_constant__ Destinations rows, const float *compact, float *weighted) {
     size_t c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c < H) weighted[size_t(rows.index[blockIdx.y]) * H + c] = compact[size_t(blockIdx.y) * H + c];
+}
+
+// `DS4_EXPERT_EPILOGUE_FUSE=1`: the collect copy alone; `ds_moe_finish_gather`
+// reads the compact rows in place of the scattered rank slots.
+extern "C" int ds_moe_peer_collect_copy(PeerEvents *p, const float *peer_output, float *compact, int rows) {
+    if (!p || !peer_output || !compact || rows <= 0) return int(cudaErrorInvalidValue);
+    CHECK(cudaSetDevice(p->primary));
+    return peer_collect_copy(p, compact, peer_output, size_t(rows) * H * sizeof(float));
 }
 
 extern "C" int ds_moe_peer_collect(PeerEvents *p, const float *peer_output, float *compact,

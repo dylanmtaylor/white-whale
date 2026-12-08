@@ -416,11 +416,45 @@ fn record<E: BatchEngine>(
 pub(super) fn schedule<E: BatchEngine>(
     engine: &mut E,
     tokenizer: &Tokenizer,
-    mut jobs: mpsc::Receiver<Job>,
+    jobs: mpsc::Receiver<Job>,
     limits: Limits,
     metrics: &Mutex<Metrics>,
     runtime: &tokio::runtime::Handle,
 ) {
+    schedule_with_flags(engine, tokenizer, jobs, limits, metrics, runtime, crate::runtime_flags::global())
+}
+
+/// What the idle scheduler woke for.
+enum Idle {
+    Job(Job),
+    /// A runtime flag change is queued (`POST /admin/flags`).
+    Flags,
+    Closed,
+    TimedOut,
+}
+
+/// `schedule` with an explicit runtime-flag store. The store's `service`
+/// runs only here, at the top of the loop: between engine calls, so a flag
+/// change never lands inside a step, a prompt chunk, an admission or a swap.
+pub(super) fn schedule_with_flags<E: BatchEngine>(
+    engine: &mut E,
+    tokenizer: &Tokenizer,
+    mut jobs: mpsc::Receiver<Job>,
+    limits: Limits,
+    metrics: &Mutex<Metrics>,
+    runtime: &tokio::runtime::Handle,
+    flags: &crate::runtime_flags::Store,
+) {
+    // Answer queued and later flag requests once nothing adopts them any
+    // more: on every exit, including a panic inside an engine call (the
+    // handler would otherwise wait for an adoption that never comes).
+    struct CloseOnExit<'a>(&'a crate::runtime_flags::Store);
+    impl Drop for CloseOnExit<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+    let _close = CloseOnExit(flags);
     let mut slots: Vec<Option<Box<Active<'_, E::Session>>>> =
         (0..limits.resident).map(|_| None).collect();
     let mut waiting = VecDeque::new();
@@ -450,6 +484,8 @@ pub(super) fn schedule<E: BatchEngine>(
             Waiting::Suspended(a) => refresh(a),
         });
         let active = slots.iter().flatten().count();
+        // Step boundary: adopt queued runtime flag changes.
+        flags.service(active != 0 || !waiting.is_empty());
         if active == 0 && waiting.is_empty() {
             record::<E>(metrics, &slots, &waiting, false);
             let job = match jobs.try_recv() {
@@ -457,16 +493,25 @@ pub(super) fn schedule<E: BatchEngine>(
                 Err(mpsc::error::TryRecvError::Disconnected) => break,
                 Err(mpsc::error::TryRecvError::Empty) => {
                     if let Some(delay) = engine.idle_tool_delay() {
-                        match runtime
-                            .block_on(async { tokio::time::timeout(delay, jobs.recv()).await })
-                        {
-                            Ok(Some(job)) => {
+                        let woke = runtime.block_on(async {
+                            tokio::select! {
+                                job = jobs.recv() => job.map_or(Idle::Closed, Idle::Job),
+                                () = flags.woken() => Idle::Flags,
+                                () = tokio::time::sleep(delay) => Idle::TimedOut,
+                            }
+                        });
+                        match woke {
+                            Idle::Job(job) => {
                                 waiting.push_back(Waiting::New(job, Admission::New));
                                 continue;
                             }
-                            Ok(None) => break,
-                            Err(_) => (),
+                            Idle::Closed => break,
+                            Idle::Flags => continue,
+                            Idle::TimedOut => (),
                         }
+                    }
+                    if flags.has_pending() {
+                        continue;
                     }
                     match engine.idle_tool_step() {
                         Ok(0) => (),
@@ -476,10 +521,17 @@ pub(super) fn schedule<E: BatchEngine>(
                         }
                         Err(e) => eprintln!("idle tool prefill skipped: {e:#}"),
                     }
-                    let Some(job) = jobs.blocking_recv() else {
-                        break;
-                    };
-                    job
+                    let woke = runtime.block_on(async {
+                        tokio::select! {
+                            job = jobs.recv() => job.map_or(Idle::Closed, Idle::Job),
+                            () = flags.woken() => Idle::Flags,
+                        }
+                    });
+                    match woke {
+                        Idle::Job(job) => job,
+                        Idle::Flags | Idle::TimedOut => continue,
+                        Idle::Closed => break,
+                    }
                 }
             };
             waiting.push_back(Waiting::New(job, Admission::New));

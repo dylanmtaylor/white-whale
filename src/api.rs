@@ -516,6 +516,15 @@ struct Metrics {
     /// `split_argmax_*` (top level); present only when `DS4_SPLIT_ARGMAX` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     split_argmax: Option<crate::runtime::split_argmax::Stats>,
+    /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
+    /// harness splits counter deltas per arm on it.
+    runtime_flags_generation: u64,
+    /// `GET /admin/flags` as of this sample.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_flags: Option<Value>,
+    /// Cumulative `DS4_STEP_TIMING` sums (present while it is on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_timing: Option<crate::model::step_timing::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -536,11 +545,56 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.hop_fusion = crate::hop::stats();
     sample.upload_stream = crate::upload_stream::stats();
     sample.split_argmax = crate::runtime::split_argmax::stats();
+    let flags = crate::runtime_flags::global().snapshot();
+    sample.runtime_flags_generation = flags["generation"].as_u64().unwrap_or_default();
+    sample.runtime_flags = Some(flags);
+    sample.step_timing = crate::model::step_timing::stats();
     Json(sample)
+}
+
+fn flag_error(code: StatusCode, msg: impl Into<String>) -> (StatusCode, Value) {
+    (code, json!({"error": msg.into()}))
+}
+
+/// `POST /admin/flags` against `store`: validate (400, nothing applied),
+/// queue for the next step boundary and wait for the inference thread to
+/// adopt it (200), or 409 for an idle-only flag on a busy engine.
+async fn flags_post(store: &crate::runtime_flags::Store, body: &[u8]) -> (StatusCode, Value) {
+    let value: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(e) => return flag_error(StatusCode::BAD_REQUEST, format!("invalid JSON: {e}")),
+    };
+    match store.parse(&value) {
+        Ok(change) => flags_adopt(store, change).await,
+        Err(msg) => flag_error(StatusCode::BAD_REQUEST, msg),
+    }
+}
+
+async fn flags_adopt(store: &crate::runtime_flags::Store, change: crate::runtime_flags::Change) -> (StatusCode, Value) {
+    use crate::runtime_flags::Outcome;
+    match store.submit(change).await {
+        Ok(Outcome::Applied { applied, generation }) => (StatusCode::OK, store.applied_json(&applied, generation)),
+        Ok(Outcome::Busy(msg)) => flag_error(StatusCode::CONFLICT, msg),
+        Ok(Outcome::Stopped) | Err(_) => flag_error(StatusCode::SERVICE_UNAVAILABLE, "inference worker stopped"),
+    }
+}
+
+async fn admin_flags_get() -> Json<Value> {
+    Json(crate::runtime_flags::global().snapshot())
+}
+async fn admin_flags_post(body: Bytes) -> Response {
+    let (code, value) = flags_post(crate::runtime_flags::global(), &body).await;
+    (code, Json(value)).into_response()
+}
+async fn admin_flags_reset() -> Response {
+    let (code, value) = flags_adopt(crate::runtime_flags::global(), crate::runtime_flags::Change::Reset).await;
+    (code, Json(value)).into_response()
 }
 fn router(state: Arc<ServerState>) -> Router {
     let private = Router::new()
         .route("/metrics", get(metrics))
+        .route("/admin/flags", get(admin_flags_get).post(admin_flags_post))
+        .route("/admin/flags/reset", post(admin_flags_reset))
         .route("/v1/models", get(models))
         .route(
             "/v1/messages",
@@ -562,6 +616,8 @@ fn router(state: Arc<ServerState>) -> Router {
 }
 pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) -> Result<()> {
     ensure!(!key.trim().is_empty(), "a nonempty API key is required");
+    // Record the boot values of the runtime-switchable flags before serving.
+    crate::runtime_flags::global().boot();
     let limits = Limits::configured()?;
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
@@ -974,6 +1030,9 @@ mod tests {
         idle_calls_at_start: Option<usize>,
         close_after_step: Option<oneshot::Receiver<Result<Value>>>,
         first_step_delay: Duration,
+        /// Runs inside every step (as the step's launches would), with the
+        /// step number.
+        step_hook: Option<Box<dyn FnMut(usize)>>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -1043,6 +1102,10 @@ mod tests {
         }
         fn step(&mut self, sessions: &mut [&mut TestSession]) -> Vec<Result<Step>> {
             self.calls.push(sessions.iter().map(|s| s.id).collect());
+            let n = self.calls.len();
+            if let Some(hook) = self.step_hook.as_mut() {
+                hook(n);
+            }
             self.close_after_step.take();
             if self.calls.len() == 1 && !self.first_step_delay.is_zero() {
                 std::thread::sleep(self.first_step_delay);
@@ -1680,5 +1743,179 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("stopped reading"));
+    }
+
+    // ---- Runtime flags (src/runtime_flags.rs) ----------------------------
+
+    static RF_X: crate::runtime_flags::Override = crate::runtime_flags::Override::new();
+    static RF_IDLE: crate::runtime_flags::Override = crate::runtime_flags::Override::new();
+    static RF_SERIAL: Mutex<()> = Mutex::new(());
+    fn rf_bool(v: &str) -> bool {
+        matches!(v, "0" | "1")
+    }
+    fn rf_one(v: Option<&str>) -> u64 {
+        u64::from(v == Some("1"))
+    }
+    static RF_FLAGS: [crate::runtime_flags::Flag; 2] = [
+        crate::runtime_flags::Flag { name: "DS4_TEST_X", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
+            target: crate::runtime_flags::Target::Cell(&RF_X), idle_only: false },
+        crate::runtime_flags::Flag { name: "DS4_TEST_IDLE", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
+            target: crate::runtime_flags::Target::Cell(&RF_IDLE), idle_only: true },
+    ];
+    fn rf_store() -> &'static crate::runtime_flags::Store {
+        RF_X.set(None);
+        RF_IDLE.set(None);
+        Box::leak(Box::new(crate::runtime_flags::Store::new(&RF_FLAGS, |_| None, || None, |_| None)))
+    }
+    fn rf_set(store: &crate::runtime_flags::Store, name: &str, value: &str) -> crate::runtime_flags::Change {
+        store.parse(&json!({"set": {name: value}})).unwrap()
+    }
+
+    /// A change that arrives while a step is being issued is invisible to
+    /// that step (every read inside it sees the old value) and is adopted at
+    /// the next boundary, before the next step.
+    #[test]
+    fn runtime_flags_never_change_inside_a_step() {
+        let _g = RF_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = rf_store();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let reply = Arc::new(Mutex::new(None));
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        let (seen2, reply2) = (seen.clone(), reply.clone());
+        engine.step_hook = Some(Box::new(move |n| {
+            let before = RF_X.get();
+            if n == 1 {
+                *reply2.lock().unwrap() = Some(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+            }
+            let after = RF_X.get();
+            seen2.lock().unwrap().push((n, before, after));
+        }));
+        let (tx, rx) = mpsc::channel(1);
+        let (j, done) = job(7, 3);
+        tx.try_send(j).unwrap_or_else(|_| panic!("empty queue"));
+        drop(tx);
+        let metrics = Mutex::new(Metrics::default());
+        scheduler::schedule_with_flags(
+            &mut engine,
+            &tok,
+            rx,
+            Limits { resident: 1, live: 1, quantum: 32 },
+            &metrics,
+            runtime.handle(),
+            store,
+        );
+        assert!(done.blocking_recv().unwrap().is_ok());
+        assert_eq!(*seen.lock().unwrap(), vec![(1, None, None), (2, Some(1), Some(1)), (3, Some(1), Some(1))]);
+        let answer = reply.lock().unwrap().take().unwrap().blocking_recv().unwrap();
+        assert_eq!(
+            answer,
+            crate::runtime_flags::Outcome::Applied { applied: vec![(0, Some("1".into()))], generation: 1 }
+        );
+    }
+
+    /// An idle scheduler (blocked waiting for work) wakes for a queued
+    /// change, adopts it and answers it; idle-only flags apply when idle and
+    /// answer 409 while a session is resident.
+    #[test]
+    fn idle_scheduler_adopts_flag_changes_and_busy_one_refuses_idle_only_flags() {
+        let _g = RF_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = rf_store();
+        let (tx, rx) = mpsc::channel(1);
+        let client = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let ok = rt.block_on(flags_post(store, br#"{"set": {"DS4_TEST_IDLE": "1"}}"#));
+            let bad = rt.block_on(flags_post(store, br#"{"set": {"DS4_HOP_FUSION": "tp"}}"#));
+            let junk = rt.block_on(flags_post(store, b"{not json"));
+            drop(tx);
+            (ok, bad, junk)
+        });
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        let metrics = Mutex::new(Metrics::default());
+        let limits = Limits { resident: 1, live: 1, quantum: 32 };
+        scheduler::schedule_with_flags(&mut engine, &tok, rx, limits, &metrics, runtime.handle(), store);
+        let (ok, bad, junk) = client.join().unwrap();
+        assert_eq!(ok.0, StatusCode::OK);
+        assert_eq!(ok.1, json!({"applied": {"DS4_TEST_IDLE": "1"}, "generation": 1, "quiesced": true}));
+        assert_eq!(RF_IDLE.get(), Some(1));
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+        assert!(bad.1["error"].as_str().unwrap().contains("boot-only"));
+        assert_eq!(junk.0, StatusCode::BAD_REQUEST);
+        // The worker has exited: later requests answer 503 instead of hanging.
+        let late = runtime.block_on(flags_post(store, br#"{"set": {"DS4_TEST_X": "1"}}"#));
+        assert_eq!(late.0, StatusCode::SERVICE_UNAVAILABLE);
+
+        // Busy: a resident session makes the idle-only flag answer 409 and
+        // nothing of that request applies; an ordinary flag still applies.
+        let store = rf_store();
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        let answers2 = answers.clone();
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        engine.step_hook = Some(Box::new(move |n| {
+            if n == 1 {
+                answers2.lock().unwrap().push(store.submit(store.parse(
+                    &json!({"set": {"DS4_TEST_X": "1", "DS4_TEST_IDLE": "1"}})).unwrap()));
+                answers2.lock().unwrap().push(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+            }
+        }));
+        let (tx, rx) = mpsc::channel(1);
+        let (j, done) = job(7, 3);
+        tx.try_send(j).unwrap_or_else(|_| panic!("empty queue"));
+        drop(tx);
+        scheduler::schedule_with_flags(&mut engine, &tok, rx, limits, &metrics, runtime.handle(), store);
+        assert!(done.blocking_recv().unwrap().is_ok());
+        let mut answers = std::mem::take(&mut *answers.lock().unwrap()).into_iter();
+        assert!(matches!(answers.next().unwrap().blocking_recv().unwrap(),
+                         crate::runtime_flags::Outcome::Busy(m) if m.contains("DS4_TEST_IDLE")));
+        assert!(matches!(answers.next().unwrap().blocking_recv().unwrap(),
+                         crate::runtime_flags::Outcome::Applied { generation: 1, .. }));
+        assert_eq!((RF_X.get(), RF_IDLE.get()), (Some(1), None));
+    }
+
+    /// A panic inside an engine call ends the worker without reaching the
+    /// loop's exit: queued and later flag requests still answer (503)
+    /// instead of waiting for an adoption that never comes.
+    #[test]
+    fn a_panicking_worker_answers_queued_flag_requests() {
+        let _g = RF_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = rf_store();
+        let queued = Arc::new(Mutex::new(None));
+        let queued2 = queued.clone();
+        let mut engine = TestEngine { output_token: token, ..Default::default() };
+        engine.step_hook = Some(Box::new(move |_| {
+            *queued2.lock().unwrap() = Some(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+            panic!("engine fault (test)");
+        }));
+        let (tx, rx) = mpsc::channel(1);
+        let (j, _done) = job(7, 3);
+        tx.try_send(j).unwrap_or_else(|_| panic!("empty queue"));
+        let metrics = Mutex::new(Metrics::default());
+        let limits = Limits { resident: 1, live: 1, quantum: 32 };
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scheduler::schedule_with_flags(&mut engine, &tok, rx, limits, &metrics, runtime.handle(), store)
+        }));
+        assert!(run.is_err());
+        let answer = queued.lock().unwrap().take().unwrap().blocking_recv().unwrap();
+        assert_eq!(answer, crate::runtime_flags::Outcome::Stopped);
+        let late = runtime.block_on(flags_post(store, br#"{"set": {"DS4_TEST_X": "1"}}"#));
+        assert_eq!(late.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(RF_X.get(), None);
+        drop(tx);
+    }
+
+    #[test]
+    fn metrics_carry_the_runtime_flag_generation_and_block() {
+        let mut m = Metrics::default();
+        m.runtime_flags = Some(crate::runtime_flags::global().snapshot());
+        let v = serde_json::to_value(&m).unwrap();
+        assert!(v["runtime_flags_generation"].is_u64());
+        assert!(v["runtime_flags"]["switchable"].as_array().unwrap().iter().any(|n| n == "DS4_DECODE_INDEX_MMA"));
+        assert!(v["runtime_flags"]["generation"].is_u64());
     }
 }

@@ -1,5 +1,6 @@
 // Four-stream manifold hyper-connections. Each token keeps its previous
 // pre-weights until its branch input has been collapsed.
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include "stream.cuh"
@@ -467,7 +468,15 @@ extern "C" int ds_hc_v2_parse(const char *value) {
   return value && value[0] == '1' && value[1] == '\0';
 }
 
+// Runtime override (`POST /admin/flags`, src/runtime_flags.rs): -1 = follow
+// the environment (read once, as before), 0 = v1, 1 = v2. Written only between
+// steps on the inference thread.
+static std::atomic<int> hc_v2_forced{-1};
+extern "C" void ds_set_flag_expand_prepare_v2(int v) { hc_v2_forced.store(v, std::memory_order_relaxed); }
+
 extern "C" int ds_hc_expand_prepare_v2_enabled() {
+  const int f = hc_v2_forced.load(std::memory_order_relaxed);
+  if (f >= 0) return f != 0;
   static const int on = ds_hc_v2_parse(std::getenv("DS4_EXPAND_PREPARE_V2"));
   return on;
 }

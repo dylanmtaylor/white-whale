@@ -12,6 +12,7 @@ mod moe;
 mod prefix;
 mod restore_timing;
 mod runtime;
+mod runtime_flags;
 mod swap;
 mod weights;
 

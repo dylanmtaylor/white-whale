@@ -180,7 +180,7 @@ fn cached<T>(result: Result<T>, operation: &str) -> Option<T> {
 
 /// Opt-in host wall-clock split of concurrent decode steps (`DS4_STEP_TIMING=1`).
 /// Prints averages over every 256 steps with at least two decoding requests.
-mod step_timing {
+pub(crate) mod step_timing {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::OnceLock;
     pub(super) const DRAFT: usize = 0;
@@ -190,41 +190,83 @@ mod step_timing {
     // nanoseconds, steps, sessions, base rows and requested draft width.
     static STEP: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
     static TOTAL: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
-    fn enabled() -> bool {
+    /// The same seven sums as `TOTAL`, never windowed: `/metrics`
+    /// `step_timing` (the harness diffs two samples per arm).
+    static CUMULATIVE: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+    pub(crate) fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
+        if let Some(on) = crate::runtime_flags::STEP_TIMING.flag() {
+            return on;
+        }
         *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
     }
-    /// Drop the boot warm-up's partial window.
+    /// The runtime-flag generation of the open window: a window never mixes
+    /// two generations (a change drops the partial window, like `reset`).
+    static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(0);
+    /// Drop the boot warm-up's partial window (and its cumulative sums).
     pub(super) fn reset() {
-        for value in STEP.iter().chain(TOTAL.iter()) {
+        for value in STEP.iter().chain(TOTAL.iter()).chain(CUMULATIVE.iter()) {
             value.store(0, Relaxed);
         }
+    }
+
+    /// `/metrics` `step_timing`: monotonic sums since serving started over
+    /// the steps the `step-timing` log line averages (decode steps with two
+    /// or more sessions, while `DS4_STEP_TIMING` is on).
+    #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+    pub(crate) struct Stats {
+        pub steps: u64,
+        pub draft_ms_sum: f64,
+        pub forward_ms_sum: f64,
+        pub finish_ms_sum: f64,
+        pub sessions_sum: u64,
+        pub rows_sum: u64,
+        pub draft_tokens_sum: u64,
+    }
+
+    /// Present while step timing is on, or once it has counted a step.
+    pub(crate) fn stats() -> Option<Stats> {
+        let c: Vec<u64> = CUMULATIVE.iter().map(|v| v.load(Relaxed)).collect();
+        (enabled() || c[3] != 0).then(|| Stats {
+            steps: c[3],
+            draft_ms_sum: c[0] as f64 / 1e6,
+            forward_ms_sum: c[1] as f64 / 1e6,
+            finish_ms_sum: c[2] as f64 / 1e6,
+            sessions_sum: c[4],
+            rows_sum: c[5],
+            draft_tokens_sum: c[6],
+        })
     }
     pub(super) fn add(phase: usize, started: std::time::Instant) {
         if enabled() {
             STEP[phase].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
         }
     }
-    pub(super) fn step(sessions: usize, rows: usize, draft_tokens: usize) {
+    pub(crate) fn step(sessions: usize, rows: usize, draft_tokens: usize) {
         if !enabled() {
             return;
         }
         let phases: Vec<u64> = STEP.iter().map(|p| p.swap(0, Relaxed)).collect();
+        let generation = crate::runtime_flags::generation();
+        if WINDOW_GENERATION.swap(generation, Relaxed) != generation {
+            for value in &TOTAL {
+                value.store(0, Relaxed);
+            }
+        }
         if sessions < 2 {
             return;
         }
-        for (total, value) in TOTAL.iter().zip(phases.into_iter().chain([
-            1,
-            sessions as u64,
-            rows as u64,
-            draft_tokens as u64,
-        ])) {
-            total.fetch_add(value, Relaxed);
+        for (i, value) in phases.into_iter().chain([1, sessions as u64, rows as u64, draft_tokens as u64]).enumerate() {
+            TOTAL[i].fetch_add(value, Relaxed);
+            CUMULATIVE[i].fetch_add(value, Relaxed);
         }
         if TOTAL[3].load(Relaxed) == 256 {
             let t: Vec<f64> = TOTAL.iter().map(|v| v.swap(0, Relaxed) as f64).collect();
+            // ` generation=N` only after a runtime flag change: the boot
+            // line is unchanged.
+            let tag = if generation == 0 { String::new() } else { format!(" generation={generation}") };
             eprintln!(
-                "step-timing steps=256 sessions={:.2} base_rows={:.1} draft_width={:.1} draft_ms={:.2} forward_ms={:.2} finish_ms={:.2}",
+                "step-timing steps=256 sessions={:.2} base_rows={:.1} draft_width={:.1} draft_ms={:.2} forward_ms={:.2} finish_ms={:.2}{tag}",
                 t[4] / 256.,
                 t[5] / 256.,
                 t[6] / 256.,

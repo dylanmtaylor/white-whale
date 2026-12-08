@@ -10,7 +10,7 @@ pub(crate) mod index_batch;
 mod snapshot;
 
 use crate::restore_timing::Probe;
-use crate::runtime::{Dev, Runtime};
+use crate::runtime::{Dev, GroupedProjection, Runtime};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use half::bf16;
@@ -36,6 +36,12 @@ const INDEX_CALL_POSITIONS: usize = 2_097_152;
 /// Internal score mode of the multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`):
 /// mode 2's bits, with one key load shared by all rows of a dense scan.
 const INDEX_MODE_MULTIROW: i32 = 5;
+/// Mode 5 with the quad-relay epilogue (`DS4_INDEX_SCORE_EPILOGUE=2`): the
+/// same score bits with 6 instead of 64 shuffles per key tile and row.
+const INDEX_MODE_MULTIROW_RELAY: i32 = 6;
+/// The relay without mode 6's B column permutation (`DS4_INDEX_SCORE_EPILOGUE=3`,
+/// 30 shuffles): the fallback if mode 6's column assumption fails on a GPU.
+const INDEX_MODE_MULTIROW_INPLACE: i32 = 7;
 /// Shorter scans keep mode 2: they are cheap and fill the GPU with one block
 /// row per query row.
 const MULTIROW_MIN_WIDTH: usize = 16_384;
@@ -1577,7 +1583,33 @@ fn append_source(
     // Device-pair decode keeps both projections as pending rows across steps:
     // they stay off the per-step arena (`DS4_DECODE_ARENA=2`).
     let pair_decode = ratio == 2 && resident && rt.gpu_pair_pool && decode_device_pairs() && !rt.target_prefill;
-    let kv = if pair_decode {
+    // `DS4_DENSE_GROUPED=1` (decode): when `wgate` follows (ratio != 1), it
+    // and `wkv` read the same `x` and run in one grouped launch, with the same
+    // allocation lifetime as below.
+    let mut grouped_gates = None;
+    let grouped = if ratio != 1 && rt.dense_grouped_on() && !rt.target_prefill {
+        let names = [format!("{prefix}.compressor.wkv.weight"), format!("{prefix}.compressor.wgate.weight")];
+        let jobs = [
+            GroupedProjection { name: &names[0], row: 0, batch },
+            GroupedProjection { name: &names[1], row: 0, batch },
+        ];
+        if pair_decode {
+            rt.step_outliving(|rt| rt.linear_dev_grouped(x, &jobs))?
+        } else {
+            rt.linear_dev_grouped(x, &jobs)?
+        }
+    } else {
+        None
+    };
+    let kv = if let Some(mut pair) = grouped {
+        grouped_gates = pair.pop();
+        let kv = pair.pop().context("grouped compressor.wkv output")?;
+        ensure!(
+            kv.len() == batch * DIM && grouped_gates.as_ref().is_some_and(|g| g.len() == batch * DIM),
+            "grouped compressor output shape mismatch"
+        );
+        kv
+    } else if pair_decode {
         rt.step_outliving(|rt| project(rt, prefix, "compressor.wkv", x, batch, DIM, 1))?
     } else {
         project(rt, prefix, "compressor.wkv", x, batch, DIM, 1)?
@@ -1589,7 +1621,9 @@ fn append_source(
         rt.to_host(&kv)?
     } else {
         // Directly after `compressor.wkv` on the same `x` (quantized input reused on prompts).
-        let gates = {
+        let gates = if let Some(g) = grouped_gates.take() {
+            g
+        } else {
             let k = format!("{prefix}.compressor.wgate.weight");
             let g = if pair_decode {
                 rt.step_outliving(|rt| rt.linear_dev_reuse(&k, x, batch, 1))?
@@ -1872,6 +1906,7 @@ fn select(
     freqs: *const f32,
     cp: Option<&mut cp_index::Batch>,
     sel: Option<&mut index_batch::Batch>,
+    pre: Option<PreIndex>,
 ) -> Result<()> {
     let max_len = (pos + n) / ratio;
     state.selected.clear();
@@ -1930,16 +1965,27 @@ fn select(
         }
         return Ok(());
     }
-    let mut q = project(
-        rt,
-        prefix,
-        "indexer.wq_b",
-        qr,
-        n,
-        INDEX_HEADS * INDEX_DIM,
-        1,
-    )?;
-    let mut w = project(rt, prefix, "indexer.weights_proj", x, n, INDEX_HEADS, 1)?;
+    let PreIndex { q: pre_q, w: pre_w } = pre.unwrap_or_default();
+    let mut q = match pre_q {
+        Some(q) => q,
+        None => project(
+            rt,
+            prefix,
+            "indexer.wq_b",
+            qr,
+            n,
+            INDEX_HEADS * INDEX_DIM,
+            1,
+        )?,
+    };
+    let mut w = match pre_w {
+        Some(w) => w,
+        None => project(rt, prefix, "indexer.weights_proj", x, n, INDEX_HEADS, 1)?,
+    };
+    require_state!(
+        q.len() == n * INDEX_HEADS * INDEX_DIM && w.len() == n * INDEX_HEADS,
+        "index projection shape mismatch"
+    );
     cuda_ok(
         unsafe {
             ds4_attn_transform(
@@ -2137,10 +2183,13 @@ pub(crate) fn prefill_index_mma() -> bool {
 /// multi-row scorer on dense multi-row scans; anything else is off.
 fn decode_index_mma_level() -> u8 {
     static LEVEL: OnceLock<u8> = OnceLock::new();
+    if let Some(v) = crate::runtime_flags::DECODE_INDEX_MMA.get() {
+        return v as u8;
+    }
     *LEVEL.get_or_init(|| parse_decode_index_mma(std::env::var_os("DS4_DECODE_INDEX_MMA").as_deref()))
 }
 
-fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
+pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
     match value.and_then(|v| v.to_str()) {
         Some("1") => 1,
         Some("3") => 3,
@@ -2150,6 +2199,34 @@ fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
 
 pub(crate) fn decode_index_mma() -> bool {
     decode_index_mma_level() != 0
+}
+
+/// `DS4_INDEX_SCORE_EPILOGUE`: 2 = the multi-row scorer (mode 5) runs the
+/// quad-relay epilogue (mode 6, same bits), 3 = the relay without the column
+/// permutation (mode 7, same bits); anything else keeps mode 5's.
+fn index_score_epilogue() -> u8 {
+    static VALUE: OnceLock<u8> = OnceLock::new();
+    if let Some(v) = crate::runtime_flags::INDEX_SCORE_EPILOGUE.get() {
+        return v as u8;
+    }
+    *VALUE.get_or_init(|| parse_index_score_epilogue(std::env::var_os("DS4_INDEX_SCORE_EPILOGUE").as_deref()))
+}
+
+pub(crate) fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {
+    match value.and_then(|v| v.to_str()) {
+        Some("2") => 2,
+        Some("3") => 3,
+        _ => 1,
+    }
+}
+
+/// The multi-row scorer's epilogue: only mode 5 has a second one.
+fn with_score_epilogue(mode: i32, epilogue: u8) -> i32 {
+    match (mode, epilogue) {
+        (INDEX_MODE_MULTIROW, 2) => INDEX_MODE_MULTIROW_RELAY,
+        (INDEX_MODE_MULTIROW, 3) => INDEX_MODE_MULTIROW_INPLACE,
+        _ => mode,
+    }
 }
 
 /// Decode score mode for one call. The multi-row scorer needs a dense key
@@ -2171,7 +2248,7 @@ fn decode_score_mode(level: u8, width: usize, rows: usize, filtered: bool) -> i3
 /// Context-parallel scans give every row its own key stream and use mode 2's
 /// kernel, which the multi-row mode reproduces bit for bit.
 fn cp_score_mode(mode: i32) -> i32 {
-    if mode == INDEX_MODE_MULTIROW { 2 } else { mode }
+    if matches!(mode, INDEX_MODE_MULTIROW | INDEX_MODE_MULTIROW_RELAY | INDEX_MODE_MULTIROW_INPLACE) { 2 } else { mode }
 }
 
 pub(crate) fn prefill_index_fp8() -> bool {
@@ -2206,7 +2283,7 @@ fn index_score_mode(target_prefill: bool, width: usize, rows: usize, filtered: b
         // `DS4_DECODE_INDEX_MMA=1`: decode scores keys with the same tensor-core
         // scorer as prompts (the scalar FP32 scorer grows with context length).
         // `=3` shares each key tile between a session's rows (same bits).
-        decode_score_mode(decode_index_mma_level(), width, rows, filtered)
+        with_score_epilogue(decode_score_mode(decode_index_mma_level(), width, rows, filtered), index_score_epilogue())
     } else {
         i32::from(
             *PACKED.get_or_init(|| std::env::var_os("DS4_PACKED_INDEX").is_none_or(|v| v != "0")),
@@ -2556,6 +2633,218 @@ pub fn forward_dev(
     }
     Ok(out)
 }
+/// `DS4_DENSE_GROUPED=1`: one span's index projections, computed for all
+/// spans of a decode layer at once (`grouped_index_projections`); `None`
+/// fields run in `select` as before.
+#[derive(Default)]
+pub(crate) struct PreIndex {
+    q: Option<Dev>,
+    w: Option<Dev>,
+}
+
+#[cfg(test)]
+/// The per-layer launch inventory of the decode attention path that matters
+/// for grouping its dense projections: every projection with its input and
+/// output, plus the non-dense steps that produce a projection's input
+/// (docs/dense-grouped-launches-2026-12-07.md §1–2 has file:line for each).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tensor {
+    /// The layer input `x` (all rows, or one span's rows), final at layer entry.
+    X,
+    /// `wq_a`'s output before the query norm.
+    QueryLatent,
+    /// The same buffer after `q_norm` (in place).
+    QueryLatentNormed,
+    /// `wq_b`'s output (the attention queries, split across the GPUs).
+    Query,
+    /// `wkv`'s output (window keys).
+    WindowKeys,
+    /// The compressor projections (`compressor.wkv` / `wgate`).
+    CompressorRows,
+    /// The pooled, normalized compressed latent (`append_resident`).
+    CompressedLatent,
+    /// The index projections (queries, weights, keys).
+    IndexRows,
+    /// The rotated attention output.
+    AttentionOut,
+    /// `wo_a`'s output.
+    DownLatent,
+    /// `wo_b`'s output (the layer's attention result).
+    LayerOut,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchKind {
+    /// Packed MXFP8 `ds_project` on this device (`prepare` + `mx_project` + `mx_sum`).
+    Packed,
+    /// BF16 / FP32 `ds_project` on this device (`stable_dot` + `mx_sum`).
+    Dot,
+    /// Row-split across both GPUs (`ds_tp_project*`): never grouped.
+    TensorParallel,
+    /// Not a dense projection (norms, pooling, the attention core).
+    Other,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Once per layer over all rows of the step.
+    Layer,
+    /// Once per session (span) over its rows; groups across spans.
+    Span,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Launch {
+    pub(crate) name: &'static str,
+    pub(crate) input: Tensor,
+    pub(crate) output: Tensor,
+    pub(crate) kind: LaunchKind,
+    pub(crate) scope: Scope,
+}
+#[cfg(test)]
+/// In issue order for a compressed, indexed decode layer under the
+/// production flags (`DS4_TP_DENSE=1`, grouped attention, GPU compression).
+pub(crate) const DECODE_LAUNCHES: [Launch; 14] = {
+    use LaunchKind::*;
+    use Scope::*;
+    use Tensor::*;
+    [
+        Launch { name: "wq_a", input: X, output: QueryLatent, kind: Packed, scope: Layer },
+        Launch { name: "q_norm", input: QueryLatent, output: QueryLatentNormed, kind: Other, scope: Layer },
+        Launch { name: "wq_b", input: QueryLatentNormed, output: Query, kind: TensorParallel, scope: Layer },
+        Launch { name: "wkv", input: X, output: WindowKeys, kind: Packed, scope: Layer },
+        Launch { name: "kv_norm/qkv_prep", input: WindowKeys, output: WindowKeys, kind: Other, scope: Layer },
+        Launch { name: "compressor.wkv", input: X, output: CompressorRows, kind: Dot, scope: Span },
+        Launch { name: "compressor.wgate", input: X, output: CompressorRows, kind: Dot, scope: Span },
+        Launch { name: "compressor pool", input: CompressorRows, output: CompressedLatent, kind: Other, scope: Span },
+        Launch { name: "indexer.wk", input: CompressedLatent, output: IndexRows, kind: Dot, scope: Span },
+        Launch { name: "indexer.wq_b", input: QueryLatentNormed, output: IndexRows, kind: Packed, scope: Span },
+        Launch { name: "indexer.weights_proj", input: X, output: IndexRows, kind: Dot, scope: Span },
+        Launch { name: "attention core", input: IndexRows, output: AttentionOut, kind: Other, scope: Layer },
+        Launch { name: "wo_a", input: AttentionOut, output: DownLatent, kind: TensorParallel, scope: Layer },
+        Launch { name: "wo_b", input: DownLatent, output: LayerOut, kind: TensorParallel, scope: Layer },
+    ]
+};
+#[cfg(test)]
+/// The largest groups an inventory allows. Launch `b` may join the group led
+/// by the earlier launch `a` when both are local projections of the same
+/// kernel family and scope that read the same tensor, and the last writer of
+/// that tensor comes before `a` (so every member's input is final at `a`'s
+/// issue point and no member reads another member's output). Span-scoped
+/// projections group across the layer's spans, so a span-scoped launch is a
+/// group on its own. Names in issue order; layer-scoped singletons dropped.
+pub(crate) fn dense_groups(launches: &[Launch]) -> Vec<Vec<&'static str>> {
+    let last_writer = |t: Tensor, before: usize| launches[..before].iter().rposition(|l| l.output == t);
+    let mut groups: Vec<Vec<&'static str>> = Vec::new();
+    let mut taken = vec![false; launches.len()];
+    for (i, a) in launches.iter().enumerate() {
+        if taken[i] || !matches!(a.kind, LaunchKind::Packed | LaunchKind::Dot) {
+            continue;
+        }
+        taken[i] = true;
+        let mut group = vec![a.name];
+        for (j, b) in launches.iter().enumerate().skip(i + 1) {
+            let same = b.kind == a.kind && b.input == a.input && b.scope == a.scope;
+            // The input's last writer before `b` is also before `a`.
+            if !taken[j] && same && last_writer(b.input, j) == last_writer(a.input, i) {
+                group.push(b.name);
+                taken[j] = true;
+            }
+        }
+        if group.len() > 1 || a.scope == Scope::Span {
+            groups.push(group);
+        }
+    }
+    groups
+}
+#[cfg(test)]
+/// The groups `DS4_DENSE_GROUPED=1` launches (each must lie inside one of
+/// `dense_groups(&DECODE_LAUNCHES)`), with the scope of one launch: per layer,
+/// across the layer's spans, or within one span.
+pub(crate) const IMPLEMENTED_GROUPS: [(&[&str], &str); 4] = [
+    (&["wq_a", "wkv"], "layer"),
+    (&["indexer.wq_b"], "across spans"),
+    (&["indexer.weights_proj"], "across spans"),
+    (&["compressor.wkv", "compressor.wgate"], "per span"),
+];
+
+/// `DS4_DENSE_GROUPED=1` (decode): `wq_a` and `wkv` on `x` in one grouped
+/// launch. `None`: the caller runs `wq_a` (and later `wkv`) as before.
+fn grouped_wq_a_wkv(rt: &mut Runtime, prefix: &str, x: &Dev, batch: usize, has_kv: bool) -> Result<Option<(Dev, Dev)>> {
+    if !rt.dense_grouped_on() || rt.target_prefill || !has_kv {
+        return Ok(None);
+    }
+    let (wq_a, wkv) = (format!("{prefix}.wq_a.weight"), format!("{prefix}.wkv.weight"));
+    let jobs = [
+        GroupedProjection { name: &wq_a, row: 0, batch },
+        GroupedProjection { name: &wkv, row: 0, batch },
+    ];
+    let Some(mut out) = rt.linear_dev_grouped(x, &jobs)? else {
+        return Ok(None);
+    };
+    let kv = out.pop().context("grouped wkv output")?;
+    let qr = out.pop().context("grouped wq_a output")?;
+    ensure!(qr.len() == batch * 1280 && kv.len() == batch * DIM, "grouped wq_a/wkv output shape mismatch");
+    Ok(Some((qr, kv)))
+}
+
+/// `DS4_DENSE_GROUPED=1` (decode, two or more spans): every span's index
+/// query (`indexer.wq_b` on its rows of the normalized `qr`) in one grouped
+/// launch and every span's index weights (`indexer.weights_proj` on its rows
+/// of `x`) in another, for the spans whose `select` will project (the same
+/// `layer` and `(pos + rows) / ratio > TOP` test). Both inputs are final here:
+/// `q_norm` ran before the TP `wq_b` launch, and nothing in the span loop
+/// writes `x` or `qr`. Indexed like `spans`; all `None` when not applicable.
+fn grouped_index_projections(
+    rt: &mut Runtime,
+    layer: usize,
+    prefix: &str,
+    x: &Dev,
+    qr: &Dev,
+    spans: &[Span<'_>],
+) -> Result<Vec<Option<PreIndex>>> {
+    let mut out: Vec<Option<PreIndex>> = spans.iter().map(|_| None).collect();
+    if !rt.dense_grouped_on() || rt.target_prefill || spans.len() < 2 {
+        return Ok(out);
+    }
+    let Some((owner, ratio)) = source(layer) else {
+        return Ok(out);
+    };
+    if !(layer == owner || [24, 28, 32, 36].contains(&layer)) {
+        return Ok(out);
+    }
+    let rows: usize = spans.iter().map(|s| s.rows).sum();
+    if x.len() != rows * HIDDEN || qr.len() != rows * 1280 {
+        return Ok(out);
+    }
+    let mut members = Vec::new();
+    let mut start = 0;
+    for (i, s) in spans.iter().enumerate() {
+        if s.error.is_none() && (s.pos + s.rows) / ratio > TOP {
+            members.push((i, start, s.rows));
+        }
+        start += s.rows;
+    }
+    if members.len() < 2 {
+        return Ok(out);
+    }
+    let (wq_b, weights) = (format!("{prefix}.indexer.wq_b.weight"), format!("{prefix}.indexer.weights_proj.weight"));
+    let q_jobs: Vec<_> = members.iter().map(|&(_, row, batch)| GroupedProjection { name: &wq_b, row, batch }).collect();
+    let w_jobs: Vec<_> = members.iter().map(|&(_, row, batch)| GroupedProjection { name: &weights, row, batch }).collect();
+    let (q, w) = rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| -> Result<_> {
+        Ok((rt.linear_dev_grouped(qr, &q_jobs)?, rt.linear_dev_grouped(x, &w_jobs)?))
+    })?;
+    let mut q = q.map(Vec::into_iter);
+    let mut w = w.map(Vec::into_iter);
+    for &(i, _, _) in &members {
+        out[i] = Some(PreIndex {
+            q: q.as_mut().and_then(Iterator::next),
+            w: w.as_mut().and_then(Iterator::next),
+        });
+    }
+    Ok(out)
+}
+
 pub(crate) fn forward_group(
     rt: &mut Runtime,
     layer: usize,
@@ -2569,7 +2858,15 @@ pub(crate) fn forward_group(
     );
     let prefix = format!("layers.{layer}.attn");
     let _q_range = crate::runtime::phase::range(c"attn_q");
-    let mut qr = project(rt, &prefix, "wq_a", x, batch, 1280, 1)?;
+    // `DS4_DENSE_GROUPED=1` (decode): `wkv` reads the same `x` as `wq_a` and
+    // nothing before its old launch point writes `x`, so both run in one
+    // grouped launch here. The raw window keys are normalized where `wkv`
+    // used to run (`grouped_kv` takes its place below and in the TP path).
+    let has_kv = !(spans.len() == 1 && spans[0].state.replay_window.is_some());
+    let (mut qr, mut grouped_kv) = match grouped_wq_a_wkv(rt, &prefix, x, batch, has_kv)? {
+        Some((qr, kv)) => (qr, Some(kv)),
+        None => (project(rt, &prefix, "wq_a", x, batch, 1280, 1)?, None),
+    };
     // `DS4_REUSE_QUANT=1`: on prompts the window-key projection follows the
     // query projection directly and reuses its quantized copy of `x` (the two
     // are independent; the wq_b projection in between used to overwrite it).
@@ -2665,7 +2962,7 @@ pub(crate) fn forward_group(
         let split = rt.linear_dev_split(&format!("{prefix}.wq_b.weight"), &qr, batch, false);
         rt.decode_tp_active = false;
         if let Some((q_home, q_peer)) = split? {
-            return forward_group_tp(rt, layer, &prefix, x, &qr, q_home, q_peer, spans, early_kv.take());
+            return forward_group_tp(rt, layer, &prefix, x, &qr, q_home, q_peer, spans, early_kv.take(), grouped_kv.take());
         }
     }
     let q = project(rt, &prefix, "wq_b", &qr, batch, HEADS * DIM, 1);
@@ -2675,7 +2972,6 @@ pub(crate) fn forward_group(
     // launch per kernel; each span's window update and output rotation
     // follow it.
     let grouping = group_attn() && !rt.target_prefill;
-    let has_kv = !(spans.len() == 1 && spans[0].state.replay_window.is_some());
     // Grouped rotations: every span on the tensor-core decode path (no
     // replay window, past the scalar-kernel prefix) has its queries rotated,
     // its window rows packed and its outputs rotated in one launch each.
@@ -2694,7 +2990,10 @@ pub(crate) fn forward_group(
     } else if let Some(kv) = early_kv.take() {
         Some(kv)
     } else {
-        let mut kv = project(rt, &prefix, "wkv", x, batch, DIM, 1)?;
+        let mut kv = match grouped_kv.take() {
+            Some(kv) => kv,
+            None => project(rt, &prefix, "wkv", x, batch, DIM, 1)?,
+        };
         if !deferred_kv_norm {
             let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
             cuda_ok(
@@ -2795,6 +3094,7 @@ pub(crate) fn forward_group(
         && index_batch::enabled()
         && source(layer).is_some())
     .then(index_batch::Batch::new);
+    let mut pre_index = grouped_index_projections(rt, layer, &prefix, x, &qr, spans)?;
     for (i, s) in spans.iter_mut().enumerate() {
         if let Some(batch) = cp_batch.as_mut() {
             batch.set_span(i);
@@ -2828,6 +3128,7 @@ pub(crate) fn forward_group(
                 pre,
                 cp_batch.as_mut(),
                 sel_batch.as_mut(),
+                pre_index.get_mut(i).and_then(Option::take),
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -3211,6 +3512,8 @@ pub(crate) fn graph_body(
                 None,
                 // Selections run per span (no batched index selection).
                 None,
+                // Index projections run per span.
+                None,
             );
             match result {
                 Ok(Some(d)) => pending.push((i, d)),
@@ -3413,6 +3716,7 @@ fn forward_group_tp(
     mut q_peer: Dev,
     spans: &mut [Span<'_>],
     early_kv: Option<Dev>,
+    grouped_kv: Option<Dev>,
 ) -> Result<Dev> {
     const LOCAL: usize = HEADS / 2;
     let owner = rt.device;
@@ -3424,7 +3728,10 @@ fn forward_group_tp(
     let mut kv = match early_kv {
         Some(kv) => kv,
         None => {
-            let mut kv = project(rt, prefix, "wkv", x, batch, DIM, 1)?;
+            let mut kv = match grouped_kv {
+                Some(kv) => kv,
+                None => project(rt, prefix, "wkv", x, batch, DIM, 1)?,
+            };
             if !deferred_kv_norm {
                 let gamma = rt.vector_ptr(&format!("{prefix}.kv_norm.weight"), DIM)?;
                 cuda_ok(
@@ -3495,6 +3802,7 @@ fn forward_group_tp(
     let mut toks: Vec<FastTok> = Vec::new();
     let mut pending: Vec<(usize, Deferred)> = Vec::new();
     let mut start = 0;
+    let mut pre_index = grouped_index_projections(rt, layer, prefix, x, qr, spans)?;
     for (i, s) in spans.iter_mut().enumerate() {
         let pre = unsafe { packed.as_mut_ptr().add(start * DIM / 2) };
         let d = apply_span(
@@ -3515,6 +3823,7 @@ fn forward_group_tp(
             Some(pre),
             None,
             None,
+            pre_index.get_mut(i).and_then(Option::take),
         )?;
         if let Some(d) = d {
             pending.push((i, d));
@@ -3793,6 +4102,7 @@ fn forward_head_parallel(
         None,
         None,
         None,
+        None,
     )
     .map(|_| ());
     if let Err(err) = result {
@@ -3880,6 +4190,9 @@ pub(crate) fn group_win() -> bool {
 /// in registers, same `remote` store). Only the exact value `1` enables it.
 pub(crate) fn qkv_prep_fuse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
+    if let Some(on) = crate::runtime_flags::QKV_PREP_FUSE.flag() {
+        return on;
+    }
     *ON.get_or_init(|| qkv_prep_fuse_value(std::env::var("DS4_QKV_PREP_FUSE").ok().as_deref()))
 }
 fn qkv_prep_fuse_value(v: Option<&str>) -> bool {
@@ -4082,6 +4395,7 @@ fn apply_span(
     pre: Option<*mut f32>,
     mut cp: Option<&mut cp_index::Batch>,
     mut sel: Option<&mut index_batch::Batch>,
+    pre_index: Option<PreIndex>,
 ) -> Result<Option<Deferred>> {
     // Head-parallel prefill: this device owns heads [0, 32) at q_ptr/out_ptr
     // and the peer heads [32, 64); KV-side work stays here.
@@ -4121,15 +4435,19 @@ fn apply_span(
     let index = group.is_some_and(|(s, ratio)| {
         (layer == s || [24, 28, 32, 36].contains(&layer)) && (pos + batch) / ratio > TOP
     });
+    // `DS4_DENSE_GROUPED=1`: index projections already computed for this
+    // span (`grouped_index_projections`) need no copy of its input rows.
+    let pre_q = pre_index.as_ref().is_some_and(|p| p.q.is_some());
+    let pre_w = pre_index.as_ref().is_some_and(|p| p.w.is_some());
     let x_slice;
-    let local_x = if (owner || index) && x.len() != batch * HIDDEN {
+    let local_x = if (owner || (index && !pre_w)) && x.len() != batch * HIDDEN {
         x_slice = rt.slice(x, start * HIDDEN, batch * HIDDEN)?;
         &x_slice
     } else {
         x
     };
     let qr_slice;
-    let local_qr = if index && qr.len() != batch * 1280 {
+    let local_qr = if index && !pre_q && qr.len() != batch * 1280 {
         qr_slice = rt.slice(qr, start * 1280, batch * 1280)?;
         &qr_slice
     } else {
@@ -4249,7 +4567,7 @@ fn apply_span(
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
-                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks))
+                select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks), pre_index)
             })?;
             if !gpu_index() {
                 require_state!(
@@ -4724,6 +5042,7 @@ mod tests {
     #[cfg(feature = "flashinfer-prefill")]
     include!("attention_flash_tests.rs");
     include!("attention_fast_v2_tests.rs");
+    include!("attention_fast_v3_tests.rs");
     include!("attention_qkv_prep_tests.rs");
     use super::*;
 
@@ -6091,7 +6410,43 @@ mod tests {
         check_index_ranking(device, 2)?;
         check_index_ranking(device, 3)?;
         check_index_ranking(device, 4)?;
-        check_index_ranking(device, INDEX_MODE_MULTIROW)
+        check_index_ranking(device, INDEX_MODE_MULTIROW)?;
+        check_index_ranking(device, INDEX_MODE_MULTIROW_RELAY)?;
+        check_index_ranking(device, INDEX_MODE_MULTIROW_INPLACE)
+    }
+
+    #[test]
+    fn score_epilogue_flag_selects_the_relay_only_for_mode5() {
+        // Strict parse: "2" selects the quad relay, "3" its in-place variant.
+        for (value, epilogue) in [(None, 1), (Some("0"), 1), (Some("1"), 1), (Some("2"), 2), (Some(" 2"), 1), (Some("3"), 3), (Some("4"), 1)] {
+            assert_eq!(parse_index_score_epilogue(value.map(std::ffi::OsStr::new)), epilogue, "{value:?}");
+        }
+        let layer20 = 404_224;
+        // The relay replaces mode 5 exactly where level 3 picks mode 5.
+        for (width, rows, filtered) in [(layer20 / 2, 7, false), (layer20, 5, false), (layer20, 1, false), (TOP_BLOCKS * BLOCK, 8, true), (MULTIROW_MIN_WIDTH - 1, 8, false)] {
+            for level in [0, 1, 3] {
+                let mode = decode_score_mode(level, width, rows, filtered);
+                assert_eq!(with_score_epilogue(mode, 1), mode);
+                let expected = if mode == INDEX_MODE_MULTIROW { INDEX_MODE_MULTIROW_RELAY } else { mode };
+                assert_eq!(with_score_epilogue(mode, 2), expected, "{level} {width}x{rows} {filtered}");
+                let expected = if mode == INDEX_MODE_MULTIROW { INDEX_MODE_MULTIROW_INPLACE } else { mode };
+                assert_eq!(with_score_epilogue(mode, 3), expected, "{level} {width}x{rows} {filtered}");
+            }
+        }
+        assert_eq!(with_score_epilogue(decode_score_mode(3, layer20, 5, false), 2), INDEX_MODE_MULTIROW_RELAY);
+        // Prompt and scalar modes never change.
+        for mode in 0..=4 {
+            assert_eq!(with_score_epilogue(mode, 2), mode);
+            assert_eq!(with_score_epilogue(mode, 3), mode);
+        }
+        for relay in [INDEX_MODE_MULTIROW_RELAY, INDEX_MODE_MULTIROW_INPLACE] {
+            // Context-parallel scans keep mode 2's kernel under either epilogue.
+            assert_eq!(cp_score_mode(relay), 2);
+            assert!(cp_index::mode_supported(cp_score_mode(relay)));
+            // The FP8 batch exclusion does not catch it: the batched selection takes relay tiles.
+            let tile = IndexTile { t: 0, rows: 5, width: layer20, filtered: false, score_mode: relay };
+            assert!(index_batch::batchable(&[tile]));
+        }
     }
 
     #[test]
@@ -6234,6 +6589,127 @@ mod tests {
             }
         }
         eprintln!("multi-row scorer: {checked} scores identical to mode 2");
+        Ok(())
+    }
+
+    /// Modes 6 and 7 (quad-relay epilogues) write the same score bits as mode 5 (the
+    /// production `DS4_DECODE_INDEX_MMA=3` scorer) for every row, key and
+    /// masked tail: 25k, 202k and 404k keys, 1..9 rows, causal ids and none,
+    /// on every device in `DS4_TEST_DEVICES` (default `DS4_TEST_DEVICE`).
+    #[test]
+    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    fn cuda_index_score_epilogue_matches_mode3() -> Result<()> {
+        let devices: Vec<i32> = match std::env::var("DS4_TEST_DEVICES") {
+            Ok(list) => list.split(',').map(|d| d.trim().parse()).collect::<Result<_, _>>()?,
+            Err(_) => vec![std::env::var("DS4_TEST_DEVICE")?.parse()?],
+        };
+        let hash = |i: u64| {
+            let mut z = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let max_rows = 9;
+        let max_width = 404_224 + max_rows;
+        for &device in &devices {
+            let seed = 0x0e91_1000 + device as u64;
+            // Finite E4M3 keys (0x7f/0xff are NaN), positive scales 2^-12..2^3,
+            // half of them not powers of two. Every 61st key is all zero.
+            let mut keys = vec![0u8; max_width * INDEX_BYTES];
+            for (k, row) in keys.as_chunks_mut::<INDEX_BYTES>().0.iter_mut().enumerate() {
+                if k % 61 != 7 {
+                    for (j, b) in row[..INDEX_DIM].iter_mut().enumerate() {
+                        let v = hash((k * INDEX_DIM + j) as u64 ^ seed) as u8;
+                        *b = if v & 0x7f == 0x7f { v ^ 1 } else { v };
+                    }
+                }
+                let h = hash(!(k as u64) ^ seed);
+                let scale = 2f32.powi((h % 16) as i32 - 12) * if h & 16 != 0 { 1.0 + (h >> 40) as f32 / 16_777_216.0 } else { 1.0 };
+                row[INDEX_DIM..].copy_from_slice(&scale.to_le_bytes());
+            }
+            let keys = upload(device, &keys)?;
+            let q: Vec<f32> = (0..max_rows * INDEX_HEADS * INDEX_DIM)
+                .map(|i| {
+                    let h = hash(i as u64 ^ 0x5152 ^ seed);
+                    let mag = 2f32.powi((h % 9) as i32 - 6) * (1.0 + ((h >> 8) & 0xffff) as f32 / 65_536.0);
+                    if h & (1 << 40) != 0 { -mag } else { mag }
+                })
+                .collect();
+            // Signed weights, some zero, so the chain's cancellations depend on order.
+            let w: Vec<f32> = (0..max_rows * INDEX_HEADS)
+                .map(|i| {
+                    let h = hash(i as u64 ^ 0xa12 ^ seed);
+                    if h % 13 == 0 { 0.0 } else { ((h >> 40) as f32 / 16_777_216.0 - 0.5) * 96.0 }
+                })
+                .collect();
+            let q = upload(device, &q)?;
+            let w = upload(device, &w)?;
+            let ids = upload(device, &vec![0i32; max_rows * max_width])?;
+            let mut checked = 0usize;
+            let mut positive = 0usize;
+            for (ratio, context) in [(1, 25_000), (2, 50_000), (2, 404_224), (1, 404_224)] {
+                for rows in 1..=max_rows {
+                    let width = (context + rows) / ratio;
+                    let pos = context as i32;
+                    for masked in [true, false] {
+                        let run = |mode: i32, fill: u32| -> Result<Vec<f32>> {
+                            let out = upload(device, &vec![f32::from_bits(fill); rows * width])?;
+                            cuda_ok(
+                                unsafe {
+                                    ds4_attn_index_score_rows(
+                                        device,
+                                        keys.ptr.as_ptr(),
+                                        q.data(),
+                                        w.data(),
+                                        ids.data(),
+                                        width as i32,
+                                        if masked { pos } else { -1 },
+                                        ratio as i32,
+                                        rows as i32,
+                                        out.data(),
+                                        mode,
+                                    )
+                                },
+                                "index score epilogue",
+                            )?;
+                            let mut host = vec![0f32; rows * width];
+                            read(&out, &mut host)?;
+                            Ok(host)
+                        };
+                        // Distinct NaN fills expose any score a kernel leaves unwritten.
+                        let want = run(INDEX_MODE_MULTIROW, 0x7fc0_0001)?;
+                        let relay = run(INDEX_MODE_MULTIROW_RELAY, 0x7fc0_0002)?;
+                        let inplace = run(INDEX_MODE_MULTIROW_INPLACE, 0x7fc0_0003)?;
+                        let mut masked_count = 0;
+                        for i in 0..rows * width {
+                            for (mode, got) in [(INDEX_MODE_MULTIROW_RELAY, &relay), (INDEX_MODE_MULTIROW_INPLACE, &inplace)] {
+                                assert_eq!(
+                                    got[i].to_bits(),
+                                    want[i].to_bits(),
+                                    "mode {mode} device {device} ratio {ratio} width {width} rows {rows} masked {masked}: row {} key {}: {} vs {}",
+                                    i / width,
+                                    i % width,
+                                    got[i],
+                                    want[i]
+                                );
+                            }
+                            masked_count += usize::from(want[i] == f32::NEG_INFINITY);
+                            positive += usize::from(want[i] > 0.0);
+                        }
+                        let expected_masked: usize = if masked {
+                            (0..rows).map(|j| width - (context + j + 1) / ratio).sum()
+                        } else {
+                            0
+                        };
+                        assert_eq!(masked_count, expected_masked, "masked tail {width}x{rows}");
+                        checked += rows * width;
+                    }
+                }
+            }
+            // The fixture must exercise real (non-zero, non-masked) scores.
+            assert!(positive > checked / 8, "device {device}: {positive} positive of {checked}");
+            eprintln!("device {device}: {checked} scores of modes 6 and 7 identical to mode 5 ({positive} positive)");
+        }
         Ok(())
     }
 
@@ -7542,5 +8018,77 @@ mod tests {
         unsafe { ds_moe_router_free(0, host, ready) };
         upload_stream::set_mode_for_test(Mode::default());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dense_group_tests {
+    use super::*;
+
+    /// The dependency analysis of the decode layer's dense projections
+    /// (`DS4_DENSE_GROUPED`): which projections may share a launch.
+    #[test]
+    fn decode_dense_groups_follow_the_data_dependencies() {
+        let groups = dense_groups(&DECODE_LAUNCHES);
+        assert_eq!(
+            groups,
+            vec![
+                vec!["wq_a", "wkv"],
+                vec!["compressor.wkv", "compressor.wgate", "indexer.weights_proj"],
+                vec!["indexer.wk"],
+                vec!["indexer.wq_b"],
+            ]
+        );
+        // Never grouped: the tensor-parallel projections, and anything that
+        // reads `wq_a`'s output with something that reads `x`.
+        let flat: Vec<_> = groups.iter().flatten().copied().collect();
+        for tp in ["wq_b", "wo_a", "wo_b"] {
+            assert!(!flat.contains(&tp), "{tp} is tensor-parallel");
+        }
+        assert!(!groups.iter().any(|g| g.contains(&"wq_a") && g.contains(&"indexer.wq_b")));
+        // Every implemented group lies inside one allowed group.
+        for (members, _) in IMPLEMENTED_GROUPS {
+            assert!(
+                groups.iter().any(|g| members.iter().all(|m| g.contains(m))),
+                "{members:?} is not an allowed group"
+            );
+        }
+    }
+
+    /// Negative controls for the rule: a writer of `x` between `wq_a` and
+    /// `wkv`, or `wkv` reading `wq_a`'s output, splits the pair; different
+    /// kernel families never share a launch.
+    #[test]
+    fn dense_groups_reject_dependent_projections() {
+        let mut launches = DECODE_LAUNCHES.to_vec();
+        launches.insert(1, Launch { name: "x writer", input: Tensor::X, output: Tensor::X, kind: LaunchKind::Other, scope: Scope::Layer });
+        let groups = dense_groups(&launches);
+        assert!(!groups.iter().any(|g| g.contains(&"wq_a")), "{groups:?}");
+        let mut launches = DECODE_LAUNCHES.to_vec();
+        launches[3].input = Tensor::QueryLatent;
+        let groups = dense_groups(&launches);
+        assert!(!groups.iter().any(|g| g.contains(&"wq_a") && g.contains(&"wkv")), "{groups:?}");
+        let mut launches = DECODE_LAUNCHES.to_vec();
+        launches[3].kind = LaunchKind::Dot;
+        let groups = dense_groups(&launches);
+        assert!(!groups.iter().any(|g| g.contains(&"wq_a") && g.contains(&"wkv")), "{groups:?}");
+    }
+
+    /// The source keeps the grouped call sites where the analysis says the
+    /// inputs are final: `wq_a` + `wkv` replace the `wq_a` projection, the
+    /// index projections run after the `wq_b` launch (after `q_norm`), the
+    /// compressor pair only when `wgate` follows.
+    #[test]
+    fn grouped_call_sites_match_the_analysis() {
+        let src = include_str!("attention.rs");
+        let fg = &src[src.find("pub(crate) fn forward_group(").unwrap()..];
+        let wq_a = fg.find("grouped_wq_a_wkv(rt, &prefix, x, batch, has_kv)").unwrap();
+        let q_norm = fg.find("normalize_q(qkv_prep_fuse()").unwrap();
+        let wq_b = fg.find("linear_dev_split(&format!(\"{prefix}.wq_b.weight\"), &qr, batch, false)").unwrap();
+        let index = fg.find("grouped_index_projections(rt, layer, &prefix, x, &qr, spans)").unwrap();
+        assert!(wq_a < q_norm && q_norm < wq_b && wq_b < index);
+        let tp = &src[src.find("fn forward_group_tp(").unwrap()..];
+        assert!(tp.find("grouped_index_projections(rt, layer, prefix, x, qr, spans)").unwrap() < tp.find("let d = apply_span(").unwrap());
+        assert!(src.contains("let grouped = if ratio != 1 && rt.dense_grouped_on() && !rt.target_prefill {"));
     }
 }

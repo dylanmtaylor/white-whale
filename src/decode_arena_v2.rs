@@ -230,6 +230,20 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // session-owned `GpuBuffer`s outside the arena. `DS4_INDEX_SELECT_RADIX`
     // only changes the kernels inside the same workspace.
     ("DS4_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
+    // docs/expert-epilogue-2026-12-07.md, arena audit: with `1` the expert
+    // passes' fused projections read and write the same scratch (the per-
+    // device `DeviceCache` scratch, outside the arena) as the standalone
+    // row kernels, on the same legacy stream, plus a persistent per-(device,
+    // stream) counter block (plain cudaMalloc on first use, never freed). The
+    // gathered finish reads the peer-collect destination (pooled or a peer
+    // ring slot: the v1 bypass, never an arena slice) and `weighted` on the
+    // owner's legacy stream instead of `scatter_peer` writing one into the
+    // other there; the destination is retired after the finish is enqueued.
+    // `DS4_DRAFT_EXPERT_GROUP=1` only moves the drafter's descriptor write
+    // into its rotation kernel (same scratch, same stream). No new arena
+    // slice, side stream, copy engine or peer access.
+    ("DS4_EXPERT_EPILOGUE_FUSE", Audited::Either, "only 0 and 1 are audited"),
+    ("DS4_DRAFT_EXPERT_GROUP", Audited::Either, "only 0 and 1 are audited"),
     ("DS4_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
 ];
 
@@ -256,13 +270,31 @@ pub(super) fn effective(
     if requested.is_none() {
         return (None, None);
     }
-    for &(flag, want, why) in ALLOW_LIST {
-        let value = get(flag);
-        if !audited(value.as_deref(), want) {
-            return (None, Some(format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default())));
-        }
+    match refusal(get) {
+        Some(reason) => (None, Some(reason)),
+        None => (requested, None),
     }
-    (requested, None)
+}
+
+/// The first allow-listed flag (read through `get`) outside its audited
+/// value, as the boot-log reason; `None` when the audit holds.
+pub(crate) fn refusal(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ALLOW_LIST.iter().find_map(|&(flag, want, why)| {
+        let value = get(flag);
+        (!audited(value.as_deref(), want))
+            .then(|| format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default()))
+    })
+}
+
+/// Runtime flag changes (src/runtime_flags.rs): while the arena runs, a
+/// merged flag view that would fail the boot audit is refused (400). The
+/// arena is never turned off mid-run: every step keeps the audited path.
+pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if ENABLED.load(Relaxed) {
+        refusal(get).map(|r| format!("decode arena v2 is on and {r}"))
+    } else {
+        None
+    }
 }
 
 /// `DS4_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):

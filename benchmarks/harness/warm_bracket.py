@@ -1,0 +1,1094 @@
+#!/usr/bin/env python3
+"""Warm bracket mode: one boot, one prime, then every arm flips runtime flags through the engine's
+/admin/flags endpoint and runs the decode phases on the same warm server.
+
+Driven by warm_bracket.sh (container lifecycle, safety, watchdog, production restore). Subcommands:
+
+  plan     ARM...                 validate an arm list, write the plan JSON to stdout (human summary on stderr)
+  dry-run  --plan F ...           print the session plan with the exact HTTP calls and phase commands
+  run      --plan F --out D ...   prime + arm loop against a serving engine (real tools or --backend mock)
+  report   --out D                bracket table, JSON summary, cold nsys gate script for the winners
+
+Arm grammar (one argv token per arm, in run order):
+  C | C<n>                        control: POST /admin/flags/reset only (boot-time values). Bare C's are numbered.
+  NAME:FLAG=VAL[,FLAG2=VAL2...]   reset, then POST /admin/flags {"set": {...}}; VAL "" unsets the flag. A token
+                                  without '=' continues the previous value (DS4_UPLOAD_STREAM=attn,route).
+  GATE:NAME:FLAG=VAL[,...]        not run warm: emitted into the cold nsys gate script (a profiled boot per arm).
+
+Endpoint contract (engine side, feature/runtime-flags):
+  GET  /admin/flags        -> {"flags": {...}, "switchable": [...], "generation": n}
+  POST /admin/flags        {"set": {...}} -> {"applied": {...}, "generation": n, "quiesced": true}; 400 / 409
+  POST /admin/flags/reset  -> boot-time values
+  /metrics                 runtime_flags_generation, runtime_flags block (optional: step_timing block, see README)
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import mean, median
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+AGENTS = REPO / "benchmarks" / "results" / "agents"
+HIST = AGENTS / "vllm-gap-coding-20261205" / "histories.json"
+REF25 = AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
+GATE_TEMPLATE = AGENTS / "r75-20261207"
+# Reference hashes (first 8 hex digits), as benchmarks/results/agents/r73-20261207/check.py:
+# six-stream 404k prime replies; coding rows per client (C1 = agent 0).
+PRIME_REF = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
+A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
+PRIME_SEED = 26611502719397
+PRIME_INPUT = 404000
+OUTPUT = 768
+FATAL = re.compile(r"error 700|terminating worker|illegal memory|Could not retire|LSE writes|Warp MMU|"
+                   r"POISON CHECK FAILED|engine marked unavailable")
+# Process-wide fallbacks that stay on for the rest of the process: every later arm (controls too) would run the
+# fallback path, so the bracket is no longer comparable.
+STICKY = re.compile(r"hop fusion: disabled for the process|disabled for this process")
+RECOVERY = re.compile(r"MoE allocation OOM|recovery=exhausted|scratch recovery|scratch OOM|out of memory", re.I)
+FLAG_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+CONTROL_RE = re.compile(r"^C\d*$")
+SESSION_WIDE = {"DS4_STEP_TIMING", "DS4_MOE_STATS"}
+
+# Phases (selectable with PHASES=): long_decode 404k coding C6 / C1, edit_scaling 25k C6.
+PHASES = {
+    # "pre": a C6 warm-up pass right after the flip (first-use costs of the arm's variants: lazy module load,
+    # smem opt-in, first-use buffers), summarized and hash-checked like c6 but never used for verdicts.
+    "pre": dict(tool="long_decode", clients=6, rounds=1),
+    "c6": dict(tool="long_decode", clients=6, rounds=2),
+    "c1": dict(tool="long_decode", clients=1, rounds=2),
+    "25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
+}
+# Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
+# that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
+PRIME_STEPS = {
+    "prime": dict(tool="six_streams"),
+    "prime-coding": dict(tool="long_decode", clients=6, rounds=1),
+    "prime-25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
+}
+# Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
+EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
+       "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "flip": 20}
+
+
+class PlanError(ValueError):
+    pass
+
+
+class ArmError(RuntimeError):
+    """The arm could not be set up or verified (engine state unexpected): stop the session."""
+
+
+class Fault(RuntimeError):
+    """GPU / engine fault (Xid change, fatal log line, hang, container gone): stop, save, restore."""
+
+
+# ----------------------------------------------------------------------------------------------- plan
+def parse_arm(spec):
+    spec = spec.strip()
+    gate = spec.startswith("GATE:")
+    if gate:
+        spec = spec[5:]
+    if CONTROL_RE.match(spec):
+        if gate:
+            raise PlanError("GATE:C is implicit: the gate script always brackets the gate arms with controls")
+        return dict(name=spec, control=True, gate=False, set={})
+    name, sep, rest = spec.partition(":")
+    if not sep:
+        raise PlanError(f"{spec!r}: expected C, NAME:FLAG=VAL[,FLAG=VAL...] or GATE:NAME:FLAG=VAL[,...]")
+    if not NAME_RE.match(name) or CONTROL_RE.match(name):
+        raise PlanError(f"{spec!r}: bad arm name {name!r} (letters, digits, _ . -; C<n> is reserved for controls)")
+    flags, last = {}, None
+    for tok in rest.split(","):
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            if not FLAG_RE.match(k):
+                raise PlanError(f"{spec!r}: bad flag name {k!r}")
+            if k in flags:
+                raise PlanError(f"{spec!r}: {k} given twice")
+            flags[k], last = v, k
+        elif not tok:
+            raise PlanError(f"{spec!r}: empty token")
+        elif last is None:
+            raise PlanError(f"{spec!r}: {tok!r} has no FLAG= before it")
+        else:
+            flags[last] += "," + tok
+    if not flags:
+        raise PlanError(f"{spec!r}: an arm needs at least one flag (use C for a control)")
+    return dict(name=name, control=False, gate=gate, set=flags)
+
+
+def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
+    arms, n = [], 0
+    for s in specs:
+        for part in (s.split() if " " in s.strip() else [s]):
+            arms.append(parse_arm(part))
+    if not arms:
+        raise PlanError("empty arm list")
+    used = {a["name"] for a in arms if a["name"] != "C"}
+    for a in arms:
+        if a["name"] == "C":
+            n += 1
+            while f"C{n}" in used:
+                n += 1
+            a["name"] = f"C{n}"
+            used.add(a["name"])
+    names = [a["name"] for a in arms]
+    dup = sorted({x for x in names if names.count(x) > 1})
+    if dup:
+        raise PlanError(f"duplicate arm names: {', '.join(dup)}")
+    ph = [p for p in phases.split(",") if p]
+    bad = [p for p in ph if p not in PHASES]
+    if bad or not ph:
+        raise PlanError(f"PHASES must be a comma list of {', '.join(PHASES)} (got {phases!r})")
+    warm = [a for a in arms if not a["gate"]]
+    warnings = []
+    if warm and not any(a["control"] for a in warm):
+        raise PlanError("a warm bracket needs at least one control (C)")
+    for a in warm:
+        p, nx = neighbours(warm, a["name"])
+        if not a["control"] and (p is None or nx is None):
+            warnings.append(f"{a['name']}: no control on {'both sides' if p is None and nx is None else 'one side'}"
+                            " -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)")
+        for k in a["set"]:
+            if k in SESSION_WIDE:
+                warnings.append(f"{a['name']}: {k} is session-wide (boot env); flipping it mid-session skews the windows")
+    for a in arms:
+        if a["gate"] and any(v == "" for v in a["set"].values()):
+            warnings.append(f"{a['name']}: the cold gate cannot unset a flag (override.yml uses ${{VAR:-default}}, so an"
+                            " empty value boots the production value); the arm is left out of gate_cmds.sh")
+    if warm and not warm[0]["control"]:
+        warnings.append("the first warm arm is not a control: it also absorbs any first-arm-after-prime effect")
+    return dict(arms=arms, phases=ph, warnings=warnings)
+
+
+def neighbours(warm, name):
+    """Nearest control before and after the named arm in the warm sequence (None when absent)."""
+    idx = [a["name"] for a in warm].index(name)
+    prev = next((a["name"] for a in reversed(warm[:idx]) if a["control"]), None)
+    nxt = next((a["name"] for a in warm[idx + 1:] if a["control"]), None)
+    return prev, nxt
+
+
+def expected_flags(boot, arm):
+    exp = dict(boot)
+    for k, v in arm["set"].items():
+        if v == "":
+            exp.pop(k, None)
+        else:
+            exp[k] = v
+    return {k: v for k, v in exp.items() if v != ""}
+
+
+def flag_mismatches(expected, effective, keys=None):
+    """Differences between expected and effective flags; '' and absent are the same (unset)."""
+    eff = {k: v for k, v in (effective or {}).items() if v not in ("", None)}
+    keys = set(expected) | set(eff) if keys is None else set(keys)
+    return {k: (expected.get(k, ""), eff.get(k, "")) for k in sorted(keys) if expected.get(k, "") != eff.get(k, "")}
+
+
+# ------------------------------------------------------------------------------------------ http
+class Engine:
+    def __init__(self, base, key, timeout=30):
+        self.base, self.key, self.timeout = base.rstrip("/"), key, timeout
+
+    def req(self, method, path, body=None) -> tuple[int, dict[str, Any]]:
+        data = None if body is None else json.dumps(body).encode()
+        r = urllib.request.Request(self.base + path, data=data, method=method,
+                                   headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(r, timeout=self.timeout) as resp:
+                raw = resp.read()
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode(errors="replace")
+            try:
+                return e.code, json.loads(raw)
+            except ValueError:
+                return e.code, {"error": raw[:500]}
+
+    def metrics(self) -> dict[str, Any]:
+        st, m = self.req("GET", "/metrics")
+        if st != 200:
+            raise ArmError(f"/metrics returned {st}: {m}")
+        return m
+
+    def flags(self) -> dict[str, Any]:
+        st, f = self.req("GET", "/admin/flags")
+        if st != 200 or "flags" not in f:
+            raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint)")
+        return f
+
+
+def idle(m):
+    return not any(m.get(k) for k in ("logical_active", "active", "prefilling", "decoding"))
+
+
+def drain(engine, timeout=180, poll=0.5, need=2):
+    """Wait until no session is active, prefilling or decoding for `need` consecutive polls."""
+    deadline, ok = time.monotonic() + timeout, 0
+    while time.monotonic() < deadline:
+        ok = ok + 1 if idle(engine.metrics()) else 0
+        if ok >= need:
+            return
+        time.sleep(poll)
+    raise ArmError(f"engine did not drain within {timeout} s")
+
+
+def post_flags(engine, path, body, retries=6, drain_fn=None) -> dict[str, Any]:
+    """POST with 409 handling (drain, retry). 400 = rejected, nothing applied."""
+    for attempt in range(retries):
+        st, r = engine.req("POST", path, body)
+        if st == 409:
+            (drain_fn or (lambda: time.sleep(1)))()
+            time.sleep(0.5 * (attempt + 1))
+            continue
+        if st == 400:
+            raise ArmError(f"POST {path} {json.dumps(body)} rejected (400, nothing applied): {r}")
+        if st != 200:
+            raise ArmError(f"POST {path} returned {st}: {r}")
+        if r.get("quiesced") is not True:
+            raise ArmError(f"POST {path}: quiesced={r.get('quiesced')!r} (expected true)")
+        r["retries_409"] = attempt
+        return r
+    raise ArmError(f"POST {path}: still 409 after {retries} drains")
+
+
+def apply_arm(engine, arm, boot_flags, drain_fn=None, settle_s=30) -> dict[str, Any]:
+    """Reset to boot values, apply the arm's set, verify the effective values. Returns the record."""
+    t = time.time()
+    rr = post_flags(engine, "/admin/flags/reset", {}, drain_fn=drain_fn)
+    sr = post_flags(engine, "/admin/flags", {"set": arm["set"]}, drain_fn=drain_fn) if arm["set"] else None
+    want_gen = (sr or rr).get("generation")
+    deadline = time.monotonic() + settle_s
+    while True:
+        g = engine.flags()
+        if want_gen is None or g.get("generation") is None or g["generation"] >= want_gen:
+            break
+        if time.monotonic() > deadline:
+            raise ArmError(f"generation {g.get('generation')} never reached {want_gen}")
+        time.sleep(0.2)
+    exp = expected_flags(boot_flags, arm)
+    mism = flag_mismatches(exp, g["flags"])
+    if mism:
+        raise ArmError(f"{arm['name']}: effective flags differ from the plan: "
+                       + ", ".join(f"{k} want {a!r} got {b!r}" for k, (a, b) in mism.items()))
+    return dict(reset=rr, set=sr, generation=g.get("generation"), effective=g["flags"], t=t)
+
+
+# --------------------------------------------------------------------------------------- metrics
+GAUGE = re.compile(r"(^|\.)(peak_\w*|max_\w*|enabled|mode|path|spec_k|spec_k_solo|logical_active|active|resident|"
+                   r"waiting|swapped|prefilling|decoding|processed_tokens|\w*high_water|\w*limit_bytes|ram_bytes|"
+                   r"disk_bytes|arena_v2_bytes|arena_bytes|shard_bytes|link_bytes|runtime_flags_generation|"
+                   r"generation)(\.\d+)?$")
+
+
+def flatten(d, prefix=""):
+    out = {}
+    if isinstance(d, dict):
+        for k, v in d.items():
+            out.update(flatten(v, f"{prefix}{k}."))
+    elif isinstance(d, list):
+        for i, v in enumerate(d):
+            out.update(flatten(v, f"{prefix}{i}."))
+    else:
+        out[prefix[:-1]] = d
+    return out
+
+
+def num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def metrics_delta(before, after):
+    """Counter deltas after - before over the flattened /metrics; gauges (peaks, sizes, state) are skipped."""
+    fa, fb = flatten(before or {}), flatten(after or {})
+    out = {}
+    for k, v in fb.items():
+        if not num(v) or GAUGE.search(k) or k.startswith("runtime_flags."):
+            continue
+        a = fa.get(k, 0)
+        d = v - (a if num(a) else 0)
+        out[k] = round(d, 6) if isinstance(d, float) else d
+    return out
+
+
+def ts_epoch(s):
+    """Docker/RFC3339 timestamp (nanoseconds allowed) -> epoch seconds."""
+    s = s.rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        tz = re.search(r"[+-]\d\d:\d\d$", b)
+        frac = b[:tz.start()] if tz else b
+        s = f"{a}.{frac[:6]}" + (tz.group(0) if tz else "")
+    dt = datetime.fromisoformat(s)
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
+STEP_LINE = re.compile(r"^(\S+)\s.*step-timing (.*)$")
+
+
+def step_timing(log, t0, t1):
+    """Mean of the step-timing lines (256 multi-session steps each) emitted inside [t0, t1]."""
+    rows = []
+    for line in log.splitlines():
+        m = STEP_LINE.match(line)
+        if not m:
+            continue
+        try:
+            t = ts_epoch(m.group(1))
+        except ValueError:
+            continue
+        if t0 <= t <= t1:
+            rows.append({k: float(v) for k, v in re.findall(r"(\w+)=([\d.]+)", m.group(2))})
+    if not rows:
+        return None
+    keys = ("sessions", "base_rows", "draft_width", "draft_ms", "forward_ms", "finish_ms")
+    return {k: round(mean(r.get(k, 0) for r in rows), 3) for k in keys} | {"n": len(rows), "source": "log"}
+
+
+def step_timing_metrics(delta):
+    """Exact per-phase step timing from cumulative /metrics step_timing counters, when the engine exports them."""
+    steps = delta.get("step_timing.steps")
+    if not steps:
+        return None
+    out = {"n_steps": steps, "source": "metrics"}
+    for k, src in (("forward_ms", "forward_ms_sum"), ("draft_ms", "draft_ms_sum"), ("finish_ms", "finish_ms_sum"),
+                   ("sessions", "sessions_sum"), ("base_rows", "rows_sum"), ("draft_width", "draft_tokens_sum")):
+        v = delta.get(f"step_timing.{src}")
+        if v is not None:
+            out[k] = round(v / steps, 3)
+    return out
+
+
+def jsonl(path):
+    p = Path(path)
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text().splitlines():
+        if line.strip().startswith("{"):
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def ref25():
+    return {r["wave"]: r for r in jsonl(REF25)}
+
+
+def sig25(r):
+    return [(x.get("content_sha256"), x.get("reasoning_sha256")) for x in r.get("rows", [])]
+
+
+def coding_hashes(records, clients):
+    waves = [r for r in records if "rows" in r and "aggregate_decode_tok_s" in r]
+    bad = [(r["wave"], i, x["sha256"][:8]) for r in waves for i, x in enumerate(r["rows"]) if x["sha256"][:8] != A1[i]]
+    total = clients * len(waves)
+    return dict(ok=bool(waves) and not bad and all(len(r["rows"]) == clients for r in waves),
+                good=total - len(bad), total=total, first_diff=list(bad[0]) if bad else None,
+                rows=[[x["sha256"] for x in r["rows"]] for r in waves])
+
+
+def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
+    """Per-phase numbers for one arm. delta = metrics_delta over the phase window."""
+    out: dict[str, Any] = dict(phase=phase, seconds=round(t1 - t0, 1), batch_steps=delta.get("batch_steps"),
+               fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
+    st = step_timing_metrics(delta) or step_timing(log, t0, t1)
+    out["step_timing"] = st
+    if phase in ("c6", "c1", "pre"):
+        spec = PHASES[phase]
+        waves = [r for r in records if "aggregate_decode_tok_s" in r]
+        meas = [r for r in waves if not r.get("warmup")]
+        out["hashes"] = coding_hashes(records, spec["clients"])
+        if meas:
+            out["median_up_tok_s"] = round(median(r["aggregate_decode_tok_s"] for r in meas), 1)
+            out["waves_up"] = [round(r["aggregate_decode_tok_s"], 1) for r in waves]
+        bs = delta.get("batch_steps")
+        if bs and waves and meas:
+            spw = bs / len(waves)
+            out["steps_per_wave"] = round(spw, 1)
+            out["tokens_per_step"] = round(spec["clients"] * OUTPUT / spw, 2)
+            out["step_ms"] = round(mean(r["decode_span_s"] for r in meas) / spw * 1000, 2)
+        if st:
+            out["forward_ms"] = st.get("forward_ms")
+            out["rows_per_step"] = st.get("base_rows")
+    else:
+        waves = [r for r in records if "shared_tok_s" in r]
+        meas = [r for r in waves if not r.get("warmup")]
+        if meas:
+            out["tok_s"] = round(mean(r["shared_tok_s"] for r in meas), 1)
+            out["waves_tok_s"] = [round(r["shared_tok_s"], 1) for r in waves]
+        ref = ref25() if ref is None else ref
+        good = sum(1 for r in waves if r["wave"] in ref and sig25(r) == sig25(ref[r["wave"]]))
+        out["hashes"] = dict(ok=bool(waves) and good == len(waves), good=good, total=len(waves),
+                             rows=[sig25(r) for r in waves], reference=str(REF25) if ref else None)
+        if st:
+            out["forward_ms"] = st.get("forward_ms")
+            out["rows_per_step"] = st.get("base_rows")
+        bs = delta.get("batch_steps")
+        if bs:
+            toks = sum((x.get("usage") or {}).get("completion_tokens", 0) for r in waves for x in r.get("rows", []))
+            if toks:
+                out["tokens_per_step"] = round(toks / bs, 2)
+    keep = ("decode_arena", "decode_arena_v2", "hop_fusion", "upload_stream", "split_argmax", "meminfo_cache",
+            "spec_k_", "multi_", "six_target", "prefix_reused", "requests_started", "batch_steps", "rotations",
+            "resumes", "prompt_buffer_release", "decode_moe", "cp_index", "step_timing")
+    out["counters"] = {k: v for k, v in delta.items() if k.startswith(keep)}
+    return out
+
+
+def fault_scan(log):
+    fatal = [l for l in log.splitlines() if FATAL.search(l)]
+    rec = [l for l in log.splitlines() if RECOVERY.search(l)]
+    return fatal, rec
+
+
+def arm_metrics(arm_rec):
+    """The three bracket metrics (+ aux) of one arm record."""
+    ph = arm_rec.get("phases", {})
+    c1, c6, k25 = ph.get("c1", {}), ph.get("c6", {}), ph.get("25k", {})
+    c6fwd = c6.get("forward_ms")
+    clean = (c6.get("step_timing") or {}).get("source") == "metrics"
+    return {"c1_step_ms": c1.get("step_ms"),
+            "c6_forward_ms": c6fwd,
+            "c6_forward_src": (c6.get("step_timing") or {}).get("source"),
+            "c6_step_ms": c6.get("step_ms"),
+            "k25_tok_s": k25.get("tok_s"),
+            "c1_tokens_per_step": c1.get("tokens_per_step"),
+            "c6_rows_per_step": c6.get("rows_per_step"),
+            "fills": {p: v.get("fills") for p, v in ph.items()},
+            "clean_forward": clean}
+
+
+# Bracket metrics: (key, lower is better). C6 forward ms comes from step-timing; when it is only available from
+# log lines (windows of 256 steps that can straddle arms), the verdict uses C6 step ms (client spans / batch steps).
+VERDICT_METRICS = [("c1_step_ms", True), ("c6_ms", True), ("k25_tok_s", False)]
+
+
+def verdict_value(m, key):
+    if key == "c6_ms":
+        return m["c6_forward_ms"] if m.get("clean_forward") else m.get("c6_step_ms")
+    return m.get(key)
+
+
+def bracket(arms):
+    """arms: ordered warm arm records (name, control, ok, metrics). Returns {name: verdict dict}."""
+    by = {a["name"]: a for a in arms}
+    warm = [dict(name=a["name"], control=a["control"]) for a in arms]
+    out = {}
+    for a in arms:
+        if a["control"]:
+            continue
+        p, n = neighbours(warm, a["name"])
+        v: dict[str, Any] = dict(prev=p, next=n, metrics={})
+        if not a.get("ok", False):
+            v["verdict"] = "invalid"
+            out[a["name"]] = v
+            continue
+        if p is None or n is None:
+            v["verdict"] = "no-bracket"
+            out[a["name"]] = v
+            continue
+        beats = worse = 0
+        for key, lower in VERDICT_METRICS:
+            x = verdict_value(a["metrics"], key)
+            cs = [verdict_value(by[c]["metrics"], key) for c in (p, n)]
+            if x is None or None in cs:
+                v["metrics"][key] = None
+                continue
+            b = all((x < c) if lower else (x > c) for c in cs)
+            w = all((x > c) if lower else (x < c) for c in cs)
+            ref = mean(cs)
+            v["metrics"][key] = dict(arm=x, controls=cs, delta_pct=round((x - ref) / ref * 100, 2) if ref else None,
+                                     beats_both=b, worse_than_both=w)
+            beats += b
+            worse += w
+        v["beats_both"] = beats > 0 and worse == 0
+        v["verdict"] = ("beats both neighbouring controls" if v["beats_both"] else
+                        "mixed" if beats and worse else "worse than both" if worse else "not better than both")
+        out[a["name"]] = v
+    return out
+
+
+def control_spread(arms):
+    out = {}
+    cs = [a for a in arms if a["control"] and a.get("ok")]
+    for key, _ in VERDICT_METRICS:
+        xs = [verdict_value(a["metrics"], key) for a in cs]
+        xs = [x for x in xs if x is not None]
+        if len(xs) >= 2:
+            out[key] = dict(min=min(xs), max=max(xs), spread_pct=round((max(xs) - min(xs)) / mean(xs) * 100, 2))
+    return out
+
+
+# --------------------------------------------------------------------------------------- backends
+class DockerBackend:
+    service = "dsv41-flash-exl3"
+
+    def logs_cmd(self, since):
+        # Epoch seconds: docker reads a zone-less ISO timestamp as LOCAL time, which on a UTC-8 host pointed 8 h into
+        # the future and returned no lines at all (fatal-line and step-timing scans silently empty).
+        return ["docker", "logs", "-t", "--since", f"{max(since - 2, 0):.3f}", self.service]
+
+    def logs_since(self, since):
+        r = subprocess.run(self.logs_cmd(since), capture_output=True, text=True)
+        return r.stdout + r.stderr
+
+    def running(self):
+        r = subprocess.run(["docker", "ps", "-q", "-f", f"name=^{self.service}$"], capture_output=True, text=True)
+        return bool(r.stdout.strip())
+
+    def xid_count(self):
+        r = subprocess.run(["journalctl", "-k", "-b", "--no-pager"], capture_output=True, text=True)
+        return sum(1 for l in r.stdout.splitlines() if "xid" in l.lower())
+
+    def vram(self):
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.free", "--format=csv,noheader,nounits",
+                            "-i", os.environ.get("DS4_GPUS", "1,2")], capture_output=True, text=True)
+        return {a.strip(): int(b) for a, b in (l.split(",") for l in r.stdout.splitlines() if "," in l)}
+
+
+class MockBackend:
+    def __init__(self, log_path, xid_path, engine):
+        self.log_path, self.xid_path, self.engine = Path(log_path), Path(xid_path), engine
+
+    def logs_since(self, since):
+        if not self.log_path.exists():
+            return ""
+        keep = []
+        for l in self.log_path.read_text().splitlines():
+            try:
+                if ts_epoch(l.split()[0]) >= since - 2:
+                    keep.append(l)
+            except (ValueError, IndexError):
+                pass
+        return "\n".join(keep)
+
+    def running(self):
+        try:
+            return self.engine.req("GET", "/health")[0] == 200
+        except OSError:
+            return False
+
+    def xid_count(self):
+        return int(self.xid_path.read_text().strip() or 0) if self.xid_path.exists() else 0
+
+    def vram(self):
+        return {"1": 2048, "2": 2304}
+
+
+class VramSampler(threading.Thread):
+    def __init__(self, backend, every=2.0):
+        super().__init__(daemon=True)
+        self.backend, self.every, self.samples, self.stop = backend, every, [], threading.Event()
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.samples.append((time.time(), self.backend.vram()))
+            except Exception:
+                pass
+            self.stop.wait(self.every)
+
+    def floor(self, t0, t1):
+        mins = {}
+        for t, v in list(self.samples):
+            if t0 <= t <= t1:
+                for i, f in v.items():
+                    mins[i] = min(mins.get(i, 1 << 30), f)
+        return mins or None
+
+
+# ------------------------------------------------------------------------------------------ phases
+def tool_cmd(step, base, tools_dir):
+    spec = PHASES.get(step) or PRIME_STEPS[step]
+    uv = ["uv", "run", "-q", "--with", "tokenizers==0.22.2", "python"]
+    if spec["tool"] == "six_streams":
+        return uv + ["six_streams.py", "--seed", str(PRIME_SEED), "--input", str(PRIME_INPUT), "--output", "128",
+                     "--rounds", "1", "--base", base]
+    if spec["tool"] == "long_decode":
+        return uv + ["long_decode.py", "--histories", str(HIST), "--clients", str(spec["clients"]),
+                     "--output", str(OUTPUT), "--rounds", str(spec["rounds"]), "--base", base]
+    return ["python3", "edit_scaling.py", "--clients", str(spec["clients"]), "--waves", str(spec["waves"]),
+            "--vary", str(spec["vary"]), "--base", base]
+
+
+class ToolPhases:
+    def __init__(self, base, tools_dir):
+        self.base, self.tools_dir = base, Path(tools_dir)
+
+    def run(self, step, out, err):
+        with open(out, "w") as o, open(err, "w") as e:
+            return subprocess.run(tool_cmd(step, self.base, self.tools_dir), cwd=self.tools_dir, stdout=o,
+                                  stderr=e).returncode
+
+
+class MockPhases:
+    """Asks the mock engine to simulate a step; it returns the records the real tool would print."""
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    def run(self, step, out, err):
+        spec = PHASES.get(step) or PRIME_STEPS[step]
+        st, r = self.engine.req("POST", "/mock/run", dict(step=step, **{k: v for k, v in spec.items() if k != "tool"}))
+        Path(err).write_text("" if st == 200 else json.dumps(r))
+        if st != 200:
+            return 1
+        Path(out).write_text("".join(json.dumps(x) + "\n" for x in r["records"]))
+        return int(r.get("rc", 0))
+
+
+# --------------------------------------------------------------------------------------------- run
+class Session:
+    def __init__(self, a, engine, backend, phases_runner):
+        self.a, self.engine, self.backend, self.ph = a, engine, backend, phases_runner
+        self.out = Path(a.out)
+        self.plan = json.loads(Path(a.plan).read_text())
+        self.hang = Path(a.hang_file) if a.hang_file else None
+        self.log = self.out / "runner.log"
+        self.sampler = VramSampler(backend, 0.2 if a.backend == "mock" else 2.0)
+
+    def note(self, msg):
+        line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
+        print(line, flush=True)
+        with open(self.log, "a") as f:
+            f.write(line + "\n")
+
+    def check_fault(self, since, xid0, where):
+        reasons = []
+        if self.hang and self.hang.exists():
+            reasons.append(f"hang watchdog fired ({self.hang})")
+        if not self.backend.running():
+            reasons.append("engine container is not running")
+        x = self.backend.xid_count()
+        if x != xid0:
+            reasons.append(f"Xid count {xid0} -> {x}")
+        log = self.backend.logs_since(since)
+        fatal, _ = fault_scan(log)
+        if fatal:
+            reasons.append(f"{len(fatal)} fatal log line(s), first: {fatal[0][:200]}")
+        sticky = [l for l in log.splitlines() if STICKY.search(l)]
+        if sticky:
+            reasons.append(f"process-wide fallback engaged (later arms not comparable): {sticky[0][:200]}")
+        if reasons:
+            raise Fault(f"{where}: " + "; ".join(reasons))
+        return x
+
+    def step(self, name, step, prefix, since, xid0):
+        out, err = self.out / f"{prefix}{step}.jsonl", self.out / f"{prefix}{step}.err"
+        m0 = self.engine.metrics()
+        t0 = time.time()
+        rc = self.ph.run(step, out, err)
+        t1 = time.time()
+        m1 = self.engine.metrics()
+        (self.out / f"{prefix}metrics-{step}.json").write_text(json.dumps(m1))
+        self.check_fault(since, xid0, f"{name} {step}")
+        if rc != 0:
+            raise Fault(f"{name} {step}: client exited {rc} (see {err})")
+        return jsonl(out), metrics_delta(m0, m1), m0, m1, t0, t1
+
+    def prime(self, boot_flags, xid0):
+        res, since = {}, time.time()
+        steps = ["prime"]
+        if {"c6", "c1"} & set(self.plan["phases"]):
+            steps.append("prime-coding")
+        if "25k" in self.plan["phases"]:
+            steps.append("prime-25k")
+        for s in steps:
+            recs, d, _, _, t0, t1 = self.step("prime", s, "", since, xid0)
+            r = dict(wall_s=round(t1 - t0, 1), prefix_reused_tokens=d.get("prefix_reused_tokens"),
+                     requests_started=d.get("requests_started"))
+            if s == "prime":
+                rows = recs[0]["rows"] if recs and "rows" in recs[0] else []
+                r["hashes"] = [x["sha256"][:8] for x in rows]
+                r["hashes_ok"] = r["hashes"] == PRIME_REF
+                r["restored"] = bool(r["prefix_reused_tokens"]) and r["prefix_reused_tokens"] >= 0.9 * 6 * (PRIME_INPUT - 64)
+            elif s == "prime-coding":
+                h = coding_hashes(recs, 6)
+                r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
+            else:
+                ref = ref25()
+                good = sum(1 for x in recs if "shared_tok_s" in x and x["wave"] in ref and sig25(x) == sig25(ref[x["wave"]]))
+                n = sum(1 for x in recs if "shared_tok_s" in x)
+                r["hashes_ok"], r["hashes"] = bool(n) and good == n, f"{good}/{n}"
+            res[s] = r
+            self.note(f"prime {s}: {r['wall_s']} s, hashes {'ok' if r['hashes_ok'] else 'DIFF'}"
+                      f", prefix_reused_tokens={r['prefix_reused_tokens']}")
+            if not r["hashes_ok"]:
+                raise Fault(f"prime {s}: hashes differ from the reference ({r['hashes']})")
+        res["total_s"] = round(sum(v["wall_s"] for v in res.values()), 1)
+        res["kind"] = self.a.prime
+        res["restored"] = res["prime"].get("restored")
+        return res
+
+    def arm(self, arm, boot_flags, last_gen):
+        prefix = f"{arm['name']}/"
+        (self.out / arm["name"]).mkdir(exist_ok=True)
+        xid0 = self.backend.xid_count()
+        t_arm = time.time()
+        drain(self.engine)
+        ap = apply_arm(self.engine, arm, boot_flags, drain_fn=lambda: drain(self.engine))
+        gen = ap["generation"]
+        if last_gen is not None and gen is not None and gen < last_gen:
+            raise ArmError(f"{arm['name']}: generation went backwards {last_gen} -> {gen}")
+        drain(self.engine)
+        before = self.engine.metrics()
+        (self.out / f"{prefix}metrics-before.json").write_text(json.dumps(before))
+        rec: dict[str, Any] = dict(name=arm["name"], control=arm["control"], set=arm["set"], generation=gen,
+                   effective_changed={k: v for k, v in ap["effective"].items() if boot_flags.get(k) != v},
+                   start=datetime.fromtimestamp(t_arm).astimezone().isoformat(timespec="seconds"),
+                   xid_before=xid0, phases={}, faults=[])
+        self.note(f"arm {arm['name']}: generation {gen}, set {json.dumps(arm['set'])}")
+        for p in self.plan["phases"]:
+            recs, d, m0, m1, t0, t1 = self.step(arm["name"], p, prefix, t_arm, xid0)
+            for m in (m0, m1):
+                g = m.get("runtime_flags_generation")
+                if g is not None and gen is not None and g != gen:
+                    raise ArmError(f"{arm['name']} {p}: runtime_flags_generation {g} != arm generation {gen}")
+            log = self.backend.logs_since(t0)
+            rec["phases"][p] = phase_summary(p, recs, d, log, t0, t1, self.sampler.floor(t0, t1))
+            ps = rec["phases"][p]
+            self.note(f"  {p}: {ps['seconds']} s, hashes {ps['hashes']['good']}/{ps['hashes']['total']}"
+                      + "".join(f", {k}={ps[k]}" for k in ("step_ms", "forward_ms", "tok_s", "tokens_per_step", "fills")
+                                if ps.get(k) is not None))
+        after = self.engine.metrics()
+        (self.out / f"{prefix}metrics-after.json").write_text(json.dumps(after))
+        rec["delta"] = metrics_delta(before, after)
+        rec["runtime_flags"] = after.get("runtime_flags")
+        rec["xid_after"] = self.backend.xid_count()
+        log = self.backend.logs_since(t_arm)
+        fatal, recov = fault_scan(log)
+        rec["fatal_lines"], rec["recovery_lines"] = len(fatal), len(recov)
+        rec["recovery_samples"] = recov[:3]
+        rec["hashes_ok"] = all(v["hashes"]["ok"] for v in rec["phases"].values())
+        rec["ok"] = rec["hashes_ok"] and not fatal and rec["xid_after"] == xid0
+        rec["metrics"] = arm_metrics(rec)
+        rec["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        rec["seconds"] = round(time.time() - t_arm, 1)
+        return rec
+
+    def run(self):
+        self.sampler.start()
+        try:
+            return self._run()
+        finally:
+            self.sampler.stop.set()
+
+    def _run(self):
+        f = self.engine.flags()
+        boot = {k: v for k, v in f["flags"].items() if v not in ("", None)}
+        sw = set(f.get("switchable") or [])
+        warm = [a for a in self.plan["arms"] if not a["gate"]]
+        bad = {a["name"]: sorted(set(a["set"]) - sw) for a in warm if set(a["set"]) - sw}
+        meta = dict(start=datetime.now().astimezone().isoformat(timespec="seconds"), image=os.environ.get("DS4_IMAGE"),
+                    image_id=os.environ.get("IMAGE_ID"), boot_s=os.environ.get("BOOT_S"), prime=self.a.prime,
+                    prefix_dir=self.a.prefix_dir, prefix_kv_before=os.environ.get("PREFIX_KV_BEFORE"),
+                    phases=self.plan["phases"], boot_flags=boot, switchable=sorted(sw),
+                    boot_generation=f.get("generation"), backend=self.a.backend, base=self.a.base,
+                    session_env=os.environ.get("SESSION_ENV"))
+        (self.out / "session.json").write_text(json.dumps(meta, indent=1))
+        if bad:
+            raise ArmError("flags not switchable at runtime (run them cold: GATE:/a cold bracket): "
+                           + "; ".join(f"{k}: {', '.join(v)}" for k, v in bad.items()))
+        # Baseline from before the boot (warm_bracket.sh exports XID_BEFORE), so an Xid during boot is a fault too;
+        # the whole log since boot is scanned once.
+        xb = os.environ.get("XID_BEFORE", "")
+        xid0 = self.check_fault(0.0, int(xb) if xb.isdigit() else self.backend.xid_count(), "before prime")
+        self.note(f"session start: {len(warm)} warm arms, phases {','.join(self.plan['phases'])}, prime {self.a.prime}")
+        meta["prime_result"] = self.prime(boot, xid0)
+        (self.out / "session.json").write_text(json.dumps(meta, indent=1))
+        last = f.get("generation")
+        arms_path = self.out / "arms.jsonl"
+        for arm in warm:
+            rec = self.arm(arm, boot, last)
+            last = rec["generation"]
+            with open(arms_path, "a") as fh:
+                fh.write(json.dumps(rec) + "\n")
+            if not rec["hashes_ok"]:
+                self.note(f"arm {arm['name']}: hashes differ from the reference (arm marked invalid, session continues)")
+        post_flags(self.engine, "/admin/flags/reset", {}, drain_fn=lambda: drain(self.engine))
+        meta["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        (self.out / "session.json").write_text(json.dumps(meta, indent=1))
+        return 0
+
+
+def key_from_env():
+    k = os.environ.get("API_KEY") or os.environ.get("DSV41_API_KEY") or os.environ.get("LITELLM_MASTER_KEY")
+    if not k:
+        p = Path(os.environ.get("DS4_ENV_FILE", Path.home() / "llm/models/.env"))
+        if p.exists():
+            for line in p.read_text().splitlines():
+                if line.startswith(("LITELLM_MASTER_KEY=", "DSV41_API_KEY=")):
+                    k = line.split("=", 1)[1].strip()
+                    break
+    if not k:
+        sys.exit("no API key: set DS4_ENV_FILE (LITELLM_MASTER_KEY / DSV41_API_KEY) or API_KEY")
+    return k
+
+
+def cmd_run(a):
+    engine = Engine(a.base, key_from_env())
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if a.backend == "mock":
+        backend, runner = MockBackend(a.log_file, out / "mock.xid", engine), MockPhases(engine)
+    else:
+        backend, runner = DockerBackend(), ToolPhases(a.base, a.tools_dir)
+    s = Session(a, engine, backend, runner)
+    try:
+        return s.run()
+    except Fault as e:
+        s.note(f"FAULT {e}")
+        (out / "FAULT").write_text(str(e) + "\n")
+        return 3
+    except ArmError as e:
+        s.note(f"ARM ERROR {e}")
+        (out / "ARM-ERROR").write_text(str(e) + "\n")
+        return 4
+    except OSError as e:   # URLError, connection refused/reset, timeouts: the engine went away mid-session
+        s.note(f"FAULT engine unreachable: {e!r}")
+        (out / "FAULT").write_text(f"engine unreachable: {e!r}\n")
+        return 3
+    except Exception:
+        tb = traceback.format_exc()
+        s.note(f"CRASH {tb.strip().splitlines()[-1]}")
+        (out / "CRASH").write_text(tb)
+        return 5
+
+
+# ------------------------------------------------------------------------------------------ report
+def fmt(x, w=8, d=2):
+    if x is None:
+        return "-".rjust(w)
+    return (f"{x:.{d}f}" if isinstance(x, float) else str(x)).rjust(w)
+
+
+def report(out, gate=True, wt=None, image=None):
+    out = Path(out)
+    meta = json.loads((out / "session.json").read_text()) if (out / "session.json").exists() else {}
+    plan = json.loads((out / "plan.json").read_text()) if (out / "plan.json").exists() else {"arms": []}
+    arms = jsonl(out / "arms.jsonl")
+    v = bracket(arms)
+    sp = control_spread(arms)
+    for x in v.values():
+        # a win smaller than the controls' own spread is not distinguishable from noise: flagged, still listed
+        if x.get("beats_both"):
+            x["beats_outside_spread"] = any(
+                m and m["beats_both"] and (k not in sp or abs(m["delta_pct"] or 0) > sp[k]["spread_pct"])
+                for k, m in x["metrics"].items())
+    lines = [f"warm bracket {out.name}: image {meta.get('image')} prime {meta.get('prime')} "
+             f"({(meta.get('prime_result') or {}).get('total_s')} s, restored={(meta.get('prime_result') or {}).get('restored')})"
+             f" boot {meta.get('boot_s')} s",
+             f"{'arm':<10}{'gen':>5}{'C1 ms':>9}{'C6 fwd':>9}{'C6 step':>9}{'25k t/s':>9}{'C1 t/st':>9}"
+             f"{'C6 r/st':>9}{'fills c6':>9}{'hashes':>8}{'xid':>5}  verdict"]
+    for a in arms:
+        m = a["metrics"]
+        vv = v.get(a["name"], {})
+        verdict = "control" if a["control"] else vv.get("verdict", "")
+        if vv.get("beats_outside_spread") is False:
+            verdict += " (within control spread)"
+        if not a["control"] and vv.get("metrics"):
+            verdict += "  [" + " ".join(f"{k}:{x['delta_pct']:+.1f}%" for k, x in vv["metrics"].items() if x) + "]"
+        lines.append(f"{a['name']:<10}{fmt(a.get('generation'), 5)}{fmt(m.get('c1_step_ms'), 9)}"
+                     f"{fmt(m.get('c6_forward_ms'), 9)}{fmt(m.get('c6_step_ms'), 9)}{fmt(m.get('k25_tok_s'), 9, 1)}"
+                     f"{fmt(m.get('c1_tokens_per_step'), 9)}{fmt(m.get('c6_rows_per_step'), 9, 1)}"
+                     f"{fmt((m.get('fills') or {}).get('c6'), 9)}{('ok' if a.get('hashes_ok') else 'DIFF'):>8}"
+                     f"{fmt(a.get('xid_after', 0) - a.get('xid_before', 0), 5)}  {verdict}")
+    src = {a["metrics"].get("c6_forward_src") for a in arms} - {None}
+    if src == {"log"}:
+        lines.append("C6 forward ms from step-timing log lines (256-step windows can straddle arms): verdicts use C6 step ms")
+    if sp:
+        lines.append("control spread: " + ", ".join(f"{k} {x['spread_pct']}%" for k, x in sp.items()))
+    for f in ("FAULT", "ARM-ERROR", "CRASH"):
+        if (out / f).exists():
+            lines.append(f"{f}: {(out / f).read_text().strip()}")
+    winners = [n for n, x in v.items() if x.get("beats_both")]
+    gates = [a for a in plan["arms"] if a.get("gate")]
+    summary: dict[str, Any] = dict(session=meta, arms=arms, verdicts=v, control_spread=sp, winners=winners,
+                   gate_arms=[a["name"] for a in gates])
+    script, gl = None, []
+    if gate and (winners or gates):
+        sets = {a["name"]: a["set"] for a in plan["arms"]}
+        gl = [(f"G{a['name']}", a["set"]) for a in gates] + [(f"G{n}", sets[n]) for n in winners]
+        # arm.sh exports VAR= and override.yml reads ${VAR:-default}: an empty value would boot the production value
+        unsettable = [n for n, st in gl if any(x == "" for x in st.values())]
+        if unsettable:
+            lines.append(f"not in the cold gate (they unset a flag, which arm.sh/override.yml cannot express): "
+                         f"{', '.join(unsettable)}; run them by hand with an explicit off value")
+        gl = [(n, st) for n, st in gl if n not in unsettable]
+    if gate and gl:
+        script = out / "gate_cmds.sh"
+        script.write_text(gate_script(out, gl, image or meta.get("image") or "<DS4_IMAGE>", wt or str(REPO)))
+        script.chmod(0o755)
+        lines.append(f"cold nsys gate for {', '.join(n for n, _ in gl)}: run `env -u SHELLOPTS bash {script}` "
+                     "(not started; one profiled boot per arm, production restored at the end)")
+    summary["gate_script"] = str(script) if script else None
+    text = "\n".join(lines)
+    (out / "bracket.txt").write_text(text + "\n")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    return text, summary
+
+
+def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
+    """Cold nsys gate session for the given (label, flags) arms, bracketed by controls, reusing the r75 gate flow
+    (arm.sh kind gate: DS4_NVTX=1, nsys-light.yml, cold 404k prime, 6 s C6 / 2.5 s C1 / 3 s 25k captures)."""
+    out = Path(out).resolve()
+    # under <wt>/benchmarks/results/agents: check.py reads its 25k reference from ../e0-e2-20261205
+    g = Path(wt) / "benchmarks" / "results" / "agents" / f"{out.name}-gate"
+    tmp = f"/tmp/{out.name}-gate"
+    c = f"WT={wt},DS4_IMAGE={image},DS4_STEP_TIMING=1"
+    k = "CHECK=--off,CHECK=--arena2"
+    specs = [f"GC:gate,{c},{k}"] + [f"{n}:gate,{c},{','.join(f'{a}={b}' for a, b in s.items())},{k}" for n, s in arms] \
+        + [f"GCC:gate,{c},{k}"]
+    labels = " ".join(["GC"] + [n for n, _ in arms] + ["GCC"])
+    files = "session.sh arm.sh watchdog.sh check.py nsys-light.yml core-compose.yml analyze_gate.sh cmp_gate.sh"
+    return f"""#!/bin/bash
+# Cold nsys gate for warm-bracket session {out.name} (generated {datetime.now().astimezone().isoformat(timespec='seconds')}).
+# Tracing needs a profiled boot per arm, so these do NOT run warm. Reuses the r75 gate flow ({template.name}:
+# arm.sh kind gate, DS4_NVTX=1, nsys-light.yml, fresh prefix tier, cold 404k prime, C6/C1/25k light captures).
+# One GPU job at a time; session.sh stops production first and restores it at the end.
+# Run: env -u SHELLOPTS bash {out}/gate_cmds.sh
+T={shlex.quote(str(template))}
+G={shlex.quote(str(g))}
+N={shlex.quote(tmp)}
+mkdir -p "$G" "$N/nsys" "$N/cores" || exit 1
+for f in {files}; do
+    [ -e "$T/$f" ] || {{ echo "missing $T/$f" >&2; exit 1; }}
+    sed -e "s#/[^ \\"=]*/benchmarks/results/agents/{template.name}#$G#g" -e "s#/tmp/r75#$N#g" \\
+        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" > "$G/$f"
+done
+echo "$(date -Is) gate session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> "$G/runner.log"
+env -u SHELLOPTS bash "$G/session.sh" \\
+{(' \\' + chr(10)).join(f'  {shlex.quote(s)}' for s in specs)}
+
+echo "next: env -u SHELLOPTS bash $G/analyze_gate.sh {labels}"
+echo "      env -u SHELLOPTS bash $G/cmp_gate.sh GC <arm>   (per arm; GCC is the closing control)"
+"""
+
+
+# ------------------------------------------------------------------------------------------ dry run
+def curl(method, base, path, body=None):
+    c = f"curl -s -m 30 -X {method} -H \"Authorization: Bearer $API_KEY\""
+    if body is not None:
+        c += f" -H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))}"
+    return c + f" {base}{path}"
+
+
+def dry_run(plan, a):
+    base = a.base
+    P = print
+    warm = [x for x in plan["arms"] if not x["gate"]]
+    gates = [x for x in plan["arms"] if x["gate"]]
+    P("== warm bracket dry run (nothing is started, stopped or sent)")
+    P(f"image        {a.image or '<DS4_IMAGE unset>'}")
+    P(f"output       {a.out}")
+    P(f"phases       {','.join(plan['phases'])}")
+    P(f"prime        {a.prime}: prefix tier {a.prefix_dir}"
+      + (" (kept across sessions; restores stored 404k prompts)" if a.prime == "warm" else " (emptied before boot)"))
+    P(f"boot env     production.env + {a.session_env}")
+    P(f"boot         {a.compose}")
+    P("safety       refuse if production is up (unless STOP_PRODUCTION=1), if dsv41-flash-exl3 already runs, if another")
+    P("             process holds the GPU lock or GPUs 1,2; trap restores production on exit; hang watchdog beside the boot")
+    P("\n== prime (once)")
+    steps = ["prime"] + (["prime-coding"] if {"c6", "c1"} & set(plan["phases"]) else []) \
+        + (["prime-25k"] if "25k" in plan["phases"] else [])
+    for s in steps:
+        P(f"  {s:<13} (cd tools && {shlex.join(tool_cmd(s, base, 'tools'))})")
+    P(f"  check: prime hashes == {PRIME_REF}; coding rows == A1; 25k signatures == {REF25.name}")
+    P("\n== arms")
+    P(f"  each arm: drain -> {curl('POST', base, '/admin/flags/reset', {})}")
+    for x in warm:
+        P(f"\n-- {x['name']} ({'control' if x['control'] else 'arm'})")
+        if x["set"]:
+            P(f"  {curl('POST', base, '/admin/flags', {'set': x['set']})}")
+        P(f"  verify: {curl('GET', base, '/admin/flags')}  -> flags == boot"
+          + (" + " + ", ".join(f"{k}={v!r}" if v else f"{k} unset" for k, v in x["set"].items()) if x["set"] else ""))
+        P(f"  drain; snapshot {curl('GET', base, '/metrics')}")
+        for p in plan["phases"]:
+            P(f"  {p:<4} (cd tools && {shlex.join(tool_cmd(p, base, 'tools'))}); snapshot /metrics")
+        if not x["control"]:
+            pr, nx = neighbours(warm, x["name"])
+            P(f"  bracket: previous control {pr}, next control {nx}")
+    if gates:
+        P("\n== gate arms (cold, NOT run here; emitted into gate_cmds.sh by the report)")
+        for x in gates:
+            P(f"  G{x['name']}: {','.join(f'{k}={v}' for k, v in x['set'].items())}")
+    for w in plan["warnings"]:
+        P(f"WARNING {w}")
+    pk = "warm" if a.prime == "warm" else "cold"
+    pt = sum(EST[s][pk] if isinstance(EST[s], dict) else EST[s] for s in steps)
+    at = EST["flip"] + sum(EST[p] for p in plan["phases"])
+    P(f"\nestimate     boot ~{EST['boot'] // 60 + 1} min + prime ~{pt / 60:.0f} min ({pk}; a warm tier that is still"
+      f" empty primes cold) + {len(warm)} arms (incl. controls) x ~{at / 60:.1f} min = ~{(EST['boot'] + pt + len(warm) * at) / 60:.0f} min"
+      f" (cold-boot brackets: ~10 min per arm)")
+
+
+# ----------------------------------------------------------------------------------------------- cli
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan")
+    p.add_argument("--phases", default=os.environ.get("PHASES", "c6,c1,25k"))
+    p.add_argument("arms", nargs="+")
+    d = sub.add_parser("dry-run")
+    for x in ("plan", "out", "image", "prefix_dir", "compose", "session_env"):
+        d.add_argument("--" + x.replace("_", "-"), default="")
+    d.add_argument("--prime", choices=("warm", "cold"), default="warm")
+    d.add_argument("--base", default="http://127.0.0.1:8001")
+    r = sub.add_parser("run")
+    r.add_argument("--plan", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--base", default="http://127.0.0.1:8001")
+    r.add_argument("--backend", choices=("docker", "mock"), default="docker")
+    r.add_argument("--prime", choices=("warm", "cold"), default="warm")
+    r.add_argument("--prefix-dir", default="")
+    r.add_argument("--hang-file", default="")
+    r.add_argument("--log-file", default="", help="mock backend: the engine log file")
+    r.add_argument("--tools-dir", default=str(REPO / "tools"))
+    rp = sub.add_parser("report")
+    rp.add_argument("--out", required=True)
+    rp.add_argument("--wt", default=None)
+    rp.add_argument("--image", default=None)
+    rp.add_argument("--no-gate", action="store_true")
+    a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        try:
+            plan = parse_plan(a.arms, a.phases)
+        except PlanError as e:
+            print(f"plan error: {e}", file=sys.stderr)
+            return 2
+        for x in plan["arms"]:
+            kind = "control" if x["control"] else "gate (cold)" if x["gate"] else "arm"
+            print(f"  {x['name']:<10} {kind:<12} {json.dumps(x['set'])}", file=sys.stderr)
+        for w in plan["warnings"]:
+            print(f"WARNING {w}", file=sys.stderr)
+        print(json.dumps(plan, indent=1))
+        return 0
+    if a.cmd == "dry-run":
+        dry_run(json.loads(sys.stdin.read() if a.plan == "-" else Path(a.plan).read_text()), a)
+        return 0
+    if a.cmd == "run":
+        return cmd_run(a)
+    text, _ = report(a.out, gate=not a.no_gate, wt=a.wt, image=a.image)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

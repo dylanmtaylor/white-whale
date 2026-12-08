@@ -41,28 +41,41 @@ impl Gate {
         concurrent_sessions: usize,
         draft_batch_size: usize,
     ) -> Result<Option<Self>> {
-        let mut threshold = match std::env::var("DS4_CONFIDENCE_THRESHOLD") {
-            Ok(v) => v
-                .parse::<f32>()
-                .context("invalid DS4_CONFIDENCE_THRESHOLD")?,
-            Err(std::env::VarError::NotPresent) => 0.,
-            Err(e) => return Err(e.into()),
+        Self::configured_with(
+            concurrent_sessions,
+            draft_batch_size,
+            &crate::runtime_flags::CONFIDENCE_THRESHOLD,
+            &crate::runtime_flags::CONFIDENCE_BATCH_DELTA,
+            policy::configured()?,
+        )
+    }
+
+    /// `configured` over explicit override cells and policy (tests pass
+    /// their own). With a policy side for this step's session count, the
+    /// threshold and batch delta (environment or runtime override) do not
+    /// affect what is kept: the side replaces that rule. They still apply on
+    /// steps the policy leaves to the legacy rule (only
+    /// `DS4_CONFIDENCE_POLICY_SOLO` set, multi-session steps).
+    fn configured_with(
+        concurrent_sessions: usize,
+        draft_batch_size: usize,
+        threshold_cell: &crate::runtime_flags::Override,
+        delta_cell: &crate::runtime_flags::Override,
+        policy: Option<&'static policy::Configured>,
+    ) -> Result<Option<Self>> {
+        // A runtime override (`POST /admin/flags`) wins over the environment.
+        let unit = |name: &str, cell: &crate::runtime_flags::Override, default: f32| -> Result<f32> {
+            if let Some(bits) = cell.get() {
+                return Ok(f32::from_bits(bits as u32));
+            }
+            match std::env::var(name) {
+                Ok(v) => parse_unit(name, Some(&v), default),
+                Err(std::env::VarError::NotPresent) => parse_unit(name, None, default),
+                Err(e) => Err(e.into()),
+            }
         };
-        ensure!(
-            (0. ..=1.).contains(&threshold),
-            "DS4_CONFIDENCE_THRESHOLD must be in [0,1]"
-        );
-        let batch_delta = match std::env::var("DS4_CONFIDENCE_BATCH_DELTA") {
-            Ok(v) => v
-                .parse::<f32>()
-                .context("invalid DS4_CONFIDENCE_BATCH_DELTA")?,
-            Err(std::env::VarError::NotPresent) => 0.1,
-            Err(e) => return Err(e.into()),
-        };
-        ensure!(
-            (0. ..=1.).contains(&batch_delta),
-            "DS4_CONFIDENCE_BATCH_DELTA must be in [0,1]"
-        );
+        let mut threshold = unit("DS4_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
+        let batch_delta = unit("DS4_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
         let trace = std::env::var_os("DS4_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
         let batch_budget_per_request = match std::env::var("DS4_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
@@ -95,7 +108,7 @@ impl Gate {
         // Unset (the default): `side` stays `None` and nothing below changes.
         // Set: the policy side replaces the threshold + batch-delta rule on
         // its steps (`policy::load` refuses the budget allocators).
-        let side = policy::configured()?.and_then(|p| p.side(concurrent_sessions));
+        let side = policy.and_then(|p| p.side(concurrent_sessions));
         let gated = match side {
             Some(side) => !side.is_none(),
             None => threshold > 0.,
@@ -394,6 +407,15 @@ impl CostProfile {
     }
 }
 
+/// `DS4_CONFIDENCE_THRESHOLD` / `DS4_CONFIDENCE_BATCH_DELTA`: unset = `default`,
+/// else an `f32` in [0, 1].
+pub(crate) fn parse_unit(name: &str, value: Option<&str>, default: f32) -> Result<f32> {
+    let Some(v) = value else { return Ok(default) };
+    let x = v.parse::<f32>().with_context(|| format!("invalid {name}"))?;
+    ensure!((0. ..=1.).contains(&x), "{name} must be in [0,1]");
+    Ok(x)
+}
+
 fn threshold_for_batch(threshold: f32, delta: f32, concurrent_sessions: usize) -> f32 {
     if threshold > 0. && concurrent_sessions > 1 {
         (threshold + delta).min(1.)
@@ -615,6 +637,53 @@ mod tests {
         assert_eq!(curve.unwrap().len(), 12, "the trace keeps the whole curve");
         // The threshold alone (0.9) would have kept nothing.
         assert_eq!(Gate::for_test(0.9, false, false).finish_host(&ids, &logits)?.0.len(), 0);
+        Ok(())
+    }
+
+    /// `DS4_CONFIDENCE_THRESHOLD` / `_BATCH_DELTA` runtime overrides under a
+    /// policy: on steps a policy side serves, any override keeps exactly what
+    /// no override keeps; on multi-session steps of a solo-only policy (the
+    /// legacy rule) the override still applies.
+    #[test]
+    fn a_policy_side_ignores_the_threshold_override() -> Result<()> {
+        use crate::runtime_flags::Override;
+        static THRESHOLD: Override = Override::new();
+        static DELTA: Override = Override::new();
+        let set = |t: Option<f32>, d: Option<f32>| {
+            THRESHOLD.set(t.map(|v| u64::from(v.to_bits())));
+            DELTA.set(d.map(|v| u64::from(v.to_bits())));
+        };
+        let leak = |c: Option<policy::Configured>| -> Result<&'static policy::Configured> {
+            Ok(Box::leak(Box::new(c.context("policy")?)))
+        };
+        let both = leak(policy::Configured::from_env_values(
+            Some("fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"),
+            None,
+            0.,
+        )?)?;
+        let solo_only = leak(policy::Configured::from_env_values(None, Some("fixed:0.4+survival:0.2"), 0.)?)?;
+        let mut next = rng(0x7e57);
+        let curves: Vec<Vec<f32>> = (0..4000).map(|_| random_logits(&mut next, 0.5)).collect();
+        let keeps = |sessions: usize, p: &'static policy::Configured| -> Result<Vec<usize>> {
+            let gate = Gate::configured_with(sessions, 1, &THRESHOLD, &DELTA, Some(p))?.context("gate")?;
+            curves.iter().map(|l| Ok(gate.select(l)?.0)).collect()
+        };
+        let overrides = [(0., 0.), (0.4, 0.1), (0.99, 0.), (1., 1.)];
+        for (sessions, p) in [(1, both), (6, both), (1, solo_only)] {
+            set(None, None);
+            let base = keeps(sessions, p)?;
+            for (t, d) in overrides {
+                set(Some(t), Some(d));
+                assert_eq!(keeps(sessions, p)?, base, "override {t}/{d} at {sessions} sessions");
+            }
+        }
+        // Control: the legacy multi side of a solo-only policy follows the override.
+        set(Some(0.3), Some(0.));
+        let low = keeps(6, solo_only)?;
+        set(Some(0.99), Some(0.));
+        let high = keeps(6, solo_only)?;
+        set(None, None);
+        assert!(low.iter().sum::<usize>() > high.iter().sum::<usize>(), "the override applies on legacy steps");
         Ok(())
     }
 
