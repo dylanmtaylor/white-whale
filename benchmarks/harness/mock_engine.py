@@ -33,7 +33,7 @@ BOOT_ONLY = {"DS4_MOE_CACHE_GIB", "DS4_DECODE_ARENA_MIB"}
 BOOT = {"DS4_MOCK_SPEED": "1.0", "DS4_SPLIT_ARGMAX": "1", "DS4_INDEX_SELECT_RADIX": "1", "DS4_FAST_ATTN_V2": "1",
         "DS4_UPLOAD_STREAM": "attn,route", "DS4_MOE_CACHE_GIB": "80", "DS4_DECODE_ARENA_MIB": "128"}
 # steps per wave, forward ms at speed 1.0, sessions per step
-SHAPE = {"c6": (170, 41.3, 6), "c1": (118, 19.5, 1), "25k": (235, 40.0, 6), "prime-coding": (170, 41.3, 6),
+SHAPE = {"pre": (170, 41.3, 6), "c6": (170, 41.3, 6), "c1": (118, 19.5, 1), "25k": (235, 40.0, 6), "prime-coding": (170, 41.3, 6),
          "prime-25k": (235, 40.0, 6)}
 
 
@@ -158,7 +158,7 @@ class State:
             spw, fwd, sessions = SHAPE[step]
             fwd *= speed
             recs = []
-            if step in ("c6", "c1", "prime-coding"):
+            if step in ("pre", "c6", "c1", "prime-coding"):
                 n = body["clients"]
                 for w in range(body["rounds"] + 1):
                     self.m["requests_started"] += n

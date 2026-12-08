@@ -64,6 +64,9 @@ SESSION_WIDE = {"DS4_STEP_TIMING", "DS4_MOE_STATS"}
 
 # Phases (selectable with PHASES=): long_decode 404k coding C6 / C1, edit_scaling 25k C6.
 PHASES = {
+    # "pre": a C6 warm-up pass right after the flip (first-use costs of the arm's variants: lazy module load,
+    # smem opt-in, first-use buffers), summarized and hash-checked like c6 but never used for verdicts.
+    "pre": dict(tool="long_decode", clients=6, rounds=1),
     "c6": dict(tool="long_decode", clients=6, rounds=2),
     "c1": dict(tool="long_decode", clients=1, rounds=2),
     "25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
@@ -77,7 +80,7 @@ PRIME_STEPS = {
 }
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
-       "prime-25k": {"cold": 60, "warm": 50}, "c6": 40, "c1": 12, "25k": 45, "flip": 20}
+       "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "flip": 20}
 
 
 class PlanError(ValueError):
@@ -407,7 +410,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
                fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
-    if phase in ("c6", "c1"):
+    if phase in ("c6", "c1", "pre"):
         spec = PHASES[phase]
         waves = [r for r in records if "aggregate_decode_tok_s" in r]
         meas = [r for r in waves if not r.get("warmup")]

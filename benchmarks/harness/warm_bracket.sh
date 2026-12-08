@@ -19,7 +19,8 @@
 #                     image (only when the prefill path is identical: the snapshot key covers prefill flags,
 #                     chunk and checkpoint files, not the engine binary). PREFIX_DIR= overrides the directory.
 #   PREFIX_ROOT       default ~/.cache/ds4-warm-bracket
-#   PHASES=c6,c1,25k  any subset/order of c6 (404k coding, 6 clients, --rounds 2), c1 (1 client, --rounds 2),
+#   PHASES=c6,c1,25k  any subset/order of pre (C6 warm-up pass after the flip, no verdict), c6 (404k coding,
+#                     6 clients, --rounds 2), c1 (1 client, --rounds 2),
 #                     25k (edit_scaling 6 clients, --waves 2 --vary 7)
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + DS4_STEP_TIMING=1 DS4_MOE_STATS=0
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
@@ -37,7 +38,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=dsv41-flash-exl3
-usage() { sed -n '2,39p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,40p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do

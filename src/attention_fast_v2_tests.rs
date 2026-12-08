@@ -210,7 +210,13 @@ fn fast_attn_versions_identical(versions: [i32; 2]) -> Result<()> {
             let q: Vec<f32> = (0..sp.rows * HEADS * DIM + 4).map(|j| sample(j + 97 + seed)).collect();
             sides.push(Side { prior: upload(dev, &prior)?, current: upload(dev, &current)?, ids: upload(dev, &ids)?, q: upload(dev, &q)? });
         }
-        for nheads in [HEADS, HEADS / 2] {
+        // DS4_TEST_ATTN_HEADS (comma list of multiples of 16 up to HEADS) adds head counts; default 64 and 32.
+        let head_counts: Vec<usize> = match std::env::var("DS4_TEST_ATTN_HEADS") {
+            Ok(v) if !v.is_empty() => v.split(',').map(|x| x.trim().parse::<usize>()).collect::<Result<_, _>>()?,
+            _ => vec![HEADS, HEADS / 2],
+        };
+        assert!(head_counts.iter().all(|&h| h > 0 && h <= HEADS && h % 16 == 0), "DS4_TEST_ATTN_HEADS: {head_counts:?}");
+        for &nheads in &head_counts {
             let fill = vec![f32::NAN; total * HEADS * DIM];
             let mut canaried = fill.clone();
             canaried.extend(std::iter::repeat_n(canary, CANARY));
