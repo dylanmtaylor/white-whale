@@ -15,8 +15,8 @@ db = sqlite3.connect(sys.argv[1])
 names = dict(db.execute("select id,value from StringIds"))
 
 FAMILIES = [  # (family, regex on short kernel name); first match wins
-    ("experts: project (expert GEMV)", r"^project$"),
-    ("experts: other MoE kernels", r"^(prepare_down|rotate_input|rotate_output|swiglu|scatter_sum|scatter_sum_h|reduce_rows|reduce_rows_h|finish|finish_peer|scatter_peer.*|zero_slots|write_descriptors|build_decode_descriptors|pd_.*|f32_to_half_kernel|slot_table_set)$"),
+    ("experts: project (expert GEMV)", r"^(project|project_gate_up_fused|project_down_fused)$"),
+    ("experts: other MoE kernels", r"^(prepare_down|rotate_input|rotate_input_staged|rotate_output|swiglu|scatter_sum|scatter_sum_h|reduce_rows|reduce_rows_h|finish|finish_peer|finish_gather|scatter_peer.*|zero_slots|write_descriptors|build_decode_descriptors|pd_.*|f32_to_half_kernel|slot_table_set)$"),
     ("router (route_topk)", r"^route_topk_kernel$"),
     ("shared expert", r"^shared_swiglu$"),
     ("dense: mx_project/mx_sum", r"^(mx_project|mx_sum|mx_retile|stable_dot)$"),

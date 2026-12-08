@@ -127,35 +127,7 @@ pub(crate) fn propose_many(
         noise.resize(noise.len() + r.width - 1, 128799);
     }
     let rows = noise.len();
-    let mut h = residual::embed(rt, &noise)?;
-    let mut mix = residual::initial_mix(rt, rows)?;
-    for stage in 0..3 {
-        let stem = format!("mtp.{stage}");
-        let x = residual::prepare(rt, &stem, "attn", &h, &mut mix, rows)?;
-        let y = if let [r] = requests {
-            r.state.attention.forward(rt, stage, &x, r.pos, r.width)?
-        } else {
-            let mut all = rt.buffer(x.len())?;
-            let mut offset = 0;
-            for r in requests.iter_mut() {
-                let part = rt.slice(&x, offset, r.width * crate::model::DIM)?;
-                let y = r
-                    .state
-                    .attention
-                    .forward(rt, stage, &part, r.pos, r.width)?;
-                rt.copy_into(&mut all, offset, &y)?;
-                offset += y.len();
-            }
-            all
-        };
-        residual::expand(rt, &mut h, &y, &mix, rows)?;
-        drop((x, y));
-        let x = residual::prepare(rt, &stem, "ffn", &h, &mut mix, rows)?;
-        let x = moe::draft_forward(rt, stage, &x, rows)?;
-        residual::expand(rt, &mut h, &x, &mix, rows)?;
-    }
-    let x = residual::readout(rt, &h, &mut mix, "mtp.2.norm.weight", 0, rows)?;
-    let logits = rt.linear_dev("head.weight", &x, rows, 1)?;
+    let (logits, h, mix) = forward_logits(rt, requests, &noise)?;
     let gate = confidence::Gate::configured(concurrent_sessions, requests.len())?;
     let batch_budget = gate
         .as_ref()
@@ -204,6 +176,43 @@ pub(crate) fn propose_many(
         offset += r.width;
     }
     allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost)
+}
+
+/// The drafter's forward for one proposal batch: noise embedding, the three
+/// MTP stages (per-request attention, the shared MoE), the readout and the
+/// vocabulary head. Returns (logits, h, mix) for the selection.
+fn forward_logits(rt: &mut Runtime, requests: &mut [DraftInput<'_>], noise: &[u32]) -> Result<(Dev, Dev, Dev)> {
+    let rows = noise.len();
+    let mut h = residual::embed(rt, noise)?;
+    let mut mix = residual::initial_mix(rt, rows)?;
+    for stage in 0..3 {
+        let stem = format!("mtp.{stage}");
+        let x = residual::prepare(rt, &stem, "attn", &h, &mut mix, rows)?;
+        let y = if let [r] = requests {
+            r.state.attention.forward(rt, stage, &x, r.pos, r.width)?
+        } else {
+            let mut all = rt.buffer(x.len())?;
+            let mut offset = 0;
+            for r in requests.iter_mut() {
+                let part = rt.slice(&x, offset, r.width * crate::model::DIM)?;
+                let y = r
+                    .state
+                    .attention
+                    .forward(rt, stage, &part, r.pos, r.width)?;
+                rt.copy_into(&mut all, offset, &y)?;
+                offset += y.len();
+            }
+            all
+        };
+        residual::expand(rt, &mut h, &y, &mix, rows)?;
+        drop((x, y));
+        let x = residual::prepare(rt, &stem, "ffn", &h, &mut mix, rows)?;
+        let x = moe::draft_forward(rt, stage, &x, rows)?;
+        residual::expand(rt, &mut h, &x, &mix, rows)?;
+    }
+    let x = residual::readout(rt, &h, &mut mix, "mtp.2.norm.weight", 0, rows)?;
+    let logits = rt.linear_dev("head.weight", &x, rows, 1)?;
+    Ok((logits, h, mix))
 }
 
 /// Shared-budget and adaptive truncation of grouped proposals (unchanged
@@ -665,6 +674,78 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// `DS4_DRAFT_EXPERT_GROUP=1` end to end on the checkpoint's drafter:
+    /// the same requests (random committed features observed at position 0,
+    /// fixed seeds, widths 9 / 7,9,3,9,1,9 / 16,16,16,7) through
+    /// `forward_logits` and `propose_many` with the flag forced off and on.
+    /// The vocabulary logits (every word) and the proposals must be
+    /// identical. Run (GPU agent):
+    /// DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_DRAFTER=code \
+    ///   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_draft_expert_group_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    fn cuda_draft_expert_group_matches() -> Result<()> {
+        use std::path::PathBuf;
+        unsafe extern "C" {
+            fn ds_draft_expert_group_force(v: i32);
+        }
+        ensure!(
+            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "select both inference GPUs"
+        );
+        let mut rt = Runtime::open(&PathBuf::from(std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        rt.layer(39)?;
+        let mut rng = Lcg(23);
+        let committed = 24;
+        let feature_cols = 3 * crate::model::DIM;
+        let shapes: [&[usize]; 3] = [&[9], &[7, 9, 3, 9, 1, 9], &[16, 16, 16, 7]];
+        let result = (|| -> Result<()> {
+            for widths in shapes {
+                let features: Vec<Vec<f32>> = widths
+                    .iter()
+                    .map(|_| (0..committed * feature_cols).map(|_| rng.logit() / 10.).collect())
+                    .collect();
+                let seeds: Vec<u32> = widths.iter().map(|_| rng.id() as u32).collect();
+                let mut runs = Vec::new();
+                for force in [0, 1] {
+                    unsafe { ds_draft_expert_group_force(force) };
+                    let mut states: Vec<DraftState> = widths.iter().map(|_| DraftState::new()).collect();
+                    for (state, f) in states.iter_mut().zip(&features) {
+                        let dev = rt.to_device(f)?;
+                        state.observe(&mut rt, &dev, 0, committed)?;
+                    }
+                    let mut inputs: Vec<DraftInput<'_>> = states
+                        .iter_mut()
+                        .zip(widths.iter().zip(&seeds))
+                        .map(|(state, (&width, &seed))| DraftInput { state, home: None, pos: committed, seed, width })
+                        .collect();
+                    let mut noise = Vec::new();
+                    for r in inputs.iter() {
+                        noise.push(r.seed);
+                        noise.resize(noise.len() + r.width - 1, 128799);
+                    }
+                    let (logits, _, _) = forward_logits(&mut rt, &mut inputs, &noise)?;
+                    let bits: Vec<u32> = rt.to_host(&logits)?.iter().map(|v| v.to_bits()).collect();
+                    let proposals = propose_many(&mut rt, &mut inputs, widths.len(), None)?;
+                    runs.push((bits, proposals));
+                }
+                let same_logits = runs[0].0 == runs[1].0;
+                eprintln!(
+                    "draft expert group: widths {widths:?}: logits {} proposals {}",
+                    if same_logits { "bit-identical" } else { "DIFFERENT" },
+                    if runs[0].1 == runs[1].1 { "identical" } else { "DIFFERENT" }
+                );
+                ensure!(same_logits, "widths {widths:?}: drafter logits differ with DS4_DRAFT_EXPERT_GROUP");
+                ensure!(runs[0].1 == runs[1].1, "widths {widths:?}: proposals differ with DS4_DRAFT_EXPERT_GROUP");
+            }
+            Ok(())
+        })();
+        unsafe { ds_draft_expert_group_force(-1) };
+        result
     }
 
     #[test]
