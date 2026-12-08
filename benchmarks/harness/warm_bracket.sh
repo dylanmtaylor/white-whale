@@ -1,0 +1,193 @@
+#!/bin/bash
+# warm_bracket.sh [--dry-run | --mock] ARM...
+# Warm bracket: ONE boot, ONE prime, then every arm flips runtime flags through POST /admin/flags on the same
+# warm engine, drains, runs the decode phases and records per-arm metrics deltas, hashes, Xid, VRAM floor and
+# fatal lines. Controls are interleaved as given. Only for dispatch-only flags (see README "Warm bracket mode").
+#
+# Arms (run order):  C                          control (POST /admin/flags/reset: boot-time values)
+#                    NAME:FLAG=VAL[,FLAG=VAL]   reset, then set; VAL "" unsets; a token without '=' continues
+#                                               the previous value (DS4_UPLOAD_STREAM=attn,route)
+#                    GATE:NAME:FLAG=VAL[,...]   not run warm: written into <out>/gate_cmds.sh (cold nsys gate)
+#   recommended:     C X1:... X2:... C X3:... X4:... C
+#
+# Environment:
+#   DS4_IMAGE         engine image (required unless --mock); must serve /admin/flags (feature/runtime-flags)
+#   PRIME=warm        persistent prefix tier: the prime restores the stored 404k prompts (cold the first time per
+#                     tier); PRIME=cold: fresh, emptied tier (changes touching the prefill path). Prime time is
+#                     recorded either way.
+#   PREFIX_SCOPE=image  warm tier directory per image id ($PREFIX_ROOT/<image-id>); `shared` = one tier for every
+#                     image (only when the prefill path is identical: the snapshot key covers prefill flags,
+#                     chunk and checkpoint files, not the engine binary). PREFIX_DIR= overrides the directory.
+#   PREFIX_ROOT       default ~/.cache/ds4-warm-bracket
+#   PHASES=c6,c1,25k  any subset/order of c6 (404k coding, 6 clients, --rounds 2), c1 (1 client, --rounds 2),
+#                     25k (edit_scaling 6 clients, --waves 2 --vary 7)
+#   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + DS4_STEP_TIMING=1 DS4_MOE_STATS=0
+#   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
+#   STOP_PRODUCTION=1 required when production (DS4_PROD_CONTAINER, dsv41-flash-rust) is up: it is stopped for
+#                     the session and restored by the exit trap (restore_production; NO_RESTORE=1 skips)
+#   WT                checkout whose tools/ run the phases and that the gate script uses (default: this repo)
+#   DS4_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
+#   DS4_GPU_LOCK      lock file for "one GPU job at a time" (default /tmp/ds4-gpu-job.lock)
+#   MOCK_ARGS         --mock only: extra mock_engine.py options (--conflict-once --step-timing-metrics ...)
+# Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+PYW=(python3 -I "$HERE/warm_bracket.py")
+SERVICE=dsv41-flash-exl3
+usage() { sed -n '2,36p' "$0" >&2; exit "${1:-64}"; }
+die() { echo "warm_bracket: $*" >&2; exit 2; }
+MODE=real
+while [ $# -gt 0 ]; do
+    case $1 in
+    --dry-run) MODE=dry; shift ;;
+    --mock) MODE=mock; shift ;;
+    -h|--help) usage 0 ;;
+    --) shift; break ;;
+    -*) echo "unknown option $1" >&2; usage ;;
+    *) break ;;
+    esac
+done
+[ $# -gt 0 ] || usage
+export PHASES=${PHASES:-c6,c1,25k}
+PRIME=${PRIME:-warm}
+case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
+export SESSION_ENV="DS4_STEP_TIMING=1 DS4_MOE_STATS=0${BOOT_ENV:+ $BOOT_ENV}"
+PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/ds4-warm-bracket}
+WT=${WT:-$ROOT}
+ts=$(date +%Y%m%d-%H%M%S)
+ENV_FILE_=${DS4_ENV_FILE:-$HOME/llm/models/.env}
+COMPOSE_TXT="docker compose --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
+
+plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2
+
+# ------------------------------------------------------------------------------------------- dry run
+if [ $MODE = dry ]; then
+    OUT=${DS4_BENCH_OUT:-$ROOT/benchmarks/results/agents/warm-$ts}
+    if [ $PRIME = cold ]; then P="$OUT/prefix-scratch"
+    elif [ -n "${PREFIX_DIR:-}" ]; then P=$PREFIX_DIR
+    elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
+    else P="$PREFIX_ROOT/<image id of ${DS4_IMAGE:-DS4_IMAGE}>"; fi
+    printf '%s\n' "$plan_json" | "${PYW[@]}" dry-run --plan - --out "$OUT" --image "${DS4_IMAGE:-}" --prime "$PRIME" \
+        --prefix-dir "$P" --compose "(cd $ROOT && DS4_HOST_PREFIX_DIR=$P $COMPOSE_TXT)" --session-env "$SESSION_ENV"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------------------------- mock
+if [ $MODE = mock ]; then
+    OUT=${DS4_BENCH_OUT:-/tmp/ds4-warm-mock-$ts}
+    mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
+    printf '%s\n' "$plan_json" > "$OUT/plan.json"
+    P=${PREFIX_DIR:-$OUT/mock-prefix}
+    [ $PRIME = cold ] && rm -rf "$P"
+    mkdir -p "$P"
+    export API_KEY=${MOCK_KEY:-mock-key-not-a-secret} DS4_IMAGE=${DS4_IMAGE:-mock-engine} BOOT_S=0
+    rm -f "$OUT/mock.port"
+    # shellcheck disable=SC2086
+    python3 -I "$HERE/mock_engine.py" --key "$API_KEY" --log "$OUT/mock-engine.log" --prefix-dir "$P" \
+        --port-file "$OUT/mock.port" ${MOCK_ARGS:-} & MP=$!
+    trap 'kill $MP 2>/dev/null; wait $MP 2>/dev/null' EXIT
+    for _ in $(seq 1 100); do [ -s "$OUT/mock.port" ] && break; sleep 0.1; done
+    [ -s "$OUT/mock.port" ] || die "mock engine did not start"
+    BASE="http://127.0.0.1:$(cat "$OUT/mock.port")"
+    "${PYW[@]}" run --backend mock --plan "$OUT/plan.json" --out "$OUT" --base "$BASE" --prime "$PRIME" \
+        --prefix-dir "$P" --log-file "$OUT/mock-engine.log"
+    rc=$?
+    "${PYW[@]}" report --out "$OUT" --wt "$WT" --image "$DS4_IMAGE"
+    echo "session dir: $OUT (rc=$rc)"
+    exit $rc
+fi
+
+# ---------------------------------------------------------------------------------------------- real
+[ -n "${DS4_IMAGE:-}" ] || die "set DS4_IMAGE to the engine image under test"
+command -v docker >/dev/null || die "docker not found"
+docker image inspect "$DS4_IMAGE" >/dev/null 2>&1 || die "image $DS4_IMAGE not found (build it first)"
+IMAGE_ID=$(docker image inspect "$DS4_IMAGE" --format '{{.Id}}'); export IMAGE_ID
+OUT=${DS4_BENCH_OUT:-$ROOT/benchmarks/results/agents/warm-$ts}
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
+exec 9>"${DS4_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
+flock -n 9 || die "another GPU job holds ${DS4_GPU_LOCK:-/tmp/ds4-gpu-job.lock}: one GPU job at a time"
+running() { docker ps -q -f "name=^$1\$" | grep -q .; }
+PROD=${DS4_PROD_CONTAINER:-dsv41-flash-rust}
+running "$SERVICE" && die "a harness engine ($SERVICE) is already running: one GPU job at a time"
+prod_up=0; running "$PROD" && prod_up=1
+if [ $prod_up = 1 ] && [ "${STOP_PRODUCTION:-0}" != 1 ]; then
+    die "production ($PROD) is up. Rerun with STOP_PRODUCTION=1 to stop it for this session; the exit trap restores it"
+fi
+if [ $prod_up = 0 ]; then
+    apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${DS4_GPUS:-1,2}" 2>/dev/null)
+    [ -z "$apps" ] || die "inference GPUs ${DS4_GPUS:-1,2} are in use by: $apps"
+fi
+printf '%s\n' "$plan_json" > "$OUT/plan.json"
+export DS4_BENCH_OUT=$OUT
+# shellcheck source=lib.sh
+source "$HERE/lib.sh"
+load_key || exit 1
+
+if [ $PRIME = cold ]; then
+    P="$OUT/prefix-scratch"; rm -rf "${P:?}"/* "$P"/.cache.lock
+elif [ -n "${PREFIX_DIR:-}" ]; then P=$PREFIX_DIR
+elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
+else P="$PREFIX_ROOT/$(echo "$IMAGE_ID" | sed 's/^sha256://' | cut -c1-16)"; fi
+mkdir -p "$P" "$OUT/cores" && P=$(cd "$P" && pwd) || die "cannot create prefix tier $P"
+rm -rf "$P/live"; rm -f "$P"/corepipe.* ; mv "$P"/core.* "$OUT/cores/" 2>/dev/null
+PREFIX_KV_BEFORE="$(find "$P" -maxdepth 1 -name '*.kv' | wc -l) files, $(du -sb "$P" | cut -f1) bytes"; export PREFIX_KV_BEFORE
+WD=; XB=$(xid_count)
+{ echo "start $(date -Is) image=$DS4_IMAGE image_id=$IMAGE_ID prime=$PRIME prefix_dir=$P ($PREFIX_KV_BEFORE)"
+  echo "phases=$PHASES session_env=$SESSION_ENV wt=$WT prod_up=$prod_up xid_before=$XB"; } > "$OUT/session.meta"
+
+on_exit() {
+    local rc=$?
+    trap - EXIT INT TERM HUP
+    [ -n "$WD" ] && kill "$WD" 2>/dev/null
+    if docker ps -aq -f "name=^$SERVICE\$" | grep -q .; then
+        docker logs -t "$SERVICE" > "$OUT/session.server.log" 2>&1
+        server_down
+        gzip -f "$OUT/session.server.log"
+    fi
+    mv "$P"/core.* "$OUT/cores/" 2>/dev/null; rm -f "$P"/corepipe.*
+    ls -la "$P" > "$OUT/prefix.ls" 2>&1
+    local xa; xa=$(xid_count)
+    journalctl -k -b --no-pager 2>/dev/null | grep -i xid | tail -n $((xa - XB)) > "$OUT/session.xid"
+    echo "xid_after=$xa cores=$(ls "$OUT/cores" | wc -l) rc=$rc end $(date -Is)" >> "$OUT/session.meta"
+    if [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; }; then
+        echo "$(date -Is) restoring production" >> "$OUT/runner.log"
+        restore_production
+        echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$OUT/runner.log"
+    fi
+    echo "$rc" > "$OUT/DONE"
+    exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM HUP
+
+read -r -a SE <<< "$SESSION_ENV"
+apply_env "${SE[@]}"
+export DS4_HOST_PREFIX_DIR="$P"
+[ "${CORES:-1}" = 1 ] && export DS4_EXTRA_COMPOSE="-f $HERE/core-compose.yml"
+[ $prod_up = 1 ] && { docker stop -t 240 "$PROD"; docker rm "$PROD"; } >/dev/null 2>&1
+compose down --timeout 240 >/dev/null 2>&1
+t0=$(date +%s)
+echo "boot_start $(date -Is)" >> "$OUT/session.meta"
+compose up --no-build -d > "$OUT/compose-up.log" 2>&1 || die "compose up failed (see $OUT/compose-up.log)"
+up=0
+for _ in $(seq 1 400); do
+    docker logs "$SERVICE" 2>&1 | grep -q "^serving" && { up=1; sleep 3; break; }
+    running "$SERVICE" || die "server exited during boot"
+    sleep 5
+done
+[ $up = 1 ] || die "server did not come up"
+export BOOT_S=$(( $(date +%s) - t0 ))
+echo "serving $(date -Is) boot_s=$BOOT_S" >> "$OUT/session.meta"
+docker exec "$SERVICE" env | grep -E '^CUDA_|^DS4_' | sort > "$OUT/session.env"
+if [ "${WATCHDOG:-1}" = 1 ]; then
+    mkdir -p "$OUT/wd"; ln -sfn "$P" "$OUT/wd/prefix-scratch"   # the watchdog reads <dir>/prefix-scratch for cores
+    env -u SHELLOPTS bash "$HERE/hang/hang_watchdog.sh" "$OUT/wd" session & WD=$!
+fi
+"${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" \
+    --hang-file "$OUT/wd/HANG-session" --tools-dir "$WT/tools"
+rc=$?
+if [ $rc != 0 ] && running "$SERVICE"; then
+    env -u SHELLOPTS bash "$HERE/hang/hang_stacks.sh" stacks "$SERVICE" "$OUT/fault" >> "$OUT/runner.log" 2>&1
+fi
+"${PYW[@]}" report --out "$OUT" --wt "$WT" --image "$DS4_IMAGE"
+exit $rc
