@@ -498,6 +498,13 @@ impl Model {
         if c.dead.is_some() {
             return Err(c.dead.take().unwrap());
         }
+        // The tail runs with lane A's expert-cache fields installed: give
+        // them this chunk's policy inputs (lane B's tail would otherwise
+        // evict by lane A's prompt_remaining; placement only).
+        if !c.done {
+            self.rt.moe_cache.set_prompt_remaining(c.remaining);
+            self.rt.moe_cache.set_prompt_full_path(c.new_tokens);
+        }
         for layer in LANE_LAYERS..40 {
             if c.done {
                 break;
