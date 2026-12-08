@@ -5,12 +5,23 @@ Branch `feature/runtime-flags` (from `candidate/r77`, c6fc3be). CPU-only work; n
 **Why.** An A/B arm costs 20–25 min because every flag change needs a fresh boot and a cold prime. Flags that only pick a kernel variant or a host policy at launch time can change between two decode steps on a warm server, so a bracket runs control / X1 / X2 / control on one boot. Everything that sizes, allocates or sets up state at boot stays boot-only.
 
 **Summary.**
-- 25 flags are switchable (class A, table in §3). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). `DS4_CONFIDENCE_POLICY` / `DS4_CONFIDENCE_POLICY_SOLO` (merged from main r76) stay boot-only; where a policy side applies, the threshold and batch-delta overrides have no effect (§3.1).
+- 25 flags are switchable (class A, table in §3); 26 since `DS4_FAST_ATTN_V3_MIN_ROWS` (§3, attention-core-v3 doc §14). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). `DS4_CONFIDENCE_POLICY` / `DS4_CONFIDENCE_POLICY_SOLO` (merged from main r76) stay boot-only; where a policy side applies, the threshold and batch-delta overrides have no effect (§3.1).
 - Default path: each class-A reader keeps its old boot read (`OnceLock` / `static const`). In front of it sits one relaxed atomic load of an override cell, `NONE` until a runtime change. Without a change, the values are the environment's by construction, and kernels are unchanged.
 - Changes are adopted only by the scheduler, on the inference thread, at the top of its loop: between engine calls. A change cannot land inside a step, a prompt chunk, an admission or a swap (§5).
 - `/metrics` gains `runtime_flags_generation`, a `runtime_flags` block identical to `GET /admin/flags`, and a cumulative `step_timing` block for per-arm diffs (§2.4).
 
 ## 1. Endpoint spec
+
+### `DS4_ADMIN_FLAGS` (boot-only, default `1`)
+
+| Value | Routes | Scheduler | `/metrics` |
+|---|---|---|---|
+| unset or `1` (default) | as below | adopts queued changes at each step boundary | `runtime_flags_enabled: true` |
+| `0` | `GET/POST /admin/flags` and `POST /admin/flags/reset` are not routed: 404 for every method, like any unknown path (no auth check is reached, so the surface is absent rather than forbidden) | never armed: `Store::service` returns at once, `Store::submit` answers `Stopped` without queueing, no cell or native force cell is ever written | `runtime_flags_generation` stays 0, `runtime_flags_enabled: false`, the `runtime_flags` block still shows the boot values (read-only) |
+
+Any other value fails the boot (`DS4_ADMIN_FLAGS must be 0 or 1`). The boot log has one line either way: `runtime flags: admin endpoint enabled (DS4_ADMIN_FLAGS=1: ...)` or `runtime flags: admin endpoint disabled (DS4_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)`. The flag is not in the registry (`switchable`), so `POST {"set": {"DS4_ADMIN_FLAGS": ...}}` is refused as boot-only. 404 was chosen over 403 so that a disabled server exposes no admin surface at all. `override.yml` passes it as a bare key (`gen_override.py` EXTRA). The warm bracket needs it enabled (`warm_bracket.py` names it in its error when `GET /admin/flags` fails).
+
+Implementation: `runtime_flags::parse_admin_flags` / `admin_enabled`, `Store::with_enabled` / `enabled` (the process store is built with it), `api.rs` `admin_routes(router, enabled)`; `serve` validates the value and logs the line before warm-up.
 
 All three routes sit behind the same key check as `/metrics` and the chat routes (`Authorization: Bearer <key>` or `x-api-key: <key>`, the `serve` API key; 401 otherwise).
 
@@ -51,6 +62,7 @@ No body. Restores every switchable flag to its boot value by clearing every over
 4. `/metrics`:
    - `runtime_flags_generation`: the current generation (always present).
    - `runtime_flags`: the `GET /admin/flags` object.
+   - `runtime_flags_enabled`: `DS4_ADMIN_FLAGS` (false = endpoints absent, generation fixed at 0; §1).
    - `step_timing`: `{"steps", "draft_ms_sum", "forward_ms_sum", "finish_ms_sum", "sessions_sum", "rows_sum", "draft_tokens_sum"}`. These are monotonic sums since serving started (the boot warm-up is excluded, `step_timing::reset`). They cover the same steps the log line averages: decode steps with two or more sessions while `DS4_STEP_TIMING` is on. Diff two samples per arm; `forward_ms_sum / steps` over 256 steps equals the log line's `forward_ms`. The block appears while step timing is on, or once it has counted a step. `DS4_STEP_TIMING` is itself switchable, so a bracket can turn it on for the measured arms only.
    - All other counters keep their meaning. They are cumulative across generations, and the harness splits them by diffing samples taken at the arm boundaries (read `runtime_flags_generation` with each sample).
 
@@ -69,6 +81,7 @@ Common argument for every row:
 |---|---|---|---|
 | `DS4_FAST_ATTN_V2` | 0, 1 | `native/attention.cu` `fast_attn_v2()` / `fast_version()`, setter `ds_set_flag_fast_attn_v2` | All three versions use the same `FastWorkspace` layout (`fast_group_launch` sizes it without the version) and only static shared memory: no `cudaFuncSetAttribute`, no persistent buffer. Version chosen per grouped launch. Bit-identical outputs (attention-core v2 doc). |
 | `DS4_FAST_ATTN_V3` | 0, 1 | same, `ds_set_flag_fast_attn_v3` | As V2. V3 wins over V2 exactly as at boot (`ds4_attn_fast_version`). |
+| `DS4_FAST_ATTN_V3_MIN_ROWS` | 0–4096 ("" = 0 = no threshold) | `native/attention.cu` `fast_attn_v3_min_rows()` / `fast_version_for(rows)`, setter `ds_set_flag_fast_attn_v3_min_rows`; boot parse `ds4_attn_fast_v3_min_rows_parse` (the Rust `encode` is checked against it) | As V2: only picks v2 or v3 per grouped launch from that launch's row count (`ds4_attn_fast_version_rows`), same workspace, static shared memory only. Has no effect unless v3 is selected. Not on the arena allow-list (neither is V3: the attention core's scratch is the per-device `Buffer`, not an arena slice). |
 | `DS4_EXPAND_PREPARE_V2` | 0, 1 | `native/residual.cu` `ds_hc_expand_prepare_v2_enabled()`, `ds_set_flag_expand_prepare_v2` | Pure kernel selection (`expand_prepare_kernel` / `prepare_kernel`). Both variants take the same `remote` (hop-fusion direct staging landing) argument and write the same buffers. The deferred-slice path reads the flag once per call. `run_moe_pressure.sh` runs hop-staging-direct with both values. |
 | `DS4_STABLE_DOT_WS` | 0, 1 | `native/dense.cu` `stable_dot_ws_on()` through the existing force cell `ds_stable_dot_ws_force` | Uses the same `c->partial` split layout as `stable_dot` and does not touch the fused-dot arrival counters, which the fused path leaves at zero. `ds_dense_growth` is independent of the flag. |
 | `DS4_STABLE_DOT_WS_R`, `_TB` | 4, 8, 16 ("" = 0 / 8) | `ds_stable_dot_ws_set_tiles` (already a setter; the boot pair is kept in `runtime::BOOT_WS_TILES` for reset) | Grid shape only. Every (R, TB) computes `stable_dot`'s arithmetic (dense-grouped doc §5). |
@@ -150,7 +163,7 @@ The task asked for a snapshot taken once at step start and read consistently wit
 
 | File | Change |
 |---|---|
-| `src/runtime_flags.rs` (new) | `Override`, `Flag`/`Target`, `Store` (parse/validate, submit, service, reset, close, snapshot), the registry `FLAGS` (25 entries), the graph guard and arena audit hooks |
+| `src/runtime_flags.rs` (new) | `Override`, `Flag`/`Target`, `Store` (parse/validate, submit, service, reset, close, snapshot), the registry `FLAGS` (25 entries; 26 with `DS4_FAST_ATTN_V3_MIN_ROWS`); `DS4_ADMIN_FLAGS` (`parse_admin_flags`, `Store::with_enabled`), the graph guard and arena audit hooks |
 | `src/runtime_flags/tests.rs` (new) | 18 unit tests (§8) |
 | `src/api.rs` | Routes `GET/POST /admin/flags`, `POST /admin/flags/reset` inside the authenticated router; `flags_post` / `flags_adopt`; `/metrics` `runtime_flags_generation`, `runtime_flags`, `step_timing`; `serve` records the boot values first; 3 tests; `TestEngine::step_hook` |
 | `src/api/scheduler.rs` | `schedule` → `schedule_with_flags(.., &Store)`; `flags.service(busy)` at the loop top; the idle waits also select on `flags.woken()`; `flags.close()` on every exit, including a panic (drop guard) |
@@ -184,11 +197,14 @@ Real registry:
 - `process_store_reaches_the_readers_and_resets`: the process store, through `adopt`, reaches `split_argmax::mode()` and `index_batch::enabled()/radix()`, and a reset returns them to the boot values.
 - `the_arena_audit_refuses_values_outside_its_allow_list`
 - `step_timing_block_accumulates_multi_session_steps`
+- `admin_flags_parse` (`DS4_ADMIN_FLAGS`: unset/1 on, 0 off, anything else an error; not in the registry, refused as boot-only) and `a_disabled_store_never_arms` (submit answers `Stopped`, nothing queued, `service` adopts nothing, generation 0, no cell written).
+- `native_setters_override_and_restore` also drives `ds_set_flag_fast_attn_v3_min_rows` (rows 1/8/16/36/48 at thresholds 0/16/32, no effect on v1/v2, back to boot on -1); `every_flag_accepts_unset_and_its_documented_values_only` and `encodings_match_the_boot_readers` cover the new flag; `the_arena_audit_refuses_values_outside_its_allow_list` asserts V3 and the threshold are not allow-listed.
 
 `src/api.rs`:
 - `runtime_flags_never_change_inside_a_step`
 - `idle_scheduler_adopts_flag_changes_and_busy_one_refuses_idle_only_flags`: an idle scheduler wakes and adopts (200 body checked); a boot-only name and invalid JSON give 400; after worker exit the answer is 503; while busy, the idle-only request gets 409 with nothing applied, and an ordinary request is applied.
 - `metrics_carry_the_runtime_flag_generation_and_block`
+- `admin_routes_are_absent_when_disabled` (`DS4_ADMIN_FLAGS`, over a real socket): disabled, `GET/POST /admin/flags` and `POST /admin/flags/reset` answer 404 while `/metrics` answers 200; enabled, GET 200 with the snapshot (lists `DS4_FAST_ATTN_V3_MIN_ROWS`) and a malformed POST 400.
 - `a_panicking_worker_answers_queued_flag_requests`: a panic inside an engine call still answers the queued request and later ones with 503 (the scheduler closes the store from a drop guard on every exit; review fix).
 
 Results (CPU):

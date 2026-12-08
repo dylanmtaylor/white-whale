@@ -764,6 +764,49 @@ static int fast_version() {
 // Host-only probe for the runtime-flag tests: the version the next grouped
 // launch would run.
 extern "C" int ds4_attn_fast_version_now() { return fast_version(); }
+// DS4_FAST_ATTN_V3_MIN_ROWS=<n> (default unset = 0 = no threshold): with v3
+// selected, a grouped launch of fewer than n rows runs v2 instead (v3 launches
+// 4x fewer CTAs and under-fills the SMs at C1's ~7-10 rows). Both are
+// bit-identical to v1, so this is a per-launch dispatch rule only. Accepted:
+// decimal 0..=4096; anything else counts as unset (the Rust side validates
+// runtime values; `ds4_attn_fast_v3_min_rows_parse` is its reference).
+extern "C" int ds4_attn_fast_v3_min_rows_parse(const char *v) {
+    if (!v || !*v || std::strlen(v) > 4) return 0;
+    int n = 0;
+    for (const char *c = v; *c; ++c) {
+        if (*c < '0' || *c > '9') return 0;
+        n = n * 10 + (*c - '0');
+    }
+    return n <= 4096 ? n : 0;
+}
+// Force cell as for V2 / V3: -1 = environment, else the threshold.
+static std::atomic<int> fast_attn_v3_min_rows_forced{-1};
+extern "C" void ds_set_flag_fast_attn_v3_min_rows(int v) {
+    fast_attn_v3_min_rows_forced.store(v, std::memory_order_relaxed);
+}
+static int fast_attn_v3_min_rows() {
+    static const int env = ds4_attn_fast_v3_min_rows_parse(std::getenv("DS4_FAST_ATTN_V3_MIN_ROWS"));
+    const int f = fast_attn_v3_min_rows_forced.load(std::memory_order_relaxed);
+    return f < 0 ? env : f;
+}
+// The row rule: v3 stays v3 only at `rows >= min_rows` (0 = always); below it
+// the launch runs v2. Versions 1 and 2 are unchanged.
+extern "C" int ds4_attn_fast_version_rows(int version, int rows, int min_rows) {
+    return version == 3 && min_rows > 0 && rows < min_rows ? 2 : version;
+}
+static int fast_version_for(int rows) {
+    return ds4_attn_fast_version_rows(fast_version(), rows, fast_attn_v3_min_rows());
+}
+// Host-only probe: the version a grouped launch of `rows` rows would run now.
+extern "C" int ds4_attn_fast_version_for_rows(int rows) { return fast_version_for(rows); }
+// Grouped launches per kernel version (host counters, incremented at issue;
+// a captured graph counts once at capture, not per replay). /metrics
+// `fast_attn_v3_launches` / `fast_attn_v2_launches`.
+static std::atomic<unsigned long long> fast_launches_v2{0}, fast_launches_v3{0};
+extern "C" void ds4_attn_fast_launch_counts(unsigned long long *v2, unsigned long long *v3) {
+    *v2 = fast_launches_v2.load(std::memory_order_relaxed);
+    *v3 = fast_launches_v3.load(std::memory_order_relaxed);
+}
 // Host-only plan probe for tests: grids (x, y, z) of keys, qk, softmax, pv and
 // the static shared memory of qk / pv for `version` (1, 2 or 3). Returns 0
 // when the shape is launchable.
@@ -804,6 +847,7 @@ static int fast_group_launch(int dev, void *scratch, const void *tok, int total,
     auto *scores = at<float>(buf,work.so), *scales = at<float>(buf,work.mo), *norm = at<float>(buf,work.no);
     auto *d = static_cast<const FastTok *>(tok);
     if (version == 3 && cols % 64 == 0) {
+        fast_launches_v3.fetch_add(1, std::memory_order_relaxed);
         fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
         TRY(cudaGetLastError());
         switch (nheads / 16) {
@@ -814,6 +858,7 @@ static int fast_group_launch(int dev, void *scratch, const void *tok, int total,
         }
     }
     if (version == 2 && cols % 64 == 0) {
+        fast_launches_v2.fetch_add(1, std::memory_order_relaxed);
         fast_keys_g2<<<dim3(cols / fast2::keys_per_cta, total), block, 0, ds_stream()>>>(d, keys, cols);
         TRY(cudaGetLastError());
         fast_qk_g2<<<dim3(tiles,nheads/16,total), block, 0, ds_stream()>>>(d, keys, cols, scores);
@@ -845,7 +890,7 @@ extern "C" void ds4_attn_sparse_group_layout(int cols, int total, size_t *offset
 // Grouped decode attention over the step's sessions (see FastTok); `cols` is
 // the common padded column count (the maximum over the tokens).
 extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *tok, int total, int cols) {
-    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_version());
+    return fast_group_launch(dev, scratch, tok, total, cols, heads, fast_version_for(total));
 }
 
 // Tensor-parallel decode: the same grouped launch over `nheads` heads (each
@@ -853,7 +898,7 @@ extern "C" int ds4_attn_sparse_fast_group(int dev, void *scratch, const void *to
 extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const void *tok, int total, int cols,
                                                 int nheads) {
     if (nheads <= 0 || nheads > heads || nheads % 16) return (int)cudaErrorInvalidValue;
-    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_version());
+    return fast_group_launch(dev, scratch, tok, total, cols, nheads, fast_version_for(total));
 }
 
 // Test entry: the grouped launch with an explicit kernel version (1, 2 or 3),
