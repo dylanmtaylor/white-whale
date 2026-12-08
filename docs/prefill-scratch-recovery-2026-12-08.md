@@ -1,7 +1,8 @@
 # Prefill scratch recovery (2026-12-08)
 
 Branch `fix/prefill-scratch-evict-retry`. On by default: this is a robustness fix, not a lever. Only *where* and
-*when* memory is allocated changes, and outputs stay the same. GPU validation is still pending (section 6).
+*when* memory is allocated changes, and outputs stay the same. **GPU-validated and promoted in r81** (section 6a):
+production `ds4-flash-rs:tp2-r81-20261208`.
 
 ## 1. The failure
 
@@ -193,10 +194,28 @@ env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash
 4. **Error line.** Send one oversize request (HTTP 400) and one with a bad key (401). Check one `request error … class=…`
    line each, and the matching `/metrics` counts.
 
+## 6a. GPU result (r81, [report](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §2–4)
+
+- **Step 1, reproduction: not reproduced.** Seven boots on the production side (production image with production
+  env, `DS4_MOE_HEADROOM_MIB=256`, r80's `DS4_PREFILL_TIMING=1`, that plus headroom 0, the r80 image itself, and an
+  external VRAM hog leaving 202 MiB on both GPUs before the second needle): 52 cold 100k needle prompts, all HTTP 200.
+  The lowest free VRAM before a prompt was 270–350 MiB (r80's failure: 204 MiB).
+- **Step 2, candidate:** the same flows (production env, headroom 256, hog): every needle 200, every (seed, depth)
+  hash identical to production's (seed 3901 = r68c), `scratch_recovery_failures` 0, `request_errors.out_of_memory` 0.
+  23 / 194 / 6 recoveries were counted, all on the paths that already retried (kernel scratch, peer / TP staging,
+  pooled scratch); **no `scratch recovery: dense-scratch` line**, because the dense regrow never failed. The dense retry
+  is verified by the mock case and the unit tests only.
+- **Step 4, error lines:** a 400 (`max_tokens` beyond the context) and a 401 each logged one line,
+  `request error id=- phase=request class=bad_request: …` / `class=unauthorized: …`, and `/metrics request_errors`
+  counted `total 2, bad_request 1, unauthorized 1`.
+- **Step 3, unchanged phases (cold C / X / C):** prime 204.9 / 204.8 / 205.7 s, C1 18.68 / 18.66 / 18.67 ms,
+  C6 forward 39.86 / 39.79 / 39.81, 25k 742.8 / 746.1 / 744.6, fills within 0.97–1.01, all hashes identical, Xid
+  unchanged. The slice-sized halves reservation, group-range preflight and peer-index retry show no measurable effect.
+
 ## 7. Doubts and open points
 
-- The physical failure is not reproduced on a GPU here (CPU-only task). The mock covers the native protocol; the Rust
-  decision is unit-tested with closures.
+- The physical failure was not reproduced on a GPU (r81, 7 boots, section 6a). The mock covers the native protocol; the
+  Rust decision is unit-tested with closures.
 - The context-parallel index (`DS4_CP_INDEX`, off in production) still falls back to the owner-only path on OOM, with no
   retry and no request error. Adding a retry needs the expert cache inside `Native::begin`.
 - The peer index retry changes behaviour under pressure. Previously an OOM there silently used the owner-only index;

@@ -1,0 +1,2 @@
+{"kind": "mixed_short", "seed": 720001, "delay": 4.0, "short": {"start_s": 4.02, "ttft_s": 0.68, "done_s": 10.38, "prompt_tokens": 4793}, "long": {"start_s": 0.02, "ttft_s": 16.4, "done_s": 16.55, "prompt_tokens": 195743}}
+{"kind": "mixed_short", "seed": 720011, "delay": 4.0, "short": {"start_s": 4.02, "ttft_s": 1.37, "done_s": 12.04, "prompt_tokens": 4783}, "long": {"start_s": 0.02, "ttft_s": 16.17, "done_s": 16.3, "prompt_tokens": 195805}}

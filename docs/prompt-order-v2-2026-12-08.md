@@ -1,7 +1,8 @@
 # Prompt order v2: short-prompt bypass with a burst bound, and pending prefix pins (2026-12-08)
 
 Branch `experiment/prompt-order-v2` (from `main` 79580a7, which has r80's `DS4_PROMPT_ORDER=rr|arrival|arrival:N` and
-`DS4_HEAD_PARALLEL_MIXED`). **CPU work only: built, unit-tested and simulated, not run on a GPU.** Follows the r80
+`DS4_HEAD_PARALLEL_MIXED`). Built, unit-tested and simulated on the CPU; **measured on the GPUs in r81 and not
+promoted** (section 7a). Follows the r80
 verdict on arrival order ([r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §5.2,
 [v1 design](prompt-arrival-order-2026-12-08.md)): mean first token −40 % on the six-client prime, but (a) a short
 request behind a cold 196k prompt waited 12.6 s instead of 2.5 s, and (b) the early finishers' 404k checkpoints aged
@@ -239,7 +240,7 @@ Not touched: `native/dense.cu`, `src/moe.rs`, `src/api.rs` (the `/metrics` block
 - `python3 -m unittest discover -s tests`: 99 OK (7 new in `test_prompt_order_sim.py`).
 - `gen_override.py`: 161 production, 115 experimental.
 
-## 7. A/B plan (GPU, not run)
+## 7. A/B plan (GPU; run in r81, results in 7a)
 
 Image: build this branch (`cargo build --release --locked --features recipe-prefill,flashinfer-prefill`, then
 `docker build`, e.g. `ds4-flash-rs:prompt-order-v2-<sha>`). Drivers: copy r80's `arm.sh` / `arm8.sh` / `session*.sh` /
@@ -277,6 +278,27 @@ Gates (X against the mean of C1 / C2):
   another branch is fixing it): an `HTTP 500 ... out of memory` on the needle is not a gate failure of this lever if
   the control hits it too.
 - **No Xid**, no core / fatal / hang.
+
+## 7a. GPU result (r81, [report](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §5)
+
+Arms as planned (C = `rr`, X = `arrival:short=16384`, pins default on), plus XNP (pins off) and a new agents probe
+(`r81-20261208/agents_probe.py`: five agents' growing histories, 1.6k–9k new tokens and 64 output tokens per turn,
+one cold ~401k prompt after 20 s).
+
+- Prime 206.4 s vs 204.5 / 205.2 (+0.7 %), mean first token 120.1 vs 203.9 s (−41 %), hashes identical everywhere
+  (prime, C6, C1, 25k, 100k needle), poison boot clean (52 mixed chunks, 75,176 checks).
+- Starvation probe: short TTFT 0.66 / 0.82 and 0.68 / 1.37 s vs rr 2.43–3.24 s; `short_first` 4.
+- Agents probe: median short TTFT 2.7–4.4 vs 6.2–8.4 s, turn latency −31 %, cold prompt 43.5–46.4 vs 56.5–60.6 s;
+  **max 29.2 / 36.8 s vs rr ≤ 10.1 s** (seed 730011, both X boots): a turn of 31,080 tokens restored only 12,288
+  (its previous 22,753-token turn's final checkpoint is not in its restore list), so 18.8k tokens remained, above
+  `T`, and it waited behind the cold prompt under the arrival rule. Real agent turns restore the previous
+  `last_compute`, leaving up to 12,287 + the new tokens, so this class is common at `T = 16384`.
+- **First C6 wave after the prime −19 %** (417.4 vs 512.6 / 510.7 tok/s): 6 of 12 restores from disk (rr 1); pins 57
+  made, 0 consumed, 12 capped. Without pins (XNP) 4 from disk and 462.8 (r80's −9 %): the `last_compute` pins occupy RAM
+  the identical re-sends' final checkpoints need. Wave 2, C1, 25k flat.
+- Not promoted (decode phase and tail regressions). Next: a threshold that covers a restored agent turn (e.g.
+  `short=32768`, or remaining measured against the previous turn) and a pin policy that does not displace final
+  checkpoints (or pins off), measured with the same bracket, agents seed 730011 as the tail gate.
 
 ## 8. REVIEW-CHECKLIST
 

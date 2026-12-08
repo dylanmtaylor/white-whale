@@ -1,0 +1,44 @@
+{"kind": "short", "agent": 3, "turn": 0, "start_s": 0.01, "ttft_s": 3.025, "done_s": 4.54, "prompt_tokens": 6355, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 2, "turn": 0, "start_s": 0.0, "ttft_s": 3.026, "done_s": 4.62, "prompt_tokens": 6354, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 4, "turn": 0, "start_s": 0.01, "ttft_s": 3.208, "done_s": 4.83, "prompt_tokens": 6352, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 0, "turn": 0, "start_s": 0.0, "ttft_s": 3.214, "done_s": 5.35, "prompt_tokens": 6341, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 1, "turn": 0, "start_s": 0.0, "ttft_s": 3.212, "done_s": 5.37, "prompt_tokens": 6384, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 0, "turn": 1, "start_s": 7.35, "ttft_s": 5.427, "done_s": 14.15, "prompt_tokens": 10522, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 3, "turn": 1, "start_s": 6.54, "ttft_s": 2.924, "done_s": 14.24, "prompt_tokens": 8236, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 2, "turn": 1, "start_s": 6.62, "ttft_s": 5.788, "done_s": 14.46, "prompt_tokens": 12280, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 4, "turn": 1, "start_s": 6.84, "ttft_s": 5.942, "done_s": 14.52, "prompt_tokens": 12466, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 1, "turn": 1, "start_s": 7.37, "ttft_s": 5.492, "done_s": 14.58, "prompt_tokens": 13339, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "long", "start_s": 20.05, "ttft_s": 50.61, "done_s": 70.91, "prompt_tokens": 400870, "error": null}
+{"kind": "short", "agent": 1, "turn": 2, "start_s": 16.58, "ttft_s": 4.778, "done_s": 71.19, "prompt_tokens": 16123, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 4, "turn": 2, "start_s": 16.52, "ttft_s": 4.842, "done_s": 71.26, "prompt_tokens": 14541, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 0, "turn": 2, "start_s": 16.15, "ttft_s": 5.211, "done_s": 71.42, "prompt_tokens": 17950, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 3, "turn": 2, "start_s": 16.24, "ttft_s": 6.649, "done_s": 71.42, "prompt_tokens": 15050, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 2, "turn": 2, "start_s": 16.46, "ttft_s": 6.431, "done_s": 71.63, "prompt_tokens": 17512, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 3, "turn": 3, "start_s": 73.42, "ttft_s": 3.875, "done_s": 79.1, "prompt_tokens": 17562, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 0, "turn": 3, "start_s": 73.42, "ttft_s": 3.961, "done_s": 79.22, "prompt_tokens": 25304, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 2, "turn": 3, "start_s": 73.63, "ttft_s": 3.666, "done_s": 79.33, "prompt_tokens": 24584, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 4, "turn": 3, "start_s": 73.26, "ttft_s": 4.038, "done_s": 79.36, "prompt_tokens": 18094, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 1, "turn": 3, "start_s": 73.19, "ttft_s": 3.685, "done_s": 79.66, "prompt_tokens": 18254, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "agents_summary", "seed": 730001, "long_ttft_s": 50.61, "long_tokens": 400870, "during": {"n": 0, "mean": null, "p50": null, "max": null}, "before": {"n": 5, "mean": 5.115, "p50": 5.492, "max": 5.942}, "turns": 20, "errors": 0}
+{"kind": "short", "agent": 4, "turn": 0, "start_s": 0.01, "ttft_s": 3.092, "done_s": 4.38, "prompt_tokens": 6374, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 3, "turn": 0, "start_s": 0.01, "ttft_s": 3.093, "done_s": 4.48, "prompt_tokens": 6355, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 2, "turn": 0, "start_s": 0.0, "ttft_s": 3.095, "done_s": 4.68, "prompt_tokens": 6353, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 1, "turn": 0, "start_s": 0.0, "ttft_s": 2.852, "done_s": 4.76, "prompt_tokens": 6377, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 0, "turn": 0, "start_s": 0.0, "ttft_s": 3.097, "done_s": 4.84, "prompt_tokens": 6362, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 4, "turn": 1, "start_s": 6.38, "ttft_s": 4.934, "done_s": 14.24, "prompt_tokens": 9513, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 3, "turn": 1, "start_s": 6.48, "ttft_s": 6.141, "done_s": 14.41, "prompt_tokens": 14872, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 1, "turn": 1, "start_s": 6.76, "ttft_s": 5.622, "done_s": 14.44, "prompt_tokens": 12045, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 2, "turn": 1, "start_s": 6.69, "ttft_s": 5.934, "done_s": 14.63, "prompt_tokens": 13613, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "short", "agent": 0, "turn": 1, "start_s": 6.84, "ttft_s": 5.778, "done_s": 14.65, "prompt_tokens": 15082, "cached": null, "during": false, "before": true, "error": null}
+{"kind": "long", "start_s": 20.05, "ttft_s": 50.46, "done_s": 70.74, "prompt_tokens": 401051, "error": null}
+{"kind": "short", "agent": 0, "turn": 2, "start_s": 16.65, "ttft_s": 5.929, "done_s": 71.26, "prompt_tokens": 22043, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 4, "turn": 2, "start_s": 16.24, "ttft_s": 6.336, "done_s": 71.36, "prompt_tokens": 14391, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 1, "turn": 2, "start_s": 16.44, "ttft_s": 7.658, "done_s": 71.43, "prompt_tokens": 18713, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 2, "turn": 2, "start_s": 16.63, "ttft_s": 5.952, "done_s": 71.48, "prompt_tokens": 15612, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 3, "turn": 2, "start_s": 16.41, "ttft_s": 6.167, "done_s": 71.58, "prompt_tokens": 22753, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 3, "turn": 3, "start_s": 73.58, "ttft_s": 5.776, "done_s": 80.78, "prompt_tokens": 31080, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 4, "turn": 3, "start_s": 73.36, "ttft_s": 5.843, "done_s": 80.96, "prompt_tokens": 20130, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 2, "turn": 3, "start_s": 73.49, "ttft_s": 5.723, "done_s": 81.17, "prompt_tokens": 21187, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 1, "turn": 3, "start_s": 73.43, "ttft_s": 5.926, "done_s": 81.26, "prompt_tokens": 27461, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "short", "agent": 0, "turn": 3, "start_s": 73.26, "ttft_s": 5.946, "done_s": 81.36, "prompt_tokens": 27835, "cached": null, "during": false, "before": false, "error": null}
+{"kind": "agents_summary", "seed": 730011, "long_ttft_s": 50.46, "long_tokens": 401051, "during": {"n": 0, "mean": null, "p50": null, "max": null}, "before": {"n": 5, "mean": 5.682, "p50": 5.778, "max": 6.141}, "turns": 20, "errors": 0}
