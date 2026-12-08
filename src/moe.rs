@@ -1139,9 +1139,6 @@ impl MoeCache {
             }
         })
     }
-    pub(crate) fn recover_plain(&mut self, device: i32, bytes: usize, resource: &'static str) -> Result<()> {
-        self.device(device)?.recover_allocation(resource, bytes, u64::MAX)
-    }
     pub(crate) fn recover_transient_allocation(
         &mut self, device: i32, bytes: usize, resource: &'static str, pooled: bool, retry_failed: bool,
     ) -> Result<bool> {
@@ -1169,10 +1166,27 @@ impl MoeCache {
         self.reserve_storage(device, bytes, false, Some(target))
     }
 
+    /// A plain scratch growth's cudaMalloc was refused (src/scratch_recovery.rs):
+    /// run the allocation pressure pass until `target` bytes are physically
+    /// free on `device` (idle pools first, then LFU expert slots, each freed
+    /// behind its slot-lifetime fence; pinned and peer-protected slots stay).
+    /// The pass invalidates the meminfo estimate. Returns the slots evicted.
+    pub(crate) fn recover_scratch(&mut self, device: i32, target: usize, resource: &'static str) -> Result<usize> {
+        let cache = self.device(device)?;
+        let before = cache.slots.len();
+        cache.release_pressure(resource, target, Pressure::Plain { reclaim: target }, u64::MAX)?;
+        Ok(before.saturating_sub(cache.slots.len()))
+    }
+
     pub(crate) fn recover_plain_scratch(&mut self, device: i32, target: usize) -> Result<()> {
         self.device(device)?
             .release_pressure("pooled-scratch", target, Pressure::Plain { reclaim: 0 }, u64::MAX)
             .map(|_| ())
+    }
+
+    /// Resident (and promoting) expert slots on `device` (recovery accounting).
+    pub(crate) fn resident_slots(&self, device: i32) -> usize {
+        self.devices.get(&device).map_or(0, |c| c.slots.len() + c.promoting.len())
     }
 
     pub(crate) fn scratch_expert_usage(&self, device: i32) -> (usize, usize, usize, usize) {
@@ -1883,9 +1897,17 @@ impl DeviceCache {
         group_start: u64,
         allocate: impl FnMut() -> i32,
     ) -> Result<()> {
-        retry_allocation(allocate, || {
-            self.recover_allocation(resource, bytes, group_start)
-        }).with_context(|| format!("allocating {resource} on device {} ({bytes} bytes)", self.device))
+        let mut evicted = None;
+        let result = retry_allocation(allocate, || {
+            let before = self.slots.len();
+            let recovered = self.recover_allocation(resource, bytes, group_start);
+            evicted = Some(before.saturating_sub(self.slots.len()));
+            recovered
+        });
+        if let Some(n) = evicted {
+            crate::scratch_recovery::note(resource, self.device, bytes, n, result.is_ok());
+        }
+        result.with_context(|| format!("allocating {resource} on device {} ({bytes} bytes)", self.device))
     }
 
     fn take_slot_after_oom(
@@ -6979,8 +7001,16 @@ impl DeviceCache {
             return cuda(code);
         }
         let _ = cuda(code);
-        self.recover_allocation(resource, bytes, self.clock)?;
-        cuda(prepare(&mut bytes))
+        let before = self.slots.len();
+        let recovered = self.recover_allocation(resource, bytes, self.clock);
+        let evicted = before.saturating_sub(self.slots.len());
+        if let Err(e) = recovered {
+            crate::scratch_recovery::note(resource, self.device, bytes, evicted, false);
+            return Err(e);
+        }
+        let result = cuda(prepare(&mut bytes));
+        crate::scratch_recovery::note(resource, self.device, bytes, evicted, result.is_ok());
+        result
     }
 
     fn prepare_peer(

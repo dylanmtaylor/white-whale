@@ -213,6 +213,37 @@ DS4_DRAFTER=released docker compose --env-file ../models/.env -f compose.yml -f 
 
 For a target-only control, set both `DS4_DRAFTER=none` and `DS4_PROMPT_LOOKUP=0`. Standalone commands also accept `--drafter code|released|none` and `--spec-k N`. Compose sets the numerical and hardware switches used in the benchmarks. [Deployment configuration](../compose.yml)
 
+### Allocation recovery
+
+Every plain (cudaMalloc) scratch growth on the prompt path gets one evict-and-retry when the cudaMalloc is refused,
+on by default (2026-12-08; [design, inventory, GPU plan](prefill-scratch-recovery-2026-12-08.md)). The recovery is
+the expert cache's allocation pressure pass, the same one the MoE allocations use. It reclaims idle pools first, then
+LFU expert slots, each freed behind its slot-lifetime fence; pinned and peer-protected slots stay; the meminfo estimate
+is invalidated. The pass runs until the bytes still missing plus `DS4_SCRATCH_RECOVERY_MARGIN_MIB` are physically free,
+then the growth runs once more.
+
+The growths that retry:
+
+- dense context scratch (cuBLASLt prompt workspace, BF16 input, split-K partials), grown by `ds_dense_prepare` before
+  the projection: single-device, head-parallel group ranges, TP `project` / `project_split` / `project_halves` (at
+  slice size);
+- TP staging;
+- attention buffers (`GpuBuffer::prepare`);
+- the TP2 prompt index peer stage / mirror;
+- the MoE peer link, prompt descriptors, kernel / cold scratch, shard builder and slot table;
+- pooled transient scratch;
+- the split-argmax state.
+
+The context-parallel index (off) still falls back instead.
+
+Each recovery logs `scratch recovery: <buffer> device=… needed X MiB, evicted N slots` (or `scratch recovery failed:
+…`). `/metrics` counts them as `scratch_recoveries` and `scratch_recovery_failures`. Outputs are unchanged, because only
+allocation placement moves.
+
+Every request that ends in an error response also logs one server-side line where the error is produced:
+`request error id=… phase=request|queue|admit|resume|prefill|decode class=…: <text>`. `/metrics` counts them under
+`request_errors`, by class (`out_of_memory`, `internal`, `bad_request`, `overloaded`, `unauthorized`).
+
 ## Runtime-switchable flags
 
 `GET /admin/flags`, `POST /admin/flags` (`{"set": {"DS4_X": "1", "DS4_Y": ""}}`, `""` = unset) and `POST /admin/flags/reset` change 26 dispatch-only flags on a running server, for A/B brackets on one warm boot. They use the same API key as `/metrics`. A change is validated as a whole: 400 means nothing was applied. It is adopted between two engine calls on the inference thread, never inside a step or prompt chunk. The POST returns after adoption with `{"applied": ..., "generation": n, "quiesced": true}`; an idle engine adopts at once. Every adoption increments `generation`, which `/metrics` reports as `runtime_flags_generation` next to a `runtime_flags` block identical to the GET.

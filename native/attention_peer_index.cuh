@@ -26,6 +26,9 @@ struct PeerIndexCache {
     size_t stage_capacity=0, query_offset=0, weights_offset=0;
     IndexMirror *current=nullptr;
     bool active=false;
+    // The last ds4_index_peer_begin returned "unavailable" because a stage or
+    // mirror cudaMalloc was refused (the caller may evict and begin again).
+    bool malloc_oom=false;
 
     size_t bytes() const {
         size_t n=stage_capacity;
@@ -113,9 +116,14 @@ extern "C" int ds4_index_peer_finish(PeerIndexCache *p) {
     return rc;
 }
 
+// 1 when the last ds4_index_peer_begin was refused a cudaMalloc (its stage
+// or the selected mirror is then empty, nothing was submitted).
+extern "C" int ds4_index_peer_malloc_oom(const PeerIndexCache *p) { return p && p->malloc_oom; }
+
 extern "C" int ds4_index_peer_begin(PeerIndexCache *p,uint64_t id,const void *owner_keys,
         size_t keys,size_t work,int rows) {
     IndexOwnerGuard guard{p->owner};
+    p->malloc_oom=false;
     if (p->active) return int(cudaErrorInvalidValue);
     TRY(cudaSetDevice(p->peer));
     size_t stage=peer_stage_bytes(work,rows), mirror=peer_index_round(keys);
@@ -137,13 +145,17 @@ extern "C" int ds4_index_peer_begin(PeerIndexCache *p,uint64_t id,const void *ow
     if (stage>p->stage_capacity) {
         if (p->stage) { TRY(cudaFree(p->stage)); p->stage=nullptr; p->stage_capacity=0; }
         auto rc=cudaMalloc(&p->stage,stage);
-        if (rc!=cudaSuccess) return optional_peer_status(rc);
+        if (rc!=cudaSuccess) { p->stage=nullptr; p->malloc_oom=rc==cudaErrorMemoryAllocation; return optional_peer_status(rc); }
         p->stage_capacity=stage;
     }
     if (mirror>selected->capacity) {
         int rc=discard_mirror(*selected); if(rc) return rc;
         auto status=cudaMalloc(&selected->data,mirror);
-        if (status!=cudaSuccess) return optional_peer_status(status);
+        if (status!=cudaSuccess) {
+            selected->data=nullptr;
+            p->malloc_oom=status==cudaErrorMemoryAllocation;
+            return optional_peer_status(status);
+        }
         selected->capacity=mirror; selected->identity=id;
     }
     if (selected->valid>keys) selected->valid=0;
