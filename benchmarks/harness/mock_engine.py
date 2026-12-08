@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import warm_bracket as wb  # noqa: E402
@@ -47,7 +48,7 @@ class State:
         self.flags = dict(BOOT)
         self.gen = 0
         self.conflict = a.conflict_once
-        self.m = dict(requests_started=0, prefix_reused_tokens=0, batch_steps=0, multi_decode_steps=0,
+        self.m: dict[str, Any] = dict(requests_started=0, prefix_reused_tokens=0, batch_steps=0, multi_decode_steps=0,
                       multi_sequence_steps=0, six_target_passes=0, logical_active=0, active=0, prefilling=0,
                       decoding=0, processed_tokens=0, spec_k=7, spec_k_solo=9, spec_k_solo_steps=0,
                       spec_k_multi_steps=0, hop_fusion_enabled=1, hop_fusion_tp_fused=0, hop_fusion_collect_fused=0,
@@ -55,8 +56,8 @@ class State:
         self.arena = dict(enabled=False, decode_expert_fills=0)
         self.arena2 = dict(enabled=True, arena_v2_bytes=268435456, arena_v2_high_water=263870976, arena_v2_hits=0,
                            arena_v2_grows=6, arena_v2_fallbacks=0, arena_v2_survivors=0)
-        self.acc = dict(steps=0, sessions=0.0, rows=0.0, width=0.0, draft=0.0, fwd=0.0, fin=0.0)
-        self.cum = dict(steps=0, forward_ms_sum=0.0, draft_ms_sum=0.0, finish_ms_sum=0.0, sessions_sum=0.0,
+        self.acc: dict[str, float] = dict(steps=0, sessions=0.0, rows=0.0, width=0.0, draft=0.0, fwd=0.0, fin=0.0)
+        self.cum: dict[str, float] = dict(steps=0, forward_ms_sum=0.0, draft_ms_sum=0.0, finish_ms_sum=0.0, sessions_sum=0.0,
                         rows_sum=0.0, draft_tokens_sum=0.0)
         self.log = open(a.log, "a", buffering=1)
         self.log.write(f"{now_ts()} serving on 127.0.0.1:{a.port} (mock)\n")
@@ -95,7 +96,7 @@ class State:
                 self.flags[k] = v
         self.gen += 1
         if self.a.reset_step_timing:
-            self.acc = {k: 0 for k in self.acc}
+            self.acc = dict.fromkeys(self.acc, 0.0)
         return 200, {"applied": s, "generation": self.gen, "quiesced": True}
 
     def reset(self):
@@ -103,7 +104,7 @@ class State:
         self.flags = dict(BOOT)
         self.gen += 1
         if self.a.reset_step_timing:
-            self.acc = {k: 0 for k in self.acc}
+            self.acc = dict.fromkeys(self.acc, 0.0)
         return {"applied": applied, "generation": self.gen, "quiesced": True}
 
     def steps(self, n, sessions, fwd):
@@ -133,7 +134,7 @@ class State:
                                f"base_rows={a['rows'] / 256:.1f} draft_width={a['width'] / 256:.1f} "
                                f"draft_ms={a['draft'] / 256:.2f} forward_ms={a['fwd'] / 256:.2f} "
                                f"finish_ms={a['fin'] / 256:.2f}\n")
-                self.acc = {k: 0 for k in a}
+                self.acc = dict.fromkeys(a, 0.0)
 
     def run(self, body):
         step = body["step"]
@@ -198,7 +199,7 @@ class State:
 
 def handler(state, key):
     class H(BaseHTTPRequestHandler):
-        def log_message(self, *a):
+        def log_message(self, format: str, *args: Any) -> None:
             pass
 
         def send(self, code, obj):
@@ -266,7 +267,7 @@ def main():
     ap.add_argument("--step-timing-metrics", action="store_true")
     ap.add_argument("--reset-step-timing", action="store_true", help="reset the 256-step window on every flag change")
     a = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), None)
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), BaseHTTPRequestHandler)   # handler set once the port is known
     a.port = srv.server_address[1]
     srv.RequestHandlerClass = handler(State(a), a.key)
     if a.port_file:

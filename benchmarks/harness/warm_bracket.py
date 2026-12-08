@@ -36,6 +36,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean, median
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -126,7 +127,7 @@ def parse_arm(spec):
     return dict(name=name, control=False, gate=gate, set=flags)
 
 
-def parse_plan(specs, phases="c6,c1,25k"):
+def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
     arms, n = [], 0
     for s in specs:
         for part in (s.split() if " " in s.strip() else [s]):
@@ -200,7 +201,7 @@ class Engine:
     def __init__(self, base, key, timeout=30):
         self.base, self.key, self.timeout = base.rstrip("/"), key, timeout
 
-    def req(self, method, path, body=None):
+    def req(self, method, path, body=None) -> tuple[int, dict[str, Any]]:
         data = None if body is None else json.dumps(body).encode()
         r = urllib.request.Request(self.base + path, data=data, method=method,
                                    headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
@@ -215,13 +216,13 @@ class Engine:
             except ValueError:
                 return e.code, {"error": raw[:500]}
 
-    def metrics(self):
+    def metrics(self) -> dict[str, Any]:
         st, m = self.req("GET", "/metrics")
         if st != 200:
             raise ArmError(f"/metrics returned {st}: {m}")
         return m
 
-    def flags(self):
+    def flags(self) -> dict[str, Any]:
         st, f = self.req("GET", "/admin/flags")
         if st != 200 or "flags" not in f:
             raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint)")
@@ -243,7 +244,7 @@ def drain(engine, timeout=180, poll=0.5, need=2):
     raise ArmError(f"engine did not drain within {timeout} s")
 
 
-def post_flags(engine, path, body, retries=6, drain_fn=None):
+def post_flags(engine, path, body, retries=6, drain_fn=None) -> dict[str, Any]:
     """POST with 409 handling (drain, retry). 400 = rejected, nothing applied."""
     for attempt in range(retries):
         st, r = engine.req("POST", path, body)
@@ -262,7 +263,7 @@ def post_flags(engine, path, body, retries=6, drain_fn=None):
     raise ArmError(f"POST {path}: still 409 after {retries} drains")
 
 
-def apply_arm(engine, arm, boot_flags, drain_fn=None, settle_s=30):
+def apply_arm(engine, arm, boot_flags, drain_fn=None, settle_s=30) -> dict[str, Any]:
     """Reset to boot values, apply the arm's set, verify the effective values. Returns the record."""
     t = time.time()
     rr = post_flags(engine, "/admin/flags/reset", {}, drain_fn=drain_fn)
@@ -402,7 +403,7 @@ def coding_hashes(records, clients):
 
 def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
     """Per-phase numbers for one arm. delta = metrics_delta over the phase window."""
-    out = dict(phase=phase, seconds=round(t1 - t0, 1), batch_steps=delta.get("batch_steps"),
+    out: dict[str, Any] = dict(phase=phase, seconds=round(t1 - t0, 1), batch_steps=delta.get("batch_steps"),
                fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
@@ -491,7 +492,7 @@ def bracket(arms):
         if a["control"]:
             continue
         p, n = neighbours(warm, a["name"])
-        v = dict(prev=p, next=n, metrics={})
+        v: dict[str, Any] = dict(prev=p, next=n, metrics={})
         if not a.get("ok", False):
             v["verdict"] = "invalid"
             out[a["name"]] = v
@@ -746,7 +747,7 @@ class Session:
         drain(self.engine)
         before = self.engine.metrics()
         (self.out / f"{prefix}metrics-before.json").write_text(json.dumps(before))
-        rec = dict(name=arm["name"], control=arm["control"], set=arm["set"], generation=gen,
+        rec: dict[str, Any] = dict(name=arm["name"], control=arm["control"], set=arm["set"], generation=gen,
                    effective_changed={k: v for k, v in ap["effective"].items() if boot_flags.get(k) != v},
                    start=datetime.fromtimestamp(t_arm).astimezone().isoformat(timespec="seconds"),
                    xid_before=xid0, phases={}, faults=[])
@@ -916,7 +917,7 @@ def report(out, gate=True, wt=None, image=None):
             lines.append(f"{f}: {(out / f).read_text().strip()}")
     winners = [n for n, x in v.items() if x.get("beats_both")]
     gates = [a for a in plan["arms"] if a.get("gate")]
-    summary = dict(session=meta, arms=arms, verdicts=v, control_spread=sp, winners=winners,
+    summary: dict[str, Any] = dict(session=meta, arms=arms, verdicts=v, control_spread=sp, winners=winners,
                    gate_arms=[a["name"] for a in gates])
     script, gl = None, []
     if gate and (winners or gates):

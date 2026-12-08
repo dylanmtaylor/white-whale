@@ -10,7 +10,7 @@ import tempfile
 import threading
 import types
 import unittest
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -253,7 +253,7 @@ class MockEngine:
         ns = types.SimpleNamespace(port=0, log=str(Path(d) / "engine.log"), prefix_dir=str(Path(d) / "prefix"),
                                    conflict_once=False, step_timing_metrics=False, reset_step_timing=False)
         vars(ns).update(opts)
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
         ns.port = self.srv.server_address[1]
         self.srv.RequestHandlerClass = mock_engine.handler(mock_engine.State(ns), KEY)
         self.base, self.log = f"http://127.0.0.1:{ns.port}", ns.log
