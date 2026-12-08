@@ -161,6 +161,10 @@ def parse_plan(specs, phases="c6,c1,25k"):
         for k in a["set"]:
             if k in SESSION_WIDE:
                 warnings.append(f"{a['name']}: {k} is session-wide (boot env); flipping it mid-session skews the windows")
+    for a in arms:
+        if a["gate"] and any(v == "" for v in a["set"].values()):
+            warnings.append(f"{a['name']}: the cold gate cannot unset a flag (override.yml uses ${{VAR:-default}}, so an"
+                            " empty value boots the production value); the arm is left out of gate_cmds.sh")
     if warm and not warm[0]["control"]:
         warnings.append("the first warm arm is not a control: it also absorbs any first-arm-after-prime effect")
     return dict(arms=arms, phases=ph, warnings=warnings)
@@ -877,6 +881,13 @@ def report(out, gate=True, wt=None, image=None):
     plan = json.loads((out / "plan.json").read_text()) if (out / "plan.json").exists() else {"arms": []}
     arms = jsonl(out / "arms.jsonl")
     v = bracket(arms)
+    sp = control_spread(arms)
+    for x in v.values():
+        # a win smaller than the controls' own spread is not distinguishable from noise: flagged, still listed
+        if x.get("beats_both"):
+            x["beats_outside_spread"] = any(
+                m and m["beats_both"] and (k not in sp or abs(m["delta_pct"] or 0) > sp[k]["spread_pct"])
+                for k, m in x["metrics"].items())
     lines = [f"warm bracket {out.name}: image {meta.get('image')} prime {meta.get('prime')} "
              f"({(meta.get('prime_result') or {}).get('total_s')} s, restored={(meta.get('prime_result') or {}).get('restored')})"
              f" boot {meta.get('boot_s')} s",
@@ -886,6 +897,8 @@ def report(out, gate=True, wt=None, image=None):
         m = a["metrics"]
         vv = v.get(a["name"], {})
         verdict = "control" if a["control"] else vv.get("verdict", "")
+        if vv.get("beats_outside_spread") is False:
+            verdict += " (within control spread)"
         if not a["control"] and vv.get("metrics"):
             verdict += "  [" + " ".join(f"{k}:{x['delta_pct']:+.1f}%" for k, x in vv["metrics"].items() if x) + "]"
         lines.append(f"{a['name']:<10}{fmt(a.get('generation'), 5)}{fmt(m.get('c1_step_ms'), 9)}"
@@ -896,7 +909,6 @@ def report(out, gate=True, wt=None, image=None):
     src = {a["metrics"].get("c6_forward_src") for a in arms} - {None}
     if src == {"log"}:
         lines.append("C6 forward ms from step-timing log lines (256-step windows can straddle arms): verdicts use C6 step ms")
-    sp = control_spread(arms)
     if sp:
         lines.append("control spread: " + ", ".join(f"{k} {x['spread_pct']}%" for k, x in sp.items()))
     for f in ("FAULT", "ARM-ERROR", "CRASH"):
@@ -906,10 +918,17 @@ def report(out, gate=True, wt=None, image=None):
     gates = [a for a in plan["arms"] if a.get("gate")]
     summary = dict(session=meta, arms=arms, verdicts=v, control_spread=sp, winners=winners,
                    gate_arms=[a["name"] for a in gates])
-    script = None
+    script, gl = None, []
     if gate and (winners or gates):
         sets = {a["name"]: a["set"] for a in plan["arms"]}
         gl = [(f"G{a['name']}", a["set"]) for a in gates] + [(f"G{n}", sets[n]) for n in winners]
+        # arm.sh exports VAR= and override.yml reads ${VAR:-default}: an empty value would boot the production value
+        unsettable = [n for n, st in gl if any(x == "" for x in st.values())]
+        if unsettable:
+            lines.append(f"not in the cold gate (they unset a flag, which arm.sh/override.yml cannot express): "
+                         f"{', '.join(unsettable)}; run them by hand with an explicit off value")
+        gl = [(n, st) for n, st in gl if n not in unsettable]
+    if gate and gl:
         script = out / "gate_cmds.sh"
         script.write_text(gate_script(out, gl, image or meta.get("image") or "<DS4_IMAGE>", wt or str(REPO)))
         script.chmod(0o755)

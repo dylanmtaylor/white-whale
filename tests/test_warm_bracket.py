@@ -184,6 +184,27 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(v["X"]["metrics"]["c6_ms"]["arm"], 51.0)
         self.assertEqual(v["X"]["verdict"], "worse than both")
 
+    def test_gate_unset_arms_are_left_out_and_small_wins_flagged(self):
+        p = wb.parse_plan(["C", "X:DS4_A=0", "C", "GATE:G:DS4_B="])
+        self.assertTrue(any("cannot unset" in w for w in p["warnings"]))
+
+        def arm(name, control, c1):
+            m = dict(c1_step_ms=c1, c6_forward_ms=None, c6_step_ms=None, k25_tok_s=None, clean_forward=False)
+            return dict(name=name, control=control, ok=True, hashes_ok=True, metrics=m, generation=1)
+        with tempfile.TemporaryDirectory() as d:
+            o = Path(d)
+            (o / "plan.json").write_text(json.dumps(p))
+            (o / "arms.jsonl").write_text("".join(json.dumps(a) + "\n" for a in
+                                                  (arm("C1", True, 20.0), arm("X", False, 19.9), arm("C2", True, 20.4))))
+            text, summary = wb.report(o, wt=str(wb.REPO), image="img:test")
+            self.assertEqual(summary["winners"], ["X"])
+            self.assertFalse(summary["verdicts"]["X"]["beats_outside_spread"])   # -1.5 % vs a 2 % control spread
+            self.assertIn("(within control spread)", text)
+            self.assertIn("not in the cold gate", text)
+            gs = (o / "gate_cmds.sh").read_text()
+            self.assertIn("GX:gate,", gs)
+            self.assertNotIn("GG:gate,", gs)
+
     def test_control_spread(self):
         sp = wb.control_spread([arm("C1", True, 20.0), arm("X", False, 1.0), arm("C2", True, 21.0)])
         self.assertEqual(sp["c1_step_ms"]["spread_pct"], 4.88)
