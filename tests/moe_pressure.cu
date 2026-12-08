@@ -1086,6 +1086,8 @@ static void dense_workspace_ordering() {
 extern "C" size_t ds_dense_need_growth(void *, int, int, int, int, int, int, int, int);
 extern "C" int ds_dense_prepare(void *, int, int, int, int, int, int, int, int, int *);
 extern "C" void ds_slot_free(int, void *);
+extern "C" void ds_dense_y_bf16_once(void *);
+extern "C" void ds_dense_y_bf16_clear(void *);
 // Prefill scratch recovery (docs/prefill-scratch-recovery-2026-12-08.md):
 // a dense scratch regrow whose cudaMalloc is refused reports `malloc_oom`,
 // leaves the failed buffer empty (its old allocation freed exactly once) and
@@ -1152,6 +1154,13 @@ static void dense_scratch_recovery() {
     static unsigned char w[rows * cols + rows * cols / 32];
     clocks[1] = std::max(clocks[1], 17);
     const int before_project = allocation;
+    // A one-shot BF16 output flag left by a caller that failed before its
+    // projection: unconsumed, it fails this (non-wide) projection; the
+    // caller's error path clears it (runtime::linear_dev_split).
+    ds_dense_y_bf16_once(ctx2);
+    assert(ds_project(ctx2, w, x, y, rows, cols, big, 1, mode, 0, 0, 1, rows) == -1);
+    ds_dense_y_bf16_once(ctx2);
+    ds_dense_y_bf16_clear(ctx2);
     assert(ds_project(ctx2, w, x, y, rows, cols, big, 1, mode, 0, 0, 1, rows) == 0);
     assert(allocation == before_project);
     // No double free: destroying both contexts frees each buffer once.

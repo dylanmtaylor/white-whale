@@ -241,6 +241,7 @@ extern "C" {
     fn ds_dense_set_workspace(ctx: *mut c_void, bytes: usize) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
+    fn ds_dense_y_bf16_clear(ctx: *mut c_void);
     fn ds_dense_release_prompt(ctx: *mut c_void, floor: usize) -> usize;
     fn ds_dense_reuse_input_once(ctx: *mut c_void);
     fn ds_dense_reuse_input_clear(ctx: *mut c_void);
@@ -3637,22 +3638,33 @@ impl Runtime {
         // decode tensor-parallel halves keep its arithmetic at every row count.
         let w = &self.matrices[&key];
         let (prefill, mx_tiles) = (!self.verification, self.dense_tiles(w.mode, batch));
-        self.parallel
-            .as_mut()
-            .context("missing parallel projection")?
-            .project_split(
+        let (home_ctx, peer_ctx) = (self.contexts[&self.device], self.contexts[&peer_device]);
+        let result = match self.parallel.as_mut() {
+            Some(parallel) => parallel.project_split(
                 &mut self.moe_cache,
                 w,
-                self.contexts[&self.device],
-                self.contexts[&peer_device],
+                home_ctx,
+                peer_ctx,
                 x.as_ptr(),
                 home.as_mut_ptr(),
                 peer.as_mut_ptr(),
                 batch,
                 prefill,
                 mx_tiles,
-            )
-            .with_context(|| format!("split project {name}"))?;
+            ),
+            None => Err(anyhow::anyhow!("missing parallel projection")),
+        };
+        if result.is_err() && b16 {
+            // The one-shot BF16 output flags are consumed only by the
+            // projections themselves; a failure before them (staging growth,
+            // an unrecovered dense scratch prepare) must not leave them set
+            // for the next request's projection on these contexts.
+            unsafe {
+                ds_dense_y_bf16_clear(home_ctx);
+                ds_dense_y_bf16_clear(peer_ctx);
+            }
+        }
+        result.with_context(|| format!("split project {name}"))?;
         Ok(Some((home, peer)))
     }
 

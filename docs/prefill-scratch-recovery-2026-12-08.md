@@ -104,6 +104,14 @@ The current tree; "retry" means one evict-and-retry after a refused cudaMalloc.
 | Split argmax state (first sampled token) | `sample.cu:181` | `runtime.rs:2948` `split_state` | reserve, then a hard error | **retry** on both GPUs |
 | Decode-only (grouped dense jobs, decode descriptors, peer output ring), boot-only (hop, upload, weights) | | | | unchanged |
 
+**One-shot flags on a failed prepare (review fix).** `linear_dev_split` (the r80 `wq_b` site) sets the one-shot
+`y_bf16` flag on both contexts *before* `project_split`. Before this branch the failure happened inside `ds_project`,
+which consumes the flag on entry; a prepare that fails after its retry now fails *before* the projection, so the flag
+would stay set and the next request's first wide prompt GEMM on that context would write BF16 into an FP32 output.
+`linear_dev_split` therefore clears it on both contexts (`ds_dense_y_bf16_clear`) whenever `project_split` fails
+(also covering the older staging-growth and peer-first failure points). `x_bf16` (group ranges) is set after the
+prepare and `reuse_input` is always cleared by `linear_dev_reuse`, so they need nothing.
+
 ## 4. Eviction rules (why the recovery is safe)
 
 `recover_scratch` is `DeviceCache::release_pressure(resource, target, Pressure::Plain { reclaim: target }, u64::MAX)`,

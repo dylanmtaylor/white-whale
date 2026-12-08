@@ -1397,6 +1397,11 @@ extern "C" int ds_gemm(Context *c, const void *w, const float *x, float *y,
 }
 
 extern "C" void ds_dense_y_bf16_once(Context *c) { if (c) c->y_bf16 = true; }
+// Drop a pending `ds_dense_y_bf16_once` that no projection consumed (the
+// caller failed before the call, e.g. a dense scratch prepare that could not
+// be recovered): a stale flag would make the next wide prompt GEMM on this
+// context write BF16 into an FP32 output.
+extern "C" void ds_dense_y_bf16_clear(Context *c) { if (c) c->y_bf16 = false; }
 extern "C" void ds_dense_x_bf16_once(Context *c) { if (c) c->x_bf16 = true; }
 
 // Print the release trace on demand (tests, future signal handlers).
