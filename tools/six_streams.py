@@ -401,9 +401,18 @@ def main():
                 row.pop("reply", None)
         six_passes = 0 if args.baseline else after["six_target_passes"] - before["six_target_passes"]
         running_together = overlap > 0 and six_passes > 0
+        # DS4_PROMPT_ORDER=arrival prefills one prompt after another: with short
+        # outputs the first streams finish before the last one starts, so the
+        # six never decode together. Only the joint-decode requirement is
+        # waived; residency is recorded (observed_six_processed_tokens) but,
+        # as under round robin, not gated. Decode rates of such a round are
+        # not six-concurrent: check six_target_passes_delta before using them.
+        prompt_order = (before.get("prompt_order") or {}).get("mode", "rr")
+        staggered = str(prompt_order).startswith("arrival")
         decode_span = max(r["last"] for r in rows) - min(r["first"] for r in rows)
         decode_rate = sum(r["output"] - 1 for r in rows) / decode_span
-        ok &= valid and (args.baseline or running_together)
+        ok &= valid and (args.baseline or running_together or staggered)
+        ttfts = [r["ttft_s"] for r in rows]
         for r in rows:
             r["first_s"] = r.pop("first")-start
             r["last_s"] = r.pop("last")-start
@@ -412,6 +421,7 @@ def main():
              "completion_model":LITELLM_MODEL if args.litellm else MODEL,
              "seconds":elapsed,"aggregate_wall_tok_s":sum(r["output"] for r in rows)/elapsed,
              "six_stream_overlap_s":overlap,"six_target_passes_delta":six_passes,
+             "prompt_order":prompt_order,"ttft_mean_s":sum(ttfts)/len(ttfts),"ttft_min_s":min(ttfts),"ttft_max_s":max(ttfts),
              "observed_six_processed_tokens":peak_observed_tokens,"aggregate_decode_tok_s":decode_rate,"all_valid":valid,"concurrent":running_together,
              "metrics_before":before,"metrics_after":after,"rows":rows}),flush=True)
     return 0 if ok else 1
