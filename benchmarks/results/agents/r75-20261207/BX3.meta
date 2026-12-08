@@ -1,0 +1,24 @@
+start 2026-12-07T11:21:05-08:00 label=BX3 kind=abx wt=/tmp/ds4-r75 image=ds4-flash-rs:tp2-r75-cand-20261207 image_id=sha256:46601efa129b88ffde2955fa7edfbfb713750decb51572a1949c420a2b11a878 revision=6acdb66e7559b94941ac15b1140588e22bce7378 noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 DS4_FAST_ATTN_V2=1
+xid_before=519
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-07T11:21:05-08:00
+serving 2026-12-07T11:22:25-08:00
+prime_wall_s=211.465323516 prime_rc=0 2026-12-07T11:25:56-08:00
+phase_prime 2026-12-07T11:25:56-08:00
+coding_rc=0 2026-12-07T11:30:01-08:00
+phase_coding 2026-12-07T11:30:02-08:00
+coding-c1_rc=0 2026-12-07T11:30:14-08:00
+phase_c1 2026-12-07T11:30:14-08:00
+c6_rc=0 2026-12-07T11:30:55-08:00
+phase_final25k 2026-12-07T11:30:55-08:00
+phase_final 2026-12-07T11:30:55-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 48491776);      1 decode arena v2: device=0 step_high_water_bytes=102120448 step_live_peak_bytes=96962816 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=47056896 step_live_peak_bytes=44709120 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=90394880 step_live_peak_bytes=88860416 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 9825536);      1 decode arena v2: device=1 step_high_water_bytes=102143488 step_live_peak_bytes=100609024 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64098816 step_live_peak_bytes=64092160 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=7 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=519
+rc=0 end 2026-12-07T11:31:04-08:00

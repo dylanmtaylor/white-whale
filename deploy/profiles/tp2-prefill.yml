@@ -1,6 +1,6 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r73-20261207}
+    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r75-20261207}
     environment:
       DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
@@ -157,6 +157,19 @@ services:
       DS4_MEMINFO_CACHE: "${DS4_MEMINFO_CACHE:-2}"
       DS4_RES_ACQUIRE_LITE: "${DS4_RES_ACQUIRE_LITE:-1}"
       DS4_UPLOAD_STREAM: "${DS4_UPLOAD_STREAM:-attn,route}"
+      # r75 (2026-12-07): seven bit-exact kernel levers + the R3-2 one-tile verification policy (identity tests, poison,
+      # hashes identical in every arm). All together (XALL): C1 404k step 22.31 -> 19.52 ms (324.6 tok/s), C6 404k
+      # forward 51.24 -> 41.29 ms (510 tok/s), 25k 587 -> 727 tok/s. Per lever: benchmarks/reports/r75-kernel-levers-20261207.md.
+      DS4_EXPAND_PREPARE_V2: "${DS4_EXPAND_PREPARE_V2:-1}"
+      DS4_STABLE_DOT_WS: "${DS4_STABLE_DOT_WS:-1}"
+      DS4_ROUTE_TOPK_V2: "${DS4_ROUTE_TOPK_V2:-1}"
+      DS4_FAST_ATTN_V2: "${DS4_FAST_ATTN_V2:-1}"
+      DS4_INDEX_SELECT_BATCH: "${DS4_INDEX_SELECT_BATCH:-1}"
+      DS4_INDEX_SELECT_RADIX: "${DS4_INDEX_SELECT_RADIX:-1}"
+      DS4_EXPERT_GRID_FIT: "${DS4_EXPERT_GRID_FIT:-1}"
+      DS4_QKV_PREP_FUSE: "${DS4_QKV_PREP_FUSE:-1}"
+      DS4_SPLIT_ARGMAX: "${DS4_SPLIT_ARGMAX:-1}"
+      DS4_VERIFY_MX_TILES_UPTO: "${DS4_VERIFY_MX_TILES_UPTO:-48}"
       DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
       DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
       DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"

@@ -1,0 +1,84 @@
+2026-12-07T10:25:57-08:00 poison session start xid=519
+2026-12-07T10:25:57-08:00 begin P1256 poison WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_DECODE_ARENA_POISON=1 DS4_EXPAND_PREPARE_V2=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 DS4_EXPERT_GRID_FIT=1 DS4_QKV_PREP_FUSE=1 check=--off --arena2
+2026-12-07T10:31:38-08:00 end P1256 rc=0  | P1256: c6 12/12; c1 2/2; arena2 enabled=True hits=683152 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=682326 poison_unchecked=0; PASS
+2026-12-07T10:31:38-08:00 begin P3 poison WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_DECODE_ARENA_POISON=1 DS4_FAST_ATTN_V2=1 check=--off --arena2
+2026-12-07T10:37:15-08:00 end P3 rc=0  | P3: c6 12/12; c1 2/2; arena2 enabled=True hits=680490 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=679664 poison_unchecked=0; PASS
+2026-12-07T10:37:15-08:00 begin P4 poison WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_DECODE_ARENA_POISON=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 check=--off --arena2
+2026-12-07T10:42:54-08:00 end P4 rc=0  | P4: c6 12/12; c1 2/2; arena2 enabled=True hits=670190 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=669364 poison_unchecked=0; PASS
+2026-12-07T10:42:54-08:00 begin P7 poison WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_DECODE_ARENA_POISON=1 DS4_SPLIT_ARGMAX=1 check=--off --arena2
+2026-12-07T10:48:33-08:00 end P7 rc=0  | P7: c6 12/12; c1 2/2; arena2 enabled=True hits=676212 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=675387 poison_unchecked=0; PASS
+2026-12-07T10:48:33-08:00 restoring production
+2026-12-07T10:48:33-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r73-20261207
+2026-12-07T10:50:38-08:00 bracket session start xid=519
+2026-12-07T10:50:38-08:00 begin BC1 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T11:00:57-08:00 end BC1 rc=0 prime_wall_s=211.768115106 | BC1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1578389 grows=6 fallbacks=101 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:00:57-08:00 begin BX1 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPAND_PREPARE_V2=1 check=--off --arena2
+2026-12-07T11:10:57-08:00 end BX1 rc=0 prime_wall_s=210.475566320 | BX1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1580168 grows=6 fallbacks=94 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:10:57-08:00 begin BX2 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 check=--off --arena2
+2026-12-07T11:21:05-08:00 end BX2 rc=0 prime_wall_s=210.658276789 | BX2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577928 grows=6 fallbacks=109 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:21:05-08:00 begin BX3 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_FAST_ATTN_V2=1 check=--off --arena2
+2026-12-07T11:31:04-08:00 end BX3 rc=0 prime_wall_s=211.465323516 | BX3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1574430 grows=6 fallbacks=119 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:31:04-08:00 begin BC2 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T11:41:15-08:00 end BC2 rc=0 prime_wall_s=210.968717624 | BC2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1575280 grows=6 fallbacks=123 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:41:15-08:00 begin BX4a abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SELECT_BATCH=1 check=--off --arena2
+2026-12-07T11:51:17-08:00 end BX4a rc=0 prime_wall_s=211.131510641 | BX4a: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1544542 grows=6 fallbacks=126 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T11:51:17-08:00 begin BX4b abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 check=--off --arena2
+2026-12-07T12:01:17-08:00 end BX4b rc=0 prime_wall_s=211.122380096 | BX4b: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1545968 grows=6 fallbacks=181 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:01:17-08:00 begin BX5 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPERT_GRID_FIT=1 check=--off --arena2
+2026-12-07T12:11:17-08:00 end BX5 rc=0 prime_wall_s=211.158892803 | BX5: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1575246 grows=6 fallbacks=118 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:11:17-08:00 begin BC3 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T12:21:36-08:00 end BC3 rc=0 prime_wall_s=219.124003516 | BC3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577683 grows=6 fallbacks=65 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:21:36-08:00 begin BX6 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_QKV_PREP_FUSE=1 check=--off --arena2
+2026-12-07T12:31:46-08:00 end BX6 rc=0 prime_wall_s=210.921091268 | BX6: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576012 grows=6 fallbacks=142 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:31:46-08:00 begin BX7 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_SPLIT_ARGMAX=1 check=--off --arena2
+2026-12-07T12:41:49-08:00 end BX7 rc=0 prime_wall_s=211.097768591 | BX7: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1561086 grows=6 fallbacks=71 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:41:49-08:00 begin BXT40 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=40 check=--off --arena2
+2026-12-07T12:51:51-08:00 end BXT40 rc=0 prime_wall_s=211.265821572 | BXT40: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577778 grows=6 fallbacks=103 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T12:51:51-08:00 begin BXT48 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-07T13:02:01-08:00 end BXT48 rc=0 prime_wall_s=210.949760973 | BXT48: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577712 grows=6 fallbacks=84 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:02:01-08:00 begin BC4 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T13:12:11-08:00 end BC4 rc=0 prime_wall_s=211.285628455 | BC4: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576884 grows=6 fallbacks=135 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:12:11-08:00 restoring production
+2026-12-07T13:12:12-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r73-20261207
+2026-12-07T13:13:44-08:00 session B start xid=519
+2026-12-07T13:13:44-08:00 begin PALL poison WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_DECODE_ARENA_POISON=1 DS4_EXPAND_PREPARE_V2=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 DS4_FAST_ATTN_V2=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 DS4_EXPERT_GRID_FIT=1 DS4_QKV_PREP_FUSE=1 DS4_SPLIT_ARGMAX=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-07T13:19:25-08:00 end PALL rc=0  | PALL: c6 12/12; c1 2/2; arena2 enabled=True hits=665631 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=664806 poison_unchecked=0; PASS
+2026-12-07T13:19:25-08:00 begin BXALL abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPAND_PREPARE_V2=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 DS4_FAST_ATTN_V2=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 DS4_EXPERT_GRID_FIT=1 DS4_QKV_PREP_FUSE=1 DS4_SPLIT_ARGMAX=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-07T13:29:14-08:00 end BXALL rc=0 prime_wall_s=210.477248639 | BXALL: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1532685 grows=6 fallbacks=119 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:29:14-08:00 begin BC5 abx WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T13:39:24-08:00 end BC5 rc=0 prime_wall_s=211.137676006 | BC5: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577114 grows=6 fallbacks=117 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:39:24-08:00 begin GC gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T13:49:39-08:00 end GC rc=0 prime_wall_s=211.486046929 | GC: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576102 grows=6 fallbacks=114 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:49:39-08:00 begin GX1 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPAND_PREPARE_V2=1 check=--off --arena2
+2026-12-07T13:59:42-08:00 end GX1 rc=0 prime_wall_s=210.572161973 | GX1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1578627 grows=6 fallbacks=92 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T13:59:42-08:00 begin GX2 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 check=--off --arena2
+2026-12-07T14:09:51-08:00 end GX2 rc=0 prime_wall_s=211.129845813 | GX2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1577503 grows=6 fallbacks=111 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T14:09:51-08:00 begin GX3 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_FAST_ATTN_V2=1 check=--off --arena2
+2026-12-07T14:20:04-08:00 end GX3 rc=0 prime_wall_s=210.961006969 | GX3: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576028 grows=6 fallbacks=119 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T14:20:04-08:00 begin GX4b gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 check=--off --arena2
+2026-12-07T14:30:09-08:00 end GX4b rc=0 prime_wall_s=211.628451305 | GX4b: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1545482 grows=6 fallbacks=149 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T14:30:09-08:00 begin GX5 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPERT_GRID_FIT=1 check=--off --arena2
+2026-12-07T14:40:24-08:00 end GX5 rc=0 prime_wall_s=211.644220855 | GX5: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576122 grows=6 fallbacks=67 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T14:40:24-08:00 begin GX6 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_QKV_PREP_FUSE=1 check=--off --arena2
+2026-12-07T14:50:30-08:00 end GX6 rc=0 prime_wall_s=211.317157670 | GX6: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1575140 grows=6 fallbacks=123 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T14:50:30-08:00 begin GX7 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_SPLIT_ARGMAX=1 check=--off --arena2
+2026-12-07T15:00:37-08:00 end GX7 rc=0 prime_wall_s=211.186028224 | GX7: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1561477 grows=6 fallbacks=74 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:00:37-08:00 begin GXT48 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-07T15:10:51-08:00 end GXT48 rc=0 prime_wall_s=210.822472086 | GXT48: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1578295 grows=6 fallbacks=120 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:10:51-08:00 begin GXALL gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPAND_PREPARE_V2=1 DS4_STABLE_DOT_WS=1 DS4_ROUTE_TOPK_V2=1 DS4_FAST_ATTN_V2=1 DS4_INDEX_SELECT_BATCH=1 DS4_INDEX_SELECT_RADIX=1 DS4_EXPERT_GRID_FIT=1 DS4_QKV_PREP_FUSE=1 DS4_SPLIT_ARGMAX=1 DS4_VERIFY_MX_TILES_UPTO=48 check=--off --arena2
+2026-12-07T15:20:52-08:00 end GXALL rc=0 prime_wall_s=210.348284764 | GXALL: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1531945 grows=6 fallbacks=137 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:20:52-08:00 restoring production
+2026-12-07T15:20:52-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r73-20261207
+2026-12-07T15:22:16-08:00 session C start xid=519
+2026-12-07T15:22:16-08:00 begin GCC gatec1 WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T15:24:43-08:00 end GCC rc=0  | GCC: c1 3/3; arena2 enabled=True hits=323183 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:24:43-08:00 begin GX1C gatec1 WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_EXPAND_PREPARE_V2=1 check=--off --arena2
+2026-12-07T15:27:03-08:00 end GX1C rc=0  | GX1C: c1 3/3; arena2 enabled=True hits=322366 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:27:03-08:00 begin GX3C gatec1 WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_FAST_ATTN_V2=1 check=--off --arena2
+2026-12-07T15:29:23-08:00 end GX3C rc=0  | GX3C: c1 3/3; arena2 enabled=True hits=323183 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:29:23-08:00 begin GC2 gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-07T15:39:37-08:00 end GC2 rc=0 prime_wall_s=211.278963031 | GC2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1576832 grows=6 fallbacks=132 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:39:37-08:00 begin GX7b gate WT=/tmp/ds4-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207 DS4_STEP_TIMING=1 DS4_SPLIT_ARGMAX=1 check=--off --arena2
+2026-12-07T15:49:44-08:00 end GX7b rc=0 prime_wall_s=211.372478665 | GX7b: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; arena2 enabled=True hits=1560592 grows=6 fallbacks=91 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T15:49:44-08:00 restoring production
+2026-12-07T15:49:44-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r73-20261207

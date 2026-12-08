@@ -218,6 +218,19 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // peer-written landing is pooled (`pooled_buffer`). No arena slice is
     // touched by the peer or a copy stream after the issuing call returns.
     ("DS4_SPLIT_ARGMAX", Audited::SplitArgmax, "only 0, 1 and greedy are audited"),
+    // docs/index-select-batch-2026-12-07.md, arena audit: with `1` a grouped
+    // decode layer keeps each session's index queries and weights (arena
+    // slices from `project`) alive until the layer's flush, inside the same
+    // `forward_group` call (never across steps), and the flush takes one
+    // workspace slice per group (class Indexer) instead of one per session.
+    // Every reader of those slices (batched ids, the per-job scorer, the
+    // selection kernels, layer 20's block selection) is enqueued on the
+    // owner's legacy stream before the slices drop; no side stream, copy
+    // engine or peer touches them. The picks and blocks they write are
+    // session-owned `GpuBuffer`s outside the arena. `DS4_INDEX_SELECT_RADIX`
+    // only changes the kernels inside the same workspace.
+    ("DS4_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
+    ("DS4_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {

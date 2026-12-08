@@ -1,0 +1,141 @@
+warning: variable does not need to be mutable
+   --> src/attention_flash_tests.rs:548:13
+    |
+548 |         let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+    |             ----^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src/moe.rs:7818:13
+     |
+7818 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:160:8
+    |
+160 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `ids_start` is never read
+   --> src/batch.rs:258:13
+    |
+255 |         struct Lane<'i, 'b, 'a> {
+    |                ---- field in this struct
+...
+258 |             ids_start: usize,
+    |             ^^^^^^^^^
+
+warning: variable does not need to be mutable
+    --> src/moe.rs:7818:13
+     |
+7818 |         let mut packed = match pre_packed.take() {
+     |             ----^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash` is never used
+  --> src/attention.rs:56:8
+   |
+56 |     fn ds4_attn_flash(
+   |        ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ds4_attn_flash_heads` is never used
+   --> src/attention.rs:146:8
+    |
+146 |     fn ds4_attn_flash_heads(
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_flash_peer` is never used
+   --> src/attention.rs:160:8
+    |
+160 |     fn ds4_attn_flash_peer(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_qkv_prep_plan` is never used
+   --> src/attention.rs:295:8
+    |
+295 |     fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
+    |        ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_tree` is never used
+   --> src/attention.rs:366:8
+    |
+366 |     fn ds4_attn_sparse_fast_tree(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_sparse_fast_partial` is never used
+   --> src/attention.rs:384:8
+    |
+384 |     fn ds4_attn_sparse_fast_partial(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `ds4_attn_merge` is never used
+   --> src/attention.rs:403:8
+    |
+403 |     fn ds4_attn_merge(
+    |        ^^^^^^^^^^^^^^
+
+warning: method `restore` is never used
+   --> src/prefix.rs:455:12
+    |
+135 | impl PrefixCache {
+    | ---------------- method in this implementation
+...
+455 |     pub fn restore(
+    |            ^^^^^^^
+
+warning: function `mx_splits` is never used
+    --> src/runtime.rs:3534:15
+     |
+3534 | pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+     |               ^^^^^^^^^
+
+warning: `ds4-flash-rs` (bin "ds4-flash-rs" test) generated 4 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs --tests` to apply 2 suggestions)
+warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 11 warnings (1 duplicate) (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.03s
+     Running unittests src/main.rs (/tmp/ds4-r75-target/release/build/ds4-flash-rs/2f5e59b3a1aaa3db/out/ds4_flash_rs-2f5e59b3a1aaa3db)
+
+running 1 test
+expert grid fit: batch 1 single: grid 6 of 6 -> bit-identical
+expert grid fit: batch 1 parity 0 staged: grid 2 of 6 -> bit-identical
+expert grid fit: batch 1 parity 1 staged: grid 4 of 6 -> bit-identical
+expert grid fit: batch 1 split first: grid 3 of 6 -> bit-identical
+expert grid fit: batch 1 split late: grid 3 of 3 -> bit-identical
+expert grid fit: batch 6 single: grid 17 of 36 -> bit-identical
+expert grid fit: batch 6 parity 0 staged: grid 8 of 36 -> bit-identical
+expert grid fit: batch 6 parity 1 staged: grid 9 of 36 -> bit-identical
+expert grid fit: batch 6 split first: grid 15 of 36 -> bit-identical
+expert grid fit: batch 6 split late: grid 2 of 2 -> bit-identical
+expert grid fit: batch 36 single: grid 21 of 216 -> bit-identical
+expert grid fit: batch 36 parity 0 staged: grid 11 of 216 -> bit-identical
+expert grid fit: batch 36 parity 1 staged: grid 10 of 216 -> bit-identical
+expert grid fit: batch 36 split first: grid 13 of 216 -> bit-identical
+expert grid fit: batch 36 split late: grid 8 of 78 -> bit-identical
+expert grid fit: batch 48 single: grid 25 of 288 -> bit-identical
+expert grid fit: batch 48 parity 0 staged: grid 16 of 288 -> bit-identical
+expert grid fit: batch 48 parity 1 staged: grid 9 of 288 -> bit-identical
+expert grid fit: batch 48 split first: grid 17 of 288 -> bit-identical
+expert grid fit: batch 48 split late: grid 8 of 101 -> bit-identical
+expert grid fit: 20 passes bit-identical
+test moe::tests::cuda_expert_grid_fit_matches ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 388 filtered out; finished in 0.28s
+
+     Running tests/hop_fusion_stage0.rs (/tmp/ds4-r75-target/release/build/ds4-flash-rs/bedd4815ec96e305/out/hop_fusion_stage0-bedd4815ec96e305)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+

@@ -1207,4 +1207,264 @@ mod tests {
         }
         result
     }
+
+    unsafe extern "C" {
+        fn ds_hc_v2_parse(value: *const c_char) -> c_int;
+        fn ds_hc_expand_prepare_kernel(v2: c_int, parallel_rms: c_int, h16: c_int, y16: c_int) -> *const c_void;
+        fn ds_hc_prepare_kernel(v2: c_int, parallel_rms: c_int, h16: c_int) -> *const c_void;
+    }
+
+    /// `DS4_EXPAND_PREPARE_V2`: only an exact "1" selects v2, and every
+    /// (variant, ParallelRms, stream type, branch-output type) launch maps to
+    /// its own kernel. The launches pick their kernel through these same
+    /// selection functions, so this covers the host-side dispatch.
+    #[test]
+    fn expand_prepare_v2_flag_and_kernel_table() {
+        let parse = |v: Option<&CStr>| unsafe { ds_hc_v2_parse(v.map_or(std::ptr::null(), CStr::as_ptr)) };
+        assert_eq!(parse(None), 0);
+        assert_eq!(parse(Some(c"1")), 1);
+        for off in [c"", c"0", c"2", c"11", c"1 ", c" 1", c"true", c"on", c"yes"] {
+            assert_eq!(parse(Some(off)), 0, "{off:?}");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for parallel in [0, 1] {
+            for (h16, y16) in [(0, 0), (1, 0), (1, 1)] {
+                let v1 = unsafe { ds_hc_expand_prepare_kernel(0, parallel, h16, y16) };
+                let v2 = unsafe { ds_hc_expand_prepare_kernel(1, parallel, h16, y16) };
+                assert!(!v1.is_null() && !v2.is_null());
+                assert!(seen.insert(v1 as usize) && seen.insert(v2 as usize), "expand_prepare {parallel} {h16} {y16}");
+                assert_eq!(v1, unsafe { ds_hc_expand_prepare_kernel(0, parallel, h16, y16) }, "stable");
+            }
+            // BF16 branch output exists only with BF16 streams.
+            assert!(unsafe { ds_hc_expand_prepare_kernel(0, parallel, 0, 1) }.is_null());
+            assert!(unsafe { ds_hc_expand_prepare_kernel(1, parallel, 0, 1) }.is_null());
+            for h16 in [0, 1] {
+                let v1 = unsafe { ds_hc_prepare_kernel(0, parallel, h16) };
+                let v2 = unsafe { ds_hc_prepare_kernel(1, parallel, h16) };
+                assert!(!v1.is_null() && !v2.is_null());
+                assert!(seen.insert(v1 as usize) && seen.insert(v2 as usize), "prepare {parallel} {h16}");
+            }
+        }
+        assert_eq!(seen.len(), 2 * (6 + 4));
+    }
+
+    /// `DS4_EXPAND_PREPARE_V2=1` identity on the hardware (model-free, one
+    /// GPU): the load-hoisted kernels against v1 on random inputs, bit for
+    /// bit: the fused expand_prepare (new streams, next-branch input, h_inv)
+    /// and the mix-updating prepare (input, updated mix), for every stream /
+    /// branch-output type and ParallelRms 0/1, with and without the direct
+    /// staging `remote` copy (which must equal the input; rows past the batch
+    /// keep their canary).
+    ///
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_expand_prepare_v2_matches_v1 -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires an RTX PRO 6000"]
+    fn cuda_expand_prepare_v2_matches_v1() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaSetDevice(device: i32) -> i32;
+            fn cudaDeviceSynchronize() -> i32;
+            fn ds_hc_expand_prepare_variant(device: c_int, h: *mut c_void, x: *const c_void, mix: *const f32,
+                                            norm: *const f32, out: *mut f32, h_inv: *mut f32, batch: c_int,
+                                            parallel_rms: c_int, h16: c_int, y16: c_int, remote: *mut f32,
+                                            v2: c_int) -> c_int;
+            fn ds_hc_prepare_variant(device: c_int, h: *const c_void, mix: *mut f32, projection: *const f32,
+                                     scale: *const f32, base: *const f32, norm: *const f32, out: *mut f32,
+                                     batch: c_int, parallel_rms: c_int, h16: c_int, remote: *mut f32,
+                                     v2: c_int) -> c_int;
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const CANARY: u32 = 0x7fc0_dead;
+        const SPARE: usize = 3;
+        let device = 0;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 24) as f32 // [0, 1)
+        };
+        let bits16 = |v: &[f32]| -> Vec<u16> { v.iter().map(|x| (x.to_bits() >> 16) as u16).collect() };
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let result = (|| -> Result<()> {
+            checked(unsafe { cudaSetDevice(device) }, "set device")?;
+            let mut alloc = |bytes: usize| -> Result<*mut c_void> {
+                let mut p = std::ptr::null_mut();
+                checked(unsafe { cudaMalloc(&mut p, bytes) }, "cudaMalloc")?;
+                owned.push(p);
+                Ok(p)
+            };
+            let up = |dst: *mut c_void, src: *const c_void, bytes: usize| {
+                checked(unsafe { cudaMemcpy(dst, src, bytes, H2D) }, "upload")
+            };
+            let down = |src: *const c_void, words: usize| -> Result<Vec<u32>> {
+                let mut v = vec![0u32; words];
+                checked(unsafe { cudaMemcpy(v.as_mut_ptr().cast(), src, words * 4, D2H) }, "download")?;
+                Ok(v)
+            };
+            let down16 = |src: *const c_void, n: usize| -> Result<Vec<u16>> {
+                let mut v = vec![0u16; n];
+                checked(unsafe { cudaMemcpy(v.as_mut_ptr().cast(), src, n * 2, D2H) }, "download")?;
+                Ok(v)
+            };
+            let max_rows = 128usize;
+            let h = alloc(max_rows * 4 * DIM * 4)?;
+            let x = alloc(max_rows * DIM * 4)?;
+            let mix = alloc(max_rows * CONTROLS * 4)?;
+            let projection = alloc(max_rows * CONTROLS * 4)?;
+            let norm = alloc(DIM * 4)?;
+            let scale = alloc(3 * 4)?;
+            let base = alloc(CONTROLS * 4)?;
+            let out = alloc(max_rows * DIM * 4)?;
+            let h_inv = alloc(max_rows * 4)?;
+            let remote = alloc((max_rows + SPARE) * DIM * 4)?;
+            let norm_host: Vec<f32> = (0..DIM).map(|_| bf(0.5 + next())).collect();
+            let scale_host: Vec<f32> = (0..3).map(|_| 0.5 + next()).collect();
+            let base_host: Vec<f32> = (0..CONTROLS).map(|_| next() - 0.5).collect();
+            up(norm.cast(), norm_host.as_ptr().cast(), DIM * 4)?;
+            up(scale.cast(), scale_host.as_ptr().cast(), 12)?;
+            up(base.cast(), base_host.as_ptr().cast(), CONTROLS * 4)?;
+            let mut cases = 0;
+            for rows in [1usize, 6, 36, 48, 128] {
+                let h0: Vec<f32> = (0..rows * 4 * DIM).map(|_| bf(next() * 4. - 2.)).collect();
+                let y0: Vec<f32> = (0..rows * DIM).map(|_| bf(next() * 0.5 - 0.25)).collect();
+                // pre (> 0), post, then a 4x4 comb per row, as mix_update leaves them.
+                let mix0: Vec<f32> = (0..rows * CONTROLS).map(|_| 0.05 + next() * 0.9).collect();
+                let proj0: Vec<f32> = (0..rows * CONTROLS).map(|_| next() * 2. - 1.).collect();
+                for parallel in [0, 1] {
+                    for (h16, y16) in [(0, 0), (1, 0), (1, 1)] {
+                        for direct in [false, true] {
+                            // (out, h_inv, h, remote) per variant.
+                            let mut runs = Vec::new();
+                            for v2 in [0, 1] {
+                                if h16 == 1 {
+                                    up(h, bits16(&h0).as_ptr().cast(), h0.len() * 2)?;
+                                } else {
+                                    up(h, h0.as_ptr().cast(), h0.len() * 4)?;
+                                }
+                                if y16 == 1 {
+                                    up(x, bits16(&y0).as_ptr().cast(), y0.len() * 2)?;
+                                } else {
+                                    up(x, y0.as_ptr().cast(), y0.len() * 4)?;
+                                }
+                                up(mix.cast(), mix0.as_ptr().cast(), mix0.len() * 4)?;
+                                let canary = vec![CANARY; (max_rows + SPARE) * DIM];
+                                up(remote, canary.as_ptr().cast(), canary.len() * 4)?;
+                                // Fresh canaries in every output, so a variant
+                                // that skips a store cannot inherit the other's.
+                                up(out, canary.as_ptr().cast(), max_rows * DIM * 4)?;
+                                up(h_inv, canary.as_ptr().cast(), max_rows * 4)?;
+                                checked(
+                                    unsafe {
+                                        ds_hc_expand_prepare_variant(
+                                            device, h, x, mix.cast(), norm.cast(), out.cast(), h_inv.cast(),
+                                            rows as c_int, parallel, h16, y16,
+                                            if direct { remote.cast() } else { std::ptr::null_mut() }, v2,
+                                        )
+                                    },
+                                    "expand_prepare variant",
+                                )?;
+                                checked(unsafe { cudaDeviceSynchronize() }, "synchronize")?;
+                                let streams = if h16 == 1 {
+                                    down16(h, h0.len())?.into_iter().map(u32::from).collect()
+                                } else {
+                                    down(h, h0.len())?
+                                };
+                                runs.push((
+                                    down(out, max_rows * DIM)?,
+                                    down(h_inv, max_rows)?,
+                                    streams,
+                                    down(remote, (max_rows + SPARE) * DIM)?,
+                                ));
+                            }
+                            let tag = format!("expand_prepare rows {rows} parallel {parallel} h16 {h16} y16 {y16} direct {direct}");
+                            let (a, b) = (&runs[0], &runs[1]);
+                            assert!(a.0 == b.0, "{tag}: next-branch input differs");
+                            assert!(a.1 == b.1, "{tag}: h_inv differs");
+                            assert!(a.2 == b.2, "{tag}: streams differ");
+                            assert!(a.3 == b.3, "{tag}: remote differs");
+                            let (written, spare) = b.0.split_at(rows * DIM);
+                            assert!(spare.iter().all(|&w| w == CANARY), "{tag}: input written past the batch");
+                            assert!(written.iter().all(|&w| w != CANARY), "{tag}: input row not written");
+                            let (inv, inv_spare) = b.1.split_at(rows);
+                            assert!(inv_spare.iter().all(|&w| w == CANARY), "{tag}: h_inv written past the batch");
+                            assert!(inv.iter().all(|&w| w != CANARY), "{tag}: h_inv row not written");
+                            let (landed, rest) = b.3.split_at(rows * DIM);
+                            if direct {
+                                assert!(landed == written, "{tag}: remote is not the input");
+                            } else {
+                                assert!(landed.iter().all(|&w| w == CANARY), "{tag}: remote written without a target");
+                            }
+                            assert!(rest.iter().all(|&w| w == CANARY), "{tag}: remote canary overwritten");
+                            assert!(written.iter().any(|&w| w != 0), "{tag}: empty output");
+                            cases += 1;
+                        }
+                    }
+                    for h16 in [0, 1] {
+                        for direct in [false, true] {
+                            let mut runs = Vec::new();
+                            for v2 in [0, 1] {
+                                if h16 == 1 {
+                                    up(h, bits16(&h0).as_ptr().cast(), h0.len() * 2)?;
+                                } else {
+                                    up(h, h0.as_ptr().cast(), h0.len() * 4)?;
+                                }
+                                up(mix.cast(), mix0.as_ptr().cast(), mix0.len() * 4)?;
+                                up(projection.cast(), proj0.as_ptr().cast(), proj0.len() * 4)?;
+                                let canary = vec![CANARY; (max_rows + SPARE) * DIM];
+                                up(remote, canary.as_ptr().cast(), canary.len() * 4)?;
+                                // Fresh canaries in every output, so a variant
+                                // that skips a store cannot inherit the other's.
+                                up(out, canary.as_ptr().cast(), max_rows * DIM * 4)?;
+                                up(h_inv, canary.as_ptr().cast(), max_rows * 4)?;
+                                checked(
+                                    unsafe {
+                                        ds_hc_prepare_variant(
+                                            device, h, mix.cast(), projection.cast(), scale.cast(), base.cast(),
+                                            norm.cast(), out.cast(), rows as c_int, parallel, h16,
+                                            if direct { remote.cast() } else { std::ptr::null_mut() }, v2,
+                                        )
+                                    },
+                                    "prepare variant",
+                                )?;
+                                checked(unsafe { cudaDeviceSynchronize() }, "synchronize")?;
+                                runs.push((
+                                    down(out, max_rows * DIM)?,
+                                    down(mix, rows * CONTROLS)?,
+                                    down(remote, (max_rows + SPARE) * DIM)?,
+                                ));
+                            }
+                            let tag = format!("prepare rows {rows} parallel {parallel} h16 {h16} direct {direct}");
+                            let (a, b) = (&runs[0], &runs[1]);
+                            assert!(a.0 == b.0, "{tag}: branch input differs");
+                            assert!(a.1 == b.1, "{tag}: updated mix differs");
+                            assert!(a.2 == b.2, "{tag}: remote differs");
+                            let (written, spare) = b.0.split_at(rows * DIM);
+                            assert!(spare.iter().all(|&w| w == CANARY), "{tag}: input written past the batch");
+                            assert!(written.iter().all(|&w| w != CANARY), "{tag}: input row not written");
+                            let (landed, rest) = b.2.split_at(rows * DIM);
+                            if direct {
+                                assert!(landed == written, "{tag}: remote is not the input");
+                            } else {
+                                assert!(landed.iter().all(|&w| w == CANARY), "{tag}: remote written without a target");
+                            }
+                            assert!(rest.iter().all(|&w| w == CANARY), "{tag}: remote canary overwritten");
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+            eprintln!("expand_prepare v2 identity: {cases} cases bit-identical");
+            Ok(())
+        })();
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
+    }
 }

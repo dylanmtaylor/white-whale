@@ -506,6 +506,42 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r74-trace-scorer-alloc-20261207.md) · [Raw](results/agents/r74-20261207/)
 
+**r75 measured: seven kernel levers of the r73 roofline plan + the one-tile re-screen, all promoted (2026-12-07 04:20–15:55 PST).** `candidate/r75` (`ff764ea` + test-only `6acdb66`), image `tp2-r75-cand-20261207` → `tp2-r75-20261207`. 36 harness boots (5 poison, 16 `abx`, 12 light-nsys gates, 3 C1-only recaptures) + 1 ncu boot, all `check.py` PASS, Xid 519 → 519, no core, fatal line, OOM, hop timeout or watchdog trigger.
+
+- **Identity:** all 10 GPU tests bit-identical. The first runs of `cuda_fast_attn_v2_matches_v1` and `cuda_qkv_prep_fuse_matches` failed on test defects, both fixed in the test only:
+  - attention: a 1-byte-misaligned cache base faulted v1's own `fast_keys_g` (Xid 13 ×501 on GPU 1 at 04:22, plus one Xid 43 from the compute-sanitizer diagnosis). Offset → 2 B.
+  - q/kv prep: the ring slot map `7i + 2 mod 259` collides at 128 rows (259 = 7 × 37). Multiplier → 13.
+- **ncu (production image, one-pass metrics only):** multi-pass replay cannot back up ~95 GiB per GPU plus the pinned host pools. It confirms latency-bound attention (`fast_qk_g` / `fast_pv_g` issue 8–9 %, 100+ MB L2 per launch), `expand_prepare` (SM active 1–13 %), router x re-reads (L2/DRAM ×26), `route_topk` local spills (42 / 566 KB), 2–16-CTA select kernels, the expert pass at 1.36 TB/s, and the C6 head re-reading its weight 3.6×.
+- **Bracket** (controls C1 22.27–22.31 ms, C6 `forward_ms` 51.09–51.24):
+
+  | Arm | C1 step | C6 forward |
+  |---|---|---|
+  | X1 `EXPAND_PREPARE_V2` | 21.57 | 50.49 |
+  | X2 `STABLE_DOT_WS` + `ROUTE_TOPK_V2` | 21.86 | 49.82 |
+  | X3 `FAST_ATTN_V2` | 21.45 | 48.05 |
+  | X4a batch / X4b batch + radix | 22.23 / 22.01 | 49.70 / 48.96 |
+  | X5 `EXPERT_GRID_FIT` | 22.24 | 49.95 |
+  | X6 `QKV_PREP_FUSE` | 21.91 | 50.70 |
+  | X7 `SPLIT_ARGMAX` (finish 1.90 → 1.46) | 22.25 | 51.11 |
+  | `UPTO=40` / `48` | 22.27 / 22.29 | 50.32 / 50.24 |
+  | **XALL** | **19.52 (324.6 tok/s)** | **41.29 (510 tok/s)** |
+
+  25k: 727 against 587. Hashes identical everywhere.
+- **nsys gates (C6 traced on-path family, GC → GX):**
+  - `expand_prepare` 1.19 → 0.47 (6.3 µs per launch);
+  - router `stable_dot` 1.45 → 0.44, `route_topk` 0.45 → 0.09 (3.3 µs);
+  - attention core 5.57 → 2.24 (C1 1.66 → 0.82);
+  - top-k select 2.86 → 0.69 (744 → 57 launches per step);
+  - expert `project` 18.38 → 16.84;
+  - q/kv prep 1.16 → 0.76 (240 → 120 launches);
+  - owner attn `mx_project` 4.90 → 3.58.
+  - X7: head wire gone, but step-tail host +0.10 ms at C6 (2/2). Kept under keep-gains.
+  - Missed sub-gates: router + HC `stable_dot` 1.07 (≤ 0.6), attn flag wait under `UPTO=48` 2.50 (≤ 2.2).
+- **Promoted** (env, profile, template, image `tp2-r75-20261207` = `latest`); live, smoke OK. `candidate/r75` merged into `perf/prefill-round3`.
+- **Plateau:** C1 ~1.6 ms (untraced) of exact kernel headroom left, about equal to host on the path, so near the ~18 ms floor. C6 ~4.5 ms left, so ~37 ms. Next: attention head-group sharing, grouped owner dense launches, C6 head `TokenTiles = 8`.
+
+[Report](reports/r75-kernel-levers-20261207.md) · [Raw](results/agents/r75-20261207/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

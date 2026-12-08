@@ -1,0 +1,237 @@
+== path families GX7b-c1
+== /tmp/r75/nsys/GX7b-c1.ledger.json sum 20.48
+    1.93  flag wait (hop_poll)
+    0.42  SM push wire (hop_push)
+    5.19  expert pass project (target)
+    0.68  expert pass epilogues (rotate/prepare_down/build/scatter/finish)
+    3.31  attn dense mx_project (+mx_sum/prepare)
+    0.47  indexer score (score_mma_*)
+    0.57  indexer top-k select
+    1.66  attention core (fast_keys/qk/softmax/pv)
+    0.72  q/kv prep (normalize/transform/interleave/window/compressor)
+    0.49  router stable_dot (moe_entry)
+    1.42  shared expert (mx_project+sum+prepare+swiglu)
+    0.40  route_topk
+    1.05  expand_prepare
+    0.28  HC/residual dots + mix (stable_dot/apply/hc_proj/mix_update)
+    0.77  tail: head+drafter mx_project
+    0.52  tail: drafter experts (project+epilogues)
+    0.15  tail: drafter attend
+    0.18  tail: markov/sampling
+    0.27  tail: other
+    0.01  other
+  other: [('owner attn | flash_indices', 0.004), ('owner attn | rot_cast_q', 0.003), ('owner attn | cast_rot_out', 0.002), ('owner expand | capture_features', 0.002), ('owner attn | flash_window_pages', 0.0)]
+== phase shapes GX7b-c1
+  2.088 ms dev1 res_launch   project                      g36x60x16 b128  20.19/step   103.42 us
+  2.017 ms dev0 res_launch   project                      g36x60x16 b128  20.19/step    99.90 us
+  1.109 ms dev1 res_launch   project                      g80x60x8 b128  20.19/step    54.95 us
+  1.096 ms dev0 res_launch   project                      g80x60x8 b128  20.19/step    54.31 us
+  0.528 ms dev0 attn_q       mx_project                   g256x2x1 b128  25.05/step    21.08 us
+  0.525 ms dev1 attn_q       mx_project                   g256x2x1 b128  25.05/step    20.97 us
+  0.499 ms dev1 attn_q       mx_project                   g40x2x7 b128  25.05/step    19.93 us
+  0.493 ms dev0 attn_q       mx_project                   g40x2x7 b128  25.05/step    19.69 us
+  0.430 ms dev1 res_launch   project                      g36x54x16 b128   4.49/step    95.87 us
+  0.414 ms dev0 res_launch   project                      g36x54x16 b128   4.49/step    92.31 us
+  0.358 ms dev1 res_launch   project                      g36x48x16 b128   4.11/step    86.95 us
+  0.354 ms dev0 res_launch   project                      g36x48x16 b128   4.11/step    86.06 us
+  0.301 ms dev0 attn_q       mx_project                   g128x2x4 b128  12.52/step    24.06 us
+  0.301 ms dev0 attn_q       mx_project                   g256x1x1 b128  14.94/step    20.15 us
+  0.301 ms dev1 attn_q       mx_project                   g256x1x1 b128  14.94/step    20.14 us
+  0.297 ms dev1 attn_q       mx_project                   g128x2x4 b128  12.52/step    23.74 us
+  0.293 ms dev1 res_launch   project                      g36x36x16 b128   4.11/step    71.20 us
+  0.287 ms dev1 none         expand_prepare               g10x1x1 b256  20.05/step    14.29 us
+  0.282 ms dev1 attn_q       mx_project                   g40x1x7 b128  14.94/step    18.88 us
+  0.282 ms dev0 attn_q       mx_project                   g40x1x7 b128  14.94/step    18.84 us
+  0.276 ms dev0 res_launch   project                      g36x36x16 b128   4.11/step    67.22 us
+  0.270 ms dev0 none         expand_prepare               g10x1x1 b256  18.93/step    14.29 us
+  0.258 ms dev1 none         mx_project                   g1010x2x1 b128   0.97/step   265.04 us
+  0.256 ms dev1 moe          mx_project                   g36x2x15 b128  25.05/step    10.22 us
+  0.253 ms dev0 moe          mx_project                   g36x2x15 b128  25.05/step    10.11 us
+  0.244 ms dev1 none         mx_project                   g1010x1x1 b128   1.02/step   239.05 us
+  0.238 ms dev0 none         mx_project                   g1010x2x1 b128   0.97/step   245.05 us
+  0.237 ms dev0 none         mx_project                   g1010x1x1 b128   1.02/step   232.78 us
+  0.235 ms dev1 attn_q       fast_qk_g                    g10x4x10 b256  10.09/step    23.25 us
+  0.229 ms dev1 res_launch   project                      g80x54x8 b128   4.49/step    50.95 us
+  0.227 ms dev0 res_launch   project                      g80x54x8 b128   4.49/step    50.54 us
+  0.213 ms dev0 attn_q       fast_qk_g                    g10x4x10 b256   9.08/step    23.40 us
+  0.200 ms dev1 none         stable_dot                   g24x3x20 b128  30.88/step     6.48 us
+  0.195 ms dev0 res_launch   project                      g80x48x8 b128   4.11/step    47.30 us
+  0.191 ms dev1 res_launch   project                      g80x48x8 b128   4.11/step    46.56 us
+  0.172 ms dev0 attn_q       mx_project                   g128x1x4 b128   7.48/step    23.02 us
+  0.171 ms dev1 attn_q       mx_project                   g128x1x4 b128   7.47/step    22.93 us
+  0.171 ms dev1 moe          stable_dot                   g384x3x5 b128  12.34/step    13.84 us
+  0.171 ms dev0 moe          stable_dot                   g384x3x5 b128  12.34/step    13.82 us
+  0.168 ms dev1 res_launch   project                      g36x42x16 b128   2.24/step    74.96 us
+  0.168 ms dev0 none         stable_dot                   g24x3x20 b128  24.93/step     6.74 us
+  0.163 ms dev0 res_launch   project                      g36x42x16 b128   2.24/step    72.69 us
+  0.159 ms dev1 res_launch   project                      g80x36x8 b128   4.11/step    38.59 us
+  0.154 ms dev0 res_launch   project                      g80x36x8 b128   4.11/step    37.55 us
+  0.142 ms dev1 moe          mx_project                   g36x1x15 b128  14.92/step     9.50 us
+  0.139 ms dev0 moe          mx_project                   g36x1x15 b128  14.95/step     9.31 us
+  0.132 ms dev1 moe          route_topk_kernel            g2x1x1 b256  12.34/step    10.72 us
+  0.131 ms dev0 moe          mx_project                   g80x2x7 b128  12.52/step    10.48 us
+  0.130 ms dev1 attn_q       fast_pv_g                    g8x4x10 b256  10.09/step    12.91 us
+  0.130 ms dev0 moe          route_topk_kernel            g2x1x1 b256  12.34/step    10.52 us
+  0.128 ms dev1 moe          mx_project                   g80x2x7 b128  12.52/step    10.23 us
+  0.122 ms dev0 attn_q       fast_pv_g                    g8x4x10 b256  10.09/step    12.04 us
+  0.097 ms dev1 res_launch   project                      g36x30x16 b128   1.50/step    64.98 us
+  0.095 ms dev1 attn_q       normalize_rows               g10x1x1 b256  21.20/step     4.46 us
+  0.093 ms dev0 attn_q       normalize_rows               g10x1x1 b256  20.19/step     4.59 us
+  0.092 ms dev1 attn_q       mx_project                   g20x2x26 b128  12.52/step     7.32 us
+  0.091 ms dev1 res_launch   project                      g80x42x8 b128   2.24/step    40.58 us
+  0.091 ms dev0 res_launch   project                      g80x42x8 b128   2.24/step    40.55 us
+  0.090 ms dev0 attn_q       mx_project                   g20x2x26 b128  12.52/step     7.21 us
+  0.090 ms dev0 res_launch   project                      g36x30x16 b128   1.50/step    59.99 us
+  0.080 ms dev1 none         prepare                      g9x1x1 b256   7.03/step    11.41 us
+  0.080 ms dev1 attn_q       fast_keys_g                  g640x10x1 b256  10.09/step     7.90 us
+  0.080 ms dev1 res_launch   project                      g36x24x16 b128   1.48/step    53.99 us
+  0.080 ms dev1 moe          route_topk_kernel            g1x1x1 b256   7.46/step    10.68 us
+  0.079 ms dev0 moe          route_topk_kernel            g1x1x1 b256   7.48/step    10.60 us
+  0.076 ms dev1 none         mx_project                   g200x2x2 b128   1.26/step    59.93 us
+  0.076 ms dev0 res_launch   project                      g36x24x16 b128   1.48/step    51.15 us
+  0.075 ms dev0 none         mx_project                   g200x2x2 b128   1.26/step    59.53 us
+  0.074 ms dev0 moe          mx_project                   g80x1x7 b128   7.48/step     9.88 us
+  0.073 ms dev1 none         stable_dot                   g24x2x20 b128  12.02/step     6.03 us
+  0.072 ms dev1 moe          mx_project                   g80x1x7 b128   7.46/step     9.72 us
+  0.071 ms dev0 attn_q       fast_keys_g                  g640x10x1 b256   9.08/step     7.81 us
+  0.071 ms dev0 none         mx_project                   g40x2x7 b128   3.50/step    20.17 us
+  0.070 ms dev0 none         stable_dot                   g24x2x20 b128  11.96/step     5.86 us
+  0.070 ms dev1 none         mx_project                   g128x2x4 b128   3.10/step    22.49 us
+  0.069 ms dev1 none         mx_project                   g40x2x7 b128   3.50/step    19.79 us
+  0.066 ms dev0 none         mx_project                   g256x2x1 b128   3.23/step    20.48 us
+  0.065 ms dev1 none         mx_project                   g256x2x1 b128   3.23/step    20.11 us
+  0.064 ms dev1 moe          stable_dot                   g384x2x5 b128   5.98/step    10.72 us
+  0.064 ms dev0 moe          stable_dot                   g384x2x5 b128   5.98/step    10.63 us
+  0.063 ms dev1 none         expand_prepare               g9x1x1 b256   4.37/step    14.30 us
+  0.060 ms dev1 none         mx_project                   g36x2x15 b128   6.21/step     9.66 us
+  0.059 ms dev0 none         expand_prepare               g9x1x1 b256   4.15/step    14.27 us
+  0.057 ms dev1 none         expand_prepare               g8x1x1 b256   4.01/step    14.24 us
+  0.057 ms dev1 none         expand_prepare               g6x1x1 b256   4.01/step    14.10 us
+  0.056 ms dev0 attn_q       stable_dot                   g512x3x5 b128   3.70/step    15.12 us
+  0.054 ms dev0 none         expand_prepare               g8x1x1 b256   3.80/step    14.26 us
+  0.053 ms dev0 none         expand_prepare               g6x1x1 b256   3.80/step    13.95 us
+  0.053 ms dev1 res_launch   project                      g80x30x8 b128   1.50/step    35.41 us
+  0.052 ms dev1 attn_q       mx_project                   g20x1x26 b128   7.47/step     6.95 us
+  0.051 ms dev0 attn_q       mx_project                   g20x1x26 b128   7.48/step     6.88 us
+  0.050 ms dev0 res_launch   project                      g80x30x8 b128   1.50/step    33.48 us
+  0.045 ms dev1 attn_q       transform_heads              g640x1x1 b128  20.19/step     2.25 us
+  0.045 ms dev0 attn_q       transform_heads              g640x1x1 b128  20.19/step     2.23 us
+  0.044 ms dev1 res_launch   project                      g80x24x8 b128   1.48/step    30.05 us
+  0.043 ms dev1 none         mx_project                   g200x1x2 b128   0.75/step    58.05 us
+  0.043 ms dev0 none         mx_project                   g200x1x2 b128   0.75/step    57.73 us
+  0.043 ms dev0 res_launch   project                      g80x24x8 b128   1.48/step    28.84 us
+  0.042 ms dev0 attn_q       mx_project                   g8x2x64 b128  12.52/step     3.35 us
+  0.042 ms dev1 attn_q       mx_project                   g8x2x64 b128  12.52/step     3.33 us
+  0.040 ms dev1 ep_hot       project                      g36x10x16 b128   0.59/step    67.30 us
+  0.036 ms dev1 attn_q       fast_qk_g                    g10x4x9 b256   2.24/step    15.94 us
+  0.035 ms dev1 ep_hot       project                      g36x9x16 b128   0.57/step    61.44 us
+  0.033 ms dev1 attn_q       fast_qk_g                    g10x4x8 b256   2.06/step    15.91 us
+  0.033 ms dev1 attn_q       fast_qk_g                    g10x4x6 b256   2.06/step    15.87 us
+  0.033 ms dev0 attn_q       fast_qk_g                    g10x4x9 b256   2.02/step    16.11 us
+  0.032 ms dev1 attn_q       fast_softmax_g               g64x10x1 b256  10.09/step     3.18 us
+  0.032 ms dev1 ep_hot       project                      g36x8x16 b128   0.58/step    55.07 us
+  0.032 ms dev0 attn_q       fast_softmax_g               g64x10x1 b256  10.09/step     3.13 us
+  0.031 ms dev1 none         mx_project                   g80x2x7 b128   3.10/step    10.00 us
+  0.031 ms dev1 res_launch   project                      g36x18x16 b128   0.75/step    41.31 us
+  0.031 ms dev1 none         expand_prepare               g7x1x1 b256   2.19/step    14.10 us
+  0.030 ms dev0 res_launch   project                      g36x18x16 b128   0.75/step    40.73 us
+  0.030 ms dev1 none         project                      g36x60x16 b128   0.33/step    92.94 us
+  0.030 ms dev0 attn_q       fast_qk_g                    g10x4x8 b256   1.85/step    16.09 us
+  0.030 ms dev0 attn_q       fast_qk_g                    g10x4x6 b256   1.85/step    16.05 us
+  0.029 ms dev1 attn_q       sample_threshold             g1x10x1 b256   2.02/step    14.55 us
+  0.029 ms dev0 none         expand_prepare               g7x1x1 b256   2.07/step    14.01 us
+  0.029 ms dev1 attn_q       fast_pv_g                    g8x4x9 b256   2.24/step    12.83 us
+  0.029 ms dev0 attn_q       sample_threshold             g8x10x1 b256   1.65/step    17.34 us
+  0.028 ms dev0 none         project                      g36x60x16 b128   0.33/step    85.70 us
+  0.027 ms dev1 none         normalize_rows               g9x1x1 b256   6.02/step     4.53 us
+  0.027 ms dev0 attn_q       fast_pv_g                    g8x4x9 b256   2.24/step    11.96 us
+  0.026 ms dev1 attn_q       fast_pv_g                    g8x4x8 b256   2.06/step    12.81 us
+  0.026 ms dev1 res_launch   project                      g36x12x16 b128   0.75/step    35.16 us
+  0.026 ms dev1 attn_q       fast_pv_g                    g8x4x6 b256   2.06/step    12.60 us
+  0.026 ms dev1 attn_q       sample_threshold             g8x5x1 b256   1.52/step    16.97 us
+  0.026 ms dev0 res_launch   project                      g36x12x16 b128   0.75/step    34.15 us
+  0.025 ms dev1 attn_q       finish_compact_top           g10x1x1 b256   2.02/step    12.55 us
+  0.025 ms dev0 none         mx_project                   g40x1x7 b128   0.78/step    31.80 us
+  0.025 ms dev0 attn_q       fast_pv_g                    g8x4x8 b256   2.06/step    11.96 us
+  0.024 ms dev1 none         mx_project                   g40x1x7 b128   0.78/step    31.49 us
+  0.024 ms dev0 attn_q       fast_pv_g                    g8x4x6 b256   2.06/step    11.71 us
+  0.023 ms dev0 attn_q       mx_project                   g8x1x64 b128   7.48/step     3.14 us
+  0.023 ms dev1 attn_q       mx_project                   g8x1x64 b128   7.47/step     3.13 us
+  0.022 ms dev1 attn_q       transform_heads              g10x1x1 b128  11.10/step     1.99 us
+  0.021 ms dev1 attn_q       normalize_rows               g9x1x1 b256   4.71/step     4.46 us
+  0.021 ms dev0 attn_q       transform_heads              g10x1x1 b128  10.09/step     2.08 us
+  0.021 ms dev1 ep_hot       project                      g36x11x16 b128   0.29/step    72.43 us
+  0.021 ms dev1 attn_q       finish_compact_top           g5x1x1 b256   1.67/step    12.40 us
+  0.021 ms dev0 attn_q       finish_compact_top           g10x1x1 b256   1.65/step    12.53 us
+  0.021 ms dev1 ep_hot       project                      g36x12x16 b128   0.26/step    79.15 us
+  0.021 ms dev0 attn_q       normalize_rows               g9x1x1 b256   4.49/step     4.58 us
+  0.021 ms dev1 none         expand_prepare               g5x1x1 b256   1.46/step    14.10 us
+  0.020 ms dev0 attn_q       stable_dot                   g512x2x5 b128   1.79/step    11.32 us
+  0.020 ms dev1 ep_hot       project                      g36x33x4 b128   0.08/step   241.25 us
+  0.020 ms dev1 none         stable_dot                   g128x3x5 b128   2.92/step     6.89 us
+  0.020 ms dev1 ep_hot       project                      g80x10x8 b128   0.59/step    33.46 us
+  0.020 ms dev1 none         expand_prepare               g4x1x1 b256   1.44/step    13.66 us
+  0.019 ms dev1 attn_q       normalize_rows               g6x1x1 b256   4.32/step     4.47 us
+  0.019 ms dev1 attn_q       normalize_rows               g8x1x1 b256   4.32/step     4.46 us
+  0.019 ms dev1 res_launch   project                      g36x1x16 b128   1.49/step    12.82 us
+  0.019 ms dev0 attn_q       normalize_rows               g8x1x1 b256   4.11/step     4.60 us
+  0.019 ms dev1 none         stable_dot                   g24x1x20 b128   3.02/step     6.26 us
+  0.019 ms dev0 attn_q       normalize_rows               g6x1x1 b256   4.11/step     4.58 us
+  0.019 ms dev1 none         mx_project                   g20x2x26 b128   3.10/step     6.03 us
+  0.019 ms dev0 none         expand_prepare               g5x1x1 b256   1.38/step    13.48 us
+  0.019 ms dev1 ep_hot       project                      g36x35x4 b128   0.07/step   248.35 us
+  0.018 ms dev0 none         stable_dot                   g24x1x20 b128   2.99/step     6.10 us
+  0.018 ms dev0 none         expand_prepare               g4x1x1 b256   1.38/step    13.16 us
+  0.018 ms dev1 attn_q       fast_qk_g                    g10x4x7 b256   1.12/step    15.90 us
+  0.018 ms dev0 none         prepare                      g10x1x1 b256   1.52/step    11.69 us
+  0.018 ms dev1 res_launch   project                      g80x18x8 b128   0.75/step    23.65 us
+  0.017 ms dev1 attn_q       chronological_ids            g5x1x1 b256   3.20/step     5.47 us
+  0.017 ms dev0 ep_hot       project                      g36x32x4 b128   0.07/step   232.54 us
+  0.017 ms dev0 res_launch   project                      g80x18x8 b128   0.75/step    23.24 us
+  0.017 ms dev1 ep_hot       project                      g80x9x8 b128   0.57/step    30.46 us
+  0.016 ms dev1 attn_q       mx_project                   g64x2x8 b128   3.13/step     5.25 us
+  0.016 ms dev1 attn_q       fast_keys_g                  g640x9x1 b256   2.24/step     7.32 us
+  0.016 ms dev1 none         project                      g80x60x8 b128   0.33/step    49.97 us
+  0.016 ms dev1 ep_hot       project                      g80x8x8 b128   0.58/step    28.06 us
+  0.016 ms dev0 attn_q       fast_qk_g                    g10x4x7 b256   1.01/step    16.06 us
+  0.016 ms dev0 attn_q       merge_thresholds             g10x1x1 b256   1.65/step     9.57 us
+  0.016 ms dev0 none         project                      g80x60x8 b128   0.33/step    47.43 us
+  0.015 ms dev1 res_launch   project                      g80x12x8 b128   0.75/step    20.09 us
+  0.015 ms dev1 attn_q       prepare                      g50x1x1 b256  22.71/step     0.65 us
+  0.015 ms dev1 ep_hot       project                      g36x7x16 b128   0.32/step    46.29 us
+  0.015 ms dev1 moe          prepare                      g200x1x1 b256  20.19/step     0.73 us
+  0.015 ms dev0 attn_q       normalize_rows               g5x1x1 b256   4.92/step     2.98 us
+  0.015 ms dev0 attn_q       fast_keys_g                  g640x9x1 b256   2.02/step     7.21 us
+  0.015 ms dev0 res_launch   project                      g80x12x8 b128   0.75/step    19.41 us
+  0.014 ms dev0 attn_q       prepare                      g50x1x1 b256  21.70/step     0.67 us
+  0.014 ms dev1 attn_q       fast_pv_g                    g8x4x7 b256   1.12/step    12.82 us
+  0.014 ms dev1 attn_q       merge_thresholds             g5x1x1 b256   1.52/step     9.42 us
+  0.014 ms dev1 attn_q       prepare                      g200x1x1 b256  20.19/step     0.71 us
+  0.014 ms dev1 ep_hot       project                      g36x13x16 b128   0.17/step    84.35 us
+  0.014 ms dev1 ep_hot       project                      g36x36x4 b128   0.06/step   251.68 us
+  0.014 ms dev0 attn_q       prepare                      g320x1x1 b256  20.19/step     0.69 us
+  0.014 ms dev1 attn_q       prepare                      g320x1x1 b256  20.19/step     0.69 us
+  0.014 ms dev1 attn_q       fast_keys_g                  g640x8x1 b256   2.06/step     6.66 us
+  0.014 ms dev0 moe          prepare                      g200x1x1 b256  20.19/step     0.67 us
+  0.014 ms dev0 attn_q       prepare                      g200x1x1 b256  20.19/step     0.67 us
+  0.013 ms dev0 attn_q       fast_pv_g                    g8x4x7 b256   1.12/step    11.93 us
+  0.013 ms dev1 ep_hot       project                      g36x32x4 b128   0.06/step   233.52 us
+  0.013 ms dev1 none         transform_heads              g576x1x1 b128   5.83/step     2.23 us
+  0.013 ms dev1 res_launch   project                      g80x1x8 b128   1.49/step     8.42 us
+  0.012 ms dev0 attn_q       fast_keys_g                  g640x8x1 b256   1.85/step     6.55 us
+  0.012 ms dev1 attn_q       fast_qk_g                    g10x4x5 b256   0.75/step    15.85 us
+  0.012 ms dev1 attn_q       prepare                      g1280x1x1 b256  10.09/step     1.14 us
+  0.011 ms dev0 attn_q       prepare                      g1280x1x1 b256  10.09/step     1.12 us
+  0.011 ms dev0 ep_hot       project                      g36x33x4 b128   0.05/step   242.28 us
+  0.011 ms dev1 ep_hot       project                      g36x34x4 b128   0.05/step   241.65 us
+  0.011 ms dev1 attn_q       fast_keys_g                  g640x6x1 b256   2.06/step     5.48 us
+  0.011 ms dev1 none         mx_project                   g8x2x64 b128   3.92/step     2.83 us
+  0.011 ms dev1 none         prepare                      g10x1x1 b256   1.03/step    10.76 us
+  0.011 ms dev0 attn_q       fast_qk_g                    g10x4x5 b256   0.67/step    15.98 us
+  0.011 ms dev0 res_launch   project                      g36x1x16 b128   0.83/step    12.75 us
+  0.011 ms dev1 attn_q       normalize_rows               g7x1x1 b256   2.36/step     4.48 us
+  0.011 ms dev1 attn_q       stable_dot                   g32x3x5 b128   3.08/step     3.41 us
+  0.010 ms dev1 ep_hot       project                      g80x11x8 b128   0.29/step    35.99 us
+  0.010 ms dev0 attn_q       normalize_rows               g7x1x1 b256   2.24/step     4.59 us
+  0.010 ms dev1 ep_hot       project                      g80x12x8 b128   0.26/step    38.66 us
+  0.010 ms dev1 attn_q       transform_heads              g576x1x1 b128   4.49/step     2.25 us
