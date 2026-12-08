@@ -1,0 +1,67 @@
+measured prime (untraced, DS4_PREFILL_TIMING): 204 chunks, chunk time 200.8 s, span 203.5 s
+
+templates (captured chunks):
+    36864  12288 skip=0 wall   963.0  g0  637.8  g1  526.9  l01 125.6  l10 121.6  after hand-off   77.0 ms  host busy  226.6
+    61440  12288 skip=1 wall   909.3  g0  639.6  g1  512.1  l01 122.2  l10 118.8  after hand-off   11.9 ms  host busy  165.9
+    49152  12288 skip=1 wall   893.7  g0  631.9  g1  503.0  l01 121.6  l10 119.2  after hand-off   12.0 ms  host busy  156.2
+    49152  12288 skip=1 wall   892.5  g0  631.2  g1  503.3  l01 121.7  l10 118.7  after hand-off   11.6 ms  host busy  150.3
+    49152  12288 skip=1 wall   893.1  g0  630.8  g1  503.7  l01 122.0  l10 118.7  after hand-off   12.0 ms  host busy  144.5
+    49152  12288 skip=1 wall   892.6  g0  631.2  g1  503.0  l01 122.0  l10 119.5  after hand-off   13.1 ms  host busy  150.1
+    49152  12288 skip=1 wall   903.2  g0  631.7  g1  503.4  l01 122.0  l10 119.1  after hand-off   13.1 ms  host busy  158.2
+    73728  12288 skip=1 wall   911.1  g0  647.6  g1  520.5  l01 122.1  l10 118.6  after hand-off   12.9 ms  host busy  170.0
+   208896  12288 skip=1 wall  1008.6  g0  740.3  g1  612.6  l01 122.0  l10 118.9  after hand-off   12.0 ms  host busy  247.5
+   208896  12288 skip=1 wall  1010.0  g0  739.9  g1  613.5  l01 122.3  l10 119.4  after hand-off   12.9 ms  host busy  246.6
+   208896  12288 skip=1 wall  1017.8  g0  740.3  g1  613.0  l01 122.4  l10 119.2  after hand-off   13.0 ms  host busy  253.4
+   233472  12288 skip=1 wall  1027.8  g0  756.0  g1  629.2  l01 122.6  l10 118.7  after hand-off   12.4 ms  host busy  265.4
+   221184  12288 skip=1 wall  1023.0  g0  748.8  g1  621.2  l01 122.8  l10 119.0  after hand-off   12.5 ms  host busy  268.9
+   221184  12288 skip=1 wall  1021.2  g0  748.0  g1  622.8  l01 122.8  l10 118.4  after hand-off   12.4 ms  host busy  263.8
+   221184  12288 skip=1 wall  1027.3  g0  750.2  g1  621.3  l01 122.6  l10 119.2  after hand-off   12.5 ms  host busy  271.2
+   380928  12288 skip=0 wall  1234.8  g0  882.7  g1  783.3  l01 126.9  l10 121.9  after hand-off   91.7 ms  host busy  462.2
+   380928  12288 skip=0 wall  1262.8  g0  882.0  g1  783.6  l01 126.8  l10 121.4  after hand-off  110.6 ms  host busy  472.8
+   380928  12288 skip=0 wall  1254.5  g0  882.1  g1  782.7  l01 126.6  l10 121.4  after hand-off  122.2 ms  host busy  467.2
+   380928  12288 skip=0 wall  1259.1  g0  881.7  g1  783.7  l01 127.2  l10 121.3  after hand-off  118.9 ms  host busy  458.3
+   380928  12288 skip=0 wall  1261.9  g0  882.6  g1  782.5  l01 127.0  l10 121.4  after hand-off  121.4 ms  host busy  459.2
+   403968     32 skip=0 wall   135.8  g0   32.4  g1   36.7  l01   2.3  l10   2.5  after hand-off      - ms  host busy   64.7
+   393216  10752 skip=0 wall  1143.4  g0  783.6  g1  699.6  l01 111.5  l10 106.7  after hand-off  132.1 ms  host busy  412.3
+   393216  10752 skip=0 wall  1143.9  g0  782.5  g1  699.6  l01 111.9  l10 106.7  after hand-off  125.4 ms  host busy  432.0
+   393216  10752 skip=0 wall  1149.7  g0  784.4  g1  699.4  l01 111.6  l10 106.5  after hand-off  134.2 ms  host busy  426.4
+   393216  10752 skip=0 wall  1143.7  g0  782.7  g1  700.4  l01 111.5  l10 106.4  after hand-off  130.7 ms  host busy  419.2
+   393216  10752 skip=0 wall  1139.9  g0  783.1  g1  699.4  l01 111.7  l10 106.3  after hand-off  126.6 ms  host busy  419.2
+   403968     32 skip=0 wall   109.0  g0   32.6  g1   36.2  l01   2.3  l10   2.5  after hand-off      - ms  host busy   39.0
+
+schedules (loose dependencies):
+  loose  rr             span  203.3 s  first tokens 196.1 202.4 202.7 202.9 203.1 203.3  mean 201.8 s  busy g0 143.6 g1 118.9 s
+  loose  stage2         span  198.7 s  first tokens 192.1 197.8 198.1 198.3 198.5 198.7  mean 197.2 s  busy g0 143.6 g1 118.9 s
+  loose  lanes2-fifo    span  155.4 s  first tokens 150.3 154.4 154.9 155.2 155.4 155.4  mean 154.3 s  busy g0 143.6 g1 118.9 s
+  loose  lanes2-age     span  155.4 s  first tokens 150.2 154.5 155.0 155.2 155.3 155.4  mean 154.3 s  busy g0 143.6 g1 118.9 s
+  loose  pairs2         span  158.0 s  first tokens 152.0 156.8 157.7 157.8 158.0 158.0  mean 156.7 s  busy g0 143.6 g1 118.9 s
+  loose  pairs2-1stream span  195.2 s  first tokens 188.7 194.5 194.9 194.9 195.2 195.2  mean 193.9 s  busy g0 143.6 g1 118.9 s
+  loose  pairs2-1s-u4   span  183.2 s  first tokens 177.1 182.7 183.0 183.0 183.2 183.2  mean 182.0 s  busy g0 143.6 g1 118.9 s
+  loose  pairs2-1s-u8   span  175.8 s  first tokens 169.8 175.3 175.5 175.5 175.8 175.8  mean 174.6 s  busy g0 143.6 g1 118.9 s
+  loose  lanes2-swap    span  153.9 s  first tokens 148.8 152.9 153.4 153.6 153.9 153.9  mean 152.7 s  busy g0 131.3 g1 131.3 s
+  loose  pairs2-swap    span  152.3 s  first tokens 146.4 151.1 152.1 152.1 152.3 152.3  mean 151.0 s  busy g0 131.3 g1 131.3 s
+  loose  fcfs-ideal     span  203.3 s  first tokens  34.0  68.0 101.8 135.6 169.5 203.3  mean 118.7 s  busy g0 143.6 g1 118.9 s
+  loose  fcfs-lanes2    span  155.1 s  first tokens  51.6  52.0 103.2 103.5 154.9 155.1  mean 103.4 s  busy g0 143.6 g1 118.9 s
+  loose  fcfs-pairs2    span  157.5 s  first tokens  52.6  52.6 105.0 105.0 157.5 157.5  mean 105.0 s  busy g0 143.6 g1 118.9 s
+
+schedules (strict dependencies):
+  strict rr             span  203.3 s  first tokens 196.1 202.4 202.7 202.9 203.1 203.3  mean 201.8 s  busy g0 143.6 g1 118.9 s
+  strict stage2         span  198.8 s  first tokens 192.1 197.9 198.1 198.3 198.6 198.8  mean 197.3 s  busy g0 143.6 g1 118.9 s
+  strict lanes2-fifo    span  162.6 s  first tokens 157.1 161.7 162.2 162.4 162.5 162.6  mean 161.4 s  busy g0 143.6 g1 118.9 s
+  strict lanes2-age     span  163.5 s  first tokens 158.2 162.6 163.1 163.3 163.4 163.5  mean 162.4 s  busy g0 143.6 g1 118.9 s
+  strict pairs2         span  164.9 s  first tokens 158.7 163.8 164.6 164.6 164.9 164.9  mean 163.6 s  busy g0 143.6 g1 118.9 s
+  strict pairs2-1stream span  196.8 s  first tokens 190.2 196.0 196.5 196.5 196.8 196.8  mean 195.5 s  busy g0 143.6 g1 118.9 s
+  strict pairs2-1s-u4   span  191.2 s  first tokens 184.9 190.7 190.9 190.9 191.2 191.2  mean 190.0 s  busy g0 143.6 g1 118.9 s
+  strict pairs2-1s-u8   span  184.9 s  first tokens 178.8 184.4 184.7 184.7 184.9 184.9  mean 183.7 s  busy g0 143.6 g1 118.9 s
+  strict lanes2-swap    span  160.6 s  first tokens 155.4 159.6 160.1 160.4 160.5 160.6  mean 159.4 s  busy g0 131.3 g1 131.3 s
+  strict pairs2-swap    span  157.1 s  first tokens 151.3 156.0 156.9 156.9 157.1 157.1  mean 155.9 s  busy g0 131.3 g1 131.3 s
+  strict fcfs-ideal     span  203.3 s  first tokens  34.0  68.0 101.8 135.6 169.5 203.3  mean 118.7 s  busy g0 143.6 g1 118.9 s
+  strict fcfs-lanes2    span  163.7 s  first tokens  54.7  54.8 109.2 109.2 163.7 163.7  mean 109.2 s  busy g0 143.6 g1 118.9 s
+  strict fcfs-pairs2    span  164.8 s  first tokens  55.1  55.1 110.0 110.0 164.8 164.8  mean 110.0 s  busy g0 143.6 g1 118.9 s
+
+arrival order with decoding sessions (head-parallel prompt attention is off while any session decodes):
+  fcfs-128tok      span  223.2 s  first tokens  34.0  71.9 109.7 147.5 185.3 223.2  mean 128.6 s
+  fcfs-128tok-lo   span  219.7 s  first tokens  34.0  71.2 108.3 145.4 182.5 219.7  mean 126.9 s
+  fcfs-longout     span  241.9 s  first tokens  34.0  75.7 117.2 158.7 200.3 241.9  mean 138.0 s
+  fcfs-128tok-hp   span  206.0 s  first tokens  34.0  68.5 102.9 137.2 171.6 206.0  mean 120.1 s
+  fcfs-longout-hp  span  208.4 s  first tokens  34.0  69.0 103.8 138.7 173.6 208.4  mean 121.3 s
