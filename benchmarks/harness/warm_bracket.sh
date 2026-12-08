@@ -27,14 +27,17 @@
 #                     the session and restored by the exit trap (restore_production; NO_RESTORE=1 skips)
 #   WT                checkout whose tools/ run the phases and that the gate script uses (default: this repo)
 #   DS4_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
+#   PREFIX_KEEP=3     per-image tiers kept under PREFIX_ROOT (current one included; the engine caps each tier at
+#                     64 GiB but not their sum, ~25 GB per image): older <16-hex> tier directories are deleted
 #   DS4_GPU_LOCK      lock file for "one GPU job at a time" (default /tmp/ds4-gpu-job.lock)
+#   DS4_BASE          engine URL (default http://127.0.0.1:8001; tests point it at a closed port)
 #   MOCK_ARGS         --mock only: extra mock_engine.py options (--conflict-once --step-timing-metrics ...)
 # Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=dsv41-flash-exl3
-usage() { sed -n '2,36p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,39p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do
@@ -54,6 +57,7 @@ case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
 export SESSION_ENV="DS4_STEP_TIMING=1 DS4_MOE_STATS=0${BOOT_ENV:+ $BOOT_ENV}"
 PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/ds4-warm-bracket}
 WT=${WT:-$ROOT}
+BASE=${DS4_BASE:-http://127.0.0.1:8001}
 ts=$(date +%Y%m%d-%H%M%S)
 ENV_FILE_=${DS4_ENV_FILE:-$HOME/llm/models/.env}
 COMPOSE_TXT="docker compose --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
@@ -68,7 +72,8 @@ if [ $MODE = dry ]; then
     elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
     else P="$PREFIX_ROOT/<image id of ${DS4_IMAGE:-DS4_IMAGE}>"; fi
     printf '%s\n' "$plan_json" | "${PYW[@]}" dry-run --plan - --out "$OUT" --image "${DS4_IMAGE:-}" --prime "$PRIME" \
-        --prefix-dir "$P" --compose "(cd $ROOT && DS4_HOST_PREFIX_DIR=$P $COMPOSE_TXT)" --session-env "$SESSION_ENV"
+        --prefix-dir "$P" --compose "(cd $ROOT && DS4_HOST_PREFIX_DIR=$P $COMPOSE_TXT)" --session-env "$SESSION_ENV" \
+        --base "$BASE"
     exit 0
 fi
 
@@ -100,6 +105,7 @@ fi
 # ---------------------------------------------------------------------------------------------- real
 [ -n "${DS4_IMAGE:-}" ] || die "set DS4_IMAGE to the engine image under test"
 command -v docker >/dev/null || die "docker not found"
+command -v nvidia-smi >/dev/null || die "nvidia-smi not found (needed for the GPU-in-use check)"
 docker image inspect "$DS4_IMAGE" >/dev/null 2>&1 || die "image $DS4_IMAGE not found (build it first)"
 IMAGE_ID=$(docker image inspect "$DS4_IMAGE" --format '{{.Id}}'); export IMAGE_ID
 OUT=${DS4_BENCH_OUT:-$ROOT/benchmarks/results/agents/warm-$ts}
@@ -113,8 +119,9 @@ prod_up=0; running "$PROD" && prod_up=1
 if [ $prod_up = 1 ] && [ "${STOP_PRODUCTION:-0}" != 1 ]; then
     die "production ($PROD) is up. Rerun with STOP_PRODUCTION=1 to stop it for this session; the exit trap restores it"
 fi
+gpu_apps() { nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${DS4_GPUS:-1,2}" 2>/dev/null; }
 if [ $prod_up = 0 ]; then
-    apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${DS4_GPUS:-1,2}" 2>/dev/null)
+    apps=$(gpu_apps)
     [ -z "$apps" ] || die "inference GPUs ${DS4_GPUS:-1,2} are in use by: $apps"
 fi
 printf '%s\n' "$plan_json" > "$OUT/plan.json"
@@ -129,15 +136,26 @@ elif [ -n "${PREFIX_DIR:-}" ]; then P=$PREFIX_DIR
 elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
 else P="$PREFIX_ROOT/$(echo "$IMAGE_ID" | sed 's/^sha256://' | cut -c1-16)"; fi
 mkdir -p "$P" "$OUT/cores" && P=$(cd "$P" && pwd) || die "cannot create prefix tier $P"
+if [ $PRIME = warm ] && [ -z "${PREFIX_DIR:-}" ] && [ "${PREFIX_SCOPE:-image}" != shared ]; then
+    # per-image tiers: keep the PREFIX_KEEP most recently used (this one included); only <16-hex> directories
+    touch "$P"
+    find "$PREFIX_ROOT" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9a-f]{16}' \
+        -printf '%T@ %p\n' | sort -rn | tail -n +$(( ${PREFIX_KEEP:-3} + 1 )) | cut -d' ' -f2- | while read -r old; do
+        [ "$old" = "$P" ] && continue
+        echo "$(date -Is) pruning old prefix tier $old ($(du -sh "$old" | cut -f1))" >> "$OUT/runner.log"
+        rm -rf -- "$old"
+    done
+fi
 rm -rf "$P/live"; rm -f "$P"/corepipe.* ; mv "$P"/core.* "$OUT/cores/" 2>/dev/null
 PREFIX_KV_BEFORE="$(find "$P" -maxdepth 1 -name '*.kv' | wc -l) files, $(du -sb "$P" | cut -f1) bytes"; export PREFIX_KV_BEFORE
-WD=; XB=$(xid_count)
+WD=; XB=$(xid_count); export XID_BEFORE=$XB
 { echo "start $(date -Is) image=$DS4_IMAGE image_id=$IMAGE_ID prime=$PRIME prefix_dir=$P ($PREFIX_KV_BEFORE)"
   echo "phases=$PHASES session_env=$SESSION_ENV wt=$WT prod_up=$prod_up xid_before=$XB"; } > "$OUT/session.meta"
 
 on_exit() {
     local rc=$?
-    trap - EXIT INT TERM HUP
+    # ignore further Ctrl-C / TERM / HUP: a second Ctrl-C must not abort the teardown before production is restored
+    trap - EXIT; trap '' INT TERM HUP
     [ -n "$WD" ] && kill "$WD" 2>/dev/null
     if docker ps -aq -f "name=^$SERVICE\$" | grep -q .; then
         docker logs -t "$SERVICE" > "$OUT/session.server.log" 2>&1
@@ -152,7 +170,12 @@ on_exit() {
     if [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; }; then
         echo "$(date -Is) restoring production" >> "$OUT/runner.log"
         restore_production
-        echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$OUT/runner.log"
+        if running "$PROD"; then
+            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$OUT/runner.log"
+        else
+            echo "$(date -Is) RESTORE FAILED: $PROD is not running (restore it by hand)" | tee -a "$OUT/runner.log" >&2
+            touch "$OUT/RESTORE-FAILED"
+        fi
     fi
     echo "$rc" > "$OUT/DONE"
     exit "$rc"
@@ -166,6 +189,8 @@ export DS4_HOST_PREFIX_DIR="$P"
 [ "${CORES:-1}" = 1 ] && export DS4_EXTRA_COMPOSE="-f $HERE/core-compose.yml"
 [ $prod_up = 1 ] && { docker stop -t 240 "$PROD"; docker rm "$PROD"; } >/dev/null 2>&1
 compose down --timeout 240 >/dev/null 2>&1
+for _ in $(seq 1 30); do apps=$(gpu_apps); [ -z "$apps" ] && break; sleep 2; done
+[ -z "$apps" ] || die "inference GPUs ${DS4_GPUS:-1,2} still in use after stopping production: $apps"
 t0=$(date +%s)
 echo "boot_start $(date -Is)" >> "$OUT/session.meta"
 compose up --no-build -d > "$OUT/compose-up.log" 2>&1 || die "compose up failed (see $OUT/compose-up.log)"
@@ -181,9 +206,9 @@ echo "serving $(date -Is) boot_s=$BOOT_S" >> "$OUT/session.meta"
 docker exec "$SERVICE" env | grep -E '^CUDA_|^DS4_' | sort > "$OUT/session.env"
 if [ "${WATCHDOG:-1}" = 1 ]; then
     mkdir -p "$OUT/wd"; ln -sfn "$P" "$OUT/wd/prefix-scratch"   # the watchdog reads <dir>/prefix-scratch for cores
-    env -u SHELLOPTS bash "$HERE/hang/hang_watchdog.sh" "$OUT/wd" session & WD=$!
+    METRICS_URL="$BASE/metrics" env -u SHELLOPTS bash "$HERE/hang/hang_watchdog.sh" "$OUT/wd" session & WD=$!
 fi
-"${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" \
+"${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" --base "$BASE" \
     --hang-file "$OUT/wd/HANG-session" --tools-dir "$WT/tools"
 rc=$?
 if [ $rc != 0 ] && running "$SERVICE"; then

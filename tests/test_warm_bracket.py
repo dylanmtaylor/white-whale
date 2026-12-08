@@ -211,6 +211,13 @@ class FaultTests(unittest.TestCase):
             self.session(dead).check_fault(0, 0, "x")
 
 
+    def test_process_wide_fallback_is_a_fault(self):
+        for line in ("2026-12-07T00:00:00Z hop fusion: disabled for the process (peer wait timeout)",
+                     "2026-12-07T00:00:00Z decode graph: ... DS4_DECODE_GRAPH disabled for this process"):
+            b = types.SimpleNamespace(running=lambda: True, xid_count=lambda: 0, logs_since=lambda t, l=line: l)
+            with self.subTest(line=line), self.assertRaisesRegex(wb.Fault, "process-wide fallback"):
+                self.session(b).check_fault(0, 0, "x")
+
     def test_docker_logs_since_is_zone_independent(self):
         # docker parses a zone-less ISO --since in LOCAL time: on a UTC-8 host that is 8 h in the future and every
         # fatal-line scan came back empty. The backend passes epoch seconds instead.
@@ -349,6 +356,141 @@ class ScriptTests(unittest.TestCase):
         self.assertIn('Bearer $API_KEY', r.stdout)
         bad = subprocess.run(["bash", str(sh), "--dry-run", "X:DS4_A=1"], capture_output=True, text=True, env=env)
         self.assertEqual(bad.returncode, 2)
+
+
+# Fake docker / nvidia-smi / journalctl / restore command for the REAL path of warm_bracket.sh: records every call
+# and keeps container state as files, so the safety logic (refusal, trap, restore, signals) runs without a GPU.
+DOCKER_STUB = r"""#!/bin/bash
+S=$STUB_DIR; echo "docker $*" >> $S/calls
+name() { for a in "$@"; do case $a in name=*) n=${a#name=^}; echo ${n%\$};; esac; done; }
+case $1 in
+image) [ "$3" = --format ] || [ "$4" = --format ] && echo sha256:0123456789abcdef0123456789abcdef; exit 0;;
+ps) n=$(name "$@"); if [ -n "$n" ]; then [ -e $S/run.$n ] && echo id$n; else ls $S | sed -n 's/^run\.//p'; fi; exit 0;;
+stop) rm -f $S/run.$4; exit 0;;
+rm) exit 0;;
+compose) case " $* " in *" down "*) rm -f $S/run.dsv41-flash-exl3;;
+         *" up "*) [ -e $S/compose_fail ] && exit 1; touch $S/run.dsv41-flash-exl3;; esac; exit 0;;
+logs) if [ -e $S/serving ]; then echo serving; rm -f $S/run.dsv41-flash-exl3; fi; exit 0;;
+*) exit 0;;
+esac
+"""
+
+
+class RealPathSafetyTests(unittest.TestCase):
+    """warm_bracket.sh real path against stubs: refusal, trap ordering, restore on every exit, no key in output."""
+    SECRET = "sk-stub-secret-0123456789"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.d = Path(self.tmp.name)
+        (d / "bin").mkdir()
+        (d / "state").mkdir()
+        for name, body in (("docker", DOCKER_STUB), ("nvidia-smi", "#!/bin/bash\nexit 0\n"),
+                           ("journalctl", "#!/bin/bash\nexit 0\n"),
+                           ("restore", "#!/bin/bash\ntouch $STUB_DIR/restored $STUB_DIR/run.dsv41-flash-rust\n")):
+            f = d / "bin" / name
+            f.write_text(body)
+            f.chmod(0o755)
+        (d / "models.env").write_text(f"LITELLM_MASTER_KEY={self.SECRET}\n")
+        self.env = {k: v for k, v in os.environ.items() if k not in ("SHELLOPTS", "API_KEY")} | {
+            "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "STUB_DIR": str(d / "state"),
+            "DS4_IMAGE": "img:stub", "DS4_ENV_FILE": str(d / "models.env"), "DS4_BENCH_OUT": str(d / "out"),
+            "PREFIX_ROOT": str(d / "tiers"), "DS4_GPU_LOCK": str(d / "gpu.lock"), "DS4_RESTORE_CMD": str(d / "bin" / "restore"),
+            "DS4_BASE": "http://127.0.0.1:9", "WATCHDOG": "0"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_sh(self, extra=None, **kw):
+        return subprocess.run(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:DS4_FAST_ATTN_V2=0", "C"],
+                              env=self.env | (extra or {}), capture_output=True, text=True, timeout=120, **kw)
+
+    def state(self, name):
+        return (self.d / "state" / name).exists()
+
+    def calls(self):
+        p = self.d / "state" / "calls"
+        return p.read_text() if p.exists() else ""
+
+    def assert_no_secret(self, r):
+        self.assertNotIn(self.SECRET, r.stdout + r.stderr)
+        for f in (self.d / "out").rglob("*"):
+            if f.is_file() and not f.name.endswith(".gz"):
+                self.assertNotIn(self.SECRET, f.read_text(errors="replace"), f)
+
+    def test_trap_is_installed_before_the_first_destructive_docker_call(self):
+        lines = (HARNESS / "warm_bracket.sh").read_text().splitlines()
+        first = lambda pat: next(i for i, l in enumerate(lines) if pat in l and not l.lstrip().startswith("#"))
+        trap = first("trap on_exit EXIT")
+        for pat in ('docker stop -t 240 "$PROD"', "compose down --timeout 240", "compose up --no-build"):
+            self.assertLess(trap, first(pat), pat)
+        self.assertNotRegex("\n".join(lines), r"\bp(kill|grep) -f|set -x|bash -x|set -e\b")
+
+    def test_refuses_while_production_is_up(self):
+        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("STOP_PRODUCTION=1", r.stderr)
+        self.assertNotIn("docker stop", self.calls())
+        self.assertNotIn("compose", self.calls())
+        self.assertFalse(self.state("restored"))
+
+    def test_refuses_when_the_gpu_lock_is_held(self):
+        import fcntl
+        with open(self.d / "gpu.lock", "w") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("one GPU job at a time", r.stderr)
+        self.assertNotIn("docker stop", self.calls())
+
+    def test_boot_failure_restores_production(self):
+        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("docker stop -t 240 dsv41-flash-rust", self.calls())
+        self.assertTrue(self.state("restored"))
+        self.assertEqual((self.d / "out" / "DONE").read_text().strip(), "2")
+        self.assert_no_secret(r)
+
+    def test_engine_fault_restores_production_and_keeps_the_key_out_of_output(self):
+        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "serving").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("engine unreachable", (self.d / "out" / "FAULT").read_text())
+        self.assertTrue(self.state("restored"))
+        self.assertEqual((self.d / "out" / "DONE").read_text().strip(), "3")
+        self.assertIn("xid_before=0", (self.d / "out" / "session.meta").read_text())
+        self.assert_no_secret(r)
+
+    def test_ctrl_c_during_boot_restores_production(self):
+        import signal
+        import time
+        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        p = subprocess.Popen(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:DS4_FAST_ATTN_V2=0", "C"],
+                             env=self.env | {"STOP_PRODUCTION": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+        deadline = time.monotonic() + 60
+        while " up " not in self.calls() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.3)
+        os.killpg(p.pid, signal.SIGINT)
+        p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 130)
+        self.assertTrue(self.state("restored"))
+        self.assertEqual((self.d / "out" / "DONE").read_text().strip(), "130")
+
+    def test_old_per_image_tiers_are_pruned(self):
+        tiers = self.d / "tiers"
+        for i, n in enumerate(("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc", "not-a-tier")):
+            (tiers / n).mkdir(parents=True)
+            os.utime(tiers / n, (1_000_000 + i, 1_000_000 + i))
+        (self.d / "state" / "compose_fail").touch()
+        self.run_sh({"PREFIX_KEEP": "2"})
+        left = sorted(x.name for x in tiers.iterdir())
+        self.assertEqual(left, ["0123456789abcdef", "cccccccccccccccc", "not-a-tier"])
 
 
 if __name__ == "__main__":

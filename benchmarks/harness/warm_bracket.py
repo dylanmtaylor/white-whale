@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -51,6 +52,9 @@ PRIME_INPUT = 404000
 OUTPUT = 768
 FATAL = re.compile(r"error 700|terminating worker|illegal memory|Could not retire|LSE writes|Warp MMU|"
                    r"POISON CHECK FAILED|engine marked unavailable")
+# Process-wide fallbacks that stay on for the rest of the process: every later arm (controls too) would run the
+# fallback path, so the bracket is no longer comparable.
+STICKY = re.compile(r"hop fusion: disabled for the process|disabled for this process")
 RECOVERY = re.compile(r"MoE allocation OOM|recovery=exhausted|scratch recovery|scratch OOM|out of memory", re.I)
 FLAG_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
@@ -667,9 +671,13 @@ class Session:
         x = self.backend.xid_count()
         if x != xid0:
             reasons.append(f"Xid count {xid0} -> {x}")
-        fatal, _ = fault_scan(self.backend.logs_since(since))
+        log = self.backend.logs_since(since)
+        fatal, _ = fault_scan(log)
         if fatal:
             reasons.append(f"{len(fatal)} fatal log line(s), first: {fatal[0][:200]}")
+        sticky = [l for l in log.splitlines() if STICKY.search(l)]
+        if sticky:
+            reasons.append(f"process-wide fallback engaged (later arms not comparable): {sticky[0][:200]}")
         if reasons:
             raise Fault(f"{where}: " + "; ".join(reasons))
         return x
@@ -790,8 +798,10 @@ class Session:
         if bad:
             raise ArmError("flags not switchable at runtime (run them cold: GATE:/a cold bracket): "
                            + "; ".join(f"{k}: {', '.join(v)}" for k, v in bad.items()))
-        xid0 = self.backend.xid_count()
-        self.check_fault(time.time() - 1, xid0, "before prime")
+        # Baseline from before the boot (warm_bracket.sh exports XID_BEFORE), so an Xid during boot is a fault too;
+        # the whole log since boot is scanned once.
+        xb = os.environ.get("XID_BEFORE", "")
+        xid0 = self.check_fault(0.0, int(xb) if xb.isdigit() else self.backend.xid_count(), "before prime")
         self.note(f"session start: {len(warm)} warm arms, phases {','.join(self.plan['phases'])}, prime {self.a.prime}")
         meta["prime_result"] = self.prime(boot, xid0)
         (self.out / "session.json").write_text(json.dumps(meta, indent=1))
@@ -843,6 +853,15 @@ def cmd_run(a):
         s.note(f"ARM ERROR {e}")
         (out / "ARM-ERROR").write_text(str(e) + "\n")
         return 4
+    except OSError as e:   # URLError, connection refused/reset, timeouts: the engine went away mid-session
+        s.note(f"FAULT engine unreachable: {e!r}")
+        (out / "FAULT").write_text(f"engine unreachable: {e!r}\n")
+        return 3
+    except Exception:
+        tb = traceback.format_exc()
+        s.note(f"CRASH {tb.strip().splitlines()[-1]}")
+        (out / "CRASH").write_text(tb)
+        return 5
 
 
 # ------------------------------------------------------------------------------------------ report
@@ -880,7 +899,7 @@ def report(out, gate=True, wt=None, image=None):
     sp = control_spread(arms)
     if sp:
         lines.append("control spread: " + ", ".join(f"{k} {x['spread_pct']}%" for k, x in sp.items()))
-    for f in ("FAULT", "ARM-ERROR"):
+    for f in ("FAULT", "ARM-ERROR", "CRASH"):
         if (out / f).exists():
             lines.append(f"{f}: {(out / f).read_text().strip()}")
     winners = [n for n, x in v.items() if x.get("beats_both")]
