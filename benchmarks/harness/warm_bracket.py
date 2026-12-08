@@ -447,7 +447,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
                 out["tokens_per_step"] = round(toks / bs, 2)
     keep = ("decode_arena", "decode_arena_v2", "hop_fusion", "upload_stream", "split_argmax", "meminfo_cache",
             "spec_k_", "multi_", "six_target", "prefix_reused", "requests_started", "batch_steps", "rotations",
-            "resumes", "prompt_buffer_release", "decode_moe", "cp_index", "step_timing")
+            "resumes", "prompt_buffer_release", "decode_moe", "cp_index", "step_timing", "fast_attn_")
     out["counters"] = {k: v for k, v in delta.items() if k.startswith(keep)}
     return out
 

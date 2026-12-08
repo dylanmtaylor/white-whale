@@ -140,6 +140,13 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(ps["hashes"]["first_diff"], [2, 0, "ffffffff"])
         self.assertEqual(ps["fills"], 99)
 
+    def test_phase_counters_keep_the_fast_attn_dispatch_split(self):
+        # DS4_FAST_ATTN_V3_MIN_ROWS A/B: the per-phase v2/v3 launch deltas are the dispatch gate.
+        ps = wb.phase_summary("c1", self.coding([2.8], 1), {"batch_steps": 121, "fast_attn_v3_launches": 0,
+                              "fast_attn_v2_launches": 4840}, "", 0, 1)
+        self.assertEqual(ps["counters"]["fast_attn_v2_launches"], 4840)
+        self.assertEqual(ps["counters"]["fast_attn_v3_launches"], 0)
+
     def test_25k_signature_against_reference(self):
         ref = {0: {"rows": [{"content_sha256": "a", "reasoning_sha256": "b"}]},
                1: {"rows": [{"content_sha256": "c", "reasoning_sha256": "d"}]}}
