@@ -38,9 +38,10 @@ waits 6.1 s for its first token, because that step also runs the other five sess
 `set_decoders_active` (`main` `src/model.rs:1286`) marks a step that has any decoding session. Two places read
 it. The head-parallel gate `!rt.moe_cache.decoders_active()` (`main` `src/attention.rs:2925`) switches the split
 off for every prompt chunk of such a step. The expert cache's rank-shard displacement (`src/moe.rs:1992`) stops
-prompts from evicting decode-hot full slots in such a step. Under round robin a mixed step is rare: a session
-decodes only once every prompt in the batch has finished. Under arrival order almost every chunk after the first
-prompt is in a mixed step.
+prompts from evicting decode-hot full slots in such a step. In the six-client prime under round robin there is no
+mixed step: a session decodes only once every prompt in the batch has finished. Mixed steps do occur under round
+robin whenever a request arrives while others decode (agent traffic, the round 7 "mixed traffic" run), with the
+gathered path. Under arrival order almost every chunk after the first prompt is in a mixed step.
 
 ## 2. What changed
 
@@ -104,9 +105,19 @@ instead of 1.54 GiB ([prompt-buffer-release](prompt-buffer-release-2026-12-06.md
   the page/index copy into the peer workspace). Its output comes back on the owner through `linear_dev_halves`, and
   the owner's stream waits for the peer's half before that returns (`src/attention.rs:4051`
   `forward_head_parallel`).
-- The persistent peer workspace (pages, indices, LSE, the `flash_dst_ready` / `flash_copied` events) is written only
-  by head-parallel prompt calls. Decode never touches it: `DS4_DECODE_TP` is off in production and must be off
-  under arena v2's allow-list.
+- The peer workspace is the peer device's ordinary attention scratch (`attention_scratch`, `scratch()` in
+  `src/attention.rs`), shared with any attention that runs on that device; the persistent per-session peer pages
+  (`AttentionState::peer_pages`) and the `flash_dst_ready` / `flash_copied` events are head-parallel only. In
+  production no decode attention runs on the peer (one home, `DS4_DECODE_TP` off, which arena v2's allow-list
+  requires). Every access is ordered anyway: the owner-stream page/index copies wait on `flash_dst_ready` (recorded
+  on the peer's stream), the peer heads wait on `flash_copied`, and later peer work follows on the peer's stream.
+- **Drained before decode is issued (review 2026-12-08).** Each head-parallel layer ends in `wo_b`
+  (`ds_tp_project_halves`), whose owner stream waits for the peer's last attention work of the layer (`peer.done` →
+  `output_ready`, or `pd`/`ps`/`od` with `DS4_HALVES_CONCURRENT=1`). The MoE of the same layer then reads the
+  routes back on the host (`router.scores`, `ROUTER_WAIT`), which waits on the owner stream. So by the time the
+  host issues the step's decode, all head-parallel attention work of the chunk, on both GPUs, has completed; what
+  is still in flight is the last layer's MoE tail and the final norm, the same tail a gathered chunk leaves in
+  today's round-robin mixed steps.
 - The TP-dense `Link` staging (`src/parallel_dense.rs:285`, one link per matrix and device) is shared by the
   split's `project_split` / `project_halves`, by decode's gathered `wq_b` / `wo_b`, and by the split-argmax head.
   Each call joins the peer before it returns. A prompt chunk followed by decode in the same step uses this staging
@@ -133,10 +144,14 @@ draft state and the weights:
 
 - **Per-session state** lives in `Session`, and `prefill_step` / `decode_group` read and write only the sessions
   they are given. KV and prefix checkpoints are per session. The prefix tier is keyed by content (tokens and span).
-  Order changes *when* a checkpoint is stored, relative to other admissions. A later admission can then restore a
-  shared prefix it would otherwise have computed cold. That restore is the same path production uses on every warm
-  request, and it is exact by the prefix-tier contract that the warm bracket prime relies on (`hashes_ok` against
-  the cold reference). The six prime prompts share no prefix, so for the A/B nothing changes.
+  Order changes *when* a checkpoint is stored, relative to other admissions, and (with more requests than
+  resident slots) when later requests are admitted. Restores happen only at admission. A later admission can then
+  restore a shared prefix it would otherwise have computed cold. The restored KV is exactly what was stored, but a
+  restore is **not** guaranteed bit-identical to computing the prefix: the rest of the prompt can take another
+  prompt kernel family (`set_prompt_full_path` uses `prompt.len() - reused`, so a short tail after a restore runs
+  on full slots instead of TP2 rank shards; ledger "Residency question resolved"). So "outputs do not depend on the
+  order" holds for a fixed set of prefix hits. The six prime prompts share no prefix and the arms empty the tier,
+  so for the A/B nothing changes.
 - **Cross-session state that a chunk changes:** expert-cache contents and formats, pool and arena placement, the
   TP staging contents, cuBLAS workspaces. These are speed and placement only. They hold the same weights or are
   overwritten before use. Round robin already reorders all of this with every arrival and departure.
@@ -191,6 +206,12 @@ env -u SHELLOPTS bash $R/arm.sh XE essay $W DS4_PROMPT_ORDER=arrival
 env -u SHELLOPTS bash $R/arm.sh XM primet $W DS4_PROMPT_ORDER=arrival DS4_HEAD_PARALLEL_MIXED=0 DS4_PREFILL_TIMING=1
 env -u SHELLOPTS bash $R/arm.sh C0 primet $W          # flags unset: must equal C (off path untouched)
 ```
+
+Coverage of the new interleaving: the essays prime (`long_ctx_decode.py`) asks for one token, so its sessions finish
+at their last chunk and never decode: it has **no** mixed steps. The non-last head-parallel chunk → decode case is
+exercised by the six-stream prime (prompts 2–6 while earlier sessions decode their outputs) and by the staggered
+starts of the C6 / 25k waves. The poison boot (`DS4_DECODE_ARENA_POISON=1`, `--arena2` in `check.py`) must
+therefore run the six-stream prime, and `prompt_order.mixed_chunks` must be > 0 in it.
 
 `DS4_PROMPT_ORDER=rr` in C turns on the `/metrics` block (server-side first-token sums) and schedules exactly like
 unset. `C0` without the variable proves the unset path. `DS4_PREFILL_TIMING=1` logs each chunk's head-parallel layer

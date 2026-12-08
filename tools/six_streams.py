@@ -403,8 +403,10 @@ def main():
         running_together = overlap > 0 and six_passes > 0
         # DS4_PROMPT_ORDER=arrival prefills one prompt after another: with short
         # outputs the first streams finish before the last one starts, so the
-        # six never decode together. Residency is still checked through the
-        # metrics poll; only the joint-decode requirement is waived.
+        # six never decode together. Only the joint-decode requirement is
+        # waived; residency is recorded (observed_six_processed_tokens) but,
+        # as under round robin, not gated. Decode rates of such a round are
+        # not six-concurrent: check six_target_passes_delta before using them.
         prompt_order = (before.get("prompt_order") or {}).get("mode", "rr")
         staggered = str(prompt_order).startswith("arrival")
         decode_span = max(r["last"] for r in rows) - min(r["first"] for r in rows)
