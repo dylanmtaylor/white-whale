@@ -35,28 +35,19 @@ impl Gate {
         concurrent_sessions: usize,
         draft_batch_size: usize,
     ) -> Result<Option<Self>> {
-        let mut threshold = match std::env::var("DS4_CONFIDENCE_THRESHOLD") {
-            Ok(v) => v
-                .parse::<f32>()
-                .context("invalid DS4_CONFIDENCE_THRESHOLD")?,
-            Err(std::env::VarError::NotPresent) => 0.,
-            Err(e) => return Err(e.into()),
+        // A runtime override (`POST /admin/flags`) wins over the environment.
+        let unit = |name: &str, cell: &crate::runtime_flags::Override, default: f32| -> Result<f32> {
+            if let Some(bits) = cell.get() {
+                return Ok(f32::from_bits(bits as u32));
+            }
+            match std::env::var(name) {
+                Ok(v) => parse_unit(name, Some(&v), default),
+                Err(std::env::VarError::NotPresent) => parse_unit(name, None, default),
+                Err(e) => Err(e.into()),
+            }
         };
-        ensure!(
-            (0. ..=1.).contains(&threshold),
-            "DS4_CONFIDENCE_THRESHOLD must be in [0,1]"
-        );
-        let batch_delta = match std::env::var("DS4_CONFIDENCE_BATCH_DELTA") {
-            Ok(v) => v
-                .parse::<f32>()
-                .context("invalid DS4_CONFIDENCE_BATCH_DELTA")?,
-            Err(std::env::VarError::NotPresent) => 0.1,
-            Err(e) => return Err(e.into()),
-        };
-        ensure!(
-            (0. ..=1.).contains(&batch_delta),
-            "DS4_CONFIDENCE_BATCH_DELTA must be in [0,1]"
-        );
+        let mut threshold = unit("DS4_CONFIDENCE_THRESHOLD", &crate::runtime_flags::CONFIDENCE_THRESHOLD, 0.)?;
+        let batch_delta = unit("DS4_CONFIDENCE_BATCH_DELTA", &crate::runtime_flags::CONFIDENCE_BATCH_DELTA, 0.1)?;
         let trace = std::env::var_os("DS4_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
         let batch_budget_per_request = match std::env::var("DS4_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
@@ -365,6 +356,15 @@ impl CostProfile {
             sampling_requests,
         })
     }
+}
+
+/// `DS4_CONFIDENCE_THRESHOLD` / `DS4_CONFIDENCE_BATCH_DELTA`: unset = `default`,
+/// else an `f32` in [0, 1].
+pub(crate) fn parse_unit(name: &str, value: Option<&str>, default: f32) -> Result<f32> {
+    let Some(v) = value else { return Ok(default) };
+    let x = v.parse::<f32>().with_context(|| format!("invalid {name}"))?;
+    ensure!((0. ..=1.).contains(&x), "{name} must be in [0,1]");
+    Ok(x)
 }
 
 fn threshold_for_batch(threshold: f32, delta: f32, concurrent_sessions: usize) -> f32 {

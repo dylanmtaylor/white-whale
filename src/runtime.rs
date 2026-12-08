@@ -1469,13 +1469,14 @@ impl Runtime {
         let (ws_r, ws_tb) =
             stable_dot_ws_tiles(std::env::var("DS4_STABLE_DOT_WS_R"), std::env::var("DS4_STABLE_DOT_WS_TB"))?;
         checked(unsafe { ds_stable_dot_ws_set_tiles(ws_r, ws_tb) })?;
+        let _ = BOOT_WS_TILES.set((ws_r, ws_tb));
         let configured_tiles = |name: &str| -> Result<i32> {
-            match std::env::var(name).as_deref() {
-                Ok("4") => Ok(4),
-                Ok("2") => Ok(2),
-                Ok("1") | Err(std::env::VarError::NotPresent) => Ok(1),
-                _ => anyhow::bail!("{name} must be 1, 2 or 4"),
-            }
+            let parsed = match std::env::var(name) {
+                Ok(v) => configured_tiles_value(Some(&v)).ok(),
+                Err(std::env::VarError::NotPresent) => configured_tiles_value(None).ok(),
+                Err(_) => None,
+            };
+            parsed.ok_or_else(|| anyhow::anyhow!("{name} must be 1, 2 or 4"))
         };
         let tp_index = match std::env::var("DS4_TP2_INDEX").as_deref() {
             Ok("1") => true,
@@ -2999,13 +3000,7 @@ impl Runtime {
         let mut out = self.buffer(n)?;
         let w = &self.matrices[&key];
         let mx_tiles = dense_mx_tiles(
-            TileConfig {
-                head_row_tiles: self.head_row_tiles,
-                head_token_tiles: self.head_token_tiles,
-                prefill_tiles: self.prefill_tiles,
-                verification_tiles: self.verification_tiles,
-                verification_single_upto: self.verification_single_upto,
-            },
+            self.tile_config(),
             w.mode,
             self.target_prefill,
             self.verification,
@@ -3071,8 +3066,27 @@ impl Runtime {
 }
 impl Runtime {
     /// `DS4_DENSE_GROUPED=1` on this runtime.
+    /// `DS4_DENSE_GROUPED` (a runtime override wins over the boot value).
     pub(crate) fn dense_grouped_on(&self) -> bool {
-        self.dense_grouped
+        crate::runtime_flags::DENSE_GROUPED.flag().unwrap_or(self.dense_grouped)
+    }
+
+    /// The token-tile settings, with the runtime overrides of
+    /// `DS4_HEAD_ROW_TILES`, `DS4_HEAD_TOKEN_TILES`, `DS4_VERIFY_MX_TILES` and
+    /// `DS4_VERIFY_MX_TILES_UPTO` (src/runtime_flags.rs) over the boot values.
+    fn tile_config(&self) -> TileConfig {
+        use crate::runtime_flags as rf;
+        TileConfig {
+            head_row_tiles: rf::HEAD_ROW_TILES.flag().unwrap_or(self.head_row_tiles),
+            head_token_tiles: rf::HEAD_TOKEN_TILES
+                .get()
+                .map_or(self.head_token_tiles, |v| (v != 0).then_some(v as i32)),
+            prefill_tiles: self.prefill_tiles,
+            verification_tiles: rf::VERIFY_MX_TILES.get().map_or(self.verification_tiles, |v| v as i32),
+            verification_single_upto: rf::VERIFY_MX_TILES_UPTO
+                .get()
+                .map_or(self.verification_single_upto, |v| v as usize),
+        }
     }
 
     /// `DS4_DENSE_GROUPED=1`: independent decode / verification projections
@@ -3091,7 +3105,7 @@ impl Runtime {
     /// the kernels cannot share a launch (`ds_project_grouped` returns -2).
     /// The caller then runs `linear_dev` per projection.
     pub(crate) fn linear_dev_grouped(&mut self, x: &Dev, jobs: &[GroupedProjection<'_>]) -> Result<Option<Vec<Dev>>> {
-        if !self.dense_grouped || self.target_prefill || jobs.len() < 2 || x.device() != self.device {
+        if !self.dense_grouped_on() || self.target_prefill || jobs.len() < 2 || x.device() != self.device {
             return Ok(None);
         }
         let mut table = Vec::with_capacity(jobs.len());
@@ -3259,13 +3273,7 @@ impl Runtime {
     /// `linear_dev` chooses it (`dense_mx_tiles`).
     fn dense_tiles(&self, mode: i32, batch: usize) -> i32 {
         dense_mx_tiles(
-            TileConfig {
-                head_row_tiles: self.head_row_tiles,
-                head_token_tiles: self.head_token_tiles,
-                prefill_tiles: self.prefill_tiles,
-                verification_tiles: self.verification_tiles,
-                verification_single_upto: self.verification_single_upto,
-            },
+            self.tile_config(),
             mode,
             self.target_prefill,
             self.verification,
@@ -3697,6 +3705,26 @@ pub(crate) fn head_token_tiles(var: std::result::Result<String, std::env::VarErr
 pub(crate) fn head_tiles_for(limit: i32, batch: usize) -> i32 {
     let need = batch.div_ceil(8).max(1).next_power_of_two();
     (need.min(limit.max(1) as usize)) as i32
+}
+
+/// `DS4_VERIFY_MX_TILES` / `DS4_PREFILL_MX_TILES`: unset or `1` = 1, `2`, `4`.
+pub(crate) fn configured_tiles_value(value: Option<&str>) -> Result<i32> {
+    match value {
+        Some("4") => Ok(4),
+        Some("2") => Ok(2),
+        Some("1") | None => Ok(1),
+        Some(v) => anyhow::bail!("unsupported MX tile count {v:?}"),
+    }
+}
+
+/// The boot `DS4_STABLE_DOT_WS_R` / `_TB` pair (`Runtime::open`), which a
+/// runtime reset restores.
+static BOOT_WS_TILES: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
+pub(crate) fn boot_ws_tiles() -> (i32, i32) {
+    *BOOT_WS_TILES.get_or_init(|| {
+        stable_dot_ws_tiles(std::env::var("DS4_STABLE_DOT_WS_R"), std::env::var("DS4_STABLE_DOT_WS_TB"))
+            .unwrap_or((0, 8))
+    })
 }
 
 /// `DS4_DENSE_GROUPED` (`1` on, unset/`0` off).

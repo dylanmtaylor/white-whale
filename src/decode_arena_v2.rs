@@ -270,13 +270,31 @@ pub(super) fn effective(
     if requested.is_none() {
         return (None, None);
     }
-    for &(flag, want, why) in ALLOW_LIST {
-        let value = get(flag);
-        if !audited(value.as_deref(), want) {
-            return (None, Some(format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default())));
-        }
+    match refusal(get) {
+        Some(reason) => (None, Some(reason)),
+        None => (requested, None),
     }
-    (requested, None)
+}
+
+/// The first allow-listed flag (read through `get`) outside its audited
+/// value, as the boot-log reason; `None` when the audit holds.
+pub(crate) fn refusal(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ALLOW_LIST.iter().find_map(|&(flag, want, why)| {
+        let value = get(flag);
+        (!audited(value.as_deref(), want))
+            .then(|| format!("{flag}={:?} is outside the audited decode path: {why}", value.unwrap_or_default()))
+    })
+}
+
+/// Runtime flag changes (src/runtime_flags.rs): while the arena runs, a
+/// merged flag view that would fail the boot audit is refused (400). The
+/// arena is never turned off mid-run: every step keeps the audited path.
+pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if ENABLED.load(Relaxed) {
+        refusal(get).map(|r| format!("decode arena v2 is on and {r}"))
+    } else {
+        None
+    }
 }
 
 /// `DS4_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):

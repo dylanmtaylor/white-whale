@@ -5620,6 +5620,9 @@ const JOB_ROWS: usize = 16;
 /// or the late pass's fetched routes). docs/expert-grid-fit-2026-12-07.md.
 fn expert_grid_fit() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::EXPERT_GRID_FIT.flag() {
+        return on;
+    }
     *ON.get_or_init(|| std::env::var("DS4_EXPERT_GRID_FIT").as_deref() == Ok("1"))
 }
 
@@ -5914,6 +5917,9 @@ static EXPERT_GRID_BLOCKS_NEEDED: std::sync::atomic::AtomicU64 = std::sync::atom
 /// `DS4_STEP_TIMING=1` (read here for the fetch-split host timers only).
 fn step_timing_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::STEP_TIMING.flag() {
+        return on;
+    }
     *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
 }
 

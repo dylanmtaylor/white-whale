@@ -732,9 +732,19 @@ extern "C" int ds4_attn_sparse_fast(int dev, void *scratch, const float *queries
 // DS4_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
 // data-movement kernels of attention_fast_v2.cuh (bit-identical, see there).
 extern "C" int ds4_attn_fast_v2_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
-static bool fast_attn_v2() {
+// Runtime overrides (`POST /admin/flags`, src/runtime_flags.rs): -1 = follow
+// the environment (the boot value), 0 = off, 1 = on. Written only between
+// steps on the inference thread; every launch of a step sees one value.
+static std::atomic<int> fast_attn_v2_forced{-1}, fast_attn_v3_forced{-1};
+extern "C" void ds_set_flag_fast_attn_v2(int v) { fast_attn_v2_forced.store(v, std::memory_order_relaxed); }
+extern "C" void ds_set_flag_fast_attn_v3(int v) { fast_attn_v3_forced.store(v, std::memory_order_relaxed); }
+static bool fast_attn_v2_env() {
     static const bool on = ds4_attn_fast_v2_mode(std::getenv("DS4_FAST_ATTN_V2"));
     return on;
+}
+static bool fast_attn_v2() {
+    const int f = fast_attn_v2_forced.load(std::memory_order_relaxed);
+    return f < 0 ? fast_attn_v2_env() : f != 0;
 }
 // DS4_FAST_ATTN_V3=1 (default off): head-group sharing (attention_fast_v3.cuh)
 // on top of v2's gather and v1's softmax. Only "1" enables it; it wins over
@@ -742,10 +752,18 @@ static bool fast_attn_v2() {
 extern "C" int ds4_attn_fast_v3_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
 extern "C" int ds4_attn_fast_version(int v2, int v3) { return v3 ? 3 : v2 ? 2 : 1; }
 static int fast_version() {
-    static const int version = ds4_attn_fast_version(
-        fast_attn_v2(), ds4_attn_fast_v3_mode(std::getenv("DS4_FAST_ATTN_V3")));
-    return version;
+    const int f2 = fast_attn_v2_forced.load(std::memory_order_relaxed);
+    const int f3 = fast_attn_v3_forced.load(std::memory_order_relaxed);
+    static const bool v3_env = ds4_attn_fast_v3_mode(std::getenv("DS4_FAST_ATTN_V3"));
+    if (f2 < 0 && f3 < 0) {
+        static const int version = ds4_attn_fast_version(fast_attn_v2_env(), v3_env);
+        return version;
+    }
+    return ds4_attn_fast_version(fast_attn_v2(), f3 < 0 ? v3_env : f3 != 0);
 }
+// Host-only probe for the runtime-flag tests: the version the next grouped
+// launch would run.
+extern "C" int ds4_attn_fast_version_now() { return fast_version(); }
 // Host-only plan probe for tests: grids (x, y, z) of keys, qk, softmax, pv and
 // the static shared memory of qk / pv for `version` (1, 2 or 3). Returns 0
 // when the shape is launchable.

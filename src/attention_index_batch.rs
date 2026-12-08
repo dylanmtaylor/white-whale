@@ -73,16 +73,22 @@ fn flag(name: &str) -> bool {
 /// `DS4_INDEX_SELECT_BATCH=1`.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
+    if let Some(on) = crate::runtime_flags::INDEX_SELECT_BATCH.flag() {
+        return on;
+    }
     *ON.get_or_init(|| flag("DS4_INDEX_SELECT_BATCH"))
 }
 
 /// `DS4_INDEX_SELECT_RADIX=1` (only read by the batched path).
 pub(crate) fn radix() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
+    if let Some(on) = crate::runtime_flags::INDEX_SELECT_RADIX.flag() {
+        return on;
+    }
     *ON.get_or_init(|| flag("DS4_INDEX_SELECT_RADIX"))
 }
 
-pub(super) fn parse_budget(value: Option<&str>) -> usize {
+pub(crate) fn parse_budget(value: Option<&str>) -> usize {
     value
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|&v| v > 0)
@@ -93,6 +99,9 @@ pub(super) fn parse_budget(value: Option<&str>) -> usize {
 /// `DS4_INDEX_SELECT_BATCH_MIB`: workspace bound of one group (default 64).
 fn budget() -> usize {
     static BYTES: OnceLock<usize> = OnceLock::new();
+    if let Some(bytes) = crate::runtime_flags::INDEX_SELECT_BATCH_MIB.get() {
+        return bytes as usize;
+    }
     *BYTES.get_or_init(|| parse_budget(std::env::var("DS4_INDEX_SELECT_BATCH_MIB").ok().as_deref()))
 }
 

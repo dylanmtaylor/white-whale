@@ -174,7 +174,7 @@ The deployed profile uses the code-tuned DSpark drafter with up to seven proposa
 | `DS4_PREFILL_TIMING` | 0 | Set 1 to log a host time split of each prompt chunk (attention, router wait, routing, TP2 expert phases, uploads, expert preads, Engram) |
 | `DS4_DEBUG_SYNC` | 0 | Set 1 to synchronize both GPUs after each prompt stage and name the stage whose queued work faulted. Very slow; diagnostic only |
 | `DS4_MOE_STATS` | 0 | Set 1 to log expert routes, uploads and the full-slot/rank-shard census once per target, verification and draft pass |
-| `DS4_STEP_TIMING` | 0 | Set 1 to log the host time split (draft, target forward, scoring) averaged over 256 concurrent decode steps; diagnostic only |
+| `DS4_STEP_TIMING` | 0 | Set 1 to log the host time split (draft, target forward, scoring) averaged over 256 concurrent decode steps; diagnostic only. `/metrics` `step_timing` carries the same sums cumulatively (`steps`, `draft_ms_sum`, `forward_ms_sum`, `finish_ms_sum`, `sessions_sum`, `rows_sum`, `draft_tokens_sum`; diff two samples). Switchable at runtime (`/admin/flags`); after a runtime flag change the log line ends in ` generation=N` |
 | `DS4_PROMPT_LOOKUP`, `DS4_LOOKUP_K` | 1, 128 | Copy proposals from source tokens already present in the prompt |
 | `DS4_OUTPUT_LOOKUP` | `repeated` in the recommended TP2 profile | Use recent verified output for a single client and repeated patterns from each active client's own output concurrently. Weak concurrent matches fall back to DSpark. Select `single`, `0` or `1` to change the policy. |
 | `DS4_C1_OUTPUT_CONSENSUS` | 1 in the recommended TP2 profile | Use repeated output structure for a lone decoder. Set to 0 to disable single-client consensus. |
@@ -204,3 +204,14 @@ DS4_DRAFTER=released docker compose --env-file ../models/.env -f compose.yml -f 
 ```
 
 For a target-only control, set both `DS4_DRAFTER=none` and `DS4_PROMPT_LOOKUP=0`. Standalone commands also accept `--drafter code|released|none` and `--spec-k N`. Compose sets the numerical and hardware switches used in the benchmarks. [Deployment configuration](../compose.yml)
+
+## Runtime-switchable flags
+
+`GET /admin/flags`, `POST /admin/flags` (`{"set": {"DS4_X": "1", "DS4_Y": ""}}`, `""` = unset) and `POST /admin/flags/reset` change 25 dispatch-only flags on a running server, for A/B brackets on one warm boot. They use the same API key as `/metrics`. A change is validated as a whole: 400 means nothing was applied. It is adopted between two engine calls on the inference thread, never inside a step or prompt chunk. The POST returns after adoption with `{"applied": ..., "generation": n, "quiesced": true}`; an idle engine adopts at once. Every adoption increments `generation`, which `/metrics` reports as `runtime_flags_generation` next to a `runtime_flags` block identical to the GET.
+
+Switchable flags:
+- Kernel variants: `DS4_FAST_ATTN_V2/_V3`, `DS4_EXPAND_PREPARE_V2`, `DS4_STABLE_DOT_WS` (and `_R`/`_TB`), `DS4_ROUTE_TOPK_V2`, `DS4_EXPERT_EPILOGUE_FUSE`, `DS4_DRAFT_EXPERT_GROUP`, `DS4_DECODE_INDEX_MMA`, `DS4_INDEX_SCORE_EPILOGUE`, `DS4_INDEX_SELECT_BATCH/_RADIX/_MIB`, `DS4_QKV_PREP_FUSE`, `DS4_EXPERT_GRID_FIT`, `DS4_DENSE_GROUPED`.
+- Tiling: `DS4_HEAD_TOKEN_TILES`, `DS4_HEAD_ROW_TILES`, `DS4_VERIFY_MX_TILES(_UPTO)`.
+- Other: `DS4_SPLIT_ARGMAX`, `DS4_CONFIDENCE_THRESHOLD/_BATCH_DELTA`, `DS4_STEP_TIMING`.
+
+Everything else, including `DS4_SPEC_K`, `DS4_SPEC_K_SOLO`, `DS4_MOE_STATS`, hop fusion, streams, arenas and caches, stays boot-only and is refused by name. With `DS4_DECODE_GRAPH` or `DS4_MOE_CUDA_GRAPH=1` every change is refused. With the decode arena v2 on, a change that would fail its allow-list is refused (none of today's accepted values can). Without a runtime change, every reader takes its unchanged boot path. Classification, per-flag safety argument and tests: [runtime-flags-2026-12-07.md](runtime-flags-2026-12-07.md).

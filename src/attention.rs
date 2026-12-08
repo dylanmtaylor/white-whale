@@ -2183,10 +2183,13 @@ pub(crate) fn prefill_index_mma() -> bool {
 /// multi-row scorer on dense multi-row scans; anything else is off.
 fn decode_index_mma_level() -> u8 {
     static LEVEL: OnceLock<u8> = OnceLock::new();
+    if let Some(v) = crate::runtime_flags::DECODE_INDEX_MMA.get() {
+        return v as u8;
+    }
     *LEVEL.get_or_init(|| parse_decode_index_mma(std::env::var_os("DS4_DECODE_INDEX_MMA").as_deref()))
 }
 
-fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
+pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
     match value.and_then(|v| v.to_str()) {
         Some("1") => 1,
         Some("3") => 3,
@@ -2203,10 +2206,13 @@ pub(crate) fn decode_index_mma() -> bool {
 /// permutation (mode 7, same bits); anything else keeps mode 5's.
 fn index_score_epilogue() -> u8 {
     static VALUE: OnceLock<u8> = OnceLock::new();
+    if let Some(v) = crate::runtime_flags::INDEX_SCORE_EPILOGUE.get() {
+        return v as u8;
+    }
     *VALUE.get_or_init(|| parse_index_score_epilogue(std::env::var_os("DS4_INDEX_SCORE_EPILOGUE").as_deref()))
 }
 
-fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {
+pub(crate) fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {
     match value.and_then(|v| v.to_str()) {
         Some("2") => 2,
         Some("3") => 3,
@@ -4184,6 +4190,9 @@ pub(crate) fn group_win() -> bool {
 /// in registers, same `remote` store). Only the exact value `1` enables it.
 pub(crate) fn qkv_prep_fuse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
+    if let Some(on) = crate::runtime_flags::QKV_PREP_FUSE.flag() {
+        return on;
+    }
     *ON.get_or_init(|| qkv_prep_fuse_value(std::env::var("DS4_QKV_PREP_FUSE").ok().as_deref()))
 }
 fn qkv_prep_fuse_value(v: Option<&str>) -> bool {
