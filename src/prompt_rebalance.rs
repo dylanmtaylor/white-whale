@@ -9,8 +9,11 @@
 //!   behind them. The shared expert and the residual stay on the owner
 //!   (rejected with numbers in the doc).
 //! - `DS4_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores copy the KV state
-//!   to pinned memory on a registered copy stream (`prefix_store`), assemble
-//!   it off the engine thread and publish the entry when the bytes landed.
+//!   to pinned memory on a per-device store stream (`prefix_store`;
+//!   deliberately not registered with the allocator's stream tracking: it
+//!   reads only session-owned attention buffers, freed by `cudaFree`),
+//!   assemble it off the engine thread and publish the entry when the bytes
+//!   landed.
 //! - `DS4_ENGRAM_RETURN_SLICED=1`: the Engram `wkv` tensor-parallel return
 //!   (layers 1 and 14) is copied back in token slices and the owner's
 //!   interleave and Engram apply run per landed slice. The GEMMs are not
