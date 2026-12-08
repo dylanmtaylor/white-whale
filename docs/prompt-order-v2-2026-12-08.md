@@ -51,7 +51,11 @@ Notes:
   the tail ending at the last 64-token boundary), so one short prompt completes between two long chunks.
 - **`:N` guard with shorts:** it counts consecutive chunks of one session, so an interleaved short chunk restarts the
   oldest prompt's streak; with shorts in between, the guard does not yield (test
-  `burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one`).
+  `burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one`). When the guard does yield (the oldest ran `N` in a
+  row with no short waiting), that arrival-rule pick resets the burst count without running the oldest, so up to `K`
+  short picks can follow: with a guard the bound is one chunk in every `K + 2` picks (review 2026-12-08, randomized
+  check of the Rust rule), still live. A short candidate that is itself the earliest arrival bypasses the guard (it
+  finishes within `T` / chunk picks).
 - **Two prompt lanes** (`DS4_PROMPT_LANES=2`, default off, r80 go-on failed): the lanes take the first two candidates
   in short-first order (short by remaining, then long by arrival). The burst bound is not applied there.
 - **Warm-up** keeps round robin (`self.warming`), as in v1.
@@ -204,7 +208,7 @@ Not touched: `native/dense.cu`, `src/moe.rs`, `src/api.rs` (the `/metrics` block
 ## 6. Tests (CPU)
 
 - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`CUDA_VISIBLE_DEVICES=`):
-  **395 passed, 0 failed, 100 ignored** (bin) + 10 passed (lib); warnings: the same 11 bin + 4 test as `main`.
+  **396 passed, 0 failed, 100 ignored** (bin; 395 before the review added `an_undecodable_ram_entry_leaves_ram_with_its_bytes_and_its_pin`) + 10 passed (lib); warnings: the same 11 bin + 4 test as `main`.
   New: `parses_short_orders_labels_and_the_pin_default`, `short_prompts_run_first_fewest_remaining_then_arrival`,
   `burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one`,
   `remaining_counts_drive_the_class_and_the_bound_follows_the_oldest`,
@@ -272,12 +276,26 @@ Gates (X against the mean of C1 / C2):
       and on a short pick of the earliest arrival.
 - [ ] `PrefixCache::remember` with no pins is the old loop; with pins it never evicts a pinned key and never exceeds
       `ram_limit`; every pinned key stays in `ram` (the restore error path unpins before the entry is dropped).
-- [ ] The pinned point is the one the next turn restores (`points[..next_point].last()`, same span as `store_prefill`).
+- [ ] The pinned point is the one an **identical re-send** restores (`points[..next_point].last()`, same span as
+      `store_prefill`). Review 2026-12-08: an agent's next turn (longer prompt) restores at its own `checkpoints()`
+      list, which contains the pinned final point only ~0.6 % of the time (120k–400k histories, +1.8k–10k tokens);
+      it restores the previous `last_compute` (~57 %, not pinned) or a geometric boundary. See §9.
 - [ ] `release_pending` runs at the end of every non-warm-up step with no live prefilling session, including steps that
       ended a session with an error.
 - [ ] Python `Picker.pick` and Rust `select_candidates` agree (fixture); regenerate the fixture after changing either.
 
 ## 9. Doubts and open points
+
+- **The pin protects re-sends, not growing agent turns (review 2026-12-08, Major for promotion).** The pinned entry
+  is the prompt's final checkpoint (`last_prefix`, e.g. 403,968 for a 404,000-token prompt). A next turn of
+  407,500 tokens has restore points `…, 393216, 405504, 407488`: the pinned 403,968 is not among them, so the restore
+  uses 393,216 (unpinned) and the pin is never consumed by that turn. Over 2,000 sampled turns (history 120k–400k,
+  growth 1.8k–10k, chunk 12,288) the pinned point is restorable 0.6 % of the time, the previous `last_compute` 57 %.
+  The cold A/B's C6 waves re-send identical prompts, so its wave-1 restore gate does exercise the pin; a fleet of
+  agents would instead hold up to 3/4 of the tier in pins nobody restores until a step with no prompt prefilling,
+  leaving 1/4 (1.5 GiB, ~2 entries of 400k) of LRU for the checkpoints the next turns do restore. Before any
+  promotion: measure an agents-pattern arm (growing histories) with and without `DS4_PREFIX_PENDING_PIN`, or pin
+  the previous `last_compute` alongside (costs a second ~700 MB entry per 400k session against the cap).
 
 - **The prime gate is at the edge.** r80 measured arrival's prime at +2.0 % (208.6 vs 204.6 s); the simulator says
   +3.4 %. v2 does not change the prime (no short prompts), so the "+2 %" gate may fail on noise alone. The lever's

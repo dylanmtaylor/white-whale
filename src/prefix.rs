@@ -633,6 +633,10 @@ impl PrefixCache {
                 let state = Self::decode_target(&entry.1, pos, Tier::Ram, &mut timing);
                 // Consumed, or (undecodable) gone from RAM: either way no pin.
                 self.unpin_consumed(&key);
+                if state.is_err() {
+                    // The undecodable entry leaves RAM: keep `ram_bytes` exact.
+                    self.ram_bytes -= entry.1.len();
+                }
                 let state = state?;
                 self.ram.push_back(entry);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1026,6 +1030,21 @@ mod tests {
         assert!(c.consume_for_tests(&b, 4)?);
         assert_eq!(c.pending_pins(), (0, 0));
         c.check_invariants();
+        Ok(())
+    }
+
+    #[test]
+    fn an_undecodable_ram_entry_leaves_ram_with_its_bytes_and_its_pin() -> Result<()> {
+        let mut c = PrefixCache::ram_only_for_tests(8000);
+        let a: Vec<u32> = vec![1, 2, 3];
+        // Zero bytes are not a valid snapshot: the RAM restore fails.
+        c.insert_for_tests(&a, 3, 2000, 0)?;
+        assert_eq!(c.pin_pending(&a, 3, 3)?, 1);
+        assert!(c.restore_at(&a, &[3], 3).is_err());
+        assert_eq!(c.pending_pins(), (0, 0));
+        assert!(!c.in_ram_for_tests(&a, 3)?);
+        c.check_invariants();
+        assert_eq!(c.ram_bytes, 0);
         Ok(())
     }
 
