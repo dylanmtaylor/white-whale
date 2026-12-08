@@ -105,7 +105,7 @@ extern "C" int ds4_index_peer_finish(PeerIndexCache *p) {
     // this returns. cudaFree on the owner need not retire a peer's UVA reads.
     IndexOwnerGuard guard{p->owner};
     auto status=cudaSetDevice(p->peer);
-    if (status==cudaSuccess) status=cudaStreamSynchronize(nullptr);
+    if (status==cudaSuccess) status=cudaStreamSynchronize(ds_lane_or_legacy());
     int rc=int(status);
     p->active=false;
     if (rc && p->current) p->current->valid=0;

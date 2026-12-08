@@ -1909,6 +1909,15 @@ fn source(layer: usize) -> Option<(usize, usize)> {
 /// Scratch can be reused immediately by the next chunk or another session.
 #[derive(Default)]
 pub(crate) struct Workspace(HashMap<i32, GpuBuffer>);
+impl Workspace {
+    /// Device bytes of this workspace's buffer on `device` (the
+    /// `DS4_PROMPT_LANES` accounting; both lanes own one workspace each).
+    pub(crate) fn device_bytes(&self, device: i32) -> usize {
+        self.0
+            .get(&device)
+            .map_or(0, |b| unsafe { ds4_attn_capacity(b.ptr.as_ptr()) })
+    }
+}
 fn scratch(rt: &mut Runtime, bytes: usize) -> Result<*mut c_void> {
     use std::collections::hash_map::Entry;
     let buf = match rt.attention_scratch.0.entry(rt.device) {

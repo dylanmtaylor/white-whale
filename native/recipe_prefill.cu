@@ -141,7 +141,9 @@ struct DescriptorStage {
     int next = 0;
     std::mutex mutex;
 };
-DescriptorStage descriptor_stages[16];
+// Indexed [ds_lane_slot()][device]: lane B (`DS4_PROMPT_LANES=2`) has its own
+// pair, so its host never waits for lane A's descriptor copies.
+DescriptorStage descriptor_stages[2][16];
 
 int upload_descriptors(Job *dst_jobs, const Job *jobs, size_t job_bytes,
                        RoutedRow *dst_routes, const RoutedRow *routes, size_t route_bytes,
@@ -160,7 +162,7 @@ int upload_descriptors(Job *dst_jobs, const Job *jobs, size_t job_bytes,
         CHECK(cudaMemcpyAsync(dst_routes, routes, route_bytes, cudaMemcpyHostToDevice, st));
         return 0;
     }
-    DescriptorStage &stage = descriptor_stages[device];
+    DescriptorStage &stage = descriptor_stages[ds_lane_slot()][device];
     std::lock_guard<std::mutex> lock(stage.mutex);
     int i = stage.next;
     stage.next ^= 1;
@@ -278,12 +280,15 @@ extern "C" int ds_recipe_group_dev(void **scratch, size_t *capacity, const Job *
         const RoutedRow *rows_dev, int rows, const void *x, int x_half, float *weighted) {
     if (nj <= 0 || rows <= 0) return 0;
     return recipe_group<intermediate>(scratch, capacity, jobs_dev, nj, rows_dev, rows, x, x_half, weighted,
-                                      nullptr, 0, true);
+                                      ds_lane_or_legacy(), 0, true);
 }
 
 extern "C" int ds_recipe_group(void **scratch, size_t *capacity, const Job *jobs, int nj,
         const RoutedRow *routes, int rows, const void *x, int x_half, float *weighted) {
-    return recipe_group<intermediate>(scratch, capacity, jobs, nj, routes, rows, x, x_half, weighted);
+    // The hot prompt group of a full-slot layer: the legacy stream as before,
+    // or the issuing prompt lane's stream (`DS4_PROMPT_LANES=2`).
+    return recipe_group<intermediate>(scratch, capacity, jobs, nj, routes, rows, x, x_half, weighted,
+                                      ds_lane_or_legacy());
 }
 
 // Side stream for the cold (pinned host) experts of a prompt group: their S8B
@@ -307,6 +312,8 @@ struct ColdStream {
     std::vector<cudaEvent_t> slot_free;   // recorded on `stream` after the slot's kernels
     std::vector<char> slot_used;
     unsigned next = 0;
+    // `DS4_PROMPT_LANES=2`: the lane this cold stream belongs to (-1 untagged).
+    int lane_tag = -1;
 };
 constexpr size_t FULL_SLOT_BYTES = 3 * (trellis_bytes<intermediate> + (H + intermediate) * sizeof(half));
 
@@ -375,6 +382,11 @@ extern "C" int ds_cold_ring_init(ColdStream *c, int slots) {
 }
 
 extern "C" int ds_cold_ring_slots(const ColdStream *c) { return c ? c->ring_slots : 0; }
+extern "C" void ds_cold_stream_tag(ColdStream *c, int lane) { if (c) c->lane_tag = lane; }
+// Device bytes held by a cold stream (ring + scratch), for the lane accounting.
+extern "C" size_t ds_cold_stream_bytes(const ColdStream *c) {
+    return c ? size_t(c->ring_slots) * FULL_SLOT_BYTES + c->capacity : 0;
+}
 
 // Stage n cold experts (n <= ring slots) from pinned host memory into ring
 // slots on the copy stream; returns the slot pointers. The group's kernels
@@ -382,6 +394,7 @@ extern "C" int ds_cold_ring_slots(const ColdStream *c) { return c ? c->ring_slot
 // kernels have finished (slot_free events). Current device must be c->device.
 extern "C" int ds_cold_stage(ColdStream *c, const void *const *pinned, int n, void **slots_out) {
     if (!c || !c->ring || n <= 0 || n > c->ring_slots) return int(cudaErrorInvalidValue);
+    if (int rc = ds_prompt_lane_check(c->lane_tag)) return rc;
     for (int i = 0; i < n; ++i) {
         int slot = int(c->next++ % unsigned(c->ring_slots));
         if (c->slot_used[slot]) CHECK(cudaStreamWaitEvent(c->copy, c->slot_free[slot], 0));
@@ -431,6 +444,7 @@ extern "C" int ds_cold_scratch_release(ColdStream *c, size_t floor, size_t *rele
 extern "C" int ds_recipe_group_cold(ColdStream *c, const Job *jobs, int nj, const RoutedRow *routes, int rows,
                                     const void *x, int x_half, float *weighted, int max_ctas, int staged) {
     if (!c || !jobs || !routes || nj <= 0 || rows <= 0) return int(cudaErrorInvalidValue);
+    if (int rc = ds_prompt_lane_check(c->lane_tag)) return rc;
     // Growing the cold scratch frees the old one through the null-stream
     // deferred free, which does not order after this non-blocking stream:
     // drain it first (rare: first group or a larger group than before).
@@ -467,7 +481,8 @@ extern "C" int ds_recipe_rank_group(void **scratch, size_t *capacity, const Job 
         covered += job.count;
     }
     if (covered != rows) return int(cudaErrorInvalidValue);
-    return recipe_group<intermediate / 2>(scratch, capacity, jobs, nj, routes, rows, x, 0, weighted);
+    return recipe_group<intermediate / 2>(scratch, capacity, jobs, nj, routes, rows, x, 0, weighted,
+                                          ds_lane_or_legacy());
 }
 
 // Each rank holds half of the expert intermediate channels in the checkpoint's
@@ -716,7 +731,7 @@ extern "C" int ds_recipe_stage_commit(RankUploads *state, void *storage) {
     const int i=work.next++%2;
     CHECK(cudaMemcpyAsync(storage, work.slab[i], ds_recipe_rank_slot_bytes(), cudaMemcpyHostToDevice, ds_stream()));
     auto recorded=cudaEventRecord(work.ready[i], ds_stream());
-    if (recorded!=cudaSuccess) cudaStreamSynchronize(nullptr);
+    if (recorded!=cudaSuccess) cudaStreamSynchronize(ds_lane_or_legacy());
     return int(recorded);
 }
 
@@ -758,7 +773,7 @@ extern "C" int ds_recipe_staged_rank(RankUploads **state, void *storage, size_t 
     }
     CHECK(cudaMemcpyAsync(storage, slot, ds_recipe_rank_slot_bytes(), cudaMemcpyHostToDevice, ds_stream()));
     auto recorded=cudaEventRecord(work.ready[i], ds_stream());
-    if (recorded!=cudaSuccess) cudaStreamSynchronize(nullptr);
+    if (recorded!=cudaSuccess) cudaStreamSynchronize(ds_lane_or_legacy());
     return int(recorded);
 }
 
@@ -773,10 +788,10 @@ int transfer_tile(void *dst, int dst_device, const void *src, int src_device, vo
         return int(cudaErrorInvalidValue);
     CHECK(cudaSetDevice(src_device));
     CHECK(cudaMemcpyAsync(host, src, bytes, cudaMemcpyDeviceToHost, ds_stream()));
-    CHECK(cudaStreamSynchronize(nullptr));
+    CHECK(cudaStreamSynchronize(ds_lane_or_legacy()));
     CHECK(cudaSetDevice(dst_device));
     CHECK(cudaMemcpyAsync(dst, host, bytes, cudaMemcpyHostToDevice, ds_stream()));
-    CHECK(cudaStreamSynchronize(nullptr));
+    CHECK(cudaStreamSynchronize(ds_lane_or_legacy()));
     return 0;
 }
 
@@ -785,14 +800,14 @@ int transfer_tile(void *dst, int dst_device, const void *src, int src_device, vo
 // an enqueue failure, before either caller-owned allocation can be reused.
 int peer_copy(void *dst, int dst_device, const void *src, int src_device, size_t bytes) {
     CHECK(cudaSetDevice(src_device));
-    CHECK(cudaStreamSynchronize(nullptr));
+    CHECK(cudaStreamSynchronize(ds_lane_or_legacy()));
     CHECK(cudaSetDevice(dst_device));
     cudaError_t status = cudaSuccess;
     for (size_t offset = 0; offset < bytes; offset += bridge_bytes) {
         status = cudaMemcpyPeerAsync(static_cast<char *>(dst) + offset, dst_device, static_cast<const char *>(src) + offset, src_device, std::min(bridge_bytes, bytes - offset), ds_stream());
         if (status != cudaSuccess) break;
     }
-    auto done = cudaStreamSynchronize(nullptr);
+    auto done = cudaStreamSynchronize(ds_lane_or_legacy());
     return int(status == cudaSuccess ? done : status);
 }
 

@@ -211,6 +211,8 @@ unsafe extern "C" {
     ) -> i32;
     fn ds_cold_stream_create(device: i32, out: *mut *mut c_void) -> i32;
     fn ds_cold_stream_destroy(stream: *mut c_void);
+    fn ds_moe_peer_tag(link: *mut c_void, lane: i32);
+    fn ds_moe_peer_bytes(link: *const c_void) -> usize;
     fn ds_f32_to_half(src: *const f32, dst: *mut c_void, n: usize) -> i32;
     fn ds_moe_peer_prepare(
         link: *mut c_void,
@@ -926,7 +928,106 @@ struct Metrics {
     capacity_queries: usize,
 }
 
+/// `DS4_PROMPT_LANES=2`: the per-lane part of each device's expert cache.
+/// Everything a prompt chunk writes and reuses in the lane's stream order
+/// lives here (kernel scratch, the router read-back, the peer link with its
+/// staging and metadata, the retired collect / weighted buffers whose
+/// lifetime follows the lane's own router read) together with the chunk's
+/// own policy inputs (prompt tokens left, full-slot path). Shared
+/// (`DeviceCache`): the slots, eviction order, LFU counts, the residency
+/// clock, and the cold-expert stream (`cold_stream`: its ring of
+/// `DS4_COLD_RING` = 256 x 13.3 MB slots would cost lane B 3.2 GiB per GPU;
+/// its kernels and copies run on its own streams, so its slot-recycling
+/// fences stay single-stream; the two lanes' cold groups queue on it in issue
+/// order). See `MoeCache::swap_lane`.
+#[derive(Default)]
+pub(crate) struct LaneMoe {
+    devices: HashMap<i32, DeviceLane>,
+}
+
+struct DeviceLane {
+    device: i32,
+    scratch: usize,
+    scratch_bytes: usize,
+    router: RouterRead,
+    prelaunched: Option<Prelaunched>,
+    retired_collect: Option<Dev>,
+    retired_weighted: Option<Dev>,
+    peer_link: *mut c_void,
+    prompt_remaining: usize,
+    prompt_full_path: bool,
+}
+
+impl DeviceLane {
+    fn new(device: i32) -> Self {
+        Self {
+            device,
+            scratch: 0,
+            scratch_bytes: 0,
+            router: RouterRead::default(),
+            prelaunched: None,
+            retired_collect: None,
+            retired_weighted: None,
+            peer_link: ptr::null_mut(),
+            prompt_remaining: 0,
+            prompt_full_path: false,
+        }
+    }
+}
+
+impl LaneMoe {
+    /// Device bytes of the stored lane's grow-only buffers on `device`.
+    pub(crate) fn device_bytes(&self, device: i32) -> usize {
+        self.devices
+            .get(&device)
+            .map_or(0, |l| l.scratch_bytes + unsafe { ds_moe_peer_bytes(l.peer_link) })
+    }
+}
+
+impl Drop for DeviceLane {
+    // The same releases as `DeviceCache::drop` for the per-lane fields.
+    fn drop(&mut self) {
+        drop(self.retired_collect.take());
+        drop(self.retired_weighted.take());
+        drop(self.prelaunched.take());
+        unsafe {
+            ds_moe_peer_free(self.peer_link);
+            ds_moe_router_free(self.device, self.router.host, self.router.ready);
+            ds_moe_graph_release(self.scratch as *mut c_void);
+            ds_moe_free(self.device, self.scratch as *mut c_void);
+        }
+    }
+}
+
 impl MoeCache {
+    /// `DS4_PROMPT_LANES=2` (`Runtime::lane_enter`): exchange every device's
+    /// per-lane fields with `lane`'s. Shared state is untouched: the slots,
+    /// eviction order, LFU counts, pins, the residency clock (so an expert one
+    /// lane uploaded is a hit for the other), the slot table, the cold-expert
+    /// stream, the step's decoder flag and the upload / promotion machinery.
+    /// No CUDA call.
+    pub(crate) fn swap_lane(&mut self, lane: &mut LaneMoe) {
+        for (&device, cache) in self.devices.iter_mut() {
+            let l = lane.devices.entry(device).or_insert_with(|| DeviceLane::new(device));
+            std::mem::swap(&mut cache.scratch, &mut l.scratch);
+            std::mem::swap(&mut cache.scratch_bytes, &mut l.scratch_bytes);
+            std::mem::swap(&mut cache.router, &mut l.router);
+            std::mem::swap(&mut cache.prelaunched, &mut l.prelaunched);
+            std::mem::swap(&mut cache.retired_collect, &mut l.retired_collect);
+            std::mem::swap(&mut cache.retired_weighted, &mut l.retired_weighted);
+            std::mem::swap(&mut cache.peer_link, &mut l.peer_link);
+            std::mem::swap(&mut cache.prompt_remaining, &mut l.prompt_remaining);
+            std::mem::swap(&mut cache.prompt_full_path, &mut l.prompt_full_path);
+        }
+    }
+
+    /// Device bytes of the installed lane's per-lane buffers on `device`.
+    pub(crate) fn installed_lane_bytes(&self, device: i32) -> usize {
+        self.devices
+            .get(&device)
+            .map_or(0, |c| c.scratch_bytes + unsafe { ds_moe_peer_bytes(c.peer_link) })
+    }
+
     /// Called once per scheduler step: whether any resident request decodes.
     pub(crate) fn set_decoders_active(&mut self, active: bool) {
         for cache in self.devices.values_mut() {
@@ -1367,8 +1468,13 @@ impl Drop for RouterDrain {
 struct PeerWork(*mut c_void);
 impl PeerWork {
     fn begin(cache: &mut DeviceCache, peer: i32) -> Result<Self> {
+        let fresh = cache.peer_link.is_null();
         cuda(unsafe { ds_moe_peer_begin(&mut cache.peer_link, cache.device, peer) })
             .context("enabling CUDA peer access for expert parallelism")?;
+        if fresh {
+            // `DS4_PROMPT_LANES=2`: the link belongs to the lane that created it.
+            unsafe { ds_moe_peer_tag(cache.peer_link, crate::runtime::lanes::tag()) };
+        }
         Ok(Self(cache.peer_link))
     }
 
@@ -1376,8 +1482,12 @@ impl PeerWork {
     /// layer's peer reads only its own landing, ordered by the staging flag).
     /// Ends like `begin` (the `done` join on drop or `finish`).
     fn open(cache: &mut DeviceCache, peer: i32) -> Result<Self> {
+        let fresh = cache.peer_link.is_null();
         cuda(unsafe { ds_moe_peer_open(&mut cache.peer_link, cache.device, peer) })
             .context("enabling CUDA peer access for expert parallelism")?;
+        if fresh {
+            unsafe { ds_moe_peer_tag(cache.peer_link, crate::runtime::lanes::tag()) };
+        }
         Ok(Self(cache.peer_link))
     }
 
@@ -1913,6 +2023,7 @@ impl DeviceCache {
             unsafe { ds_cold_stream_destroy(stream) };
             return Err(error);
         }
+        // `DS4_PROMPT_LANES=2`: shared by both lanes (untagged; see `LaneMoe`).
         self.cold_stream = stream;
         Ok(())
     }
@@ -2249,7 +2360,11 @@ impl DeviceCache {
             let Ok((old, bytes)) = self.evict_slot(group_start) else {
                 break;
             };
-            if bytes == SLOT_BYTES && reuse.is_none() && !crate::runtime::async_transients() {
+            if bytes == SLOT_BYTES
+                && reuse.is_none()
+                && !crate::runtime::async_transients()
+                && crate::runtime::lanes::current() < 0
+            {
                 reuse = Some(old);
             } else {
                 unsafe { ds_slot_free(self.device, old as *mut c_void) };
@@ -2606,6 +2721,10 @@ impl DeviceCache {
         }
         let pending = self.upload_slot(weights, key, capacity, group_start, stage_prompt_weights)?;
         self.publish_slot(key, pending.ptr as usize, stamp, Self::mirror_slot)?;
+        // `DS4_PROMPT_LANES=2`: the slot is shared. The other lane may find it
+        // resident from now on, so its stream on this device waits for the
+        // upload and the slot-table entry (no-op outside a pair).
+        crate::runtime::lanes::publish(self.device)?;
         self.resident_bytes += key.2.bytes();
         if key.2 != SlotFormat::Full {
             self.rank_bytes += key.2.bytes();
@@ -2650,7 +2769,14 @@ impl DeviceCache {
             let Ok((old, bytes)) = self.evict_slot(group_start) else {
                 break;
             };
-            if bytes == slot_bytes && reuse.is_none() && !crate::runtime::async_transients() {
+            // `DS4_PROMPT_LANES=2`: inside a pair the other lane's issued
+            // groups may still read the evicted slot; never refill it in
+            // place (ds_slot_free fences the free against every stream).
+            if bytes == slot_bytes
+                && reuse.is_none()
+                && !crate::runtime::async_transients()
+                && crate::runtime::lanes::current() < 0
+            {
                 reuse = Some(old);
             } else {
                 unsafe { ds_slot_free(self.device, old as *mut c_void) };
@@ -2992,6 +3118,13 @@ fn wide_stage() -> bool {
 /// `DS4_FULL_TAIL_ROWS` (default 8192): prompts with fewer new tokens run
 /// their expert layers on full-format slots (see `set_prompt_full_path`).
 /// 0 disables the full-slot prompt path.
+/// `DS4_PROMPT_LANES=2`: whether a prompt with `new_tokens` tokens to ingest
+/// runs its expert layers on the full-format slots (the expert-parallel path;
+/// no TP2 rank threads), as `MoeCache::set_prompt_full_path` decides.
+pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {
+    !tp2_prefill_enabled().unwrap_or(true) || new_tokens < full_tail_rows()
+}
+
 fn full_tail_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
@@ -8274,9 +8407,13 @@ fn forward<const E: usize, const K: usize>(
         let peer_place = peer.as_mut().unwrap();
         let dispatch_ref = &dispatch;
         let plan_ref = &plan;
+        // `DS4_PROMPT_LANES=2`: the worker issues for the same lane (its
+        // thread-local streams are the lane's; -1 outside a pair).
+        let lane = crate::runtime::lanes::current();
         let result = std::thread::scope(|scope| {
             let worker = std::thread::Builder::new()
                 .spawn_scoped(scope, move || -> Result<()> {
+                    let _lane = crate::runtime::lanes::ThreadLane::enter(lane)?;
                     for &(_, _, pi, nr, splits) in plan_ref {
                         peer_place.run(
                             peer_cache,
