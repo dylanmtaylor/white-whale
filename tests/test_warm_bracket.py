@@ -399,7 +399,7 @@ esac
 
 class RealPathSafetyTests(unittest.TestCase):
     """warm_bracket.sh real path against stubs: refusal, trap ordering, restore on every exit, no key in output."""
-    SECRET = "sk-stub-secret-0123456789"
+    SECRET = "stub-secret-not-a-key-0123456789"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
