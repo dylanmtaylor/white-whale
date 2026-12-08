@@ -20,6 +20,10 @@
 //! consistent set of values (the published snapshot is the set of cells as
 //! of the step start); a change can not straddle a step. HTTP handlers only
 //! validate and enqueue; they never touch a cell.
+//!
+//! `DS4_ADMIN_FLAGS=0` (boot-only; default 1) removes the endpoints (404)
+//! and disarms the store: nothing is ever queued or adopted, every reader
+//! stays on its boot path and the generation stays 0.
 use serde_json::{json, Map, Value};
 use std::{
     collections::VecDeque,
@@ -148,6 +152,8 @@ pub(crate) struct Store {
     pending: Mutex<VecDeque<Pending>>,
     closed: AtomicBool,
     wake: Notify,
+    /// `DS4_ADMIN_FLAGS` (true unless 0): false = never armed.
+    enabled: bool,
 }
 
 impl Store {
@@ -168,7 +174,19 @@ impl Store {
             pending: Mutex::new(VecDeque::new()),
             closed: AtomicBool::new(false),
             wake: Notify::new(),
+            enabled: true,
         }
+    }
+
+    /// The store with the endpoints switched on or off (`DS4_ADMIN_FLAGS`).
+    pub(crate) fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Whether runtime changes are possible at all (`DS4_ADMIN_FLAGS` != 0).
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// The environment at the first call (the boot values).
@@ -266,7 +284,8 @@ impl Store {
     pub(crate) fn submit(&self, change: Change) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if self.closed.load(Relaxed) {
+        // A disabled store is never armed (the routes are absent anyway).
+        if self.closed.load(Relaxed) || !self.enabled {
             let _ = reply.send(Outcome::Stopped);
         } else {
             pending.push_back(Pending { change, reply });
@@ -290,6 +309,9 @@ impl Store {
     /// a session is resident or waiting. Returns the number of requests
     /// answered.
     pub(crate) fn service(&self, busy: bool) -> usize {
+        if !self.enabled {
+            return 0;
+        }
         let queued: Vec<Pending> = {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             if pending.is_empty() {
@@ -362,7 +384,25 @@ impl Store {
 /// The process registry ([`FLAGS`] over the real environment).
 pub(crate) fn global() -> &'static Store {
     static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(|| Store::new(&FLAGS, |name| std::env::var(name).ok(), graph_guard, arena_audit))
+    STORE.get_or_init(|| {
+        Store::new(&FLAGS, |name| std::env::var(name).ok(), graph_guard, arena_audit).with_enabled(admin_enabled())
+    })
+}
+
+/// `DS4_ADMIN_FLAGS`: unset or `1` = the `/admin/flags` endpoints are served
+/// (default), `0` = absent (404) and the store is never armed. Boot-only.
+pub(crate) fn parse_admin_flags(v: Option<&str>) -> Result<bool, String> {
+    match v {
+        None | Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        Some(other) => Err(format!("DS4_ADMIN_FLAGS must be 0 or 1, got {other:?}")),
+    }
+}
+
+/// The process value of `DS4_ADMIN_FLAGS` (`serve` validates it first; an
+/// invalid value reads as disabled).
+pub(crate) fn admin_enabled() -> bool {
+    parse_admin_flags(std::env::var("DS4_ADMIN_FLAGS").ok().as_deref()).unwrap_or(false)
 }
 
 /// The current generation (0 until the first runtime change).
@@ -416,6 +456,7 @@ static STABLE_DOT_WS_TB: Override = Override::new();
 unsafe extern "C" {
     fn ds_set_flag_fast_attn_v2(v: i32);
     fn ds_set_flag_fast_attn_v3(v: i32);
+    fn ds_set_flag_fast_attn_v3_min_rows(v: i32);
     fn ds_set_flag_expand_prepare_v2(v: i32);
     fn ds_stable_dot_ws_force(v: i32);
     fn ds_route_topk_v2_force(v: i32);
@@ -455,6 +496,10 @@ fn upto(v: &str) -> bool {
 fn ws_tile(v: &str) -> bool {
     matches!(v, "4" | "8" | "16")
 }
+/// `DS4_FAST_ATTN_V3_MIN_ROWS`: decimal 0..=4096 (0 = no threshold).
+fn min_rows(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 4 && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u32>().is_ok_and(|n| n <= 4096)
+}
 fn unit(v: &str) -> bool {
     !v.starts_with('+') && v.parse::<f32>().is_ok_and(|x| (0. ..=1.).contains(&x))
 }
@@ -467,6 +512,11 @@ pub(crate) fn one(v: Option<&str>) -> bool {
 }
 fn enc_one(v: Option<&str>) -> u64 {
     one(v).into()
+}
+/// The native boot reader's parse of `DS4_FAST_ATTN_V3_MIN_ROWS`
+/// (`ds4_attn_fast_v3_min_rows_parse`): invalid or unset = 0.
+pub(crate) fn v3_min_rows(v: Option<&str>) -> u64 {
+    v.filter(|s| min_rows(s)).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 fn os(v: Option<&str>) -> Option<&OsStr> {
     v.map(OsStr::new)
@@ -488,12 +538,14 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 25] = [
+pub(crate) static FLAGS: [Flag; 26] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "DS4_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
     Flag { name: "DS4_FAST_ATTN_V3", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v3), idle_only: false },
+    Flag { name: "DS4_FAST_ATTN_V3_MIN_ROWS", accepts: "0..=4096", valid: min_rows, encode: v3_min_rows,
+           target: Target::Native(ds_set_flag_fast_attn_v3_min_rows), idle_only: false },
     Flag { name: "DS4_EXPAND_PREPARE_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_expand_prepare_v2), idle_only: false },
     Flag { name: "DS4_STABLE_DOT_WS", accepts: "0 or 1", valid: bool01, encode: enc_one,

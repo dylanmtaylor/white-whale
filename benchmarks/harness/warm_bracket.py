@@ -228,7 +228,7 @@ class Engine:
     def flags(self) -> dict[str, Any]:
         st, f = self.req("GET", "/admin/flags")
         if st != 200 or "flags" not in f:
-            raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint)")
+            raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint, and DS4_ADMIN_FLAGS must not be 0)")
         return f
 
 

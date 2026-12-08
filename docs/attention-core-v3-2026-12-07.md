@@ -59,6 +59,7 @@ CPU-only engineering. No GPU, container or harness was touched. Branch `experime
 
 - `fast_group_launch` (`native/attention.cu`): version 3 = `fast_keys_g2`, then `fast_v3_core<G>` (`fast_qk_g3<G>`, `fast_softmax_g` over `16G` heads, `fast_pv_g3<G>`), G = `nheads / 16` ∈ {1, 2, 3, 4} (production 4, TP half 2). `cols % 64 != 0` falls through to v1 as before.
 - `fast_version()` = `ds4_attn_fast_version(V2, V3)`: 3 if `DS4_FAST_ATTN_V3=1`, else 2 if `DS4_FAST_ATTN_V2=1`, else 1. Both flags are read once (function-local statics). Both `ds4_attn_sparse_fast_group` and the TP `_heads` entry use it.
+- Since the row threshold (§14) both entries call `fast_version_for(total)` = `ds4_attn_fast_version_rows(fast_version(), total, DS4_FAST_ATTN_V3_MIN_ROWS)`: v3 drops to v2 for a launch below the threshold; unset/0 keeps the line above unchanged.
 - `ds4_attn_sparse_fast_group_version` (test entry) accepts version 3; `ds4_attn_fast_group_plan` reports v3 grids and shared memory.
 - Plain launches, no attribute calls, no host sync: decode-graph capture is unaffected.
 
@@ -304,3 +305,43 @@ Auto-merged, checked by hand:
 - **Single-owner files** (`native/attention.cu` fast-group dispatch with v3 precedence, `attention_fast_v3.cuh`, `attention_score.cuh` incl. `multirow_shape`, `dense.cu`, `dense_grouped.cu/.cuh`, `mxfp8.cuh`, `runtime.rs`, `moe.cu`, `moe.rs`, `draft.rs`, `decode_arena_v2.rs`, `tests/moe_pressure.cu`, `run_moe_pressure.sh`, nsys analysis scripts, `sass_count.py`, `tools/check_attention_v2_fragments.py`): identical to the owning branch. A line-multiset check (main + every branch's added − removed lines) matches HEAD for every changed file except the regenerated EXTRA line.
 
 CPU verification: `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 315 + 10 passed (main: 302 + 10), 96 + 1 ignored (main: 87 + 1), warnings identical to main (11 bin + 4 test, same list); `run_moe_pressure.sh` exit 0 in all modes; `python3 -m unittest discover -s tests` 51 OK; `check_attention_v2_fragments.py` passes. No GPU test has run on the merged tree.
+
+## 14. Row threshold (`DS4_FAST_ATTN_V3_MIN_ROWS`)
+
+**Why.** r77 (`benchmarks/reports/r77-warm-kernels-20261207.md`) measured `DS4_FAST_ATTN_V3=1` at C6 `forward_ms` −0.44 / −0.53 ms and 25k +1.4 / +1.3 %, but C1 +0.08 / +0.10 ms, failing the C1 gate (§11, ≤ +0.05). §12 predicted it: v3 launches 4× fewer qk / pv CTAs, and at C1's ~7–10 rows (1 + `DS4_SPEC_K_SOLO` 9) that is 100 / 80 CTAs on 188 SMs. At C6 (~36 rows) v3's grid still fills the GPU and its L2 saving wins.
+
+**What.** `DS4_FAST_ATTN_V3_MIN_ROWS=<n>` (decimal 0–4096; default unset = 0 = no threshold = v3 at every launch, today's semantics). With v3 selected (`DS4_FAST_ATTN_V3=1`), each grouped launch picks its kernel from its own row count `total`:
+
+| `total` (rows) | n unset / 0 | n = 16 | n = 32 |
+|---|---|---|---|
+| 1, 8 | v3 | v2 | v2 |
+| 16 | v3 | v3 | v2 |
+| 36, 48 | v3 | v3 | v3 |
+
+- Exact either way: v2 and v3 are both bit-identical to v1 (§4, `cuda_fast_attn_v3_matches_v2` / `_v1`), so mixing them across launches, layers or steps cannot change an output.
+- The threshold never turns v3 on by itself and never touches v1 / v2 selections (`ds4_attn_fast_version_rows(version, rows, n)` returns `version` unless `version == 3 && n > 0 && rows < n`).
+- Per launch: both production entries (`ds4_attn_sparse_fast_group`, the TP `_heads` entry) decide from that launch's `total`; the explicit-version test entry is unaffected.
+- Runtime-switchable (force cell `fast_attn_v3_min_rows_forced`, -1 = environment, setter `ds_set_flag_fast_attn_v3_min_rows`), like `DS4_FAST_ATTN_V3` (class A, runtime-flags doc §3), so a warm bracket can sweep it. The boot parse is `ds4_attn_fast_v3_min_rows_parse` (invalid = 0); the runtime validator accepts only 0–4096 and the Rust encoding is tested against the native parse.
+- Not on the decode arena v2 allow-list, and neither is `DS4_FAST_ATTN_V3` (the core's scratch is the per-device `Buffer`); the arena audit accepts every value of both (tested).
+- `/metrics`: `fast_attn_v3_launches`, `fast_attn_v2_launches` (host counters of grouped launches per version, incremented at issue; a captured decode graph counts once at capture, not per replay). The warm bracket diffs them per phase: with n = 16 or 32 the C1 phase should show v3 ≈ 0 and the C6 phase mostly v3.
+
+**Choosing n.** C1 runs 10 rows (`DS4_SPEC_K_SOLO=9`); C6 runs up to 6 × (1 + `DS4_SPEC_K` 5) = 36 rows, fewer when the confidence gate trims drafts or sessions finish. 16 splits them with margin; 32 is the stricter arm and checks whether partly-trimmed C6 steps (17–31 rows) prefer v2. Anything ≤ 10 would keep C1 on v3.
+
+**Tests (CPU).** `attention::tests::fast_attn_v3_row_threshold_dispatch` (rows 1/8/16/36/48 at n = 0/16/32; v1 / v2 untouched), `fast_attn_v3_min_rows_parse_matches_the_flag_encoding`, `runtime_flags::tests::native_setters_override_and_restore` (the force cell through `ds4_attn_fast_version_for_rows`, restore to boot), plus the registry tests (`every_flag_accepts_...`, `encodings_match_...`, `the_arena_audit_...`). No GPU test is needed for exactness beyond §8.1 (no kernel changed); the first GPU run should still hash-compare.
+
+**A/B plan (warm bracket, one boot).** Image built from `experiment/admin-switch-v3-threshold`, production env (`DS4_FAST_ATTN_V3` unset at boot, `DS4_ADMIN_FLAGS` unset = on):
+
+```bash
+DS4_IMAGE=<image of this branch> PRIME=warm PHASES=pre,c6,c1,25k STOP_PRODUCTION=1 CORES=1 WATCHDOG=1 \
+  env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
+  C X1:DS4_FAST_ATTN_V3=1,DS4_FAST_ATTN_V3_MIN_ROWS=16 X2:DS4_FAST_ATTN_V3=1,DS4_FAST_ATTN_V3_MIN_ROWS=32 C
+```
+
+Gates (2 samples per measured phase, the cap):
+- **identity:** `rows[*].sha256` identical across C / X1 / X2 / C in every phase;
+- **C1 404k:** step not worse than the controls (≤ max(C, C′); the r77 v3 cost was +0.08 / +0.10 ms);
+- **C6 404k:** `forward_ms` ≤ min(C, C′) − 0.4 ms;
+- **25k:** ≥ the controls;
+- **dispatch check:** per phase, `fast_attn_v3_launches` delta ≈ 0 in C1 and dominant in C6 for X1.
+
+Expected: C6 keeps v3's ~−0.5 ms and 25k its +1.3 %, C1 stays on v2 (control timing). If X1 and X2 tie, prefer 16 (more C6 steps on v3). Promotion (not on this branch): `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS=<n>` into `production.env`, then the usual override / profile / engine.md / `~/llm` template steps.
