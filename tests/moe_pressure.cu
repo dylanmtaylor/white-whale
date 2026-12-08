@@ -1083,6 +1083,94 @@ static void dense_workspace_ordering() {
     assert(ds_hc_side_prepare(16) == cudaErrorInvalidDevice);
 }
 
+extern "C" size_t ds_dense_need_growth(void *, int, int, int, int, int, int, int, int);
+extern "C" int ds_dense_prepare(void *, int, int, int, int, int, int, int, int, int *);
+extern "C" void ds_slot_free(int, void *);
+extern "C" void ds_dense_y_bf16_once(void *);
+extern "C" void ds_dense_y_bf16_clear(void *);
+// Prefill scratch recovery (docs/prefill-scratch-recovery-2026-12-08.md):
+// a dense scratch regrow whose cudaMalloc is refused reports `malloc_oom`,
+// leaves the failed buffer empty (its old allocation freed exactly once) and
+// submits nothing; the expert-cache pressure pass then frees an evicted slot
+// only behind its fence (both GPUs drained first); the one retry succeeds and
+// the projection itself allocates nothing.
+static void dense_scratch_recovery() {
+    using namespace mock;
+    device = 1;
+    void *ctx = nullptr;
+    assert(ds_dense_create(1, &ctx) == 0 && ctx);
+    // Packed MXFP8 decode shape: a BF16 input copy and split-K partials.
+    const int rows = 64, cols = 2048, mode = 4, small = 4, big = 64;
+    int oom = 7;
+    assert(ds_dense_prepare(ctx, rows, cols, small, 1, mode, rows, 0, 0, &oom) == 0 && oom == 0);
+    assert(ds_dense_need_growth(ctx, rows, cols, small, 1, mode, rows, 0, 0) == 0);
+    const size_t growth = ds_dense_need_growth(ctx, rows, cols, big, 1, mode, rows, 0, 0);
+    assert(growth > 0);
+    // An expert slot the pressure pass will evict.
+    void *slot = nullptr;
+    assert(ds_slot_alloc(1, &slot, 1 << 16) == 0 && slot);
+    // The regrow's second cudaMalloc (the partials) is refused.
+    const size_t live = owners.size();
+    const int launched = launches;
+    fail = allocation + 2;
+    assert(ds_dense_prepare(ctx, rows, cols, big, 1, mode, rows, 0, 0, &oom) == -1 && oom == 1);
+    fail = -1;
+    // Input regrown (old freed, new live), old partials freed, none allocated.
+    assert(owners.size() == live - 1 && launches == launched && device == 1);
+    const size_t remaining = ds_dense_need_growth(ctx, rows, cols, big, 1, mode, rows, 0, 0);
+    assert(remaining > 0); // the refused partials, now empty
+    // The mock driver's memory is unbounded: without the injection the same
+    // regrow succeeds and leaves nothing to grow.
+    assert(ds_dense_prepare(ctx, rows, cols, big, 1, mode, rows, 0, 0, &oom) == 0 && oom == 0);
+    assert(ds_dense_need_growth(ctx, rows, cols, big, 1, mode, rows, 0, 0) == 0);
+    // Back to the failed state for the full recovery sequence.
+    void *ctx2 = nullptr;
+    assert(ds_dense_create(1, &ctx2) == 0);
+    fail = allocation + 2;
+    assert(ds_dense_prepare(ctx2, rows, cols, big, 1, mode, rows, 0, 0, &oom) == -1 && oom == 1);
+    fail = -1;
+    // Pressure release as MoeCache::recover_scratch runs it: evict (the slot
+    // is still read by queued work on GPU 1, so its free is deferred), then
+    // drain every execution device and collect the fenced frees.
+    pending_event_on = 1;
+    ds_slot_free(1, slot);
+    assert(owners.count(slot) && device == 1);   // not freed under a reader
+    pending_event_on = -1;
+    watched_plain = slot;
+    drained_devices = 0;
+    required_drains = 3;
+    int devices[2] = {0, 1};
+    size_t free_bytes = 0;
+    assert(ds_slot_pool_release(1, devices, 2, &free_bytes) == 1);
+    assert(!watched_plain && !owners.count(slot) && device == 1); // freed once, after both drains
+    required_drains = 0;
+    // The one retry succeeds: only the missing buffer is allocated.
+    const int before_retry = allocation;
+    assert(ds_dense_prepare(ctx2, rows, cols, big, 1, mode, rows, 0, 0, &oom) == 0 && oom == 0);
+    assert(allocation == before_retry + 1);
+    assert(ds_dense_need_growth(ctx2, rows, cols, big, 1, mode, rows, 0, 0) == 0);
+    // The projection then grows nothing.
+    static float x[big * cols], y[big * rows];
+    static unsigned char w[rows * cols + rows * cols / 32];
+    clocks[1] = std::max(clocks[1], 17);
+    const int before_project = allocation;
+    // A one-shot BF16 output flag left by a caller that failed before its
+    // projection: unconsumed, it fails this (non-wide) projection; the
+    // caller's error path clears it (runtime::linear_dev_split).
+    ds_dense_y_bf16_once(ctx2);
+    assert(ds_project(ctx2, w, x, y, rows, cols, big, 1, mode, 0, 0, 1, rows) == -1);
+    ds_dense_y_bf16_once(ctx2);
+    ds_dense_y_bf16_clear(ctx2);
+    assert(ds_project(ctx2, w, x, y, rows, cols, big, 1, mode, 0, 0, 1, rows) == 0);
+    assert(allocation == before_project);
+    // No double free: destroying both contexts frees each buffer once.
+    const size_t before_destroy = owners.size();
+    ds_dense_destroy(ctx2);
+    ds_dense_destroy(ctx);
+    assert(owners.size() == before_destroy - 4);
+    std::fprintf(stderr, "dense scratch recovery: malloc_oom reported, old buffer freed once, slot freed behind both drains, retry ok, projection allocation-free\n");
+}
+
 // DS4_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
 // are launched between ds_hc_side_begin and ds_hc_side_end. They must go to a
 // side stream that waits for everything already on the device's legacy
@@ -2168,6 +2256,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && std::strcmp(argv[1], "hc-side") == 0) {
         hc_side_ordering();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "dense-scratch-recovery") == 0) {
+        dense_scratch_recovery();
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "dense-workspace") == 0) {

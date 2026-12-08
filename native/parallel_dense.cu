@@ -171,6 +171,36 @@ extern "C" int ds_tp_project_split(Link *l, Context *home_ctx, Context *peer_ctx
   return result;
 }
 
+// `DS4_HALVES_CONCURRENT` (default 0): the two packed input halves cross the
+// link at the same time on each side's transfer stream. On the null streams
+// the second push started only after the first finished (legacy-stream
+// ordering of peer copies), costing one 67 MB transfer per layer.
+static bool halves_concurrent() {
+  static const bool on = [] {
+    const char *v = std::getenv("DS4_HALVES_CONCURRENT");
+    return v && v[0] == '1';
+  }();
+  return on;
+}
+// `DS4_WOB_SLICES` (1..8): token slices of a concurrent halves call of at
+// least 2048 tokens.
+static int halves_slices(int batch) {
+  static const int slices_env = [] {
+    const char *v = std::getenv("DS4_WOB_SLICES");
+    int n = v ? std::atoi(v) : 1;
+    return n < 1 ? 1 : (n > 8 ? 8 : n);
+  }();
+  return batch >= 2048 ? slices_env : 1;
+}
+// The largest token count one `ds_project` call of `ds_tp_project_halves`
+// gets for this batch (the slice length when it slices), so the caller
+// grows the dense scratch to exactly what the slices use.
+extern "C" int ds_tp_halves_rows(int batch, int packed) {
+  if (!packed || !halves_concurrent()) return batch;
+  const int ns = halves_slices(batch);
+  return ns > 1 ? (batch + ns - 1) / ns : batch;
+}
+
 // Head-parallel prefill: the input arrives as two column halves, x_home on
 // the owner and x_peer_half on the peer (each [batch, cols/2]). Assemble the
 // full input on both devices with exact fp32 copies, then compute and gather
@@ -191,15 +221,7 @@ extern "C" int ds_tp_project_halves(Link *l, Context *home_ctx, Context *peer_ct
   const size_t row = size_t(cols) * sizeof(float), part = size_t(hc) * sizeof(float);
   // Rounded outputs are bf16 values, so a bf16 wire is exact (as ds_tp_project).
   const bool packed = round_output && home_send && peer_send;
-  // `DS4_HALVES_CONCURRENT` (default 0): the two packed input halves cross the
-  // link at the same time on each side's transfer stream. On the null streams
-  // the second push started only after the first finished (legacy-stream
-  // ordering of peer copies), costing one 67 MB transfer per layer.
-  static const bool concurrent_env = [] {
-    const char *v = std::getenv("DS4_HALVES_CONCURRENT");
-    return v && v[0] == '1';
-  }();
-  if (packed && concurrent_env) {
+  if (packed && halves_concurrent()) {
     auto make = [](int dev, cudaEvent_t &e) -> cudaError_t {
       if (e) return cudaSuccess;
       auto r = cudaSetDevice(dev);
@@ -207,12 +229,7 @@ extern "C" int ds_tp_project_halves(Link *l, Context *home_ctx, Context *peer_ct
     };
     TRY(make(home, l->h_packed)); TRY(make(home, l->h_sent));
     TRY(make(peer, l->p_packed)); TRY(make(peer, l->p_sent));
-    static const int slices_env = [] {
-      const char *v = std::getenv("DS4_WOB_SLICES");
-      int n = v ? std::atoi(v) : 1;
-      return n < 1 ? 1 : (n > 8 ? 8 : n);
-    }();
-    const int ns = batch >= 2048 ? slices_env : 1;
+    const int ns = halves_slices(batch);
     if (ns > 1) {
       for (int k = 0; k < ns; ++k) {
         TRY(make(home, l->hs[k])); TRY(make(home, l->od[k]));

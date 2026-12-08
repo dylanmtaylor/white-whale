@@ -414,18 +414,18 @@ mod tests {
         let prefilling = [Some(5), None, Some(2), Some(9), Some(1)];
         assert_eq!(run_order(&prefilling, None), vec![0, 2, 3, 4]);
         // Arrival with two lanes: the two earliest arrivals (keys 1 and 2), earliest first.
-        let mut s = Scheduler::new(Order::Arrival { guard: None });
+        let mut s = Scheduler::new(Order::arrival(None));
         let mask = s.select_lanes(&prefilling, 2).unwrap();
         assert_eq!(mask, vec![false, false, true, false, true]);
         assert_eq!(run_order(&prefilling, Some(&mask)), vec![4, 2]);
         // One lane under arrival is exactly today's selection.
-        let mut one = Scheduler::new(Order::Arrival { guard: None });
-        let mut base = Scheduler::new(Order::Arrival { guard: None });
+        let mut one = Scheduler::new(Order::arrival(None));
+        let mut base = Scheduler::new(Order::arrival(None));
         assert_eq!(one.select_lanes(&prefilling, 1), base.select(&prefilling));
         // Round robin never masks.
         assert_eq!(Scheduler::new(Order::RoundRobin).select_lanes(&prefilling, 2), None);
         // A single prefilling session under arrival: one lane, one chunk.
-        let mut s = Scheduler::new(Order::Arrival { guard: Some(2) });
+        let mut s = Scheduler::new(Order::arrival(Some(2)));
         let mask = s.select_lanes(&[None, Some(7), None], 2).unwrap();
         assert_eq!(mask, vec![false, true, false]);
     }
@@ -573,8 +573,8 @@ mod tests {
     #[test]
     fn arrival_with_two_lanes_runs_the_two_earliest() {
         let six: Vec<(u64, usize, usize)> = (0..6).map(|i| (10 - i as u64, 6, 3)).collect();
-        let (base, _, _, ft1) = simulate(Order::Arrival { guard: None }, 1, &six, true);
-        let (two, pairs, singles, ft2) = simulate(Order::Arrival { guard: None }, 2, &six, true);
+        let (base, _, _, ft1) = simulate(Order::arrival(None), 1, &six, true);
+        let (two, pairs, singles, ft2) = simulate(Order::arrival(None), 2, &six, true);
         assert_eq!(two, base, "outputs do not depend on lanes under arrival");
         assert_eq!((pairs, singles), (18, 0));
         // One lane: FIFO, one prompt every 6 steps (arrival keys 10..5: the
@@ -588,7 +588,7 @@ mod tests {
         // The two earliest arrivals (keys 5 and 6 = sessions 5 and 4) finish first.
         assert_eq!((ft2[5], ft2[4]), (6, 6));
         // A guard does not change two-lane arrival (both earliest always run).
-        let (guarded, _, _, ftg) = simulate(Order::Arrival { guard: Some(1) }, 2, &six, true);
+        let (guarded, _, _, ftg) = simulate(Order::arrival(Some(1)), 2, &six, true);
         assert_eq!(guarded, base);
         assert_eq!(ftg, ft2);
     }

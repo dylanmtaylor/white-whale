@@ -193,6 +193,7 @@ fn admit<'t, E: BatchEngine>(
             suspend_retry: None,
         })),
         Err(err) => {
+            request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
             respond(reply, wire, Err(err), runtime);
             None
         }
@@ -603,6 +604,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                     Err(err) => {
                         metrics.lock().unwrap().resume_failures += 1;
+                        request_errors::record_error(&a.output.id, ErrorPhase::Resume, &err);
                         respond(
                             a.reply,
                             a.output.wire,
@@ -621,6 +623,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             }
         }
         record::<E>(metrics, &slots, &waiting, true);
+        // Each runnable slot's phase going into the step (for error lines).
+        let prefilling: Vec<bool> = slots
+            .iter()
+            .map(|s| s.as_ref().is_some_and(|a| a.ready && E::prefill(&a.session)))
+            .collect();
         let mut states: Vec<_> = slots
             .iter_mut()
             .flatten()
@@ -640,7 +647,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         rotation.cooldown = rotation.cooldown.saturating_sub(1);
         let cardinality_ok = outcomes.len() == expected;
         let mut outcomes = outcomes.into_iter();
-        for slot in &mut slots {
+        for (index, slot) in slots.iter_mut().enumerate() {
             let Some(a) = slot else { continue };
             if !a.ready {
                 continue;
@@ -656,7 +663,11 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             let terminal = match result {
                 Ok(None) => continue,
                 Ok(Some(v)) => Ok(v),
-                Err(e) => Err(e),
+                Err(e) => {
+                    let phase = if prefilling[index] { ErrorPhase::Prefill } else { ErrorPhase::Decode };
+                    request_errors::record_error(&a.output.id, phase, &e);
+                    Err(e)
+                }
             };
             let a = slot.take().unwrap();
             if wait_bound.is_some() {

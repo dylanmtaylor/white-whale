@@ -23,13 +23,29 @@ use std::sync::{
     OnceLock,
 };
 
+/// `short=` without a value: one 16k chunk's worth of remaining tokens.
+pub(crate) const SHORT_TOKENS_DEFAULT: usize = 16384;
+/// `burst=` default: short chunks in a row that may pass over an earlier
+/// arrival (two covers a short prompt's chunk plus its checkpoint tail).
+pub(crate) const SHORT_BURST_DEFAULT: usize = 2;
+
+/// `arrival:short=T[:burst=K]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Short {
+    /// Remaining prompt tokens at or below which a prompt is short.
+    pub tokens: usize,
+    /// Short picks in a row that may pass over an earlier arrival.
+    pub burst: usize,
+}
+
 /// How prompt chunks are assigned to scheduler steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Order {
     /// One chunk per prefilling session per step (today's rule).
     RoundRobin,
-    /// One chunk per step, earliest arrival first; `guard` = `N` of `arrival:N`.
-    Arrival { guard: Option<usize> },
+    /// One chunk per step, earliest arrival first; `guard` = `N` of `arrival:N`;
+    /// `short` = the short-prompt bypass of `arrival:short=T[:burst=K]`.
+    Arrival { guard: Option<usize>, short: Option<Short> },
 }
 
 impl Order {
@@ -37,29 +53,74 @@ impl Order {
         let Some(text) = value.map(str::trim) else {
             return Ok(Self::RoundRobin);
         };
-        match text {
-            "" | "rr" => Ok(Self::RoundRobin),
-            "arrival" => Ok(Self::Arrival { guard: None }),
-            _ => {
-                let Some(n) = text.strip_prefix("arrival:") else {
-                    bail!("DS4_PROMPT_ORDER must be rr, arrival or arrival:N (got {text:?})");
-                };
-                let n: usize = n
-                    .trim()
-                    .parse()
-                    .with_context(|| format!("invalid DS4_PROMPT_ORDER guard {n:?}"))?;
-                ensure!(n >= 1, "DS4_PROMPT_ORDER=arrival:N needs N >= 1 (use arrival for no guard)");
-                Ok(Self::Arrival { guard: Some(n) })
+        if matches!(text, "" | "rr") {
+            return Ok(Self::RoundRobin);
+        }
+        let mut parts = text.split(':');
+        ensure!(
+            parts.next() == Some("arrival"),
+            "DS4_PROMPT_ORDER must be rr, arrival, arrival:N or arrival[:N]:short=T[:burst=K] (got {text:?})"
+        );
+        let (mut guard, mut tokens, mut burst) = (None, None, None);
+        let positive = |what: &str, v: &str| -> Result<usize> {
+            let n: usize = v
+                .parse()
+                .with_context(|| format!("invalid DS4_PROMPT_ORDER {what} {v:?} in {text:?}"))?;
+            ensure!(n >= 1, "DS4_PROMPT_ORDER {what} must be >= 1 (got {text:?})");
+            Ok(n)
+        };
+        for part in parts {
+            if let Some(v) = part.strip_prefix("short=") {
+                ensure!(tokens.is_none(), "DS4_PROMPT_ORDER: short given twice in {text:?}");
+                tokens = Some(positive("short", v)?);
+            } else if part == "short" {
+                ensure!(tokens.is_none(), "DS4_PROMPT_ORDER: short given twice in {text:?}");
+                tokens = Some(SHORT_TOKENS_DEFAULT);
+            } else if let Some(v) = part.strip_prefix("burst=") {
+                ensure!(burst.is_none(), "DS4_PROMPT_ORDER: burst given twice in {text:?}");
+                burst = Some(positive("burst", v)?);
+            } else {
+                ensure!(guard.is_none(), "DS4_PROMPT_ORDER: guard given twice in {text:?}");
+                ensure!(
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
+                    "invalid DS4_PROMPT_ORDER component {part:?} in {text:?} (use N, short=T or burst=K)"
+                );
+                let n = positive("guard", part)
+                    .context("DS4_PROMPT_ORDER=arrival:N needs N >= 1 (use arrival for no guard)")?;
+                guard = Some(n);
             }
         }
+        ensure!(
+            burst.is_none() || tokens.is_some(),
+            "DS4_PROMPT_ORDER: burst=K needs short=T (got {text:?})"
+        );
+        let short = tokens.map(|tokens| Short {
+            tokens,
+            burst: burst.unwrap_or(SHORT_BURST_DEFAULT),
+        });
+        Ok(Self::Arrival { guard, short })
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
             Self::RoundRobin => "rr".into(),
-            Self::Arrival { guard: None } => "arrival".into(),
-            Self::Arrival { guard: Some(n) } => format!("arrival:{n}"),
+            Self::Arrival { guard, short } => {
+                let mut label = String::from("arrival");
+                if let Some(n) = guard {
+                    label += &format!(":{n}");
+                }
+                if let Some(Short { tokens, burst }) = short {
+                    label += &format!(":short={tokens}:burst={burst}");
+                }
+                label
+            }
         }
+    }
+
+    /// `arrival` or `arrival:N` with no short bypass (the r80 policy).
+    #[cfg(test)]
+    pub(crate) const fn arrival(guard: Option<usize>) -> Self {
+        Self::Arrival { guard, short: None }
     }
 }
 
@@ -81,11 +142,27 @@ pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {
     }
 }
 
+/// `DS4_PREFIX_PENDING_PIN` against the resolved order: unset = on with a
+/// short bypass (`arrival:short=...`), off otherwise (`rr`, and `arrival` /
+/// `arrival:N` stay as measured in r80).
+pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(matches!(order, Order::Arrival { short: Some(_), .. })),
+        Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => bail!("DS4_PREFIX_PENDING_PIN must be 0 or 1 (got {other:?})"),
+    }
+}
+
 /// The boot configuration: parsed once, a bad value fails `Model::open`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Config {
     pub order: Order,
     pub head_parallel_mixed: bool,
+    /// `DS4_PREFIX_PENDING_PIN`: keep a finished prompt's last checkpoint in
+    /// the RAM prefix tier while other prompts are still prefilling
+    /// (`PrefixCache::pin_pending`).
+    pub pending_pin: bool,
     /// `DS4_PROMPT_ORDER` was set (any value): `/metrics` reports `prompt_order`.
     pub reported: bool,
 }
@@ -101,9 +178,12 @@ pub(crate) fn configured() -> Result<Config> {
                 let order = Order::parse(raw.as_deref())?;
                 let head_parallel_mixed =
                     parse_mixed(env("DS4_HEAD_PARALLEL_MIXED")?.as_deref(), order)?;
+                let pending_pin =
+                    parse_pending_pin(env("DS4_PREFIX_PENDING_PIN")?.as_deref(), order)?;
                 Ok::<_, anyhow::Error>(Config {
                     order,
                     head_parallel_mixed,
+                    pending_pin,
                     reported: raw.is_some(),
                 })
             })()
@@ -121,6 +201,15 @@ pub(crate) fn head_parallel_mixed() -> bool {
     *ON.get_or_init(|| configured().is_ok_and(|c| c.head_parallel_mixed))
 }
 
+/// A session that would run a prompt chunk under round robin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    /// `Session::arrival` (admission order).
+    pub arrival: u64,
+    /// Prompt tokens still to prefill (`prompt_len - pos`), as of this step.
+    pub remaining: usize,
+}
+
 /// Picks the prefilling sessions that run a chunk in one step.
 #[derive(Debug)]
 pub(crate) struct Scheduler {
@@ -129,6 +218,8 @@ pub(crate) struct Scheduler {
     last: Option<u64>,
     /// Consecutive chunks `last` has run.
     streak: usize,
+    /// `short`: short picks in a row that passed over an earlier arrival.
+    short_run: usize,
 }
 
 impl Scheduler {
@@ -137,26 +228,75 @@ impl Scheduler {
             order,
             last: None,
             streak: 0,
+            short_run: 0,
         }
     }
 
-    /// `prefilling[i]` is the arrival key of the step's `i`-th session if it
-    /// would run a prompt chunk under round robin, `None` otherwise (decoding,
-    /// finished or suspended). Returns `None` for round robin (every
-    /// prefilling session runs; the caller keeps its unchanged loop), else a
-    /// mask over the same indices with exactly one `true` when any session is
-    /// prefilling. Equal keys never occur (`Model::start_request` numbers
-    /// admissions); on a tie the earlier slot wins.
+    fn note(&mut self, key: u64) {
+        if self.last == Some(key) {
+            self.streak += 1;
+        } else {
+            self.last = Some(key);
+            self.streak = 1;
+        }
+    }
+
+    #[cfg(test)]
+    /// `select_candidates` with every candidate long (no remaining counts).
     pub(crate) fn select(&mut self, prefilling: &[Option<u64>]) -> Option<Vec<bool>> {
-        let Order::Arrival { guard } = self.order else {
+        self.select_candidates(&long_candidates(prefilling))
+    }
+
+    /// `prefilling[i]` is the step's `i`-th session if it would run a prompt
+    /// chunk under round robin, `None` otherwise (decoding, finished or
+    /// suspended). Returns `None` for round robin (every prefilling session
+    /// runs; the caller keeps its unchanged loop), else a mask over the same
+    /// indices with exactly one `true` when any session is prefilling. Equal
+    /// keys never occur (`Model::start_request` numbers admissions); on a tie
+    /// the earlier slot wins.
+    pub(crate) fn select_candidates(&mut self, prefilling: &[Option<Candidate>]) -> Option<Vec<bool>> {
+        let Order::Arrival { guard, short } = self.order else {
             return None;
         };
         let mut mask = vec![false; prefilling.len()];
+        if let Some(short) = short {
+            // The short candidate with the fewest remaining tokens (then the
+            // earliest arrival), and the earliest arrival of all.
+            let mut best: Option<(usize, u64, usize)> = None;
+            let mut earliest: Option<u64> = None;
+            for (slot, c) in prefilling.iter().enumerate() {
+                let Some(c) = *c else { continue };
+                if earliest.is_none_or(|e| c.arrival < e) {
+                    earliest = Some(c.arrival);
+                }
+                if c.remaining <= short.tokens
+                    && best.is_none_or(|(r, a, _)| (c.remaining, c.arrival) < (r, a))
+                {
+                    best = Some((c.remaining, c.arrival, slot));
+                }
+            }
+            if let Some((_, key, slot)) = best {
+                let passes_over = earliest != Some(key);
+                if !passes_over || self.short_run < short.burst {
+                    if passes_over {
+                        self.short_run += 1;
+                        stats::SHORT_FIRST.fetch_add(1, Relaxed);
+                    } else {
+                        self.short_run = 0;
+                    }
+                    self.note(key);
+                    mask[slot] = true;
+                    return Some(mask);
+                }
+                stats::BURST_YIELDS.fetch_add(1, Relaxed);
+            }
+            self.short_run = 0;
+        }
         // The two earliest arrivals, as (key, slot).
         let mut first: Option<(u64, usize)> = None;
         let mut second: Option<(u64, usize)> = None;
-        for (slot, key) in prefilling.iter().enumerate() {
-            let Some(key) = *key else { continue };
+        for (slot, c) in prefilling.iter().enumerate() {
+            let Some(Candidate { arrival: key, .. }) = *c else { continue };
             if first.is_none_or(|(k, _)| key < k) {
                 second = first;
                 first = Some((key, slot));
@@ -175,50 +315,113 @@ impl Scheduler {
             }
             _ => first,
         };
-        if self.last == Some(pick.0) {
-            self.streak += 1;
-        } else {
-            self.last = Some(pick.0);
-            self.streak = 1;
-        }
+        self.note(pick.0);
         mask[pick.1] = true;
         Some(mask)
     }
 }
 
+#[cfg(test)]
+fn long_candidates(prefilling: &[Option<u64>]) -> Vec<Option<Candidate>> {
+    prefilling
+        .iter()
+        .map(|k| k.map(|arrival| Candidate { arrival, remaining: usize::MAX }))
+        .collect()
+}
+
 impl Scheduler {
-    /// `DS4_PROMPT_LANES`: `select` for `lanes` prompt lanes. One lane is
-    /// exactly `select`. Two lanes under `arrival` run the two earliest
-    /// arrivals (one session if only one is prefilling); the `arrival:N`
-    /// guard has nothing to yield then (the second-earliest runs every step
-    /// anyway) and is not consulted. Round robin returns `None` as before.
+    #[cfg(test)]
+    /// `select_lanes_candidates` with every candidate long.
     pub(crate) fn select_lanes(&mut self, prefilling: &[Option<u64>], lanes: usize) -> Option<Vec<bool>> {
+        self.select_lanes_candidates(&long_candidates(prefilling), lanes)
+    }
+
+    /// `DS4_PROMPT_LANES`: `select_candidates` for `lanes` prompt lanes. One
+    /// lane is exactly `select_candidates`. Two lanes under `arrival` run the
+    /// two earliest arrivals (one session if only one is prefilling); the
+    /// `arrival:N` guard has nothing to yield then (the second-earliest runs
+    /// every step anyway) and is not consulted. With `short`, the two lanes
+    /// take the two first candidates in short-first order (short ones by
+    /// fewest remaining tokens, then the rest by arrival); the burst bound is
+    /// not applied (the earliest long prompt keeps a lane whenever fewer than
+    /// two short prompts wait). Round robin returns `None` as before.
+    pub(crate) fn select_lanes_candidates(&mut self, prefilling: &[Option<Candidate>], lanes: usize) -> Option<Vec<bool>> {
         if lanes < 2 {
-            return self.select(prefilling);
+            return self.select_candidates(prefilling);
         }
-        if !matches!(self.order, Order::Arrival { .. }) {
+        let Order::Arrival { short, .. } = self.order else {
             return None;
-        }
-        let mut keyed: Vec<(u64, usize)> = prefilling
+        };
+        // (class, primary, arrival, slot): short = (0, remaining), long = (1, arrival).
+        let mut keyed: Vec<(u8, u64, u64, usize)> = prefilling
             .iter()
             .enumerate()
-            .filter_map(|(slot, key)| key.map(|k| (k, slot)))
+            .filter_map(|(slot, c)| {
+                c.map(|c| match short {
+                    Some(s) if c.remaining <= s.tokens => (0, c.remaining as u64, c.arrival, slot),
+                    Some(_) => (1, c.arrival, c.arrival, slot),
+                    None => (0, c.arrival, c.arrival, slot),
+                })
+            })
             .collect();
         keyed.sort_unstable();
         let mut mask = vec![false; prefilling.len()];
-        for &(_, slot) in keyed.iter().take(lanes) {
+        for &(_, _, _, slot) in keyed.iter().take(lanes) {
             mask[slot] = true;
         }
-        if let Some(&(first, _)) = keyed.first() {
-            if self.last == Some(first) {
-                self.streak += 1;
-            } else {
-                self.last = Some(first);
-                self.streak = 1;
-            }
+        if let Some(&(_, _, first, _)) = keyed.first() {
+            self.note(first);
         }
         Some(mask)
     }
+}
+
+/// `DS4_PROMPT_LANES=2` with a `short=` order is refused at boot: the
+/// two-lane selection (`select_lanes_candidates`) has no burst bound, so a
+/// stream of short prompts could hold both lanes.
+pub(crate) fn check_lanes(order: Order, lanes: usize) -> Result<()> {
+    if lanes >= 2 {
+        if let Order::Arrival { short: Some(_), .. } = order {
+            bail!(
+                "DS4_PROMPT_LANES={lanes} is not supported with DS4_PROMPT_ORDER={} (the two-lane selection has no \
+                 burst bound)",
+                order.label()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// One session's view at the end of a scheduler step, for
+/// `DS4_PREFIX_PENDING_PIN` (`pin_events`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PinView {
+    /// Prefilling when the step began.
+    pub was_prefill: bool,
+    /// `Session::is_prefill` now.
+    pub is_prefill: bool,
+    /// Prefilling now and a candidate for later steps (not suspended, not
+    /// finished): keeps the burst open.
+    pub live_prefill: bool,
+    /// The step's result for this session was `Ok`.
+    pub ok: bool,
+}
+
+/// `DS4_PREFIX_PENDING_PIN` at the end of a step: the indices whose prompt
+/// ended in this step with an `Ok` result (pin their last checkpoint), and
+/// whether no prompt is left prefilling among the step's sessions (release
+/// every pin). A session that errored is not pinned; a session that left the
+/// batch (finished, cancelled, errored, swapped out) no longer holds the
+/// burst open, so its pins and everybody's end at the first step in which
+/// no prompt prefills.
+pub(crate) fn pin_events(views: &[PinView]) -> (Vec<usize>, bool) {
+    let ended = views
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.was_prefill && !v.is_prefill && v.ok)
+        .map(|(i, _)| i)
+        .collect();
+    (ended, !views.iter().any(|v| v.live_prefill))
 }
 
 /// `/metrics` `prompt_order` (present whenever `DS4_PROMPT_ORDER` is set).
@@ -230,6 +433,8 @@ pub(crate) mod stats {
     pub(super) static MIXED_CHUNKS: AtomicU64 = AtomicU64::new(0);
     pub(super) static DEFERRED: AtomicU64 = AtomicU64::new(0);
     pub(super) static GUARD_YIELDS: AtomicU64 = AtomicU64::new(0);
+    pub(super) static SHORT_FIRST: AtomicU64 = AtomicU64::new(0);
+    pub(super) static BURST_YIELDS: AtomicU64 = AtomicU64::new(0);
     pub(super) static FIRST_TOKENS: AtomicU64 = AtomicU64::new(0);
     pub(super) static FIRST_TOKEN_MS_SUM: AtomicU64 = AtomicU64::new(0);
     pub(super) static FIRST_TOKEN_MS_MAX: AtomicU64 = AtomicU64::new(0);
@@ -248,6 +453,16 @@ pub(crate) mod stats {
         pub deferred: u64,
         /// `arrival:N` turns given to the second-earliest session.
         pub guard_yields: u64,
+        /// `short`: short chunks run ahead of an earlier arrival.
+        pub short_first: u64,
+        /// `short`: steps where the burst bound gave the chunk back to the
+        /// arrival rule although a short prompt was waiting.
+        pub burst_yields: u64,
+        /// `DS4_PREFIX_PENDING_PIN` in effect.
+        pub prefix_pending_pin: bool,
+        /// RAM prefix tier counters (`prefix::tier_stats`, whole boot).
+        #[serde(flatten)]
+        pub prefix: crate::prefix::tier_stats::Stats,
         /// Requests whose first token left a scheduler step, and the server
         /// time from admission to the end of that step (ms).
         pub first_tokens: u64,
@@ -293,6 +508,10 @@ pub(crate) mod stats {
             mixed_chunks: MIXED_CHUNKS.load(Relaxed),
             deferred: DEFERRED.load(Relaxed),
             guard_yields: GUARD_YIELDS.load(Relaxed),
+            short_first: SHORT_FIRST.load(Relaxed),
+            burst_yields: BURST_YIELDS.load(Relaxed),
+            prefix_pending_pin: config.pending_pin,
+            prefix: crate::prefix::tier_stats::stats(),
             first_tokens: FIRST_TOKENS.load(Relaxed),
             first_token_ms_sum: FIRST_TOKEN_MS_SUM.load(Relaxed),
             first_token_ms_max: FIRST_TOKEN_MS_MAX.load(Relaxed),
@@ -310,13 +529,13 @@ mod tests {
         assert_eq!(Order::parse(None)?, Order::RoundRobin);
         assert_eq!(Order::parse(Some(""))?, Order::RoundRobin);
         assert_eq!(Order::parse(Some("rr"))?, Order::RoundRobin);
-        assert_eq!(Order::parse(Some("arrival"))?, Order::Arrival { guard: None });
-        assert_eq!(Order::parse(Some(" arrival:3 "))?, Order::Arrival { guard: Some(3) });
+        assert_eq!(Order::parse(Some("arrival"))?, Order::arrival(None));
+        assert_eq!(Order::parse(Some(" arrival:3 "))?, Order::arrival(Some(3)));
         for bad in ["fifo", "arrival:", "arrival:0", "arrival:-1", "arrival:x", "RR", "round-robin"] {
             assert!(Order::parse(Some(bad)).is_err(), "{bad} accepted");
         }
         assert_eq!(Order::parse(Some("arrival:4"))?.label(), "arrival:4");
-        let arrival = Order::Arrival { guard: None };
+        let arrival = Order::arrival(None);
         assert!(!parse_mixed(None, Order::RoundRobin)?);
         assert!(parse_mixed(None, arrival)?);
         assert!(parse_mixed(Some("1"), Order::RoundRobin)?);
@@ -334,7 +553,7 @@ mod tests {
 
     #[test]
     fn arrival_runs_the_earliest_prefilling_session_whatever_its_slot() {
-        let mut s = Scheduler::new(Order::Arrival { guard: None });
+        let mut s = Scheduler::new(Order::arrival(None));
         // Slots out of arrival order; slot 1 decodes.
         assert_eq!(s.select(&[Some(7), None, Some(2), Some(5)]), Some(vec![false, false, true, false]));
         assert_eq!(s.select(&[Some(7), None, Some(2), Some(5)]), Some(vec![false, false, true, false]));
@@ -349,7 +568,7 @@ mod tests {
 
     #[test]
     fn guard_yields_one_chunk_after_n_consecutive() {
-        let mut s = Scheduler::new(Order::Arrival { guard: Some(2) });
+        let mut s = Scheduler::new(Order::arrival(Some(2)));
         let step = [Some(1), Some(2), Some(3)];
         let picks: Vec<usize> = (0..9)
             .map(|_| s.select(&step).unwrap().iter().position(|&b| b).unwrap())
@@ -357,7 +576,7 @@ mod tests {
         // Two of the earliest, then one of the next earliest, repeating.
         assert_eq!(picks, [0, 0, 1, 0, 0, 1, 0, 0, 1]);
         // Alone, the earliest session keeps running past the guard.
-        let mut s = Scheduler::new(Order::Arrival { guard: Some(1) });
+        let mut s = Scheduler::new(Order::arrival(Some(1)));
         for _ in 0..4 {
             assert_eq!(s.select(&[None, Some(4)]), Some(vec![false, true]));
         }
@@ -459,11 +678,16 @@ mod tests {
                 break;
             }
             let live: Vec<usize> = slots.iter().copied().filter(|&i| !done(&all[i])).collect();
-            let prefilling: Vec<Option<u64>> = live
+            let prefilling: Vec<Option<Candidate>> = live
                 .iter()
-                .map(|&i| (all[i].pos < all[i].prompt.len()).then_some(all[i].arrival))
+                .map(|&i| {
+                    (all[i].pos < all[i].prompt.len()).then_some(Candidate {
+                        arrival: all[i].arrival,
+                        remaining: all[i].prompt.len() - all[i].pos,
+                    })
+                })
                 .collect();
-            let mask = sched.select(&prefilling);
+            let mask = sched.select_candidates(&prefilling);
             let decoding = prefilling.iter().any(Option::is_none);
             let mut ran = Vec::new();
             let mut decoders = Vec::new();
@@ -508,7 +732,7 @@ mod tests {
         arrivals.push((0, 6, 3));
         let identity: Vec<usize> = (0..arrivals.len()).collect();
         let (rr, rr_trace) = run(Order::RoundRobin, &arrivals, &identity);
-        let (fifo, fifo_trace) = run(Order::Arrival { guard: None }, &arrivals, &identity);
+        let (fifo, fifo_trace) = run(Order::arrival(None), &arrivals, &identity);
         assert_eq!(outputs(&rr), outputs(&fifo));
         // Round robin: the six prompts finish in the same step, after all
         // 206 chunks (the short request finished early and decodes).
@@ -541,18 +765,21 @@ mod tests {
         let reference = outputs(&run(Order::RoundRobin, &arrivals, &identity).0);
         let orders = [
             Order::RoundRobin,
-            Order::Arrival { guard: None },
-            Order::Arrival { guard: Some(1) },
-            Order::Arrival { guard: Some(3) },
+            Order::arrival(None),
+            Order::arrival(Some(1)),
+            Order::arrival(Some(3)),
+            Order::parse(Some("arrival:short=8")).unwrap(),
+            Order::parse(Some("arrival:2:short=12:burst=1")).unwrap(),
+            Order::parse(Some("arrival:short=1000")).unwrap(),
         ];
         for order in orders {
             for slot_order in [identity.clone(), identity.iter().rev().copied().collect(), vec![3, 1, 5, 0, 4, 2]] {
                 let (sessions, trace) = run(order, &arrivals, &slot_order);
                 assert_eq!(outputs(&sessions), reference, "{order:?} {slot_order:?}");
-                if let Order::Arrival { guard } = order {
+                if let Order::Arrival { guard, short } = order {
                     assert!(trace.iter().all(|(_, _, ran)| ran.len() <= 1));
                     // With no guard, chunks follow arrival among the sessions present.
-                    if guard.is_none() {
+                    if guard.is_none() && short.is_none() {
                         let mut admitted: Vec<u64> = Vec::new();
                         for (step, _, ran) in &trace {
                             for (i, a) in arrivals.iter().enumerate() {
@@ -574,5 +801,436 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn c(arrival: u64, remaining: usize) -> Option<Candidate> {
+        Some(Candidate { arrival, remaining })
+    }
+
+    fn picked(mask: Option<Vec<bool>>) -> Option<usize> {
+        let mask = mask.expect("arrival orders return a mask");
+        assert!(mask.iter().filter(|&&b| b).count() <= 1);
+        mask.iter().position(|&b| b)
+    }
+
+    #[test]
+    fn parses_short_orders_labels_and_the_pin_default() -> Result<()> {
+        let short = |tokens, burst| Some(Short { tokens, burst });
+        assert_eq!(
+            Order::parse(Some("arrival:short=16384"))?,
+            Order::Arrival { guard: None, short: short(16384, 2) }
+        );
+        assert_eq!(Order::parse(Some("arrival:short"))?, Order::Arrival { guard: None, short: short(16384, 2) });
+        assert_eq!(
+            Order::parse(Some("arrival:3:short=8192:burst=4"))?,
+            Order::Arrival { guard: Some(3), short: short(8192, 4) }
+        );
+        assert_eq!(
+            Order::parse(Some(" arrival:burst=1:short=100:2 "))?,
+            Order::Arrival { guard: Some(2), short: short(100, 1) }
+        );
+        for bad in [
+            "arrival:short=0",
+            "arrival:short=x",
+            "arrival:short=",
+            "arrival:burst=2",
+            "arrival:burst=0:short=5",
+            "arrival:short=1:short=2",
+            "arrival:short:short=3",
+            "arrival:2:3",
+            "arrival:short=5:",
+            "arrival::short=5",
+            "rr:short=5",
+            "short=5",
+            "arrival:SHORT=5",
+        ] {
+            assert!(Order::parse(Some(bad)).is_err(), "{bad} accepted");
+        }
+        assert_eq!(Order::parse(Some("arrival:short=16384"))?.label(), "arrival:short=16384:burst=2");
+        assert_eq!(Order::parse(Some("arrival:burst=3:4:short=7"))?.label(), "arrival:4:short=7:burst=3");
+        // Labels parse back to the same order.
+        for text in ["rr", "arrival", "arrival:5", "arrival:short=9:burst=1", "arrival:2:short=9:burst=7"] {
+            let order = Order::parse(Some(text))?;
+            assert_eq!(Order::parse(Some(&order.label()))?, order);
+        }
+        // Pending pins: on by default only with a short bypass.
+        let short_order = Order::parse(Some("arrival:short=16384"))?;
+        assert!(!parse_pending_pin(None, Order::RoundRobin)?);
+        assert!(!parse_pending_pin(None, Order::arrival(None))?);
+        assert!(!parse_pending_pin(None, Order::arrival(Some(4)))?);
+        assert!(parse_pending_pin(None, short_order)?);
+        assert!(parse_pending_pin(Some(""), short_order)?);
+        assert!(!parse_pending_pin(Some("0"), short_order)?);
+        assert!(parse_pending_pin(Some("1"), Order::RoundRobin)?);
+        assert!(parse_pending_pin(Some("on"), short_order).is_err());
+        // The short order keeps head-parallel in mixed steps like `arrival`.
+        assert!(parse_mixed(None, short_order)?);
+        Ok(())
+    }
+
+    #[test]
+    fn short_prompts_run_first_fewest_remaining_then_arrival() {
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100")).unwrap());
+        // A long earliest arrival (slot 0), three short ones: the fewest
+        // remaining wins whatever its slot or arrival.
+        assert_eq!(picked(s.select_candidates(&[c(0, 5000), c(3, 90), c(1, 40), c(2, 100)])), Some(2));
+        // Equal remaining: the earlier arrival.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100")).unwrap());
+        assert_eq!(picked(s.select_candidates(&[c(0, 5000), c(5, 60), c(4, 60)])), Some(2));
+        // Only long prompts: arrival order, as `arrival`.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100")).unwrap());
+        assert_eq!(picked(s.select_candidates(&[c(7, 500), None, c(2, 101), c(5, 300)])), Some(2));
+        assert_eq!(picked(s.select_candidates(&[c(7, 500), None, None, c(5, 300)])), Some(3));
+        // Nothing prefilling: an empty mask.
+        assert_eq!(s.select_candidates(&[None, None]), Some(vec![false, false]));
+        assert_eq!(s.select_candidates(&[]), Some(vec![]));
+        // Round robin ignores everything.
+        let mut rr = Scheduler::new(Order::RoundRobin);
+        assert_eq!(rr.select_candidates(&[c(0, 1), c(1, 1)]), None);
+        assert_eq!((rr.last, rr.streak, rr.short_run), (None, 0, 0));
+    }
+
+    #[test]
+    fn burst_bound_gives_the_oldest_prompt_one_chunk_in_k_plus_one() {
+        for burst in [1, 2, 3] {
+            let mut s = Scheduler::new(Order::parse(Some(&format!("arrival:short=100:burst={burst}"))).unwrap());
+            // A stream of short prompts behind a long one that never ends.
+            let mut picks = Vec::new();
+            for step in 0..12u64 {
+                let cands = [c(0, 100_000), c(1 + step, 50)];
+                picks.push(picked(s.select_candidates(&cands)).unwrap());
+            }
+            let expected: Vec<usize> = (0..12).map(|i| usize::from(i % (burst + 1) != burst)).collect();
+            assert_eq!(picks, expected, "burst={burst}");
+        }
+        // A short prompt that is itself the oldest is not bounded.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100:burst=1")).unwrap());
+        for _ in 0..5 {
+            assert_eq!(picked(s.select_candidates(&[c(9, 5000), c(3, 80)])), Some(1));
+        }
+        assert_eq!(s.short_run, 0);
+        // After the bound, the arrival rule runs. Its `N` guard counts
+        // consecutive chunks of one session, so a short chunk in between
+        // restarts the oldest prompt's streak: with shorts interleaved the
+        // guard does not yield.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:1:short=100:burst=1")).unwrap());
+        let cands = [c(0, 9000), c(1, 9000), c(2, 10)];
+        let picks: Vec<usize> = (0..6).map(|_| picked(s.select_candidates(&cands)).unwrap()).collect();
+        assert_eq!(picks, [2, 0, 2, 0, 2, 0]);
+        // Without shorts it yields as in `arrival:1`.
+        let cands = [c(0, 9000), c(1, 9000)];
+        let picks: Vec<usize> = (0..4).map(|_| picked(s.select_candidates(&cands)).unwrap()).collect();
+        assert_eq!(picks, [1, 0, 1, 0]);
+    }
+
+    #[test]
+    fn remaining_counts_drive_the_class_and_the_bound_follows_the_oldest() {
+        // The r80 probe in miniature: a long prompt, then a short one whose
+        // first chunk leaves a short tail, then the long prompt's own tail
+        // becomes short. Chunks of 1000, threshold 1500.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=1500")).unwrap());
+        let (mut long, mut short) = (4500usize, 1200usize);
+        let mut picks = Vec::new();
+        while long > 0 || short > 0 {
+            let cands = [(long > 0).then_some(Candidate { arrival: 0, remaining: long }),
+                         (short > 0).then_some(Candidate { arrival: 1, remaining: short })];
+            let slot = picked(s.select_candidates(&cands)).unwrap();
+            let r = if slot == 0 { &mut long } else { &mut short };
+            *r -= (*r).min(1000);
+            picks.push(slot);
+        }
+        // Short first (1200 -> 200 -> done) although the long arrived first;
+        // the long prompt then runs alone, its last 500 as a short tail.
+        assert_eq!(picks, [1, 1, 0, 0, 0, 0, 0]);
+        // A long prompt whose tail became short keeps the bound's protection:
+        // it is the oldest, so newer short prompts cannot starve it.
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=1500:burst=2")).unwrap());
+        let mut tail = 1400usize;
+        let mut picks = Vec::new();
+        let mut next_key = 1;
+        while tail > 0 {
+            next_key += 1;
+            let cands = [c(0, tail), c(next_key, 300)];
+            let slot = picked(s.select_candidates(&cands)).unwrap();
+            if slot == 0 {
+                tail -= tail.min(1000);
+            }
+            picks.push(slot);
+        }
+        assert_eq!(picks, [1, 1, 0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn a_session_finishing_mid_step_leaves_the_candidates() {
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100:burst=1")).unwrap());
+        // Step 1: the short prompt runs (passes over the long one: run = 1).
+        assert_eq!(picked(s.select_candidates(&[c(0, 9000), c(1, 30), None])), Some(1));
+        assert_eq!(s.short_run, 1);
+        // It finished in that step (now decoding: `None`); a new short one
+        // arrived. The bound is spent: the long prompt runs, which resets it.
+        assert_eq!(picked(s.select_candidates(&[c(0, 9000), None, c(2, 50)])), Some(0));
+        assert_eq!(s.short_run, 0);
+        assert_eq!(picked(s.select_candidates(&[c(0, 8000), None, c(2, 50)])), Some(2));
+        // The long prompt finishes (an error or a cancel removes it the same
+        // way): the short one is the oldest left and is not bounded.
+        assert_eq!(picked(s.select_candidates(&[None, None, c(2, 50)])), Some(2));
+        assert_eq!(s.short_run, 0);
+        assert_eq!(picked(s.select_candidates(&[None, None, None])), None);
+    }
+
+    #[test]
+    fn lanes_take_short_first_then_arrival() {
+        let mut s = Scheduler::new(Order::parse(Some("arrival:short=100")).unwrap());
+        assert_eq!(
+            s.select_lanes_candidates(&[c(0, 9000), c(3, 90), c(1, 5000), c(2, 40)], 2),
+            Some(vec![false, true, false, true])
+        );
+        assert_eq!(
+            s.select_lanes_candidates(&[c(0, 9000), c(3, 90), c(1, 5000), None], 2),
+            Some(vec![true, true, false, false])
+        );
+        // Without `short` the lanes path is r80's: the two earliest.
+        let mut s = Scheduler::new(Order::arrival(None));
+        assert_eq!(
+            s.select_lanes_candidates(&[c(0, 9000), c(3, 90), c(1, 5000), c(2, 40)], 2),
+            Some(vec![true, false, true, false])
+        );
+        assert_eq!(Scheduler::new(Order::RoundRobin).select_lanes_candidates(&[c(0, 1)], 2), None);
+    }
+
+    /// `tests/prompt_order_fixture.json`: pick sequences of the simulator's
+    /// `Picker` (benchmarks/harness/analysis/prefill_pipeline_sim.py) over
+    /// the probe, stream and agents workloads; the Rust scheduler must make
+    /// the same picks.
+    #[test]
+    fn scheduler_matches_the_simulator_fixture() -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Step {
+            cands: Vec<Option<(u64, usize)>>,
+            pick: Option<i64>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Case {
+            order: String,
+            workload: String,
+            steps: Vec<Step>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Fixture {
+            cases: Vec<Case>,
+        }
+        let fixture: Fixture = serde_json::from_str(include_str!("../tests/prompt_order_fixture.json"))?;
+        assert!(fixture.cases.len() >= 20);
+        let mut short_picks = 0;
+        for case in fixture.cases {
+            let mut s = Scheduler::new(Order::parse(Some(&case.order))?);
+            for (n, step) in case.steps.iter().enumerate() {
+                let cands: Vec<Option<Candidate>> = step
+                    .cands
+                    .iter()
+                    .map(|c| c.map(|(arrival, remaining)| Candidate { arrival, remaining }))
+                    .collect();
+                let got = s.select_candidates(&cands);
+                let want = step.pick.map(|p| {
+                    let mut mask = vec![false; cands.len()];
+                    if p >= 0 {
+                        mask[p as usize] = true;
+                    }
+                    mask
+                });
+                assert_eq!(got, want, "{} {} step {n}", case.order, case.workload);
+                if case.order.contains("short") && step.pick.is_some_and(|p| p >= 0) {
+                    short_picks += usize::from(cands[step.pick.unwrap() as usize].unwrap().remaining <= 8192);
+                }
+            }
+        }
+        assert!(short_picks > 50, "the fixture exercises the short path ({short_picks})");
+        Ok(())
+    }
+
+    #[test]
+    fn short_order_serves_a_late_short_prompt_without_waiting_for_the_long_one() {
+        // The r80 probe in the mock engine (chunk 4): a 49-chunk prompt at
+        // step 0, a 2-chunk prompt at step 3.
+        let arrivals = [(0, 49 * 4, 4), (3, 6, 4)];
+        let identity = [0, 1];
+        let (rr, _) = run(Order::RoundRobin, &arrivals, &identity);
+        let (fifo, _) = run(Order::arrival(None), &arrivals, &identity);
+        let (short, trace) = run(Order::parse(Some("arrival:short=8")).unwrap(), &arrivals, &identity);
+        assert_eq!(outputs(&rr), outputs(&short));
+        assert_eq!(outputs(&fifo), outputs(&short));
+        let wait = |s: &[MockSession]| s[1].first_time.unwrap();
+        // Chunks run by the engine when the short prompt's first token left
+        // (it arrived after 3): round robin interleaves (long + short in each
+        // of two steps), arrival makes it wait for all 49 long chunks, the
+        // short order for none.
+        assert_eq!(wait(&rr), 7);
+        assert_eq!(wait(&fifo), 51);
+        assert_eq!(wait(&short), 5);
+        // The long prompt loses only the short prompt's two chunks.
+        assert_eq!(short[0].first_time, Some(51));
+        assert!(trace.iter().all(|(_, _, ran)| ran.len() <= 1));
+    }
+
+    #[test]
+    fn pin_events_pin_ended_prompts_and_release_when_no_prompt_is_left() {
+        let v = |was_prefill, is_prefill, live_prefill, ok| PinView { was_prefill, is_prefill, live_prefill, ok };
+        // One prompt ended, another still prefills (deferred this step): pin, no release.
+        assert_eq!(pin_events(&[v(true, false, false, true), v(true, true, true, true)]), (vec![0], false));
+        // An error at the prompt's last chunk: no pin.
+        assert_eq!(pin_events(&[v(true, false, false, false), v(true, true, true, true)]), (vec![], false));
+        // Decoding sessions only: release.
+        assert_eq!(pin_events(&[v(false, false, false, true), v(false, false, false, true)]), (vec![], true));
+        // The last prompt ends: pin it and release in the same step.
+        assert_eq!(pin_events(&[v(true, false, false, true), v(false, false, false, true)]), (vec![0], true));
+        // A suspended prompt does not hold the burst open.
+        assert_eq!(pin_events(&[v(false, true, false, true)]), (vec![], true));
+        // No sessions in the step (all dropped): release.
+        assert_eq!(pin_events(&[]), (vec![], true));
+    }
+
+    /// The pin lifecycle over the mock engine with a real RAM prefix tier:
+    /// sessions store checkpoints as they prefill, pins follow `pin_events`
+    /// at the end of each step, sessions error or are dropped mid-prompt and
+    /// mid-decode, and a later turn consumes a pin. No pin outlives the
+    /// burst, and pinned entries are never evicted while it lasts.
+    #[test]
+    fn pin_lifecycle_has_no_leak_across_errors_drops_and_restores() -> Result<()> {
+        use crate::prefix::PrefixCache;
+        const U: usize = 1000;
+        // Six sessions; prompt chunks of 4 tokens; a checkpoint at every
+        // chunk start, U bytes per chunk of history (so later checkpoints
+        // are larger). RAM tier: 60 U.
+        let mut tier = PrefixCache::ram_only_for_tests(60 * U);
+        let mut sched = Scheduler::new(Order::parse(Some("arrival:short=8")).unwrap());
+        struct S {
+            ids: Vec<u32>,
+            pos: usize,
+            decode: usize,
+            last_point: Option<usize>,
+            gone: bool,
+        }
+        let mut sessions: Vec<S> = (0..6u32)
+            .map(|i| S {
+                ids: (0..40).map(|t| t * 7 + i).collect(),
+                pos: 0,
+                decode: 3,
+                last_point: None,
+                gone: false,
+            })
+            .collect();
+        // Session 4 errors at its 3rd chunk; session 5 is dropped (client
+        // gone) while decoding.
+        let mut chunks_run = [0usize; 6];
+        let mut max_pinned = 0;
+        let mut first_pinned_at = None;
+        for step in 0..200 {
+            let live: Vec<usize> = (0..6).filter(|&i| !sessions[i].gone).collect();
+            if live.is_empty() {
+                break;
+            }
+            let was: Vec<bool> = live.iter().map(|&i| sessions[i].pos < 40).collect();
+            let cands: Vec<Option<Candidate>> = live
+                .iter()
+                .map(|&i| (sessions[i].pos < 40).then_some(Candidate { arrival: i as u64, remaining: 40 - sessions[i].pos }))
+                .collect();
+            let mask = sched.select_candidates(&cands).unwrap();
+            let mut ok = vec![true; live.len()];
+            for (n, &i) in live.iter().enumerate() {
+                let s = &mut sessions[i];
+                if was[n] && mask[n] {
+                    chunks_run[i] += 1;
+                    if i == 4 && chunks_run[i] == 3 {
+                        ok[n] = false;
+                        continue;
+                    }
+                    if s.pos > 0 {
+                        tier.insert_for_tests(&s.ids, s.pos, s.pos / 4 * U, 0)?;
+                        s.last_point = Some(s.pos);
+                    }
+                    s.pos += 4;
+                } else if !was[n] {
+                    s.decode -= 1;
+                }
+            }
+            let views: Vec<PinView> = live
+                .iter()
+                .zip(&was)
+                .zip(&ok)
+                .map(|((&i, &was), &ok)| PinView {
+                    was_prefill: was,
+                    is_prefill: sessions[i].pos < 40,
+                    live_prefill: ok && sessions[i].pos < 40,
+                    ok,
+                })
+                .collect();
+            let (ended, burst_over) = pin_events(&views);
+            for n in ended {
+                let s = &sessions[live[n]];
+                if let Some(point) = s.last_point {
+                    tier.pin_pending(&s.ids, point, s.ids.len().min(128), crate::prefix::PinKind::Final)?;
+                    first_pinned_at.get_or_insert(step);
+                }
+            }
+            // While other prompts prefill, every finished prompt's last
+            // checkpoint is still in RAM (the errored session has none).
+            for (i, s) in sessions.iter().enumerate() {
+                if i != 4 && s.pos >= 40 {
+                    assert!(
+                        tier.in_ram_for_tests(&s.ids, s.last_point.unwrap())?,
+                        "step {step}: session {i}'s pinned checkpoint was evicted"
+                    );
+                }
+            }
+            max_pinned = max_pinned.max(tier.pending_pins().0);
+            if burst_over {
+                tier.release_pending();
+            }
+            for (n, &i) in live.iter().enumerate() {
+                let s = &mut sessions[i];
+                if !ok[n] || (i == 5 && s.pos >= 40 && s.decode == 1) || (s.pos >= 40 && s.decode == 0) {
+                    s.gone = true;
+                }
+            }
+        }
+        assert!(first_pinned_at.is_some() && max_pinned >= 3, "pins were taken ({max_pinned})");
+        assert_eq!(tier.pending_pins(), (0, 0), "a pin outlived its burst");
+        // Every session that finished its prompt still has its last
+        // checkpoint in RAM (the pins held while the others prefilled), the
+        // errored one has nothing pinned.
+        for (i, s) in sessions.iter().enumerate() {
+            if i != 4 {
+                assert!(tier.in_ram_for_tests(&s.ids, s.last_point.unwrap())?, "session {i} lost its checkpoint");
+            }
+        }
+        // Without pins, the same run loses the early finishers' checkpoints.
+        let mut plain = PrefixCache::ram_only_for_tests(60 * U);
+        for i in 0..6u32 {
+            let ids: Vec<u32> = (0..40).map(|t| t * 7 + i).collect();
+            for pos in (4..40).step_by(4) {
+                plain.insert_for_tests(&ids, pos, pos / 4 * U, 0)?;
+            }
+        }
+        let ids0: Vec<u32> = (0..40).map(|t| t * 7).collect();
+        assert!(!plain.in_ram_for_tests(&ids0, 36)?);
+        // A new burst: a pin consumed by the next turn's restore ends there.
+        let a = &sessions[0];
+        tier.pin_pending(&a.ids, a.last_point.unwrap(), a.ids.len(), crate::prefix::PinKind::Final)?;
+        assert_eq!(tier.pending_pins().0, 1);
+        assert!(tier.consume_for_tests(&a.ids, a.last_point.unwrap())?);
+        assert_eq!(tier.pending_pins(), (0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn two_lanes_are_refused_with_a_short_order() -> Result<()> {
+        let short = Order::parse(Some("arrival:short=16384"))?;
+        assert!(check_lanes(short, 2).is_err());
+        assert!(check_lanes(Order::parse(Some("arrival:3:short"))?, 2).is_err());
+        assert!(check_lanes(short, 1).is_ok());
+        assert!(check_lanes(Order::arrival(None), 2).is_ok());
+        assert!(check_lanes(Order::arrival(Some(2)), 2).is_ok());
+        assert!(check_lanes(Order::RoundRobin, 2).is_ok());
+        Ok(())
     }
 }
