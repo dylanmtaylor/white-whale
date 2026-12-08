@@ -10,6 +10,8 @@ pub(crate) mod decode_arena_v2;
 pub(crate) mod prompt_release;
 #[path = "split_argmax.rs"]
 pub(crate) mod split_argmax;
+#[path = "dense_contexts.rs"]
+pub(crate) mod dense_contexts;
 use crate::{moe::{MoeCache, TRANSIENT_MARGIN}, weights::Weights};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -187,6 +189,9 @@ extern "C" {
         mode: c_int,
     ) -> c_int;
     fn ds_dense_create(device: c_int, out: *mut *mut c_void) -> c_int;
+    fn ds_dense_create_bytes(ctx: *const c_void) -> i64;
+    fn ds_hc_side_prepare(device: c_int) -> c_int;
+    fn ds_dense_set_workspace(ctx: *mut c_void, bytes: usize) -> c_int;
     fn ds_dense_destroy(ctx: *mut c_void);
     fn ds_dense_y_bf16_once(ctx: *mut c_void);
     fn ds_dense_release_prompt(ctx: *mut c_void, floor: usize) -> usize;
@@ -252,6 +257,72 @@ fn dev_set_device(device: c_int) -> c_int {
         return 0;
     }
     unsafe { ds_set_device(device) }
+}
+fn dev_dense_create(device: c_int, out: &mut *mut c_void) -> c_int {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return fake_cuda::dense_create(device, out);
+    }
+    unsafe { ds_dense_create(device, out) }
+}
+fn dev_dense_create_bytes(ctx: *mut c_void) -> i64 {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return 64 << 20;
+    }
+    unsafe { ds_dense_create_bytes(ctx) }
+}
+fn dev_dense_set_workspace(ctx: *mut c_void, bytes: usize) -> c_int {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return fake_cuda::dense_set_workspace(ctx, bytes);
+    }
+    unsafe { ds_dense_set_workspace(ctx, bytes) }
+}
+fn dev_dense_destroy(ctx: *mut c_void) {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return fake_cuda::dense_destroy(ctx);
+    }
+    unsafe { ds_dense_destroy(ctx) }
+}
+fn dev_hc_side_prepare(device: i32) -> c_int {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return 0;
+    }
+    unsafe { ds_hc_side_prepare(device) }
+}
+fn dev_hc_side_drain(device: i32) {
+    #[cfg(test)]
+    if fake_cuda::on() {
+        return;
+    }
+    crate::model::residual::hc_side_drain(device)
+}
+
+/// Create one dense context (`ds_dense_create` → `cublasCreate`), then: mark
+/// the meminfo anchors of `device` stale (the creation allocated cuBLAS's
+/// default workspace outside the tracked wrappers; a no-op at boot, where no
+/// anchor exists yet), install the engine-owned workspace when
+/// `DS4_CUBLAS_WORKSPACE_MIB` is set, and log the untracked bytes.
+/// docs/eager-side-contexts-2026-12-07.md.
+fn create_dense_context(
+    device: i32,
+    role: dense_contexts::Role,
+    ws: Option<dense_contexts::Workspace>,
+) -> Result<*mut c_void> {
+    let mut ctx = ptr::null_mut();
+    checked(dev_dense_create(device, &mut ctx))?;
+    crate::moe::meminfo_note_untracked(device);
+    if let Some(w) = ws {
+        if let Err(error) = checked(dev_dense_set_workspace(ctx, w.bytes(role))) {
+            dev_dense_destroy(ctx);
+            return Err(error.context(format!("cuBLAS workspace of the {} context on device {device}", role.name())));
+        }
+    }
+    eprintln!("{}", dense_contexts::creation_line(device, role, dev_dense_create_bytes(ctx), ws));
+    Ok(ctx)
 }
 fn dev_upload_f32(device: c_int, dst: *mut f32, src: *const f32, len: usize) -> c_int {
     #[cfg(test)]
@@ -331,6 +402,41 @@ pub(crate) mod fake_cuda {
         static BATCHES: Cell<usize> = const { Cell::new(0) };
         static WAITED_BATCHES: Cell<usize> = const { Cell::new(0) };
         static FREED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        /// Fake dense contexts: (device, workspace bytes) per live handle.
+        static DENSE: RefCell<std::collections::HashMap<usize, (c_int, usize)>> =
+            RefCell::new(std::collections::HashMap::new());
+        static DENSE_CREATES: Cell<usize> = const { Cell::new(0) };
+        static NEXT_DENSE: Cell<usize> = const { Cell::new(0xd000_0000) };
+    }
+    pub(super) fn dense_create(device: c_int, out: &mut *mut c_void) -> c_int {
+        let at = NEXT_DENSE.with(|n| {
+            let at = n.get();
+            n.set(at + 0x100);
+            at
+        });
+        DENSE.with(|d| d.borrow_mut().insert(at, (device, 0)));
+        DENSE_CREATES.with(|c| c.set(c.get() + 1));
+        *out = at as *mut c_void;
+        0
+    }
+    pub(super) fn dense_set_workspace(ctx: *mut c_void, bytes: usize) -> c_int {
+        DENSE.with(|d| match d.borrow_mut().get_mut(&(ctx as usize)) {
+            Some(entry) if entry.1 == 0 && bytes > 0 => {
+                entry.1 = bytes;
+                0
+            }
+            _ => -1,
+        })
+    }
+    pub(super) fn dense_destroy(ctx: *mut c_void) {
+        assert!(DENSE.with(|d| d.borrow_mut().remove(&(ctx as usize))).is_some(), "fake destroy of an unknown dense context");
+    }
+    pub(crate) fn dense_creates() -> usize {
+        DENSE_CREATES.with(Cell::get)
+    }
+    /// (device, workspace bytes) of a live fake dense context.
+    pub(crate) fn dense(ctx: *mut c_void) -> Option<(c_int, usize)> {
+        DENSE.with(|d| d.borrow().get(&(ctx as usize)).copied())
     }
     /// Route this thread's allocator calls to the fake until dropped.
     pub(crate) struct Guard;
@@ -1579,11 +1685,21 @@ impl Runtime {
                 crate::moe::init_cpu_experts()?;
             }
         }
+        // `DS4_CUBLAS_WORKSPACE_MIB`: before the first cublasCreate.
+        dense_contexts::configure_cublas_pool()?;
+        let workspace = dense_contexts::workspace()?;
         for dev in devices {
-            let mut ctx = ptr::null_mut();
-            checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
+            let ctx = create_dense_context(dev, dense_contexts::Role::Legacy, workspace)?;
             rt.contexts.insert(dev, ctx);
         }
+        // `DS4_HC_SIDE_STREAM=1`: the side contexts now, before the warm-up
+        // and before any meminfo anchor (docs/eager-side-contexts-2026-12-07.md).
+        rt.create_hc_contexts(
+            crate::model::residual::hc_side_stream()?,
+            crate::model::residual::fuse_residual(),
+            crate::decode_graph::mode(),
+            workspace,
+        )?;
         if tp_dense() {
             rt.parallel = Some(parallel_dense::ParallelDense::new(devices)?);
         }
@@ -3047,12 +3163,40 @@ impl Runtime {
     }
 }
 impl Runtime {
-    /// Create this device's side dense context (`DS4_HC_SIDE_STREAM`) on
-    /// first use, outside the side-stream section.
+    /// `DS4_HC_SIDE_STREAM=1` at boot: create each device's side dense
+    /// context in `Runtime::open` (`dense_contexts::eager_hc_devices`), so
+    /// cuBLAS's untracked default workspace is allocated before the warm-up
+    /// and before any meminfo anchor. Existing contexts are kept.
+    fn create_hc_contexts(
+        &mut self,
+        side_stream: bool,
+        fuse_residual: bool,
+        graph_mode: u8,
+        ws: Option<dense_contexts::Workspace>,
+    ) -> Result<()> {
+        let devices = dense_contexts::eager_hc_devices(side_stream, fuse_residual, graph_mode, self.devices);
+        for &device in &devices {
+            if !self.hc_contexts.contains_key(&device) {
+                let ctx = create_dense_context(device, dense_contexts::Role::HcSide, ws)?;
+                self.hc_contexts.insert(device, ctx);
+            }
+            // The side stream and its events, also created on first use otherwise.
+            let code = dev_hc_side_prepare(device);
+            ensure!(code == 0, "hyper-connection side stream on device {device}: CUDA error {code}");
+        }
+        if !devices.is_empty() {
+            checked(dev_set_device(self.device))?;
+        }
+        Ok(())
+    }
+
+    /// This device's side dense context (`DS4_HC_SIDE_STREAM`), outside the
+    /// side-stream section. Normally created at boot (`create_hc_contexts`);
+    /// the lazy creation here is the fallback, and it drops the device's
+    /// meminfo anchors (`create_dense_context`).
     pub(crate) fn ensure_hc_context(&mut self) -> Result<()> {
         if !self.hc_contexts.contains_key(&self.device) {
-            let mut ctx = ptr::null_mut();
-            checked(unsafe { ds_dense_create(self.device, &mut ctx) })?;
+            let ctx = create_dense_context(self.device, dense_contexts::Role::HcSideLazy, dense_contexts::workspace()?)?;
             self.hc_contexts.insert(self.device, ctx);
             checked(dev_set_device(self.device))?;
         }
@@ -3690,11 +3834,11 @@ impl Drop for Runtime {
             crate::upload_stream::drain(device);
         }
         for (&device, ctx) in &self.hc_contexts {
-            crate::model::residual::hc_side_drain(device);
-            unsafe { ds_dense_destroy(*ctx) }
+            dev_hc_side_drain(device);
+            dev_dense_destroy(*ctx);
         }
         for ctx in self.contexts.values() {
-            unsafe { ds_dense_destroy(*ctx) }
+            dev_dense_destroy(*ctx);
         }
     }
 }
@@ -4863,6 +5007,73 @@ mod tests {
         )?;
         let weights = Weights::open(dir.path())?;
         Ok((dir, weights))
+    }
+
+    /// `DS4_HC_SIDE_STREAM=1`: `Runtime::open` creates both side contexts
+    /// (the same `create_hc_contexts` call), so the first decode step's
+    /// `ensure_hc_context` finds them and creates nothing. Without the flag,
+    /// without `DS4_FUSE_RESIDUAL` or under a decode graph mode nothing is
+    /// created at boot. The lazy fallback still works and marks the device's
+    /// meminfo anchors stale.
+    #[test]
+    fn side_contexts_exist_before_the_first_decode_step() -> Result<()> {
+        let _fake = fake_cuda::enable();
+        let (_dir, weights) = tiny_weights()?;
+        let mut rt = Runtime::for_cpu_test(weights, None);
+        let creates = fake_cuda::dense_creates();
+        rt.create_hc_contexts(false, true, 0, None)?;
+        rt.create_hc_contexts(true, true, 1, None)?;
+        rt.create_hc_contexts(true, false, 0, None)?;
+        assert!(rt.hc_contexts.is_empty() && fake_cuda::dense_creates() == creates);
+        // Boot with the flag: both devices, before any decode.
+        rt.create_hc_contexts(true, true, 0, None)?;
+        assert_eq!(fake_cuda::dense_creates(), creates + 2);
+        for device in rt.devices {
+            let ctx = rt.hc_contexts[&device];
+            assert_eq!(fake_cuda::dense(ctx), Some((device, 0)), "cuBLAS default workspace when the flag is unset");
+        }
+        // Idempotent, and the decode step's ensure creates nothing.
+        rt.create_hc_contexts(true, true, 0, None)?;
+        let untracked = [crate::moe::meminfo_untracked(0), crate::moe::meminfo_untracked(1)];
+        for device in rt.devices {
+            rt.device = device;
+            rt.ensure_hc_context()?;
+        }
+        assert_eq!(fake_cuda::dense_creates(), creates + 2, "no creation in the decode step");
+        assert_eq!([crate::moe::meminfo_untracked(0), crate::moe::meminfo_untracked(1)], untracked);
+        // Fallback: a missing context is created lazily and drops device 1's anchors.
+        let ctx = rt.hc_contexts.remove(&1).context("side context")?;
+        dev_dense_destroy(ctx);
+        rt.device = 1;
+        rt.ensure_hc_context()?;
+        assert_eq!(fake_cuda::dense_creates(), creates + 3);
+        assert_eq!(crate::moe::meminfo_untracked(1), untracked[1] + 1, "invalidation hook not called");
+        assert_eq!(crate::moe::meminfo_untracked(0), untracked[0]);
+        rt.device = 0;
+        Ok(())
+    }
+
+    /// `DS4_CUBLAS_WORKSPACE_MIB=<legacy>,<side>`: each context gets its
+    /// role's tracked workspace right after creation; every creation (boot
+    /// included) calls the meminfo hook.
+    #[test]
+    fn dense_contexts_get_their_roles_workspace() -> Result<()> {
+        let _fake = fake_cuda::enable();
+        let ws = Some(dense_contexts::Workspace { legacy_mib: 64, side_mib: 8 });
+        let before = crate::moe::meminfo_untracked(5);
+        let legacy = create_dense_context(5, dense_contexts::Role::Legacy, ws)?;
+        let side = create_dense_context(5, dense_contexts::Role::HcSide, ws)?;
+        let lazy = create_dense_context(5, dense_contexts::Role::HcSideLazy, ws)?;
+        let plain = create_dense_context(5, dense_contexts::Role::HcSide, None)?;
+        assert_eq!(fake_cuda::dense(legacy), Some((5, 64 << 20)));
+        assert_eq!(fake_cuda::dense(side), Some((5, 8 << 20)));
+        assert_eq!(fake_cuda::dense(lazy), Some((5, 8 << 20)));
+        assert_eq!(fake_cuda::dense(plain), Some((5, 0)));
+        assert_eq!(crate::moe::meminfo_untracked(5), before + 4);
+        for ctx in [legacy, side, lazy, plain] {
+            dev_dense_destroy(ctx);
+        }
+        Ok(())
     }
 
     #[test]

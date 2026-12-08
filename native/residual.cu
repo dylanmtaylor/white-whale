@@ -680,6 +680,20 @@ struct DeviceRestore {
 };
 } // namespace
 
+// Boot (`DS4_HC_SIDE_STREAM=1`, Runtime::open): create the side stream and
+// its two events now instead of at the first ds_hc_side_begin of the first
+// decode step. Same objects, same flags; begin creates any that are missing.
+extern "C" int ds_hc_side_prepare(int device) {
+  if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
+  auto &s = hc_side[device];
+  DeviceRestore restore;
+  auto rc = cudaSetDevice(device);
+  if (rc == cudaSuccess && !s.stream) rc = ds_create_stream(&s.stream, cudaStreamNonBlocking);
+  if (rc == cudaSuccess && !s.src) rc = cudaEventCreateWithFlags(&s.src, cudaEventDisableTiming);
+  if (rc == cudaSuccess && !s.done) rc = cudaEventCreateWithFlags(&s.done, cudaEventDisableTiming);
+  return rc;
+}
+
 extern "C" int ds_hc_side_begin(int device) {
   if (device < 0 || device >= 16) return cudaErrorInvalidDevice;
   auto &s = hc_side[device];

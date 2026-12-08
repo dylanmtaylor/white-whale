@@ -83,6 +83,15 @@ struct Context {
   int device;
   cublasHandle_t blas = nullptr;
   Buffer input, short_input, output, partial, counters;
+  // `DS4_CUBLAS_WORKSPACE_MIB` (ds_dense_set_workspace): an engine-owned
+  // cuBLAS workspace, allocated through the tracked cudaMalloc wrapper so the
+  // meminfo accounting sees it. Empty: cuBLAS uses its own default pool.
+  Buffer workspace;
+  // Device bytes that disappeared across cublasCreate (driver free before -
+  // after, 2 MiB pages; another process allocating meanwhile adds to it).
+  // -1: not measured.
+  long long create_bytes = -1;
+  // Destroyed before the members, so the handle never outlives `workspace`.
   ~Context() {
     if (blas)
       cublasDestroy(blas);
@@ -109,6 +118,11 @@ extern "C" int ds_dense_create(int device, void **out) {
   c->wide_mx = wide && std::strcmp(wide, "1") == 0;
   const char *wide_blas = std::getenv("DS4_PREFILL_BLAS");
   c->wide_blas = wide_blas && std::strcmp(wide_blas, "1") == 0;
+  // cuBLAS allocates its default workspace pool inside cublasCreate (64 MiB
+  // per handle with cuBLAS 13.1 on this GPU), outside the tracked wrappers.
+  // Measure it, so the boot log names the untracked bytes of every context.
+  size_t free_before = 0, free_after = 0, total = 0;
+  const bool measured = cudaMemGetInfo(&free_before, &total) == cudaSuccess;
   auto e = cublasCreate(&c->blas);
   if (e != CUBLAS_STATUS_SUCCESS) {
     delete c;
@@ -116,7 +130,31 @@ extern "C" int ds_dense_create(int device, void **out) {
              (int)e);
     return -1;
   }
+  if (measured && cudaMemGetInfo(&free_after, &total) == cudaSuccess)
+    c->create_bytes = (long long)free_before - (long long)free_after;
+  else
+    cudaGetLastError();
   *out = c;
+  return 0;
+}
+extern "C" long long ds_dense_create_bytes(const Context *c) {
+  return c ? c->create_bytes : -1;
+}
+// `DS4_CUBLAS_WORKSPACE_MIB`: give the handle an engine-owned workspace of
+// `bytes` (tracked cudaMalloc). cublasSetStream resets a handle to the
+// default pool, so ds_project re-applies it after every cublasSetStream.
+// Only once per context, before its first GEMM.
+extern "C" int ds_dense_set_workspace(Context *c, size_t bytes) {
+  if (!c || !bytes || c->workspace.ptr) {
+    snprintf(error_message, sizeof(error_message),
+             "cuBLAS workspace: invalid request (%zu bytes, already set: %d)", bytes,
+             c && c->workspace.ptr ? 1 : 0);
+    return -1;
+  }
+  CUDA(cudaSetDevice(c->device));
+  if (c->workspace.resize(bytes))
+    return -1;
+  BLAS(cublasSetWorkspace(c->blas, c->workspace.ptr, c->workspace.cap));
   return 0;
 }
 extern "C" void ds_dense_destroy(Context *c) {
@@ -962,6 +1000,9 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   int block = rows / groups;
   float alpha = 1, beta = 0;
   BLAS(cublasSetStream(c->blas, ds_stream()));
+  // cublasSetStream put the handle back on cuBLAS's default pool.
+  if (c->workspace.ptr)
+    BLAS(cublasSetWorkspace(c->blas, c->workspace.ptr, c->workspace.cap));
   for (int g = 0; g < groups; ++g) {
     const size_t item = mode ? 2 : 4;
     BLAS(cublasGemmEx(c->blas, CUBLAS_OP_T, CUBLAS_OP_N, block, batch, cols,
