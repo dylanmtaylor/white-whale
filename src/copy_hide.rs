@@ -356,7 +356,7 @@ mod tests {
         fn ds_moe_peer_begin(link: *mut *mut std::ffi::c_void, primary: i32, peer: i32) -> i32;
         fn ds_moe_peer_prepare(
             link: *mut std::ffi::c_void,
-            kind: i32,
+            kind: crate::moe::PeerStorage,
             half: *const std::ffi::c_void,
             count: usize,
             rows: usize,
@@ -547,8 +547,8 @@ mod tests {
         let mut needed = 0usize;
         let result = (|| -> anyhow::Result<()> {
             cu(unsafe { ds_moe_peer_begin(&mut link, owner, peer) }, "begin")?;
-            cu(unsafe { ds_moe_peer_prepare(link, 1, ptr::null(), bytes, 0, &mut needed) }, "prepare early")?;
-            cu(unsafe { ds_moe_peer_prepare(link, 2, src, bytes, 1, &mut needed) }, "prepare staging")?;
+            cu(unsafe { ds_moe_peer_prepare(link, crate::moe::PeerStorage::EarlyInput, ptr::null(), bytes, 0, &mut needed) }, "prepare early")?;
+            cu(unsafe { ds_moe_peer_prepare(link, crate::moe::PeerStorage::Staging, src, bytes, 1, &mut needed) }, "prepare staging")?;
             // Reference: the default early staging.
             cu(unsafe { ds_moe_peer_stage_early(link, src, bytes) }, "early stage")?;
             let (mut px, mut out): (*mut c_void, *mut f32) = (ptr::null_mut(), ptr::null_mut());

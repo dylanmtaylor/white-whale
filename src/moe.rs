@@ -6812,7 +6812,7 @@ struct PeerBuffers {
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
-enum PeerStorage {
+pub(crate) enum PeerStorage {
     Routes,
     EarlyInput,
     Staging,
