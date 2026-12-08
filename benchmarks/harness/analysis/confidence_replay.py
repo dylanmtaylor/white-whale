@@ -8,7 +8,9 @@ its full confidence curve and its true accepted length (benchmarks/harness/confi
 Line format (docs/engine.md, `DS4_CONFIDENCE_TRACE`; since 2026-12-07):
   draft-confidence kept=K accepted=A scores=[s1, ..., sW] session=S step=N round=R source=learned|lookup|target
                    width=W sessions=V solo=0|1 pos=P prompt=L committed=[t0, ..., tA]
-The legacy line (`kept accepted scores` only, learned rounds only) is also read: each line is then its own step of an
+With DS4_CONFIDENCE_POLICY[_SOLO] set the engine appends ` policy=SOLO/MULTI` (the policy it gated with, in this
+tool's notation); `kept` then equals `Policy.parse(policy).keep(scores, sessions == 1)` on every learned round, which
+the report checks (`policy check`). The legacy line (`kept accepted scores` only, learned rounds only) is also read: each line is then its own step of an
 unknown session (`--legacy-sessions` says whether to treat it as solo or multi).
 
 Exactness. The gate truncates a proposal after the Markov chain has drafted it (`Gate::evaluate` / `finish_host`:
@@ -92,6 +94,7 @@ class Round:
     pos: int | None = None
     prompt: int | None = None
     committed: list[int] | None = None
+    policy: str | None = None
     ts: datetime | None = None
     lineno: int = 0
     phase: str = "all"
@@ -148,6 +151,7 @@ def parse_line(line: str, lineno: int = 0) -> Round | StepTiming | None:
         r.pos = int(fields["pos"])
         r.prompt = int(fields["prompt"])
         r.committed = _list(fields["committed"], int)
+    r.policy = fields.get("policy")
     return r
 
 
@@ -294,6 +298,18 @@ class Policy:
     def keep(self, scores: list[float], solo: bool) -> int:
         rules = self.solo if solo else self.multi
         return min([r.stop(scores) for r in rules], default=len(scores))
+
+
+def policy_mismatches(rounds: list[Round], legacy_sessions: int = 1) -> tuple[int, int]:
+    """Learned rounds traced with `policy=` -> (checked, kept != what the policy keeps on the traced scores).
+    The engine evaluates the same rule on the same printed scores (src/confidence_policy.rs), so this is 0."""
+    checked = bad = 0
+    for r in rounds:
+        if r.policy is None or r.source != "learned" or not r.scores:
+            continue
+        checked += 1
+        bad += Policy.parse(r.policy).keep(r.scores, r.is_solo(legacy_sessions)) != r.kept
+    return checked, bad
 
 
 # ---------------------------------------------------------------- replay
@@ -605,6 +621,10 @@ def main(argv=None) -> int:
                     "reference": a.reference if not a.calibrate_from_log else "trace", "step_timing": tsum}
     trace_rep = {n: replay(rs, None, n, a.legacy_sessions) for n, rs in fixtures.items()}
     report["trace"] = {n: r.as_dict() for n, r in trace_rep.items()}
+    traced_policies = sorted({r.policy for r in rounds if r.policy is not None})
+    if traced_policies:
+        checked, bad = policy_mismatches(rounds, a.legacy_sessions)
+        report["policy_check"] = {"policies": traced_policies, "checked": checked, "mismatches": bad}
     if a.metrics:
         report["metrics_decode_steps"] = metrics_steps(a.metrics)
     for spec in a.policy or [PRODUCTION]:
@@ -639,6 +659,10 @@ def print_report(rep: dict, top: int):
               f"{r['sessions_per_step']:>5.2f} {r['gated_learned_rounds']:>5}")
     if any(r["gated_learned_rounds"] for r in rep["trace"].values()):
         print("  gated > 0: the trace boot ran with a threshold above 0; rounds it cut are lower bounds for wider policies")
+    if rep.get("policy_check"):
+        pc = rep["policy_check"]
+        print(f"  policy check ({', '.join(pc['policies'])}): {pc['checked']} learned rounds, "
+              f"{pc['mismatches']} where kept != the policy's keep on the traced scores")
     if rep.get("metrics_decode_steps"):
         print("  /metrics decode steps per phase:", rep["metrics_decode_steps"])
     if rep["step_timing"]:

@@ -5,7 +5,7 @@ Branch `feature/runtime-flags` (from `candidate/r77`, c6fc3be). CPU-only work; n
 **Why.** An A/B arm costs 20–25 min because every flag change needs a fresh boot and a cold prime. Flags that only pick a kernel variant or a host policy at launch time can change between two decode steps on a warm server, so a bracket runs control / X1 / X2 / control on one boot. Everything that sizes, allocates or sets up state at boot stays boot-only.
 
 **Summary.**
-- 25 flags are switchable (class A, table in §3). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). `DS4_CONFIDENCE_POLICY` and `DS4_CONFIDENCE_SOLO`, listed in the task, do not exist in this tree.
+- 25 flags are switchable (class A, table in §3). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). `DS4_CONFIDENCE_POLICY` / `DS4_CONFIDENCE_POLICY_SOLO` (merged from main r76) stay boot-only; where a policy side applies, the threshold and batch-delta overrides have no effect (§3.1).
 - Default path: each class-A reader keeps its old boot read (`OnceLock` / `static const`). In front of it sits one relaxed atomic load of an override cell, `NONE` until a runtime change. Without a change, the values are the environment's by construction, and kernels are unchanged.
 - Changes are adopted only by the scheduler, on the inference thread, at the top of its loop: between engine calls. A change cannot land inside a step, a prompt chunk, an admission or a swap (§5).
 - `/metrics` gains `runtime_flags_generation`, a `runtime_flags` block identical to `GET /admin/flags`, and a cumulative `step_timing` block for per-arm diffs (§2.4).
@@ -95,7 +95,24 @@ Common argument for every row:
 Not switchable although listed in the task:
 - `DS4_SPEC_K`, `DS4_SPEC_K_SOLO`: hop-fusion landings are sized at boot by `row_bound(max_seqs, K, K_solo)`, drafter buffers by `SpecWidth::max()`, and the warm-up shapes by both. Class B5.
 - `DS4_MOE_STATS`: it vetoes `DS4_RESIDENT_NOWAIT` in `decode_moe_path` (decided once) and is stored in the MoE config at open. Class B3.
-- `DS4_CONFIDENCE_POLICY`, `DS4_CONFIDENCE_SOLO`: not read anywhere in this tree.
+- `DS4_CONFIDENCE_POLICY`, `DS4_CONFIDENCE_POLICY_SOLO` (added on main in r76, merged into `candidate/r77`): parsed once per process (`confidence_policy::configured`, a `OnceLock` read at `Model::open`) and deliberately left boot-only. Their interaction with the two threshold overrides is in §3.1.
+
+### 3.1 Confidence policy vs. the threshold overrides
+
+When a policy side is configured for a step's session count, it **replaces** the `DS4_CONFIDENCE_THRESHOLD` + `DS4_CONFIDENCE_BATCH_DELTA` rule (`Gate::select` keeps `policy_keep(side, ..)`, not the threshold position). A runtime override of either flag is then accepted by `POST /admin/flags` and bumps the generation, but it does not change what the gate keeps:
+
+| Boot configuration | Solo steps (1 session) | Multi-session steps |
+|--------------------|------------------------|---------------------|
+| No policy | override applies | override applies |
+| `DS4_CONFIDENCE_POLICY=SOLO/MULTI` (production since r76) | policy, **override ignored** | policy, **override ignored** |
+| `DS4_CONFIDENCE_POLICY` without `/` | policy, **override ignored** | policy, **override ignored** |
+| only `DS4_CONFIDENCE_POLICY_SOLO` | policy, **override ignored** | legacy rule, override applies |
+
+Notes:
+- With only `DS4_CONFIDENCE_POLICY_SOLO`, the trace's `policy=` name spells the legacy multi side as `fixed:<t>` from the **boot** environment (`legacy_thresholds`), so after a threshold override that name no longer matches the threshold in effect. `confidence_replay.py` runs over such a window must use the overridden value.
+- The overrides still reach `fallback_threshold` (the adaptive-budget trace's comparison budget), but `policy::load` refuses a policy together with either budget allocator, so that path never runs under a policy.
+- The policy itself is not switchable. A/B arms over policies need a boot each (or an offline `confidence_replay.py` replay over one `DS4_CONFIDENCE_TRACE=1` run).
+- Test: `confidence::tests::a_policy_side_ignores_the_threshold_override` (keeps identical under overrides 0/0, 0.4/0.1, 0.99/0, 1/1 on policy-served steps; on the legacy multi side of a solo-only policy the override changes the kept lengths).
 
 ## 4. Class B: boot-only
 

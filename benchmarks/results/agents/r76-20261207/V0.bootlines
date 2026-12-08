@@ -1,0 +1,16 @@
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait (verify: every query also hits the driver)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+dense context: device=0 role=legacy cublasCreate took 69206016 bytes (66.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=legacy cublasCreate took 69206016 bytes (66.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=0 role=hc-side cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+dense context: device=1 role=hc-side cublasCreate took 67108864 bytes (64.0 MiB) of untracked VRAM, workspace cuBLAS default pool
+meminfo cache: device=1 new max underestimate 136314880 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max cross-step underestimate 46137344 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 29360128 bytes (estimate below the driver at a resync)
+decode arena v2: device=1 step_high_water_bytes=56250880 step_live_peak_bytes=56244224 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=41924864 step_live_peak_bytes=39577088 limit_bytes=134217728
+meminfo cache: device=0 new max cross-step underestimate 163577856 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 100663296 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 79691776 bytes (estimate below the driver at a resync)
+decode arena v2: device=1 step_high_water_bytes=111743232 step_live_peak_bytes=111730432 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=80176128 step_live_peak_bytes=78641664 limit_bytes=134217728

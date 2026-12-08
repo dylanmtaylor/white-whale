@@ -1,0 +1,35 @@
+start 2026-12-07T18:14:54-08:00 label=GX5b kind=gate wt=/tmp/ds4-r76 image=ds4-flash-rs:tp2-r76-cand-20261207 image_id=sha256:cf2c639c51186aea1c59f97fdc9d191fc545447d0df02ca033f7bfca4ecfccba revision=e97020d54b3de8e48064b833487d548a15a8e3d1 noc6=0 args=DS4_MOE_STATS=0 DS4_NVTX=1 DS4_STEP_TIMING=1 DS4_INDEX_SELECT_BATCH_MIB=256 DS4_DECODE_ARENA_MIB=256 DS4_DECODE_ARENA_MAX_SLICE_MIB=256
+xid_before=519
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-07T18:14:54-08:00
+serving 2026-12-07T18:16:14-08:00
+vram_after_boot 1, 11904, 85438 2, 6816, 90526 
+phase_boot 2026-12-07T18:16:14-08:00
+prime_wall_s=210.472948130 prime_rc=0 2026-12-07T18:19:44-08:00
+phase_prime 2026-12-07T18:19:44-08:00
+nsys_start GX5b-c6 2026-12-07T18:23:28-08:00
+nsys_started GX5b-c6 2026-12-07T18:23:29-08:00
+nsys_stop GX5b-c6 2026-12-07T18:23:43-08:00
+coding_rc=0 2026-12-07T18:23:44-08:00
+phase_coding 2026-12-07T18:23:44-08:00
+nsys_start GX5b-c1 2026-12-07T18:23:51-08:00
+nsys_started GX5b-c1 2026-12-07T18:23:51-08:00
+nsys_stop GX5b-c1 2026-12-07T18:24:01-08:00
+coding-c1_rc=0 2026-12-07T18:24:01-08:00
+phase_c1 2026-12-07T18:24:01-08:00
+nsys_start GX5b-25k 2026-12-07T18:24:26-08:00
+nsys_started GX5b-25k 2026-12-07T18:24:26-08:00
+nsys_stop GX5b-25k 2026-12-07T18:24:35-08:00
+c6_rc=0 2026-12-07T18:24:38-08:00
+phase_final25k 2026-12-07T18:24:38-08:00
+phase_final 2026-12-07T18:24:38-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+arena_lines=      1 decode arena v2: device=0 consolidating 3 chunks (268435456 bytes) into one of 268435456 bytes (largest fallback 142416384);      1 decode arena v2: device=0 step_high_water_bytes=104598784 step_live_peak_bytes=102976000 limit_bytes=268435456;      1 decode arena v2: device=0 step_high_water_bytes=134816512 step_live_peak_bytes=132723968 limit_bytes=268435456;      1 decode arena v2: device=0 step_high_water_bytes=181559552 step_live_peak_bytes=178745088 limit_bytes=268435456;      1 decode arena v2: device=0 step_high_water_bytes=41924864 step_live_peak_bytes=39577088 limit_bytes=268435456;      1 decode arena v2: device=0 step_high_water_bytes=80176128 step_live_peak_bytes=78641664 limit_bytes=268435456;      1 decode arena v2: device=1 consolidating 3 chunks (268435456 bytes) into one of 268435456 bytes (largest fallback 171441408);      1 decode arena v2: device=1 step_high_water_bytes=111743232 step_live_peak_bytes=111730432 limit_bytes=268435456;      1 decode arena v2: device=1 step_high_water_bytes=243886848 step_live_peak_bytes=243559936 limit_bytes=268435456;      1 decode arena v2: device=1 step_high_water_bytes=56250880 step_live_peak_bytes=56244224 limit_bytes=268435456;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=5 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=519
+rc=0 end 2026-12-07T18:24:48-08:00

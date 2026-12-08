@@ -542,6 +542,33 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r75-kernel-levers-20261207.md) · [Raw](results/agents/r75-20261207/)
 
+**r76 measured: confidence-gate policy, eager side contexts, tracked cuBLAS workspace, one select group per layer (2026-12-07 16:05–18:40 PST).** `candidate/r76` (`e97020d`), image `tp2-r76-cand-20261207` → `tp2-r76-20261207`. 15 harness boots (11 `abx` incl. V0 and the production-image controls P1 / P2, 3 light-nsys gates, 1 trace boot), all `check.py` PASS (hashes identical everywhere), Xid 519 → 519, no core, fatal line, OOM, hop timeout or watchdog trigger.
+
+- **Eager HC side contexts + untracked hook (default-on in the image):**
+  - V0 (`DS4_MEMINFO_CACHE_VERIFY=1`): no in-step overestimate at all (r75: 62 MiB); `untracked` 0 in every phase; no lazy creation.
+  - C vs P: C1 step 19.55 / 19.52 against 19.65 / 19.60, C6 `forward_ms` 40.97 / 41.12 against 41.36 / 41.18, fills ×1.00, boot time flat. The image is promoted.
+- **Bracket** (C1 tok/s, step ms, tokens / rows per step; C6 `forward_ms`, ms per committed token; 25k):
+
+  | Arm | C1 | C6 | 25k |
+  |---|---|---|---|
+  | C1 / C2 | 324.2 / 324.8, 19.55 / 19.52, 6.35 / 8.29 | 40.97 / 41.12, 2.238 / 2.246 | 729.3 / 729.0 |
+  | X1 `survival:0.25/fixed:0.5` | 317.0, 18.76, 5.95 / 7.15 | 41.15, 2.256 | 728.2 |
+  | **X2 `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`** | **328.0, 18.86, 6.19 / 7.43** | **40.73, 2.240** | **732.3** |
+  | X3 `fixed:0.55` | 314.3, 18.48, 5.82 / 7.04 | 38.68, **2.173** | 720.5 |
+  | X4 `DS4_CUBLAS_WORKSPACE_MIB=8` | 323.6, 19.59 | 40.88 | 727.2 |
+  | X5 `DS4_INDEX_SELECT_BATCH_MIB=256` | 324.7, 19.52 | 41.39 (oversize 1,190) | 725.3 |
+  | X5b X5 + arena / slice 256 MiB | 324.8, 19.52 | 41.05 (oversize 0) | 728.9 |
+
+- **Replay check:** rows per step within 0.07 of the replay. Tokens per step miss by −0.13 (X1) and −0.18 (X3): cutting below the accepted length costs more than the replay assumes. The r75 step removes only 0.68–0.85 ms per verify row (calibrated 1.24), which halves the predicted gains. X2 trace boot: 0 policy-check mismatches in 5,147 learned rounds.
+- **X4:** `cublasCreate` took 2 / 0 MiB instead of 66 / 64 (in-process `CUBLAS_WORKSPACE_CONFIG` works). −112 MiB untracked per GPU, hashes and prime identical (+0.3 %).
+- **nsys:**
+  - GX2 C1: every row-proportional family is down (expert `project` 4.66 → 3.94). Kernel-busy −0.6 / −0.8 ms, and the time moves to issue-bound gaps. Step-tail host flat (policy cost ~0). Traced C1 gain only +0.2 %.
+  - GX5b: C6 select family 0.54 → 0.50 ms. The family is already ~0.5 ms after r75.
+- **Promoted** (env, profile, template, image `tp2-r76-20261207` = `latest`): X2 policy + `DS4_CUBLAS_WORKSPACE_MIB=8`. Live, smoke OK. `candidate/r76` merged into `perf/prefill-round3`.
+- **Rejected:** X1, X3, X5, X5b.
+
+[Report](reports/r76-gate-policy-contexts-20261207.md) · [Raw](results/agents/r76-20261207/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

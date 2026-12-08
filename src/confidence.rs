@@ -8,6 +8,9 @@ use std::{
     ffi::c_void,
 };
 
+#[path = "confidence_policy.rs"]
+pub(crate) mod policy;
+
 unsafe extern "C" {
     fn ds4_confidence(
         device: i32,
@@ -25,6 +28,9 @@ unsafe extern "C" {
 
 pub(super) struct Gate {
     threshold: f32,
+    /// `DS4_CONFIDENCE_POLICY[_SOLO]`: the policy side for this step's
+    /// session count. `None` = the `threshold` rule (default, unchanged).
+    side: Option<&'static policy::Side>,
     fallback_threshold: f32,
     trace: bool,
     batch_budget_per_request: Option<usize>,
@@ -34,6 +40,28 @@ impl Gate {
     pub(super) fn configured(
         concurrent_sessions: usize,
         draft_batch_size: usize,
+    ) -> Result<Option<Self>> {
+        Self::configured_with(
+            concurrent_sessions,
+            draft_batch_size,
+            &crate::runtime_flags::CONFIDENCE_THRESHOLD,
+            &crate::runtime_flags::CONFIDENCE_BATCH_DELTA,
+            policy::configured()?,
+        )
+    }
+
+    /// `configured` over explicit override cells and policy (tests pass
+    /// their own). With a policy side for this step's session count, the
+    /// threshold and batch delta (environment or runtime override) do not
+    /// affect what is kept: the side replaces that rule. They still apply on
+    /// steps the policy leaves to the legacy rule (only
+    /// `DS4_CONFIDENCE_POLICY_SOLO` set, multi-session steps).
+    fn configured_with(
+        concurrent_sessions: usize,
+        draft_batch_size: usize,
+        threshold_cell: &crate::runtime_flags::Override,
+        delta_cell: &crate::runtime_flags::Override,
+        policy: Option<&'static policy::Configured>,
     ) -> Result<Option<Self>> {
         // A runtime override (`POST /admin/flags`) wins over the environment.
         let unit = |name: &str, cell: &crate::runtime_flags::Override, default: f32| -> Result<f32> {
@@ -46,8 +74,8 @@ impl Gate {
                 Err(e) => Err(e.into()),
             }
         };
-        let mut threshold = unit("DS4_CONFIDENCE_THRESHOLD", &crate::runtime_flags::CONFIDENCE_THRESHOLD, 0.)?;
-        let batch_delta = unit("DS4_CONFIDENCE_BATCH_DELTA", &crate::runtime_flags::CONFIDENCE_BATCH_DELTA, 0.1)?;
+        let mut threshold = unit("DS4_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
+        let batch_delta = unit("DS4_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
         let trace = std::env::var_os("DS4_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
         let batch_budget_per_request = match std::env::var("DS4_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
@@ -77,9 +105,18 @@ impl Gate {
             threshold = 0.;
         }
         let threshold = threshold_for_batch(threshold, batch_delta, concurrent_sessions);
+        // Unset (the default): `side` stays `None` and nothing below changes.
+        // Set: the policy side replaces the threshold + batch-delta rule on
+        // its steps (`policy::load` refuses the budget allocators).
+        let side = policy.and_then(|p| p.side(concurrent_sessions));
+        let gated = match side {
+            Some(side) => !side.is_none(),
+            None => threshold > 0.,
+        };
         Ok(
-            (threshold > 0. || trace || fixed_budget_active || adaptive_budget).then_some(Self {
+            (gated || trace || fixed_budget_active || adaptive_budget).then_some(Self {
                 threshold,
+                side,
                 fallback_threshold,
                 trace: trace || fixed_budget_active || adaptive_budget,
                 batch_budget_per_request: if fixed_budget_active {
@@ -124,7 +161,7 @@ impl Gate {
         ensure!(rc == 0, "CUDA confidence head failed ({rc})");
         let scores = rt.to_host(&output)?;
         let mut proposed = rt.token_ids(ids)?;
-        let (keep, confidence) = select(&scores, self.threshold)?;
+        let (keep, confidence) = self.select(&scores)?;
         if !self.adaptive_budget {
             proposed.truncate(keep);
         }
@@ -145,17 +182,29 @@ impl Gate {
             "invalid DSpark confidence dimensions"
         );
         let mut proposed = ids_from_host(ids)?;
-        let (keep, confidence) = select(scores, self.threshold)?;
+        let (keep, confidence) = self.select(scores)?;
         if !self.adaptive_budget {
             proposed.truncate(keep);
         }
         Ok((proposed, self.trace.then_some(confidence)))
     }
 
+    /// Kept length and the sigmoid curve from the confidence logits read
+    /// back for this request (every drafted position, so a policy needs no
+    /// further read-back).
+    fn select(&self, logits: &[f32]) -> Result<(usize, Vec<f32>)> {
+        let (keep, scores) = select(logits, self.threshold)?;
+        Ok(match self.side {
+            None => (keep, scores),
+            Some(side) => (policy_keep(side, &scores), scores),
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn for_test(threshold: f32, adaptive_budget: bool, trace: bool) -> Self {
         Self {
             threshold,
+            side: None,
             fallback_threshold: threshold,
             trace,
             batch_budget_per_request: None,
@@ -379,6 +428,35 @@ fn batch_budget_active(per_request: Option<usize>, draft_batch_size: usize) -> b
     per_request.is_some() && draft_batch_size > 1
 }
 
+/// A policy side over the gate's sigmoid curve, on the values the trace
+/// prints (`policy::as_traced`), so `confidence_replay.py` reproduces it.
+fn policy_keep(side: &policy::Side, scores: &[f32]) -> usize {
+    let traced: Vec<f64> = scores.iter().map(|&s| policy::as_traced(s)).collect();
+    side.keep(&traced)
+}
+
+/// The legacy rule's thresholds, as `Gate::configured` computes them
+/// without a budget allocator (`policy::load` names the multi side with it).
+pub(crate) struct LegacyThresholds {
+    pub multi: f32,
+}
+
+pub(crate) fn legacy_thresholds() -> Result<LegacyThresholds> {
+    let threshold = match std::env::var("DS4_CONFIDENCE_THRESHOLD") {
+        Ok(v) => v.parse::<f32>().context("invalid DS4_CONFIDENCE_THRESHOLD")?,
+        Err(std::env::VarError::NotPresent) => 0.,
+        Err(e) => return Err(e.into()),
+    };
+    let delta = match std::env::var("DS4_CONFIDENCE_BATCH_DELTA") {
+        Ok(v) => v.parse::<f32>().context("invalid DS4_CONFIDENCE_BATCH_DELTA")?,
+        Err(std::env::VarError::NotPresent) => 0.1,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(LegacyThresholds {
+        multi: threshold_for_batch(threshold, delta, 2),
+    })
+}
+
 fn select(logits: &[f32], threshold: f32) -> Result<(usize, Vec<f32>)> {
     ensure!(
         logits.iter().all(|v| v.is_finite()),
@@ -471,6 +549,141 @@ mod tests {
         assert_eq!(select(&logits, 0.5)?.0, 2);
         assert_eq!(select(&logits, 0.9)?.0, 0);
         assert!(select(&[f32::NAN], 0.).is_err());
+        Ok(())
+    }
+
+    /// xorshift64*: deterministic random inputs without a crate.
+    fn rng(seed: u64) -> impl FnMut() -> u64 {
+        let mut x = seed.max(1);
+        move || {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+    }
+
+    /// Random confidence logits, some landing exactly on `threshold`'s logit.
+    fn random_logits(next: &mut impl FnMut() -> u64, threshold: f32) -> Vec<f32> {
+        let width = 1 + (next() % 16) as usize;
+        let tie = (threshold / (1. - threshold)).ln();
+        (0..width)
+            .map(|_| match next() % 8 {
+                0 if threshold > 0. && threshold < 1. => tie,
+                1 => (next() % 2001) as f32 / 1000. - 1.,
+                _ => (next() % 200_001) as f32 / 10_000. - 10.,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn default_gate_keeps_the_old_rule() -> Result<()> {
+        // `side: None` (no policy) must keep exactly what the pre-policy
+        // `select` + `position(v < threshold)` kept, for both read-back paths.
+        let mut next = rng(0x5eed);
+        for case in 0..20_000 {
+            let threshold = [0., 0.4, 0.5, 0.55, (next() % 1000) as f32 / 1000.][case % 5];
+            let logits = random_logits(&mut next, threshold);
+            let scores: Vec<f32> = logits.iter().map(|v| 1. / (1. + (-v).exp())).collect();
+            let old = scores.iter().position(|&v| v < threshold).unwrap_or(scores.len());
+            let gate = Gate::for_test(threshold, false, true);
+            assert_eq!(gate.select(&logits)?.0, old, "{logits:?} at {threshold}");
+            let ids: Vec<f32> = (0..logits.len()).map(|i| i as f32).collect();
+            let (proposed, curve) = gate.finish_host(&ids, &logits)?;
+            assert_eq!(proposed.len(), old);
+            assert_eq!(curve.unwrap(), scores);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_policy_on_traced_scores_equals_the_f32_threshold() -> Result<()> {
+        // The name `fixed:{t:?}` given to the legacy multi side replays exactly:
+        // `s < t` in f32 equals `as_traced(s) < f64(text of t)`, ties included.
+        let mut next = rng(0xc0ffee);
+        for case in 0..20_000 {
+            let threshold = [0.4f32, 0.5, 0.55, 0.45, (1 + next() % 999) as f32 / 1000.][case % 5];
+            let side = policy::Side::parse(&format!("fixed:{threshold:?}"))?;
+            let logits = random_logits(&mut next, threshold);
+            let (old, scores) = select(&logits, threshold)?;
+            assert_eq!(policy_keep(&side, &scores), old, "{scores:?} at {threshold}");
+        }
+        // Exact f32 neighbours of the threshold.
+        for t in [0.4f32, 0.5, 0.55, 0.3] {
+            let side = policy::Side::parse(&format!("fixed:{t:?}"))?;
+            let below = f32::from_bits(t.to_bits() - 1);
+            let above = f32::from_bits(t.to_bits() + 1);
+            for curve in [[t, below, t], [above, t, below], [t, t, t]] {
+                let old = curve.iter().position(|&v| v < t).unwrap_or(3);
+                assert_eq!(policy_keep(&side, &curve), old, "{curve:?} at {t}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_policy_side_replaces_the_threshold() -> Result<()> {
+        let side: &'static policy::Side =
+            Box::leak(Box::new(policy::Side::parse("survival:0.25")?));
+        let gate = Gate {
+            side: Some(side),
+            ..Gate::for_test(0.9, false, true)
+        };
+        // sigmoid(2) = 0.881, products 0.881, 0.776, 0.684, 0.603, 0.531, 0.468, 0.412, 0.363, 0.320, 0.282, 0.248
+        let logits = [2.0f32; 12];
+        let ids: Vec<f32> = (0..12).map(|i| i as f32).collect();
+        let (proposed, curve) = gate.finish_host(&ids, &logits)?;
+        assert_eq!(proposed.len(), 10);
+        assert_eq!(curve.unwrap().len(), 12, "the trace keeps the whole curve");
+        // The threshold alone (0.9) would have kept nothing.
+        assert_eq!(Gate::for_test(0.9, false, false).finish_host(&ids, &logits)?.0.len(), 0);
+        Ok(())
+    }
+
+    /// `DS4_CONFIDENCE_THRESHOLD` / `_BATCH_DELTA` runtime overrides under a
+    /// policy: on steps a policy side serves, any override keeps exactly what
+    /// no override keeps; on multi-session steps of a solo-only policy (the
+    /// legacy rule) the override still applies.
+    #[test]
+    fn a_policy_side_ignores_the_threshold_override() -> Result<()> {
+        use crate::runtime_flags::Override;
+        static THRESHOLD: Override = Override::new();
+        static DELTA: Override = Override::new();
+        let set = |t: Option<f32>, d: Option<f32>| {
+            THRESHOLD.set(t.map(|v| u64::from(v.to_bits())));
+            DELTA.set(d.map(|v| u64::from(v.to_bits())));
+        };
+        let leak = |c: Option<policy::Configured>| -> Result<&'static policy::Configured> {
+            Ok(Box::leak(Box::new(c.context("policy")?)))
+        };
+        let both = leak(policy::Configured::from_env_values(
+            Some("fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"),
+            None,
+            0.,
+        )?)?;
+        let solo_only = leak(policy::Configured::from_env_values(None, Some("fixed:0.4+survival:0.2"), 0.)?)?;
+        let mut next = rng(0x7e57);
+        let curves: Vec<Vec<f32>> = (0..4000).map(|_| random_logits(&mut next, 0.5)).collect();
+        let keeps = |sessions: usize, p: &'static policy::Configured| -> Result<Vec<usize>> {
+            let gate = Gate::configured_with(sessions, 1, &THRESHOLD, &DELTA, Some(p))?.context("gate")?;
+            curves.iter().map(|l| Ok(gate.select(l)?.0)).collect()
+        };
+        let overrides = [(0., 0.), (0.4, 0.1), (0.99, 0.), (1., 1.)];
+        for (sessions, p) in [(1, both), (6, both), (1, solo_only)] {
+            set(None, None);
+            let base = keeps(sessions, p)?;
+            for (t, d) in overrides {
+                set(Some(t), Some(d));
+                assert_eq!(keeps(sessions, p)?, base, "override {t}/{d} at {sessions} sessions");
+            }
+        }
+        // Control: the legacy multi side of a solo-only policy follows the override.
+        set(Some(0.3), Some(0.));
+        let low = keeps(6, solo_only)?;
+        set(Some(0.99), Some(0.));
+        let high = keeps(6, solo_only)?;
+        set(None, None);
+        assert!(low.iter().sum::<usize>() > high.iter().sum::<usize>(), "the override applies on legacy steps");
         Ok(())
     }
 
@@ -572,6 +785,7 @@ mod tests {
         let ids = rt.to_device(&[1234., 981., 17.])?;
         let (tokens, actual) = Gate {
             threshold: 0.,
+            side: None,
             fallback_threshold: 0.,
             trace: true,
             batch_budget_per_request: None,

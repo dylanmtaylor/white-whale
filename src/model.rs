@@ -675,6 +675,11 @@ impl Model {
         if let Some(line) = spec_width.boot_line(std::env::var("DS4_SPEC_K_SOLO").ok().as_deref()) {
             eprintln!("{line}");
         }
+        // `DS4_CONFIDENCE_POLICY[_SOLO]`: parsed once here (a bad value fails
+        // the boot); unset prints nothing and the threshold gate is unchanged.
+        if let Some(policy) = draft::confidence::policy::configured()? {
+            eprintln!("{}", policy.boot_line());
+        }
         let model = Self {
             homes_assigned: 0,
             gpu_fault: None,
@@ -1895,7 +1900,14 @@ impl Model {
             };
             eprintln!(
                 "{}",
-                round_trace::line(proposed.len(), accepted, confidence.as_deref(), info, &round)
+                round_trace::line(
+                    proposed.len(),
+                    accepted,
+                    confidence.as_deref(),
+                    info,
+                    &round,
+                    draft::confidence::policy::trace_name(),
+                )
             );
             session.trace_rounds += 1;
         }

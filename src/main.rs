@@ -118,6 +118,9 @@ fn main() -> Result<()> {
     if let Some(k) = args.spec_k {
         std::env::set_var("DS4_SPEC_K", k.to_string());
     }
+    // `DS4_CUBLAS_WORKSPACE_MIB`: set the cuBLAS pool variable while the
+    // process is still single-threaded (Runtime::open repeats it as a no-op).
+    runtime::dense_contexts::configure_cublas_pool()?;
     let key = if matches!(args.command, Action::Serve { .. }) {
         let key = std::env::var("DSV41_API_KEY")
             .or_else(|_| std::env::var("LITELLM_MASTER_KEY"))

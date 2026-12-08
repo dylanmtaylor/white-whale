@@ -1,0 +1,22 @@
+fixtures: c1, coding, final25k; legacy lines: 0; reference: fixed:0.4/fixed:0.5
+
+trace as recorded:
+  fixture       steps learned lookup target prop/rd acc/rd tok/step rows/step  sess gated
+  coding          603    2707     47      3    4.93   4.08    24.10     28.60  4.57  1634
+  c1              328     328      0      0    6.48   5.22     6.22      7.48  1.00   227
+  final25k        502    2112    263      0    3.30   2.42    35.37     43.70  4.73  1860
+  gated > 0: the trace boot ran with a threshold above 0; rounds it cut are lower bounds for wider policies
+  policy check (fixed:0.4+survival:0.2/fixed:0.5+survival:0.2): 5147 learned rounds, 0 where kept != the policy's keep on the traced scores
+  step-timing (>= 2 sessions): {'coding': {'windows': 1, 'sessions': 5.48, 'base_rows': 8.4, 'draft_width': 37.4, 'step_ms': 48.83}, 'final25k': {'windows': 2, 'sessions': 5.35, 'base_rows': 17.5, 'draft_width': 35.4, 'step_ms': 46.36}}
+
+policy fixed:0.4/fixed:0.5:
+  fixture      prop/rd acc/rd tok/step rows/step  step ms   tok/s  vs ref   cut inexact
+  coding          5.12   4.08    24.10     29.43    62.70   384.4  +0.00%     0     113
+  c1              7.48   5.22     6.22      8.48    23.03   269.9  +0.00%     0      77
+  final25k        3.47   2.42    35.37     44.45    59.70   592.5  +0.00%     0      98
+
+policy fixed:0.4+survival:0.2/fixed:0.5+survival:0.2:
+  fixture      prop/rd acc/rd tok/step rows/step  step ms   tok/s  vs ref   cut inexact
+  coding          4.93   4.08    24.10     28.60    61.95   389.1  +1.21%     0       0
+  c1              6.48   5.22     6.22      7.48    22.03   282.1  +4.52%     0       0
+  final25k        3.30   2.42    35.37     43.70    59.03   599.3  +1.14%     0       0

@@ -29,6 +29,14 @@ pub(crate) fn init_meminfo() {
     meminfo::config();
 }
 /// `/metrics` block for `DS4_MEMINFO_CACHE` (present when the variable is set).
+/// See `meminfo::note_untracked`.
+pub(crate) fn meminfo_note_untracked(device: i32) {
+    meminfo::note_untracked(device)
+}
+#[cfg(test)]
+pub(crate) fn meminfo_untracked(device: i32) -> u64 {
+    meminfo::untracked(device)
+}
 pub(crate) fn meminfo_stats() -> Option<MeminfoStats> {
     meminfo::reported().then(meminfo::stats)
 }
@@ -837,7 +845,7 @@ fn meminfo_sample(device: i32) -> Option<meminfo::Sample> {
             &mut s.pool_reserved,
         )
     } == 0)
-        .then_some(s)
+        .then(|| meminfo::Sample { untracked: meminfo::untracked(device), ..s })
 }
 
 /// `DS4_MEMINFO_CACHE=2` pre-query (see `DeviceCache::meminfo_prequery`):
