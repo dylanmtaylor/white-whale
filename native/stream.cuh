@@ -11,6 +11,25 @@ static inline cudaStream_t ds_stream() {
     return (d >= 0 && d < 16) ? ds_capture_streams[d] : nullptr;
 }
 
+// `DS4_PROMPT_LANES=2` (native/lanes.cu, docs/prompt-lanes-2026-12-08.md):
+// the prompt lane this thread is issuing (-1: none, 0 = lane A, 1 = lane B).
+// While a lane is entered, ds_capture_streams[d] holds that lane's blocking
+// stream on every device, so ds_stream() is the lane's compute stream.
+extern thread_local int ds_prompt_lane;
+// The stream for a call that used the legacy default stream explicitly
+// (nullptr): the lane's stream while a prompt lane is entered, otherwise the
+// legacy stream exactly as before (so the default path is unchanged).
+static inline cudaStream_t ds_lane_or_legacy() {
+    return ds_prompt_lane >= 0 ? ds_stream() : nullptr;
+}
+// Lane-indexed per-device singletons: index 0 outside the lanes and for
+// lane A (today's instance), 1 for lane B.
+static inline int ds_lane_slot() { return ds_prompt_lane == 1 ? 1 : 0; }
+// 0 when `tag` (a lane-private object's lane, -1 = untagged) may be used by
+// the lane this thread is issuing; an error code (and a counted violation)
+// for a cross-lane alias. Always 0 outside the lanes.
+extern "C" int ds_prompt_lane_check(int tag);
+
 // Streams which may consume transient or slot pointers participate in the
 // lifetime fence when allocator lifetime tracking is enabled.
 #include <mutex>

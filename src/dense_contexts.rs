@@ -29,6 +29,11 @@ pub(crate) enum Role {
     HcSide,
     /// The side context created lazily in a decode step (fallback).
     HcSideLazy,
+    /// `DS4_PROMPT_LANES=2`: the second prompt lane's context (boot). It runs
+    /// the same prompt projections as the legacy context, so it gets the
+    /// legacy workspace size (r78: the workspace size changes cuBLAS's
+    /// algorithm choice, so both lanes must use the same one).
+    PromptLaneB,
 }
 
 impl Role {
@@ -37,6 +42,7 @@ impl Role {
             Role::Legacy => "legacy",
             Role::HcSide => "hc-side",
             Role::HcSideLazy => "hc-side (lazy, serving time)",
+            Role::PromptLaneB => "prompt-lane-b",
         }
     }
 }
@@ -51,7 +57,7 @@ pub(crate) struct Workspace {
 impl Workspace {
     pub(crate) fn bytes(self, role: Role) -> usize {
         match role {
-            Role::Legacy => self.legacy_mib,
+            Role::Legacy | Role::PromptLaneB => self.legacy_mib,
             Role::HcSide | Role::HcSideLazy => self.side_mib,
         }
         .checked_shl(20)
@@ -223,5 +229,8 @@ mod tests {
         assert!(line.contains("role=hc-side") && line.contains("67108864 bytes (64.0 MiB)") && line.contains("default pool"));
         let line = creation_line(0, Role::HcSideLazy, -1, Some(Workspace { legacy_mib: 64, side_mib: 8 }));
         assert!(line.contains("not measured") && line.contains("8 MiB (tracked)") && line.contains("anchors"));
+        // The second prompt lane's context gets the legacy size, not the side size.
+        let line = creation_line(0, Role::PromptLaneB, -1, Some(Workspace { legacy_mib: 64, side_mib: 8 }));
+        assert!(line.contains("role=prompt-lane-b") && line.contains("64 MiB (tracked)"));
     }
 }

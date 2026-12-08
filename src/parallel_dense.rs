@@ -481,6 +481,28 @@ impl ParallelDense {
 }
 
 impl ParallelDense {
+    /// Device bytes of both links' staging buffers on `device` (the
+    /// `DS4_PROMPT_LANES` accounting: each lane owns one link set).
+    pub(super) fn device_bytes(&self, device: i32) -> usize {
+        self.0
+            .iter()
+            .flat_map(|l| {
+                [
+                    &l.home_input,
+                    &l.home_receive,
+                    &l.peer_receive,
+                    &l.peer_result,
+                    &l.home_parts,
+                    &l.peer_input,
+                    &l.peer_parts,
+                    &l.home_wire,
+                    &l.peer_wire,
+                ]
+            })
+            .filter(|s| s.device == device)
+            .map(|s| s.capacity * size_of::<f32>())
+            .sum()
+    }
     /// `DS4_PROMPT_BUFFER_RELEASE=1`: free both links' staging buffers above
     /// `floor` bytes (prompt-sized; decode needs a few MiB). Returns bytes.
     pub(super) fn release_above(&mut self, floor: usize) -> usize {

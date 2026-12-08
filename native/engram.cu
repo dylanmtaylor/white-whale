@@ -70,7 +70,13 @@ extern "C" int ds_engram_unpack(int device, const uint8_t *host, uint8_t *packed
                                 float *out, int rows) {
     auto e = cudaSetDevice(device);
     if (e != cudaSuccess) return e;
-    e = cudaMemcpy(packed, host, size_t(rows) * row_bytes, cudaMemcpyHostToDevice);
+    // `DS4_PROMPT_LANES=2`: inside a lane the records go on the lane's stream
+    // (a legacy-stream copy would be a barrier with the other lane). The
+    // pageable source is staged before cudaMemcpyAsync returns either way.
+    if (ds_prompt_lane >= 0)
+        e = cudaMemcpyAsync(packed, host, size_t(rows) * row_bytes, cudaMemcpyHostToDevice, ds_stream());
+    else
+        e = cudaMemcpy(packed, host, size_t(rows) * row_bytes, cudaMemcpyHostToDevice);
     if (e != cudaSuccess) return e;
     unpack<<<rows, 256, 0, ds_stream()>>>(packed, out);
     return cudaGetLastError();

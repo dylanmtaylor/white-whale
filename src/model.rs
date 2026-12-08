@@ -16,6 +16,12 @@ use tokenizers::Tokenizer;
 pub(crate) mod batch;
 #[path = "prompt_lookup.rs"]
 mod prompt_lookup;
+#[path = "prompt_order.rs"]
+pub(crate) mod prompt_order;
+#[path = "prompt_lanes.rs"]
+pub(crate) mod prompt_lanes;
+#[path = "prompt_lanes_forward.rs"]
+mod prompt_lanes_forward;
 #[path = "residual.rs"]
 pub(crate) mod residual;
 #[path = "spec_width.rs"]
@@ -427,6 +433,9 @@ pub(crate) struct Session {
     next_point: usize,
     reused: usize,
     started: std::time::Instant,
+    /// Admission number (`Model::arrivals`): `DS4_PROMPT_ORDER=arrival` runs
+    /// the prompt chunk of the smallest one first.
+    arrival: u64,
     emitted: usize,
     finished: bool,
     /// Boot warm-up only: verify these tokens as a lookup proposal at the
@@ -436,6 +445,18 @@ pub(crate) struct Session {
     /// verified decode rounds so far.
     trace_id: u64,
     trace_rounds: u64,
+}
+
+/// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChunkPlan {
+    pos: usize,
+    n: usize,
+    last: bool,
+    replay: bool,
+    observe: bool,
+    skip_decoder: bool,
+    interruptible: bool,
 }
 
 #[derive(Default)]
@@ -617,6 +638,15 @@ pub struct Model {
     prompt_release_collect: usize,
     /// Sessions admitted so far (alternates homes under `DS4_HOMES=2`).
     homes_assigned: usize,
+    /// Admissions so far: the next `Session::arrival`.
+    arrivals: u64,
+    /// `DS4_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
+    prompt_order: prompt_order::Scheduler,
+    /// `DS4_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
+    /// else 1 (today's path).
+    prompt_lanes: usize,
+    /// Tests: force one lane (1) or allow two (2) for the next steps.
+    force_lanes: Option<usize>,
 }
 impl Model {
     pub fn open(
@@ -680,8 +710,32 @@ impl Model {
         if let Some(policy) = draft::confidence::policy::configured()? {
             eprintln!("{}", policy.boot_line());
         }
+        // `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED`: parsed once here (a
+        // bad value fails the boot); unset prints and reports nothing.
+        let order = prompt_order::configured()?;
+        if order.reported {
+            prompt_order::stats::enable();
+            eprintln!(
+                "prompt order: {} (head-parallel prompt attention in steps that also decode: {})",
+                order.order.label(),
+                if order.head_parallel_mixed { "on" } else { "off" }
+            );
+        }
+        // `DS4_PROMPT_LANES`: parsed once here (a bad value fails the boot);
+        // `2` with an unaudited setting refuses to boot.
+        let lanes = prompt_lanes::configured()?;
+        if lanes.lanes == 2 {
+            prompt_lanes::check_refusals()?;
+        }
+        if lanes.reported {
+            prompt_lanes::stats::enable(lanes.lanes);
+        }
         let model = Self {
+            prompt_lanes: 1,
+            force_lanes: None,
             homes_assigned: 0,
+            arrivals: 0,
+            prompt_order: prompt_order::Scheduler::new(order.order),
             gpu_fault: None,
             idle_tool_prefill: None,
             idle_tool_limit: idle_tool_limit.min(max_ctx),
@@ -716,6 +770,25 @@ impl Model {
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
         residual::warm_embed_table(&model.rt)?;
+        // `DS4_PROMPT_LANES=2`: the second lane's streams and objects. Any
+        // failure serves with one lane (logged, never a boot failure).
+        let mut model = model;
+        if lanes.lanes == 2 {
+            let opened = match model.rt.open_prompt_lanes() {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    eprintln!("prompt lanes: the second lane could not be created ({error:#})");
+                    None
+                }
+            };
+            if opened.is_some() {
+                model.prompt_lanes = 2;
+            }
+            prompt_lanes::stats::boot(opened);
+            if let Some(line) = prompt_lanes::boot_line(2, opened) {
+                eprintln!("{line}");
+            }
+        }
         #[cfg(feature = "recipe-prefill")]
         let mut model = model;
         #[cfg(feature = "recipe-prefill")]
@@ -1100,6 +1173,10 @@ impl Model {
             next_point,
             reused: pos,
             started: std::time::Instant::now(),
+            arrival: {
+                self.arrivals += 1;
+                self.arrivals - 1
+            },
             emitted: 0,
             finished: limit == 0,
             warm_proposal: Vec::new(),
@@ -1338,9 +1415,42 @@ impl Model {
                 self.release_prompt_buffers();
             }
         }
+        // `DS4_PROMPT_ORDER=arrival[:N]`: the one prefilling session that runs
+        // a chunk this step (`None` = round robin: all of them, unchanged).
+        // The boot warm-up keeps round robin: its concurrent wave relies on
+        // one joint prompt step.
+        let prompt_mask = if self.warming {
+            None
+        } else {
+            let prefilling: Vec<Option<u64>> = sessions
+                .iter()
+                .map(|s| (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(s.arrival))
+                .collect();
+            self.prompt_order.select_lanes(&prefilling, self.lanes_now())
+        };
+        let decoders_active = self.rt.moe_cache.decoders_active();
+        let first_token_watch: Option<Vec<bool>> = (prompt_order::stats::enabled() && !self.warming)
+            .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
+        // `DS4_PROMPT_LANES=2`: this step's prompt chunks run here, paired
+        // where they can be (`prompt_lanes`); the loop below skips them.
+        let mut lanes_ran = vec![false; sessions.len()];
+        if self.lanes_now() == 2 && !self.warming {
+            let prefilling: Vec<Option<u64>> = sessions
+                .iter()
+                .map(|s| (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(s.arrival))
+                .collect();
+            let run = prompt_lanes::run_order(&prefilling, prompt_mask.as_deref());
+            if run.len() >= 2 {
+                if let Some(fault) = self.step_lanes(sessions, &run, decoders_active, &mut results, &mut lanes_ran) {
+                    return fault;
+                }
+            }
+        }
         let mut decoding = Vec::new();
         for (index, session) in sessions.iter_mut().enumerate() {
-            if session.is_suspended() {
+            if lanes_ran[index] {
+                // Ran in `step_lanes` (its result is set).
+            } else if session.is_suspended() {
                 results[index] = Some(Err(anyhow::anyhow!(
                     "suspended request must resume before execution"
                 )));
@@ -1349,7 +1459,16 @@ impl Model {
                     finished: true,
                     ..Step::default()
                 }));
+            } else if session.is_prefill()
+                && prompt_mask.as_ref().is_some_and(|mask| !mask[index])
+            {
+                // Waits for the earlier arrival's prompt: no work, no tokens.
+                prompt_order::stats::deferred();
+                results[index] = Some(Ok(Step::default()));
             } else if session.is_prefill() {
+                if !self.warming {
+                    prompt_order::stats::chunk(decoders_active);
+                }
                 results[index] = Some(self.prefill_step(session, false));
                 if self.gpu_fault.is_some() {
                     let fault = self.gpu_fault.as_deref().unwrap_or_default();
@@ -1502,7 +1621,96 @@ impl Model {
         if concurrent_sessions > 0 {
             step_timing::step(concurrent_sessions, base_rows, draft_tokens);
         }
+        // Server-side first-token time: admission to the end of the step that
+        // returns the token (the API streams it right after this returns).
+        if let Some(was_prefill) = first_token_watch {
+            for ((session, was), result) in sessions.iter().zip(was_prefill).zip(&results) {
+                if was && !session.is_prefill() && matches!(result, Some(Ok(_))) {
+                    prompt_order::stats::first_token(session.started.elapsed());
+                }
+            }
+        }
         results.into_iter().map(Option::unwrap).collect()
+    }
+
+    /// Lanes for this step: 2 only when lane B was created at boot (tests may
+    /// force one lane).
+    fn lanes_now(&self) -> usize {
+        match self.force_lanes {
+            Some(n) => n.min(self.prompt_lanes),
+            None => self.prompt_lanes,
+        }
+    }
+
+    /// `DS4_PROMPT_LANES=2`: the step's prompt chunks (`run`, in issue order):
+    /// prepare each (prefix stores as `prefill_step` does them), pair the
+    /// pairable ones (`prompt_lanes::group`), run pairs as two lanes and the
+    /// rest alone. Sets `results` and `ran` for every slot of `run`. Returns
+    /// the step's results early on a GPU fault, as the main loop does.
+    fn step_lanes(
+        &mut self,
+        sessions: &mut [&mut Session],
+        run: &[usize],
+        decoders_active: bool,
+        results: &mut [Option<Result<Step>>],
+        ran: &mut [bool],
+    ) -> Option<Vec<Result<Step>>> {
+        let fault = |model: &Self, n: usize| -> Option<Vec<Result<Step>>> {
+            let fault = model.gpu_fault.as_deref()?;
+            let message = format!("CUDA runtime is unavailable after a cache snapshot/restore failure: {fault}");
+            Some((0..n).map(|_| Err(anyhow::anyhow!(message.clone()))).collect())
+        };
+        let mut plans: Vec<Option<ChunkPlan>> = vec![None; sessions.len()];
+        let mut live = Vec::with_capacity(run.len());
+        for &i in run {
+            ran[i] = true;
+            prompt_order::stats::chunk(decoders_active);
+            match self.prefill_prepare(sessions[i], false) {
+                Ok(plan) => {
+                    plans[i] = Some(plan);
+                    live.push(i);
+                }
+                Err(error) => results[i] = Some(Err(error)),
+            }
+            if let Some(out) = fault(self, sessions.len()) {
+                return Some(out);
+            }
+        }
+        let pairable: Vec<bool> = (0..sessions.len())
+            .map(|i| plans[i].as_ref().is_some_and(|p| self.chunk_pairable(sessions[i], p)))
+            .collect();
+        for group in prompt_lanes::group(&live, |i| pairable[i]) {
+            let singles: Vec<usize> = match group {
+                prompt_lanes::Group::Single(i) => vec![i],
+                prompt_lanes::Group::Pair(a, b) => {
+                    let (plan_a, plan_b) = (plans[a].unwrap(), plans[b].unwrap());
+                    let (sa, sb) = if a < b {
+                        let (left, right) = sessions.split_at_mut(b);
+                        (&mut *left[a], &mut *right[0])
+                    } else {
+                        let (left, right) = sessions.split_at_mut(a);
+                        (&mut *right[0], &mut *left[b])
+                    };
+                    match self.prefill_pair(sa, &plan_a, sb, &plan_b) {
+                        Some([ra, rb]) => {
+                            results[a] = Some(ra);
+                            results[b] = Some(rb);
+                            Vec::new()
+                        }
+                        None => vec![a, b],
+                    }
+                }
+            };
+            for i in singles {
+                prompt_lanes::stats::fallback_one();
+                let plan = plans[i].unwrap();
+                results[i] = Some(self.prefill_run(sessions[i], plan));
+            }
+            if let Some(out) = fault(self, sessions.len()) {
+                return Some(out);
+            }
+        }
+        None
     }
 
     fn store_prefill(&mut self, session: &Session, ram_only: bool) -> Result<()> {
@@ -1537,16 +1745,20 @@ impl Model {
         Ok(())
     }
 
-    fn prefill_step(&mut self, session: &mut Session, interruptible: bool) -> Result<Step> {
+    /// `prefill_step` up to its forward: the prefix store due at this chunk's
+    /// start, then the chunk's shape and replay decisions. Shared with the
+    /// two-lane path (`DS4_PROMPT_LANES=2`), which prepares both chunks of a
+    /// pair before issuing either.
+    fn prefill_prepare(&mut self, session: &mut Session, interruptible: bool) -> Result<ChunkPlan> {
         self.rt.set_home(session.home);
         let pos = session.pos;
-        let prompt = &session.ids[..session.prompt_len];
         if session.points.get(session.next_point) == Some(&pos) {
             self.rt.debug_sync("before prefix store")?;
             self.store_prefill(session, interruptible)?;
             self.rt.debug_sync(&format!("prefix store at {pos}"))?;
             session.next_point += 1;
         }
+        let prompt = &session.ids[..session.prompt_len];
         let horizon = session
             .points
             .get(session.next_point)
@@ -1572,18 +1784,6 @@ impl Model {
         let observe = session.draft.is_some()
             && !skip_replay
             && (interruptible || pos + n > horizon.saturating_sub(128));
-        self.rt.moe_cache.set_prompt_remaining(prompt.len() - pos);
-        if n >= 4096 {
-            self.prompt_dirty = true;
-        }
-        self.prompt_buffers_dirty = true;
-        self.rt
-            .moe_cache
-            .set_prompt_full_path(prompt.len() - session.reused);
-        crate::runtime::phase::reset();
-        crate::runtime::phase::mark_chunk_start();
-        let chunk_timer = crate::runtime::phase::start();
-        self.rt.target_prefill = true;
         let skip_decoder = skip_replay
             || (!replay
                 && self.prune_prefill_decoder
@@ -1592,25 +1792,34 @@ impl Model {
                 && !last
                 && !session.cache.decoder_restore_pending()
                 && crate::attention::can_defer_decoder(pos + n, horizon, self.chunk));
-        let target = self.forward_prefill(
-            ForwardItem {
-                home: session.home,
-                cache: &mut session.cache,
-                ids: prompt,
-                pos,
-                rows: n,
-                logit_rows: usize::from(last),
-                capture_features: observe,
-            },
+        Ok(ChunkPlan {
+            pos,
+            n,
+            last,
+            replay,
+            observe,
             skip_decoder,
-        );
-        self.rt.target_prefill = false;
-        session.cache.replay_fresh_window = false;
-        crate::runtime::phase::report(
-            chunk_timer,
-            &format!("pos={pos} rows={n} skip_decoder={skip_decoder}"),
-        );
-        crate::runtime::phase::mark_chunk_end();
+            interruptible,
+        })
+    }
+
+    /// The expert cache's view of the coming chunk and the release flags
+    /// (`prefill_step` right before its forward).
+    fn prefill_apply(&mut self, session: &Session, plan: &ChunkPlan) {
+        self.rt.moe_cache.set_prompt_remaining(session.prompt_len - plan.pos);
+        if plan.n >= 4096 {
+            self.prompt_dirty = true;
+        }
+        self.prompt_buffers_dirty = true;
+        self.rt
+            .moe_cache
+            .set_prompt_full_path(session.prompt_len - session.reused);
+    }
+
+    /// `prefill_step` after its forward: the DSpark observe rows, the position
+    /// and, for a prompt's last chunk, the first token.
+    fn prefill_finish(&mut self, session: &mut Session, plan: &ChunkPlan, target: Result<Target>) -> Result<Step> {
+        let ChunkPlan { pos, n, last, replay, observe, skip_decoder, .. } = *plan;
         let target = target?;
         self.rt.debug_sync(&format!(
             "prefill chunk pos {pos} rows {n} skip_decoder {skip_decoder}"
@@ -1636,6 +1845,42 @@ impl Model {
             session.started.elapsed().as_secs_f64()
         );
         Ok(session.emit(Vec::new(), token))
+    }
+
+    fn prefill_step(&mut self, session: &mut Session, interruptible: bool) -> Result<Step> {
+        let plan = self.prefill_prepare(session, interruptible)?;
+        self.prefill_run(session, plan)
+    }
+
+    /// `prefill_step` after `prefill_prepare`: one chunk alone.
+    fn prefill_run(&mut self, session: &mut Session, plan: ChunkPlan) -> Result<Step> {
+        self.prefill_apply(session, &plan);
+        crate::runtime::phase::reset();
+        crate::runtime::phase::mark_chunk_start();
+        let chunk_timer = crate::runtime::phase::start();
+        self.rt.target_prefill = true;
+        let ChunkPlan { pos, n, last, observe, skip_decoder, .. } = plan;
+        let prompt = &session.ids[..session.prompt_len];
+        let target = self.forward_prefill(
+            ForwardItem {
+                home: session.home,
+                cache: &mut session.cache,
+                ids: prompt,
+                pos,
+                rows: n,
+                logit_rows: usize::from(last),
+                capture_features: observe,
+            },
+            skip_decoder,
+        );
+        self.rt.target_prefill = false;
+        session.cache.replay_fresh_window = false;
+        crate::runtime::phase::report(
+            chunk_timer,
+            &format!("pos={pos} rows={n} skip_decoder={skip_decoder}"),
+        );
+        crate::runtime::phase::mark_chunk_end();
+        self.prefill_finish(session, &plan, target)
     }
 
     fn learned_proposals(
@@ -2299,6 +2544,7 @@ mod tests {
                 next_point: 0,
                 reused: 0,
                 started: std::time::Instant::now(),
+                arrival: 0,
                 emitted: 0,
                 finished: false,
                 warm_proposal: vec![],

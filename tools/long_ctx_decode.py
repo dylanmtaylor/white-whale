@@ -58,7 +58,7 @@ def run(base, key, prompt, max_tokens):
                 finish = choice.get("finish_reason") or finish
     if "completion_tokens" not in usage or "prompt_tokens" not in usage:
         raise ValueError("stream ended without token usage")
-    return dict(start=start, first=first, last=last, prompt_tokens=usage["prompt_tokens"],
+    return dict(start=start, first=first, last=last, end=time.perf_counter(), prompt_tokens=usage["prompt_tokens"],
                 completion_tokens=usage["completion_tokens"], finish_reason=finish, done=done,
                 content_sha256=content.hexdigest(), reasoning_sha256=reasoning.hexdigest())
 
@@ -87,7 +87,11 @@ def main():
     contexts = [context(args.seed + i, args.words) for i in range(args.clients)]
     t = time.perf_counter()
     primed = wave(args.base, key, [c + "Reply with OK." for c in contexts], 1)
+    # Per-client first-token times: round robin finishes the six prompts
+    # together, DS4_PROMPT_ORDER=arrival one after another.
     print(json.dumps(dict(kind="prime", seconds=time.perf_counter() - t,
+                          ttft_s=[None if r["first"] is None else round(r["first"] - r["start"], 2) for r in primed],
+                          end_s=[round(r["end"] - t, 2) for r in primed],
                           outputs=outputs(primed),
                           prompt_tokens=[r["prompt_tokens"] for r in primed])), flush=True)
     topics = ["compilers", "operating systems", "databases", "networks", "graphics", "type systems", "garbage collection"]

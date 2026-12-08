@@ -1,5 +1,6 @@
 // Framework-independent adapter for FlashInfer's two DSV4 BF16 launchers.
 #include <cuda_runtime.h>
+#include "stream.cuh"
 #include <mutex>
 #include <cstdio>
 static void check_cuda(cudaError_t status, const char *call, int line) {
@@ -23,6 +24,8 @@ extern "C" size_t ds4_flash_lse_floats(int rows, int heads) {
     return rows > 0 ? size_t(rows - 1) * lse_stride(heads) + size_t(heads) : 0;
 }
 
+// The launch stream: the legacy stream as before, or the issuing prompt
+// lane's stream (`DS4_PROMPT_LANES=2`, native/lanes.cu).
 template <int NUM_HEADS>
 static void launch_heads(const __nv_bfloat16 *q, const uint8_t *swa, const int *swa_ids, const int *swa_len,
         const uint8_t *compressed, const int *extra_ids, const int *extra_len, int extra_width, int rows,
@@ -33,10 +36,10 @@ static void launch_heads(const __nv_bfloat16 *q, const uint8_t *swa, const int *
     if (extra_width) {
         launch_prefill_mg_dual<ModelType::DSV4, ComputeMode::BF16, NUM_HEADS, 64, 64>(
             q, swa, swa_ids, compressed, extra_ids, sink, out, lse, scale,
-            rows, 128, extra_width, stride, stride, lse_stride(NUM_HEADS), swa_len, extra_len, nullptr);
+            rows, 128, extra_width, stride, stride, lse_stride(NUM_HEADS), swa_len, extra_len, ds_lane_or_legacy());
     } else {
         launch_prefill_mg<ModelType::DSV4, ComputeMode::BF16, NUM_HEADS, 64>(
-            q, swa, swa_ids, sink, out, lse, scale, rows, 128, stride, lse_stride(NUM_HEADS), swa_len, nullptr);
+            q, swa, swa_ids, sink, out, lse, scale, rows, 128, stride, lse_stride(NUM_HEADS), swa_len, ds_lane_or_legacy());
     }
 }
 

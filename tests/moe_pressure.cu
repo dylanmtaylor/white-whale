@@ -120,6 +120,9 @@ std::vector<int> *mirror_copy_clocks = nullptr;
 // Every peer copy: (device it was issued from, stream, that stream's clock).
 struct CopyIssue { int device; cudaStream_t stream; int clock; };
 std::vector<CopyIssue> *copy_log = nullptr;
+// Every peer copy's byte range while logging (prefill copy hide case).
+struct PeerRange { void *dst; const void *src; size_t bytes; int dst_dev, src_dev; };
+std::vector<PeerRange> *range_log = nullptr;
 // Every kernel launch, event record and event wait while logging (hop fusion
 // case): (device, stream, that stream's clock before the operation).
 std::vector<CopyIssue> *launch_log = nullptr, *record_log = nullptr, *wait_log = nullptr;
@@ -129,6 +132,8 @@ struct MemcpyIssue { int device; cudaStream_t stream; int clock; cudaMemcpyKind 
 std::vector<MemcpyIssue> *memcpy_log = nullptr;
 // Every launch's grid while logging (expert grid fit case).
 std::vector<dim3> *grid_log = nullptr;
+// Every stream creation's flags while logging (prompt lanes case).
+std::vector<unsigned> *stream_flags_log = nullptr;
 // While logging, each copy takes one clock tick on its stream (so an event
 // recorded before a copy is distinguishable from one recorded after it), and
 // the copy whose 1-based log position equals `fail_logged_copy` fails.
@@ -228,7 +233,10 @@ cudaError_t __wrap_cudaEventDestroy(cudaEvent_t e) {
     mock::event_work.erase(e);
     return mock::release(e, false);
 }
-cudaError_t __wrap_cudaStreamCreateWithFlags(cudaStream_t *s, unsigned) { return mock::alloc((void **)s, 1); }
+cudaError_t __wrap_cudaStreamCreateWithFlags(cudaStream_t *s, unsigned flags) {
+    if (mock::stream_flags_log) mock::stream_flags_log->push_back(flags);
+    return mock::alloc((void **)s, 1);
+}
 cudaError_t __wrap_cudaStreamDestroy(cudaStream_t s) { return mock::release(s); }
 cudaError_t __wrap_cudaEventQuery(cudaEvent_t e) {
     if (mock::owners.at(e) == mock::pending_event_on) return cudaErrorNotReady;
@@ -275,8 +283,10 @@ cudaError_t __wrap_cudaStreamSynchronize(cudaStream_t stream) {
     }
     return cudaSuccess;
 }
-cudaError_t __wrap_cudaMemcpyPeerAsync(void *dst, int, const void *, int src_dev, size_t, cudaStream_t stream) {
+cudaError_t __wrap_cudaMemcpyPeerAsync(void *dst, int dst_dev, const void *src, int src_dev, size_t bytes,
+                                       cudaStream_t stream) {
     ++mock::transfers;
+    if (mock::range_log) mock::range_log->push_back({dst, src, bytes, dst_dev, src_dev});
     if (mock::copy_log) {
         mock::copy_log->push_back({mock::device, stream, mock::clock(stream)++});
         if (int(mock::copy_log->size()) == mock::fail_logged_copy) return cudaErrorInvalidValue;
@@ -710,6 +720,271 @@ static void early_staging_ordering() {
     ds_moe_peer_free(link);
     device = owner;
 }
+
+// DS4_PREFILL_COPY_HIDE=1 (docs/prefill-copy-hiding-2026-12-08.md): stream /
+// event ordering of the three moved prompt copies, with negative controls
+// (`ds_copy_hide_test_fault`) that the same checks must catch.
+extern "C" int ds_moe_peer_stage_sliced(PeerEvents *, const void *, size_t, size_t, int);
+extern "C" void ds_copy_hide_test_fault(int);
+extern "C" void ds_copy_hide_counters(unsigned long long *);
+extern "C" int ds_copy_peer_f32_hidden(int, float *, int, const float *, size_t, size_t, int);
+extern "C" int ds_scratch_snapshot(int, void **);
+
+// Producers (f32_to_half, router, read-back D2H) are queued on the owner's
+// legacy stream; the slices must follow all of them and the peer's earlier
+// readers, run in row order on one non-legacy stream without holding the
+// owner, tile the source and the early buffer exactly, and release the peer
+// only after the last slice.
+static void copy_hide_x_staging() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1;
+    const size_t rows = 12, row_bytes = 64, bytes = rows * row_bytes;
+    std::vector<unsigned char> x(bytes);
+    PeerEvents *link = nullptr;
+    device = owner;
+    size_t needed = 0;
+    assert(ds_moe_peer_begin(&link, owner, peer) == 0);
+    assert(ds_moe_peer_prepare(link, 1, nullptr, bytes, 0, &needed) == 0);
+    assert(ds_moe_peer_prepare(link, 2, x.data(), bytes, rows, &needed) == 0);
+    std::vector<CopyIssue> log;
+    std::vector<PeerRange> ranges;
+    std::vector<MemcpyIssue> reads;
+    copy_log = &log;
+    range_log = &ranges;
+    unsigned long long before[8], after[8];
+    ds_copy_hide_counters(before);
+    cudaStream_t stage = nullptr;
+    void *early = nullptr;
+    // Each round's owner clock is far beyond everything the stage stream saw
+    // before, so "after the read-back" is not satisfied by its own history.
+    int round = 0;
+    for (int slices : {4, 1, 64}) {
+        log.clear();
+        ranges.clear();
+        clocks[owner] = 1000 * ++round;
+        clocks[peer] = 25;
+        // The router read-back, queued on the owner's legacy stream first.
+        memcpy_log = &reads;
+        assert(__wrap_cudaMemcpyAsync(nullptr, nullptr, 590, cudaMemcpyDeviceToHost, nullptr) == cudaSuccess);
+        memcpy_log = nullptr;
+        const int read_back_done = clocks[owner];
+        assert(read_back_done == 1000 * round + 1);
+        assert(ds_moe_peer_stage_sliced(link, x.data(), bytes, rows, slices) == 0);
+        assert(device == owner);
+        const size_t n = std::min<size_t>(std::max(slices, 1), std::min<size_t>(16, rows));
+        assert(log.size() == n && ranges.size() == n);
+        for (size_t i = 0; i < n; ++i) {
+            assert(log[i].device == peer && log[i].stream != nullptr);
+            if (!stage) stage = log[i].stream;
+            assert(log[i].stream == stage);                       // the link's stage stream
+            assert(log[i].clock >= read_back_done);               // after the read-back ...
+            assert(log[i].clock >= 25);                           // ... and the peer's readers
+            if (i) assert(log[i].clock > log[i - 1].clock);       // row order
+            const size_t begin = rows * i / n, end = rows * (i + 1) / n;
+            if (!early) early = ranges[0].dst;
+            assert(ranges[i].dst == static_cast<char *>(early) + begin * row_bytes);
+            assert(ranges[i].src == x.data() + begin * row_bytes);
+            assert(ranges[i].bytes == (end - begin) * row_bytes);
+            assert(ranges[i].dst_dev == peer && ranges[i].src_dev == owner);
+        }
+        assert(clocks[owner] == read_back_done);                  // the owner is not held
+        assert(clocks[peer] > log.back().clock);                  // the peer waits for the last slice
+        // The consumer hands out the early copy: no further copy.
+        void *px = nullptr;
+        float *out = nullptr;
+        log.clear();
+        assert(ds_moe_peer_stage_bytes(link, x.data(), bytes, rows, &px, &out) == 0);
+        assert(log.empty() && px == early);
+    }
+    ds_copy_hide_counters(after);
+    assert(after[0] - before[0] == 3 && after[1] - before[1] == 4 + 1 + 12);
+    // Negative control 1: the peer released after the first slice. The check
+    // above (peer clock beyond the last slice) must fail.
+    log.clear();
+    clocks[owner] = 5000;
+    clocks[peer] = 25;
+    ds_copy_hide_test_fault(1);
+    assert(ds_moe_peer_stage_sliced(link, x.data(), bytes, rows, 4) == 0);
+    ds_copy_hide_test_fault(0);
+    assert(log.size() == 4 && clocks[peer] <= log.back().clock);
+    // Negative control 2: no source wait. The copies no longer follow the
+    // owner's producers (the check "after the read-back" must fail).
+    log.clear();
+    clocks[owner] = 9000;
+    clocks[peer] = 25;
+    ds_copy_hide_test_fault(2);
+    assert(ds_moe_peer_stage_sliced(link, x.data(), bytes, rows, 4) == 0);
+    ds_copy_hide_test_fault(0);
+    assert(log.size() == 4 && log[0].clock < 9000);
+    // Capacity is checked before anything is issued.
+    log.clear();
+    assert(ds_moe_peer_stage_sliced(link, x.data(), bytes + row_bytes, rows + 1, 4) == cudaErrorInvalidValue);
+    assert(log.empty() && device == owner);
+    // A failed slice drains the stage stream before returning.
+    const int drained = drains;
+    fail_logged_copy = 3;
+    assert(ds_moe_peer_stage_sliced(link, x.data(), bytes, rows, 4) == cudaErrorInvalidValue);
+    fail_logged_copy = -1;
+    assert(log.size() == 3 && drains == drained + 1 && device == owner);
+    copy_log = nullptr;
+    range_log = nullptr;
+    assert(ds_moe_peer_end(link) == 0);
+    ds_moe_peer_free(link);
+    device = owner;
+}
+
+// The layer-20 hand-off: with stream tracking, slices on a registered
+// destination stream after both legacy streams, the destination waits for the
+// last slice, no host wait, and the all-stream fence a dropped source's reuse
+// waits for (`ds_scratch_snapshot`) sees the copy. Without tracking: declined
+// (1), nothing issued. Negative control: a copy on an unregistered stream is
+// not seen by the same fence.
+static void copy_hide_handoff() {
+    using namespace mock;
+    constexpr int src_dev = 0, dst_dev = 1;
+    const size_t n = 64 * 24;
+    std::vector<float> src(n), dst(n);
+    std::vector<CopyIssue> log;
+    std::vector<PeerRange> ranges;
+    copy_log = &log;
+    range_log = &ranges;
+    const int drained = drains;
+    // Round 1 the source binds (layer 19's expand), round 2 the destination's
+    // earlier users bind.
+    for (auto [src_at, dst_at] : {std::pair{30, 12}, std::pair{100, 400}}) {
+        log.clear();
+        ranges.clear();
+        device = dst_dev;
+        clocks[src_dev] = src_at;
+        clocks[dst_dev] = dst_at;
+        const int status = ds_copy_peer_f32_hidden(dst_dev, dst.data(), src_dev, src.data(), n, n / 64, 8);
+        if (!ds_track_streams()) {
+            assert(status == 1 && log.empty() && drains == drained);
+            continue;
+        }
+        assert(status == 0 && device == dst_dev && drains == drained);   // no host wait
+        assert(log.size() == 8 && ranges.size() == 8);
+        for (size_t i = 0; i < 8; ++i) {
+            assert(log[i].device == dst_dev && log[i].stream && log[i].stream == log[0].stream);
+            assert(log[i].clock >= src_at && log[i].clock >= dst_at);
+            if (i) assert(log[i].clock > log[i - 1].clock);
+            const size_t begin = 24 * i / 8 * 64, end = 24 * (i + 1) / 8 * 64;
+            assert(ranges[i].dst == dst.data() + begin && ranges[i].src == src.data() + begin);
+            assert(ranges[i].bytes == (end - begin) * sizeof(float));
+            assert(ranges[i].dst_dev == dst_dev && ranges[i].src_dev == src_dev);
+        }
+        assert(clocks[src_dev] == src_at);             // the source device is not held
+        assert(clocks[dst_dev] > log.back().clock);    // layer 20 waits for the last slice
+    }
+    if (!ds_track_streams()) {
+        copy_log = nullptr;
+        range_log = nullptr;
+        device = 0;
+        return;
+    }
+    // The source is dropped now: its reuse fence must cover the copy.
+    const int last = log.back().clock;
+    void *fence = nullptr;
+    device = src_dev;
+    assert(ds_scratch_snapshot(src_dev, &fence) == 0 && fence);
+    assert(ready.at(fence) > last);
+    // Negative control: the same fence misses a copy on an unregistered stream.
+    cudaStream_t loose = nullptr;
+    assert(__wrap_cudaStreamCreateWithFlags(&loose, cudaStreamNonBlocking) == cudaSuccess);
+    ready[loose] = 5000;
+    log.clear();
+    assert(__wrap_cudaMemcpyPeerAsync(dst.data(), dst_dev, src.data(), src_dev, 64, loose) == cudaSuccess);
+    void *fence2 = nullptr;
+    assert(ds_scratch_snapshot(src_dev, &fence2) == 0 && fence2);
+    assert(ready.at(fence2) <= log.back().clock);
+    __wrap_cudaStreamDestroy(loose);
+    copy_log = nullptr;
+    range_log = nullptr;
+    device = 0;
+}
+
+#ifdef TEST_FLASH_MIRROR
+extern "C" int ds4_attn_flash_mirror_hidden(int, void *, int, void *, int, int, int, const int *, int *, int, int,
+                                            unsigned char *, int, int);
+extern "C" int ds4_attn_flash_peer_join(int, void *);
+// The hidden head-parallel mirror: copies on the owner's (registered) copy
+// stream after the owner's producers and the peer's earlier readers; the
+// owner's legacy stream is not held until the join; the peer waits for the
+// last copy; `copy_picks` 0 skips only the picks. Negative control: the peer
+// released before the picks copy.
+static void copy_hide_mirror() {
+    using namespace mock;
+    constexpr int owner = 0, peer = 1, rows = 1, width = 1, heads = 32;
+    auto *source = ds4_attn_buffer_new();
+    auto *destination = ds4_attn_buffer_new();
+    assert(source && destination);
+    int oom = 0, source_pick = 7, peer_pick = 0;
+    auto bytes = ds4_attn_flash_bytes_heads(0, rows, rows, width, heads);
+    assert(ds4_attn_prepare_buffer(owner, source, bytes, 0, &oom) == 0);
+    assert(ds4_attn_prepare_buffer(peer, destination, bytes, 0, &oom) == 0);
+    std::vector<unsigned char> store(ds4_attn_flash_page_bytes(rows));
+    std::vector<CopyIssue> log;
+    std::vector<PeerRange> ranges;
+    copy_log = &log;
+    range_log = &ranges;
+    unsigned long long before[8], after[8];
+    ds_copy_hide_counters(before);
+    int round = 0;
+    auto mirror = [&](unsigned char *page_store, int copy_picks) {
+        log.clear();
+        ranges.clear();
+        return ds4_attn_flash_mirror_hidden(owner, source, peer, destination, 0, rows, rows, &source_pick,
+                                            &peer_pick, width, heads, page_store, 0, copy_picks);
+    };
+    for (auto [page_store, copy_picks, copies] : {std::tuple{(unsigned char *)nullptr, 1, 2},
+                                                  std::tuple{store.data(), 1, 3},
+                                                  std::tuple{store.data(), 0, 2},
+                                                  std::tuple{(unsigned char *)nullptr, 0, 1}}) {
+        // Alternate which legacy stream is ahead, beyond the copy stream's
+        // own history: the copies must follow both.
+        const int owner_at = 1000 * (++round), peer_at = owner_at + ((round & 1) ? 300 : -300);
+        clocks[owner] = owner_at;
+        clocks[peer] = peer_at;
+        assert(mirror(page_store, copy_picks) == 0 && device == owner);
+        assert(int(log.size()) == copies);
+        for (size_t i = 0; i < log.size(); ++i) {
+            assert(log[i].device == owner && log[i].stream && log[i].stream == log[0].stream);
+            assert(log[i].clock >= owner_at && log[i].clock >= peer_at);
+            if (i) assert(log[i].clock > log[i - 1].clock);
+            assert(ranges[i].dst_dev == peer && ranges[i].src_dev == owner);
+        }
+        const bool picks_sent = ranges.back().src == &source_pick;
+        assert(picks_sent == (copy_picks == 1));
+        if (picks_sent) assert(ranges.back().dst == &peer_pick && ranges.back().bytes == sizeof(int));
+        assert(clocks[owner] == owner_at);          // the owner's heads are not held
+        assert(clocks[peer] > log.back().clock);    // the peer's heads wait for every copy
+        assert(ds4_attn_flash_peer_join(owner, source) == 0);
+        assert(clocks[owner] > log.back().clock);   // later owner writers follow the mirror
+    }
+    ds_copy_hide_counters(after);
+    assert(after[2] - before[2] == 4 && after[3] - before[3] == 2 && after[4] - before[4] == 2);
+    // Negative control: released before the picks copy.
+    clocks[owner] = 40;
+    clocks[peer] = 52;
+    ds_copy_hide_test_fault(3);
+    assert(mirror(nullptr, 1) == 0);
+    ds_copy_hide_test_fault(0);
+    assert(log.size() == 2 && ranges.back().src == &source_pick && clocks[peer] <= log.back().clock);
+    // A peer scratch growth drains the copy stream first.
+    const int drained = drains;
+    clocks[owner] = 40;
+    clocks[peer] = 52;
+    log.clear();
+    assert(ds4_attn_flash_mirror_hidden(owner, source, peer, destination, 0, 4 * rows, rows, &source_pick,
+                                        &peer_pick, 0, heads, nullptr, 0, 1) != cudaErrorInvalidDevice);
+    assert(drains >= drained + 1);
+    copy_log = nullptr;
+    range_log = nullptr;
+    ds4_attn_buffer_free(peer, destination);
+    ds4_attn_buffer_free(owner, source);
+    device = owner;
+}
+#endif
 
 // cuBLAS mock for the dense-context case: handles are tokens, every call on
 // them is logged as a string ("create", "stream", "workspace:<bytes>", "gemm",
@@ -1659,7 +1934,218 @@ static void expert_epilogue() {
     std::printf("expert epilogue: pass 5 -> 3 launches, drafter group 6 -> 3, gathered finish 2 -> 1\n");
 }
 
+// DS4_PROMPT_LANES=2 (docs/prompt-lanes-2026-12-08.md, native/lanes.cu): the
+// lane stream protocol. Each lane has one blocking, registered stream per
+// device; entering a lane installs them as this thread's streams on both
+// devices; two lanes' launches interleave with no cross-lane wait; the only
+// cross-lane orderings are the publish fence (a shared fill) and the fenced
+// slot free; lane-private objects used by the other lane are refused
+// (negative controls); join and drain cover both lanes.
+extern "C" int ds_prompt_lanes_prepare(const int *, int);
+extern "C" int ds_prompt_lane_enter(int);
+extern "C" void ds_prompt_lane_exit();
+extern "C" int ds_prompt_lane_current();
+extern "C" int ds_prompt_lanes_join();
+extern "C" int ds_prompt_lanes_drain();
+extern "C" int ds_prompt_lanes_publish(int);
+extern "C" void ds_prompt_lanes_counters(unsigned long long *);
+extern "C" void *ds_prompt_lanes_test_stream(int, int);
+extern "C" void *ds_prompt_lanes_test_legacy_or_lane();
+extern "C" int ds_prompt_lanes_test_slot();
+extern "C" int ds_f32_to_half(const float *, void *, size_t);
+extern "C" void ds_moe_peer_tag(PeerEvents *, int);
+extern "C" void ds_cold_stream_tag(ColdStream *, int);
+extern "C" int ds_cold_ring_init(ColdStream *, int);
+extern "C" int ds_cold_stage(ColdStream *, const void *const *, int, void **);
+extern "C" void ds_slot_free(int, void *);
+static void prompt_lanes_protocol() {
+    using namespace mock;
+    const int devices[2] = {0, 1};
+    unsigned long long c0[8], c1[8];
+    if (!ds_track_streams()) {
+        // Lanes need stream tracking (every fence covers registered streams only).
+        assert(ds_prompt_lanes_prepare(devices, 2) == cudaErrorNotSupported);
+        assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue && ds_prompt_lane_current() == -1);
+        assert(ds_capture_streams[0] == nullptr && ds_capture_streams[1] == nullptr);
+        std::fprintf(stderr, "prompt lanes: refused without stream tracking ok\n");
+        return;
+    }
+    std::vector<unsigned> flags;
+    stream_flags_log = &flags;
+    device = 0;
+    assert(ds_prompt_lanes_prepare(devices, 2) == 0 && device == 0);
+    stream_flags_log = nullptr;
+    // Four streams (2 lanes x 2 devices), all blocking: a missed legacy-stream
+    // call is then a barrier with both lanes, never a race.
+    assert(flags.size() == 4);
+    for (unsigned f : flags) assert(f == cudaStreamDefault);
+    cudaStream_t lane[2][2];
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) {
+            lane[l][d] = static_cast<cudaStream_t>(ds_prompt_lanes_test_stream(l, d));
+            assert(lane[l][d]);
+            ready[lane[l][d]] = 20; // past the harness's launch floor
+        }
+    assert(lane[0][0] != lane[1][0] && lane[0][1] != lane[1][1] && lane[0][0] != lane[0][1]);
+    assert(ds_prompt_lanes_prepare(devices, 2) == 0); // idempotent
+    // Enter / exit: both devices' streams, the legacy-or-lane stream, the slot.
+    assert(ds_prompt_lanes_test_legacy_or_lane() == nullptr && ds_prompt_lanes_test_slot() == 0);
+    assert(ds_prompt_lane_enter(1) == 0 && ds_prompt_lane_current() == 1);
+    assert(ds_capture_streams[0] == lane[1][0] && ds_capture_streams[1] == lane[1][1]);
+    device = 1;
+    assert(ds_prompt_lanes_test_legacy_or_lane() == lane[1][1] && ds_prompt_lanes_test_slot() == 1);
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue); // nested: leave first
+    ds_prompt_lanes_counters(c1);
+    assert(c1[7] == c0[7] + 1 && ds_capture_streams[0] == lane[1][0]);
+    ds_prompt_lane_exit();
+    assert(ds_prompt_lane_current() == -1 && ds_capture_streams[0] == nullptr && ds_capture_streams[1] == nullptr);
+    assert(ds_prompt_lanes_test_legacy_or_lane() == nullptr && ds_prompt_lanes_test_slot() == 0);
+    ds_prompt_lane_exit(); // no-op outside
+    // A decode-graph capture (or HC side) stream is never replaced.
+    auto capture = reinterpret_cast<cudaStream_t>(uintptr_t(0x4321));
+    ds_capture_streams[1] = capture;
+    assert(ds_prompt_lane_enter(0) == cudaErrorInvalidValue && ds_capture_streams[1] == capture);
+    assert(ds_capture_streams[0] == nullptr && ds_prompt_lane_current() == -1);
+    ds_capture_streams[1] = nullptr;
+
+    // Interleaved issue (A, B, A, B on both devices): every launch lands on
+    // its lane's stream of its device; nothing waits across lanes.
+    float src[8] = {}; uint16_t dst[8] = {};
+    std::vector<CopyIssue> launches_seen, records, waits;
+    launch_log = &launches_seen; record_log = &records; wait_log = &waits;
+    for (int round = 0; round < 2; ++round)
+        for (int l = 0; l < 2; ++l) {
+            assert(ds_prompt_lane_enter(l) == 0);
+            for (int d = 0; d < 2; ++d) {
+                device = d;
+                assert(ds_f32_to_half(src, dst, 8) == 0);
+                assert(launching == lane[l][d]);
+            }
+            ds_prompt_lane_exit();
+        }
+    assert(launches_seen.size() == 8);
+    for (size_t i = 0; i < launches_seen.size(); ++i) {
+        const int l = int(i / 2) % 2, d = int(i % 2);
+        assert(launches_seen[i].device == d && launches_seen[i].stream == lane[l][d]);
+    }
+    assert(waits.empty() && records.empty());
+    // Outside the lanes the same call is back on the legacy stream.
+    device = 0;
+    clocks[0] = 20;
+    assert(ds_f32_to_half(src, dst, 8) == 0 && launching == nullptr);
+    launches_seen.clear();
+
+    // The publish fence: a shared fill by lane A on device 1 makes lane B's
+    // stream on device 1 (only) wait for it. The only cross-lane wait.
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) ready[lane[l][d]] = 20;
+    assert(ds_prompt_lane_enter(0) == 0);
+    device = 1;
+    ready[lane[0][1]] = 90; // lane A's upload queued up to 90
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lanes_publish(1) == 0 && device == 1);
+    ds_prompt_lanes_counters(c1);
+    assert(c1[2] == c0[2] + 1);
+    assert(records.size() == 1 && records[0].stream == lane[0][1] && records[0].clock == 90);
+    assert(waits.size() == 1 && waits[0].stream == lane[1][1]);
+    assert(ready[lane[1][1]] >= 90 && ready[lane[1][0]] == 20 && ready[lane[0][0]] == 20);
+    assert(ds_prompt_lanes_publish(5) == cudaErrorInvalidDevice); // not a lane device
+    ds_prompt_lane_exit();
+    records.clear(); waits.clear();
+    assert(ds_prompt_lanes_publish(1) == 0 && records.empty() && waits.empty()); // no-op outside
+
+    // A slot freed inside a lane (expert eviction) is retired behind every
+    // registered stream of every device: both lanes' streams on both GPUs.
+    void *slot = std::malloc(64);
+    pool_idle = nullptr;
+    assert(ds_prompt_lane_enter(1) == 0);
+    device = 0;
+    ds_prompt_lanes_counters(c0);
+    ds_slot_free(0, slot);
+    ds_prompt_lanes_counters(c1);
+    ds_prompt_lane_exit();
+    assert(c1[6] == c0[6] + 1 && pool_idle == slot);
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) {
+            bool seen = false;
+            for (auto &r : records) seen |= r.stream == lane[l][d] && r.device == d;
+            assert(seen); // lane l's tail on device d joined the retirement
+        }
+    // Negative control: the same free outside a lane is the stream-ordered
+    // free of the freeing stream only; lane B's stream is not consulted.
+    pool_idle = nullptr; records.clear(); waits.clear();
+    device = 0;
+    ds_slot_free(0, slot);
+    assert(pool_idle == slot);
+    for (auto &r : records) assert(r.stream != lane[1][0] && r.stream != lane[1][1]);
+    pool_idle = nullptr; std::free(slot);
+    records.clear(); waits.clear();
+
+    // Lane-private objects: a link or cold stream of one lane used by the
+    // other lane is refused and counted (negative controls); untagged
+    // objects (the peer index cache's link) and use outside the lanes are
+    // never refused.
+    device = 0;
+    PeerEvents *link_a = nullptr, *link_b = nullptr, *shared = nullptr;
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0 && ds_moe_peer_begin(&link_b, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&shared, 0, 1) == 0);
+    ds_moe_peer_tag(link_a, 0);
+    ds_moe_peer_tag(link_b, 1);
+    ds_prompt_lanes_counters(c0);
+    assert(ds_prompt_lane_enter(1) == 0);
+    assert(ds_moe_peer_begin(&link_b, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&shared, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == cudaErrorIllegalState); // lane A's link in lane B
+    ds_prompt_lane_exit();
+    assert(ds_prompt_lane_enter(0) == 0);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0);
+    assert(ds_moe_peer_begin(&link_b, 0, 1) == cudaErrorIllegalState); // lane B's link in lane A
+    ColdStream *cold = nullptr;
+    device = 0;
+    assert(ds_cold_stream_create(0, &cold) == 0 && ds_cold_ring_init(cold, 2) == 0);
+    ds_cold_stream_tag(cold, 1);
+    char pinned_expert[8] = {};
+    const void *pinned[1] = {pinned_expert};
+    void *slots_out[1] = {};
+    assert(ds_cold_stage(cold, pinned, 1, slots_out) == cudaErrorIllegalState); // lane B's ring in lane A
+    ds_prompt_lane_exit();
+    ds_prompt_lanes_counters(c1);
+    assert(c1[5] == c0[5] + 3);
+    assert(ds_moe_peer_begin(&link_a, 0, 1) == 0 && ds_moe_peer_begin(&link_b, 0, 1) == 0); // outside: unchecked
+    assert(ds_prompt_lane_enter(1) == 0);
+    device = 0;
+    assert(ds_cold_stage(cold, pinned, 1, slots_out) == 0 && slots_out[0]);
+    ds_prompt_lane_exit();
+    for (auto *l : {link_a, link_b, shared}) assert(ds_moe_peer_end(l) == 0);
+    ds_moe_peer_free(link_a); ds_moe_peer_free(link_b); ds_moe_peer_free(shared);
+    ds_cold_stream_destroy(cold);
+
+    // Join (outside the lanes): each device's legacy stream waits for both
+    // lanes' streams. Refused inside a lane.
+    records.clear(); waits.clear();
+    for (int l = 0; l < 2; ++l)
+        for (int d = 0; d < 2; ++d) ready[lane[l][d]] = 100 + 10 * l + d;
+    clocks[0] = clocks[1] = 0;
+    device = 0;
+    assert(ds_prompt_lanes_join() == 0 && device == 0);
+    assert(records.size() == 4 && waits.size() == 4);
+    for (auto &w : waits) assert(w.stream == nullptr);
+    assert(clocks[0] >= 110 && clocks[1] >= 111);
+    assert(ds_prompt_lane_enter(0) == 0 && ds_prompt_lanes_join() == cudaErrorInvalidValue);
+    ds_prompt_lane_exit();
+    // Drain: both lanes' streams on both devices.
+    const int before = drains;
+    assert(ds_prompt_lanes_drain() == 0 && drains == before + 4 && device == 0);
+    launch_log = nullptr; record_log = nullptr; wait_log = nullptr;
+    std::fprintf(stderr, "prompt lanes: stream protocol, publish fence, fenced slot free, lane tags, join, drain ok\n");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "prompt-lanes") == 0) {
+        prompt_lanes_protocol();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "expert-epilogue") == 0) {
         expert_epilogue();
         return 0;
@@ -1706,6 +2192,19 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
+    if (argc > 1 && std::strcmp(argv[1], "prefill-copy-hide") == 0) {
+        copy_hide_x_staging();
+        copy_hide_handoff();
+        bool mirror = false;
+#ifdef TEST_FLASH_MIRROR
+        copy_hide_mirror();
+        mirror = true;
+#endif
+        std::fprintf(stderr, "prefill copy hide: x staging ok, hand-off %s, mirror %s\n",
+                     ds_track_streams() ? "async ok" : "declined (no stream tracking) ok",
+                     mirror ? "ok" : "not built");
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "plain-retirement") == 0) {
         plain_retirement();
         return 0;

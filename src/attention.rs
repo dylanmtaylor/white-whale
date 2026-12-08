@@ -131,6 +131,34 @@ unsafe extern "C" {
         store: *mut c_void,
         mirrored: i32,
     ) -> i32;
+    /// `DS4_PREFILL_COPY_HIDE=1`: `ds4_attn_flash_peer_rot` with the mirror
+    /// copies on the owner's copy stream; `copy_picks` 0 skips the picks copy
+    /// (`crate::copy_hide::PeerPicks`). Join with `ds4_attn_flash_peer_join`.
+    #[cfg(feature = "flashinfer-prefill")]
+    fn ds4_attn_flash_peer_rot_hidden(
+        dev: i32,
+        scratch: *mut c_void,
+        peer: i32,
+        peer_scratch: *mut c_void,
+        pos: i32,
+        batch: i32,
+        compressed_rows: i32,
+        ids: *const i32,
+        peer_ids: *mut i32,
+        width: i32,
+        q: *const f32,
+        sink: *const f32,
+        out: *mut f32,
+        heads: i32,
+        freqs: *const f32,
+        q_b16: bool,
+        o_b16: bool,
+        store: *mut c_void,
+        mirrored: i32,
+        copy_picks: i32,
+    ) -> i32;
+    #[cfg(feature = "flashinfer-prefill")]
+    fn ds4_attn_flash_peer_join(dev: i32, scratch: *mut c_void) -> i32;
     #[cfg(feature = "flashinfer-prefill")]
     fn ds4_attn_flash_rot(
         device: i32,
@@ -1881,6 +1909,15 @@ fn source(layer: usize) -> Option<(usize, usize)> {
 /// Scratch can be reused immediately by the next chunk or another session.
 #[derive(Default)]
 pub(crate) struct Workspace(HashMap<i32, GpuBuffer>);
+impl Workspace {
+    /// Device bytes of this workspace's buffer on `device` (the
+    /// `DS4_PROMPT_LANES` accounting; both lanes own one workspace each).
+    pub(crate) fn device_bytes(&self, device: i32) -> usize {
+        self.0
+            .get(&device)
+            .map_or(0, |b| unsafe { ds4_attn_capacity(b.ptr.as_ptr()) })
+    }
+}
 fn scratch(rt: &mut Runtime, bytes: usize) -> Result<*mut c_void> {
     use std::collections::hash_map::Entry;
     let buf = match rt.attention_scratch.0.entry(rt.device) {
@@ -1908,6 +1945,8 @@ fn select(
     sel: Option<&mut index_batch::Batch>,
     pre: Option<PreIndex>,
 ) -> Result<()> {
+    // `DS4_PREFILL_COPY_HIDE`: every picks writer goes through here.
+    crate::copy_hide::picks_written();
     let max_len = (pos + n) / ratio;
     state.selected.clear();
     let gpu = gpu_index();
@@ -2918,11 +2957,16 @@ pub(crate) fn forward_group(
     // drops, right after the call below and on every early return.
     let tp_record = crate::hop::tp_input_direct().then(|| crate::hop::DirectSlotGuard(crate::hop::DIRECT_TP_INPUT));
     #[cfg(feature = "flashinfer-prefill")]
-    // With decoders in the same step the peer is busy with their layers;
-    // splitting the heads then only adds contention.
+    // Round 7 (2026-11-28) turned the split off in steps that also decode
+    // ("the peer is busy with the decoders' layers"; one mixed run, TTFT
+    // +5-7 %). A performance choice, not a correctness one: the prompt chunk
+    // runs to completion before the step's decode group is issued, on the
+    // same per-device streams. `DS4_HEAD_PARALLEL_MIXED` (on with
+    // `DS4_PROMPT_ORDER=arrival`) keeps it on in those steps
+    // (docs/prompt-arrival-order-2026-12-08.md).
     if crate::runtime::head_parallel_prefill()
         && rt.target_prefill
-        && !rt.moe_cache.decoders_active()
+        && (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())
         && flash_prefill()
         && batch > 128
         && spans.len() == 1
@@ -4400,6 +4444,8 @@ fn apply_span(
     // Head-parallel prefill: this device owns heads [0, 32) at q_ptr/out_ptr
     // and the peer heads [32, 64); KV-side work stays here.
     let local_heads = if peer.is_some() { HEADS / 2 } else { HEADS };
+    // `DS4_PREFILL_COPY_HIDE`: this state's identity in the peer picks key.
+    let state_key = &*state as *const AttentionState as usize;
     // A queued (batched) index selection writes the picks after the span
     // loop: only spans whose every row reaches the grouped attention launch
     // (collected, tensor-core path from the first row) may defer it.
@@ -4566,6 +4612,8 @@ fn apply_span(
             )?;
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
+            // `DS4_PREFILL_COPY_HIDE`: a peer copy of the old picks is stale.
+            crate::copy_hide::picks_written();
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
                 select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks), pre_index)
             })?;
@@ -4652,7 +4700,46 @@ fn apply_span(
         if let Some(half) = &peer {
             // Queue the peer's copy and heads before the local heads so the
             // two halves run concurrently.
-            let mut peer_ids = rt.buffer_on(half.device, (batch * width).max(1))?;
+            // `DS4_PREFILL_COPY_HIDE=1`: the mirror runs on the owner's copy
+            // stream, and the peer's picks live in the runtime's persistent
+            // buffer, copied only when they changed (a selection layer, or
+            // any other picks buffer, state, span or device).
+            let hide = crate::copy_hide::enabled();
+            let mut picks_plan: Option<(crate::copy_hide::PicksKey, bool)> = None;
+            let mut peer_ids = if hide && width != 0 && !ids.is_null() {
+                let len = batch * width;
+                if rt.peer_picks.buffer(half.device, len).is_none() {
+                    let buffer = rt.buffer_on(half.device, len)?;
+                    rt.peer_picks.replace(buffer);
+                }
+                let key = crate::copy_hide::PicksKey {
+                    epoch: crate::copy_hide::picks_epoch(),
+                    state: state_key,
+                    src: ids as usize,
+                    src_dev: rt.device,
+                    dst_dev: half.device,
+                    pos,
+                    batch,
+                    width,
+                };
+                let select_layer = group
+                    .is_some_and(|(owner, _)| layer == owner || [24, 28, 32, 36].contains(&layer));
+                let copy = crate::copy_hide::picks_copy_needed(rt.peer_picks.key(), key, select_layer);
+                // Not valid again until this layer's mirror is queued.
+                rt.peer_picks.invalidate();
+                picks_plan = Some((key, copy));
+                None
+            } else {
+                Some(rt.buffer_on(half.device, (batch * width).max(1))?)
+            };
+            let peer_ids_ptr: *mut i32 = match &mut peer_ids {
+                Some(buffer) => buffer.as_mut_ptr().cast(),
+                None => rt
+                    .peer_picks
+                    .buffer(half.device, batch * width)
+                    .context("persistent peer picks buffer")?,
+            };
+            let copy_picks = picks_plan.map_or(1, |(_, copy)| i32::from(copy));
             let (peer_work, peer_sink) = rt.on_device(half.device, |rt| {
                 let sink = rt.vector_ptr(&format!("{prefix}.attn_sink"), HEADS)?;
                 Ok((scratch(rt, needed)?, unsafe { sink.add(HEADS / 2) }))
@@ -4717,28 +4804,51 @@ fn apply_span(
                 ),
                 || cuda_ok(
                     unsafe {
-                        ds4_attn_flash_peer_rot(
-                            rt.device,
-                            work,
-                            half.device,
-                            peer_work,
-                            window_pos as i32,
-                            batch as i32,
-                            compressed as i32,
-                            ids,
-                            peer_ids.as_mut_ptr().cast(),
-                            width as i32,
-                            half.q,
-                            peer_sink,
-                            half.out,
-                            (HEADS / 2) as i32,
-                            if fused_rot {
-                                peer_freqs.unwrap_or(ptr::null())
-                            } else {
-                                ptr::null()
-                            },
-                            half.q_b16, half.o_b16, store, mirrored_rows,
-                        )
+                        let peer_freqs = if fused_rot {
+                            peer_freqs.unwrap_or(ptr::null())
+                        } else {
+                            ptr::null()
+                        };
+                        if hide {
+                            ds4_attn_flash_peer_rot_hidden(
+                                rt.device,
+                                work,
+                                half.device,
+                                peer_work,
+                                window_pos as i32,
+                                batch as i32,
+                                compressed as i32,
+                                ids,
+                                peer_ids_ptr,
+                                width as i32,
+                                half.q,
+                                peer_sink,
+                                half.out,
+                                (HEADS / 2) as i32,
+                                peer_freqs,
+                                half.q_b16, half.o_b16, store, mirrored_rows,
+                                copy_picks,
+                            )
+                        } else {
+                            ds4_attn_flash_peer_rot(
+                                rt.device,
+                                work,
+                                half.device,
+                                peer_work,
+                                window_pos as i32,
+                                batch as i32,
+                                compressed as i32,
+                                ids,
+                                peer_ids_ptr,
+                                width as i32,
+                                half.q,
+                                peer_sink,
+                                half.out,
+                                (HEADS / 2) as i32,
+                                peer_freqs,
+                                half.q_b16, half.o_b16, store, mirrored_rows,
+                            )
+                        }
                     },
                     "FlashInfer sparse MLA prompt attention (peer heads)",
                 ),
@@ -4766,6 +4876,21 @@ fn apply_span(
                 store_owner.and_then(|(owner, _)| state.peer_pages.get_mut(&owner)).map(|p| &mut p.rows),
                 compressed,
             )?;
+            if hide {
+                // Owner writers after this point (the next layer's pages, the
+                // next selection) wait for the mirror; the local heads above
+                // already overlap it.
+                if let Err(error) = cuda_ok(
+                    unsafe { ds4_attn_flash_peer_join(rt.device, work) },
+                    "joining the hidden attention mirror",
+                ) {
+                    unsafe { ds4_attn_drain_pair(rt.device, half.device) };
+                    return Err(error);
+                }
+                if let Some((key, _)) = picks_plan {
+                    rt.peer_picks.hold(key);
+                }
+            }
             drop(peer_ids);
             if pos + batch >= state.prompt_len {
                 if let Some((owner, _)) = store_owner {

@@ -18,7 +18,7 @@ class ProxyRouteTests(unittest.TestCase):
     native = "http://native.invalid"
     proxy = "http://proxy.invalid"
 
-    def run_round(self, use_proxy, fault=None, default_proxy=False):
+    def run_round(self, use_proxy, fault=None, default_proxy=False, prompt_order=None):
         clients = threading.Barrier(6)
         ids = itertools.count()
         sizes, counters = [], []
@@ -29,8 +29,11 @@ class ProxyRouteTests(unittest.TestCase):
             self.assertEqual((base, key), (self.native, "native-key"))
             if path == "/metrics":
                 counters.append(True)
-                return {"active": 0, "processed_tokens": 0,
-                        "six_target_passes": int(len(counters) > 1 and fault != "no_batch")}
+                sample = {"active": 0, "processed_tokens": 0,
+                          "six_target_passes": int(len(counters) > 1 and fault != "no_batch")}
+                if prompt_order:
+                    sample["prompt_order"] = {"mode": prompt_order}
+                return sample
             self.assertEqual(path, "/v1/messages/count_tokens")
             self.assertEqual(body["model"], bench.MODEL)
             self.assertNotIn("cache", body)
@@ -104,6 +107,19 @@ class ProxyRouteTests(unittest.TestCase):
         for field in bench.NON_TEXT_FIELDS:
             with self.subTest(nontext=field), self.assertRaisesRegex(ValueError, "plain visible output"):
                 self.run_round(True, field)
+
+    def test_arrival_order_waives_only_joint_decode(self):
+        # DS4_PROMPT_ORDER=arrival staggers the streams: no six-session pass.
+        status, result = self.run_round(False, "no_batch", prompt_order="arrival:4")
+        self.assertEqual(status, 0)
+        self.assertEqual(result["prompt_order"], "arrival:4")
+        self.assertFalse(result["concurrent"])
+        self.assertAlmostEqual(result["ttft_mean_s"], sum(r["ttft_s"] for r in result["rows"]) / 6)
+        # Invalid streams still fail; round robin still needs the joint pass.
+        status, result = self.run_round(False, "output", prompt_order="arrival")
+        self.assertEqual(status, 1)
+        status, result = self.run_round(False, "no_batch", prompt_order="rr")
+        self.assertEqual(status, 1)
 
     def test_proxy_disallows_serial_baseline(self):
         with patch.object(sys, "argv", ["test", "--litellm", "--baseline"]), \
