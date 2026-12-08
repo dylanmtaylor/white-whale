@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r80-20261208/check.py", line 44, in <module>
+    bad = [r["depth"] for r in nh if NEEDLE.get(r["depth"]) != (r["content_sha"], r["reasoning_sha"])]
+                                                                ~^^^^^^^^^^^^^^^
+KeyError: 'content_sha'

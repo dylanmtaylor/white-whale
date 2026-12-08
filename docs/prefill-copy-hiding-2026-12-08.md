@@ -1,5 +1,7 @@
 # Prefill lever 1: hiding the exposed prompt copies (`DS4_PREFILL_COPY_HIDE`, 2026-12-08)
 
+> **r80 GPU result (2026-12-08):** identity tests pass; prime −0.8 s against the controls (gate −10 s), `SLICES=16` +3 s. The x push now overlaps the cold-expert H2D ring uploads: exposed P2P −32 ms per chunk, exposed H2D +41 ms (doubt 1). Rejected; [r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §5.1.
+
 Branch `experiment/prefill-copy-hiding` (from `main` 66b49bd = production r77 + the r78 prefill profile). CPU-only
 work: nothing here has run on the GPUs yet. Default off; with the flag unset every call site takes its previous path
 (same calls, same arguments). Inputs: [r78 prefill profile](prefill-profile-2026-12-08.md),

@@ -1,5 +1,7 @@
 # Prompt arrival order (`DS4_PROMPT_ORDER`) and head-parallel attention in mixed steps (2026-12-08)
 
+> **r80 GPU result (2026-12-08):** hashes identical, poison boot clean; mean first token 203.5 → 121.5 s, first client 34.7 s, prime +2.0 %. A short request behind a cold 196k prompt: TTFT 2.5 → 12.6 s (the starvation doubt, measured). Not promoted; [r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §5.2.
+
 Branch `experiment/prompt-arrival-order` (from `main` `66b49bd` + `experiment/prefill-interleave`). Lever 6 of
 [prefill-interleave-2026-12-08.md](prefill-interleave-2026-12-08.md). **CPU work only: built and unit-tested, not run
 on a GPU.** Prompt-path copies and stream placement (`experiment/prefill-copy-hiding`) are not touched.

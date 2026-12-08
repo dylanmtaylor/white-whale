@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-r80/tools/long_decode.py", line 433, in <module>
+    main()
+    ~~~~^^
+  File "/tmp/ds4-r80/tools/long_decode.py", line 344, in main
+    raise RuntimeError(f"invalid wave {wave}: {valid=}, {overlap=}, {delta=}, {hashes=}")
+RuntimeError: invalid wave 0: valid=True, overlap=-39.69446629099548, delta={'requests_started': 6, 'prefix_reused_tokens': 0, 'multi_target_passes': 268, 'six_target_passes': 0, 'rotations': 0}, hashes=['330a117676d709c75c9cb2bd82d07214f9a2415599212731ca46455a500bb999', '61e416617a28f8de535fdb43de758e1f57b0054626f88079069225b1d324bd35', '206acbcbaf05d0b9e9351b735b62f29a452e156d622e4d9ff1c513d3d75ea781', 'c9d782ad59c259998928efde8171d4502a40a8f55dbe65993e747a8269f84d42', '5030dfb0a42e0fc6391eba1d061fbe21904f612f13d8efdf6bca14fea0ce6212', '185f70896f6c2466c25c6379fc440484bdc1f424d61fb260226b9d6425c57ffc']

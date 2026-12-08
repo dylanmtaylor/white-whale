@@ -232,6 +232,27 @@ Ranked levers (expected seconds on the prime; measure each with `six_cold.py` / 
 6. **FCFS prompt order** (vLLM's): 0 s wall, mean TTFT 204 → ~120 s, first stream at ~34 s; head-parallel attention
    turns off while a finished session decodes, so measure with long decodes too.
 
+**r80 (2026-12-08): levers 1, 2 and 6 measured on the GPUs, none promoted** ([r80 report](benchmarks/reports/r80-prefill-round-20261208.md)):
+
+- ~~1. Copy hiding~~ (`DS4_PREFILL_COPY_HIDE=1`, lossless): prime −0.8 s (gate −10), `SLICES=16` +3 s. The exposed P2P
+  time drops 32 ms per chunk, but the moved x push collides with the cold-expert H2D ring uploads (+41 ms exposed).
+  Retry only with a schedule that keeps the push off the cold ring's PCIe window.
+- ~~2. Two prompt lanes~~ (`DS4_PROMPT_LANES=2`, stage 1): identical outputs and traces, memcheck clean, no lane kernel
+  on stream 0, but pair / serial 0.89–0.98 wall (gate 0.85): one engine thread blocks per lane, lane kernels barely
+  overlap, checkpoint chunks do not pair. A stage 2 needs a host thread per lane (or device-side prompt routing) and
+  pairable checkpoint chunks; not planned.
+- 6. Arrival order (`DS4_PROMPT_ORDER=arrival`): mean first token −40 % (121.5 vs 203.5 s), prime +2.0 %, all hashes
+  identical, poison clean, but a short request behind a cold 196k prompt waits 12.6 s instead of 2.5 s. **Next:**
+  `arrival:N` or a short-prompt bypass, gated on `r80-20261208/mixed_short.py` + the six-client prime together; keep
+  early finishers' prefix checkpoints in the RAM tier (wave 1 after an arrival prime restored 3–4 of 6 from disk).
+- **New, from r80:** a prompt's first chunk after decode-phase VRAM pressure can fail with HTTP 500 `split project
+  layers.0.attn.wq_b.weight: allocated: out of memory` (no Xid; one control and one arrival arm, 2 of 8 needle
+  phases). The dense cuBLASLt prefill scratch regrow (`native/dense.cu` `Buffer::resize`, after the prompt-buffer
+  release) is a plain `cudaMalloc` without the evict-and-retry the MoE / TP-staging allocations have. Add that
+  recovery and log request errors server-side (today only the HTTP body has them).
+- Racecheck on the full model is not feasible on this host (> 20 min per arm, then 180–200 GB host RSS); a lane or
+  kernel race check needs a model-free harness.
+
 ~~Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact.~~ **Closed in r79 (2026-12-08): 32 MiB is
 production**, so the outputs are r68c's again. Cold bracket 8 / 32 / 8 (`abxn`): all hashes identical, 100k needle =
 r68c under 32, prime / C1 / C6 / 25k flat or better, +48 MiB tracked per GPU. The 100k needle hash is now an identity

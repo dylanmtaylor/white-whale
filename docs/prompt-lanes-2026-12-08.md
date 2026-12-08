@@ -1,5 +1,7 @@
 # Two prompt lanes, stage 1 (`DS4_PROMPT_LANES`, 2026-12-08)
 
+> **r80 GPU result (2026-12-08):** identity, activation traces, slot-table verify and memcheck pass; no lane kernel on stream 0; go-on failed (pair / serial 0.89–0.98 wall, 0.92 per pair step; gate 0.85): the lanes barely overlap (one host thread, doubt 4) and checkpoint chunks do not pair. [r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §2, §4.
+
 Branch `experiment/prompt-lanes`: `experiment/prefill-copy-hiding` (d6af37f) + `experiment/prefill-interleave` +
 `experiment/prompt-arrival-order` merged (`gen_override.py` EXTRA merged as the union). Stage 1 of
 [prefill-interleave-2026-12-08.md](prefill-interleave-2026-12-08.md) (the GO design): two sessions' prompt chunks per
