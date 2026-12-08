@@ -130,6 +130,13 @@ std::vector<CopyIssue> *launch_log = nullptr, *record_log = nullptr, *wait_log =
 // that stream's clock (each logged copy takes one tick), direction.
 struct MemcpyIssue { int device; cudaStream_t stream; int clock; cudaMemcpyKind kind; };
 std::vector<MemcpyIssue> *memcpy_log = nullptr;
+// Every cudaMemcpyAsync's byte range while logging (prefix store case):
+// dst_dev = the issuing device, src_dev = -1.
+struct AsyncRange { void *dst; const void *src; size_t bytes; int device; cudaStream_t stream; int clock; };
+std::vector<AsyncRange> *async_range_log = nullptr;
+// `ds_project` stand-in (engram return case): each projection is one 80-tick
+// launch on the current device's legacy stream; off = the real projection.
+bool mock_project = false;
 // Every launch's grid while logging (expert grid fit case).
 std::vector<dim3> *grid_log = nullptr;
 // Every stream creation's flags while logging (prompt lanes case).
@@ -306,7 +313,8 @@ cudaError_t __wrap_cudaMemcpy2DAsync(void *, size_t, const void *, size_t, size_
     return cudaSuccess;
 }
 cudaError_t __wrap_cudaMallocHost(void **out, size_t size) { return mock::alloc(out, size); }
-cudaError_t __wrap_cudaMemcpyAsync(void *dst, const void *, size_t, cudaMemcpyKind kind, cudaStream_t stream) {
+cudaError_t __wrap_cudaMemcpyAsync(void *dst, const void *src, size_t bytes, cudaMemcpyKind kind, cudaStream_t stream) {
+    if (mock::async_range_log) mock::async_range_log->push_back({dst, src, bytes, mock::device, stream, mock::clock(stream)});
     if (mock::memcpy_log) mock::memcpy_log->push_back({mock::device, stream, mock::clock(stream)++, kind});
     if (mock::recipe_copies) {
         mock::transfer_stream = stream;
@@ -2141,7 +2149,244 @@ static void prompt_lanes_protocol() {
     std::fprintf(stderr, "prompt lanes: stream protocol, publish fence, fenced slot free, lane tags, join, drain ok\n");
 }
 
+// ---- docs/prompt-owner-rebalance-2026-12-08.md: stream/event protocols ----
+struct Context;
+extern "C" int __real_ds_project(Context *, const void *, const float *, float *, int, int, int, int, int, int, int,
+                                 int, int);
+extern "C" int __wrap_ds_project(Context *c, const void *w, const float *x, float *y, int rows, int cols, int batch,
+                                 int groups, int mode, int round, int prefill, int tiles, int full_rows) {
+    if (!mock::mock_project)
+        return __real_ds_project(c, w, x, y, rows, cols, batch, groups, mode, round, prefill, tiles, full_rows);
+    if (mock::launch_log) mock::launch_log->push_back({mock::device, nullptr, mock::clock(nullptr)});
+    mock::clock(nullptr) += 80;
+    return 0;
+}
+struct Link;
+extern "C" int ds_tp_new(int, int, void **);
+extern "C" void ds_tp_destroy(Link *);
+extern "C" int ds_tp_project(Link *, Context *, Context *, const void *, const void *, const float *, float *, float *,
+                             float *, float *, void *, void *, int, int, int, int, int, int, int);
+extern "C" int ds_tp_project_sliced(Link *, Context *, Context *, const void *, const void *, const float *, float *,
+                                    float *, float *, void *, void *, int, int, int, int, int, int, int, const int *,
+                                    int);
+extern "C" int ds_tp_land_slice(Link *, int, const float *, float *, int, int, int, int, int);
+extern "C" int ds_engram_apply_b(int, void *, const float *, const float *, const float *, int);
+
+// `DS4_ENGRAM_RETURN_SLICED=1`: the peer packs and the owner copies the
+// return slice by slice (slice k waits only for the peer's pack of slice k),
+// on the owner's (registered) transfer stream; the owner's legacy stream is
+// not held by the copies; landing slice k waits only for copy k, so the
+// consumer of slice 0 runs before the last slice has landed. Negative
+// control: the unsliced `ds_tp_project` consumer waits for the whole return.
+static void engram_return_sliced() {
+    using namespace mock;
+    constexpr int home = 0, peer = 1, rows = 8, half = rows / 2, cols = 4, batch = 12, n = batch * half;
+    device = home;
+    clocks[home] = 100;
+    clocks[peer] = 100;
+    void *raw = nullptr;
+    assert(ds_tp_new(home, peer, &raw) == 0 && device == home);
+    auto *link = static_cast<Link *>(raw);
+    std::vector<float> x(batch * cols), parts(2 * n), x_peer(batch * cols), out_peer(n), out(2 * n);
+    std::vector<unsigned short> home_wire(batch * cols), peer_wire(std::max(batch * cols, n));
+    std::vector<unsigned short> h(batch * 4 * 5120);
+    std::vector<float> kv(size_t(batch) * 5 * 5120), q(4 * 5120), k(4 * 5120);
+    const int bounds[] = {0, 3, 6, 9, 12};
+    // Invalid slice plans are refused before anything is queued.
+    const int bad1[] = {0, 3, 3, 12}, bad2[] = {0, 6, 11};
+    assert(ds_tp_project_sliced(link, nullptr, nullptr, nullptr, nullptr, x.data(), parts.data(), x_peer.data(),
+                                out_peer.data(), home_wire.data(), peer_wire.data(), rows, cols, batch, 4, 1, 1, 0,
+                                bad1, 3) != 0);
+    assert(ds_tp_project_sliced(link, nullptr, nullptr, nullptr, nullptr, x.data(), parts.data(), x_peer.data(),
+                                out_peer.data(), home_wire.data(), peer_wire.data(), rows, cols, batch, 4, 1, 1, 0,
+                                bad2, 2) != 0);
+    assert(ds_tp_project_sliced(link, nullptr, nullptr, nullptr, nullptr, x.data(), parts.data(), x_peer.data(),
+                                out_peer.data(), home_wire.data(), peer_wire.data(), rows, cols, batch, 4, 1, 1, 0,
+                                bounds, 9) != 0);
+    std::vector<CopyIssue> copies, launches;
+    std::vector<PeerRange> ranges;
+    copy_log = &copies;
+    range_log = &ranges;
+    launch_log = &launches;
+    mock_project = true;
+    device = home;
+    assert(ds_tp_project_sliced(link, nullptr, nullptr, nullptr, nullptr, x.data(), parts.data(), x_peer.data(),
+                                out_peer.data(), home_wire.data(), peer_wire.data(), rows, cols, batch, 4, 1, 1, 0,
+                                bounds, 4) == 0);
+    assert(device == home);
+    // Copies: the input (peer's transfer stream), then four return slices.
+    assert(copies.size() == 5 && ranges.size() == 5);
+    assert(ranges[0].bytes == x.size() * 2 && ranges[0].dst_dev == peer);
+    auto *landing = reinterpret_cast<char *>(parts.data() + n);
+    auto *wire = reinterpret_cast<char *>(peer_wire.data());
+    for (int s = 0; s < 4; ++s) {
+        const auto &r = ranges[1 + s];
+        const size_t a = size_t(bounds[s]) * half * 2, bytes = size_t(bounds[s + 1] - bounds[s]) * half * 2;
+        assert(r.dst == landing + a && r.src == wire + a && r.bytes == bytes);
+        assert(r.dst_dev == home && r.src_dev == peer);
+        assert(copies[1 + s].device == home && copies[1 + s].stream && copies[1 + s].stream == copies[1].stream);
+        if (s) assert(copies[1 + s].clock > copies[s].clock);
+    }
+    // Peer launches: unpack, projection, then one pack per slice.
+    std::vector<CopyIssue> on_peer;
+    for (auto &l : launches) if (l.device == peer) on_peer.push_back(l);
+    assert(on_peer.size() == 2 + 4);
+    for (int s = 0; s < 4; ++s) assert(copies[1 + s].clock >= on_peer[2 + s].clock + 80);  // after its pack
+    assert(copies[1].clock < on_peer[5].clock + 80);   // slice 0 leaves before the last slice is packed
+    assert(clocks[home] < copies[1].clock);            // the owner's stream is not held by the return
+    const int last_copy = copies[4].clock;
+    // Land each slice and run its consumer (the Engram apply) in between.
+    launches.clear();
+    for (int s = 0; s < 4; ++s) {
+        assert(ds_tp_land_slice(link, s, parts.data(), out.data(), rows, batch, bounds[s], bounds[s + 1], 1) == 0);
+        assert(ds_engram_apply_b(home, h.data() + size_t(bounds[s]) * 4 * 5120, kv.data() + size_t(bounds[s]) * 5 * 5120,
+                                 q.data(), k.data(), bounds[s + 1] - bounds[s]) == 0);
+    }
+    device = home;
+    assert(launches.size() == 8);
+    for (int s = 0; s < 4; ++s) {
+        assert(launches[2 * s].device == home && launches[2 * s].clock >= copies[1 + s].clock + 1);  // interleave k
+        assert(launches[2 * s + 1].clock > launches[2 * s].clock);                                  // then apply k
+    }
+    assert(launches[1].clock < last_copy);   // apply of slice 0 before the last slice landed
+    assert(ds_tp_land_slice(link, 8, parts.data(), out.data(), rows, batch, 0, 3, 1) != 0);
+    assert(ds_tp_land_slice(link, 0, parts.data(), out.data(), rows, batch, 3, 3, 1) != 0);
+    if (ds_track_streams()) {
+        void *fence = nullptr;
+        assert(ds_scratch_snapshot(home, &fence) == 0 && fence && ready.at(fence) > last_copy);
+    }
+    // Negative control: the unsliced projection's consumer (its interleave)
+    // waits for the whole return, so the slice-0 check above fails for it.
+    copies.clear();
+    ranges.clear();
+    launches.clear();
+    assert(ds_tp_project(link, nullptr, nullptr, nullptr, nullptr, x.data(), out.data(), parts.data(), x_peer.data(),
+                         out_peer.data(), home_wire.data(), peer_wire.data(), rows, cols, batch, 4, 1, 1, 0) == 0);
+    assert(copies.size() == 2 && ranges[1].bytes == size_t(n) * 2);
+    const auto &consumer = launches.back();
+    assert(consumer.device == home && consumer.clock >= copies[1].clock + 1);
+    copy_log = nullptr;
+    range_log = nullptr;
+    launch_log = nullptr;
+    mock_project = false;
+    ds_tp_destroy(link);
+    device = 0;
+}
+
+extern "C" void *ds4_attn_buffer_new();
+extern "C" void ds4_attn_buffer_free(int, void *);
+extern "C" int ds4_attn_prepare_buffer(int, void *, size_t, size_t, int *);
+extern "C" void *ds4_attn_data(void *);
+extern "C" int ds4_store_begin(int);
+extern "C" int ds4_store_window(int, void *, int, int, void *);
+extern "C" int ds4_store_copy(int, const void *, void *, size_t);
+extern "C" int ds4_store_mark(int, void **, int);
+extern "C" int ds4_store_wait(void *);
+extern "C" int ds4_store_drain(int);
+
+// `DS4_PREFIX_STORE_ASYNC=1`: the store stream waits for the producers on
+// the legacy stream; the ring copies (two pieces when the live suffix wraps)
+// come first, the legacy stream waits for them (the next chunk overwrites
+// the rings) but not for the compressed-row copies behind them; the done
+// mark follows every copy; the store stream stays out of the pool's reuse
+// fence (pooled buffers freed after a store point do not wait for it).
+// Negative controls: without the guard the legacy stream would overwrite a
+// ring before its copy; a copy issued without `begin` misses the producers.
+static void prefix_store_protocol() {
+    using namespace mock;
+    constexpr size_t row = 512 * 2, ring_rows = 256;
+    std::vector<AsyncRange> log;
+    std::vector<unsigned char> image(1 << 20), rows_src(4096);
+    for (int dev : {0, 1}) {
+        device = dev;
+        void *ring = ds4_attn_buffer_new();
+        int oom = 0;
+        assert(ds4_attn_prepare_buffer(dev, ring, ring_rows * row, 0, &oom) == 0 && !oom);
+        auto *base = static_cast<unsigned char *>(ds4_attn_data(ring));
+        const int producers = 500 + 100 * dev;
+        clocks[dev] = producers;
+        log.clear();
+        async_range_log = &log;
+        memcpy_log = new std::vector<MemcpyIssue>;
+        assert(ds4_store_begin(dev) == 0);
+        // Live suffix of 127 rows starting at absolute position 200: slots
+        // 200..255 then 0..70.
+        assert(ds4_store_window(dev, ring, 200, 127, image.data() + 16) == 0);
+        assert(log.size() == 2);
+        assert(log[0].src == base + 200 * row && log[0].dst == image.data() + 16 && log[0].bytes == 56 * row);
+        assert(log[1].src == base && log[1].dst == image.data() + 16 + 56 * row && log[1].bytes == 71 * row);
+        // A suffix that does not wrap is one copy.
+        assert(ds4_store_window(dev, ring, 10, 100, image.data() + 16) == 0 && log.size() == 3);
+        assert(log[2].src == base + 10 * row && log[2].bytes == 100 * row);
+        cudaStream_t store = log[0].stream;
+        assert(store && log[1].stream == store && log[2].stream == store);
+        for (auto &c : log) assert(c.device == dev && c.clock >= producers);   // after the producers
+        void *guard = nullptr, *done = nullptr;
+        assert(ds4_store_mark(dev, &guard, 1) == 0 && guard);
+        const int after_rings = clocks[dev];
+        assert(after_rings > log[2].clock);                                    // next chunk after the ring reads
+        // Compressed rows: queued behind the rings on the store stream.
+        assert(ds4_store_copy(dev, rows_src.data(), image.data() + 4096, 1000) == 0);
+        assert(ds4_store_copy(dev, rows_src.data() + 1000, image.data() + 5096, 3096) == 0);
+        assert(log.size() == 5 && log[3].stream == store && log[4].stream == store);
+        assert(log[3].clock > log[2].clock && log[4].clock > log[3].clock);
+        assert(ds4_store_copy(dev, rows_src.data(), image.data(), 0) == 0 && log.size() == 5);  // empty: nothing
+        assert(ds4_store_mark(dev, &done, 0) == 0 && done);
+        assert(clocks[dev] == after_rings);                                    // not held by the large copies
+        assert(ready.at(done) > log[4].clock);                                 // done follows every copy
+        if (ds_track_streams()) {
+            // The store stream is not a tracked reader: a pooled buffer's reuse
+            // fence does not wait for the store copies (they read only session
+            // buffers and write pinned host memory).
+            void *fence = nullptr;
+            assert(ds_scratch_snapshot(dev, &fence) == 0 && fence && ready.at(fence) <= log[4].clock);
+        }
+        const int waited = event_drains;
+        assert(ds4_store_wait(guard) == 0 && ds4_store_wait(done) == 0 && event_drains == waited + 2);
+        assert(owners.find(guard) == owners.end() && owners.find(done) == owners.end());   // released
+        // Negative control 1: no guard; the next chunk's ring write would run
+        // before the ring copy (the check above catches it).
+        log.clear();
+        clocks[dev] = producers;
+        assert(ds4_store_begin(dev) == 0 && ds4_store_window(dev, ring, 0, 64, image.data()) == 0);
+        void *unguarded = nullptr;
+        assert(ds4_store_mark(dev, &unguarded, 0) == 0);
+        assert(!(clocks[dev] > log[0].clock));
+        assert(ds4_store_wait(unguarded) == 0);
+        // Negative control 2: a copy on a stream that did not wait for the
+        // producers starts before them (the producer check catches it).
+        cudaStream_t loose = nullptr;
+        assert(__wrap_cudaStreamCreateWithFlags(&loose, cudaStreamNonBlocking) == cudaSuccess);
+        log.clear();
+        assert(__wrap_cudaMemcpyAsync(image.data(), base, row, cudaMemcpyDeviceToHost, loose) == cudaSuccess);
+        assert(!(log[0].clock >= producers));
+        __wrap_cudaStreamDestroy(loose);
+        // Errors: invalid arguments queue nothing.
+        log.clear();
+        assert(ds4_store_window(dev, ring, 0, int(ring_rows) + 1, image.data()) != 0 && log.empty());
+        assert(ds4_store_copy(16, rows_src.data(), image.data(), 1) != 0);
+        assert(ds4_store_mark(dev, nullptr, 0) != 0);
+        assert(ds4_store_drain(dev) == 0);
+        delete memcpy_log;
+        memcpy_log = nullptr;
+        async_range_log = nullptr;
+        ds4_attn_buffer_free(dev, ring);
+    }
+    device = 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && std::strcmp(argv[1], "engram-return") == 0) {
+        engram_return_sliced();
+        std::fprintf(stderr, "engram return slices: ordering ok (stream tracking %s)\n",
+                     ds_track_streams() ? "on" : "off");
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "prefix-store") == 0) {
+        prefix_store_protocol();
+        std::fprintf(stderr, "prefix store: ordering ok (stream tracking %s)\n", ds_track_streams() ? "on" : "off");
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "prompt-lanes") == 0) {
         prompt_lanes_protocol();
         return 0;
