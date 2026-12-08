@@ -1,0 +1,17 @@
+2026-12-08T00:05:57-08:00 A session start xid=519
+2026-12-08T00:05:57-08:00 begin AC1 abxn WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_STEP_TIMING=1 check=--off --arena2
+2026-12-08T00:16:19-08:00 end AC1 rc=check prime_wall_s=210.373793175 | AC1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 0/2 (diff at depth [0.3, 0.95]); arena2 enabled=True hits=1703583 grows=6 fallbacks=127 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; FAIL: needle100k
+2026-12-08T00:16:19-08:00 stop after AC1
+2026-12-08T00:16:19-08:00 restoring production
+2026-12-08T00:16:19-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-08T00:18:01-08:00 note AC1: needle differs from r68c as expected for the 8 MiB control (= r77 class B77); re-check with --needle-r77: AC1: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k(r77 class) 2/2; arena2 enabled=True hits=1703583 grows=6 fallbacks=127 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T00:18:03-08:00 A session start xid=519
+2026-12-08T00:18:03-08:00 begin AX abxn WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_STEP_TIMING=1 DS4_CUBLAS_WORKSPACE_MIB=32 check=--off --arena2
+2026-12-08T00:28:24-08:00 end AX rc=0 prime_wall_s=211.657793564 | AX: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k 2/2; arena2 enabled=True hits=1678391 grows=6 fallbacks=125 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T00:28:24-08:00 begin AC2 abxn WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_STEP_TIMING=1 check=--off --arena2 --needle-r77
+2026-12-08T00:38:38-08:00 end AC2 rc=0 prime_wall_s=212.079226921 | AC2: prime ok; c6 18/18; c1 3/3; 25k 2/2 waves; needle100k(r77 class) 2/2; arena2 enabled=True hits=1700167 grows=6 fallbacks=123 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-08T00:38:38-08:00 restoring production
+2026-12-08T00:38:38-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-08T00:53:35-08:00 B warm session start (launched 1 min earlier) xid=519
+2026-12-08T01:10:07-08:00 B warm session done (warm-b/bracket.txt): X1 MIN_ROWS=16 winner; cold nsys gate GC/GX1/GCC start
+2026-12-08T01:40:20-08:00 gate done (GC/GX1/GCC PASS, Xid 519); admin-off boot AOFF start

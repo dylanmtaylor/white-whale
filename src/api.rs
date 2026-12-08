@@ -529,6 +529,13 @@ struct Metrics {
     /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
     /// harness splits counter deltas per arm on it.
     runtime_flags_generation: u64,
+    /// `DS4_ADMIN_FLAGS` (false = the endpoints are absent, the generation
+    /// stays 0).
+    runtime_flags_enabled: bool,
+    /// Grouped decode attention launches per kernel version (host counters;
+    /// `DS4_FAST_ATTN_V3` / `DS4_FAST_ATTN_V3_MIN_ROWS` split them).
+    fast_attn_v3_launches: u64,
+    fast_attn_v2_launches: u64,
     /// `GET /admin/flags` as of this sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_flags: Option<Value>,
@@ -558,9 +565,12 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.upload_stream = crate::upload_stream::stats();
     sample.split_argmax = crate::runtime::split_argmax::stats();
     sample.prefill_copy_hide = crate::copy_hide::stats();
-    let flags = crate::runtime_flags::global().snapshot();
+    let store = crate::runtime_flags::global();
+    let flags = store.snapshot();
     sample.runtime_flags_generation = flags["generation"].as_u64().unwrap_or_default();
+    sample.runtime_flags_enabled = store.enabled();
     sample.runtime_flags = Some(flags);
+    (sample.fast_attn_v2_launches, sample.fast_attn_v3_launches) = fast_attn_launches();
     sample.step_timing = crate::model::step_timing::stats();
     Json(sample)
 }
@@ -603,11 +613,28 @@ async fn admin_flags_reset() -> Response {
     let (code, value) = flags_adopt(crate::runtime_flags::global(), crate::runtime_flags::Change::Reset).await;
     (code, Json(value)).into_response()
 }
-fn router(state: Arc<ServerState>) -> Router {
-    let private = Router::new()
-        .route("/metrics", get(metrics))
+unsafe extern "C" {
+    fn ds4_attn_fast_launch_counts(v2: *mut u64, v3: *mut u64);
+}
+/// (v2, v3) grouped decode attention launches so far.
+fn fast_attn_launches() -> (u64, u64) {
+    let (mut v2, mut v3) = (0u64, 0u64);
+    unsafe { ds4_attn_fast_launch_counts(&mut v2, &mut v3) };
+    (v2, v3)
+}
+/// The runtime-flag routes, only when `enabled` (`DS4_ADMIN_FLAGS`): when
+/// disabled they are not routed at all, so every method answers 404.
+fn admin_routes<S: Clone + Send + Sync + 'static>(router: Router<S>, enabled: bool) -> Router<S> {
+    if !enabled {
+        return router;
+    }
+    router
         .route("/admin/flags", get(admin_flags_get).post(admin_flags_post))
         .route("/admin/flags/reset", post(admin_flags_reset))
+}
+fn router(state: Arc<ServerState>) -> Router {
+    let private = Router::new().route("/metrics", get(metrics));
+    let private = admin_routes(private, crate::runtime_flags::global().enabled())
         .route("/v1/models", get(models))
         .route(
             "/v1/messages",
@@ -630,7 +657,19 @@ fn router(state: Arc<ServerState>) -> Router {
 pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) -> Result<()> {
     ensure!(!key.trim().is_empty(), "a nonempty API key is required");
     // Record the boot values of the runtime-switchable flags before serving.
-    crate::runtime_flags::global().boot();
+    let admin = crate::runtime_flags::parse_admin_flags(std::env::var("DS4_ADMIN_FLAGS").ok().as_deref())
+        .map_err(|e| anyhow!(e))?;
+    let flags = crate::runtime_flags::global();
+    flags.boot();
+    debug_assert_eq!(flags.enabled(), admin);
+    eprintln!(
+        "runtime flags: {}",
+        if admin {
+            "admin endpoint enabled (DS4_ADMIN_FLAGS=1: GET/POST /admin/flags, POST /admin/flags/reset)"
+        } else {
+            "admin endpoint disabled (DS4_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)"
+        }
+    );
     let limits = Limits::configured()?;
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
@@ -1922,12 +1961,54 @@ mod tests {
         drop(tx);
     }
 
+    /// `DS4_ADMIN_FLAGS=0`: the runtime-flag routes are absent (404 for
+    /// every method); enabled, they answer as before (GET 200 with the
+    /// snapshot, a malformed POST 400). Served over a real socket.
+    #[test]
+    fn admin_routes_are_absent_when_disabled() {
+        use std::io::{Read, Write};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let status = |enabled: bool, method: &str, path: &str, body: &str| -> (u16, String) {
+            let app = admin_routes(Router::new().route("/metrics", get(|| async { "m" })), enabled);
+            let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = runtime.spawn(async move { axum::serve(listener, app).await });
+            let mut conn = std::net::TcpStream::connect(addr).unwrap();
+            let req = format!(
+                "{method} {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            conn.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            conn.read_to_string(&mut out).unwrap();
+            server.abort();
+            let code = out.split_whitespace().nth(1).unwrap().parse().unwrap();
+            (code, out.split("\r\n\r\n").nth(1).unwrap_or_default().to_string())
+        };
+        for (method, path, body) in [
+            ("GET", "/admin/flags", ""),
+            ("POST", "/admin/flags", r#"{"set": {"DS4_FAST_ATTN_V3": "1"}}"#),
+            ("POST", "/admin/flags/reset", ""),
+        ] {
+            assert_eq!(status(false, method, path, body).0, 404, "{method} {path}");
+        }
+        assert_eq!(status(false, "GET", "/metrics", "").0, 200);
+        let (code, body) = status(true, "GET", "/admin/flags", "");
+        assert_eq!(code, 200);
+        let snap: Value = serde_json::from_str(&body).unwrap();
+        assert!(snap["switchable"].as_array().unwrap().iter().any(|n| n == "DS4_FAST_ATTN_V3_MIN_ROWS"));
+        assert_eq!(status(true, "POST", "/admin/flags", "{not json").0, 400);
+        assert_eq!(status(true, "GET", "/metrics", "").0, 200);
+    }
+
     #[test]
     fn metrics_carry_the_runtime_flag_generation_and_block() {
         let mut m = Metrics::default();
         m.runtime_flags = Some(crate::runtime_flags::global().snapshot());
         let v = serde_json::to_value(&m).unwrap();
         assert!(v["runtime_flags_generation"].is_u64());
+        assert!(v["runtime_flags_enabled"].is_boolean());
+        assert!(v["fast_attn_v3_launches"].is_u64() && v["fast_attn_v2_launches"].is_u64());
         assert!(v["runtime_flags"]["switchable"].as_array().unwrap().iter().any(|n| n == "DS4_DECODE_INDEX_MMA"));
         assert!(v["runtime_flags"]["generation"].is_u64());
     }

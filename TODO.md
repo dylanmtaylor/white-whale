@@ -140,11 +140,14 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
      - ~~Producer-epilogue stores (R4-9 stage 1b / 3c)~~: measured in r72, flat at C1 and slower at C6 (above).
      - **Kernels:** expert pass 5.9 / 20.6 ms and owner attention + indexer 7.1 / 19.6 ms per C1 / C6 step remain the bulk.
 - **Quality gate on r68c passed 2026-12-06** ([report](benchmarks/reports/quality-r68c-20261206.md)). GSM8K 197/200 and HumanEval 159/164, with item-level results identical to the 2026-12-04 run. Needles: 400k 5/5; 100k 4/5 with the known depth-0.3 budget miss, which passes at 2,000 tokens. Xid 17 → 17. No regression entry is needed.
+- **After r79 (2026-12-08, image `tp2-r79-20261208` = `latest`, `DS4_CUBLAS_WORKSPACE_MIB=32`, `DS4_FAST_ATTN_V3=1`, `DS4_FAST_ATTN_V3_MIN_ROWS=16` live):** bit-exact with r68c again (100k needle included). Attention v3 above 16 rows: warm C6 `forward_ms` −0.41 ms, 25k +1.2 %, C1 unchanged (0 v3 launches at C1); cold C6 `forward_ms` −0.49 ms, attention family on the C6 path 1.75 → 1.46 ms. The 32-row threshold gave only −0.21 ms. The runtime-flags admin endpoint is default-on code (`DS4_ADMIN_FLAGS=0` removes it: verified 404 on all routes, serving normally). [r79 report](benchmarks/reports/r79-exactness-v3-20261208.md)
+  - **Next (ranked, from r77's list):** launch removal at C1 (graphs / device-side hops; `docs/c1-launch-removal-*`); the multi-side gate policy between `fixed:0.5` and `0.55`; a C6 d+f+f verdict metric in `warm_bracket.py`; the prefill levers of r78 §6 (hide exposed P2P copies, cross-session chunk interleave).
+  - Use cold `abxn` (with the needle) for any bracket touching the prompt path or a boot-only setting; warm brackets can add `needle` as a last phase.
 - **After r77 (2026-12-07, image `tp2-r77-20261207` + `DS4_INDEX_SCORE_EPILOGUE=2 DS4_HEAD_TOKEN_TILES=8 DS4_STABLE_DOT_WS_R=8 DS4_STABLE_DOT_WS_TB=4` live):** C1 404k **331.4 tok/s (18.66 ms per step)**, 22 % ahead of vLLM's 272. C6 404k `forward_ms` 40.2–40.4 (526–536 tok/s, ±8 %), 25k 734. [r77 report](benchmarks/reports/r77-warm-kernels-20261207.md)
   - **Warm bracket mode validated** (`benchmarks/harness/warm_bracket.sh`, `PHASES=pre,c6,c1,25k`): ~95 s per arm against a 9.8 min cold arm. Interleaved deltas match cold (X0 reproduces r75). The C6 level is 0.5 ms below a cold arm's, so use neighbouring warm controls only, and confirm winners cold (gate boots or a cold bracket). The tier for `tp2-r77-20261207` is `~/.cache/ds4-warm-bracket/f66221cff75204ef`.
   - **Plateau rule met for exact kernel levers** (next item < 0.3 ms C1 and < 1 ms C6): C6 ~1.9 ms traced left, C1 ~0.3 ms in ≤ 0.1 ms items. C1 is host-bound (2.2–2.6 ms host on the path).
   - **Next (ranked):**
-    1. `DS4_FAST_ATTN_V3` above a row threshold (v2 below): keeps C6 −0.5 ms / 25k +1.3 % without the +0.1 ms C1 cost; bit-identical either way, so a dispatch rule only;
+    1. ~~`DS4_FAST_ATTN_V3` above a row threshold (v2 below)~~: **done in r79** (16 rows: C6 −0.41 ms warm / −0.49 cold, 25k +1.2 %, C1 unchanged; promoted);
     2. launch removal at C1 (graphs / device-side hops);
     3. a multi-side gate policy between `fixed:0.5` and `fixed:0.55` (XP `0.55` gave C6 −3.7 % per committed token but 25k −0.7 %), replayed at the r77 step first;
     4. a C6 d+f+f metric in `warm_bracket.py`'s verdict (`forward_ms` alone hid `HEAD_TOKEN_TILES=8`'s drafter gain).
@@ -229,10 +232,11 @@ Ranked levers (expected seconds on the prime; measure each with `six_cold.py` / 
 6. **FCFS prompt order** (vLLM's): 0 s wall, mean TTFT 204 → ~120 s, first stream at ~34 s; head-parallel attention
    turns off while a finished session decodes, so measure with long decodes too.
 
-Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact (it moved the 100k needle that exhausts the 400-token
-budget from depth 0.3 to 0.95; unset or `=32` restores the r68c outputs). Decide the output class: keep 8 (quality
-identical on the probe) or take 32 (r68c outputs, +48 MiB tracked per GPU; needs the C1 / C6 / 25k bracket). Add a
-100k needle hash check to the identity gates so a cuBLAS algorithm change is caught.
+~~Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact.~~ **Closed in r79 (2026-12-08): 32 MiB is
+production**, so the outputs are r68c's again. Cold bracket 8 / 32 / 8 (`abxn`): all hashes identical, 100k needle =
+r68c under 32, prime / C1 / C6 / 25k flat or better, +48 MiB tracked per GPU. The 100k needle hash is now an identity
+gate (`tools/needle_hash.py`, warm phase `needle`, cold kind `abxn` + `check.py`).
+[r79 report](benchmarks/reports/r79-exactness-v3-20261208.md)
 
 ## 2. Done 2026-12-05: prompt-path fault root-caused and fixed (FlashInfer LSE stride); stream-wide slot fence dropped from `main`
 

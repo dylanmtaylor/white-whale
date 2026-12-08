@@ -5,6 +5,8 @@
 unsafe extern "C" {
     fn ds4_attn_fast_v3_mode(v: *const std::ffi::c_char) -> i32;
     fn ds4_attn_fast_version(v2: i32, v3: i32) -> i32;
+    fn ds4_attn_fast_version_rows(version: i32, rows: i32, min_rows: i32) -> i32;
+    fn ds4_attn_fast_v3_min_rows_parse(v: *const std::ffi::c_char) -> i32;
 }
 
 /// Only the exact value `1` enables v3 (`2` is reserved for a fused stage B
@@ -27,6 +29,45 @@ fn fast_attn_version_resolution() {
     assert_eq!(v(1, 0), 2);
     assert_eq!(v(0, 1), 3);
     assert_eq!(v(1, 1), 3);
+}
+
+/// DS4_FAST_ATTN_V3_MIN_ROWS: with v3 selected, a launch below the
+/// threshold runs v2 (0 = no threshold, today's semantics); v1 and v2
+/// selections are never changed by it.
+#[test]
+fn fast_attn_v3_row_threshold_dispatch() {
+    let v = |version, rows, min| unsafe { ds4_attn_fast_version_rows(version, rows, min) };
+    let rows = [1, 8, 16, 36, 48];
+    let expect = |min: i32| -> Vec<i32> { rows.iter().map(|&r| if min > 0 && r < min { 2 } else { 3 }).collect() };
+    assert_eq!(rows.map(|r| v(3, r, 0)), [3, 3, 3, 3, 3]);
+    assert_eq!(rows.map(|r| v(3, r, 16)), [2, 2, 3, 3, 3]);
+    assert_eq!(rows.map(|r| v(3, r, 32)), [2, 2, 2, 3, 3]);
+    for min in [0, 16, 32] {
+        assert_eq!(rows.map(|r| v(3, r, min)).to_vec(), expect(min), "threshold {min}");
+        for r in rows {
+            assert_eq!(v(2, r, min), 2);
+            assert_eq!(v(1, r, min), 1);
+        }
+    }
+}
+
+/// The boot parse of DS4_FAST_ATTN_V3_MIN_ROWS (decimal 0..=4096, else 0)
+/// equals the runtime-flag encoding of every value.
+#[test]
+fn fast_attn_v3_min_rows_parse_matches_the_flag_encoding() {
+    let native = |v: Option<&std::ffi::CStr>| unsafe {
+        ds4_attn_fast_v3_min_rows_parse(v.map_or(ptr::null(), |c| c.as_ptr()))
+    };
+    let cases: &[(Option<&std::ffi::CStr>, i32)] = &[
+        (None, 0), (Some(c""), 0), (Some(c"0"), 0), (Some(c"1"), 1), (Some(c"16"), 16), (Some(c"32"), 32),
+        (Some(c"4096"), 4096), (Some(c"4097"), 0), (Some(c"-1"), 0), (Some(c"+1"), 0), (Some(c" 16"), 0),
+        (Some(c"16 "), 0), (Some(c"1.5"), 0), (Some(c"0x10"), 0), (Some(c"99999"), 0), (Some(c"016"), 16),
+    ];
+    for &(v, want) in cases {
+        assert_eq!(native(v), want, "{v:?}");
+        let text = v.map(|c| c.to_str().unwrap());
+        assert_eq!(crate::runtime_flags::v3_min_rows(text), want as u64, "{v:?}");
+    }
 }
 
 /// The v3 plan: keys and softmax grids are v2's; qk and pv drop the head

@@ -1,0 +1,5 @@
+start 2026-12-08T00:52:32-08:00 image=ds4-flash-rs:tp2-r79-cand-20261208 image_id=sha256:af03860c9baa6d8998598c7c0e93449767b092eaa6dbe3ee024cd87bd43ff31c prime=warm prefix_dir=/home/theo/.cache/ds4-warm-bracket/af03860c9baa6d89 (0 files, 0 bytes)
+phases=pre,c6,c1,25k,needle session_env=DS4_STEP_TIMING=1 DS4_MOE_STATS=0 wt=/tmp/ds4-r79 prod_up=1 xid_before=519
+boot_start 2026-12-08T00:52:42-08:00
+serving 2026-12-08T00:54:01-08:00 boot_s=79
+xid_after=519 cores=0 rc=0 end 2026-12-08T01:08:55-08:00

@@ -3,7 +3,7 @@
 
 Implements the runtime-flags endpoint spec (GET/POST /admin/flags, POST /admin/flags/reset, /metrics with
 runtime_flags_generation and a runtime_flags block, bearer / x-api-key auth) plus POST /mock/run, which simulates
-one harness step (prime, prime-coding, prime-25k, c6, c1, 25k) and returns the JSONL records the real client tool
+one harness step (prime, prime-coding, prime-25k, pre, c6, c1, 25k, needle) and returns the JSONL records the real client tool
 would print. Step-timing lines go to --log in `docker logs -t` format, accumulated over 256 multi-session steps
 across phases exactly as the engine does (so the arm-straddling window is reproduced).
 
@@ -155,6 +155,13 @@ class State:
                 time.sleep(0.05)
                 rows = [dict(agent=i, sha256=h + "0" * 56) for i, h in enumerate(wb.PRIME_REF)]
                 return [dict(round=0, seed=wb.PRIME_SEED, seconds=4.0 if warm else 210.0, rows=rows)]
+            if step == "needle":
+                self.m["requests_started"] += len(wb.NEEDLE_REF)
+                recs = [dict(depth=d, ok=d == 0.95, content_sha=c, reasoning_sha=r, finish="length" if d == 0.3 else "stop")
+                        for d, (c, r) in wb.NEEDLE_REF.items()]
+                if self.flags.get("DS4_MOCK_BREAK_HASH") == "1":
+                    recs[0]["reasoning_sha"] = "bad6440fb197"
+                return recs
             spw, fwd, sessions = SHAPE[step]
             fwd *= speed
             recs = []

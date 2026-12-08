@@ -258,6 +258,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("DS4_STABLE_DOT_WS_R", &["4", "8", "16"]),
         ("DS4_STABLE_DOT_WS_TB", &["4", "8", "16"]),
         ("DS4_INDEX_SELECT_BATCH_MIB", &["1", "64", "512"]),
+        ("DS4_FAST_ATTN_V3_MIN_ROWS", &["0", "1", "16", "32", "4096"]),
         ("DS4_CONFIDENCE_THRESHOLD", &["0", "0.4", "1"]),
         ("DS4_CONFIDENCE_BATCH_DELTA", &["0", "0.1", "1"]),
     ];
@@ -274,6 +275,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         }
     }
     assert!(s.parse(&set(&[("DS4_INDEX_SELECT_BATCH_MIB", "513")])).is_err());
+    assert!(s.parse(&set(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "0x10")])).is_err());
+    assert!(s.parse(&set(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "99999")])).is_err());
     assert!(s.parse(&set(&[("DS4_CONFIDENCE_THRESHOLD", "NaN")])).is_err());
 }
 
@@ -283,6 +286,10 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("DS4_FAST_ATTN_V2", Some("1")), 1);
     assert_eq!(code("DS4_FAST_ATTN_V2", Some("0")), 0);
     assert_eq!(code("DS4_FAST_ATTN_V2", None), 0);
+    assert_eq!(code("DS4_FAST_ATTN_V3", Some("1")), 1);
+    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", None), 0);
+    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", Some("16")), 16);
+    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", Some("4096")), 4096);
     assert_eq!(code("DS4_DECODE_INDEX_MMA", Some("3")), 3);
     assert_eq!(code("DS4_DECODE_INDEX_MMA", Some("0")), 0);
     assert_eq!(code("DS4_DECODE_INDEX_MMA", None), 0);
@@ -358,9 +365,12 @@ fn without_changes_the_effective_values_are_the_environment() {
 fn native_setters_override_and_restore() {
     unsafe extern "C" {
         fn ds4_attn_fast_version_now() -> i32;
+        fn ds4_attn_fast_version_for_rows(rows: i32) -> i32;
         fn ds_hc_expand_prepare_v2_enabled() -> i32;
     }
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
     let boot_version = unsafe { ds4_attn_fast_version_now() };
+    let boot_rows: Vec<i32> = [1, 8, 16, 36, 48].iter().map(|&r| unsafe { ds4_attn_fast_version_for_rows(r) }).collect();
     let boot_v2 = unsafe { ds_hc_expand_prepare_v2_enabled() };
     unsafe {
         ds_set_flag_fast_attn_v3(1);
@@ -373,6 +383,26 @@ fn native_setters_override_and_restore() {
         ds_set_flag_fast_attn_v2(-1);
         ds_set_flag_fast_attn_v3(-1);
         assert_eq!(ds4_attn_fast_version_now(), boot_version);
+        // DS4_FAST_ATTN_V3_MIN_ROWS: v3 per launch only at >= n rows.
+        ds_set_flag_fast_attn_v3(1);
+        let rows = |min: i32| {
+            ds_set_flag_fast_attn_v3_min_rows(min);
+            [1, 8, 16, 36, 48].map(|r| ds4_attn_fast_version_for_rows(r))
+        };
+        assert_eq!(rows(0), [3, 3, 3, 3, 3]);
+        assert_eq!(rows(16), [2, 2, 3, 3, 3]);
+        assert_eq!(rows(32), [2, 2, 2, 3, 3]);
+        // The threshold never turns v3 on, nor touches v1 / v2.
+        ds_set_flag_fast_attn_v3(0);
+        ds_set_flag_fast_attn_v2(1);
+        assert_eq!(rows(16), [2, 2, 2, 2, 2]);
+        ds_set_flag_fast_attn_v2(0);
+        assert_eq!(rows(16), [1, 1, 1, 1, 1]);
+        ds_set_flag_fast_attn_v2(-1);
+        ds_set_flag_fast_attn_v3(-1);
+        ds_set_flag_fast_attn_v3_min_rows(-1);
+        let back: Vec<i32> = [1, 8, 16, 36, 48].iter().map(|&r| ds4_attn_fast_version_for_rows(r)).collect();
+        assert_eq!(back, boot_rows);
         ds_set_flag_expand_prepare_v2(1 - boot_v2);
         assert_eq!(ds_hc_expand_prepare_v2_enabled(), 1 - boot_v2);
         ds_set_flag_expand_prepare_v2(-1);
@@ -419,6 +449,14 @@ fn the_arena_audit_refuses_values_outside_its_allow_list() {
     assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_SPLIT_ARGMAX", "greedy")])).is_none());
     assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_INDEX_SELECT_BATCH", "1")])).is_none());
     assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_EXPERT_EPILOGUE_FUSE", "2")])).is_some());
+    // DS4_FAST_ATTN_V3 and its row threshold are not on the allow-list: the
+    // attention core's scratch is the per-device `Buffer`, not an arena
+    // slice, so no value of either is audited or refused.
+    for v in ["0", "1", "2", "garbage"] {
+        let get = |name: &str| (name == "DS4_FAST_ATTN_V3").then(|| v.to_string());
+        assert!(crate::runtime::decode_arena_v2::refusal(get).is_none(), "DS4_FAST_ATTN_V3={v}");
+    }
+    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "garbage")])).is_none());
     // Every value a class-A flag accepts keeps the audit true (so with the
     // arena on, no accepted runtime change ever turns it off).
     for flag in &FLAGS {
@@ -454,4 +492,43 @@ fn step_timing_block_accumulates_multi_session_steps() {
     for key in ["steps", "forward_ms_sum", "draft_ms_sum", "finish_ms_sum", "sessions_sum", "rows_sum", "draft_tokens_sum"] {
         assert!(v.get(key).is_some(), "{key}");
     }
+}
+
+// ---- DS4_ADMIN_FLAGS ------------------------------------------------------
+
+#[test]
+fn admin_flags_parse() {
+    assert_eq!(parse_admin_flags(None), Ok(true));
+    assert_eq!(parse_admin_flags(Some("1")), Ok(true));
+    assert_eq!(parse_admin_flags(Some("0")), Ok(false));
+    for bad in ["", "2", "true", "off", " 0", "0 ", "01"] {
+        assert!(parse_admin_flags(Some(bad)).unwrap_err().contains("DS4_ADMIN_FLAGS"), "{bad:?}");
+    }
+    // The flag itself is boot-only: never in the switchable registry.
+    let s = real(|_| None);
+    assert!(s.index("DS4_ADMIN_FLAGS").is_none());
+    assert!(s.parse(&set(&[("DS4_ADMIN_FLAGS", "0")])).unwrap_err().contains("boot-only"));
+    // The process store follows the environment (unset in the test runs = on).
+    assert_eq!(global().enabled(), admin_enabled());
+}
+
+/// A disabled store is never armed: a submitted change answers `Stopped`
+/// without being queued, the boundary adopts nothing, no cell moves and
+/// the generation stays 0.
+#[test]
+fn a_disabled_store_never_arms() {
+    let (s, _g) = store();
+    let s = s.with_enabled(false);
+    assert!(!s.enabled());
+    let change = s.parse(&set(&[("DS4_TEST_A", "0")])).unwrap();
+    let rx = s.submit(change);
+    assert!(!s.has_pending());
+    assert_eq!(s.service(false), 0);
+    assert_eq!(applied(rx), Outcome::Stopped);
+    assert_eq!(s.submit(Change::Reset).blocking_recv().unwrap(), Outcome::Stopped);
+    assert_eq!(s.generation(), 0);
+    assert_eq!(s.snapshot()["generation"], 0);
+    assert_eq!((TA.get(), TN.get(), TI.get()), (None, None, None));
+    // Enabled (the default) is today's behaviour.
+    assert!(Store::new(&TEST_FLAGS, test_env, no_guard, no_audit).enabled());
 }

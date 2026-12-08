@@ -1,0 +1,8 @@
+warm bracket warm-b: image ds4-flash-rs:tp2-r79-cand-20261208 prime warm (479.3 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.69    37.71    42.95    738.6     6.19      6.4     7519      ok    0  control
+X1            3    18.66    37.28    43.11    747.1     6.19      6.4     7365      ok    0  beats both neighbouring controls  [c1_step_ms:-0.3% c6_ms:-1.1% k25_tok_s:+1.2%]
+X2            5    18.74    37.48    42.91    745.2     6.19      6.4     7457      ok    0  beats both neighbouring controls  [c1_step_ms:+0.1% c6_ms:-0.6% k25_tok_s:+1.0%]
+C2            6    18.75    37.69    43.26    737.7     6.19      6.4     7488      ok    0  control
+control spread: c1_step_ms 0.32%, c6_ms 0.04%, k25_tok_s 0.12%
+cold nsys gate for GX1, GX2: run `env -u SHELLOPTS bash /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r79-20261208/warm-b/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)
