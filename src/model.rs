@@ -642,6 +642,10 @@ pub struct Model {
     arrivals: u64,
     /// `DS4_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
     prompt_order: prompt_order::Scheduler,
+    /// `DS4_PREFIX_PENDING_PIN`: pin a finished prompt's last checkpoint in
+    /// the RAM prefix tier until no prompt is left prefilling (or a later
+    /// admission restores it).
+    pending_pin: bool,
     /// `DS4_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
     /// else 1 (today's path).
     prompt_lanes: usize,
@@ -713,12 +717,14 @@ impl Model {
         // `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED`: parsed once here (a
         // bad value fails the boot); unset prints and reports nothing.
         let order = prompt_order::configured()?;
-        if order.reported {
+        if order.reported || order.pending_pin {
             prompt_order::stats::enable();
             eprintln!(
-                "prompt order: {} (head-parallel prompt attention in steps that also decode: {})",
+                "prompt order: {} (head-parallel prompt attention in steps that also decode: {}; \
+                 pending prefix pins: {})",
                 order.order.label(),
-                if order.head_parallel_mixed { "on" } else { "off" }
+                if order.head_parallel_mixed { "on" } else { "off" },
+                if order.pending_pin { "on" } else { "off" }
             );
         }
         // `DS4_PROMPT_LANES`: parsed once here (a bad value fails the boot);
@@ -736,6 +742,7 @@ impl Model {
             homes_assigned: 0,
             arrivals: 0,
             prompt_order: prompt_order::Scheduler::new(order.order),
+            pending_pin: order.pending_pin,
             gpu_fault: None,
             idle_tool_prefill: None,
             idle_tool_limit: idle_tool_limit.min(max_ctx),
@@ -1422,15 +1429,23 @@ impl Model {
         let prompt_mask = if self.warming {
             None
         } else {
-            let prefilling: Vec<Option<u64>> = sessions
+            // `remaining` is read every step: a prompt's class under
+            // `arrival:short=T` follows its progress.
+            let prefilling: Vec<Option<prompt_order::Candidate>> = sessions
                 .iter()
-                .map(|s| (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(s.arrival))
+                .map(|s| {
+                    (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(prompt_order::Candidate {
+                        arrival: s.arrival,
+                        remaining: s.prompt_len - s.pos,
+                    })
+                })
                 .collect();
-            self.prompt_order.select_lanes(&prefilling, self.lanes_now())
+            self.prompt_order.select_lanes_candidates(&prefilling, self.lanes_now())
         };
         let decoders_active = self.rt.moe_cache.decoders_active();
-        let first_token_watch: Option<Vec<bool>> = (prompt_order::stats::enabled() && !self.warming)
-            .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
+        let first_token_watch: Option<Vec<bool>> =
+            ((prompt_order::stats::enabled() || self.pending_pin) && !self.warming)
+                .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
         // `DS4_PROMPT_LANES=2`: this step's prompt chunks run here, paired
         // where they can be (`prompt_lanes`); the loop below skips them.
         let mut lanes_ran = vec![false; sessions.len()];
@@ -1624,13 +1639,42 @@ impl Model {
         // Server-side first-token time: admission to the end of the step that
         // returns the token (the API streams it right after this returns).
         if let Some(was_prefill) = first_token_watch {
-            for ((session, was), result) in sessions.iter().zip(was_prefill).zip(&results) {
-                if was && !session.is_prefill() && matches!(result, Some(Ok(_))) {
-                    prompt_order::stats::first_token(session.started.elapsed());
+            let views: Vec<prompt_order::PinView> = sessions
+                .iter()
+                .zip(was_prefill)
+                .zip(&results)
+                .map(|((s, was_prefill), result)| prompt_order::PinView {
+                    was_prefill,
+                    is_prefill: s.is_prefill(),
+                    live_prefill: !s.is_suspended() && !s.finished && s.is_prefill(),
+                    ok: matches!(result, Some(Ok(_))),
+                })
+                .collect();
+            let (ended, burst_over) = prompt_order::pin_events(&views);
+            for index in ended {
+                if prompt_order::stats::enabled() {
+                    prompt_order::stats::first_token(sessions[index].started.elapsed());
                 }
+                if self.pending_pin {
+                    self.pin_finished_prompt(&*sessions[index]);
+                }
+            }
+            // The burst is over: plain LRU from here, pinned entries newest.
+            if self.pending_pin && burst_over {
+                self.prefix.release_pending();
             }
         }
         results.into_iter().map(Option::unwrap).collect()
+    }
+
+    /// `DS4_PREFIX_PENDING_PIN`: the session's prompt ended in this step; pin
+    /// its last stored (or restored) checkpoint in the RAM prefix tier.
+    fn pin_finished_prompt(&mut self, session: &Session) {
+        let Some(&point) = session.points[..session.next_point].last() else {
+            return;
+        };
+        let prompt = &session.ids[..session.prompt_len];
+        cached(self.prefix.pin_pending(prompt, point, prompt.len().min(128)), "pin");
     }
 
     /// Lanes for this step: 2 only when lane B was created at boot (tests may
