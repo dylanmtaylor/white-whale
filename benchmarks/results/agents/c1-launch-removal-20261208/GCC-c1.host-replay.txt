@@ -1,0 +1,68 @@
+### GCC-c1, GPU_SCALE=0.93 (central calibration), all scenarios
+/tmp/r77/nsys/GCC-c1.sqlite: 127 target steps, traced step 20.400 ms; pollers 32249, matched to a producer 29502
+  base      step  20.204 ms
+  untraced  step  18.696 ms
+  free      step  17.963 ms
+  freeP     step  17.257 ms
+  A         step  18.553 ms, graph replays/step 52
+  A_all     step  18.504 ms, graph replays/step 51
+  B         step  18.502 ms, graph replays/step 40
+  AB        step  18.368 ms, graph replays/step 92
+  T         step  18.621 ms
+  D         step  18.681 ms, graph replays/step 0
+  L0        step  18.569 ms, graph replays/step 10
+  ABT       step  18.295 ms, graph replays/step 91
+  A_allBT   step  18.246 ms, graph replays/step 89
+  P         step  18.070 ms
+  AP        step  17.894 ms, graph replays/step 52
+  ABTP      step  17.607 ms, graph replays/step 91
+  E         step  18.549 ms
+  C         step  17.945 ms
+  S         step  18.598 ms
+  SA        step  18.480 ms, graph replays/step 50
+  SP        step  17.954 ms
+  SABT      step  18.222 ms, graph replays/step 89
+  SABTP     step  17.532 ms, graph replays/step 89
+  R         step  18.366 ms
+  SR        step  18.253 ms
+  SRABTP    step  17.355 ms, graph replays/step 89
+  freeS     step  17.933 ms
+  freeSR    step  17.929 ms
+  freeSRP   step  17.221 ms
+
+### GX2-c1, GPU_SCALE=0.93
+/tmp/r77/nsys/GX2-c1.sqlite: 127 target steps, traced step 20.344 ms; pollers 32361, matched to a producer 29545
+  base      step  20.144 ms
+  untraced  step  18.621 ms
+  A         step  18.423 ms, graph replays/step 53
+  L0        step  18.478 ms, graph replays/step 10
+  B         step  18.414 ms, graph replays/step 40
+  AB        step  18.234 ms, graph replays/step 92
+  ABT       step  18.160 ms, graph replays/step 91
+  S         step  18.515 ms
+  free      step  17.839 ms
+  P         step  18.003 ms
+  ABTP      step  17.472 ms, graph replays/step 91
+  freeP     step  17.133 ms
+  freeSRP   step  17.095 ms
+
+### GCC-c1, PDL subsets (B2B_PDL 0 = ideal, 0.15 = half)
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$ B2B_PDL=0
+  P         step  18.383 ms
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$ B2B_PDL=0.15
+  P         step  18.539 ms
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$|^(hop_poll_kernel|hop_push_kernel|hop_signal_kernel|hop_interleave_split|interleave)$ B2B_PDL=0
+  P         step  18.298 ms
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$|^(hop_poll_kernel|hop_push_kernel|hop_signal_kernel|hop_interleave_split|interleave)$ B2B_PDL=0.15
+  P         step  18.496 ms
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$|^(hop_poll_kernel|hop_push_kernel|hop_signal_kernel|hop_interleave_split|interleave)$|^(project|prepare_down|rotate_input|rotate_output|scatter_peer.*|finish.*|swiglu|shared_swiglu|route_topk_kernel|expand_prepare_v2|expand|mix_update)$ B2B_PDL=0
+  P         step  18.173 ms
+PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|normalize_rows|transform_heads)$|^(hop_poll_kernel|hop_push_kernel|hop_signal_kernel|hop_interleave_split|interleave)$|^(project|prepare_down|rotate_input|rotate_output|scatter_peer.*|finish.*|swiglu|shared_swiglu|route_topk_kernel|expand_prepare_v2|expand|mix_update)$ B2B_PDL=0.15
+  P         step  18.433 ms
+all kernels B2B_PDL=0.15
+  P         step  18.381 ms
+  SP        step  18.274 ms
+  AP        step  18.222 ms, graph replays/step 52
+### S split (GCC-c1, GPU_SCALE=0.93): Engram unpack only / layer-19 hand-off only
+  S         step  18.634 ms
+  S         step  18.682 ms

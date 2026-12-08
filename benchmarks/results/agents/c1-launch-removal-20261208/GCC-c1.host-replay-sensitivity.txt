@@ -1,0 +1,16 @@
+== GRAPH_US=5
+ untraced step 18.696 ms A step 18.522 ms, graph replays/step 52 L0 step 18.548 ms, graph replays/step 10 B step 18.391 ms, graph replays/step 40 AB step 18.229 ms, graph replays/step 92 ABT step 18.163 ms, graph replays/step 91 free step 17.963 ms P step 18.070 ms ABTP step 17.467 ms, graph replays/step 91 freeP step 17.257 ms 
+== GRAPH_US=25
+ untraced step 18.696 ms A step 18.610 ms, graph replays/step 52 L0 step 18.610 ms, graph replays/step 10 B step 18.759 ms, graph replays/step 40 AB step 18.672 ms, graph replays/step 92 ABT step 18.587 ms, graph replays/step 91 free step 17.963 ms P step 18.070 ms ABTP step 17.914 ms, graph replays/step 91 freeP step 17.257 ms 
+== LAUNCH_LAT=0.5
+ untraced step 18.682 ms A step 18.538 ms, graph replays/step 52 L0 step 18.555 ms, graph replays/step 10 B step 18.489 ms, graph replays/step 40 AB step 18.355 ms, graph replays/step 92 ABT step 18.282 ms, graph replays/step 91 free step 17.958 ms P step 18.055 ms ABTP step 17.593 ms, graph replays/step 91 freeP step 17.252 ms 
+== LAUNCH_LAT=2
+ untraced step 18.725 ms A step 18.582 ms, graph replays/step 52 L0 step 18.599 ms, graph replays/step 10 B step 18.528 ms, graph replays/step 40 AB step 18.394 ms, graph replays/step 92 ABT step 18.321 ms, graph replays/step 91 free step 17.975 ms P step 18.101 ms ABTP step 17.635 ms, graph replays/step 91 freeP step 17.270 ms 
+== WAKE=1
+ untraced step 18.639 ms A step 18.494 ms, graph replays/step 52 L0 step 18.511 ms, graph replays/step 10 B step 18.451 ms, graph replays/step 40 AB step 18.316 ms, graph replays/step 92 ABT step 18.243 ms, graph replays/step 91 free step 17.944 ms P step 18.011 ms ABTP step 17.553 ms, graph replays/step 91 freeP step 17.237 ms 
+== WAKE=6
+ untraced step 18.785 ms A step 18.643 ms, graph replays/step 52 L0 step 18.659 ms, graph replays/step 10 B step 18.581 ms, graph replays/step 40 AB step 18.448 ms, graph replays/step 92 ABT step 18.375 ms, graph replays/step 91 free step 18.010 ms P step 18.163 ms ABTP step 17.691 ms, graph replays/step 91 freeP step 17.310 ms 
+== DELTA_LAUNCH=1.2 GPU_SCALE=0.94
+ untraced step 18.713 ms A step 18.631 ms, graph replays/step 52 L0 step 18.636 ms, graph replays/step 10 B step 18.600 ms, graph replays/step 40 AB step 18.522 ms, graph replays/step 92 ABT step 18.459 ms, graph replays/step 91 free step 18.132 ms P step 18.061 ms ABTP step 17.771 ms, graph replays/step 91 freeP step 17.426 ms 
+
+[exited with code 0]

@@ -1,0 +1,100 @@
+/tmp/r77/nsys/GCC-c1.sqlite
+
+== step tail, 125 steps (us per step)
+   sub-phase                                                                   wall    dev0    dev1 both idle
+   T1 head + sampling (layer-39 finish end -> sample read-back end)           296.1   238.2   254.0      25.9
+   T2 host commit + drafter state update (-> drafter gather_embed)            159.3    34.3    92.4      53.7
+   T3 drafter forward, 3 MTP stages + drafter head (-> first markov_parts)   1521.6   922.6  1336.0     153.3
+   T4 drafter select + proposal read-back (-> last D2H end)                   191.6     0.0   173.7      17.8
+   T5 plan / begin_verify (-> next target gather_embed, device 0)              19.8     0.0     0.0      19.8
+   total                                                                     2188.4  1195.1  1856.1     270.5
+
+== tail kernels (us per step, kernel time) by sub-phase, device, name (>= 2 us)
+   T1 dev1 mx_project                            235.0
+   T1 dev0 mx_project                            233.1
+   T1 dev1 prepare                                10.5
+   T1 dev0 score_rows                              2.7
+   T1 dev1 score_rows                              2.7
+   T1 dev1 finish_split                            2.1
+   T2 dev1 mx_project                             41.8
+   T2 dev0 mx_project                             32.2
+   T2 dev1 normalize_rows                         30.4
+   T2 dev1 transform_heads                         7.5
+   T2 dev1 mx_sum                                  6.5
+   T2 dev1 prepare                                 2.7
+   T2 dev1 store                                   2.5
+   T3 dev1 mx_project                            552.3
+   T3 dev0 hop_poll_kernel                       497.8
+   T3 dev0 mx_project                            362.5
+   T3 dev1 project                               282.2
+   T3 dev1 attend                                153.9
+   T3 dev1 hop_poll_kernel                        56.6
+   T3 dev0 mx_sum                                 51.4
+   T3 dev1 stable_dot                             44.2
+   T3 dev1 mx_sum                                 40.0
+   T3 dev1 hop_push_kernel                        32.5
+   T3 dev1 prepare_v2                             29.9
+   T3 dev1 prepare                                27.3
+   T3 dev1 normalize_rows                         26.5
+   T3 dev1 transform_heads                        20.9
+   T3 dev1 gather_embed                           19.6
+   T3 dev1 prepare_down                           11.7
+   T3 dev1 rotate_output                           7.3
+   T3 dev1 expand                                  7.1
+   T3 dev0 hop_signal_kernel                       6.3
+   T3 dev1 hop_interleave_split                    5.7
+   T3 dev1 shared_swiglu                           4.9
+   T3 dev0 prepare                                 4.6
+   T3 dev1 rotate_input                            4.6
+   T3 dev1 write_descriptors                       3.6
+   T3 dev1 finish                                  3.0
+   T3 dev1 interleave                              2.1
+   T4 dev1 markov_parts                          143.9
+   T4 dev1 finish_parts                           20.4
+   T4 dev1 confidence                              9.4
+
+== host API time in the tail (us per step) by sub-phase (>= 2 us)
+   T1 cudaMemcpy                             14.6
+   T2 cudaLaunchKernel                       58.7
+   T2 cudaMemcpyPeerAsync                     8.6
+   T2 cudaMemcpyAsync                         5.3
+   T2 cudaEventSynchronize                    5.2
+   T2 cudaStreamWaitEvent                     4.2
+   T2 cudaMemcpy                              3.3
+   T2 cudaEventRecord                         2.9
+   T3 cudaMemcpy                            566.5
+   T3 cudaLaunchKernel                      470.4
+   T3 cudaEventSynchronize                  350.6
+   T3 cudaMemcpyAsync                        12.0
+   T3 cudaMemcpyPeerAsync                     9.9
+   T3 cudaMemGetInfo                          7.9
+   T3 cudaStreamWaitEvent                     7.2
+   T3 cudaEventRecord                         6.6
+   T4 cudaMemcpy                              7.9
+   T5 cudaEventSynchronize                    3.3
+   T5 cudaMemcpyAsync                         2.7
+   T5 cudaLaunchKernel                        2.5
+
+== both-idle gaps in the tail by (sub-phase, kernel before -> kernel after, copies in flight), us per step (>= 2 us)
+   T3 slot_table_set           -> slot_table_set           H2D:13271040,H2D:44544                          54.6 ( 0.1/step)
+   T3 mx_sum                   -> interleave               P2P:2327040                                     52.1 ( 1.0/step)
+   T3 store                    -> gather_embed             H2D:36                                          10.2 ( 1.0/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:40                                    9.9 ( 0.3/step)
+   T3 prepare_v2               -> prepare                  H2D:2304                                         9.0 ( 1.0/step)
+   T3 mx_sum                   -> slot_table_set                                                            8.1 ( 0.1/step)
+   T2 finish_split             -> prepare                  D2H:40,P2P:614400                                7.2 ( 0.2/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:28                                    4.9 ( 0.1/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:20                                    4.2 ( 0.1/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:36                                    4.0 ( 0.1/step)
+   T3 prepare                  -> mx_project                                                                3.8 (12.8/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:32                                    3.7 ( 0.1/step)
+   T1 mx_sum                   -> score_rows                                                                3.5 ( 1.0/step)
+   T1 score_rows               -> finish_split             P2P:20240                                        3.5 ( 0.3/step)
+   T3 mx_project               -> mx_sum                                                                    2.8 (12.0/step)
+   T3 gather_embed             -> stable_dot               H2D:864                                          2.5 ( 1.0/step)
+   T2 finish_split             -> prepare                  D2H:28,P2P:430080                                2.5 ( 0.1/step)
+   T3 mx_sum                   -> write_descriptors                                                         2.4 ( 2.9/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:24                                    2.2 ( 0.1/step)
+   T4 markov_parts             -> finish_parts                                                              2.2 ( 8.9/step)
+   T5 confidence               -> gather_embed (next step) D2H:36,H2D:16                                    2.1 ( 0.1/step)
+   T2 finish_split             -> prepare                  D2H:32,P2P:491520                                2.1 ( 0.1/step)

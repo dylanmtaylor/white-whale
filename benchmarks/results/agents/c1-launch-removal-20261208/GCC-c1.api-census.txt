@@ -1,0 +1,26 @@
+/tmp/r77/nsys/GCC-c1.sqlite: 126 steps, 20.42 ms per step
+   cudaLaunchKernel               3530.5/step   7.807 ms/step    2.21 us
+   cudaEventSynchronize             57.4/step   3.925 ms/step   68.37 us
+   cudaMemcpy                        9.1/step   2.071 ms/step  227.65 us
+   cudaMemcpyAsync                 179.4/step   0.395 ms/step    2.20 us
+   cudaStreamWaitEvent             538.2/step   0.311 ms/step    0.58 us
+   cuKernelGetName                3530.5/step   0.302 ms/step    0.09 us
+   cudaEventRecord                 595.5/step   0.270 ms/step    0.45 us
+   cudaEventQuery                  194.8/step   0.178 ms/step    0.91 us
+   cudaMemGetInfo                    3.0/step   0.133 ms/step   44.55 us
+   cudaMemcpyPeerAsync               7.9/step   0.046 ms/step    5.75 us
+   cudaMalloc                        0.6/step   0.044 ms/step   68.78 us
+   cudaFree                          0.5/step   0.032 ms/step   64.59 us
+   cudaMemsetAsync                   8.4/step   0.030 ms/step    3.61 us
+   cudaMemPoolGetAttribute          75.5/step   0.015 ms/step    0.20 us
+   cudaStreamSynchronize             0.0/step   0.009 ms/step  594.36 us
+   cudaSetDevice                    18.0/step   0.003 ms/step    0.17 us
+   cudaGetDevice                    17.3/step   0.002 ms/step    0.14 us
+   cudaLaunchKernelExC               0.3/step   0.001 ms/step    3.34 us
+   cudaGetLastError                 12.0/step   0.001 ms/step    0.07 us
+   cudaEventCreateWithFlags          0.2/step   0.000 ms/step    1.36 us
+   cudaEventDestroy                  0.2/step   0.000 ms/step    1.14 us
+   cudaMemcpyPeer                    0.0/step   0.000 ms/step    7.14 us
+   cudaPeekAtLastError               0.3/step   0.000 ms/step    0.08 us
+   cudaGetDeviceCount                0.0/step   0.000 ms/step    0.30 us
+   host busy (window - blocking syncs) 14.42 ms/step

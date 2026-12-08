@@ -1,0 +1,9 @@
+steps 127 (gather_embed per device {1: 126, 0: 127}), attention ranges 5040 (39.7/step), moe 5041, res_wait 5001
+segment       wall ms/step  both-idle ms/step  dev0 idle  dev1 idle
+attention             6.92               0.20       0.73       0.78
+expand_gap            0.81               0.04       0.06       0.08
+moe_entry             2.21               0.06       0.15       0.20
+res_wait              3.58               0.02       0.13       0.17
+window               20.36               1.04       3.32       2.77
+graph-addressable both-idle (attention + expand gap + moe entry): 0.29 ms/step
+window both-idle 1.04 ms/step of 20.36

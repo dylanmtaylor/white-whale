@@ -1,0 +1,70 @@
+drafter windows 126
+per window (ms): window 1.721, forward 1.148, select 0.573, busy d0 0.964, busy d0 forward 0.676, busy d0 select 0.289, busy d1 1.560, busy d1 forward 1.068, busy d1 select 0.492
+drafter-window kernels (GPU ms, launches per window):
+   mx_project                   d1   0.552    25.0
+   hop_poll_kernel              d0   0.498     6.0
+   mx_project                   d0   0.363     7.0
+   project                      d1   0.282     6.0
+   attend                       d1   0.154     3.0
+   markov_parts                 d1   0.144     8.9
+   hop_poll_kernel              d1   0.057     6.0
+   mx_sum                       d0   0.051     7.0
+   stable_dot                   d1   0.044     9.0
+   mx_sum                       d1   0.040    34.0
+   hop_push_kernel              d1   0.033     6.0
+   prepare_v2                   d1   0.030     6.0
+   prepare                      d1   0.027    26.0
+   normalize_rows               d1   0.027     6.0
+   transform_heads              d1   0.021     9.0
+   finish_parts                 d1   0.020     8.9
+CUDA API in forward (ms, calls per window):
+   cudaLaunchKernel             0.434   201.2
+   cudaEventSynchronize         0.352     5.0
+   cudaMemcpy                   0.054     0.2
+   cuKernelGetName              0.017   201.2
+   cudaMemcpyAsync              0.012     5.0
+   cudaMemcpyPeerAsync          0.010     2.0
+   cudaMemGetInfo               0.008     0.1
+   cudaStreamWaitEvent          0.007     8.0
+   cudaEventRecord              0.007    13.0
+   cudaGetDevice                0.000     1.8
+CUDA API in select (ms, calls per window):
+   cudaMemcpy                   0.520     2.0
+   cudaLaunchKernel             0.039    18.9
+   cuKernelGetName              0.001    17.9
+   cudaGetDevice                0.000     0.1
+   cudaGetLastError             0.000     0.2
+   cudaSetDevice                0.000     0.0
+NVTX ranges inside the window (ms): router_wait 0.347, ep_groups 0.129, ep_hot 0.052, routes 0.039, ep_cold 0.001
+device 1 idle (ms): ('forward', '-') 0.049, ('forward', 'ep_cold') 0.001, ('forward', 'ep_groups') 0.010, ('forward', 'ep_hot') 0.004, ('forward', 'router_wait') 0.014, ('forward', 'routes') 0.002, ('select', '-') 0.081, forward 0.080, select 0.081
+   select   -            cudaMemcpy                 0.075
+   forward  -            cudaLaunchKernel           0.020
+   forward  -            (host code)                0.019
+   forward  router_wait  cudaEventSynchronize       0.014
+   forward  ep_groups    cudaMemcpy                 0.007
+   forward  -            cudaMemGetInfo             0.006
+   select   -            (host code)                0.005
+   forward  ep_hot       cudaLaunchKernel           0.003
+   forward  ep_groups    (host code)                0.003
+   forward  routes       (host code)                0.002
+   forward  ep_hot       (host code)                0.001
+   forward  -            cudaMemcpyAsync            0.001
+   forward  -            cudaEventSynchronize       0.001
+   select   -            cudaLaunchKernel           0.001
+   forward  ep_cold      (host code)                0.001
+   forward  -            cudaEventRecord            0.001
+forward: host time (gaps + non-launch API) before each kernel/copy (ms, count per window):
+   K:write_descriptors@1                  0.397    3.0
+   K:prepare@1                            0.035   26.0
+   K:mx_sum@1                             0.022   34.0
+   K:slot_table_set@1                     0.020    0.2
+   K:mx_project@1                         0.016   25.0
+   K:stable_dot@1                         0.014    9.0
+   K:prepare_v2@1                         0.011    6.0
+   K:prepare@0                            0.010    7.0
+   K:hop_push_kernel@1                    0.010    6.0
+   K:transform_heads@1                    0.008    9.0
+   M:1:2304B                              0.008    1.0
+   K:hop_poll_kernel@0                    0.008    6.0
+   K:expand@1                             0.007    6.0
+   M:2:4608B                              0.007    3.0

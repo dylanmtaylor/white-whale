@@ -1,0 +1,6 @@
+wait_us                                       n=5000 mean    91.0 p10     7.1 p50    88.2 p90   173.0
+topk_end_to_wake_us                           n=5000 mean    11.8 p10     4.6 p50     8.6 p90    21.9
+wake_to_first_launch_us                       n=5000 mean     5.2 p10     3.6 p50     4.8 p90     6.3
+topk_end_to_first_expert_start_us             n=5000 mean    41.8 p10    38.4 p50    40.1 p90    42.1
+owner_idle_topk_end_to_expert_start_us        n=5000 mean     4.3 p10     2.3 p50     2.5 p90     2.8
+owner_idle_wake_to_expert_start_us            n=5000 mean     2.6 p10     1.9 p50     2.2 p90     2.3

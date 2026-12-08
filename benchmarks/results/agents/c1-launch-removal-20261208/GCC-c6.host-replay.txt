@@ -1,0 +1,11 @@
+### GCC-c6, GPU_SCALE=0.93 (C6 calibration not fitted: base is +2.4 % against the trace; read deltas only). Last line: P with PDL_SET=dense family, B2B_PDL=0.15
+/tmp/r77/nsys/GCC-c6.sqlite: 149 target steps, traced step 40.110 ms; pollers 43014, matched to a producer 40738
+  base      step  41.087 ms
+  untraced  step  37.865 ms
+  A         step  37.688 ms, graph replays/step 56
+  B         step  37.451 ms, graph replays/step 40
+  S         step  37.809 ms
+  P         step  37.172 ms
+  free      step  36.321 ms
+  freeP     step  35.412 ms
+  P         step  37.701 ms
