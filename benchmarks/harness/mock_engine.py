@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Tiny fake engine for exercising warm_bracket.py on the CPU (no GPU, no container).
+
+Implements the runtime-flags endpoint spec (GET/POST /admin/flags, POST /admin/flags/reset, /metrics with
+runtime_flags_generation and a runtime_flags block, bearer / x-api-key auth) plus POST /mock/run, which simulates
+one harness step (prime, prime-coding, prime-25k, c6, c1, 25k) and returns the JSONL records the real client tool
+would print. Step-timing lines go to --log in `docker logs -t` format, accumulated over 256 multi-session steps
+across phases exactly as the engine does (so the arm-straddling window is reproduced).
+
+Mock flags (switchable): DS4_MOCK_SPEED (step-time multiplier, float > 0), DS4_MOCK_BREAK_HASH (1: row 0 of every
+coding wave differs), DS4_MOCK_FAULT (1: an 'error 700' line during the next step), plus a few real flag names.
+Not switchable: DS4_MOE_CACHE_GIB, DS4_DECODE_ARENA_MIB (400). --conflict-once: the first POST /admin/flags answers
+409 once. --step-timing-metrics: also export cumulative step_timing counters in /metrics (the requested engine
+extension). The prime restores (fast, prefix_reused_tokens) when --prefix-dir already holds the marker of a
+previous session; otherwise it primes "cold" and writes the marker.
+"""
+import argparse
+import json
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import warm_bracket as wb  # noqa: E402
+
+SWITCHABLE = {"DS4_MOCK_SPEED", "DS4_MOCK_BREAK_HASH", "DS4_MOCK_FAULT", "DS4_SPLIT_ARGMAX",
+              "DS4_INDEX_SELECT_RADIX", "DS4_FAST_ATTN_V2", "DS4_UPLOAD_STREAM"}
+BOOT_ONLY = {"DS4_MOE_CACHE_GIB", "DS4_DECODE_ARENA_MIB"}
+BOOT = {"DS4_MOCK_SPEED": "1.0", "DS4_SPLIT_ARGMAX": "1", "DS4_INDEX_SELECT_RADIX": "1", "DS4_FAST_ATTN_V2": "1",
+        "DS4_UPLOAD_STREAM": "attn,route", "DS4_MOE_CACHE_GIB": "80", "DS4_DECODE_ARENA_MIB": "128"}
+# steps per wave, forward ms at speed 1.0, sessions per step
+SHAPE = {"c6": (170, 41.3, 6), "c1": (118, 19.5, 1), "25k": (235, 40.0, 6), "prime-coding": (170, 41.3, 6),
+         "prime-25k": (235, 40.0, 6)}
+
+
+def now_ts():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
+
+
+class State:
+    def __init__(self, a):
+        self.a = a
+        self.lock = threading.Lock()
+        self.flags = dict(BOOT)
+        self.gen = 0
+        self.conflict = a.conflict_once
+        self.m: dict[str, Any] = dict(requests_started=0, prefix_reused_tokens=0, batch_steps=0, multi_decode_steps=0,
+                      multi_sequence_steps=0, six_target_passes=0, logical_active=0, active=0, prefilling=0,
+                      decoding=0, processed_tokens=0, spec_k=7, spec_k_solo=9, spec_k_solo_steps=0,
+                      spec_k_multi_steps=0, hop_fusion_enabled=1, hop_fusion_tp_fused=0, hop_fusion_collect_fused=0,
+                      upload_stream_uploads=0, split_argmax_steps=0)
+        self.arena = dict(enabled=False, decode_expert_fills=0)
+        self.arena2 = dict(enabled=True, arena_v2_bytes=268435456, arena_v2_high_water=263870976, arena_v2_hits=0,
+                           arena_v2_grows=6, arena_v2_fallbacks=0, arena_v2_survivors=0)
+        self.acc: dict[str, float] = dict(steps=0, sessions=0.0, rows=0.0, width=0.0, draft=0.0, fwd=0.0, fin=0.0)
+        self.cum: dict[str, float] = dict(steps=0, forward_ms_sum=0.0, draft_ms_sum=0.0, finish_ms_sum=0.0, sessions_sum=0.0,
+                        rows_sum=0.0, draft_tokens_sum=0.0)
+        self.log = open(a.log, "a", buffering=1)
+        self.log.write(f"{now_ts()} serving on 127.0.0.1:{a.port} (mock)\n")
+
+    def metrics(self):
+        m = dict(self.m, decode_arena=dict(self.arena), decode_arena_v2=dict(self.arena2),
+                 runtime_flags_generation=self.gen,
+                 runtime_flags=dict(generation=self.gen,
+                                    changed={k: v for k, v in self.flags.items() if BOOT.get(k) != v}))
+        if self.a.step_timing_metrics:
+            m["step_timing"] = dict(self.cum)
+        return m
+
+    def set_flags(self, s):
+        if not isinstance(s, dict):
+            return 400, {"error": "body must be {\"set\": {...}}"}
+        for k, v in s.items():
+            if k in BOOT_ONLY:
+                return 400, {"error": f"{k} is not switchable (boot-time)"}
+            if k not in SWITCHABLE:
+                return 400, {"error": f"unknown flag {k}"}
+            if k == "DS4_MOCK_SPEED" and v != "":
+                try:
+                    assert float(v) > 0
+                except (ValueError, AssertionError):
+                    return 400, {"error": f"invalid value {v!r} for {k}"}
+        if self.conflict:
+            self.conflict = False
+            return 409, {"error": "engine busy; retry when idle"}
+        if self.m["logical_active"]:
+            return 409, {"error": "engine busy; retry when idle"}
+        for k, v in s.items():
+            if v == "":
+                self.flags.pop(k, None)
+            else:
+                self.flags[k] = v
+        self.gen += 1
+        if self.a.reset_step_timing:
+            self.acc = dict.fromkeys(self.acc, 0.0)
+        return 200, {"applied": s, "generation": self.gen, "quiesced": True}
+
+    def reset(self):
+        applied = {k: BOOT.get(k, "") for k in set(self.flags) | set(BOOT) if self.flags.get(k) != BOOT.get(k)}
+        self.flags = dict(BOOT)
+        self.gen += 1
+        if self.a.reset_step_timing:
+            self.acc = dict.fromkeys(self.acc, 0.0)
+        return {"applied": applied, "generation": self.gen, "quiesced": True}
+
+    def steps(self, n, sessions, fwd):
+        """Account n decode steps; multi-session steps feed the 256-step timing window like the engine."""
+        for _ in range(n):
+            self.m["batch_steps"] += 1
+            if sessions < 2:
+                self.m["spec_k_solo_steps"] += 1
+                continue
+            self.m["multi_decode_steps"] += 1
+            self.m["multi_sequence_steps"] += 1
+            self.m["spec_k_multi_steps"] += 1
+            a = self.acc
+            a["steps"] += 1
+            a["sessions"] += sessions
+            a["rows"] += sessions * 6.2
+            a["width"] += 37
+            a["draft"] += 7.0
+            a["fwd"] += fwd
+            a["fin"] += 1.9
+            for k, v in (("forward_ms_sum", fwd), ("draft_ms_sum", 7.0), ("finish_ms_sum", 1.9),
+                         ("sessions_sum", sessions), ("rows_sum", sessions * 6.2), ("draft_tokens_sum", 37)):
+                self.cum[k] += v
+            self.cum["steps"] += 1
+            if a["steps"] == 256:
+                self.log.write(f"{now_ts()} step-timing steps=256 sessions={a['sessions'] / 256:.2f} "
+                               f"base_rows={a['rows'] / 256:.1f} draft_width={a['width'] / 256:.1f} "
+                               f"draft_ms={a['draft'] / 256:.2f} forward_ms={a['fwd'] / 256:.2f} "
+                               f"finish_ms={a['fin'] / 256:.2f}\n")
+                self.acc = dict.fromkeys(a, 0.0)
+
+    def run(self, body):
+        step = body["step"]
+        speed = float(self.flags.get("DS4_MOCK_SPEED", "1") or 1)
+        if self.flags.get("DS4_MOCK_FAULT") == "1":
+            self.log.write(f"{now_ts()} CUDA error 700 (illegal memory access) in decode step; terminating worker\n")
+        self.m["logical_active"] = self.m["active"] = self.m["decoding"] = body.get("clients", 6)
+        try:
+            if step == "prime":
+                marker = Path(self.a.prefix_dir) / "mock-prime.kv"
+                warm = marker.exists()
+                self.m["requests_started"] += 6
+                if warm:
+                    self.m["prefix_reused_tokens"] += 6 * (wb.PRIME_INPUT - 64)
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("mock prefix snapshot\n")
+                self.steps(46, 6, 41.3 * speed)
+                time.sleep(0.05)
+                rows = [dict(agent=i, sha256=h + "0" * 56) for i, h in enumerate(wb.PRIME_REF)]
+                return [dict(round=0, seed=wb.PRIME_SEED, seconds=4.0 if warm else 210.0, rows=rows)]
+            spw, fwd, sessions = SHAPE[step]
+            fwd *= speed
+            recs = []
+            if step in ("c6", "c1", "prime-coding"):
+                n = body["clients"]
+                for w in range(body["rounds"] + 1):
+                    self.m["requests_started"] += n
+                    self.m["prefix_reused_tokens"] += n * 404096
+                    self.steps(spw, sessions, fwd)
+                    self.arena["decode_expert_fills"] += 3500 if n == 6 else 320
+                    self.arena2["arena_v2_hits"] += spw * 1100
+                    self.m["hop_fusion_tp_fused"] += spw * 90
+                    self.m["upload_stream_uploads"] += spw * 43
+                    step_ms = fwd + 9.0 if n == 6 else fwd
+                    span = spw * step_ms / 1000
+                    rows = [dict(agent=i, sha256=wb.A1[i] + "0" * 56, output=wb.OUTPUT, finish="length", exact=True)
+                            for i in range(n)]
+                    if self.flags.get("DS4_MOCK_BREAK_HASH") == "1":
+                        rows[0]["sha256"] = "deadbeef" + "0" * 56
+                    recs.append(dict(wave=w, warmup=not w, aggregate_decode_tok_s=n * (wb.OUTPUT - 1) / span,
+                                     wall_tok_s=n * wb.OUTPUT / (span + 0.3), seconds=span + 0.3, decode_span_s=span,
+                                     rows=rows))
+                    time.sleep(0.02)
+                recs.append(dict(clients=n, measured_waves=body["rounds"]))
+                return recs
+            ref = wb.ref25()
+            for w in range(body["waves"]):
+                self.m["requests_started"] += 6
+                self.steps(spw, sessions, fwd)
+                self.arena["decode_expert_fills"] += 1350
+                tok = 6 * 1500 / (spw * (fwd + 9.0) / 1000)
+                rr = ref.get(w, {}).get("rows") or [{}] * 6
+                rows = [dict(content_sha256=x.get("content_sha256"), reasoning_sha256=x.get("reasoning_sha256"),
+                             usage=dict(completion_tokens=1500)) for x in rr]
+                recs.append(dict(wave=w, warmup=not w, upstream_tok_s=tok * 1.03, shared_tok_s=tok,
+                                 whole_wave_tok_s=tok * 0.55, rows=rows))
+                time.sleep(0.02)
+            return recs
+        finally:
+            self.m["logical_active"] = self.m["active"] = self.m["decoding"] = 0
+
+
+def handler(state, key):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+        def send(self, code, obj):
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def authed(self):
+            h = self.headers.get("Authorization", "")
+            if h == f"Bearer {key}" or self.headers.get("x-api-key") == key:
+                return True
+            self.send(401, {"error": "missing or invalid API key"})
+            return False
+
+        def body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+        def do_GET(self):
+            if self.path == "/health":
+                return self.send(200, {"status": "ok"})
+            if not self.authed():
+                return
+            with state.lock:
+                if self.path == "/metrics":
+                    return self.send(200, state.metrics())
+                if self.path == "/admin/flags":
+                    return self.send(200, dict(flags=dict(state.flags), switchable=sorted(SWITCHABLE),
+                                               generation=state.gen))
+            self.send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self.authed():
+                return
+            try:
+                b = self.body()
+            except ValueError:
+                return self.send(400, {"error": "invalid JSON"})
+            if self.path == "/mock/run":
+                with state.lock:
+                    try:
+                        return self.send(200, dict(records=state.run(b)))
+                    except Exception as e:  # surfaced to the harness as a client failure
+                        return self.send(500, {"error": repr(e)})
+            with state.lock:
+                if self.path == "/admin/flags":
+                    return self.send(*state.set_flags(b.get("set")))
+                if self.path == "/admin/flags/reset":
+                    return self.send(200, state.reset())
+            self.send(404, {"error": "not found"})
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--key", required=True)
+    ap.add_argument("--log", required=True)
+    ap.add_argument("--prefix-dir", required=True)
+    ap.add_argument("--port-file", help="write the bound port here once listening")
+    ap.add_argument("--conflict-once", action="store_true")
+    ap.add_argument("--step-timing-metrics", action="store_true")
+    ap.add_argument("--reset-step-timing", action="store_true", help="reset the 256-step window on every flag change")
+    a = ap.parse_args()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), BaseHTTPRequestHandler)   # handler set once the port is known
+    a.port = srv.server_address[1]
+    srv.RequestHandlerClass = handler(State(a), a.key)
+    if a.port_file:
+        Path(a.port_file).write_text(str(a.port))
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

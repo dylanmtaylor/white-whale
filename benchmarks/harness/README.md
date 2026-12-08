@@ -47,9 +47,140 @@ passes all settings into the container; regenerate it after editing `production.
 | `gate.sh <label>` | All of the above in the release-gate order (~1.5 h) |
 | `profile.sh <label>` | Nsight capture of 6 × 400k decode (`DELAY=218`, `DUR=6`) plus the analyses below |
 | `perf_capture.sh <label>` | Host CPU profile (perf, DWARF stacks) during 6 × 400k decode, with symbol resolution |
+| `warm_bracket.sh [--dry-run\|--mock] ARM...` | Warm bracket: one boot + one prime, then per arm a runtime flag flip (`/admin/flags`), C6/C1 404k coding + 25k C6, per-arm deltas, hashes, Xid, verdict vs neighbouring controls (section below) |
 
 `SERVER=external` makes `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` use whatever
 already serves on `127.0.0.1:8001` instead of starting the engine.
+
+## Warm bracket mode (`warm_bracket.sh`)
+
+A cold-boot bracket arm (`abx` in the session drivers) costs ~10 min: boot ~1.3 min, six-stream 404k prime
+~3.5 min, then the C6 coding phase recomputes the six 404k prompts cold again in its warm-up wave (~3.5 min)
+before ~1.5 min of measured phases. Warm mode boots once, primes once, and runs every arm on the same server by
+flipping flags through the engine's runtime-flags endpoint (`feature/runtime-flags`):
+
+```bash
+DS4_IMAGE=ds4-flash-rs:<candidate> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
+  C X1:DS4_SPLIT_ARGMAX=0 X2:DS4_UPLOAD_STREAM=attn C X3:DS4_FAST_ATTN_V2=0 X4:DS4_INDEX_SELECT_RADIX= C
+env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --dry-run C X1:DS4_FOO=1 C   # plan + exact curl payloads
+env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:DS4_MOCK_SPEED=0.9 C   # CPU-only, fake engine
+```
+
+- **Arms** (run order): `C` = control (`POST /admin/flags/reset`, boot values); `NAME:FLAG=VAL[,FLAG=VAL]`
+  = reset, then `POST /admin/flags {"set": {...}}` (`VAL` empty = unset; a token without `=` continues the previous
+  value, e.g. `DS4_UPLOAD_STREAM=attn,route`); `GATE:NAME:FLAG=VAL[,...]` = not run warm, written into the cold
+  gate script. Recommended order `C / X1 / X2 / C / X3 / X4 / C`. Every arm's flags must be in the endpoint's
+  `switchable` list; the session checks this right after boot and aborts before the prime otherwise.
+- **Session** (`benchmarks/results/agents/warm-<ts>/` or `DS4_BENCH_OUT`): one boot with `production.env` +
+  `DS4_STEP_TIMING=1 DS4_MOE_STATS=0` (+ `BOOT_ENV`), GPU core dumps (`core-compose.yml`, `CORES=1`) and the
+  hang watchdog. Prime once: `six_streams.py` 404k (6/6 hashes vs the reference), one C6 coding pass and one 25k
+  pass, so every arm, including the first, starts from the same restored prefixes. Per arm: drain, reset, set,
+  `GET /admin/flags` must show exactly boot values + the arm's set (generation recorded), drain, `/metrics`
+  snapshot, then `PHASES` (default `c6,c1,25k`: `long_decode.py --clients 6 --output 768 --rounds 2`,
+  `--clients 1 --rounds 2`, `edit_scaling.py --clients 6 --waves 2 --vary 7`), a `/metrics` snapshot after
+  every phase (`runtime_flags_generation` must stay at the arm's generation), Xid / fatal-line / hang / container
+  checks after every phase. Per arm and phase: counter deltas (batch steps, fills, arena v2, hop fusion, upload
+  stream, split argmax, meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms,
+  C6 forward ms and rows/step (step timing), tokens/step, 25k tok/s, VRAM floor, row hashes vs the frozen
+  references (prime, A1 per client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`), Xid before/after, recovery lines.
+- **Output**: `runner.log`, `session.json` (boot flags, switchable list, boot/prime times, whether the prime
+  restored), `arms.jsonl`, `<arm>/` (phase JSONL, metrics snapshots), `bracket.txt` (table: C1 step ms, C6 forward
+  and step ms, 25k tok/s, tokens/step, rows/step, fills, hashes, Xid delta, generation, verdict) and
+  `summary.json`. Verdict per arm: `beats both neighbouring controls` (better than the previous and the next control
+  on at least one of C1 step ms / C6 ms / 25k tok/s and worse than both on none), `mixed`, `worse than both`,
+  `not better than both`, `invalid` (hashes differ or fault), `no-bracket` (a control is missing on one side).
+  `report` also prints the control spread (the session's noise band) and marks a win that is not larger than that
+  spread on any metric as `(within control spread)`; such an arm still gets a gate entry, but treat it as noise until
+  the cold gate says otherwise. C6 ms is the step-timing forward ms when the
+  engine exports cumulative step-timing counters in `/metrics` (`step_timing` block), else the C6 step ms from client
+  spans: the step-timing log lines cover 256 multi-session steps and carry partial windows across arm boundaries
+  (one line per C6 phase in r73), so a log-sourced forward ms mixes two arms and is shown but not used for verdicts.
+- **Faults**: an Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`),
+  host stacks are saved (`hang/hang_stacks.sh stacks` -> `fault.*`), the log is saved, cores move from the prefix
+  tier to `cores/`, the container is stopped and production is restored by the exit trap (`restore_production`;
+  only when production was up at the start, `RESTORE=always` forces it, `NO_RESTORE=1` skips). A flag that cannot be
+  applied or verified (400, 409 after retries, mismatching `GET`) stops the session too (`ARM-ERROR`). A process-wide
+  fallback in the log (`hop fusion: disabled for the process`, `... disabled for this process`) is a `FAULT` as well:
+  every later arm, controls included, would run the fallback. Exit codes: 0 done, 2 refused / boot failed, 3 `FAULT`
+  (also: engine unreachable), 4 `ARM-ERROR`, 5 `CRASH` (harness exception, traceback in `CRASH`), 130 interrupted;
+  the exit trap restores production in all of them and ignores a second Ctrl-C while it does; `RESTORE-FAILED` +
+  a stderr line when production is not running afterwards.
+- **Safety**: refuses to start while production is up unless `STOP_PRODUCTION=1`, while another harness engine runs,
+  while another process uses GPUs 1,2 (checked again after production is stopped), or while another warm-bracket run
+  holds `DS4_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it). No `pkill`; runs under `env -u SHELLOPTS`; the API key is read from `DS4_ENV_FILE` at run
+  time and only ever appears in output as `$API_KEY`.
+- **Cold nsys gate** (`gate_cmds.sh`, written by the report, never run automatically): tracing needs a profiled
+  boot per arm, so the winners (and `GATE:` arms) get the r75 gate flow: `GC`, `G<arm>`..., `GCC` through copies of
+  `r75-20261207/{session,arm,watchdog}.sh`, `check.py`, `nsys-light.yml` in `agents/<session>-gate/`, then
+  `analyze_gate.sh` / `cmp_gate.sh`. Arms that unset a flag (`FLAG=`) are left out with a note: `arm.sh` exports
+  `FLAG=` and `override.yml` reads `${FLAG:-default}`, so the cold boot would get the production value (the same
+  holds for `BOOT_ENV`); give such arms an explicit off value.
+
+### Warm prime (`PRIME=warm`, default) vs `PRIME=cold`
+
+The engine's prefix tier (`DS4_PREFIX_DIR=/prefix`, bind-mounted from `DS4_HOST_PREFIX_DIR`; `DS4_PREFIX_RAM_MIB`
+6 GiB, `DS4_PREFIX_DISK_MIB` 64 GiB) stores content-addressed KV snapshots (`<sha256>.kv`) at prefill boundaries
+and restores them for an identical token prefix, across boots. The other drivers empty `prefix-scratch/` before
+every boot on purpose (independent arms). `PRIME=warm` instead mounts a persistent tier,
+`$PREFIX_ROOT/<image id>` (`~/.cache/ds4-warm-bracket/...`; `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose), so
+the second and later sessions on the same image restore the six 404k prime prompts, the six coding prompts and the
+25k edits instead of recomputing them (~7 min of cold prefill per boot); the first session on an image primes cold
+and fills it. The live-swap subdirectory (`live/`), stale core pipes and cores are cleared before boot. Prime wall
+time, `prefix_reused_tokens` and `restored` are recorded either way. Caveats:
+- The snapshot key covers the prefill flags, chunk size, tokenizer, config and checkpoint files, but **not the
+  engine binary**: a stored snapshot from another image is restored as-is. Hence the per-image default, keyed by the
+  image **ID** (`docker image inspect --format {{.Id}}`, first 16 hex digits), not the tag: a rebuilt image under the
+  same tag gets a new, empty tier. **Hard rule:** `PREFIX_SCOPE=shared` or `PREFIX_DIR=` only when the prefill path
+  (prompt kernels, chunking, TP2 prefill staging, prefill flags) is identical between the images that share the tier;
+  otherwise `PRIME=cold` (fresh, emptied tier) so the prefill under test computes the prompts.
+- The disk tier evicts oldest-written files above 64 GiB per tier (checked at boot and on store), but nothing caps
+  the sum over tiers (one full session writes ~25 GB per image). The script keeps the `PREFIX_KEEP` (3) most
+  recently used `<16-hex>` tiers under `PREFIX_ROOT` and deletes the older ones (logged in `runner.log`).
+- After the prime, every phase restores its prompts (RAM tier / page cache) in every arm; measured waves were
+  already restored in cold-boot arms, but the warm-up waves now are too.
+
+### What carries across arms
+
+The arms share one process, so anything stateful carries over: the expert cache (fills per arm and phase are
+reported, compare them before reading a C6 delta), the prefix RAM tier and page cache (the same for every arm after
+the prime), CUDA allocator state, and process-wide fallbacks (a fault, see above). Drafter and prompt-lookup state
+(`DS4_ADAPTIVE_LOOKUP`, learned drafter) is per request and does not carry. Interleaved controls are the guard for
+the rest: compare an arm with its two neighbouring controls, never with a control from the other end of the session.
+
+### When warm mode is valid
+
+Valid for **dispatch-only** flags: settings read per step or per launch that select kernels, launch shapes, stream
+use for already-allocated resources, drafter or verification widths, host bookkeeping. Requires a **cold boot**
+(`arm.sh`-style sessions, one boot per arm, fresh prefix tier):
+- boot-time allocation: arena / pool / cache sizes (`DS4_DECODE_ARENA_MIB`, `DS4_MOE_CACHE_GIB`,
+  `DS4_TRANSIENT_POOL_MIB`, headroom), expert placement, page policies, anything sized before `serving`;
+- prefill-path changes (prompt kernels, chunking, TP2 prefill staging): they also change what the prefix tier
+  stores, and with a warm tier the prompts are not recomputed at all;
+- structural stream / landing setup: hop-fusion channel sets and landings, peer rings, copy streams, CUDA-graph
+  capture, anything created once at boot or warm-up;
+- the warm-up path itself (`DS4_WARMUP*`), poison / debug-sync / NVTX / nsys profiling (needs a profiled boot);
+- final promotion evidence and the vLLM comparison: confirm a warm winner with a cold `abx` bracket (or the cold
+  gate) on a fresh boot, as production starts cold.
+The endpoint itself refuses non-switchable flags (400), so warm mode cannot silently apply a boot-time setting.
+Interleaved controls also absorb state drift across the session (fragmentation, live sessions, page cache); a
+control spread above the usual ±5 % C6 noise means the session is not usable for close calls.
+
+### Expected session time
+
+One boot (~1.5 min) + one prime (cold: ~8–9 min = 404k prime 3.5 + coding warm-up 4 + 25k 1; warm tier: a few
+seconds per 404k prompt to restore, ~1–2 min estimated, not yet measured on hardware) + per arm the measured phases
+(C6 3 waves ~35 s, C1 3 waves ~10 s, 25k 2 waves ~45 s, flip/drain/snapshots ~15 s: ~2 min by the r73/r75
+timings; budget up to ~7 min per arm with longer `PHASES` or slow drains). `C/X1/X2/C/X3/X4/C` = 7 arms: ~25 min
+with a cold prime, ~17 min warm, against ~70 min for the same bracket with cold boots. `--dry-run` prints the
+estimate for a given plan.
+
+### Testing the harness without a GPU
+
+`--mock` runs the whole arm loop against `mock_engine.py` (the endpoint spec plus `/mock/run`, which returns the
+JSONL records the real tools print and writes step-timing lines with the engine's 256-step carry-over). Mock flags:
+`DS4_MOCK_SPEED` (step-time multiplier), `DS4_MOCK_BREAK_HASH=1`, `DS4_MOCK_FAULT=1`; `MOCK_ARGS="--conflict-once
+--step-timing-metrics --reset-step-timing"` exercise 409 handling and the `/metrics` step-timing source. Unit tests:
+`python3 -m unittest tests.test_warm_bracket`.
 
 ## Comparing with vLLM
 
