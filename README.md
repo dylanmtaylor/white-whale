@@ -10,7 +10,7 @@ A ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL
 |---|---:|---:|
 | C1, one 404k coding session | **331 tok/s** (18.7 ms per step, 6.19 tokens per step) | 272 tok/s (18.4 ms, 5.0 tokens per step) |
 | C6, six 404k coding sessions | **~505–545 tok/s** (forward 40.2–40.4 ms per step) | 376 tok/s same-session; 430 in an earlier six-wave run |
-| C6, 25.6k coding edits | **~730 tok/s** | ~490–510 tok/s |
+| C6, 25.6k coding edits | **~734 tok/s** | ~490–510 tok/s |
 | Cold six-client 404k prime | 214–218 s | 190 s |
 
 C6 aggregate tok/s carries about ±8 % wave-to-wave noise; per-step forward time and the C1 step time are the stable measures. The 2026-12-05/06 rounds that produced these numbers (decode arena v2, lazy capacity, batched reclaim, session-aware drafter width, early route staging, fetch hiding, hyper-connection side stream, prompt-buffer release, cached free-memory accounting, a copy stream for the attention uploads, hop fusion, and the round-75 bit-exact kernel set (load-hoisted residual prepare, weight-stationary router, register-only top-k, shared-memory attention core, batched radix indexer select, exact expert grids, fused q/kv prep, split argmax), a confidence-gate policy for the drafter, eager cuBLAS contexts with a small tracked workspace, the round-77 indexer-score epilogue, 8-tile vocabulary heads and weight-stationary dot tiles: P2P stores with flag pollers instead of copy + cross-device events) are recorded in `benchmarks/experiment-ledger.md` and `TODO.md` item 1, with the critical-path methodology in `docs/idle-attribution-2026-12-06.md`.
