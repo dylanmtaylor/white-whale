@@ -88,20 +88,20 @@ The current tree; "retry" means one evict-and-retry after a refused cudaMalloc.
 
 | Site | Native | Rust caller | Before | Now |
 |---|---|---|---|---|
-| Dense: single-device projection | `dense.cu:59` (`Buffer::resize`) | `runtime.rs:3333` (`linear_dev`) | reserve only | **retry** (`prepare_dense_scratch`) |
-| Dense: head-parallel group range, owner / peer | `prefill_dense.cuh:130` (`lt.scratch`) | `runtime.rs:3744`, `:3912` | **nothing** (not even a reserve) | **retry** |
-| Dense: TP grouped halves | `dense.cu:59` | `runtime.rs:3834` | reserve only | **retry** |
+| Dense: single-device projection | `dense.cu:59` (`Buffer::resize`) | `runtime.rs:3335` (`linear_dev`) | reserve only | **retry** (`prepare_dense_scratch`) |
+| Dense: head-parallel group range, owner / peer | `prefill_dense.cuh:130` (`lt.scratch`) | `runtime.rs:3746`, `:3914` | **nothing** (not even a reserve) | **retry** |
+| Dense: TP grouped halves | `dense.cu:59` | `runtime.rs:3836` | reserve only | **retry** |
 | TP dense: `project`, `project_split` (the r80 site), `project_halves` | `dense.cu:59`, `prefill_dense.cuh:130` | `parallel_dense.rs:407`, `:557`, `:628` | reserve only | **retry** (halves at slice size) |
 | TP staging (link inputs, parts, wires) | `ds_alloc_f32` | `parallel_dense.rs:224` `Staging::grow` → `runtime.rs:591` | retry (`finish_transient_allocation`) | retry, now logged and counted |
 | Attention `Buffer::grow` (KV, workspace, head-parallel peer scratch, mirrors) | `attention.cu:51` via `ds4_attn_prepare_buffer` | `attention.rs:497` `GpuBuffer::prepare` → `:539` `prepare_buffer` | retry (`recover_plain`) | retry (`recover_scratch`, the same pass with no margin), counted |
 | `ds4_attn_upload` / `ds4_attn_window` / attention kernel scratch grows | `attention.cu:410`, `:433`, … | after `writable`/`prepare` | always pre-sized, so the grow is a no-op | unchanged |
 | TP2 prompt index peer stage / mirror | `attention_peer_index.cuh:147`, `:153` | `attention_peer_index.rs:137` | OOM fell back silently to the owner-only index | **retry** first (flag `ds4_index_peer_malloc_oom`), then the same fallback |
 | Context-parallel index (`DS4_CP_INDEX`, off) | `attention_cp_index.cuh:313`, `:325` | `attention_cp_index.rs:497` | falls back (no request error) | unchanged, see section 7 |
-| Peer link buffers (`grow_peer_buffer`) | `moe.cu` `ds_moe_peer_prepare` | `moe.rs:7011` `prepare_peer` → `prepare_storage` (`:6988`) | retry | retry, counted |
-| Prompt descriptors | `moe.cu:3381` `pd_allocate` | `moe.rs:3691` `prepare_storage` | retry | retry, counted |
-| Kernel scratch, cold scratch / ring, shard builder, slot table | `moe.cu`, `recipe_prefill.cu` | `moe.rs:1966`, `:2034`, `:2052`, `:2494`, `tp2.rs:701` via `allocation` (`moe.rs:1888`) | retry | retry, counted |
+| Peer link buffers (`grow_peer_buffer`) | `moe.cu` `ds_moe_peer_prepare` | `moe.rs:7016` `prepare_peer` → `prepare_storage` (`:6993`) | retry | retry, counted |
+| Prompt descriptors | `moe.cu:3381` `pd_allocate` | `moe.rs:3696` `prepare_storage` | retry | retry, counted |
+| Kernel scratch, cold scratch / ring, shard builder, slot table | `moe.cu`, `recipe_prefill.cu` | `moe.rs:1971`, `:2039`, `:2057`, `:2499`, `tp2.rs:701` via `allocation` (`moe.rs:1893`) | retry | retry, counted |
 | Pooled transient scratch | `ds_alloc_f32` | `runtime.rs:2079` `new_plain_scratch` | retry (reservation, then physical) | retry, counted |
-| Split argmax state (first sampled token) | `sample.cu:181` | `runtime.rs:2946` `split_state` | reserve, then a hard error | **retry** on both GPUs |
+| Split argmax state (first sampled token) | `sample.cu:181` | `runtime.rs:2948` `split_state` | reserve, then a hard error | **retry** on both GPUs |
 | Decode-only (grouped dense jobs, decode descriptors, peer output ring), boot-only (hop, upload, weights) | | | | unchanged |
 
 ## 4. Eviction rules (why the recovery is safe)
