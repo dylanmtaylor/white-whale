@@ -1243,7 +1243,7 @@ mod tests {
         let len = 3 * chunk + 77;
         ensure!(prompt.get_ids().len() >= len, "test prompt too short");
         let ids = prompt.get_ids()[..len].to_vec();
-        let counters = || crate::copy_hide::stats().unwrap_or_default();
+        let counters = crate::copy_hide::raw_stats;
         let mut arm = |on: bool| -> Result<(Vec<u32>, Vec<(usize, Vec<u8>, Vec<u8>)>)> {
             crate::copy_hide::force(Some(on));
             let fresh = PrefixCache::new(&pack, chunk, 65536)?;

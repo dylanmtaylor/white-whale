@@ -568,7 +568,11 @@ mod tests {
         );
         let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let chunk = 12288;
+        // `DS4_LANES_TEST_CHUNK` / `DS4_LANES_TEST_CHUNKS` (r80, sanitizer
+        // runs): a smaller pair (default 4 x 12288 + 77).
+        let env_n = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let chunk = env_n("DS4_LANES_TEST_CHUNK", 12288);
+        let chunks = env_n("DS4_LANES_TEST_CHUNKS", 4);
         let mut model = Model::open(&pack, &tok, [0, 1], 65536, chunk)?;
         ensure!(model.rt.prompt_lanes_open(), "lane B was not created at boot");
         let prompt = |seed: u64| -> Result<Vec<u32>> {
@@ -580,11 +584,15 @@ mod tests {
             // (a checkpoint follows), 24576-36864 skips the decoder (bounded
             // replay, nothing retained), 36864-49152 keeps its tail; the
             // 77-row last chunk runs alone (not pairable) in both arms.
-            let len = 4 * chunk + 77;
+            let len = chunks * chunk + 77;
             ensure!(ids.get_ids().len() >= len, "test prompt too short");
             Ok(ids.get_ids()[..len].to_vec())
         };
         let prompts = [prompt(1)?, prompt(2)?];
+        // `DS4_LANES_TEST_DECODE=N` (r80, slot-table race check): also decode N
+        // tokens per session after the prompt, so `DS4_SLOT_TABLE_VERIFY=1`
+        // (checked in decode steps) sees the table the pairs left behind.
+        let decode: usize = std::env::var("DS4_LANES_TEST_DECODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         // One arm: both prompts admitted together, stepped to completion;
         // the KV snapshot of each session after each chunk, the first token.
         let mut arm = |pairs: bool| -> Result<Vec<(Vec<(usize, Vec<u8>)>, Vec<u32>)>> {
@@ -593,14 +601,18 @@ mod tests {
             model.force_lanes = Some(if pairs { 2 } else { 1 });
             let mut sessions = prompts
                 .iter()
-                .map(|ids| model.start_request(ids.clone(), 2, 0.))
+                .map(|ids| model.start_request(ids.clone(), 2 + decode, 0.))
                 .collect::<Result<Vec<_>>>()?;
             ensure!(sessions.iter().all(|s| s.pos == 0), "an arm restored from a prefix cache");
             let mut snaps = vec![Vec::new(); 2];
             let mut tokens = vec![Vec::new(); 2];
-            while sessions.iter().any(|s| s.is_prefill()) {
-                let steps = model.step_batch(&mut sessions.iter_mut().collect::<Vec<_>>());
-                for (i, step) in steps.into_iter().enumerate() {
+            while sessions.iter().any(|s| s.is_prefill() || (decode > 0 && !s.finished)) {
+                let live: Vec<usize> = (0..sessions.len()).filter(|&i| !sessions[i].finished).collect();
+                let steps = model.step_batch(
+                    &mut sessions.iter_mut().filter(|s| !s.finished).collect::<Vec<_>>(),
+                );
+                for (j, step) in steps.into_iter().enumerate() {
+                    let i = live[j];
                     tokens[i].extend(step?.tokens);
                     let pos = sessions[i].pos;
                     if sessions[i].points.contains(&pos) && !snaps[i].iter().any(|(p, _)| *p == pos) {
@@ -611,6 +623,12 @@ mod tests {
             model.force_lanes = None;
             Ok(snaps.into_iter().zip(tokens).collect())
         };
+        // `DS4_LANES_TEST_WARM=1` (r80): one discarded serial arm first, so a
+        // small expert cache starts every compared arm warm (a cold cache
+        // takes other prompt kernel families: not comparable).
+        if std::env::var("DS4_LANES_TEST_WARM").as_deref() == Ok("1") {
+            arm(false)?;
+        }
         let before = prompt_lanes::stats::stats().map(|s| (s.prompt_lanes_steps_two, s.lane_tag_violations));
         let serial = arm(false)?;
         let mid = prompt_lanes::stats::stats().map(|s| (s.prompt_lanes_steps_two, s.lane_tag_violations));

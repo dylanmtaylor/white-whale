@@ -206,6 +206,16 @@ pub(crate) fn stats() -> Option<Stats> {
     Some(stats_from(c))
 }
 
+/// Tests only: the native counters whatever the flag reads now (the A/B/A
+/// identity test compares them across arms whose forced value differs;
+/// `stats()` returns `None` while forced off).
+#[cfg(test)]
+pub(crate) fn raw_stats() -> Stats {
+    let mut c = [0u64; 8];
+    unsafe { ds_copy_hide_counters(c.as_mut_ptr()) };
+    stats_from(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
