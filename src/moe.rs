@@ -2487,7 +2487,18 @@ impl DeviceCache {
             self.table_pending.push((index, value));
             return Ok(());
         }
-        cuda(unsafe { ds_slot_table_set(self.slot_table, index, value) })
+        cuda(unsafe { ds_slot_table_set(self.slot_table, index, value) })?;
+        // `DS4_PROMPT_LANES=2`: the table is shared and each update runs on
+        // the issuing lane's stream. A fill is published by its caller
+        // (`acquire_for_group`); an eviction's clear must be published too, or
+        // the other lane's later refill of the same entry is unordered with it
+        // and the table can end at 0 for a resident expert (the decode
+        // builders then skip its rows while the host plan counts it
+        // resident). No-op outside a pair.
+        if value == 0 {
+            crate::runtime::lanes::publish(self.device)?;
+        }
+        Ok(())
     }
 
     /// Start queueing slot-table updates (`DS4_SLOT_TABLE_BATCH=1`). Every
@@ -2533,7 +2544,10 @@ impl DeviceCache {
                 self.device
             ));
         }
-        Ok(())
+        // `DS4_PROMPT_LANES=2`: the queued updates landed on this lane's
+        // stream after the fills' own publish; order the other lane's later
+        // table writes after them (see `table_update`). No-op outside a pair.
+        crate::runtime::lanes::publish(self.device)
     }
 
     /// `DS4_SLOT_TABLE_VERIFY=1`: compare the device table with the host map.
