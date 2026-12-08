@@ -43,6 +43,8 @@ The counts do not depend on rows, apart from the per-256-row scatter. The rows o
 | Per split device | +7 today / +5 fused | same |
 | Per step (40 MoE layers) | −200 launches (of 3,777 at C1) | −200 |
 
+**Production collects through the fused hop** (`DS4_HOP_FUSION=staging,tp,collect`, `ds_moe_peer_collect_fused`). That path keeps `scatter_peer` (from the collect landing) + `finish` (§2.3), so in production only the projection epilogues fuse: per layer 14 → **10**, **−160 launches per step** (+ −2 per fetch-split late pass). The −200 above applies only to layers that take the copy collect (fused collect disabled or fallen back). `resident_layer_launches` models the copy collect.
+
 These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_layer_launches(fuse, passes, builds, peer_rows)` = builds + passes × (5 or 3) + scatter + 1.
 
 ### 1.3 Drafter (DSpark MTP head; `draft.rs` → `moe::draft_forward` → `forward::<128, 3>`)
@@ -104,7 +106,7 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
   - `collect_finish_plan` (`moe.rs:5727`) picks `[CollectCopy, FinishGather]` only when the flag is on, the layer has peer rows, there is no CPU-expert combine (it writes `weighted` between collect and finish), and the map fits (≤ 1,024 slots = 170 tokens at top-6).
   - The compact destination is retired after the finish is enqueued (`moe.rs:5345`).
 - **Not covered:**
-  - the fused hop collect (`DS4_HOP_FUSION=collect`, not production);
+  - the fused hop collect (`DS4_HOP_FUSION=…,collect`, **production**: r71 onward runs `staging,tp,collect`). R4-9 §10.12 keeps today's kernels there, so in production the gathered finish only runs on layers whose fused collect falls back to the copy collect;
   - the no-wait path's `ds_moe_peer_collect_dev_n` (not production);
   - the prompt path, which already has `finish_peer` / `DS4_FUSED_FINISH`.
 
@@ -129,7 +131,7 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
 
 ## 4. Expected effect
 
-- **Launch overheads.** C1: −200 target launches and −9 drafter launches per step, 5.5 % of 3,777. At a measured ~2–5 µs per row-kernel launch (prepare_down 6.9, rotate_output 2.7 µs at C1; 18.9 / 7.4 at C6, roofline #2) and ~1 µs per `scatter_peer`, the epilogue family is 0.68 ms (C1) / 1.43–1.82 ms (C6) on the critical path today.
+- **Launch overheads.** C1: −160 target launches in production (−200 with the copy collect, §1.2) and −9 drafter launches per step, 4.5 % of 3,777. At a measured ~2–5 µs per row-kernel launch (prepare_down 6.9, rotate_output 2.7 µs at C1; 18.9 / 7.4 at C6, roofline #2) and ~1 µs per `scatter_peer`, the epilogue family is 0.68 ms (C1) / 1.43–1.82 ms (C6) on the critical path today.
 - **The reduce work does not disappear: it moves into the projection's tail.** It runs in parallel over ~jobs × (18 + 40) last-arrival CTAs instead of one row grid, and it overlaps the remaining CTAs' weight streaming. What goes away is the launch gap, each row kernel's ramp and the `weighted` round trip of the scatter.
 - **Estimate:** −0.2 to −0.45 ms C1 and −0.6 to −1.0 ms C6 combined (the r75 plateau estimate is ~1.0 / 0.45). The risk is the projection's tail (§9).
 
@@ -196,9 +198,9 @@ DS4_FAST_BUILD=1 DS4_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F
 
 **Gates:**
 - **sha256 identity:** `rows[*].sha256` identical in C, X1, X2 and C2 for prime, C6, C1 and 25k.
-- **Launch count:** nsys kernels per step −200 or more (X1) / −209 (X2) against C.
+- **Launch count:** nsys kernels per step −160 or more (X1) / −169 (X2) against C (production fused hop collect; −200 / −209 only with the copy collect).
   - No `prepare_down` / `rotate_output` in `res_*` ranges (X1) or `ep_hot` (X2).
-  - No `scatter_peer` in `res_launch`, apart from CPU-expert layers (none in production).
+  - `scatter_peer` + `finish` stay in `res_finish` / the collect: production's fused hop collect keeps them (§2.3). `finish_gather` appears only on layers whose fused collect fell back.
   - `write_descriptors` gone from `ep_hot` (X2).
 - **nsys families (C6 traced):**
   - `project (target)` + `epilogues` ≤ C − 0.4 ms;
