@@ -9,6 +9,7 @@ thread_local cudaStream_t ds_capture_streams[16] = {};
 // projections with cuBLAS.
 #include "head.cuh"
 #include "mxfp8.cuh"
+#include "dense_grouped.cuh"
 #include <algorithm>
 #include <cstdio>
 #include <cublas_v2.h>
@@ -769,14 +770,47 @@ static bool stable_dot_ws_on() {
   const int f = stable_dot_ws_forced.load(std::memory_order_relaxed);
   return f < 0 ? env : f != 0;
 }
+// `DS4_STABLE_DOT_WS_R` / `DS4_STABLE_DOT_WS_TB` (parsed in Rust,
+// `runtime::stable_dot_ws_tiles`, and set once per process through
+// `ds_stable_dot_ws_set_tiles`): R in {4, 8, 16} rows per CTA (0 = today's
+// automatic choice) and TB in {4, 8, 16} tokens per CTA (default 8). Every
+// combination computes each output with `stable_dot`'s arithmetic
+// (native/mxfp8.cuh, `stable_dot_ws_tile`); they differ only in which CTA
+// loads which weights and activations.
+static std::atomic<int> stable_dot_ws_r{0}, stable_dot_ws_tb{8};
+extern "C" int ds_stable_dot_ws_set_tiles(int r, int tb) {
+  if ((r != 0 && r != 4 && r != 8 && r != 16) || (tb != 4 && tb != 8 && tb != 16)) {
+    snprintf(error_message, sizeof(error_message), "stable_dot WS tiles R=%d TB=%d not in {0,4,8,16} x {4,8,16}", r, tb);
+    return -1;
+  }
+  stable_dot_ws_r.store(r, std::memory_order_relaxed);
+  stable_dot_ws_tb.store(tb, std::memory_order_relaxed);
+  return 0;
+}
+// Launches of each (R, TB) instantiation, plain and grouped (tests assert the
+// requested pair ran): index (log2(R) - 2) * 3 + (log2(TB) - 2).
+static std::atomic<unsigned long long> stable_dot_ws_tile_launches[9];
+static int ws_tile_index(int r, int tb) { return (r == 4 ? 0 : r == 8 ? 1 : 2) * 3 + (tb == 4 ? 0 : tb == 8 ? 1 : 2); }
+extern "C" unsigned long long ds_stable_dot_ws_tile_launches(int r, int tb) {
+  if ((r != 4 && r != 8 && r != 16) || (tb != 4 && tb != 8 && tb != 16)) return 0;
+  return stable_dot_ws_tile_launches[ws_tile_index(r, tb)].load();
+}
 // Rows per CTA of the weight-stationary `stable_dot`, 0 = not eligible (keep `stable_dot`):
-// all of a CTA's rows must read one input group.
+// all of a CTA's rows must read one input group. A configured R that does not
+// divide the group's rows falls back to the automatic choice.
 static int stable_dot_ws_rows(int rows, int groups, int batch) {
   if (groups <= 0 || rows % groups) return 0;
   const int per_group = rows / groups;
+  const int forced = stable_dot_ws_r.load(std::memory_order_relaxed);
+  if (forced && per_group % forced == 0) return forced;
   if (batch > 16 && per_group % 16 == 0) return 16;
   return per_group % 8 == 0 ? 8 : 0;
 }
+static int stable_dot_ws_tokens() { return stable_dot_ws_tb.load(std::memory_order_relaxed); }
+// `DS4_HEAD_TOKEN_TILES=8` asks for eight token tiles (64 rows per weight
+// pass) on the vocabulary head; launches of those kernels (tests).
+static std::atomic<unsigned long long> head_tiles8_launches{0};
+extern "C" unsigned long long ds_head_tiles8_launches() { return head_tiles8_launches.load(); }
 // Stable verification kernels and dense cuBLAS use the same weight storage.
 static int projection_mode(Context *c, int mode, int batch, int prefill) {
   if (c->wide_blas && prefill && batch > 128 && (mode == 5 || mode == 6))
@@ -845,19 +879,18 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     dim3 grid(rows,(batch+tile-1)/tile,splits);
     auto parts=static_cast<float*>(c->partial.ptr);
     if (const int ws_rows = stable_dot_ws_on() ? stable_dot_ws_rows(rows, groups, batch) : 0) {
-      constexpr int TB = 8;
-      const dim3 ws_grid(rows / ws_rows, splits, (batch + TB - 1) / TB);
-      auto ws = [&](auto rows_tag) {
-        constexpr int R = decltype(rows_tag)::value;
+      const int ws_tokens = stable_dot_ws_tokens();
+      const dim3 ws_grid(rows / ws_rows, splits, (batch + ws_tokens - 1) / ws_tokens);
+      ws_tiles_dispatch(ws_rows, ws_tokens, [&](auto rows_tag, auto tokens_tag) {
+        constexpr int R = decltype(rows_tag)::value, TB = decltype(tokens_tag)::value;
         if (mode == 5)
           stable_dot<float, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const float *>(w), x, parts, rows, cols, batch, groups);
         else
           stable_dot<__nv_bfloat16, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const __nv_bfloat16 *>(w), x, parts, rows, cols, batch, groups);
-      };
-      if (ws_rows == 16) ws(std::integral_constant<int, 16>{});
-      else ws(std::integral_constant<int, 8>{});
+      });
       CUDA(cudaGetLastError());
       stable_dot_ws_launches.fetch_add(1, std::memory_order_relaxed);
+      stable_dot_ws_tile_launches[ws_tile_index(ws_rows, ws_tokens)].fetch_add(1, std::memory_order_relaxed);
       mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(parts),y,ny,splits,round_output);
       CUDA(cudaGetLastError());
       return 0;
@@ -916,6 +949,12 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     // Head verification and large backbone batches can each reuse a decoded
     // weight across independent eight-token fragments.
     const int tiles = (mode == 7 || batch >= 32) ? mx_tiles : 1;
+    // Eight tiles exist for the vocabulary head only (`DS4_HEAD_TOKEN_TILES`);
+    // any other count would launch a grid the kernels do not cover.
+    if (tiles != 1 && tiles != 2 && tiles != 4 && !(mode == 7 && tiles == 8)) {
+      snprintf(error_message, sizeof(error_message), "unsupported MXFP8 token tiles %d (mode %d)", tiles, mode);
+      return -1;
+    }
     dim3 grid(rows / 64, (batch + tiles * 8 - 1) / (tiles * 8), splits);
     if (fused) {
       // One launch: FP32 input rounded in the kernel, split partials summed
@@ -927,7 +966,9 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       }
       auto counters = static_cast<int *>(c->counters.ptr);
       const int round = round_output || mode == 7;
-      if (mode == 7 && tiles == 4)
+      if (mode == 7 && tiles == 8)
+        mx_project<true,8,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+      else if (mode == 7 && tiles == 4)
         mx_project<true,4,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (mode == 7 && tiles == 2)
         mx_project<true,2,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
@@ -940,9 +981,12 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       else
         mx_project<false,1,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       CUDA(cudaGetLastError());
+      if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
       return 0;
     }
-    if (mode == 7 && tiles == 4)
+    if (mode == 7 && tiles == 8)
+        mx_project<true,8><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+    else if (mode == 7 && tiles == 4)
         mx_project<true,4><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
     else if (mode == 7 && tiles == 2)
         mx_project<true,2><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
@@ -955,6 +999,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     else
         mx_project<false><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
     CUDA(cudaGetLastError());
+    if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
     mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(c->partial.ptr),y,ny,splits,round_output || mode==7);
     CUDA(cudaGetLastError());
     return 0;
@@ -974,6 +1019,161 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     round_bf16<<<(ny + 255) / 256, 256, 0, ds_stream()>>>(y, ny);
     CUDA(cudaGetLastError());
   }
+  return 0;
+}
+
+// `DS4_DENSE_GROUPED=1`: independent decode projections that read one FP32
+// input buffer (each job its own rows of it) in one launch sequence
+// (native/mxfp8.cuh, `DenseGrouped`). Rust mirror: `runtime::DenseJob`.
+//   mode 4 (packed MXFP8): one `prepare` over the whole input (elementwise,
+//     so each job's rows hold `ds_project`'s BF16 values), one grouped
+//     `mx_project`, one grouped `mx_sum` — instead of three launches per job.
+//   modes 5/6 (FP32/BF16 stable dots, `DS4_STABLE_DOT_WS=1` only): one
+//     grouped weight-stationary `stable_dot`, one grouped `mx_sum`.
+// Every job keeps its standalone launch's split count (`mx_splits(rows, cols)`
+// or ceil(cols / 1024)), token tiling, partial layout and rounding, so its
+// outputs are `ds_project`'s bits. Returns -2 (nothing launched) when the jobs
+// cannot share a launch: the caller then runs them one by one.
+struct DsDenseJob {
+  const void *w;
+  float *y;
+  long long in_offset;
+  int rows, cols, batch, round, mx_tiles;
+};
+static std::atomic<unsigned long long> dense_grouped_launches{0};
+extern "C" unsigned long long ds_dense_grouped_launches() { return dense_grouped_launches.load(); }
+namespace {
+struct GroupedPlan {
+  int kernel = 0;       // mode 4: token tiles; modes 5/6: WS rows per CTA (R)
+  int tokens = 0;       // modes 5/6: WS tokens per CTA (TB)
+  size_t parts = 0;     // partial floats over all jobs
+  size_t input = 0;     // BF16 input bytes (mode 4)
+};
+int grouped_splits(int mode, int rows, int cols) {
+  return mode == 4 ? mx_splits(rows, cols) : (cols + 1023) / 1024;
+}
+// 0 and `plan` filled when the jobs can share a launch, else -2.
+int grouped_plan(const DsDenseJob *jobs, int n, size_t x_elems, int mode, GroupedPlan *plan) {
+  if (n < 1 || n > kDenseGroupJobs || !jobs || (mode != 4 && mode != 5 && mode != 6) || fused_gemv_on())
+    return -2;
+  if (mode != 4 && !stable_dot_ws_on()) return -2;
+  const int cols = jobs[0].cols;
+  long long ctas = 0;
+  for (int k = 0; k < n; ++k) {
+    const DsDenseJob &j = jobs[k];
+    if (!j.w || !j.y || j.rows <= 0 || j.cols != cols || cols <= 0 || j.batch < 1 || j.batch > 128 ||
+        j.in_offset < 0 || size_t(j.in_offset) + size_t(j.batch) * cols > x_elems)
+      return -2;
+    int kernel;
+    long long job_ctas;
+    if (mode == 4) {
+      if (j.rows % 64 || cols % 32) return -2;
+      // `ds_project`'s tile rule for mode 4 (at most 128 rows: no prompt paths).
+      kernel = j.batch >= 32 ? j.mx_tiles : 1;
+      if (kernel != 1 && kernel != 2 && kernel != 4) return -2;
+      job_ctas = (long long)(j.rows / 64) * ((j.batch + 8 * kernel - 1) / (8 * kernel)) *
+                 grouped_splits(mode, j.rows, cols);
+    } else {
+      kernel = stable_dot_ws_rows(j.rows, 1, j.batch);
+      if (!kernel) return -2;
+      const int tb = stable_dot_ws_tokens();
+      job_ctas = (long long)(j.rows / kernel) * grouped_splits(mode, j.rows, cols) * ((j.batch + tb - 1) / tb);
+      plan->tokens = tb;
+    }
+    if (k && kernel != plan->kernel) return -2;
+    plan->kernel = kernel;
+    ctas += job_ctas;
+    plan->parts += size_t(grouped_splits(mode, j.rows, cols)) * j.rows * j.batch;
+  }
+  if (ctas > (1ll << 30)) return -2;
+  plan->input = mode == 4 ? x_elems * sizeof(__nv_bfloat16) : 0;
+  return 0;
+}
+} // namespace
+// `growth` non-null: plan only (no launch); *growth = the net scratch bytes
+// the launch would allocate on this context (as `ds_dense_growth`).
+extern "C" int ds_project_grouped(Context *c, const float *x, size_t x_elems, const DsDenseJob *jobs, int n,
+                                  int mode, size_t *growth) {
+  GroupedPlan plan;
+  if (grouped_plan(jobs, n, x_elems, mode, &plan)) return -2;
+  if (growth) {
+    const size_t parts = plan.parts * sizeof(float);
+    *growth = (plan.input > c->short_input.cap ? plan.input - c->short_input.cap : 0) +
+              (parts > c->partial.cap ? parts - c->partial.cap : 0);
+    return 0;
+  }
+  CUDA(cudaSetDevice(c->device));
+  // Same one-shot flags as `ds_project`: none of them applies to these paths.
+  c->reuse_input = false;
+  if (c->y_bf16) {
+    c->y_bf16 = false;
+    snprintf(error_message, sizeof(error_message), "BF16 output requested for a grouped projection");
+    return -1;
+  }
+  if (c->partial.resize(plan.parts * sizeof(float))) return -1;
+  auto base = static_cast<float *>(c->partial.ptr);
+  SumGroup sums{};
+  sums.count = n;
+  int sum_blocks = 0;
+  size_t offset = 0;
+  if (mode == 4) {
+    if (c->short_input.resize(plan.input)) return -1;
+    auto values = static_cast<__nv_bfloat16 *>(c->short_input.ptr);
+    prepare<<<(x_elems + 255) / 256, 256, 0, ds_stream()>>>(x, values, x_elems, false);
+    CUDA(cudaGetLastError());
+    MxGroup g{};
+    g.count = n;
+    int ctas = 0;
+    for (int k = 0; k < n; ++k) {
+      const DsDenseJob &j = jobs[k];
+      const int splits = grouped_splits(mode, j.rows, j.cols);
+      auto &m = g.job[k];
+      m.weights = static_cast<const uint2 *>(j.w);
+      m.scales = static_cast<const unsigned char *>(j.w) + size_t(j.rows) * j.cols;
+      m.input = values + j.in_offset;
+      m.partial = base + offset;
+      m.rows = j.rows;
+      m.cols = j.cols;
+      m.batch = j.batch;
+      m.splits = splits;
+      m.gx = j.rows / 64;
+      m.gy = (j.batch + 8 * plan.kernel - 1) / (8 * plan.kernel);
+      m.first = ctas;
+      ctas += m.gx * m.gy * splits;
+      const size_t count = size_t(j.rows) * j.batch;
+      sums.job[k] = {base + offset, j.y, count, splits, j.round, sum_blocks};
+      sum_blocks += int((count + 255) / 256);
+      offset += size_t(splits) * count;
+    }
+    CUDA(ds_grouped_mx_project(g, plan.kernel, ctas));
+  } else {
+    DotGroup g{};
+    g.count = n;
+    int ctas = 0;
+    for (int k = 0; k < n; ++k) {
+      const DsDenseJob &j = jobs[k];
+      const int splits = grouped_splits(mode, j.rows, j.cols);
+      auto &d = g.job[k];
+      d.weights = j.w;
+      d.x = x + j.in_offset;
+      d.parts = base + offset;
+      d.rows = j.rows;
+      d.cols = j.cols;
+      d.batch = j.batch;
+      d.gx = j.rows / plan.kernel;
+      d.gy = splits;
+      d.first = ctas;
+      ctas += d.gx * d.gy * ((j.batch + plan.tokens - 1) / plan.tokens);
+      const size_t count = size_t(j.rows) * j.batch;
+      sums.job[k] = {base + offset, j.y, count, splits, j.round, sum_blocks};
+      sum_blocks += int((count + 255) / 256);
+      offset += size_t(splits) * count;
+    }
+    CUDA(ds_grouped_stable_dot(g, mode, plan.kernel, plan.tokens, ctas));
+    stable_dot_ws_tile_launches[ws_tile_index(plan.kernel, plan.tokens)].fetch_add(1, std::memory_order_relaxed);
+  }
+  CUDA(ds_grouped_mx_sum(sums, sum_blocks));
+  dense_grouped_launches.fetch_add(1, std::memory_order_relaxed);
   return 0;
 }
 
