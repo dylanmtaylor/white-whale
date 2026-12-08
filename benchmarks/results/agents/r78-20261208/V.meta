@@ -1,0 +1,19 @@
+start 2026-12-07T23:41:44-08:00 xid_before=519
+No model is currently running.
+Starting dsv41-flash-exl3 (dsv41-flash-exl3)...
+
+switched 2026-12-07T23:41:44-08:00
+serving=1 2026-12-07T23:47:05-08:00 dsv41-flash-exl3 dsv41-flash-1017-exl3-3bpw-sm120-lmcache
+warm 2026-12-07T23:47:05-08:00
+six 880001 rc=0 2026-12-07T23:54:38-08:00
+six 880101 rc=0 2026-12-07T23:58:37-08:00
+xid_after=519 2026-12-07T23:58:37-08:00
+Stopping dsv41-flash-exl3...
+ Container dsv41-flash-exl3 Stopping 
+ Container dsv41-flash-exl3 Stopped 
+ Container dsv41-flash-exl3 Removing 
+ Container dsv41-flash-exl3 Removed 
+DeepSeek V4.1 Flash (EXL3 3bpw, TP2, 512k ctx, 6 seqs, DSpark, CPU experts, LMCache) stopped.
+Starting dsv41-flash-rust (dsv41-flash-rust)...
+
+restored 2026-12-07T23:58:44-08:00 dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207

@@ -1,0 +1,26 @@
+total 1052964
+drwxrwxr-x 3 theo theo     90112 Dec  7 23:09 .
+drwxrwxr-x 3 theo theo      4096 Dec  7 23:09 ..
+-rw------- 1 theo theo         0 Dec  7 22:27 .cache.lock
+-rw------- 1 theo theo  27197528 Dec  7 23:09 27a3f4d7751716a42ff980a1f486dbdc2e8394fb68b1eef62dd7788e67b005dc.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 31015c06fc921f8bc41cdf84116a30ef66a1781581b2f67e30166695d1a1dcff.kv
+-rw------- 1 theo theo 186206808 Dec  7 23:09 3b000157ca89e0ec25d3359407b6db1eaf7ea4ab0e79c64e36c65a28e2a1f0c0.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 3ebb248845b4590cca72032f2ee372695ccea765208cb154bbc5350f12e350ff.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 6342c64a63637ffe8387035a70f29c9a63126d5ee5d427e578be47aaa50cde5d.kv
+-rw------- 1 theo theo  93184088 Dec  7 23:09 65c046e509078aab9ae94445516bcb4da76bef0c6069e49458ad9b52a79e0d0a.kv
+-rw------- 1 theo theo 181166168 Dec  7 23:09 75333a9b5d99636dd76fcc6cf82577b900f7835c89bdce597d3355d0357f9e5a.kv
+-rw------- 1 theo theo  93184088 Dec  7 23:09 7ef78ab8bd36312e59c5b20675c1313de1c8943ebdd82418ccbb95a94d8a9515.kv
+-rw------- 1 theo theo  49193048 Dec  7 23:09 892f71b935a9904196e20841170c04f20f553c97f936b8aec22f012096c4fa1f.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 8c293a719bbfdc33c30c3ee0a7617bab26236c816e2764b3bf87ee72c21d3abe.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 9269c6581e3bf3811146cf48f3e6207b3f76ef13829e280a3d8a1d39ee40be3b.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 9cc5a25ad1293d9505b09ef58f050c93dbe20b4edd519baa4ed485b345df2ccb.kv
+-rw------- 1 theo theo  49193048 Dec  7 23:09 aa36de5b8234ab12d6989046a543bc90646110e399b86bf528f5fa0ea98ef34f.kv
+-rw------- 1 theo theo 181166168 Dec  7 23:09 ada198832b2535871431fdee31098d0bec758d77ace63bbb6d42c28daf45f84d.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 b5c278cd69657228e221d1745e4b30eb0d967186c998da8c3bad3a53c33c5f79.kv
+-rw------- 1 theo theo 186435928 Dec  7 23:09 c7b9aed8e8ff9c798fd07bc5eec0bc655ac5051bb68e7c619f26b7b4d15b049b.kv
+prw-r----- 1 theo theo         0 Dec  7 23:07 corepipe.cuda.theo-linux-ai.63
+-rw------- 1 theo theo  27197528 Dec  7 23:09 d76b6591909852b70ba86a460efd784aa396821a68544e02d05c9b5185f84571.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 e70933a8af03ddbc93720ffaa7c8783b17c2f80758ad53633d5eb0e33a0a51dc.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 f15ab5f5030d83429f0396a1c7beb948b3cd0019643e8b5dbaf74fdcbf9a81b5.kv
+-rw------- 1 theo theo    393304 Dec  7 23:09 f75cd8c9284630d3f6ca2eeff952ff011fb6b7201f539eb635f8a7789a698928.kv
+drwx------ 2 theo theo      4096 Dec  7 23:09 live

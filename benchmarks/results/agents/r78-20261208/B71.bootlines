@@ -1,0 +1,5 @@
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=45498624 step_live_peak_bytes=44726016 limit_bytes=134217728
+decode arena v2: device=1 step_high_water_bytes=102143488 step_live_peak_bytes=100609024 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=90394880 step_live_peak_bytes=88860416 limit_bytes=134217728

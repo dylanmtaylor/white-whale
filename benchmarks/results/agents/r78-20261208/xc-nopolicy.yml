@@ -1,0 +1,5 @@
+# r78 bisect: unset DS4_CONFIDENCE_POLICY (legacy DS4_CONFIDENCE_THRESHOLD 0.4 + DS4_CONFIDENCE_BATCH_DELTA 0.1, as before r76).
+services:
+  dsv41-flash-exl3:
+    environment:
+      DS4_CONFIDENCE_POLICY: ""

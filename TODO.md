@@ -201,6 +201,39 @@ In order:
 
 Measurement rules: ≥3 waves per arm, alternate arms within one session, 600 W per GPU and a fixed CPU cap, fresh isolated prefix tier per arm, prime seconds reported separately from decode; a candidate must hold the 25k C6 result, pass the 400k needle gate and not reduce expert-cache room.
 
+## 1a. Prefill round: the six-client cold prime (profiled 2026-12-08, r78)
+
+Production r77 primes six 404k prompts in ~204 s (`six_streams.py` seconds; the harness `prime_wall_s` adds ~6 s of
+client start-up). Profile: [r78 report](benchmarks/reports/r78-quality-prefill-20261208.md) §5–6 and
+[docs/prefill-profile-2026-12-08.md](docs/prefill-profile-2026-12-08.md). The prompts advance in strict round robin
+(one 12,288-row chunk per session per step); over the prime both GPUs compute ~95 s, the owner alone ~50 s, the peer
+alone ~26 s, neither ~34 s (28 s of it exposed copies). Measured vLLM on the same six cold prompts (fresh boot): serial prefill, last first token 452.5 s (first run) / 238.1 s (second), mean TTFT 264.7 / 161.2 s, against native 204.4 / 204.2 s. Native already wins the cold prime wall; vLLM's steady-state prompt rate (~13.3k tok/s) is ~12 % above native's 11.8k, and its FCFS order wins the mean TTFT.
+
+Ranked levers (expected seconds on the prime; measure each with `six_cold.py` / the prime + `nsys_prefill.py`):
+
+1. **Hide the exposed P2P copies (−12 to −17 s, lossless).** Slice the per-layer x broadcast to the peer (one
+   125.8 MB copy, 39 ms per chunk with no kernel running) so the peer's expert groups start on the first slice;
+   overlap the layer-20 hand-off / hand-back (21 ms per chunk); move the 25 MB copies off GPU 0's legacy stream
+   (8 ms); start the owner tail on the first collect slices.
+2. **Cross-session chunk interleave (−20 to −35 s, bound −58 s).** Run two prompts' chunks per step on two lanes so
+   each GPU fills its idle windows with the other session's work. Different sessions share no compressor state (the
+   same-prompt `DS4_PIPELINE_PREFILL` diverged at layer 3 in 2026-11-30 and gained nothing then). Needs a second
+   chunk working set (~5 GiB) and scheduler work; check VRAM at six 400k prompts.
+3. **Rebalance owner-only work (−5 to −10 s).** GPU 0 has 24 s more work than GPU 1 (residual / HC 14 vs 1 s, dense
+   halves 17 vs 10, TP reduce 12 vs 7, shared expert 2 vs 0): split the residual / HC rows, move the shared expert to
+   the peer. Overlaps with 2.
+4. **Prompt indexer kernels (−5 to −8 s).** 25–27 s per GPU on the path, 36 → 243 ms per chunk from 52k to 381k.
+5. Smaller items (≤ 3 s each): EP expert balance (peer experts 216 vs 192 ms per chunk), chunk 16384 (8192 → 12288
+   measured −4.5 s; needs VRAM / fault qualification), asynchronous prefix-checkpoint stores (2.5 s), launch / host
+   gaps (~6 s with neither GPU or a copy busy).
+6. **FCFS prompt order** (vLLM's): 0 s wall, mean TTFT 204 → ~120 s, first stream at ~34 s; head-parallel attention
+   turns off while a finished session decodes, so measure with long decodes too.
+
+Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact (it moved the 100k needle that exhausts the 400-token
+budget from depth 0.3 to 0.95; unset or `=32` restores the r68c outputs). Decide the output class: keep 8 (quality
+identical on the probe) or take 32 (r68c outputs, +48 MiB tracked per GPU; needs the C1 / C6 / 25k bracket). Add a
+100k needle hash check to the identity gates so a cuBLAS algorithm change is caught.
+
 ## 2. Done 2026-12-05: prompt-path fault root-caused and fixed (FlashInfer LSE stride); stream-wide slot fence dropped from `main`
 
 **Fixed and promoted 2026-12-05 11:04 PST.** The cause was the 32-head (head-parallel) FlashInfer prompt launch, which wrote its LSE with a row stride of 64 into a `rows × 32` slice. The LSE values of rows 128–255 overwrote the window indices that the same launch reads. A positive value read as an index faulted (Xid 31/13); a negative one silently masked a window key.

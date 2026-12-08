@@ -1,0 +1,49 @@
+2026-12-07T22:27:22-08:00 r78 session start xid=519
+2026-12-07T22:27:22-08:00 begin Q quality WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 PI=1 check=--off --arena2
+2026-12-07T22:43:33-08:00 end Q rc=0  | Q: arena2 enabled=True hits=23078782 grows=6 fallbacks=40 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T22:43:33-08:00 begin E essay WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 check=--off --arena2
+2026-12-07T22:49:08-08:00 end E rc=0  | E: arena2 enabled=True hits=1222943 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T22:49:08-08:00 begin P prompts WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 check=--off --arena2
+2026-12-07T22:53:00-08:00 end P rc=0  | P: arena2 enabled=True hits=85242 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T22:53:00-08:00 begin T primet WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_PREFILL_TIMING=1 check=--off --arena2
+2026-12-07T22:58:01-08:00 end T rc=0 prime_wall_s=210.375394561 | T: prime ok; arena2 enabled=True hits=38442 grows=6 fallbacks=39 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T22:58:01-08:00 begin N primens WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_PREFILL_TIMING=1 check=--off --arena2
+2026-12-07T23:03:07-08:00 end N rc=0 prime_wall_s=211.112602748 | N: prime ok; arena2 enabled=True hits=38441 grows=6 fallbacks=39 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:03:07-08:00 restoring production
+2026-12-07T23:03:07-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-07T23:07:44-08:00 r78 session 2 start xid=519
+2026-12-07T23:07:44-08:00 begin B77 nhash WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 check=--off --arena2
+2026-12-07T23:09:42-08:00 end B77 rc=0  | B77: arena2 enabled=True hits=181720 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:09:42-08:00 begin B68 nhash WT=/tmp/r78-wt-r68c DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205 check=--off --arena2
+2026-12-07T23:11:32-08:00 end B68 rc=0  | B68: arena2 enabled=True hits=172543 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:11:32-08:00 begin B71 nhash WT=/tmp/r78-wt-r71 DS4_IMAGE=ds4-flash-rs:tp2-r71-20261206 check=--off --arena2
+2026-12-07T23:13:22-08:00 end B71 rc=0  | B71: arena2 enabled=True hits=177275 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:13:22-08:00 begin S12 six WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_PREFILL_TIMING=1 SIXSEED=880001 check=--off --arena2
+2026-12-07T23:18:16-08:00 end S12 rc=0  | S12: arena2 enabled=True hits=40385 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:18:16-08:00 begin S16 six WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_PREFILL_TIMING=1 DS4_PREFILL_CHUNK=16384 SIXSEED=880001 check=--off --arena2
+2026-12-07T23:23:11-08:00 end S16 rc=0  | S16: arena2 enabled=True hits=39568 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:23:11-08:00 begin S8 six WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_PREFILL_TIMING=1 DS4_PREFILL_CHUNK=8192 SIXSEED=880001 check=--off --arena2
+2026-12-07T23:28:11-08:00 end S8 rc=0  | S8: arena2 enabled=True hits=35618 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:28:11-08:00 restoring production
+2026-12-07T23:28:11-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-07T23:29:39-08:00 r78 session 3 (bisect) start xid=519
+2026-12-07T23:29:39-08:00 begin B74 nhash WT=/tmp/r78-wt-r74 DS4_IMAGE=ds4-flash-rs:tp2-r73-20261207 check=--off --arena2
+2026-12-07T23:31:35-08:00 end B74 rc=0  | B74: arena2 enabled=True hits=155235 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:31:35-08:00 begin B75 nhash WT=/tmp/r78-wt-r75 DS4_IMAGE=ds4-flash-rs:tp2-r75-20261207 check=--off --arena2
+2026-12-07T23:33:24-08:00 end B75 rc=0  | B75: arena2 enabled=True hits=154600 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:33:24-08:00 begin B76 nhash WT=/tmp/r78-wt-r76 DS4_IMAGE=ds4-flash-rs:tp2-r76-20261207 check=--off --arena2
+2026-12-07T23:35:13-08:00 end B76 rc=0  | B76: arena2 enabled=True hits=182536 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:35:13-08:00 restoring production
+2026-12-07T23:35:13-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-07T23:35:58-08:00 r78 session 4 (r76 split) start xid=519
+2026-12-07T23:35:58-08:00 begin B77w nhash WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 XCOMPOSE=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r78-20261208/xc-noworkspace.yml check=--off --arena2
+2026-12-07T23:37:52-08:00 end B77w rc=0  | B77w: arena2 enabled=True hits=158663 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:37:52-08:00 begin B77p nhash WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 XCOMPOSE=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r78-20261208/xc-nopolicy.yml check=--off --arena2
+2026-12-07T23:39:41-08:00 end B77p rc=0  | B77p: arena2 enabled=True hits=175967 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:39:41-08:00 restoring production
+2026-12-07T23:39:42-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r77-20261207
+2026-12-07T23:39:53-08:00 r78 session 5 (workspace 32 + vLLM) start xid=519
+2026-12-07T23:39:53-08:00 begin B77w32 nhash WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207 DS4_CUBLAS_WORKSPACE_MIB=32 check=--off --arena2
+2026-12-07T23:41:44-08:00 end B77w32 rc=0  | B77w32: arena2 enabled=True hits=158653 grows=4 fallbacks=0 foreign_thread=0 disabled_steps=0 survivors=0 poison_checked=0 poison_unchecked=0; PASS
+2026-12-07T23:41:44-08:00 restoring production
+2026-12-07T23:41:44-08:00 session done; 

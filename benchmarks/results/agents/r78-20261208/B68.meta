@@ -1,0 +1,19 @@
+start 2026-12-07T23:09:42-08:00 label=B68 kind=nhash xcompose= wt=/tmp/r78-wt-r68c image=ds4-flash-rs:tp2-r68c-20261205 image_id=sha256:416cc1bb545b032580be75821683da292b2c5aa9358cecb9ec64837138f46b08 revision=9163b2be231a7dc4d48c799a1a4f60d316a85bac noc6=0 args=DS4_MOE_STATS=0 
+xid_before=519
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-07T23:09:42-08:00
+serving 2026-12-07T23:11:01-08:00
+vram_after_boot 1, 11060, 86282 2, 6604, 90738 
+phase_boot 2026-12-07T23:11:01-08:00
+nhash_rc=0 2026-12-07T23:11:22-08:00
+phase_final 2026-12-07T23:11:22-08:00
+feature_lines=
+arena_lines=      1 decode arena v2: device=0 step_high_water_bytes=44726016 step_live_peak_bytes=44718592 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=88860416 step_live_peak_bytes=88846592 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=100595200 step_live_peak_bytes=100595200 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=106733568 step_live_peak_bytes=106569984 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=64115712 step_live_peak_bytes=64109056 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 scratch_recovery_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=519
+rc=0 end 2026-12-07T23:11:32-08:00

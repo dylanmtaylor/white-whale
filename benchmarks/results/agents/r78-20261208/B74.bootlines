@@ -1,0 +1,14 @@
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+meminfo cache: device=1 new max underestimate 134217728 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max overestimate 65011712 bytes (estimate above the driver at a resync)
+meminfo cache: device=0 new max cross-step underestimate 39845888 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 31457280 bytes (estimate below the driver at a resync)
+decode arena v2: device=1 step_high_water_bytes=64098816 step_live_peak_bytes=64092160 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=47056896 step_live_peak_bytes=44709120 limit_bytes=134217728
+meminfo cache: device=0 new max cross-step underestimate 165675008 bytes (estimate below the driver at a resync)
+meminfo cache: device=1 new max cross-step underestimate 117440512 bytes (estimate below the driver at a resync)
+meminfo cache: device=0 new max underestimate 71303168 bytes (estimate below the driver at a resync)
+decode arena v2: device=1 step_high_water_bytes=102143488 step_live_peak_bytes=100609024 limit_bytes=134217728
+decode arena v2: device=0 step_high_water_bytes=90394880 step_live_peak_bytes=88860416 limit_bytes=134217728
+meminfo cache: device=0 new max underestimate 83886080 bytes (estimate below the driver at a resync)

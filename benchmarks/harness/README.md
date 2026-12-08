@@ -224,6 +224,8 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 | `nsys_callchains.py` | nsys sqlite, API names | time per API call by native caller (CUDA backtraces) |
 | `nsys_kernel_shapes.py` | nsys sqlite | distinct launch shapes per kernel (CUDA-graph feasibility) |
 | `perf_cuda_api.py` | `perf script` output | engine thread samples per CUDA call vs host code |
+| `prefill_timing.py` | server log with `docker logs -t` timestamps from a `DS4_PREFILL_TIMING=1` boot (+ the prime JSONL) | per prompt chunk: time by position bucket, host phase split, inter-chunk gaps (prefix stores), session order (round robin), prefill ends and first-token delays (r78) |
+| `nsys_prefill.py` | nsys sqlite of a `DS4_NVTX=1` prompt capture + the same timestamped log | per prompt chunk: per-GPU busy, both / one / neither busy, kernel families, copies by kind (pinned host → device counted as H2D even when CUPTI says PtoP) with the time no kernel ran, NVTX host ranges (r78) |
 
 ## Kernel microbenchmarks
 

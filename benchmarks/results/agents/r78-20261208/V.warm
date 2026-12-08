@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/tools/cold_prefill.py", line 109, in <module>
+    main()
+    ~~~~^^
+  File "/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/tools/cold_prefill.py", line 99, in main
+    key, _ = api_keys(False)
+             ~~~~~~~~^^^^^^^
+  File "/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/tools/six_streams.py", line 319, in api_keys
+    native = os.environ.get("DSV41_API_KEY") or os.environ["LITELLM_MASTER_KEY"]
+                                                ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen os>", line 709, in __getitem__
+KeyError: 'LITELLM_MASTER_KEY'

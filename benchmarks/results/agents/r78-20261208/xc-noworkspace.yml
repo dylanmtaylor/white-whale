@@ -1,0 +1,5 @@
+# r78 bisect: unset DS4_CUBLAS_WORKSPACE_MIB (cuBLAS default pool, as before r76); override.yml's ${...:-8} cannot unset it.
+services:
+  dsv41-flash-exl3:
+    environment:
+      DS4_CUBLAS_WORKSPACE_MIB: ""
