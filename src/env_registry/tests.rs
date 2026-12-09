@@ -1,3 +1,6 @@
+//! Registry guard tests. They link the native library, so run them with the features on:
+//! `cargo test --release --features recipe-prefill,flashinfer-prefill` (a plain `cargo test`
+//! fails to link on the `ds_cold_*` / `ds_recipe_*` symbols; pre-existing).
 use super::*;
 use crate::env::{canonical_name, legacy_name, resolve, Source, LEGACY_PREFIX, PREFIX};
 use std::{

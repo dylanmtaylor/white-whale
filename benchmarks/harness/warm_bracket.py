@@ -994,11 +994,15 @@ def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
 T={shlex.quote(str(template))}
 G={shlex.quote(str(g))}
 N={shlex.quote(tmp)}
+R={shlex.quote(str(Path(wt) / "tools" / "env_rename.py"))}
+set -o pipefail
+[ -f "$R" ] || {{ echo "missing $R: WT={wt} predates the WW_* env prefix (run that checkout's own gate flow)" >&2; exit 1; }}
 mkdir -p "$G" "$N/nsys" "$N/cores" || exit 1
 for f in {files}; do
     [ -e "$T/$f" ] || {{ echo "missing $T/$f" >&2; exit 1; }}
     sed -e "s#/[^ \\"=]*/benchmarks/results/agents/{template.name}#$G#g" -e "s#/tmp/r75#$N#g" \\
-        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" | python3 -I {shlex.quote(str(Path(wt) / "tools" / "env_rename.py"))} - > "$G/$f"
+        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" | python3 -I "$R" - > "$G/$f" && [ -s "$G/$f" ] \\
+        || {{ echo "converting $T/$f failed" >&2; exit 1; }}
 done
 echo "$(date -Is) gate session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> "$G/runner.log"
 env -u SHELLOPTS bash "$G/session.sh" \\

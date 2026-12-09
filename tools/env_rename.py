@@ -12,7 +12,7 @@ Only environment variable NAMES change. Untouched: C preprocessor macros that sh
 (`#ifdef DS4_RECIPE_PREFILL`, `-DDS4_FLASHINFER_PREFILL`, the macro-only `DS4_MXFP8_TILES_ONLY` and
 `DS4_SELECTION_FIXTURE`), lower-case identifiers (`ds4_*`, `ds4-flash-rs`, `libds4.a`), file magics
 (`DS4KV004`). The engine accepts `DS4_X` as a deprecated alias of `WW_X` (one helper per language:
-src/env.rs, native/env_flag.cu, tools/ww_env.py, tools/ww_env.sh), so converting is safe in both
+src/env.rs, native/env_flag.cuh, tools/ww_env.py, tools/ww_env.sh), so converting is safe in both
 directions. See docs/rename-white-whale-2026-12-09.md, "Stage 1b".
 """
 import argparse
@@ -28,20 +28,21 @@ C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cu", ".cuh", ".hpp"}
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|define|undef|endif)\b")
 
 # --check scope. Historical records keep the names they were run with; the alias helpers and their
-# tests name the legacy spelling on purpose; three files belong to the benchmark write-up and are
+# tests name the legacy spelling on purpose; two files belong to the benchmark write-up and are
 # converted when that work merges (run this tool on them then).
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
               "benchmarks/micro/first-revision.patch")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
               "docs/rename-white-whale-2026-12-09.md")
-OWNED_ELSEWHERE = ("README.md", "BENCHMARKS.md", "docs/benchmark-history.md")
+OWNED_ELSEWHERE = ("BENCHMARKS.md", "docs/benchmark-history.md")
 
 
 def token_re(src: str) -> re.Pattern:
     # A name: the prefix not preceded by a word character, then upper-case/digits/underscores; the
     # family wildcard `DS4_*`; or the bare prefix as a regex anchor (`grep -E '^DS4_'` env dumps).
-    return re.compile(rf"(?<![A-Za-z0-9_]){src}(?:([A-Z0-9][A-Z0-9_]*)|(\*)|(?<=\^{src})(?![A-Za-z0-9_*]))")
+    # `-eDS4_X` (docker/env-style flag glued to the name) counts too; `-DDS4_X` (a macro) does not.
+    return re.compile(rf"(?:(?<![A-Za-z0-9_])|(?<=(?<![A-Za-z0-9_])-e)){src}(?:([A-Z0-9][A-Z0-9_]*)|(\*)|(?<=\^{src})(?![A-Za-z0-9_*]))")
 
 
 def convert(text: str, reverse: bool = False, c_like: bool = False) -> str:

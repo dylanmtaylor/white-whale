@@ -254,7 +254,8 @@ Counted with `tools/env_rename.py --check` (tracked + untracked, not ignored; to
 |---|---:|---:|
 | Engine repo, in scope (everything except the exclusions below) | 7,033 tokens in 216 files, 382 distinct names | **0** |
 | Historical, never edited: `benchmarks/reports/`, `benchmarks/results/`, `benchmarks/agent-followups/measurements/`, `benchmarks/micro/first-revision.patch` | 2,393 files | unchanged |
-| Owned by the benchmark write-up (not touched here): `README.md` (6 tokens); `BENCHMARKS.md`, `docs/benchmark-history.md` | — | convert at merge: `tools/env_rename.py -i README.md ...` |
+| `README.md` (6 tokens; env names only, converted after review to limit the merge conflict with the benchmark write-up) | 6 | 0 |
+| Owned by the benchmark write-up (not touched here): `BENCHMARKS.md`, `docs/benchmark-history.md` | — | convert at merge: `tools/env_rename.py -i BENCHMARKS.md docs/benchmark-history.md` |
 | The alias itself (helpers, their tests, the pre-rename `tests/fixtures/production.ds4.env`, this document) | — | 202 tokens in 9 files, on purpose |
 | ~/llm: `model-cli/templates/models/dsv41-flash-rust.yml` | 164 lines | 0 |
 | ~/llm: generated `models/dsv41-flash-rust.yml` | 163 lines | unchanged until the GPU step runs `go run . sync` |
@@ -276,8 +277,9 @@ read flags, 15 names that only deploy files set (`UNREAD`: compose interpolation
   logged once. Values are never logged.
 - Names outside the prefix (`CUDA_VISIBLE_DEVICES`, `HOME`, ...) pass through unchanged.
 - Engine boot: `env::normalize_process_env()` is the first statement of `main` (single-threaded):
-  every `DS4_*` variable in the process environment is logged once and exported under its `WW_`
-  name when that is unset. From then on every Rust and native reader sees `WW_X`, so the boot log
+  every `DS4_*` variable in the process environment is logged once, exported under its `WW_`
+  name when that is unset, and then removed (review fix: the native helper logged a second line
+  for ~33 natively read production flags while `DS4_X` stayed set). From then on every Rust and native reader sees `WW_X`, so the boot log
   has exactly one line per legacy variable, never one per step, and the native fallback never fires
   in the server (it exists for the standalone native tests).
 - `/admin/flags`: GET, `/metrics` `runtime_flags` and every answer report `WW_*` names. A POST may
@@ -328,14 +330,26 @@ through `env_rename.py`, so the copies speak `WW_*`.
 
 1. **A pre-rename image ignores every `WW_*` setting** and would boot on engine defaults. The
    Dockerfile now labels images `io.whitewhale.env-prefix=WW_`; `lib.sh server_up` and
-   `warm_bracket.sh` refuse an image without the label. Run old images from a pre-rename checkout,
-   or convert the env with `tools/env_rename.py --reverse`.
-2. **Production order matters.** The ~/llm template names the new image tag together with the
-   `WW_*` env; running `go run . sync` + `model-cli switch dsv41-flash-rust` before that image is
-   built fails at `compose up` (image not found) instead of booting r82 without its settings. Do not
-   point the template back at `tp2-r82-20261208` while it uses `WW_*`.
+   `warm_bracket.sh` refuse an image without the label. Run old images with the pre-rename
+   checkout's own harness (`git worktree add /tmp/ds4-pre-ww 627e0f7`; `WT=` only swaps the
+   `tools/` checkout and does not help), or convert the env with `tools/env_rename.py --reverse`.
+   `deploy/profiles/tp2-prefill.yml` now defaults to the alias `ds4-flash-rs:ww-env-latest`
+   (it defaulted to the pre-rename `tp2-r77-20261207`), so a hand-run compose without
+   `WW_TP2_IMAGE` gets a `WW_` image or fails on a missing tag.
+2. **Production order matters.** The ~/llm template names the stable alias
+   `ds4-flash-rs:ww-env-latest` together with the `WW_*` env. **Merge ~/llm `chore/ww-env-prefix`
+   only after `docker image inspect ds4-flash-rs:ww-env-latest` succeeds** (build step 0 below):
+   otherwise the next `model-cli sync` + `switch` (or a harness `restore_production`) fails at
+   `compose up` and leaves production down. Do not point the template back at
+   `tp2-r82-20261208` while it uses `WW_*`: r82 would boot on engine defaults.
 3. Host shell exports used for compose interpolation (`${WW_X:-default}`) must use the new names
-   when compose is run by hand; the harness maps legacy exports itself.
+   when compose is run by hand: compose interpolation bypasses the alias, so an exported `DS4_X`
+   is silently ignored there (the harness maps legacy exports itself). Before a hand-run
+   `docker compose up`, check with
+   `env | grep -q '^DS4_' && echo "legacy DS4_* exports are ignored by compose; run: export \$(env | grep '^DS4_' | python3 tools/env_rename.py -)"`.
+   Inside the container no extra guard is needed: a `DS4_*` name that does reach the engine (e.g.
+   an old env file or `environment:` block) is logged at boot, one `env: ... is deprecated` line
+   each, and still applied.
 4. Historical scripts under `benchmarks/results/` (`arm.sh`, `check.py`) match `DS4_` in env dumps
    and logs; run them only through the converting copies above, or on pre-rename images.
 5. `benchmarks/harness/override.yml` was regenerated: same settings, `RAYON_NUM_THREADS` now sorts
@@ -343,10 +357,14 @@ through `env_rename.py`, so the copies speak `WW_*`.
 
 ### CPU validation (2026-12-09)
 
+The registry guard tests (and the whole binary test suite) link the native library and only
+build with the features on: `cargo test --release --features recipe-prefill,flashinfer-prefill`
+(a plain `cargo test` fails to link on the `ds_cold_*` / `ds_recipe_*` symbols; pre-existing).
+
 - `CUDA_VISIBLE_DEVICES= CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CARGO_TARGET_DIR=/tmp/ds4-rename-target cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 429 passed, 102 ignored (GPU) in the binary; 14 passed, 1 ignored in `tests/hop_fusion_stage0.rs`.
 - The same with `DS4_FLASHINFER_DIR` instead (build script re-ran on the variable change): same counts; the build prints `warning: ds4-flash-rs@0.1.0: env: DS4_FLASHINFER_DIR is deprecated, use WW_FLASHINFER_DIR`.
 - `env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>`: passes (every case; no deprecation line, the script exports `WW_*`). `ds_getenv_flag` checked standalone with g++: legacy-only, both-differ and canonical cases, one line each over three reads.
-- `python3 -m unittest discover -s tests`: 111 tests OK (`tests/test_ww_env.py` new, `tests/test_warm_bracket.py` +1).
+- `python3 -m unittest discover -s tests`: 114 tests OK (`tests/test_ww_env.py` new, incl. the gate-script conversion / fail-loud cases and the bash export case; `tests/test_warm_bracket.py` +1).
 - `cd ~/llm/model-cli && go test ./...` (worktree): all packages ok (new `internal/templates` test).
 - `bash -n` on every touched script, `tools/env_rename.py --check`: 0 remaining; `sk-` grep over both diffs: clean.
 - The binary's boot step: `DS4_FOO=1 DS4_SPEC_K=3 WW_SPEC_K=4 ds4-flash-rs --help` prints one deprecation line for
@@ -354,55 +372,84 @@ through `env_rename.py`, so the copies speak `WW_*`.
 
 ### GPU validation (one new image, two boots; for the GPU owner)
 
+Both boots are started by hand and left up while the checks run; production is stopped once with
+`model-cli stop` and restored by an EXIT trap, so a failure anywhere brings it back. The C/C arms
+run against the live server with `warm_bracket.py run` (the same code `warm_bracket.sh` uses),
+cold prime on an empty prefix tier for both boots so their hashes compare directly. Run each block
+in one `env -u SHELLOPTS bash` session.
+
 ```bash
+# 0. Build (CPU + docker build only). The ww-env-latest alias is what deploy/profiles/tp2-prefill.yml
+#    defaults to and what the ~/llm template names: it must exist before ~/llm chore/ww-env-prefix is merged.
 E=<engine checkout of chore/rename-white-whale>; cd $E
-TAG=ds4-flash-rs:ww-env-$(git rev-parse --short=7 HEAD)     # the ~/llm template names this tag
+TAG=ds4-flash-rs:ww-env-$(git rev-parse --short=7 HEAD)
 nice -n 19 env CARGO_BUILD_JOBS=6 CUDA_HOME=/usr/local/cuda \
   WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo build --release --locked --features recipe-prefill,flashinfer-prefill
 docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t $TAG .
-docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' $TAG   # WW_
+docker tag $TAG ds4-flash-rs:ww-env-latest
+docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' ds4-flash-rs:ww-env-latest   # WW_
 
-# Boot 1: WW_ production env through the harness (C/C warm bracket, prefixes from the r82 tier).
-WW_IMAGE=$TAG STOP_PRODUCTION=1 PRIME=warm env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C C
-O=$(ls -td benchmarks/results/agents/warm-* | head -1)
-grep -c '^DS4_' $O/session.env                                  # 0
-grep -c '^WW_' $O/session.env                                   # every production setting
-grep -c 'is deprecated' $O/*.server.log $O/*.log 2>/dev/null    # 0 (boot log)
-cat $O/bracket.txt                                              # C1/C2 hashes == r82 (reports/r82-prefill-kernels-20261208.md)
-# while it runs (or in the saved metrics): /metrics .runtime_flags.flags and GET /admin/flags keys all start with WW_
-curl -s -H "Authorization: Bearer $KEY" localhost:8001/admin/flags | jq -r '.flags|keys[]' | grep -vc '^WW_'   # 0
-curl -s -H "Authorization: Bearer $KEY" -d '{"set":{"DS4_SPLIT_ARGMAX":"1"}}' localhost:8001/admin/flags      # applied as WW_SPLIT_ARGMAX
+# 1. Boot 1: WW_ production env (benchmarks/harness/production.env) through the harness lib.
+cd $E; export WW_IMAGE=$TAG WW_BENCH_OUT=/tmp/ww-env-boot1
+model-cli stop; trap 'cd '"$E"'; source benchmarks/harness/lib.sh; server_down; model-cli switch dsv41-flash-rust' EXIT
+source benchmarks/harness/lib.sh
+server_up WW_STEP_TIMING=1 WW_MOE_STATS=0 || exit 1          # boots, waits for ^serving, leaves it up
+docker exec dsv41-flash-exl3 env | grep -c '^DS4_'                # 0
+docker exec dsv41-flash-exl3 env | grep -c '^WW_'                 # every production setting
+docker logs dsv41-flash-exl3 2>&1 | grep -c 'is deprecated\|both set and differ'   # 0
+docker logs dsv41-flash-exl3 2>&1 | grep '(engine: White Whale)'
+H=(-H "Authorization: Bearer $API_KEY")                          # never echo the key
+curl -s "${H[@]}" localhost:8001/admin/flags | jq -r '.flags|keys[]' | grep -vc '^WW_'           # 0
+curl -s "${H[@]}" localhost:8001/metrics | jq -r '.runtime_flags.flags|keys[]' | grep -vc '^WW_' # 0
+curl -s "${H[@]}" -H 'content-type: application/json' -d '{"set":{"DS4_SPLIT_ARGMAX":"1"}}' \
+  localhost:8001/admin/flags | jq -c .applied                     # {"WW_SPLIT_ARGMAX":"1"}
+curl -s "${H[@]}" -X POST localhost:8001/admin/flags/reset >/dev/null
+python3 -I benchmarks/harness/warm_bracket.py plan C C > $WW_BENCH_OUT/plan.json
+python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $WW_BENCH_OUT/plan.json \
+  --out $WW_BENCH_OUT --prime cold --prefix-dir $WW_BENCH_OUT/prefix-scratch
+python3 -I benchmarks/harness/warm_bracket.py report --out $WW_BENCH_OUT --image $TAG   # C1/C2 hashes == r82
+save_log boot1; exit                                             # trap: server_down + production back
 
-# Boot 2: the OLD DS4_ env reaching the container (engine alias path), same image, same hashes.
+# 2. Boot 2: the OLD DS4_ env reaching the container (the engine alias path), same image.
+cd $E; export WW_BENCH_OUT=/tmp/ww-env-boot2
 for f in compose.yml deploy/profiles/tp2-prefill.yml benchmarks/harness/override.yml; do
   python3 tools/env_rename.py --reverse $f > ${f%.yml}.ds4.yml; done
-set -a; . tests/fixtures/production.ds4.env; set +a              # the verbatim pre-rename production.env
-P=$HOME/.cache/ds4-warm-bracket/$(docker image inspect -f '{{.Id}}' $TAG | cut -d: -f2 | cut -c1-16)
-export DS4_TP2_IMAGE=$TAG DS4_HOST_PREFIX_DIR=$P DS4_PLANS_DIR=$PWD/plans DS4_RUN_UID=$(id -u) DS4_RUN_GID=$(id -g) \
-       DS4_STEP_TIMING=1 DS4_MOE_STATS=0
-docker compose --env-file ~/llm/models/.env -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml \
-  -f benchmarks/harness/override.ds4.yml up --no-build -d
-until docker logs dsv41-flash-exl3 2>&1 | grep -q '^serving'; do sleep 5; done
-docker exec dsv41-flash-exl3 env | grep -c '^WW_'                # 0
-N=$(docker exec dsv41-flash-exl3 env | grep -c '^DS4_')
-docker logs dsv41-flash-exl3 2>&1 | grep -c 'is deprecated, use WW_'   # == $N (one line per variable)
+DC=(docker compose --env-file ~/llm/models/.env -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml \
+    -f benchmarks/harness/override.ds4.yml)
+model-cli stop
+trap 'cd '"$E"'; "${DC[@]}" down --timeout 240; rm -f compose.ds4.yml deploy/profiles/tp2-prefill.ds4.yml benchmarks/harness/override.ds4.yml; model-cli switch dsv41-flash-rust' EXIT
+source benchmarks/harness/lib.sh; load_key                       # API_KEY; lib.sh's alias import runs BEFORE the legacy exports
+mkdir -p $WW_BENCH_OUT/prefix-scratch
+set -a; . tests/fixtures/production.ds4.env; set +a              # verbatim pre-rename production.env (DS4_*)
+export DS4_TP2_IMAGE=$TAG DS4_HOST_PREFIX_DIR=$WW_BENCH_OUT/prefix-scratch DS4_PLANS_DIR=$PWD/plans \
+       DS4_RUN_UID=$(id -u) DS4_RUN_GID=$(id -g) DS4_STEP_TIMING=1 DS4_MOE_STATS=0
+"${DC[@]}" up --no-build -d
+until docker logs dsv41-flash-exl3 2>&1 | grep -q '^serving'; do
+  docker ps -q -f name=dsv41-flash-exl3 | grep -q . || { echo "boot failed"; exit 1; }; sleep 5; done
+docker exec dsv41-flash-exl3 env | grep -c '^WW_'                # 0 (the container only has legacy names)
+N=$(docker exec dsv41-flash-exl3 env | grep -c '^DS4_'); echo $N
+docker logs dsv41-flash-exl3 2>&1 | grep -c 'is deprecated, use WW_'   # == $N: exactly one line per variable
 docker logs dsv41-flash-exl3 2>&1 | grep -c 'both set and differ'      # 0
-O2=/tmp/ww-env-legacy-boot; mkdir -p $O2
-python3 -I benchmarks/harness/warm_bracket.py plan C C > $O2/plan.json
-python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $O2/plan.json --out $O2 --prime warm --prefix-dir $P
-python3 -I benchmarks/harness/warm_bracket.py report --out $O2 --image $TAG   # hashes == boot 1 == r82
-docker compose -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml -f benchmarks/harness/override.ds4.yml down --timeout 240
-rm compose.ds4.yml deploy/profiles/tp2-prefill.ds4.yml benchmarks/harness/override.ds4.yml
-journalctl -k -b | grep -ci xid                                  # unchanged
+docker logs dsv41-flash-exl3 2>&1 | grep 'is deprecated' | sort | uniq -d | wc -l   # 0 (no duplicate line)
+curl -s -H "Authorization: Bearer $API_KEY" localhost:8001/admin/flags | jq -r '.flags|keys[]' | grep -vc '^WW_'  # 0
+python3 -I benchmarks/harness/warm_bracket.py plan C C > $WW_BENCH_OUT/plan.json
+python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $WW_BENCH_OUT/plan.json \
+  --out $WW_BENCH_OUT --prime cold --prefix-dir $WW_BENCH_OUT/prefix-scratch
+python3 -I benchmarks/harness/warm_bracket.py report --out $WW_BENCH_OUT --image $TAG   # hashes == boot 1 == r82
+docker logs dsv41-flash-exl3 > $WW_BENCH_OUT/boot2.server.log 2>&1; exit                  # trap: down + production back
+journalctl -k -b | grep -ci xid                                  # unchanged across both boots
 
-# Then production: in ~/llm (chore/ww-env-prefix merged), sync twice and switch.
+# 3. Production: only after ds4-flash-rs:ww-env-latest exists. Merge ~/llm chore/ww-env-prefix, then:
 cd ~/llm/model-cli && go test ./... && env -u SHELLOPTS go run . sync && env -u SHELLOPTS go run . sync
 git -C ~/llm diff --stat models/dsv41-flash-rust.yml lite-llm/litellm_config.yaml   # model file: DS4_ -> WW_ + image; LiteLLM: no change
 model-cli switch dsv41-flash-rust
 docker exec dsv41-flash-rust env | grep -c '^DS4_'                # 0
 docker logs dsv41-flash-rust 2>&1 | grep -c 'is deprecated'      # 0
 ```
+
+If a run instead goes through `warm_bracket.sh`, its exit trap gzips the server log to
+`<out>/session.server.log.gz`: check it with `zgrep -c 'is deprecated' <out>/session.server.log.gz`.
 
 ## Stage 2: image tag prefix and model-cli alias entry (plan, not implemented)
 
@@ -413,7 +460,7 @@ Checklist:
 
 - [ ] Tag production: `deploy/tag-alias.sh` (stage 1). From the next release on, build with both tags: `docker build -t white-whale:tp2-rNN-<date> -t ds4-flash-rs:tp2-rNN-<date> .` and move both `:latest` tags. After one round, drop `ds4-flash-rs` from the build command only; never `docker rmi` the historical `ds4-flash-rs:*` tags that reports and arm strings reference.
 - [ ] Engine `compose.yml:4`: `image: white-whale:local` (local build tag).
-- [ ] `deploy/profiles/tp2-prefill.yml:3`: default `${WW_TP2_IMAGE:-white-whale:tp2-r82-20261208}`. That default is still `ds4-flash-rs:tp2-r77-20261207` today (stale against production r82); fix it in the same change. The other ten profiles pin historical images and stay.
+- [ ] `deploy/profiles/tp2-prefill.yml:3`: default `${WW_TP2_IMAGE:-white-whale:tp2-r82-20261208}`. Since stage 1b it is the alias `ds4-flash-rs:ww-env-latest`; stage 2 moves it to a `white-whale:` alias. The other ten profiles pin historical images and stay.
 - [ ] Harness defaults and examples: `benchmarks/harness/lib.sh:8` (comment), `benchmarks/harness/README.md:22,63`, `confidence_trace_boot.sh:37`, `clear_mode3_hang.sh:38`, `docs/testing.md:36`. `WW_IMAGE` stays required; only defaults and examples change.
 - [ ] `~/llm/model-cli/templates/models/dsv41-flash-rust.yml:4`: `image: white-whale:tp2-rNN-<date>`. The service name and `container_name: dsv41-flash-rust` stay.
 - [ ] model-cli code change (`~/llm/model-cli`), required before the new entry. Today two entries cannot share one compose file:

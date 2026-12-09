@@ -32,6 +32,7 @@ ww_env_import() {
         else
             _ww_env_report "$name" "$ww" 0
         fi
+        export "$ww"  # a set-but-unexported WW_X must still reach the children
         export -n "$name"
     done
 }

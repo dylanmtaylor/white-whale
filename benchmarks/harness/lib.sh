@@ -52,8 +52,10 @@ require_ww_image() {
     local p
     p=$(docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' "$1" 2>/dev/null) || return 0
     [ "$p" = WW_ ] && return 0
-    echo "$1 predates the WW_* env prefix: it would ignore every setting. Use a checkout from before the" \
-         "rename (WT=) or convert the env with tools/env_rename.py --reverse (docs/rename-white-whale-2026-12-09.md)" >&2
+    echo "$1 predates the WW_* env prefix: it would ignore every setting this harness passes. Run the" \
+         "pre-rename checkout's own harness instead (git worktree add /tmp/ds4-pre-ww 627e0f7; then" \
+         "/tmp/ds4-pre-ww/benchmarks/harness/warm_bracket.sh or its drivers). WT= does not help: it only" \
+         "swaps the tools/ checkout (docs/rename-white-whale-2026-12-09.md, Stage 1b)" >&2
     return 1
 }
 

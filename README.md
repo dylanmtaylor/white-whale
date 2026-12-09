@@ -49,7 +49,7 @@ The native rates are medians of six waves at 375 W per GPU. C4/C6 are the round-
 
 Requirements: Linux, Rust, CUDA Toolkit, Docker Compose, NVIDIA Container Toolkit, and the model checkpoint downloaded to `/mnt/models/dsv41-flash-exl3`.
 
-The production TP2 image is `ds4-flash-rs:tp2-r73-20261207` (also tagged `ds4-flash-rs:latest`), selected 2026-12-07 after the r73 bracket (r74 changed only the env: `DS4_DECODE_INDEX_MMA=3`); its defaults are listed in `deploy/profiles/tp2-prefill.yml` and mirrored in the model-cli template. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
+The production TP2 image is `ds4-flash-rs:tp2-r73-20261207` (also tagged `ds4-flash-rs:latest`), selected 2026-12-07 after the r73 bracket (r74 changed only the env: `WW_DECODE_INDEX_MMA=3`); its defaults are listed in `deploy/profiles/tp2-prefill.yml` and mirrored in the model-cli template. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
 
 The benchmark workstation uses the pinned image alias. For a local build, prepare the exact runtime and export its own image override from this repository.
 
@@ -59,16 +59,16 @@ build_dir=$(mktemp -d)
 git worktree add --detach "$build_dir/runtime" "$runtime"
 git clone https://github.com/flashinfer-ai/flashinfer.git "$build_dir/flashinfer"
 git -C "$build_dir/flashinfer" checkout 946200de1ae94fc93fdd0926f0a13afd1fa7f0f1
-(cd "$build_dir/runtime" && DS4_FLASHINFER_DIR="$build_dir/flashinfer" CARGO_TARGET_DIR="$build_dir/runtime/target" cargo build --release --locked --features recipe-prefill,flashinfer-prefill)
-export DS4_TP2_IMAGE=ds4-flash-rs:peer-fence-local-build
-docker build --label "org.opencontainers.image.revision=$runtime" -t "$DS4_TP2_IMAGE" "$build_dir/runtime"
+(cd "$build_dir/runtime" && WW_FLASHINFER_DIR="$build_dir/flashinfer" CARGO_TARGET_DIR="$build_dir/runtime/target" cargo build --release --locked --features recipe-prefill,flashinfer-prefill)
+export WW_TP2_IMAGE=ds4-flash-rs:peer-fence-local-build
+docker build --label "org.opencontainers.image.revision=$runtime" -t "$WW_TP2_IMAGE" "$build_dir/runtime"
 ```
 
 Start the profile from this repository with the pinned alias or the local build override.
 
 ```sh
 export LITELLM_MASTER_KEY='your-local-litellm-key'
-export DS4_RUN_UID="$(id -u)" DS4_RUN_GID="$(id -g)"
+export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
 install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
 docker compose -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
 curl -fsS http://127.0.0.1:8001/health

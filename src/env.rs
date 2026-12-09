@@ -7,9 +7,9 @@
 //! Names without the `WW_` prefix (`CUDA_VISIBLE_DEVICES`, `HOME`, ...) pass straight through.
 //!
 //! [`normalize_process_env`] runs first in `main`, while the process is single-threaded: it logs
-//! every legacy variable once and exports its value under the `WW_` name (unless `WW_X` is set), so
-//! the native readers (`ds_getenv_flag`, native/env_flag.cu) and the Rust readers all see `WW_X`
-//! and the boot log carries exactly one line per legacy variable.
+//! every legacy variable once, exports its value under the `WW_` name (unless `WW_X` is set) and
+//! removes `DS4_X`, so the native readers (`ds_getenv_flag`, native/env_flag.cuh) and the Rust
+//! readers all see only `WW_X` and the boot log carries exactly one line per legacy variable.
 //!
 //! Std-only on purpose: `build.rs` and `tests/hop_fusion_stage0.rs` include this file by path.
 #![allow(dead_code)]
@@ -120,9 +120,10 @@ pub fn flag(name: &str) -> Option<String> {
     var(name).ok()
 }
 
-/// Boot: report every legacy `DS4_*` variable once and export its value as `WW_*` when that is
-/// unset. Must run before any thread is spawned (it calls `set_var`). Returns the number of legacy
-/// variables found.
+/// Boot: report every legacy `DS4_*` variable once, export its value as `WW_*` when that is unset,
+/// then remove the legacy variable, so the native readers (which log on their own) only ever see
+/// `WW_*` and the boot log has exactly one line per legacy variable. Must run before any thread is
+/// spawned (it calls `set_var` / `remove_var`). Returns the number of legacy variables found.
 pub fn normalize_process_env() -> usize {
     let mut legacy: Vec<(String, OsString)> = std::env::vars_os()
         .filter_map(|(k, v)| {
@@ -138,6 +139,7 @@ pub fn normalize_process_env() -> usize {
         if r.source == Source::Legacy {
             std::env::set_var(&name, v);
         }
+        std::env::remove_var(k);
     }
     legacy.len()
 }
@@ -208,6 +210,9 @@ mod tests {
         assert!(normalize_process_env() >= 3);
         assert_eq!(std::env::var(c).unwrap(), "x");
         assert_eq!(std::env::var(b).unwrap(), "new", "WW_ wins: normalisation never overwrites it");
+        for l in [&la, &lb, &lc] {
+            assert!(std::env::var_os(l).is_none(), "{l} removed: native readers must not see it");
+        }
         let seen = REPORTED.lock().unwrap();
         let seen = seen.as_ref().unwrap();
         assert!(seen.contains(a) && seen.contains(b) && seen.contains(c));

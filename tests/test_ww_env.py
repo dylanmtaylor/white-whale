@@ -12,8 +12,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
-import env_rename  # noqa: E402
-import ww_env  # noqa: E402
+import env_rename  # noqa: E402  # type: ignore
+import ww_env  # noqa: E402  # type: ignore
 
 OLD_PROD = REPO / "tests" / "fixtures" / "production.ds4.env"
 NEW_PROD = REPO / "benchmarks" / "harness" / "production.env"
@@ -63,6 +63,38 @@ class Harness(unittest.TestCase):
                 wb.parse_arm(f"X:{L}A=1,WW_A=2")
 
 
+class GateScript(unittest.TestCase):
+    FILES = "session.sh arm.sh watchdog.sh check.py nsys-light.yml core-compose.yml analyze_gate.sh cmp_gate.sh".split()
+
+    def run_gate(self, with_tool):
+        import tempfile
+        sys.path.insert(0, str(REPO / "benchmarks" / "harness"))
+        import warm_bracket as wb
+        d = Path(tempfile.mkdtemp())
+        tpl, wt, out = d / "r75-20261207", d / "wt", d / "sess"
+        tpl.mkdir(); (wt / "tools").mkdir(parents=True); out.mkdir()
+        for f in self.FILES:
+            (tpl / f).write_text(f"echo {f} {L}IMAGE=$1\n")
+        if with_tool:
+            (wt / "tools" / "env_rename.py").symlink_to(REPO / "tools" / "env_rename.py")
+        script = d / "gate.sh"
+        script.write_text(wb.gate_script(out, [("GX", {"WW_A": "1"})], "img:x", str(wt), template=tpl))
+        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+        return r, wt / "benchmarks" / "results" / "agents" / "sess-gate"
+
+    def test_copies_are_converted(self):
+        r, g = self.run_gate(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((g / "arm.sh").read_text(), "echo arm.sh WW_IMAGE=$1\n")
+
+    def test_a_pre_rename_checkout_fails_loudly(self):
+        r, g = self.run_gate(False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("predates the WW_* env prefix", r.stderr)
+        self.assertFalse((g / "arm.sh").exists())
+
+
 class Rename(unittest.TestCase):
     def test_production_env_round_trip(self):
         old, new = OLD_PROD.read_text(), NEW_PROD.read_text()
@@ -74,6 +106,8 @@ class Rename(unittest.TestCase):
         self.assertEqual(env_rename.convert(compose), '      WW_SPEC_K: "${WW_SPEC_K:-5}"\n')
         self.assertEqual(env_rename.convert(f"export {L}A=1 {L}B=2\n"), "export WW_A=1 WW_B=2\n")
         self.assertEqual(env_rename.convert(f"X1:{L}A=1,{L}B=x,y"), "X1:WW_A=1,WW_B=x,y")
+        self.assertEqual(env_rename.convert(f"docker run -e{L}A=1 -e {L}B=2"), "docker run -eWW_A=1 -e WW_B=2")
+        self.assertEqual(env_rename.convert(f"-D{L}RECIPE_PREFILL x-e{L}A"), f"-D{L}RECIPE_PREFILL x-e{L}A")
         self.assertEqual(env_rename.convert(f"the {L}* family, grep '^{L}'"), "the WW_* family, grep '^WW_'")
 
     def test_untouched(self):
@@ -116,6 +150,13 @@ class Sources(unittest.TestCase):
             if "ww_env_import" not in text and "lib.sh" not in text:
                 bad.append(f)
         self.assertEqual(bad, [], "scripts that read WW_* must source tools/ww_env.sh (or lib.sh)")
+
+    def test_bash_helper_exports_an_unexported_ww_value(self):
+        script = (f'source {REPO}/tools/ww_env.sh; WW_Z=shell; export {L}Z=old; ww_env_import; '
+                  f'bash -c \'echo "child=${{WW_Z:-}}/${{{L}Z:-}}"\'')
+        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"}
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        self.assertEqual(r.stdout.strip(), "child=shell/", r.stderr)
 
     def test_bash_helper(self):
         script = (f'source {REPO}/tools/ww_env.sh; export {L}FOO=1 WW_BAR=2 {L}BAR=3; ww_env_import; ww_env_import; '

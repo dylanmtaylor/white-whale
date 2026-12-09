@@ -6,8 +6,8 @@
 // ds_getenv_flag("WW_X") returns getenv("WW_X"); when that is unset it returns the legacy
 // getenv("DS4_X") and logs `env: DS4_X is deprecated, use WW_X` once per variable. When both are
 // set and differ, WW_X wins and a warning is logged once. In the server the Rust boot step
-// (env::normalize_process_env) has already exported every legacy value under its WW_ name, so
-// this fallback only fires in standalone native tests.
+// (env::normalize_process_env) has already exported every legacy value under its WW_ name and removed
+// the legacy variable, so this fallback (and its log line) only fires in standalone native tests.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
