@@ -878,6 +878,7 @@ impl Model {
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
         residual::warm_embed_table(&model.rt)?;
+        eprintln!("{}", model.prefix.boot_line());
         // `WW_PROMPT_LANES=2`: the second lane's streams and objects. Any
         // failure serves with one lane (logged, never a boot failure).
         let mut model = model;

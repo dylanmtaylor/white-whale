@@ -1298,8 +1298,10 @@ fn alloc_trace(elements: usize, tag: &str) {
     for line in bt.lines() {
         let line = line.trim();
         if let Some((_, name)) = line.split_once(": ") {
-            if name.starts_with("ds4_flash_rs::") {
-                let short = name.trim_start_matches("ds4_flash_rs::");
+            // the crate ident (white_whale since the rename's stage 3), so labels keep their short form
+            const CRATE: &str = concat!(env!("CARGO_CRATE_NAME"), "::");
+            if name.starts_with(CRATE) {
+                let short = name.trim_start_matches(CRATE);
                 let short = short.split("::h").next().unwrap_or(short);
                 if short.contains("alloc_trace") || short.starts_with("runtime::Runtime::buffer") {
                     take = true;

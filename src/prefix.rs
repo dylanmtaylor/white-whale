@@ -369,6 +369,30 @@ impl PrefixCache {
     pub fn enabled(&self) -> bool {
         self.ram_limit > 0 || self.dir.is_some()
     }
+    /// One boot-log line naming the disk tier's directory (the container path; the host side is the bind mount,
+    /// `WW_HOST_PREFIX_DIR` in compose) and what it holds, so a tier left behind by a path change (rename note,
+    /// stage 3: `~/.cache/ds4-flash-rs/prefix` -> `~/.cache/white-whale/prefix`) shows up as an empty tier at boot.
+    pub fn boot_line(&self) -> String {
+        let ram = self.ram_limit >> 20;
+        let Some(dir) = &self.dir else {
+            return format!("prefix tier: disk off, ram {ram} MiB");
+        };
+        let (mut files, mut bytes) = (0usize, 0u64);
+        if let Ok(entries) = fs::read_dir(dir) {
+            for e in entries.flatten() {
+                if e.file_name().to_str().is_some_and(|n| n.ends_with(".kv")) {
+                    files += 1;
+                    bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+                }
+            }
+        }
+        format!(
+            "prefix tier: {} ({files} snapshots, {} MiB of {} MiB disk), ram {ram} MiB",
+            dir.display(),
+            bytes >> 20,
+            self.disk_limit >> 20
+        )
+    }
     pub fn can_warm(&self, pos: usize) -> bool {
         AttentionState::snapshot_bytes(pos).is_ok_and(|size| size <= self.ram_limit)
     }

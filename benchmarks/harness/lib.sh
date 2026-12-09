@@ -7,9 +7,10 @@
 #                     (default: ~/llm/models/.env when it exists, else deploy/.env); compose reads it
 #                     (--env-file) for the server's settings and key, the clients for the key
 #   WW_PORT          engine port (default 8001); WW_BASE overrides the whole URL (http://127.0.0.1:$WW_PORT)
-#   WW_IMAGE         required when starting a server, e.g. ds4-flash-rs:api-efaf4ca (production since 2026-12-09, direct-API merge)
-#   WW_PROD_CONTAINER  production container stopped before a run (default dsv41-flash-rust)
-#   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch dsv41-flash-rust
+#   WW_IMAGE         required when starting a server, e.g. white-whale:latest or white-whale:<sha>
+#   WW_PROD_CONTAINER  production container stopped before a run (default white-whale, model-cli's container;
+#                     the pre-rename name dsv41-flash-rust is also stopped if it still runs, one release cycle)
+#   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch white-whale
 #                     when model-cli is installed)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
@@ -25,7 +26,18 @@ ENV_FILE="${WW_ENV_FILE:-$HOME/llm/models/.env}"
 [ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE" ] || ENV_FILE="$REPO/deploy/.env"
 PORT="${WW_PORT:-8001}"
 BASE="${WW_BASE:-http://127.0.0.1:$PORT}"
-SERVICE=dsv41-flash-exl3
+# The harness engine's container (override.yml container_name). Compose service key: white-whale, as in compose.yml;
+# the container name differs from production's (white-whale) so the two are never confused.
+SERVICE=white-whale-bench
+# The harness's own compose project. compose.yml and the model-cli template both say `name: models` with service
+# white-whale, and compose addresses containers by project + service, so without -p a harness `compose down` would
+# remove PRODUCTION and `model-cli stop` would remove the harness engine. Every harness compose call goes through
+# compose() below, which always passes -p.
+HARNESS_PROJECT=white-whale-bench
+# Production containers: WW_PROD_CONTAINER, plus the pre-rename model-cli name until every host switched (rename
+# note, stage 2; drop dsv41-flash-rust after one release cycle).
+PROD_CONTAINERS=("${WW_PROD_CONTAINER:-white-whale}")
+[ "${WW_PROD_CONTAINER:-white-whale}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 
@@ -57,7 +69,7 @@ load_key() {
 compose() {
     # The prefix bind mount does not create its host directory (create_host_path: false).
     [ -z "${WW_HOST_PREFIX_DIR:-}" ] || mkdir -p "$WW_HOST_PREFIX_DIR"
-    (cd "$REPO" && docker compose --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
+    (cd "$REPO" && docker compose -p "$HARNESS_PROJECT" --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
         -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }
 
@@ -99,7 +111,7 @@ server_up() {
     load_key || return 1
     apply_env "$@"
     require_ww_image "$WW_TP2_IMAGE" || return 1
-    { docker stop -t 240 "${WW_PROD_CONTAINER:-dsv41-flash-rust}"; docker rm "${WW_PROD_CONTAINER:-dsv41-flash-rust}"; } >/dev/null 2>&1 || true
+    stop_production
     compose down --timeout 240 >/dev/null 2>&1 || true
     rm -rf "$OUT/prefix-scratch"/*
     compose up --no-build -d >/dev/null 2>&1 || return 1
@@ -112,6 +124,19 @@ server_up() {
     echo "server did not come up" >&2; return 1
 }
 
+# stop_production: stop and remove every production container (WW_PROD_CONTAINER and the pre-rename name).
+stop_production() {
+    local c
+    for c in "${PROD_CONTAINERS[@]}"; do { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1 || true; done
+}
+
+# production_running: true when any production container runs.
+production_running() {
+    local c
+    for c in "${PROD_CONTAINERS[@]}"; do docker ps -q -f "name=^$c\$" | grep -q . && return 0; done
+    return 1
+}
+
 server_down() { compose down --timeout 240 >/dev/null 2>&1 || true; }
 save_log() { docker logs "$SERVICE" > "$OUT/$1.server.log" 2>&1 || true; }
 
@@ -120,7 +145,7 @@ xid_count() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 
 restore_production() {
     local cmd="${WW_RESTORE_CMD:-}"
-    if [ -z "$cmd" ] && command -v model-cli >/dev/null; then cmd="model-cli switch dsv41-flash-rust"; fi
+    if [ -z "$cmd" ] && command -v model-cli >/dev/null; then cmd="model-cli switch white-whale"; fi
     # shellcheck disable=SC2086  # WW_RESTORE_CMD is a command line
     [ -n "$cmd" ] && production_env $cmd >/dev/null 2>&1 || true
 }

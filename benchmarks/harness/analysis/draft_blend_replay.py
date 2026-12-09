@@ -642,7 +642,7 @@ def corpus_requests(a) -> int:
     print(f"{len(reqs)} requests -> {out}/requests.json; render with:\n"
           f"  CUDA_VISIBLE_DEVICES= WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_RENDER_IN={out}/requests.json "
           f"WW_RENDER_OUT={out}/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill "
-          f"--bin ds4-flash-rs render_requests_for_replay -- --ignored")
+          f"--bin white-whale render_requests_for_replay -- --ignored")
     return 0
 
 

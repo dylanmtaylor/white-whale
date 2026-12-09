@@ -2,7 +2,7 @@
 # Used by warm_bracket.sh (CORES=1). The core and the user-triggered core pipe land in the prefix tier (/prefix);
 # warm_bracket.sh moves cores out of a persistent tier into the session directory at teardown.
 services:
-  dsv41-flash-exl3:
+  white-whale:
     environment:
       CUDA_ENABLE_COREDUMP_ON_EXCEPTION: "1"
       CUDA_COREDUMP_GENERATION_FLAGS: "skip_nonrelocated_elf_images,skip_global_memory,skip_shared_memory,skip_local_memory"

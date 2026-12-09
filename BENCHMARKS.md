@@ -232,7 +232,7 @@ The medians use every sample, so the fast mode does not move them.
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness
   checkout `627e0f7`. The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and
   the run) used them; the current image reads the `WW_*` equivalents, which are the names used below. The file holds
-  the same settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine defaults
+  the same settings as the live production container (then `dsv41-flash-rust`, now `white-whale`); the benchmark container adds the engine defaults
   `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
 - Two observability flags were added, as in every r77–r82 bracket, as run: `DS4_STEP_TIMING=1` (host clock only; now `WW_STEP_TIMING`) and `DS4_MOE_STATS=0` (now `WW_MOE_STATS`). <!-- ww-env: legacy -->
 - A fresh, empty prefix tier per boot.
@@ -334,5 +334,5 @@ measurements) and 276–303 tok/s (C6) to the numbers above in rounds r68c–r82
 
 The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
 items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
-[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
-still `ds4-flash-rs` pending a rename round.
+[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The images measured here carry their
+pre-rename `ds4-flash-rs:*` tags; since the rename's stages 2 and 3 the crate, binary and image are `white-whale`.

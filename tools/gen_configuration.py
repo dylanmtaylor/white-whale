@@ -126,7 +126,7 @@ def environment(path: str):
     try:
         import yaml  # type: ignore
         doc = yaml.safe_load((REPO / path).read_text())
-        env = doc["services"]["dsv41-flash-exl3"].get("environment") or {}
+        env = doc["services"]["white-whale"].get("environment") or {}
         return {k: (None if v is None else str(v)) for k, v in env.items()}
     except ImportError:
         pass
@@ -423,7 +423,7 @@ def render(meta, flags, switch):
     # 6. CLI
     w("## Binary CLI flags")
     w("")
-    w("`ds4-flash-rs [global flags] <infer|bench|verify|serve> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand. Production runs `serve` (see the `command:` of the compose files).")
+    w("`white-whale [global flags] <infer|bench|verify|serve> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand. Production runs `serve` (see the `command:` of the compose files).")
     w("")
     w("| Scope | Flag | Default | Effect |")
     w("|---|---|---|---|")

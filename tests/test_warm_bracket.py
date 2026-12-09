@@ -421,9 +421,9 @@ image) if [ "$3" = -f ]; then [ -e $S/legacy_image ] || echo WW_; exit 0; fi  # 
 ps) n=$(name "$@"); if [ -n "$n" ]; then [ -e $S/run.$n ] && echo id$n; else ls $S | sed -n 's/^run\.//p'; fi; exit 0;;
 stop) rm -f $S/run.$4; exit 0;;
 rm) exit 0;;
-compose) case " $* " in *" down "*) rm -f $S/run.dsv41-flash-exl3;;
-         *" up "*) [ -e $S/compose_fail ] && exit 1; touch $S/run.dsv41-flash-exl3;; esac; exit 0;;
-logs) if [ -e $S/serving ]; then echo serving; rm -f $S/run.dsv41-flash-exl3; fi; exit 0;;
+compose) case " $* " in *" down "*) rm -f $S/run.white-whale-bench;;
+         *" up "*) [ -e $S/compose_fail ] && exit 1; touch $S/run.white-whale-bench;; esac; exit 0;;
+logs) if [ -e $S/serving ]; then echo serving; rm -f $S/run.white-whale-bench; fi; exit 0;;
 *) exit 0;;
 esac
 """
@@ -440,7 +440,7 @@ class RealPathSafetyTests(unittest.TestCase):
         (d / "state").mkdir()
         for name, body in (("docker", DOCKER_STUB), ("nvidia-smi", "#!/bin/bash\nexit 0\n"),
                            ("journalctl", "#!/bin/bash\nexit 0\n"),
-                           ("restore", "#!/bin/bash\ntouch $STUB_DIR/restored $STUB_DIR/run.dsv41-flash-rust\n")):
+                           ("restore", "#!/bin/bash\ntouch $STUB_DIR/restored $STUB_DIR/run.white-whale\n")):
             f = d / "bin" / name
             f.write_text(body)
             f.chmod(0o755)
@@ -475,18 +475,32 @@ class RealPathSafetyTests(unittest.TestCase):
         lines = (HARNESS / "warm_bracket.sh").read_text().splitlines()
         first = lambda pat: next(i for i, l in enumerate(lines) if pat in l and not l.lstrip().startswith("#"))
         trap = first("trap on_exit EXIT")
-        for pat in ('docker stop -t 240 "$PROD"', "compose down --timeout 240", "compose up --no-build"):
+        for pat in ('docker stop -t 240 "$c"', "compose down --timeout 240", "compose up --no-build"):
             self.assertLess(trap, first(pat), pat)
         self.assertNotRegex("\n".join(lines), r"\bp(kill|grep) -f|set -x|bash -x|set -e\b")
 
     def test_refuses_while_production_is_up(self):
-        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "run.white-whale").touch()
         r = self.run_sh()
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("STOP_PRODUCTION=1", r.stderr)
         self.assertNotIn("docker stop", self.calls())
         self.assertNotIn("compose", self.calls())
         self.assertFalse(self.state("restored"))
+
+    def test_the_pre_rename_production_container_counts_and_is_stopped(self):
+        # rename note, stage 2: until model-cli switched, production still runs as dsv41-flash-rust
+        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("STOP_PRODUCTION=1", r.stderr)
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("docker stop -t 240 dsv41-flash-rust", self.calls())
+        self.assertIn("docker stop -t 240 white-whale", self.calls())
+        self.assertNotIn("docker stop -t 240 white-whale-bench", self.calls())
+        self.assertTrue(self.state("restored"))
 
     def test_refuses_an_image_from_before_the_ww_env_prefix(self):
         (self.d / "state" / "legacy_image").touch()
@@ -506,17 +520,17 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertNotIn("docker stop", self.calls())
 
     def test_boot_failure_restores_production(self):
-        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "run.white-whale").touch()
         (self.d / "state" / "compose_fail").touch()
         r = self.run_sh({"STOP_PRODUCTION": "1"})
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("docker stop -t 240 dsv41-flash-rust", self.calls())
+        self.assertIn("docker stop -t 240 white-whale", self.calls())
         self.assertTrue(self.state("restored"))
         self.assertEqual((self.d / "out" / "DONE").read_text().strip(), "2")
         self.assert_no_secret(r)
 
     def test_engine_fault_restores_production_and_keeps_the_key_out_of_output(self):
-        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "run.white-whale").touch()
         (self.d / "state" / "serving").touch()
         r = self.run_sh({"STOP_PRODUCTION": "1"})
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
@@ -529,7 +543,7 @@ class RealPathSafetyTests(unittest.TestCase):
     def test_ctrl_c_during_boot_restores_production(self):
         import signal
         import time
-        (self.d / "state" / "run.dsv41-flash-rust").touch()
+        (self.d / "state" / "run.white-whale").touch()
         p = subprocess.Popen(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:WW_FAST_ATTN_V2=0", "C"],
                              env=self.env | {"STOP_PRODUCTION": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
