@@ -851,3 +851,14 @@ fn regex_lite_ids(text: &str) -> String {
     }
     out
 }
+
+/// Bodies over the 32 MiB limit are refused before parsing (axum's 413).
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_bodies_get_413() {
+    let mut body = openai_body(DEFAULT_MODEL_ID, false);
+    body["messages"][0]["content"] = json!("x".repeat(BODY_LIMIT + 1));
+    let reply = call(Engine::default(), "POST", "/v1/chat/completions", Some(body), true).await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply.headers["content-type"], "application/json");
+    assert_eq!(reply.json()["error"]["type"], "request_too_large");
+}

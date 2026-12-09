@@ -272,6 +272,7 @@ impl Wire {
             StatusCode::UNAUTHORIZED => "authentication_error",
             StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
             StatusCode::NOT_FOUND => "not_found_error",
+            StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
             StatusCode::INTERNAL_SERVER_ERROR => "api_error",
             _ => "invalid_request_error",
         };
@@ -288,7 +289,7 @@ impl Wire {
     /// request id: logged and counted (request_errors) with id "-".
     fn logged_error(self, code: StatusCode, phase: ErrorPhase, msg: &str) -> Response {
         let class = match code {
-            StatusCode::BAD_REQUEST => ErrorClass::BadRequest,
+            StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => ErrorClass::BadRequest,
             StatusCode::TOO_MANY_REQUESTS => ErrorClass::Overloaded,
             StatusCode::UNAUTHORIZED => ErrorClass::Unauthorized,
             _ => ErrorClass::of_internal(msg),
@@ -566,6 +567,19 @@ struct Job {
     reply: Reply,
 }
 
+/// `post_request` behind the body extractor: a refused body (over the 32 MiB
+/// limit, unreadable) answers in the wire's JSON error shape.
+async fn post_body(
+    state: Arc<ServerState>,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+    wire: Wire,
+    count: bool,
+) -> Response {
+    match body {
+        Ok(body) => post_request(state, body, wire, count).await,
+        Err(rejection) => wire.logged_error(rejection.status(), ErrorPhase::Request, &rejection.body_text()),
+    }
+}
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
@@ -975,9 +989,9 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("GET", "/health", "-", false),
 ];
 fn router(state: Arc<ServerState>) -> Router {
-    let messages = |count| post(move |State(s), b| post_request(s, b, Wire::Anthropic, count));
-    let chat = || post(|State(s), b| post_request(s, b, Wire::OpenAi, false));
-    let responses = || post(|State(s), b| post_request(s, b, Wire::Responses, false));
+    let messages = |count| post(move |State(s), b| post_body(s, b, Wire::Anthropic, count));
+    let chat = || post(|State(s), b| post_body(s, b, Wire::OpenAi, false));
+    let responses = || post(|State(s), b| post_body(s, b, Wire::Responses, false));
     let private = Router::new().route("/metrics", get(metrics));
     let private = admin_routes(private, crate::runtime_flags::global().enabled())
         .route("/v1/models", get(models))

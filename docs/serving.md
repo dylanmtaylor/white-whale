@@ -2,7 +2,7 @@
 
 ## Run
 
-Machine setup (GPUs, model pack, key, port, directories) is configuration only: copy `deploy/.env.example` to `deploy/.env`, set `WW_API_KEY` and whatever differs from the defaults, and pass the file to Compose. [Requirements and setup on another machine](../README.md#setup-on-another-machine) · [Variables and design](portability-2026-12-09.md)
+Machine setup (GPUs, model pack, key, port, directories) is configuration only: copy `deploy/.env.example` to `deploy/.env`, set `WW_API_KEY` (optional: empty means an open server) and whatever differs from the defaults, and pass the file to Compose. [Requirements and setup on another machine](../README.md#setup-on-another-machine) · [Variables and design](portability-2026-12-09.md)
 
 ```sh
 docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
@@ -49,7 +49,7 @@ The native prefix cache saves target attention state and the drafter's last 128 
 
 The worker serves up to **six concurrent text requests of 524,288 tokens each**, for **3,145,728 total context positions**. Input and generated output share each request's window. Each request has independent sliding-window KV, compressed KV, drafter state and sampling. At full size the six sets of compressed target KV and sliding windows occupy 3,252 MiB on the first inference GPU and 2,178 MiB on the second. Drafter windows, index buffers, activations, model weights and expert slots use additional VRAM. The 6 GiB RAM prefix tier can hold the last prefill checkpoint for six full-window requests. At 524,096 cached positions their six target images and drafter sidecars total 5.27 GiB. The disk prefix tier holds another 64 GiB.
 
-The scheduler advances each GPU-resident runnable prompt by up to 64 input tokens per round and batches ready requests for drafting and target verification. A small request can start decoding while another is ingesting a long prompt. At the default settings, up to 32 requests can participate in rotation and another 32 can wait in the bounded intake queue. A full intake queue returns HTTP 429. The authenticated `/metrics` endpoint exposes resident, waiting and suspended requests, processed GPU positions, and successful six-request target passes.
+The scheduler advances each GPU-resident runnable prompt by up to 64 input tokens per round and batches ready requests for drafting and target verification. A small request can start decoding while another is ingesting a long prompt. At the default settings, up to 32 requests can participate in rotation and another 32 can wait in the bounded intake queue. A full intake queue returns HTTP 429. The `/metrics` endpoint (behind the API key when one is set) exposes resident, waiting and suspended requests, processed GPU positions, and successful six-request target passes.
 
 ### Live KV offload
 
@@ -59,7 +59,7 @@ The backing store places each image in RAM if space is available, then uses an a
 
 The live tiers use the original LMCache budgets of **48 GiB RAM and 128 GiB disk**. With the separate prefix tier budgets, the combined payload limits are 54 GiB RAM and 192 GiB disk. A full 524,288-position suspended target image is about 900 MiB, plus drafter state. GPU staging, live token histories and the operating system's reclaimable file cache use additional host memory. If both live tiers fill, resident requests can finish and release their slots. The `swap` object in `/metrics` reports charged/peak bytes, reads, writes and failures for the two tiers; `rotations` and `resumes` count successful slot changes.
 
-The server exposes OpenAI chat completions, Anthropic messages and token counting, model discovery and health checks. Both chat APIs support streaming, reasoning and DSML tool calls. Codex uses LiteLLM's Responses translation. The Rust profile serves text. The original recipe also supports vision.
+The HTTP API (Anthropic Messages, OpenAI Chat Completions and Responses, DeepSeek-compatible paths, model ids, auth, limits, client recipes) is documented in [API.md](../API.md).
 
 ### Requests at the context limit
 

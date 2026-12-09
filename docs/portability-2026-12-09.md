@@ -16,7 +16,7 @@ the same names go in `~/llm/models/.env`, the env file Compose reads for `~/llm/
 
 | Name | Default | Where used | What it controls |
 |---|---|---|---|
-| `WW_API_KEY` | none (required; falls back to `LITELLM_MASTER_KEY`) | `compose.yml`, model-cli template, engine (`serve`), harness `load_key` | Bearer token clients must send. Compose passes it to the container as `LITELLM_MASTER_KEY` (the name every image, including pre-portability ones, reads); the engine itself now also reads `WW_API_KEY` first (then `DSV41_API_KEY`, `LITELLM_MASTER_KEY`). No LiteLLM needed |
+| `WW_API_KEY` | none (optional; falls back to `LITELLM_MASTER_KEY`; unset or empty = open server) | `compose.yml`, model-cli template, engine (`serve`), harness `load_key` | Bearer token clients must send when set ([API.md, "Auth"](../API.md#auth)). Compose passes it to the container as `LITELLM_MASTER_KEY` (the name every image, including pre-portability ones, reads; images before the direct-API change refuse an empty key); the engine reads `WW_API_KEY` first (then `DSV41_API_KEY`, `LITELLM_MASTER_KEY`). No LiteLLM needed |
 | `WW_GPUS` | `1,2` | `compose.yml` (`NVIDIA_VISIBLE_DEVICES`), model-cli template, harness (`nvidia-smi -i`, GPU-in-use checks, VRAM samplers), `tools/six_capacity.py` | The two inference GPUs: host indices or UUIDs (`nvidia-smi -L`), comma-separated, exactly two |
 | `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | `compose.yml`, model-cli template, `override.yml` (`WW_CPUEXP_DIR` default), `deploy/build-image.sh` | Host path of the model pack, mounted read-only at the fixed container path `/mnt/models/dsv41-flash-exl3` |
 | `WW_HOST_PREFIX_DIR` | `$HOME/.cache/ds4-flash-rs/prefix` | `compose.yml`, model-cli template, harness | Prefix cache (64 GiB disk tier) and live KV swap (`/prefix/live`, 128 GiB disk tier): ~192 GiB, NVMe. Must exist and be writable by `WW_RUN_UID` (the bind does not create it; `lib.sh` creates it for harness runs) |
@@ -34,7 +34,7 @@ the same names go in `~/llm/models/.env`, the env file Compose reads for `~/llm/
 | `WW_CPU_EXPERTS_CPUS` | unset: derived (was `0-4,6-10,12-16,18-22`) | engine (`WW_CPU_EXPERTS=1` only; off in production) | CPU expert pool. Unset now derives one logical CPU per physical core of the allowed set (`/proc/self/status`; per core the lowest allowed SMT sibling from `/sys`, so cpusets of second threads work), leaving every sixth core free, and logs it. The sixth-core rule mirrors the 9965WX's six-core CCDs (one core per CCD free; exactly the old default there) and is only a heuristic on other CPUs. Refuses with a message when fewer than two cores result |
 
 `WW_GPUS`, `WW_MODEL_DIR`, `WW_CUDA_DIR`, `WW_PORT` are registered in `src/env_registry.rs` `UNREAD`
-(Compose only); `WW_API_KEY` in `FLAGS` (read by `src/main.rs`).
+(Compose only); `WW_API_KEY` in `FLAGS` (read by `src/api.rs`, `ApiConfig::from_env`).
 
 ## GPU selection
 
