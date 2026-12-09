@@ -2,6 +2,8 @@
 **
 !Cargo.toml
 !Cargo.lock
+# Workspace member: cargo loads its manifest even though the image builds only the engine.
+!ww-top
 !build.rs
 !src
 !native

@@ -5,6 +5,12 @@ edition = "2021"
 license = "MIT"
 description = "White Whale: native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash (EXL3 3-bit experts)"
 
+[workspace]
+# The engine is the root package (default member: `cargo build` at the root builds only it and still writes
+# target/release/ds4-flash-rs); ww-top is the CUDA-free terminal dashboard (docs/dashboard.md).
+members = [".", "ww-top"]
+default-members = ["."]
+
 [features]
 recipe-prefill = []
 flashinfer-prefill = []
