@@ -1,0 +1,33 @@
+start 2026-12-08T16:27:09-08:00 label=V3a kind=full xcompose= wt=/tmp/ds4-r82 image=ds4-flash-rs:tp2-r82-cand-20261208 image_id=sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa revision=19c0529aa5fe766975049945f867c338cc3ff911 noc6=0 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1 DS4_PROMPT_ORDER=arrival:short=32768 DS4_PREFIX_PENDING_PIN=0
+xid_before=519
+0, 360.00 W
+1, 600.00 W
+2, 600.00 W
+1, 20 MiB, 97322 MiB
+2, 20 MiB, 97322 MiB
+boot_start 2026-12-08T16:27:09-08:00
+serving 2026-12-08T16:28:29-08:00
+vram_after_boot 1, 11954, 85388 2, 7118, 90224 
+phase_boot 2026-12-08T16:28:29-08:00
+prime_wall_s=213.294226459 prime_rc=0 2026-12-08T16:32:02-08:00
+phase_prime 2026-12-08T16:32:02-08:00
+coding_rc=0 2026-12-08T16:36:12-08:00
+phase_coding 2026-12-08T16:36:12-08:00
+coding-c1_rc=0 2026-12-08T16:36:24-08:00
+phase_c1 2026-12-08T16:36:24-08:00
+c6_rc=0 2026-12-08T16:37:01-08:00
+phase_final25k 2026-12-08T16:37:01-08:00
+nhash_rc=0 nhash_oom_nhash=0 nhash_err_nhash=0 2026-12-08T16:37:22-08:00
+phase_nhash 2026-12-08T16:37:22-08:00
+phase_prompts-a 2026-12-08T16:38:35-08:00
+prompts_rc=0 2026-12-08T16:39:46-08:00
+phase_prompts-b 2026-12-08T16:39:46-08:00
+essay_rc=0 2026-12-08T16:44:08-08:00
+phase_essay 2026-12-08T16:44:08-08:00
+phase_final 2026-12-08T16:44:08-08:00
+feature_lines=      1 decode MoE path: resident waiting (DSN_RESIDENT_NOWAIT unset);
+arena_lines=      1 decode arena v2: device=0 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 50447616);      1 decode arena v2: device=0 step_high_water_bytes=110027008 step_live_peak_bytes=107920896 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=41924864 step_live_peak_bytes=39577088 limit_bytes=134217728;      1 decode arena v2: device=0 step_high_water_bytes=80176128 step_live_peak_bytes=78641664 limit_bytes=134217728;      1 decode arena v2: device=1 consolidating 2 chunks (134217728 bytes) into one of 134217728 bytes (largest fallback 61898496);      1 decode arena v2: device=1 step_high_water_bytes=111743232 step_live_peak_bytes=111730432 limit_bytes=134217728;      1 decode arena v2: device=1 step_high_water_bytes=56250880 step_live_peak_bytes=56244224 limit_bytes=134217728;      1 decode arena v2: on;
+cores_copied=0
+out_of_memory_lines=0 moe_oom_retry_lines=13 exhausted=0 scratch_recovery_lines=125 dense_scratch_recovery_lines=0 request_error_lines=0 fatal_lines=0 arena2_refused=0 client_rc=0 hang=0
+xid_after=519
+rc=0 end 2026-12-08T16:44:17-08:00

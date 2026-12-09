@@ -1,0 +1,11 @@
+# r82 nsys light captures (/tmp/r82/nsys, not committed), nsys_prefill.py (r82 worktree, updated indexer family) -> nsys_sum.py
+/tmp/r82/nsys/NC-p100.prefill.json: 7 full chunks, pos 208896-233472
+  mean wall 1025.6 busy0 740.8 busy1 613.7 both 490.4 neither 161.4 copy_only 136.0 idx0 147.4 idx1 157.4 res_hc0 68.1 engram0 4.4 attn_wall 257.5 moe_wall 723.5 moe_neither 125.8
+/tmp/r82/nsys/NX1-p91.prefill.json: 8 full chunks, pos 196608-221184
+  mean wall 921.6 busy0 640.9 busy1 511.3 both 394.4 neither 163.8 copy_only 136.0 idx0 47.8 idx1 54.9 res_hc0 68.0 engram0 4.5 attn_wall 149.7 moe_wall 716.4 moe_neither 124.6
+/tmp/r82/nsys/NX2-p100.prefill.json: 7 full chunks, pos 208896-233472
+  mean wall 1015.6 busy0 739.6 busy1 615.4 both 492.1 neither 152.8 copy_only 127.6 idx0 148.4 idx1 159.1 res_hc0 75.3 engram0 4.4 attn_wall 257.1 moe_wall 713.5 moe_neither 117.9
+/tmp/r82/nsys/NX3-p100.prefill.json: 7 full chunks, pos 208896-233472
+  mean wall 1022.5 busy0 740.6 busy1 613.6 both 492.4 neither 160.6 copy_only 134.7 idx0 147.3 idx1 157.3 res_hc0 68.1 engram0 4.4 attn_wall 254.1 moe_wall 722.6 moe_neither 125.6
+/tmp/r82/nsys/NX4-p100.prefill.json: 7 full chunks, pos 208896-233472
+  mean wall 1017.2 busy0 742.4 busy1 614.8 both 493.2 neither 153.3 copy_only 127.0 idx0 148.3 idx1 158.6 res_hc0 68.4 engram0 4.4 attn_wall 254.8 moe_wall 717.8 moe_neither 121.1

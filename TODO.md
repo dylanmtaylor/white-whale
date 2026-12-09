@@ -264,10 +264,25 @@ and waits behind a cold prompt: 29 / 37 s vs rr ≤ 10 s. **Next (worth one shor
 arrival v3 = a threshold that covers restored agent turns (`short=32768` or remaining against the previous turn) and
 a pin policy that keeps final checkpoints (or pins off); same bracket, agents probe seed 730011 as the tail gate.
 
-Prefill list status after r81: copy hiding (needs a cold-ring-aware schedule), lanes (stage 2 not planned), owner-work
-rebalance (−5 to −10 s), prompt indexer kernels (−5 to −8 s), async prefix stores (2.5 s), Engram `wkv` TP return
-(2.4 s) remain open; none of them is worth a round before the final vLLM comparison (native already wins the cold
-prime wall, 204 s vs 238–452 s).
+~~Prefill list status after r81~~ (superseded by r82 below).
+
+**r82 (2026-12-08): prefill list closed** ([r82 report](benchmarks/reports/r82-prefill-kernels-20261208.md)). Cold
+six-client prime **182.6 s** (r81: 204–205 s), single prompt 505k 39.5–41.6 s (46–48), every hash identical, decode
+flat; production `tp2-r82-20261208`.
+
+- Landed (default on): ~~4. prompt indexer kernels~~ `DS4_PROMPT_INDEX_V2=1` (mode 8; alone −17 to −20 s, indexer
+  147 / 157 → 48 / 55 ms per chunk per GPU at ~210k); ~~3. owner-only work~~ `DS4_PROMPT_PEER_WORK=1` (−1.0 to −2.0 s;
+  the shared expert / residual / HC projection stay on the owner, see the rebalance note §2); ~~5. async prefix
+  stores~~ `DS4_PREFIX_STORE_ASYNC=1` (−1.3 to −2.2 s, store gaps 2.7 → 1.0 s); ~~Engram `wkv` TP return~~
+  `DS4_ENGRAM_RETURN_SLICED=1` (−1.2 to −2.1 s).
+- Rejected with records: ~~1. copy hiding~~ (r80), ~~2. two prompt lanes~~ (r80), ~~5. chunk 16384~~ (r82: prime
+  +3 to +4 s, C6 / C1 / needle outputs change, kernel-scratch OOM in the 25k phase; no Xid), ~~6. arrival order~~ v1
+  (r80), v2 (r81), v3 `short=32768` (r82: TTFT −41 %, starvation and the agents tail fixed, but the first C6 wave
+  after a cold burst −5 % pins off / −16 % pins on, essays' last client +9 s). `arrival:short=32768` +
+  `DS4_PREFIX_PENDING_PIN=0` is the opt-in for TTFT-sensitive interactive use.
+- Optional follow-ups (not needed before the final vLLM comparison): arrival v3a re-measured on the r82 env
+  (`DS4_PREFIX_STORE_ASYNC=1` lifted rr's first C6 wave by 6 %) or with a larger `DS4_PREFIX_RAM_MIB`; the Engram
+  early issue (rebalance note §4.4, ~−1 s); EP expert balance (~1–2 s).
 
 ~~Also from r78: `DS4_CUBLAS_WORKSPACE_MIB=8` (r76) is not bit-exact.~~ **Closed in r79 (2026-12-08): 32 MiB is
 production**, so the outputs are r68c's again. Cold bracket 8 / 32 / 8 (`abxn`): all hashes identical, 100k needle =

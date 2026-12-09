@@ -1,0 +1,44 @@
+# r82 step 1-2 checks (2026-12-08). Worktree /tmp/ds4-r82 at 19c0529, CARGO_TARGET_DIR=/tmp/ds4-r82-target.
+## CPU suite (cargo test --release --locked --features recipe-prefill,flashinfer-prefill, CUDA_VISIBLE_DEVICES=)
+test result: ok. 419 passed; 0 failed; 102 ignored; 0 measured; 0 filtered out; finished in 0.48s
+test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.14s
+## mock harness (tests/run_moe_pressure.sh libds4.a): rc=0
+engram return slices: ordering ok (stream tracking on)
+engram return slices: ordering ok (stream tracking off)
+prefix store: ordering ok (stream tracking on)
+prefix store: ordering ok (stream tracking off)
+## python3 -m unittest discover -s tests: 99 OK (before and after the env promotion)
+## gen_override.py reproduced override.yml byte for byte (161 production, 121 experimental) before promotion
+## identity (CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2, production stopped)
+xid_before=519
+v2 sampled=0 rc=0 2026-12-08T14:13:17-08:00
+v2 sampled=1 rc=0 2026-12-08T14:13:28-08:00
+peer index_v2=2 rc=0 2026-12-08T14:13:30-08:00
+peer index_v2=1 rc=0 2026-12-08T14:13:33-08:00
+rebalance rc=101 2026-12-08T14:13:36-08:00
+xid_after=519
+(rebalance rc=101 = first run: /plans/cold-local.json is a container path; rerun with DS4_COLD_PLAN=<repo>/plans/cold-local.json: rc=0)
+### v2-sampled0
+test attention::prompt_index::tests::cuda_prompt_index_v2_matches ... prompt index v2: 156270592 picks and 270385828 scores identical to mode 3
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 520 filtered out; finished in 11.99s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+### v2-sampled1
+test attention::prompt_index::tests::cuda_prompt_index_v2_matches ... prompt index v2: 156270592 picks and 270385828 scores identical to mode 3
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 520 filtered out; finished in 10.45s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+### peer-v2-2
+test attention::tests::cuda_peer_index_matches_local_tiles_and_handles_changed_history ... decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=1 for the resident path)
+prompt index v2: score mode 9, 48 MiB per tile
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 520 filtered out; finished in 2.57s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+### peer-v2-1
+test attention::tests::cuda_peer_index_matches_local_tiles_and_handles_changed_history ... decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=1 for the resident path)
+prompt index v2: score mode 8, 48 MiB per tile
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 520 filtered out; finished in 2.40s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+### rebalance (rerun)
+C: hc side tails 0, async stores 0 (landed 0, failed 0, sync fallback 0), engram sliced 0; checkpoints 4, tier entries 8
+X all: hc side tails 380, async stores 4 (landed 4, failed 0, sync fallback 0), engram sliced 6; checkpoints 4, tier entries 8
+C again: hc side tails 0, async stores 0 (landed 0, failed 0, sync fallback 0), engram sliced 0; checkpoints 4, tier entries 8
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 520 filtered out; finished in 91.73s

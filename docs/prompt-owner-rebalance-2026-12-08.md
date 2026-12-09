@@ -1,5 +1,12 @@
 # Prompt path: owner-only work, async prefix stores, sliced Engram return (2026-12-08)
 
+> **Measured and deployed (r82, 2026-12-08, [report](../benchmarks/reports/r82-prefill-kernels-20261208.md) §2, §5.2–5.4).** `cuda_prompt_rebalance_matches` passed
+> (C / X1 / X2 / X3 / all / C identical). Cold prime vs controls 205.6 / 205.0 / 204.7 s: `DS4_PROMPT_PEER_WORK=1`
+> 203.7, `DS4_PREFIX_STORE_ASYNC=1` 203.4 (store gaps 2.74 → 1.03 s, 42 stores landed, 0 failed, the chunk after a
+> store point not slower), `DS4_ENGRAM_RETURN_SLICED=1` 203.5; with indexer v2 182.6 s. All hashes identical, decode
+> flat. All three are default on in production (`tp2-r82-20261208`). Pinned host memory of the store slots was not
+> sampled. The text below is the pre-measurement design.
+
 Branch `experiment/prompt-owner-rebalance` (from `main` 79580a7 = r80 round). CPU-only work: nothing here has run on
 the GPUs. Three boot-only flags, **default off**; with a flag unset every call site takes its previous path (same
 calls, same arguments). Inputs: [r78 prefill profile](prefill-profile-2026-12-08.md) (per chunk: the peer idles 7–9 ms

@@ -1,0 +1,19 @@
+Traceback (most recent call last):
+  File "/tmp/ds4-r82/tools/edit_scaling.py", line 107, in <module>
+    print(json.dumps(dict(wave=idx, warmup=not idx, **wave(args.base.rstrip("/")+"/v1/chat/completions", key, args.clients, idx * args.vary))), flush=True)
+                                                      ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/ds4-r82/tools/edit_scaling.py", line 78, in wave
+    rows = [f.result() for f in futures]
+            ~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+    raise self._exception
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "/tmp/ds4-r82/tools/edit_scaling.py", line 42, in stream
+    raise ValueError(f"inference stream error at function {start}: {event['error']!r}")
+ValueError: inference stream error at function 50: {'type': 'api_error', 'message': 'allocating kernel-scratch on device 0 (778882560 bytes): CUDA MoE error 2: out of memory'}

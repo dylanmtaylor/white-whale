@@ -1,0 +1,6 @@
+CC-400k prime=205.52352367900312s decode=295.2 306.7  request_errors=0 xids=0
+C2-400k prime=212.2327746709925s decode=298.0 307.6  request_errors=0 xids=0
+V3a-400k prime=221.40728848200524s decode=271.1 287.3  request_errors=0 xids=0
+V3b-400k prime=209.63080059399363s decode=284.0 291.8  request_errors=0 xids=0
+X6-400k prime=189.2981853169622s decode=311.1 320.2  request_errors=0 xids=0
+C3-400k prime=212.7418095219764s decode=294.9 305.5  request_errors=0 xids=0

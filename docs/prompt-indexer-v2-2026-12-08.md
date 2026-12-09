@@ -1,5 +1,12 @@
 # Prompt indexer v2 (`DS4_PROMPT_INDEX_V2`, 2026-12-08)
 
+> **Measured and deployed (r82, 2026-12-08, [report](../benchmarks/reports/r82-prefill-kernels-20261208.md) §2, §5.1).** GPU identity passed for both modes and both
+> selections (156,270,592 picks, 270,385,828 scores = mode 3); the peer pack test passes with `=1` / `=2`. Cold prime
+> 187.5 s (mode 9) / 185.9 s (mode 8) vs controls 204.7–205.6; indexer family 147 / 157 → 48 / 55 ms per chunk per GPU
+> at ~210k (nsys, updated `nsys_prefill.py` on both captures); `ib_rfinish` max 14.9 µs (no rescan at prime shapes);
+> 505k −4 to −5 s; all hashes identical. Production: `DS4_PROMPT_INDEX_V2=1` (mode 8). The text below is the
+> pre-measurement design.
+
 CPU-only implementation. No GPU, container or harness was used (another agent owned the GPUs). Branch
 `experiment/prompt-indexer-kernels` from `main` `79580a7` (production r79 code). The flag is default off; unset, every
 prompt index tile takes today's path, and all 91 pre-existing kernels of `native/attention.cu` compile to the same SASS
