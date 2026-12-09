@@ -12,13 +12,14 @@ import unittest
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "harness"))
-import app_build as ab  # noqa: E402
-import warm_bracket as wb  # noqa: E402
+import app_build as ab  # noqa: E402  # type: ignore[import-not-found]
+import warm_bracket as wb  # noqa: E402  # type: ignore[import-not-found]
 
 KEY = "fake-key-not-a-secret"
 
@@ -31,13 +32,15 @@ class FakeServer:
     """Scripted chat completions: after a user turn the model thinks and calls write_file and run; after tool
     results it answers in text. /metrics counts batch steps (2 tokens per step) like the engine's JSON."""
 
-    def __init__(self, log_path=None, require_key=True):
-        self.bodies, self.m, self.lock, self.log = [], dict(batch_steps=0, requests_started=0,
-                                                              prefix_reused_tokens=0), threading.Lock(), log_path
+    def __init__(self, log_path=None, require_key=True, probe=False):
+        self.bodies, self.lock, self.log = [], threading.Lock(), log_path
+        self.m: dict[str, Any] = dict(batch_steps=0, requests_started=0, prefix_reused_tokens=0)
+        if probe:  # WW_SPEC_PROBE=1 engine: per request 4 gated (1 top-1, 1 runner-up, 3 top-4) and 6 drafted steps
+            self.m["spec_probe"] = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}
         srv = self
 
         class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):
+            def log_message(self, format, *args):
                 pass
 
             def authed(self):
@@ -98,6 +101,15 @@ class FakeServer:
                 with srv.lock:
                     srv.m["batch_steps"] += (tokens + 1) // 2
                     srv.m["requests_started"] += 1
+                    sp = srv.m.get("spec_probe")
+                    if sp:
+                        for k, v in dict(steps_gated=4, gated_top1_hit=1, gated_top2_hit=1, gated_top4_hit=3,
+                                         steps_drafted=6, drafted_proposed=30, drafted_accepted=12,
+                                         gated_time_ms=61.0, drafted_time_ms=90.0, probe_ms=1.0,
+                                         committed_prob_sum=1.2).items():
+                            sp[k] += v
+                        sp["confidence_hist"][2] += 4
+                        sp["confidence_top1_hit"][2] += 1
                     if srv.log:
                         with open(srv.log, "a") as f:
                             f.write(f"{stamp(time.time())} speculative source=learned rounds={tokens // 2} "
@@ -196,7 +208,7 @@ class LogTests(unittest.TestCase):
         self.assertEqual(len(lines), 5)
         self.assertAlmostEqual(lines[0][0], 10.0, places=3)
         self.assertIsNone(lines[4][0])
-        recs = [dict(t0=9.0, t1=12.0), dict(t0=20.0, t1=21.0)]
+        recs: list[dict[str, Any]] = [dict(t0=9.0, t1=12.0), dict(t0=20.0, t1=21.0)]
         tot = ab.attribute(recs, log)
         self.assertEqual(recs[0]["spec"]["learned"], dict(rounds=10, proposed=14, accepted=12, requests=1))
         self.assertEqual(recs[0]["spec"]["lookup"]["accepted"], 30)
@@ -213,6 +225,56 @@ class LogTests(unittest.TestCase):
         self.assertIsNone(ab.metrics_delta(None, {"batch_steps": 1}))
         self.assertIsNone(ab.metrics_delta({"batch_steps": 1}, {}))   # no /metrics sample counts as unavailable
         self.assertEqual(ab.metrics_delta({"batch_steps": 1}, {"other": 2}), {})
+
+
+class ProbeTests(unittest.TestCase):
+    def sample(self, **kw):
+        sp = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}
+        for k, v in kw.items():
+            sp[k] = v
+        return {"batch_steps": 1, "spec_probe": sp}
+
+    def test_deltas_flat_and_sum(self):
+        a = self.sample(steps_gated=10, gated_top1_hit=2, confidence_hist=[1] * 10)
+        b = self.sample(steps_gated=25, gated_top1_hit=5, gated_time_ms=7.5, confidence_hist=[1, 4] + [1] * 8)
+        d = ab.probe_delta(a, b)
+        assert d is not None
+        self.assertEqual((d["steps_gated"], d["gated_top1_hit"], d["gated_time_ms"]), (15, 3, 7.5))
+        self.assertEqual(d["confidence_hist"], [0, 3] + [0] * 8)
+        self.assertIsNone(ab.probe_delta({"batch_steps": 1}, b))      # probe off: no block
+        self.assertIsNone(ab.probe_delta(None, b))
+        flat = wb.flatten(b)
+        self.assertEqual(ab.probe_from_flat(flat), b["spec_probe"])
+        self.assertIsNone(ab.probe_from_flat({"batch_steps": 3}))
+        tot = ab.probe_add([d, None, d])
+        assert tot is not None
+        self.assertEqual((tot["steps_gated"], tot["confidence_hist"][1]), (30, 6))
+        self.assertIsNone(ab.probe_add([None]))
+
+    def test_rates_and_tree_model(self):
+        # the note's worked example: p 0.25, q 0.5, S 15 ms, r 0.75 ms -> shape (2) step gain +47.7 %
+        self.assertAlmostEqual(ab.tree_gain(0.25, 0.5, 1.0, 15.0, 0.75), 1.625 * 15 / 16.5 - 1)
+        self.assertAlmostEqual(ab.tree_gain(0.25, 0.5, 0.5, 15.0, 0.75), 1 / (0.5 + 0.5 / (1.625 * 15 / 16.5)) - 1)
+        d = dict(steps_gated=100, gated_top1_hit=20, gated_top2_hit=40, gated_top4_hit=75, steps_drafted=50,
+                 steps_other=50, gated_time_ms=1520.0, probe_ms=20.0, drafted_time_ms=1500.0, other_time_ms=0.0,
+                 drafted_accepted=100, committed_prob_sum=30.0)
+        r = ab.probe_rates(d)
+        assert r is not None
+        self.assertEqual((r["p"], r["q"], r["top4"], r["gated_step_share"]), (0.2, 0.5, 0.75, 0.5))
+        self.assertEqual((r["gated_time_share"], r["gated_step_ms"], r["probe_ms_per_gated"]), (0.5, 15.0, 0.2))
+        self.assertEqual((r["committed_prob_mean"], r["drafted_accepted_per_step"]), (0.3, 2.0))
+        self.assertAlmostEqual(r["tree2_gain"]["0.75"], round(ab.tree_gain(0.2, 0.5, 0.5, 15.0, 0.75), 4))
+        self.assertTrue(r["go"])
+        # all top-1 hits: no q, no model
+        r = ab.probe_rates(dict(d, gated_top1_hit=100))
+        assert r is not None
+        self.assertIsNone(r["q"])
+        self.assertNotIn("tree2_gain", r)
+        self.assertIsNone(ab.probe_rates(None))
+        self.assertIsNone(ab.probe_rates({k: 0 for k in ab.PROBE_KEYS}))
+        low = ab.probe_rates(dict(d, gated_top1_hit=5, gated_top2_hit=5, gated_time_ms=170.0, probe_ms=20.0))
+        assert low is not None
+        self.assertFalse(low["go"])
 
 
 class DriverTests(unittest.TestCase):
@@ -279,6 +341,32 @@ class DriverTests(unittest.TestCase):
         again = self.run_main()
         self.assertEqual([r["sha256"] for r in again[:-1]], [r["sha256"] for r in tasks])
         self.assertEqual([json.dumps(x["messages"]) for x in self.srv.bodies[len(first_prompts):]], first_prompts)
+
+    def test_probe_counters_per_task_and_summary(self):
+        self.assertNotIn("probe", self.run_main()[0])                   # engine without the probe: no fields
+        self.srv.close()
+        self.srv = FakeServer(self.log, probe=True)
+        recs = self.run_main()
+        tasks, summary = recs[:-1], recs[-1]
+        fa = tasks[0]
+        self.assertEqual((fa["probe"]["steps_gated"], fa["probe"]["confidence_hist"][2]), (32, 32))
+        self.assertEqual((fa["probe_rates"]["p"], fa["probe_rates"]["q"]), (0.25, round(1 / 3, 4)))
+        self.assertEqual(summary["probe"]["steps_gated"], 4 * 14)
+        self.assertEqual(summary["probe_rates"]["gated_step_share"], 0.4)
+        self.assertEqual(summary["probe_rates"]["gated_time_share"], 0.4)
+        self.assertEqual(summary["probe_rates"]["gated_step_ms"], 15.0)
+        # warm bracket app phase: the phase /metrics delta overall, the task records per task, report lines
+        flat = {f"spec_probe.{k}": v for k, v in wb.flatten(summary["probe"]).items()}
+        s = wb.phase_summary("app", tasks, wb.metrics_delta({}, {"spec_probe": summary["probe"]}) or flat, "", 0, 1)
+        self.assertEqual(s["probe"]["steps_gated"], 56)
+        self.assertEqual(s["probe_rates"]["p"], 0.25)
+        self.assertEqual(set(s["probe_tasks"]), {"fastapi-todo", "rust-cli"})
+        lines = wb.probe_lines({"name": "P", "phases": {"app": s}})
+        self.assertEqual(len(lines), 4)
+        self.assertIn("p=0.250 q=0.333", lines[1])
+        self.assertIn("40.0% of decode time", lines[1])
+        self.assertIn("tree (2) phase gain", lines[1])
+        self.assertEqual(wb.probe_lines({"name": "C", "phases": {"app": {}}}), [])
 
     def test_requests_per_turn_cap_and_c6_variants(self):
         recs = self.run_main("--requests-per-turn", "1", "--clients", "3")

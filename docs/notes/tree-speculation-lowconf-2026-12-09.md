@@ -4,7 +4,8 @@ link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
 -->
 # Tree speculation for low-confidence steps: plan (2026-12-09)
 
-CPU-only plan. No GPU, container or engine flag was used or added. Branch `perf/app-fixture` from `main` `efaf4ca`.
+CPU-only plan. No GPU or container was used. Branch `perf/app-fixture` from `main` `efaf4ca`; the measurement flag
+`WW_SPEC_PROBE` (§7) was added afterwards on `perf/spec-probe`.
 Step 4 of the app-building round: the drafter is the limiter on reasoning text (BENCHMARKS.md, "Throughput by content
 class"), and the [speculation study](speculation-acceptance-study-2026-12-07.md) §3a rejected tree speculation **for
 code**. This note asks whether a narrow tree, used only where the gate gives up, pays on reasoning text.
@@ -37,6 +38,7 @@ All gain figures below are **estimates** from a stated model, not measurements.
 | Tree verification attention: node-indexed tentative rows, per-node depth (RoPE position), ancestor bitmasks (≤ 32 nodes) | `ds4_attn_sparse_fast_tree`, `native/attention.cu` + `native/attention_fast.cuh`; FFI `src/attention.rs` (`#[cfg(test)]` only); commit `9b95daf` (2026-11-30) | Verified against the host mean oracle (`cuda_sparse_fast_tree_matches_host_mean`, `src/attention_flash_tests.rs`, tolerance-based: worst diff ≤ 2 % of scale) at pos 90 / 313 / 5000. **Still compiles**: `cargo check --tests` on this branch built `attention.o` with nvcc and type-checked the FFI (2026-12-09). Never timed. Never called outside the test. |
 | Branching Markov draft: chain A plus chain B started from the runner-up at a chosen step, continued greedily | `ds4_markov_tree`, `native/sample.cu`; `Runtime::markov_probe` (`src/runtime.rs`); commit `2256b4b` | Test `cuda_markov_tree_matches_host_chain_and_runner_up`. Used in production code only by `WW_TREE_PROBE=1` (runner-up at position 1). |
 | Probe counter | `tree_probe` in `src/model.rs`, `WW_TREE_PROBE` | Counts rounds with `proposed > 0 && accepted == 0` and whether the runner-up was the target's token. Gated-out rounds (`proposed == 0`) are **not** counted. |
+| Gated-step probe | `src/spec_probe.rs`, `WW_SPEC_PROBE=1` (added on `perf/spec-probe`, §7) | Counts exactly the rounds `WW_TREE_PROBE` misses: solo rounds the gate emptied, with top-1 / runner-up / top-4 hits, the gate score histogram and the decode time per step class. Boot-only, measurement sessions only. |
 | Confidence gate and policy | `src/confidence.rs` (`Gate::evaluate`, `select`), `src/confidence_policy.rs` (`fixed`, `depth`, `ramp`, `survival`, `cap`) | Truncates the drafted chain after the Markov head; boot-only policy, production `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`. |
 | Verify path | `step_batch` → `verify_proposals` (`src/model.rs`): longest matching prefix of the chain, target argmax commits | Chain only. Tentative rows are positions `pos..pos+batch` in the window ring; CSA2 compression pairs them by position (`finish_verify`). |
 | Adaptive budget | `WW_ADAPTIVE_DRAFT_BUDGET` (`src/confidence.rs` cost curves) | Multi-session only, rejected (−3.2 % at C6); not used here. |
@@ -157,7 +159,7 @@ Claim: with a greedy target, tree verification commits **the same tokens** as ch
 
 | Stage | Work | Where | Exit |
 |---|---|---|---|
-| **0a. Measure** | One boot: production + `WW_CONFIDENCE_POLICY=none WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_TREE_PROBE=1`, run `app_build.py` (and the c1 404k phase for scale). With the gate off every round proposes, so the trace gives the true accepted length per round and its score curve, and the probe counts runner-up hits on every first-position miss. Timing is ignored (trace logging distorts it). Small code change before it: the probe line per round (score[0], first rejected, runner-up hit) so q can be conditioned on score[0] < 0.4. | GPU, ~20 min, scheduled by whoever owns the GPUs | p and q for score[0] < 0.4, f for the app fixture |
+| **0a. Measure** | One boot: production + `WW_CONFIDENCE_POLICY=none WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_TREE_PROBE=1`, run `app_build.py` (and the c1 404k phase for scale). With the gate off every round proposes, so the trace gives the true accepted length per round and its score curve, and the probe counts runner-up hits on every first-position miss. Timing is ignored (trace logging distorts it). Superseded for p, q and f by the `WW_SPEC_PROBE=1` boot (§7), which measures them on the production gate directly. | GPU, ~20 min, scheduled by whoever owns the GPUs | p and q for score[0] < 0.4, f for the app fixture |
 | **0b. Free alternative** | `min:N` component for the policy grammar (keep at least N positions, then the other rules) and its replay in `confidence_replay.py`; replay "min:1" and "min:2" on the stage-0 trace | CPU (policy tests + `tests/confidence_policy_cases.json`) | Predicted app gain of a forced short chain |
 | **1. Model** | Plug p, q, f and the measured 50k row cost (from the trace boot's step timing at C1, if usable) into §3; decide shape (2) vs (2,1) or stop | CPU | Predicted ≥ +15 % on app, else stop here |
 | **2. Host side** | Tree layout, ancestor masks, acceptance walk and commit bookkeeping as pure functions; tests with a fake drafter (scripted top-2) and a fake target (scripted argmax): committed sequence equals the chain's for every scripted case; mask bits; ring compaction indices; `DraftStats` tree line | CPU unit tests (`src/model.rs` tests, no GPU) | All pass |
@@ -178,3 +180,66 @@ c1 404k and 25k, and c1 404k / 25k flat within the control spread. Anything less
 - Whether the drafter's 128-position window, not its ranking, is what loses reasoning text; if so, both p and q stay
   low and the tree cannot help (then the remaining lever is a drafter tuned on reasoning text, round item 5).
 - Interaction with lookup rounds: none by design (trees only replace gated-out learned rounds).
+
+## 7. How to measure p and q (`WW_SPEC_PROBE=1`)
+
+Added on branch `perf/spec-probe` (CPU only; nothing was run on a GPU). The probe replaces the stage 0a trace boot
+for p, q and f; it reads only, so the app hashes must stay identical.
+
+**What it does.** On a decode step with exactly one verifying session whose learned round the confidence gate cut
+to zero drafts (the step commits exactly the target's token), the drafter's first-position Markov-biased logits are
+computed once more by `Runtime::markov_row` (`ds4_markov_row`, `native/sample.cu`: the same table reads, `fmaf` order
+and warp reduction as `markov_parts`, so its argmax is the chain's first token; GPU test
+`cuda_markov_row_top1_is_the_chain_head`). The row is read back and the host takes the top-4 (ties to the smaller
+id, as the Markov selection) and the log-sum-exp. After verification the step is classified against the committed
+token. Every solo step is also classed `drafted` (at least one learned or lookup draft verified) or `other` (no
+draft attempted), and its decode wall time (draft through commit, `step_batch`) is added to its class.
+
+**Cost (not measured; the probe is for measurement sessions only).** Per gated step: one extra kernel (one pass
+over the 129,280 × 256 BF16 Markov head, the same work as one `markov` position, tens of µs), a synchronous
+517 KB device-to-host copy and a host scan of 129,280 floats with `exp` (together ~0.1–0.3 ms expected). Drafted and
+other steps pay nothing; multi-session steps are untouched. The confidence curve of solo rounds is kept for the
+first score (`WW_CONFIDENCE_TRACE`'s read-back, no extra copy). The probe's own time is counted in `probe_ms` and is
+inside `gated_time_ms`; the tools subtract it from the gated time and the gated step time. Decode tok/s of a probe
+session is therefore not a production number.
+
+**Counters.** `/metrics` `spec_probe` (cumulative, warm-up dropped): `steps_gated`, `steps_drafted`, `steps_other`,
+`drafted_proposed`, `drafted_accepted`, `gated_top1_hit`, `gated_top2_hit` (the runner-up exactly),
+`gated_top4_hit` (any of the top 4, includes the two before), `gated_time_ms`, `drafted_time_ms`, `other_time_ms`,
+`probe_ms`, `confidence_hist[10]` (gated steps by the gate's first-position score, buckets of 0.1),
+`confidence_top1_hit[10]` (top-1 hits per bucket, for the trigger threshold) and `committed_prob_sum` (the
+drafter's probability of the committed token). Per request: the `speculative source=learned` line ends in
+` probe gated=G top1=A top2=B top4=C`, and a `spec-probe steps=… p=… q=… gated_step_share=… gated_time_share=…`
+line follows.
+
+**Session.** The flag is boot-only (not in the `/admin/flags` switchable list), so it goes into the session boot
+env; the warm bracket's single control arm then runs with the probe on:
+
+```bash
+BOOT_ENV="WW_SPEC_PROBE=1" PHASES=app,c1 WW_IMAGE=ds4-flash-rs:<image with perf/spec-probe> STOP_PRODUCTION=1 \
+  env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C
+# standalone on a probe boot (C1, per task numbers from /metrics deltas):
+python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench' > app-probe.jsonl
+```
+
+`bracket.txt` then has a `spec probe C` block: overall and per task, the gated share of solo steps and of decode
+time, p, q, top-4, the gated step ms (probe removed) and the modelled phase gain below; `summary.json` has the raw
+counters under `phases.app.probe` / `probe_rates` / `probe_tasks`. Identity: the prime-app and app hashes must match
+the last production session's app hashes (same image otherwise).
+
+**Formulas** (`tools/app_build.py` `probe_rates`, `tree_gain`):
+
+- p = `gated_top1_hit / steps_gated`; q = `gated_top2_hit / (steps_gated − gated_top1_hit)`;
+- f = (`gated_time_ms` − `probe_ms`) / (`gated_time_ms` + `drafted_time_ms` + `other_time_ms` − `probe_ms`);
+- S = (`gated_time_ms` − `probe_ms`) / `steps_gated` (the gated step time without the probe);
+- tree (2): h = p + (1 − p) q, step gain g = (1 + h) S / (S + 2 r) − 1, phase gain
+  G = 1 / ((1 − f) + f / (1 + g)) − 1, evaluated at r = 0.75 and 1.5 ms per extra row (§3; r at ~50k context is
+  still unknown, so both are printed).
+
+**Decision rule (unchanged from §3/§5).** Go to stage 2 only if the modelled phase gain G is at least **+15 %** at the
+measured p, q, f and S (the report prints `GO` when the more favourable row cost reaches it; quote both, and subtract
+~3 points per 0.5 ms of expected fixed cost per gated step). Worked example: p = 0.2, q = 0.5, f = 0.5, S = 15 ms,
+r = 0.75 ms: h = 0.6, g = 1.6 × 15 / 16.5 − 1 = +45.5 %, G = 1 / (0.5 + 0.5 / 1.455) − 1 = +18.5 % (go before fixed
+costs); at r = 1.5 ms, g = +33.3 %, G = +14.3 % (no-go). If p alone is high (≥ 0.4), check the free `min:1` chain
+(stage 0b) first.
+

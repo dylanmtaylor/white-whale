@@ -456,6 +456,40 @@ extern "C" int ds4_markov_tree(int device,const void *emb,const void *head,const
     return 0;
 }
 
+// WW_SPEC_PROBE (measurement only): the first draft position's Markov-biased
+// logits for every vocabulary entry, i.e. exactly the values markov_parts
+// compares (same table reads, same fmaf order, same warp reduction), so the
+// host's argmax over `out` (ties to the smaller id) is the chain's first token.
+// Nonfinite values are written as -INFINITY. One launch, nothing else changes.
+__global__ void markov_row(const __nv_bfloat16 *emb,const __nv_bfloat16 *head,
+        const float *base,int vocab,int seed,float *out) {
+    int lane=threadIdx.x%32, warp=threadIdx.x/32;
+    float x[8];
+    #pragma unroll
+    for(int j=0;j<8;++j) x[j]=__bfloat162float(emb[size_t(seed)*256+lane+j*32]);
+    for(int t=0;t<8;++t) {
+        int id=blockIdx.x*64+t*8+warp;
+        if (id>=vocab) continue;
+        float sum=0;
+        #pragma unroll
+        for(int j=0;j<8;++j)
+            sum=fmaf(x[j],__bfloat162float(head[size_t(id)*256+lane+j*32]),sum);
+        for(int d=16;d;d/=2) sum+=__shfl_down_sync(0xffffffff,sum,d);
+        if (!lane) {
+            float v=sum+base[id];
+            out[id]=isfinite(v)?v:-INFINITY;
+        }
+    }
+}
+extern "C" int ds4_markov_row(int device,const void *emb,const void *head,const float *base,
+        float *out,int seed,int vocab) {
+    if (seed<0 || seed>=vocab) return int(cudaErrorInvalidValue);
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    markov_row<<<(vocab+63)/64, 256, 0, ds_stream()>>>((const __nv_bfloat16*)emb,(const __nv_bfloat16*)head,
+        base,vocab,seed,out);
+    return int(cudaGetLastError());
+}
+
 extern "C" int ds4_markov(int device,const void *emb,const void *head,const float *base,
         float *scratch,float *ids,int seed,int rows,int vocab) {
     auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;

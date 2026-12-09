@@ -328,6 +328,10 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
   measurement. `--transcripts DIR` saves the full conversations for CPU replays (lookup screens).
 - Plans built on it: [lookup A/B](plans/app-lookup-ab.md),
   [low-confidence tree speculation](../../docs/notes/tree-speculation-lowconf-2026-12-09.md).
+- With an engine booted with `WW_SPEC_PROBE=1` (boot-only: `BOOT_ENV="WW_SPEC_PROBE=1"`), each C1 task record and the
+  summary also carry the `/metrics` `spec_probe` deltas and their rates (p, q, gated share of solo steps and of decode
+  time, modelled tree (2) phase gain), and the report adds a `spec probe <arm>` block
+  ([how to measure p and q](../../docs/notes/tree-speculation-lowconf-2026-12-09.md#7-how-to-measure-p-and-q-ww_spec_probe1)).
 - Unit tests (fake OpenAI server in-process, mock bracket session): `python3 -m unittest tests.test_app_build`.
 
 ## Comparing with vLLM

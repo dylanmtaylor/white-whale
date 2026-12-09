@@ -77,6 +77,9 @@ impl Gate {
         let mut threshold = unit("WW_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
         let batch_delta = unit("WW_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
         let trace = crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
+        // `WW_SPEC_PROBE=1` keeps the curve of solo rounds (its first score
+        // feeds the probe's histogram); what is kept is unchanged.
+        let trace = trace || (concurrent_sessions == 1 && crate::model::spec_probe::enabled());
         let batch_budget_per_request = match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
             Ok(v) => {

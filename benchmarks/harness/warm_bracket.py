@@ -440,7 +440,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
     if phase == "app":
-        out.update(app_phase(records, log, ref))
+        out.update(app_phase(records, log, ref, delta))
         out["counters"] = {k: v for k, v in delta.items() if k.startswith(("prefix_reused", "requests_started", "batch_steps"))}
         return out
     if phase == "needle":
@@ -500,20 +500,51 @@ def app_hashes(records, ref):
                 reference="prime-app" if ref is not None else None)
 
 
-def app_phase(records, log, ref):
+def app_phase(records, log, ref, delta=None):
     """App phase numbers: decode tok/s, thinking share, tokens per batch step (/metrics), accepted and proposed per
-    drafted step (engine log `speculative` lines, attributed per task window), output identity."""
+    drafted step (engine log `speculative` lines, attributed per task window), output identity; with a
+    WW_SPEC_PROBE=1 boot also the probe counters and rates (phase: the /metrics delta; per task: app_build's own)."""
     tasks = [r for r in records if "task" in r and "sha256" in r]
     spec = app_build.attribute(tasks, log or "")
     s = app_build.summary(tasks, 1, spec) if tasks else {}
     acc, prop = app_build.per_step(spec)
-    return dict(hashes=app_hashes(tasks, ref), tok_s=s.get("decode_tok_s"), output_tokens=s.get("output_tokens"),
+    probe = app_build.probe_from_flat(delta) or app_build.probe_add(r.get("probe") for r in tasks)
+    extra: dict[str, Any] = {}
+    if probe is not None:
+        extra = dict(probe=probe, probe_rates=app_build.probe_rates(probe),
+                     probe_tasks={app_build.job_name(r): r.get("probe_rates") for r in tasks if r.get("probe")})
+    return dict(**extra, hashes=app_hashes(tasks, ref), tok_s=s.get("decode_tok_s"), output_tokens=s.get("output_tokens"),
                 thinking_share=s.get("thinking_share"), tokens_per_step=s.get("tokens_per_step"),
                 accepted_per_step=acc, proposed_per_step=prop, spec=spec,
                 tasks={app_build.job_name(r): dict(tok_s=r.get("decode_tok_s"), tokens=r.get("output_tokens"),
                                                    thinking_share=r.get("thinking_share"),
                                                    accepted_per_step=r.get("accepted_per_step"),
                                                    proposed_per_step=r.get("proposed_per_step")) for r in tasks})
+
+
+def probe_line(name, x):
+    """One `spec probe` report line from app_build.probe_rates (None -> nothing)."""
+    if not x:
+        return None
+    pct = lambda v: "-" if v is None else f"{100 * v:.1f}%"  # noqa: E731
+    num_ = lambda v: "-" if v is None else f"{v:.3f}"  # noqa: E731
+    gain = " / ".join(f"{pct(v)} @{ms} ms" for ms, v in (x.get("tree2_gain") or {}).items())
+    return (f"  {name}: gated {x.get('gated')}/{x.get('steps')} solo steps ({pct(x.get('gated_step_share'))}), "
+            f"{pct(x.get('gated_time_share'))} of decode time; p={num_(x.get('p'))} q={num_(x.get('q'))} "
+            f"top4={num_(x.get('top4'))}; gated step {x.get('gated_step_ms')} ms (probe {x.get('probe_ms_per_gated')} ms)"
+            + (f"; tree (2) phase gain {gain}{' GO' if x.get('go') else ''}" if gain else ""))
+
+
+def probe_lines(arm):
+    """Report lines of an arm's app phase under WW_SPEC_PROBE=1 (overall, then per task); [] without the probe."""
+    app = (arm.get("phases") or {}).get("app") or {}
+    if not app.get("probe_rates"):
+        return []
+    out = [f"spec probe {arm['name']} (p = top1/gated, q = runner-up/(gated - top1); go at >= "
+           f"+{100 * app_build.GO_GAIN:.0f}% modelled phase gain):"]
+    rows = [probe_line("all", app["probe_rates"])]
+    rows += [probe_line(n, r) for n, r in (app.get("probe_tasks") or {}).items()]
+    return out + [x for x in rows if x]
 
 
 def fault_scan(log):
@@ -986,6 +1017,8 @@ def report(out, gate=True, wt=None, image=None):
                      + (f"{fmt(m.get('app_tok_s'), 9, 1)}{fmt(m.get('app_accepted_per_step'), 9)}"
                         f"{fmt(None if m.get('app_thinking_share') is None else 100 * m['app_thinking_share'], 8, 1)}"
                         f"{app_identity(a):>8}" if app else "") + f"  {verdict}")
+    for a in arms:
+        lines.extend(probe_lines(a))
     src = {a["metrics"].get("c6_forward_src") for a in arms} - {None}
     if src == {"log"}:
         lines.append("C6 forward ms from step-timing log lines (256-step windows can straddle arms): verdicts use C6 step ms")

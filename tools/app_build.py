@@ -12,7 +12,9 @@ Records (JSONL on stdout): one per task, then one summary record (`"summary": tr
   task, wall_s, requests, output_tokens, reasoning_tokens, thinking_share, decode_tok_s, sha256, t0/t1 (epoch),
   metrics_delta (batch_steps, requests_started, prefix_reused_tokens), tokens_per_step, spec (learned/lookup rounds,
   proposed, accepted, from the engine's per-request `speculative source=...` log lines when --log-cmd/--log-file is
-  given), accepted_per_step, proposed_per_step, rows (per request).
+  given), accepted_per_step, proposed_per_step, rows (per request); with an engine booted with WW_SPEC_PROBE=1 (C1
+  only) also probe (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time,
+  modelled tree (2) phase gain at 0.75 / 1.5 ms per row).
 benchmarks/harness/warm_bracket.py runs it as the `app` phase (PHASES=...,app) and parses the log itself.
 
   python3 tools/app_build.py                              # C1, all tasks, production server ($WW_BASE / :8001)
@@ -32,6 +34,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from typing import Any
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
@@ -70,7 +73,7 @@ TOOLS = [
 
 # Tasks: realistic app-building requests. `turns` are the user messages; `tests` the canned output of build/test
 # commands per turn (the last entry repeats); `install` the canned output of install commands.
-TASKS = [
+TASKS: list[dict[str, Any]] = [
     dict(id="threejs-configurator", project="configurator", install="added 214 packages, audited 215 packages in 6s",
          turns=[
              "Build a product configurator web app with Vite and Three.js (TypeScript). It shows a 3D model of a "
@@ -172,6 +175,15 @@ TEST_WORDS = re.compile(r"\b(test|pytest|vitest|build|tsc|cargo (check|test|buil
 SPEC_RE = re.compile(r"speculative source=(learned|lookup) rounds=(\d+) proposed=(\d+) accepted=(\d+)")
 TS_RE = re.compile(r"^(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)?)\s")
 METRIC_KEYS = ("batch_steps", "requests_started", "prefix_reused_tokens")
+# `/metrics` `spec_probe` (engine booted with WW_SPEC_PROBE=1; docs/notes/tree-speculation-lowconf-2026-12-09.md):
+# cumulative counters over solo decode steps; the two lists are 10 buckets of the gate's first-position score.
+PROBE_KEYS = ("steps_gated", "steps_drafted", "steps_other", "drafted_proposed", "drafted_accepted", "gated_top1_hit",
+              "gated_top2_hit", "gated_top4_hit", "gated_time_ms", "drafted_time_ms", "other_time_ms", "probe_ms",
+              "committed_prob_sum")
+PROBE_LISTS = ("confidence_hist", "confidence_top1_hit")
+# Row costs (ms per extra verify row) the tree model is evaluated at (the note's 0.75 / 1.5 ms bracket at ~50k).
+ROW_MS = (0.75, 1.5)
+GO_GAIN = 0.15
 
 
 # ------------------------------------------------------------------------------------------------- conversation
@@ -213,11 +225,15 @@ def parse_args(raw):
 
 
 # ------------------------------------------------------------------------------------------------------- stream
-def read_stream(lines):
+def read_stream(lines) -> dict[str, Any]:
     """Parse an OpenAI chat-completions SSE stream (iterable of bytes lines, with the arrival time of each).
     Returns reasoning, content, tool calls (name, arguments, server id), usage, finish, delta counts and times."""
-    out = dict(reasoning=[], content=[], calls={}, usage=None, finish=None, done=False, first=None, last=None,
-               reasoning_deltas=0, content_deltas=0, reasoning_end=None)
+    # Typed accumulators; `out` gets the joined values at the end.
+    reasoning: list[str] = []
+    content: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    reasoning_deltas = content_deltas = 0
+    out: dict[str, Any] = dict(usage=None, finish=None, done=False, first=None, last=None, reasoning_end=None)
     for line, t in lines:
         if not line.startswith(b"data:"):
             continue
@@ -234,14 +250,14 @@ def read_stream(lines):
             out["finish"] = choice.get("finish_reason") or out["finish"]
             thought = delta.get("reasoning_content") or delta.get("reasoning")
             if thought:
-                out["reasoning"].append(thought)
-                out["reasoning_deltas"] += 1
+                reasoning.append(thought)
+                reasoning_deltas += 1
                 out["reasoning_end"] = t
             if delta.get("content"):
-                out["content"].append(delta["content"])
-                out["content_deltas"] += 1
+                content.append(delta["content"])
+                content_deltas += 1
             for c in delta.get("tool_calls") or []:
-                slot = out["calls"].setdefault(c.get("index", 0), {"name": "", "arguments": "", "id": None})
+                slot = calls.setdefault(c.get("index", 0), {"name": "", "arguments": "", "id": None})
                 fn = c.get("function") or {}
                 slot["name"] += fn.get("name") or ""
                 args = fn.get("arguments")
@@ -250,10 +266,9 @@ def read_stream(lines):
             if thought or delta.get("content") or delta.get("tool_calls"):
                 out["first"] = out["first"] or t
                 out["last"] = t
-    out["reasoning"] = "".join(out["reasoning"])
-    out["content"] = "".join(out["content"])
-    out["calls"] = [out["calls"][k] for k in sorted(out["calls"])]
-    return out
+    return dict(reasoning="".join(reasoning), content="".join(content), calls=[calls[k] for k in sorted(calls)],
+                usage=out["usage"], finish=out["finish"], done=out["done"], first=out["first"], last=out["last"],
+                reasoning_deltas=reasoning_deltas, content_deltas=content_deltas, reasoning_end=out["reasoning_end"])
 
 
 def output_digest(outputs):
@@ -285,6 +300,80 @@ def metrics_delta(before, after):
         return None
     return {k: after[k] - before[k] for k in METRIC_KEYS if isinstance(after.get(k), (int, float))
             and isinstance(before.get(k), (int, float))}
+
+
+def probe_delta(before, after):
+    """`spec_probe` counter deltas (lists element-wise) between two /metrics samples, or None when either sample has
+    no probe block (engine not booted with WW_SPEC_PROBE=1)."""
+    a, b = (before or {}).get("spec_probe"), (after or {}).get("spec_probe")
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return None
+    out: dict[str, Any] = {k: b.get(k, 0) - a.get(k, 0) for k in PROBE_KEYS}
+    for k in PROBE_LISTS:
+        la, lb = a.get(k) or [], b.get(k) or []
+        out[k] = [y - (la[i] if i < len(la) else 0) for i, y in enumerate(lb)]
+    return out
+
+
+def probe_from_flat(delta):
+    """The probe counters from a flattened /metrics delta (warm_bracket: `spec_probe.steps_gated`,
+    `spec_probe.confidence_hist.3`, ...), or None without them."""
+    if not isinstance(delta, dict) or "spec_probe.steps_gated" not in delta:
+        return None
+    out: dict[str, Any] = {k: delta.get(f"spec_probe.{k}", 0) for k in PROBE_KEYS}
+    for k in PROBE_LISTS:
+        out[k] = [delta.get(f"spec_probe.{k}.{i}", 0) for i in range(10)]
+    return out
+
+
+def probe_add(parts):
+    """Sum of probe deltas (None entries skipped); None when there is none."""
+    parts = [x for x in parts if x]
+    if not parts:
+        return None
+    out: dict[str, Any] = {k: sum(x.get(k, 0) for x in parts) for k in PROBE_KEYS}
+    for k in PROBE_LISTS:
+        n = max(len(x.get(k) or []) for x in parts)
+        out[k] = [sum((x.get(k) or [])[i] if i < len(x.get(k) or []) else 0 for x in parts) for i in range(n)]
+    return out
+
+
+def tree_gain(p, q, f, step_ms, row_ms, rows=2):
+    """Modelled phase gain of tree shape (2) (the note's section 3): a gated step commits 1 + h tokens,
+    h = p + (1 - p) q, for (S + rows r) instead of S; the phase gain is 1 / ((1 - f) + f / (1 + g)) - 1 with
+    g = (1 + h) S / (S + rows r) - 1 and f the gated share of decode time. Fixed costs are not included."""
+    h = p + (1 - p) * q
+    g = (1 + h) * step_ms / (step_ms + rows * row_ms) - 1
+    return 1 / ((1 - f) + f / (1 + g)) - 1
+
+
+def probe_rates(d):
+    """p, q, gated shares of solo steps and decode time, gated step ms (probe cost removed) and the modelled tree (2)
+    phase gain at ROW_MS, from probe counters. None without gated or drafted steps."""
+    if not d:
+        return None
+    gated, top1, top2 = d.get("steps_gated", 0), d.get("gated_top1_hit", 0), d.get("gated_top2_hit", 0)
+    steps = gated + d.get("steps_drafted", 0) + d.get("steps_other", 0)
+    time = d.get("gated_time_ms", 0) + d.get("drafted_time_ms", 0) + d.get("other_time_ms", 0)
+    if not steps:
+        return None
+    r = lambda x: None if x is None else round(x, 4)  # noqa: E731
+    p = top1 / gated if gated else None
+    q = top2 / (gated - top1) if gated > top1 else None
+    f = (d.get("gated_time_ms", 0) - d.get("probe_ms", 0)) / (time - d.get("probe_ms", 0)) if time > 0 else None
+    step_ms = (d.get("gated_time_ms", 0) - d.get("probe_ms", 0)) / gated if gated else None
+    out: dict[str, Any] = dict(
+        steps=steps, gated=gated, p=r(p), q=r(q), top4=r(d.get("gated_top4_hit", 0) / gated) if gated else None,
+        gated_step_share=r(gated / steps), gated_time_share=r(f),
+        gated_step_ms=None if step_ms is None else round(step_ms, 3),
+        probe_ms_per_gated=round(d.get("probe_ms", 0) / gated, 3) if gated else None,
+        committed_prob_mean=r(d.get("committed_prob_sum", 0) / gated) if gated else None,
+        drafted_accepted_per_step=r(d.get("drafted_accepted", 0) / d["steps_drafted"]) if d.get("steps_drafted") else None)
+    if p is not None and q is not None and f is not None and step_ms:
+        gains = {str(ms): tree_gain(p, q, f, step_ms, ms) for ms in ROW_MS}
+        out["tree2_gain"] = {k: round(v, 4) for k, v in gains.items()}
+        out["go"] = max(gains.values()) >= GO_GAIN
+    return out
 
 
 def request(base, key, messages, max_tokens, model):
@@ -320,7 +409,7 @@ def row(out, prompt_tokens_expected=None):
 
 def run_task(task, args, key, transcript_dir=None, do_request=request):
     """Drive one task's conversation. Returns the task record (without engine-log fields)."""
-    messages = [{"role": "system", "content": SYSTEM.format(project=task["project"])}]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM.format(project=task["project"])}]
     outputs, rows = [], []
     for turn, text in enumerate(task["turns"]):
         messages.append({"role": "user", "content": text})
@@ -331,7 +420,7 @@ def run_task(task, args, key, transcript_dir=None, do_request=request):
             rows.append(dict(turn=turn, request=r, **row(out)))
             calls = [dict(id=f"call_{task['id']}_{turn}_{r}_{i}", type="function",
                           function=dict(name=c["name"], arguments=c["arguments"])) for i, c in enumerate(out["calls"])]
-            msg = {"role": "assistant", "content": out["content"]}
+            msg: dict[str, Any] = {"role": "assistant", "content": out["content"]}
             if out["reasoning"]:
                 msg["reasoning_content"] = out["reasoning"]
             if calls:
@@ -352,7 +441,7 @@ def run_task(task, args, key, transcript_dir=None, do_request=request):
     return task_record(task, rows, outputs)
 
 
-def task_record(task, rows, outputs):
+def task_record(task, rows, outputs) -> dict[str, Any]:
     tokens = sum(r["output_tokens"] for r in rows)
     reasoning = [r["reasoning_tokens"] for r in rows]
     known = all(x is not None for x in reasoning)
@@ -473,13 +562,16 @@ def summary(records, clients, spec=None, wall=None):
     if spec is not None:
         out["spec"] = spec
         out["accepted_per_step"], out["proposed_per_step"] = per_step(spec)
+    probe = probe_add(r.get("probe") for r in records) if clients == 1 else None
+    if probe is not None:
+        out["probe"], out["probe_rates"] = probe, probe_rates(probe)
     return out
 
 
 def load_counter(path):
     """Token counter from the checkpoint tokenizer, or None (no file or no `tokenizers` module)."""
     try:
-        from tokenizers import Tokenizer
+        from tokenizers import Tokenizer  # type: ignore[import-not-found]
         tok = Tokenizer.from_file(str(path))
     except Exception:
         return None
@@ -523,7 +615,11 @@ def main(argv=None):
         m0 = metrics(args.base, key) if args.clients == 1 else None
         rec = run_task(task, args, key, args.transcripts or None)
         if args.clients == 1:
-            rec["metrics_delta"] = metrics_delta(m0, metrics(args.base, key))
+            m1 = metrics(args.base, key)
+            rec["metrics_delta"] = metrics_delta(m0, m1)
+            probe = probe_delta(m0, m1)
+            if probe is not None:
+                rec["probe"], rec["probe_rates"] = probe, probe_rates(probe)
             d = rec["metrics_delta"] or {}
             rec["tokens_per_step"] = round(rec["output_tokens"] / d["batch_steps"], 3) if d.get("batch_steps") else None
         with lock:
@@ -543,7 +639,8 @@ def main(argv=None):
     spec = attribute(records, log) if log is not None else None
     if spec is not None and args.clients > 1:
         for r in records:  # concurrent sessions: per-task windows overlap, keep the session totals only
-            r.pop("spec", None), r.pop("accepted_per_step", None), r.pop("proposed_per_step", None)
+            for k in ("spec", "accepted_per_step", "proposed_per_step"):
+                r.pop(k, None)
     for r in records:
         print(json.dumps(r), flush=True)
     print(json.dumps(summary(records, args.clients, spec, wall)), flush=True)
