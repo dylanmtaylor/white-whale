@@ -2961,6 +2961,24 @@ source = "src/spec_probe.rs"
 doc = "Measurement only: on solo decode steps the confidence gate empties, the drafter's first-position top-4 and probabilities are compared with the committed token; steps and decode time are counted per class (gated/drafted/other). /metrics spec_probe, a probe suffix on the speculative line and a per-request spec-probe line."
 note = "Boot-only. Outputs are unchanged, but each gated step pays one extra Markov-head kernel, a 517 KB read-back and a host top-4 (~0.1-0.3 ms, reported as probe_ms): not for production. docs/notes/tree-speculation-lowconf-2026-12-09.md."
 
+[flags.WW_SPEC_SAMPLING]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/spec_sampling.rs"
+doc = "Speculative sampling for requests with temperature > 0: learned drafts are drawn from the drafter's own distribution (the Markov-biased row at every position, at the request temperature times WW_SPEC_SAMPLING_DRAFT_TEMP) instead of its argmax, and verified with the exact rule (accept x with min(1, p(x)/q(x)), else commit a draw from norm(max(0, p - q))), so committed tokens are still distributed exactly as the target's p while a position accepts with probability sum min(p, q) instead of p(argmax q). Greedy requests (temperature 0), lookup drafts and target-only rounds are unchanged. /metrics spec_sampling, a spec_sampling suffix on the speculative line."
+note = "Runtime-switchable via /admin/flags (decided per proposal; a round verifies with the rule its stored chain was drawn for). Costs per sampled round one more Markov-head pass per draft position (as many as the greedy chain), a vocabulary row per draft position kept until the round is verified (517 KB each) and one verification kernel; sampled sessions sit out the batched split selection (their rows are gathered). Outputs differ from the flag-off path (both are valid samples of p); the request `seed` makes a sampled request reproducible. docs/notes/spec-sampling-2026-12-10.md."
+
+[flags.WW_SPEC_SAMPLING_DRAFT_TEMP]
+group = "draft"
+kind = "float"
+default = "1"
+status = "experimental"
+source = "src/spec_sampling.rs"
+doc = "WW_SPEC_SAMPLING's drafter temperature as a multiple of the request's, in (0, 4]: below 1 sharpens q towards the greedy draft (where the target is peaked and the drafter is not, e.g. code), above 1 flattens it. Any value keeps the committed tokens distributed as p; only the acceptance changes."
+note = "Runtime-switchable via /admin/flags."
+
 [flags.WW_SPLIT_ARGMAX]
 group = "decode"
 kind = "enum"

@@ -107,6 +107,33 @@ extern "C" {
         rows: i32,
         vocab: i32,
     ) -> i32;
+    fn ds4_markov_sample(
+        device: i32,
+        emb: *const c_void,
+        head: *const c_void,
+        base: *const f32,
+        q_out: *mut f32,
+        scratch: *mut f32,
+        ids: *mut f32,
+        seed: i32,
+        rows: i32,
+        vocab: i32,
+        temperature: f32,
+        rng: u64,
+    ) -> i32;
+    fn ds4_spec_verify(
+        device: i32,
+        p: *const f32,
+        q: *const f32,
+        draft: *const f32,
+        rows_q: i32,
+        rows: i32,
+        vocab: i32,
+        tp: f32,
+        tq: f32,
+        seed: u64,
+        out: *mut f32,
+    ) -> i32;
     fn ds_upload(
         dev: c_int,
         out: *mut *mut c_void,
@@ -2861,13 +2888,7 @@ impl Runtime {
         }
         match path {
             split_argmax::Path::Gather => {
-                let mut landing = self.pooled_buffer(rows * half)?;
-                let mut full = self.buffer(rows * 2 * half)?;
-                let e = unsafe {
-                    ds4_split_gather(state, home, peer, landing.as_mut_ptr(), full.as_mut_ptr(), rows as i32)
-                };
-                checked(unsafe { ds_set_device(self.device) })?;
-                ensure!(e == 0, "CUDA split logits gather failed ({e})");
+                let full = self.gather_split(logits, rows)?;
                 self.sample(&full, rows, temperature, seed)
             }
             split_argmax::Path::Split => {
@@ -2880,6 +2901,32 @@ impl Runtime {
                 self.token_ids(&ids)
             }
         }
+    }
+
+    /// The full [rows, vocabulary] logits of split rows on the owner
+    /// (`ds4_split_gather`, the bytes `ds_tp_project` returns).
+    fn gather_split(&mut self, logits: &Logits, rows: usize) -> Result<Dev> {
+        let (halves, row, count) = logits.split_rows().context("gather of unsplit logits")?;
+        let halves = halves.clone();
+        ensure!(
+            rows == count
+                && (1..=SPLIT_MAX_ROWS).contains(&rows)
+                && halves.home.device() == self.device
+                && (row + rows) * halves.half <= halves.home.len()
+                && halves.peer.len() == halves.home.len(),
+            "invalid split logits shape"
+        );
+        let half = halves.half;
+        let state = self.split_state(halves.peer.device(), half)?;
+        let (home, peer) = unsafe { (halves.home.as_ptr().add(row * half), halves.peer.as_ptr().add(row * half)) };
+        let mut landing = self.pooled_buffer(rows * half)?;
+        let mut full = self.buffer(rows * 2 * half)?;
+        let e = unsafe {
+            ds4_split_gather(state, home, peer, landing.as_mut_ptr(), full.as_mut_ptr(), rows as i32)
+        };
+        checked(unsafe { ds_set_device(self.device) })?;
+        ensure!(e == 0, "CUDA split logits gather failed ({e})");
+        Ok(full)
     }
 
     /// One split selection for several sessions' rows of the same head
@@ -3083,6 +3130,129 @@ impl Runtime {
         ensure!(e == 0, "CUDA Markov row failed ({e})");
         self.to_host(&out)
     }
+    /// `WW_SPEC_SAMPLING`: a chain of `rows` draft tokens drawn from the
+    /// drafter's distribution (`ds4_markov_sample`: per position the
+    /// Markov-biased row over the vocabulary, scaled by `temperature`, one
+    /// Gumbel-max draw keyed by `rng` and the position), plus those rows
+    /// (`rows` x vocabulary, the q the verification needs); the drafter's
+    /// logits start at row `first_row` of `logits`. The rows stay
+    /// out of the decode arenas: they live until the round is verified.
+    pub(crate) fn markov_sample(
+        &mut self,
+        logits: &Dev,
+        first_row: usize,
+        seed: u32,
+        rows: usize,
+        temperature: f32,
+        rng: u64,
+    ) -> Result<(Vec<u32>, Dev)> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            seed < VOCAB as u32
+                && (1..=16).contains(&rows)
+                && logits.len() >= (first_row + rows) * VOCAB
+                && logits.device() == self.device
+                && temperature > 0.
+                && temperature.is_finite(),
+            "invalid Markov sampling input"
+        );
+        let emb = self.raw_bf16("mtp.2.markov_head.embed.weight", VOCAB, 256)?;
+        let head = self.raw_bf16("mtp.2.markov_head.head.weight", VOCAB, 256)?;
+        let mut q = self.pooled_buffer(rows * VOCAB)?;
+        let mut tmp = self.pooled_buffer(VOCAB.div_ceil(256) * 2)?;
+        let mut ids = self.pooled_buffer(rows)?;
+        let e = unsafe {
+            ds4_markov_sample(
+                self.device,
+                emb,
+                head,
+                logits.as_ptr().add(first_row * VOCAB),
+                q.as_mut_ptr(),
+                tmp.as_mut_ptr(),
+                ids.as_mut_ptr(),
+                seed as i32,
+                rows as i32,
+                VOCAB as i32,
+                temperature,
+                rng,
+            )
+        };
+        ensure!(e == 0, "CUDA Markov sampling failed ({e})");
+        Ok((self.token_ids(&ids)?, q))
+    }
+
+    /// `WW_SPEC_SAMPLING` verification of one round (`ds4_spec_verify`):
+    /// rows 0..draft.len() test the draft token against the target at
+    /// `temperature` and the drafter's rows `q` at `q_temperature`
+    /// (accept with min(1, p/q), else a draw from norm(max(0, p - q))); the
+    /// last row is the target's own draw (the bonus token). Split logits
+    /// are gathered to full rows first (`ds4_split_gather`). Returns
+    /// (accepted, token) per row; one launch and one 2 x rows read-back.
+    pub(crate) fn spec_verify(
+        &mut self,
+        logits: &Logits,
+        rows: usize,
+        q: &Dev,
+        draft: &[u32],
+        temperature: f32,
+        q_temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<(bool, u32)>> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            rows == draft.len() + 1
+                && rows <= SPLIT_MAX_ROWS
+                && q.len() >= draft.len() * VOCAB
+                && q.device() == self.device
+                && temperature > 0.
+                && q_temperature > 0.,
+            "invalid speculative sampling input"
+        );
+        let gathered;
+        let full: &Dev = match logits {
+            Logits::Full(all) => all,
+            Logits::Split { .. } => {
+                gathered = self.gather_split(logits, rows)?;
+                &gathered
+            }
+            Logits::Selected(_) => anyhow::bail!("speculative sampling needs logits, not selected ids"),
+        };
+        ensure!(
+            full.device() == self.device && full.len() == rows * VOCAB,
+            "invalid speculative sampling logits"
+        );
+        let host_draft: Vec<f32> = if draft.is_empty() { vec![0.] } else { draft.iter().map(|&t| t as f32).collect() };
+        let draft_dev = self.to_device(&host_draft)?;
+        let mut out = self.buffer(2 * rows)?;
+        let e = unsafe {
+            ds4_spec_verify(
+                self.device,
+                full.as_ptr(),
+                q.as_ptr(),
+                draft_dev.as_ptr(),
+                draft.len() as i32,
+                rows as i32,
+                VOCAB as i32,
+                temperature,
+                q_temperature,
+                seed,
+                out.as_mut_ptr(),
+            )
+        };
+        ensure!(e == 0, "CUDA speculative sampling verification failed ({e})");
+        let host = self.to_host(&out)?;
+        host.chunks(2)
+            .map(|pair| {
+                let token = pair[1];
+                ensure!(
+                    token.is_finite() && token >= 0. && token < VOCAB as f32,
+                    "nonfinite target logits in speculative sampling"
+                );
+                Ok((pair[0] != 0., token as u32))
+            })
+            .collect()
+    }
+
     /// `markov` plus the runner-up token at the first step (`WW_TREE_PROBE`);
     /// the chain is identical to `markov`'s.
     pub(crate) fn markov_probe(&mut self, logits: &Dev, seed: u32, rows: usize) -> Result<(Dev, u32)> {
@@ -6321,6 +6491,139 @@ mod tests {
             let positive = half::bf16::from_f32(544. * (n + 1) as f32).to_f32();
             assert_eq!(*v, [positive, -positive, 0.]);
         }
+        Ok(())
+    }
+    /// `WW_SPEC_SAMPLING` kernels against the CPU reference
+    /// (`spec_sampling::reference`, the same Philox keys and formulas):
+    /// `ds4_spec_verify` row by row on random rows, its committed-token
+    /// histogram on a fixed (p, q) pair, and `ds4_markov_sample`'s rows and
+    /// draws on random Markov tables. Run with
+    /// `WW_TEST_DEVICE=1 cargo test --release spec_sampling_kernels -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "requires WW_TEST_DEVICE"]
+    fn spec_sampling_kernels_match_the_cpu_reference() -> Result<()> {
+        use crate::model::spec_sampling::reference;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        struct Buf(i32, *mut f32);
+        impl Drop for Buf {
+            fn drop(&mut self) {
+                unsafe { ds_free(self.0, self.1.cast()) };
+            }
+        }
+        let upload = |data: &[f32]| -> Result<Buf> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(dev, &mut p, data.len()) })?;
+            let b = Buf(dev, p);
+            checked(dev_upload_f32(dev, b.1, data.as_ptr(), data.len()))?;
+            Ok(b)
+        };
+        let read = |b: &Buf, len: usize| -> Result<Vec<f32>> {
+            let mut out = vec![0f32; len];
+            checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), b.1, len, 1) })?;
+            Ok(out)
+        };
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut uniform = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f32 / (1u64 << 53) as f32
+        };
+        // 1. Row by row on random rows (4 drafts + the bonus row).
+        let (vocab, drafts) = (4096usize, 4usize);
+        let (mut rows_checked, mut mismatches) = (0, 0);
+        for trial in 0..100u64 {
+            let p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * 12. - 6.).collect();
+            let q: Vec<f32> = (0..drafts * vocab).map(|_| uniform() * 12. - 6.).collect();
+            let (tp, tq) = ([1.0f32, 0.7, 1.3][trial as usize % 3], [1.0f32, 0.5][trial as usize % 2]);
+            let seed = trial.wrapping_mul(0x2545_f491_4f6c_dd1d);
+            let draft: Vec<u32> = (0..drafts)
+                .map(|k| reference::sample(&q[k * vocab..(k + 1) * vocab], tq, seed ^ 1, k as u32).unwrap())
+                .collect();
+            let (pd, qd) = (upload(&p)?, upload(&q)?);
+            let dd = upload(&draft.iter().map(|&t| t as f32).collect::<Vec<_>>())?;
+            let out = upload(&vec![0.; 2 * (drafts + 1)])?;
+            let e = unsafe {
+                ds4_spec_verify(dev, pd.1, qd.1, dd.1, drafts as i32, drafts as i32 + 1, vocab as i32, tp, tq, seed, out.1)
+            };
+            assert_eq!(e, 0);
+            let got = read(&out, 2 * (drafts + 1))?;
+            for k in 0..=drafts {
+                let d = (k < drafts).then(|| (&q[k * vocab..(k + 1) * vocab], tq, draft[k]));
+                let want = reference::verify_row(&p[k * vocab..(k + 1) * vocab], tp, d, seed, k as u32).unwrap();
+                rows_checked += 1;
+                if (got[2 * k] != 0., got[2 * k + 1] as u32) != want {
+                    mismatches += 1;
+                }
+            }
+        }
+        eprintln!("spec_verify vs reference: {mismatches}/{rows_checked} rows differ");
+        assert!(mismatches * 100 <= rows_checked, "device and reference disagree on {mismatches} rows");
+        // 2. The committed-token histogram on the device (one draft row).
+        let p: [f32; 8] = [1.2, 0.3, 0.9, -0.4, 0.1, 0.8, -1.0, 0.5];
+        let q: [f32; 8] = [2.0, 1.4, 0.2, -0.1, -1.5, -2.0, -3.0, 0.0];
+        let target = reference::probabilities(&p, 1.);
+        let mut padded = p.to_vec();
+        padded.extend_from_slice(&p); // the bonus row (unused)
+        let (pd, qd, out) = (upload(&padded)?, upload(&q)?, upload(&[0.; 4])?);
+        let mut counts = [0u64; 8];
+        let n = 20_000u64;
+        for trial in 0..n {
+            let seed = trial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+            let x = reference::sample(&q, 1., seed ^ 7, 0).unwrap();
+            let dd = upload(&[x as f32])?;
+            assert_eq!(unsafe { ds4_spec_verify(dev, pd.1, qd.1, dd.1, 1, 2, 8, 1., 1., seed, out.1) }, 0);
+            let got = read(&out, 2)?;
+            counts[if got[0] != 0. { x } else { got[1] as u32 } as usize] += 1;
+        }
+        let chi: f64 = counts
+            .iter()
+            .zip(&target)
+            .map(|(&c, &e)| (c as f64 - f64::from(e) * n as f64).powi(2) / (f64::from(e) * n as f64))
+            .sum();
+        eprintln!("device committed tokens vs p: chi2={chi:.2} (df 7, critical 29.88 at 1e-4)");
+        assert!(chi < 29.88);
+        // 3. The drafter's sampled chain: rows and draws.
+        let (cols, rows, anchor) = (517usize, 4usize, 9u32);
+        let bf = |x: f32| half::bf16::from_f32(x);
+        let emb: Vec<half::bf16> = (0..cols * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let head: Vec<half::bf16> = (0..cols * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let base: Vec<f32> = (0..rows * cols).map(|_| uniform() * 4. - 2.).collect();
+        let table = |data: &[half::bf16]| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_upload(dev, &mut p, data.as_ptr().cast(), ptr::null(), cols as i32, 256, 1) })?;
+            Ok(p)
+        };
+        let (e, h) = (table(&emb)?, table(&head)?);
+        let bd = upload(&base)?;
+        let qrows = upload(&vec![0.; rows * cols])?;
+        let scratch = upload(&vec![0.; cols.div_ceil(256) * 2])?;
+        let ids = upload(&vec![0.; rows])?;
+        let (tq, rng) = (0.8f32, 0x1234_5678_9abc_def0u64);
+        let rc = unsafe {
+            ds4_markov_sample(dev, e, h, bd.1, qrows.1, scratch.1, ids.1, anchor as i32, rows as i32, cols as i32, tq, rng)
+        };
+        assert_eq!(rc, 0);
+        let (got_q, got_ids) = (read(&qrows, rows * cols)?, read(&ids, rows)?);
+        let mut source = anchor as usize;
+        let mut draw_mismatch = 0;
+        for i in 0..rows {
+            for v in 0..cols {
+                let bias: f32 = (0..256).map(|j| emb[source * 256 + j].to_f32() * head[v * 256 + j].to_f32()).sum();
+                let want = base[i * cols + v] + bias;
+                assert!((got_q[i * cols + v] - want).abs() < 1e-3, "q row {i} id {v}: {} vs {want}", got_q[i * cols + v]);
+            }
+            let row = &got_q[i * cols..(i + 1) * cols];
+            if reference::sample(row, tq, rng, i as u32) != Some(got_ids[i] as u32) {
+                draw_mismatch += 1;
+            }
+            source = got_ids[i] as usize;
+        }
+        unsafe {
+            ds_free(dev, e);
+            ds_free(dev, h);
+        }
+        assert!(draw_mismatch == 0, "{draw_mismatch} chain draws differ from the reference");
         Ok(())
     }
     #[test]

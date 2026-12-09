@@ -503,3 +503,168 @@ extern "C" int ds4_markov(int device,const void *emb,const void *head,const floa
     }
     return 0;
 }
+
+// ---------------------------------------------------------------------------
+// WW_SPEC_SAMPLING (docs/notes/spec-sampling-2026-12-10.md): speculative
+// sampling for temperature > 0 (Leviathan et al. 2023, Chen et al. 2023).
+//
+// Drafting: `ds4_markov_sample` draws the chain from the drafter's own
+// distribution q_i = softmax((base_i + Markov(x_{i-1})) / tq) instead of
+// taking its argmax. Each position writes its full Markov-biased row to
+// `q_out` (the values `markov_parts` compares, nonfinite -> -inf) and draws
+// x_i by Gumbel-max over that row with `score_block<true>`'s formula (the
+// row index i and `seed` key the Philox noise). The next position's Markov
+// source is read on device: no host sync inside the chain.
+// `score_parts` for one row whose Gumbel key row is `row` (not blockIdx.y).
+__global__ void score_parts_row(const float *scores, Winner *parts, int cols, unsigned row,
+                                float temperature, unsigned long long seed) {
+    score_block<true>(scores,&parts[blockIdx.x],cols,0,row,temperature,seed);
+}
+__global__ void markov_row_prior(const __nv_bfloat16 *emb,const __nv_bfloat16 *head,
+        const float *base,int vocab,int seed,const float *prior,float *out) {
+    int source=prior ? int(*prior) : seed;
+    int lane=threadIdx.x%32, warp=threadIdx.x/32;
+    bool valid=source>=0 && source<vocab;
+    float x[8];
+    #pragma unroll
+    for(int j=0;j<8;++j) x[j]=valid ? __bfloat162float(emb[size_t(source)*256+lane+j*32]) : 0.f;
+    for(int t=0;t<8;++t) {
+        int id=blockIdx.x*64+t*8+warp;
+        if (id>=vocab) continue;
+        float sum=0;
+        #pragma unroll
+        for(int j=0;j<8;++j)
+            sum=fmaf(x[j],__bfloat162float(head[size_t(id)*256+lane+j*32]),sum);
+        for(int d=16;d;d/=2) sum+=__shfl_down_sync(0xffffffff,sum,d);
+        if (!lane) {
+            float v=sum+base[id];
+            // An invalid source poisons the row (NaN): the draw then yields
+            // id -1 and the host rejects the chain, as `markov_parts` does.
+            out[id]=valid ? (isfinite(v)?v:-INFINITY) : NAN;
+        }
+    }
+}
+extern "C" int ds4_markov_sample(int device,const void *emb,const void *head,const float *base,
+        float *q_out,float *scratch,float *ids,int seed,int rows,int vocab,
+        float temperature,unsigned long long rng) {
+    if (seed<0 || seed>=vocab || rows<=0 || !(temperature>0.f)) return int(cudaErrorInvalidValue);
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    int parts=(vocab+255)/256;
+    for(int i=0;i<rows;++i) {
+        float *row=q_out+size_t(i)*vocab;
+        markov_row_prior<<<(vocab+63)/64, 256, 0, ds_stream()>>>((const __nv_bfloat16*)emb,(const __nv_bfloat16*)head,
+            base+size_t(i)*vocab,vocab,seed,i ? ids+i-1 : nullptr,row);
+        e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+        score_parts_row<<<parts, 256, 0, ds_stream()>>>(row,(Winner*)scratch,vocab,unsigned(i),temperature,rng);
+        e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+        finish_parts<<<1, 256, 0, ds_stream()>>>((Winner*)scratch,parts,ids+i);
+        e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+    }
+    return 0;
+}
+
+// Verification: one block per verify row. Row i < rows_q carries the draft
+// token x_i = draft[i] drawn from q_i (`q`, row i: the drafter's
+// Markov-biased logits) and the target logits p_i (`p`, row i). With
+//   P = softmax(p_i / tp), Q = softmax(q_i / tq),
+// the row accepts x_i iff u_i * Q(x_i) < P(x_i) (u_i uniform), i.e. with
+// probability min(1, P(x_i) / Q(x_i)), and always draws the residual token
+// from norm(max(0, P - Q)) by Gumbel-max over log(P - Q) (only used when the
+// row rejects). The bonus row (i == rows_q) draws from P with exactly
+// `score_block<true>`'s formula and key (so it equals `ds4_sample` of that
+// row with the same seed). out[2i] = accepted (0/1), out[2i+1] = token
+// (-1 = nonfinite target logits, as the other selections). Philox counters:
+// (id, row, 0, 0) bonus noise (as `ds4_sample`), (id, row, 1, 0) residual
+// noise, (row, 0, 2, 0) the acceptance uniform.
+struct MaxSum { float m, s; };
+__device__ __forceinline__ MaxSum max_sum(MaxSum a, MaxSum b) {
+    if (a.m==-INFINITY) return b;
+    if (b.m==-INFINITY) return a;
+    float m=fmaxf(a.m,b.m);
+    return {m, a.s*expf(a.m-m)+b.s*expf(b.m-m)};
+}
+__device__ MaxSum block_max_sum(MaxSum v) {
+    __shared__ MaxSum warps[8];
+    __shared__ MaxSum total;
+    for(int d=16;d;d/=2) {
+        MaxSum n{__shfl_down_sync(0xffffffff,v.m,d),__shfl_down_sync(0xffffffff,v.s,d)};
+        v=max_sum(v,n);
+    }
+    if ((threadIdx.x&31)==0) warps[threadIdx.x/32]=v;
+    __syncthreads();
+    if (threadIdx.x==0) {
+        MaxSum t=warps[0];
+        for (int i=1;i<8;++i) t=max_sum(t,warps[i]);
+        total=t;
+    }
+    __syncthreads();
+    return total;
+}
+__device__ __forceinline__ float philox_uniform(uint4 counter, unsigned long long seed) {
+    uint4 bits=curand_Philox4x32_10(counter,make_uint2(unsigned(seed),unsigned(seed>>32)));
+    return (float(bits.x>>9)+0.5f)*0x1p-23f;
+}
+__global__ void spec_verify_rows(const float *p, const float *q, const float *draft, int rows_q, int vocab,
+                                 float tp, float tq, unsigned long long seed, float *out) {
+    const int row=blockIdx.x;
+    const float *pr=p+size_t(row)*vocab;
+    const float *qr=row<rows_q ? q+size_t(row)*vocab : nullptr;
+    __shared__ Winner pick;
+    MaxSum a{-INFINITY,0.f}, b{-INFINITY,0.f};
+    for (int v=threadIdx.x; v<vocab; v+=blockDim.x) {
+        float s=pr[v];
+        if (isfinite(s)) a=max_sum(a,{s/tp,1.f});
+        if (qr) { float t=qr[v]; if (isfinite(t)) b=max_sum(b,{t/tq,1.f}); }
+    }
+    a=block_max_sum(a);
+    if (qr) b=block_max_sum(b);
+    Winner w{-INFINITY,INT_MAX};
+    for (int v=threadIdx.x; v<vocab; v+=blockDim.x) {
+        float s=pr[v];
+        if (isnan(s) || s==INFINITY) { w=best(w,{0.f,-1}); continue; }
+        if (qr) {
+            float P=s==-INFINITY ? 0.f : expf(s/tp-a.m)/a.s;
+            float t=qr[v];
+            float Q=isfinite(t) ? expf(t/tq-b.m)/b.s : 0.f;
+            float r=P-Q;
+            if (r>0.f) {
+                float u=philox_uniform(make_uint4(v,row,1,0),seed);
+                w=best(w,{logf(r)-logf(-logf(u)),v});
+            }
+        } else {
+            float u=philox_uniform(make_uint4(v,row,0,0),seed);
+            float noise=logf(-logf(u));
+            float g=tp>=1.f ? s/tp-noise : s-tp*noise;
+            w=best(w,{g,isfinite(g)?v:-1});
+        }
+    }
+    block_best(w,&pick,nullptr);
+    __syncthreads();
+    if (threadIdx.x==0) {
+        int token=pick.id;
+        float accepted=0.f;
+        if (qr) {
+            int x=int(draft[row]);
+            if (x<0 || x>=vocab || a.m==-INFINITY || b.m==-INFINITY) token=-1;
+            else {
+                float px=isfinite(pr[x]) ? expf(pr[x]/tp-a.m)/a.s : 0.f;
+                float qx=isfinite(qr[x]) ? expf(qr[x]/tq-b.m)/b.s : 0.f;
+                float u=philox_uniform(make_uint4(row,0,2,0),seed);
+                accepted=u*qx<px ? 1.f : 0.f;
+                // P <= Q everywhere (numerically): rejection has probability
+                // ~0; keep the draft token rather than an empty residual.
+                if (token==INT_MAX) token=x;
+            }
+        } else if (token==INT_MAX) token=-1;
+        out[2*row]=accepted;
+        out[2*row+1]=float(token);
+    }
+}
+extern "C" int ds4_spec_verify(int device,const float *p,const float *q,const float *draft,int rows_q,
+                               int rows,int vocab,float tp,float tq,unsigned long long seed,float *out) {
+    if (rows<=0 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24))
+        return int(cudaErrorInvalidValue);
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    spec_verify_rows<<<rows,256,0,ds_stream()>>>(p,q,draft,rows_q,vocab,tp,tq,seed,out);
+    return int(cudaGetLastError());
+}

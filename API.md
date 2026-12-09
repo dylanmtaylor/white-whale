@@ -195,6 +195,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `model` | honoured | required | Served id or alias, else 404 |
 | `stream` | honoured | `false` | Must be a boolean |
 | `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
+| `seed` | honoured | none | Non-negative integer: seeds the request's sampling stream (temperature > 0), see [Sampling](#sampling) |
 | `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
@@ -273,6 +274,10 @@ Input items:
 
 - Thinking retention in history: previous reasoning is rendered only after the last user message, unless the request has tools or sets `chat_template_kwargs.drop_thinking: false`; then all of it is kept.
 - Output: Anthropic `thinking` blocks (empty `signature`), OpenAI `reasoning_content`, Responses `reasoning` items with `content[].type = "reasoning_text"`, empty `summary`, no `encrypted_content`.
+
+### Sampling
+
+`temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target. By default a draft token x is accepted when the target's own draw equals it (probability p(x)). With `WW_SPEC_SAMPLING=1` (runtime-switchable, default off) the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023): tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose). Greedy requests are byte-identical with the flag on; sampled outputs differ from the flag-off path (both are valid samples). `seed` makes a sampled request reproducible given the same logits (without it the stream is seeded from entropy). Counters: `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`) and a `spec_sampling` suffix on the request's `speculative source=learned` log line. Design and measurements: `docs/notes/spec-sampling-2026-12-10.md`.
 
 ## Tools
 
@@ -525,7 +530,7 @@ Going direct skips the `~/llm` LiteLLM proxy (`lite-llm/litellm_config.yaml`, `l
 | `tool_choice` `required` / `any` / named tool | 400 |
 | `n` > 1 | 400 |
 | `logprobs`, `top_logprobs` | Ignored |
-| `top_p`, `top_k`, `presence_penalty`, `frequency_penalty`, `seed` | Ignored |
+| `top_p`, `top_k`, `presence_penalty`, `frequency_penalty` | Ignored |
 | FIM / `/completions`, `suffix` | No route (404) |
 | Assistant prefill / prefix completion | 400 |
 | `previous_response_id`, `item_reference`, background responses | 400 (no storage); `background` ignored |
