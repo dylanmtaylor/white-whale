@@ -30,6 +30,8 @@ pub(crate) mod spec_width;
 mod round_trace;
 #[path = "spec_probe.rs"]
 pub(crate) mod spec_probe;
+#[path = "gate_levers.rs"]
+pub(crate) mod gate_levers;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -385,6 +387,8 @@ struct DraftStats {
     learned_solo: Counts,
     /// `WW_SPEC_PROBE=1`: this request's solo steps by class.
     probe: spec_probe::Counts,
+    /// `WW_GATE_MIN_CHAIN` / `WW_DRAFT_SKIP`: skip state and counts.
+    levers: gate_levers::SessionLevers,
 }
 
 #[derive(Default)]
@@ -439,6 +443,9 @@ impl Drop for DraftStats {
                 let mut line = Self::line(name, count, solo);
                 if probe && name == "learned" {
                     line.push_str(&self.probe.suffix());
+                }
+                if name == "learned" {
+                    line.push_str(&self.levers.counts.suffix());
                 }
                 eprintln!("{line}");
             }
@@ -770,6 +777,11 @@ impl Model {
         if let Some(policy) = draft::confidence::policy::configured()? {
             eprintln!("{}", policy.boot_line());
         }
+        // `WW_GATE_MIN_CHAIN` / `WW_DRAFT_SKIP*`: a bad value fails the boot.
+        gate_levers::validate_env()?;
+        if let Some(line) = gate_levers::boot_line() {
+            eprintln!("{line}");
+        }
         // `WW_PROMPT_ORDER` / `WW_HEAD_PARALLEL_MIXED`: parsed once here (a
         // bad value fails the boot); unset prints and reports nothing.
         let order = prompt_order::configured()?;
@@ -943,6 +955,7 @@ impl Model {
         batch::reset_target_batch_stats();
         step_timing::reset();
         spec_probe::reset();
+        gate_levers::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
         let freed = if crate::env::var("WW_WARMUP_TRIM").as_deref() != Ok("0") {
@@ -1566,16 +1579,27 @@ impl Model {
             } else {
                 let remaining = session.limit - session.emitted - 1;
                 let width = step_k.min(remaining);
-                let learned =
+                let ready =
                     width > 0 && session.draft.as_ref().is_some_and(|d| d.ready(session.pos));
                 let forced = std::mem::take(&mut session.warm_proposal);
+                // Lookup sees the drafter's readiness, not the skip decision
+                // (its proposals are the same with `WW_DRAFT_SKIP` on or off).
                 let tokens = if forced.is_empty() {
                     session
                         .lookup
-                        .propose(&session.ids, remaining, learned, single_client)
+                        .propose(&session.ids, remaining, ready, single_client)
                 } else {
                     forced.into_iter().take(remaining).collect()
                 };
+                // `WW_DRAFT_SKIP` (lever B): only a step that would run the
+                // learned drafter is decided; a skip makes it target-only.
+                let decision = if ready && tokens.is_empty() {
+                    session.stats.levers.skip.decide(gate_levers::skip_config(), single_client)
+                } else {
+                    gate_levers::Decision::Draft
+                };
+                session.stats.levers.decided(decision, single_client);
+                let learned = ready && decision != gate_levers::Decision::Skip;
                 let source = if !tokens.is_empty() {
                     ProposalSource::Lookup
                 } else if learned {
@@ -1645,6 +1669,8 @@ impl Model {
         self.rt.set_decode_arena_two_homes(two_homes);
         self.rt.set_decode_arena_scope(concurrent_sessions > 0);
         let draft_started = std::time::Instant::now();
+        // `WW_GATE_MIN_CHAIN`: no forced mark survives from an earlier step.
+        gate_levers::take_forced();
         let drafter = self.rt.set_arena_class(crate::runtime::decode_arena_v2::Class::Drafter);
         let (drafts, grouped_draft) =
             self.learned_proposals(&mut inputs, concurrent_sessions, adaptive_cost);
@@ -2323,6 +2349,16 @@ impl Model {
         if plan.rows > 1 {
             session.cache.finish_verify(committed)?;
         }
+        // Levers A and B: the forced-chain mark of a solo learned round, and
+        // the round's outcome for the skip state.
+        let forced = if plan.source == ProposalSource::Learned { gate_levers::take_forced() } else { 0 };
+        let decision = session.stats.levers.decision;
+        let outcome = match plan.source {
+            ProposalSource::Learned => gate_levers::Outcome::Learned { accepted, solo: session.stats.levers.solo },
+            ProposalSource::Lookup => gate_levers::Outcome::Lookup { accepted },
+            ProposalSource::Target => gate_levers::Outcome::Target,
+        };
+        session.stats.levers.verified(outcome, forced, proposed.len());
         session.stats.record(plan.source, proposed.len(), accepted);
         if plan.solo_width {
             session.stats.record_solo(plan.source, proposed.len(), accepted);
@@ -2347,17 +2383,19 @@ impl Model {
                 prompt: session.prompt_len,
                 committed: &committed,
             };
-            eprintln!(
-                "{}",
-                round_trace::line(
-                    proposed.len(),
-                    accepted,
-                    confidence.as_deref(),
-                    info,
-                    &round,
-                    draft::confidence::policy::trace_name(),
-                )
+            let mut text = round_trace::line(
+                proposed.len(),
+                accepted,
+                confidence.as_deref(),
+                info,
+                &round,
+                draft::confidence::policy::trace_name(),
             );
+            text.push_str(&gate_levers::trace_suffix(forced, decision));
+            if let Some(rank) = session.probe_step.as_ref().and_then(gate_levers::probe_rank) {
+                text.push_str(&format!(" probe_rank={rank}"));
+            }
+            eprintln!("{text}");
             session.trace_rounds += 1;
         }
         if let Some(draft) = session.draft.as_mut() {

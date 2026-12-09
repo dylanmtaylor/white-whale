@@ -35,6 +35,9 @@ pub(super) struct Gate {
     trace: bool,
     batch_budget_per_request: Option<usize>,
     adaptive_budget: bool,
+    /// `WW_GATE_MIN_CHAIN` for this step: nonzero only on a solo step with
+    /// one draft request (src/gate_levers.rs, lever A).
+    min_chain: usize,
 }
 impl Gate {
     pub(super) fn configured(
@@ -128,6 +131,7 @@ impl Gate {
                     None
                 },
                 adaptive_budget,
+                min_chain: step_min_chain(concurrent_sessions, draft_batch_size, crate::model::gate_levers::min_chain),
             }),
         )
     }
@@ -197,10 +201,31 @@ impl Gate {
     /// further read-back).
     fn select(&self, logits: &[f32]) -> Result<(usize, Vec<f32>)> {
         let (keep, scores) = select(logits, self.threshold)?;
-        Ok(match self.side {
-            None => (keep, scores),
-            Some(side) => (policy_keep(side, &scores), scores),
-        })
+        let keep = match self.side {
+            None => keep,
+            Some(side) => policy_keep(side, &scores),
+        };
+        Ok((self.lever_keep(keep, scores.len()), scores))
+    }
+
+    /// Lever A hook (src/gate_levers.rs `gated_action`): a solo round the
+    /// gate emptied verifies the chain's first `WW_GATE_MIN_CHAIN` tokens
+    /// unless the tree lever owns it. Every other round keeps `keep`.
+    fn lever_keep(&self, keep: usize, width: usize) -> usize {
+        use crate::model::gate_levers::{gated_action, mark_forced, tree_fires, GatedAction};
+        // `min_chain` is nonzero only on single-request steps (`step_min_chain`),
+        // where neither budget allocator is active (both need a batch > 1).
+        if self.min_chain == 0 {
+            return keep;
+        }
+        match gated_action(keep, width, true, tree_fires(), self.min_chain) {
+            GatedAction::MinChain(n) => {
+                mark_forced(n);
+                n
+            }
+            GatedAction::Keep(k) => k,
+            GatedAction::Tree => keep,
+        }
     }
 
     #[cfg(test)]
@@ -212,7 +237,14 @@ impl Gate {
             trace,
             batch_budget_per_request: None,
             adaptive_budget,
+            min_chain: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_min_chain(mut self, n: usize) -> Self {
+        self.min_chain = n;
+        self
     }
 
     pub(super) fn batch_budget_per_request(&self) -> Option<usize> {
@@ -427,6 +459,18 @@ fn threshold_for_batch(threshold: f32, delta: f32, concurrent_sessions: usize) -
     }
 }
 
+/// `WW_GATE_MIN_CHAIN` for a step: only a solo step with one draft request
+/// (`n` is read only then). The batch allocators (`WW_ADAPTIVE_DRAFT_BUDGET`,
+/// `WW_BATCH_DRAFT_BUDGET_PER_REQUEST`) need `draft_batch_size > 1`, so a
+/// forced chain never meets them.
+fn step_min_chain(concurrent_sessions: usize, draft_batch_size: usize, n: impl FnOnce() -> usize) -> usize {
+    if concurrent_sessions <= 1 && draft_batch_size == 1 {
+        n()
+    } else {
+        0
+    }
+}
+
 fn batch_budget_active(per_request: Option<usize>, draft_batch_size: usize) -> bool {
     per_request.is_some() && draft_batch_size > 1
 }
@@ -544,6 +588,47 @@ pub(super) fn allocate_cost_aware(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lever A (`WW_GATE_MIN_CHAIN`): a round the gate empties keeps the
+    /// chain's first N ids (and marks the round forced); a round the gate
+    /// kept anything from is untouched, as is every round without the lever.
+    #[test]
+    fn min_chain_floors_only_gate_emptied_rounds() -> Result<()> {
+        use crate::model::gate_levers::take_forced;
+        let ids = [7., 8., 9., 10.];
+        let low = [-4., -4., 3., 3.]; // first score 0.018 < 0.5: the gate keeps 0
+        let high = [3., -4., 3., 3.]; // keeps 1
+        let plain = Gate::for_test(0.5, false, false);
+        assert_eq!(plain.finish_host(&ids, &low)?.0, Vec::<u32>::new());
+        assert_eq!(take_forced(), 0);
+        for n in 1..=2 {
+            let gate = Gate::for_test(0.5, false, false).with_min_chain(n);
+            assert_eq!(gate.finish_host(&ids, &low)?.0, [7, 8][..n].to_vec());
+            assert_eq!(take_forced(), n);
+            assert_eq!(gate.finish_host(&ids, &high)?.0, vec![7]);
+            assert_eq!(take_forced(), 0);
+            // Width 1 caps the chain.
+            assert_eq!(gate.finish_host(&ids[..1], &low[..1])?.0, vec![7]);
+            assert_eq!(take_forced(), 1);
+        }
+        Ok(())
+    }
+
+    /// The min chain and the batch allocators are disjoint: the chain only on
+    /// single-request solo steps, the allocators only on batches > 1.
+    #[test]
+    fn min_chain_never_meets_a_batch_allocator() {
+        for sessions in 0..8 {
+            for batch in 1..8 {
+                let n = step_min_chain(sessions, batch, || 2);
+                assert_eq!(n, if sessions <= 1 && batch == 1 { 2 } else { 0 }, "{sessions} {batch}");
+                if n > 0 {
+                    assert!(!batch_budget_active(Some(4), batch));
+                    assert_eq!(batch, 1, "the adaptive budget needs draft_batch_size > 1");
+                }
+            }
+        }
+    }
 
     #[test]
     fn learned_gate_keeps_contiguous_verified_candidates() -> Result<()> {
@@ -793,6 +878,7 @@ mod tests {
             trace: true,
             batch_budget_per_request: None,
             adaptive_budget: false,
+            min_chain: 0,
         }
         .evaluate(&mut rt, &h, &mix, 21, &ids)?;
         assert_eq!(tokens, [1234, 981, 17]);

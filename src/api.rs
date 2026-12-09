@@ -901,6 +901,14 @@ struct Metrics {
     /// present while it is on).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_probe: Option<crate::model::spec_probe::Counts>,
+    /// `WW_GATE_MIN_CHAIN` counters (`steps`, `verified`, `accepted`;
+    /// present while it is on or has counted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gate_min_chain: Option<crate::model::gate_levers::MinChainCounts>,
+    /// `WW_DRAFT_SKIP` counters (`steps_skipped`, `probe_steps`,
+    /// `recoveries`; present while it is on or has counted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_skip: Option<crate::model::gate_levers::SkipCounts>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -936,6 +944,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     (sample.fast_attn_v2_launches, sample.fast_attn_v3_launches) = fast_attn_launches();
     sample.step_timing = crate::model::step_timing::stats();
     sample.spec_probe = crate::model::spec_probe::stats();
+    (sample.gate_min_chain, sample.draft_skip) = crate::model::gate_levers::stats();
     Json(sample)
 }
 

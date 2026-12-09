@@ -970,6 +970,33 @@ source = "native/moe.cu"
 doc = "Drafter expert passes fold the descriptor write into the input rotation and fuse split-K epilogues into the projection kernels."
 note = "Native read requires the exact string \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_DRAFT_EXPERT_GROUP\"); return v && v[0] == '1' && !v[1]; }();@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). Not in production; docs/engine.md records it as measured and rejected."
 
+[flags.WW_DRAFT_SKIP]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/gate_levers.rs"
+doc = "Lever B: after WW_DRAFT_SKIP_AFTER consecutive solo learned rounds that accepted nothing, a session's solo steps run without the learned drafter (target-only); every WW_DRAFT_SKIP_PROBE_EVERY-th such step runs the drafter as a probe. A probe or any learned round that accepts a draft, or a lookup round that accepts one, ends the skip. Skipped steps still observe the verified rows, so the drafter state is unchanged. /metrics draft_skip {steps_skipped, probe_steps, recoveries}, a draft_skip_* suffix on the speculative line, draft_skip=skip|probe on WW_CONFIDENCE_TRACE lines."
+note = "Greedy outputs unchanged (no drafts on a skipped step; the target's argmax commits). Multi-session steps always draft. Lookup proposals are unaffected (they see the drafter's readiness, not the skip). Runtime-switchable via /admin/flags; switching it off forgets every session's skip state. benchmarks/harness/plans/gate-levers-bracket.md."
+
+[flags.WW_DRAFT_SKIP_AFTER]
+group = "draft"
+kind = "int"
+default = "4"
+status = "experimental"
+source = "src/gate_levers.rs"
+doc = "WW_DRAFT_SKIP: consecutive solo learned rounds with nothing accepted before the drafter is skipped."
+note = "1..=64; anything else is a boot error. Inert without WW_DRAFT_SKIP=1. Runtime-switchable via /admin/flags (applies at the next decision)."
+
+[flags.WW_DRAFT_SKIP_PROBE_EVERY]
+group = "draft"
+kind = "int"
+default = "8"
+status = "experimental"
+source = "src/gate_levers.rs"
+doc = "WW_DRAFT_SKIP: while skipping, every this many skip-eligible solo steps runs the learned drafter as a recovery probe (1 = every step probes, i.e. no skip)."
+note = "1..=64; anything else is a boot error. Inert without WW_DRAFT_SKIP=1. Runtime-switchable via /admin/flags."
+
 [flags.WW_DROP_UNSUPPORTED_TOOLS]
 group = "server"
 kind = "bool"
@@ -1305,6 +1332,16 @@ status = "active"
 source = "src/residual.rs"
 doc = "One kernel expands a branch output into the residual streams and prepares the next branch's input (one pass over h)."
 note = "See src/residual.rs@@/// `WW_FUSE_RESIDUAL=1`: one kernel expands a branch output into the streams@@. Production profile sets 1."
+
+[flags.WW_GATE_MIN_CHAIN]
+group = "draft"
+kind = "enum"
+values = "0, 1, 2"
+default = "unset (0, off)"
+status = "experimental"
+source = "src/gate_levers.rs"
+doc = "Lever A: on a solo step (one verifying session) whose confidence gate kept 0 drafts, verify the first N tokens of the drafter's chain anyway instead of committing only the target token. /metrics gate_min_chain {steps, verified, accepted}, a min_chain_* suffix on the speculative line, min_chain=N on WW_CONFIDENCE_TRACE lines (whose kept is then N)."
+note = "Greedy outputs unchanged (the chain only adds verified rows). Multi-session steps and rounds the gate kept anything from are untouched; a round the low-confidence tree owns is never forced (src/gate_levers.rs@@pub(crate) fn gated_action(keep: usize, width: usize, solo: bool, tree_fires: bool, min_chain: usize) -> GatedAction {@@). WW_CONFIDENCE_POLICY is boot-only, so this is a separate switchable flag rather than a policy component. Runtime-switchable via /admin/flags. WW_SPEC_PROBE classifies forced rounds as drafted."
 
 [flags.WW_GPU_COMPRESS]
 group = "attention"

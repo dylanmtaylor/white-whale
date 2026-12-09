@@ -484,6 +484,12 @@ pub(crate) static SPLIT_ARGMAX: Override = Override::new();
 pub(crate) static CONFIDENCE_THRESHOLD: Override = Override::new();
 pub(crate) static CONFIDENCE_BATCH_DELTA: Override = Override::new();
 pub(crate) static STEP_TIMING: Override = Override::new();
+/// `WW_GATE_MIN_CHAIN` (src/gate_levers.rs): 0, 1 or 2.
+pub(crate) static GATE_MIN_CHAIN: Override = Override::new();
+/// `WW_DRAFT_SKIP*` (src/gate_levers.rs): the switch, k and m.
+pub(crate) static DRAFT_SKIP: Override = Override::new();
+pub(crate) static DRAFT_SKIP_AFTER: Override = Override::new();
+pub(crate) static DRAFT_SKIP_PROBE_EVERY: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -573,7 +579,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 26] = [
+pub(crate) static FLAGS: [Flag; 30] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -637,6 +643,21 @@ pub(crate) static FLAGS: [Flag; 26] = [
     Flag { name: "WW_CONFIDENCE_BATCH_DELTA", accepts: "a number in [0, 1]", valid: unit,
            encode: |v| u64::from(crate::draft::confidence::parse_unit("WW_CONFIDENCE_BATCH_DELTA", v, 0.1).unwrap_or(0.1).to_bits()),
            target: Target::Cell(&CONFIDENCE_BATCH_DELTA), idle_only: false },
+    // Speculation levers (src/gate_levers.rs): per-step host decisions; a
+    // session's skip state is plain counters, valid under any value.
+    Flag { name: "WW_GATE_MIN_CHAIN", accepts: "0, 1 or 2", valid: crate::model::gate_levers::valid_min_chain,
+           encode: |v| crate::model::gate_levers::parse_min_chain(v).unwrap_or(0) as u64,
+           target: Target::Cell(&GATE_MIN_CHAIN), idle_only: false },
+    Flag { name: "WW_DRAFT_SKIP", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&DRAFT_SKIP), idle_only: false },
+    Flag { name: "WW_DRAFT_SKIP_AFTER", accepts: "1..=64", valid: crate::model::gate_levers::valid_count,
+           encode: |v| u64::from(crate::model::gate_levers::parse_count("WW_DRAFT_SKIP_AFTER", v,
+               crate::model::gate_levers::DEFAULT_SKIP_AFTER).unwrap_or(crate::model::gate_levers::DEFAULT_SKIP_AFTER)),
+           target: Target::Cell(&DRAFT_SKIP_AFTER), idle_only: false },
+    Flag { name: "WW_DRAFT_SKIP_PROBE_EVERY", accepts: "1..=64", valid: crate::model::gate_levers::valid_count,
+           encode: |v| u64::from(crate::model::gate_levers::parse_count("WW_DRAFT_SKIP_PROBE_EVERY", v,
+               crate::model::gate_levers::DEFAULT_PROBE_EVERY).unwrap_or(crate::model::gate_levers::DEFAULT_PROBE_EVERY)),
+           target: Target::Cell(&DRAFT_SKIP_PROBE_EVERY), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },
