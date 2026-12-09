@@ -30,6 +30,8 @@ pub(crate) mod spec_width;
 mod round_trace;
 #[path = "spec_probe.rs"]
 pub(crate) mod spec_probe;
+#[path = "spec_tree.rs"]
+pub(crate) mod spec_tree;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -385,6 +387,8 @@ struct DraftStats {
     learned_solo: Counts,
     /// `WW_SPEC_PROBE=1`: this request's solo steps by class.
     probe: spec_probe::Counts,
+    /// `WW_TREE_LOWCONF=1`: this request's tree rounds.
+    tree: spec_tree::Counts,
 }
 
 #[derive(Default)]
@@ -439,6 +443,10 @@ impl Drop for DraftStats {
                 let mut line = Self::line(name, count, solo);
                 if probe && name == "learned" {
                     line.push_str(&self.probe.suffix());
+                }
+                // Only once a tree was attempted: the line is unchanged otherwise.
+                if name == "learned" && !self.tree.is_empty() {
+                    line.push_str(&self.tree.suffix());
                 }
                 eprintln!("{line}");
             }
@@ -614,6 +622,8 @@ struct Proposal {
     learned_width: usize,
     /// The step drafted at `WW_SPEC_K_SOLO` (one verifying session).
     solo_width: bool,
+    /// `WW_TREE_LOWCONF`: `tokens` are this tree's rows 1.. (not a chain).
+    tree: Option<spec_tree::Layout>,
 }
 
 fn rotation_payload(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
@@ -635,6 +645,8 @@ struct DecodePlan {
     source: ProposalSource,
     rows: usize,
     solo_width: bool,
+    /// `WW_TREE_LOWCONF`: the round verifies this tree (`finish_tree`).
+    tree: Option<spec_tree::Layout>,
     /// `WW_CONFIDENCE_TRACE=1` only: the step this round verifies in.
     trace: Option<round_trace::StepInfo>,
 }
@@ -942,6 +954,7 @@ impl Model {
         batch::reset_target_batch_stats();
         step_timing::reset();
         spec_probe::reset();
+        spec_tree::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
         let freed = if crate::env::var("WW_WARMUP_TRIM").as_deref() != Ok("0") {
@@ -1590,6 +1603,7 @@ impl Model {
                         tokens,
                         learned_width: width,
                         solo_width,
+                        tree: None,
                     },
                 ));
             }
@@ -1666,6 +1680,28 @@ impl Model {
             match proposed {
                 Ok(tokens) => decoding[slot].2.tokens = tokens,
                 Err(e) => results[decoding[slot].0] = Some(Err(e)),
+            }
+            // `WW_TREE_LOWCONF`: a solo learned round the confidence gate
+            // emptied verifies the drafter's tree instead of the anchor alone.
+            // The drafter's tree is taken every round, so none outlives its step.
+            let (index, session, plan) = &mut decoding[slot];
+            let tree = session.draft.as_mut().and_then(|d| d.tree.take());
+            if results[*index].is_none() && concurrent_sessions == 1 && plan.tokens.is_empty() {
+                let mut delta = spec_tree::Counts::default();
+                match tree {
+                    Some(spec_tree::Draft::Fire { layout, cost_ns }) if session.cache.tree_ready() => {
+                        delta.draft_ms = cost_ns as f64 / 1e6;
+                        plan.tokens = layout.tokens();
+                        plan.tree = Some(layout);
+                    }
+                    Some(spec_tree::Draft::Fire { .. }) => delta.skip(spec_tree::Skip::Other),
+                    Some(spec_tree::Draft::Skip(why)) => delta.skip(why),
+                    None => {}
+                }
+                if !delta.is_empty() {
+                    session.stats.tree.merge(&delta);
+                    spec_tree::record(&delta);
+                }
             }
         }
         let mut work = Vec::new();
@@ -2136,14 +2172,23 @@ impl Model {
             );
         }
         let rows = proposal.tokens.len() + 1;
-        if rows > 1 {
-            session.cache.begin_verify(session.pos, rows)?;
+        match &proposal.tree {
+            Some(tree) => {
+                ensure!(
+                    proposal.source == ProposalSource::Learned && tree.rows() == rows,
+                    "invalid tree proposal"
+                );
+                session.cache.begin_verify_tree(session.pos, tree.clone())?;
+            }
+            None if rows > 1 => session.cache.begin_verify(session.pos, rows)?,
+            None => {}
         }
         session.ids.extend_from_slice(&proposal.tokens);
         Ok(DecodePlan {
             source: proposal.source,
             rows,
             solo_width: proposal.solo_width,
+            tree: proposal.tree,
             trace: None,
         })
     }
@@ -2296,6 +2341,9 @@ impl Model {
                 session.home, self.rt.device, session.pos, plan.rows
             );
         }
+        if let Some(tree) = &plan.tree {
+            return self.finish_tree(session, plan, tree, target);
+        }
         let pos = session.pos;
         let scores = session.scores(&mut self.rt, &target, plan.rows)?;
         let proposed = &session.ids[pos + 1..];
@@ -2372,6 +2420,93 @@ impl Model {
         session.pos += committed;
         session.ids.truncate(session.pos);
         Ok(session.emit(tokens, next))
+    }
+
+    /// `finish_decode` for a `WW_TREE_LOWCONF` round: the acceptance walk
+    /// (`spec_tree::walk`: the target's root token, then the branch it
+    /// names, checked as a chain), the commit (`finish_verify_tree`: the
+    /// branch's rows move to the committed positions, every other tentative
+    /// row is discarded), the drafter's observation of the committed rows
+    /// only, and the tokens. Counted as a learned round with no proposal (as
+    /// the gated round it replaces) plus the `spec_tree` counters.
+    fn finish_tree(
+        &mut self,
+        session: &mut Session,
+        plan: &DecodePlan,
+        tree: &spec_tree::Layout,
+        target: Target,
+    ) -> Result<Step> {
+        let pos = session.pos;
+        ensure!(session.ids.len() == pos + plan.rows, "tree rows missing from the history");
+        let scores = session.scores(&mut self.rt, &target, plan.rows)?;
+        let walk = spec_tree::walk(tree, |row| scores.sample(row))?;
+        if spec_probe::enabled() {
+            // Classified against the root token: the one a gated step commits.
+            let candidates = session.draft.as_mut().and_then(|d| d.spec_probe.take());
+            session.probe_step = Some(spec_probe::classify(true, 0, 0, walk.root, candidates.as_ref()));
+        }
+        if let Some(draft) = session.draft.as_mut() {
+            draft.runner_up = None;
+        }
+        let committed = walk.accepted + 1;
+        session.cache.finish_verify_tree(&mut self.rt, committed, walk.branch)?;
+        session.stats.record(ProposalSource::Learned, 0, 0);
+        if plan.solo_width {
+            session.stats.record_solo(ProposalSource::Learned, 0, 0);
+        }
+        let mut delta = spec_tree::Counts::default();
+        delta.add(&walk, tree);
+        session.stats.tree.merge(&delta);
+        spec_tree::record(&delta);
+        let tokens: Vec<u32> = walk.branch.map_or(Vec::new(), |k| tree.branch(k)[..walk.accepted].to_vec());
+        let confidence = session.draft.as_mut().and_then(DraftState::take_confidence);
+        if let Some(info) = &plan.trace {
+            let mut committed_tokens = tokens.clone();
+            committed_tokens.push(walk.next);
+            let round = round_trace::Round {
+                session: session.trace_id,
+                round: session.trace_rounds,
+                source: "learned",
+                pos,
+                prompt: session.prompt_len,
+                committed: &committed_tokens,
+            };
+            eprintln!(
+                "{} tree_width={} tree_depth={} tree_branch={} tree_accepted={}",
+                round_trace::line(0, 0, confidence.as_deref(), info, &round, draft::confidence::policy::trace_name()),
+                tree.width(),
+                tree.depth(),
+                walk.branch.map_or(-1, |k| k as i64),
+                walk.accepted,
+            );
+            session.trace_rounds += 1;
+        }
+        if let Some(draft) = session.draft.as_mut() {
+            let features = target
+                .features
+                .as_ref()
+                .context("missing DSpark verification features")?;
+            let rows = walk.committed_rows(tree);
+            self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Drafter, |rt| {
+                // The committed rows, in position order (the anchor and the
+                // chosen branch's accepted nodes; contiguous for branch 0).
+                if rows.iter().enumerate().all(|(i, &r)| r == i) {
+                    return draft.observe(rt, features, pos, committed);
+                }
+                let cols = features.len() / plan.rows;
+                let mut compact = rt.buffer(rows.len() * cols)?;
+                let anchor = rt.slice(features, 0, cols)?;
+                rt.copy_into(&mut compact, 0, &anchor)?;
+                let nodes = rt.slice(features, rows[1] * cols, (rows.len() - 1) * cols)?;
+                rt.copy_into(&mut compact, cols, &nodes)?;
+                draft.observe(rt, &compact, pos, committed)
+            })?;
+        }
+        session.ids.truncate(pos + 1);
+        session.ids.extend_from_slice(&tokens);
+        session.pos += committed;
+        session.ids.truncate(session.pos);
+        Ok(session.emit(tokens, walk.next))
     }
 }
 
@@ -2996,6 +3131,85 @@ mod tests {
         Ok(())
     }
 
+    /// `WW_TREE_LOWCONF` end to end on the checkpoint: one long greedy
+    /// reasoning request (decode positions past the tree minimum of ~1,060)
+    /// generated five times on one model, control / tree 2x1 / 2x2 / 3x1 /
+    /// control, flipping the runtime cells between requests as the warm
+    /// bracket does. Every arm must commit the same tokens, and every tree arm
+    /// must actually fire. Needs the production decode path exported (grouped
+    /// attention, GPU index and compression, device pairs, the confidence
+    /// policy): tools/test_gpu.sh lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, tree section)"]
+    fn cuda_tree_lowconf_commits_the_greedy_tokens() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let mut text = String::new();
+        for i in 0..160 {
+            text.push_str(&format!(
+                "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                ["red", "blue", "green", "grey"][i % 4],
+                i % 9 + 1,
+                6 + i % 14,
+                (i * 7) % 60,
+                i % 5 + 2
+            ));
+        }
+        let req = serde_json::json!({
+            "messages": [{"role": "user", "content": format!(
+                "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+            )}],
+            "reasoning_effort": "high"
+        });
+        let (chat, _, _) = crate::chat::render(&req)?;
+        let ids = chat.encode(&tok, &plain, None)?;
+        ensure!(ids.len() > 1200, "prompt too short for trees: {} tokens", ids.len());
+        let mut model = Model::open(&pack, &tok, [0, 1], 8192, 512)?;
+        ensure!(
+            crate::attention::tree_decode_eligible(&model.rt, 2049, 2, 1).is_ok(),
+            "the tree needs the production decode path: export the flags listed in tools/test_gpu.sh (tree section)"
+        );
+        let arms: [Option<(u64, u64)>; 5] = [None, Some((2, 1)), Some((2, 2)), Some((3, 1)), None];
+        let mut runs = Vec::new();
+        let result = (|| -> Result<()> {
+            for arm in arms {
+                rf::TREE_LOWCONF.set(Some(u64::from(arm.is_some())));
+                rf::TREE_LOWCONF_WIDTH.set(arm.map(|a| a.0));
+                rf::TREE_LOWCONF_DEPTH.set(arm.map(|a| a.1));
+                spec_tree::reset();
+                let mut out = Vec::new();
+                model.generate(&ids, 384, 0., |t| {
+                    out.push(t);
+                    true
+                })?;
+                let stats = spec_tree::stats().unwrap_or_default();
+                eprintln!("tree arm {arm:?}: {} tokens,{}", out.len(), stats.suffix());
+                runs.push((arm, out, stats));
+            }
+            Ok(())
+        })();
+        for cell in [&rf::TREE_LOWCONF, &rf::TREE_LOWCONF_WIDTH, &rf::TREE_LOWCONF_DEPTH] {
+            cell.set(None);
+        }
+        result?;
+        let control = &runs[0].1;
+        for (arm, out, stats) in &runs {
+            ensure!(out == control, "arm {arm:?} committed different tokens (first difference at {:?})",
+                out.iter().zip(control).position(|(a, b)| a != b));
+            if arm.is_some() {
+                ensure!(stats.fired > 0, "arm {arm:?} never fired ({} skipped)", stats.skipped_parity + stats.skipped_other);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn speculative_line_is_unchanged_without_the_solo_width() {
         let mut stats = DraftStats::default();
@@ -3012,6 +3226,24 @@ mod tests {
             "speculative source=learned rounds=2 proposed=16 accepted=10 \
              solo_width=9 solo_rounds=1 solo_proposed=9 solo_accepted=6"
         );
+    }
+
+    /// The tree suffix appears on the learned line only once a tree was
+    /// attempted (fired or skipped); the line is unchanged otherwise.
+    #[test]
+    fn speculative_line_gets_the_tree_suffix_only_when_used() -> Result<()> {
+        let mut stats = DraftStats::default();
+        stats.record(ProposalSource::Learned, 0, 0);
+        assert!(stats.tree.is_empty());
+        let tree = spec_tree::Layout::new(1, vec![vec![5], vec![7]])?;
+        stats.tree.add(&spec_tree::Walk { root: 7, branch: Some(1), accepted: 1, next: 9 }, &tree);
+        stats.tree.skip(spec_tree::Skip::Parity);
+        let line = DraftStats::line("learned", &stats.learned, None) + &stats.tree.suffix();
+        assert_eq!(
+            line,
+            "speculative source=learned rounds=1 proposed=0 accepted=0 tree fired=1 c1=0 c2=1 child=0 later=0 extra=1 rows=2 skipped=1"
+        );
+        Ok(())
     }
 
     #[test]

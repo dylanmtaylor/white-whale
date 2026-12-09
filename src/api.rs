@@ -895,6 +895,10 @@ struct Metrics {
     /// present while it is on).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_probe: Option<crate::model::spec_probe::Counts>,
+    /// `WW_TREE_LOWCONF` counters (tree rounds, root/child hits, extra
+    /// tokens and rows, skipped gated rounds; present once the tree was on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_tree: Option<crate::model::spec_tree::Counts>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -930,6 +934,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     (sample.fast_attn_v2_launches, sample.fast_attn_v3_launches) = fast_attn_launches();
     sample.step_timing = crate::model::step_timing::stats();
     sample.spec_probe = crate::model::spec_probe::stats();
+    sample.spec_tree = crate::model::spec_tree::stats();
     Json(sample)
 }
 

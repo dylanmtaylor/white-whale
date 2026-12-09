@@ -349,12 +349,13 @@ impl Model {
                 residual::expand(&self.rt, &mut lane.h, &y, &lane.mix, lane.rows)?;
                 if matches!(layer, 0 | 13) {
                     for s in lane.items.iter() {
-                        let next = self.engram.gather(
+                        let next = self.engram.gather_tree(
                             &self.rt.weights,
                             layer + 1,
                             s.ids,
                             s.pos,
                             s.rows,
+                            s.cache.tree(),
                         )?;
                         if let Some(all) = &mut lane.gathered {
                             all.append(next);
@@ -952,9 +953,15 @@ impl Model {
             let t = crate::runtime::phase::start();
             if engram_rows.is_none() && matches!(layer, 0 | 13) {
                 for s in items.iter() {
-                    let next =
-                        self.engram
-                            .gather(&self.rt.weights, layer + 1, s.ids, s.pos, s.rows)?;
+                    // `WW_TREE_LOWCONF`: a tree row's n-gram is its own path.
+                    let next = self.engram.gather_tree(
+                        &self.rt.weights,
+                        layer + 1,
+                        s.ids,
+                        s.pos,
+                        s.rows,
+                        s.cache.tree(),
+                    )?;
                     if let Some(all) = &mut gathered {
                         all.append(next);
                     } else {

@@ -3205,6 +3205,44 @@ source = "src/runtime.rs"
 doc = "Per-device cap in MiB on idle transient buffers kept in the pool for reuse."
 note = "Above 64 MiB (or with WW_TP2_INDEX=1) the pools are also registered as reclaimable by the expert cache. Boot-only."
 
+[flags.WW_TREE_LOWCONF]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/spec_tree.rs"
+doc = "Low-confidence tree speculation: on a solo decode step whose learned round the confidence gate cut to zero drafts, the drafter's top-WIDTH first-position candidates (each with its greedy child at DEPTH 2) are verified as sibling branches in one target pass (ancestor-masked rows on the production grouped decode attention); the target's root token is always committed and the branch it names is followed as a chain, so the committed tokens equal greedy decoding. /metrics spec_tree, a tree suffix on the speculative line."
+note = "Runtime-switchable via /admin/flags (read per step; a verification in flight keeps its layout). Fires only on the production decode path (grouped attention, GPU index and compression with device pairs, no WW_DECODE_TP / WW_CP_INDEX / WW_DECODE_GRAPH), past ~1,060 positions and at odd positions (src/attention.rs@@pub(crate) fn tree_decode_eligible(@@); otherwise the round stays single-row and is counted as skipped. docs/notes/tree-speculation-lowconf-2026-12-09.md section 8."
+
+[flags.WW_TREE_LOWCONF_DEPTH]
+group = "draft"
+kind = "enum"
+values = "1, 2"
+default = "1"
+status = "experimental"
+source = "src/spec_tree.rs"
+doc = "Rows per WW_TREE_LOWCONF branch: 1 = the candidate only, 2 = the candidate and the drafter's greedy Markov child after it."
+note = "Runtime-switchable via /admin/flags. A tree fires only when WIDTH x DEPTH fits the step's learned draft width (WW_SPEC_K_SOLO)."
+
+[flags.WW_TREE_LOWCONF_MAX_CONF]
+group = "draft"
+kind = "float"
+default = "unset (fire whenever the gate kept no draft)"
+status = "experimental"
+source = "src/spec_tree.rs"
+doc = "WW_TREE_LOWCONF fires only when the confidence gate's first-position score is below this bound (the tree only ever replaces a round the gate emptied)."
+note = "Must be in [0,1]; runtime-switchable via /admin/flags (\"\" = unset). Unset is the gate's own decision, i.e. the solo policy threshold in production (fixed:0.4)."
+
+[flags.WW_TREE_LOWCONF_WIDTH]
+group = "draft"
+kind = "enum"
+values = "2, 3, 4"
+default = "2"
+status = "experimental"
+source = "src/spec_tree.rs"
+doc = "First-position candidates verified by WW_TREE_LOWCONF: 2 = the chain's first token and the runner-up (ds4_markov_tree), 3-4 = the top-k of the Markov-biased first-position row."
+note = "Runtime-switchable via /admin/flags. Width 3-4 costs one 517 KB read-back and a host top-k per tree round (as WW_SPEC_PROBE)."
+
 [flags.WW_TREE_PROBE]
 group = "draft"
 kind = "bool"

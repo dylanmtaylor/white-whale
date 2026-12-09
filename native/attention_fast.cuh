@@ -245,6 +245,7 @@ struct FastTok {
     const float *sink;
     const float *q;     // this token's query heads
     float *out;         // this token's output heads
+    // `pad`: WW_TREE_LOWCONF row shift (window_row_tree); 0 for a chain.
     int width, pos, tile, span, decode, pad;
 };
 
@@ -256,7 +257,7 @@ __global__ void fast_keys_g(const FastTok *tok, __nv_bfloat16 *packed) {
     auto *out = packed + (size_t(gt) * gridDim.x + p) * dim;
     const bool valid = fast_valid(p, 0, d.span, first, nwindow, d.picks, d.width);
     if (valid && p < d.span) {
-        const auto *v = window_row(d.prior, d.current, d.pos, end - nwindow + p - first);
+        const auto *v = window_row_tree(d.prior, d.current, d.pos, end - nwindow + p - first, d.pad);
         for (int e = threadIdx.x; e < dim; e += blockDim.x) out[e] = v[e];
     } else if (valid) {
         const auto *v = d.cache + size_t(d.picks[p - d.span]) * 584;

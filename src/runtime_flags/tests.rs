@@ -261,6 +261,9 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_FAST_ATTN_V3_MIN_ROWS", &["0", "1", "16", "32", "4096"]),
         ("WW_CONFIDENCE_THRESHOLD", &["0", "0.4", "1"]),
         ("WW_CONFIDENCE_BATCH_DELTA", &["0", "0.1", "1"]),
+        ("WW_TREE_LOWCONF_WIDTH", &["2", "3", "4"]),
+        ("WW_TREE_LOWCONF_DEPTH", &["1", "2"]),
+        ("WW_TREE_LOWCONF_MAX_CONF", &["0", "0.4", "1"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -314,6 +317,14 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_CONFIDENCE_THRESHOLD", None), u64::from(0f32.to_bits()));
     assert_eq!(code("WW_CONFIDENCE_THRESHOLD", Some("0.4")), u64::from(0.4f32.to_bits()));
     assert_eq!(code("WW_CONFIDENCE_BATCH_DELTA", None), u64::from(0.1f32.to_bits()));
+    assert_eq!(code("WW_TREE_LOWCONF", Some("1")), 1);
+    assert_eq!(code("WW_TREE_LOWCONF", None), 0);
+    assert_eq!(code("WW_TREE_LOWCONF_WIDTH", None), 2);
+    assert_eq!(code("WW_TREE_LOWCONF_WIDTH", Some("3")), 3);
+    assert_eq!(code("WW_TREE_LOWCONF_DEPTH", None), 1);
+    assert_eq!(code("WW_TREE_LOWCONF_DEPTH", Some("2")), 2);
+    assert_eq!(code("WW_TREE_LOWCONF_MAX_CONF", None), crate::model::spec_tree::MAX_CONF_UNSET);
+    assert_eq!(code("WW_TREE_LOWCONF_MAX_CONF", Some("0.3")), u64::from(0.3f32.to_bits()));
     for mode in [
         crate::runtime::split_argmax::Mode::Off,
         crate::runtime::split_argmax::Mode::All,
@@ -353,7 +364,8 @@ fn without_changes_the_effective_values_are_the_environment() {
         &INDEX_SCORE_EPILOGUE, &DECODE_INDEX_MMA, &INDEX_SELECT_BATCH, &INDEX_SELECT_RADIX,
         &INDEX_SELECT_BATCH_MIB, &EXPERT_GRID_FIT, &QKV_PREP_FUSE, &DENSE_GROUPED, &HEAD_TOKEN_TILES,
         &HEAD_ROW_TILES, &VERIFY_MX_TILES, &VERIFY_MX_TILES_UPTO, &SPLIT_ARGMAX, &CONFIDENCE_THRESHOLD,
-        &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB,
+        &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &TREE_LOWCONF,
+        &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -437,6 +449,39 @@ fn process_store_reaches_the_readers_and_resets() {
     assert_eq!(crate::attention::index_batch::enabled(), boot_batch);
     assert_eq!(crate::attention::index_batch::radix(), boot_radix);
     assert_eq!(SPLIT_ARGMAX.get(), None);
+}
+
+/// `WW_TREE_LOWCONF*` switch between steps: the store's adoption reaches
+/// the per-step policy reader (`spec_tree::config`), flag by flag, an unset
+/// value returns that flag to the environment, and a reset restores the boot
+/// policy (off in the test environment).
+#[test]
+fn tree_lowconf_flags_switch_at_runtime() {
+    use crate::model::spec_tree::{config, Config};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = config();
+    let adopt = |pairs: &[(&str, &str)]| {
+        let Change::Set(c) = s.parse(&set(pairs)).unwrap() else { unreachable!() };
+        assert!(matches!(s.adopt(Change::Set(c), true), Outcome::Applied { .. }), "busy engines accept it");
+    };
+    adopt(&[("WW_TREE_LOWCONF", "1")]);
+    assert_eq!(config(), Some(Config { width: 2, depth: 1, max_conf: None }));
+    adopt(&[("WW_TREE_LOWCONF_WIDTH", "3"), ("WW_TREE_LOWCONF_DEPTH", "2")]);
+    assert_eq!(config(), Some(Config { width: 3, depth: 2, max_conf: None }));
+    adopt(&[("WW_TREE_LOWCONF_MAX_CONF", "0.25")]);
+    assert_eq!(config().unwrap().max_conf, Some(0.25));
+    adopt(&[("WW_TREE_LOWCONF_MAX_CONF", ""), ("WW_TREE_LOWCONF_WIDTH", "")]);
+    assert_eq!(config(), Some(Config { width: 2, depth: 2, max_conf: None }));
+    adopt(&[("WW_TREE_LOWCONF", "0")]);
+    assert_eq!(config(), None);
+    assert!(s.parse(&set(&[("WW_TREE_LOWCONF_WIDTH", "5")])).is_err());
+    assert!(s.parse(&set(&[("WW_TREE_LOWCONF_DEPTH", "3")])).is_err());
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(config(), boot);
+    for cell in [&TREE_LOWCONF, &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF] {
+        assert_eq!(cell.get(), None);
+    }
 }
 
 #[test]

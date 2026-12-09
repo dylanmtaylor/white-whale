@@ -23,6 +23,9 @@ pub struct DraftState {
     /// `WW_SPEC_PROBE=1`: the first position's candidates of a solo round
     /// the confidence gate emptied (taken when the round is verified).
     pub(crate) spec_probe: Option<crate::model::spec_probe::Candidates>,
+    /// `WW_TREE_LOWCONF=1`: the tree of a solo round the gate emptied, or why
+    /// there is none (taken by the step that plans the verification).
+    pub(crate) tree: Option<crate::model::spec_tree::Draft>,
 }
 impl DraftState {
     pub fn new() -> Self {
@@ -31,6 +34,7 @@ impl DraftState {
             trace: None,
             runner_up: None,
             spec_probe: None,
+            tree: None,
         }
     }
     pub fn ready(&self, pos: usize) -> bool {
@@ -45,6 +49,7 @@ impl DraftState {
             trace: None,
             runner_up: None,
             spec_probe: None,
+            tree: None,
         })
     }
     pub(crate) fn rotation_snapshot(&self, rt: &mut Runtime, pos: usize) -> Result<Vec<u8>> {
@@ -53,7 +58,7 @@ impl DraftState {
     }
     pub(crate) fn restore_rotation(rt: &mut Runtime, pos: usize, bytes: &[u8]) -> Result<Self> {
         let (attention, trace) = DraftAttention::decode_rotation(rt, pos, bytes)?;
-        Ok(Self { attention, trace, runner_up: None, spec_probe: None })
+        Ok(Self { attention, trace, runner_up: None, spec_probe: None, tree: None })
     }
     pub(crate) fn release_device(self) {
         self.attention.release_device();
@@ -144,6 +149,7 @@ pub(crate) fn propose_many(
         let proposals = select_batched(rt, requests, gate.as_ref(), &logits, &h, &mix, rows)?;
         if let ([r], [proposal]) = (&mut *requests, proposals.as_slice()) {
             spec_probe(rt, r, &logits, proposal, concurrent_sessions);
+            tree_lowconf(rt, r, &logits, proposal, concurrent_sessions);
         }
         if requests.len() == 1 {
             return Ok(proposals);
@@ -160,6 +166,7 @@ pub(crate) fn propose_many(
         };
         let proposal = finish_proposal(rt, r, gate.as_ref(), &h, &mix, &ids)?;
         spec_probe(rt, r, &logits, &proposal, concurrent_sessions);
+        tree_lowconf(rt, r, &logits, &proposal, concurrent_sessions);
         return Ok(vec![proposal]);
     }
     let mut proposals = Vec::with_capacity(requests.len());
@@ -221,6 +228,71 @@ fn spec_probe(
             WARNED.call_once(|| eprintln!("spec-probe: first-position row failed: {e:#}"));
         }
     }
+}
+
+/// `WW_TREE_LOWCONF`: on a solo round the confidence gate emptied, the
+/// tree's branches from the same drafter logits (`spec_tree`): width 2 =
+/// `ds4_markov_tree` (the chain's first token and the runner-up, each
+/// continued greedily), wider = the first position's top-`width`
+/// (`markov_row`, the Markov selection's own arithmetic and tie rule) plus
+/// each candidate's greedy child at depth 2 (`markov_children`). Never changes
+/// the proposal; a failure is reported once and leaves this round a chain.
+fn tree_lowconf(
+    rt: &mut Runtime,
+    r: &mut DraftInput<'_>,
+    logits: &Dev,
+    proposal: &[u32],
+    concurrent_sessions: usize,
+) {
+    use crate::model::spec_tree::{self, Draft, Layout, Skip};
+    r.state.tree = None;
+    let Some(config) = spec_tree::config() else {
+        return;
+    };
+    if concurrent_sessions != 1 || !proposal.is_empty() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let score = r.state.trace.as_ref().and_then(|t| t.first().copied()).unwrap_or(f32::NAN);
+    if !spec_tree::score_allows(&config, score) || config.width * config.depth > r.width {
+        r.state.tree = Some(Draft::Skip(Skip::Other));
+        return;
+    }
+    if let Err(skip) = crate::attention::tree_decode_eligible(rt, r.pos, config.width, config.depth) {
+        r.state.tree = Some(Draft::Skip(skip));
+        return;
+    }
+    let branches = (|| -> Result<Option<Vec<Vec<u32>>>> {
+        if config.width == 2 {
+            return Ok(rt.markov_branches(logits, r.seed, config.depth)?.map(Vec::from));
+        }
+        let row = rt.markov_row(logits, r.seed)?;
+        let Some(top) = crate::model::spec_probe::Candidates::from_row(row, f32::NAN, 0) else {
+            return Ok(None);
+        };
+        let firsts: Vec<u32> = top.top.iter().take(config.width).map(|&(id, _)| id).collect();
+        if firsts.len() < config.width {
+            return Ok(None);
+        }
+        if config.depth == 1 {
+            return Ok(Some(firsts.into_iter().map(|t| vec![t]).collect()));
+        }
+        let children = rt.markov_children(logits, &firsts)?;
+        Ok(Some(firsts.into_iter().zip(children).map(|(a, b)| vec![a, b]).collect()))
+    })();
+    let layout = match branches {
+        Ok(Some(b)) => Layout::new(config.depth, b).ok(),
+        Ok(None) => None,
+        Err(e) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("tree-lowconf: drafting the tree failed: {e:#}"));
+            None
+        }
+    };
+    r.state.tree = Some(match layout {
+        Some(layout) => Draft::Fire { layout, cost_ns: started.elapsed().as_nanos() as u64 },
+        None => Draft::Skip(Skip::Other),
+    });
 }
 
 /// The drafter's forward for one proposal batch: noise embedding, the three
@@ -821,6 +893,48 @@ mod tests {
                 let c = crate::model::spec_probe::Candidates::from_row(row, f32::NAN, 0)
                     .context("no finite entry")?;
                 ensure!(c.top[0].0 == chain[0], "width {width}: row top-1 {} vs chain {}", c.top[0].0, chain[0]);
+            }
+        }
+        Ok(())
+    }
+
+    /// `WW_TREE_LOWCONF` candidates: width 2 (`markov_branches`) gives the
+    /// chain itself as branch 0 and the probe's runner-up as branch 1's first
+    /// token; the wider path's top-k (`markov_row`) starts with the same two;
+    /// a branch's depth-2 child (`markov_children`) is what the Markov chain
+    /// drafts after its first token (branch 0's child = the chain's second).
+    /// Run (GPU agent): env -u SHELLOPTS bash tools/test_gpu.sh cuda_tree_lowconf_candidates
+    #[test]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    fn cuda_tree_lowconf_candidates_follow_the_markov_chain() -> Result<()> {
+        use std::path::PathBuf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "select both inference GPUs"
+        );
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
+        rt.layer(39)?;
+        let mut rng = Lcg(31);
+        for width in [2, 7, 16] {
+            for _ in 0..8 {
+                let logits: Vec<f32> = (0..width * VOCAB).map(|_| rng.logit()).collect();
+                let logits = rt.to_device(&logits)?;
+                let seed = rng.id() as u32;
+                let ids = rt.markov(&logits, seed, width)?;
+                let chain = rt.token_ids(&ids)?;
+                let (_, runner) = rt.markov_probe(&logits, seed, width)?;
+                for depth in [1, 2] {
+                    let [a, b] = rt.markov_branches(&logits, seed, depth)?.context("no runner-up")?;
+                    ensure!(a == chain[..depth], "width {width} depth {depth}: branch 0 {a:?} vs chain {:?}", &chain[..depth]);
+                    ensure!(b[0] == runner && b[0] != a[0], "width {width}: branch 1 starts {} vs runner-up {runner}", b[0]);
+                    if depth == 2 {
+                        let children = rt.markov_children(&logits, &[a[0], b[0]])?;
+                        ensure!(children == [a[1], b[1]], "width {width}: children {children:?} vs {a:?} {b:?}");
+                    }
+                }
+                let row = rt.markov_row(&logits, seed)?;
+                let top = crate::model::spec_probe::Candidates::from_row(row, f32::NAN, 0).context("no finite entry")?;
+                ensure!(top.top[0].0 == chain[0] && top.top[1].0 == runner, "width {width}: top-2 {:?}", &top.top[..2]);
             }
         }
         Ok(())

@@ -273,6 +273,48 @@ impl Engram {
         pos: usize,
         batch: usize,
     ) -> Result<EngramRows> {
+        self.gather_at(weights, layer, history, pos, batch, |i, back| (pos + i).checked_sub(back))
+    }
+
+    /// `WW_TREE_LOWCONF`: `gather` for a tree verification block, whose
+    /// `history[pos + r]` is row r's token in physical order. Each row's
+    /// n-gram is its own path: tokens at levels above the anchor come from
+    /// the row's branch (`Layout::ancestor`), the anchor and earlier ones from
+    /// the committed history. `None` = `gather`.
+    pub(crate) fn gather_tree(
+        &self,
+        weights: &Weights,
+        layer: usize,
+        history: &[u32],
+        pos: usize,
+        batch: usize,
+        tree: Option<&crate::model::spec_tree::Layout>,
+    ) -> Result<EngramRows> {
+        let Some(tree) = tree else {
+            return self.gather(weights, layer, history, pos, batch);
+        };
+        ensure!(tree.rows() == batch, "Engram tree block size mismatch");
+        self.gather_at(weights, layer, history, pos, batch, |i, back| {
+            let level = tree.level_of(i);
+            if back <= level {
+                Some(pos + tree.ancestor(i, level - back))
+            } else {
+                (pos + level).checked_sub(back)
+            }
+        })
+    }
+
+    /// The gather over `at(row, back)`: the history index of the token `back`
+    /// positions before row `row`'s own (`None` = before the sequence).
+    fn gather_at(
+        &self,
+        weights: &Weights,
+        layer: usize,
+        history: &[u32],
+        pos: usize,
+        batch: usize,
+        at: impl Fn(usize, usize) -> Option<usize> + Sync,
+    ) -> Result<EngramRows> {
         ensure!(
             [1, 14].contains(&layer)
                 && batch > 0
@@ -304,10 +346,7 @@ impl Engram {
             let mut rolling = 0;
             let mut offset = 0;
             for (shift, &multiplier) in MULT[li].iter().enumerate() {
-                let id = (pos + i)
-                    .checked_sub(shift)
-                    .map(|at| history[at])
-                    .unwrap_or(2);
+                let id = at(i, shift).map(|at| history[at]).unwrap_or(2);
                 rolling ^= self.map[id as usize] as u64 * multiplier;
                 if shift == 0 {
                     continue;

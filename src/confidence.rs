@@ -80,6 +80,9 @@ impl Gate {
         // `WW_SPEC_PROBE=1` keeps the curve of solo rounds (its first score
         // feeds the probe's histogram); what is kept is unchanged.
         let trace = trace || (concurrent_sessions == 1 && crate::model::spec_probe::enabled());
+        // `WW_TREE_LOWCONF`: likewise (`WW_TREE_LOWCONF_MAX_CONF` reads the
+        // first score); what is kept is unchanged.
+        let trace = trace || (concurrent_sessions == 1 && crate::model::spec_tree::config().is_some());
         let batch_budget_per_request = match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
             Ok(v) => {
