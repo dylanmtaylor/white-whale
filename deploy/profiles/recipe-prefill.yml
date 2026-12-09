@@ -1,5 +1,5 @@
 services:
-  dsv41-flash-exl3:
+  white-whale:
     image: ds4-flash-rs:recipe-prefill-20261126
     environment:
       WW_RECIPE_PREFILL: "${WW_RECIPE_PREFILL:-1}"

@@ -7,6 +7,9 @@
     tools/env_rename.py -                    filter stdin (env files, compose `environment:` blocks,
                                              `export A=1 B=2` lists, arm strings, prose)
     tools/env_rename.py --check [ROOT]       list DS4_ env tokens left in the tree (exit 1 if any)
+    tools/env_rename.py --services FILE|-    also rename the engine compose service (historical copies):
+                                             key `dsv41-flash-exl3:` -> `white-whale:`, other container
+                                             references -> the harness container `white-whale-bench`
 
 Only environment variable NAMES change. Untouched: C preprocessor macros that share the spelling
 (`#ifdef DS4_RECIPE_PREFILL`, `-DDS4_FLASHINFER_PREFILL`, the macro-only `DS4_MXFP8_TILES_ONLY` and
@@ -34,7 +37,7 @@ DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|u
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
               "benchmarks/micro/first-revision.patch", "docs/notes/benchmark-history.md")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
-              "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
+              "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/test_names.py", "tests/fixtures/",
               "docs/notes/rename-white-whale-2026-12-09.md",
               "ww-top/src/config.rs")  # ww-top key/base resolution: WW_ first, legacy spelling as fallback
 OWNED_ELSEWHERE = ()
@@ -64,6 +67,19 @@ def convert(text: str, reverse: bool = False, c_like: bool = False) -> str:
         keep = (c_like and DIRECTIVE.match(line)) or LINE_MARKER in line
         out.append(line if keep else pat.sub(sub, line))
     return "".join(out)
+
+
+# Compose service / container rename (rename note, stage 2). The model pack path /mnt/models/dsv41-flash-exl3 and
+# the vLLM recipe's model-cli id share the spelling and are never touched: only a YAML service key, and a bare
+# word not adjacent to a path separator, are rewritten.
+OLD_SERVICE, SERVICE, BENCH_CONTAINER = "dsv41-flash-exl3", "white-whale", "white-whale-bench"
+SERVICE_KEY = re.compile(rf"^(\s+){OLD_SERVICE}:(\s*(?:#.*)?)$", re.M)
+SERVICE_WORD = re.compile(rf"(?<!switch )(?<![\w/.-]){OLD_SERVICE}(?![\w/.-])")
+
+
+def convert_services(text: str) -> str:
+    text = SERVICE_KEY.sub(rf"\g<1>{SERVICE}:\g<2>", text)
+    return SERVICE_WORD.sub(BENCH_CONTAINER, text)
 
 
 # A line carrying this marker keeps legacy names on purpose (e.g. arguments for a historical script).
@@ -129,6 +145,8 @@ def main(argv=None) -> int:
     ap.add_argument("--reverse", action="store_true", help="WW_ -> DS4_")
     ap.add_argument("--check", nargs="?", const=".", metavar="ROOT", help="list remaining DS4_ tokens")
     ap.add_argument("-v", "--verbose", action="store_true", help="--check: list the skipped files")
+    ap.add_argument("--services", action="store_true",
+                    help="also rename the compose service dsv41-flash-exl3 (key -> white-whale, container -> white-whale-bench)")
     a = ap.parse_args(argv)
     if a.check is not None:
         root = Path(subprocess.run(["git", "-C", a.check, "rev-parse", "--show-toplevel"],
@@ -138,11 +156,14 @@ def main(argv=None) -> int:
         ap.error("no files (use '-' for stdin)")
     for f in a.files:
         if f == "-":
-            sys.stdout.write(convert(sys.stdin.read(), a.reverse))
+            new = convert(sys.stdin.read(), a.reverse)
+            sys.stdout.write(convert_services(new) if a.services else new)
             continue
         p = Path(f)
         text = p.read_text()
         new = convert(text, a.reverse, p.suffix in C_SUFFIXES)
+        if a.services:
+            new = convert_services(new)
         if a.in_place:
             if new != text:
                 p.write_text(new)

@@ -4,7 +4,8 @@
 # Usage: env -u SHELLOPTS bash tools/test_all.sh [--quick]
 #   --quick   skip the debug `cargo test` (the slowest step; release builds are still tested)
 #
-# Steps: bash -n on every tracked *.sh, py_compile on tools/ and benchmarks/harness/, the env-prefix and
+# Steps: bash -n on every tracked *.sh, py_compile on tools/ and benchmarks/harness/, the env-prefix, the pre-rename
+# name check (tools/check_names.py) and
 # CONFIGURATION.md staleness checks, the Python unittest suite, cargo test --release without features,
 # cargo test --release with recipe-prefill,flashinfer-prefill (the production feature set), the
 # warm-bracket harness in --dry-run and --mock mode, and cargo test (debug, no features).
@@ -61,6 +62,7 @@ py_syntax() {
 step bash-syntax bash_syntax
 step py-compile py_syntax
 step env-prefix python3 tools/env_rename.py --check .
+step names python3 tools/check_names.py .
 step configuration-md python3 tools/gen_configuration.py --check
 step python-unittest python3 -m unittest discover -s tests -p 'test_*.py'
 step cargo-release cargo test --release --locked

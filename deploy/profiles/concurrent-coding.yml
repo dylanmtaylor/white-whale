@@ -1,5 +1,5 @@
 services:
-  dsv41-flash-exl3:
+  white-whale:
     image: ds4-flash-rs:concurrent-coding-20261126
     environment:
       WW_OUTPUT_LOOKUP: "${WW_OUTPUT_LOOKUP:-repeated}"

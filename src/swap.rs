@@ -117,7 +117,7 @@ impl SwapStore {
                             .filter(|p| !p.is_empty())
                             .map(|p| PathBuf::from(p).join(".cache"))
                     })
-                    .map(|p| p.join("ds4-flash-rs/live"))
+                    .map(|p| p.join("white-whale/live"))
             });
         Self::new(ram, disk, directory)
     }

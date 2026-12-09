@@ -1,6 +1,6 @@
 # Third-party notices
 
-White Whale (`ds4-flash-rs`) is MIT licensed (see `LICENSE`). This file lists the third-party code that is compiled into
+White Whale (crate and binary `white-whale`) is MIT licensed (see `LICENSE`). This file lists the third-party code that is compiled into
 the engine or that engine source files are derived from, the model data the engine loads at run time, and the Rust crates
 in `Cargo.lock`, with the license texts that those licenses require to accompany source or binary copies. The audit behind
 this file, with file and line evidence for every item, is `docs/attributions-audit-2026-12-09.md`.
@@ -260,7 +260,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Rust dependencies
 
-The 152 crates of `Cargo.lock` that the engine (`ds4-flash-rs`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
+The 152 crates of `Cargo.lock` that the engine (`white-whale`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
 x86_64-unknown-linux-gnu`), grouped by the license expression they declare. Where an expression offers a choice, the engine
 uses the crate under MIT or Apache-2.0. The full license texts are in each crate's source and repository. None of the crates'
 registry sources contains a NOTICE file. Texts that must accompany binary copies and are not MIT or Apache-2.0 are
