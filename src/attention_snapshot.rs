@@ -124,6 +124,99 @@ impl AttentionState {
         Ok(out)
     }
 
+    /// `DS4_PREFIX_STORE_ASYNC=1`: the parts of the `encode_snapshot(pos)`
+    /// image (same checks, same order, same bytes): the header and any
+    /// host-resident rows as host bytes, each live window ring as its
+    /// chronological suffix, each device-resident compressed row range as a
+    /// device copy. `Ok(None)` when a part can only be read synchronously (a
+    /// device-held pending compressor row) or the state is empty: the caller
+    /// encodes synchronously, exactly as before.
+    pub(crate) fn snapshot_copy_plan(&self, pos: usize) -> Result<Option<crate::prefix_store::CopyPlan>> {
+        use crate::prefix_store::{CopyPart, CopyPlan};
+        let len = payload_size(pos)?;
+        ensure!(self.verify.is_none(), "cannot persist active verification");
+        let empty = pos == 0 && self.windows.is_empty() && self.sources.is_empty();
+        ensure!(
+            empty || (self.windows.len() == 40 && self.sources.len() == 4),
+            "incomplete attention snapshot"
+        );
+        if empty {
+            return Ok(None);
+        }
+        let mut parts = Vec::new();
+        let mut at = 0;
+        let mut push = |part: CopyPart, parts: &mut Vec<(usize, CopyPart)>| {
+            let n = part.bytes();
+            if n > 0 {
+                parts.push((at, part));
+            }
+            at += n;
+        };
+        let mut header = Vec::with_capacity(16);
+        header.extend_from_slice(MAGIC);
+        header.extend_from_slice(&(pos as u64).to_le_bytes());
+        push(CopyPart::Host(header), &mut parts);
+        let window_len = pos.min(WINDOW - 1) * DIM;
+        for layer in 0..40 {
+            let w = self
+                .windows
+                .get(&layer)
+                .context("missing snapshot window")?;
+            ensure!(
+                w.next_pos == pos,
+                "snapshot position mismatch at layer {layer}"
+            );
+            if let Some(ring) = &w.ring {
+                let n = w.next_pos.min(WINDOW - 1);
+                ensure!(n * DIM == window_len, "invalid snapshot window at layer {layer}");
+                push(
+                    CopyPart::Window { dev: ring.device, ring: ring.ptr.as_ptr(), start: w.next_pos - n, rows: n },
+                    &mut parts,
+                );
+            } else {
+                ensure!(
+                    w.rows.len() == window_len,
+                    "invalid snapshot window at layer {layer}"
+                );
+                let mut bytes = Vec::with_capacity(window_len * 2);
+                for x in &w.rows {
+                    bytes.extend_from_slice(&x.to_le_bytes());
+                }
+                push(CopyPart::Host(bytes), &mut parts);
+            }
+        }
+        for owner in OWNERS {
+            let src = self
+                .sources
+                .get(&owner)
+                .context("missing snapshot source")?;
+            let (kv, keys, pending) = source_lengths(owner, pos);
+            if src.pending_dev.is_some() {
+                return Ok(None);
+            }
+            let (pending_kv, pending_gate) = (&src.pending_kv, &src.pending_gate);
+            ensure!(
+                src.values.len() == kv
+                    && src.keys.len() == keys
+                    && pending_kv.len() == pending
+                    && pending_gate.len() == pending,
+                "invalid compressed snapshot shape at layer {owner}"
+            );
+            for rows in [&src.values, &src.keys] {
+                push(rows.snapshot_part(), &mut parts);
+            }
+            if pending > 0 {
+                let mut bytes = Vec::with_capacity(2 * pending * 4);
+                for x in pending_kv.iter().chain(pending_gate) {
+                    bytes.extend_from_slice(&x.to_le_bytes());
+                }
+                push(CopyPart::Host(bytes), &mut parts);
+            }
+        }
+        ensure!(at == len, "snapshot plan covers {at} of {len} bytes");
+        Ok(Some(CopyPlan { len, parts }))
+    }
+
     /// Prefix reuse adopts the new request's window. Live rotation resumes
     /// the original request's prefill geometry and total position budget.
     pub(crate) fn restore_rotation(

@@ -17,7 +17,7 @@ use std::{
     time::SystemTime,
 };
 
-type Key = [u8; 32];
+pub(crate) type Key = [u8; 32];
 const MAGIC: &[u8; 8] = b"DS4KV004";
 const HEADER: usize = 8 + 32 + 32;
 const MIB: usize = 1 << 20;
@@ -185,9 +185,25 @@ pub struct PrefixCache {
     /// Disk persists in flight (`save` hashes and writes off the serving
     /// thread; the GPUs idled ~0.6 s per store point while it ran inline).
     persists: Vec<std::thread::JoinHandle<()>>,
+    /// `DS4_PREFIX_STORE_ASYNC=1`: stores whose copies are done and whose
+    /// image is being assembled off the engine thread, in store order. They
+    /// are published (`land`) before any lookup or later store.
+    inflight: VecDeque<Inflight>,
 }
+
+/// An asynchronous store not yet published (`crate::prefix_store`).
+pub(crate) struct Inflight {
+    pub key: Key,
+    pub ram_only: bool,
+    pub image: std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+    /// The DSpark sidecar snapshotted at the store point: (key, pos, bytes),
+    /// written right after the target as the synchronous store does.
+    pub draft: Option<(Key, usize, Vec<u8>)>,
+}
+
 impl Drop for PrefixCache {
     fn drop(&mut self) {
+        self.land(true);
         for h in self.persists.drain(..) {
             let _ = h.join();
         }
@@ -248,6 +264,7 @@ impl PrefixCache {
             pins: Vec::new(),
             pinned_bytes: 0,
             persists: Vec::new(),
+            inflight: VecDeque::new(),
         };
         if let Some(dir) = &out.dir {
             if let Err(e) = Self::lock_dir(dir).and_then(|_lock| out.trim_disk(0)) {
@@ -276,6 +293,7 @@ impl PrefixCache {
     pub(crate) fn best_present(&self, ids: &[u32], points: &[usize], span: usize) -> Result<usize> {
         for (pos, key) in self.keys_at(ids, points, span)?.into_iter().rev() {
             if self.ram.iter().any(|entry| entry.0 == key)
+                || self.inflight.iter().any(|entry| entry.key == key)
                 || self.file(&key).map(|path| path.try_exists()).transpose()?.unwrap_or(false) {
                 return Ok(pos);
             }
@@ -313,6 +331,7 @@ impl PrefixCache {
         if !self.enabled() {
             return Ok(None);
         }
+        self.land(true);
         let key = self.draft_key(tokens, pos, span)?;
         if let Some(i) = self.ram.iter().position(|e| e.0 == key) {
             let entry = self.ram.remove(i).unwrap();
@@ -351,17 +370,27 @@ impl PrefixCache {
         if !self.enabled() {
             return Ok(());
         }
+        self.land(true);
+        crate::draft_attention::validate_snapshot(pos, data)?;
+        let key = self.draft_key(tokens, pos, span)?;
+        self.write_draft_keyed(key, pos, data, ram_only)
+    }
+    fn write_draft_keyed(&mut self, key: Key, pos: usize, data: &[u8], ram_only: bool) -> Result<()> {
         crate::draft_attention::validate_snapshot(pos, data)?;
         if ram_only
             && AttentionState::snapshot_bytes(pos)?.saturating_add(data.len()) > self.ram_limit
         {
             return Ok(());
         }
-        let key = self.draft_key(tokens, pos, span)?;
         if !self.ram.iter().any(|e| e.0 == key) {
             self.save(key, data.to_vec(), ram_only);
         }
         Ok(())
+    }
+    /// The sidecar key of a target checkpoint (`DS4_PREFIX_STORE_ASYNC`:
+    /// computed at the store point, written when the target lands).
+    pub(crate) fn draft_key_at(&self, tokens: &[u32], pos: usize, span: usize) -> Result<Key> {
+        self.draft_key(tokens, pos, span)
     }
     #[cfg(test)]
     fn keys(&self, tokens: &[u32], pos: usize, span: usize) -> Result<Vec<(usize, Key)>> {
@@ -650,6 +679,7 @@ impl PrefixCache {
         if self.ram_limit == 0 && self.dir.is_none() {
             return Ok(None);
         }
+        self.land(true);
         let mut timing = Host::start("prefix");
         for (pos, key) in self.keys_at(tokens, positions, span)?.into_iter().rev() {
             if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
@@ -704,9 +734,30 @@ impl PrefixCache {
         state: &AttentionState,
         ram_only: bool,
     ) -> Result<()> {
-        if self.ram_limit == 0 && self.dir.is_none() {
+        let Some(key) = self.needs_encode(tokens, pos, span, ram_only, true)? else {
             return Ok(());
+        };
+        self.save(key, state.encode_snapshot(pos)?, ram_only);
+        Ok(())
+    }
+    /// The first half of `store`: `Some(key)` when the snapshot must be
+    /// encoded and saved under `key`, `None` when the tier is off or already
+    /// holds it (a RAM-only store then moves the entry to the back, as
+    /// before) or has it in flight. `block`: land every in-flight store
+    /// first (a synchronous store, which inserts now, must come after them
+    /// in the LRU); an asynchronous store queues behind them instead.
+    pub(crate) fn needs_encode(
+        &mut self,
+        tokens: &[u32],
+        pos: usize,
+        span: usize,
+        ram_only: bool,
+        block: bool,
+    ) -> Result<Option<Key>> {
+        if self.ram_limit == 0 && self.dir.is_none() {
+            return Ok(None);
         }
+        self.land(block);
         ensure!(
             pos > 0 && pos.is_multiple_of(self.chunk),
             "invalid prefill boundary"
@@ -719,10 +770,75 @@ impl PrefixCache {
                 let entry = self.ram.remove(i).unwrap();
                 self.ram.push_back(entry);
             }
-            return Ok(());
+            return Ok(None);
         }
-        self.save(key, state.encode_snapshot(pos)?, ram_only);
-        Ok(())
+        if self.inflight.iter().any(|e| e.key == key) {
+            return Ok(None);
+        }
+        Ok(Some(key))
+    }
+    /// `DS4_PREFIX_STORE_ASYNC=1`: an asynchronous store whose copies are
+    /// done; published by `land`.
+    pub(crate) fn push_inflight(&mut self, store: Inflight) {
+        self.inflight.push_back(store);
+    }
+    /// Publish in-flight stores in store order: those whose image is ready,
+    /// or (`block`) all of them, waiting for their workers. Each publication
+    /// is what the synchronous store did at its store point: `save` of the
+    /// target, then the DSpark sidecar. A failed store publishes neither.
+    pub(crate) fn land(&mut self, block: bool) -> usize {
+        let mut landed = 0;
+        while let Some(front) = self.inflight.front() {
+            let image = if block {
+                match front.image.try_recv() {
+                    Ok(image) => image,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        crate::prompt_rebalance::STORE_LAND_WAITS
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        front.image.recv().map_err(|_| anyhow::anyhow!("prefix store worker ended")).and_then(|r| r)
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Err(anyhow::anyhow!("prefix store worker ended"))
+                    }
+                }
+            } else {
+                match front.image.try_recv() {
+                    Ok(image) => image,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Err(anyhow::anyhow!("prefix store worker ended"))
+                    }
+                }
+            };
+            let store = self.inflight.pop_front().unwrap();
+            match image {
+                Ok(data) => {
+                    self.save(store.key, data, store.ram_only);
+                    crate::prompt_rebalance::STORE_LANDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if let Some((key, pos, data)) = store.draft {
+                        if let Err(error) = self.write_draft_keyed(key, pos, &data, store.ram_only) {
+                            eprintln!("KV cache DSpark store failed: {error:#}");
+                        }
+                    }
+                    landed += 1;
+                }
+                Err(error) => {
+                    crate::prompt_rebalance::STORE_FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("KV cache store failed: {error:#}");
+                }
+            }
+        }
+        landed
+    }
+    #[cfg(test)]
+    pub(crate) fn inflight_len(&self) -> usize {
+        self.inflight.len()
+    }
+    /// Tests: the RAM tier after landing every in-flight store, in LRU order.
+    #[cfg(test)]
+    pub(crate) fn ram_entries(&mut self) -> Vec<(Key, Vec<u8>)> {
+        self.land(true);
+        self.ram.iter().map(|(k, v)| (*k, v.to_vec())).collect()
     }
     fn save(&mut self, key: Key, data: Vec<u8>, ram_only: bool) {
         if ram_only {
@@ -788,6 +904,7 @@ impl PrefixCache {
             pins: Vec::new(),
             pinned_bytes: 0,
             persists: Vec::new(),
+            inflight: VecDeque::new(),
         }
     }
 
@@ -856,6 +973,99 @@ mod tests {
         Ok(())
     }
 
+    /// `DS4_PREFIX_STORE_ASYNC=1` state machine: an in-flight store counts as
+    /// present for the prefix-wait probe, is published only when its image
+    /// arrived (non-blocking `land` leaves it, a lookup waits for it), in
+    /// store order (a ready store behind an unready one waits), target before
+    /// its DSpark sidecar; a failed store publishes neither. The published
+    /// tier equals the synchronous one entry for entry and byte for byte.
+    #[test]
+    fn async_store_lands_in_order_when_its_bytes_arrive() -> Result<()> {
+        let make = || PrefixCache {
+            identity: Sha256::new(),
+            draft_identity: [0; 32],
+            chunk: 1,
+            capacity: 20,
+            ram_limit: 64 * MIB,
+            disk_limit: 0,
+            dir: None,
+            ram: VecDeque::new(),
+            ram_bytes: 0,
+            pins: Vec::new(),
+            pinned_bytes: 0,
+            persists: Vec::new(),
+            inflight: VecDeque::new(),
+        };
+        let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
+        data[..8].copy_from_slice(b"DS4ATT01");
+        data[8] = 1;
+        let state = AttentionState::decode_snapshot(&data, 1)?;
+        let mut sidecar = vec![0; 16 + 3 * 512 * 2];
+        sidecar[..8].copy_from_slice(b"DS4DRF01");
+        sidecar[8..16].copy_from_slice(&1u64.to_le_bytes());
+        let (a, b, c) = ([77u32], [78u32], [79u32]);
+        // Reference: synchronous stores of a (+ sidecar) and b, a lookup of
+        // a, then a store of c (the same operations in the same order).
+        let mut sync = make();
+        sync.store(&a, 1, 128, &state, true)?;
+        sync.write_draft(&a, 1, 128, &sidecar, true)?;
+        sync.store(&b, 1, 128, &state, true)?;
+        sync.restore_at(&a, &[1], 128)?.unwrap();
+        sync.store(&c, 1, 128, &state, true)?;
+        // Asynchronous: a and b in flight (b's image ready first), c sync.
+        let mut cache = make();
+        let image = state.encode_snapshot(1)?;
+        let ka = cache.needs_encode(&a, 1, 128, true, false)?.unwrap();
+        let da = cache.draft_key_at(&a, 1, 128)?;
+        let (ta, ra) = std::sync::mpsc::sync_channel(1);
+        cache.push_inflight(Inflight { key: ka, ram_only: true, image: ra, draft: Some((da, 1, sidecar.clone())) });
+        let kb = cache.needs_encode(&b, 1, 128, true, false)?.unwrap();
+        assert!(cache.needs_encode(&a, 1, 128, true, false)?.is_none(), "a is in flight");
+        let (tb, rb) = std::sync::mpsc::sync_channel(1);
+        cache.push_inflight(Inflight { key: kb, ram_only: true, image: rb, draft: None });
+        tb.send(Ok(image.clone())).unwrap();
+        // The probe sees both as present; nothing is published yet, and a
+        // non-blocking land keeps b behind the unready a.
+        assert_eq!(cache.best_present(&a, &[1], 128)?, 1);
+        assert_eq!(cache.best_present(&b, &[1], 128)?, 1);
+        assert_eq!(cache.land(false), 0);
+        assert!(cache.ram.is_empty() && cache.inflight_len() == 2);
+        // A lookup waits for a's bytes (sent 30 ms later) and finds it.
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            ta.send(Ok(image)).unwrap();
+        });
+        let started = std::time::Instant::now();
+        let (pos, restored, _) = cache.restore_at(&a, &[1], 128)?.expect("landed before the lookup");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(20), "the lookup waited for the copy");
+        sender.join().unwrap();
+        assert_eq!(pos, 1);
+        assert_eq!(restored.encode_snapshot(1)?, state.encode_snapshot(1)?);
+        assert_eq!(cache.inflight_len(), 0);
+        cache.store(&c, 1, 128, &state, true)?;
+        let entries = |p: &PrefixCache| p.ram.iter().map(|(k, v)| (*k, v.to_vec())).collect::<Vec<_>>();
+        assert_eq!(entries(&cache), entries(&sync), "same entries, order and bytes as the synchronous store");
+        assert_eq!(cache.read_draft(&a, 1, 128)?.map(|d| d.1), Some(sidecar.clone()));
+        // A failed store publishes neither the target nor its sidecar.
+        let d = [80u32];
+        let kd = cache.needs_encode(&d, 1, 128, true, false)?.unwrap();
+        let dd = cache.draft_key_at(&d, 1, 128)?;
+        let (td, rd) = std::sync::mpsc::sync_channel(1);
+        cache.push_inflight(Inflight { key: kd, ram_only: true, image: rd, draft: Some((dd, 1, sidecar.clone())) });
+        td.send(Err(anyhow::anyhow!("copy failed"))).unwrap();
+        let before = entries(&cache);
+        assert_eq!(cache.land(true), 0);
+        assert_eq!(entries(&cache), before);
+        assert_eq!(cache.best_present(&d, &[1], 128)?, 0);
+        // A worker that vanished counts as failed (never blocks forever).
+        let (te, re) = std::sync::mpsc::sync_channel::<Result<Vec<u8>>>(1);
+        cache.push_inflight(Inflight { key: kd, ram_only: true, image: re, draft: None });
+        drop(te);
+        assert_eq!(cache.land(true), 0);
+        assert_eq!(cache.inflight_len(), 0);
+        Ok(())
+    }
+
     #[test]
     fn disk_lru_corruption_and_cross_branch_restore() -> Result<()> {
         let d = tempfile::tempdir()?;
@@ -872,6 +1082,7 @@ mod tests {
             pins: Vec::new(),
             pinned_bytes: 0,
             persists: Vec::new(),
+            inflight: VecDeque::new(),
         };
         let mut cache = make();
         let mut capacity = make();
@@ -953,6 +1164,7 @@ mod tests {
             pins: Vec::new(),
             pinned_bytes: 0,
             persists: Vec::new(),
+            inflight: VecDeque::new(),
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -983,6 +1195,7 @@ mod tests {
             pins: Vec::new(),
             pinned_bytes: 0,
             persists: Vec::new(),
+            inflight: VecDeque::new(),
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;

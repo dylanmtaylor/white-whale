@@ -86,6 +86,18 @@ __global__ void interleave(const float *parts, float *out, int half, int element
   out[at] = parts[i];
   out[at + half] = packed ? __bfloat162float(reinterpret_cast<const __nv_bfloat16 *>(parts+elements)[i]) : parts[elements + i];
 }
+// `interleave` over the element range [i0, i1) only (one landed token slice
+// of `ds_tp_project_sliced`): the same element operations, so the slices
+// together write exactly what one `interleave` over [0, elements) writes.
+__global__ void interleave_range(const float *parts, float *out, int half, int elements, bool packed,
+                                 int i0, int i1) {
+  int i = i0 + int(blockIdx.x * blockDim.x + threadIdx.x);
+  if (i >= i1) return;
+  int token = i / half;
+  size_t at = size_t(token) * 2 * half + i % half;
+  out[at] = parts[i];
+  out[at + half] = packed ? __bfloat162float(reinterpret_cast<const __nv_bfloat16 *>(parts+elements)[i]) : parts[elements + i];
+}
 } // namespace
 
 // Live links, for the decode-graph check that no transfer stream was left in
@@ -534,6 +546,127 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
     cudaSetDevice(home); cudaDeviceSynchronize();
   }
   return result;
+}
+
+// ---- `DS4_ENGRAM_RETURN_SLICED=1`: the TP return in token slices ----
+// docs/prompt-owner-rebalance-2026-12-08.md §4. `ds_tp_project` with the
+// peer's result returned in token slices `bounds[k]..bounds[k+1]` (k <
+// slices <= 8). Identical to `ds_tp_project` up to and including the peer's
+// projection (same buffers, same launches, same order); then, per slice, the
+// peer packs that slice's rows (`pack_bf16` over a sub-range: the same
+// element operation) and records pd[k], and the owner's transfer stream waits
+// pd[k], copies the slice and records od[k]. The owner's own projection is
+// enqueued where `ds_tp_project` enqueues it. The GEMMs are not sliced.
+// Nothing is queued on the owner's legacy stream after its projection: the
+// caller lands every slice with `ds_tp_land_slice` (in order, before any
+// other call on this link) and runs the slice's consumer in between.
+// Prompt chunks only: refused inside a decode-graph recording.
+extern "C" int ds_tp_project_sliced(Link *l, Context *home_ctx, Context *peer_ctx,
+                                    const void *w_home, const void *w_peer,
+                                    const float *x, float *parts_home,
+                                    float *x_peer, float *out_peer,
+                                    __nv_bfloat16 *home_wire, __nv_bfloat16 *peer_wire, int rows, int cols, int batch,
+                                    int mode, int round_output, int prefill, int mx_tiles,
+                                    const int *bounds, int slices) {
+  if (!l || !bounds || slices < 1 || slices > 8 || batch <= 0 || bounds[0] != 0 || bounds[slices] != batch)
+    return int(cudaErrorInvalidValue);
+  for (int k = 0; k < slices; ++k)
+    if (bounds[k + 1] <= bounds[k]) return int(cudaErrorInvalidValue);
+  if (ds_dg_capturing()) return int(cudaErrorStreamCaptureUnsupported);
+  const int home = l->owner.device, peer = l->peer.device, half = rows / 2;
+  const size_t x_bytes = size_t(batch) * cols * sizeof(float);
+  const int n = batch * half;
+  cudaStream_t owner_tx = l->owner.transfer, peer_tx = l->peer.transfer;
+  auto make = [](int dev, cudaEvent_t &e) -> cudaError_t {
+    if (e) return cudaSuccess;
+    auto r = cudaSetDevice(dev);
+    return r == cudaSuccess ? cudaEventCreateWithFlags(&e, cudaEventDisableTiming) : r;
+  };
+  for (int k = 0; k < slices; ++k) {
+    TRY(make(peer, l->pd[k]));
+    TRY(make(home, l->od[k]));
+  }
+  auto enqueue = [&]() -> int {
+    TRY(cudaSetDevice(home));
+    const bool packed = home_wire != nullptr;
+    const bool packed_output = packed && round_output;
+    if (packed) {
+      pack_bf16<<<(x_bytes/4+255)/256, 256, 0, ds_stream()>>>(x,home_wire,x_bytes/4);
+      TRY(cudaGetLastError());
+    }
+    TRY(cudaEventRecord(l->owner.done, ds_stream()));
+    TRY(cudaSetDevice(peer));
+    TRY(cudaStreamWaitEvent(peer_tx, l->owner.done));
+    if (packed)
+      TRY(tp_peer_copy(peer_wire,peer,home_wire,home,x_bytes/2,peer_tx));
+    else
+      TRY(tp_peer_copy(x_peer,peer,x,home,x_bytes,peer_tx));
+    TRY(cudaEventRecord(l->input_ready, peer_tx));
+    TRY(cudaStreamWaitEvent(ds_stream(), l->input_ready));
+    if (packed) {
+      unpack_bf16<<<(x_bytes/4+255)/256, 256, 0, ds_stream()>>>(peer_wire,x_peer,x_bytes/4);
+      TRY(cudaGetLastError());
+    }
+    if (ds_project(peer_ctx, w_peer, x_peer, out_peer, half, cols, batch, 1,
+                   mode, round_output, prefill, mx_tiles, rows)) return -1;
+    for (int k = 0; k < slices; ++k) {
+      const size_t e0 = size_t(bounds[k]) * half, e1 = size_t(bounds[k + 1]) * half;
+      if (packed_output) {
+        pack_bf16<<<(e1-e0+255)/256, 256, 0, ds_stream()>>>(out_peer + e0, peer_wire + e0, e1 - e0);
+        TRY(cudaGetLastError());
+      }
+      TRY(cudaEventRecord(l->pd[k], ds_stream()));
+    }
+    TRY(cudaEventRecord(l->peer.done, ds_stream()));
+
+    TRY(cudaSetDevice(home));
+    for (int k = 0; k < slices; ++k) {
+      const size_t e0 = size_t(bounds[k]) * half, e1 = size_t(bounds[k + 1]) * half;
+      TRY(cudaStreamWaitEvent(owner_tx, l->pd[k]));
+      if (packed_output)
+        TRY(tp_peer_copy(reinterpret_cast<__nv_bfloat16 *>(parts_home + n) + e0, home, peer_wire + e0, peer,
+                         (e1 - e0) * 2, owner_tx));
+      else
+        TRY(tp_peer_copy(parts_home + n + e0, home, out_peer + e0, peer, (e1 - e0) * 4, owner_tx));
+      TRY(cudaEventRecord(l->od[k], owner_tx));
+    }
+    TRY(cudaEventRecord(l->output_ready, owner_tx));
+    if (ds_project(home_ctx, w_home, x, parts_home, half, cols, batch, 1,
+                   mode, round_output, prefill, mx_tiles, rows)) return -1;
+    return 0;
+  };
+  int result = enqueue();
+  if (result != 0) {
+    cudaSetDevice(peer); cudaDeviceSynchronize();
+    cudaSetDevice(home); cudaDeviceSynchronize();
+  }
+  return result;
+}
+
+// Land slice k of `ds_tp_project_sliced`: the owner's stream (`ds_stream()`)
+// waits od[k] and interleaves the slice's tokens [t0, t1) into `out`
+// (`interleave` restricted to elements [t0 * half, t1 * half)). `packed`:
+// the return was the bf16 wire (round_output and a packed call).
+extern "C" int ds_tp_land_slice(Link *l, int k, const float *parts_home, float *out, int rows, int batch,
+                                int t0, int t1, int packed) {
+  if (!l || k < 0 || k >= 8 || !l->od[k] || t0 < 0 || t1 <= t0 || t1 > batch) return int(cudaErrorInvalidValue);
+  const int half = rows / 2, n = batch * half;
+  TRY(cudaSetDevice(l->owner.device));
+  TRY(cudaStreamWaitEvent(ds_stream(), l->od[k]));
+  const int i0 = t0 * half, i1 = t1 * half;
+  interleave_range<<<(i1 - i0 + 255) / 256, 256, 0, ds_stream()>>>(parts_home, out, half, n, packed != 0, i0, i1);
+  return int(cudaGetLastError());
+}
+
+// Error unwind of a sliced call whose slices were not all landed: nothing
+// queued on either device may outlive the caller's buffers.
+extern "C" void ds_tp_drain_pair(Link *l) {
+  if (!l) return;
+  int old = -1;
+  cudaGetDevice(&old);
+  cudaSetDevice(l->peer.device); cudaDeviceSynchronize();
+  cudaSetDevice(l->owner.device); cudaDeviceSynchronize();
+  if (old >= 0) cudaSetDevice(old);
 }
 
 extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *const *src,

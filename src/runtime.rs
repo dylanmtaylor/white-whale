@@ -3356,6 +3356,72 @@ impl Runtime {
     }
 }
 impl Runtime {
+    /// `DS4_ENGRAM_RETURN_SLICED=1` (docs/prompt-owner-rebalance-2026-12-08.md
+    /// §4): `linear_dev` of an already uploaded tensor-parallel matrix on a
+    /// prompt chunk with the peer's half returned in token slices; after slice
+    /// `k` (tokens `[t0, t1)`) of the output landed, `consume(out_ptr, t0, t1)`
+    /// queues that slice's consumer on this device's stream (`out_rows`: the
+    /// matrix's expected output rows, checked before launch). `Ok(None)` with
+    /// nothing launched when the call is not eligible (flag off, decode, not
+    /// tensor-parallel, not uploaded yet, too few rows): the caller then runs
+    /// `linear_dev` and its consumer over all rows. The output equals the
+    /// `linear_dev` output bit for bit (same GEMMs; the slices only split the
+    /// return copy, the pack and the interleave by element range).
+    pub(crate) fn linear_dev_tp_sliced(
+        &mut self,
+        name: &str,
+        x: &Dev,
+        batch: usize,
+        out_rows: usize,
+        slices: usize,
+        mut consume: impl FnMut(*mut f32, usize, usize) -> Result<()>,
+    ) -> Result<Option<Dev>> {
+        let key = self.mkey(name);
+        let tp = self
+            .matrices
+            .get(&key)
+            .is_some_and(|w| w.peer.is_some() && w.device == self.device);
+        if !crate::prompt_rebalance::engram_sliced_eligible(
+            crate::prompt_rebalance::engram_sliced(),
+            self.target_prefill && !self.verification,
+            tp,
+            batch,
+        ) || x.device() != self.device
+        {
+            return Ok(None);
+        }
+        let w = &self.matrices[&key];
+        ensure!(x.len() == batch * w.cols, "input mismatch at {name}");
+        ensure!(w.rows == out_rows, "output rows of {name}: {} (expected {out_rows})", w.rows);
+        let n = batch.checked_mul(w.rows).context("dense output overflow")?;
+        let mut out = self.buffer(n)?;
+        let w = &self.matrices[&key];
+        let mx_tiles = dense_mx_tiles(self.tile_config(), w.mode, true, false, batch);
+        let bounds = crate::prompt_rebalance::engram_bounds(batch, slices);
+        let peer_device = self.peer_device();
+        let y = out.as_mut_ptr();
+        self.parallel
+            .as_mut()
+            .context("missing parallel projection")?
+            .project_sliced(
+                &mut self.moe_cache,
+                w,
+                self.contexts[&self.device],
+                self.contexts[&peer_device],
+                x.as_ptr(),
+                y,
+                batch,
+                mx_tiles,
+                &bounds,
+                |_, t0, t1| consume(y, t0, t1),
+            )
+            .with_context(|| format!("sliced parallel project {name}"))?;
+        crate::prompt_rebalance::ENGRAM_SLICED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::prompt_rebalance::ENGRAM_SLICES
+            .fetch_add(bounds.len() as u64 - 1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Some(out))
+    }
+
     /// `DS4_DENSE_GROUPED=1` on this runtime (a runtime override wins over
     /// the boot value).
     pub(crate) fn dense_grouped_on(&self) -> bool {

@@ -180,6 +180,15 @@ services:
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
       DS4_CUBLAS_WORKSPACE_MIB: "${DS4_CUBLAS_WORKSPACE_MIB:-32}"
+      # r82 (2026-12-08, image tp2-r82-20261208): prompt indexer v2 (mode 8) and the three owner-rebalance items, all
+      # bit-identical (GPU identity tests passed; every cold arm's prime / C6 / C1 / 25k / 100k needle hashes = references).
+      # Cold bracket, controls 205.6 / 205.0 / 204.7 s: INDEX_V2=2 alone 187.5, =1 alone 185.9 (indexer 147 / 157 ->
+      # 48 / 55 ms per chunk per GPU at ~210k), PEER_WORK 203.7, STORE_ASYNC 203.4, ENGRAM_SLICED 203.5, all four 182.6 s;
+      # single prompt 505k 46.1-48.1 -> 39.5 / 41.6 s; decode flat. benchmarks/reports/r82-prefill-kernels-20261208.md
+      DS4_PROMPT_INDEX_V2: "${DS4_PROMPT_INDEX_V2:-1}"
+      DS4_PROMPT_PEER_WORK: "${DS4_PROMPT_PEER_WORK:-1}"
+      DS4_PREFIX_STORE_ASYNC: "${DS4_PREFIX_STORE_ASYNC:-1}"
+      DS4_ENGRAM_RETURN_SLICED: "${DS4_ENGRAM_RETURN_SLICED:-1}"
       # r81 (2026-12-08, image tp2-r81-20261208, no env change): dense prefill scratch regrows get one evict-and-retry
       # (counted in /metrics scratch_recoveries, logged as `scratch recovery: <family> ...`) and every error response
       # logs one `request error id=.. phase=.. class=..` line (/metrics request_errors). Cold C/X/C flat, hashes identical.

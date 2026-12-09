@@ -20,7 +20,7 @@ F=[("flag wait (hop_poll)",lambda p,n:n=="hop_poll_kernel"),
 ("expert pass project (target)",lambda p,n:n in("project","project_gate_up_fused","project_down_fused") and "res_" in p),
 ("expert pass epilogues (rotate/prepare_down/build/scatter/finish)",lambda p,n:"res_" in p and n in("prepare_down","rotate_output","rotate_input","build_decode_descriptors_fast","scatter_peer","finish","finish_gather","fetch_split_view","slot_table_set","slot_table_set_many")),
 ("attn dense mx_project (+mx_sum/prepare)",lambda p,n:p in("owner attn","peer attn","owner expand","peer expand") and n in("mx_project","mx_sum","prepare","prepare_v2")),
-("indexer score (score_mma_*)",lambda p,n:n.startswith("score_mma") or n=="score_batched_mqa"),
+("indexer score (score_mma_*)",lambda p,n:n.startswith("score_mma") or n in("score_batched_mqa","score_fp8_rows","score_bf16_rows_fallback")),
 ("indexer top-k select",lambda p,n:n in("sample_threshold","finish_compact_top","DeviceTopKKernel","DeviceTopKHistogramKernel","DeviceTopKLastFilterKernel","chronological_ids","merge_thresholds","collect_above_threshold","index_ids","materialize_rescue_ranks","select_tile","rank_blocks","rank_positions","index_bounds","pool_pair_rows","prepare_index_fp8",
  # DS4_INDEX_SELECT_BATCH / _RADIX (docs/index-select-batch-2026-12-07.md)
  "ib_index_ids","ib_sample","ib_merge","ib_collect","ib_finish","ib_rescue","ib_chrono","ib_hist","ib_rcollect","ib_rfinish")),

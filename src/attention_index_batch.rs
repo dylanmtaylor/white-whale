@@ -214,9 +214,10 @@ pub(super) fn session_jobs(
 }
 
 /// Whether the native batch takes every tile (FP8 scorers need a query
-/// staging buffer the batch does not lay out).
+/// staging buffer the batch does not lay out; prompt v2 tiles, modes 8 and
+/// 9, have their own select path and are prompt-only anyway).
 pub(super) fn batchable(tiles: &[IndexTile]) -> bool {
-    !tiles.is_empty() && tiles.iter().all(|t| !matches!(t.score_mode, 3 | 4))
+    !tiles.is_empty() && tiles.iter().all(|t| !matches!(t.score_mode, 3 | 4 | 8 | 9))
 }
 
 /// Queue one session's tiles. The queries and weights stay alive until the

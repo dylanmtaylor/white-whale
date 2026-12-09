@@ -104,7 +104,53 @@ unsafe extern "C" {
         prefill: i32,
         mx_tiles: i32,
     ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn ds_tp_project_sliced(
+        link: *mut c_void,
+        owner_ctx: *mut c_void,
+        peer_ctx: *mut c_void,
+        home_weight: *const c_void,
+        peer_weight: *const c_void,
+        input: *const f32,
+        home_parts: *mut f32,
+        peer_input: *mut f32,
+        peer_parts: *mut f32,
+        home_wire: *mut f32,
+        peer_wire: *mut f32,
+        rows: i32,
+        cols: i32,
+        batch: i32,
+        mode: i32,
+        round: i32,
+        prefill: i32,
+        mx_tiles: i32,
+        bounds: *const i32,
+        slices: i32,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn ds_tp_land_slice(
+        link: *mut c_void,
+        k: i32,
+        home_parts: *const f32,
+        out: *mut f32,
+        rows: i32,
+        batch: i32,
+        t0: i32,
+        t1: i32,
+        packed: i32,
+    ) -> i32;
+    fn ds_tp_drain_pair(link: *mut c_void);
     fn cudaGetErrorString(code: i32) -> *const c_char;
+}
+
+/// The staging shared by `ParallelDense::project` and `project_sliced`.
+struct Staged {
+    rows: i32,
+    cols: i32,
+    batch: i32,
+    packed: bool,
+    home_wire: *mut f32,
+    peer_wire: *mut f32,
 }
 
 fn cuda(code: i32) -> Result<()> {
@@ -346,6 +392,135 @@ impl Drop for Link {
 
 pub(super) struct ParallelDense([Link; 2]);
 impl ParallelDense {
+    /// Grow the link's staging for one call and prepare the dense contexts'
+    /// scratch (evict-and-retry, `prepare_dense_scratch`; the same buffers
+    /// and decisions for every projection kind).
+    #[allow(clippy::too_many_arguments)]
+    fn stage(
+        link: &mut Link,
+        cache: &mut MoeCache,
+        w: &Matrix,
+        peer_device: i32,
+        home_ctx: *mut c_void,
+        peer_ctx: *mut c_void,
+        batch: usize,
+        prefill: bool,
+    ) -> Result<Staged> {
+        let rows: i32 = w.rows.try_into()?;
+        let cols: i32 = w.cols.try_into()?;
+        let n_input = batch.checked_mul(w.cols).context("TP input overflow")?;
+        let n_output = batch.checked_mul(w.rows).context("TP output overflow")?;
+        ensure!(n_output <= i32::MAX as usize, "TP result too large");
+        let batch: i32 = batch.try_into()?;
+        link.home_parts.grow(n_output, cache)?;
+        link.peer_input.grow(n_input, cache)?;
+        link.peer_parts.grow(n_output / 2, cache)?;
+        let packed = link.packed_wire && w.mode == 4 && batch > 128 && prefill;
+        let (home_wire, peer_wire) = if packed {
+            link.home_wire.grow(n_input.div_ceil(2), cache)?;
+            let returned = if w.round_output { n_output / 2 } else { 0 };
+            link.peer_wire
+                .grow(n_input.max(returned).div_ceil(2), cache)?;
+            (link.home_wire.ptr, link.peer_wire.ptr)
+        } else {
+            (ptr::null_mut(), ptr::null_mut())
+        };
+        for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer_device)] {
+            let shape = DenseShape {
+                rows: rows / 2, cols, batch, groups: 1, mode: w.mode, full_rows: rows, prefill, lt_only: false,
+            };
+            prepare_dense_scratch(cache, ctx, dev, shape, "tp")?;
+        }
+        Ok(Staged { rows, cols, batch, packed, home_wire, peer_wire })
+    }
+
+    /// `DS4_ENGRAM_RETURN_SLICED=1`: `project` with the peer's half returned
+    /// in token slices (`bounds`, see `prompt_rebalance::engram_bounds`); the
+    /// owner lands slice `k` (interleave of its tokens into `y`) and then
+    /// `consume(k, t0, t1)` runs, slice by slice, so the consumer of the
+    /// first tokens overlaps the copy of the later ones. Prompt calls only
+    /// (no fused hop, no decode graph). Same GEMMs, same bytes: `y` equals
+    /// the `project` output. On any error after the enqueue both devices
+    /// are drained before returning (as `ds_tp_project` does).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn project_sliced(
+        &mut self,
+        cache: &mut MoeCache,
+        w: &Matrix,
+        home_ctx: *mut c_void,
+        peer_ctx: *mut c_void,
+        x: *const f32,
+        y: *mut f32,
+        batch: usize,
+        mx_tiles: i32,
+        bounds: &[i32],
+        mut consume: impl FnMut(usize, usize, usize) -> Result<()>,
+    ) -> Result<()> {
+        let peer = w.peer.as_ref().context("missing peer weight")?;
+        let slices = bounds.len().checked_sub(1).filter(|&n| (1..=8).contains(&n)).context("invalid TP return slices")?;
+        // As `project`: consume any direct TP-input record made for this
+        // input (prompt calls never take the fused path, so it is unused).
+        if crate::hop::tp_input_direct() {
+            crate::hop::take_direct(
+                crate::hop::DIRECT_TP_INPUT,
+                crate::hop::DirectRecord { device: w.device, key: w.cols, ptr: x as usize, rows: batch },
+            );
+        }
+        let link = self
+            .0
+            .iter_mut()
+            .find(|l| l.home_parts.device == w.device)
+            .context("invalid tensor parallel owner")?;
+        let raw = link.raw;
+        let result = (|| {
+            let Staged { rows, cols, batch, packed, home_wire, peer_wire } =
+                Self::stage(link, cache, w, peer.device, home_ctx, peer_ctx, batch, true)?;
+            let home_parts = link.home_parts.ptr;
+            cuda(unsafe {
+                ds_tp_project_sliced(
+                    raw,
+                    home_ctx,
+                    peer_ctx,
+                    w.ptr,
+                    peer.ptr,
+                    x,
+                    home_parts,
+                    link.peer_input.ptr,
+                    link.peer_parts.ptr,
+                    home_wire,
+                    peer_wire,
+                    rows,
+                    cols,
+                    batch,
+                    w.mode,
+                    w.round_output.into(),
+                    1,
+                    mx_tiles,
+                    bounds.as_ptr(),
+                    slices as i32,
+                )
+            })?;
+            let packed_output = i32::from(packed && w.round_output);
+            let landed = (|| {
+                for k in 0..slices {
+                    let (t0, t1) = (bounds[k], bounds[k + 1]);
+                    cuda(unsafe {
+                        ds_tp_land_slice(raw, k as i32, home_parts, y, rows, batch, t0, t1, packed_output)
+                    })?;
+                    consume(k, t0 as usize, t1 as usize)?;
+                }
+                Ok(())
+            })();
+            if landed.is_err() {
+                // Slices not landed may still be copying into `home_parts`.
+                unsafe { ds_tp_drain_pair(raw) };
+            }
+            landed
+        })();
+        checked(unsafe { ds_set_device(w.device) })?;
+        result
+    }
+
     pub(super) fn new(devices: [i32; 2]) -> Result<Self> {
         let [a, b] = devices;
         let links = [Link::new(a, b)?, Link::new(b, a)?];
@@ -381,31 +556,8 @@ impl ParallelDense {
             .find(|l| l.home_parts.device == w.device)
             .context("invalid tensor parallel owner")?;
         let result = (|| {
-            let rows: i32 = w.rows.try_into()?;
-            let cols: i32 = w.cols.try_into()?;
-            let n_input = batch.checked_mul(w.cols).context("TP input overflow")?;
-            let n_output = batch.checked_mul(w.rows).context("TP output overflow")?;
-            ensure!(n_output <= i32::MAX as usize, "TP result too large");
-            let batch: i32 = batch.try_into()?;
-            link.home_parts.grow(n_output, cache)?;
-            link.peer_input.grow(n_input, cache)?;
-            link.peer_parts.grow(n_output / 2, cache)?;
-            let packed = link.packed_wire && w.mode == 4 && batch > 128 && prefill;
-            let (home_wire, peer_wire) = if packed {
-                link.home_wire.grow(n_input.div_ceil(2), cache)?;
-                let returned = if w.round_output { n_output / 2 } else { 0 };
-                link.peer_wire
-                    .grow(n_input.max(returned).div_ceil(2), cache)?;
-                (link.home_wire.ptr, link.peer_wire.ptr)
-            } else {
-                (ptr::null_mut(), ptr::null_mut())
-            };
-            for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
-                let shape = DenseShape {
-                    rows: rows / 2, cols, batch, groups: 1, mode: w.mode, full_rows: rows, prefill, lt_only: false,
-                };
-                prepare_dense_scratch(cache, ctx, dev, shape, "tp")?;
-            }
+            let Staged { rows, cols, batch, packed, home_wire, peer_wire } =
+                Self::stage(link, cache, w, peer.device, home_ctx, peer_ctx, batch, prefill)?;
             // `DS4_HOP_FUSION=tp` (R4-9 stage 3): decode calls of the fused
             // shape class (`wq_b`, `wo_b`) with rows within the landing bound
             // run both wires as fused hops. Decode wires are fp32 both ways

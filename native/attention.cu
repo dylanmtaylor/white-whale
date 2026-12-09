@@ -447,6 +447,110 @@ extern "C" int ds4_attn_window(int dev, void *handle, int start, int rows,
     return 0;
 }
 
+// ---- `DS4_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores on a copy stream ----
+// docs/prompt-owner-rebalance-2026-12-08.md §3. A store copies a session's
+// window rings and compressed rows D2H into one pinned image laid out exactly
+// as `encode_snapshot` writes it. Per device: `ds4_store_begin` makes the
+// device's store stream wait for everything queued on the legacy stream so
+// far (the producers of every stored byte). The stream is deliberately NOT
+// registered with ds_create_stream: it touches only session-owned attention
+// buffers (freed by cudaFree, which waits for the device) and pinned host
+// memory, never a pooled or transient allocation, so it needs no part in the
+// allocator's all-stream fences; registered, every pooled buffer freed after
+// a store point would make its next user wait for the whole store copy. The window
+// copies follow; `ds4_store_mark(guard = 1)` records an event after them and
+// makes the legacy stream wait for it, so the next chunk's ring writes come
+// after the ring reads; the compressed-row copies follow (those rows are
+// append-only: the next chunk writes only above the stored length, and a
+// growth frees through cudaFree, which waits for the device); a last
+// `ds4_store_mark(guard = 0)` gives the caller the event it waits for on the
+// host before the image is assembled and published.
+namespace {
+struct StoreSide {
+    cudaStream_t stream = nullptr;
+    cudaEvent_t src = nullptr;
+};
+StoreSide store_side[16];
+}
+
+extern "C" int ds4_store_begin(int dev) {
+    if (dev < 0 || dev >= 16) return int(cudaErrorInvalidDevice);
+    auto &s = store_side[dev];
+    TRY(cudaSetDevice(dev));
+    if (!s.stream) TRY(cudaStreamCreateWithFlags(&s.stream, cudaStreamNonBlocking));
+    if (!s.src) TRY(cudaEventCreateWithFlags(&s.src, cudaEventDisableTiming));
+    TRY(cudaEventRecord(s.src, nullptr));
+    TRY(cudaStreamWaitEvent(s.stream, s.src, 0));
+    return 0;
+}
+
+// The window's live suffix (`rows` rows ending before position start + rows)
+// in chronological order, as `ds4_attn_window(.., DEVICE_TO_HOST)` reads it,
+// into pinned `host`, on the store stream. The ring must exist.
+extern "C" int ds4_store_window(int dev, void *handle, int start, int rows, void *host) {
+    if (dev < 0 || dev >= 16 || !store_side[dev].stream || rows < 0 || start < 0) return int(cudaErrorInvalidValue);
+    TRY(cudaSetDevice(dev));
+    auto *b = static_cast<Buffer *>(handle);
+    constexpr size_t row_bytes = dim * sizeof(__nv_bfloat16);
+    if (!b || !b->ptr || b->capacity < ring_rows * row_bytes || rows > ring_rows) return int(cudaErrorInvalidValue);
+    auto *ring = at<uint8_t>(b, 0);
+    auto *chunk = static_cast<uint8_t *>(host);
+    const int slot = start % ring_rows;
+    const int first = std::min(rows, ring_rows - slot);
+    if (first)
+        TRY(cudaMemcpyAsync(chunk, ring + size_t(slot) * row_bytes, size_t(first) * row_bytes,
+                            cudaMemcpyDeviceToHost, store_side[dev].stream));
+    if (rows - first)
+        TRY(cudaMemcpyAsync(chunk + size_t(first) * row_bytes, ring, size_t(rows - first) * row_bytes,
+                            cudaMemcpyDeviceToHost, store_side[dev].stream));
+    return 0;
+}
+
+extern "C" int ds4_store_copy(int dev, const void *src, void *host, size_t bytes) {
+    if (dev < 0 || dev >= 16 || !store_side[dev].stream) return int(cudaErrorInvalidValue);
+    if (!bytes) return 0;
+    TRY(cudaSetDevice(dev));
+    TRY(cudaMemcpyAsync(host, src, bytes, cudaMemcpyDeviceToHost, store_side[dev].stream));
+    return 0;
+}
+
+// A fresh event recorded on the store stream after everything queued there;
+// `guard`: the legacy stream also waits for it.
+extern "C" int ds4_store_mark(int dev, void **event, int guard) {
+    if (dev < 0 || dev >= 16 || !store_side[dev].stream || !event) return int(cudaErrorInvalidValue);
+    TRY(cudaSetDevice(dev));
+    cudaEvent_t e = nullptr;
+    TRY(cudaEventCreateWithFlags(&e, cudaEventDisableTiming));
+    auto rc = cudaEventRecord(e, store_side[dev].stream);
+    if (rc == cudaSuccess && guard) rc = cudaStreamWaitEvent(nullptr, e, 0);
+    if (rc != cudaSuccess) { cudaEventDestroy(e); return int(rc); }
+    *event = e;
+    return 0;
+}
+
+// Host wait for a mark, then release it.
+extern "C" int ds4_store_wait(void *event) {
+    if (!event) return int(cudaErrorInvalidValue);
+    auto rc = cudaEventSynchronize(static_cast<cudaEvent_t>(event));
+    cudaEventDestroy(static_cast<cudaEvent_t>(event));
+    return int(rc);
+}
+
+// Error unwind: wait for everything queued on the device's store stream.
+extern "C" int ds4_store_drain(int dev) {
+    if (dev < 0 || dev >= 16 || !store_side[dev].stream) return 0;
+    TRY(cudaSetDevice(dev));
+    return int(cudaStreamSynchronize(store_side[dev].stream));
+}
+
+// Pinned, portable host staging for the store images (grow-only slots).
+extern "C" int ds4_store_pinned_alloc(void **out, size_t bytes) {
+    return int(cudaHostAlloc(out, bytes, cudaHostAllocPortable));
+}
+extern "C" void ds4_store_pinned_free(void *ptr) {
+    if (ptr) cudaFreeHost(ptr);
+}
+
 // Grouped window-ring writes: one block per row, (dst, src) pairs of BF16 rows.
 __global__ void window_rows(const unsigned long long *pairs) {
     auto *dst = reinterpret_cast<uint4 *>(pairs[2 * blockIdx.x]);
@@ -1332,7 +1436,17 @@ extern "C" int ds4_attn_index_bytes(int width, int rows, size_t *bytes) {
     return 0;
 }
 
+// `DS4_PROMPT_INDEX_V2` (internal score modes 8 and 9): dense causal prompt
+// tiles, `attention_prompt_index.cuh` (included below).
+static inline bool prompt_v2_mode(int score_mode) { return score_mode == 8 || score_mode == 9; }
+static int prompt_index_v2_bytes(int width, int rows, size_t *bytes);
+static int prompt_index_v2(int dev, uint8_t *work, const uint8_t *keys, const float *queries,
+        const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
+        int *picks, int *out_blocks, int score_mode);
+
 extern "C" int ds4_attn_scan_bytes(int width,int rows,int score_mode,int out_blocks,size_t *bytes) {
+    if (prompt_v2_mode(score_mode))
+        return out_blocks ? int(cudaErrorInvalidValue) : prompt_index_v2_bytes(width,rows,bytes);
     IndexWorkspace plan;
     TRY(plan.plan(width,rows,score_mode,out_blocks!=0));
     *bytes=plan.bytes;
@@ -1413,6 +1527,8 @@ static int select_scored(uint8_t *work, const IndexWorkspace &s, int width, int 
 static int select_index_data(int dev, uint8_t *work, const uint8_t *packed, const float *queries,
         const float *weights, const int *candidates, int width, int pos, int ratio, int rows,
         int *picks, int *out_blocks, int score_mode) {
+    if (prompt_v2_mode(score_mode))
+        return prompt_index_v2(dev,work,packed,queries,weights,candidates,width,pos,ratio,rows,picks,out_blocks,score_mode);
     TRY(cudaSetDevice(dev));
     IndexWorkspace s;
     TRY(s.plan(width,rows,score_mode,out_blocks!=nullptr));
@@ -1450,6 +1566,7 @@ extern "C" int ds4_attn_index_select(int dev, uint8_t *work, const void *cache, 
 }
 
 #include "attention_index_batch.cuh"
+#include "attention_prompt_index.cuh"
 
 #ifndef DS4_SELECTION_FIXTURE
 #include "attention_peer_index.cuh"

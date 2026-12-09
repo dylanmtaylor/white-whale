@@ -6,6 +6,8 @@ pub(crate) mod peer_index;
 pub(crate) mod cp_index;
 #[path = "attention_index_batch.rs"]
 pub(crate) mod index_batch;
+#[path = "attention_prompt_index.rs"]
+pub(crate) mod prompt_index;
 #[path = "attention_snapshot.rs"]
 mod snapshot;
 
@@ -25,6 +27,8 @@ const HEADS: usize = 64;
 const DIM: usize = 512;
 const ROPE: usize = 64;
 const WINDOW: usize = 128;
+/// Bytes of one BF16 window row (`DS4_PREFIX_STORE_ASYNC` image parts).
+pub(crate) const WINDOW_ROW_BYTES: usize = DIM * 2;
 const INDEX_HEADS: usize = 32;
 const INDEX_DIM: usize = 128;
 const TOP: usize = 512;
@@ -750,6 +754,18 @@ impl Rows {
             out.extend_from_slice(&self.packed);
         }
         Ok(())
+    }
+
+    /// The `append_snapshot` bytes as an image part: the writer device's
+    /// range, or the host-resident rows (`DS4_PREFIX_STORE_ASYNC`).
+    fn snapshot_part(&self) -> crate::prefix_store::CopyPart {
+        match self.writer {
+            Some(dev) => {
+                let (buffer, bytes) = &self.devices[&dev];
+                crate::prefix_store::CopyPart::Device { dev, src: buffer.data::<c_void>(), bytes: *bytes }
+            }
+            None => crate::prefix_store::CopyPart::Host(self.packed.to_vec()),
+        }
     }
 
     fn prepare_tail(&mut self, rt: &mut Runtime, bytes: usize) -> Result<*mut u8> {
@@ -2361,8 +2377,33 @@ pub(super) struct IndexTile {
 }
 
 /// The scan tiles of one span's selection. Each tile scores at most
-/// `INDEX_CALL_POSITIONS` positions.
+/// `INDEX_CALL_POSITIONS` positions, except prompt v2 tiles
+/// (`DS4_PROMPT_INDEX_V2`), which fill their workspace budget instead.
 fn index_tiles(target_prefill: bool, layer: usize, pos: usize, n: usize, ratio: usize, max_len: usize) -> Vec<IndexTile> {
+    plan_index_tiles(
+        layer,
+        pos,
+        n,
+        ratio,
+        max_len,
+        |width, rows, filtered| index_score_mode(target_prefill, width, rows, filtered),
+        prompt_index::config().filter(|_| target_prefill),
+    )
+}
+
+/// `index_tiles` with the score mode policy and the prompt v2 configuration
+/// as inputs. A dense tile (not candidate-filtered, not layer 20, which also
+/// writes the candidate blocks) whose mode would be 3 becomes a v2 tile with
+/// as many rows as `v2.budget` holds at `max_len` keys.
+fn plan_index_tiles(
+    layer: usize,
+    pos: usize,
+    n: usize,
+    ratio: usize,
+    max_len: usize,
+    score_mode: impl Fn(usize, usize, bool) -> i32,
+    v2: Option<prompt_index::Config>,
+) -> Vec<IndexTile> {
     let block_span = TOP_BLOCKS * BLOCK;
     // Layers after 20 use its candidate blocks only when the individual row
     // exceeds the block budget. A tile may straddle that boundary in prefill.
@@ -2377,13 +2418,18 @@ fn index_tiles(target_prefill: bool, layer: usize, pos: usize, n: usize, ratio: 
             n
         };
         let bound = if filtered { block_span } else { max_len };
-        let rows = (INDEX_CALL_POSITIONS / bound).max(1).min(end - t);
-        let width = if filtered {
+        let mut rows = (INDEX_CALL_POSITIONS / bound).max(1).min(end - t);
+        let mut width = if filtered {
             block_span
         } else {
             (pos + t + rows) / ratio
         };
-        let score_mode = index_score_mode(target_prefill, width, rows, filtered);
+        let mut score_mode = score_mode(width, rows, filtered);
+        if let Some(v2) = v2.filter(|_| !filtered && layer != CANDIDATE_LAYER && score_mode == 3) {
+            rows = prompt_index::rows(max_len, v2.budget).min(end - t);
+            width = (pos + t + rows) / ratio;
+            score_mode = v2.mode;
+        }
         tiles.push(IndexTile { t, rows, width, filtered, score_mode });
         t += rows;
     }
