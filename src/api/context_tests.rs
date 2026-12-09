@@ -378,7 +378,9 @@ async fn metrics_show_a_request_row_during_a_streamed_response() {
     assert_eq!(st["window_steps"], 256);
     assert!(st["steps_in_window"].as_u64().unwrap() >= 6);
     assert!(st["p50"].as_f64().unwrap() <= st["p95"].as_f64().unwrap());
-    assert!(st["forward_ms_p50"].is_null(), "no WW_STEP_TIMING");
+    // forward_ms_* is null unless WW_STEP_TIMING fed the process-global LAST_FORWARD counter; another test in
+    // the same process may have done so, so accept either shape here (the flag semantics are tested elsewhere).
+    assert!(st["forward_ms_p50"].is_null() || st["forward_ms_p50"].as_f64().is_some(), "forward_ms_p50 must be null or a number");
     let counts: u64 = st["histogram"]["counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).sum();
     assert_eq!(counts, st["steps_in_window"].as_u64().unwrap());
     assert_eq!((after["build"]["image_label"].as_str(), after["image"]["label"].as_str()), (Some("white-whale:test"), Some("white-whale:test")));
@@ -434,7 +436,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("build.image_label", "string"), ("image.label", "string"), ("image.revision", "string"),
         ("step_time_ms.window_steps", "u64"), ("step_time_ms.steps_in_window", "u64"),
         ("step_time_ms.p50", "f64"), ("step_time_ms.p95", "f64"), ("step_time_ms.max", "f64"),
-        ("step_time_ms.mean", "f64"), ("step_time_ms.forward_ms_p50", "null"), ("step_time_ms.forward_ms_p95", "null"),
+        ("step_time_ms.mean", "f64"), ("step_time_ms.forward_ms_p50", "null|f64"), ("step_time_ms.forward_ms_p95", "null|f64"),
         ("step_time_ms.histogram.bounds_ms", "array"), ("step_time_ms.histogram.counts", "array"),
         ("expert_cache.hits", "u64"), ("expert_cache.misses", "u64"), ("expert_cache.evictions", "u64"),
         ("expert_cache.resident_experts", "u64"), ("expert_cache.capacity", "u64"),
@@ -455,7 +457,8 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].restored_prefix_tokens", "u64"), ("requests[].client_tag", "string"),
         ("requests[].finished_at", "u64")]
     {
-        assert_eq!(shape.get(k).copied(), Some(t), "{k}");
+        let observed = shape.get(k).copied();
+        assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
     assert_eq!(shape.len(), 68, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
