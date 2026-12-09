@@ -2,12 +2,17 @@
 
 **Before proposing an experiment, check the [experiment ledger](experiment-ledger.md)** — every tried change with its result and verdict.
 
-To reproduce the numbers, use the [benchmark harness](harness/README.md): decode, long-context, mixed-state, prompt, quality and stability drivers with production settings, the release gate, profiling and analysis scripts. It also runs the same workloads against vLLM.
+To reproduce the numbers, use the [benchmark harness](harness/README.md): decode, long-context, mixed-state, prompt, quality and stability drivers with production settings, the release gate, profiling and analysis scripts. Its `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` drivers also run against vLLM (`SERVER=external`; not `mixed.sh`, `repro196.sh` or `warm_bracket.sh`). The final White Whale vs vLLM comparison was driven by [`results/agents/final-vllm-20261209/final.sh`](results/agents/final-vllm-20261209/final.sh), which adds `tools/long_decode.py --external` and `tools/six_streams.py --baseline`.
 
 [Same-host cold TTFT against the installed vLLM image](reports/local-vllm-prefill.md) covers the released DSpark drafter and the optional pack S8B expert kernel.
 
 | What do you want to measure? | Reports |
 |---|---|
+| Current White Whale vs vLLM comparison | [BENCHMARKS.md](../BENCHMARKS.md) (summary, per-run values, method) |
+| Final comparison session record (2026-12-08) | [Final native vs vLLM](reports/final-native-vs-vllm-20261209.md) · [raw data and `final.sh`](results/agents/final-vllm-20261209/) |
+| Latest rounds (r79–r82) | [r79 exactness + attention v3](reports/r79-exactness-v3-20261208.md) · [r80 prefill round](reports/r80-prefill-round-20261208.md) · [r81 OOM fix + arrival v2](reports/r81-oom-fix-arrival-v2-20261208.md) · [r82 prefill kernels](reports/r82-prefill-kernels-20261208.md) |
+| `WW_*` rename and portability GPU validation (2026-12-09) | [ww-env validation](reports/ww-env-validation-20261209.md) |
+| Warm bracket mode (one boot, runtime flag flips) | [How to run it](harness/README.md#warm-bracket-mode-warm_bracketsh) · [validation against cold arms (r77)](reports/r77-warm-kernels-20261207.md) |
 | Cold-prefill experiments | [First-output latency, GPU trace and cache-state parity](reports/cold-prefill-optimization.md) |
 | Concurrent coding release at 375 W | [Same-image controls, stream identity and the upstream code-edit client](reports/concurrent-repetition.md) |
 | Same workloads as the published vLLM reference | [1/4/6-client code edits, cold prefill and six 404k sessions](reports/headline-reference.md) |
