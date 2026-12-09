@@ -329,7 +329,7 @@ unsafe extern "C" {
         inverse: i32,
         batch: i32,
     ) -> i32;
-    // `WW_QKV_PREP_FUSE=1` (docs/notes/qkv-prep-fuse-2026-12-07.md).
+    // `WW_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md).
     fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
     fn ds4_attn_normalize_to_v2(
         device: i32,

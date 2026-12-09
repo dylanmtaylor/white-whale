@@ -218,9 +218,9 @@ curl -fsS http://127.0.0.1:8001/health
 |---|---|
 | API clients, context limits, KV offload | [Serving guide](docs/serving.md) |
 | Reproduce benchmarks | [Benchmark index](benchmarks/) |
-| Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Every variable, flag, route and profile | [CONFIGURATION.md](CONFIGURATION.md) |
 | Design and analysis notes, open items | [Notes index](docs/notes/README.md) · [Open items](benchmarks/experiment-ledger.md#open-items-2026-12-09) |
+| Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) |
 | Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
 | Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/notes/development-history.md) · [Benchmark history and fixed faults](docs/notes/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
