@@ -52,7 +52,7 @@ ALLOW = {
     "deploy/Dockerfile.source": ({"ds4-flash-rs"}, "deprecated binary symlink"),
     "tools/configuration.toml": ({"dsv41-flash-rust"}, "documents the legacy production container"),
     "CONFIGURATION.md": ({"dsv41-flash-rust"}, "generated from tools/configuration.toml"),
-    "README.md": ({"dsv41-flash-rust"}, "the names table documents the old names"),
+    "README.md": ({"dsv41-flash-rust", "ds4-flash-rs", "libds4"}, "the names table documents the old names"),
     "BENCHMARKS.md": ({"dsv41-flash-rust"}, "names the container the comparison ran against"),
     "docs/engine.md": ({"ds4-flash-rs"}, "names the deprecated aliases"),
     "src/prefix.rs": ({"ds4-flash-rs"}, "comment on the prefix-tier migration"),

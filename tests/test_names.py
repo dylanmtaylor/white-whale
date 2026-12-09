@@ -15,7 +15,8 @@ import env_rename  # noqa: E402
 
 
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS" and not k.startswith(("WW_", "DS4_"))}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("SHELLOPTS", "CARGO_TARGET_DIR", "LATEST") and not k.startswith(("WW_", "DS4_"))}
     return env | extra
 
 
