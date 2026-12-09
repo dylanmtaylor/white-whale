@@ -9,7 +9,8 @@ run). The model plans (thinking on) and writes files; the driver answers every t
 written, canned install/test output) after --tool-delay, so the transcript grows like a real agent session. A client's
 tasks share one frozen history (tools/app_history.py, seeded: --history N tokens, 0 = none), so from its second task on
 the history prefix is restored. Greedy (temperature 0) by default, so every task's output hash is an identity gate;
---temperature > 0 is a measurement only (no seed is sent: sampled hashes differ run to run). Task sets (--tasks): `default` (five app-building
+--temperature > 0 is a measurement only (no seed is sent unless --seed-base: then each request carries a fixed seed derived from
+--seed-base, the project and the request's turn and index, so two arms send the same seeds request for request). Task sets (--tasks): `default` (five app-building
 tasks, warm_bracket's `app` phase) and `planning` (four tasks whose turns ask for architecture, trade-off and design
 reasoning before any code, one with a ~1.8k-token module to review): the low-acceptance free-form planning regime. History is
 replayed with the driver's own tool-call ids (never the server's), so the prompts of a rerun are byte-identical.
@@ -54,6 +55,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
@@ -1061,6 +1063,15 @@ def segment_steps(out, r):
     return res
 
 
+def request_seed(args, task, turn, r) -> int | None:
+    """--seed-base: a fixed per-request seed (base + crc32 of project, turn and request index, mod 2^31), the same in
+    every arm and run; None without --seed-base (no seed field: the engine seeds from entropy)."""
+    base = getattr(args, "seed_base", None)
+    if base is None:
+        return None
+    return (base + zlib.crc32(f"{task['project']}:{turn}:{r}".encode())) % 2**31
+
+
 def request_extra(args) -> dict[str, Any]:
     """Body fields from --effort / --thinking / --temperature (API.md, Thinking and effort): thinking.type
     enabled|disabled, reasoning_effort (a name, or an integer budget 1-100) when given, temperature when not 0."""
@@ -1107,7 +1118,9 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
         messages.append({"role": "user", "content": text})
         runs = 0
         for r in range(args.requests_per_turn):
-            out = do_request(args.base, key, messages, args.max_tokens, args.model, extra, session["metrics_fn"])
+            seed = request_seed(args, task, turn, r)
+            req_extra = extra if seed is None else {**extra, "seed": seed}
+            out = do_request(args.base, key, messages, args.max_tokens, args.model, req_extra, session["metrics_fn"])
             outputs.append(out)
             rw: dict[str, Any] = dict(turn=turn, request=r, **row(out))
             prompt = rw["prompt_tokens"] or 0
@@ -1509,7 +1522,10 @@ def main(argv=None):
                          "four design-reasoning tasks); default: default")
     ap.add_argument("--temperature", type=float, default=0.0,
                     help="sampling temperature (0 = greedy: every task hash is an identity gate; > 0 is a measurement "
-                         "only: no seed is sent)")
+                         "only: no seed is sent unless --seed-base)")
+    ap.add_argument("--seed-base", type=int, default=None,
+                    help="send a fixed per-request seed (base + crc32(project:turn:request) mod 2^31), the same in "
+                         "every arm; default: no seed field")
     ap.add_argument("--clients", type=int, default=1, choices=range(1, 7),
                     help="concurrent sessions: client c runs every task (order rotated by c, project names and "
                          "history seed + c), so the sessions share no prompt beyond the tool definitions")
@@ -1638,7 +1654,7 @@ def main(argv=None):
     s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
                          tool_delay=args.tool_delay, idle_cap=args.idle_cap, tool_results=args.tool_results,
-                         temperature=args.temperature, tasks=args.tasks)
+                         temperature=args.temperature, tasks=args.tasks, seed_base=args.seed_base)
     # greedy only: at T > 0 the hashes differ run to run and are not an identity gate
     s["identity_gate"] = args.temperature == 0
     s["regime"] = regime(records)

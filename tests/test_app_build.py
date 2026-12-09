@@ -211,6 +211,19 @@ class CannedToolTests(unittest.TestCase):
         self.assertEqual(ab.job_name(dict(task="rust-cli", project="ledger-cli")), "rust-cli")
 
 
+class SeedTests(unittest.TestCase):
+    def test_seed_base_is_fixed_per_request_and_absent_by_default(self):
+        from types import SimpleNamespace as NS
+        task = dict(project="p1")
+        self.assertIsNone(ab.request_seed(NS(), task, 0, 0))
+        self.assertIsNone(ab.request_seed(NS(seed_base=None), task, 0, 0))
+        a = ab.request_seed(NS(seed_base=7), task, 1, 2)
+        self.assertEqual(a, ab.request_seed(NS(seed_base=7), dict(project="p1"), 1, 2))
+        self.assertNotEqual(a, ab.request_seed(NS(seed_base=7), task, 1, 3))
+        self.assertNotEqual(a, ab.request_seed(NS(seed_base=7), dict(project="p2"), 1, 2))
+        self.assertTrue(0 <= a < 2**31)
+
+
 class LogTests(unittest.TestCase):
     def test_spec_lines_and_attribution(self):
         log = "\n".join([f"{stamp(10.0)} speculative source=learned rounds=10 proposed=14 accepted=12",

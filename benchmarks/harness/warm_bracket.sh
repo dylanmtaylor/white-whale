@@ -37,6 +37,10 @@
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose and the GPU-in-use check
 #   WW_ENV_FILE      env file with the key and compose settings (default ~/llm/models/.env, else deploy/.env)
 #   MOCK_ARGS         --mock only: extra mock_engine.py options (--conflict-once --step-timing-metrics ...)
+#   HOLD=1            after the arms (rc 0 only): keep the engine up for manual work against $WW_BASE (T = 1 runs,
+#                     pollers, ...): writes <out>/HOLDING and waits until <out>/RELEASE exists, the container dies or
+#                     HOLD_MAX_S (default 21600) passes; then the report and the exit trap run as usual (production
+#                     restored). The watchdog keeps running; Xid / fatal-line checks during the hold are the caller's.
 # Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -44,7 +48,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
-usage() { sed -n '2,40p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,44p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do
@@ -230,6 +234,13 @@ fi
 "${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" --base "$BASE" \
     --hang-file "$OUT/wd/HANG-session" --tools-dir "$WT/tools"
 rc=$?
+if [ $rc = 0 ] && [ "${HOLD:-0}" = 1 ]; then
+    echo "$(date -Is) holding the engine (touch $OUT/RELEASE to finish)" | tee -a "$OUT/runner.log" > "$OUT/HOLDING"
+    held=0
+    while [ ! -e "$OUT/RELEASE" ] && running "$SERVICE" && [ $held -lt "${HOLD_MAX_S:-21600}" ]; do sleep 10; held=$((held + 10)); done
+    echo "$(date -Is) hold ended after ${held} s ($([ -e "$OUT/RELEASE" ] && echo released || { running "$SERVICE" && echo timeout || echo 'container gone'; }))" >> "$OUT/runner.log"
+    rm -f "$OUT/HOLDING"
+fi
 if [ $rc != 0 ] && running "$SERVICE"; then
     env -u SHELLOPTS bash "$HERE/hang/hang_stacks.sh" stacks "$SERVICE" "$OUT/fault" >> "$OUT/runner.log" 2>&1
 fi
