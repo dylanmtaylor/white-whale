@@ -78,4 +78,4 @@ For a valid prompt, the native service caps an otherwise valid output budget at 
 [Direct and proxy boundary checks](../benchmarks/results/clients/context-limits-live.jsonl) · [Installed Codex classification](../benchmarks/results/clients/codex-context-classification.json) · [Release tests](../benchmarks/results/context/test-context-release.txt)
 
 
-The optional LiteLLM patch preserves oversized-request errors for Codex. The earlier Engram prototype is archived separately. [Model pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) · [LiteLLM patch](../integrations/litellm-context-errors/) · [Archived prototype](https://github.com/theogravity/custom-deepseek-4.1-flash-inference-engine/tree/archive/vllm-engram-prototype)
+The optional LiteLLM patch preserves oversized-request errors for Codex. The earlier Engram prototype is archived separately. [Model pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) · [LiteLLM patch](../integrations/litellm-context-errors/) · [Archived prototype](https://github.com/theogravity/white-whale/tree/archive/vllm-engram-prototype)
