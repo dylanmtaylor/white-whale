@@ -1,6 +1,11 @@
 """draft_blend_replay.py: the Python port of `PromptLookup::propose` against the Rust unit-test vectors
-(`src/prompt_lookup.rs` tests), a hand-computed blend fixture, and the committed corpus' exactness check (the port
-walks the r74 trace's 25k rounds exactly)."""
+(`src/prompt_lookup.rs` tests), a hand-computed blend fixture, and the corpus exactness check (the port walks the r74
+trace's 25k rounds exactly).
+
+The corpus is not committed (it holds real Pi agent turns). The corpus test runs only when the file exists: set
+`DS4_DRAFT_BLEND_CORPUS` to its path (the author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`);
+otherwise the test skips."""
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks" / "harness" / "analysis"))
 import draft_blend_replay as db  # noqa: E402
 
-CORPUS = ROOT / "benchmarks" / "results" / "agents" / "draft-blend-20261208" / "corpus.json.xz"
+CORPUS_ENV = "DS4_DRAFT_BLEND_CORPUS"
+CORPUS = Path(os.environ[CORPUS_ENV]).expanduser() if os.environ.get(CORPUS_ENV) else \
+    ROOT / "benchmarks" / "results" / "agents" / "draft-blend-20261208" / "corpus.json.xz"
 TOKENIZER = Path("/mnt/models/dsv41-flash-exl3/tokenizer.json")
 
 
@@ -187,7 +194,8 @@ class BlendReplay(unittest.TestCase):
         self.assertEqual(a.modelled, a.rounds["learned"])
 
 
-@unittest.skipUnless(CORPUS.exists() and TOKENIZER.exists(), "needs the committed corpus and the checkpoint tokenizer")
+@unittest.skipUnless(CORPUS.is_file() and TOKENIZER.is_file(),
+                     f"needs the draft-blend corpus (set {CORPUS_ENV}; not committed) and the checkpoint tokenizer")
 class CommittedCorpus(unittest.TestCase):
     def test_port_reproduces_the_traced_25k_rounds_and_pi_turns_end_at_eos(self):
         sessions = db.load_corpus([CORPUS])

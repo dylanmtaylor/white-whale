@@ -52,8 +52,10 @@ What the data says:
 
 ## 1. Corpus and exactness
 
-The corpus is `benchmarks/results/agents/draft-blend-20261208/corpus.json.xz` (Pi and 25k), plus a local C6/C1 corpus
-that is not committed (the 404k prompts are 2.4M ids; re-render them with section 6).
+The corpus (Pi and 25k, `corpus.json.xz`) is **not committed**: it was removed from the branch for privacy (the Pi
+turns are real agent transcripts). The author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`;
+`tests/test_draft_blend_replay.py` runs its corpus check when `DS4_DRAFT_BLEND_CORPUS` points at it and skips
+otherwise. The C6/C1 corpus is also local only (the 404k prompts are 2.4M ids; re-render them with section 6).
 
 | Fixture | Source | Prompts | Outputs | Learned rounds |
 |---|---|---|---|---|
@@ -192,12 +194,12 @@ CUDA_VISIBLE_DEVICES= DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_RENDER_IN=/
     DS4_RENDER_OUT=/tmp/blend/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     --bin ds4-flash-rs render_requests_for_replay -- --ignored
 python3 $A corpus assemble --dir /tmp/blend --trace $T/T.server.log.gz --phases $T/T.meta --include-404k \
-    --out /tmp/blend/corpus-full.json.xz            # without --include-404k: the committed Pi + 25k corpus
+    --out /tmp/blend/corpus-full.json.xz            # without --include-404k: the Pi + 25k corpus
 python3 $A replay /tmp/blend/corpus-full.json.xz --seeds 5 --pi-model c1,25k            # production gate
 python3 $A replay /tmp/blend/corpus-full.json.xz --policy none --fixtures 25k,c6,c1     # exact walk of the trace
-python3 $A replay benchmarks/results/agents/draft-blend-20261208/corpus.json.xz --fixtures pi,25k   # committed only
+python3 $A replay "$DS4_DRAFT_BLEND_CORPUS" --fixtures pi,25k   # Pi + 25k corpus only
 python3 $A --self-test
 ```
 
-The Pi captures live in `/tmp` (round 45). The committed corpus keeps their token ids, so the Pi replay does not need
+The Pi captures live in `/tmp` (round 45). The local corpus keeps their token ids, so the Pi replay does not need
 them. The raw request JSON is not committed: it contains the llm-setup sources, including placeholder API-key test literals.
