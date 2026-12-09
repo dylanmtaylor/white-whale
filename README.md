@@ -19,16 +19,19 @@ White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (202
 | 25.6k coding edits, C1 / C6 | 476 / 733 tok/s | 252 / 447 tok/s | 1.89x / 1.64x |
 | Warm short coding decode, 1 / 4 / 6 clients | 431 / 764 / 778 tok/s | 252 / 450 / 495 tok/s | 1.71x / 1.70x / 1.57x |
 
-Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs are bit-identical across runs and to the r68c references.
+Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
 
 Where vLLM still leads:
 
 - mean and first-client TTFT of a burst;
 - six concurrent cold prompts sharing a prefix (2.7 s against 12.4 s);
 - restoring six cached 400k contexts (1.5 s against 2.6 s);
-- its intermittent best single-prompt prefill samples.
+- its intermittent best single-prompt prefill samples;
+- the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
+- a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);
+- the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
 
-See [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/benchmark-history.md](docs/benchmark-history.md).
+The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/benchmark-history.md](docs/benchmark-history.md).
 
 ## Run
 
@@ -153,7 +156,7 @@ curl -fsS http://127.0.0.1:8001/health
 | Desktop GPU | NVIDIA GeForce RTX 5080, excluded from benchmarks |
 | Storage | Samsung 9100 PRO NVMe drives |
 
-The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock; some older results in [docs/benchmark-history.md](docs/benchmark-history.md) used 375 W per inference GPU. Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/).
+The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock; some older results in [docs/benchmark-history.md](docs/benchmark-history.md) used 375 W per inference GPU. Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap). The 2026-12-08 comparison ran at stock GPU clocks, 600 W, with no offsets (`<run>.ambient` in its results; `/etc/lact/config.yaml` sets only the power cap and fans).
 
 ## Acknowledgements
 
