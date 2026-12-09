@@ -22,6 +22,7 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
 - **PDL on the hot same-stream C1 kernel chains:** −0.16 to −0.52 ms modelled, bit-exact, dispatch-only ([C1 launch removal](../docs/notes/c1-launch-removal-2026-12-08.md)).
 - **Drafter retrain:** not recommended (7–12 days plus training GPU time, high risk) ([speculation study](../docs/notes/speculation-acceptance-study-2026-12-07.md)).
 - **Model-free racecheck harness:** racecheck on the full model is not feasible here (> 20 min per arm, 180–200 GB RSS) ([r80](reports/r80-prefill-round-20261208.md)).
+- **Prefix grid (`WW_PREFIX_GRID=1`, default off):** restore at the 8 chunk multiples below the last full chunk (cold row split and drafter window provably the same), idle tool prefill on the grid plus the last 64-token block; 12,288–36,864 fewer re-prefilled rows on agent turns that cross a chunk boundary; GPU identity check, guards and per-turn TTFT pending, then the idle-cap 65,536 follow-up arm ([note](../docs/notes/prefix-grid-2026-12-09.md), [plan](harness/plans/prefix-grid-bracket.md)).
 - **Pinned-memory sampling for the async prefix-store slots:** not sampled in r82 ([r82](reports/r82-prefill-kernels-20261208.md)).
 - **GPU clock locking:** untested on the current engine, needs sudo (R4-2 in [round 4](../docs/notes/vllm-gap-round4-2026-12-06.md)).
 - **vLLM reference driver for third parties:** the comparison driver `final.sh` lives only in [results/agents/final-vllm-20261209/](results/agents/final-vllm-20261209/final.sh), not in the harness.

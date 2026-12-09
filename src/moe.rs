@@ -3175,7 +3175,7 @@ pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {
     !tp2_prefill_enabled().unwrap_or(true) || new_tokens < full_tail_rows()
 }
 
-fn full_tail_rows() -> usize {
+pub(crate) fn full_tail_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
         crate::env::var("WW_FULL_TAIL_ROWS")

@@ -116,6 +116,27 @@ fn key_values(rt: &mut Runtime, stem: &str, x: &Dev, rows: usize, freqs: &Dev) -
     Ok(kv)
 }
 
+/// The window bookkeeping of `DraftAttention::observe`: from the window
+/// `[start, end)` and an observation of `committed` rows at `pos`, the window
+/// afterwards `(start, end)`, and the rows written `[write_pos, write_pos + n)`.
+/// A window that does not end at `pos` is dropped (`start = pos`); at most the
+/// last `WINDOW` committed rows are written, so an observation of `WINDOW` or
+/// more rows leaves a window that depends on that observation alone.
+pub(crate) fn observe_window(
+    start: usize,
+    end: usize,
+    pos: usize,
+    committed: usize,
+) -> (usize, usize, usize, usize) {
+    let new_end = pos + committed;
+    let start = if end == pos { start } else { pos };
+    let n = committed.min(WINDOW);
+    if n == 0 {
+        return (start, new_end, new_end, 0);
+    }
+    (start.max(new_end.saturating_sub(WINDOW)), new_end, new_end - n, n)
+}
+
 #[derive(Default)]
 pub struct DraftAttention {
     rings: [Option<Dev>; STAGES],
@@ -211,14 +232,12 @@ impl DraftAttention {
                 && committed <= features.len() / feature_cols,
             "invalid DSpark observation shape"
         );
-        let end = pos
-            .checked_add(committed)
+        pos.checked_add(committed)
             .context("DSpark position overflow")?;
+        let (final_start, end, write_pos, n) = observe_window(self.start, self.end, pos, committed);
         ensure!(end <= i32::MAX as usize, "DSpark position overflow");
-        let start = if self.end == pos { self.start } else { pos };
-        let n = committed.min(WINDOW);
         if n == 0 {
-            self.start = start;
+            self.start = final_start;
             self.end = end;
             return Ok(());
         }
@@ -231,7 +250,6 @@ impl DraftAttention {
         };
         let mut main = project(rt, "mtp.0", "main_proj", observed, n, HIDDEN, 1)?;
         normalize(rt, &mut main, "mtp.0.main_norm.weight", HIDDEN, n)?;
-        let write_pos = end - n;
         let freqs = angles(rt, write_pos, n)?;
         let mut keys = Vec::with_capacity(STAGES);
         for (stage, ring) in self.rings.iter_mut().enumerate() {
@@ -265,7 +283,7 @@ impl DraftAttention {
                 "appending committed DSpark KV",
             )?;
         }
-        self.start = start.max(end.saturating_sub(WINDOW));
+        self.start = final_start;
         Ok(())
     }
 
