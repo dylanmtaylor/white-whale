@@ -50,6 +50,10 @@ const DRAFT_TOP_K: usize = 3;
 const SLOT_BYTES: usize = 3 * (HIDDEN * INTER * 3 / 8 + 2 * (HIDDEN + INTER));
 #[cfg(feature = "recipe-prefill")]
 mod tp2;
+#[cfg(not(feature = "recipe-prefill"))]
+mod recipe_off;
+#[cfg(not(feature = "recipe-prefill"))]
+use recipe_off::*;
 #[cfg(feature = "recipe-prefill")]
 pub(crate) const RANK_SLOT_BYTES: usize =
     3 * (HIDDEN * (INTER / 2) * 3 / 8 + 2 * (HIDDEN + INTER / 2));
@@ -209,7 +213,9 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_create(device: i32, out: *mut *mut c_void) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_destroy(stream: *mut c_void);
     fn ds_moe_peer_tag(link: *mut c_void, lane: i32);
     fn ds_moe_peer_bytes(link: *const c_void) -> usize;
@@ -240,6 +246,7 @@ unsafe extern "C" {
         peer_x: *mut *mut c_void,
         peer_output: *mut *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_cold(
         stream: *mut c_void,
         jobs: *const Job,
@@ -257,7 +264,9 @@ unsafe extern "C" {
     #[cfg(feature = "recipe-prefill")]
     fn ds_cold_scratch_release(stream: *mut c_void, floor: usize, released: *mut usize) -> i32;
     fn ds_moe_peer_release(link: *mut c_void, floor: usize, released: *mut usize) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_ring_init(stream: *mut c_void, slots: i32) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stage(
         stream: *mut c_void,
         pinned: *const *const c_void,
@@ -444,6 +453,7 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_dev(
         scratch: *mut *mut c_void,
         capacity: *mut usize,
@@ -2032,6 +2042,10 @@ impl DeviceCache {
         if !self.cold_stream.is_null() {
             return Ok(());
         }
+        ensure!(
+            cfg!(feature = "recipe-prefill"),
+            "cold-expert prompt groups require the recipe-prefill build feature"
+        );
         let count = cold_ring();
         let mut stream = ptr::null_mut();
         cuda(unsafe { ds_cold_stream_create(self.device, &mut stream) })?;
