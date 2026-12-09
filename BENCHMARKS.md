@@ -315,6 +315,6 @@ r68c–r82. Each change was A/B-gated with bit-identical outputs. The main chang
 - on the prompt path: indexer v2, owner rebalance, async prefix stores and sliced Engram return.
 
 The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
-items are in [TODO.md](TODO.md) (item 1 and its status notes). The critical-path method is in
+items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
 [docs/idle-attribution-2026-12-06.md](docs/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
 still `ds4-flash-rs` pending a rename round.

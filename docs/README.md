@@ -1,9 +1,9 @@
 # Docs index
 
 Long-lived references: [engine.md](engine.md) (generation and drafters), [serving.md](serving.md) (running the engine),
-[testing.md](testing.md) (test suites), [development-history.md](development-history.md) (bring-up log). Current status,
-promoted flags and rejected experiments: the "Status 2026-12-09" section at the top of [TODO.md](../TODO.md) and the
-[experiment ledger](../benchmarks/experiment-ledger.md). Every other file here is a dated design or analysis note; its
+[testing.md](testing.md) (test suites), [development-history.md](development-history.md) (bring-up log). Promoted flags and
+rejected experiments: the [experiment ledger](../benchmarks/experiment-ledger.md) (the TODO.md queue was retired on
+2026-12-09; its final status snapshot is `git show 57a1834:TODO.md`). Every other file here is a dated design or analysis note; its
 top lines say whether it was measured, and where.
 
 ## Decode and prefill round, 2026-12-06 to 2026-12-08 (r68c → r82)
