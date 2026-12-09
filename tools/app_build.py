@@ -18,8 +18,10 @@ Records (JSONL on stdout): one per task, then one summary record (`"summary": tr
   when --log-cmd/--log-file is given), accepted_per_step, proposed_per_step, segments and turns_summary (prefill /
   decode / tool share of wall time, thinking share, decode tok/s and tokens per step in the thinking and the visible
   segment), rows (per request: prompt / restored tokens, ttft_s, ttfv_s (first non-thinking token), thinking and
-  visible tokens and tok/s, grid position and predicted restore point (src/model.rs `checkpoints()`), the engine's
-  `prefix tier=` line, idle prefill tokens after it); with an engine booted with WW_SPEC_PROBE=1 (C1 only) also probe
+  visible tokens and tok/s, grid position and predicted restore point (src/model.rs `checkpoints()`) and the
+  WW_PREFIX_GRID one (`predicted_restore_grid`, src/model.rs `restore_points()`), the engine's `prefix tier=` line and on
+  a grid boot its `prefix grid restore=` line (`grid_line`) and the `/metrics` `prefix_grid` delta, the request's own
+  output sha256, idle prefill tokens after it); with an engine booted with WW_SPEC_PROBE=1 (C1 only) also probe
   (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time, modelled tree (2)
   phase gain at 0.75 / 1.5 ms per row); with WW_TREE_LOWCONF on (C1) also tree (`/metrics` spec_tree deltas) and
   tree_rates (fired share of gated rounds, root/child hit rates, extra tokens per tree round and their share of the
@@ -194,6 +196,9 @@ PREFIX_RE = re.compile(r"prefix tier=(ram|disk) tokens=(\d+)")
 # (src/model.rs `finished_tool` / `idle_tool_delay`: 200 ms after a finished request, prompt + output <= the cap).
 CHUNK = 12288
 PREFIX_BLOCK = 64
+GRID_CANDIDATES = 8  # src/model.rs GRID_CANDIDATES (WW_PREFIX_GRID=1)
+GRID_RE = re.compile(r"prefix grid restore=(grid|pow2|last_compute|last_prefix) tokens=(\d+) prompt=(\d+) "
+                     r"rows_saved=(\d+)( idle)?")
 IDLE_DELAY_S = 0.2
 IDLE_CAP_DEFAULT = 32768
 IDLE_MIN_OUTPUT = 512
@@ -228,8 +233,12 @@ def variant(task, v):
     return task if not v else dict(task, project=f"{task['project']}-{v + 1}")
 
 
-def tool_result(task, turn, name, args, runs):
-    """The canned result of one tool call; `runs` counts this turn's build/test commands so far."""
+def tool_result(task, turn, name, args, runs, short=False):
+    """The canned result of one tool call; `runs` counts this turn's build/test commands so far. short=True
+    (--tool-results short): "ok" for every call, so the next prompt ends within a few tokens of the turn's own end
+    (the WW_PREFIX_GRID same-block idle case: a tool result under 64 tokens)."""
+    if short:
+        return "ok"
     if name == "write_file":
         path = args.get("path") if isinstance(args, dict) else None
         size = len(args.get("content") or "") if isinstance(args, dict) else 0
@@ -278,17 +287,56 @@ def checkpoints(prompt: int, chunk: int = CHUNK) -> list[int]:
     return sorted(set(points))
 
 
+def restore_points(prompt: int, chunk: int = CHUNK, grid: bool = False) -> list[int]:
+    """Restore candidates of a new prompt: a Python copy of src/model.rs `restore_points()`. Legacy (grid False) =
+    `checkpoints()`; WW_PREFIX_GRID=1 adds the GRID_CANDIDATES chunk multiples right below `last_compute` (>= chunk,
+    64-aligned, >= 256). `grid_candidates` drops none of them when WW_FULL_TAIL_ROWS >= the max context (production)."""
+    points = checkpoints(prompt, chunk)
+    if grid and prompt > 0:
+        last_compute = (prompt - 1) // chunk * chunk
+        first = max(last_compute - GRID_CANDIDATES * chunk, chunk)
+        points = sorted(set(points) | {at for at in range(first, last_compute, chunk)
+                                       if at >= 256 and at % PREFIX_BLOCK == 0})
+    return points
+
+
+def idle_grid_points(start: int, last: int, chunk: int = CHUNK) -> list[int]:
+    """Store points of a WW_PREFIX_GRID idle tool replay (src/model.rs `idle_grid_checkpoints`): the chunk multiples
+    in (start, last] and `last`, the finished turn's last 64-token block (restored by a next prompt ending in the same
+    block, as its `last_prefix`); none when `start` is off the grid or not below `last`."""
+    if chunk <= 0 or start % chunk or start >= last:
+        return []
+    points = [at for at in range(start + chunk, last + 1, chunk) if at % PREFIX_BLOCK == 0]
+    return points if points and points[-1] == last else points + [last]
+
+
+def restore_kind(pos: int, prompt: int, chunk: int = CHUNK) -> str:
+    """Kind of a restore at `pos` (src/model.rs `restore_kind`, the engine's `prefix grid restore=` label): `grid`
+    (not one of the prompt's `checkpoints()`), `last_compute`, `last_prefix` or `pow2`; `none` for no restore."""
+    if not pos or prompt <= 0:
+        return "none"
+    if pos not in checkpoints(prompt, chunk):
+        return "grid"
+    if pos == (prompt - 1) // chunk * chunk:
+        return "last_compute"
+    if pos == (prompt - 1) // PREFIX_BLOCK * PREFIX_BLOCK:
+        return "last_prefix"
+    return "pow2"
+
+
 def pow2_point(prompt: int, chunk: int = CHUNK) -> int:
     """The largest power-of-two checkpoint (chunk x 2^k) of the prompt's list, 0 when there is none."""
     return max((p for p in checkpoints(prompt, chunk) if p % chunk == 0 and (p // chunk) & (p // chunk - 1) == 0),
                default=0)
 
 
-def predicted_restore(prompt: int, stored: list[tuple[int, int]], chunk: int = CHUNK) -> int:
-    """Where the engine would restore `prompt`: the largest point of its own `checkpoints()` list that an earlier
-    prompt stored. `stored` = [(earlier prompt tokens, tokens of it shared with this prompt)]; a point counts when it
-    is in the earlier prompt's list and within the shared part. Ignores RAM-tier eviction and pins."""
-    mine = set(checkpoints(prompt, chunk))
+def predicted_restore(prompt: int, stored: list[tuple[int, int]], chunk: int = CHUNK, grid: bool = False) -> int:
+    """Where the engine would restore `prompt`: the largest of its restore candidates (`checkpoints()`, plus the grid
+    points with grid=True: `restore_points()`) that an earlier prompt stored. `stored` = [(earlier prompt tokens,
+    tokens of it shared with this prompt)]; a point counts when it is in the earlier prompt's `checkpoints()` (a
+    prompt stores only there, grid or not) and within the shared part. Ignores idle tool prefill stores, RAM-tier
+    eviction and pins."""
+    mine = set(restore_points(prompt, chunk, grid))
     best = 0
     for earlier, shared in stored:
         for p in checkpoints(earlier, chunk):
@@ -452,6 +500,14 @@ def metrics_delta(before, after):
         return None
     return {k: after[k] - before[k] for k in METRIC_KEYS if isinstance(after.get(k), (int, float))
             and isinstance(before.get(k), (int, float))}
+
+
+def grid_delta(before, after):
+    """`/metrics` `prefix_grid` counter deltas (WW_PREFIX_GRID set at boot) between two samples, or None."""
+    a, b = (before or {}).get("prefix_grid"), (after or {}).get("prefix_grid")
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return None
+    return {k: b[k] - a.get(k, 0) for k in b if isinstance(b[k], (int, float)) and not isinstance(b[k], bool)}
 
 
 def probe_delta(before, after):
@@ -716,7 +772,12 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
                 shared = max(prompt - user_tokens(text), 0)
             stored = [(p, p if t is task else min(p, shared)) for p, t in session["stored"]]
             rw.update(grid=prompt // CHUNK, pow2_point=pow2_point(prompt), last_compute=(prompt - 1) // CHUNK * CHUNK
-                      if prompt else 0, predicted_restore=predicted_restore(prompt, stored))
+                      if prompt else 0, predicted_restore=predicted_restore(prompt, stored),
+                      predicted_restore_grid=predicted_restore(prompt, stored, grid=True),
+                      sha256=output_digest([out]))
+            pg = grid_delta(out.get("m0"), out.get("m1"))
+            if pg is not None:
+                rw["prefix_grid"] = pg
             session["stored"].append((prompt, task))
             last = session["last"]
             if last is not None and out.get("m0") and last[1]:
@@ -744,7 +805,8 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
                 if delay > 0:
                     SLEEP(delay)  # the tool "runs": idle tool prefill may start after 200 ms
                 messages.append({"role": "tool", "tool_call_id": c["id"],
-                                 "content": tool_result(task, turn, raw["name"], parsed, runs)})
+                                 "content": tool_result(task, turn, raw["name"], parsed, runs,
+                                                        getattr(args, "tool_results", "canned") == "short")})
                 command = parsed.get("command") if isinstance(parsed, dict) else None
                 runs += raw["name"] == "run" and isinstance(command, str) and bool(TEST_WORDS.search(command))
             rw["tool_s"] = round(time.time() - t_tool, 4)
@@ -856,10 +918,29 @@ def prefix_lines(log):
     return out
 
 
+def grid_lines(log):
+    """[(epoch, kind, tokens, prompt, rows_saved, idle)] from a WW_PREFIX_GRID boot's per-restore
+    `prefix grid restore=<kind> tokens=N prompt=P rows_saved=R[ idle]` lines (timestamped only)."""
+    out = []
+    for line in log.splitlines():
+        m = GRID_RE.search(line)
+        ts = TS_RE.match(line) if m else None
+        if m is None or ts is None:
+            continue
+        try:
+            out.append((log_epoch(ts.group(1)), m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)),
+                        bool(m.group(5))))
+        except ValueError:
+            continue
+    return out
+
+
 def attach_prefix(records, log, slack=0.25):
     """C1: put each restore line on the request whose start .. first output token window holds it (the engine prints
-    it when the request is admitted). Rows without one get prefix_line None."""
+    it when the request is admitted). Rows without one get prefix_line None; on a WW_PREFIX_GRID boot also the
+    foreground `prefix grid restore=` line (grid_line; idle-replay lines are never a request's)."""
     lines = prefix_lines(log)
+    glines = [x for x in grid_lines(log) if not x[5]]
     for rec in records:
         for r in rec.get("rows", []):
             if r.get("began") is None:
@@ -867,6 +948,8 @@ def attach_prefix(records, log, slack=0.25):
             hi = r["began"] + (r.get("ttft_s") if r.get("ttft_s") is not None else r.get("wall_s") or 0) + slack
             hit = [x for x in lines if r["began"] - slack <= x[0] <= hi]
             r["prefix_line"] = dict(tier=hit[0][1], tokens=hit[0][2]) if hit else None
+            g = [x for x in glines if r["began"] - slack <= x[0] <= hi]
+            r["grid_line"] = dict(kind=g[0][1], tokens=g[0][2], prompt=g[0][3], rows_saved=g[0][4]) if g else None
 
 
 def fetch_log(args, since):
@@ -919,9 +1002,12 @@ def fold_log(records):
             r = dict(r)
             extra = dict(per[job_name(r)])
             lines = extra.pop("prefix_lines", None)
+            glines = extra.pop("grid_lines", None)
             r.update(extra)
             if lines is not None:
                 r["rows"] = [dict(x, prefix_line=pl) for x, pl in zip(r["rows"], lines)]
+            if glines is not None:
+                r["rows"] = [dict(x, grid_line=gl) for x, gl in zip(r["rows"], glines)]
         out.append(r)
     return out
 
@@ -1028,6 +1114,9 @@ def main(argv=None):
     ap.add_argument("--tool-delay", type=float, default=0.5,
                     help="seconds slept before each canned tool result (> 0.2 lets idle tool prefill start); 0 = the "
                          "pre-v2 instant results")
+    ap.add_argument("--tool-results", choices=("canned", "short"), default="canned",
+                    help="canned: file written / install / build and test output (default); short: \"ok\" for every "
+                         "call (tool results under 64 tokens: the WW_PREFIX_GRID same-block idle case)")
     ap.add_argument("--idle-cap", type=int, default=int(ww_env.get("WW_IDLE_TOOL_PREFILL_MAX_TOKENS")
                                                          or IDLE_CAP_DEFAULT),
                     help="the engine's WW_IDLE_TOOL_PREFILL_MAX_TOKENS (only for the idle_eligible column)")
@@ -1127,12 +1216,13 @@ def main(argv=None):
             x: dict[str, Any] = {k: r[k] for k in ("spec", "accepted_per_step", "proposed_per_step") if k in r and c1}
             if c1 and log is not None:
                 x["prefix_lines"] = [row.get("prefix_line") for row in r["rows"]]
+                x["grid_lines"] = [row.get("grid_line") for row in r["rows"]]
             per[job_name(r)] = x
         emit(dict(log=True, error=log_error, tasks=per))
     s = summary(records, args.clients, spec, wall)
     s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
-                         tool_delay=args.tool_delay, idle_cap=args.idle_cap)
+                         tool_delay=args.tool_delay, idle_cap=args.idle_cap, tool_results=args.tool_results)
     s["regime"] = regime(records)
     s["log_error"] = log_error
     s["errors"] = errors
