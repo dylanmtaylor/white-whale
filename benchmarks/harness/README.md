@@ -340,7 +340,15 @@ Recorded per request (`rows`), per turn (`turns_summary`), per task (`segments`)
 | `tool_s`, `idle_eligible`, `idle_prefill_tokens` | Tool delay after the request; whether idle prefill could start (tool call, delay > 0.2 s, prompt + output ≤ cap, ≥ 512 output tokens); `/metrics idle_tool_prefill_tokens` gained before the next request |
 | `prefill_share`, `decode_share`, `tool_share` (+ `other_s`) | Of wall time = request walls + tool delays; prefill = to the first token (includes queueing at C > 1), decode = first to last token |
 | `thinking_share`, `*_tokens_per_step`, `*_accepted_per_step` | Thinking share of output tokens; output tokens per batch step per segment, accepted ≈ tokens per step − 1 (an approximation: the boundary sample lands a few steps late); with `WW_SPEC_PROBE=1` also `*_drafted_accepted_per_step` |
-| `clients_summary`, `aggregate_decode_tok_s` | `--clients` > 1: per client tasks, tokens, wall, decode tok/s; the clients' decode rates added up (beside `wall_tok_s`) |
+| `clients_summary`, `aggregate_tok_s` | `--clients` > 1: per client tasks, tokens, wall, stream decode tok/s; the aggregate is session output tokens / wall (= `wall_tok_s`), not a sum of the client rates |
+| `regime` | `first-pass` (restores within `predicted_restore`: real-session prefill and TTFT) or `repeat` (some request restored more than this process stored: a byte-identical rerun or a warm tier; prefill share and TTFT are then not the real-session regime); also printed on stderr |
+| `log_error`, `errors` | The log command's failure (non-zero exit, missing file: never parsed as a log); per-client failures (an HTTP 429, a dropped stream: that client stops, the others go on, exit 1) |
+
+Output order: each task record is written as soon as the task finishes (a later failure keeps it), then one
+`"log": true` record with the log-derived per-task fields (`spec`, accepted / proposed per step, `prefix_lines` per
+request; `app_build.fold_log` merges them back), then the summary. `--require-probe` exits 2 with "engine has no
+spec_probe counters" before sending anything when `/metrics` lacks the probe block (an image without the probe ignores
+`WW_SPEC_PROBE=1` silently).
 
 Per task also (unchanged from v1): wall time, output tokens, decode tok/s, thinking share, `/metrics` deltas
 (`batch_steps`, `requests_started`, `prefix_reused_tokens`, `idle_tool_prefill_tokens`), output tokens per batch step,
@@ -361,11 +369,13 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
 ```
 
 - In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`,
-  `app a/st` (accepted per drafted step), `think%` and `app id` (hash identity against the prime-app pass) columns.
+  `app a/st` (accepted per drafted step), `think%` and `app ref` (hash identity against the session's own prime-app
+  pass: `session ok`) columns. An app hash difference fails the app phase only: its tok/s leaves the verdict and the
+  verdict notes it, while the arm's c1 / c6 / 25k / needle verdicts stay valid.
   `app-short` is identity-checked against its own prime pass and reported as `app_short_tok_s` (no verdict).
 - The fixture has no frozen reference hashes yet: identity is checked within a session. Freeze them (as `A1` and
   `NEEDLE_REF`) after the first GPU session. v2 hashes differ from v1 (the prompts changed); `app-short` keeps v1's.
-- Budget: ~540 s per `app` pass, ~120 s per `app-short` pass (estimates, not measurements). `--transcripts DIR` saves
+- Budget: ~810 s per `app` pass, ~120 s per `app-short` pass (estimates, not measurements). `--transcripts DIR` saves
   the full conversations for CPU replays (lookup screens).
 - Plans built on it: [app baseline session](plans/app-baseline-session.md), [lookup A/B](plans/app-lookup-ab.md),
   [low-confidence tree speculation](../../docs/notes/tree-speculation-lowconf-2026-12-09.md).

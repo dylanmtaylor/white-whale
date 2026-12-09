@@ -103,9 +103,9 @@ PRIME_STEPS = {
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
        "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "needle": 25, "flip": 20,
-       # app (v2 defaults): not measured yet; ~60-80k output tokens at ~130-250 tok/s + 5 x 40k prefill (one cold)
-       # + ~60 tool delays of 0.5 s (budget, revise after the first session); app-short: the pre-v2 ~20k tokens
-       "prime-app": {"cold": 600, "warm": 540}, "app": 540,
+       # app (v2 defaults): not measured yet; ~2.7 min per task (~25k output tokens at ~180 tok/s, one cold 45k
+       # prefill, ~25 tool delays of 0.5 s) x 5 tasks (budget, revise after the first session); app-short: pre-v2
+       "prime-app": {"cold": 870, "warm": 810}, "app": 810,
        "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120}
 
 
@@ -574,7 +574,8 @@ def arm_metrics(arm_rec):
             "k25_tok_s": k25.get("tok_s"),
             "c1_tokens_per_step": c1.get("tokens_per_step"),
             "c6_rows_per_step": c6.get("rows_per_step"),
-            "app_tok_s": app.get("tok_s"),
+            "app_tok_s": None if arm_rec.get("app_hashes_ok") is False else app.get("tok_s"),
+            "app_failed": arm_rec.get("app_hashes_ok") is False,
             "app_accepted_per_step": app.get("accepted_per_step"),
             "app_thinking_share": app.get("thinking_share"),
             "app_short_tok_s": ph.get("app-short", {}).get("tok_s"),
@@ -895,7 +896,11 @@ class Session:
         fatal, recov = fault_scan(log)
         rec["fatal_lines"], rec["recovery_lines"] = len(fatal), len(recov)
         rec["recovery_samples"] = recov[:3]
-        rec["hashes_ok"] = all(v["hashes"]["ok"] for v in rec["phases"].values())
+        # an app hash difference fails the app phase only (its tok/s leaves the verdict); c1/c6/25k/needle verdicts
+        # stay valid. Any other phase's difference invalidates the arm.
+        rec["hashes_ok"] = all(v["hashes"]["ok"] for p, v in rec["phases"].items() if p not in APP_PHASES)
+        app = [v["hashes"]["ok"] for p, v in rec["phases"].items() if p in APP_PHASES]
+        rec["app_hashes_ok"] = all(app) if app else None
         rec["ok"] = rec["hashes_ok"] and not fatal and rec["xid_after"] == xid0
         rec["metrics"] = arm_metrics(rec)
         rec["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -941,6 +946,9 @@ class Session:
                 fh.write(json.dumps(rec) + "\n")
             if not rec["hashes_ok"]:
                 self.note(f"arm {arm['name']}: hashes differ from the reference (arm marked invalid, session continues)")
+            elif rec.get("app_hashes_ok") is False:
+                self.note(f"arm {arm['name']}: app hashes differ from the session's prime-app pass (app phase failed, "
+                          "excluded from the verdict; other phases kept)")
         post_flags(self.engine, "/admin/flags/reset", {}, drain_fn=lambda: drain(self.engine))
         meta["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
         (self.out / "session.json").write_text(json.dumps(meta, indent=1))
@@ -1009,13 +1017,15 @@ def report(out, gate=True, wt=None, image=None):
              f"{'C6 r/st':>9}{'fills c6':>9}{'hashes':>8}{'xid':>5}  verdict"]
     app = any("app" in a.get("phases", {}) for a in arms)
     if app:  # app phase: decode tok/s, accepted drafts per drafted step, thinking share, app hash identity
-        lines[1] = lines[1].replace("  verdict", f"{'app t/s':>9}{'app a/st':>9}{'think%':>8}{'app id':>8}  verdict")
+        lines[1] = lines[1].replace("  verdict", f"{'app t/s':>9}{'app a/st':>9}{'think%':>8}{'app ref':>12}  verdict")
     for a in arms:
         m = a["metrics"]
         vv = v.get(a["name"], {})
         verdict = "control" if a["control"] else vv.get("verdict", "")
         if vv.get("beats_outside_spread") is False:
             verdict += " (within control spread)"
+        if m.get("app_failed"):
+            verdict += " (app phase failed: hash diff vs session ref, excluded)"
         if not a["control"] and vv.get("metrics"):
             verdict += "  [" + " ".join(f"{k}:{x['delta_pct']:+.1f}%" for k, x in vv["metrics"].items() if x) + "]"
         lines.append(f"{a['name']:<10}{fmt(a.get('generation'), 5)}{fmt(m.get('c1_step_ms'), 9)}"
@@ -1025,7 +1035,7 @@ def report(out, gate=True, wt=None, image=None):
                      f"{fmt(a.get('xid_after', 0) - a.get('xid_before', 0), 5)}"
                      + (f"{fmt(m.get('app_tok_s'), 9, 1)}{fmt(m.get('app_accepted_per_step'), 9)}"
                         f"{fmt(None if m.get('app_thinking_share') is None else 100 * m['app_thinking_share'], 8, 1)}"
-                        f"{app_identity(a):>8}" if app else "") + f"  {verdict}")
+                        f"{app_identity(a):>12}" if app else "") + f"  {verdict}")
     for a in arms:
         lines.extend(probe_lines(a))
     src = {a["metrics"].get("c6_forward_src") for a in arms} - {None}
@@ -1064,8 +1074,9 @@ def report(out, gate=True, wt=None, image=None):
 
 
 def app_identity(arm):
+    """App hash identity against the session's own prime-app pass (no frozen reference exists yet)."""
     h = (arm.get("phases", {}).get("app") or {}).get("hashes")
-    return "-" if not h else "ok" if h["ok"] else f"{h['good']}/{h['total']}"
+    return "-" if not h else "session ok" if h["ok"] else f"session {h['good']}/{h['total']}"
 
 
 def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):

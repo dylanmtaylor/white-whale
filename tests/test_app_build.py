@@ -13,7 +13,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from email.message import Message
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -303,13 +305,19 @@ class DriverTests(unittest.TestCase):
         self.srv.close()
 
     def run_main(self, *extra):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        buf, self.stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(self.stderr):
             rc = ab.main(["--base", self.srv.base, "--model", "test-model", "--tasks", "fastapi-todo,rust-cli",
                           "--log-file", str(self.log), "--tokenizer", str(self.d / "none.json"), *ab.SHORT_ARGS,
                           *extra])
         self.assertEqual(rc, 0)
-        return [json.loads(l) for l in buf.getvalue().splitlines()]
+        lines = [json.loads(l) for l in buf.getvalue().splitlines()]
+        self.assertTrue(lines[-1]["summary"])
+        # task records in completion order (clients interleave), then the log record, then the summary
+        tasks = sorted((r for r in ab.fold_log(lines) if "sha256" in r and "task" in r),
+                       key=lambda r: (r["client"], lines.index(next(x for x in lines if x.get("task") == r["task"]
+                                                                       and x.get("project") == r["project"]))))
+        return tasks + [lines[-1]]
 
     def test_end_to_end_records_summary_and_replay(self):
         recs = self.run_main("--transcripts", str(self.d / "tr"))
@@ -402,7 +410,8 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(per[1]["tasks"], ["rust-cli@ledger-cli-2", "fastapi-todo@todo-api-2"])
         self.assertEqual(sum(c["output_tokens"] for c in per), summary["output_tokens"])
         self.assertEqual(per[0]["output_tokens"], tasks[0]["output_tokens"] + tasks[1]["output_tokens"])
-        self.assertAlmostEqual(summary["aggregate_decode_tok_s"], sum(c["decode_tok_s"] for c in per), places=1)
+        self.assertEqual(summary["aggregate_tok_s"], summary["wall_tok_s"])   # session tokens / wall, not a rate sum
+        self.assertTrue(all(c["decode_tok_s"] for c in per))
         self.assertEqual(summary["segments"]["requests"], sum(r["requests"] for r in tasks))
 
     def test_argument_errors(self):
@@ -628,6 +637,7 @@ class LongRegimeDriverTests(unittest.TestCase):
     srv: FakeServer
     d: Path
     log: Path
+    stderr: io.StringIO
     setUp, tearDown, run_main = DriverTests.setUp, DriverTests.tearDown, DriverTests.run_main
 
     def test_history_effort_tool_delay_and_prefix_lines(self):
@@ -680,10 +690,9 @@ class LongRegimeDriverTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 ab.main(["--base", self.srv.base, "--effort", bad])
         # a 40k history with a delay above 200 ms is above the default idle cap: the tool says so
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), patch.object(ab, "SLEEP", lambda s: None):
+        with patch.object(ab, "SLEEP", lambda s: None):
             self.run_main("--history", "40000", "--tool-delay", "0.5", "--tasks", "rust-cli", "--requests-per-turn", "1")
-        self.assertIn("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", err.getvalue())
+        self.assertIn("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", self.stderr.getvalue())
 
     def test_defaults_are_the_long_regime(self):
         ap_defaults: dict[str, Any] = {}
@@ -713,6 +722,107 @@ class AppShortPhaseTests(unittest.TestCase):
             wb.dry_run(plan, a)
         self.assertIn("prime-app-short", buf.getvalue())
         self.assertIn("app-short phase: per-task output hashes == the prime-app-short pass", buf.getvalue())
+
+
+class ReviewFixTests(unittest.TestCase):
+    setUp, tearDown, run_main = DriverTests.setUp, DriverTests.tearDown, DriverTests.run_main
+    srv: FakeServer
+    d: Path
+    log: Path
+    stderr: io.StringIO
+
+    def raw(self, *extra, rc=0):
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            got = ab.main(["--base", self.srv.base, "--model", "test-model", "--tasks", "fastapi-todo,rust-cli",
+                           "--tokenizer", str(self.d / "none.json"), *ab.SHORT_ARGS, *extra])
+        self.assertEqual(got, rc, err.getvalue())
+        return [json.loads(l) for l in buf.getvalue().splitlines()], err.getvalue()
+
+    def test_require_probe_fails_loudly_without_counters(self):
+        out, err = self.raw("--require-probe", rc=2)
+        self.assertEqual(out, [])
+        self.assertIn("engine has no spec_probe counters", err)
+        self.assertEqual(self.srv.bodies, [])                    # nothing sent
+        self.srv.close()
+        self.srv = FakeServer(self.log, probe=True)
+        out, _ = self.raw("--require-probe", "--tasks", "rust-cli")
+        self.assertIn("probe", out[0])
+
+    def test_log_command_failure_is_reported_not_parsed(self):
+        out, err = self.raw("--log-cmd", "sh -c 'echo prefix tier=ram tokens=99 >&2; echo no such container >&2; exit 1'")
+        self.assertIn("log command exited 1", err)
+        logrec = [r for r in out if r.get("log")][0]
+        self.assertIn("no such container", logrec["error"])
+        self.assertIn("log command exited 1", out[-1]["log_error"])
+        self.assertNotIn("spec", out[-1])
+        self.assertTrue(all("prefix_line" not in x for r in out if "rows" in r for x in r["rows"]))
+        out, err = self.raw("--log-file", str(self.d / "missing.log"))
+        self.assertIn("log file", out[-1]["log_error"])
+
+    def test_regime_label(self):
+        first = [dict(rows=[dict(restored=0, predicted_restore=0), dict(restored=24576, predicted_restore=24576)])]
+        rep = [dict(rows=[dict(restored=49152, predicted_restore=0), dict(restored=24576, predicted_restore=24576)])]
+        self.assertEqual(ab.regime(first)["kind"], "first-pass")
+        r = ab.regime(rep)
+        self.assertEqual((r["kind"], r["restored_beyond_prediction"]), ("repeat", 1))
+        self.assertIn("not the real-session regime", r["label"])
+        self.assertEqual(ab.regime([dict(rows=[dict(restored=None)])])["kind"], "unknown")
+        self.assertEqual(ab.regime([dict(rows=[dict(restored=0, predicted_restore=24576)])])["restored_below_prediction"], 1)
+        # the fake server restores 90 % of every prompt, far beyond what this process stored: a repeat run
+        out, err = self.raw()
+        self.assertEqual(out[-1]["regime"]["kind"], "repeat")
+        self.assertIn("repeat regime", err)
+
+    def test_failure_keeps_finished_records(self):
+        n = {"posts": 0}
+        orig = ab.request
+
+        def flaky(*a, **k):
+            n["posts"] += 1
+            if n["posts"] == 9:       # the first request of the second task
+                raise HTTPError("http://x", 429, "Too Many Requests", Message(), None)
+            return orig(*a, **k)
+        with patch.object(ab, "request", flaky), patch.object(ab.run_task, "__defaults__",
+                                                              (None, flaky, None)):
+            out, _ = self.raw(rc=1)
+        tasks = [r for r in out if "sha256" in r and "task" in r]
+        self.assertEqual([r["task"] for r in tasks], ["fastapi-todo"])
+        self.assertEqual(out[1]["failed_task"], "rust-cli")
+        self.assertIn("429", out[1]["error"])
+        self.assertEqual(len(out[-1]["errors"]), 1)
+
+
+class AppScopedInvalidationTests(unittest.TestCase):
+    def test_app_hash_diff_fails_the_app_phase_only(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_warm_bracket import MockEngine
+        d = Path(tempfile.mkdtemp(prefix="app-wb-scope-"))
+        eng = MockEngine(d)
+        try:
+            o = d / "s"
+            o.mkdir()
+            # WW_MOCK_BREAK_HASH breaks app task 0 and needle-free phases' rows; on an app-only plan only app differs
+            (o / "plan.json").write_text(json.dumps(wb.parse_plan(
+                ["C", "X1:WW_MOCK_SPEED=0.9", "X2:WW_MOCK_BREAK_HASH=1", "C"], "app")))
+            with patch.object(wb, "drain", lambda e, **k: None), contextlib.redirect_stdout(io.StringIO()), \
+                    patch.dict(os.environ, {"API_KEY": "mock-key-not-a-secret"}):
+                rc = wb.main(["run", "--backend", "mock", "--plan", str(o / "plan.json"), "--out", str(o),
+                              "--base", eng.base, "--log-file", eng.log, "--prefix-dir", str(d / "prefix")])
+        finally:
+            eng.close()
+        self.assertEqual(rc, 0, (o / "runner.log").read_text())
+        arms = {a["name"]: a for a in wb.jsonl(o / "arms.jsonl")}
+        x2 = arms["X2"]
+        self.assertTrue(x2["hashes_ok"] and x2["ok"])           # the arm stays valid
+        self.assertFalse(x2["app_hashes_ok"])
+        self.assertIsNone(x2["metrics"]["app_tok_s"])           # app leaves the verdict
+        self.assertTrue(x2["metrics"]["app_failed"])
+        text, summary = wb.report(o, gate=False)
+        self.assertNotEqual(summary["verdicts"]["X2"]["verdict"], "invalid")
+        self.assertIn("app phase failed", text)
+        self.assertIn("session ok", text)
+        self.assertIn("app ref", text)
 
 
 if __name__ == "__main__":

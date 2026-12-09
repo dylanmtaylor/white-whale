@@ -21,7 +21,9 @@ Records (JSONL on stdout): one per task, then one summary record (`"summary": tr
   visible tokens and tok/s, grid position and predicted restore point (src/model.rs `checkpoints()`), the engine's
   `prefix tier=` line, idle prefill tokens after it); with an engine booted with WW_SPEC_PROBE=1 (C1 only) also probe
   (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time, modelled tree (2)
-  phase gain at 0.75 / 1.5 ms per row). With --clients > 1 the summary adds clients_summary and aggregate_decode_tok_s.
+  phase gain at 0.75 / 1.5 ms per row). With --clients > 1 the summary adds clients_summary and
+  aggregate_tok_s (session tokens / wall). Task records are written as each task ends, then a `log` record
+  (log-derived per-task fields; fold_log merges them), then the summary (regime label, log_error, errors).
 benchmarks/harness/warm_bracket.py runs it as the `app` phase (these defaults) and `app-short` (SHORT_ARGS: the pre-v2
 quick settings) and parses the log itself.
 
@@ -815,14 +817,60 @@ def attach_prefix(records, log, slack=0.25):
 
 
 def fetch_log(args, since):
+    """(log text, error): (None, None) without --log-file / --log-cmd; (None, message) when the file cannot be read
+    or the command exits non-zero (e.g. a wrong container name): its error text is never parsed as a log."""
     if args.log_file:
-        with open(args.log_file, errors="replace") as f:
-            return f.read()
+        try:
+            with open(args.log_file, errors="replace") as f:
+                return f.read(), None
+        except OSError as e:
+            return None, f"log file {args.log_file}: {e}"
     if args.log_cmd:
         cmd = [part.replace("{since}", f"{max(since - 2, 0):.3f}") for part in shlex.split(args.log_cmd)]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        return r.stdout + r.stderr
-    return None
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as e:
+            return None, f"log command {cmd[0]}: {e}"
+        if r.returncode != 0:
+            return None, f"log command exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}"
+        return r.stdout + r.stderr, None
+    return None, None
+
+
+def regime(records) -> dict[str, Any]:
+    """Whether this run measured the real-session regime or repeats: a request that restored more than
+    `predicted_restore` (which knows only prompts this process sent) got its prefix from an earlier pass or another
+    process (a byte-identical rerun, a warm tier); one that restored less lost an entry (eviction)."""
+    rows = [x for r in records for x in r.get("rows", []) if x.get("restored") is not None]
+    beyond = sum((x["restored"] or 0) > (x.get("predicted_restore") or 0) for x in rows)
+    short = sum((x["restored"] or 0) < (x.get("predicted_restore") or 0) for x in rows)
+    if beyond:
+        label = (f"repeat regime: {beyond} of {len(rows)} requests restored beyond the in-process prediction (prompts "
+                 "stored by an earlier pass); prefill share and TTFT are not the real-session regime")
+    elif rows:
+        label = "first-pass regime: restores within the in-process prediction (real-session prefill and TTFT)"
+    else:
+        label = "unknown regime: the server reports no restored tokens"
+    return dict(label=label, kind="repeat" if beyond else "first-pass" if rows else "unknown",
+                requests=len(rows), restored_beyond_prediction=beyond, restored_below_prediction=short)
+
+
+def fold_log(records):
+    """Task records with the `log` record's per-task fields merged back (spec, accepted/proposed per step, prefix
+    lines per request), in a copy; the other records unchanged. For readers of the JSONL output."""
+    logs = [r for r in records if r.get("log")]
+    per = (logs[-1].get("tasks") or {}) if logs else {}
+    out = []
+    for r in records:
+        if "task" in r and "sha256" in r and job_name(r) in per:
+            r = dict(r)
+            extra = dict(per[job_name(r)])
+            lines = extra.pop("prefix_lines", None)
+            r.update(extra)
+            if lines is not None:
+                r["rows"] = [dict(x, prefix_line=pl) for x, pl in zip(r["rows"], lines)]
+        out.append(r)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------ session
@@ -845,10 +893,9 @@ def summary(records, clients, spec=None, wall=None):
     if clients > 1:
         per = client_summaries(records)
         out["clients_summary"] = per
-        rates = [c["decode_tok_s"] for c in per if c["decode_tok_s"]]
-        # aggregate: every client's own decode rate added up (concurrent streams), beside wall_tok_s (all output
-        # tokens over the session wall time, tool delays and prefill included)
-        out["aggregate_decode_tok_s"] = round(sum(rates), 2) if rates else None
+        # aggregate: all output tokens over the session wall time (prefill and tool delays included; a sum of the
+        # per-client stream rates would overstate it whenever the clients do not overlap); per client: stream rates
+        out["aggregate_tok_s"] = out["wall_tok_s"]
     deltas = [r.get("metrics_delta") for r in records]
     if clients == 1 and deltas and all(deltas):
         steps = sum(d.get("batch_steps", 0) for d in deltas)
@@ -928,6 +975,8 @@ def main(argv=None):
     ap.add_argument("--idle-cap", type=int, default=int(ww_env.get("WW_IDLE_TOOL_PREFILL_MAX_TOKENS")
                                                          or IDLE_CAP_DEFAULT),
                     help="the engine's WW_IDLE_TOOL_PREFILL_MAX_TOKENS (only for the idle_eligible column)")
+    ap.add_argument("--require-probe", action="store_true",
+                    help="fail (exit 2) unless /metrics has the spec_probe block (WW_SPEC_PROBE=1 on an image with it)")
     ap.add_argument("--log-cmd", default="", help="command printing the engine log with -t timestamps; {since} = "
                     "session start (epoch s), e.g. 'docker logs -t --since {since} white-whale-bench'")
     ap.add_argument("--log-file", default="", help="engine log file (docker logs -t format) instead of --log-cmd")
@@ -947,14 +996,27 @@ def main(argv=None):
               "prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to "
               "exercise it", file=sys.stderr)
     key = ww_env.client_key(args.base)
+    if args.require_probe:
+        if args.clients != 1:
+            ap.error("--require-probe: the probe counters are attributed at C1 only")
+        m = metrics(args.base, key)
+        if not m or not isinstance(m.get("spec_probe"), dict):
+            print("engine has no spec_probe counters: boot an image that has the probe with WW_SPEC_PROBE=1 (an "
+                  "older image ignores the flag silently)", file=sys.stderr)
+            return 2
     global COUNT_TOKENS
     COUNT_TOKENS = load_counter(args.tokenizer)
     chosen = [t for t in TASKS if t["id"] in names]
     jobs = client_jobs(chosen, args.clients)
     start = time.time()
-    records = []
+    records: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     lock = threading.Lock()
     c1 = args.clients == 1
+
+    def emit(rec):
+        with lock:
+            print(json.dumps(rec), flush=True)
 
     def one(task, client, session):
         m0 = metrics(args.base, key) if c1 else None
@@ -970,13 +1032,21 @@ def main(argv=None):
             rec["tokens_per_step"] = round(rec["output_tokens"] / d["batch_steps"], 3) if d.get("batch_steps") else None
         with lock:
             records.append(rec)
+        emit(rec)  # incrementally: a later failure (an HTTP 429, a dropped stream) keeps the finished tasks
         return rec
 
     def client(c):
         sampler = (lambda: metrics(args.base, key)) if c1 else None
         session = new_session(app_history.generate(args.history, args.history_seed + c), sampler)
         for task in jobs[c]:
-            one(task, c, session)
+            try:
+                one(task, c, session)
+            except Exception as e:  # noqa: BLE001  (record it, stop this client, keep the others)
+                err = dict(error=f"{type(e).__name__}: {e}", client=c, failed_task=task["id"], project=task["project"])
+                with lock:
+                    errors.append(err)
+                emit(err)
+                return
 
     if c1:
         client(0)
@@ -986,22 +1056,30 @@ def main(argv=None):
     wall = time.time() - start
     order = {(c, t["id"], t["project"]): (c, i) for c, js in enumerate(jobs) for i, t in enumerate(js)}
     records.sort(key=lambda r: order[(r["client"], r["task"], r["project"])])
-    log = fetch_log(args, start)
+    log, log_error = fetch_log(args, start)
+    if log_error:
+        print(f"warning: engine log unavailable ({log_error}): no spec totals, no prefix lines", file=sys.stderr)
     spec = attribute(records, log) if log is not None else None
     if log is not None and c1:
         attach_prefix(records, log)
-    if spec is not None and not c1:
-        for r in records:  # concurrent sessions: per-task windows overlap, keep the session totals only
-            for k in ("spec", "accepted_per_step", "proposed_per_step"):
-                r.pop(k, None)
-    for r in records:
-        print(json.dumps(r), flush=True)
+    if log is not None or log_error:
+        per: dict[str, Any] = {}
+        for r in records:
+            x: dict[str, Any] = {k: r[k] for k in ("spec", "accepted_per_step", "proposed_per_step") if k in r and c1}
+            if c1 and log is not None:
+                x["prefix_lines"] = [row.get("prefix_line") for row in r["rows"]]
+            per[job_name(r)] = x
+        emit(dict(log=True, error=log_error, tasks=per))
     s = summary(records, args.clients, spec, wall)
     s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
                          tool_delay=args.tool_delay, idle_cap=args.idle_cap)
-    print(json.dumps(s), flush=True)
-    return 0
+    s["regime"] = regime(records)
+    s["log_error"] = log_error
+    s["errors"] = errors
+    print(f"{s['regime']['label']}", file=sys.stderr)
+    emit(s)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

@@ -213,8 +213,13 @@ fn spec_probe(
                 .as_ref()
                 .and_then(|t| t.first().copied())
                 .unwrap_or(f32::NAN);
-            let cost = started.elapsed().as_nanos() as u64;
-            r.state.spec_probe = spec_probe::Candidates::from_row(row, score, cost);
+            // The cost covers the kernel, the read-back and the host scan
+            // (top-4 + log-sum-exp over 129,280 entries) in `from_row`.
+            let mut c = spec_probe::Candidates::from_row(row, score, 0);
+            if let Some(c) = c.as_mut() {
+                c.cost_ns = started.elapsed().as_nanos() as u64;
+            }
+            r.state.spec_probe = c;
         }
         Err(e) => {
             static WARNED: std::sync::Once = std::sync::Once::new();
