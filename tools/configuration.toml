@@ -76,9 +76,9 @@ notes = "The harness derives WW_BASE=http://127.0.0.1:$WW_PORT from it."
 example = "HTTP port (host networking)."
 
 [setup.WW_TP2_IMAGE]
-default = "ds4-flash-rs:ww-env-latest"
+default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image ds4-flash-rs:local (build: .). deploy/build-image.sh tags this name by default; the harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle); when WW_TP2_IMAGE is set it tags that name instead. A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_RUN_UID]
@@ -247,7 +247,7 @@ effect = "verify: compares greedy output ids with the fixture's saved ids; fails
 
 [compose."compose.yml"]
 purpose = "Base service definition: the recommended TP2 settings, setup-variable mounts, serve command (--max-context 524288 --chunk-size 8192), healthcheck."
-combine = "Always first. On its own it builds and runs image ds4-flash-rs:local."
+combine = "Always first. On its own it builds and runs image white-whale:local (service and container white-whale)."
 
 [compose."deploy/profiles/tp2-prefill.yml"]
 purpose = "Production profile: the image under WW_TP2_IMAGE plus the promoted decode/prefill settings; command --max-model-len 524288 --chunk-size ${WW_PREFILL_CHUNK:-12288}."
@@ -324,11 +324,11 @@ default = "~/llm/models/.env when it exists, else deploy/.env"
 meaning = "Env file Compose reads (--env-file): API key and setup variables. The error for a missing key names both files."
 
 [harness.WW_PROD_CONTAINER]
-default = "dsv41-flash-rust"
-meaning = "Production container stopped before a run."
+default = "white-whale"
+meaning = "Production container stopped before a run (model-cli's container). The pre-rename name dsv41-flash-rust is also stopped and counted as production for one release cycle. The harness's own container is white-whale-bench."
 
 [harness.WW_RESTORE_CMD]
-default = "model-cli switch dsv41-flash-rust (when model-cli is installed)"
+default = "model-cli switch white-whale (when model-cli is installed)"
 meaning = "Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it."
 
 [harness.WW_GPUS]

@@ -1,6 +1,6 @@
 services:
-  dsv41-flash-exl3:
-    image: ${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}
+  white-whale:
+    image: ${WW_TP2_IMAGE:-white-whale:latest}
     environment:
       WW_MIXED_PREFILL_TURNS: "${WW_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.

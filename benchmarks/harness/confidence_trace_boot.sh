@@ -13,7 +13,7 @@
 #   c1     long_decode.py --clients 1 --output 768 --rounds 2      (C1 404k coding)
 #   25k    edit_scaling.py --clients 6 --waves 2 --vary 7          (decode.sh SERVER=external)
 #   essay  ESSAY=1 only: long_ctx.sh WORDS=127000 WAVES=2 (6 x 400k essays; ~10 min of cold prefill)
-# Then production is restored (model-cli switch dsv41-flash-rust) whatever happened.
+# Then production is restored (model-cli switch white-whale) whatever happened.
 #
 # Image. The attributed trace line (session/step/round/source/width/sessions/committed) needs an engine built from
 # experiment/confidence-trace-replay (default-off flag; identical to r71 otherwise):
@@ -56,7 +56,7 @@ mkdir -p "$O"
 # the r71 core-dump settings.
 cat > "$O/trace-compose.yml" <<'YML'
 services:
-  dsv41-flash-exl3:
+  white-whale:
     environment:
       WW_CONFIDENCE_TRACE: "1"
       CUDA_ENABLE_COREDUMP_ON_EXCEPTION: "1"

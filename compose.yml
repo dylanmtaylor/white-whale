@@ -1,12 +1,12 @@
 name: models
 services:
-  dsv41-flash-exl3:
-    image: ds4-flash-rs:local
+  white-whale:
+    image: white-whale:local
     init: true
     restart: always
     stop_grace_period: 4m
     build: .
-    container_name: dsv41-flash-exl3
+    container_name: white-whale
     labels:
       io.dsv41.engine: rust-cuda
     user: "${WW_RUN_UID:-1000}:${WW_RUN_GID:-1000}"

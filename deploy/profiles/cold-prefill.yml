@@ -1,5 +1,5 @@
 services:
-  dsv41-flash-exl3:
+  white-whale:
     image: ds4-flash-rs:uniform-coding-20261126
     environment:
       WW_PREFILL_DECODER_PRUNE: "${WW_PREFILL_DECODER_PRUNE:-1}"

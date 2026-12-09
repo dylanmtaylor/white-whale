@@ -127,5 +127,5 @@ fn screen_hides_proposed_panels_until_published() {
     );
     assert!(prop.contains("step ms p50 18.4 p95 41.0 max 96.3") && prop.contains("since boot"));
     assert!(prop.contains("prefix RAM") && prop.contains("experts"));
-    assert!(prop.contains("ds4-flash-rs:ww-env-latest @ 6c3a5e2") && prop.contains("uptime 1h23m"));
+    assert!(prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("uptime 1h23m"));
 }

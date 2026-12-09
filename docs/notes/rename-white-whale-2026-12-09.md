@@ -13,7 +13,7 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 |---|---|---|
 | 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); alias tags `white-whale:latest` and `white-whale:ww-env-6c3a5e2` set |
 | 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); production runs `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) |
-| 2 | `white-whale:` image tags as the primary name; model-cli entry `white-whale` next to `dsv41-flash-rust` | Partly done: the model-cli alias shipped the other way round from the plan below (`white-whale` is the canonical entry with compose file `models/white-whale.yml`, and `dsv41-flash-rust` is `alias_of: white-whale`, deprecated; container name unchanged). `white-whale:` as the primary image tag is still planned |
+| 2 | `white-whale:` image tags as the primary name; compose service/container `white-whale` (harness `white-whale-bench`); model-cli template/container | Implemented on `chore/rename-stage2-3` (engine + `~/llm`), CPU-validated; the production switch runs in the GPU session ([Stage 2](#stage-2-image-name-service-and-container-names-implemented)) |
 | 3 | Crate/binary `ds4-flash-rs` → `white-whale` | Still planned; needs a rebuild, identity run and tooling checks |
 
 ## Never renamed (all stages)
@@ -466,13 +466,58 @@ names in boot 2, which keeps the same defaults, and the key still comes from `LI
 If a run instead goes through `warm_bracket.sh`, its exit trap gzips the server log to
 `<out>/session.server.log.gz`: check it with `zgrep -c 'is deprecated' <out>/session.server.log.gz`.
 
-## Stage 2: image tag prefix and model-cli alias entry (partly done)
+## Stage 2: image name, service and container names (implemented)
 
-Status 2026-12-09: the model-cli part shipped, but inverted relative to the checklist below: `white-whale` is the
-canonical `models.yaml` entry (compose file `models/white-whale.yml`, container still `dsv41-flash-rust`) and
-`dsv41-flash-rust` is a deprecated `alias_of: white-whale`. The alias tags `white-whale:latest` and
-`white-whale:ww-env-6c3a5e2` exist. Making `white-whale:` the primary image tag, and the stage 3 crate/binary rename,
-are still planned. The checklist is kept as written.
+Branches `chore/rename-stage2-3` in the engine repo and in `~/llm`. Nothing here touches the running container: the
+switch to the new names happens in the GPU session below. Decisions:
+
+| Item | Decision | Deprecated alias kept (one release cycle = until the release after the GPU session below) |
+|---|---|---|
+| Image name | `white-whale` is the primary repository. `deploy/build-image.sh` without a tag builds `white-whale:<short sha>` and moves `white-whale:latest`; an explicit tag (or `WW_TP2_IMAGE`) gets only that tag, `LATEST=1` also moves the moving tags. Tag drift check after every build (all names one image id). Releases are published as `ghcr.io/theogravity/white-whale:<version>` (`.github/workflows/release-image.yml`, see README "Pull a published image") | `ds4-flash-rs:ww-env-latest` is moved together with `white-whale:latest` by every default build, so pre-rename templates and profiles keep working. Historical `ds4-flash-rs:*` tags are never pruned (reports and arm strings name them) |
+| `deploy/tag-alias.sh` | Reversed: tags the pre-rename alias (`ds4-flash-rs:ww-env-latest`, or the names given) from a `white-whale:*` image (default `white-whale:latest`), with the drift check | Retire with the alias |
+| Labels | `io.whitewhale.image=white-whale` added to both Dockerfiles; `io.whitewhale.env-prefix=WW_` kept; the harness image gate (`require_ww_image`) is unchanged (label-based) | — |
+| Compose defaults | `compose.yml` `image: white-whale:local`; `deploy/profiles/tp2-prefill.yml` `${WW_TP2_IMAGE:-white-whale:latest}`; the ten pinned overlays keep their historical images | — |
+| Compose service | `white-whale` in `compose.yml`, every profile and every harness overlay (`override.yml` via `gen_override.py`, `core-compose.yml`, `nsys.yml`, the `confidence_trace_boot.sh` heredoc). The model pack path `/mnt/models/dsv41-flash-exl3` is unchanged (it is the pack's directory, not the service) | Historical copies (r3/r75 gate scripts) are converted on copy: `tools/env_rename.py --services` renames the service key to `white-whale` and other container references to `white-whale-bench`, only when the target worktree's `compose.yml` already has the new service |
+| Containers | `white-whale` for this repo's `compose.yml` and for model-cli (template `container_name: white-whale`). The harness engine is **`white-whale-bench`** (`override.yml` `container_name`): with one name for both, the harness could not tell its own engine from production (`warm_bracket.sh` refuses when either runs; `restore_production` would see a leftover bench container as "already running"). `WW_PROD_CONTAINER` defaults to `white-whale` | `dsv41-flash-rust`: the harness (`lib.sh` `PROD_CONTAINERS`, `warm_bracket.sh` `PRODS`) counts it as production and stops it too; model-cli's new `previous_containers: [dsv41-flash-rust]` on the `white-whale` entry recognises it as running, stops/removes it on `stop`/`switch`, and `switch white-whale` replaces it with `white-whale` instead of reporting "already running" |
+| model-cli | `white-whale` stays the canonical id; `models/white-whale.yml` is the primary template (real file), `models/dsv41-flash-rust.yml` the symlinked compatibility copy; template `image: ${WW_TP2_IMAGE:-white-whale:latest}` (override in `~/llm/models/.env`, which is untouched); `list` shows the deprecated alias indented and marks a legacy-container match `(legacy container dsv41-flash-rust)` | Alias id `dsv41-flash-rust` (`alias_of: white-whale`, deprecated), the compat compose file, `previous_containers` |
+| Harness warm tiers | `~/.cache/ds4-warm-bracket` → `~/.cache/white-whale-bracket` (`PREFIX_ROOT` default); the first real `warm_bracket.sh` run moves an existing old root once, under the GPU lock | — |
+
+The original plan (kept below for the record) had `dsv41-flash-rust` as canonical and the container unchanged; both
+were superseded (the model-cli alias shipped the other way round on 2026-12-09, and the container is renamed now).
+
+GPU session (stages 2 and 3 together; one maintenance window, production down for one boot):
+
+```bash
+E=~/llm/custom-deepseek-4.1-flash-inference-engine   # main, after chore/rename-stage2-3 is merged
+cd $E && git pull
+# 1. Build (binary white-whale, symlink ds4-flash-rs) and tag white-whale:<sha>, white-whale:latest, ds4-flash-rs:ww-env-latest
+nice -n 19 env -u SHELLOPTS CARGO_BUILD_JOBS=6 WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+  WW_RECIPE_DIR=/mnt/models/dsv41-flash-exl3/recipe bash deploy/build-image.sh host
+docker image inspect -f '{{.Id}}' white-whale:latest ds4-flash-rs:ww-env-latest white-whale:$(git rev-parse --short=7 HEAD) | sort -u | wc -l   # 1
+docker run --rm --entrypoint ls white-whale:latest -l /usr/local/bin      # white-whale, ds4-flash-rs -> white-whale
+docker inspect -f '{{.Config.Entrypoint}} {{index .Config.Labels "io.whitewhale.image"}}' white-whale:latest
+# 2. Harness boot with the repo compose (service white-whale, container white-whale-bench), identity vs the previous image
+export WW_IMAGE=white-whale:latest WW_BENCH_OUT=/tmp/ww-stage23
+STOP_PRODUCTION=1 PRIME=cold PHASES=c6,c1,25k,needle env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C C
+#    hashes == ww-env-6c3a5e2 (r82); docker logs during the run: one "prefix tier: /prefix ..." boot line; pgrep -x white-whale finds one process
+#    the exit trap restores production with the OLD model-cli config (container dsv41-flash-rust)
+# 3. model-cli: merge ~/llm chore/rename-stage2-3, then
+cd ~/llm/model-cli && go test ./... && env -u SHELLOPTS go run . sync && env -u SHELLOPTS go run . sync && ./install.sh
+git -C ~/llm diff --stat lite-llm/litellm_config.yaml                    # no change
+model-cli list                                                           # white-whale running "(legacy container dsv41-flash-rust)"
+docker exec dsv41-flash-rust env | grep '^WW_' | sort > /tmp/env-old
+model-cli switch white-whale     # stops/removes dsv41-flash-rust (up to 240 s), starts container white-whale on white-whale:latest
+docker logs white-whale 2>&1 | grep -E '^serving|prefix tier'
+docker exec white-whale env | grep '^WW_' | sort | diff /tmp/env-old -  # empty
+docker ps -a --format '{{.Names}}' | grep -c '^dsv41-flash-rust$'       # 0
+# 4. Smoke: /v1/models id "DeepSeek V4.1 Flash", /metrics .engine "White Whale", x-ww-* AND x-ds4-* headers on a capped
+#    request, one request per LiteLLM route; model-cli switch dsv41-flash-rust -> "already running" + deprecation note
+# 5. Tooling: perf_capture.sh (6 s), hang/hang_stacks.sh stacks white-whale with DRY_RUN=1 then once for real
+# 6. Prefix-tier migration and the checkout rename: stage 3 below (last steps of the session)
+journalctl -k -b | grep -ci xid                                          # unchanged
+```
+
+### Original stage 2 plan (superseded, kept as written)
 
 Goal: `white-whale:` becomes the primary image name and `model-cli switch white-whale` works,
 while every old name keeps working for at least one round.

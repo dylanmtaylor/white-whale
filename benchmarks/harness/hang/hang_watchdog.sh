@@ -9,7 +9,7 @@
 #      and waits up to CORE_WAIT s (180) for the core to stop growing,
 #   4. runs cuda-gdb (target cudacore) on every core.* in <out-dir>/prefix-scratch against the container's binary,
 #   5. saves the server log and stops the container.
-# Env: SVC (dsv41-flash-exl3), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics), API_KEY or WW_ENV_FILE
+# Env: SVC (white-whale-bench, the harness container), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics), API_KEY or WW_ENV_FILE
 #      (~/llm/models/.env, else deploy/.env),
 #      POLL, STILL, CORE_WAIT, plus hang_stacks.sh's SAMPLES / GAP / WW_GDB_IMAGE.
 O=$1; label=$2
@@ -17,7 +17,7 @@ O=$1; label=$2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../tools/ww_env.sh
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
-SVC=${SVC:-dsv41-flash-exl3}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
+SVC=${SVC:-white-whale-bench}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 POLL=${POLL:-30}; STILL=${STILL:-10}; CORE_WAIT=${CORE_WAIT:-180}
 KEY=$(ww_api_key)  # as lib.sh load_key: first non-empty WW_API_KEY / LITELLM_MASTER_KEY, env then env files
 log() { echo "$(date -Is) $*" >> "$O/HANG-$label"; }

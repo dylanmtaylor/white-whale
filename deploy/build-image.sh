@@ -9,11 +9,15 @@
 #   host    the workstation's fast path: cargo build on the host (Rust 1.100, CUDA 13.5 toolkit, FlashInfer
 #           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/ds4-flash-rs; the
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).
-#   TAG     default ${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}, the image deploy/profiles/tp2-prefill.yml runs
+#   TAG     the image name. Default: WW_TP2_IMAGE when set (the image deploy/profiles/tp2-prefill.yml runs), else the
+#           release scheme white-whale:<short sha> plus the moving tags white-whale:latest (the tp2-prefill.yml and
+#           model-cli default) and ds4-flash-rs:ww-env-latest (deprecated alias of white-whale:latest, kept for one
+#           release cycle so pre-rename templates and profiles keep working; docs/notes/rename-white-whale-2026-12-09.md).
+#           An explicit TAG (or WW_TP2_IMAGE) gets only that tag; LATEST=1 also moves the two moving tags to it.
 #
 # Environment: WW_MODEL_DIR (default /mnt/models/dsv41-flash-exl3), WW_RECIPE_DIR (default
 # $WW_MODEL_DIR/recipe), WW_FLASHINFER_DIR (host: required; source: optional offline copy, else fetched),
-# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, DRY_RUN=1 (print the commands).
+# WW_CUDA_DIR (host: toolkit, default /usr/local/cuda), CARGO_BUILD_JOBS, LATEST=1, DRY_RUN=1 (print the commands).
 # Unset WW_* names above are also read from deploy/.env.
 # Run with `env -u SHELLOPTS bash deploy/build-image.sh ...` on hosts that export SHELLOPTS.
 set -euo pipefail
@@ -30,8 +34,17 @@ fi
 run() { if [[ ${DRY_RUN:-0} == 1 ]]; then printf '+'; printf ' %q' "$@"; echo; else "$@"; fi; }
 
 mode=${1:-source}
-tag=${2:-${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}}
 rev=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+# Primary name white-whale (stage 2 of the rename); the moving tags follow a default build or LATEST=1.
+MOVING_TAGS=(white-whale:latest ds4-flash-rs:ww-env-latest)
+tag=${2:-${WW_TP2_IMAGE:-}}
+if [[ -z $tag ]]; then
+    tag=white-whale:$(git rev-parse --short=7 HEAD 2>/dev/null || echo local)
+    LATEST=${LATEST:-1}
+fi
+names=("$tag")
+if [[ ${LATEST:-0} == 1 ]]; then for t in "${MOVING_TAGS[@]}"; do [[ $t == "$tag" ]] || names+=("$t"); done; fi
+tags=(); for t in "${names[@]}"; do tags+=(-t "$t"); done
 git diff --quiet HEAD -- 2>/dev/null || echo "build-image: warning: the checkout has uncommitted changes (revision label $rev)" >&2
 recipe=${WW_RECIPE_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe}
 [[ -f $recipe/kernels/xmoe_do_i8/dof_gemm.cu ]] \
@@ -42,15 +55,19 @@ source)
     args=(-f deploy/Dockerfile.source --build-context "recipe=$recipe" --build-arg "REVISION=$rev")
     [[ -n ${WW_FLASHINFER_DIR:-} ]] && args+=(--build-context "flashinfer=$WW_FLASHINFER_DIR")
     [[ -n ${CARGO_BUILD_JOBS:-} ]] && args+=(--build-arg "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS")
-    run docker build "${args[@]}" -t "$tag" .
+    run docker build "${args[@]}" "${tags[@]}" .
     ;;
 host)
     [[ -n ${WW_FLASHINFER_DIR:-} ]] || die "host build: set WW_FLASHINFER_DIR to a FlashInfer 946200de checkout (csrc/, include/)"
     [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/ds4-flash-rs)"
     run env CUDA_HOME="${WW_CUDA_DIR:-/usr/local/cuda}" WW_RECIPE_DIR="$recipe" WW_FLASHINFER_DIR="$WW_FLASHINFER_DIR" \
         cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-    run docker build --label "org.opencontainers.image.revision=$rev" -t "$tag" .
+    run docker build --label "org.opencontainers.image.revision=$rev" "${tags[@]}" .
     ;;
 *) die "unknown mode $mode (source or host)" ;;
 esac
-[[ ${DRY_RUN:-0} == 1 ]] || docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' "$tag"
+[[ ${DRY_RUN:-0} == 1 ]] && exit 0
+docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}} {{index .Config.Labels "io.whitewhale.image"}}' "$tag"
+# tag drift check: every tag of this build names one image id
+[[ $(docker image inspect -f '{{.Id}}' "${names[@]}" | sort -u | wc -l) == 1 ]] || die "tags disagree: ${names[*]}"
+echo "build-image: tagged ${names[*]}"

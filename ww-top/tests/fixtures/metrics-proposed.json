@@ -336,7 +336,7 @@
  "uptime_s": 5025.4,
  "boot_time_s": 212.4,
  "image": {
-  "label": "ds4-flash-rs:ww-env-latest",
+  "label": "white-whale:latest",
   "revision": "6c3a5e2"
  },
  "generated_tokens": 412345,

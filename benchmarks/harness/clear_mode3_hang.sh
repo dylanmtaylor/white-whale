@@ -14,7 +14,7 @@
 # "X3:abx,$CB,WW_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
 # /tmp/ds4-multirow-scorer, WW_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
 # WAVES=2 as in arm.sh, and the sidecar takes 2 stack samples. The session stops at the first fault or hang
-# (session.sh) and restores production (model-cli switch dsv41-flash-rust) either way; an interrupt also restores.
+# (session.sh) and restores production (model-cli switch white-whale) either way; an interrupt also restores.
 #
 # Method: copies r3-kernels' arm.sh / session.sh / check.py / summarize.py / nsys-light.yml into a fresh results dir,
 # rewriting only the results path, and installs watchdog.sh there as a wrapper around hang/hang_watchdog.sh.
@@ -37,9 +37,9 @@ if [ $DRY = 1 ]; then O=${OUT:-/tmp/$NAME-dryrun}; else O=$MAIN/benchmarks/resul
 # 2026-12-07 (r74): the flag is merged into main, so the default is now the PRODUCTION image with the main checkout's
 # harness (production.env r73; mode-1 arms = production). IMG= / WT= restore the old pair
 # (IMG=ds4-flash-rs:multirow-scorer-20261206 WT=/tmp/ds4-multirow-scorer) or name another one.
-# 2026-12-09: the default follows WW_IMAGE, else the current production alias (the r73 image predates the WW_* rename
-# and the harness gate refuses it).
-IMG=${IMG:-${WW_IMAGE:-ds4-flash-rs:ww-env-latest}}; WT=${WT:-$MAIN}
+# 2026-12-09: the default follows WW_IMAGE, else the current production tag white-whale:latest (the r73 image predates
+# the WW_* rename and the harness gate refuses it).
+IMG=${IMG:-${WW_IMAGE:-white-whale:latest}}; WT=${WT:-$MAIN}
 USER_CORE=${USER_CORE:-1}; ABX=${ABX:-2}
 
 die() { echo "clear_mode3_hang: $*" >&2; exit 1; }
@@ -57,7 +57,10 @@ docker image inspect "${WW_GDB_IMAGE:-ds4-gdb:local}" >/dev/null 2>&1 || \
 # --- results dir: r3-kernels scripts with the results path rewritten and their flag names converted to WW_*
 # (tools/env_rename.py; the historical copies speak the legacy prefix) ---
 mkdir -p "$O"; [ -e "$O/SESSION-DONE" ] && [ $DRY = 0 ] && die "$O already holds a finished session; set NAME="
-ww() { python3 -I "$HERE/../../tools/env_rename.py" "$@"; }
+# --services: the copies name the pre-rename compose service dsv41-flash-exl3; a worktree whose compose.yml has the
+# white-whale service (rename note, stage 2) needs them renamed, an older one keeps them.
+SVC_ARG=(); grep -q '^  white-whale:' "$WT/compose.yml" && SVC_ARG=(--services)
+ww() { python3 -I "$HERE/../../tools/env_rename.py" "${SVC_ARG[@]}" "$@"; }
 rewrite() { sed "s#\\\$REPO/benchmarks/results/agents/r3-kernels-20261206#$O#g; s#$SRC#$O#g" "$1" | ww -; }
 for f in arm.sh session.sh; do rewrite "$SRC/$f" > "$O/$f"; grep -q r3-kernels-20261206 "$O/$f" && die "path rewrite missed in $f"; done
 for f in check.py summarize.py nsys-light.yml; do ww "$SRC/$f" > "$O/$f"; done
@@ -95,7 +98,7 @@ trap '[ -e "$O/SESSION-DONE" ] || { echo "$(date -Is) interrupted: restoring pro
 rm -f "$O/RUN-DONE"
 echo "$(date -Is) clear_mode3_hang start xid=$(journalctl -k -b | grep -ci xid) user_core=$USER_CORE arms=${arms[*]}" >> "$O/runner.log"
 env -u SHELLOPTS bash "$O/session.sh" "${arms[@]}"
-echo "$(date -Is) clear_mode3_hang done; xid=$(journalctl -k -b | grep -ci xid) $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$O/runner.log"
+echo "$(date -Is) clear_mode3_hang done; xid=$(journalctl -k -b | grep -ci xid) $(docker ps --format '{{.Names}} {{.Image}}' | grep -E '^(white-whale|dsv41-flash-rust) ')" >> "$O/runner.log"
 python3 -I "$O/summarize.py" "$O" $(for a in "${arms[@]}"; do echo "${a%%:*}"; done) > "$O/summary.jsonl" 2> "$O/summarize.err" || true
 touch "$O/RUN-DONE"
 tail -n 20 "$O/runner.log"
