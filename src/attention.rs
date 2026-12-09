@@ -58,6 +58,10 @@ const INDEX_BYTES: usize = INDEX_DIM + 4;
 
 unsafe extern "C" {
     fn ds4_attn_zero(dev: i32, dst: *mut f32, len: usize) -> i32;
+    /// `WW_TREE_LOWCONF`: stream-ordered device copy on `dev`.
+    fn ds4_attn_tree_copy(dev: i32, dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
+    /// `WW_TREE_LOWCONF`: picks in `[first, first + count)` become `to[i]`.
+    fn ds4_attn_tree_remap_picks(dev: i32, picks: *mut i32, n: i32, first: i32, count: i32, to0: i32, to1: i32) -> i32;
     #[cfg(feature = "flashinfer-prefill")]
     fn ds4_attn_flash_bytes_heads(pos: i32, batch: i32, compressed_rows: i32, width: i32, heads: i32) -> usize;
     #[cfg(all(test, feature = "flashinfer-prefill"))]
@@ -677,6 +681,12 @@ impl PackedRows {
     }
 }
 
+/// `Rows::move_row`'s precondition: a later row onto an earlier one, both
+/// inside the `len` bytes written.
+fn move_row_ok(dst: usize, src: usize, stride: usize, len: usize) -> bool {
+    stride > 0 && dst < src && src.checked_add(1).and_then(|n| n.checked_mul(stride)).is_some_and(|end| end <= len)
+}
+
 #[derive(Default)]
 struct Rows {
     /// `WW_DECODE_TP`: copy of the written bytes on the peer GPU and how
@@ -785,6 +795,37 @@ impl Rows {
 
     fn on(&mut self, dev: i32, cache: Option<&mut crate::moe::MoeCache>) -> Result<*mut c_void> {
         self.with_tail(dev, cache, 0)
+    }
+
+    /// `WW_TREE_LOWCONF` commit: row `src` overwrites row `dst < src` on the
+    /// writer device (stream-ordered). Copies that may hold the old `dst`
+    /// (the TP mirror, the CP rows, other devices' uploads, the peer
+    /// identity) are invalidated from `dst`; the length is unchanged.
+    fn move_row(&mut self, dst: usize, src: usize, stride: usize) -> Result<()> {
+        let writer = self.writer.ok_or_else(|| state_error("tree commit on host compressed rows"))?;
+        let (buffer, len) = &self.devices[&writer];
+        require_state!(move_row_ok(dst, src, stride, *len), "invalid tree compressed row move");
+        let data = buffer.data::<u8>();
+        cuda_ok(
+            unsafe {
+                ds4_attn_tree_copy(writer, data.add(dst * stride).cast(), data.add(src * stride).cast(), stride)
+            },
+            "moving committed tree compressed rows",
+        )?;
+        let from = dst * stride;
+        self.peer_epoch = 0;
+        if let Some((_, synced)) = &mut self.tp_mirror {
+            *synced = (*synced).min(from);
+        }
+        // `cp` counts index-key rows (only key `Rows` have any); the same
+        // `bytes / INDEX_BYTES` convention as `truncate`.
+        self.cp.truncate(from / INDEX_BYTES);
+        for (&dev, (_, uploaded)) in self.devices.iter_mut() {
+            if dev != writer {
+                *uploaded = (*uploaded).min(from);
+            }
+        }
+        Ok(())
     }
 
     /// Bring the peer copy up to date (only the bytes written since the last
@@ -1092,7 +1133,14 @@ struct Verification {
     /// Device-pooled sources: the pending row before the block and the
     /// block's projections (rollback picks the unpaired row from them).
     pending_dev: HashMap<usize, (Option<PendingRow>, Arc<SharedDev>, Arc<SharedDev>)>,
+    /// `WW_TREE_LOWCONF`: the block is a tree (`begin_verify_tree`); `None`
+    /// = a chain, every path below unchanged.
+    tree: Option<TreeLayout>,
+    /// The tree branch being committed (`finish_verify_tree`).
+    tree_branch: Option<usize>,
 }
+
+use crate::model::spec_tree::Layout as TreeLayout;
 
 #[derive(Default)]
 pub struct AttentionState {
@@ -1156,8 +1204,47 @@ impl AttentionState {
             batch,
             pending: HashMap::new(),
             pending_dev: HashMap::new(),
+            tree: None,
+            tree_branch: None,
         });
         Ok(())
+    }
+
+    /// `WW_TREE_LOWCONF`: start a tree verification (`spec_tree::Layout`):
+    /// `layout.rows()` rows at `pos`, branch k's nodes at rows `1 + k * depth
+    /// ..`. Every row attends to the committed history, the anchor and its own
+    /// branch's earlier nodes only; positions, compressed rows and window
+    /// columns follow the row's level (`tree_decode_eligible` lists the path
+    /// this runs on). Commit with `finish_verify_tree`.
+    pub(crate) fn begin_verify_tree(&mut self, pos: usize, layout: TreeLayout) -> Result<()> {
+        require_state!(!self.replay_fresh_window, "tree verification on a replay window");
+        require_state!(
+            layout.fits(pos, &SOURCE_RATIOS),
+            "tree verification at {pos} would pool a compressed row across branches"
+        );
+        self.begin_verify(pos, layout.rows())?;
+        self.verify.as_mut().unwrap().tree = Some(layout);
+        Ok(())
+    }
+
+    /// The active tree verification's layout (`None` for a chain).
+    pub(crate) fn tree(&self) -> Option<&TreeLayout> {
+        self.verify.as_ref().and_then(|v| v.tree.as_ref())
+    }
+
+    /// Whether this state may verify a tree at its next step (no replay
+    /// window pending, no verification in flight).
+    pub(crate) fn tree_ready(&self) -> bool {
+        !self.replay_fresh_window && self.verify.is_none() && self.replay_window.is_none()
+    }
+
+    /// The rotary position of verification row `r` of a block at `pos`:
+    /// `pos + r` for a chain, `pos + level` for a tree row.
+    fn row_position(&self, pos: usize, r: usize) -> usize {
+        match self.tree() {
+            Some(t) => pos + t.level_of(r),
+            None => pos + r,
+        }
     }
 
     /// Commit the first `accepted` inputs from the target forward, including
@@ -1185,12 +1272,14 @@ impl AttentionState {
                     src.pending_kv.clear();
                     src.pending_gate.clear();
                     src.pending_dev = if ratio == 2 && next % 2 == 1 {
-                        // The unpaired row is position next - 1.
+                        // The unpaired row is position next - 1 (a tree:
+                        // the committed branch's node at that level).
                         if next - 1 >= mark.pos {
+                            let row = tree_pending_row(mark.tree.as_ref(), mark.tree_branch, next - 1 - mark.pos);
                             Some(PendingRow {
                                 kv: kv.clone(),
                                 gates: gates.clone(),
-                                row: next - 1 - mark.pos,
+                                row,
                             })
                         } else {
                             require_state!(prior.is_some(), "missing verified compressor rows");
@@ -1228,6 +1317,94 @@ impl AttentionState {
             self.width = 0;
         }
         self.verify = None;
+        Ok(())
+    }
+
+    /// `WW_TREE_LOWCONF`: commit a tree verification: the anchor plus
+    /// `committed - 1` nodes of `branch` (`spec_tree::Walk`). Branch 0 sits
+    /// at the chain's rows, so it (and a root miss) commits as a chain. For
+    /// a later branch its rows are first moved to the committed positions:
+    /// the window-ring slots of every layer, the compressed rows its nodes
+    /// completed (index keys and values) and the unpaired compressor row
+    /// (`finish_verify` picks it through the layout). Everything after
+    /// `pos + committed`, including the other branches' rows, is then
+    /// discarded by the ordinary rollback (`finish_verify`): window
+    /// `next_pos`, compressed rows truncated to `next / ratio`, picks cleared.
+    pub(crate) fn finish_verify_tree(
+        &mut self,
+        rt: &mut Runtime,
+        committed: usize,
+        branch: Option<usize>,
+    ) -> Result<()> {
+        let mark = self
+            .verify
+            .as_mut()
+            .ok_or_else(|| state_error("no active attention verification"))?;
+        let tree = mark.tree.clone().ok_or_else(|| state_error("not a tree verification"))?;
+        let accepted = committed.saturating_sub(1);
+        require_state!(
+            committed >= 1 && accepted <= tree.depth() && (accepted == 0 || branch.is_some_and(|k| k < tree.width())),
+            "invalid tree commit ({committed} rows, branch {branch:?})"
+        );
+        mark.tree_branch = branch.filter(|_| accepted > 0);
+        let pos = mark.pos;
+        if let Some(k) = branch.filter(|&k| k > 0 && accepted > 0) {
+            self.compact_tree_branch(rt, &tree, pos, k, accepted)?;
+        }
+        self.finish_verify(committed)
+    }
+
+    /// Move branch `k`'s first `accepted` nodes to positions `pos + 1 ..`:
+    /// window-ring slots (one copy launch per device) and the compressed rows
+    /// those nodes completed (logical index <- physical index, keys and values,
+    /// on the rows' writer device; peer mirrors and copies are invalidated
+    /// from the first rewritten row).
+    fn compact_tree_branch(
+        &mut self,
+        rt: &mut Runtime,
+        tree: &TreeLayout,
+        pos: usize,
+        k: usize,
+        accepted: usize,
+    ) -> Result<()> {
+        let plan = tree_commit_plan(tree, pos, k, accepted)
+            .ok_or_else(|| state_error("tree branch straddles a compressed row"))?;
+        let row_bytes = (DIM * size_of::<u16>()) as u64;
+        let mut pairs: std::collections::BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();
+        for w in self.windows.values_mut() {
+            let ring = w
+                .ring
+                .as_ref()
+                .ok_or_else(|| state_error("tree commit without a device window"))?;
+            let base = ring.data::<u8>() as u64;
+            let table = pairs.entry(ring.device).or_default();
+            for &(dst, src) in &plan.slots {
+                table.push(base + dst as u64 * row_bytes);
+                table.push(base + src as u64 * row_bytes);
+            }
+            w.epoch += 1;
+        }
+        for (device, table) in pairs {
+            let words: Vec<f32> = table
+                .iter()
+                .flat_map(|&v| [f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32)])
+                .collect();
+            let rows = (table.len() / 2) as i32;
+            rt.on_device(device, |rt| {
+                let table = rt.to_device(&words)?;
+                cuda_ok(
+                    unsafe { ds4_attn_window_rows(device, table.as_ptr().cast(), rows) },
+                    "moving committed tree window rows",
+                )
+            })?;
+        }
+        for (&owner, src) in &mut self.sources {
+            let (_, ratio) = source(owner).ok_or_else(|| state_error("unknown compressed source"))?;
+            for &(_, logical, physical) in plan.rows.iter().filter(|m| m.0 == ratio) {
+                src.keys.move_row(logical, physical, INDEX_BYTES)?;
+                src.values.move_row(logical, physical, KV_BYTES)?;
+            }
+        }
         Ok(())
     }
 
@@ -1502,18 +1679,27 @@ fn device_freqs(
     compressed: bool,
 ) -> Result<*const f32> {
     let key = (rt.device, compressed);
+    // `WW_TREE_LOWCONF`: a tree block's rows sit at their levels; its table
+    // is cached under a marker no chain block can match (bit 63 + depth).
+    let tree = state
+        .verify
+        .as_ref()
+        .filter(|v| v.pos == pos && v.batch == n)
+        .and_then(|v| v.tree.as_ref());
+    let levels: Option<Vec<usize>> = tree.map(|t| (0..n).map(|r| t.level_of(r)).collect());
+    let mark = tree.map_or(pos, |t| pos | 1 << 63 | t.depth() << 56);
     use std::collections::hash_map::Entry;
     let (p, len, freqs) = match state.freqs.entry(key) {
         Entry::Occupied(e) => e.into_mut(),
         Entry::Vacant(e) => e.insert((0, 0, GpuBuffer::new(rt.device)?)),
     };
-    if (*p, *len) != (pos, n) {
-        let host: Vec<_> = (pos..pos + n)
-            .map(|i| rotary_freqs(i, compressed))
+    if (*p, *len) != (mark, n) {
+        let host: Vec<_> = (0..n)
+            .map(|r| rotary_freqs(pos + levels.as_ref().map_or(r, |l| l[r]), compressed))
             .collect();
         freqs.writable(&mut rt.moe_cache, std::mem::size_of_val(host.as_slice()), "rotary-frequencies")?;
         freqs.write(&host)?;
-        (*p, *len) = (pos, n);
+        (*p, *len) = (mark, n);
     }
     Ok(freqs.data())
 }
@@ -1630,6 +1816,10 @@ fn append_source(
     // Device-pair decode keeps both projections as pending rows across steps:
     // they stay off the per-step arena (`WW_DECODE_ARENA=2`).
     let pair_decode = ratio == 2 && resident && rt.gpu_pair_pool && decode_device_pairs() && !rt.target_prefill;
+    require_state!(
+        verify.as_ref().is_none_or(|v| v.tree.is_none()) || (resident && (ratio == 1 || pair_decode)),
+        "tree verification needs GPU compression and device pairs"
+    );
     // `WW_DENSE_GROUPED=1` (decode): when `wgate` follows (ratio != 1), it
     // and `wkv` read the same `x` and run in one grouped launch, with the same
     // allocation lifetime as below.
@@ -1662,6 +1852,11 @@ fn append_source(
         project(rt, prefix, "compressor.wkv", x, batch, DIM, 1)?
     };
     if ratio == 1 && resident {
+        // `WW_TREE_LOWCONF`: a tree row's compressed row is rotated at its level.
+        if let Some(tree) = verify.as_ref().and_then(|v| v.tree.as_ref()) {
+            let rotary = (0..batch).map(|r| pos + tree.level_of(r)).collect();
+            return append_resident_at(rt, src, prefix, kv, pos, batch, ratio, Some(rotary));
+        }
         return append_resident(rt, src, prefix, kv, pos, batch, ratio);
     }
     let mut latent = if ratio == 1 {
@@ -1763,6 +1958,8 @@ fn device_pairs_decode(
     verify: Option<&mut Verification>,
 ) -> Result<()> {
     let (pairs, has_tail) = pair_span(src, pos, batch)?;
+    let tree = verify.as_ref().and_then(|v| v.tree.clone());
+    let tree = tree.as_ref();
     let kv = Arc::new(SharedDev(kv));
     let gates = Arc::new(SharedDev(gates));
     // Host pending rows (a prompt ended on an odd position) move to the device.
@@ -1808,6 +2005,16 @@ fn device_pairs_decode(
         };
         mark.pending_dev.insert(owner, (prior, kv.clone(), gates.clone()));
     }
+    // `WW_TREE_LOWCONF`: pair j ends at row `2j + 1 - pos % 2`; a tree pair
+    // is rotated at the level of that row (its logical index).
+    let rotary = tree.map(|t| {
+        (0..pairs)
+            .map(|j| {
+                let logical = pos + t.level_of(2 * j + 1 - pos % 2);
+                ((logical + 1) / 2 - 1) * 2
+            })
+            .collect()
+    });
     src.pending_kv.clear();
     src.pending_gate.clear();
     src.pending_dev = has_tail.then(|| PendingRow {
@@ -1816,7 +2023,7 @@ fn device_pairs_decode(
         row: batch - 1,
     });
     if let Some(latent) = pooled {
-        append_resident(rt, src, prefix, latent, pos, pairs, 2)?;
+        append_resident_at(rt, src, prefix, latent, pos, pairs, 2, rotary)?;
     }
     Ok(())
 }
@@ -1830,11 +2037,30 @@ fn append_resident(
     rt: &mut Runtime,
     src: &mut Source,
     prefix: &str,
-    mut latent: Dev,
+    latent: Dev,
     pos: usize,
     n: usize,
     ratio: usize,
 ) -> Result<()> {
+    append_resident_at(rt, src, prefix, latent, pos, n, ratio, None)
+}
+
+/// `append_resident` with explicit rotary positions per appended row
+/// (`WW_TREE_LOWCONF` tree rows: their levels); `None` = the row index's.
+#[allow(clippy::too_many_arguments)]
+fn append_resident_at(
+    rt: &mut Runtime,
+    src: &mut Source,
+    prefix: &str,
+    mut latent: Dev,
+    pos: usize,
+    n: usize,
+    ratio: usize,
+    rotary: Option<Vec<usize>>,
+) -> Result<()> {
+    if let Some(r) = &rotary {
+        require_state!(r.len() == n, "tree rotary positions for {} of {n} compressed rows", r.len());
+    }
     let g = rt.vector_ptr(&format!("{prefix}.compressor.norm.weight"), DIM)?;
     cuda_ok(
         unsafe { ds4_attn_normalize_raw(rt.device, latent.as_mut_ptr(), g, n as i32) },
@@ -1847,7 +2073,7 @@ fn append_resident(
         "normalizing compressed index keys",
     )?;
     let host: Vec<_> = (0..n)
-        .map(|i| rotary_freqs((pos / ratio + i) * ratio, true))
+        .map(|i| rotary_freqs(rotary.as_ref().map_or((pos / ratio + i) * ratio, |r| r[i]), true))
         .collect();
     let freqs = rt.to_device(host.as_flattened().as_flattened())?;
     for (x, width) in [(&mut keys, INDEX_DIM), (&mut latent, DIM)] {
@@ -1921,6 +2147,49 @@ fn source(layer: usize) -> Option<(usize, usize)> {
         14..=19 => Some((14, 2)),
         20..=39 => Some((20, 1)),
         _ => None,
+    }
+}
+
+/// The compression ratios of the sources above (`spec_tree::Layout::fits`);
+/// `source_ratios_cover_every_source` checks it against `source`.
+const SOURCE_RATIOS: [usize; 2] = [2, 1];
+
+/// `WW_TREE_LOWCONF` commit of branch `k`'s first `accepted` nodes (pure;
+/// `compact_tree_branch` executes it on every layer's ring and every source).
+#[derive(Debug, PartialEq)]
+struct TreeCommitPlan {
+    /// Window-ring slot moves (dst, src), the same in every layer.
+    slots: Vec<(usize, usize)>,
+    /// Compressed-row moves (ratio, logical index, physical index) kept by the
+    /// commit (logical index below `(pos + 1 + accepted) / ratio`).
+    rows: Vec<(usize, usize, usize)>,
+}
+
+/// The moves of `TreeCommitPlan`; `None` if a branch would straddle a
+/// compressed row (never at a position `begin_verify_tree` accepted).
+fn tree_commit_plan(tree: &TreeLayout, pos: usize, k: usize, accepted: usize) -> Option<TreeCommitPlan> {
+    let next = pos + 1 + accepted;
+    let slots = (1..=accepted)
+        .map(|level| ((pos + level) % (2 * WINDOW), (pos + tree.row(k, level)) % (2 * WINDOW)))
+        .collect();
+    let mut rows = Vec::new();
+    for ratio in SOURCE_RATIOS {
+        for (logical, physical) in tree.compressed_rows(k, pos, ratio)? {
+            if logical < next / ratio {
+                rows.push((ratio, logical, physical));
+            }
+        }
+    }
+    Some(TreeCommitPlan { slots, rows })
+}
+
+/// The verification row holding the unpaired compressor row at `level`
+/// (offset from the block start) after a commit: a tree's committed branch's
+/// node, else the chain row `level`.
+fn tree_pending_row(tree: Option<&TreeLayout>, branch: Option<usize>, level: usize) -> usize {
+    match (tree, branch) {
+        (Some(t), Some(k)) if level > 0 => t.row(k, level),
+        _ => level,
     }
 }
 
@@ -2232,6 +2501,228 @@ fn select(
     Ok(())
 }
 
+/// `WW_TREE_LOWCONF`: `select` for a tree block (`begin_verify_tree`).
+///
+/// Every group of rows is selected as the chain it is: group 0 = the anchor
+/// and branch 0 (rows `0..=depth` at `pos`, physically a chain), group k =
+/// branch k's nodes (`depth` rows at `pos + 1`, exactly the shape a decode
+/// step anchored at branch k's candidate would select). The selection
+/// kernels are today's (`device_select_ptr`, never queued into the batched
+/// selection); what changes is the data they see:
+///
+/// - Logical compressed indices a branch's nodes complete
+///   (`Layout::compressed_rows`) hold that branch's index keys while the
+///   branch is selected: the keys are copied in from their physical rows
+///   (`append_source` numbers rows by physical position) and branch 0's are
+///   restored afterwards. Branch 0 needs no copy (physical = logical).
+/// - The branch's picks of those logical indices are rewritten to the
+///   physical rows (`ds4_attn_tree_remap_picks`), so the attention gather
+///   reads the branch's own compressed values. Order is kept: tentative rows
+///   sort after every committed row in both numberings.
+///
+/// Requires the long-context regime (more than `TOP` visible rows, checked):
+/// the short path (`index_ids`) is never taken for a tree.
+#[allow(clippy::too_many_arguments)]
+fn select_tree(
+    rt: &mut Runtime,
+    state: &mut AttentionState,
+    owner: usize,
+    ratio: usize,
+    prefix: &str,
+    layer: usize,
+    x: &Dev,
+    qr: &Dev,
+    pos: usize,
+    n: usize,
+    freqs: *const f32,
+    pre: Option<PreIndex>,
+    tree: &TreeLayout,
+) -> Result<()> {
+    crate::copy_hide::picks_written();
+    // Every group spans the anchor plus `depth` levels.
+    let logical_len = (pos + 1 + tree.depth()) / ratio;
+    require_state!(
+        gpu_index() && n == tree.rows() && logical_len > TOP,
+        "tree index selection needs GPU selection past the top-k budget"
+    );
+    state.selected.clear();
+    state.width = TOP;
+    {
+        use std::collections::hash_map::Entry;
+        let ids = match state.picks.entry(rt.device) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(GpuBuffer::new(rt.device)?),
+        };
+        ids.writable(&mut rt.moe_cache, n * TOP * size_of::<i32>(), "index-candidates")?;
+    }
+    if layer == CANDIDATE_LAYER {
+        if logical_len > TOP_BLOCKS * BLOCK {
+            if state.device_blocks.is_none() {
+                state.device_blocks = Some(GpuBuffer::new(rt.device)?);
+            }
+            state
+                .device_blocks
+                .as_ref()
+                .unwrap()
+                .writable(&mut rt.moe_cache, n * TOP_BLOCKS * size_of::<i32>(), "index-blocks")?;
+        } else {
+            state.device_blocks = None;
+        }
+        state.blocks.clear();
+    }
+    let PreIndex { q: pre_q, w: pre_w } = pre.unwrap_or_default();
+    let mut q = match pre_q {
+        Some(q) => q,
+        None => project(rt, prefix, "indexer.wq_b", qr, n, INDEX_HEADS * INDEX_DIM, 1)?,
+    };
+    let w = match pre_w {
+        Some(w) => w,
+        None => project(rt, prefix, "indexer.weights_proj", x, n, INDEX_HEADS, 1)?,
+    };
+    require_state!(
+        q.len() == n * INDEX_HEADS * INDEX_DIM && w.len() == n * INDEX_HEADS,
+        "index projection shape mismatch"
+    );
+    // `freqs` holds each row's level (`device_freqs`).
+    cuda_ok(
+        unsafe {
+            ds4_attn_transform(
+                rt.device,
+                q.as_mut_ptr(),
+                ptr::null_mut(),
+                freqs,
+                INDEX_HEADS as i32,
+                INDEX_DIM as i32,
+                INDEX_DIM as i32,
+                0,
+                n as i32,
+            )
+        },
+        "rotating and quantizing index queries",
+    )?;
+    let keys = state
+        .sources
+        .get_mut(&owner)
+        .ok_or_else(|| state_error("missing index key source"))?
+        .keys
+        .on(rt.device, Some(&mut rt.moe_cache))?;
+    let data = unsafe { ds4_attn_data(keys) }.cast::<u8>();
+    let picks = state
+        .picks
+        .get(&rt.device)
+        .ok_or_else(|| state_error("missing GPU index output"))?
+        .data::<i32>();
+    let blocks = state
+        .device_blocks
+        .as_mut()
+        .map_or(ptr::null_mut(), |v| v.data::<i32>());
+    let device = rt.device;
+    let copy = |dst: usize, src: usize, rows: usize| {
+        cuda_ok(
+            unsafe {
+                ds4_attn_tree_copy(
+                    device,
+                    data.add(dst * INDEX_BYTES).cast(),
+                    data.add(src * INDEX_BYTES).cast(),
+                    rows * INDEX_BYTES,
+                )
+            },
+            "moving tree index keys",
+        )
+    };
+    // Branch 0's keys at the logical indices, saved once per layer.
+    let mut saved: Option<(usize, usize, Dev)> = None;
+    let mut result = Ok(());
+    for k in 0..tree.width() {
+        let (gpos, start, rows) = if k == 0 {
+            (pos, 0, 1 + tree.depth())
+        } else {
+            let (start, rows) = tree.group(k);
+            (pos + 1, start, rows)
+        };
+        let map = if k == 0 {
+            Vec::new()
+        } else {
+            tree.compressed_rows(k, pos, ratio)
+                .ok_or_else(|| state_error("tree branch straddles a compressed row"))?
+        };
+        if let Some(&(first, _)) = map.first() {
+            require_state!(
+                map.iter().enumerate().all(|(i, &(l, _))| l == first + i),
+                "non-contiguous tree compressed rows"
+            );
+            if saved.is_none() {
+                let mut keep = rt.buffer(map.len() * INDEX_BYTES / 4)?;
+                cuda_ok(
+                    unsafe {
+                        ds4_attn_tree_copy(
+                            device,
+                            keep.as_mut_ptr().cast(),
+                            data.add(first * INDEX_BYTES).cast(),
+                            map.len() * INDEX_BYTES,
+                        )
+                    },
+                    "saving tree index keys",
+                )?;
+                saved = Some((first, map.len(), keep));
+            }
+            for &(l, p) in &map {
+                copy(l, p, 1)?;
+            }
+        }
+        result = device_select_ptr(
+            rt,
+            layer,
+            gpos,
+            rows,
+            ratio,
+            (gpos + rows) / ratio,
+            keys,
+            unsafe { q.as_ptr().add(start * INDEX_HEADS * INDEX_DIM) },
+            unsafe { w.as_ptr().add(start * INDEX_HEADS) },
+            if blocks.is_null() { blocks } else { unsafe { blocks.add(start * TOP_BLOCKS) } },
+            unsafe { picks.add(start * TOP) },
+            0,
+        );
+        if result.is_err() {
+            break;
+        }
+        if let Some(&(first, _)) = map.first() {
+            // At most `MAX_DEPTH` (2) rows per branch and source.
+            require_state!(map.len() <= 2, "tree branch completes {} compressed rows", map.len());
+            let to = |i: usize| map.get(i).map_or(-1, |&(_, p)| p as i32);
+            cuda_ok(
+                unsafe {
+                    ds4_attn_tree_remap_picks(
+                        device,
+                        picks.add(start * TOP),
+                        (rows * TOP) as i32,
+                        first as i32,
+                        map.len() as i32,
+                        to(0),
+                        to(1),
+                    )
+                },
+                "remapping tree index picks",
+            )?;
+        }
+    }
+    if let Some((first, rows, keep)) = saved {
+        cuda_ok(
+            unsafe {
+                ds4_attn_tree_copy(
+                    device,
+                    data.add(first * INDEX_BYTES).cast(),
+                    keep.as_ptr().cast(),
+                    rows * INDEX_BYTES,
+                )
+            },
+            "restoring tree index keys",
+        )?;
+    }
+    result
+}
+
 pub(crate) fn prefill_index_mma() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::env::var_os("WW_PREFILL_INDEX_MMA").is_some_and(|v| v == "1"))
@@ -2349,6 +2840,57 @@ fn index_score_mode(target_prefill: bool, width: usize, rows: usize, filtered: b
     }
 }
 
+/// `WW_TREE_LOWCONF`: whether a `width` x `depth` tree may verify at block
+/// start `pos` on this boot's decode path. Trees run only on the production
+/// grouped decode attention (grouped launches, rotations and window writes,
+/// tensor-core cores, GPU index selection, GPU compression with device
+/// pairs), never on the TP decode attention, the CP index split or captured
+/// decode graphs; only past the top-k budget of every source (each branch is
+/// then selected over more than `TOP` rows, `select_tree`); and only where
+/// every branch's compressed rows pool its own nodes (`Layout::fits`:
+/// `pos` odd, else `Skip::Parity`).
+pub(crate) fn tree_decode_eligible(
+    rt: &Runtime,
+    pos: usize,
+    width: usize,
+    depth: usize,
+) -> std::result::Result<(), crate::model::spec_tree::Skip> {
+    use crate::model::spec_tree::Skip;
+    let device_pairs = rt.gpu_pair_pool && decode_device_pairs();
+    let path = group_attn()
+        && group_rot()
+        && group_win()
+        && fast_attention()
+        && gpu_index()
+        && gpu_compress()
+        && device_pairs
+        && !decode_tp()
+        && !cp_index::enabled()
+        && !crate::decode_graph::enabled();
+    if !path {
+        return Err(Skip::Other);
+    }
+    tree_position_ok(pos, width, depth)
+}
+
+/// The position part of `tree_decode_eligible` (pure): past the top-k budget
+/// of every source (ratio 2: more than `TOP` + 16 compressed rows before the
+/// block, i.e. `pos >= 1,057`), and every branch's compressed rows pooled from
+/// its own nodes (`Layout::fits`: the anchor at an odd position, else
+/// `Skip::Parity`).
+fn tree_position_ok(pos: usize, width: usize, depth: usize) -> std::result::Result<(), crate::model::spec_tree::Skip> {
+    use crate::model::spec_tree::{Layout, Skip};
+    if pos < 2 * (TOP + 16) + 1 {
+        return Err(Skip::Other);
+    }
+    let shape = Layout::new(depth, (0..width as u32).map(|k| vec![k; depth]).collect()).map_err(|_| Skip::Other)?;
+    if shape.fits(pos, &SOURCE_RATIOS) {
+        Ok(())
+    } else {
+        Err(Skip::Parity)
+    }
+}
+
 fn gpu_index() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::env::var_os("WW_GPU_INDEX").is_some_and(|v| v == "1"))
@@ -2440,6 +2982,26 @@ fn device_select(
     picks: *mut i32,
     peer_id: u64,
 ) -> Result<()> {
+    device_select_ptr(rt, layer, pos, n, ratio, max_len, keys, q.as_ptr(), w.as_ptr(), blocks, picks, peer_id)
+}
+
+/// `device_select` over raw query / weight rows (the tree groups' row
+/// ranges, `select_tree`). Same launches as before the split.
+#[allow(clippy::too_many_arguments)]
+fn device_select_ptr(
+    rt: &mut Runtime,
+    layer: usize,
+    pos: usize,
+    n: usize,
+    ratio: usize,
+    max_len: usize,
+    keys: *const c_void,
+    q: *const f32,
+    w: *const f32,
+    blocks: *mut i32,
+    picks: *mut i32,
+    peer_id: u64,
+) -> Result<()> {
     if n == 0 {
         return Ok(());
     }
@@ -2488,8 +3050,8 @@ fn device_select(
         if let Some(peer) = remote.as_ref().filter(|_| i % 2 == 1) {
             if unsafe {
                 peer.tile(
-                    q.as_ptr().add(t * INDEX_HEADS * INDEX_DIM),
-                    w.as_ptr().add(t * INDEX_HEADS),
+                    q.add(t * INDEX_HEADS * INDEX_DIM),
+                    w.add(t * INDEX_HEADS),
                     width,
                     pos + t,
                     ratio,
@@ -2513,8 +3075,8 @@ fn device_select(
                     rt.device,
                     work.as_mut_ptr().cast(),
                     keys,
-                    q.as_ptr().add(t * INDEX_HEADS * INDEX_DIM),
-                    w.as_ptr().add(t * INDEX_HEADS),
+                    q.add(t * INDEX_HEADS * INDEX_DIM),
+                    w.add(t * INDEX_HEADS),
                     if filtered { b } else { ptr::null() },
                     width as i32,
                     (pos + t) as i32,
@@ -3049,7 +3611,7 @@ pub(crate) fn forward_group(
         && fast_attention()
         && spans
             .iter()
-            .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none())
+            .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none() && s.state.tree().is_none())
     {
         rt.decode_tp_active = true;
         let split = rt.linear_dev_split(&format!("{prefix}.wq_b.weight"), &qr, batch, false);
@@ -3107,7 +3669,7 @@ pub(crate) fn forward_group(
         let mut host: Vec<f32> = Vec::with_capacity(batch * ROPE);
         for s in spans.iter() {
             for r in 0..s.rows {
-                for pair in rotary_freqs(s.pos + r, compressed) {
+                for pair in rotary_freqs(s.state.row_position(s.pos, r), compressed) {
                     host.extend_from_slice(&pair);
                 }
             }
@@ -3404,7 +3966,7 @@ pub(crate) fn graph_eligible<'a>(sessions: impl IntoIterator<Item = (&'a Attenti
         && !decode_tp()
         && sessions
             .into_iter()
-            .all(|(state, pos)| pos >= 64 && state.replay_window.is_none())
+            .all(|(state, pos)| pos >= 64 && state.replay_window.is_none() && state.tree().is_none())
 }
 
 /// Elements per row of each head-segment allocation, in allocation order:
@@ -4519,6 +5081,10 @@ fn apply_span(
         prior.map_or(0, |w| w.next_pos) == pos,
         "non-contiguous attention window at layer {layer}, position {pos}"
     );
+    // `WW_TREE_LOWCONF`: each row's (level, shift) for the grouped
+    // descriptors (`FastTok::tile` / `pad`); `None` = a chain.
+    let tree_rows: Option<Vec<(usize, usize)>> =
+        state.tree().map(|t| (0..batch).map(|r| (t.level_of(r), t.shift_of(r))).collect());
     let group = source(layer);
     let freqs = device_freqs(rt, state, pos, batch, group.is_some())?;
     if pos >= state.prompt_len && !state.peer_pages.is_empty() {
@@ -4664,9 +5230,16 @@ fn apply_span(
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
             // `WW_PREFILL_COPY_HIDE`: a peer copy of the old picks is stale.
             crate::copy_hide::picks_written();
+            if let Some(tree) = state.tree().cloned() {
+                // `WW_TREE_LOWCONF`: per branch, at once (never queued).
+                rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
+                    select_tree(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, pre_index, &tree)
+                })?;
+            } else {
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
                 select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks), pre_index)
             })?;
+            }
             if !gpu_index() {
                 require_state!(
                     state.selected.len() == batch,
@@ -4977,6 +5550,10 @@ fn apply_span(
     );
     let mut t = if used_flash { batch } else { 0 };
     let mut collected = false;
+    require_state!(
+        tree_rows.is_none() || (!used_flash && fast && pos >= 64 && collect.is_some() && peer.is_none()),
+        "tree verification needs the grouped tensor-core decode attention"
+    );
     while t < batch {
         // Short contexts fit the original single CTA per head. Choose by
         // absolute position so a verification block uses the same kernel as
@@ -4992,6 +5569,9 @@ fn apply_span(
                     unsafe { ds4_attn_data(values) }
                 };
                 for r in t..batch {
+                    // A tree row's window ends at its level; its tentative
+                    // ancestors are `shift` rows further into `current`.
+                    let (tile, shift) = tree_rows.as_ref().map_or((r, 0), |rows| rows[r]);
                     c.push(FastTok {
                         prior: ring.data::<u16>(),
                         current: cur_ptr.cast_const().cast(),
@@ -5002,10 +5582,10 @@ fn apply_span(
                         out: unsafe { out_ptr.add(r * HEADS * DIM) },
                         width: width as i32,
                         pos: window_pos as i32,
-                        tile: r as i32,
+                        tile: tile as i32,
                         span: span as i32,
                         decode: i32::from(decode),
-                        pad: 0,
+                        pad: shift as i32,
                     });
                 }
                 collected = true;
@@ -5217,6 +5797,7 @@ mod tests {
     #[cfg(feature = "flashinfer-prefill")]
     include!("attention_flash_tests.rs");
     include!("attention_fast_v2_tests.rs");
+    include!("attention_tree_tests.rs");
     include!("attention_fast_v3_tests.rs");
     include!("attention_qkv_prep_tests.rs");
     use super::*;
@@ -7183,6 +7764,8 @@ mod tests {
                     batch: n,
                     pending: HashMap::new(),
                     pending_dev: HashMap::new(),
+                    tree: None,
+                    tree_branch: None,
                 };
                 let (mut cp, mut gp) = (mark(), mark());
                 append_source(
@@ -7256,6 +7839,8 @@ mod tests {
                 batch: n,
                 pending: HashMap::new(),
                 pending_dev: HashMap::new(),
+                tree: None,
+                tree_branch: None,
             };
             append_source(
                 &mut rt,

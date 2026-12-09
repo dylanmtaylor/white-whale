@@ -112,7 +112,7 @@ __global__ void __launch_bounds__(block, 4) fast_keys_g2(const FastTok *__restri
         raw[i][0] = raw[i][1] = make_uint4(0, 0, 0, 0);
         const bool valid = p < d.span ? p >= first && p < first + nwindow : pick[i] >= 0;
         if (valid && p < d.span) {
-            const auto *v = window_row(d.prior, d.current, d.pos, end - nwindow + p - first);
+            const auto *v = window_row_tree(d.prior, d.current, d.pos, end - nwindow + p - first, d.pad);
             if (aligned(v, 16)) {
                 kind[i] = 1;
                 const auto *w = reinterpret_cast<const uint4 *>(v) + 2 * lane;
@@ -169,7 +169,7 @@ __global__ void __launch_bounds__(block, 4) fast_keys_g2(const FastTok *__restri
             o[0] = make_uint4(w[0], w[1], w[2], w[3]);
             o[1] = make_uint4(w[4], w[5], w[6], w[7]);
         } else if (kind[i] == 3) {  // v1's window copy, source recomputed
-            const auto *v = window_row(d.prior, d.current, d.pos, end - nwindow + p0 + i - first);
+            const auto *v = window_row_tree(d.prior, d.current, d.pos, end - nwindow + p0 + i - first, d.pad);
             for (int e = lane; e < dim; e += 32) out[e] = v[e];
         } else {                    // v1's compressed unpack, source recomputed
             const auto *v = d.cache + size_t(d.picks[p0 + i - d.span]) * 584;

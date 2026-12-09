@@ -12,6 +12,18 @@
 # WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
 # Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
 # listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
+#
+# Low-confidence tree speculation (WW_TREE_LOWCONF, docs/notes/tree-speculation-lowconf-2026-12-09.md section 8):
+#   kernels (one GPU, bit-identity with the per-path chain kernel + masked-mean oracle, copy/remap helpers) and the
+#   drafter candidates (checkpoint): env -u SHELLOPTS bash tools/test_gpu.sh cuda_tree_
+#   end-to-end identity (checkpoint; ~2k and ~34k prompts, control and tree arms on one model, tokens + attention
+#   and drafter snapshots; needs the production decode path, which this script does not export; its name does not
+#   match the filter above):
+#     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
+#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
+#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_tree_lowconf -- --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh

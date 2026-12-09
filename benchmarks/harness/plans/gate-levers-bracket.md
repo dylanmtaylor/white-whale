@@ -19,8 +19,10 @@ Hook points:
 
 - A: `Gate::select` -> `Gate::lever_keep` (`src/confidence.rs`) calls `gate_levers::gated_action(keep, width, solo,
   tree_fires, N)`, the single decision for a gated-empty solo round. `Keep` / `MinChain(n)` / `Tree`: the tree lever
-  (perf/tree-lowconf) plugs its predicate into `gate_levers::tree_fires()` and wins, so the two never fire on one
-  round (`gated_action_is_exclusive_between_tree_and_min_chain`). The gate marks the forced round; `finish_decode`
+  (perf/tree-lowconf) passes its predicate (`Gate::tree_fires`: eligible at this anchor position and path, session
+  ready, first score within `WW_TREE_LOWCONF_MAX_CONF`, decided before the gate by `spec_tree::plan`) and wins, so
+  the two never fire on one round, and a round the tree cannot take (even position) keeps the min chain
+  (`gated_action_is_exclusive_between_tree_and_min_chain`, `min_chain_yields_only_to_a_tree_that_fires`). The gate marks the forced round; `finish_decode`
   takes the mark for the counters and the trace.
 - B: `Model::step_batch` (`src/model.rs`), after the lookup proposal: `SkipState::decide` only on steps that would run
   the learned drafter; a skip turns the round into a target-only round. `finish_decode` feeds every verified round to

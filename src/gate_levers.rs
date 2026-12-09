@@ -157,9 +157,12 @@ pub(crate) enum GatedAction {
 /// session and one draft request, `tree_fires` = the tree lever's own
 /// predicate for this round, `min_chain` = `WW_GATE_MIN_CHAIN`.
 ///
-/// Tree hook: the tree lever, when it lands, passes its predicate as
-/// `tree_fires` (see [`tree_fires`]); the tree wins, so the min chain and the
-/// tree never both fire on one round.
+/// Tree hook: the gate passes the low-confidence tree's predicate for this
+/// round (`confidence::Gate::tree_fires`: eligible at this position and on
+/// this path, session ready, first score below its bound); the tree wins, so
+/// the min chain and the tree never both fire on one round, and a round the
+/// tree cannot take (an even position, a score above the bound) keeps the
+/// min chain.
 pub(crate) fn gated_action(keep: usize, width: usize, solo: bool, tree_fires: bool, min_chain: usize) -> GatedAction {
     if keep > 0 || !solo || width == 0 {
         GatedAction::Keep(keep)
@@ -172,11 +175,6 @@ pub(crate) fn gated_action(keep: usize, width: usize, solo: bool, tree_fires: bo
     }
 }
 
-/// The tree lever's predicate for a gated-empty solo round. No tree exists on
-/// this branch: always false. perf/tree-lowconf replaces this body.
-pub(crate) fn tree_fires() -> bool {
-    false
-}
 
 /// Forced length of the current step's solo learned round (0 = none). Set by
 /// the gate, taken by `finish_decode`, cleared before each step's drafting:
@@ -188,6 +186,11 @@ pub(crate) fn mark_forced(n: usize) {
 }
 pub(crate) fn take_forced() -> usize {
     FORCED.swap(0, Relaxed)
+}
+/// The current step's forced length without taking it (the tree's drafter
+/// hook: a forced round was gate-emptied).
+pub(crate) fn forced() -> usize {
+    FORCED.load(Relaxed)
 }
 
 // ---- Lever B: the per-session skip state ---------------------------------
@@ -374,13 +377,17 @@ impl SessionLevers {
     }
     /// After verification: `forced` = the min-chain length of a learned round.
     pub(crate) fn verified(&mut self, outcome: Outcome, forced: usize, proposed: usize) {
+        self.verified_with(skip_config(), outcome, forced, proposed)
+    }
+    /// `verified` under an explicit skip configuration (tests).
+    pub(crate) fn verified_with(&mut self, config: Option<SkipConfig>, outcome: Outcome, forced: usize, proposed: usize) {
         if forced > 0 {
             if let Outcome::Learned { accepted, .. } = outcome {
                 self.counts.min_chain(proposed, accepted);
                 total(|t| t.min_chain(proposed, accepted));
             }
         }
-        if self.skip.observe(skip_config(), outcome) {
+        if self.skip.observe(config, outcome) {
             self.counts.recovery();
             total(Counts::recovery);
         }

@@ -383,6 +383,10 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
   summary also carry the `/metrics` `spec_probe` deltas and their rates (p, q, gated share of solo steps and of decode
   time, modelled tree (2) phase gain), and the report adds a `spec probe <arm>` block
   ([how to measure p and q](../../docs/notes/tree-speculation-lowconf-2026-12-09.md#7-how-to-measure-p-and-q-ww_spec_probe1)).
+- With `WW_TREE_LOWCONF` on (runtime-switchable, so a warm arm: `T21:WW_TREE_LOWCONF=1`), each C1 task record and
+  the summary carry the `/metrics` `spec_tree` deltas and their rates (fired share of gated solo rounds, root hit on
+  candidate 1 / 2 / later, child hits, extra tokens and rows per tree round), and the report adds a `spec tree <arm>`
+  block ([bracket plan](plans/tree-lowconf-bracket.md)).
 - Unit tests (fake OpenAI server in-process, mock bracket session, history determinism, grid rule):
   `python3 -m unittest tests.test_app_build` (the real-token ±2 % check runs under
   `uv run --with tokenizers==0.22.2`).

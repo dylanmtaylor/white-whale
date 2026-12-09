@@ -484,6 +484,12 @@ pub(crate) static SPLIT_ARGMAX: Override = Override::new();
 pub(crate) static CONFIDENCE_THRESHOLD: Override = Override::new();
 pub(crate) static CONFIDENCE_BATCH_DELTA: Override = Override::new();
 pub(crate) static STEP_TIMING: Override = Override::new();
+/// `WW_TREE_LOWCONF*` (src/spec_tree.rs): on/off, width, depth, and the
+/// score bound (`f32::to_bits`, or `spec_tree::MAX_CONF_UNSET`).
+pub(crate) static TREE_LOWCONF: Override = Override::new();
+pub(crate) static TREE_LOWCONF_WIDTH: Override = Override::new();
+pub(crate) static TREE_LOWCONF_DEPTH: Override = Override::new();
+pub(crate) static TREE_LOWCONF_MAX_CONF: Override = Override::new();
 /// `WW_GATE_MIN_CHAIN` (src/gate_levers.rs): 0, 1 or 2.
 pub(crate) static GATE_MIN_CHAIN: Override = Override::new();
 /// `WW_DRAFT_SKIP*` (src/gate_levers.rs): the switch, k and m.
@@ -544,6 +550,12 @@ fn min_rows(v: &str) -> bool {
 fn unit(v: &str) -> bool {
     !v.starts_with('+') && v.parse::<f32>().is_ok_and(|x| (0. ..=1.).contains(&x))
 }
+fn tree_width(v: &str) -> bool {
+    matches!(v, "2" | "3" | "4")
+}
+fn tree_depth(v: &str) -> bool {
+    matches!(v, "1" | "2")
+}
 
 // ---- Parsers shared with the boot readers ------------------------------
 
@@ -579,7 +591,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 30] = [
+pub(crate) static FLAGS: [Flag; 34] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -643,6 +655,20 @@ pub(crate) static FLAGS: [Flag; 30] = [
     Flag { name: "WW_CONFIDENCE_BATCH_DELTA", accepts: "a number in [0, 1]", valid: unit,
            encode: |v| u64::from(crate::draft::confidence::parse_unit("WW_CONFIDENCE_BATCH_DELTA", v, 0.1).unwrap_or(0.1).to_bits()),
            target: Target::Cell(&CONFIDENCE_BATCH_DELTA), idle_only: false },
+    // Low-confidence tree speculation (src/spec_tree.rs): read per step, no
+    // state whose layout depends on them (a change applies from the next
+    // round; a verification in flight finishes with the layout it started).
+    Flag { name: "WW_TREE_LOWCONF", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&TREE_LOWCONF), idle_only: false },
+    Flag { name: "WW_TREE_LOWCONF_WIDTH", accepts: "2, 3 or 4", valid: tree_width,
+           encode: |v| crate::model::spec_tree::parse_width(v).unwrap_or(2) as u64,
+           target: Target::Cell(&TREE_LOWCONF_WIDTH), idle_only: false },
+    Flag { name: "WW_TREE_LOWCONF_DEPTH", accepts: "1 or 2", valid: tree_depth,
+           encode: |v| crate::model::spec_tree::parse_depth(v).unwrap_or(1) as u64,
+           target: Target::Cell(&TREE_LOWCONF_DEPTH), idle_only: false },
+    Flag { name: "WW_TREE_LOWCONF_MAX_CONF", accepts: "a number in [0, 1]", valid: unit,
+           encode: crate::model::spec_tree::encode_max_conf,
+           target: Target::Cell(&TREE_LOWCONF_MAX_CONF), idle_only: false },
     // Speculation levers (src/gate_levers.rs): per-step host decisions; a
     // session's skip state is plain counters, valid under any value.
     Flag { name: "WW_GATE_MIN_CHAIN", accepts: "0, 1 or 2", valid: crate::model::gate_levers::valid_min_chain,

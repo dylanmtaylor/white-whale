@@ -38,6 +38,13 @@ pub(super) struct Gate {
     /// `WW_GATE_MIN_CHAIN` for this step: nonzero only on a solo step with
     /// one draft request (src/gate_levers.rs, lever A).
     min_chain: usize,
+    /// `WW_TREE_LOWCONF`: the low-confidence tree may verify this round (solo,
+    /// tree on, the session ready, the anchor position and decode path
+    /// eligible, the tree fits the width; `spec_tree::Eligible`), with its
+    /// first-score bound. Set per request by `draft::propose_many`
+    /// (`with_tree`); the tree fires on an emptied round whose first score
+    /// passes the bound, and then the min chain does not.
+    tree: Option<crate::model::spec_tree::Eligible>,
 }
 impl Gate {
     pub(super) fn configured(
@@ -83,6 +90,9 @@ impl Gate {
         // `WW_SPEC_PROBE=1` keeps the curve of solo rounds (its first score
         // feeds the probe's histogram); what is kept is unchanged.
         let trace = trace || (concurrent_sessions == 1 && crate::model::spec_probe::enabled());
+        // `WW_TREE_LOWCONF`: likewise (`WW_TREE_LOWCONF_MAX_CONF` reads the
+        // first score); what is kept is unchanged.
+        let trace = trace || (concurrent_sessions == 1 && crate::model::spec_tree::config().is_some());
         let batch_budget_per_request = match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
             Ok(v) => {
@@ -132,6 +142,7 @@ impl Gate {
                 },
                 adaptive_budget,
                 min_chain: step_min_chain(concurrent_sessions, draft_batch_size, crate::model::gate_levers::min_chain),
+                tree: None,
             }),
         )
     }
@@ -205,20 +216,33 @@ impl Gate {
             None => keep,
             Some(side) => policy_keep(side, &scores),
         };
-        Ok((self.lever_keep(keep, scores.len()), scores))
+        Ok((self.lever_keep(keep, &scores), scores))
+    }
+
+    /// This round's tree eligibility (`draft::propose_many`, one request).
+    pub(super) fn with_tree(mut self, tree: Option<crate::model::spec_tree::Eligible>) -> Self {
+        self.tree = tree;
+        self
+    }
+
+    /// Whether the low-confidence tree owns a round the gate emptied: it is
+    /// eligible and the first score passes its bound (the same predicate
+    /// `draft::tree_lowconf` applies after the gate).
+    fn tree_fires(&self, scores: &[f32]) -> bool {
+        self.tree.is_some_and(|t| t.fires(scores.first().copied().unwrap_or(f32::NAN)))
     }
 
     /// Lever A hook (src/gate_levers.rs `gated_action`): a solo round the
     /// gate emptied verifies the chain's first `WW_GATE_MIN_CHAIN` tokens
     /// unless the tree lever owns it. Every other round keeps `keep`.
-    fn lever_keep(&self, keep: usize, width: usize) -> usize {
-        use crate::model::gate_levers::{gated_action, mark_forced, tree_fires, GatedAction};
+    fn lever_keep(&self, keep: usize, scores: &[f32]) -> usize {
+        use crate::model::gate_levers::{gated_action, mark_forced, GatedAction};
         // `min_chain` is nonzero only on single-request steps (`step_min_chain`),
         // where neither budget allocator is active (both need a batch > 1).
         if self.min_chain == 0 {
             return keep;
         }
-        match gated_action(keep, width, true, tree_fires(), self.min_chain) {
+        match gated_action(keep, scores.len(), true, self.tree_fires(scores), self.min_chain) {
             GatedAction::MinChain(n) => {
                 mark_forced(n);
                 n
@@ -238,6 +262,7 @@ impl Gate {
             batch_budget_per_request: None,
             adaptive_budget,
             min_chain: 0,
+            tree: None,
         }
     }
 
@@ -592,6 +617,38 @@ mod tests {
     /// Lever A (`WW_GATE_MIN_CHAIN`): a round the gate empties keeps the
     /// chain's first N ids (and marks the round forced); a round the gate
     /// kept anything from is untouched, as is every round without the lever.
+    /// Composition with `WW_TREE_LOWCONF`: the min chain yields an emptied
+    /// round to the tree exactly when the tree takes it (eligible here and the
+    /// first score passes its bound); an ineligible round (an even position,
+    /// a busy state: `with_tree(None)`) or a score above the bound keeps the
+    /// min chain.
+    #[test]
+    fn min_chain_yields_only_to_a_tree_that_fires() -> Result<()> {
+        use crate::model::gate_levers::take_forced;
+        use crate::model::spec_tree::{Config, Eligible};
+        let ids = [7., 8., 9., 10.];
+        let low = [-4., -4., 3., 3.]; // first score 0.018: the gate keeps 0
+        let eligible = |max_conf| Some(Eligible { config: Config { width: 2, depth: 1, max_conf } });
+        let gate = |tree| Gate::for_test(0.5, false, false).with_min_chain(1).with_tree(tree);
+        take_forced();
+        // Tree fires: no min chain, nothing forced.
+        assert_eq!(gate(eligible(None)).finish_host(&ids, &low)?.0, Vec::<u32>::new());
+        assert_eq!(take_forced(), 0);
+        assert_eq!(gate(eligible(Some(0.1))).finish_host(&ids, &low)?.0, Vec::<u32>::new());
+        assert_eq!(take_forced(), 0);
+        // Parity-skipped (not eligible): the min chain.
+        assert_eq!(gate(None).finish_host(&ids, &low)?.0, vec![7]);
+        assert_eq!(take_forced(), 1);
+        // Eligible but the score is above the bound: the min chain.
+        assert_eq!(gate(eligible(Some(0.01))).finish_host(&ids, &low)?.0, vec![7]);
+        assert_eq!(take_forced(), 1);
+        // A round the gate kept something from is untouched either way.
+        let high = [3., -4., 3., 3.];
+        assert_eq!(gate(eligible(None)).finish_host(&ids, &high)?.0, vec![7]);
+        assert_eq!(take_forced(), 0);
+        Ok(())
+    }
+
     #[test]
     fn min_chain_floors_only_gate_emptied_rounds() -> Result<()> {
         use crate::model::gate_levers::take_forced;
@@ -879,6 +936,7 @@ mod tests {
             batch_budget_per_request: None,
             adaptive_budget: false,
             min_chain: 0,
+            tree: None,
         }
         .evaluate(&mut rt, &h, &mix, 21, &ids)?;
         assert_eq!(tokens, [1234, 981, 17]);

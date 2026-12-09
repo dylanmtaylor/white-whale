@@ -288,6 +288,14 @@ __device__ const __nv_bfloat16 *window_row(const __nv_bfloat16 *prior, const __n
                                         int pos, int token) {
     return token < pos ? prior + (token % ring_rows) * dim : current + size_t(token - pos) * dim;
 }
+// WW_TREE_LOWCONF (grouped decode, FastTok::pad): a tree verification row's
+// tentative ancestors after the block's anchor live `shift` rows further
+// into `current` (its branch's nodes are contiguous). shift 0 is window_row:
+// the same row for every token, so a chain block reads exactly as before.
+__device__ __forceinline__ const __nv_bfloat16 *window_row_tree(const __nv_bfloat16 *prior,
+        const __nv_bfloat16 *current, int pos, int token, int shift) {
+    return token > pos ? current + size_t(token - pos + shift) * dim : window_row(prior, current, pos, token);
+}
 
 __global__ void attend(const float *queries, const __nv_bfloat16 *prior,
                        const __nv_bfloat16 *current, int pos, int tile, int span, bool decode,
@@ -562,6 +570,30 @@ __global__ void window_rows(const unsigned long long *pairs) {
 extern "C" int ds4_attn_window_rows(int dev, const void *pairs, int rows) {
     TRY(cudaSetDevice(dev));
     if (rows) window_rows<<<rows, 64, 0, ds_stream()>>>(static_cast<const unsigned long long *>(pairs));
+    return (int)cudaGetLastError();
+}
+
+// WW_TREE_LOWCONF: stream-ordered device copy (index-key swaps around a tree
+// branch's selection, committed-row moves).
+extern "C" int ds4_attn_tree_copy(int dev, void *dst, const void *src, size_t bytes) {
+    TRY(cudaSetDevice(dev));
+    if (bytes) TRY(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDeviceToDevice, ds_stream()));
+    return 0;
+}
+// WW_TREE_LOWCONF: a tree branch's picks were selected over logical compressed
+// indices; the `count` (<= 2) indices from `first` are its own rows, stored at
+// physical rows to0 / to1. Every other pick (committed rows, -1) is unchanged.
+__global__ void tree_remap_picks(int *picks, int n, int first, int count, int to0, int to1) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int p = picks[i];
+    const int j = p - first;
+    if (p >= 0 && j >= 0 && j < count) picks[i] = j == 0 ? to0 : to1;
+}
+extern "C" int ds4_attn_tree_remap_picks(int dev, int *picks, int n, int first, int count, int to0, int to1) {
+    if (n < 0 || count < 0 || count > 2 || first < 0) return int(cudaErrorInvalidValue);
+    TRY(cudaSetDevice(dev));
+    if (n && count) tree_remap_picks<<<(n + 255) / 256, 256, 0, ds_stream()>>>(picks, n, first, count, to0, to1);
     return (int)cudaGetLastError();
 }
 

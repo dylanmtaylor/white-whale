@@ -524,6 +524,11 @@ def app_phase(records, log, ref, delta=None):
     if probe is not None:
         extra = dict(probe=probe, probe_rates=app_build.probe_rates(probe),
                      probe_tasks={app_build.job_name(r): r.get("probe_rates") for r in tasks if r.get("probe")})
+    # WW_TREE_LOWCONF (runtime flag): the phase's /metrics delta, else the tasks' own deltas.
+    tree = app_build.tree_from_flat(delta) or app_build.tree_add(r.get("tree") for r in tasks)
+    if tree is not None and app_build.tree_rates(tree):
+        extra.update(tree=tree, tree_rates=app_build.tree_rates(tree, s.get("output_tokens")),
+                     tree_tasks={app_build.job_name(r): r.get("tree_rates") for r in tasks if r.get("tree_rates")})
     return dict(**extra, hashes=app_hashes(tasks, ref), tok_s=s.get("decode_tok_s"), output_tokens=s.get("output_tokens"),
                 thinking_share=s.get("thinking_share"), tokens_per_step=s.get("tokens_per_step"),
                 accepted_per_step=acc, proposed_per_step=prop, spec=spec,
@@ -556,6 +561,30 @@ def probe_lines(arm):
     rows = [probe_line("all", app["probe_rates"])]
     rows += [probe_line(n, r) for n, r in (app.get("probe_tasks") or {}).items()]
     return out + [x for x in rows if x]
+
+
+def tree_line(name, x):
+    """One `spec tree` report line from app_build.tree_rates (None -> nothing)."""
+    if not x:
+        return None
+    pct = lambda v: "-" if v is None else f"{100 * v:.1f}%"  # noqa: E731
+    num_ = lambda v: "-" if v is None else f"{v:.3f}"  # noqa: E731
+    return (f"  {name}: fired {x.get('fired')}/{x.get('gated')} gated rounds ({pct(x.get('fired_share'))}; skipped "
+            f"parity {x.get('skipped_parity')} other {x.get('skipped_other')}); root hit c1={pct(x.get('c1'))} "
+            f"c2={pct(x.get('c2'))} later={pct(x.get('later'))} child={pct(x.get('child'))}; "
+            f"+{num_(x.get('extra_per_fired'))} tokens and {num_(x.get('rows_per_fired'))} rows per tree round "
+            f"({pct(x.get('extra_share'))} of the output), drafting {num_(x.get('draft_ms_per_fired'))} ms")
+
+
+def tree_lines(arm):
+    """Report lines of an arm's app phase with WW_TREE_LOWCONF counters (overall, then per task); [] without."""
+    app = (arm.get("phases") or {}).get("app") or {}
+    if not app.get("tree_rates"):
+        return []
+    rows = [tree_line("all", app["tree_rates"])]
+    rows += [tree_line(n, r) for n, r in (app.get("tree_tasks") or {}).items()]
+    return [f"spec tree {arm['name']} (WW_TREE_LOWCONF rounds on gated solo steps; identity column = app hashes):"] + \
+        [x for x in rows if x]
 
 
 def fault_scan(log):
@@ -1041,6 +1070,7 @@ def report(out, gate=True, wt=None, image=None):
                         f"{app_identity(a):>12}" if app else "") + f"  {verdict}")
     for a in arms:
         lines.extend(probe_lines(a))
+        lines.extend(tree_lines(a))
     src = {a["metrics"].get("c6_forward_src") for a in arms} - {None}
     if src == {"log"}:
         lines.append("C6 forward ms from step-timing log lines (256-step windows can straddle arms): verdicts use C6 step ms")

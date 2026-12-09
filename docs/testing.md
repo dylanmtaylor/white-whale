@@ -109,6 +109,10 @@ for enabled in 0 1; do
 done
 ```
 
+### Low-confidence tree speculation (`WW_TREE_LOWCONF`)
+
+Four ignored tests (docs/notes/tree-speculation-lowconf-2026-12-09.md §8). `cuda_tree_attention_matches_the_chain_layout_and_the_masked_mean` (one GPU): the grouped decode attention (v1, v2, v3) over tree blocks of every shape must equal, bit for bit, the untouched per-session kernel run on each branch laid out as its own chain, and head 0 (zero query, zero sink) must match a host mean over the explicitly masked keys. `cuda_tree_copy_and_pick_remap` (one GPU): the copy and pick-remap helpers. `cuda_tree_lowconf_candidates_follow_the_markov_chain` (checkpoint): branch 0 is the Markov chain, branch 1 starts at the runner-up, children are the chain's next token. `cuda_e2e_tree_lowconf_identity` (checkpoint, production decode flags): a ~2k-token and a ~34k-token greedy reasoning request, control and tree arms on one model (the long one past 32,768 positions: score mode 5 and the layer 24–36 filtered selection); every arm commits the same tokens and leaves the same target attention snapshot (window rows, compressed sources, pending pair rows) and drafter snapshot as the control, every tree arm fires with a later branch winning (the commit moves ran), the 2x2 arm with child hits. Commands: the header of `tools/test_gpu.sh`.
+
 ### Six resident 404k-token code reviews
 
 With the candidate profile running on an idle native endpoint, use its API key in `DSV41_API_KEY` or `LITELLM_MASTER_KEY`. Each invocation generates a fresh seed and submits six distinct Python modules concurrently in one pass. The receipt requires six admissions, zero prefix reuse or swapping, completed streams, and a single metrics observation with all six decoding and their full prompt token count resident before the first stream ends. The client samples available host RAM and free GPU memory on the `WW_GPUS` cards (default physical cards 1 and 2) for localhost runs.

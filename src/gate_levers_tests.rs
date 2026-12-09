@@ -50,8 +50,6 @@ fn gated_action_is_exclusive_between_tree_and_min_chain() {
             }
         }
     }
-    // No tree on this branch.
-    assert!(!tree_fires());
 }
 
 #[test]

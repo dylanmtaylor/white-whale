@@ -3115,6 +3115,67 @@ impl Runtime {
         let chain = self.slice(&ids, 0, rows)?;
         Ok((chain, host[rows] as u32))
     }
+    /// `WW_TREE_LOWCONF` width 2: the drafter's best and runner-up first
+    /// tokens, each continued greedily for `depth` positions (`ds4_markov_tree`
+    /// branching at step 0: chain A is `markov`'s chain, chain B starts at the
+    /// runner-up). `logits` holds at least `depth` vocabulary rows. One small
+    /// read-back. `None` when no runner-up exists.
+    pub(crate) fn markov_branches(&mut self, logits: &Dev, seed: u32, depth: usize) -> Result<Option<[Vec<u32>; 2]>> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            seed < VOCAB as u32 && (1..=16).contains(&depth) && logits.len() >= depth * VOCAB
+                && logits.len() % VOCAB == 0 && logits.device() == self.device,
+            "invalid Markov branch input"
+        );
+        let emb = self.raw_bf16("mtp.2.markov_head.embed.weight", VOCAB, 256)?;
+        let head = self.raw_bf16("mtp.2.markov_head.head.weight", VOCAB, 256)?;
+        let mut tmp = self.buffer(VOCAB.div_ceil(64) * 4)?;
+        let mut ids = self.buffer(2 * depth + 1)?;
+        let e = unsafe {
+            ds4_markov_tree(
+                self.device,
+                emb,
+                head,
+                logits.as_ptr(),
+                tmp.as_mut_ptr(),
+                ids.as_mut_ptr(),
+                seed as i32,
+                depth as i32,
+                VOCAB as i32,
+                0,
+                depth as i32,
+            )
+        };
+        ensure!(e == 0, "CUDA Markov branch selection failed ({e})");
+        let host = self.to_host(&ids)?;
+        let valid = |v: &f32| (0.0..VOCAB as f32).contains(v);
+        if !host[..2 * depth].iter().all(valid) {
+            return Ok(None);
+        }
+        let a = host[..depth].iter().map(|&v| v as u32).collect();
+        let b = host[depth..2 * depth].iter().map(|&v| v as u32).collect();
+        Ok(Some([a, b]))
+    }
+    /// `WW_TREE_LOWCONF` depth 2: the drafter's greedy second token after
+    /// each `parent` (the Markov selection of position 1 with `parent` as the
+    /// previous token: what the chain would draft after it). One read-back.
+    pub(crate) fn markov_children(&mut self, logits: &Dev, parents: &[u32]) -> Result<Vec<u32>> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            logits.len() >= 2 * VOCAB && logits.len() % VOCAB == 0 && logits.device() == self.device
+                && !parents.is_empty() && parents.iter().all(|&p| p < VOCAB as u32),
+            "invalid Markov child input"
+        );
+        let mut tmp = self.buffer(Self::MARKOV_SCRATCH)?;
+        let mut ids = self.buffer(parents.len())?;
+        for (i, &parent) in parents.iter().enumerate() {
+            // In bounds: row 1 of `logits`, one id per parent.
+            unsafe {
+                self.markov_into(logits.as_ptr().add(VOCAB), tmp.as_mut_ptr(), ids.as_mut_ptr().add(i), parent, 1)?
+            };
+        }
+        self.token_ids(&ids)
+    }
     pub fn vector_ptr(&mut self, name: &str, len: usize) -> Result<*const f32> {
         // Head-parallel prefill reads some vectors on both devices.
         let key = format!("{name}@{}", self.device);
