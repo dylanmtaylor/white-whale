@@ -1,4 +1,4 @@
-// Tests for DS4_FAST_ATTN_V2 (native/attention_fast_v2.cuh), included in
+// Tests for WW_FAST_ATTN_V2 (native/attention_fast_v2.cuh), included in
 // `attention.rs`'s test module.
 
 unsafe extern "C" {
@@ -16,7 +16,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-/// Only the exact value `1` enables the v2 kernels (as `DS4_BATCH_TOPK`).
+/// Only the exact value `1` enables the v2 kernels (as `WW_BATCH_TOPK`).
 #[test]
 fn fast_attn_v2_flag_accepts_only_one() {
     let mode = |v: Option<&std::ffi::CStr>| unsafe { ds4_attn_fast_v2_mode(v.map_or(ptr::null(), |c| c.as_ptr())) };
@@ -79,7 +79,7 @@ fn fast_group_scratch_layout_is_ordered() {
     }
 }
 
-/// DS4_FAST_ATTN_V2 identity: the stage-A kernels (`fast_keys_g2`,
+/// WW_FAST_ATTN_V2 identity: the stage-A kernels (`fast_keys_g2`,
 /// `fast_qk_g2`, `fast_pv_g2`, with v1's `fast_softmax_g`) against v1 on
 /// identical inputs and identically pre-filled scratch, for 1, 6, 36, 48 and
 /// 128 rows over 404k-like sessions (202,076 ratio-2 compressed rows) at 64
@@ -94,7 +94,7 @@ fn fast_group_scratch_layout_is_ordered() {
 /// - an unaligned `current`, an unaligned q and an unaligned cache base, which
 ///   take v2's scalar fallbacks.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+#[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
 fn cuda_fast_attn_v2_matches_v1() -> Result<()> {
     fast_attn_versions_identical([1, 2])
 }
@@ -107,7 +107,7 @@ fn fast_attn_versions_identical(versions: [i32; 2]) -> Result<()> {
     const CANARY: usize = 4096;
     const SPECIAL: usize = 1024;
     let canary = f32::from_bits(0x7fa5_5a5a);
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
         let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
@@ -210,12 +210,12 @@ fn fast_attn_versions_identical(versions: [i32; 2]) -> Result<()> {
             let q: Vec<f32> = (0..sp.rows * HEADS * DIM + 4).map(|j| sample(j + 97 + seed)).collect();
             sides.push(Side { prior: upload(dev, &prior)?, current: upload(dev, &current)?, ids: upload(dev, &ids)?, q: upload(dev, &q)? });
         }
-        // DS4_TEST_ATTN_HEADS (comma list of multiples of 16 up to HEADS) adds head counts; default 64 and 32.
-        let head_counts: Vec<usize> = match std::env::var("DS4_TEST_ATTN_HEADS") {
+        // WW_TEST_ATTN_HEADS (comma list of multiples of 16 up to HEADS) adds head counts; default 64 and 32.
+        let head_counts: Vec<usize> = match crate::env::var("WW_TEST_ATTN_HEADS") {
             Ok(v) if !v.is_empty() => v.split(',').map(|x| x.trim().parse::<usize>()).collect::<Result<_, _>>()?,
             _ => vec![HEADS, HEADS / 2],
         };
-        assert!(head_counts.iter().all(|&h| h > 0 && h <= HEADS && h % 16 == 0), "DS4_TEST_ATTN_HEADS: {head_counts:?}");
+        assert!(head_counts.iter().all(|&h| h > 0 && h <= HEADS && h % 16 == 0), "WW_TEST_ATTN_HEADS: {head_counts:?}");
         for &nheads in &head_counts {
             let fill = vec![f32::NAN; total * HEADS * DIM];
             let mut canaried = fill.clone();

@@ -1,9 +1,9 @@
 # Prompt path: owner-only work, async prefix stores, sliced Engram return (2026-12-08)
 
 > **Measured and deployed (r82, 2026-12-08, [report](../benchmarks/reports/r82-prefill-kernels-20261208.md) §2, §5.2–5.4).** `cuda_prompt_rebalance_matches` passed
-> (C / X1 / X2 / X3 / all / C identical). Cold prime vs controls 205.6 / 205.0 / 204.7 s: `DS4_PROMPT_PEER_WORK=1`
-> 203.7, `DS4_PREFIX_STORE_ASYNC=1` 203.4 (store gaps 2.74 → 1.03 s, 42 stores landed, 0 failed, the chunk after a
-> store point not slower), `DS4_ENGRAM_RETURN_SLICED=1` 203.5; with indexer v2 182.6 s. All hashes identical, decode
+> (C / X1 / X2 / X3 / all / C identical). Cold prime vs controls 205.6 / 205.0 / 204.7 s: `WW_PROMPT_PEER_WORK=1`
+> 203.7, `WW_PREFIX_STORE_ASYNC=1` 203.4 (store gaps 2.74 → 1.03 s, 42 stores landed, 0 failed, the chunk after a
+> store point not slower), `WW_ENGRAM_RETURN_SLICED=1` 203.5; with indexer v2 182.6 s. All hashes identical, decode
 > flat. All three are default on in production (`tp2-r82-20261208`). Pinned host memory of the store slots was not
 > sampled. The text below is the pre-measurement design.
 
@@ -23,15 +23,15 @@ Out of scope (another agent): the prompt indexer kernels (scorer/select, `attent
 
 | # | Flag | What it does | Exact because | Expected on the 204 s prime |
 |---|---|---|---|---:|
-| 1 | `DS4_PROMPT_PEER_WORK=1` | Prompt chunks: the HC projection + mix update of every fused residual boundary on the owner's side stream (the decode `DS4_HC_SIDE_STREAM` mechanism), so the next branch input, the router, the x push to the peer and the attention q-path no longer queue behind them. **The shared expert, the residual and the HC projection stay on the owner device** (moving them to the peer has negative net, §2) | same kernels, same inputs, other stream; the next reader joins | **−1.2 to −2 s** (bound −3.0 s); not the −5 to −10 s of the r78 estimate (§2.5) |
-| 2 | `DS4_PREFIX_STORE_ASYNC=1` | Prefix-checkpoint stores: D2H on a per-device store stream into a pinned image, assembly off the engine thread, publication when the bytes landed | the image is the `encode_snapshot` byte layout, copied from the same addresses | **−2.0 to −2.4 s** (bound −2.5 s) |
-| 3 | `DS4_ENGRAM_RETURN_SLICED=1` | Engram `wkv` TP return (layers 1, 14): the peer's pack, the 314.6 MB copy and the owner's interleave + Engram apply in token slices (`DS4_ENGRAM_RETURN_SLICES`, 1–8, default 4); the GEMMs are not sliced | element-wise pack / copy / interleave over sub-ranges; the apply is row-local | **−0.8 to −1.2 s** (the copy itself stays exposed: hiding it needs an early issue, §4.4) |
+| 1 | `WW_PROMPT_PEER_WORK=1` | Prompt chunks: the HC projection + mix update of every fused residual boundary on the owner's side stream (the decode `WW_HC_SIDE_STREAM` mechanism), so the next branch input, the router, the x push to the peer and the attention q-path no longer queue behind them. **The shared expert, the residual and the HC projection stay on the owner device** (moving them to the peer has negative net, §2) | same kernels, same inputs, other stream; the next reader joins | **−1.2 to −2 s** (bound −3.0 s); not the −5 to −10 s of the r78 estimate (§2.5) |
+| 2 | `WW_PREFIX_STORE_ASYNC=1` | Prefix-checkpoint stores: D2H on a per-device store stream into a pinned image, assembly off the engine thread, publication when the bytes landed | the image is the `encode_snapshot` byte layout, copied from the same addresses | **−2.0 to −2.4 s** (bound −2.5 s) |
+| 3 | `WW_ENGRAM_RETURN_SLICED=1` | Engram `wkv` TP return (layers 1, 14): the peer's pack, the 314.6 MB copy and the owner's interleave + Engram apply in token slices (`WW_ENGRAM_RETURN_SLICES`, 1–8, default 4); the GEMMs are not sliced | element-wise pack / copy / interleave over sub-ranges; the apply is row-local | **−0.8 to −1.2 s** (the copy itself stays exposed: hiding it needs an early issue, §4.4) |
 
 Together **−4 to −5.6 s** expected (bound ~−7.7 s), below the r78 lever-3 estimate. The r78 "residual / HC 14 s vs 1 s,
 shared expert, dense halves" view counts device time, but most owner-only time is either required on the owner (it
 needs the 503 MB residual streams `h`) or already overlaps the host's descriptor build (§2.2).
 
-## 2. Item 1: owner-only work (`DS4_PROMPT_PEER_WORK=1`)
+## 2. Item 1: owner-only work (`WW_PROMPT_PEER_WORK=1`)
 
 ### 2.1 The owner-only window per layer (r78 profile, chunk at ~218k)
 
@@ -42,7 +42,7 @@ shared expert (queued behind the D2H) while the host waits for the routes and bu
 host launches both GPUs' expert groups. In the owner tail (peer idle ~4 ms): last collect slice → `finish_peer` →
 fused `expand_prepare` (next attention input) → **HC projection + `mix_update`** → attention q-path.
 
-Sizes at 12,288 rows (`DS4_H_BF16=1`, prompt streams are BF16): `h` 12288 × 4 × 5120 × 2 B = **503.3 MB**; x (FFN /
+Sizes at 12,288 rows (`WW_H_BF16=1`, prompt streams are BF16): `h` 12288 × 4 × 5120 × 2 B = **503.3 MB**; x (FFN /
 attention input, f32) 251.7 MB, its FP16 staging copy 125.8 MB; shared expert 2304 × 5120 MXFP8 (w1, w3, w2).
 
 ### 2.2 Candidates
@@ -62,14 +62,14 @@ Why the HC side stream was decode-only: `hc_side_eligible` (`src/residual.rs`) r
 only the projection output and `h_inv` alive. Nothing else in the prompt path blocks it: every reader of `mix` /
 writer of `h` already joins (residual entry points, Engram apply, the layer-20 move, `HcJoinGuard`), and the
 bounded-replay slice of `h` and `mix` at layer 20 follows a (joining) `prepare` (layer 20 is never fused: `next == 20`
-is excluded). Decode graphs never run on prompts. The one real exclusion is the prompt lanes (`DS4_PROMPT_LANES=2`):
+is excluded). Decode graphs never run on prompts. The one real exclusion is the prompt lanes (`WW_PROMPT_LANES=2`):
 `ds_stream()` is the lane's stream there while `ds_hc_side_begin` orders against the legacy stream; lanes keep the
 legacy order.
 
 ### 2.3 What changed
 
 - `src/prompt_rebalance.rs` `hc_tail` (`:98`): the dispatch rule (pure, CPU-tested). Prompt chunks → `PromptSide`
-  under `DS4_PROMPT_PEER_WORK=1` (FP32 or BF16 streams, any decode-graph mode); decode keeps the c1 rule; capture,
+  under `WW_PROMPT_PEER_WORK=1` (FP32 or BF16 streams, any decode-graph mode); decode keeps the c1 rule; capture,
   graph-segment warm-up **and an entered prompt lane** → legacy.
 - `src/residual.rs` `expand_prepare_to` (`:702`): uses `hc_tail`; `hc_tail_on_side` (`:539`) runs the BF16 projection
   through `projection_parts` (`:202`) and keeps `parts` with the tail (`HcPending.keep = [projection, h_inv, parts]`)
@@ -84,7 +84,7 @@ legacy order.
   `trace_act` read `h`, read/read). No atomics; bit-identical.
 - Buffers: `projection`, `parts`, `h_inv` are pooled prompt buffers (`rt.buffer`, no decode arena on prompts) held in
   `HcPending` until `hc_join` enqueued the legacy wait; their pool fences are recorded after it. The side stream is
-  registered (`ds_create_stream`), so `DS4_FREE_ALL_DEVICES=1` fences include it.
+  registered (`ds_create_stream`), so `WW_FREE_ALL_DEVICES=1` fences include it.
 - One pending tail per thread (`HC_PENDING`): the next residual op joins first; a pending tail on GPU 0 is joined by
   the layer-20 move before GPU 1's first boundary.
 
@@ -95,7 +95,7 @@ Fused boundaries per full chunk: 21 FFN (layers 0–20) + 16 attention (`next` �
 (FFN boundary) and the attention `prepare` / `wq_a` (attention boundary), all memory-bound; expect 40–70 % of it:
 **−1.2 to −2 s**. Owner GPU time is unchanged (the work moved streams, not devices).
 
-## 3. Item 2: asynchronous prefix-checkpoint stores (`DS4_PREFIX_STORE_ASYNC=1`)
+## 3. Item 2: asynchronous prefix-checkpoint stores (`WW_PREFIX_STORE_ASYNC=1`)
 
 ### 3.1 Today
 
@@ -123,7 +123,7 @@ engine:     PrefixCache::land: save target, then the DSpark sidecar, in store or
   image in payload order (same checks; header and host-resident rows as host bytes; each live ring as
   `Window { dev, ring, start = next_pos − n, rows = n }`; each device-resident row range via
   `Rows::snapshot_part` (`src/attention.rs:745`)). `None` (synchronous store) for a device-held pending compressor row
-  (`DS4_DECODE_DEVICE_PAIRS`; never at chunk-aligned checkpoints) or an empty state.
+  (`WW_DECODE_DEVICE_PAIRS`; never at chunk-aligned checkpoints) or an empty state.
 - `src/prefix_store.rs`: `CopyPlan::check` (parts tile `[0, len)`), `schedule` (per device: windows, then ranges),
   `issue` (`:256`), `finish` (`:327`), the two grow-only pinned slots (`Stager::acquire` `:188`, `busy` until the
   worker copied the image out), `PIECE_BYTES` (`:232`).
@@ -148,7 +148,7 @@ engine:     PrefixCache::land: save target, then the DSpark sidecar, in store or
 | **DSpark sidecar** | snapshotted synchronously at the store point (as today), written right after its target when it lands; a failed target publishes neither |
 | **Pinned slots** | reused only after the worker cleared `busy`; the GPU copies into a slot are waited for before its worker starts; `GpuPending::drop` waits for un-finished copies (teardown), declared before the slots in `Model` |
 | **Allocator stream tracking** | the store streams are **not** registered (`cudaStreamCreateWithFlags`): they touch no pooled / transient allocation; registered, every pooled buffer freed after a store point would wait for the whole store copy before its reuse (mock-tested) |
-| **Prompt lanes** | not used with `DS4_PROMPT_LANES=2` (both chunks of a pair are prepared before either runs, on lane streams): synchronous store |
+| **Prompt lanes** | not used with `WW_PROMPT_LANES=2` (both chunks of a pair are prepared before either runs, on lane streams): synchronous store |
 
 The 16 MiB pieces bound how long a small D2H queued behind the store on the same copy engine (the router read-back,
 r80 §2.1) can wait: one piece (~0.3–0.6 ms), not the 0.7 GB image.
@@ -168,7 +168,7 @@ worker. **−2.0 to −2.4 s** per prime. Risks: the D2H pieces still share the 
 for the first 1–2 layers of the next chunk at the 196k–404k checkpoints (~0.1–0.3 s per prime worst case); host
 memory bandwidth of the worker memcpy. Pinned host memory: 2 slots, grow-only (≤ 2 × ~1.1 GB at 404k; 1.5× growth).
 
-## 4. Item 3: Engram `wkv` TP return (`DS4_ENGRAM_RETURN_SLICED=1`)
+## 4. Item 3: Engram `wkv` TP return (`WW_ENGRAM_RETURN_SLICED=1`)
 
 ### 4.1 Today (`ds_tp_project`, `native/parallel_dense.cu:463`)
 
@@ -199,7 +199,7 @@ failure after the enqueue drains both devices (`ds_tp_drain_pair`), as `ds_tp_pr
   `engram_bounds`; native argument checks).
 - `apply` is row-local (one block per token and stream; the three ordered sums run over that row only), so a launch
   over rows `[t0, t1)` writes exactly those rows of the full launch.
-- Buffers and events: the link's grow-only staging (unchanged); `pd[k]` / `od[k]` are the link's `DS4_WOB_SLICES`
+- Buffers and events: the link's grow-only staging (unchanged); `pd[k]` / `od[k]` are the link's `WW_WOB_SLICES`
   events, created lazily on the right device; every slice is landed inside the same Rust call, before any other TP
   call on the link re-records them. `peer_wire` (input and output wire) and `home_parts` are reused by the next TP
   call only after the owner's legacy stream waited for every `od[k]` (as `ds_tp_project` waits `output_ready`).
@@ -227,7 +227,7 @@ inbound PCIe carries the cold-expert ring. Neither is built.
   probe; non-blocking land keeps an unready store and everything behind it; a lookup waits for the bytes (30 ms) and
   finds the entry; target then sidecar; tier equal to the synchronous sequence entry for entry, order and bytes; a
   failed or vanished worker publishes nothing); the existing `residual::tests::hc_side_*` (decode rule unchanged).
-- Mock harness (`env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>`), each with `DS4_FREE_ALL_DEVICES=1` and `=0`:
+- Mock harness (`env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>`), each with `WW_FREE_ALL_DEVICES=1` and `=0`:
   - `prefix-store`: the store stream waits for the producers; a wrapping live suffix is two copies with the right
     ring offsets, a non-wrapping one is one; the legacy stream waits the ring copies (guard) but not the row copies;
     `done` follows every copy; marks are released by `ds4_store_wait`; the pool's reuse fence does not include the
@@ -282,9 +282,9 @@ Identity first (GPUs 1, 2; production stopped):
 
 ```
 cd /tmp/ds4-prompt-balance
-set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
-CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_prompt_rebalance_matches -- --ignored --nocapture
 ```
@@ -295,15 +295,15 @@ each a fresh boot with an empty prefix tier; two samples max per GPU measurement
 
 ```
 O=benchmarks/results/agents/prompt-rebalance-20261208
-I="WT=/tmp/ds4-prompt-balance,DS4_IMAGE=ds4-flash-rs:prompt-rebalance-20261208"
+I="WT=/tmp/ds4-prompt-balance,WW_IMAGE=ds4-flash-rs:prompt-rebalance-20261208"
 env -u SHELLOPTS bash $O/session.sh \
-  "PC1:primet,$I,DS4_PREFILL_TIMING=1" \
-  "PX1:primet,$I,DS4_PREFILL_TIMING=1,DS4_PROMPT_PEER_WORK=1" \
-  "PX2:primet,$I,DS4_PREFILL_TIMING=1,DS4_PREFIX_STORE_ASYNC=1" \
-  "PX3:primet,$I,DS4_PREFILL_TIMING=1,DS4_ENGRAM_RETURN_SLICED=1" \
-  "PC2:primet,$I,DS4_PREFILL_TIMING=1" \
-  "QC1:prompts,$I" "QXA:prompts,$I,DS4_PROMPT_PEER_WORK=1,DS4_PREFIX_STORE_ASYNC=1,DS4_ENGRAM_RETURN_SLICED=1" "QC2:prompts,$I" \
-  "AC1:abxn,$I" "AXA:abxn,$I,DS4_PROMPT_PEER_WORK=1,DS4_PREFIX_STORE_ASYNC=1,DS4_ENGRAM_RETURN_SLICED=1" "AC2:abxn,$I"
+  "PC1:primet,$I,WW_PREFILL_TIMING=1" \
+  "PX1:primet,$I,WW_PREFILL_TIMING=1,WW_PROMPT_PEER_WORK=1" \
+  "PX2:primet,$I,WW_PREFILL_TIMING=1,WW_PREFIX_STORE_ASYNC=1" \
+  "PX3:primet,$I,WW_PREFILL_TIMING=1,WW_ENGRAM_RETURN_SLICED=1" \
+  "PC2:primet,$I,WW_PREFILL_TIMING=1" \
+  "QC1:prompts,$I" "QXA:prompts,$I,WW_PROMPT_PEER_WORK=1,WW_PREFIX_STORE_ASYNC=1,WW_ENGRAM_RETURN_SLICED=1" "QC2:prompts,$I" \
+  "AC1:abxn,$I" "AXA:abxn,$I,WW_PROMPT_PEER_WORK=1,WW_PREFIX_STORE_ASYNC=1,WW_ENGRAM_RETURN_SLICED=1" "AC2:abxn,$I"
 ```
 
 - `primet`: six-client 404k cold prime wall (`prime_wall_s`) and the per-chunk host split

@@ -1,4 +1,4 @@
-# Split argmax: select the target token from per-half candidates (`DS4_SPLIT_ARGMAX`, 2026-12-07)
+# Split argmax: select the target token from per-half candidates (`WW_SPLIT_ARGMAX`, 2026-12-07)
 
 > **Follow-up (branch `experiment/r73-followups`, 2026-12-07): batched selection, §10.** All split sessions of a head pass now select in one call (one peer launch, one copy, one merge, one id read-back per step); not yet measured.
 >
@@ -16,7 +16,7 @@ The step tail at C1 (`nsys_c1_next.py tail`, GX1C-c1, [§2.1](c1-next-levers-202
 
 The head runs through `ds_tp_project` (`native/parallel_dense.cu:451`) on the copy + event path, not hop fusion: it is outside the fused class (`TP_MAX_HALF_ROWS` 16,384 < 64,640, `src/hop.rs:73`; it counts as `hop_fusion_tp_other_shapes`, the "tail wires" of [R4-9 §1](r4-9-hop-fusion-2026-12-06.md) H8).
 
-With `DS4_SPLIT_ARGMAX=1` the two halves stay where they were computed. Each GPU reduces its half to 253 `(value, id)` winners per row (one per 256 columns); only the peer's winners cross the link (2,024 B per row: 18 KB at C1's 9 rows instead of 2.3 MB); the owner merges both lists.
+With `WW_SPLIT_ARGMAX=1` the two halves stay where they were computed. Each GPU reduces its half to 253 `(value, id)` winners per row (one per 256 columns); only the peer's winners cross the link (2,024 B per row: 18 KB at C1's 9 rows instead of 2.3 MB); the owner merges both lists.
 
 ## 2. Today's rule, exactly (`main`)
 
@@ -43,7 +43,7 @@ The CPU model (`src/split_argmax.rs`, `mod model`) implements `best`, the shuffl
 
 ### 4.1 Head (`Runtime::head_logits`, `src/runtime.rs:2386`)
 
-`batch.rs` now calls `head_logits` at its three head sites (`src/batch.rs:484`, `:710`, `:1061`). With the flag on, a resident decode call on the tensor-parallel head (`head_split`, `:2397`: matrix uploaded, peer weight present, no full-weight copy (`DS4_DECODE_FULL_DENSE`), mode 3/7, not a prompt chunk, not inside a decode-graph recording or cursor, 1–512 rows) runs `ParallelDense::project_split` → `ds_tp_project_split` (`native/parallel_dense.cu:129`, the head-parallel prefill function):
+`batch.rs` now calls `head_logits` at its three head sites (`src/batch.rs:484`, `:710`, `:1061`). With the flag on, a resident decode call on the tensor-parallel head (`head_split`, `:2397`: matrix uploaded, peer weight present, no full-weight copy (`WW_DECODE_FULL_DENSE`), mode 3/7, not a prompt chunk, not inside a decode-graph recording or cursor, 1–512 rows) runs `ParallelDense::project_split` → `ds_tp_project_split` (`native/parallel_dense.cu:129`, the head-parallel prefill function):
 
 - the same input copy to the peer on the peer's transfer stream after the owner's `owner.done`;
 - the same `ds_project(ctx, w, x, out, half, cols, batch, 1, mode, round_output, prefill, mx_tiles, rows)` on both sides, with the `prefill` flag (`!verification`) and `mx_tiles` (`dense_tiles`) that `linear_dev` computes;
@@ -73,9 +73,9 @@ Then today's `token_ids` read-back. No new host sync: the only blocking call is 
 
 ### 4.3 Sampled rows: the decision
 
-`ds4_sample` needs no full distribution (Gumbel-max per column, §2), so **`DS4_SPLIT_ARGMAX=1` splits greedy and sampled rows alike**. Since sampled serving outputs use a per-request entropy seed (`StdRng::from_entropy`, `src/model.rs:1028`), their identity cannot be checked by output hashes in a bracket; it is checked by the GPU test (§6) at three temperatures and seeds.
+`ds4_sample` needs no full distribution (Gumbel-max per column, §2), so **`WW_SPLIT_ARGMAX=1` splits greedy and sampled rows alike**. Since sampled serving outputs use a per-request entropy seed (`StdRng::from_entropy`, `src/model.rs:1028`), their identity cannot be checked by output hashes in a bracket; it is checked by the GPU test (§6) at three temperatures and seeds.
 
-As a conservative alternative, `DS4_SPLIT_ARGMAX=greedy` splits only greedy rows: a sampled session's selection gathers the full rows first (`ds4_split_gather`, `native/sample.cu:237`: the peer half copied by the peer's legacy stream, the stream that owns it, into a pooled owner landing after `start`; the owner waits and interleaves; bytes identical to `ds_tp_project`'s), then runs `sample` unchanged, counted in `split_argmax_fallback_sampled`. The decision is per session and per step (`split_argmax::path`), on the session's temperature. API clients that omit `temperature` get 1.0 (`src/api.rs:198`), so production traffic is largely sampled: `=1` is the mode that removes the wire for it; the benchmark tools all send `temperature: 0`.
+As a conservative alternative, `WW_SPLIT_ARGMAX=greedy` splits only greedy rows: a sampled session's selection gathers the full rows first (`ds4_split_gather`, `native/sample.cu:237`: the peer half copied by the peer's legacy stream, the stream that owns it, into a pooled owner landing after `start`; the owner waits and interleaves; bytes identical to `ds_tp_project`'s), then runs `sample` unchanged, counted in `split_argmax_fallback_sampled`. The decision is per session and per step (`split_argmax::path`), on the session's temperature. API clients that omit `temperature` get 1.0 (`src/api.rs:198`), so production traffic is largely sampled: `=1` is the mode that removes the wire for it; the benchmark tools all send `temperature: 0`.
 
 ### 4.4 The drafter head: not split
 
@@ -83,10 +83,10 @@ The drafter calls the same `head.weight` through `linear_dev` (`src/draft.rs:158
 
 ### 4.5 Flag, counters, boot line
 
-- `DS4_SPLIT_ARGMAX` = unset / empty / `0` (off), `1`, `greedy`; anything else is a startup error (`split_argmax::configured`, called in `Runtime::open`, `src/runtime.rs:1403`).
+- `WW_SPLIT_ARGMAX` = unset / empty / `0` (off), `1`, `greedy`; anything else is a startup error (`split_argmax::configured`, called in `Runtime::open`, `src/runtime.rs:1403`).
 - Boot line: `split argmax: on (…)` / `split argmax: greedy (…)`.
 - `/metrics` (flattened, only with the flag on, `src/api.rs:510`): `split_argmax_steps` (head passes kept split), `split_argmax_full_heads` (head passes gathered with the flag on: first call, prompt chunks), `split_argmax_selects` (per-session split selections), `split_argmax_fallback_sampled` (per-session gathers in `greedy` mode).
-- Arena v2 allow-list: `("DS4_SPLIT_ARGMAX", Audited::SplitArgmax, …)` (`src/decode_arena_v2.rs:189`), values `""`, `0`, `1`, `greedy`. Audit: the owner half is an owner arena-eligible buffer written by the owner's projection and read by the owner's `score_parts` / `split_interleave`, all on the owner's legacy stream; `x` is read by the peer's input copy and joined by `peer.done` before `ds_tp_project_split` returns (as today); the peer half is pooled on the peer (`buffer_on`), the candidate buffers are persistent, the fallback landing is pooled (`pooled_buffer`). No arena slice is read or written by the peer or a copy stream after the issuing call returns.
+- Arena v2 allow-list: `("WW_SPLIT_ARGMAX", Audited::SplitArgmax, …)` (`src/decode_arena_v2.rs:189`), values `""`, `0`, `1`, `greedy`. Audit: the owner half is an owner arena-eligible buffer written by the owner's projection and read by the owner's `score_parts` / `split_interleave`, all on the owner's legacy stream; `x` is read by the peer's input copy and joined by `peer.done` before `ds_tp_project_split` returns (as today); the peer half is pooled on the peer (`buffer_on`), the candidate buffers are persistent, the fallback landing is pooled (`pooled_buffer`). No arena slice is read or written by the peer or a copy stream after the issuing call returns.
 - `benchmarks/harness/gen_override.py` EXTRA has the bare key; `override.yml` regenerated by the script. `docs/engine.md` row.
 
 ### 4.6 Compatibility with hop fusion
@@ -108,7 +108,7 @@ The head return could later become an R4-9 stage (3b, "head return", 12.4 MiB la
 - `…::split_merge_equals_the_full_argmax_on_random_rows` (48 rows at the production half width 64,640 and odd widths: 1–6 bf16 levels, cross-half maximum ties, signed zeros, NaN / ±inf, values tying only after BF16 rounding; split merge = modelled `ds4_argmax` = specification);
 - `…::split_merge_is_partition_invariant_on_small_rows` (400 rows × 4 split points);
 - `…::wrong_tie_break_merge_differs_on_cross_half_ties` (negative control);
-- the arena allow-list test covers `DS4_SPLIT_ARGMAX` (`2`, `yes`, `sampled`, `Greedy` refuse v2; `""`, `0`, `1`, `greedy` keep it).
+- the arena allow-list test covers `WW_SPLIT_ARGMAX` (`2`, `yes`, `sampled`, `Greedy` refuse v2; `""`, `0`, `1`, `greedy` keep it).
 
 **Mock CUDA** (`env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/out/libds4.a`): all cases pass, including the new `split-argmax` case (`tests/moe_pressure.cu`, `split_argmax_ordering`): for temperature 0 and 0.7 the peer's kernel is on the peer's legacy stream after the owner's `start`; exactly one P2P copy, issued by the owner on a non-legacy stream after the peer's kernel; the merge on the owner's legacy stream after the copy; the capacity refusal issues nothing; the gather copies on the peer's legacy stream after `start` and the interleave follows; an injected record failure drains both GPUs. A deliberately inverted assertion in the new case aborted the harness (negative control).
 
@@ -117,8 +117,8 @@ The head return could later become an R4-9 stage (3b, "head return", 12.4 MiB la
 ```bash
 cd /tmp/ds4-split-argmax
 CARGO_TARGET_DIR=/tmp/ds4-split-argmax-target CUDA_HOME=/usr/local/cuda \
-DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID \
-CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_DEVICE=1 DS4_TEST_PEER=0 \
+WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID \
+CUDA_VISIBLE_DEVICES=1,2 WW_TEST_DEVICE=1 WW_TEST_PEER=0 \
 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_split_argmax_matches_full -- --ignored --nocapture
 ```
 
@@ -126,15 +126,15 @@ At 1, 9 and 54 rows of 129,280 columns (rows with cross-half and in-half maximum
 
 ## 7. A/B plan (2-sample cap)
 
-r71 protocol, one session at 600 W, fresh prefix tier, every boot `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, the worktree's `production.env` (r71). Image built from this branch; with the flag unset it runs today's path, so C is production on the candidate image.
+r71 protocol, one session at 600 W, fresh prefix tier, every boot `WW_STEP_TIMING=1 WW_MOE_STATS=0`, the worktree's `production.env` (r71). Image built from this branch; with the flag unset it runs today's path, so C is production on the candidate image.
 
 1. **Identity test** above (GPUs 1, 2), before any boot.
-2. **Poison boot** `PS`: `DS4_SPLIT_ARGMAX=1 DS4_DECODE_ARENA_POISON=1`, cold 404k prime + one C6 wave. Gate: no `POISON CHECK FAILED`, survivors / foreign-thread 0, hashes 6/6 and 12/12.
+2. **Poison boot** `PS`: `WW_SPLIT_ARGMAX=1 WW_DECODE_ARENA_POISON=1`, cold 404k prime + one C6 wave. Gate: no `POISON CHECK FAILED`, survivors / foreign-thread 0, hashes 6/6 and 12/12.
 3. **Bracket C / X / C** (one boot each, in this order; the second control is the C–C spread):
-   - C = production r71; X = `DS4_SPLIT_ARGMAX=1`;
+   - C = production r71; X = `WW_SPLIT_ARGMAX=1`;
    - per boot: prime (cold six-client 404k); C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2` (2 measured waves); C1 404k `--clients 1 --rounds 2` (2 waves); 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7` (1 wave).
-   - Driver: r71's `session.sh` / `check.py` with `C="WT=/tmp/ds4-split-argmax,DS4_IMAGE=<img>,DS4_STEP_TIMING=1"` and arms `"C:abx,$C,$K"`, `"X:abx,$C,DS4_SPLIT_ARGMAX=1,$K"`, `"C2:abx,$C,$K"`.
-4. **nsys light gate** (one C1-only and one C6 capture of X, `DS4_NVTX=1`), `nsys_c1_next.py tail` and `nsys_idle_ledger.py --pairs` against GX1C-c1 / GX1-c6.
+   - Driver: r71's `session.sh` / `check.py` with `C="WT=/tmp/ds4-split-argmax,WW_IMAGE=<img>,WW_STEP_TIMING=1"` and arms `"C:abx,$C,$K"`, `"X:abx,$C,WW_SPLIT_ARGMAX=1,$K"`, `"C2:abx,$C,$K"`.
+4. **nsys light gate** (one C1-only and one C6 capture of X, `WW_NVTX=1`), `nsys_c1_next.py tail` and `nsys_idle_ledger.py --pairs` against GX1C-c1 / GX1-c6.
 
 **Gates:**
 
@@ -210,7 +210,7 @@ The step-tail host rise (+0.30 ms) is real. In the r73 tail the per-session sele
 
 ### 10.4 A/B (GPU owner; r71 protocol, 2-sample cap)
 
-Identity test first (GPUs 1, 2, `DS4_TEST_DEVICE=1 DS4_TEST_PEER=0`). Then bracket **C / X / C** with C = production r73 and X = `DS4_SPLIT_ARGMAX=1`, plus the poison boot `PS` as in §7.
+Identity test first (GPUs 1, 2, `WW_TEST_DEVICE=1 WW_TEST_PEER=0`). Then bracket **C / X / C** with C = production r73 and X = `WW_SPLIT_ARGMAX=1`, plus the poison boot `PS` as in §7.
 
 Gates:
 - `rows[*].sha256` identical in every arm and workload;

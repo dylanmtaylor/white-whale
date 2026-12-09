@@ -25,7 +25,7 @@ extern "C" size_t ds4_flash_lse_floats(int rows, int heads) {
 }
 
 // The launch stream: the legacy stream as before, or the issuing prompt
-// lane's stream (`DS4_PROMPT_LANES=2`, native/lanes.cu).
+// lane's stream (`WW_PROMPT_LANES=2`, native/lanes.cu).
 template <int NUM_HEADS>
 static void launch_heads(const __nv_bfloat16 *q, const uint8_t *swa, const int *swa_ids, const int *swa_len,
         const uint8_t *compressed, const int *extra_ids, const int *extra_len, int extra_width, int rows,

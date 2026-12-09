@@ -7,7 +7,7 @@ after the test fixes in step 0 below, and outputs are identical. But coding gain
 fills rose ×1.13, the 25k VRAM floor fell, and the ring holds 72–90 MiB instead of the ~16 MiB estimated below.
 F3: rejected as built, because the verify boot found a 442 MiB in-step overestimate on device 0 (an untracked
 ~450 MiB transient at a coding-wave tail). The sections below are the original design.
-Both are off unless set: `DS4_PEER_OUTPUT_RING=<slots>` (F1) and `DS4_MEMINFO_CACHE=1` (F3). With both unset, the only
+Both are off unless set: `WW_PEER_OUTPUT_RING=<slots>` (F1) and `WW_MEMINFO_CACHE=1` (F3). With both unset, the only
 change on the production path is one cached-bool branch in the native `cudaMalloc`/`cudaFree` wrappers and one in
 `capacity()`.
 
@@ -28,8 +28,8 @@ Every `pooled_buffer` call in `src/moe.rs` (line numbers on the branch):
 | Site | Function | Path | Size | Written by | Read by | F1 |
 |---|---|---|---|---|---|---|
 | `moe.rs:4286` | `forward_resident` (host-routed resident decode, production) | decode | `remote.len()` rows × 5120 f32 | `ds_moe_peer_collect` → `peer_collect_copy` | `scatter_peer` (same call) | **ring** |
-| `moe.rs:4506` | `resident_nowait_layer`, sync-free (`DS4_SYNC_FREE=1`, CPU-published) | decode | `batch × K` rows (upper bound) | `ds_moe_peer_collect_dev_n` | `scatter_peer_dev_n` | **ring** |
-| `moe.rs:4796` | `resident_nowait_layer`, fix-up after misses (`DS4_RESIDENT_NOWAIT=1`) | decode | `peer_rows` | `ds_moe_peer_collect_dev` | `scatter_peer_dev` | **ring** |
+| `moe.rs:4506` | `resident_nowait_layer`, sync-free (`WW_SYNC_FREE=1`, CPU-published) | decode | `batch × K` rows (upper bound) | `ds_moe_peer_collect_dev_n` | `scatter_peer_dev_n` | **ring** |
+| `moe.rs:4796` | `resident_nowait_layer`, fix-up after misses (`WW_RESIDENT_NOWAIT=1`) | decode | `peer_rows` | `ds_moe_peer_collect_dev` | `scatter_peer_dev` | **ring** |
 | `moe.rs:6267` | `forward` (general path: `forward_resident` returned `None`, e.g. no slot table yet, not fused, CUDA-graph decode, peer not staged, plain decode batch > 1) | decode and prompt | `remote.len()` or `batch` (reduce) | `ds_moe_peer_collect`; prompt: reduced / sliced / fused-finish collects | scatter kernels; prompt: finish kernels | **ring in decode** (`!target_prefill`), pooled for prompts |
 | `moe.rs:3050` | `forward_prompt_device` | prompt only | `batch` rows | `ds_moe_peer_collect_reduced_dev` on the marked transfer stream | finish | unchanged (pooled) |
 | `moe.rs` `forward_two_homes` `w`, `x`, `recv` | two-home exchange | decode, two homes | rows × K × 5120 | both homes | both homes | unchanged (pooled) |
@@ -43,13 +43,13 @@ above. The arena-v2 note's "`compact` sites 2975/4106/4325/4610/6080" are these 
 
 `src/moe/peer_ring.rs`.
 
-- `DS4_PEER_OUTPUT_RING=<slots>` (1–8, default 0 = unchanged; 2 = layer parity). Each device's `DeviceCache` owns a
+- `WW_PEER_OUTPUT_RING=<slots>` (1–8, default 0 = unchanged; 2 = layer parity). Each device's `DeviceCache` owns a
   `PeerRing`: `slots` buffers (`Option<Dev>`), a `RingBook` (per-slot size and the stream of its last reader) and
   per-slot join events (created only if a join ever fires).
 - **Selection**: round-robin per device, advanced only by requests the ring serves. With two slots and one collect
   per layer this is layer parity.
 - **Sizing**: grow-only. A request larger than the slot replaces it by one rounded up to 2 MiB, capped at
-  `DS4_PEER_OUTPUT_RING_MAX_MIB` (default 64). Requests above the cap take the pooled path (`fallbacks`). The warm-up's
+  `WW_PEER_OUTPUT_RING_MAX_MIB` (default 64). Requests above the cap take the pooled path (`fallbacks`). The warm-up's
   widest verifications (lookup 128 on one session, ~390 peer rows ≈ 7.6 MiB) normally size the slots before the first
   request, so steady state has no growth. The 404k step's largest observed collect was 6.5 MB.
 - **Allocation**: `Runtime::pooled_buffer`, i.e. the normal plain-scratch path with its reservation, preflight and
@@ -64,8 +64,8 @@ above. The arena-v2 note's "`compact` sites 2975/4106/4325/4610/6080" are these 
   out of the ring for the duration of a collect, so the pressure path can never drop a buffer that a collect is about
   to write.
 - **Prompt layers** keep the pooled path (`collect_dest` checks `rt.target_prefill`).
-- **Refusal list** (logged at boot, ring off): `DS4_MOE_CUDA_GRAPH`, `DS4_HOMES_THREADS`, `DS4_DECODE_PIPELINE`,
-  `DS4_DEFER_FINISH` set to anything other than unset/`0`.
+- **Refusal list** (logged at boot, ring off): `WW_MOE_CUDA_GRAPH`, `WW_HOMES_THREADS`, `WW_DECODE_PIPELINE`,
+  `WW_DEFER_FINISH` set to anything other than unset/`0`.
 - **Counters** (`/metrics` → `peer_output_ring`, present whenever the variable is set): `ring_bytes` and
   `device_ring_bytes`, `hits`, `grows`, `fallbacks`, `slot_waits`, `releases`, `stale_marks_cleared`.
   `slot_waits` is structurally 0 today (see "Consumed join"); `stale_marks_cleared` counts ring collects that found
@@ -92,11 +92,11 @@ reader of the slot's earlier contents has executed.
    ring-slot write is on the primary's legacy stream.**
 3. **Who reads the slot.** The scatter kernels `scatter_peer`, `scatter_peer_dev` and `scatter_peer_dev_n`
    (`moe.cu:2099/2147/2162`), launched in the same native call on `ds_stream()`. No other code receives the
-   pointer: `retired_collect` is not used for ring slots, `DS4_DEFER_FINISH` (deferred finish slices) is refused, and
+   pointer: `retired_collect` is not used for ring slots, `WW_DEFER_FINISH` (deferred finish slices) is refused, and
    the reduced/sliced/fused-finish collects are prompt-only and stay pooled. `ds_stream()` is the legacy stream
    because no graph capture is active in this build (`ds_capture_streams[]` is never set, as in the arena-v2 proof),
-   and `DS4_MOE_CUDA_GRAPH` is refused.
-4. **One issuing thread per device.** The scheduler thread enqueues every decode collect (`DS4_HOMES_THREADS` is
+   and `WW_MOE_CUDA_GRAPH` is refused.
+4. **One issuing thread per device.** The scheduler thread enqueues every decode collect (`WW_HOMES_THREADS` is
    refused). The host program order of the collect calls is therefore the enqueue order on the legacy stream.
 5. **Conclusion.** For slot *s* reused at layer L+n (n = slots), the write is enqueued on the primary's legacy stream
    after layer L's scatter, which was enqueued on the same stream. Stream order runs layer L's readers before layer
@@ -122,12 +122,12 @@ counter. The live signal is `stale_marks_cleared`: `ds_moe_peer_unmark_compact` 
 | Path | Collect | Copy stream | Reader | Covered |
 |---|---|---|---|---|
 | Resident, host routes (production) | `ds_moe_peer_collect` | legacy (unmarked) | `scatter_peer` on legacy | yes |
-| `DS4_RESIDENT_NOWAIT=1` fix-up | `ds_moe_peer_collect_dev` | legacy | `scatter_peer_dev` | yes |
-| `DS4_SYNC_FREE=1` CPU-published | `ds_moe_peer_collect_dev_n` (upper bound; the destination is taken before the builders and handed back unused if no CPU job was published) | legacy | `scatter_peer_dev_n` | yes |
-| General `forward` decode (`forward_resident` returned `None`; `DS4_MOE_STATS=1` does **not** route here, it only disables the NOWAIT branch inside `forward_resident`) | `ds_moe_peer_collect` | legacy (decode never marks) | `scatter_peer` | yes |
+| `WW_RESIDENT_NOWAIT=1` fix-up | `ds_moe_peer_collect_dev` | legacy | `scatter_peer_dev` | yes |
+| `WW_SYNC_FREE=1` CPU-published | `ds_moe_peer_collect_dev_n` (upper bound; the destination is taken before the builders and handed back unused if no CPU job was published) | legacy | `scatter_peer_dev_n` | yes |
+| General `forward` decode (`forward_resident` returned `None`; `WW_MOE_STATS=1` does **not** route here, it only disables the NOWAIT branch inside `forward_resident`) | `ds_moe_peer_collect` | legacy (decode never marks) | `scatter_peer` | yes |
 | Prompt chunks | all | `xfer` when marked | finish / reduce kernels | not used: pooled |
 
-**Sync-free-only behavioural differences** (`DS4_SYNC_FREE=1`, not in production), both with `DS4_PEER_OUTPUT_RING`
+**Sync-free-only behavioural differences** (`WW_SYNC_FREE=1`, not in production), both with `WW_PEER_OUTPUT_RING`
 unset as well:
 
 - *Sizing*: `collect_dest` asks for `rows.max(1) × 5120`, where the old code asked for `max_rows × 5120`. Identical
@@ -150,9 +150,9 @@ never alias a ring slot. Arena v2's audited-flag list is unaffected: the ring is
 
 | Call | Where | Decides | Calls per 404k step today | F3 |
 |---|---|---|---|---|
-| `ds_moe_cache_bytes` | `DeviceCache::capacity` (`moe.rs:1727`), on every miss layer under `DS4_LAZY_CAPACITY=1`, per device; also the promote paths and the NOWAIT fix-up | How many expert slots may be resident: `(resident + free − headroom).min(limit) / slot`. Evicts down to it; uploads within it | ~36 | **estimated** inside decode steps |
+| `ds_moe_cache_bytes` | `DeviceCache::capacity` (`moe.rs:1727`), on every miss layer under `WW_LAZY_CAPACITY=1`, per device; also the promote paths and the NOWAIT fix-up | How many expert slots may be resident: `(resident + free − headroom).min(limit) / slot`. Evicts down to it; uploads within it | ~36 | **estimated** inside decode steps |
 | `ds_moe_cache_bytes` | `reclaim_rank_headroom`, after a pool reclaim freed something | Re-measure after the reclaim | rare | real; also invalidates the estimator |
-| `ds_moe_free_bytes` / `ds_moe_transient_bytes` | `reserve_storage` (transient reservation) | Whether to reclaim or evict before a plain allocation | 0 (`DS4_RESERVE_ON_FAIL=1` in production) | unchanged (real) |
+| `ds_moe_free_bytes` / `ds_moe_transient_bytes` | `reserve_storage` (transient reservation) | Whether to reclaim or evict before a plain allocation | 0 (`WW_RESERVE_ON_FAIL=1` in production) | unchanged (real) |
 | `cudaMemGetInfo` | scratch preflight (`scratch_preflight.rs`), allocation-pressure pass (`drained_physical_free`), `sample_physical_free` (traces) | OOM recovery and large-scratch safety | only on ≥ 64 MiB scratch or OOM | unchanged (real); preflight drains and pressure passes invalidate the estimator |
 | `ds_moe_free_bytes` | `tp2.rs` | Prompt-time rank budget | prompt only | unchanged |
 
@@ -163,12 +163,12 @@ Only the first row is on the decode hot path. It is the one F3 replaces.
 `src/moe/meminfo.rs`, native `ds_meminfo_sample` (`moe.cu:609`) and the `ds_meminfo` block in
 `native/release_trace.cuh`.
 
-In production (`DS4_ASYNC_TRANSIENTS=0`, `DS4_POOL_SLACK_FREE` unset), `ds_moe_cache_bytes` returns the driver's free
+In production (`WW_ASYNC_TRANSIENTS=0`, `WW_POOL_SLACK_FREE` unset), `ds_moe_cache_bytes` returns the driver's free
 bytes. Between two real queries that number moves only through:
 
 1. **Plain `cudaMalloc`/`cudaFree`**: pooled transients, arena chunks, ring slots, kernel scratch, descriptors,
    attention storage, peer buffers. Every native call site, and the Rust sites through `ds_trace_cuda_malloc`/`_free`,
-   goes through the `release_trace.cuh` wrappers. Once the Rust side has accepted `DS4_MEMINFO_CACHE=1` (at
+   goes through the `release_trace.cuh` wrappers. Once the Rust side has accepted `WW_MEMINFO_CACHE=1` (at
    `Runtime::open`, before the first device allocation; it then calls `ds_meminfo_enable(1)`), they keep a pointer →
    (device, bytes) map and a per-device atomic net byte count. A refused or invalid setting never arms it, so its only
    cost is a relaxed atomic load per `cudaMalloc`/`cudaFree`. Each allocation is charged rounded up to 2 MiB, the
@@ -200,8 +200,8 @@ and pool trims, every served estimate equal to the simulated driver value). Clas
   allocation-pressure pass (OOM recovery);
 - **the first check of each device in each decode step** (the step counter is bumped by `set_decode_arena_scope(true)`).
   Estimates are therefore only ever served within the step that measured them;
-- `DS4_MEMINFO_CACHE_EVERY` (8) estimates since the last real query;
-- more than `DS4_MEMINFO_CACHE_DRIFT_MIB` (64 MiB) of tracked change (|Δplain| + |Δpool|) since the last real query;
+- `WW_MEMINFO_CACHE_EVERY` (8) estimates since the last real query;
+- more than `WW_MEMINFO_CACHE_DRIFT_MIB` (64 MiB) of tracked change (|Δplain| + |Δpool|) since the last real query;
 - the estimate is below half the expert headroom (512 MiB at the production 1 GiB). This catches only *tracked*
   consumption that drives the estimate down (for example a large transient burst within the drift limit). It **cannot**
   catch untracked use: untracked allocations do not move the estimate at all. Untracked use is bounded only by the
@@ -210,7 +210,7 @@ and pool trims, every served estimate equal to the simulated driver value). Clas
   accounting).
 
 After each real query the sample is taken again. If the accounting moved during the driver query (another thread
-allocating on the device, e.g. under `DS4_HOMES_THREADS`), the anchor is dropped instead of set (`resync_races`).
+allocating on the device, e.g. under `WW_HOMES_THREADS`), the anchor is dropped instead of set (`resync_races`).
 
 Expected real queries per 404k step: 2 per step-start (one per device), plus one per 8 further checks per device. At
 ~36 checks that is ~6–8 real queries instead of ~36.
@@ -225,14 +225,14 @@ unchanged: allocation failures still run the same reservation/physical recovery 
 recovery invalidates the estimator. The 1 GiB headroom is weakened by at most `max_overestimate_bytes`. The validation
 gate below requires that to stay ≤ 64 MiB (≤ 5 slots), and expects ~0.
 
-`DS4_MEMINFO_CACHE_VERIFY=1` serves no estimate: every check queries the driver. It still keeps the anchor for up to
+`WW_MEMINFO_CACHE_VERIFY=1` serves no estimate: every check queries the driver. It still keeps the anchor for up to
 `EVERY` checks (resyncing only where the normal rules would), and compares each would-be estimate with the driver, so
 it measures exactly the up-to-8-check drift a served estimate would have had. The first check of each step is also
 compared against the previous step's anchor when nothing invalidated it; those cross-step comparisons are kept apart
 (`compared_cross_step`, `max_cross_step_*`), since no estimate is ever served across a step boundary.
 
-**Refusals** (logged, F3 off): `DS4_ASYNC_TRANSIENTS=1` (transients from a stream-ordered pool the wrappers do not
-count) and `DS4_POOL_SLACK_FREE=1` (the real query then adds pool slack, which the model does not follow).
+**Refusals** (logged, F3 off): `WW_ASYNC_TRANSIENTS=1` (transients from a stream-ordered pool the wrappers do not
+count) and `WW_POOL_SLACK_FREE=1` (the real query then adds pool slack, which the model does not follow).
 
 **Counters** (`/metrics` → `meminfo_cache`, present whenever the variable is set): `queries_skipped`, `queries_real`,
 `real_by_reason` (out_of_scope, no_sync, new_step, periodic, drift, low_water, verify, sample_failed), `compared`,
@@ -260,7 +260,7 @@ For the agent that owns GPUs 1 and 2. Nothing in this change ran on a GPU.
 
 **Setup.** Build an image from `experiment/peer-output-buffers` with the production Dockerfile. Use the
 `e0-r68c-c1-20261205` runners (`arm.sh`) with `production.env` (r68c), `NO_RESTORE=1`, 600 W per GPU,
-`DS4_STEP_TIMING=1`, GPU core dumps on. `gen_override.py`/`override.yml` pass the new variables through. Snapshot
+`WW_STEP_TIMING=1`, GPU core dumps on. `gen_override.py`/`override.yml` pass the new variables through. Snapshot
 `/metrics` after the prime, after the coding waves and at the end; take per-phase deltas of `peer_output_ring`,
 `meminfo_cache` and `decode_arena.decode_expert_fills`. 2-sample cap: `long_decode.py --rounds 2`,
 `edit_scaling.py --waves 2`.
@@ -269,8 +269,8 @@ For the agent that owns GPUs 1 and 2. Nothing in this change ran on a GPU.
 
 ```bash
 cd /tmp/ds4-peer-buf
-DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-  nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+  nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_peer_output_ring_orders_reuse_after_the_combine -- --ignored --nocapture
 ```
@@ -309,7 +309,7 @@ B pending while held; `side-unjoined` combine A read `0x7f7f7f7f` (race detected
 `0x3f3f3f3f`, slot `0x7f7f7f7f`, B pending while held. The production path itself (legacy) passed unchanged once the
 kernels were loaded.
 
-**0b. Estimator check (one boot, before the A/B).** `DS4_MEMINFO_CACHE=1 DS4_MEMINFO_CACHE_VERIFY=1`: prime, 2
+**0b. Estimator check (one boot, before the A/B).** `WW_MEMINFO_CACHE=1 WW_MEMINFO_CACHE_VERIFY=1`: prime, 2
 coding waves, 2 × 25k C6 waves. Pass if `compared` > 1000, `max_overestimate_bytes` ≤ 64 MiB on both devices (expected
 ~0), hashes equal A1, no Xid. Any overestimate > 64 MiB: stop and look at the log lines (they name the device) before
 running F3 arms.
@@ -321,12 +321,12 @@ C1 404k `--clients 1 --rounds 2`; 25k C1 and C6 `edit_scaling.py --waves 2`):
 | Arm | Settings |
 |---|---|
 | A1 | production (r68c) |
-| R | `DS4_PEER_OUTPUT_RING=2` |
-| M | `DS4_MEMINFO_CACHE=1` |
-| RM | `DS4_PEER_OUTPUT_RING=2 DS4_MEMINFO_CACHE=1` |
+| R | `WW_PEER_OUTPUT_RING=2` |
+| M | `WW_MEMINFO_CACHE=1` |
+| RM | `WW_PEER_OUTPUT_RING=2 WW_MEMINFO_CACHE=1` |
 | A2 | production |
 
-Optional: `R1` = `DS4_PEER_OUTPUT_RING=1` (the proof says one slot suffices and saves the second slot's VRAM), and
+Optional: `R1` = `WW_PEER_OUTPUT_RING=1` (the proof says one slot suffices and saves the second slot's VRAM), and
 one light nsys capture of RM (`nsys-light.yml`) to confirm `res_launch` `cudaMalloc`/`cudaFree` ≈ 0 and
 `cudaMemGetInfo` ≈ 6–8 per step.
 
@@ -335,7 +335,7 @@ one light nsys capture of RM (`nsys-light.yml`) to confirm `res_launch` `cudaMal
 | Gate | Pass |
 |---|---|
 | Bit identity | every `rows[*].sha256` in R, M and RM equals A1, A2 and the A1 hashes of the gap report (coding 6×2 + C1), 25k rows identical |
-| Speed | `DS4_STEP_TIMING` forward ms and `res_launch`/forward host ms down against the mean of A1/A2; report coding C6, C1 and 25k tok/s either way |
+| Speed | `WW_STEP_TIMING` forward ms and `res_launch`/forward host ms down against the mean of A1/A2; report coding C6, C1 and 25k tok/s either way |
 | Expert fills | `decode_expert_fills` per committed token ≤ 1.05× the controls (coding and 25k) |
 | 25k C6 | within 3 % of the controls' mean |
 | VRAM floor | minimum free per phase (`.vram`) not lower than the controls' minimum by more than 1.25 × `peer_output_ring.ring_bytes` per device (pool fit, see above) + 100 MiB noise; no `recovery=exhausted` |
@@ -364,6 +364,6 @@ whichever single arm passed.
 - `src/decode_arena.rs`: decode-step counter and `scope_step()`.
 - `native/moe.cu`: `ds_moe_peer_unmark_compact`, `ds_peer_ring_join`, `ds_meminfo_sample`.
 - `native/release_trace.cuh`: the `ds_meminfo` plain-allocation accounting in the `cudaMalloc`/`cudaFree` wrappers
-  (off unless `DS4_MEMINFO_CACHE=1`).
+  (off unless `WW_MEMINFO_CACHE=1`).
 - `src/api.rs`: `peer_output_ring` and `meminfo_cache` blocks.
 - `docs/engine.md` flag rows; `benchmarks/harness/gen_override.py` + `override.yml` pass the new variables through.

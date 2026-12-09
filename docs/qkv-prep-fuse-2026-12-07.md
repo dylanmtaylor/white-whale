@@ -1,4 +1,4 @@
-# q/kv preparation fusion (`DS4_QKV_PREP_FUSE`, 2026-12-07)
+# q/kv preparation fusion (`WW_QKV_PREP_FUSE`, 2026-12-07)
 
 Roofline item #7 ([kernel-roofline-r73](kernel-roofline-r73-2026-12-07.md)): q/kv prep is 1.17 ms (C6) / 0.74 ms (C1) of traced kernel time per step. The [R4-6 per-layer budget](r4-6-c1-headsplit-2026-12-06.md) splits the C1 step's 0.70 ms into `normalize_rows` 0.370, `transform_heads` 0.274, `interleave` 0.072 and `window_rows` 0.032. Every one of these kernels runs one block per row (or per row and head), so its time is launch and latency, not bandwidth.
 
@@ -6,12 +6,12 @@ Branch `experiment/qkv-prep-fuse` on `candidate/r75` (1118885). The flag is off 
 
 ## 1. The kernel sequence today (grouped decode, production flags)
 
-Production runs `DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1 DS4_UPLOAD_STREAM=attn,route`, with no `DS4_DECODE_TP` and no `DS4_DECODE_GRAPH`. That puts every decode layer on `forward_group`'s grouped-rotation route. Line numbers below are `candidate/r75`; `native/attention.cu` kernels are unchanged on the branch.
+Production runs `WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_UPLOAD_STREAM=attn,route`, with no `WW_DECODE_TP` and no `WW_DECODE_GRAPH`. That puts every decode layer on `forward_group`'s grouped-rotation route. Line numbers below are `candidate/r75`; `native/attention.cu` kernels are unchanged on the branch.
 
 | # | Launch | Where (r75) | Grid × block | Operates on |
 |---|--------|-------------|--------------|-------------|
 | — | `wq_a` projection (`project`) | `src/attention.rs:2543` | — | x → `qr` [rows × 1280] |
-| 1 | **q norm** `normalize_rows<true>` (`ds4_attn_normalize_to`) | `src/attention.rs:2575` → `native/attention.cu:95` (TP-input `remote` store at :115) | rows × 256 | `qr` in place, plus `remote` when `DS4_HOP_FUSION_TP_INPUT=direct` |
+| 1 | **q norm** `normalize_rows<true>` (`ds4_attn_normalize_to`) | `src/attention.rs:2575` → `native/attention.cu:95` (TP-input `remote` store at :115) | rows × 256 | `qr` in place, plus `remote` when `WW_HOP_FUSION_TP_INPUT=direct` |
 | — | `wq_b` projection (TP halves, hop fusion) | `src/attention.rs:2642` | — | `qr` → `q` [rows × 64 × 512] |
 | — | `wkv` projection | `src/attention.rs:2650` | — | x → `kv` [rows × 512] |
 | 2 | **kv norm** `normalize_rows<true>` (`ds4_attn_normalize`) | `src/attention.rs:2654` → `native/attention.cu:95` | rows × 256 | `kv` in place |
@@ -27,13 +27,13 @@ That is **6 launches per layer** in this family. The roofline's "~8" also counts
 
 `freqs` is read three times: by launches 3, 4 and 6 (the upload-stream review's three reads).
 
-**What the TP wire carries.** With `DS4_HOP_FUSION_TP_INPUT=direct`, `normalize_rows<true>`'s `remote` store writes the **normalized `qr`**: the `wq_b` input, 1280 wide. There is no rotation in it. The q rotation acts on `wq_b`'s output. **So the q norm cannot be fused with the q rotation: a GEMM (`wq_b`, on both GPUs) sits between them.** The kernels that really are adjacent are kv norm → q rotation → window packing (launches 2–4; only the host `stage_upload` sits between them) and window rows → output rotation (launches 5–6, which touch disjoint memory).
+**What the TP wire carries.** With `WW_HOP_FUSION_TP_INPUT=direct`, `normalize_rows<true>`'s `remote` store writes the **normalized `qr`**: the `wq_b` input, 1280 wide. There is no rotation in it. The q rotation acts on `wq_b`'s output. **So the q norm cannot be fused with the q rotation: a GEMM (`wq_b`, on both GPUs) sits between them.** The kernels that really are adjacent are kv norm → q rotation → window packing (launches 2–4; only the host `stage_upload` sits between them) and window rows → output rotation (launches 5–6, which touch disjoint memory).
 
 The other routes have the same structure:
-- `graph_head` / `graph_tail` (`DS4_DECODE_GRAPH=2`): `:2969`, `:3199`.
-- `forward_group_tp` (`DS4_DECODE_TP=1`): `:3287`. Here the owner issues the kv norm, q-home rotation and window packing, the peer issues the q-peer rotation, and each device issues its own window rows + output rotation.
+- `graph_head` / `graph_tail` (`WW_DECODE_GRAPH=2`): `:2969`, `:3199`.
+- `forward_group_tp` (`WW_DECODE_TP=1`): `:3287`. Here the owner issues the kv norm, q-home rotation and window packing, the peer issues the q-peer rotation, and each device issues its own window rows + output rotation.
 
-## 2. What `DS4_QKV_PREP_FUSE=1` does
+## 2. What `WW_QKV_PREP_FUSE=1` does
 
 The kernels are new, in `native/attention.cu` after `ds4_attn_transform`. `normalize_rows`, `transform_heads` and `window_rows` are untouched, and their SASS is byte-identical to r75 (§5).
 
@@ -79,7 +79,7 @@ The logical head blocks come in `transform_heads`' order (b = row × nheads + he
 
 ## 4. Tests (CPU only)
 
-- `cargo test --release --features recipe-prefill,flashinfer-prefill` (`CARGO_TARGET_DIR=/tmp/ds4-qkv-prep-target`, `CUDA_HOME=/usr/local/cuda`, `DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`): **298 passed, 86 ignored** (main binary); 10 passed, 1 ignored (`hop_fusion_stage0`). New tests, in `src/attention_qkv_prep_tests.rs`:
+- `cargo test --release --features recipe-prefill,flashinfer-prefill` (`CARGO_TARGET_DIR=/tmp/ds4-qkv-prep-target`, `CUDA_HOME=/usr/local/cuda`, `WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`): **298 passed, 86 ignored** (main binary); 10 passed, 1 ignored (`hop_fusion_stage0`). New tests, in `src/attention_qkv_prep_tests.rs`:
   - `qkv_prep_fuse_flag_accepts_only_one`: only exact `"1"` enables the flag.
   - `qkv_prep_dispatch_launches_and_plan`: the launch sequence with the flag off and on, with and without window pairs, and off the rotation route. Off: 6 → on: 3 per layer, 240 → 120 per 40 layers. It also checks:
     - the `defer_kv_norm` and `fused_tail` gates;
@@ -108,8 +108,8 @@ The logical head blocks come in `transform_heads`' order (b = row × nheads + he
 1. **Identity.** Run with no server and one inference GPU:
    ```sh
    CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-     DS4_TEST_DEVICE=0 cargo test --release --features recipe-prefill,flashinfer-prefill \
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+     WW_TEST_DEVICE=0 cargo test --release --features recipe-prefill,flashinfer-prefill \
      cuda_qkv_prep_fuse_matches -- --ignored --nocapture
    ```
    - **Cases:** rows 1 / 6 / 36 / 48 / 128.
@@ -119,10 +119,10 @@ The logical head blocks come in `transform_heads`' order (b = row × nheads + he
    - **Inputs:** they include ±0, subnormals and non-BF16 values.
    - **Compared bit for bit:** `qr`, the TP landing, `q`, `kv`, `packed`, `o` and the ring. Every buffer has a canary tail that must survive.
    - **Expected output:** `qkv prep fuse: N outputs bit-identical`. Stop if it fails.
-2. **A/B: C / X / C**, one boot per arm, in one session, at 600 W, on a fresh prefix tier, with production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`. **Two samples at most** per workload.
+2. **A/B: C / X / C**, one boot per arm, in one session, at 600 W, on a fresh prefix tier, with production.env + `WW_STEP_TIMING=1 WW_MOE_STATS=0`. **Two samples at most** per workload.
    - **Arms:**
      - C = production r73 on an image built from this branch, flag unset;
-     - X = C + `DS4_QKV_PREP_FUSE=1` (override.yml passes the bare key);
+     - X = C + `WW_QKV_PREP_FUSE=1` (override.yml passes the bare key);
      - C again.
    - **Per boot:**
      - prime;
@@ -135,13 +135,13 @@ The logical head blocks come in `transform_heads`' order (b = row × nheads + he
    - C1 step ≤ min(C, C′) − 0.2 ms;
    - C6 `forward_ms` −0.25 or better (quote the ±8 % band for tok/s);
    - 25k within the C–C′ band.
-4. **nsys gate.** One light capture of C and of X (`DS4_NVTX=1`, the r73 `nsys-light.yml`).
+4. **nsys gate.** One light capture of C and of X (`WW_NVTX=1`, the r73 `nsys-light.yml`).
    - **Commands:** `nsys_idle_ledger.py <sqlite> --layers --pairs --json ledger.json`, then `benchmarks/harness/analysis/nsys_path_families.py ledger.json`. The q/kv prep family now includes `normalize_rows_v2`, `qkv_prep` and `window_out_rot`, and `nsys_families.py` matches them too.
    - **Gate:**
      - the q/kv prep family on the path is **−0.3 ms at C6 and −0.25 ms at C1**;
      - launches per layer in the family go from 6 to 3, i.e. `normalize_rows` + `transform_heads` + `window_rows` = 240 per forward pass in C, and `normalize_rows_v2` + `qkv_prep` + `window_out_rot` = 120 in X (count with `nsys_phase_shapes.py`).
      - Also report µs per launch: q norm (C ≈ 4.6 µs, from 0.370 ms / 80 launches of both norms); `qkv_prep` against the old kv norm + q rotation + window packing; `window_out_rot` against `window_rows` + output rotation.
-5. **Promotion** follows the keep-gains rule. Add `DS4_QKV_PREP_FUSE=1` to production.env, move the key in `gen_override.py` from EXTRA to the production keys, then update override.yml, the profile, `engine.md`, and the `~/llm` template (+ `sync` ×2).
+5. **Promotion** follows the keep-gains rule. Add `WW_QKV_PREP_FUSE=1` to production.env, move the key in `gen_override.py` from EXTRA to the production keys, then update override.yml, the profile, `engine.md`, and the `~/llm` template (+ `sync` ×2).
 
 ## 7. REVIEW-CHECKLIST (self-audit)
 
@@ -162,11 +162,11 @@ The logical head blocks come in `transform_heads`' order (b = row × nheads + he
 
 **Scope**
 - [x] Only new kernels plus dispatch in `forward_group`, `graph_head`, `graph_tail` and `forward_group_tp`. None of the attention-core-a or indexer-topk-batch kernels were touched.
-- [x] The prompt paths are unchanged: `early_kv` (`DS4_REUSE_QUANT`) is never re-normalized, because `defer_kv_norm` requires no early key, and the rotation route requires `!target_prefill`. The non-grouped paths keep `normalize_rows` for the key, and the q norm uses v2 there when the flag is on (same arithmetic).
+- [x] The prompt paths are unchanged: `early_kv` (`WW_REUSE_QUANT`) is never re-normalized, because `defer_kv_norm` requires no early key, and the rotation route requires `!target_prefill`. The non-grouped paths keep `normalize_rows` for the key, and the q norm uses v2 there when the flag is on (same arithmetic).
 - [x] TP path: the owner's `qkv_prep` uses nheads = 32. The peer's q rotation keeps `transform_heads`. The peer table upload moved ahead of the owner's window launch, which reorders host enqueues on different devices only.
 
 **Tooling**
-- [x] `gen_override.py` EXTRA has the bare `DS4_QKV_PREP_FUSE`; override.yml regenerated (+1 line, byte-stable on rerun).
+- [x] `gen_override.py` EXTRA has the bare `WW_QKV_PREP_FUSE`; override.yml regenerated (+1 line, byte-stable on rerun).
 - [x] `nsys_path_families.py` and `nsys_families.py` map the new kernel names into q/kv prep.
 - [x] `docs/engine.md` row.
 

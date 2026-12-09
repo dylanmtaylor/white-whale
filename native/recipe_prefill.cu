@@ -1,4 +1,5 @@
 #ifdef DS4_RECIPE_PREFILL
+#include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include <cuda_fp16.h>
@@ -141,7 +142,7 @@ struct DescriptorStage {
     int next = 0;
     std::mutex mutex;
 };
-// Indexed [ds_lane_slot()][device]: lane B (`DS4_PROMPT_LANES=2`) has its own
+// Indexed [ds_lane_slot()][device]: lane B (`WW_PROMPT_LANES=2`) has its own
 // pair, so its host never waits for lane A's descriptor copies.
 DescriptorStage descriptor_stages[2][16];
 
@@ -149,7 +150,7 @@ int upload_descriptors(Job *dst_jobs, const Job *jobs, size_t job_bytes,
                        RoutedRow *dst_routes, const RoutedRow *routes, size_t route_bytes,
                        cudaStream_t st = nullptr) {
     static const bool async = [] {
-        const char *v = std::getenv("DS4_RECIPE_ASYNC_META");
+        const char *v = ds_getenv_flag("WW_RECIPE_ASYNC_META");
         return !v || v[0] != '0';
     }();
     int device = 0;
@@ -286,7 +287,7 @@ extern "C" int ds_recipe_group_dev(void **scratch, size_t *capacity, const Job *
 extern "C" int ds_recipe_group(void **scratch, size_t *capacity, const Job *jobs, int nj,
         const RoutedRow *routes, int rows, const void *x, int x_half, float *weighted) {
     // The hot prompt group of a full-slot layer: the legacy stream as before,
-    // or the issuing prompt lane's stream (`DS4_PROMPT_LANES=2`).
+    // or the issuing prompt lane's stream (`WW_PROMPT_LANES=2`).
     return recipe_group<intermediate>(scratch, capacity, jobs, nj, routes, rows, x, x_half, weighted,
                                       ds_lane_or_legacy());
 }
@@ -312,7 +313,7 @@ struct ColdStream {
     std::vector<cudaEvent_t> slot_free;   // recorded on `stream` after the slot's kernels
     std::vector<char> slot_used;
     unsigned next = 0;
-    // `DS4_PROMPT_LANES=2`: the lane this cold stream belongs to (-1 untagged).
+    // `WW_PROMPT_LANES=2`: the lane this cold stream belongs to (-1 untagged).
     int lane_tag = -1;
 };
 constexpr size_t FULL_SLOT_BYTES = 3 * (trellis_bytes<intermediate> + (H + intermediate) * sizeof(half));
@@ -417,7 +418,7 @@ extern "C" int ds_cold_scratch_prepare(ColdStream *c, size_t bytes) {
     return 0;
 }
 
-// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the cold-group scratch when it
+// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the cold-group scratch when it
 // holds more than `floor` bytes (sized by the cold rows of one prompt group).
 // Growth drains the stream and frees; release drains the same stream, then
 // takes the deferred all-stream `ds_free`. The next group reallocates.

@@ -1,4 +1,4 @@
-// `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md, lever L1/L1b of
+// `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md, lever L1/L1b of
 // docs/c1-next-levers-2026-12-06.md): the small per-layer H2D uploads of the
 // grouped decode attention (rotary angles, FastTok descriptors, window-ring
 // pairs) and, with `route`, the router read-back D2H leave the legacy stream
@@ -23,7 +23,7 @@
 // The device regions are plain cudaMalloc at boot: never pooled, never in a
 // decode arena, never grown or released between steps, freed only by
 // ds_upload_shutdown (tests). `up` is created through ds_create_stream (a
-// registered reader stream for the DS4_FREE_ALL_DEVICES lifetime fence).
+// registered reader stream for the WW_FREE_ALL_DEVICES lifetime fence).
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include <cstdint>

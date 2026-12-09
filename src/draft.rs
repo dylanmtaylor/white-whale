@@ -11,14 +11,14 @@ use anyhow::{ensure, Context, Result};
 #[path = "confidence.rs"]
 pub(crate) mod confidence;
 
-/// The widest learned proposal (`DS4_SPEC_K`, `DS4_SPEC_K_SOLO`, the
+/// The widest learned proposal (`WW_SPEC_K`, `WW_SPEC_K_SOLO`, the
 /// proposal batch and the confidence head all accept 1..=this).
 pub(crate) const MAX_DRAFT_WIDTH: usize = 16;
 
 pub struct DraftState {
     attention: DraftAttention,
     trace: Option<Vec<f32>>,
-    /// `DS4_TREE_PROBE=1`: the drafter's runner-up at the first position.
+    /// `WW_TREE_PROBE=1`: the drafter's runner-up at the first position.
     pub(crate) runner_up: Option<u32>,
 }
 impl DraftState {
@@ -63,7 +63,7 @@ impl DraftState {
         self.attention.observe(rt, features, pos, committed_rows)
     }
     /// The confidence curve of the round just verified (the gate's own
-    /// read-back; `Some` only while `DS4_CONFIDENCE_TRACE=1` or a batch
+    /// read-back; `Some` only while `WW_CONFIDENCE_TRACE=1` or a batch
     /// allocator keeps curves). Taken once per learned round; the caller
     /// prints the `draft-confidence` line (`model::round_trace`).
     pub fn take_confidence(&mut self) -> Option<Vec<f32>> {
@@ -134,7 +134,7 @@ pub(crate) fn propose_many(
         .filter(|_| requests.len() > 1)
         .and_then(confidence::Gate::batch_budget_per_request)
         .map(|n| n.saturating_mul(requests.len()));
-    let probe = std::env::var("DS4_TREE_PROBE").as_deref() == Ok("1");
+    let probe = crate::env::var("WW_TREE_PROBE").as_deref() == Ok("1");
     if !probe && batch_select() {
         let proposals = select_batched(rt, requests, gate.as_ref(), &logits, &h, &mix, rows)?;
         if requests.len() == 1 {
@@ -302,7 +302,7 @@ fn trace_budget(
     fallback: Option<usize>,
     cost: Option<&confidence::CostCurve>,
 ) {
-    if std::env::var("DS4_ADAPTIVE_DRAFT_BUDGET_TRACE").as_deref() != Ok("1") {
+    if crate::env::var("WW_ADAPTIVE_DRAFT_BUDGET_TRACE").as_deref() != Ok("1") {
         return;
     }
     static STEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -337,7 +337,7 @@ fn finish_proposal(
 
 const VOCAB: usize = 129280;
 
-/// `DS4_DRAFT_BATCH_SELECT=1`: enqueue every request's Markov chain and
+/// `WW_DRAFT_BATCH_SELECT=1`: enqueue every request's Markov chain and
 /// confidence head, then read all ids and confidence logits back in one
 /// synchronous copy. The per-request path slices the head logits, hidden
 /// and mixing rows into new buffers (device copies) and waits on two
@@ -346,7 +346,7 @@ const VOCAB: usize = 129280;
 /// proposals and confidence curves are identical.
 fn batch_select() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DRAFT_BATCH_SELECT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DRAFT_BATCH_SELECT").as_deref() == Ok("1"))
 }
 
 /// Row offset of each request in the grouped draft block, and the total.
@@ -621,17 +621,17 @@ mod tests {
         assert!(a.is_err() && same(&a, &b));
     }
 
-    /// Run once plain and once with `DS4_BUFFER_FILL=nan`, so a result that
+    /// Run once plain and once with `WW_BUFFER_FILL=nan`, so a result that
     /// reads stale pool contents (e.g. the shared Markov scratch) fails.
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
     fn cuda_batched_selection_matches_per_request_kernels() -> Result<()> {
         use std::path::PathBuf;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let mut rt = Runtime::open(&PathBuf::from(std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         rt.layer(39)?;
         let mut rng = Lcg(17);
         // Six mixed widths, the maximum width 16, and single requests (the
@@ -676,28 +676,28 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_DRAFT_EXPERT_GROUP=1` end to end on the checkpoint's drafter:
+    /// `WW_DRAFT_EXPERT_GROUP=1` end to end on the checkpoint's drafter:
     /// the same requests (random committed features observed at position 0,
     /// fixed seeds, widths 9 / 7,9,3,9,1,9 / 16,16,16,7) through
     /// `forward_logits` and `propose_many` with the flag forced off and on.
     /// The vocabulary logits (every word) and the proposals must be
     /// identical. Run (GPU agent):
-    /// DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_DRAFTER=code \
+    /// WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_DRAFTER=code \
     ///   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_draft_expert_group_matches -- --ignored --nocapture
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
     fn cuda_draft_expert_group_matches() -> Result<()> {
         use std::path::PathBuf;
         unsafe extern "C" {
             fn ds_draft_expert_group_force(v: i32);
         }
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let mut rt = Runtime::open(&PathBuf::from(std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         rt.layer(39)?;
         let mut rng = Lcg(23);
         let committed = 24;
@@ -739,8 +739,8 @@ mod tests {
                     if same_logits { "bit-identical" } else { "DIFFERENT" },
                     if runs[0].1 == runs[1].1 { "identical" } else { "DIFFERENT" }
                 );
-                ensure!(same_logits, "widths {widths:?}: drafter logits differ with DS4_DRAFT_EXPERT_GROUP");
-                ensure!(runs[0].1 == runs[1].1, "widths {widths:?}: proposals differ with DS4_DRAFT_EXPERT_GROUP");
+                ensure!(same_logits, "widths {widths:?}: drafter logits differ with WW_DRAFT_EXPERT_GROUP");
+                ensure!(runs[0].1 == runs[1].1, "widths {widths:?}: proposals differ with WW_DRAFT_EXPERT_GROUP");
             }
             Ok(())
         })();

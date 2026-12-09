@@ -1,5 +1,5 @@
-//! Batched decode index selection (`DS4_INDEX_SELECT_BATCH=1`, default off;
-//! `DS4_INDEX_SELECT_RADIX=1` adds the stage 2 radix select). Design and
+//! Batched decode index selection (`WW_INDEX_SELECT_BATCH=1`, default off;
+//! `WW_INDEX_SELECT_RADIX=1` adds the stage 2 radix select). Design and
 //! exactness argument: `docs/index-select-batch-2026-12-07.md`.
 //!
 //! Without the flag every session runs `device_select` at its index layer:
@@ -14,7 +14,7 @@
 //! selection (layer 20's candidate blocks stay per job); the radix stage
 //! selects the top 512 and layer 20's top 2048 blocks in three launches each.
 //! Jobs are grouped so that one group's workspace stays within
-//! `DS4_INDEX_SELECT_BATCH_MIB` (default 64, the decode arena's slice limit)
+//! `WW_INDEX_SELECT_BATCH_MIB` (default 64, the decode arena's slice limit)
 //! and 64 jobs.
 use super::{
     cuda_ok, IndexTile, CANDIDATE_LAYER, INDEX_DIM, INDEX_HEADS, TOP, TOP_BLOCKS,
@@ -67,25 +67,25 @@ pub(super) struct Job {
 }
 
 fn flag(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| v == "1")
+    crate::env::var_os(name).is_some_and(|v| v == "1")
 }
 
-/// `DS4_INDEX_SELECT_BATCH=1`.
+/// `WW_INDEX_SELECT_BATCH=1`.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     if let Some(on) = crate::runtime_flags::INDEX_SELECT_BATCH.flag() {
         return on;
     }
-    *ON.get_or_init(|| flag("DS4_INDEX_SELECT_BATCH"))
+    *ON.get_or_init(|| flag("WW_INDEX_SELECT_BATCH"))
 }
 
-/// `DS4_INDEX_SELECT_RADIX=1` (only read by the batched path).
+/// `WW_INDEX_SELECT_RADIX=1` (only read by the batched path).
 pub(crate) fn radix() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     if let Some(on) = crate::runtime_flags::INDEX_SELECT_RADIX.flag() {
         return on;
     }
-    *ON.get_or_init(|| flag("DS4_INDEX_SELECT_RADIX"))
+    *ON.get_or_init(|| flag("WW_INDEX_SELECT_RADIX"))
 }
 
 pub(crate) fn parse_budget(value: Option<&str>) -> usize {
@@ -96,13 +96,13 @@ pub(crate) fn parse_budget(value: Option<&str>) -> usize {
         .saturating_mul(1 << 20)
 }
 
-/// `DS4_INDEX_SELECT_BATCH_MIB`: workspace bound of one group (default 64).
+/// `WW_INDEX_SELECT_BATCH_MIB`: workspace bound of one group (default 64).
 fn budget() -> usize {
     static BYTES: OnceLock<usize> = OnceLock::new();
     if let Some(bytes) = crate::runtime_flags::INDEX_SELECT_BATCH_MIB.get() {
         return bytes as usize;
     }
-    *BYTES.get_or_init(|| parse_budget(std::env::var("DS4_INDEX_SELECT_BATCH_MIB").ok().as_deref()))
+    *BYTES.get_or_init(|| parse_budget(crate::env::var("WW_INDEX_SELECT_BATCH_MIB").ok().as_deref()))
 }
 
 static LAYERS: AtomicU64 = AtomicU64::new(0);
@@ -744,7 +744,7 @@ mod tests {
     }
 }
 
-/// GPU identity fixtures (`DS4_TEST_DEVICE`): the batched selection against
+/// GPU identity fixtures (`WW_TEST_DEVICE`): the batched selection against
 /// today's per-session selection, bit for bit, on crafted scores (ties, NaN,
 /// infinities, signed zeros, masked slots, all-equal rows) and end to end
 /// with the real scorer (modes 2 and 5).
@@ -910,7 +910,7 @@ mod gpu_tests {
     }
 
     fn crafted(flags: i32) -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut rng = Lcg(0x5eed ^ flags as u64);
         for sessions in [1usize, 3, 6] {
             let cases: Vec<Case> = (0..sessions).map(|s| case(s + sessions, &mut rng)).collect();
@@ -1036,7 +1036,7 @@ mod gpu_tests {
     /// The real scorer in front of both selections: random packed keys,
     /// queries and weights; dense and filtered tiles; score modes 2 and 5.
     fn end_to_end(flags: i32) -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut rng = Lcg(0xe2e ^ flags as u64);
         const KEYS: usize = 410_000;
         let mut data = vec![0u8; KEYS * INDEX_BYTES];
@@ -1134,14 +1134,14 @@ mod gpu_tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE"]
+    #[ignore = "requires WW_TEST_DEVICE"]
     fn cuda_index_select_batch_matches() -> Result<()> {
         crafted(0)?;
         end_to_end(0)
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE"]
+    #[ignore = "requires WW_TEST_DEVICE"]
     fn cuda_index_select_radix_matches() -> Result<()> {
         crafted(FLAG_RADIX)?;
         end_to_end(FLAG_RADIX)

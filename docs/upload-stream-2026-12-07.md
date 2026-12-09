@@ -1,4 +1,4 @@
-# Upload stream: attention uploads and the router read-back off the legacy stream (`DS4_UPLOAD_STREAM`, 2026-12-07)
+# Upload stream: attention uploads and the router read-back off the legacy stream (`WW_UPLOAD_STREAM`, 2026-12-07)
 
 > **Result (r73, 2026-12-07): `attn,route` promoted** (live on `tp2-r73-20261207`). Identity ok after a test-only fix to the negative control's input size; poison 496,074 / 0. C1 404k step 23.02 / 23.09 → 22.63 ms, C6 `forward_ms` → 53.21, 25k +1–2 %; `attn` alone 22.85 / 53.30. nsys: small-upload pairs 0.43 → ~0 and route read-back pairs 0.29 → 0 ms per C1 step, owner-attention back-to-back ~21 → ~13 µs per layer, host +0.1 (C1) / +0.3 (C6) ms. [Report](../benchmarks/reports/r73-host-upload-argmax-20261207.md)
 
@@ -18,7 +18,7 @@ Each upload costs a kernel → copy-engine → kernel switch of 3–6 µs on an 
 
 ## 2. Flag
 
-| `DS4_UPLOAD_STREAM` | Behaviour |
+| `WW_UPLOAD_STREAM` | Behaviour |
 |---|---|
 | unset, empty, `0` | today's path: no stream, no ring, no event, no extra call |
 | `attn` | the three attention uploads through the ring (L1) |
@@ -26,13 +26,13 @@ Each upload costs a kernel → copy-engine → kernel switch of 3–6 µs on an 
 
 Anything else (including `route` alone and repeats) is a startup error. Boot line: `upload stream: attn,route (ring 96 x 32 KiB pinned + device per GPU, non-blocking copy stream)`.
 
-**Refused** (boot line `upload stream: off (<FLAG>=<value>: <why>)`, flag inert, `src/upload_stream.rs:80`): `DS4_DECODE_GRAPH` ≠ 0 (graphs keep their own fixed tables and capture the router buffer), `DS4_HOMES=2`, `DS4_HOMES_THREADS=1` (two issuing threads), `DS4_CPU_EXPERTS=1`, `DS4_SYNC_FREE=1`, `DS4_ASYNC_TRANSIENTS=1`. Production r71 satisfies all of them.
+**Refused** (boot line `upload stream: off (<FLAG>=<value>: <why>)`, flag inert, `src/upload_stream.rs:80`): `WW_DECODE_GRAPH` ≠ 0 (graphs keep their own fixed tables and capture the router buffer), `WW_HOMES=2`, `WW_HOMES_THREADS=1` (two issuing threads), `WW_CPU_EXPERTS=1`, `WW_SYNC_FREE=1`, `WW_ASYNC_TRANSIENTS=1`. Production r71 satisfies all of them.
 
 ## 3. Mechanism
 
 ### 3.1 Per device (`native/upload.cu`, booted once by `Runtime::open` → `upload_stream::init`)
 
-- `up`: a non-blocking stream from `ds_create_stream` (`native/upload.cu:89`): a registered reader stream for the `DS4_FREE_ALL_DEVICES=1` lifetime fence.
+- `up`: a non-blocking stream from `ds_create_stream` (`native/upload.cu:89`): a registered reader stream for the `WW_FREE_ALL_DEVICES=1` lifetime fence.
 - A ring of `SLOTS = 96` slots of `SLOT_BYTES = 32 KiB`. Slot `s` pairs:
   - a pinned host region (`cudaHostAlloc`),
   - a persistent device region (plain `cudaMalloc` at boot: never pooled, never in decode arena v1/v2, never grown, never released between steps; freed only by `ds_upload_shutdown` in tests),
@@ -85,7 +85,7 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 ## 4. Ring sizing
 
 - **Need.** The host waits every MoE layer's router read (`scores`) before issuing the next layer. That read completes only after the legacy stream passed the layer's `route_topk`, which follows the layer's attention consumers and their `consumed` records. So when the host stages layer L+1's uploads, every slot of layers ≤ L on that device is free: at most 3 slots per device are in flight (one layer's rotary, descriptor and pair uploads). Layers 0–19 and 20–39 use different devices' rings.
-- **Provision.** 96 slots = 32 layers × 3, ≫ 3. A stall needs the host to be ≥ 96 uploads ahead of the copy stream, which the router wait rules out on every resident decode path (incl. `DS4_RESIDENT_NOWAIT`, which still waits the route read). `upload_stream_ring_stalls` should stay 0; a stall is still correct (bounded host wait on enqueued work, no deadlock: the copy it waits for depends only on earlier-enqueued legacy work).
+- **Provision.** 96 slots = 32 layers × 3, ≫ 3. A stall needs the host to be ≥ 96 uploads ahead of the copy stream, which the router wait rules out on every resident decode path (incl. `WW_RESIDENT_NOWAIT`, which still waits the route read). `upload_stream_ring_stalls` should stay 0; a stall is still correct (bounded host wait on enqueued work, no deadlock: the copy it waits for depends only on earlier-enqueued legacy work).
 - **Slot size.** 32 KiB = 128 rows of rotary angles (`upload_stream_slot_holds_a_128_row_layer`). Production decode is ≤ 48 rows (C6: 6 × 8) and ≤ 10 rows at C1; lookup verification above 128 rows falls back per upload.
 
 ## 5. Exactness and lifetimes
@@ -94,8 +94,8 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 - **Read after write:** the consumer is enqueued after the legacy stream's wait on `copied[s]`, recorded after the copy.
 - **Write after read:** device slot: the copy waits `consumed[s]`, recorded on the legacy stream after the previous use's consumers (`Slot` drop, every exit incl. errors). If `consumed` cannot be recorded, the release drains the legacy stream instead (`native/upload.cu:175`). Pinned slot: rewritten only after `copied[s]` (previous copy) completed.
 - **Implicit legacy synchronization** does not apply to `up` (`cudaStreamNonBlocking`); no hidden ordering is added or removed. Today's `ds_pinned_h2d` is also asynchronous on the legacy stream, so no synchronous copy (and no implicit drain) disappears.
-- **Arena v2** (allow-list entry `DS4_UPLOAD_STREAM`, `Audited::UploadStream`, `src/decode_arena_v2.rs:194`): `attn` allocates fewer slices (the three upload buffers are gone) and the copy stream touches no arena slice. `route`: the copy stream reads `packed` / `logits` (arena slices in `moe::forward`) after `topk_done`; the slice drops only after the host waited `ready` (`scores`) or, on any other exit between the start and the wait, after `RouterDrain`'s drop waited it (`src/moe.rs:1230`; declared after the slice, so it drops first). Poison run in the A/B.
-- **Prompt-buffer release** (`DS4_PROMPT_BUFFER_RELEASE=1`) frees grow-only buffers between steps; the ring is fixed-size and boot-allocated, not registered with it, and nothing of it grows.
+- **Arena v2** (allow-list entry `WW_UPLOAD_STREAM`, `Audited::UploadStream`, `src/decode_arena_v2.rs:194`): `attn` allocates fewer slices (the three upload buffers are gone) and the copy stream touches no arena slice. `route`: the copy stream reads `packed` / `logits` (arena slices in `moe::forward`) after `topk_done`; the slice drops only after the host waited `ready` (`scores`) or, on any other exit between the start and the wait, after `RouterDrain`'s drop waited it (`src/moe.rs:1230`; declared after the slice, so it drops first). Poison run in the A/B.
+- **Prompt-buffer release** (`WW_PROMPT_BUFFER_RELEASE=1`) frees grow-only buffers between steps; the ring is fixed-size and boot-allocated, not registered with it, and nothing of it grows.
 
 ## 6. Interactions
 
@@ -105,10 +105,10 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 | HC side stream (production) | Its section installs `ds_capture_streams[device]` only around the projection; an upload staged inside it would fall back (none is). |
 | Fetch split, early staging | Other streams, other buffers; no interaction. |
 | Prompt-buffer release | §5: ring not grow-only, not registered. |
-| `DS4_FREE_ALL_DEVICES=1` (production) | `up` is a registered reader: each lifetime fence also records/waits its tail (one more reader per device, like the hop/HC side streams). |
+| `WW_FREE_ALL_DEVICES=1` (production) | `up` is a registered reader: each lifetime fence also records/waits its tail (one more reader per device, like the hop/HC side streams). |
 | Decode graphs | Refused at boot; at run time a capture stream makes every stage and route read fall back. |
 | Two homes, per-home threads, CPU experts, sync-free, async transients | Refused at boot. |
-| TP decode attention (`DS4_DECODE_TP`) | Unaffected (its own uploads; also refused by arena v2). |
+| TP decode attention (`WW_DECODE_TP`) | Unaffected (its own uploads; also refused by arena v2). |
 
 ## 7. Counters (`/metrics`, top level, only with the flag on; `src/upload_stream.rs:224`, `src/api.rs:510`)
 
@@ -120,12 +120,12 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 2. **The legacy wait is issued inside `stage`**, i.e. immediately before the consumer launch at all three sites (no other legacy work is enqueued between them).
 3. **Counters:** the plan's `upload_stream_copies` is `upload_stream_uploads`; added `_ring_stalls` and `_route_reads`.
 4. **Route scope:** every decode router read in `forward_resident` and `moe::forward` (target and drafter MoE), not `ds_moe_router_start`'s prelaunch call site the plan cites (`src/moe.rs:6791` is the prompt prelaunch). The old native function is untouched; the flag-on path calls `ds_moe_router_start_up`.
-5. **Refusals** follow hop fusion's list shape (boot line, flag inert) instead of a startup error for `DS4_DECODE_GRAPH`.
+5. **Refusals** follow hop fusion's list shape (boot line, flag inert) instead of a startup error for `WW_DECODE_GRAPH`.
 6. **Teardown:** `Runtime::drop` drains the copy streams; the ring itself stays allocated for the process (later runtimes in the same process reuse it), like the hop landings.
 
 ## 9. Tests (CPU only)
 
-- `CUDA_VISIBLE_DEVICES= cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`CARGO_TARGET_DIR=/tmp/ds4-upload-stream-target`, `CUDA_HOME=/usr/local/cuda`, `DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`): **264 passed, 76 ignored** (main binary), 10 passed, 1 ignored (`hop_fusion_stage0`). New:
+- `CUDA_VISIBLE_DEVICES= cargo test --release --locked --features recipe-prefill,flashinfer-prefill` (`CARGO_TARGET_DIR=/tmp/ds4-upload-stream-target`, `CUDA_HOME=/usr/local/cuda`, `WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`): **264 passed, 76 ignored** (main binary), 10 passed, 1 ignored (`hop_fusion_stage0`). New:
   - `upload_stream_parses_only_attn_and_attn_route`, `upload_stream_refuses_unaudited_paths`, `upload_stream_slot_holds_a_128_row_layer`;
   - `upload_stream_ring_bookkeeping_model`: a protocol model of the ring (random interleavings of host stages, copy-stream and legacy-stream progress) asserting read-after-write, device and host write-after-read, and that the host stalls only when it is ≥ SLOTS uploads ahead;
   - `upload_stream_runs_with_the_arena` + the generic allow-list test extended (`1`, `route`, `attn,`, `attn;route`, `yes` refuse v2);
@@ -136,28 +136,28 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 
 1. **Identity**, no server running, both inference GPUs:
    ```sh
-   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-     DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1 \
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> CUDA_HOME=/usr/local/cuda \
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 \
      cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
      cuda_upload_stream_matches_legacy -- --ignored --nocapture
    ```
    Layers 0, 2, 20 × (1 session × 1 row, 6 sessions × 4 rows), 80-token histories, two consecutive decode steps per run (the second reads the first's KV/window writes), off/on alternating four times: all outputs bit-identical, exactly 6 ring uploads per on run, none per off run, no fallback. Negative control: ring poisoned (0xff = NaN), `up` held 2 ms by a spin kernel, legacy wait skipped → the rotated queries contain NaN; with the wait → bit-identical to the legacy upload. L1b: the read-back lands identical bytes on `up` and on the legacy stream. Stop if any of it fails.
-2. **Poison boot** before the bracket: X2 (`attn,route`) with `DS4_DECODE_ARENA_POISON=1`, cold prime + one C6 wave, clean.
-3. **A/B, C / X1 / X2 / C**, one boot per arm, one session, 600 W, fresh prefix tier, production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0` (2-sample cap: two measured waves/rounds per workload, no more):
+2. **Poison boot** before the bracket: X2 (`attn,route`) with `WW_DECODE_ARENA_POISON=1`, cold prime + one C6 wave, clean.
+3. **A/B, C / X1 / X2 / C**, one boot per arm, one session, 600 W, fresh prefix tier, production.env + `WW_STEP_TIMING=1 WW_MOE_STATS=0` (2-sample cap: two measured waves/rounds per workload, no more):
    - C = production r71 (image built from this branch, flag unset);
-   - X1 = C + `DS4_UPLOAD_STREAM=attn`;
-   - X2 = C + `DS4_UPLOAD_STREAM=attn,route`;
+   - X1 = C + `WW_UPLOAD_STREAM=attn`;
+   - X2 = C + `WW_UPLOAD_STREAM=attn,route`;
    - C again.
 
-   Per boot: prime (1); C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `tools/long_decode.py --clients 1 --output 768 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`. override.yml passes `DS4_UPLOAD_STREAM` (bare key). Check the boot line and that arena v2 stayed enabled.
+   Per boot: prime (1); C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `tools/long_decode.py --clients 1 --output 768 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`. override.yml passes `WW_UPLOAD_STREAM` (bare key). Check the boot line and that arena v2 stayed enabled.
 4. **Gates:**
    - `rows[*].sha256` identical in every arm and workload;
    - poison clean; no Xid, core or fatal line; fills ≤ 1.05×;
    - `/metrics`: `upload_stream_ring_stalls` = 0, `upload_stream_fallbacks` unchanged between the end of warm-up and the end of the C1 run, `upload_stream_waits` = `upload_stream_uploads`, `upload_stream_route_reads` > 0 only in X2;
    - **C1 step −0.25 ms or better beyond the C–C spread** (r71 spread 0.01 ms; expected −0.30 to −0.40);
    - C6 `forward_ms` flat or better (quote the ±8 % wave band for C6 tok/s); 25k flat.
-5. **nsys gate** (one light capture of X1 or X2 at C1 and C6, `DS4_NVTX=1`), `benchmarks/harness/analysis/nsys_idle_ledger.py <sqlite> --pairs` against GX1C-c1 / GX1-c6:
+5. **nsys gate** (one light capture of X1 or X2 at C1 and C6, `WW_NVTX=1`), `benchmarks/harness/analysis/nsys_idle_ledger.py <sqlite> --pairs` against GX1C-c1 / GX1-c6:
    - owner-attention gaps per layer down from ~20 µs; the `normalize_rows → small H2D → transform_heads`, `transform_heads → small H2D → fast_keys_g` and `fast_pv_g → small H2D → window_rows` pairs (0.418 ms per C1 step) gone, i.e. < 0.05 ms; no kernel → copy → kernel switch left on the legacy stream in owner attention; no `small H2D` copies on the path;
    - new `cudaStreamWaitEvent`-bound pairs ≤ 1 µs on average;
    - X2: `route_topk → prepare` ≤ 1.5 µs and no route read-back D2H pairs on the legacy stream.
@@ -199,6 +199,6 @@ host   : ... launches the shared expert ... | cudaEventSynchronize(ready) (score
 1. **Is the wait really free?** The plan's premise is that a `cudaStreamWaitEvent` on an already-completed event costs well under a kernel → copy → kernel switch. That is the usual behaviour, but the nsys gate is what proves it (new wait-bound pairs ≤ 1 µs). If a satisfied cross-stream wait still costs a few µs on this driver, the gain shrinks; a fallback design is to upload the next layer's rotary table one layer ahead (positions are known at step start) so the wait sits further from the consumer.
 2. **Copy-engine latency at C6.** At C6 the host is less far ahead in attention (it spends longer in `res_wait`, but the owner attention host issue per layer is longer too); a copy that has not landed when the legacy stream reaches the wait still costs a gap (but only one copy-engine round trip, not the in-stream switch twice).
 3. **L1b converts poorly at C1** (the MoE entry is host-gated, c1-next-levers §3.2): the device-side saving is ~7–8 µs per layer, but the host reaches `res_wait` at the same time as before. X2 vs X1 may be flat; promote by the keep-gains rule.
-4. **Lifetime fence cost.** With `DS4_FREE_ALL_DEVICES=1` every fence also joins `up` (one record + wait per device). Fences are rare in steady decode with arena v2, but the host-API count rises slightly.
+4. **Lifetime fence cost.** With `WW_FREE_ALL_DEVICES=1` every fence also joins `up` (one record + wait per device). Fences are rare in steady decode with arena v2, but the host-API count rises slightly.
 5. **Not built:** the next-step position-only uploads during the drafter window (c1-next-levers §2.2, last row); the drafter's own attention uploads (`draft_attention.rs`), the TP attention path and the negative control on `FastTok`/pairs (poisoned pointer words would fault, so the control uses the rotary table).
 6. The GPU identity test builds its 80-token histories through `forward_dev` with `target_prefill = false` (as the existing grouped test does at small positions); if that path rejects an 80-row first forward on some layer, shorten `HISTORY` to just above 64.

@@ -13,7 +13,7 @@ use std::{
 
 unsafe extern "C" {
     /// Tokens per `ds_project` call of a `ds_tp_project_halves` call (the
-    /// `DS4_WOB_SLICES` slice length when it slices).
+    /// `WW_WOB_SLICES` slice length when it slices).
     fn ds_tp_halves_rows(batch: i32, packed: i32) -> i32;
     fn ds_tp_new(owner: i32, peer: i32, out: *mut *mut c_void) -> i32;
     fn ds_tp_destroy(link: *mut c_void);
@@ -299,9 +299,9 @@ impl Staging {
         Ok(())
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free a buffer above `floor` bytes; the
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: free a buffer above `floor` bytes; the
     /// next projection regrows it. Same free as growth's (`Drop`: `ds_free`,
-    /// fenced against every stream of both GPUs under `DS4_FREE_ALL_DEVICES=1`).
+    /// fenced against every stream of both GPUs under `WW_FREE_ALL_DEVICES=1`).
     fn release_above(&mut self, floor: usize) -> usize {
         self.release_with(floor, |device, ptr| unsafe { ds_free(device, ptr.cast()) })
     }
@@ -362,7 +362,7 @@ impl Link {
             peer_parts: Staging::new(peer),
             home_wire: Staging::new(home),
             peer_wire: Staging::new(peer),
-            packed_wire: std::env::var_os("DS4_TP_DENSE_BF16_WIRE").is_some_and(|v| v == "1"),
+            packed_wire: crate::env::var_os("WW_TP_DENSE_BF16_WIRE").is_some_and(|v| v == "1"),
         })
     }
 }
@@ -434,7 +434,7 @@ impl ParallelDense {
         Ok(Staged { rows, cols, batch, packed, home_wire, peer_wire })
     }
 
-    /// `DS4_ENGRAM_RETURN_SLICED=1`: `project` with the peer's half returned
+    /// `WW_ENGRAM_RETURN_SLICED=1`: `project` with the peer's half returned
     /// in token slices (`bounds`, see `prompt_rebalance::engram_bounds`); the
     /// owner lands slice `k` (interleave of its tokens into `y`) and then
     /// `consume(k, t0, t1)` runs, slice by slice, so the consumer of the
@@ -542,7 +542,7 @@ impl ParallelDense {
         decode: bool,
     ) -> Result<()> {
         let peer = w.peer.as_ref().context("missing peer weight")?;
-        // `DS4_HOP_FUSION_TP_INPUT=direct`: take the input producer's record
+        // `WW_HOP_FUSION_TP_INPUT=direct`: take the input producer's record
         // (every call, so none outlives the call it was made for); a fused
         // call signals instead of pushing only on an exact match.
         let direct_input = crate::hop::tp_input_direct()
@@ -558,7 +558,7 @@ impl ParallelDense {
         let result = (|| {
             let Staged { rows, cols, batch, packed, home_wire, peer_wire } =
                 Self::stage(link, cache, w, peer.device, home_ctx, peer_ctx, batch, prefill)?;
-            // `DS4_HOP_FUSION=tp` (R4-9 stage 3): decode calls of the fused
+            // `WW_HOP_FUSION=tp` (R4-9 stage 3): decode calls of the fused
             // shape class (`wq_b`, `wo_b`) with rows within the landing bound
             // run both wires as fused hops. Decode wires are fp32 both ways
             // (`packed` needs > 128 rows and a prompt call), so the same
@@ -637,7 +637,7 @@ impl ParallelDense {
 
 impl ParallelDense {
     /// Device bytes of both links' staging buffers on `device` (the
-    /// `DS4_PROMPT_LANES` accounting: each lane owns one link set).
+    /// `WW_PROMPT_LANES` accounting: each lane owns one link set).
     pub(super) fn device_bytes(&self, device: i32) -> usize {
         self.0
             .iter()
@@ -658,7 +658,7 @@ impl ParallelDense {
             .map(|s| s.capacity * size_of::<f32>())
             .sum()
     }
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free both links' staging buffers above
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: free both links' staging buffers above
     /// `floor` bytes (prompt-sized; decode needs a few MiB). Returns bytes.
     pub(super) fn release_above(&mut self, floor: usize) -> usize {
         self.0.iter_mut().map(|l| l.release_above(floor)).sum()
@@ -770,7 +770,7 @@ impl ParallelDense {
             link.peer_receive.grow(wire, cache)?;
             link.peer_result.grow(n_output.div_ceil(4), cache)?;
             let batch: i32 = batch.try_into()?;
-            // `DS4_WOB_SLICES`: each projection of a sliced call sees one slice.
+            // `WW_WOB_SLICES`: each projection of a sliced call sees one slice.
             let rows_per_call = unsafe { ds_tp_halves_rows(batch, w.round_output.into()) };
             for (ctx, dev) in [(home_ctx, w.device), (peer_ctx, peer.device)] {
                 let shape = DenseShape {
@@ -942,9 +942,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and two peer-accessible inference GPUs"]
     fn wide_bf16_wire_matches_f32_transport_with_both_return_formats() -> Result<()> {
-        let pack = std::env::var("DS4_TEST_PACK")?;
+        let pack = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
         let mut parallel = ParallelDense::new([0, 1])?;
         let (rows, cols, batch) = (1024, 256, 131);
@@ -1004,13 +1004,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs"]
     fn peer_dense_preserves_shard_order_and_split_k_in_both_directions() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let pack = std::env::var("DS4_TEST_PACK")?;
+        let pack = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
         let mut parallel = ParallelDense::new([0, 1])?;
         let (rows, cols) = (2048usize, 1024usize);
@@ -1149,7 +1149,7 @@ mod tests {
         Ok(())
     }
 
-    /// Decode tensor-parallel `wo_b` (`DS4_DECODE_TP=1`): the column-halves
+    /// Decode tensor-parallel `wo_b` (`WW_DECODE_TP=1`): the column-halves
     /// projection (`project_halves`, input halves on the two GPUs) against the
     /// gathered projection (`project`, the single-path `wo_b`) at the real
     /// 5,120 x 8,192 shape, decode row counts 1..=16 plus 32, 64 and 129,
@@ -1157,13 +1157,13 @@ mod tests {
     /// `wo_a` rounds) and not. Bit-identical: `project_halves` may cross the
     /// input as BF16, which `prepare` rounds to anyway.
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two peer-accessible inference GPUs"]
     fn cuda_tp_wo_b_halves_match_gathered_projection() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let pack = std::env::var("DS4_TEST_PACK")?;
+        let pack = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
         let mut parallel = ParallelDense::new([0, 1])?;
         let (rows, cols) = (5120usize, 8192usize);
@@ -1235,24 +1235,24 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_HOP_FUSION=tp` identity on the hardware (R4-9 stage 3): the fused
+    /// `WW_HOP_FUSION=tp` identity on the hardware (R4-9 stage 3): the fused
     /// decode projection (`ds_tp_project_fused`: input push + peer poller,
     /// the peer half projected locally and pushed into the owner's return
-    /// landing, or with `DS4_HOP_FUSION_TP_RETURN=direct` stored straight
+    /// landing, or with `WW_HOP_FUSION_TP_RETURN=direct` stored straight
     /// into it for modes 3/4/7; owner poller, `interleave_split`)
     /// produces exactly the bytes of the copy path (`ds_tp_project`), for
     /// modes 2/3/4/7, both owners, 1/8/48 rows, flag and event mode, with the
     /// landings poisoned and the peer held by a 20 ms spin so only the
     /// waits order the reads. Negative control: skipping the owner's return
     /// wait must leave the poison in the peer half of every row.
-    /// Run (GPU agent, `DS4_TEST_PACK` as for the other TP tests):
-    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=... \
+    /// Run (GPU agent, `WW_TEST_PACK` as for the other TP tests):
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=... \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_hop_fusion_tp_wire_matches_copy -- --ignored --nocapture
-    /// (once more with `DS4_HOP_FUSION_TP_RETURN=direct` for the direct
+    /// (once more with `WW_HOP_FUSION_TP_RETURN=direct` for the direct
     /// return; the choice is read once per process).
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and two peer-accessible inference GPUs"]
     fn cuda_hop_fusion_tp_wire_matches_copy() -> Result<()> {
         use crate::hop::test_ffi::*;
         unsafe extern "C" {
@@ -1261,7 +1261,7 @@ mod tests {
         }
         const SPIN_NS: u64 = 20_000_000;
         let _lock = crate::hop::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let pack = std::env::var("DS4_TEST_PACK")?;
+        let pack = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
         let mut parallel = ParallelDense::new([0, 1])?;
         // The fused class at its widest: 2 x 16384 rows would need 4 GiB of
@@ -1380,7 +1380,7 @@ mod tests {
         result
     }
 
-    /// `DS4_HOP_FUSION_TP_INPUT=direct` identity on the hardware (R4-9
+    /// `WW_HOP_FUSION_TP_INPUT=direct` identity on the hardware (R4-9
     /// §10.13): the real `wq_b` input producer, the q norm
     /// (`ds4_attn_normalize_to`, width 1280), runs late on the owner's legacy
     /// stream (behind a 20 ms spin) and stores into the peer's TP-input
@@ -1390,11 +1390,11 @@ mod tests {
     /// bit-identical, modes 2/3/4/7, both owners, 1/8/48 rows, flag and event
     /// mode. Negative control: skipping the peer's input wait makes the peer
     /// half of every row differ (it projected the poison). Run (GPU agent):
-    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=... \
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=... \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_hop_fusion_tp_input_direct_matches_copy -- --ignored --nocapture
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and two peer-accessible inference GPUs"]
     fn cuda_hop_fusion_tp_input_direct_matches_copy() -> Result<()> {
         use crate::hop::test_ffi::*;
         unsafe extern "C" {
@@ -1405,7 +1405,7 @@ mod tests {
         }
         const SPIN_NS: u64 = 20_000_000;
         let _lock = crate::hop::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let pack = std::env::var("DS4_TEST_PACK")?;
+        let pack = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(Path::new(&pack), [0, 1])?;
         let mut parallel = ParallelDense::new([0, 1])?;
         // `wq_b`'s input width; 4096 rows keep the test weights small.

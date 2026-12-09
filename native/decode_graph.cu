@@ -1,4 +1,4 @@
-// Decode-step CUDA graphs (`DS4_DECODE_GRAPH=1`, see docs/decode-step-graphs-2026-12-05.md).
+// Decode-step CUDA graphs (`WW_DECODE_GRAPH=1`, see docs/decode-step-graphs-2026-12-05.md).
 //
 // A segment of the decode layer is recorded by pointing this thread's
 // `ds_capture_streams[device]` (native/stream.cuh) at a private non-blocking
@@ -11,20 +11,21 @@
 // legacy stream, so they are ordered with the surrounding eager work exactly
 // like the kernels they replace.
 //
-// Strict mode (`DS4_DECODE_GRAPH_STRICT`, default 1): the capture stream is a
+// Strict mode (`WW_DECODE_GRAPH_STRICT`, default 1): the capture stream is a
 // *blocking* stream, so a launch that bypasses `ds_stream()` and goes to the
 // legacy stream while recording fails with cudaErrorStreamCaptureImplicit and
 // invalidates the capture, instead of running once at capture time and being
 // silently missing from every replay. This assumes no other host thread
 // enqueues legacy-stream work on the device during the (microseconds-long)
 // recording; the engine's CUDA work runs on the single inference worker.
-// `DS4_DECODE_GRAPH_STRICT=0` records on a non-blocking stream instead.
+// `WW_DECODE_GRAPH_STRICT=0` records on a non-blocking stream instead.
 //
 // The capture stream is created unregistered (plain cudaStreamCreate, not
 // ds_create_stream): it never executes work, so the allocator's lifetime
 // fences need not join it, no other thread records into it, and recording
 // therefore does not hold the lifetime mutex while Rust host code runs (that
 // lock is not reentrant: a tracked free on this thread would deadlock).
+#include "env_flag.cuh"
 #include "stream.cuh"
 #include <cstdio>
 #include <cstdlib>
@@ -43,7 +44,7 @@ struct CaptureState {
 thread_local CaptureState capture_state;
 bool strict() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_DECODE_GRAPH_STRICT");
+        const char *v = ds_getenv_flag("WW_DECODE_GRAPH_STRICT");
         return !v || v[0] != '0';
     }();
     return on;
@@ -94,7 +95,7 @@ __global__ void inject_noop() {}
 
 // Begin recording on `device` for this thread. On success every
 // `ds_stream()` call on this thread for `device` returns the capture stream
-// until ds_dg_capture_end. With `peer` >= 0 (`DS4_DECODE_GRAPH=2`: segments
+// until ds_dg_capture_end. With `peer` >= 0 (`WW_DECODE_GRAPH=2`: segments
 // with tensor-parallel projections), `ds_stream()` on the peer returns a
 // second private stream of that device. It is not capturing by itself: it
 // joins the recording through the projection's own event waits (fork) and
@@ -195,7 +196,7 @@ extern "C" int ds_dg_streams_capturing(int device, int peer) {
     return any || ds_tp_transfer_capturing();
 }
 
-// `DS4_DECODE_GRAPH_INJECT_FAIL=1` (smoke test of the fallback): an empty
+// `WW_DECODE_GRAPH_INJECT_FAIL=1` (smoke test of the fallback): an empty
 // kernel on the legacy stream of the current device. Inside a strict
 // recording this fails with cudaErrorStreamCaptureImplicit and invalidates
 // the capture; the segment then runs eagerly (`capture_failed`).

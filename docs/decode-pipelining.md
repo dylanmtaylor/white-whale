@@ -1,6 +1,6 @@
 # Design: two-micro-batch decode pipelining
 
-Status: implemented behind `DS4_DECODE_PIPELINE=1` and **rejected** (2026-11-29): bit-exact but C6 479.6 vs 556 tok/s. Two half batches double the per-layer fixed costs (expert groups, router syncs, peer begin/end, launches), which outweighs the overlap at ~30 rows per step. The staging-buffer race it exposed in `ds_moe_peer_stage` is fixed. Next direction: GPU-resident routing and expert dispatch for decode so the host leaves the per-layer loop except on cache misses.
+Status: implemented behind `WW_DECODE_PIPELINE=1` and **rejected** (2026-11-29): bit-exact but C6 479.6 vs 556 tok/s. Two half batches double the per-layer fixed costs (expert groups, router syncs, peer begin/end, launches), which outweighs the overlap at ~30 rows per step. The staging-buffer race it exposed in `ds_moe_peer_stage` is fixed. Next direction: GPU-resident routing and expert dispatch for decode so the host leaves the per-layer loop except on cache misses.
 
 ## Why
 
@@ -59,7 +59,7 @@ gain less.
    and `finish` (wait, routes, dispatch). The TP2 prompt path is untouched
    (prompt chunks stay single-batch).
 2. `batch.rs::forward_layers` gets a two-batch variant used by `decode_group`
-   when there are ≥ 2 sessions and `DS4_DECODE_PIPELINE=1`; the single-batch
+   when there are ≥ 2 sessions and `WW_DECODE_PIPELINE=1`; the single-batch
    path remains the default until the A/B passes.
 3. `RouterRead` and `PeerWork` become per-micro-batch (index 0/1) in
    `DeviceCache`; the expert cache itself is shared (one thread, so no races).

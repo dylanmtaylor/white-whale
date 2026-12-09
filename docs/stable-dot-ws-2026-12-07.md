@@ -6,8 +6,8 @@ Two default-off flags, both bit-exact by construction:
 
 | Flag | What | Default path |
 |---|---|---|
-| `DS4_STABLE_DOT_WS=1` | Mode 5/6 projections (`ds_project`, `native/dense.cu:844`) run a weight-stationary overload `stable_dot(WeightStationary, ...)` (`native/mxfp8.cuh:203`), then the same `mx_sum` | `stable_dot<W, false, 4>` + `mx_sum`: SASS byte-identical to `main` |
-| `DS4_ROUTE_TOPK_V2=1` | `route_topk_kernel(RegisterState, ...)` (`native/moe.cu:1475`): top-6 state in registers, logits and biases loaded up front | `route_topk_kernel<384, 6>`: SASS byte-identical to `main` |
+| `WW_STABLE_DOT_WS=1` | Mode 5/6 projections (`ds_project`, `native/dense.cu:844`) run a weight-stationary overload `stable_dot(WeightStationary, ...)` (`native/mxfp8.cuh:203`), then the same `mx_sum` | `stable_dot<W, false, 4>` + `mx_sum`: SASS byte-identical to `main` |
+| `WW_ROUTE_TOPK_V2=1` | `route_topk_kernel(RegisterState, ...)` (`native/moe.cu:1475`): top-6 state in registers, logits and biases loaded up front | `route_topk_kernel<384, 6>`: SASS byte-identical to `main` |
 
 Both new kernels are **overloads with the same name** as the kernels they replace. The nsys short name stays `stable_dot` / `route_topk_kernel`, so `nsys_path_families.py`, `nsys_idle_ledger.py` (which keys step ownership on `route_topk_kernel`) and every family table compare across arms without tooling changes. ncu and `cuobjdump` tell them apart by the mangled name (`...16WeightStationary...`, `...13RegisterState...`).
 
@@ -28,7 +28,7 @@ So the router reads 3.93 MB of BF16 weight, not 7.86 MB of FP32. The activation 
 
 ## 2. Today's reduction order (`stable_dot<W, Fused = false, T = 4>`)
 
-Launch (`native/dense.cu:833–884`): `grid = (rows, ceil(batch/4), splits)`, 128 threads, then `mx_sum` (`native/mxfp8.cuh:123`). Production sets neither `DS4_DOT_TILE` nor `DS4_FUSED_GEMV`.
+Launch (`native/dense.cu:833–884`): `grid = (rows, ceil(batch/4), splits)`, 128 threads, then `mx_sum` (`native/mxfp8.cuh:123`). Production sets neither `WW_DOT_TILE` nor `WW_FUSED_GEMV`.
 
 For output `y[token][row]`, with split `z` covering columns `[start, end) = [1024 z, min(1024 z + 1024, cols))`:
 
@@ -76,7 +76,7 @@ Fix an output (row, token) and split z. The baseline value is `P_z = (q_0 + q_1)
    - `(p0 + p1) + (p2 + p3)` reads the same four warp values in the same association.
    - `parts` gets the same address.
    - `mx_sum` is unchanged.
-   - With `DS4_FUSED_GEMV=1` the baseline sums the splits in the last CTA in the same `v = 0; v += P_k` order (`native/mxfp8.cuh:181`). The WS path uses `mx_sum` in either case, so the bits match there too.
+   - With `WW_FUSED_GEMV=1` the baseline sums the splits in the last CTA in the same `v = 0; v += P_k` order (`native/mxfp8.cuh:181`). The WS path uses `mx_sum` in either case, so the bits match there too.
 5. **No reassociation or contraction.**
    - Both kernels are in the same translation unit with the same flags (`-O3`, no `--use_fast_math`, so no FTZ for `dense.cu`).
    - The `fmaf` calls are explicit.
@@ -158,7 +158,7 @@ Partial token tiles (e.g. the last 5 of 37 tokens) raise the W share for those C
   - Runs: batches 1, 6, 8, 36, 48 and 128, `round_output` 0 and 1, output pre-filled with 0xff bytes (NaN), so an unwritten output fails the finite check on either kernel.
   - No silent fallback: a test-only launch counter (`ds_stable_dot_ws_launches`, bumped at the WS dispatch) must advance by exactly 1 on every forced-on call and by 0 on every forced-off call.
   - Check: `ds_project` with `ds_stable_dot_ws_force(0)` against `(1)`, every output bit compared.
-  - Run with: `DS4_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_stable_dot_ws_matches -- --ignored --nocapture` (with `CUDA_VISIBLE_DEVICES` set to one inference GPU).
+  - Run with: `WW_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_stable_dot_ws_matches -- --ignored --nocapture` (with `CUDA_VISIBLE_DEVICES` set to one inference GPU).
 - **`cuda_route_topk_v2_matches`** (`src/moe.rs`, ignored, GPU).
   - Inputs: four logit regimes: continuous; quantized to 0.25 steps with quantized biases (exact ties within and across lanes); all equal (every expert ties); ±inf and NaN mixed with quantized values.
   - Runs: batches 1, 6, 8, 36, 48, 128 and 1,000.
@@ -176,13 +176,13 @@ Partial token tiles (e.g. the last 5 of 37 tokens) raise the W share for those C
    ```bash
    cd /tmp/ds4-stable-dot
    export CARGO_TARGET_DIR=/tmp/ds4-stable-dot-target CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
    B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
-   DS4_TEST_DEVICE=0 $B cuda_stable_dot_ws_matches -- --ignored --nocapture
-   DS4_TEST_DEVICE=0 $B cuda_route_topk_v2_matches -- --ignored --nocapture
+   WW_TEST_DEVICE=0 $B cuda_stable_dot_ws_matches -- --ignored --nocapture
+   WW_TEST_DEVICE=0 $B cuda_route_topk_v2_matches -- --ignored --nocapture
    ```
 2. **Image:** `cargo build --release --locked --features recipe-prefill,flashinfer-prefill && docker build -t ds4-flash-rs:tp2-sdws-20261207 .` With the flags unset it runs today's path, so C is production on the candidate image.
-3. **Bracket C / X / C2**, one boot each, in this order, at 600 W. Each boot: fresh prefix tier, `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, then:
+3. **Bracket C / X / C2**, one boot each, in this order, at 600 W. Each boot: fresh prefix tier, `WW_STEP_TIMING=1 WW_MOE_STATS=0`, then:
    - prime (cold six-client 404k);
    - C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2` (2 waves);
    - C1 404k `--clients 1 --rounds 2` (2 waves);
@@ -191,11 +191,11 @@ Partial token tiles (e.g. the last 5 of 37 tokens) raise the W share for those C
    With r73's `session.sh` / `check.py` (copied into a new results directory):
    ```bash
    W=/tmp/ds4-stable-dot; IMG=ds4-flash-rs:tp2-sdws-20261207
-   C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
-   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X:abx,$C,DS4_STABLE_DOT_WS=1,DS4_ROUTE_TOPK_V2=1,$K" "C2:abx,$C,$K"
+   C="WT=$W,WW_IMAGE=$IMG,WW_STEP_TIMING=1"
+   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X:abx,$C,WW_STABLE_DOT_WS=1,WW_ROUTE_TOPK_V2=1,$K" "C2:abx,$C,$K"
    ```
    `$K` is r73's check-token list. Two samples per measured phase, no more. Quote the ±8 % band for C6 tok/s.
-4. **nsys light gate**: one boot of X with `DS4_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1 capture). Then `nsys_idle_ledger.py --layers --pairs --json` → `nsys_path_families.py` on the JSON. The kernel names are unchanged, so the families are directly comparable with GXB2.
+4. **nsys light gate**: one boot of X with `WW_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1 capture). Then `nsys_idle_ledger.py --layers --pairs --json` → `nsys_path_families.py` on the JSON. The kernel names are unchanged, so the families are directly comparable with GXB2.
 
 **Gates:**
 - **sha256 identity:** `rows[*].sha256` identical in C, X and C2 for prime, C6, C1 and 25k (all tools send `temperature: 0`).
@@ -229,6 +229,6 @@ Partial token tiles (e.g. the last 5 of 37 tokens) raise the W share for those C
 1. **C1 occupancy.** At 8 rows the router has 48 × 5 = 240 CTAs. Each thread loads 64 weights, then runs 8 tokens serially. With ~1.3 CTAs per SM the kernel may be latency-bound near 6–8 µs, not the ~3 µs the bytes suggest. The R and TB choices (R = 8 up to 16 rows, else 16; TB = 8) are a model, not a measurement. A GPU sweep of R ∈ {4, 8, 16} and TB ∈ {4, 8, 16} at 8 and 37 rows is the first thing to do if the gate misses. Any combination stays exact.
 2. **Shuffle work is unchanged.** One 5-step tree per (row, token, split, warp), as today. This caps the kernel at roughly 4 µs at C6, from SHFL throughput alone (~1.4 M warp shuffles). Going further needs a shared-memory evaluation of the same 31-add tree per output (exact, but more code). Not done.
 3. **Prompt batches** (≤ 128 rows, or all rows when `wide_blas` is off) also take the WS kernel when the flag is on. The outputs are identical, so no prefix namespace change. Prompt speed was not modelled.
-4. **`DS4_FUSED_GEMV=1` with WS**: the WS path always uses `mx_sum` (same order as the fused last-CTA sum). This is argued, not tested, because the fused flag is a static env read.
+4. **`WW_FUSED_GEMV=1` with WS**: the WS path always uses `mx_sum` (same order as the fused last-CTA sum). This is argued, not tested, because the fused flag is a static env read.
 5. **Static vs dynamic.** The LDG-per-output figures are derived from the mapping and the static SASS, not from ncu. The roofline's §4.6 ncu session (`lts__t_bytes` vs `dram__bytes_read` on `stable_dot`; local bytes on `route_topk_kernel`) confirms or refutes the model.
 6. **The roofline's router weight size was off by 2×** (BF16, not FP32). The headroom estimate (36.9 → ~7 µs) did not depend on it, because the x traffic dominates.

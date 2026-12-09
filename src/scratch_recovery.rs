@@ -8,7 +8,7 @@
 //! expert cache's pressure pass (`MoeCache::recover_scratch`, the same pass
 //! the MoE allocations use: idle pools first, then LFU expert slots behind
 //! their slot-lifetime fences, pinned slots never) down to the bytes still
-//! needed plus `DS4_SCRATCH_RECOVERY_MARGIN_MIB`, then grow once more.
+//! needed plus `WW_SCRATCH_RECOVERY_MARGIN_MIB`, then grow once more.
 //! Allocation placement is the only thing that changes; outputs are the same.
 
 use anyhow::Result;
@@ -30,12 +30,12 @@ pub(crate) fn stats() -> Stats {
     Stats { scratch_recoveries: RECOVERIES.load(Relaxed), scratch_recovery_failures: FAILURES.load(Relaxed) }
 }
 
-/// `DS4_SCRATCH_RECOVERY_MARGIN_MIB` (default 64 MiB), as the transient
+/// `WW_SCRATCH_RECOVERY_MARGIN_MIB` (default 64 MiB), as the transient
 /// scratch recovery reads it. `Runtime::open` already rejects a bad value.
 pub(crate) fn margin() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
-        crate::runtime::scratch_recovery_margin(std::env::var("DS4_SCRATCH_RECOVERY_MARGIN_MIB"))
+        crate::runtime::scratch_recovery_margin(crate::env::var("WW_SCRATCH_RECOVERY_MARGIN_MIB"))
             .unwrap_or(crate::moe::TRANSIENT_MARGIN)
     })
 }

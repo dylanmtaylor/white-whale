@@ -1,4 +1,4 @@
-// Prompt index v2 (`DS4_PROMPT_INDEX_V2`, docs/prompt-indexer-v2-2026-12-08.md).
+// Prompt index v2 (`WW_PROMPT_INDEX_V2`, docs/prompt-indexer-v2-2026-12-08.md).
 //
 // A prompt tile's dense causal scan (the owner index layers 2, 8 and 14: no
 // candidate positions, no candidate blocks) in internal score mode 8 (9: the
@@ -13,11 +13,11 @@
 //     and round-trip flag per row).
 //  2. `score_fp8_rows`: mode 3's FP8 arithmetic with one 16-key A tile per
 //     warp kept in registers across up to eight rows of its CTA, and the
-//     quad-relay epilogue of `DS4_INDEX_SCORE_EPILOGUE=2` (mode 6). Rows
+//     quad-relay epilogue of `WW_INDEX_SCORE_EPILOGUE=2` (mode 6). Rows
 //     whose query does not round-trip through scaled E4M3 are skipped.
 //  3. `score_bf16_rows_fallback`: mode 3's BF16 branch for exactly those rows
 //     (every other CTA returns at once).
-//  4. The radix select of `DS4_INDEX_SELECT_RADIX` (`ib_hist`, `ib_rcollect`,
+//  4. The radix select of `WW_INDEX_SELECT_RADIX` (`ib_hist`, `ib_rcollect`,
 //     `ib_rfinish`) on the scores, with the causal ids computed in place.
 //
 // The causal ids of a dense row are `index_ids`' (slot k < (pos + row + 1) /

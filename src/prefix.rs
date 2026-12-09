@@ -26,7 +26,7 @@ const MIB: usize = 1 << 20;
 pub const PREFIX_BLOCK_TOKENS: usize = 64;
 
 fn mib_env(name: &str, default: usize) -> Result<usize> {
-    std::env::var(name)
+    crate::env::var(name)
         .ok()
         .map_or(Ok(default), |v| {
             v.parse::<usize>()
@@ -49,12 +49,12 @@ fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
         u8::from(crate::model::residual::fast_rms()),
         u8::from(crate::runtime::packed_dense()),
         u8::from(crate::attention::fast_attention()),
-        u8::from(std::env::var_os("DS4_TP_DENSE").is_some_and(|v| v == "1")),
+        u8::from(crate::env::var_os("WW_TP_DENSE").is_some_and(|v| v == "1")),
     ]);
-    if std::env::var_os("DS4_PREFILL_LT").is_some_and(|v| v == "1") {
+    if crate::env::var_os("WW_PREFILL_LT").is_some_and(|v| v == "1") {
         h.update(b"prefill cuBLASLt MXFP8 v1");
     }
-    if std::env::var_os("DS4_PREFILL_BLAS").is_some_and(|v| v == "1") {
+    if crate::env::var_os("WW_PREFILL_BLAS").is_some_and(|v| v == "1") {
         h.update(b"wide cuBLAS FP32/BF16 prefill v1");
     }
     if crate::model::bounded_replay()? {
@@ -73,7 +73,7 @@ fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
     } else if crate::attention::prefill_index_mma() {
         h.update(b"SM120 prompt index BF16 MMA v1");
     }
-    if std::env::var_os("DS4_RECIPE_PREFILL").is_some_and(|v| v == "1") {
+    if crate::env::var_os("WW_RECIPE_PREFILL").is_some_and(|v| v == "1") {
         h.update(b"Diffbot S8B hot expert prefill v1");
     }
     if crate::moe::tp2_prefill_enabled()? {
@@ -129,7 +129,7 @@ pub(crate) mod tier_stats {
         /// Target checkpoints restored at admission from the RAM tier / disk.
         pub prefix_restored_from_ram: u64,
         pub prefix_restored_from_disk: u64,
-        /// `DS4_PREFIX_PENDING_PIN`: entries pinned at a prompt's end, and
+        /// `WW_PREFIX_PENDING_PIN`: entries pinned at a prompt's end, and
         /// how the pins ended: restored by a later admission (consumed),
         /// released when no prompt was left prefilling, or dropped (oldest
         /// first) to keep the pinned bytes within 3/4 of the tier.
@@ -178,14 +178,14 @@ pub struct PrefixCache {
     dir: Option<PathBuf>,
     ram: VecDeque<(Key, Bytes)>,
     ram_bytes: usize,
-    /// `DS4_PREFIX_PENDING_PIN`: RAM entries `remember` may not evict, in pin
+    /// `WW_PREFIX_PENDING_PIN`: RAM entries `remember` may not evict, in pin
     /// order, with their sizes. Every pinned key is in `ram`.
     pins: Vec<(Key, usize, PinKind)>,
     pinned_bytes: usize,
     /// Disk persists in flight (`save` hashes and writes off the serving
     /// thread; the GPUs idled ~0.6 s per store point while it ran inline).
     persists: Vec<std::thread::JoinHandle<()>>,
-    /// `DS4_PREFIX_STORE_ASYNC=1`: stores whose copies are done and whose
+    /// `WW_PREFIX_STORE_ASYNC=1`: stores whose copies are done and whose
     /// image is being assembled off the engine thread, in store order. They
     /// are published (`land`) before any lookup or later store.
     inflight: VecDeque<Inflight>,
@@ -211,9 +211,9 @@ impl Drop for PrefixCache {
 }
 impl PrefixCache {
     pub fn new(root: &Path, prefill_chunk: usize, capacity: usize) -> Result<Self> {
-        let ram_limit = mib_env("DS4_PREFIX_RAM_MIB", 2048)?;
-        let disk_limit = mib_env("DS4_PREFIX_DISK_MIB", 65536)?;
-        let mut dir = std::env::var_os("DS4_PREFIX_DIR")
+        let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
+        let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
+        let mut dir = crate::env::var_os("WW_PREFIX_DIR")
             .filter(|v| !v.is_empty() && disk_limit > 0)
             .map(PathBuf::from);
         if let Some(d) = &dir {
@@ -224,7 +224,7 @@ impl PrefixCache {
         }
         let mut dh = Sha256::new();
         dh.update(b"DS4 draft window 1");
-        let mode = std::env::var("DS4_DRAFTER").unwrap_or_else(|_| "none".into());
+        let mode = crate::env::var("WW_DRAFTER").unwrap_or_else(|_| "none".into());
         dh.update(mode.as_bytes());
         if mode == "code" {
             let overlay = root.join("drafter-code-k7");
@@ -387,7 +387,7 @@ impl PrefixCache {
         }
         Ok(())
     }
-    /// The sidecar key of a target checkpoint (`DS4_PREFIX_STORE_ASYNC`:
+    /// The sidecar key of a target checkpoint (`WW_PREFIX_STORE_ASYNC`:
     /// computed at the store point, written when the target lands).
     pub(crate) fn draft_key_at(&self, tokens: &[u32], pos: usize, span: usize) -> Result<Key> {
         self.draft_key(tokens, pos, span)
@@ -512,7 +512,7 @@ impl PrefixCache {
         true
     }
 
-    /// `DS4_PREFIX_PENDING_PIN`: a prompt just finished; pin its checkpoint
+    /// `WW_PREFIX_PENDING_PIN`: a prompt just finished; pin its checkpoint
     /// at `pos` (target, and the DSpark sidecar if present) in the RAM tier
     /// so that other prompts' checkpoints cannot evict it before its next
     /// turn restores it. Entries not in RAM are not pinned (nothing is read
@@ -777,7 +777,7 @@ impl PrefixCache {
         }
         Ok(Some(key))
     }
-    /// `DS4_PREFIX_STORE_ASYNC=1`: an asynchronous store whose copies are
+    /// `WW_PREFIX_STORE_ASYNC=1`: an asynchronous store whose copies are
     /// done; published by `land`.
     pub(crate) fn push_inflight(&mut self, store: Inflight) {
         self.inflight.push_back(store);
@@ -973,7 +973,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_PREFIX_STORE_ASYNC=1` state machine: an in-flight store counts as
+    /// `WW_PREFIX_STORE_ASYNC=1` state machine: an in-flight store counts as
     /// present for the prefix-wait probe, is published only when its image
     /// arrived (non-blocking `land` leaves it, a lookup waits for it), in
     /// store order (a ready store behind an unready one waits), target before

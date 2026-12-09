@@ -10,7 +10,7 @@ acquires only the missing experts. Resident hits on the no-wait path were never 
 no-wait layer read the routes every layer, after its kernels are queued, and run the waiting path's acquire loop
 (now one shared function) over every routed expert. A CPU test shows that both paths now keep identical residency
 bookkeeping on a canned route sequence; the pre-fix bookkeeping fills x1.18 more on the same sequence. Everything stays
-behind `DS4_RESIDENT_NOWAIT=1`; the default (waiting) path does the same operations in the same order as before.
+behind `WW_RESIDENT_NOWAIT=1`; the default (waiting) path does the same operations in the same order as before.
 
 ## 1. Diagnosis (line numbers of `main` `3265dcd`, `src/moe.rs`)
 
@@ -51,15 +51,15 @@ value after `group_start` and counts it once (`publish_slot` -> `record_access`)
 | Item | Waiting path | No-wait path (pre-fix) | After F2b |
 |---|---|---|---|
 | LFU touch of resident hits | every layer | never | every layer (same function) |
-| Capacity query (`DS4_LAZY_CAPACITY=1`) | only when an expert is missing | only on fix-up layers, always queried there | same function: only when an expert is missing |
+| Capacity query (`WW_LAZY_CAPACITY=1`) | only when an expert is missing | only on fix-up layers, always queried there | same function: only when an expert is missing |
 | `decode_expert_fills` | in `acquire` on a miss | in `acquire` on a miss | unchanged (same `acquire`) |
 | Pinned hot set | never evicted, kept out of the order | same | same |
 | `decoding` flag (shard-first eviction) | set by every acquire | set only on fix-up layers | set by every acquire |
-| Slot-table batch (`DS4_SLOT_TABLE_BATCH`) | around the acquires | not used (immediate updates) | unchanged: not used; the builders already ran and the fix-up passes slot pointers directly |
-| `DS4_PREFETCH` landing, `DS4_CPU_EXPERTS` routes and promotion, `DS4_LOOKAHEAD_PROBE`, `retired_collect` drop at entry | yes | no | unchanged (none is in production; CPU experts are refused by arena v2 and sync-free returns before step 4) |
-| `DS4_SYNC_FREE` sub-path | n/a | no route read, no LFU update | unchanged (it returns before the touch step) |
+| Slot-table batch (`WW_SLOT_TABLE_BATCH`) | around the acquires | not used (immediate updates) | unchanged: not used; the builders already ran and the fix-up passes slot pointers directly |
+| `WW_PREFETCH` landing, `WW_CPU_EXPERTS` routes and promotion, `WW_LOOKAHEAD_PROBE`, `retired_collect` drop at entry | yes | no | unchanged (none is in production; CPU experts are refused by arena v2 and sync-free returns before step 4) |
+| `WW_SYNC_FREE` sub-path | n/a | no route read, no LFU update | unchanged (it returns before the touch step) |
 
-With `DS4_PREFETCH=1`, the no-wait path still does not land promoted copies before acquiring; that combination was
+With `WW_PREFETCH=1`, the no-wait path still does not land promoted copies before acquiring; that combination was
 never measured and is not part of the plan below.
 
 ## 2. The change
@@ -109,9 +109,9 @@ synchronize, a copy of `batch * K * 2` floats out of pinned memory (≤ 72 float
 `routes_from_gpu`, the per-side plan, and one `touch` per distinct routed expert (a `BTreeSet` remove/insert and a
 `KeyMap` update each; ~20-36 per layer at C1). That is a few microseconds per layer, ~0.1-0.2 ms of host time per C1
 step, off the GPU's critical path as long as it finishes before the expert kernels do. Without
-`DS4_LAZY_CAPACITY=1` the shared loop would also call `capacity()` (a free-VRAM query and pooled reclaim) per side per
+`WW_LAZY_CAPACITY=1` the shared loop would also call `capacity()` (a free-VRAM query and pooled reclaim) per side per
 layer, as the waiting path does; before F2b the no-wait path called it only on fix-up layers. Production sets
-`DS4_LAZY_CAPACITY=1`, so the no-wait path queries only when an expert is missing; do not run X without it.
+`WW_LAZY_CAPACITY=1`, so the no-wait path queries only when an expert is missing; do not run X without it.
 
 **Arena v2.** No new allocation: the route read uses the existing pinned router buffer, `nowait_side_plan` and the
 acquire loop use host vectors, and the uploads are the same persistent slot allocations as before. The audit's
@@ -136,16 +136,16 @@ For the agent that owns GPUs 1 and 2. Image from this branch with the production
 `ds4-flash-rs:nowait-lfu-20261206`, `--features recipe-prefill,flashinfer-prefill`. The default path is unchanged, so
 the C arms run on the same image.
 
-**Harness.** As F2/F9: production.env (`DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 DS4_FREE_BATCH=1
-DS4_LAZY_CAPACITY=1 DS4_WARMUP_DECODE=1`) plus the arm flags, 600 W, a fresh prefix tier, core dumps on, flags checked
-with `docker exec ... env`, production restored afterwards. **Every arm sets `DS4_MOE_STATS=0`** (`=1` silently
-disables the no-wait path) and none sets `DS4_EXPERT_STATS` or `DS4_GPU_DISPATCH_VERIFY`. `summarize.py` from
+**Harness.** As F2/F9: production.env (`WW_DECODE_ARENA=2 WW_DECODE_ARENA_MIB=128 WW_FREE_BATCH=1
+WW_LAZY_CAPACITY=1 WW_WARMUP_DECODE=1`) plus the arm flags, 600 W, a fresh prefix tier, core dumps on, flags checked
+with `docker exec ... env`, production restored afterwards. **Every arm sets `WW_MOE_STATS=0`** (`=1` silently
+disables the no-wait path) and none sets `WW_EXPERT_STATS` or `WW_GPU_DISPATCH_VERIFY`. `summarize.py` from
 `f2-nowait-20261205` should add `resident_nowait_route_reads` to its `decode_moe` fields.
 
 **Arms (A/B/A): C / X / C.**
 
-- C: `DS4_MOE_STATS=0 DS4_STEP_TIMING=1`. Boot log `decode MoE path: resident waiting (DS4_RESIDENT_NOWAIT unset)`.
-- X: C plus `DS4_RESIDENT_NOWAIT=1`. Boot log `decode MoE path: resident no-wait (DS4_RESIDENT_NOWAIT=1)`.
+- C: `WW_MOE_STATS=0 WW_STEP_TIMING=1`. Boot log `decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)`.
+- X: C plus `WW_RESIDENT_NOWAIT=1`. Boot log `decode MoE path: resident no-wait (WW_RESIDENT_NOWAIT=1)`.
 
 **Workload per boot** (the F9 order, so the coding prompts prefill cold together):
 
@@ -169,7 +169,7 @@ Snapshot `/metrics` before and after each phase, so fills and `decode_moe` are p
 | VRAM | free-VRAM minimum >= C minimum - 100 MiB |
 | Faults | no fatal line, no core, Xid count unchanged, no `POISON CHECK FAILED` |
 
-Optional, only if X passes: one poison boot (`DS4_DECODE_ARENA_POISON=1`) for the changed step 4, then essays and
+Optional, only if X passes: one poison boot (`WW_DECODE_ARENA_POISON=1`) for the changed step 4, then essays and
 400k needles once before promoting. If X fails only at C6 but wins at C1, the follow-up is a batch-gated variant
 (no-wait only for small decode batches), a new flag, not a change of this one.
 

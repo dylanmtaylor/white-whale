@@ -70,7 +70,7 @@ extern "C" int ds_engram_unpack(int device, const uint8_t *host, uint8_t *packed
                                 float *out, int rows) {
     auto e = cudaSetDevice(device);
     if (e != cudaSuccess) return e;
-    // `DS4_PROMPT_LANES=2`: inside a lane the records go on the lane's stream
+    // `WW_PROMPT_LANES=2`: inside a lane the records go on the lane's stream
     // (a legacy-stream copy would be a barrier with the other lane). The
     // pageable source is staged before cudaMemcpyAsync returns either way.
     if (ds_prompt_lane >= 0)

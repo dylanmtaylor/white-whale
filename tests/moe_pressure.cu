@@ -349,7 +349,7 @@ cudaError_t __wrap___cudaLaunchKernel(cudaKernel_t, dim3, dim3, void **, size_t,
 }
 }
 
-// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): the peer link frees only buffers
+// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): the peer link frees only buffers
 // above the floor, drains both GPUs before the first free (growth's rule),
 // and a released kind regrows without a drain; the cold scratch drains its
 // stream before the deferred free and regrows on the next prepare.
@@ -566,7 +566,7 @@ static void cold_recipe_errors() {
     size_t capacity = bytes;
     clocks[0] = 17;
     recipe_copies = track_copies = true;
-    const char *async_meta = std::getenv("DS4_RECIPE_ASYNC_META");
+    const char *async_meta = ds_getenv_flag("WW_RECIPE_ASYNC_META");
     check_pageable_copies = async_meta && async_meta[0] == '0';
     // After a failed second copy or failed pinned-slab event record, the
     // default stream must have finished reading any borrowed host storage.
@@ -656,7 +656,7 @@ static void flash_mirror_ordering() {
 }
 #endif
 
-// DS4_EARLY_STAGING=1: the decode route/x staging copies run on the link's
+// WW_EARLY_STAGING=1: the decode route/x staging copies run on the link's
 // own stage stream. They must wait for the owner's legacy stream (router
 // output and x) and the peer's legacy stream (earlier readers of the staging
 // buffers), never run on either legacy stream themselves, and the peer's
@@ -729,7 +729,7 @@ static void early_staging_ordering() {
     device = owner;
 }
 
-// DS4_PREFILL_COPY_HIDE=1 (docs/prefill-copy-hiding-2026-12-08.md): stream /
+// WW_PREFILL_COPY_HIDE=1 (docs/prefill-copy-hiding-2026-12-08.md): stream /
 // event ordering of the three moved prompt copies, with negative controls
 // (`ds_copy_hide_test_fault`) that the same checks must catch.
 extern "C" int ds_moe_peer_stage_sliced(PeerEvents *, const void *, size_t, size_t, int);
@@ -1045,7 +1045,7 @@ extern "C" int ds_dense_set_workspace(void *, size_t);
 extern "C" int ds_hc_side_prepare(int);
 extern "C" int ds_project(void *, const void *, const float *, float *, int, int, int, int, int, int, int, int, int);
 
-// DS4_CUBLAS_WORKSPACE_MIB: the engine-owned workspace is a tracked
+// WW_CUBLAS_WORKSPACE_MIB: the engine-owned workspace is a tracked
 // allocation, installed right after creation and re-applied after every
 // cublasSetStream (which resets a handle to cuBLAS's default pool) before the
 // GEMM; it outlives the handle. Without it the call order is unchanged.
@@ -1078,7 +1078,7 @@ static void dense_workspace_ordering() {
     assert(!mock::owners.count(first));                     // then the workspace
     ds_dense_destroy(plain);
     // Boot preparation of the HC side stream (Runtime::open with
-    // DS4_HC_SIDE_STREAM=1): the stream and events exist before the first
+    // WW_HC_SIDE_STREAM=1): the stream and events exist before the first
     // ds_hc_side_begin, which then creates nothing; the caller's device is kept.
     mock::device = 0;
     const int before = mock::allocation;
@@ -1179,7 +1179,7 @@ static void dense_scratch_recovery() {
     std::fprintf(stderr, "dense scratch recovery: malloc_oom reported, old buffer freed once, slot freed behind both drains, retry ok, projection allocation-free\n");
 }
 
-// DS4_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
+// WW_HC_SIDE_STREAM=1: a fused residual boundary's projection and mix update
 // are launched between ds_hc_side_begin and ds_hc_side_end. They must go to a
 // side stream that waits for everything already on the device's legacy
 // stream, must not advance the legacy stream, and the legacy stream must wait
@@ -1236,7 +1236,7 @@ static void hc_side_ordering() {
     assert(ds_hc_side_drain(dev) == 0 && !ds_hc_side_pending(dev) && device == 0);
 }
 
-// DS4_HOP_FUSION=staging (R4-9 stage 1): the fused staging issues exactly
+// WW_HOP_FUSION=staging (R4-9 stage 1): the fused staging issues exactly
 // one push (owner, hop side stream, forked after the owner's legacy stream)
 // and then one poller (peer, legacy stream), in that host order; no copy, no
 // cross-device event on either side. The fused link open records nothing.
@@ -1351,7 +1351,7 @@ static void hop_staging_ordering() {
     }
 }
 
-// R4-9 direct staging (`DS4_HOP_FUSION_STAGING=direct`, §10.13): the
+// R4-9 direct staging (`WW_HOP_FUSION_STAGING=direct`, §10.13): the
 // producers (the FFN-input kernel and the top-k kernel, owner legacy stream)
 // store into the peer's landing; `ds_moe_peer_stage_direct` then issues ONE
 // signal kernel on the owner's legacy stream, after both producers, and the
@@ -1478,7 +1478,7 @@ static void hop_staging_direct_ordering() {
     }
 }
 
-// R4-9 stage 2 (`DS4_HOP_FUSION=staging,collect`): the fused collect issues
+// R4-9 stage 2 (`WW_HOP_FUSION=staging,collect`): the fused collect issues
 // its producer (push, or signal in direct mode) on the PEER's legacy stream at
 // the call position (after the peer's fetch join and late pass, i.e. where the
 // event path records `done`), then the owner's poller and the scatter from the
@@ -1613,7 +1613,7 @@ static void hop_collect_ordering() {
 }
 
 
-// DS4_UPLOAD_STREAM (docs/upload-stream-2026-12-07.md): an attention upload
+// WW_UPLOAD_STREAM (docs/upload-stream-2026-12-07.md): an attention upload
 // is one H2D on the device's copy stream `up`, issued after `up` waited the
 // slot's `consumed` event; `copied` is recorded on `up` after the copy and
 // the legacy stream waits it before the consumer; nothing is copied on the
@@ -1781,7 +1781,7 @@ static void upload_stream_ordering() {
     assert(!ds_upload_ready(dev));
 }
 
-// DS4_SPLIT_ARGMAX: the peer reduces its half on its legacy stream after the
+// WW_SPLIT_ARGMAX: the peer reduces its half on its legacy stream after the
 // owner's `start` (so the persistent candidate buffers are not rewritten
 // under the previous call's copy or merge); the only P2P copy is the
 // candidates', issued by the owner on its own non-blocking stream after the
@@ -1878,7 +1878,7 @@ static void split_argmax_ordering() {
     assert(device == owner);
 }
 
-// `DS4_EXPERT_GRID_FIT` launch shape: the resident pass launches rotate_input,
+// `WW_EXPERT_GRID_FIT` launch shape: the resident pass launches rotate_input,
 // project (gate+up), prepare_down, project (down), rotate_output. Only the two
 // `project` grids take grid.y = the job count the host derived from the routes
 // (per expert ceil(routes / 16)); the row kernels keep the padded row bound
@@ -1938,7 +1938,7 @@ static void expert_grid_fit() {
     std::printf("expert grid fit: project grid.y %d of bound %d, row kernels %d\n", needed, bound, rows);
 }
 
-// `DS4_EXPERT_EPILOGUE_FUSE` / `DS4_DRAFT_EXPERT_GROUP` launch sequence. A
+// `WW_EXPERT_EPILOGUE_FUSE` / `WW_DRAFT_EXPERT_GROUP` launch sequence. A
 // resident target pass is rotate_input + 5 kernels standalone and
 // rotate_input + the two fused projections with the flag (same grids for the
 // projections, no row kernels); a grid above the counters' 1024 jobs falls
@@ -2030,7 +2030,7 @@ static void expert_epilogue() {
     std::printf("expert epilogue: pass 5 -> 3 launches, drafter group 6 -> 3, gathered finish 2 -> 1\n");
 }
 
-// DS4_PROMPT_LANES=2 (docs/prompt-lanes-2026-12-08.md, native/lanes.cu): the
+// WW_PROMPT_LANES=2 (docs/prompt-lanes-2026-12-08.md, native/lanes.cu): the
 // lane stream protocol. Each lane has one blocking, registered stream per
 // device; entering a lane installs them as this thread's streams on both
 // devices; two lanes' launches interleave with no cross-lane wait; the only
@@ -2260,7 +2260,7 @@ extern "C" int ds_tp_project_sliced(Link *, Context *, Context *, const void *, 
 extern "C" int ds_tp_land_slice(Link *, int, const float *, float *, int, int, int, int, int);
 extern "C" int ds_engram_apply_b(int, void *, const float *, const float *, const float *, int);
 
-// `DS4_ENGRAM_RETURN_SLICED=1`: the peer packs and the owner copies the
+// `WW_ENGRAM_RETURN_SLICED=1`: the peer packs and the owner copies the
 // return slice by slice (slice k waits only for the peer's pack of slice k),
 // on the owner's (registered) transfer stream; the owner's legacy stream is
 // not held by the copies; landing slice k waits only for copy k, so the
@@ -2372,7 +2372,7 @@ extern "C" int ds4_store_mark(int, void **, int);
 extern "C" int ds4_store_wait(void *);
 extern "C" int ds4_store_drain(int);
 
-// `DS4_PREFIX_STORE_ASYNC=1`: the store stream waits for the producers on
+// `WW_PREFIX_STORE_ASYNC=1`: the store stream waits for the producers on
 // the legacy stream; the ring copies (two pieces when the live suffix wraps)
 // come first, the legacy stream waits for them (the next chunk overwrites
 // the rings) but not for the compressed-row copies behind them; the done

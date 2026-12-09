@@ -1,4 +1,4 @@
-// Tests for DS4_QKV_PREP_FUSE (native/attention.cu: normalize_rows_v2,
+// Tests for WW_QKV_PREP_FUSE (native/attention.cu: normalize_rows_v2,
 // qkv_prep, window_out_rot), included in `attention.rs`'s test module.
 
 /// Only the exact value `1` enables the fused q/kv preparation.
@@ -64,7 +64,7 @@ fn qkv_prep_dispatch_launches_and_plan() {
 /// 1/6/36/48/128, 64 heads (single GPU) and 32 (the TP owner half). Every
 /// output buffer carries a canary tail that must survive.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+#[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
 fn cuda_qkv_prep_fuse_matches() -> Result<()> {
     unsafe extern "C" {
         fn cudaDeviceSynchronize() -> i32;
@@ -72,7 +72,7 @@ fn cuda_qkv_prep_fuse_matches() -> Result<()> {
     const CANARY: usize = 1024;
     const QW: usize = 1280;
     let canary = f32::from_bits(0x7fa5_5a5a);
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     // Spread magnitudes, signs, exact zeros, subnormals and values that are
     // not BF16-representable (the norm rounds its input first).
     let sample = |i: usize, salt: u32| -> f32 {

@@ -17,10 +17,10 @@ CPU-only design study. No GPU, container or harness was used. Branch `docs/c1-la
 **Production feature set assumed** (`benchmarks/harness/production.env`, checked against `GCC.env`):
 
 - hop fusion `staging,tp,collect` (flag mode, direct TP return);
-- `DS4_EARLY_STAGING=1`, `DS4_FETCH_SPLIT=1`, `DS4_HC_SIDE_STREAM=1`, `DS4_UPLOAD_STREAM=attn,route`;
-- decode arena v2 (128 MiB), `DS4_LAZY_CAPACITY=1`, the confidence policy.
+- `WW_EARLY_STAGING=1`, `WW_FETCH_SPLIT=1`, `WW_HC_SIDE_STREAM=1`, `WW_UPLOAD_STREAM=attn,route`;
+- decode arena v2 (128 MiB), `WW_LAZY_CAPACITY=1`, the confidence policy.
 
-Note: **`DS4_SPLIT_ARGMAX=1` is on** in production.env and in every r77 arm. The brief says "split argmax off"; this note follows production.env.
+Note: **`WW_SPLIT_ARGMAX=1` is on** in production.env and in every r77 arm. The brief says "split argmax off"; this note follows production.env.
 
 ## 0. Answer first
 
@@ -237,7 +237,7 @@ Scenarios then change only the host timeline. Validation and calibration:
 
 ### (a) F9 stage B/C revived: head + tail graphs per layer (attention, dense, router, shared expert)
 
-**What exists.** `DS4_DECODE_GRAPH=2` is on `main`, default off and refused by four production features:
+**What exists.** `WW_DECODE_GRAPH=2` is on `main`, default off and refused by four production features:
 
 - multi-device capture (head 19 nodes, tail 37);
 - a fixed per-device region (19.6 MiB);
@@ -255,7 +255,7 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
   - the eager body runs with the cursor off on ordinary arena-v2 slices;
   - per-step values (rotary rows, `FastTok` descriptors, window pairs) go through device tables uploaded before the replay;
   - fingerprints (dense-scratch epoch, TP staging epoch, arena base, read-back buffer, attention workspace address) drop and recapture a stale graph.
-- **Arena v2 does not refuse graphs**: `DS4_DECODE_GRAPH` is not on its allow-list (stage-B/C §2.5; `src/decode_arena_v2.rs` lists only `DS4_MOE_CUDA_GRAPH`). The refusals are the four below.
+- **Arena v2 does not refuse graphs**: `WW_DECODE_GRAPH` is not on its allow-list (stage-B/C §2.5; `src/decode_arena_v2.rs` lists only `WW_MOE_CUDA_GRAPH`). The refusals are the four below.
 - No `cudaGraphExecKernelNodeSetParams` is needed. A persistent per-step argument buffer (the device tables) already removes per-replay updates. Node updates would cost ~1 µs per node, as much as the launch they replace.
 
 **What breaks with each production feature, and the fix:**
@@ -264,10 +264,10 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
 |---|---|---|---:|
 | Hop fusion `staging,tp,collect` (`src/hop.rs:275`) | A poller's expected sequence number is a kernel argument, so a replay would wait for a stale value. The landing buffers and flags are fixed (never freed: R4-9 §5.5), so addresses are not the problem | **Device-side counters** (R4-9 §5.4): each channel keeps `sent[ch]` on the producer side and `expected[ch]` on the consumer side in device memory, incremented by the push/poll kernels themselves. Eager and graph paths must both use them, or the two counters drift on the first eager fallback. Pollers inside a graph are legal: a device-side spin is an ordinary kernel node | 3 |
 | TP push/poll (`tp`) | as above, plus the peer's half joins the capture | F9's multi-device capture already forks the peer stream through the projection's event waits; the hop side stream needs a capture stand-in, like F9's TP side streams | in the above |
-| Early staging (`DS4_EARLY_STAGING`, staging push on the hop / stage stream) | the stage stream is registered with the lifetime tracker (`join_readers` would record on a capturing stream) | an unregistered stand-in stream during recording (F9 §3 pattern); fork/join by events inside the capture is supported | 1 |
+| Early staging (`WW_EARLY_STAGING`, staging push on the hop / stage stream) | the stage stream is registered with the lifetime tracker (`join_readers` would record on a capturing stream) | an unregistered stand-in stream during recording (F9 §3 pattern); fork/join by events inside the capture is supported | 1 |
 | HC side stream (`src/residual.rs:464`, `dense_contexts.rs:152`) | ineligible under any graph mode (F9's tail records `expand_prepare` and adopts `h` / `mix`) | the same stand-in: fork on an event, run the HC kernels on the side stream, join before the router. CUDA graphs express this as a fork/join; the cuBLAS side contexts must be created before capture (r76 already does this at boot) | 1.5 |
 | Upload stream `attn,route` (`src/upload_stream.rs:81`) | F9 keeps its own fixed tables and its router read-back is an external event node in the graph; the upload stream falls back inside a capture | keep the per-layer table upload **eager**, on the upload stream, before the tail replay (legacy waits `copied` with an eager `cudaStreamWaitEvent`), and record `topk_done` as an external event node so `up` runs the route D2H eagerly. No memcpy node with a host source inside the graph, so no per-step graph update | 1.5 |
-| Runtime flags (`src/runtime_flags.rs:376`) | every `/admin/flags` change is refused (400) on a graph boot, so no warm bracket | fold the flag-store epoch into the fingerprints (a flip drops every graph), and make `DS4_DECODE_GRAPH` itself dispatch-only (replay only when on) | 1 |
+| Runtime flags (`src/runtime_flags.rs:376`) | every `/admin/flags` change is refused (400) on a graph boot, so no warm bracket | fold the flag-store epoch into the fingerprints (a flip drops every graph), and make `WW_DECODE_GRAPH` itself dispatch-only (replay only when on) | 1 |
 | Fetch split / fetch stream, lazy capacity | not in this segment (expert pass) | – | – |
 | Prompt release (`src/prompt_release.rs:33`) | refuses graphs | not in production.env; leave refused | – |
 
@@ -294,7 +294,7 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
 **What a graph needs.**
 
 - Today's 13 expert-pass launches per layer take grids and arguments from the host's acquire (jobs, rows per expert, slots).
-- A replayable pass needs fixed-geometry kernels: upper-bound grids that read counts and slots from device memory. That is the `DS4_RESIDENT_NOWAIT` kernel family.
+- A replayable pass needs fixed-geometry kernels: upper-bound grids that read counts and slots from device memory. That is the `WW_RESIDENT_NOWAIT` kernel family.
 - F2b measured that path at **+2.03 ms per C1 step** (+50 µs per layer: device builders, counts wait, read-back), with bookkeeping fixed.
 - A miss still needs the host (acquire, upload), so every layer keeps the read-back sync. The graph would replace only the 13 launches after it.
 
@@ -335,8 +335,8 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
 **Fewer, bigger kernels (~90 → ~30 per layer).**
 
 - The model's ceiling for 3 : 1 fusion everywhere at unchanged GPU work is −0.75. GPU work does not stay unchanged:
-  - `DS4_FUSED_GEMV` (prepare + project + sum) was 4–5 % slower from its serial last-CTA sum;
-  - `DS4_DENSE_GROUPED` removed ~120 launches per step (estimate: `wq_a` + `wkv` grouped on 40 layers) and measured flat at C1 (r77 X3: 18.85 against 18.86–18.91);
+  - `WW_FUSED_GEMV` (prepare + project + sum) was 4–5 % slower from its serial last-CTA sum;
+  - `WW_DENSE_GROUPED` removed ~120 launches per step (estimate: `wq_a` + `wkv` grouped on 40 layers) and measured flat at C1 (r77 X3: 18.85 against 18.86–18.91);
   - owner-phase item E (an exact fused GEMV with a parallel ordered reduction) was estimated at −0.2 to −0.3 and rejected.
 - Exact only kernel by kernel, with new reduction orders proved equal. **Weeks; medium-high risk. Not as a launch lever.** Fusions that are kernel wins anyway still count double (roofline §), but PDL gets the transition part without touching arithmetic.
 
@@ -354,7 +354,7 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
 | Launch cost itself (`cudaLaunchKernelEx`, argument buffers, fewer per-launch lookups) | 2.21 µs traced, ~1.5 untraced; driver-bound | `E` (0.5 µs cheaper each): −0.15 ms. Not attainable without graphs; `cudaLaunchKernelEx` is not cheaper than `<<<>>>`. Realistic ≤ −0.03 |
 | `cudaSetDevice` churn | 18 per step, 0.003 ms | none |
 | `cudaStreamWaitEvent` / `cudaEventRecord` | 13.4 / 14.8 per layer (0.58 ms traced API per step) | halving them ≈ 0.05 ms of host, hidden behind the lead except at layers 0/1/14/20: ≈ −0.01 |
-| `cudaMemGetInfo` | 3 per step × 45 µs, 0.08 on the traced path (b3) | a non-launch micro-item: serve the remaining calls from `DS4_MEMINFO_CACHE`: ≈ −0.03 to −0.05 |
+| `cudaMemGetInfo` | 3 per step × 45 µs, 0.08 on the traced path (b3) | a non-launch micro-item: serve the remaining calls from `WW_MEMINFO_CACHE`: ≈ −0.03 to −0.05 |
 | Drafter launches off the critical path | 220 per step | `D`: −0.015 (§1.6) |
 
 ### (f) Not in the brief: remove the syncs that reset the lead
@@ -364,7 +364,7 @@ It was measured on r68c: −0.33 ms of 26.6, every C1 step fully replayed, fills
   - Same bytes.
   - **−0.06 ms** modelled; 1.5 days; low risk.
 - **Asynchronous layer-20 hand-off** (`move_activation`):
-  - `DS4_DECODE_PEER_MOVE=1` exists, but is refused by arena v2 ("the source drops on return") and by hop fusion, and was −2 % in an old, pre-arena measurement.
+  - `WW_DECODE_PEER_MOVE=1` exists, but is refused by arena v2 ("the source drops on return") and by hop fusion, and was −2 % in an old, pre-arena measurement.
   - It needs the source kept alive until the peer copy completes (a stream-ordered drop) and an arena-v2 audit entry.
   - −0.01 alone, **−0.10 together with the Engram copy** (`S`); +1 day; medium risk.
 - **Route read-back** (`R`): −0.33 at zero GPU cost, but the only sync-free design measured lost 2 ms (F2 / F2b). Not a candidate.
@@ -399,9 +399,9 @@ C1 Δ is the untraced model (central, with its range). ms per day uses the centr
 |---|---|---|---:|---|
 | **0 (done here, CPU)** | host-replay model on GCC / GX2 / GC; go for PDL, no-go for graphs | – | – | – |
 | **1a** GPU probe (GPU owner) | standalone: a chain of the C1-shape dense triples (6 rows: `wq_a`, `wkv`, `wo_b`, shared `w1`) ×1,000 on the **legacy stream**, with and without the attribute; untraced wall per transition, plus a `%globaltimer` check that the dependent's first instruction runs before the predecessor's last CTA ends | – | 0.5 | **go if ≥ 0.15 µs saved per transition and overlap seen on the legacy stream.** If not honoured there, the fallback is the per-thread default stream (`cudaStreamPerThread`), which changes implicit-sync semantics and needs its own audit (+3 days) |
-| **1b** `DS4_PDL=dense` | `ds_launch_pdl` helper; `griddepcontrol.wait` as the first statement of `prepare`, `mx_project` (all tile / WS variants), `mx_sum`, `stable_dot`; counter `pdl_launches`; runtime-flags registry entry (dispatch-only: per-launch attribute, identical kernels) | **warm** bracket `C X1:DS4_PDL=dense C X1 C`, phases `pre,c6,c1,25k`, 2 samples; then one cold nsys gate (GC vs GX1) | 4 | **C1 ≤ −0.12 ms in both samples** (model −0.16 half / −0.31 ideal; control spread ~0.06); C6 d+f+f not worse (≤ +0.1 ms); 25k ≥ −0.5 %; nsys: on-path back-to-back for the dense pairs ≤ 60 % of GCC. **Kill the PDL program if C1 > −0.06 ms in both samples** |
-| **2** `DS4_PDL=dense,hop,moe,attn` | waits in the hop poll/push/interleave kernels (poll: spin, then wait), expert `rotate_input` / `project` / `prepare_down` / `rotate_output` / scatter / finish, `route_topk`, `expand_prepare_v2`, the attention v2 chain and `qkv_prep` | warm, as 1b (X2 against X1 and C) | 4 | C1 ≤ −0.10 ms beyond stage 1; C6 d+f+f ≤ −0.2 or flat (keep-gains) |
-| **3** `DS4_ENGRAM_ASYNC=1` (+ the hand-off) | Engram unpack through a pinned ring + `cudaMemcpyAsync`; then the layer-20 hand-off as a stream-ordered peer copy with a v2 allow-list entry and a poison boot | warm for the Engram flag (dispatch-only); **cold** A/B/A for the hand-off (arena audit, boot refusal) | 1.5 + 1 | C1 ≤ −0.04 (Engram) / ≤ −0.08 (both), C6 flat; poison boot clean |
+| **1b** `WW_PDL=dense` | `ds_launch_pdl` helper; `griddepcontrol.wait` as the first statement of `prepare`, `mx_project` (all tile / WS variants), `mx_sum`, `stable_dot`; counter `pdl_launches`; runtime-flags registry entry (dispatch-only: per-launch attribute, identical kernels) | **warm** bracket `C X1:WW_PDL=dense C X1 C`, phases `pre,c6,c1,25k`, 2 samples; then one cold nsys gate (GC vs GX1) | 4 | **C1 ≤ −0.12 ms in both samples** (model −0.16 half / −0.31 ideal; control spread ~0.06); C6 d+f+f not worse (≤ +0.1 ms); 25k ≥ −0.5 %; nsys: on-path back-to-back for the dense pairs ≤ 60 % of GCC. **Kill the PDL program if C1 > −0.06 ms in both samples** |
+| **2** `WW_PDL=dense,hop,moe,attn` | waits in the hop poll/push/interleave kernels (poll: spin, then wait), expert `rotate_input` / `project` / `prepare_down` / `rotate_output` / scatter / finish, `route_topk`, `expand_prepare_v2`, the attention v2 chain and `qkv_prep` | warm, as 1b (X2 against X1 and C) | 4 | C1 ≤ −0.10 ms beyond stage 1; C6 d+f+f ≤ −0.2 or flat (keep-gains) |
+| **3** `WW_ENGRAM_ASYNC=1` (+ the hand-off) | Engram unpack through a pinned ring + `cudaMemcpyAsync`; then the layer-20 hand-off as a stream-ordered peer copy with a v2 allow-list entry and a poison boot | warm for the Engram flag (dispatch-only); **cold** A/B/A for the hand-off (arena audit, boot refusal) | 1.5 + 1 | C1 ≤ −0.04 (Engram) / ≤ −0.08 (both), C6 flat; poison boot clean |
 | **4** PDL weight prefetch | in `mx_project` / `stable_dot` / expert `project`, issue the first weight-tile loads (weights only, never activations) before the wait | warm | 3 | C1 ≤ −0.05 beyond stage 2 or drop (keep-gains on C6) |
 | **5 (conditional)** graphs (a′ / a + T) | only if a capture of the stage-1–4 build, run through `nsys_host_replay.py`, prices `A` ≥ 0.3 ms (the host back on the path because kernels got faster) | cold A/B/A (capture is boot-time) unless the runtime-flags graph epoch is built first | 13–15 | C1 ≤ −0.3, fills ≤ ×1.05, VRAM floor ≥ control − 0.3 GiB |
 
@@ -423,7 +423,7 @@ The only single item near −1 ms would be the ideal of PDL on every kernel comb
 ### REVIEW-CHECKLIST (for the stage-1b/2 implementer)
 
 **Default path**
-- [ ] `DS4_PDL` unset / `0`: every launch goes through `<<<>>>` exactly as today, or `cudaLaunchKernelEx` with no attributes (identical semantics); `/metrics` omits `pdl_launches`.
+- [ ] `WW_PDL` unset / `0`: every launch goes through `<<<>>>` exactly as today, or `cudaLaunchKernelEx` with no attributes (identical semantics); `/metrics` omits `pdl_launches`.
 - [ ] Parse: unset / empty / `0` / a comma list of `dense,hop,moe,attn`; anything else is a startup error (unit test).
 
 **Ordering (per kernel given the attribute)**

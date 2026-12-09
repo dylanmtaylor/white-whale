@@ -3,7 +3,7 @@
 TODO item 1, round 3, experiment R3-4. This is candidate B from the owner-phase kernel analysis (`docs/owner-phase-kernels-2026-12-06.md` on `experiment/owner-phase-kernels`): one CTA scores a key tile for all of a session's verification rows, so the keys are read once per call instead of once per row.
 
 - Branch `experiment/multirow-index-scorer` (from `main` `0d2430e`), worktree `/tmp/ds4-multirow-scorer`.
-- Flag: **`DS4_DECODE_INDEX_MMA=3`**, default off. `=1` (production) is unchanged.
+- Flag: **`WW_DECODE_INDEX_MMA=3`**, default off. `=1` (production) is unchanged.
 - **No GPU was used for this note.** The numbers below are taken from the existing captures, or are estimates from instruction counts. This note makes no performance claim.
 
 ## 1. Mode 2 today
@@ -71,7 +71,7 @@ The captures give the following (C6 404k):
   - The parts sum to ~12–13 µs, against the ~16.5 µs per row that the capture implies.
   - **About 60–70 % of each row's time is spent on work that is identical for every row** (key gather, conversion, prologue re-reads). The multi-row scorer removes that repeated work.
   - Confirming this needs `ncu` (L1 wavefronts, `lsu` and tensor pipe utilisation) on the identity test's shapes. That is an optional step in the validation plan.
-- **Precedent:** the FP32 packed scorer's key sharing (`DS4_PAIRED_INDEX`, `benchmarks/reports/paired-index.md`) cut kernel time by only ~5 %. That kernel was bound by FP32 FMA throughput, so sharing keys removed little. Mode 2 is the reverse case: its arithmetic runs on the tensor pipe, which is mostly idle.
+- **Precedent:** the FP32 packed scorer's key sharing (`WW_PAIRED_INDEX`, `benchmarks/reports/paired-index.md`) cut kernel time by only ~5 %. That kernel was bound by FP32 FMA throughput, so sharing keys removed little. Mode 2 is the reverse case: its arithmetic runs on the tensor pipe, which is mostly idle.
 
 ## 2. The multi-row kernel (`score_mma_rows`, internal mode 5)
 
@@ -118,7 +118,7 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
 
 - **Rust** (`index_score_mode` → `decode_score_mode`) returns mode 5 only when all of these hold:
   - decode (`!target_prefill`);
-  - `DS4_DECODE_INDEX_MMA=3`;
+  - `WW_DECODE_INDEX_MMA=3`;
   - not filtered;
   - `rows ≥ 2`;
   - `width ≥ 16,384`;
@@ -126,11 +126,11 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
 
   Everything else gets mode 2. The callers' row split always satisfies the position cap; the CPU test checks this.
 - **Native** (`launch_index_scores`) checks the preconditions again (`dense_keys && rows ≥ 2`) and otherwise runs mode 2's kernel.
-- **Context-parallel scans** (`DS4_CP_INDEX`) give each row its own key stream through `row_keys`, and `attention_cp_index.cuh` launches `score_mma_keys<false>` directly. `cp_score_mode` maps mode 5 to 2 before `cp_index::queue`, so the CP path stays enabled and unchanged.
+- **Context-parallel scans** (`WW_CP_INDEX`) give each row its own key stream through `row_keys`, and `attention_cp_index.cuh` launches `score_mma_keys<false>` directly. `cp_score_mode` maps mode 5 to 2 before `cp_index::queue`, so the CP path stays enabled and unchanged.
 - **Prompt paths and the TP2 peer prompt index** never see mode 5.
-- **Selection is unchanged.** Mode 5 ≥ 2, so `prompt_sampled_topk` (production sets `DS4_PREFILL_SAMPLED_TOPK=1`) takes the same sampled path as mode 2.
+- **Selection is unchanged.** Mode 5 ≥ 2, so `prompt_sampled_topk` (production sets `WW_PREFILL_SAMPLED_TOPK=1`) takes the same sampled path as mode 2.
 - **FP8 query staging** is keyed on modes 3 and 4 only (`index_mode_fp8`, `matches!(mode, 3 | 4)`). Previously it was `mode ≥ 3`.
-- **First launch per device:** it runs `cudaDeviceGetAttribute`, `cudaFuncSetAttribute(MaxDynamicSharedMemorySize)` and the occupancy queries (the same pattern as `recipe_prefill.cu`). Production does not use decode graphs. These are not stream operations, but with `DS4_DECODE_GRAPH` the first mode-5 launch on each device must happen eagerly (warm-up decode, or any uncaptured step) before a capture records it. Otherwise a rejected call invalidates that capture and the segment runs eagerly. Combining mode 3 with decode graphs would need an explicit eager warm-up of this kernel per device.
+- **First launch per device:** it runs `cudaDeviceGetAttribute`, `cudaFuncSetAttribute(MaxDynamicSharedMemorySize)` and the occupancy queries (the same pattern as `recipe_prefill.cu`). Production does not use decode graphs. These are not stream operations, but with `WW_DECODE_GRAPH` the first mode-5 launch on each device must happen eagerly (warm-up decode, or any uncaptured step) before a capture records it. Otherwise a rejected call invalidates that capture and the segment runs eagerly. Combining mode 3 with decode graphs would need an explicit eager warm-up of this kernel per device.
 
 ## 3. Expected time (estimate, not measured)
 
@@ -191,7 +191,7 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
 
 1. **Identity first.** Use one free inference GPU, with no server running. Stop on any differing bit.
    ```sh
-   DS4_TEST_DEVICE=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   WW_TEST_DEVICE=0 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
      cargo test --release --locked --features recipe-prefill,flashinfer-prefill -- \
      --ignored cuda_multirow_index_scores_match_mode2_bit_for_bit cuda_index_matches_cpu_ranking_across_causal_thresholds
    ```
@@ -199,10 +199,10 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
 2. **A/B/A at C6 404k (primary) and C1 404k.**
    - Run C6 before C1 on every boot. Each run is 2 waves after the warm-up. Then run the 25k check.
    - Arms:
-     - C: production (`DS4_DECODE_INDEX_MMA=1`);
-     - X: production with `DS4_DECODE_INDEX_MMA=3`;
+     - C: production (`WW_DECODE_INDEX_MMA=1`);
+     - X: production with `WW_DECODE_INDEX_MMA=3`;
      - C again.
-   - All arms run with `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`. The harness already forwards the variable (`override.yml`).
+   - All arms run with `WW_STEP_TIMING=1 WW_MOE_STATS=0`. The harness already forwards the variable (`override.yml`).
    - **Primary metric:** C6 `forward_ms` per step. Expected −1.6 to −2.2 ms.
    - **Also record:**
      - C1 step (expected −0.3 to −0.4 ms);
@@ -218,4 +218,4 @@ Mode 5 therefore applies only when the ids are dense (`id ∈ {slot, −1}`). In
    - C6 better beyond the A–A spread, C1 and 25k not worse;
    - identical hashes, fills ≤ 1.05×, no fault.
 
-   Production would then set `DS4_DECODE_INDEX_MMA=3` in `production.env`, the profile and the compose environment. The output class does not change.
+   Production would then set `WW_DECODE_INDEX_MMA=3` in `production.env`, the profile and the compose environment. The output class does not change.

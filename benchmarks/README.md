@@ -33,7 +33,7 @@ python3 tools/agent_followups.py --histories /tmp/ds4-histories.json
 uv run --with tokenizers==0.22.2 python tools/long_decode.py --histories /tmp/ds4-histories.json --clients 6 --output 512 --rounds 6
 ```
 
-For the cache comparison, start fresh processes with `DS4_AGENT_TEXT_CACHE=0`, then `1`, then `0` in the coding Compose profile. Keep the same disk prefix directory and power settings. Prime the seven requests before the comparison. Check that each timed prompt restored the same number of KV tokens in all three arms. The raw A/B/A records use `a`, `on` and `b` in that order. The independent count measurements are in the `changing` directory.
+For the cache comparison, start fresh processes with `WW_AGENT_TEXT_CACHE=0`, then `1`, then `0` in the coding Compose profile. Keep the same disk prefix directory and power settings. Prime the seven requests before the comparison. Check that each timed prompt restored the same number of KV tokens in all three arms. The raw A/B/A records use `a`, `on` and `b` in that order. The independent count measurements are in the `changing` directory.
 
 The Pi task includes the driver, starting tree and held-out grader. A separate set of CUDA microbenchmarks tests kernels from their corresponding historical revisions. The revision table maps workstation commit IDs in older benchmark receipts to their published Git revisions. Source trees differ only where identifying metadata or receipt fields were sanitized. [Pi coding task](pi-edit/) · [CUDA microbenchmarks](micro/) · [Revision table](source-revisions.tsv)
 

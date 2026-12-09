@@ -5,8 +5,8 @@ usage:
   prefill_pipeline_sim.py extract <out.json.gz> <timing.server.log.gz> <capture.sqlite>:<capture.server.log.gz> ...
   prefill_pipeline_sim.py simulate <templates.json.gz> [--json out.json] [--quick]
 
-`extract` turns r78 nsys light captures (`-t cuda,nvtx`, `DS4_PREFILL_TIMING=1`) into per-chunk task templates and
-stores them together with the 204 chunk times of an untraced prime (`DS4_PREFILL_TIMING=1` log, the last 204
+`extract` turns r78 nsys light captures (`-t cuda,nvtx`, `WW_PREFILL_TIMING=1`) into per-chunk task templates and
+stores them together with the 204 chunk times of an untraced prime (`WW_PREFILL_TIMING=1` log, the last 204
 `prefill-timing` lines). The output holds no secrets (no API key, no prompts): kernel busy segments per GPU, P2P copy
 segments per direction, exposed host<->device / device-local copies per GPU, all in ms relative to the chunk start.
 
@@ -28,7 +28,7 @@ link 1->0; plus each GPU's own PCIe link for exposed host copies):
   prefill_pipeline_sim.py fixture tests/prompt_order_fixture.json
 
 `policies` (no input file; the chunk-time table below is the r78 prime's per-position median) is a step-level model
-of `Model::step_batch` under the `DS4_PROMPT_ORDER` policies (rr, arrival, arrival:N, arrival:short=T[:burst=K]).
+of `Model::step_batch` under the `WW_PROMPT_ORDER` policies (rr, arrival, arrival:N, arrival:short=T[:burst=K]).
 `pick()` mirrors `prompt_order::Scheduler` line for line (the shared fixture `tests/prompt_order_fixture.json` is
 checked by both the Rust and the Python tests). Workloads: the six-client 404k prime, the r80 starvation probe
 (cold 196k at t = 0, cold 4.8k at t = 4 s), agents (one cold 404k while five agents send short turns on restored
@@ -254,7 +254,7 @@ def run(plan, lanes, policy="fifo", release="complete", gaps=None, pairs=False, 
     `forward_layers_lanes` runs decode lanes today). inorder=True (with pairs): one in-order queue per GPU and link,
     as when both lanes issue to the same legacy stream: per resource the tasks run in a fixed order, layer by layer
     (layer = 1/20 of the chunk's time up to the hand-off), lane A's layer before lane B's, and a task that is not
-    ready blocks everything queued behind it (the 2026-11-30 `DS4_PIPELINE_PREFILL` structure). units: issue units
+    ready blocks everything queued behind it (the 2026-11-30 `WW_PIPELINE_PREFILL` structure). units: issue units
     per layer (1 = whole layers; 4 / 8 = the layer split into phases issued alternately), skew: lane B's offset in
     units. Returns (span_ms, per-chunk finish times, resource busy).
     """
@@ -493,7 +493,7 @@ def simulate(path, out_json=None, quick=False):
     chunks = data["chunks"]
     span_meas = chunks[-1]["start_s"] * 1e3 + chunks[-1]["total_ms"]
     sum_meas = sum(c["total_ms"] for c in chunks)
-    print(f"measured prime (untraced, DS4_PREFILL_TIMING): {len(chunks)} chunks, chunk time {sum_meas / 1e3:.1f} s, "
+    print(f"measured prime (untraced, WW_PREFILL_TIMING): {len(chunks)} chunks, chunk time {sum_meas / 1e3:.1f} s, "
           f"span {span_meas / 1e3:.1f} s")
     results = {}
     for mode in (("loose",) if quick else ("loose", "strict")):
@@ -595,11 +595,11 @@ def simulate(path, out_json=None, quick=False):
 
 
 # ---------------------------------------------------------------------------------------------- policies
-# Step-level model of `Model::step_batch` under DS4_PROMPT_ORDER (CPU only, deterministic).
+# Step-level model of `Model::step_batch` under WW_PROMPT_ORDER (CPU only, deterministic).
 
 CHUNK = 12288
 PREFIX_BLOCK = 64
-# r78 prime (DS4_PREFILL_TIMING, untraced): median full-chunk ms by start position.
+# r78 prime (WW_PREFILL_TIMING, untraced): median full-chunk ms by start position.
 FULL_MS = {0: 938, 12288: 936, 24576: 874, 36864: 942, 49152: 900, 61440: 893, 73728: 909, 86016: 973, 98304: 930,
            110592: 944, 122880: 953, 135168: 950, 147456: 959, 159744: 970, 172032: 976, 184320: 1052, 196608: 996,
            208896: 1007, 221184: 1015, 233472: 1025, 245760: 1038, 258048: 1042, 270336: 1059, 282624: 1061,

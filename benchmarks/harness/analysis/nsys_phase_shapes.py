@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """usage: nsys_phase_shapes.py <sqlite> [kernel,kernel,...]
 
-Kernel launches of a light nsys decode capture (DS4_NVTX=1, `nsys export --type sqlite`) grouped by
+Kernel launches of a light nsys decode capture (WW_NVTX=1, `nsys export --type sqlite`) grouped by
 (device, innermost NVTX range open on the launching thread at the launch call, kernel, grid, block):
 launches per step, mean µs per launch and ms per step (steps = device-0 `gather_embed` count).
 Standard library only; opens the export read-only. Used by docs/kernel-roofline-r73-2026-12-07.md

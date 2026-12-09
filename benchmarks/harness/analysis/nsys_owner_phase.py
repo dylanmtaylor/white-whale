@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: nsys_owner_phase.py <sqlite> [--top N] [--layers]
-Per-kernel table for the owner-only attention/indexer phase of decode (capture taken with DS4_NVTX=1).
+Per-kernel table for the owner-only attention/indexer phase of decode (capture taken with WW_NVTX=1).
 
 Every kernel is attributed to the engine-thread NVTX `attn_q` range it was launched from (one range
 per layer per target pass). The owner GPU of a range is the device that runs the attention core

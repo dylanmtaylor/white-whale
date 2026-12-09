@@ -5,12 +5,12 @@ use super::*;
 
 const GROUP_ROWS: usize = 2048;
 
-/// `DS4_TP2_GROUP_ROWS`: routed rows per S8B expert group (default 2048).
+/// `WW_TP2_GROUP_ROWS`: routed rows per S8B expert group (default 2048).
 /// Larger groups mean fewer launches per layer and more scratch per GPU.
 fn group_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        std::env::var("DS4_TP2_GROUP_ROWS")
+        crate::env::var("WW_TP2_GROUP_ROWS")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &usize| (128..=65535).contains(&n))
@@ -128,10 +128,10 @@ unsafe extern "C" {
     fn cudaStreamSynchronize(stream: *mut c_void) -> i32;
 }
 
-/// `DS4_TP2_PARALLEL_STAGE` (default 1) selects the parallel shard stager.
+/// `WW_TP2_PARALLEL_STAGE` (default 1) selects the parallel shard stager.
 pub(super) fn parallel_stage() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_TP2_PARALLEL_STAGE").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_TP2_PARALLEL_STAGE").as_deref() != Ok("0"))
 }
 
 /// Fill the staging slab for one rank shard from the rayon pool, then upload
@@ -283,13 +283,13 @@ pub(super) fn eligible(
         && matches!(layer, Layer::Backbone(_))
 }
 
-/// `DS4_TP2_MIN_ROWS` (default 128): prompt chunks with fewer rows take the
+/// `WW_TP2_MIN_ROWS` (default 128): prompt chunks with fewer rows take the
 /// full-format expert path (decode slots, expert parallel) instead of the TP2
 /// rank shards, so short tails after decode do not re-stage thousands of shards.
 pub(super) fn min_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        std::env::var("DS4_TP2_MIN_ROWS")
+        crate::env::var("WW_TP2_MIN_ROWS")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &usize| (1..=65536).contains(&n))
@@ -326,7 +326,7 @@ impl Workspace {
         }
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free the prompt rank I/O (replicated
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: free the prompt rank I/O (replicated
     /// chunk input + all routed outputs, (1 + K) x rows x 5120 x 4 B) when it
     /// holds more than `floor` bytes. `free` is growth's own (`ds_moe_free`);
     /// the next prompt layer regrows it through `grow_rank_io`.
@@ -541,16 +541,16 @@ fn run_ranks(
     })
 }
 
-/// `DS4_TP2_HITS_FIRST=1`: order each prompt layer's expert groups so the
+/// `WW_TP2_HITS_FIRST=1`: order each prompt layer's expert groups so the
 /// resident shards run before the misses are staged.
 pub(super) fn hits_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_TP2_HITS_FIRST").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_TP2_HITS_FIRST").as_deref() == Ok("1"))
 }
 
 fn expert_pread() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_EXPERT_PREAD").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_EXPERT_PREAD").as_deref() == Ok("1"))
 }
 
 /// Byte ranges of one expert's nine checkpoint parts.
@@ -592,12 +592,12 @@ pub(super) fn warm_expert(weights: &Weights, parts: &[*const c_void; 9]) {
     crate::runtime::phase::add(crate::runtime::phase::STAGE_PREAD, t);
 }
 
-/// `DS4_RESIDENCY_CENSUS=1`: at layer 0 of each prompt chunk, log how much of
+/// `WW_RESIDENCY_CENSUS=1`: at layer 0 of each prompt chunk, log how much of
 /// the routed-expert checkpoint is in the host page cache, split by whether a
 /// GPU already holds the expert as a full slot or as both rank shards.
 fn residency_census(rt: &mut Runtime) -> Result<()> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("DS4_RESIDENCY_CENSUS").as_deref() == Ok("1")) {
+    if !*ON.get_or_init(|| crate::env::var("WW_RESIDENCY_CENSUS").as_deref() == Ok("1")) {
         return Ok(());
     }
     let started = std::time::Instant::now();
@@ -666,11 +666,11 @@ fn residency_census(rt: &mut Runtime) -> Result<()> {
     Ok(())
 }
 
-/// `DS4_TP2_SHARD_FROM_FULL=1`: build prompt rank shards from resident
+/// `WW_TP2_SHARD_FROM_FULL=1`: build prompt rank shards from resident
 /// full-format slots (own or peer GPU) instead of staging them from the host.
 pub(super) fn shard_from_full() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_TP2_SHARD_FROM_FULL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_TP2_SHARD_FROM_FULL").as_deref() == Ok("1"))
 }
 
 /// Full-slot pointers of one prompt layer, snapshotted before the rank threads
@@ -760,7 +760,7 @@ pub(super) fn verify_full(weights: &Weights, key: Key, slot: usize, device: i32)
     result
 }
 
-/// `DS4_SHARD_VERIFY=N`: compare the first N GPU-built shards with host-built ones.
+/// `WW_SHARD_VERIFY=N`: compare the first N GPU-built shards with host-built ones.
 pub(super) fn verify_shard(
     weights: &Weights,
     key: Key,
@@ -771,7 +771,7 @@ pub(super) fn verify_shard(
     static MISMATCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     use std::sync::atomic::Ordering::Relaxed;
     if BUDGET.load(Relaxed) == usize::MAX {
-        let n = std::env::var("DS4_SHARD_VERIFY")
+        let n = crate::env::var("WW_SHARD_VERIFY")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
@@ -800,7 +800,7 @@ pub(super) fn verify_shard(
         if mismatch != 0 {
             MISMATCHED.fetch_add(1, Relaxed);
         }
-        let checked = std::env::var("DS4_SHARD_VERIFY")
+        let checked = crate::env::var("WW_SHARD_VERIFY")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0)
@@ -818,7 +818,7 @@ pub(super) fn verify_shard(
     result
 }
 
-/// `DS4_HOST_PAGE_POLICY`: what happens to an expert's host pages once a GPU
+/// `WW_HOST_PAGE_POLICY`: what happens to an expert's host pages once a GPU
 /// holds it as a full slot and prompt shards can be cut from that slot.
 /// `keep` (default) leaves them to the kernel; `cold` marks them first to
 /// reclaim; `drop` releases them so RAM holds Engram and host-only experts.
@@ -831,7 +831,7 @@ pub(super) enum HostPagePolicy {
 
 pub(super) fn host_page_policy() -> HostPagePolicy {
     static POLICY: std::sync::OnceLock<HostPagePolicy> = std::sync::OnceLock::new();
-    *POLICY.get_or_init(|| match std::env::var("DS4_HOST_PAGE_POLICY").as_deref() {
+    *POLICY.get_or_init(|| match crate::env::var("WW_HOST_PAGE_POLICY").as_deref() {
         Ok("cold") => HostPagePolicy::Cold,
         Ok("drop") => HostPagePolicy::Drop,
         _ => HostPagePolicy::Keep,
@@ -858,11 +858,11 @@ pub(super) fn drop_host_pages(weights: &Weights, parts: &[*const c_void; 9]) {
     }
 }
 
-/// `DS4_TP2_ASYNC_PEER=1`: event-ordered direct-peer broadcast and collect
+/// `WW_TP2_ASYNC_PEER=1`: event-ordered direct-peer broadcast and collect
 /// (pushes from the source stream) instead of host-synchronized copies.
 fn async_peer() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_TP2_ASYNC_PEER").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_TP2_ASYNC_PEER").as_deref() == Ok("1"))
 }
 
 pub(super) fn dispatch(
@@ -1114,14 +1114,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
     fn startup_preload_reuses_exact_shards_without_routed_accesses() -> Result<()> {
         unsafe extern "C" {
             fn cudaGetDevice(device: *mut i32) -> i32;
             fn cudaMemcpy(dst: *mut c_void, src: *const c_void, size: usize, kind: i32) -> i32;
         }
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         for device in [0, 1] {
@@ -1267,14 +1267,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn failed_rank_allocation_leaves_next_cuda_launch_clean() -> Result<()> {
         unsafe extern "C" {
             fn cudaMemGetInfo(free: *mut usize, total: *mut usize) -> i32;
             fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
             fn cudaStreamSynchronize(stream: *mut c_void) -> i32;
         }
-        let device = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut cache = DeviceCache::new(device)?;
         cache.grow_rank_io(8)?;
         let (mut free, mut total) = (0, 0);
@@ -1386,14 +1386,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
     fn tp2_prefill_matches_rank_reference() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         // The second batch needs multiple 2 MiB tiles even for FP16 input.
@@ -1434,7 +1434,7 @@ mod tests {
                 .rank_workspace
                 .peer_available;
             ensure!(available.is_some(), "requested peer DMA was not probed");
-            if std::env::var_os("DS4_TEST_REQUIRE_PEER_DMA").is_some_and(|v| v == "1") {
+            if crate::env::var_os("WW_TEST_REQUIRE_PEER_DMA").is_some_and(|v| v == "1") {
                 ensure!(
                     available == Some(true),
                     "test requires a bidirectional peer-DMA pair"

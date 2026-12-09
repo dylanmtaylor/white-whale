@@ -1,5 +1,5 @@
 #!/bin/bash
-# clear_mode3_hang.sh [--dry-run]: hang-clearance plan for R3-4 (DS4_DECODE_INDEX_MMA=3, multi-row indexer scorer).
+# clear_mode3_hang.sh [--dry-run]: hang-clearance plan for R3-4 (WW_DECODE_INDEX_MMA=3, multi-row indexer scorer).
 # FOR THE GPU OWNER. Takes both inference GPUs for ~1.5 h and stops production (restored at the end).
 #
 # Why: in r3-kernels-20261206 the first light-nsys gate boot with mode 3 (GX3) stopped decoding right after its C1
@@ -10,9 +10,9 @@
 #      (does a capture stop ever stall, and only with mode 3?)
 #   2. abx with mode 3 and GPU core dumps on: HX3a HX3b (ABX=3 adds HX3c). These boots also arm a user-triggered GPU
 #      core (USER_CORE=1, default) so a hang on them yields a cuda-gdb view of what the GPUs were running.
-# Workloads and image are exactly r3-kernels' (run2.sh/run3.sh "GX3:gate,$CB,DS4_DECODE_INDEX_MMA=3,$K" and run.sh/runB.sh
-# "X3:abx,$CB,DS4_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
-# /tmp/ds4-multirow-scorer, DS4_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
+# Workloads and image are exactly r3-kernels' (run2.sh/run3.sh "GX3:gate,$CB,WW_DECODE_INDEX_MMA=3,$K" and run.sh/runB.sh
+# "X3:abx,$CB,WW_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
+# /tmp/ds4-multirow-scorer, WW_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
 # WAVES=2 as in arm.sh, and the sidecar takes 2 stack samples. The session stops at the first fault or hang
 # (session.sh) and restores production (model-cli switch dsv41-flash-rust) either way; an interrupt also restores.
 #
@@ -27,6 +27,8 @@
 #   env -u SHELLOPTS bash benchmarks/harness/clear_mode3_hang.sh --dry-run  # CPU only: build the dir in /tmp, print the plan
 set -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../tools/ww_env.sh
+source "$HERE/../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 MAIN=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine          # arm.sh hard-codes this REPO (histories, tools)
 SRC=$MAIN/benchmarks/results/agents/r3-kernels-20261206
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
@@ -47,20 +49,22 @@ docker image inspect "$IMG" >/dev/null 2>&1 || die "missing image $IMG"
 tmp=$(mktemp -d); c=$(docker create "$IMG") && docker cp "$c:/usr/local/bin/ds4-flash-rs" "$tmp/b" >/dev/null; docker rm "$c" >/dev/null 2>&1
 syms=$(readelf -S -W "$tmp/b" 2>/dev/null | grep -cE '\.symtab|\.debug_info|\.debug_line'); rm -rf "$tmp"
 [ "$syms" = 3 ] || die "$IMG binary lacks .symtab/.debug_info/.debug_line (found $syms of 3): stacks would be unsymbolised"
-docker image inspect "${DS4_GDB_IMAGE:-ds4-gdb:local}" >/dev/null 2>&1 || \
-    docker build -q -t "${DS4_GDB_IMAGE:-ds4-gdb:local}" -f "$HERE/hang/gdb-sidecar.Dockerfile" "$HERE/hang" >/dev/null || die "cannot build the gdb sidecar image"
+docker image inspect "${WW_GDB_IMAGE:-ds4-gdb:local}" >/dev/null 2>&1 || \
+    docker build -q -t "${WW_GDB_IMAGE:-ds4-gdb:local}" -f "$HERE/hang/gdb-sidecar.Dockerfile" "$HERE/hang" >/dev/null || die "cannot build the gdb sidecar image"
 
-# --- results dir: r3-kernels scripts with only the results path rewritten ---
+# --- results dir: r3-kernels scripts with the results path rewritten and their flag names converted to WW_*
+# (tools/env_rename.py; the historical copies speak the legacy prefix) ---
 mkdir -p "$O"; [ -e "$O/SESSION-DONE" ] && [ $DRY = 0 ] && die "$O already holds a finished session; set NAME="
-rewrite() { sed "s#\\\$REPO/benchmarks/results/agents/r3-kernels-20261206#$O#g; s#$SRC#$O#g" "$1"; }
+ww() { python3 -I "$HERE/../../tools/env_rename.py" "$@"; }
+rewrite() { sed "s#\\\$REPO/benchmarks/results/agents/r3-kernels-20261206#$O#g; s#$SRC#$O#g" "$1" | ww -; }
 for f in arm.sh session.sh; do rewrite "$SRC/$f" > "$O/$f"; grep -q r3-kernels-20261206 "$O/$f" && die "path rewrite missed in $f"; done
-cp "$SRC/check.py" "$SRC/summarize.py" "$SRC/nsys-light.yml" "$O/"
+for f in check.py summarize.py nsys-light.yml; do ww "$SRC/$f" > "$O/$f"; done
 cat > "$O/watchdog.sh" <<WD
 #!/bin/bash
 # arm.sh calls \$O/watchdog.sh <out-dir> <label>; this run uses the fixed, symbolising watchdog.
 exec env -u SHELLOPTS bash $HERE/hang/hang_watchdog.sh "\$@"
 WD
-{ cat "$SRC/core-compose.yml"
+{ ww "$SRC/core-compose.yml"
   [ "$USER_CORE" = 1 ] && cat <<'UC'
       # user-triggered GPU core for hangs (hang_watchdog.sh writes to the pipe; prefix-scratch is /prefix)
       CUDA_ENABLE_USER_TRIGGERED_COREDUMP: "1"
@@ -71,8 +75,8 @@ cp "$0" "$O/clear_mode3_hang.sh.used"
 for f in arm.sh session.sh watchdog.sh; do env -u SHELLOPTS bash -n "$O/$f" || die "syntax error in $O/$f"; done
 
 # --- schedule ---
-CB="WT=$WT,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
-G3="gate,$CB,DS4_DECODE_INDEX_MMA=3,$K"; G1="gate,$CB,DS4_DECODE_INDEX_MMA=1,$K"; X3="abx,$CB,DS4_DECODE_INDEX_MMA=3,$K"
+CB="WT=$WT,WW_IMAGE=$IMG,WW_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
+G3="gate,$CB,WW_DECODE_INDEX_MMA=3,$K"; G1="gate,$CB,WW_DECODE_INDEX_MMA=1,$K"; X3="abx,$CB,WW_DECODE_INDEX_MMA=3,$K"
 if [ -n "${ARMS:-}" ]; then read -r -a arms <<< "$ARMS"
 else
     arms=("H3a:$G3" "H1a:$G1" "H3b:$G3" "H1b:$G1" "H3c:$G3" "HX3a:$X3" "HX3b:$X3")
@@ -85,7 +89,7 @@ if [ $DRY = 1 ]; then
     diff "$SRC/core-compose.yml" "$O/core-compose.yml"
     exit 0
 fi
-trap '[ -e "$O/SESSION-DONE" ] || { echo "$(date -Is) interrupted: restoring production" >> "$O/runner.log"; (export DS4_BENCH_OUT=$O; source $MAIN/benchmarks/harness/lib.sh; restore_production); }' EXIT
+trap '[ -e "$O/SESSION-DONE" ] || { echo "$(date -Is) interrupted: restoring production" >> "$O/runner.log"; (export WW_BENCH_OUT=$O; source $MAIN/benchmarks/harness/lib.sh; restore_production); }' EXIT
 rm -f "$O/RUN-DONE"
 echo "$(date -Is) clear_mode3_hang start xid=$(journalctl -k -b | grep -ci xid) user_core=$USER_CORE arms=${arms[*]}" >> "$O/runner.log"
 env -u SHELLOPTS bash "$O/session.sh" "${arms[@]}"

@@ -32,21 +32,21 @@ pub(crate) fn reset_target_batch_stats() {
     PEAK_BATCH.store(0, Ordering::Relaxed);
 }
 
-/// `DS4_DECODE_PIPELINE=1`: decode batches of two or more sessions run as two
+/// `WW_DECODE_PIPELINE=1`: decode batches of two or more sessions run as two
 /// interleaved micro-batches so one lane's router read-back overlaps the
 /// other lane's kernels.
-/// `DS4_PIPELINE_PREFILL=1`: a prompt step carries two consecutive chunks
+/// `WW_PIPELINE_PREFILL=1`: a prompt step carries two consecutive chunks
 /// that run interleaved per layer (both attentions, then both MoEs), so the
 /// peer GPU's expert work of one chunk overlaps the owner's attention of the
 /// other and the host's router waits overlap queued kernels.
 pub(crate) fn pipeline_prefill() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_PIPELINE_PREFILL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_PIPELINE_PREFILL").as_deref() == Ok("1"))
 }
 
 fn decode_pipeline() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_PIPELINE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_PIPELINE").as_deref() == Ok("1"))
 }
 
 pub(super) fn history<'a>(item: &ForwardItem<'a>) -> Result<&'a [u32]> {
@@ -736,14 +736,14 @@ impl Model {
         let t = crate::runtime::phase::start();
         let mut h = residual::embed(&mut self.rt, ids)?;
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
-        // `DS4_HC_SIDE_STREAM=1` (decode) / `DS4_PROMPT_PEER_WORK=1` (prompt
+        // `WW_HC_SIDE_STREAM=1` (decode) / `WW_PROMPT_PEER_WORK=1` (prompt
         // chunks): a fused boundary's side-stream tail reads h and writes
         // mix; join it on every exit before they drop (declared after them,
         // so dropped first). Every other reader of mix / writer of h below
         // joins first (residual entry points, Engram apply, layer-20 move;
         // the bounded-replay slice of h and mix follows a `prepare`).
         let _hc_join = residual::HcJoinGuard;
-        // `DS4_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
+        // `WW_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
         // fixed decode-graph arena so the per-layer segments can replay (see
         // `decode_graph`). `=2` also needs every session on the grouped
         // tensor-core attention path.
@@ -909,7 +909,7 @@ impl Model {
             }
             let t = crate::runtime::phase::start();
             let mut fused_ffn = None;
-            // `DS4_HOP_FUSION_STAGING=direct` (§10.13): the FFN-input kernel
+            // `WW_HOP_FUSION_STAGING=direct` (§10.13): the FFN-input kernel
             // (the last writer of `x`) also stores it into the peer's staging
             // landing; `moe::forward` of this layer takes the record.
             let mut ffn_remote = false;
@@ -991,7 +991,7 @@ impl Model {
             let finish = defer.then(|| moe::DeferredFinishGuard::arm(self.rt.device));
             self.rt.moe_y_b16 = fuse_next
                 && residual::h_bf16(&self.rt)
-                && std::env::var("DS4_Y_BF16").as_deref() == Ok("1");
+                && crate::env::var("WW_Y_BF16").as_deref() == Ok("1");
             let result = {
                 let _r = crate::runtime::phase::range(c"moe");
                 self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Moe, |rt| {
@@ -1004,7 +1004,7 @@ impl Model {
             self.rt.moe_y_b16 = false;
             y = result?;
             crate::runtime::phase::add(crate::runtime::phase::MOE, t);
-            if std::env::var_os("DS4_ACT_TRACE").is_some() || std::env::var_os("DS4_DEBUG_SYNC").is_some() {
+            if crate::env::var_os("WW_ACT_TRACE").is_some() || crate::env::var_os("WW_DEBUG_SYNC").is_some() {
                 moe::flush_deferred_finish(&self.rt)?;
             }
             self.rt
@@ -1153,15 +1153,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn cuda_mixed_requests_finish_around_an_invalid_kv_session() -> Result<()> {
         use std::path::PathBuf;
         use tokenizers::Tokenizer;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask both inference GPUs"
         );
-        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut model = Model::open(&pack, &tok, [0, 1], 128, 16)?;
@@ -1208,7 +1208,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_PREFILL_COPY_HIDE` model identity (A/B/A on one model): the same
+    /// `WW_PREFILL_COPY_HIDE` model identity (A/B/A on one model): the same
     /// 3 x 12288 + 77-token prompt with the flag forced off, on, off must give
     /// the same greedy tokens and the same KV snapshot at every prefix
     /// checkpoint (target and DSpark state), and the on arm must actually have
@@ -1216,25 +1216,25 @@ mod tests {
     /// prefix cache and must start at position 0 (no restore). Run with the
     /// production flag set (head-parallel prompt attention, early staging,
     /// stream tracking), no disk prefix directory (GPU agent):
-    /// set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
-    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+    /// set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_prefill_copy_hide_matches -- --ignored --nocapture
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn cuda_prefill_copy_hide_matches() -> Result<()> {
         use crate::prefix::PrefixCache;
         use std::path::PathBuf;
         use tokenizers::Tokenizer;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask both inference GPUs"
         );
         ensure!(
-            std::env::var_os("DS4_PREFIX_DIR").is_none(),
-            "unset DS4_PREFIX_DIR: a disk prefix would let the later arms restore"
+            crate::env::var_os("WW_PREFIX_DIR").is_none(),
+            "unset WW_PREFIX_DIR: a disk prefix would let the later arms restore"
         );
-        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let chunk = 12288;
@@ -1279,7 +1279,7 @@ mod tests {
         let (a, b, c) = (a?, b?, c?);
         ensure!(a.0 == c.0 && a.1 == c.1, "the two off arms differ: the harness is not deterministic");
         ensure!(!a.1.is_empty(), "no prefix checkpoint was compared");
-        ensure!(a.0 == b.0, "tokens differ with DS4_PREFILL_COPY_HIDE=1: {:?} vs {:?}", a.0, b.0);
+        ensure!(a.0 == b.0, "tokens differ with WW_PREFILL_COPY_HIDE=1: {:?} vs {:?}", a.0, b.0);
         for ((pa, ta, da), (pb, tb, db)) in a.1.iter().zip(&b.1) {
             ensure!(pa == pb && ta == tb, "KV snapshot differs at {pa}");
             ensure!(da == db, "DSpark snapshot differs at {pa}");
@@ -1312,26 +1312,26 @@ mod tests {
     /// must publish exactly what the synchronous store wrote) must be
     /// identical, the two off arms must agree, and each on arm must have taken
     /// its path (counters). Run (GPU agent):
-    /// set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
-    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+    /// set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_prompt_rebalance_matches -- --ignored --nocapture
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn cuda_prompt_rebalance_matches() -> Result<()> {
         use crate::prefix::PrefixCache;
         use crate::prompt_rebalance::{force, raw_stats, Flag, Stats};
         use std::path::PathBuf;
         use tokenizers::Tokenizer;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask both inference GPUs"
         );
         ensure!(
-            std::env::var_os("DS4_PREFIX_DIR").is_none(),
-            "unset DS4_PREFIX_DIR: a disk prefix would let the later arms restore"
+            crate::env::var_os("WW_PREFIX_DIR").is_none(),
+            "unset WW_PREFIX_DIR: a disk prefix would let the later arms restore"
         );
-        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let chunk = 12288;

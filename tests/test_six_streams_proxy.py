@@ -109,7 +109,7 @@ class ProxyRouteTests(unittest.TestCase):
                 self.run_round(True, field)
 
     def test_arrival_order_waives_only_joint_decode(self):
-        # DS4_PROMPT_ORDER=arrival staggers the streams: no six-session pass.
+        # WW_PROMPT_ORDER=arrival staggers the streams: no six-session pass.
         status, result = self.run_round(False, "no_batch", prompt_order="arrival:4")
         self.assertEqual(status, 0)
         self.assertEqual(result["prompt_order"], "arrival:4")

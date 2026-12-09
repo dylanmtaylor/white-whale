@@ -27,7 +27,7 @@ const HEADS: usize = 64;
 const DIM: usize = 512;
 const ROPE: usize = 64;
 const WINDOW: usize = 128;
-/// Bytes of one BF16 window row (`DS4_PREFIX_STORE_ASYNC` image parts).
+/// Bytes of one BF16 window row (`WW_PREFIX_STORE_ASYNC` image parts).
 pub(crate) const WINDOW_ROW_BYTES: usize = DIM * 2;
 const INDEX_HEADS: usize = 32;
 const INDEX_DIM: usize = 128;
@@ -37,13 +37,13 @@ const BLOCK: usize = 8;
 const TOP_BLOCKS: usize = 2048;
 /// Positions (rows x width) one index scoring call may cover.
 const INDEX_CALL_POSITIONS: usize = 2_097_152;
-/// Internal score mode of the multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`):
+/// Internal score mode of the multi-row decode scorer (`WW_DECODE_INDEX_MMA=3`):
 /// mode 2's bits, with one key load shared by all rows of a dense scan.
 const INDEX_MODE_MULTIROW: i32 = 5;
-/// Mode 5 with the quad-relay epilogue (`DS4_INDEX_SCORE_EPILOGUE=2`): the
+/// Mode 5 with the quad-relay epilogue (`WW_INDEX_SCORE_EPILOGUE=2`): the
 /// same score bits with 6 instead of 64 shuffles per key tile and row.
 const INDEX_MODE_MULTIROW_RELAY: i32 = 6;
-/// The relay without mode 6's B column permutation (`DS4_INDEX_SCORE_EPILOGUE=3`,
+/// The relay without mode 6's B column permutation (`WW_INDEX_SCORE_EPILOGUE=3`,
 /// 30 shuffles): the fallback if mode 6's column assumption fails on a GPU.
 const INDEX_MODE_MULTIROW_INPLACE: i32 = 7;
 /// Shorter scans keep mode 2: they are cheap and fill the GPU with one block
@@ -135,7 +135,7 @@ unsafe extern "C" {
         store: *mut c_void,
         mirrored: i32,
     ) -> i32;
-    /// `DS4_PREFILL_COPY_HIDE=1`: `ds4_attn_flash_peer_rot` with the mirror
+    /// `WW_PREFILL_COPY_HIDE=1`: `ds4_attn_flash_peer_rot` with the mirror
     /// copies on the owner's copy stream; `copy_picks` 0 skips the picks copy
     /// (`crate::copy_hide::PeerPicks`). Join with `ds4_attn_flash_peer_join`.
     #[cfg(feature = "flashinfer-prefill")]
@@ -329,7 +329,7 @@ unsafe extern "C" {
         inverse: i32,
         batch: i32,
     ) -> i32;
-    // `DS4_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md).
+    // `WW_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md).
     fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
     fn ds4_attn_normalize_to_v2(
         device: i32,
@@ -690,7 +690,7 @@ impl PackedRows {
 
 #[derive(Default)]
 struct Rows {
-    /// `DS4_DECODE_TP`: copy of the written bytes on the peer GPU and how
+    /// `WW_DECODE_TP`: copy of the written bytes on the peer GPU and how
     /// many of them are current.
     tp_mirror: Option<(GpuBuffer, usize)>,
     peer_epoch: u64,
@@ -700,7 +700,7 @@ struct Rows {
     writer: Option<i32>,
     packed: PackedRows,
     devices: HashMap<i32, (GpuBuffer, usize)>,
-    /// `DS4_CP_INDEX=1` (index keys only): the peer GPU's persistent compact
+    /// `WW_CP_INDEX=1` (index keys only): the peer GPU's persistent compact
     /// copy of the blocks it scores, and its allocation back-off.
     cp: cp_index::CpRows,
 }
@@ -757,7 +757,7 @@ impl Rows {
     }
 
     /// The `append_snapshot` bytes as an image part: the writer device's
-    /// range, or the host-resident rows (`DS4_PREFIX_STORE_ASYNC`).
+    /// range, or the host-resident rows (`WW_PREFIX_STORE_ASYNC`).
     fn snapshot_part(&self) -> crate::prefix_store::CopyPart {
         match self.writer {
             Some(dev) => {
@@ -891,7 +891,7 @@ struct Source {
     keys: Rows,
     pending_kv: Vec<f32>,
     pending_gate: Vec<f32>,
-    /// `DS4_DECODE_DEVICE_PAIRS`: the unpaired compressor row kept on the
+    /// `WW_DECODE_DEVICE_PAIRS`: the unpaired compressor row kept on the
     /// device (a row of a retained projection) instead of `pending_*`.
     pending_dev: Option<PendingRow>,
 }
@@ -953,7 +953,7 @@ impl Source {
 
 fn decode_device_pairs() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_DECODE_DEVICE_PAIRS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_DECODE_DEVICE_PAIRS").is_some_and(|v| v == "1"))
 }
 
 /// Layer 20 produces the last shared compressed KV source. Subsequent layers
@@ -975,7 +975,7 @@ struct Window {
     ring: Option<GpuBuffer>,
     next_pos: usize,
     /// Bumped on every write to `ring`; `tp_ring` holds the peer copy and
-    /// the epoch it matches (`DS4_DECODE_TP`).
+    /// the epoch it matches (`WW_DECODE_TP`).
     epoch: u64,
     tp_ring: Option<(GpuBuffer, u64)>,
 }
@@ -1120,13 +1120,13 @@ pub struct AttentionState {
     width: usize,
     freqs: HashMap<(i32, bool), (usize, usize, GpuBuffer)>,
     blocks: Vec<Vec<usize>>,
-    /// `DS4_PEER_PAGES=1`: per compressed source, the peer's copy of its flash
+    /// `WW_PEER_PAGES=1`: per compressed source, the peer's copy of its flash
     /// pages and how many rows it holds; lives for one prompt's prefill.
     peer_pages: HashMap<usize, PeerPages>,
 }
 
 /// A peer page store and the rows it holds; its bytes count against the
-/// global `DS4_PEER_PAGES_MIB` budget (concurrent prompts each hold their own).
+/// global `WW_PEER_PAGES_MIB` budget (concurrent prompts each hold their own).
 struct PeerPages {
     dev: Dev,
     rows: usize,
@@ -1136,7 +1136,7 @@ static PEER_PAGES_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 fn peer_pages_budget() -> usize {
     static B: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *B.get_or_init(|| {
-        std::env::var("DS4_PEER_PAGES_MIB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096usize) << 20
+        crate::env::var("WW_PEER_PAGES_MIB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096usize) << 20
     })
 }
 impl Drop for PeerPages {
@@ -1562,7 +1562,7 @@ fn pool_pairs(
 pub(crate) fn prefill_gpu_pool_pairs() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED
-        .get_or_init(|| std::env::var_os("DS4_PREFILL_GPU_POOL_PAIRS").is_some_and(|v| v == "1"))
+        .get_or_init(|| crate::env::var_os("WW_PREFILL_GPU_POOL_PAIRS").is_some_and(|v| v == "1"))
 }
 
 fn pair_span(src: &Source, pos: usize, batch: usize) -> Result<(usize, bool)> {
@@ -1639,9 +1639,9 @@ fn append_source(
         "discontinuous compressed cache at {pos}"
     );
     // Device-pair decode keeps both projections as pending rows across steps:
-    // they stay off the per-step arena (`DS4_DECODE_ARENA=2`).
+    // they stay off the per-step arena (`WW_DECODE_ARENA=2`).
     let pair_decode = ratio == 2 && resident && rt.gpu_pair_pool && decode_device_pairs() && !rt.target_prefill;
-    // `DS4_DENSE_GROUPED=1` (decode): when `wgate` follows (ratio != 1), it
+    // `WW_DENSE_GROUPED=1` (decode): when `wgate` follows (ratio != 1), it
     // and `wkv` read the same `x` and run in one grouped launch, with the same
     // allocation lifetime as below.
     let mut grouped_gates = None;
@@ -1757,7 +1757,7 @@ fn append_source(
     Ok(())
 }
 
-/// Decode-side pair pooling on the device (`DS4_DECODE_DEVICE_PAIRS=1`): no
+/// Decode-side pair pooling on the device (`WW_DECODE_DEVICE_PAIRS=1`): no
 /// host copies of the projections. The unpaired row stays a row of the
 /// retained projection; a verification keeps the block's projections so a
 /// rollback can point the pending row at the right one.
@@ -1834,7 +1834,7 @@ fn device_pairs_decode(
 
 fn gpu_compress() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_GPU_COMPRESS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_GPU_COMPRESS").is_some_and(|v| v == "1"))
 }
 
 fn append_resident(
@@ -1941,7 +1941,7 @@ fn source(layer: usize) -> Option<(usize, usize)> {
 pub(crate) struct Workspace(HashMap<i32, GpuBuffer>);
 impl Workspace {
     /// Device bytes of this workspace's buffer on `device` (the
-    /// `DS4_PROMPT_LANES` accounting; both lanes own one workspace each).
+    /// `WW_PROMPT_LANES` accounting; both lanes own one workspace each).
     pub(crate) fn device_bytes(&self, device: i32) -> usize {
         self.0
             .get(&device)
@@ -1975,7 +1975,7 @@ fn select(
     sel: Option<&mut index_batch::Batch>,
     pre: Option<PreIndex>,
 ) -> Result<()> {
-    // `DS4_PREFILL_COPY_HIDE`: every picks writer goes through here.
+    // `WW_PREFILL_COPY_HIDE`: every picks writer goes through here.
     crate::copy_hide::picks_written();
     let max_len = (pos + n) / ratio;
     state.selected.clear();
@@ -2087,7 +2087,7 @@ fn select(
     } else {
         0
     };
-    // `DS4_CP_INDEX=1`: long decode scans split by key block across both GPUs
+    // `WW_CP_INDEX=1`: long decode scans split by key block across both GPUs
     // (exact). Grouped decode queues the session into the layer's batch (one
     // exchange per layer); otherwise it runs at once. Unavailable splits fall
     // back to the owner-only scan below.
@@ -2131,7 +2131,7 @@ fn select(
             .device_blocks
             .as_mut()
             .map_or(ptr::null_mut(), |v| v.data::<i32>());
-        // `DS4_INDEX_SELECT_BATCH=1`: grouped decode queues the session's
+        // `WW_INDEX_SELECT_BATCH=1`: grouped decode queues the session's
         // tiles; the layer's sessions are selected together after the span
         // loop, before the grouped attention launch reads the picks.
         if let Some(batch) = sel.filter(|_| peer_id == 0 && !rt.target_prefill) {
@@ -2245,17 +2245,17 @@ fn select(
 
 pub(crate) fn prefill_index_mma() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_PREFILL_INDEX_MMA").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_PREFILL_INDEX_MMA").is_some_and(|v| v == "1"))
 }
 
-/// `DS4_DECODE_INDEX_MMA`: 1 = tensor-core scorer (mode 2), 3 = mode 2 plus the
+/// `WW_DECODE_INDEX_MMA`: 1 = tensor-core scorer (mode 2), 3 = mode 2 plus the
 /// multi-row scorer on dense multi-row scans; anything else is off.
 fn decode_index_mma_level() -> u8 {
     static LEVEL: OnceLock<u8> = OnceLock::new();
     if let Some(v) = crate::runtime_flags::DECODE_INDEX_MMA.get() {
         return v as u8;
     }
-    *LEVEL.get_or_init(|| parse_decode_index_mma(std::env::var_os("DS4_DECODE_INDEX_MMA").as_deref()))
+    *LEVEL.get_or_init(|| parse_decode_index_mma(crate::env::var_os("WW_DECODE_INDEX_MMA").as_deref()))
 }
 
 pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {
@@ -2270,7 +2270,7 @@ pub(crate) fn decode_index_mma() -> bool {
     decode_index_mma_level() != 0
 }
 
-/// `DS4_INDEX_SCORE_EPILOGUE`: 2 = the multi-row scorer (mode 5) runs the
+/// `WW_INDEX_SCORE_EPILOGUE`: 2 = the multi-row scorer (mode 5) runs the
 /// quad-relay epilogue (mode 6, same bits), 3 = the relay without the column
 /// permutation (mode 7, same bits); anything else keeps mode 5's.
 fn index_score_epilogue() -> u8 {
@@ -2278,7 +2278,7 @@ fn index_score_epilogue() -> u8 {
     if let Some(v) = crate::runtime_flags::INDEX_SCORE_EPILOGUE.get() {
         return v as u8;
     }
-    *VALUE.get_or_init(|| parse_index_score_epilogue(std::env::var_os("DS4_INDEX_SCORE_EPILOGUE").as_deref()))
+    *VALUE.get_or_init(|| parse_index_score_epilogue(crate::env::var_os("WW_INDEX_SCORE_EPILOGUE").as_deref()))
 }
 
 pub(crate) fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {
@@ -2322,12 +2322,12 @@ fn cp_score_mode(mode: i32) -> i32 {
 
 pub(crate) fn prefill_index_fp8() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_PREFILL_INDEX_FP8").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_PREFILL_INDEX_FP8").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn prefill_batched_mqa() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_PREFILL_BATCHED_MQA").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_PREFILL_BATCHED_MQA").is_some_and(|v| v == "1"))
 }
 
 fn batched_mqa_tile(width: usize, rows: usize, filtered: bool) -> bool {
@@ -2349,20 +2349,20 @@ fn index_score_mode(target_prefill: bool, width: usize, rows: usize, filtered: b
     } else if target_prefill && prefill_index_mma() {
         2
     } else if !target_prefill && decode_index_mma() {
-        // `DS4_DECODE_INDEX_MMA=1`: decode scores keys with the same tensor-core
+        // `WW_DECODE_INDEX_MMA=1`: decode scores keys with the same tensor-core
         // scorer as prompts (the scalar FP32 scorer grows with context length).
         // `=3` shares each key tile between a session's rows (same bits).
         with_score_epilogue(decode_score_mode(decode_index_mma_level(), width, rows, filtered), index_score_epilogue())
     } else {
         i32::from(
-            *PACKED.get_or_init(|| std::env::var_os("DS4_PACKED_INDEX").is_none_or(|v| v != "0")),
+            *PACKED.get_or_init(|| crate::env::var_os("WW_PACKED_INDEX").is_none_or(|v| v != "0")),
         )
     }
 }
 
 fn gpu_index() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_GPU_INDEX").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_GPU_INDEX").is_some_and(|v| v == "1"))
 }
 
 /// One `ds4_attn_index_select` call of `device_select`: rows [t, t + rows)
@@ -2378,7 +2378,7 @@ pub(super) struct IndexTile {
 
 /// The scan tiles of one span's selection. Each tile scores at most
 /// `INDEX_CALL_POSITIONS` positions, except prompt v2 tiles
-/// (`DS4_PROMPT_INDEX_V2`), which fill their workspace budget instead.
+/// (`WW_PROMPT_INDEX_V2`), which fill their workspace budget instead.
 fn index_tiles(target_prefill: bool, layer: usize, pos: usize, n: usize, ratio: usize, max_len: usize) -> Vec<IndexTile> {
     plan_index_tiles(
         layer,
@@ -2551,12 +2551,12 @@ fn device_select(
 
 pub(crate) fn flash_prefill() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("DS4_FLASHINFER_PREFILL").is_some_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| crate::env::var_os("WW_FLASHINFER_PREFILL").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn fast_attention() -> bool {
     static FAST: OnceLock<bool> = OnceLock::new();
-    *FAST.get_or_init(|| std::env::var_os("DS4_FAST_ATTN").is_some_and(|v| v == "1"))
+    *FAST.get_or_init(|| crate::env::var_os("WW_FAST_ATTN").is_some_and(|v| v == "1"))
 }
 
 /// Each span owns its causal state. The projections operate on concatenated
@@ -2665,7 +2665,7 @@ pub(crate) fn write_last_source(
 }
 
 /// A small read-only kernel input of the grouped decode attention: today's
-/// legacy-stream upload into a fresh buffer, or (`DS4_UPLOAD_STREAM=attn`) a
+/// legacy-stream upload into a fresh buffer, or (`WW_UPLOAD_STREAM=attn`) a
 /// ring slot written on the copy stream that the legacy stream has already
 /// been made to wait for. Either way the same bytes; hold it until every
 /// consumer is enqueued (the slot's drop marks it reusable after them).
@@ -2732,7 +2732,7 @@ pub fn forward_dev(
     }
     Ok(out)
 }
-/// `DS4_DENSE_GROUPED=1`: one span's index projections, computed for all
+/// `WW_DENSE_GROUPED=1`: one span's index projections, computed for all
 /// spans of a decode layer at once (`grouped_index_projections`); `None`
 /// fields run in `select` as before.
 #[derive(Default)]
@@ -2802,7 +2802,7 @@ pub(crate) struct Launch {
 }
 #[cfg(test)]
 /// In issue order for a compressed, indexed decode layer under the
-/// production flags (`DS4_TP_DENSE=1`, grouped attention, GPU compression).
+/// production flags (`WW_TP_DENSE=1`, grouped attention, GPU compression).
 pub(crate) const DECODE_LAUNCHES: [Launch; 14] = {
     use LaunchKind::*;
     use Scope::*;
@@ -2857,7 +2857,7 @@ pub(crate) fn dense_groups(launches: &[Launch]) -> Vec<Vec<&'static str>> {
     groups
 }
 #[cfg(test)]
-/// The groups `DS4_DENSE_GROUPED=1` launches (each must lie inside one of
+/// The groups `WW_DENSE_GROUPED=1` launches (each must lie inside one of
 /// `dense_groups(&DECODE_LAUNCHES)`), with the scope of one launch: per layer,
 /// across the layer's spans, or within one span.
 pub(crate) const IMPLEMENTED_GROUPS: [(&[&str], &str); 4] = [
@@ -2867,7 +2867,7 @@ pub(crate) const IMPLEMENTED_GROUPS: [(&[&str], &str); 4] = [
     (&["compressor.wkv", "compressor.wgate"], "per span"),
 ];
 
-/// `DS4_DENSE_GROUPED=1` (decode): `wq_a` and `wkv` on `x` in one grouped
+/// `WW_DENSE_GROUPED=1` (decode): `wq_a` and `wkv` on `x` in one grouped
 /// launch. `None`: the caller runs `wq_a` (and later `wkv`) as before.
 fn grouped_wq_a_wkv(rt: &mut Runtime, prefix: &str, x: &Dev, batch: usize, has_kv: bool) -> Result<Option<(Dev, Dev)>> {
     if !rt.dense_grouped_on() || rt.target_prefill || !has_kv {
@@ -2887,7 +2887,7 @@ fn grouped_wq_a_wkv(rt: &mut Runtime, prefix: &str, x: &Dev, batch: usize, has_k
     Ok(Some((qr, kv)))
 }
 
-/// `DS4_DENSE_GROUPED=1` (decode, two or more spans): every span's index
+/// `WW_DENSE_GROUPED=1` (decode, two or more spans): every span's index
 /// query (`indexer.wq_b` on its rows of the normalized `qr`) in one grouped
 /// launch and every span's index weights (`indexer.weights_proj` on its rows
 /// of `x`) in another, for the spans whose `select` will project (the same
@@ -2957,7 +2957,7 @@ pub(crate) fn forward_group(
     );
     let prefix = format!("layers.{layer}.attn");
     let _q_range = crate::runtime::phase::range(c"attn_q");
-    // `DS4_DENSE_GROUPED=1` (decode): `wkv` reads the same `x` as `wq_a` and
+    // `WW_DENSE_GROUPED=1` (decode): `wkv` reads the same `x` as `wq_a` and
     // nothing before its old launch point writes `x`, so both run in one
     // grouped launch here. The raw window keys are normalized where `wkv`
     // used to run (`grouped_kv` takes its place below and in the TP path).
@@ -2966,7 +2966,7 @@ pub(crate) fn forward_group(
         Some((qr, kv)) => (qr, Some(kv)),
         None => (project(rt, &prefix, "wq_a", x, batch, 1280, 1)?, None),
     };
-    // `DS4_REUSE_QUANT=1`: on prompts the window-key projection follows the
+    // `WW_REUSE_QUANT=1`: on prompts the window-key projection follows the
     // query projection directly and reuses its quantized copy of `x` (the two
     // are independent; the wq_b projection in between used to overwrite it).
     let mut early_kv = if crate::runtime::Runtime::reuse_quant()
@@ -2987,7 +2987,7 @@ pub(crate) fn forward_group(
         None
     };
     let gamma = rt.vector_ptr(&format!("{prefix}.q_norm.weight"), 1280)?;
-    // `DS4_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): when the `wq_b` call
+    // `WW_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): when the `wq_b` call
     // below takes the fused TP path, the q norm (the last writer of `qr`)
     // also stores it into the peer's TP-input landing and the fused call
     // signals instead of pushing. Null (no store) otherwise.
@@ -3021,8 +3021,8 @@ pub(crate) fn forward_group(
     // ("the peer is busy with the decoders' layers"; one mixed run, TTFT
     // +5-7 %). A performance choice, not a correctness one: the prompt chunk
     // runs to completion before the step's decode group is issued, on the
-    // same per-device streams. `DS4_HEAD_PARALLEL_MIXED` (on with
-    // `DS4_PROMPT_ORDER=arrival`) keeps it on in those steps
+    // same per-device streams. `WW_HEAD_PARALLEL_MIXED` (on with
+    // `WW_PROMPT_ORDER=arrival`) keeps it on in those steps
     // (docs/prompt-arrival-order-2026-12-08.md).
     if crate::runtime::head_parallel_prefill()
         && rt.target_prefill
@@ -3087,7 +3087,7 @@ pub(crate) fn forward_group(
             .iter()
             .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none());
     let fuse = qkv_prep_fuse();
-    // `DS4_QKV_PREP_FUSE=1`: the key norm runs inside `qkv_prep` below.
+    // `WW_QKV_PREP_FUSE=1`: the key norm runs inside `qkv_prep` below.
     let deferred_kv_norm = defer_kv_norm(fuse, rotations, early_kv.is_some());
     let mut kv = if !has_kv {
         None
@@ -3182,7 +3182,7 @@ pub(crate) fn forward_group(
     let mut toks: Vec<FastTok> = Vec::new();
     let mut pending: Vec<(usize, Deferred)> = Vec::new();
     let mut out_rotated = false;
-    // `DS4_CP_INDEX=1`: grouped decode queues the sessions' split index scans
+    // `WW_CP_INDEX=1`: grouped decode queues the sessions' split index scans
     // and runs them as one exchange before the grouped attention launch.
     let mut cp_batch = match source(layer) {
         Some((_, ratio)) if grouping && cp_index::enabled() && !rt.target_prefill && layer <= CANDIDATE_LAYER => {
@@ -3190,7 +3190,7 @@ pub(crate) fn forward_group(
         }
         _ => None,
     };
-    // `DS4_INDEX_SELECT_BATCH=1`: grouped decode queues the sessions' index
+    // `WW_INDEX_SELECT_BATCH=1`: grouped decode queues the sessions' index
     // selections and runs them in one launch sequence after the span loop.
     let mut sel_batch = (grouping
         && fast_attention()
@@ -3331,7 +3331,7 @@ pub(crate) fn forward_group(
                 .collect();
             let table = stage_upload(rt, &words)?;
             match &step_freqs {
-                // `DS4_QKV_PREP_FUSE=1`: the copies and the output rotation
+                // `WW_QKV_PREP_FUSE=1`: the copies and the output rotation
                 // (the next launch either way) share one launch.
                 Some(freqs) if fused_tail(fuse, rotations, pairs.len() / 2) => {
                     cuda_ok(
@@ -3384,7 +3384,7 @@ pub(crate) fn forward_group(
     project(rt, &prefix, "wo_b", &down, batch, HIDDEN, 1)
 }
 // ---------------------------------------------------------------------------
-// `DS4_DECODE_GRAPH=2` (see `decode_graph` and
+// `WW_DECODE_GRAPH=2` (see `decode_graph` and
 // docs/decode-graph-stage-bc-2026-12-06.md): the decode branch of
 // `forward_group` split into a routing- and position-free head (recorded as a
 // graph), the per-session body (eager: compressor, indexer, descriptors) and
@@ -3612,7 +3612,7 @@ pub(crate) fn graph_body(
                 Some(&mut toks),
                 Some(unsafe { head.packed.add(start * DIM / 2) }),
                 // The graph body runs eagerly (outside capture); with
-                // DS4_CP_INDEX=1 each span takes the batch-of-one exchange.
+                // WW_CP_INDEX=1 each span takes the batch-of-one exchange.
                 None,
                 // Selections run per span (no batched index selection).
                 None,
@@ -3797,7 +3797,7 @@ pub(crate) fn graph_freqs(positions: &[(usize, usize)], compressed: bool, table_
     host
 }
 
-/// `DS4_DECODE_TP=1`: decode attention with the query heads split across
+/// `WW_DECODE_TP=1`: decode attention with the query heads split across
 /// both GPUs (heads [0, 32) on the layer owner, [32, 64) on the peer, as the
 /// tensor-parallel `wq_b` already computes them). KV, compressed sources and
 /// the index selection stay on the owner; the peer reads mirrors kept in step
@@ -3806,7 +3806,7 @@ pub(crate) fn graph_freqs(positions: &[(usize, usize)], compressed: bool, table_
 /// peer and `wo_b` assembles the halves, as in head-parallel prefill.
 pub(crate) fn decode_tp() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_TP").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_TP").as_deref() == Ok("1"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4264,29 +4264,29 @@ pub(crate) struct FastTok {
     pad: i32,
 }
 
-/// `DS4_GROUP_ATTN` (default 0): decode steps run one grouped launch per
+/// `WW_GROUP_ATTN` (default 0): decode steps run one grouped launch per
 /// attention kernel for all sessions instead of four launches per session.
 pub(crate) fn group_attn() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GROUP_ATTN").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GROUP_ATTN").as_deref() == Ok("1"))
 }
 
-/// `DS4_FLASH_ROT` (default 0): prompt attention rotates the queries inside
+/// `WW_FLASH_ROT` (default 0): prompt attention rotates the queries inside
 /// the BF16 cast before the flash kernel and rotates/quantizes the outputs
 /// inside the cast after it (no separate transform_heads passes).
 pub(crate) fn flash_rot() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FLASH_ROT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_FLASH_ROT").as_deref() == Ok("1"))
 }
 
-/// `DS4_GROUP_WIN` (default 0): with grouped rotations, the spans' window-ring
+/// `WW_GROUP_WIN` (default 0): with grouped rotations, the spans' window-ring
 /// writes run as one row-copy kernel.
 pub(crate) fn group_win() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GROUP_WIN").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GROUP_WIN").as_deref() == Ok("1"))
 }
 
-/// `DS4_QKV_PREP_FUSE` (default 0; docs/qkv-prep-fuse-2026-12-07.md): on
+/// `WW_QKV_PREP_FUSE` (default 0; docs/qkv-prep-fuse-2026-12-07.md): on
 /// the grouped decode path with grouped rotations, the window-key norm, the
 /// query rotation and the window packing run as one launch (`qkv_prep`), the
 /// window-row copies and the output rotation as another (`window_out_rot`),
@@ -4297,7 +4297,7 @@ pub(crate) fn qkv_prep_fuse() -> bool {
     if let Some(on) = crate::runtime_flags::QKV_PREP_FUSE.flag() {
         return on;
     }
-    *ON.get_or_init(|| qkv_prep_fuse_value(std::env::var("DS4_QKV_PREP_FUSE").ok().as_deref()))
+    *ON.get_or_init(|| qkv_prep_fuse_value(crate::env::var("WW_QKV_PREP_FUSE").ok().as_deref()))
 }
 fn qkv_prep_fuse_value(v: Option<&str>) -> bool {
     v == Some("1")
@@ -4320,7 +4320,7 @@ pub(crate) enum PrepLaunch {
 
 /// The window-key norm moves into `qkv_prep` only when that launch will run:
 /// grouped rotations and a key row that is not already normalized (the
-/// prompt-only `DS4_REUSE_QUANT` early projection normalizes its own).
+/// prompt-only `WW_REUSE_QUANT` early projection normalizes its own).
 fn defer_kv_norm(fuse: bool, rotations: bool, early_kv: bool) -> bool {
     fuse && rotations && !early_kv
 }
@@ -4372,11 +4372,11 @@ unsafe fn normalize_q(fuse: bool, device: i32, x: *mut f32, gamma: *const f32, b
     }
 }
 
-/// `DS4_GROUP_ROT` (default 0): with grouped attention, the query rotation,
+/// `WW_GROUP_ROT` (default 0): with grouped attention, the query rotation,
 /// window packing and output rotation also run once for all spans.
 pub(crate) fn group_rot() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GROUP_ROT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GROUP_ROT").as_deref() == Ok("1"))
 }
 
 /// A span whose attention core was deferred to the grouped launch: its
@@ -4504,7 +4504,7 @@ fn apply_span(
     // Head-parallel prefill: this device owns heads [0, 32) at q_ptr/out_ptr
     // and the peer heads [32, 64); KV-side work stays here.
     let local_heads = if peer.is_some() { HEADS / 2 } else { HEADS };
-    // `DS4_PREFILL_COPY_HIDE`: this state's identity in the peer picks key.
+    // `WW_PREFILL_COPY_HIDE`: this state's identity in the peer picks key.
     let state_key = &*state as *const AttentionState as usize;
     // A queued (batched) index selection writes the picks after the span
     // loop: only spans whose every row reaches the grouped attention launch
@@ -4541,7 +4541,7 @@ fn apply_span(
     let index = group.is_some_and(|(s, ratio)| {
         (layer == s || [24, 28, 32, 36].contains(&layer)) && (pos + batch) / ratio > TOP
     });
-    // `DS4_DENSE_GROUPED=1`: index projections already computed for this
+    // `WW_DENSE_GROUPED=1`: index projections already computed for this
     // span (`grouped_index_projections`) need no copy of its input rows.
     let pre_q = pre_index.as_ref().is_some_and(|p| p.q.is_some());
     let pre_w = pre_index.as_ref().is_some_and(|p| p.w.is_some());
@@ -4672,7 +4672,7 @@ fn apply_span(
             )?;
         }
         if layer == owner || [24, 28, 32, 36].contains(&layer) {
-            // `DS4_PREFILL_COPY_HIDE`: a peer copy of the old picks is stale.
+            // `WW_PREFILL_COPY_HIDE`: a peer copy of the old picks is stale.
             crate::copy_hide::picks_written();
             rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Indexer, |rt| {
                 select(rt, state, owner, ratio, prefix, layer, local_x, local_qr, pos, batch, freqs, cp.as_deref_mut(), sel.as_deref_mut().filter(|_| deferred_picks), pre_index)
@@ -4760,7 +4760,7 @@ fn apply_span(
         if let Some(half) = &peer {
             // Queue the peer's copy and heads before the local heads so the
             // two halves run concurrently.
-            // `DS4_PREFILL_COPY_HIDE=1`: the mirror runs on the owner's copy
+            // `WW_PREFILL_COPY_HIDE=1`: the mirror runs on the owner's copy
             // stream, and the peer's picks live in the runtime's persistent
             // buffer, copied only when they changed (a selection layer, or
             // any other picks buffer, state, span or device).
@@ -5139,37 +5139,37 @@ struct PeerHeads {
     device: i32,
     q: *mut f32,
     out: *mut f32,
-    /// Both query halves are BF16 (`DS4_Q_BF16`, fused-rotation flash path).
+    /// Both query halves are BF16 (`WW_Q_BF16`, fused-rotation flash path).
     q_b16: bool,
-    /// Both output halves are BF16 (`DS4_O_BF16`).
+    /// Both output halves are BF16 (`WW_O_BF16`).
     o_b16: bool,
 }
 
-/// `DS4_O_BF16=1` (with `DS4_FLASH_ROT`): the head-parallel attention output
+/// `WW_O_BF16=1` (with `WW_FLASH_ROT`): the head-parallel attention output
 /// halves are stored BF16 (exact: FP8-quantized values) and `wo_a` reads them.
 pub(crate) fn o_bf16() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_O_BF16").as_deref() == Ok("1")) && flash_rot()
+    *ON.get_or_init(|| crate::env::var("WW_O_BF16").as_deref() == Ok("1")) && flash_rot()
 }
 
-/// `DS4_Q_BF16=1` (with `DS4_FLASH_ROT`): the head-parallel query projection
+/// `WW_Q_BF16=1` (with `WW_FLASH_ROT`): the head-parallel query projection
 /// writes its two halves as BF16; the fused flash cast reads them directly.
-/// `DS4_PEER_PAGES=1`: keep the peer's compressed flash pages across a
+/// `WW_PEER_PAGES=1`: keep the peer's compressed flash pages across a
 /// prompt's chunks and send only the pages with new rows (the full set grew
 /// with the context: ~150 MB per layer per chunk at 505k).
 pub(crate) fn peer_pages() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_PEER_PAGES").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_PEER_PAGES").as_deref() == Ok("1"))
 }
 pub(crate) fn q_bf16() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_Q_BF16").as_deref() == Ok("1")) && flash_rot()
+    *ON.get_or_init(|| crate::env::var("WW_Q_BF16").as_deref() == Ok("1")) && flash_rot()
 }
 
 #[cfg(test)]
 mod tests {
     /// The stage B/C tail table: descriptors in order, then the window pairs
-    /// at the fixed pair offset, as raw words (`DS4_DECODE_GRAPH=2`).
+    /// at the fixed pair offset, as raw words (`WW_DECODE_GRAPH=2`).
     #[test]
     fn graph_table_layout() {
         let tok = |i: usize| FastTok {
@@ -5281,14 +5281,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs"]
     fn cuda_grouped_attention_matches_live_spans_and_retires_only_failed_state() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask to both inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         rt.verification = true;
@@ -5448,9 +5448,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_pool_pairs_matches_cpu_weighted_values_and_packed_bytes() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut kv: Vec<_> = (0..37 * DIM)
             .map(|j| ((j * 1117 % 4991) as f32 - 2451.) / 117.)
             .collect();
@@ -5696,9 +5696,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
     fn cuda_window_wrap_snapshot_and_speculative_rewind() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let pos = 291;
         let batch = WINDOW + 1;
         let mut state = AttentionState::default();
@@ -5748,9 +5748,9 @@ mod tests {
     /// kernels bit for bit: two sessions with different row counts and pick
     /// widths, real windows (span 128, decode), and a shared compressed cache.
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE"]
+    #[ignore = "requires WW_TEST_DEVICE"]
     fn cuda_grouped_sparse_fast_matches_per_session() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let sample = |i: usize| {
             let z = (i as u32).wrapping_mul(0x9e3779b9);
             let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
@@ -5898,9 +5898,9 @@ mod tests {
     }
 
     /// Model-free identity test for decode tensor-parallel attention
-    /// (`DS4_DECODE_TP=1`, `forward_group_tp`): query rotation, grouped sparse
+    /// (`WW_DECODE_TP=1`, `forward_group_tp`): query rotation, grouped sparse
     /// attention and output rotation + FP8 QDQ run as two 32-head halves
-    /// (heads 0-31 on DS4_TEST_DEVICE, heads 32-63 on DS4_TEST_PEER, default
+    /// (heads 0-31 on WW_TEST_DEVICE, heads 32-63 on WW_TEST_PEER, default
     /// the same device, reading byte copies of the window ring, packed rows,
     /// compressed rows and picks, with the sink offset by 32) must equal the
     /// single 64-head path bit for bit. Context is 404k-like: 202,076 ratio-2
@@ -5909,13 +5909,13 @@ mod tests {
     /// rows, different pick widths). Each half's output buffer carries a
     /// canary tail that must survive (32-head stride check).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs"]
+    #[ignore = "requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on inference GPUs"]
     fn cuda_tp_head_split_attention_matches_single_gpu() -> Result<()> {
         const LOCAL: usize = HEADS / 2;
         const CANARY: usize = 4096;
         let canary = f32::from_bits(0x7fa5_5a5a);
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = match std::env::var("DS4_TEST_PEER") {
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = match crate::env::var("WW_TEST_PEER") {
             Ok(v) => v.parse()?,
             Err(_) => dev,
         };
@@ -6152,9 +6152,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
     fn cuda_normalization_rope_and_quantization_match_reference() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let n = 3;
         let sample = |i: usize| ((i * 7057 % 19009) as f32 - 9000.) / 307.;
         for width in [512, 1280, 5120] {
@@ -6234,9 +6234,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_packed_scores_match_scalar_bits() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let rows = 8;
         let keys = 65_551;
         let mut packed = vec![0u8; keys * INDEX_BYTES];
@@ -6317,10 +6317,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_mma_matches_quantized_scores() -> Result<()> {
         use rand::{rngs::StdRng, Rng, SeedableRng};
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut rng = StdRng::seed_from_u64(0x8e39);
         let rows = 9;
         let count = 16407;
@@ -6406,9 +6406,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_fp8_preserves_query_exponent_and_mixed_fallback_rows() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let rows = 2;
         let mut keys = [0u8; INDEX_BYTES];
         keys[0] = e4m3_code(448.);
@@ -6453,9 +6453,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_signed_heads_resolve_close_cutoff_and_exact_ties() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let width = TOP + 8;
         let rows = 2;
         let pos = width - rows;
@@ -6580,9 +6580,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_matches_cpu_ranking_across_causal_thresholds() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let short = upload(device, &[-9i32; 6])?;
         cuda_ok(
             unsafe { ds4_attn_index_ids(device, short.data(), 2, 1, 2, 3) },
@@ -6673,9 +6673,9 @@ mod tests {
     /// key and masked tail, on the decode shapes: ratio-2 layers and layer 20
     /// at 16k..404k positions, 1..12 rows (1 is mode 2's own kernel).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_multirow_index_scores_match_mode2_bit_for_bit() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let hash = |i: u64| {
             let mut z = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
             z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -6778,15 +6778,15 @@ mod tests {
     }
 
     /// Modes 6 and 7 (quad-relay epilogues) write the same score bits as mode 5 (the
-    /// production `DS4_DECODE_INDEX_MMA=3` scorer) for every row, key and
+    /// production `WW_DECODE_INDEX_MMA=3` scorer) for every row, key and
     /// masked tail: 25k, 202k and 404k keys, 1..9 rows, causal ids and none,
-    /// on every device in `DS4_TEST_DEVICES` (default `DS4_TEST_DEVICE`).
+    /// on every device in `WW_TEST_DEVICES` (default `WW_TEST_DEVICE`).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_index_score_epilogue_matches_mode3() -> Result<()> {
-        let devices: Vec<i32> = match std::env::var("DS4_TEST_DEVICES") {
+        let devices: Vec<i32> = match crate::env::var("WW_TEST_DEVICES") {
             Ok(list) => list.split(',').map(|d| d.trim().parse()).collect::<Result<_, _>>()?,
-            Err(_) => vec![std::env::var("DS4_TEST_DEVICE")?.parse()?],
+            Err(_) => vec![crate::env::var("WW_TEST_DEVICE")?.parse()?],
         };
         let hash = |i: u64| {
             let mut z = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -7070,9 +7070,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn cuda_resident_compressor_bytes_match_restored_and_rejected_prefixes() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let n = 9;
         let mut values: Vec<f32> = (0..n * DIM)
             .map(|i| ((i as f32 + 0.1) * 0.179).sin() * 13.317)
@@ -7169,14 +7169,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs"]
     fn cuda_checkpoint_compressor_matches_across_split_pairs() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask to both inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         for (owner, ratio) in [(2, 2), (20, 1)] {
@@ -7239,14 +7239,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs"]
     fn cuda_checkpoint_prefill_pool_pairs_preserves_cache_and_orphans() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask the two inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         let owner = 2;
@@ -7318,9 +7318,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs DS4_TEST_PACK and two peer-accessible inference GPUs"]
+    #[ignore = "needs WW_TEST_PACK and two peer-accessible inference GPUs"]
     fn cuda_peer_index_matches_local_tiles_and_handles_changed_history() -> Result<()> {
-        let path = std::env::var("DS4_TEST_PACK")?;
+        let path = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(std::path::Path::new(&path), [0, 1])?;
         rt.target_prefill = true;
         const N: usize = 384;
@@ -7478,7 +7478,7 @@ mod tests {
         unsafe extern "C" {
             fn cudaDeviceSynchronize() -> i32;
         }
-        let path = std::env::var("DS4_TEST_PACK")?;
+        let path = crate::env::var("WW_TEST_PACK")?;
         let mut rt = Runtime::open(std::path::Path::new(&path), [0, 1])?;
         rt.target_prefill = true;
         rt.layer(0)?;
@@ -7546,12 +7546,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "compares full 512k index selection timing on DS4_TEST_DEVICE"]
+    #[ignore = "compares full 512k index selection timing on WW_TEST_DEVICE"]
     fn cuda_index_512k_timing_and_parity() -> Result<()> {
         unsafe extern "C" {
             fn cudaDeviceSynchronize() -> i32;
         }
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         for (width, n) in [
             (600, 129),
             (8192, 4),
@@ -7825,12 +7825,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
     fn cuda_tensor_core_sparse_matches_scalar_and_rowwise_verification() -> Result<()> {
         unsafe extern "C" {
             fn cudaDeviceSynchronize() -> i32;
         }
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let sample = |i: usize| {
             let mut z = (i as u32).wrapping_mul(0x9e3779b9);
             z ^= z >> 15;
@@ -7935,7 +7935,7 @@ mod tests {
                 split, actual,
                 "verification rows changed with batch size at {pos}"
             );
-            if std::env::var_os("DS4_BENCH_ATTN").is_some() {
+            if crate::env::var_os("WW_BENCH_ATTN").is_some() {
                 for fast in [false, true] {
                     let timed = std::time::Instant::now();
                     for _ in 0..60 {
@@ -7956,9 +7956,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
     fn cuda_sparse_places_compressed_values_after_masked_window_columns() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let work = GpuBuffer::new(device)?;
         // Encode two raw window values and a third, exactly representable FP8
         // latent. Vary the head queries to exercise changes in the block max.
@@ -8034,7 +8034,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the grouped
+    /// `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the grouped
     /// decode attention with its three uploads on the copy stream is
     /// bit-identical to the legacy uploads, over two consecutive decode
     /// steps (the second reads the first's KV/window writes), for layers 0
@@ -8044,9 +8044,9 @@ mod tests {
     /// (NaN); with the wait it reads the angles. L1b: the router read-back on
     /// the copy stream lands the same bytes as the legacy read.
     /// Run with the production grouping flags:
-    /// `DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1`.
+    /// `WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1`.
     #[test]
-    #[ignore = "requires DS4_TEST_PACK, both inference GPUs and the production grouping flags"]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production grouping flags"]
     fn cuda_upload_stream_matches_legacy() -> Result<()> {
         use crate::upload_stream::{self, Mode};
         unsafe extern "C" {
@@ -8068,14 +8068,14 @@ mod tests {
             fn ds_moe_router_free(device: i32, host: *mut f32, ready: *mut c_void);
         }
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask to both inference GPUs"
         );
         ensure!(
             group_attn() && group_rot() && group_win() && fast_attention(),
-            "set DS4_GROUP_ATTN=1 DS4_GROUP_ROT=1 DS4_GROUP_WIN=1 DS4_FAST_ATTN=1"
+            "set WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1"
         );
-        let mut rt = Runtime::open(std::path::Path::new(&std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(std::path::Path::new(&crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         rt.verification = true;
         upload_stream::enable([0, 1], Mode { attn: true, route: true })?;
         ensure!(upload_stream::attn(), "upload ring setup failed");
@@ -8211,7 +8211,7 @@ mod dense_group_tests {
     use super::*;
 
     /// The dependency analysis of the decode layer's dense projections
-    /// (`DS4_DENSE_GROUPED`): which projections may share a launch.
+    /// (`WW_DENSE_GROUPED`): which projections may share a launch.
     #[test]
     fn decode_dense_groups_follow_the_data_dependencies() {
         let groups = dense_groups(&DECODE_LAUNCHES);

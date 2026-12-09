@@ -1,7 +1,7 @@
 # Design: GPU-resident routing and expert dispatch for decode
 
-Status: implemented; default since round 14 (2026-11-29, `DS4_GPU_DISPATCH=1`,
-`DS4_GPU_SLOT_TABLE=1`). Results: ledger, "Decode: GPU-resident routing and
+Status: implemented; default since round 14 (2026-11-29, `WW_GPU_DISPATCH=1`,
+`WW_GPU_SLOT_TABLE=1`). Results: ledger, "Decode: GPU-resident routing and
 expert dispatch". Step 3's asynchronous miss flag is not done: the host still
 waits once per layer for the compact routes (see Outcome).
 
@@ -19,7 +19,7 @@ per-layer loop.
 
 Per layer, for decode batches:
 
-1. **Router on the GPU** (`DS4_GPU_ROUTER` kernel, already written): scores,
+1. **Router on the GPU** (`WW_GPU_ROUTER` kernel, already written): scores,
    top-6, weights per token → compact routes in device memory.
 2. **Grouping on the GPU**: a counting sort by expert over the routes (384
    bins, ≤ 256 rows) producing the expert-major order plus per-token rank, the
@@ -62,7 +62,7 @@ is feasible for 384 values per token.
 2. Device grouping + descriptor build kernels, verified against the host
    descriptors (byte compare) with the host still driving dispatch.
 3. Async miss flag; switch decode to the GPU-driven path behind
-   `DS4_GPU_DISPATCH=1`.
+   `WW_GPU_DISPATCH=1`.
 4. A/B at C1/C4/C6 and the mixed benchmark; 20-run fresh 196k gate (stream
    lifetimes change); hash consistency per prompt set.
 

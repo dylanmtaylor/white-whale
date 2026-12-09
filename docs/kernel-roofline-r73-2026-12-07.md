@@ -49,7 +49,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
    - **C6:** the realistic `forward_ms` floor is **~38 ms** against 52.16 (~565 tok/s against 421); the 80 % floor is ~36 ms.
    - **Declare done** when the next lever's expected gain is < 0.3 ms at C1 and < 1 ms at C6, or when host-on-path at C1 exceeds the remaining kernel headroom. Neither holds today.
 6. **Ranked plan (§4):**
-   1. re-screen R3-2 (`DS4_VERIFY_MX_TILES_UPTO`), now that the C6 path is kernel-bound: a flag, no code;
+   1. re-screen R3-2 (`WW_VERIFY_MX_TILES_UPTO`), now that the C6 path is kernel-bound: a flag, no code;
    2. `expand_prepare` load hoisting;
    3. attention core stage A;
    4. a weight-stationary `stable_dot` + `route_topk` preload;
@@ -68,7 +68,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 
 **Checking the expert bytes.**
 - **The expert size is verified from the pack:** `moe.cu` `EXPERT = 3 × (5120·2304·3/8 + (5120+2304)·2) = 13,315,584 B`, and the nsys P2P/H2D expert copies are exactly 13,315,584 B.
-- **Distinct experts per layer** (r4-10 stage 0, `DS4_MOE_STATS` counters): C6 full-load passes 91.7 at 38.3 rows; C1 25.5 at 7.8 rows and 27.1 at 8 rows, taken as **27.5 ± 1.5** at today's 8.29 verification rows.
+- **Distinct experts per layer** (r4-10 stage 0, `WW_MOE_STATS` counters): C6 full-load passes 91.7 at 38.3 rows; C1 25.5 at 7.8 rows and 27.1 at 8 rows, taken as **27.5 ± 1.5** at today's 8.29 verification rows.
 - **The parity split** (`static-expert-placement.md`) puts half on each GPU: **45.9 (C6) and 13.75 (C1) per device per layer**, i.e. 611 MB and 183 MB per device per layer.
 
 | # | Family (kernels) | On-path ms C6 / C1 | Launches/step per device | µs/launch C6 / C1 | Bytes per launch (or FLOP) | Achieved C6 / C1 | Bound |
@@ -80,7 +80,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 | 5 | **Indexer score** `score_mma_keys` (mode 2; R3-4 mode 5 is pending clearance) | **3.48 / 0.76** | C6 18 + 34, C1 3 + 6 | 202k × 8 rows 127.6, 404k × 5 167.6 / 202k × 10 154.8, 404k × 5 160 | 202k × 8: 13.2 GFLOP; 26.7 MB of keys re-read per row (213 MB of L2 traffic) | **tensor 0.26 / 0.27** (104 / 107 TFLOP/s); mode 5: 0.41 | MMA + epilogue (64 shuffles + 96 FP32 ops per 16-key tile per row against 32 MMAs) |
 | 6 | **Indexer top-k select** (`sample_threshold`, `collect_above_threshold`, CUB `DeviceTopK*` ×3, `finish_compact_top`, `merge_thresholds`, `chronological_ids`, `index_ids`, `materialize_rescue_ranks`, `select_tile`) | **2.94 / 0.58** | **C6: 48 passes per step (8 index layers × 6 sessions, launched per session); C1: 8** | ~61 µs per pass C6, ~72 C1 (sample 15–17, finish 12.4, merge 9.4, chrono 3.8–4.6, CUB 3 × 0.6–2.4, …) | L2-resident 8-byte rank keys | n/a | **LAT:** grids of 1–8 CTAs, ~10 dependent launches per pass |
 | 7 | q/kv prep (`normalize_rows`, `transform_heads`, `hop_interleave_split`, `window_rows`, compressor) | 1.17 / 0.74 | ~8 per layer | 2.4–6.4, 1.6–4.5, ~1 | KB-scale | n/a | LAT (1 block per row) |
-| 8 | **Router** `stable_dot` (FP32 384 × 5,120, T = 4 tokens per CTA, 5 splits) | **1.47 / 0.50** | 20 | **36.9** (y = 10) / 13.7 (y = 3) | 7.86 MB of weight; **x re-read per expert row: 291 MB (C6) of L1/L2 traffic** | **DRAM 0.125 / 0.34** | **L2/LSU** (x traffic = rows × batch × cols × 4 B, independent of T, which is why `DS4_DOT_TILE` was flat) |
+| 8 | **Router** `stable_dot` (FP32 384 × 5,120, T = 4 tokens per CTA, 5 splits) | **1.47 / 0.50** | 20 | **36.9** (y = 10) / 13.7 (y = 3) | 7.86 MB of weight; **x re-read per expert row: 291 MB (C6) of L1/L2 traffic** | **DRAM 0.125 / 0.34** | **L2/LSU** (x traffic = rows × batch × cols × 4 B, independent of T, which is why `WW_DOT_TILE` was flat) |
 | 9 | Shared expert (w1, w3, w2 `mx_project` + sums + `shared_swiglu`) | 1.75 / 1.36 | 3 projections per layer | 20.8, 20.8, 17.9 / 10.2, 10.2, 10.0 | 36.5 MB per layer | 0.36 / 0.70 | C6: 4-tile policy; C1 near peak, 3 launches |
 | 10 | `route_topk_kernel` | 0.46 / 0.41 | 20 | 11.5 / 10.6 | 1.5 KB per token | n/a | **LAT:** 12 dependent `row[e]` loads per lane inside a data-dependent insertion loop; `tc/ts/te` dynamically indexed, so they live in local memory |
 | 11 | **`expand_prepare`** (fused residual expand + RMS prepare, 1 CTA of 256 per row) | **1.17 / 1.05** | 38 | **15.5 / 14.2; 13.1 at 4 rows** | ~200 KB per row (h 80 + 80, x, out) | 0.28 / 0.08 | **LAT:** time is flat in rows. `h` is stored inside the j loop and `h`/`x` lack `__restrict__`, so each of the 20 iterations waits a full load latency (~0.7 µs) |
@@ -97,7 +97,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 - The r73 report's "expert pass 20.2 ms" at C6 = #1 + #2 = 20.65. "Owner attention + indexer 13.0" ≈ #4 + #5 + #6 + #7 = 13.26.
 - The r4-6b per-launch attention core at 10 rows (47.1 µs: keys 7.8, qk 23.3, softmax 3.1, pv 12.9) matches #4.
 
-**Not covered here.** The expert pass's ~1 % C6 / 3 % C1 of on-path expert fetch copies, and the drafter experts' bytes (no `DS4_MOE_STATS` for the drafter).
+**Not covered here.** The expert pass's ~1 % C6 / 3 % C1 of on-path expert fetch copies, and the drafter experts' bytes (no `WW_MOE_STATS` for the drafter).
 
 ## 2. Headroom ranking
 
@@ -112,7 +112,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 |---:|---|---:|---:|---:|---|---|
 | 1 | **Attention core** (#4) | **4.25** (to ~35 µs per layer; 80 %-roofline floor ~20 µs = 4.86) | **1.15** (to ~15 µs per layer; floor ~8 µs = 1.40) | **7.3** | **Stage A** (exact, kernel-local):<br>• `fast_qk_g`: q converted to BF16 once per CTA into shared memory; 16-byte key loads (or `ldmatrix`).<br>• `fast_pv_g`: V tile staged in shared memory and read with `ldmatrix.trans` instead of strided 2-byte scalars.<br>• `fast_keys_g`: one CTA per (row, 64 keys) with vector loads instead of 23,680 one-key CTAs.<br>• One CTA computes all 64 heads of its key tile, so keys are gathered once per row, not once per 16-head group. Each head keeps its MMA lane (head mod 16).<br>**Stage B:** fuse qk → softmax → pv per (row, head group), scores in shared FP32, keeping `fast_softmax_g`'s 256-thread mapping and reduction order | **Stage A bit-exact** (same BF16 RN conversions, same MMA per (head lane, key), same k order). **Stage B exact only** if the softmax max/exp/divisor order is reproduced. An online (FlashMLA-style) softmax is a class change |
 | 2 | **Indexer top-k select** (#6) | **2.78** (48 passes × 61 µs → 8 layer passes × ~20 µs) | **0.48** (8 × 72 → 8 × ~12) | **4.1** | (a) Launch the existing kernels once per index layer over all sessions' rows (the kernels already index rows by grid.y; FastTok-style descriptors for per-session width/pos); (b) then replace sample → collect → 3 × CUB → finish → merge with a per-row one-pass radix select over the L2-resident 64-bit rank keys (2 launches) | **Exact.** The rank keys encode a total order (`total_cmp` score, then the earlier index, `attention_index.cuh:1`), so any exact top-512 yields the same set; `chronological_ids` then orders it |
-| 3 | **Owner dense projections** (#3) | **2.7** (R3-2 one-tile: owner 5.19 → 3.72 measured, plus the peer halves −1.37, plus fewer launches) | **0.3** (fewer launches: wq_a + wkv share x, one `prepare`; GEMV itself at peak) | **3.5** | **C6:** `DS4_VERIFY_MX_TILES_UPTO=40/48` (built, merged default-off). **C1:** grouped launch of wq_a + wkv (+ index wq_b) on one input; `prepare` folded into the previous kernel's output. Prefetch/k-split variants were already flat (`:795`) | **Exact** (R3-2 identity test bit-for-bit; one launch over a block-diagonal row range keeps each row's K partition) |
+| 3 | **Owner dense projections** (#3) | **2.7** (R3-2 one-tile: owner 5.19 → 3.72 measured, plus the peer halves −1.37, plus fewer launches) | **0.3** (fewer launches: wq_a + wkv share x, one `prepare`; GEMV itself at peak) | **3.5** | **C6:** `WW_VERIFY_MX_TILES_UPTO=40/48` (built, merged default-off). **C1:** grouped launch of wq_a + wkv (+ index wq_b) on one input; `prepare` folded into the previous kernel's output. Prefetch/k-split variants were already flat (`:795`) | **Exact** (R3-2 identity test bit-for-bit; one launch over a block-diagonal row range keeps each row's K partition) |
 | 4 | **`expand_prepare`** (#11) | **0.94** (15.5 → ~4 µs) | **0.83** (14.2 → ~3 µs) | **3.2** | `__restrict__` on `h`/`x`/`norm`/`out`, and/or an explicit register preload of the 20 × 5 inputs before any store. Optional later: 4 CTAs per row with a cluster (DSMEM) combine in warp order | **Exact.** The preload changes only load scheduling. A multi-CTA split is exact only if the per-thread `d = tid + j·256` mapping and the warp-order energy sum are kept |
 | 5 | **Indexer score** (#5) | **1.9** (mode 5: 3.35 → 2.20 measured; then a cheaper epilogue) | **0.39** (0.24 mode 5 + 0.15) | **2.9** | R3-4 mode 3 (clearance running). Then an epilogue that runs the same per-key `fmaf` chain over h = 0..31 as a 4-lane relay inside each quad (16 shuffles per tile instead of 64) | **Exact** (same MMA and the same FP32 chain order). FP8 `m16n8k32` (modes 3/4 FP8) is a class change |
 | 6 | **Small FP32 dots: router + HC/compressor** (#8 + #12) | **1.59** (router 36.9 → ~7 µs; HC −0.4) | **0.41** (13.7 → ~6; HC −0.12) | **2.7** | **Weight-stationary `stable_dot`:** a CTA owns R rows (16 router rows, all 24 HC rows) and all tokens; x chunks are staged in shared memory once instead of once per row, and the weights are read once. Each output keeps its virtual-thread order: `fmaf` over j = start + tid + 128·i in i order, then the shfl-down tree, then `(p0+p1)+(p2+p3)`, then `mx_sum` over splits in order | **Exact** by construction (the comment's own "splits and FP32 reduction order depend only on K") |
@@ -133,7 +133,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 
 | Proposal | Class | Why, and what proves it |
 |---|---|---|
-| R3-2 one-tile policy (`DS4_VERIFY_MX_TILES_UPTO`) | **Bit-exact** | Separate accumulators per token tile, same MMA sequence and split-K order. `cuda_verification_tiles_are_bit_identical_on_decode_shapes` passed. R3-2 hashes identical in every phase |
+| R3-2 one-tile policy (`WW_VERIFY_MX_TILES_UPTO`) | **Bit-exact** | Separate accumulators per token tile, same MMA sequence and split-K order. `cuda_verification_tiles_are_bit_identical_on_decode_shapes` passed. R3-2 hashes identical in every phase |
 | `expand_prepare` preload / `__restrict__` | **Bit-exact** | Load scheduling only. New ignored GPU test: old kernel against new on random h / x / mix, rows 1–48, `ParallelRms` 0/1, remote null / non-null, compared bit for bit |
 | Attention core stage A | **Bit-exact** | Same BF16 RN of q, same key and value bits into the same `mma.sync` per (head lane = head mod 16, key), same d order; scores keep `c·rsqrtf(dim)`. Test: 64-head grouped launch on 404k-like descriptors (1 / 8 / 10 / 37 / 48 rows, 6 sessions), canary tail, against today's kernels |
 | Attention core stage B (fusion) | Bit-exact **only** with the same softmax order | `fast_softmax_g`'s prefix-max chain, `expf` per element, BF16 probs, and the thread-strided + warp-tree + ordered divisor sum are reproduced inside the fused CTA (256-thread phase). **An online softmax is an output-class change** (quality probe) |
@@ -151,7 +151,7 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 
 | # | Item | C6 ms | C1 ms | P | Days | Score |
 |---:|---|---:|---:|---:|---:|---:|
-| 1 | **R3-2 re-screen** `DS4_VERIFY_MX_TILES_UPTO=40` / `48` (flag exists) | −1.3 | 0 | 0.6 | 0.3 | **2.6** |
+| 1 | **R3-2 re-screen** `WW_VERIFY_MX_TILES_UPTO=40` / `48` (flag exists) | −1.3 | 0 | 0.6 | 0.3 | **2.6** |
 | 2 | **`expand_prepare` load hoisting** | −0.8 | −0.7 | 0.7 | 1 | **1.9** |
 | 3 | **Attention core stage A** | −2.7 | −0.75 | 0.6 | 3 | **0.94** |
 | 4 | **MoE-entry latency kernels:** weight-stationary `stable_dot` (router + HC) + `route_topk` preload | −1.6 | −0.35 | 0.55 | 2.2 | **0.63** |
@@ -162,13 +162,13 @@ All "traced" figures are light-nsys. The traced/untraced conversion used for exp
 
 If they land at their expected size, the **top 5 together** come to **C6 forward −8.8 ms (~52 → ~43) and C1 −2.2 ms (~22.5 → ~20.3, ~313 tok/s)**. Weighted by likelihood that is −5.0 / −1.3; all eight items, if they land, give ~−10.4 / −2.6.
 
-**Common protocol** (r73's): one boot per arm, the order **C / X… / D** in one session at 600 W, a fresh prefix tier, `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, core dumps and the watchdog on. Workload per boot:
+**Common protocol** (r73's): one boot per arm, the order **C / X… / D** in one session at 600 W, a fresh prefix tier, `WW_STEP_TIMING=1 WW_MOE_STATS=0`, core dumps and the watchdog on. Workload per boot:
 - prime;
 - C6 404k (`tools/long_decode.py --clients 6 --output 768 --rounds 2`);
 - C1 404k (`--clients 1 --rounds 2`);
 - 25k (`tools/edit_scaling.py --clients 6 --waves 2 --vary 7`).
 
-That is **2 samples per measured phase**. Then one light-nsys gate boot per promoted arm (`DS4_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1 capture). Its ledger runs `nsys_idle_ledger.py --layers --pairs --json` with `nsys_path_families.py` on the JSON, and the family ms are the gate.
+That is **2 samples per measured phase**. Then one light-nsys gate boot per promoted arm (`WW_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1 capture). Its ledger runs `nsys_idle_ledger.py --layers --pairs --json` with `nsys_path_families.py` on the JSON, and the family ms are the gate.
 
 **Gates common to every item:**
 - hashes identical in every phase;
@@ -282,8 +282,8 @@ That is **2 samples per measured phase**. Then one light-nsys gate boot per prom
 
 **Setup.**
 - Production image, production env, plus:
-  - `DS4_HOP_FUSION_TIMEOUT_MS=600000`, because kernel replay stalls the peer's pollers. Fusion turns itself off on a timeout, so raise the bound rather than risk it;
-  - `DS4_NVTX=1`.
+  - `WW_HOP_FUSION_TIMEOUT_MS=600000`, because kernel replay stalls the peer's pollers. Fusion turns itself off on a timeout, so raise the bound rather than risk it;
+  - `WW_NVTX=1`.
 - Profiling permission in the container (`NVreg_RestrictProfilingToAdminUsers=0`, or `--cap-add SYS_ADMIN`).
 - Workload: one prime (to have 404k sessions), then **one C1 wave** and **one C6 wave**, with the hang watchdog's window extended to the session.
 - `--cache-control none --clock-control none`, so that the L2 state (resident partials, q, rank keys) and the 600 W clocks stay as in production.
@@ -355,16 +355,16 @@ Base: origin/main `ef25086`. Merge order: `experiment/r73-followups` (567e1d4, a
 
 Manual resolutions:
 
-- `benchmarks/harness/gen_override.py` (stable-dot and attention-core merges): `EXTRA` = sorted union, no duplicates. Added `DS4_EXPAND_PREPARE_V2`, `DS4_ROUTE_TOPK_V2`, `DS4_STABLE_DOT_WS`, `DS4_FAST_ATTN_V2`. The keys r73 promoted to production defaults (`DS4_MEMINFO_CACHE`, `DS4_RES_ACQUIRE_LITE`, `DS4_UPLOAD_STREAM`) stay removed. `override.yml` regenerated with the script (143 production, 109 experimental; byte-identical on rerun).
-- `docs/engine.md` (attention-core merge, auto-merged text): the `DS4_FAST_ATTN_V2` row landed between `DS4_GROUP_ROT` and `DS4_GROUP_WIN`; moved after `DS4_GROUP_WIN` so the GROUP_* cluster stays together, and "proven by the ignored GPU test" corrected to "to be proven by". One row per flag (checked).
+- `benchmarks/harness/gen_override.py` (stable-dot and attention-core merges): `EXTRA` = sorted union, no duplicates. Added `WW_EXPAND_PREPARE_V2`, `WW_ROUTE_TOPK_V2`, `WW_STABLE_DOT_WS`, `WW_FAST_ATTN_V2`. The keys r73 promoted to production defaults (`WW_MEMINFO_CACHE`, `WW_RES_ACQUIRE_LITE`, `WW_UPLOAD_STREAM`) stay removed. `override.yml` regenerated with the script (143 production, 109 experimental; byte-identical on rerun).
+- `docs/engine.md` (attention-core merge, auto-merged text): the `WW_FAST_ATTN_V2` row landed between `WW_GROUP_ROT` and `WW_GROUP_WIN`; moved after `WW_GROUP_WIN` so the GROUP_* cluster stays together, and "proven by the ignored GPU test" corrected to "to be proven by". One row per flag (checked).
 
-No other conflicts. Every native/Rust source file in the set is touched by exactly one branch (residual.cu/.rs: expand-prepare; moe.rs, runtime.rs, moe.cu, dense.cu, mxfp8.cuh: stable-dot; attention.cu, attention.rs, attention_fast_v2*: attention-core), and the merged files are identical to the owning branch's version, so no call can have been dropped or duplicated. `tests/run_moe_pressure.sh` gains only the `DS4_EXPAND_PREPARE_V2=1 hop-staging-direct` mode; `src/decode_arena_v2.rs`, `tests/moe_pressure.cu` and `native/sample.cu` are untouched by this set.
+No other conflicts. Every native/Rust source file in the set is touched by exactly one branch (residual.cu/.rs: expand-prepare; moe.rs, runtime.rs, moe.cu, dense.cu, mxfp8.cuh: stable-dot; attention.cu, attention.rs, attention_fast_v2*: attention-core), and the merged files are identical to the owning branch's version, so no call can have been dropped or duplicated. `tests/run_moe_pressure.sh` gains only the `WW_EXPAND_PREPARE_V2=1 hop-staging-direct` mode; `src/decode_arena_v2.rs`, `tests/moe_pressure.cu` and `native/sample.cu` are untouched by this set.
 
 Checks (CPU only): `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 286 passed / 83 ignored in the main binary (main: 282 / 79; the set adds 4 CPU + 4 GPU-ignored tests), hop_fusion_stage0 10 passed; warnings 10 bin + 4 test, same text as main. `run_moe_pressure.sh` exit 0, output identical to main's archive. `python3 -m unittest discover -s tests` 38 OK. `tools/check_attention_v2_fragments.py` passes. No `sk-` in the diff outside checklist lines.
 
 Addendum: `experiment/indexer-topk-batch` (a5730f5, same base ef25086), merge commit `a12a642`.
 
-- `benchmarks/harness/gen_override.py`: `EXTRA` sorted union adds `DS4_INDEX_SELECT_BATCH`, `DS4_INDEX_SELECT_BATCH_MIB`, `DS4_INDEX_SELECT_RADIX` (r73-promoted keys stay removed); `override.yml` regenerated (143 production, 112 experimental; byte-identical on rerun). Only textual conflict.
+- `benchmarks/harness/gen_override.py`: `EXTRA` sorted union adds `WW_INDEX_SELECT_BATCH`, `WW_INDEX_SELECT_BATCH_MIB`, `WW_INDEX_SELECT_RADIX` (r73-promoted keys stay removed); `override.yml` regenerated (143 production, 112 experimental; byte-identical on rerun). Only textual conflict.
 - Auto-merged and checked: `native/attention.cu`, `src/attention.rs` (merged delta over the previous candidate is exactly the topk-batch patch). The fast_group dispatch (`fast_attn_v2() ? 2 : 1` in `ds4_attn_sparse_fast_group`/`_heads`, plus the `_version` test entry) and the split `select_index_data` + `#include "attention_index_batch.cuh"` both survive. `forward_group` was read end to end: the `sel_batch` queue (`set_span`, `discard_span` on request-local errors, `index_batch::run_layer` under the Indexer arena class after `cp_batch` and before `ds4_attn_sparse_fast_group`) sits next to the `cp_batch` path, and the `include!("attention_fast_v2_tests.rs")` line is kept. `docs/engine.md`: the two INDEX_SELECT rows landed by the other index rows, away from the GROUP_* cluster, one row per flag. `nsys_path_families.py`: the `ib_*` select-family names sit next to expand-prepare's `prepare_v2`/`expand_prepare_v2`. `src/decode_arena_v2.rs` and `src/api.rs` are touched only by this branch.
 - Checks: CPU suite 296 passed / 85 ignored in the main binary (main 282 / 79), hop_fusion_stage0 10 passed; warnings 10 bin + 4 test, same text as main; `run_moe_pressure.sh` exit 0, output identical to main's; unittest 38 OK; `check_attention_v2_fragments.py` passes; no `sk-` outside checklist lines.
 

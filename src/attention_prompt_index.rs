@@ -1,29 +1,29 @@
-//! Prompt index v2 (`DS4_PROMPT_INDEX_V2`, default off;
+//! Prompt index v2 (`WW_PROMPT_INDEX_V2`, default off;
 //! docs/prompt-indexer-v2-2026-12-08.md, kernels in
 //! `native/attention_prompt_index.cuh`).
 //!
 //! A prompt chunk's dense index tiles (the owner index layers 2, 8 and 14,
 //! and the dense rows of the layers after 20; never layer 20 itself, whose
 //! tiles also write the candidate blocks, and never candidate-filtered tiles)
-//! that would run score mode 3 (`DS4_PREFILL_INDEX_FP8=1`) run internal mode
+//! that would run score mode 3 (`WW_PREFILL_INDEX_FP8=1`) run internal mode
 //! 8 instead: the FP8 multi-row scorer with the quad-relay epilogue and the
 //! radix top-512, with the causal ids computed in place. Same scores where
 //! materialised and the same picks, bit for bit. Without the ids and the
 //! sampled path's full-width rank buffers a row needs ~4 B per key plus a
 //! fixed ~290 KB, so a tile holds ~3.8x more rows for the same workspace
-//! (`DS4_PROMPT_INDEX_V2_MIB`, default 48: today's tile at 2,097,152
+//! (`WW_PROMPT_INDEX_V2_MIB`, default 48: today's tile at 2,097,152
 //! positions needs ~48 MB).
 //!
 //! `1` = mode 8 (relay with the B column permutation, as
-//! `DS4_INDEX_SCORE_EPILOGUE=2`), `2` = mode 9 (the relay in place, the
+//! `WW_INDEX_SCORE_EPILOGUE=2`), `2` = mode 9 (the relay in place, the
 //! fallback if mode 8's column assumption fails on a GPU); anything else is off.
 use std::sync::OnceLock;
 
-/// Internal score mode of a v2 tile (`DS4_PROMPT_INDEX_V2=1`).
+/// Internal score mode of a v2 tile (`WW_PROMPT_INDEX_V2=1`).
 pub(crate) const MODE: i32 = 8;
-/// The in-place relay (`DS4_PROMPT_INDEX_V2=2`).
+/// The in-place relay (`WW_PROMPT_INDEX_V2=2`).
 pub(crate) const MODE_INPLACE: i32 = 9;
-/// Workspace budget of one v2 tile (`DS4_PROMPT_INDEX_V2_MIB`).
+/// Workspace budget of one v2 tile (`WW_PROMPT_INDEX_V2_MIB`).
 const DEFAULT_MIB: usize = 48;
 /// The peer's mirror and staging share 256 MiB (`attention_peer_index.cuh`);
 /// a 1M-position ratio-2 mirror is 66 MB.
@@ -65,8 +65,8 @@ pub(crate) fn parse_budget(value: Option<&str>) -> usize {
 pub(crate) fn config() -> Option<Config> {
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
     *CONFIG.get_or_init(|| {
-        let mode = parse_mode(std::env::var("DS4_PROMPT_INDEX_V2").ok().as_deref())?;
-        let budget = parse_budget(std::env::var("DS4_PROMPT_INDEX_V2_MIB").ok().as_deref());
+        let mode = parse_mode(crate::env::var("WW_PROMPT_INDEX_V2").ok().as_deref())?;
+        let budget = parse_budget(crate::env::var("WW_PROMPT_INDEX_V2_MIB").ok().as_deref());
         eprintln!("prompt index v2: score mode {mode}, {} MiB per tile", budget >> 20);
         Some(Config { mode, budget })
     })
@@ -391,23 +391,23 @@ mod tests {
     /// One prompt chunk (12,288 rows; 10,752 + 32 at the end of a 404k
     /// prompt) of a dense index layer at the prime's positions, ratio 2
     /// (layers 2/8/14) and ratio 1 (the dense rows of layers 24-36): today's
-    /// tiles in mode 3 (`DS4_PREFILL_SAMPLED_TOPK` as set) against the v2
+    /// tiles in mode 3 (`WW_PREFILL_SAMPLED_TOPK` as set) against the v2
     /// tiles in modes 8 and 9, on the owner and through the peer-index path
     /// (`device_select`'s odd tiles). Picks are compared for every row in
     /// order; scores (v2 workspace vs `ds4_attn_scores` mode 3 with the
     /// causal ids) for the first, a middle and the last v2 tile of each case,
-    /// masked tails included. Devices: `DS4_TEST_DEVICES` (owner, peer) or
-    /// `DS4_TEST_DEVICE` (owner only).
+    /// masked tails included. Devices: `WW_TEST_DEVICES` (owner, peer) or
+    /// `WW_TEST_DEVICE` (owner only).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE(S) on RTX PRO 6000s; ~10 GB per GPU"]
+    #[ignore = "requires WW_TEST_DEVICE(S) on RTX PRO 6000s; ~10 GB per GPU"]
     fn cuda_prompt_index_v2_matches() -> Result<()> {
-        let devices: Vec<i32> = match std::env::var("DS4_TEST_DEVICES") {
+        let devices: Vec<i32> = match crate::env::var("WW_TEST_DEVICES") {
             Ok(list) => list.split(',').map(|d| d.trim().parse()).collect::<Result<_, _>>()?,
-            Err(_) => vec![std::env::var("DS4_TEST_DEVICE")?.parse()?],
+            Err(_) => vec![crate::env::var("WW_TEST_DEVICE")?.parse()?],
         };
         let owner = devices[0];
         let peer = devices.get(1).copied();
-        let budget = parse_budget(std::env::var("DS4_PROMPT_INDEX_V2_MIB").ok().as_deref());
+        let budget = parse_budget(crate::env::var("WW_PROMPT_INDEX_V2_MIB").ok().as_deref());
         let mut compared_picks = 0usize;
         let mut compared_scores = 0usize;
         // (pos, rows, ratio, plateau group: 0 = distinct keys).

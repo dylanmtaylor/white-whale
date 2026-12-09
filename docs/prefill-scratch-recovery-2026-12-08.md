@@ -9,7 +9,7 @@ production `ds4-flash-rs:tp2-r81-20261208`.
 [r80](../benchmarks/reports/r80-prefill-round-20261208.md) section 7, also seen in r79 needle phases. The sequence:
 
 1. A 100k needle prompt is prefilled. MoE allocation OOMs during it are recovered (`recovery=retry`).
-2. `DS4_PROMPT_BUFFER_RELEASE` frees about 7.4 GiB of grow-only prompt buffers.
+2. `WW_PROMPT_BUFFER_RELEASE` frees about 7.4 GiB of grow-only prompt buffers.
 3. The 400-token decode takes that memory back for expert slots, leaving GPU 2 with 204 MiB free.
 4. The next prompt's first chunk reaches layer 0. The head-parallel `wq_b` split projection (`project_split`) regrows the
    dense cuBLASLt prompt workspace with a plain `cudaMalloc` (`native/dense.cu` `Buffer::resize`).
@@ -48,7 +48,7 @@ submitted work or the one-shot context flags (`y_bf16`, `x_bf16`, `reuse_input`)
 3. Calls `ds_dense_prepare` through `scratch_recovery::grow_with_recovery` (`src/scratch_recovery.rs`).
 4. If the cudaMalloc was refused, runs the expert cache's pressure pass and calls prepare once more. Recovery triggers
    only on a refused cudaMalloc (`malloc_oom`), never on any other error. The pressure pass targets the bytes still
-   missing (recomputed after the failure) plus `DS4_SCRATCH_RECOVERY_MARGIN_MIB`, and is run by
+   missing (recomputed after the failure) plus `WW_SCRATCH_RECOVERY_MARGIN_MIB`, and is run by
    `MoeCache::recover_scratch` (`src/moe.rs:1174`).
 
 Each recovery logs one line:
@@ -61,7 +61,7 @@ A failed retry logs `scratch recovery failed: …` instead. `/metrics` counts th
 `scratch_recovery_failures` (top level). The paths that already had their own retry now feed the same counters and the
 same log line: attention buffers, TP staging, pooled scratch, and MoE `allocation` / `prepare_storage`.
 
-**Sliced halves.** Under `DS4_HALVES_CONCURRENT=1` with `DS4_WOB_SLICES=4` (production), `ds_tp_project_halves` projects
+**Sliced halves.** Under `WW_HALVES_CONCURRENT=1` with `WW_WOB_SLICES=4` (production), `ds_tp_project_halves` projects
 in token slices. `ds_tp_halves_rows` (`native/parallel_dense.cu:198`) returns the slice length, and the halves prepare and
 its reservation use it, so the workspace is the size the slices use, as the projection always allocated it.
 
@@ -97,7 +97,7 @@ The current tree; "retry" means one evict-and-retry after a refused cudaMalloc.
 | Attention `Buffer::grow` (KV, workspace, head-parallel peer scratch, mirrors) | `attention.cu:51` via `ds4_attn_prepare_buffer` | `attention.rs:497` `GpuBuffer::prepare` → `:539` `prepare_buffer` | retry (`recover_plain`) | retry (`recover_scratch`, the same pass with no margin), counted |
 | `ds4_attn_upload` / `ds4_attn_window` / attention kernel scratch grows | `attention.cu:410`, `:433`, … | after `writable`/`prepare` | always pre-sized, so the grow is a no-op | unchanged |
 | TP2 prompt index peer stage / mirror | `attention_peer_index.cuh:147`, `:153` | `attention_peer_index.rs:137` | OOM fell back silently to the owner-only index | **retry** first (flag `ds4_index_peer_malloc_oom`), then the same fallback |
-| Context-parallel index (`DS4_CP_INDEX`, off) | `attention_cp_index.cuh:313`, `:325` | `attention_cp_index.rs:497` | falls back (no request error) | unchanged, see section 7 |
+| Context-parallel index (`WW_CP_INDEX`, off) | `attention_cp_index.cuh:313`, `:325` | `attention_cp_index.rs:497` | falls back (no request error) | unchanged, see section 7 |
 | Peer link buffers (`grow_peer_buffer`) | `moe.cu` `ds_moe_peer_prepare` | `moe.rs:7016` `prepare_peer` → `prepare_storage` (`:6993`) | retry | retry, counted |
 | Prompt descriptors | `moe.cu:3381` `pd_allocate` | `moe.rs:3696` `prepare_storage` | retry | retry, counted |
 | Kernel scratch, cold scratch / ring, shard builder, slot table | `moe.cu`, `recipe_prefill.cu` | `moe.rs:1971`, `:2039`, `:2057`, `:2499`, `tp2.rs:701` via `allocation` (`moe.rs:1893`) | retry | retry, counted |
@@ -120,7 +120,7 @@ the same pass, arguments and target semantics that `MoeCache::recover_plain` gav
 `recover_allocation` gives every MoE allocation. Nothing new is evictable:
 
 - **In-flight readers.** A victim's slot goes through `ds_slot_free`, which retires it behind the slot-lifetime fence:
-  a stream-ordered free, or all registered streams of every device under `DS4_FREE_ALL_DEVICES=1` and prompt lanes.
+  a stream-ordered free, or all registered streams of every device under `WW_FREE_ALL_DEVICES=1` and prompt lanes.
   The pass measures with `ds_slot_pool_release`, which synchronizes every execution device and then collects deferred
   plain frees with `force`. A slot an enqueued pass still reads is therefore freed only after that pass. The mock case
   checks this: the slot stays allocated while its fence is pending and is freed only after both GPUs drained.
@@ -131,11 +131,11 @@ the same pass, arguments and target semantics that `MoeCache::recover_plain` gav
 - **Order.** Idle transient pools are reclaimed first (`reclaim`), then idle pooled scratch and the idle peer index,
   then up to the initial slot count of LFU victims, re-measuring physical free bytes after every batch. The decode
   arena's idle buffers go last.
-- **meminfo.** `release_pressure` calls `meminfo_invalidate` first, so the `DS4_MEMINFO_CACHE=2` estimate is re-anchored
+- **meminfo.** `release_pressure` calls `meminfo_invalidate` first, so the `WW_MEMINFO_CACHE=2` estimate is re-anchored
   by a real query at the next capacity check instead of going stale.
 - **Graphs.** Reserve and prepare run only outside a decode graph recording, as before: `reserve_storage` refuses inside
   a recording, and prompt growth never happens there.
-- **Prompt buffer release.** `DS4_PROMPT_BUFFER_RELEASE` frees these exact buffers between prompts through `ds_free`, a
+- **Prompt buffer release.** `WW_PROMPT_BUFFER_RELEASE` frees these exact buffers between prompts through `ds_free`, a
   deferred, fenced free. The regrow on the next prompt is where r80 failed, and now has the retry. The recovery pass
   also collects any of those deferred frees still pending on the device (`ds_collect_plain_pressure(force)`), so bytes
   released but not yet returned count toward the target.
@@ -153,7 +153,7 @@ the same pass, arguments and target semantics that `MoeCache::recover_plain` gav
   `request error id=… phase=prefill class=internal: bad session`.
 - `attention::tests::attention_growth_retries_only_failed_malloc` is adapted to the counted recovery.
 - The mock case `dense-scratch-recovery` (`tests/moe_pressure.cu`, run by `tests/run_moe_pressure.sh` with
-  `DS4_FREE_ALL_DEVICES=1`) checks the native side:
+  `WW_FREE_ALL_DEVICES=1`) checks the native side:
   - the second cudaMalloc of a regrow is refused, giving `malloc_oom = 1`;
   - the old partials are freed once and the input regrow is kept;
   - nothing is launched;
@@ -165,7 +165,7 @@ the same pass, arguments and target semantics that `MoeCache::recover_plain` gav
 Commands:
 
 ```sh
-CUDA_VISIBLE_DEVICES= CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+CUDA_VISIBLE_DEVICES= CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash-rs/<hash>/out/libds4.a
 ```
@@ -176,7 +176,7 @@ env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash
    100k needle prompts with 400-token decodes between them. Sample `nvidia-smi` free memory at each prompt start. Pass
    condition: the second needle prompt returns HTTP 500 `… out of memory` while the decode left at most about 300 MiB
    free. It reproduced in 2 of 8 needle phases on r80. Repeat the phase up to 4 times, or force pressure by lowering
-   `DS4_MOE_HEADROOM_MIB` for this arm only.
+   `WW_MOE_HEADROOM_MIB` for this arm only.
 2. **With the fix (candidate image).** Run the same sequence. Expected:
    - every needle returns 200;
    - the output hashes match the control's successful needles (`needle_hash.py`), bit for bit;
@@ -197,7 +197,7 @@ env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash
 ## 6a. GPU result (r81, [report](../benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) §2–4)
 
 - **Step 1, reproduction: not reproduced.** Seven boots on the production side (production image with production
-  env, `DS4_MOE_HEADROOM_MIB=256`, r80's `DS4_PREFILL_TIMING=1`, that plus headroom 0, the r80 image itself, and an
+  env, `WW_MOE_HEADROOM_MIB=256`, r80's `WW_PREFILL_TIMING=1`, that plus headroom 0, the r80 image itself, and an
   external VRAM hog leaving 202 MiB on both GPUs before the second needle): 52 cold 100k needle prompts, all HTTP 200.
   The lowest free VRAM before a prompt was 270–350 MiB (r80's failure: 204 MiB).
 - **Step 2, candidate:** the same flows (production env, headroom 256, hog): every needle 200, every (seed, depth)
@@ -216,19 +216,19 @@ env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash
 
 - The physical failure was not reproduced on a GPU (r81, 7 boots, section 6a). The mock covers the native protocol; the
   Rust decision is unit-tested with closures.
-- The context-parallel index (`DS4_CP_INDEX`, off in production) still falls back to the owner-only path on OOM, with no
+- The context-parallel index (`WW_CP_INDEX`, off in production) still falls back to the owner-only path on OOM, with no
   retry and no request error. Adding a retry needs the expert cache inside `Native::begin`.
 - The peer index retry changes behaviour under pressure. Previously an OOM there silently used the owner-only index;
   now it first evicts expert slots to keep the TP2 prompt index. Both paths give the same picks. The eviction costs
   re-fetches only when it was needed.
-- The halves reservation (`wo_b`, production `DS4_WOB_SLICES=4`) is now slice-sized instead of chunk-sized, so fewer
+- The halves reservation (`wo_b`, production `WW_WOB_SLICES=4`) is now slice-sized instead of chunk-sized, so fewer
   slots are evicted preflight when that workspace regrows. Residency and timing can shift slightly; outputs cannot.
   Watch the prime wall time and expert fills in step 3 of the GPU plan.
 - The head-parallel group-range projections (`ds_project_groups`) had no reservation at all. They now reserve their
   growth (preflight eviction) like every other dense call.
-- `DS4_FUSED_GEMV=1` (off in production): the shared plan no longer counts a BF16 input copy the fused launch does not
+- `WW_FUSED_GEMV=1` (off in production): the shared plan no longer counts a BF16 input copy the fused launch does not
   use, so the reservation there gets smaller (more accurate).
-- The margin (`DS4_SCRATCH_RECOVERY_MARGIN_MIB`, 512 in production) evicts up to growth + 512 MiB when a recovery runs.
+- The margin (`WW_SCRATCH_RECOVERY_MARGIN_MIB`, 512 in production) evicts up to growth + 512 MiB when a recovery runs.
   That is the setting the transient scratch recovery already uses; it adds headroom against an immediate second OOM.
 
 ## REVIEW-CHECKLIST

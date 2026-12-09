@@ -19,16 +19,16 @@ mod scratch_preflight;
 
 pub(crate) use meminfo::Stats as MeminfoStats;
 pub(crate) use peer_ring::Stats as PeerRingStats;
-/// `/metrics` block for `DS4_PEER_OUTPUT_RING` (present when the variable is set).
+/// `/metrics` block for `WW_PEER_OUTPUT_RING` (present when the variable is set).
 pub(crate) fn peer_ring_stats() -> Option<PeerRingStats> {
     peer_ring::reported().then(peer_ring::stats)
 }
-/// Evaluate `DS4_MEMINFO_CACHE` (logs, arms the native allocation count when
+/// Evaluate `WW_MEMINFO_CACHE` (logs, arms the native allocation count when
 /// accepted). Called at `Runtime::open`, before the first device allocation.
 pub(crate) fn init_meminfo() {
     meminfo::config();
 }
-/// `/metrics` block for `DS4_MEMINFO_CACHE` (present when the variable is set).
+/// `/metrics` block for `WW_MEMINFO_CACHE` (present when the variable is set).
 /// See `meminfo::note_untracked`.
 pub(crate) fn meminfo_note_untracked(device: i32) {
     meminfo::note_untracked(device)
@@ -223,7 +223,7 @@ unsafe extern "C" {
         bytes: *mut usize,
     ) -> i32;
     fn ds_moe_peer_stage_early(link: *mut c_void, input: *const c_void, bytes: usize) -> i32;
-    /// `DS4_PREFILL_COPY_HIDE=1`: the early staging in `slices` row slices,
+    /// `WW_PREFILL_COPY_HIDE=1`: the early staging in `slices` row slices,
     /// issued after the router read-back (`stage_hidden`).
     fn ds_moe_peer_stage_sliced(
         link: *mut c_void,
@@ -613,23 +613,23 @@ fn slot_result(code: i32, malloc_oom: bool, resource: &'static str, device: i32,
 const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2;
 /// Free VRAM kept outside the expert cache for allocations that do not
 /// reclaim expert slots themselves (CUDA libraries, native scratch).
-/// `DS4_MOE_HEADROOM_MIB` overrides the 512 MiB default.
-/// `DS4_RANK_RECLAIM=1` restores pool reclaim in the prompt rank-shard path.
+/// `WW_MOE_HEADROOM_MIB` overrides the 512 MiB default.
+/// `WW_RANK_RECLAIM=1` restores pool reclaim in the prompt rank-shard path.
 #[cfg(feature = "recipe-prefill")]
 fn rank_reclaim() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RANK_RECLAIM").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RANK_RECLAIM").as_deref() == Ok("1"))
 }
 
 fn full_reclaim() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FULL_RECLAIM").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_FULL_RECLAIM").as_deref() != Ok("0"))
 }
 
 pub(crate) fn expert_headroom() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
-        std::env::var("DS4_MOE_HEADROOM_MIB")
+        crate::env::var("WW_MOE_HEADROOM_MIB")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .map_or(512 << 20, |mib| mib << 20)
@@ -701,7 +701,7 @@ trait PressureSteps {
     fn trim_scratch(&mut self) -> Result<usize>;
     /// Free the idle peer index (once per pass).
     fn trim_index(&mut self) -> Result<usize>;
-    /// `DS4_DECODE_ARENA=1`: free the arena's idle buffers (once per pass),
+    /// `WW_DECODE_ARENA=1`: free the arena's idle buffers (once per pass),
     /// only after no expert slot is left to evict.
     fn release_arena(&mut self) -> Result<usize>;
     /// Evict up to a batch of expert slots toward `needed` bytes, decrementing
@@ -842,7 +842,7 @@ impl PromptMoeRelease {
 }
 
 type IdlePool = std::sync::Weak<std::sync::Mutex<Pool>>;
-/// The meminfo accounting of `device` (`DS4_MEMINFO_CACHE`), read without a
+/// The meminfo accounting of `device` (`WW_MEMINFO_CACHE`), read without a
 /// device sync or switch; `None` if the native read failed.
 fn meminfo_sample(device: i32) -> Option<meminfo::Sample> {
     let mut s = meminfo::Sample::default();
@@ -859,7 +859,7 @@ fn meminfo_sample(device: i32) -> Option<meminfo::Sample> {
         .then(|| meminfo::Sample { untracked: meminfo::untracked(device), ..s })
 }
 
-/// `DS4_MEMINFO_CACHE=2` pre-query (see `DeviceCache::meminfo_prequery`):
+/// `WW_MEMINFO_CACHE=2` pre-query (see `DeviceCache::meminfo_prequery`):
 /// in the route wait of a decode layer, before blocking on `ready`, anchor
 /// the free-memory estimate of each listed device whose anchor could not
 /// serve the coming check, but only while the router is still running.
@@ -928,7 +928,7 @@ struct Metrics {
     capacity_queries: usize,
 }
 
-/// `DS4_PROMPT_LANES=2`: the per-lane part of each device's expert cache.
+/// `WW_PROMPT_LANES=2`: the per-lane part of each device's expert cache.
 /// Everything a prompt chunk writes and reuses in the lane's stream order
 /// lives here (kernel scratch, the router read-back, the peer link with its
 /// staging and metadata, the retired collect / weighted buffers whose
@@ -936,7 +936,7 @@ struct Metrics {
 /// own policy inputs (prompt tokens left, full-slot path). Shared
 /// (`DeviceCache`): the slots, eviction order, LFU counts, the residency
 /// clock, and the cold-expert stream (`cold_stream`: its ring of
-/// `DS4_COLD_RING` = 256 x 13.3 MB slots would cost lane B 3.2 GiB per GPU;
+/// `WW_COLD_RING` = 256 x 13.3 MB slots would cost lane B 3.2 GiB per GPU;
 /// its kernels and copies run on its own streams, so its slot-recycling
 /// fences stay single-stream; the two lanes' cold groups queue on it in issue
 /// order). See `MoeCache::swap_lane`.
@@ -1000,7 +1000,7 @@ impl Drop for DeviceLane {
 }
 
 impl MoeCache {
-    /// `DS4_PROMPT_LANES=2` (`Runtime::lane_enter`): exchange every device's
+    /// `WW_PROMPT_LANES=2` (`Runtime::lane_enter`): exchange every device's
     /// per-lane fields with `lane`'s. Shared state is untouched: the slots,
     /// eviction order, LFU counts, pins, the residency clock (so an expert one
     /// lane uploaded is a hit for the other), the slot table, the cold-expert
@@ -1040,7 +1040,7 @@ impl MoeCache {
         self.devices.values().any(|c| c.decoders_active)
     }
 
-    /// `DS4_RANK_DROP=1`: with no prompt in progress, free every prompt rank
+    /// `WW_RANK_DROP=1`: with no prompt in progress, free every prompt rank
     /// shard at once. Prompts fill free VRAM with rank slots up to the expert
     /// headroom and nothing reclaimed them after the prompt, so decode ran at
     /// that edge: each transient allocation paid `cudaMemGetInfo` plus
@@ -1075,7 +1075,7 @@ impl MoeCache {
         freed
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free every device's prompt-sized
+    /// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free every device's prompt-sized
     /// MoE buffers above `floor` bytes (see `DeviceCache::release_prompt_buffers`).
     /// Devices in ascending order; the first error stops the pass.
     pub(crate) fn release_prompt_buffers(&mut self, floor: usize) -> Result<PromptMoeRelease> {
@@ -1101,7 +1101,7 @@ impl MoeCache {
 
     /// Whether the prompt being prefilled runs its expert layers on the
     /// full-format (decode) slots instead of the TP2 rank shards: prompts with
-    /// fewer new tokens than `DS4_FULL_TAIL_ROWS` (default 8192, one chunk).
+    /// fewer new tokens than `WW_FULL_TAIL_ROWS` (default 8192, one chunk).
     /// Short tails after decode then skip re-staging thousands of rank shards.
     pub(crate) fn set_prompt_full_path(&mut self, new_tokens: usize) {
         let full = new_tokens < full_tail_rows();
@@ -1118,7 +1118,7 @@ impl MoeCache {
         Ok(())
     }
 
-    /// Drop every device's prelaunched router (`DS4_DECODE_ARENA=2` step
+    /// Drop every device's prelaunched router (`WW_DECODE_ARENA=2` step
     /// start). Its match key is a raw `x` pointer, which arena reuse makes
     /// more likely to collide; a mismatch already drops it the same way.
     pub(crate) fn clear_prelaunched(&mut self) {
@@ -1353,19 +1353,19 @@ fn frequency_index(Key(layer, expert, _): Key) -> usize {
     }
 }
 pub(crate) fn recipe_prefill_enabled() -> Result<bool> {
-    let enabled = switch("DS4_RECIPE_PREFILL", false)?;
+    let enabled = switch("WW_RECIPE_PREFILL", false)?;
     ensure!(
         !enabled || cfg!(feature = "recipe-prefill"),
-        "DS4_RECIPE_PREFILL requires the recipe-prefill build feature"
+        "WW_RECIPE_PREFILL requires the recipe-prefill build feature"
     );
     Ok(enabled)
 }
 
 pub(crate) fn tp2_prefill_enabled() -> Result<bool> {
-    let enabled = switch("DS4_TP2_PREFILL", false)?;
+    let enabled = switch("WW_TP2_PREFILL", false)?;
     ensure!(
         !enabled || cfg!(feature = "recipe-prefill"),
-        "DS4_TP2_PREFILL requires the recipe-prefill build feature"
+        "WW_TP2_PREFILL requires the recipe-prefill build feature"
     );
     Ok(enabled)
 }
@@ -1377,14 +1377,14 @@ pub(crate) fn encoder_preload_layers(
     let layers = match value {
         Ok(v) => v
             .parse::<usize>()
-            .context("invalid DS4_TP2_PRELOAD_LAYERS")?,
+            .context("invalid WW_TP2_PRELOAD_LAYERS")?,
         Err(std::env::VarError::NotPresent) => 0,
         Err(e) => return Err(e.into()),
     };
-    ensure!(layers <= 20, "DS4_TP2_PRELOAD_LAYERS must be in 0..=20");
+    ensure!(layers <= 20, "WW_TP2_PRELOAD_LAYERS must be in 0..=20");
     ensure!(
         layers == 0 || tp2,
-        "DS4_TP2_PRELOAD_LAYERS requires DS4_TP2_PREFILL=1"
+        "WW_TP2_PRELOAD_LAYERS requires WW_TP2_PREFILL=1"
     );
     Ok(layers)
 }
@@ -1393,7 +1393,7 @@ pub(crate) fn encoder_preload_layers(
 pub(crate) use tp2::preload_encoder;
 
 pub(crate) fn switch(name: &str, default: bool) -> Result<bool> {
-    match std::env::var(name).as_deref() {
+    match crate::env::var(name).as_deref() {
         Err(std::env::VarError::NotPresent) => Ok(default),
         Ok("0") => Ok(false),
         Ok("1") => Ok(true),
@@ -1406,12 +1406,12 @@ struct RouterRead {
     host: *mut f32,
     capacity: usize,
     ready: *mut c_void,
-    /// `DS4_UPLOAD_STREAM=attn,route`: the last read went to the copy stream.
+    /// `WW_UPLOAD_STREAM=attn,route`: the last read went to the copy stream.
     on_up: i32,
 }
 
 impl RouterRead {
-    /// `decode`: a resident decode layer's read, which `DS4_UPLOAD_STREAM=
+    /// `decode`: a resident decode layer's read, which `WW_UPLOAD_STREAM=
     /// attn,route` moves to the copy stream (prompt, graph and two-home reads
     /// stay on the legacy stream).
     fn start(&mut self, logits: &Dev, decode: bool) -> Result<()> {
@@ -1453,7 +1453,7 @@ impl RouterRead {
     }
 }
 
-/// `DS4_UPLOAD_STREAM=attn,route`, `forward`'s decode branches: the read-back
+/// `WW_UPLOAD_STREAM=attn,route`, `forward`'s decode branches: the read-back
 /// of an arena slice (`packed` / `logits`) runs on the copy stream, so a
 /// return between its start and the host wait (`scores`) must not let the
 /// slice go back to the arena while the copy may still read it. Armed only
@@ -1486,13 +1486,13 @@ impl PeerWork {
         cuda(unsafe { ds_moe_peer_begin(&mut cache.peer_link, cache.device, peer) })
             .context("enabling CUDA peer access for expert parallelism")?;
         if fresh {
-            // `DS4_PROMPT_LANES=2`: the link belongs to the lane that created it.
+            // `WW_PROMPT_LANES=2`: the link belongs to the lane that created it.
             unsafe { ds_moe_peer_tag(cache.peer_link, crate::runtime::lanes::tag()) };
         }
         Ok(Self(cache.peer_link))
     }
 
-    /// `DS4_HOP_FUSION=staging`: the link without the `ready` pair (a fused
+    /// `WW_HOP_FUSION=staging`: the link without the `ready` pair (a fused
     /// layer's peer reads only its own landing, ordered by the staging flag).
     /// Ends like `begin` (the `done` join on drop or `finish`).
     fn open(cache: &mut DeviceCache, peer: i32) -> Result<Self> {
@@ -1593,7 +1593,7 @@ struct DeviceCache {
     slots: KeyMap<(usize, u64)>,
     resident_bytes: usize,
     eviction_order: BTreeSet<(u64, u64, Key)>,
-    // Static hot set (`DS4_HOT_PIN=1`): never evicted.
+    // Static hot set (`WW_HOT_PIN=1`): never evicted.
     pinned: KeySet,
     frequencies: Option<Box<[u64]>>,
     // Full-format (decode) misses evict prefill rank shards before any full
@@ -1618,12 +1618,12 @@ struct DeviceCache {
     // engine. Freeing its destination on the primary does not wait for that
     // copy, so the buffer lives until this device's next router read.
     retired_collect: Option<Dev>,
-    /// `DS4_PEER_OUTPUT_RING`: persistent decode peer-collect destinations
+    /// `WW_PEER_OUTPUT_RING`: persistent decode peer-collect destinations
     /// (they replace `retired_collect` for ring-served collects).
     peer_ring: Option<peer_ring::PeerRing>,
-    /// `DS4_MEMINFO_CACHE=1`: the free-VRAM estimator for `capacity()`.
+    /// `WW_MEMINFO_CACHE=1`: the free-VRAM estimator for `capacity()`.
     meminfo: meminfo::Model,
-    /// The routed rows a deferred finish (`DS4_DEFER_FINISH`) still reads.
+    /// The routed rows a deferred finish (`WW_DEFER_FINISH`) still reads.
     retired_weighted: Option<Dev>,
     clock: u64,
     scratch: usize,
@@ -1655,11 +1655,11 @@ struct DeviceCache {
     full_uploads: *mut c_void,
     // Side stream (+ its own scratch) for the pinned cold experts of prompt groups.
     cold_stream: *mut c_void,
-    // `DS4_CPU_EXPERTS`: cold experts being copied into slots on a side
+    // `WW_CPU_EXPERTS`: cold experts being copied into slots on a side
     // stream while the CPU serves them (key, slot, completion event).
     promote_stream: *mut c_void,
     promoting: Vec<(Key, usize, usize)>,
-    // `DS4_PREFETCH`: the lookahead routes of the current layer (pinned host
+    // `WW_PREFETCH`: the lookahead routes of the current layer (pinned host
     // copy, ready event, the routed buffer kept alive) and the event that
     // orders this device's prefetch copies (recorded before attention).
     look_host: usize,
@@ -1675,19 +1675,19 @@ struct DeviceCache {
     protect_full_layer: Option<usize>,
     #[cfg(feature = "recipe-prefill")]
     shard_builder: *mut c_void,
-    // Device mirror of the full-slot pointers (`DS4_GPU_SLOT_TABLE=1`).
+    // Device mirror of the full-slot pointers (`WW_GPU_SLOT_TABLE=1`).
     slot_table: *mut c_void,
-    // `DS4_SLOT_TABLE_BATCH=1`: while set, `mirror_slot` queues its updates
+    // `WW_SLOT_TABLE_BATCH=1`: while set, `mirror_slot` queues its updates
     // (index, value) in order; `end_table_batch` launches them at once.
     table_batch: bool,
     table_pending: Vec<(i32, u64)>,
-    /// `DS4_FETCH_SPLIT=1`: set around a resident decode layer's acquires;
+    /// `WW_FETCH_SPLIT=1`: set around a resident decode layer's acquires;
     /// cold misses then copy on the device's fetch stream (`ds_fetch_copy_h2d`).
     fetch_split: bool,
-    /// `DS4_FETCH_SPLIT=1`: persistent `EXPERTS`-entry slot-table view the
+    /// `WW_FETCH_SPLIT=1`: persistent `EXPERTS`-entry slot-table view the
     /// split builders read (one layer's slice with half of it zeroed).
     fetch_view: *mut c_void,
-    // Persistent storage for the resident decode descriptors (`DS4_GPU_DISPATCH=1`).
+    // Persistent storage for the resident decode descriptors (`WW_GPU_DISPATCH=1`).
     desc: *mut c_void,
     desc_bytes: usize,
     fused: bool,
@@ -1697,7 +1697,7 @@ struct DeviceCache {
     staged: bool,
     peer_link: *mut c_void,
     metrics: bool,
-    /// `DS4_RES_ACQUIRE_LITE=1`: the cheaper residency bookkeeping of a
+    /// `WW_RES_ACQUIRE_LITE=1`: the cheaper residency bookkeeping of a
     /// decode layer's acquires (see `res_acquire_lite`). Every decision is
     /// the same as without it.
     lite: bool,
@@ -1718,12 +1718,12 @@ fn expert_budget_bytes(raw: &str, name: &str) -> Result<usize> {
 impl DeviceCache {
     fn new(device: i32) -> Result<Self> {
         let limit_bytes = expert_budget_bytes(
-            &std::env::var("DS4_MOE_CACHE_GIB").unwrap_or_else(|_| "78".into()),
-            "DS4_MOE_CACHE_GIB",
+            &crate::env::var("WW_MOE_CACHE_GIB").unwrap_or_else(|_| "78".into()),
+            "WW_MOE_CACHE_GIB",
         )?;
         #[cfg(feature = "recipe-prefill")]
-        let prefill_limit_bytes = match std::env::var("DS4_TP2_PREFILL_EXPERT_GIB") {
-            Ok(raw) => Some(expert_budget_bytes(&raw, "DS4_TP2_PREFILL_EXPERT_GIB")?),
+        let prefill_limit_bytes = match crate::env::var("WW_TP2_PREFILL_EXPERT_GIB") {
+            Ok(raw) => Some(expert_budget_bytes(&raw, "WW_TP2_PREFILL_EXPERT_GIB")?),
             Err(std::env::VarError::NotPresent) => None,
             Err(e) => return Err(e.into()),
         };
@@ -1732,13 +1732,13 @@ impl DeviceCache {
             execution_devices: vec![device],
             idle_pool: None,
             recipe_prefill,
-            cuda_graph: switch("DS4_MOE_CUDA_GRAPH", false)?,
+            cuda_graph: switch("WW_MOE_CUDA_GRAPH", false)?,
             #[cfg(feature = "recipe-prefill")]
             tp2_prefill: tp2_prefill_enabled()?,
             #[cfg(feature = "recipe-prefill")]
-            tp2_packed_input: switch("DS4_TP2_PACKED_INPUT", false)?,
+            tp2_packed_input: switch("WW_TP2_PACKED_INPUT", false)?,
             #[cfg(feature = "recipe-prefill")]
-            stage_rank_weights: switch("DS4_TP2_STAGE_WEIGHTS", false)?,
+            stage_rank_weights: switch("WW_TP2_STAGE_WEIGHTS", false)?,
             #[cfg(feature = "recipe-prefill")]
             upload_workspace: ptr::null_mut(),
             full_uploads: ptr::null_mut(),
@@ -1749,7 +1749,7 @@ impl DeviceCache {
             look: None,
             look_pre: 0,
             #[cfg(feature = "recipe-prefill")]
-            tp2_peer_dma: switch("DS4_TP2_PEER_DMA", false)?,
+            tp2_peer_dma: switch("WW_TP2_PEER_DMA", false)?,
             #[cfg(feature = "recipe-prefill")]
             rank_workspace: tp2::Workspace::default(),
             #[cfg(feature = "recipe-prefill")]
@@ -1773,28 +1773,28 @@ impl DeviceCache {
             resident_bytes: 0,
             eviction_order: BTreeSet::new(),
             pinned: KeySet::default(),
-            frequencies: match std::env::var("DS4_EXPERT_EVICTION").as_deref() {
+            frequencies: match crate::env::var("WW_EXPERT_EVICTION").as_deref() {
                 Err(std::env::VarError::NotPresent) | Ok("lru") => None,
                 Ok("lfu") => Some(vec![0; EXPERT_KEYS].into_boxed_slice()),
-                _ => bail!("DS4_EXPERT_EVICTION must be lru or lfu"),
+                _ => bail!("WW_EXPERT_EVICTION must be lru or lfu"),
             },
-            rank_first: switch("DS4_EVICT_RANK_FIRST", true)?,
-            prefill_shard_share: match std::env::var("DS4_PREFILL_SHARD_SHARE") {
+            rank_first: switch("WW_EVICT_RANK_FIRST", true)?,
+            prefill_shard_share: match crate::env::var("WW_PREFILL_SHARD_SHARE") {
                 Ok(v) => v
                     .parse::<f64>()
                     .ok()
                     .filter(|f| (0.0..=1.0).contains(f))
-                    .context("DS4_PREFILL_SHARD_SHARE must be in 0..=1")?,
+                    .context("WW_PREFILL_SHARD_SHARE must be in 0..=1")?,
                 Err(_) => 0.0,
             },
             rank_bytes: 0,
             decoders_active: false,
             prompt_remaining: 0,
             prompt_full_path: false,
-            prefill_shard_min_remaining: match std::env::var("DS4_PREFILL_SHARD_MIN_REMAINING") {
+            prefill_shard_min_remaining: match crate::env::var("WW_PREFILL_SHARD_MIN_REMAINING") {
                 Ok(v) => v
                     .parse()
-                    .context("invalid DS4_PREFILL_SHARD_MIN_REMAINING")?,
+                    .context("invalid WW_PREFILL_SHARD_MIN_REMAINING")?,
                 Err(_) => 16384,
             },
             retired_collect: None,
@@ -1808,18 +1808,18 @@ impl DeviceCache {
             router: RouterRead::default(),
             prelaunched: None,
             uploads: 0,
-            parallel_prefill_router: switch("DS4_PARALLEL_PREFILL_ROUTER", false)?,
-            overlap_router: switch("DS4_MOE_OVERLAP_ROUTER", true)?,
-            cached_capacity: switch("DS4_MOE_CACHED_CAPACITY", true)?,
-            packed_upload: switch("DS4_MOE_PACKED_UPLOAD", true)?,
-            inline_metadata: switch("DS4_MOE_INLINE_METADATA", true)?,
-            fused: switch("DS4_MOE_FUSED", false)?,
-            packed_decode: switch("DS4_MOE_PACKED_DECODE", false)?,
-            parallel: switch("DS4_EXPERT_PARALLEL", false)?,
-            parallel_draft: switch("DS4_EXPERT_PARALLEL_DRAFT", false)?,
-            staged: switch("DS4_EXPERT_STAGED", true)?,
+            parallel_prefill_router: switch("WW_PARALLEL_PREFILL_ROUTER", false)?,
+            overlap_router: switch("WW_MOE_OVERLAP_ROUTER", true)?,
+            cached_capacity: switch("WW_MOE_CACHED_CAPACITY", true)?,
+            packed_upload: switch("WW_MOE_PACKED_UPLOAD", true)?,
+            inline_metadata: switch("WW_MOE_INLINE_METADATA", true)?,
+            fused: switch("WW_MOE_FUSED", false)?,
+            packed_decode: switch("WW_MOE_PACKED_DECODE", false)?,
+            parallel: switch("WW_EXPERT_PARALLEL", false)?,
+            parallel_draft: switch("WW_EXPERT_PARALLEL_DRAFT", false)?,
+            staged: switch("WW_EXPERT_STAGED", true)?,
             peer_link: ptr::null_mut(),
-            metrics: switch("DS4_MOE_STATS", false)?,
+            metrics: switch("WW_MOE_STATS", false)?,
             lite: res_acquire_lite(),
             order_excludes_pinned: false,
         })
@@ -1857,7 +1857,7 @@ impl DeviceCache {
         let result = (|| {
             cuda(unsafe { cudaSetDevice(self.device) })?;
             let mut idle_pool = self.idle_pool.as_ref().and_then(|p| p.upgrade());
-            // `DS4_DECODE_ARENA=1`: the arena's idle buffers are released only
+            // `WW_DECODE_ARENA=1`: the arena's idle buffers are released only
             // once no expert slot is left to evict.
             let arena_idle = idle_pool.clone();
             if let Pressure::Plain { reclaim } = pressure {
@@ -1976,7 +1976,7 @@ impl DeviceCache {
         Ok(())
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this device's grow-only
+    /// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this device's grow-only
     /// MoE buffers that a prompt sized and that hold more than `floor` bytes:
     /// the expert-kernel scratch, the tensor-parallel prompt rank I/O, the
     /// cold-group scratch and the expert-parallel peer link's buffers. Each
@@ -2045,7 +2045,7 @@ impl DeviceCache {
             unsafe { ds_cold_stream_destroy(stream) };
             return Err(error);
         }
-        // `DS4_PROMPT_LANES=2`: shared by both lanes (untagged; see `LaneMoe`).
+        // `WW_PROMPT_LANES=2`: shared by both lanes (untagged; see `LaneMoe`).
         self.cold_stream = stream;
         Ok(())
     }
@@ -2064,7 +2064,7 @@ impl DeviceCache {
         self.ensure_scratch(bytes, self.clock)
     }
 
-    /// `DS4_FETCH_SPLIT=1`: allocate the split builders' slot-table view once.
+    /// `WW_FETCH_SPLIT=1`: allocate the split builders' slot-table view once.
     /// Called before a layer's acquires (like `ensure_resident_scratch`), so
     /// its allocation recovery can only evict slots this layer has not
     /// touched yet; afterwards it could evict a slot the first pass reads.
@@ -2186,7 +2186,7 @@ impl DeviceCache {
     }
 
     /// Free VRAM as `capacity()` budgets it: a driver query, or with
-    /// `DS4_MEMINFO_CACHE=1` inside a decode step the accounting estimate
+    /// `WW_MEMINFO_CACHE=1` inside a decode step the accounting estimate
     /// (see `meminfo`).
     fn cache_free_bytes(&mut self) -> Result<usize> {
         let query = |device| -> Result<usize> {
@@ -2233,7 +2233,7 @@ impl DeviceCache {
         }
     }
 
-    /// `DS4_MEMINFO_CACHE=2` with `DS4_MEMINFO_CACHE_PREQUERY=1`: called in
+    /// `WW_MEMINFO_CACHE=2` with `WW_MEMINFO_CACHE_PREQUERY=1`: called in
     /// the route-wait window (the router of this layer has not finished, so
     /// the host would block anyway). If the next capacity check could not be
     /// served from the current anchor, take a real query now and anchor on
@@ -2278,7 +2278,7 @@ impl DeviceCache {
         // then grows into that memory, the pool re-allocates next layer, and
         // the following check frees it again (one device sync per layer).
         // Shortfalls evict a shard instead. Decode keeps the reclaim.
-        // `DS4_FULL_RECLAIM=0`: full (decode) slots do not reclaim pooled
+        // `WW_FULL_RECLAIM=0`: full (decode) slots do not reclaim pooled
         // transients either. At long context the cache sits at its headroom,
         // so each layer's check freed the pool and the next layer's attention
         // re-allocated it (~0.7 ms of cudaFree/cudaMalloc/cudaMemGetInfo per
@@ -2510,7 +2510,7 @@ impl DeviceCache {
             return Ok(());
         }
         cuda(unsafe { ds_slot_table_set(self.slot_table, index, value) })?;
-        // `DS4_PROMPT_LANES=2`: the table is shared and each update runs on
+        // `WW_PROMPT_LANES=2`: the table is shared and each update runs on
         // the issuing lane's stream. A fill is published by its caller
         // (`acquire_for_group`); an eviction's clear must be published too, or
         // the other lane's later refill of the same entry is unordered with it
@@ -2523,7 +2523,7 @@ impl DeviceCache {
         Ok(())
     }
 
-    /// Start queueing slot-table updates (`DS4_SLOT_TABLE_BATCH=1`). Every
+    /// Start queueing slot-table updates (`WW_SLOT_TABLE_BATCH=1`). Every
     /// call must be paired with `end_table_batch` before anything reads the
     /// device table (the descriptor builders, `verify_slot_table`).
     fn begin_table_batch(&mut self) {
@@ -2566,13 +2566,13 @@ impl DeviceCache {
                 self.device
             ));
         }
-        // `DS4_PROMPT_LANES=2`: the queued updates landed on this lane's
+        // `WW_PROMPT_LANES=2`: the queued updates landed on this lane's
         // stream after the fills' own publish; order the other lane's later
         // table writes after them (see `table_update`). No-op outside a pair.
         crate::runtime::lanes::publish(self.device)
     }
 
-    /// `DS4_SLOT_TABLE_VERIFY=1`: compare the device table with the host map.
+    /// `WW_SLOT_TABLE_VERIFY=1`: compare the device table with the host map.
     pub(crate) fn verify_slot_table(&self) -> Result<()> {
         if self.slot_table.is_null() {
             return Ok(());
@@ -2624,7 +2624,7 @@ impl DeviceCache {
         key.2 == SlotFormat::Full && self.rank_bytes == 0
     }
 
-    /// `DS4_RES_ACQUIRE_LITE=1` hit path: the same state change as `touch`
+    /// `WW_RES_ACQUIRE_LITE=1` hit path: the same state change as `touch`
     /// (`record_access` + the stamp update) with fewer lookups. One mutable
     /// slot lookup instead of a get and an insert; no sibling lookups (none
     /// can be resident, `touch_lite_applies`); and for a pinned key, once the
@@ -2705,7 +2705,7 @@ impl DeviceCache {
     /// LFU touch for every resident expert and an upload for every missing
     /// one. Both resident paths call it with the same experts (the waiting
     /// path before its builds, the no-wait path after its kernels), so counts,
-    /// stamps, evictions and fills stay the same. `DS4_LAZY_CAPACITY=1`
+    /// stamps, evictions and fills stay the same. `WW_LAZY_CAPACITY=1`
     /// (`lazy`): query free memory (and reclaim pooled transients) only when
     /// an expert must be uploaded. At 6 x 400k the per-layer query sat below
     /// the headroom every layer, freed the idle transients and the next layer
@@ -2757,7 +2757,7 @@ impl DeviceCache {
         }
         let pending = self.upload_slot(weights, key, capacity, group_start, stage_prompt_weights)?;
         self.publish_slot(key, pending.ptr as usize, stamp, Self::mirror_slot)?;
-        // `DS4_PROMPT_LANES=2`: the slot is shared. The other lane may find it
+        // `WW_PROMPT_LANES=2`: the slot is shared. The other lane may find it
         // resident from now on, so its stream on this device waits for the
         // upload and the slot-table entry (no-op outside a pair).
         crate::runtime::lanes::publish(self.device)?;
@@ -2805,7 +2805,7 @@ impl DeviceCache {
             let Ok((old, bytes)) = self.evict_slot(group_start) else {
                 break;
             };
-            // `DS4_PROMPT_LANES=2`: inside a pair the other lane's issued
+            // `WW_PROMPT_LANES=2`: inside a pair the other lane's issued
             // groups may still read the evicted slot; never refill it in
             // place (ds_slot_free fences the free against every stream).
             if bytes == slot_bytes
@@ -3035,7 +3035,7 @@ fn routes<const E: usize, const K: usize>(
 ) -> Result<Vec<Route>> {
     let prune = parallel
         && batch >= 128
-        && std::env::var_os("DS4_PREFILL_ROUTER_BOUNDS").is_some_and(|v| v == "1");
+        && crate::env::var_os("WW_PREFILL_ROUTER_BOUNDS").is_some_and(|v| v == "1");
     route_rows::<E, K>(logits, bias, batch, parallel, prune)
 }
 
@@ -3101,60 +3101,60 @@ fn route_rows<const E: usize, const K: usize>(
     Ok(order_routes::<E>(output, batch))
 }
 
-/// `DS4_GPU_ROUTER=1`: prompt chunks of 128+ rows score and select experts on
+/// `WW_GPU_ROUTER=1`: prompt chunks of 128+ rows score and select experts on
 /// the GPU and read back only the compact routes (per token K experts and
 /// weights) instead of every logit. Scores use CUDA libm, so weights can
 /// differ from the CPU path in the last bits.
 fn gpu_router() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_ROUTER").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_ROUTER").as_deref() == Ok("1"))
 }
 
-/// `DS4_RESERVE_LOG=1`: log every expert-cache eviction made to reserve VRAM
+/// `WW_RESERVE_LOG=1`: log every expert-cache eviction made to reserve VRAM
 /// for a transient allocation (diagnostic).
 fn reserve_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RESERVE_LOG").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RESERVE_LOG").as_deref() == Ok("1"))
 }
 
-/// `DS4_FULL_PREAD=1`: before a full-slot upload in a wide prompt group, read
+/// `WW_FULL_PREAD=1`: before a full-slot upload in a wide prompt group, read
 /// the expert's non-resident pages with parallel 2 MiB preads
 /// (`tp2::warm_expert`, as the rank shards do). Measured flat on tails after
 /// decode, so off by default.
 #[cfg(feature = "recipe-prefill")]
 fn full_pread() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FULL_PREAD").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_FULL_PREAD").as_deref() == Ok("1"))
 }
 
-/// `DS4_STAGE_FULL=1`: full-slot uploads of wide prompt batches go through a
+/// `WW_STAGE_FULL=1`: full-slot uploads of wide prompt batches go through a
 /// pinned double buffer filled by eight rayon tasks and one async DMA instead
 /// of a synchronous pageable `cudaMemcpy` per expert. Measured flat (the
 /// uploads are not the tail's limiter), so off by default.
 fn stage_full() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_STAGE_FULL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_STAGE_FULL").as_deref() == Ok("1"))
 }
 
-/// `DS4_PROMPT_THREADS` (default 1): run the two devices' full-slot prompt
+/// `WW_PROMPT_THREADS` (default 1): run the two devices' full-slot prompt
 /// placements (acquires and launches) on separate host threads.
 fn prompt_threads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_PROMPT_THREADS").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_PROMPT_THREADS").as_deref() != Ok("0"))
 }
 
-/// `DS4_WIDE_STAGE` (default 1): stage wide prompt batches (>128 rows) of
+/// `WW_WIDE_STAGE` (default 1): stage wide prompt batches (>128 rows) of
 /// backbone layers through the peer's compact buffers instead of direct peer
 /// reads and writes (the direct path faulted on the full-slot prompt tails).
 fn wide_stage() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_WIDE_STAGE").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_WIDE_STAGE").as_deref() != Ok("0"))
 }
 
-/// `DS4_FULL_TAIL_ROWS` (default 8192): prompts with fewer new tokens run
+/// `WW_FULL_TAIL_ROWS` (default 8192): prompts with fewer new tokens run
 /// their expert layers on full-format slots (see `set_prompt_full_path`).
 /// 0 disables the full-slot prompt path.
-/// `DS4_PROMPT_LANES=2`: whether a prompt with `new_tokens` tokens to ingest
+/// `WW_PROMPT_LANES=2`: whether a prompt with `new_tokens` tokens to ingest
 /// runs its expert layers on the full-format slots (the expert-parallel path;
 /// no TP2 rank threads), as `MoeCache::set_prompt_full_path` decides.
 pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {
@@ -3164,14 +3164,14 @@ pub(crate) fn prompt_full_path(new_tokens: usize) -> bool {
 fn full_tail_rows() -> usize {
     static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *ROWS.get_or_init(|| {
-        std::env::var("DS4_FULL_TAIL_ROWS")
+        crate::env::var("WW_FULL_TAIL_ROWS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8192)
     })
 }
 
-/// `DS4_GPU_SLOT_TABLE=1`: keep a device-resident mirror of the full-slot pointers.
+/// `WW_GPU_SLOT_TABLE=1`: keep a device-resident mirror of the full-slot pointers.
 fn table_set_many(table: *mut c_void, index: &[i32], value: &[u64], n: i32) -> i32 {
     #[cfg(test)]
     if let Some(status) = fake_table::launch(index, value) {
@@ -3233,16 +3233,16 @@ mod fake_table {
     }
 }
 
-/// `DS4_SLOT_TABLE_BATCH=1`: a resident decode layer's slot-table updates
+/// `WW_SLOT_TABLE_BATCH=1`: a resident decode layer's slot-table updates
 /// (evictions and uploads during `capacity()` and the acquires) are queued
 /// and launched as one kernel before the descriptor build, instead of one
 /// `slot_table_set` launch each. The table the builders read is identical.
 fn slot_table_batch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_SLOT_TABLE_BATCH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_SLOT_TABLE_BATCH").as_deref() == Ok("1"))
 }
 
-/// `DS4_RES_ACQUIRE_LITE=1` (C6 host path, 2026-12-06): cheaper host
+/// `WW_RES_ACQUIRE_LITE=1` (C6 host path, 2026-12-06): cheaper host
 /// bookkeeping inside `res_acquire`, every residency decision unchanged:
 /// the rank-first eviction pass and the LFU sibling updates are skipped while
 /// no rank shard is resident (they find nothing then), a hit takes one
@@ -3251,32 +3251,32 @@ fn slot_table_batch() -> bool {
 /// and the page-cache release of pages it never read.
 fn res_acquire_lite() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RES_ACQUIRE_LITE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RES_ACQUIRE_LITE").as_deref() == Ok("1"))
 }
 
 fn gpu_slot_table() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_SLOT_TABLE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_SLOT_TABLE").as_deref() == Ok("1"))
 }
 
 pub(crate) fn slot_table_verify() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_SLOT_TABLE_VERIFY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_SLOT_TABLE_VERIFY").as_deref() == Ok("1"))
 }
 
-/// `DS4_GPU_DISPATCH=1`: decode layers route, group and build their expert
+/// `WW_GPU_DISPATCH=1`: decode layers route, group and build their expert
 /// descriptors on the GPU; the host reads back only the compact routes (for
 /// LFU and misses) instead of every logit, and does no top-k or descriptor work.
 pub(crate) fn gpu_dispatch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_DISPATCH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_DISPATCH").as_deref() == Ok("1"))
 }
 
-/// `DS4_GPU_DISPATCH_SYNC=1`: synchronize both devices after each stage of the
+/// `WW_GPU_DISPATCH_SYNC=1`: synchronize both devices after each stage of the
 /// resident dispatch and name the stage whose work faulted (diagnostic).
 fn dispatch_sync_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_DISPATCH_SYNC").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_DISPATCH_SYNC").as_deref() == Ok("1"))
 }
 
 fn dispatch_sync(rt: &Runtime, stage: &str) -> Result<()> {
@@ -3295,7 +3295,7 @@ fn dispatch_sync(rt: &Runtime, stage: &str) -> Result<()> {
     result
 }
 
-/// `DS4_MOE_STATS=1`: accumulate one pass's routing and upload counts and
+/// `WW_MOE_STATS=1`: accumulate one pass's routing and upload counts and
 /// print them after the last layer.
 fn report_pass(
     rt: &mut Runtime,
@@ -3339,7 +3339,7 @@ fn report_pass(
     }
 }
 
-/// `DS4_EXPERT_STATS=<path>`: per (layer, expert) routing counts, split into
+/// `WW_EXPERT_STATS=<path>`: per (layer, expert) routing counts, split into
 /// decode and prompt rows, written as JSON every 60 s. Input for a static
 /// expert placement plan (`docs/static-expert-placement.md`).
 mod expert_stats {
@@ -3351,7 +3351,7 @@ mod expert_stats {
     static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     pub(super) fn path() -> Option<&'static str> {
         PATH.get_or_init(|| {
-            std::env::var("DS4_EXPERT_STATS")
+            crate::env::var("WW_EXPERT_STATS")
                 .ok()
                 .filter(|p| !p.is_empty())
         })
@@ -3414,42 +3414,42 @@ mod expert_stats {
 }
 
 /// Static cold-expert plan (`docs/static-expert-placement.md`): the experts
-/// listed in `DS4_COLD_PLAN` (JSON `{"cold": {"<layer>": [expert ids]}}`) are
+/// listed in `WW_COLD_PLAN` (JSON `{"cold": {"<layer>": [expert ids]}}`) are
 /// copied once at startup into pinned, portable host memory in the full-slot
-/// layout. `DS4_COLD_PROMPT=1` lets wide prompt groups run them from there.
+/// layout. `WW_COLD_PROMPT=1` lets wide prompt groups run them from there.
 static COLD: std::sync::OnceLock<HashMap<Key, usize>> = std::sync::OnceLock::new();
 
 fn cold_experts() -> &'static HashMap<Key, usize> {
     COLD.get_or_init(HashMap::new)
 }
 
-/// `DS4_PEER_REDUCE` (default 1): on the full-slot prompt path the peer sums
+/// `WW_PEER_REDUCE` (default 1): on the full-slot prompt path the peer sums
 /// its expert outputs per token before the collect (batch x H floats cross
 /// instead of rows x H). Deterministic; the K-way sum order differs from the
 /// serial finish, so outputs are not bit-identical to the unreduced path.
 fn peer_reduce() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_PEER_REDUCE").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_PEER_REDUCE").as_deref() != Ok("0"))
 }
 
-/// `DS4_COLD_CTAS` (default 0 = no cap): CTA cap for the cold experts' S8B
+/// `WW_COLD_CTAS` (default 0 = no cap): CTA cap for the cold experts' S8B
 /// GEMMs on the side stream.
 fn cold_ctas() -> i32 {
     static N: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_COLD_CTAS")
+        crate::env::var("WW_COLD_CTAS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
     })
 }
 
-/// `DS4_COLD_RING` (default 256): VRAM staging slots per device for cold
+/// `WW_COLD_RING` (default 256): VRAM staging slots per device for cold
 /// experts (256 × 13.3 MB = 3.3 GiB).
 fn cold_ring() -> i32 {
     static N: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_COLD_RING")
+        crate::env::var("WW_COLD_RING")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &i32| n > 0)
@@ -3457,26 +3457,26 @@ fn cold_ring() -> i32 {
     })
 }
 
-/// `DS4_HOT_PIN=1`: load every expert that is not in the cold plan into its
+/// `WW_HOT_PIN=1`: load every expert that is not in the cold plan into its
 /// device's full slots at startup and pin it there (even experts on the
 /// layer owner, odd on the peer, as the expert-parallel split routes them).
 pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
     // 1 = load and pin; 2 = load only (diagnostic: the LFU may evict them).
-    let mode = std::env::var("DS4_HOT_PIN").ok();
+    let mode = crate::env::var("WW_HOT_PIN").ok();
     let pin = match mode.as_deref() {
         Some("1") => true,
         Some("2") => false,
         _ => return Ok(()),
     };
-    // `DS4_HOT_VERIFY=N`: re-upload every Nth loaded expert and compare bytes.
-    let verify_stride = std::env::var("DS4_HOT_VERIFY")
+    // `WW_HOT_VERIFY=N`: re-upload every Nth loaded expert and compare bytes.
+    let verify_stride = crate::env::var("WW_HOT_VERIFY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
     let (mut verified, mut mismatched) = (0usize, 0usize);
     ensure!(
         !cold_experts().is_empty(),
-        "DS4_HOT_PIN needs DS4_COLD_PLAN"
+        "WW_HOT_PIN needs WW_COLD_PLAN"
     );
     let started = std::time::Instant::now();
     let weights = rt.weights.clone();
@@ -3525,16 +3525,16 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
             loaded += 1;
         }
     }
-    // `DS4_PIN_DRAFTS=1`: also pin the drafter's experts (3 stages x 128,
+    // `WW_PIN_DRAFTS=1`: also pin the drafter's experts (3 stages x 128,
     // 5 GiB) on both devices; otherwise the LFU remainder holds them as before.
-    // `DS4_PIN_DRAFTS=owner`: pin each drafter expert only where the draft
+    // `WW_PIN_DRAFTS=owner`: pin each drafter expert only where the draft
     // layers compute it: all 384 on layer 39's device; with
-    // `DS4_EXPERT_PARALLEL_DRAFT=1` the owner's share there and the rest on
-    // the peer (`primary_has`); both devices in full with `DS4_HOMES=2`.
+    // `WW_EXPERT_PARALLEL_DRAFT=1` the owner's share there and the rest on
+    // the peer (`primary_has`); both devices in full with `WW_HOMES=2`.
     // Residency only: the arithmetic is unchanged.
     // Entries: (device, Some(on_primary share) or None for every expert).
     let draft_devices: Vec<(i32, Option<bool>)> =
-        match std::env::var("DS4_PIN_DRAFTS").as_deref() {
+        match crate::env::var("WW_PIN_DRAFTS").as_deref() {
             Ok("1") => devices.iter().map(|&d| (d, None)).collect(),
             Ok("owner") if crate::runtime::Runtime::homes() == 2 => {
                 devices.iter().map(|&d| (d, None)).collect()
@@ -3604,34 +3604,34 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
     Ok(())
 }
 
-/// `DS4_WHOLE_GROUPS` (default 1): one S8B group per device per layer on the
+/// `WW_WHOLE_GROUPS` (default 1): one S8B group per device per layer on the
 /// static layout (0 restores the 256-row groups; diagnostic).
 fn whole_groups() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_WHOLE_GROUPS").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_WHOLE_GROUPS").as_deref() != Ok("0"))
 }
 
-/// `DS4_COLD_UPLOAD_PINNED` (default 1): cold-expert slot uploads copy from the
+/// `WW_COLD_UPLOAD_PINNED` (default 1): cold-expert slot uploads copy from the
 /// pinned plan copies instead of the checkpoint mapping (0 = diagnostic).
 fn cold_upload_pinned() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_COLD_UPLOAD_PINNED").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_COLD_UPLOAD_PINNED").as_deref() != Ok("0"))
 }
 
-/// `DS4_GPU_ROUTER_FULL=1`: use the GPU router on the full-slot prompt path too
+/// `WW_GPU_ROUTER_FULL=1`: use the GPU router on the full-slot prompt path too
 /// (default off: its read-back sat on the critical path of short tails).
 fn gpu_router_full() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_ROUTER_FULL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_ROUTER_FULL").as_deref() == Ok("1"))
 }
 
-/// `DS4_GPU_PROMPT_DESC=1`: build the prompt descriptors on the GPUs (static
+/// `WW_GPU_PROMPT_DESC=1`: build the prompt descriptors on the GPUs (static
 /// layout, GPU router, peer reduce); the host reads back only counts and the
 /// cold rows, so a layer's expert kernels launch without the route read-back
 /// and the host sort/hash/upload per layer.
 fn gpu_prompt_desc() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_PROMPT_DESC").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_PROMPT_DESC").as_deref() == Ok("1"))
 }
 
 /// The static layout's prompt layer with device-built descriptors. `packed`
@@ -4045,18 +4045,18 @@ fn launch_cold_rows(
     Ok(())
 }
 
-/// `DS4_HALF_STAGE=1`: stage S8B prompt activations to the peer as half.
+/// `WW_HALF_STAGE=1`: stage S8B prompt activations to the peer as half.
 fn half_stage() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_HALF_STAGE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_HALF_STAGE").as_deref() == Ok("1"))
 }
 
-/// `DS4_PROMPT_GROUPS` (default 1): slices per device per layer on the static
+/// `WW_PROMPT_GROUPS` (default 1): slices per device per layer on the static
 /// layout (1 = one whole-layer group).
 fn prompt_groups() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_PROMPT_GROUPS")
+        crate::env::var("WW_PROMPT_GROUPS")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &usize| (1..=64).contains(&n))
@@ -4064,7 +4064,7 @@ fn prompt_groups() -> usize {
     })
 }
 
-/// `DS4_OWNER_DIV` (default 2): the layer owner runs the experts with
+/// `WW_OWNER_DIV` (default 2): the layer owner runs the experts with
 /// `expert % div == 0`, the peer the rest. 2 is the even/odd split; a larger
 /// divisor moves expert work to the peer, which otherwise idles while the
 /// owner alone runs attention tails, router, shared expert and residuals
@@ -4074,7 +4074,7 @@ fn prompt_groups() -> usize {
 fn owner_div() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_OWNER_DIV")
+        crate::env::var("WW_OWNER_DIV")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &usize| (2..=16).contains(&n))
@@ -4088,12 +4088,12 @@ fn on_primary(expert: usize) -> bool {
         expert % owner_div() == 0
     }
 }
-/// `DS4_OWNER_INVERT=1`: the owner keeps the experts with `expert % div != 0`
+/// `WW_OWNER_INVERT=1`: the owner keeps the experts with `expert % div != 0`
 /// (div 3 = two thirds on the owner), the peer the rest; hot pin, prompt and
 /// decode partitions and the device builders all follow it.
 fn owner_invert() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_OWNER_INVERT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_OWNER_INVERT").as_deref() == Ok("1"))
 }
 /// The divisor passed to device code: negative encodes the inverted rule.
 fn device_div() -> i32 {
@@ -4126,7 +4126,7 @@ fn parities(rt: &Runtime, layer: Layer) -> (i32, i32) {
 
 fn cold_prompt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_COLD_PROMPT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_COLD_PROMPT").as_deref() == Ok("1"))
 }
 
 /// Load the cold plan into pinned host memory (one allocation per layer).
@@ -4194,18 +4194,18 @@ pub(crate) fn load_cold_plan(weights: &Weights, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// `DS4_CPU_EXPERTS=1`: decode routes whose expert has no VRAM slot but a
+/// `WW_CPU_EXPERTS=1`: decode routes whose expert has no VRAM slot but a
 /// pinned cold-plan copy run on a CPU pool (the recipe's expert runtime,
-/// `DS4_CPU_EXPERTS_LIB`, dlopened) instead of being uploaded. Set by
+/// `WW_CPU_EXPERTS_LIB`, dlopened) instead of being uploaded. Set by
 /// `init_cpu_experts` once the runtime is up.
 static CPU_EXPERTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
-/// `DS4_CPU_PROMOTE`: cold-expert copies in flight per device while the CPU
+/// `WW_CPU_PROMOTE`: cold-expert copies in flight per device while the CPU
 /// serves them (0 = never promote; default 4).
 fn promote_limit() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_CPU_PROMOTE")
+        crate::env::var("WW_CPU_PROMOTE")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(4)
@@ -4232,19 +4232,19 @@ fn parse_cpus(text: &str) -> Result<Vec<i32>> {
 /// Start the CPU expert runtime and register every backbone layer's cold
 /// experts (pointers into the pinned full-slot copies).
 pub(crate) fn init_cpu_experts() -> Result<()> {
-    if std::env::var("DS4_CPU_EXPERTS").as_deref() != Ok("1") {
+    if crate::env::var("WW_CPU_EXPERTS").as_deref() != Ok("1") {
         return Ok(());
     }
-    let lib = std::env::var("DS4_CPU_EXPERTS_LIB")
+    let lib = crate::env::var("WW_CPU_EXPERTS_LIB")
         .unwrap_or_else(|_| "/cpuexp/libcpuexp_rt.so".into());
     let cpus = parse_cpus(
-        &std::env::var("DS4_CPU_EXPERTS_CPUS").unwrap_or_else(|_| "0-4,6-10,12-16,18-22".into()),
+        &crate::env::var("WW_CPU_EXPERTS_CPUS").unwrap_or_else(|_| "0-4,6-10,12-16,18-22".into()),
     )?;
-    let max_t: i32 = std::env::var("DS4_CPU_EXPERTS_MAX_T")
+    let max_t: i32 = crate::env::var("WW_CPU_EXPERTS_MAX_T")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(128);
-    let prec: i32 = std::env::var("DS4_CPU_EXPERTS_PREC")
+    let prec: i32 = crate::env::var("WW_CPU_EXPERTS_PREC")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);
@@ -4368,7 +4368,7 @@ impl DescLayout {
     }
 }
 
-/// A decode peer-collect destination: a ring slot (`DS4_PEER_OUTPUT_RING`)
+/// A decode peer-collect destination: a ring slot (`WW_PEER_OUTPUT_RING`)
 /// or, as before, a pooled buffer that `retired_collect` keeps until this
 /// device's next MoE call.
 enum CollectDest {
@@ -4399,7 +4399,7 @@ impl CollectDest {
 }
 
 /// The destination for `rows` peer rows on `primary` (the current device).
-/// Prompt layers, and every layer without `DS4_PEER_OUTPUT_RING`, take the
+/// Prompt layers, and every layer without `WW_PEER_OUTPUT_RING`, take the
 /// pooled path exactly as before.
 fn collect_dest(rt: &mut Runtime, primary: i32, rows: usize) -> Result<CollectDest> {
     let len = rows.max(1) * HIDDEN;
@@ -4580,15 +4580,15 @@ fn forward_resident<const E: usize, const K: usize>(
     // The MoE entry: router + top-k (and the read-back start), the shared
     // expert, and the peer link with its route/x staging copies, in the order
     // `moe_entry_plan` gives. Default: router, shared expert, staging.
-    // `DS4_EARLY_STAGING=1`: router, staging, shared expert (the shared
+    // `WW_EARLY_STAGING=1`: router, staging, shared expert (the shared
     // expert reads x and writes only its own pooled output, so the staged
     // bytes are the same), with the copies on the link's own peer stream
     // (`ds_moe_peer_stage_decode`) so neither legacy stream waits for them.
     // docs/early-staging-2026-12-06.md.
     let staging = early_staging()?;
-    // `DS4_HOP_FUSION=staging` (R4-9 stage 1, decided by the caller before the
+    // `WW_HOP_FUSION=staging` (R4-9 stage 1, decided by the caller before the
     // outer link opened): the staging is one fused hop issued right after the
-    // top-k (N1's order, whatever `DS4_EARLY_STAGING` says), and no `ready`
+    // top-k (N1's order, whatever `WW_EARLY_STAGING` says), and no `ready`
     // pair is recorded. The decode graph is refused with fusion, so there is
     // no graph entry here.
     ensure!(
@@ -4603,7 +4603,7 @@ fn forward_resident<const E: usize, const K: usize>(
     // Joins the hop side stream (the push read `x`) into the primary's legacy
     // stream when this function returns, on every path.
     let mut _side_join: Option<crate::hop::SideJoin> = None;
-    // `DS4_HOP_FUSION_STAGING=direct` (§10.13; `direct_x` is `Some` only in
+    // `WW_HOP_FUSION_STAGING=direct` (§10.13; `direct_x` is `Some` only in
     // that mode, for a fused staging): the top-k kernel also stores the
     // packed routes into the peer's staging landing, and when `direct_x` is
     // `Some(true)` the FFN-input kernel already stored `x` there (matching
@@ -4873,7 +4873,7 @@ fn forward_resident<const E: usize, const K: usize>(
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         cuda(status)
     };
-    // `DS4_RESIDENT_NOWAIT=1`: build both devices' descriptors on the GPUs,
+    // `WW_RESIDENT_NOWAIT=1`: build both devices' descriptors on the GPUs,
     // launch the expert kernels, and only then look at the counts (mirrored
     // right after the builders): with the pinned hot set a layer rarely has a
     // missing expert, so the host no longer drains the GPU for the route
@@ -4912,7 +4912,7 @@ fn forward_resident<const E: usize, const K: usize>(
         );
     }
     RESIDENT_WAIT_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // `DS4_FETCH_SPLIT=1`: the split builders' views are allocated before any
+    // `WW_FETCH_SPLIT=1`: the split builders' views are allocated before any
     // acquire of this layer (`ensure_fetch_view`).
     let split_on = fetch_split() && !prefetch();
     if split_on {
@@ -5000,7 +5000,7 @@ fn forward_resident<const E: usize, const K: usize>(
             lookahead_report(index, &routes, &missing);
         }
     }
-    // `DS4_CPU_EXPERTS`: routes whose expert has no slot on its device but a
+    // `WW_CPU_EXPERTS`: routes whose expert has no slot on its device but a
     // pinned cold copy go to the CPU pool; the builders skip them (no slot).
     let cpu_slot = match layer {
         Layer::Backbone(index) if batch <= cpu_experts_max_t() => Some(index),
@@ -5081,7 +5081,7 @@ fn forward_resident<const E: usize, const K: usize>(
         .filter(|r| !cpu_routes.iter().any(|c| std::ptr::eq(*c, *r)))
         .partition(|r| !parallel || primary_has(rt, layer, r.expert));
     let skip_cold = i32::from(!cpu_routes.is_empty());
-    // R4-9 stage 2 (`DS4_HOP_FUSION=...,collect`): decided once the routes
+    // R4-9 stage 2 (`WW_HOP_FUSION=...,collect`): decided once the routes
     // are known and before anything of the peer's passes is enqueued (the
     // direct variant points their output at the owner's landing). A target is
     // a layer with peer rows; it fuses only behind a fused staging.
@@ -5104,7 +5104,7 @@ fn forward_resident<const E: usize, const K: usize>(
             buffers.output = landing;
         }
     }
-    // `DS4_FETCH_SPLIT=1` (not with CPU experts: their routes already use the
+    // `WW_FETCH_SPLIT=1` (not with CPU experts: their routes already use the
     // builder's skip): per device (0 primary, 1 peer), the plan of a split
     // layer; `None` runs the single pass exactly as before.
     let split = split_on && cpu_routes.is_empty();
@@ -5133,7 +5133,7 @@ fn forward_resident<const E: usize, const K: usize>(
         cuda(unsafe { cudaSetDevice(device) })?;
         let weights = rt.weights.clone();
         let cache = rt.moe_cache.device(device)?;
-        // `DS4_SLOT_TABLE_BATCH=1`: this device's table updates (capacity
+        // `WW_SLOT_TABLE_BATCH=1`: this device's table updates (capacity
         // evictions, miss evictions and uploads) go out as one launch below,
         // before the build reads the table, whatever the outcome.
         cache.begin_table_batch();
@@ -5240,7 +5240,7 @@ fn forward_resident<const E: usize, const K: usize>(
         }
         first
     };
-    // `DS4_EXPERT_GRID_FIT=1`: each pass's `project` grid is its exact job
+    // `WW_EXPERT_GRID_FIT=1`: each pass's `project` grid is its exact job
     // count from the host routes (`pass_jobs`), not the padded bound.
     let grid_fit = expert_grid_fit();
     if first_pass(&primary_plan, &local) {
@@ -5302,7 +5302,7 @@ fn forward_resident<const E: usize, const K: usize>(
     // stream, then builds and runs only the fetched experts. The primary's
     // rows land in their rank slots of `weighted`; the peer's follow its
     // first-pass rows in its staged output.
-    // `DS4_EXPERT_EPILOGUE_FUSE=1`: the collected peer rows and their rank
+    // `WW_EXPERT_EPILOGUE_FUSE=1`: the collected peer rows and their rank
     // slots, read by the fused finish below instead of being scattered.
     let mut gathered: Option<(CollectDest, Vec<i32>)> = None;
     let late_started = split_started.filter(|_| primary_plan.is_some() || peer_plan.is_some()).map(|t| {
@@ -5414,10 +5414,10 @@ fn forward_resident<const E: usize, const K: usize>(
         } else {
             // Peer-collect destination (written by the peer's copy engine):
             // pooled, never in the decode arena; a ring slot with
-            // `DS4_PEER_OUTPUT_RING`.
+            // `WW_PEER_OUTPUT_RING`.
             let mut compact = collect_dest(rt, primary_id, remote.len())?;
             cuda(unsafe { ds_moe_peer_end(link) })?;
-            // `DS4_EXPERT_EPILOGUE_FUSE=1`: copy only; the finish below reads
+            // `WW_EXPERT_EPILOGUE_FUSE=1`: copy only; the finish below reads
             // the compact rows (CPU-expert layers keep the scatter: their
             // combine writes `weighted` between the collect and the finish).
             let fuse = expert_epilogue_fuse();
@@ -5555,20 +5555,20 @@ fn forward_resident<const E: usize, const K: usize>(
     Ok(Some(shared_out))
 }
 
-/// `DS4_LAZY_CAPACITY=1`: decode layers whose experts are all resident skip
+/// `WW_LAZY_CAPACITY=1`: decode layers whose experts are all resident skip
 /// the expert cache's capacity query (see `forward_resident`).
 fn lazy_capacity() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_LAZY_CAPACITY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_LAZY_CAPACITY").as_deref() == Ok("1"))
 }
 
-/// `DS4_SYNC_FREE=1` (needs `DS4_CPU_EXPERTS=1`): backbone decode layers
+/// `WW_SYNC_FREE=1` (needs `WW_CPU_EXPERTS=1`): backbone decode layers
 /// never read routes back. Routes without a slot on their device go to the
 /// CPU pool, published and combined on the GPU; the peer's rows are collected
 /// at the upper bound with the count read on the device. No LFU updates.
 fn sync_free_layer(layer: Layer, batch: usize) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_SYNC_FREE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_SYNC_FREE").as_deref() == Ok("1"))
         && matches!(layer, Layer::Backbone(_))
         && batch <= cpu_experts_max_t()
 }
@@ -5624,7 +5624,7 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
     Ok(())
 }
 
-/// `DS4_FETCH_SPLIT=1` (R4-7, `docs/fetch-hiding-2026-12-06.md`): on the
+/// `WW_FETCH_SPLIT=1` (R4-7, `docs/fetch-hiding-2026-12-06.md`): on the
 /// waiting resident decode path, a layer whose acquires had to fetch experts
 /// runs two expert passes per device: the experts that were already resident
 /// right after the acquires, then (after the fetch stream joins) only the
@@ -5634,10 +5634,10 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
 /// slot (primary) or compact row (peer, collected by index).
 fn fetch_split() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FETCH_SPLIT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_FETCH_SPLIT").as_deref() == Ok("1"))
 }
 
-/// One device's split of a resident decode layer (`DS4_FETCH_SPLIT=1`).
+/// One device's split of a resident decode layer (`WW_FETCH_SPLIT=1`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FetchPlan {
     /// Bit `e`: expert `e` had no slot when its acquire ran (fetched; late pass).
@@ -5682,7 +5682,7 @@ fn split_collect_order<'a>(routes: &[&'a Route], plan: Option<&FetchPlan>) -> Ve
     ordered
 }
 
-/// What one device of a waiting layer runs with `DS4_FETCH_SPLIT=1`.
+/// What one device of a waiting layer runs with `WW_FETCH_SPLIT=1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FetchSplitMode {
     /// Nothing fetched: the single pass.
@@ -5800,7 +5800,7 @@ fn fetch_split_build<const E: usize, const K: usize>(
 /// Rows per expert job in the decode descriptors (the builders' `job_size`).
 const JOB_ROWS: usize = 16;
 
-/// `DS4_EXPERT_GRID_FIT=1`: the waiting path's expert passes launch `project`
+/// `WW_EXPERT_GRID_FIT=1`: the waiting path's expert passes launch `project`
 /// with grid.y = the pass's exact job count, computed on the host from the
 /// routes it already read back, instead of the descriptor bound (batch * K,
 /// or the late pass's fetched routes). docs/expert-grid-fit-2026-12-07.md.
@@ -5809,7 +5809,7 @@ fn expert_grid_fit() -> bool {
     if let Some(on) = crate::runtime_flags::EXPERT_GRID_FIT.flag() {
         return on;
     }
-    *ON.get_or_init(|| std::env::var("DS4_EXPERT_GRID_FIT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_EXPERT_GRID_FIT").as_deref() == Ok("1"))
 }
 
 /// The jobs `build_decode_descriptors{,_fast}` emits for a pass over these
@@ -5848,8 +5848,8 @@ fn record_expert_grid(launched_jobs: usize, needed_jobs: usize, splits: i32) {
 }
 
 /// The `project` grid.y for one pass whose descriptors are padded to `bound`
-/// jobs: `bound` by default, the exact count with `DS4_EXPERT_GRID_FIT=1`.
-/// `needed` is only evaluated when the flag or `DS4_STEP_TIMING=1` (the
+/// jobs: `bound` by default, the exact count with `WW_EXPERT_GRID_FIT=1`.
+/// `needed` is only evaluated when the flag or `WW_STEP_TIMING=1` (the
 /// launched/needed counters) asks for it.
 fn expert_grid(fit: bool, bound: usize, needed: impl FnOnce() -> usize, splits: i32) -> usize {
     let timing = step_timing_on();
@@ -5864,7 +5864,7 @@ fn expert_grid(fit: bool, bound: usize, needed: impl FnOnce() -> usize, splits: 
     grid
 }
 
-/// `DS4_EXPERT_EPILOGUE_FUSE=1` (read once by the native side, which also
+/// `WW_EXPERT_EPILOGUE_FUSE=1` (read once by the native side, which also
 /// fuses the expert passes' split-K epilogues into their projections): the
 /// waiting path's peer collect copies the peer rows only, and the finish
 /// reads them in place of the scattered rank slots (`ds_moe_finish_gather`,
@@ -5981,7 +5981,7 @@ fn unique_experts<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<usize>
     experts
 }
 
-/// One device's share of a no-wait layer (`DS4_RESIDENT_NOWAIT=1`), planned
+/// One device's share of a no-wait layer (`WW_RESIDENT_NOWAIT=1`), planned
 /// from the host routes before anything is acquired: the distinct experts the
 /// device acquires (the waiting path's set for this device) and the routes the
 /// device builder left out because their expert had no slot when it ran (the
@@ -5997,7 +5997,7 @@ fn nowait_side_plan(
     (unique_experts(side), missing)
 }
 
-/// `DS4_EARLY_STAGING` (decode resident MoE entry, idle-ledger lever N1).
+/// `WW_EARLY_STAGING` (decode resident MoE entry, idle-ledger lever N1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EarlyStaging {
     /// Unset or `0`: router, shared expert, then the staging copies on the
@@ -6021,13 +6021,13 @@ fn parse_early_staging(value: Option<&str>) -> Option<EarlyStaging> {
 fn early_staging() -> Result<EarlyStaging> {
     static MODE: std::sync::OnceLock<Option<EarlyStaging>> = std::sync::OnceLock::new();
     let mode = *MODE.get_or_init(|| {
-        let mode = parse_early_staging(std::env::var("DS4_EARLY_STAGING").ok().as_deref());
+        let mode = parse_early_staging(crate::env::var("WW_EARLY_STAGING").ok().as_deref());
         if mode == Some(EarlyStaging::Stream) {
-            eprintln!("decode MoE entry: route/x staging before the shared expert, on the link's stage stream (DS4_EARLY_STAGING=1)");
+            eprintln!("decode MoE entry: route/x staging before the shared expert, on the link's stage stream (WW_EARLY_STAGING=1)");
         }
         mode
     });
-    mode.context("DS4_EARLY_STAGING must be 0 or 1")
+    mode.context("WW_EARLY_STAGING must be 0 or 1")
 }
 
 /// One step of the resident decode MoE entry (`forward_resident`).
@@ -6052,12 +6052,12 @@ fn moe_entry_plan(staging: EarlyStaging, graph_entry: bool) -> &'static [EntrySt
     }
 }
 
-/// `DS4_RESIDENT_NOWAIT=1`: decode layers launch their expert kernels from
+/// `WW_RESIDENT_NOWAIT=1`: decode layers launch their expert kernels from
 /// device-built descriptors before the host has seen the routes (see
 /// `forward_resident`).
 fn resident_nowait() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RESIDENT_NOWAIT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RESIDENT_NOWAIT").as_deref() == Ok("1"))
 }
 
 /// Resident decode layers per branch of `forward_resident`, for `/metrics`
@@ -6073,7 +6073,7 @@ static RESIDENT_NOWAIT_ROUTE_READS: std::sync::atomic::AtomicU64 = std::sync::at
 /// table): must stay 0.
 static RESIDENT_NOWAIT_PLAN_MISMATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESIDENT_WAIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// `DS4_FETCH_SPLIT=1`: waiting layers that split at least one device.
+/// `WW_FETCH_SPLIT=1`: waiting layers that split at least one device.
 static FETCH_SPLIT_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Distinct experts computed in late passes (fetched by their acquires).
 static FETCH_SPLIT_LATE_EXPERTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -6086,27 +6086,27 @@ static FETCH_SPLIT_LATE_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atom
 static FETCH_SPLIT_JOINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Devices that fetched but issued no fetch-stream copy, run as one pass.
 static FETCH_SPLIT_SKIPPED_NO_FORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// `DS4_STEP_TIMING=1`: host ns on split layers from the start of the
+/// `WW_STEP_TIMING=1`: host ns on split layers from the start of the
 /// acquires to the last first-pass enqueue, and to enqueue the late passes.
 static FETCH_SPLIT_FIRST_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FETCH_SPLIT_LATE_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// `DS4_STEP_TIMING=1`: resident expert passes and their `project` CTAs,
+/// `WW_STEP_TIMING=1`: resident expert passes and their `project` CTAs,
 /// launched (the grid) and needed (the builder's real jobs). Waiting passes
 /// count at launch from the host routes, no-wait passes after the counts
 /// mirror (they always launch the bound). Divide by the decode steps for a
-/// per-step figure; launched == needed with `DS4_EXPERT_GRID_FIT=1`.
+/// per-step figure; launched == needed with `WW_EXPERT_GRID_FIT=1`.
 static EXPERT_GRID_PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static EXPERT_GRID_BLOCKS_LAUNCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static EXPERT_GRID_BLOCKS_NEEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// `DS4_STEP_TIMING=1` (read here for the fetch-split host timers only).
+/// `WW_STEP_TIMING=1` (read here for the fetch-split host timers only).
 fn step_timing_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if let Some(on) = crate::runtime_flags::STEP_TIMING.flag() {
         return on;
     }
-    *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_STEP_TIMING").as_deref() == Ok("1"))
 }
 
 /// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident
@@ -6126,12 +6126,12 @@ pub(crate) struct DecodeMoeStats {
     fetch_split_late_launches: u64,
     fetch_split_joins: u64,
     fetch_split_skipped_no_fork: u64,
-    /// Host time, only with `DS4_STEP_TIMING=1` (0 otherwise).
+    /// Host time, only with `WW_STEP_TIMING=1` (0 otherwise).
     fetch_split_first_launch_ms: f64,
     fetch_split_late_launch_ms: f64,
-    /// `DS4_EXPERT_GRID_FIT=1`.
+    /// `WW_EXPERT_GRID_FIT=1`.
     expert_grid_fit: bool,
-    /// Only with `DS4_STEP_TIMING=1` (0 otherwise).
+    /// Only with `WW_STEP_TIMING=1` (0 otherwise).
     expert_grid_passes: u64,
     expert_grid_blocks_launched: u64,
     expert_grid_blocks_needed: u64,
@@ -6162,8 +6162,8 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
 }
 
 /// The decode MoE path the flags select, and the boot log line. The no-wait
-/// branch has three silent vetoes (`forward_resident`): `DS4_GPU_DISPATCH_VERIFY`,
-/// `DS4_EXPERT_STATS` and `DS4_MOE_STATS`.
+/// branch has three silent vetoes (`forward_resident`): `WW_GPU_DISPATCH_VERIFY`,
+/// `WW_EXPERT_STATS` and `WW_MOE_STATS`.
 fn decode_moe_path_text(
     nowait: bool,
     device_dispatch: bool,
@@ -6172,30 +6172,30 @@ fn decode_moe_path_text(
     moe_stats: bool,
 ) -> (&'static str, String) {
     if !device_dispatch {
-        let why = if nowait { "; DS4_RESIDENT_NOWAIT=1 has no effect" } else { "" };
+        let why = if nowait { "; WW_RESIDENT_NOWAIT=1 has no effect" } else { "" };
         return (
             "host",
-            format!("decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=1 for the resident path){why}"),
+            format!("decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path){why}"),
         );
     }
     let vetoes: Vec<&str> = [
-        (verify, "DS4_GPU_DISPATCH_VERIFY=1"),
-        (expert_stats, "DS4_EXPERT_STATS"),
-        (moe_stats, "DS4_MOE_STATS=1"),
+        (verify, "WW_GPU_DISPATCH_VERIFY=1"),
+        (expert_stats, "WW_EXPERT_STATS"),
+        (moe_stats, "WW_MOE_STATS=1"),
     ]
     .into_iter()
     .filter_map(|(on, flag)| on.then_some(flag))
     .collect();
     match (nowait, vetoes.is_empty()) {
-        (true, true) => ("resident-nowait", "decode MoE path: resident no-wait (DS4_RESIDENT_NOWAIT=1)".into()),
+        (true, true) => ("resident-nowait", "decode MoE path: resident no-wait (WW_RESIDENT_NOWAIT=1)".into()),
         (true, false) => (
             "resident-wait",
             format!(
-                "decode MoE path: resident waiting; DS4_RESIDENT_NOWAIT=1 is disabled by {}",
+                "decode MoE path: resident waiting; WW_RESIDENT_NOWAIT=1 is disabled by {}",
                 vetoes.join(", ")
             ),
         ),
-        (false, _) => ("resident-wait", "decode MoE path: resident waiting (DS4_RESIDENT_NOWAIT unset)".into()),
+        (false, _) => ("resident-wait", "decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)".into()),
     }
 }
 
@@ -6207,7 +6207,7 @@ fn decode_moe_path() -> &'static (&'static str, String) {
             gpu_dispatch() && gpu_slot_table(),
             gpu_dispatch_verify(),
             expert_stats::path().is_some(),
-            std::env::var("DS4_MOE_STATS").as_deref() == Ok("1"),
+            crate::env::var("WW_MOE_STATS").as_deref() == Ok("1"),
         )
     })
 }
@@ -6216,10 +6216,10 @@ fn decode_moe_path() -> &'static (&'static str, String) {
 pub(crate) fn log_decode_moe_path() {
     eprintln!("{}", decode_moe_path().1);
     if expert_epilogue_fuse() {
-        eprintln!("expert passes: split-K epilogues fused into the target projections, peer collect gathered by the finish (DS4_EXPERT_EPILOGUE_FUSE=1)");
+        eprintln!("expert passes: split-K epilogues fused into the target projections, peer collect gathered by the finish (WW_EXPERT_EPILOGUE_FUSE=1)");
     }
-    if std::env::var("DS4_DRAFT_EXPERT_GROUP").as_deref() == Ok("1") {
-        eprintln!("drafter experts: descriptor write folded into the input rotation, split-K epilogues fused (DS4_DRAFT_EXPERT_GROUP=1)");
+    if crate::env::var("WW_DRAFT_EXPERT_GROUP").as_deref() == Ok("1") {
+        eprintln!("drafter experts: descriptor write folded into the input rotation, split-K epilogues fused (WW_DRAFT_EXPERT_GROUP=1)");
     }
 }
 
@@ -6626,11 +6626,11 @@ fn resident_nowait_layer<const E: usize, const K: usize>(
     Ok(Some(shared_out))
 }
 
-/// `DS4_GPU_DISPATCH_VERIFY=1`: build the decode descriptors on the GPU from
+/// `WW_GPU_DISPATCH_VERIFY=1`: build the decode descriptors on the GPU from
 /// the host routes and the slot table, and compare them with the host build.
 pub(crate) fn gpu_dispatch_verify() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_GPU_DISPATCH_VERIFY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_GPU_DISPATCH_VERIFY").as_deref() == Ok("1"))
 }
 
 /// Upload the host routes as (expert bits, weight) pairs in token order, run
@@ -6779,10 +6779,10 @@ fn verify_device_build<const E: usize, const K: usize>(
     Ok(())
 }
 
-/// `DS4_ROUTER_VERIFY=1`: also run the CPU router and log how the GPU routes differ.
+/// `WW_ROUTER_VERIFY=1`: also run the CPU router and log how the GPU routes differ.
 fn router_verify() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_ROUTER_VERIFY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_ROUTER_VERIFY").as_deref() == Ok("1"))
 }
 
 fn compare_routes(gpu: &[Route], cpu: &[Route], layer: Layer, batch: usize) {
@@ -6904,11 +6904,11 @@ fn shared(rt: &mut Runtime, base: &str, x: &Dev, batch: usize) -> Result<Dev> {
     rt.linear_dev(&format!("{base}.shared_experts.w2.weight"), &gate, batch, 1)
 }
 
-/// The decode graph segment of backbone `layer` (`DS4_DECODE_GRAPH=1`, see
+/// The decode graph segment of backbone `layer` (`WW_DECODE_GRAPH=1`, see
 /// `decode_graph`): exactly the eager sequence of `forward_layers` and
 /// `forward_resident` from the attention-branch expand to the shared expert,
 /// over `batch` (bucket) rows: expand and FFN prepare (fused or not, as
-/// `DS4_FUSE_RESIDUAL` selects), router GEMM, top-k,
+/// `WW_FUSE_RESIDUAL` selects), router GEMM, top-k,
 /// read-back start, shared expert. Returns the FFN input, logits, packed
 /// routes and shared-expert output pointers (all arena transients).
 pub(crate) fn graph_ffn_segment(
@@ -7176,7 +7176,7 @@ impl Dispatch<'_> {
         }
         device.ensure_scratch(bytes, group_start)?;
         let _hot_range = crate::runtime::phase::range(c"ep_hot");
-        if std::env::var("DS4_ACT_TRACE").as_deref() == Ok("1") {
+        if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") {
             eprintln!(
                 "moe-group {} device {} jobs {} rows {} splits {splits} job_size {job_size} recipe {recipe} fused {} packed {} mcg {} inline {} graph {} staged {} capacity {capacity}",
                 match self.layer {
@@ -7310,7 +7310,7 @@ impl Placement {
             && cold_prompt()
             && !cold_experts().is_empty()
             && whole_groups();
-        // `DS4_PROMPT_GROUPS=N` (default 1): split the whole-layer group into N
+        // `WW_PROMPT_GROUPS=N` (default 1): split the whole-layer group into N
         // slices at expert boundaries so the GPU starts on the first slice
         // while the host still builds the rest.
         let slices = prompt_groups();
@@ -7358,7 +7358,7 @@ pub(crate) struct Prelaunched {
 /// `forward_dev` with the same arguments finds the routes already on their
 /// way. Lets the two-chunk prompt pipeline queue chunk B's attention between
 /// chunk A's router and chunk A's experts.
-/// `DS4_LOOKAHEAD_PROBE=1` (diagnostic, adds a sync per layer): route the
+/// `WW_LOOKAHEAD_PROBE=1` (diagnostic, adds a sync per layer): route the
 /// attention input with this layer's router before attention runs and keep
 /// the predicted experts, so `forward_resident` can report how many of its
 /// expert misses a prefetch issued during attention would have covered.
@@ -7366,7 +7366,7 @@ static LOOKAHEAD: std::sync::Mutex<Option<HashMap<usize, Vec<usize>>>> = std::sy
 static PREV_ROUTES: std::sync::Mutex<Option<HashMap<usize, Vec<usize>>>> = std::sync::Mutex::new(None);
 pub(crate) fn lookahead_probe() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_LOOKAHEAD_PROBE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_LOOKAHEAD_PROBE").as_deref() == Ok("1"))
 }
 pub fn lookahead_route(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -> Result<()> {
     if !lookahead_probe() || rt.target_prefill {
@@ -7416,18 +7416,18 @@ fn lookahead_report(layer: usize, routes: &[Route], missing: &[usize]) {
     }
 }
 
-/// `DS4_PREFETCH=1`: route the attention input with the layer's router before
+/// `WW_PREFETCH=1`: route the attention input with the layer's router before
 /// attention, read the routes back once attention is queued, and start
 /// copying predicted cold experts into slots so they land before the MoE
-/// (probe at 6 x 400k: 42 % of misses predicted). `DS4_PREFETCH_MAX` caps the
+/// (probe at 6 x 400k: 42 % of misses predicted). `WW_PREFETCH_MAX` caps the
 /// copies per device and layer (default 2).
 fn prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_PREFETCH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_PREFETCH").as_deref() == Ok("1"))
 }
 fn prefetch_max() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("DS4_PREFETCH_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
+    *N.get_or_init(|| crate::env::var("WW_PREFETCH_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
 }
 pub fn prefetch_start(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -> Result<()> {
     if !prefetch() || rt.target_prefill || batch * TOP_K * 2 > 8192 {
@@ -7571,7 +7571,7 @@ pub fn prelaunch_router(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -
     Ok(())
 }
 
-/// `DS4_HOP_FUSION_STAGING=direct` (§10.13): where the FFN-input producer of
+/// `WW_HOP_FUSION_STAGING=direct` (§10.13): where the FFN-input producer of
 /// backbone `layer` (`residual::expand_prepare_to` / `prepare_to`, the last
 /// writer of `x`) also stores its output: the x region of the peer's staging
 /// landing, when this decode layer can take the fused resident staging (the
@@ -7598,7 +7598,7 @@ pub(crate) fn staging_x_target(rt: &mut Runtime, rows: usize) -> Result<*mut f32
 
 /// The FFN-input producer of backbone `layer` ran: record whether it stored
 /// `x` into the peer's landing (`moe::forward` of the same layer takes it).
-/// A no-op unless `DS4_HOP_FUSION_STAGING=direct` is booted.
+/// A no-op unless `WW_HOP_FUSION_STAGING=direct` is booted.
 pub(crate) fn note_staging_x(rt: &Runtime, layer: usize, x: &Dev, rows: usize, stored: bool) {
     if !crate::hop::staging_direct() {
         return;
@@ -7619,23 +7619,23 @@ pub fn forward_dev(rt: &mut Runtime, layer: usize, x: &Dev, batch: usize) -> Res
     forward::<EXPERTS, TOP_K>(rt, Layer::Backbone(layer), x, batch)
 }
 
-/// `DS4_HOMES_MERGE` (default 1): two-home decode steps run one merged expert
+/// `WW_HOMES_MERGE` (default 1): two-home decode steps run one merged expert
 /// pass per layer instead of one per lane.
 fn early_stage() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_EARLY_STAGE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_EARLY_STAGE").as_deref() == Ok("1"))
 }
 
-/// `DS4_FUSED_FINISH=1`: on the host-descriptor prompt path the peer's
+/// `WW_FUSED_FINISH=1`: on the host-descriptor prompt path the peer's
 /// per-token sums are added inside `finish` (no slot zeroing / scatter).
 fn fused_finish() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FUSED_FINISH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_FUSED_FINISH").as_deref() == Ok("1"))
 }
 
 pub(crate) fn homes_merge() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_HOMES_MERGE").as_deref() != Ok("0"))
+    *ON.get_or_init(|| crate::env::var("WW_HOMES_MERGE").as_deref() != Ok("0"))
 }
 
 fn homes_link(devs: [i32; 2]) -> Result<*mut c_void> {
@@ -7915,12 +7915,12 @@ pub fn draft_forward(rt: &mut Runtime, stage: usize, x: &Dev, batch: usize) -> R
     forward::<DRAFT_EXPERTS, DRAFT_TOP_K>(rt, Layer::Draft(stage), x, batch)
 }
 
-/// `DS4_PREFILL_COPY_HIDE=1`: the deferred early x staging of a prompt layer
+/// `WW_PREFILL_COPY_HIDE=1`: the deferred early x staging of a prompt layer
 /// (`forward`), at most once per layer (`pending` is cleared). Called right
 /// after the router read-back is queued on the owner's legacy stream, so the
 /// staging's source event (`x_src_ready`) follows the read-back and the copy
 /// no longer holds the copy engine in front of it. Same buffer, bytes and
-/// peer-side wait as `DS4_EARLY_STAGE` + `DS4_STAGE_STREAM`, in row slices.
+/// peer-side wait as `WW_EARLY_STAGE` + `WW_STAGE_STREAM`, in row slices.
 fn stage_hidden(
     rt: &mut Runtime,
     work: &Option<PeerWork>,
@@ -7985,12 +7985,12 @@ fn forward<const E: usize, const K: usize>(
     // Wide staged prompt batches triggered a copy-engine fault on the dual
     // RTX PRO 6000. Peer kernels can read and write the primary buffers
     // directly. Keep compact transfers for decode and smaller prompt batches.
-    // `DS4_WIDE_STAGE=1` keeps the compact staging copies for wide prompt
+    // `WW_WIDE_STAGE=1` keeps the compact staging copies for wide prompt
     // batches too (the direct peer reads/writes are the legacy wide path).
     let wide_prefill =
         rt.target_prefill && batch > 128 && !(wide_stage() && matches!(layer, Layer::Backbone(_)));
     let stage_copy = parallel && cache.staged && !wide_prefill;
-    // `DS4_HALF_STAGE=1`: S8B prompt layers stage the activation to the peer
+    // `WW_HALF_STAGE=1`: S8B prompt layers stage the activation to the peer
     // as half (the S8B path rounds it to half first thing anyway): half the
     // bytes of the largest per-layer PCIe transfer. Converted before the peer
     // link starts so the peer's copy is ordered after it; declared before
@@ -8009,7 +8009,7 @@ fn forward<const E: usize, const K: usize>(
     } else {
         None
     };
-    // `DS4_HOP_FUSION=staging` (R4-9 stage 1): decided here, before the link
+    // `WW_HOP_FUSION=staging` (R4-9 stage 1): decided here, before the link
     // opens, because a fused layer records no `ready` pair at all. Only a
     // call that would reach the resident decode staging is a target; rows
     // above the landing bound, a capture or a disabled process take the
@@ -8025,7 +8025,7 @@ fn forward<const E: usize, const K: usize>(
         && gpu_slot_table()
         && resident_ready(rt, peer_id, parallel, batch)?
         && crate::hop::plan(crate::hop::Channel::Staging, batch) == Some(crate::hop::Decision::Fuse);
-    // `DS4_HOP_FUSION_STAGING=direct`: take the FFN-input producer's record
+    // `WW_HOP_FUSION_STAGING=direct`: take the FFN-input producer's record
     // (always, so none outlives this layer) and use the stored `x` only on an
     // exact match (device, layer, buffer, rows); otherwise `x` is pushed.
     let direct_x = if crate::hop::staging_direct() {
@@ -8055,14 +8055,14 @@ fn forward<const E: usize, const K: usize>(
     } else {
         None
     };
-    // `DS4_PREFILL_COPY_HIDE=1`: the early staging below waits until the
+    // `WW_PREFILL_COPY_HIDE=1`: the early staging below waits until the
     // router read-back is queued (`stage_hidden`), so that small D2H no longer
     // queues behind the 125.8 MB push on the copy engine (r78 capture).
     let mut hidden_stage = early_stage()
         && crate::copy_hide::enabled()
         && peer_work.is_some()
         && x_half_dev.is_some();
-    // `DS4_EARLY_STAGE=1`: send the half-precision activation to the peer now,
+    // `WW_EARLY_STAGE=1`: send the half-precision activation to the peer now,
     // so the copy overlaps the router and shared expert instead of following them.
     if let (Some(work), Some(xh)) = (&peer_work, &x_half_dev) {
         if early_stage() && !hidden_stage {
@@ -8085,7 +8085,7 @@ fn forward<const E: usize, const K: usize>(
         .take()
         .filter(|p| p.layer == layer && p.x_ptr == x.as_ptr() as usize && p.batch == batch);
     let had_prelaunch = prelaunched.is_some();
-    // `DS4_DECODE_GRAPH=1`: the layer's router logits, routes, read-back and
+    // `WW_DECODE_GRAPH=1`: the layer's router logits, routes, read-back and
     // shared expert already ran in the decode graph segment.
     let mut graph_entry = match layer {
         Layer::Backbone(index) if prelaunched.is_none() && crate::decode_graph::enabled() => {
@@ -8451,7 +8451,7 @@ fn forward<const E: usize, const K: usize>(
         let peer_place = peer.as_mut().unwrap();
         let dispatch_ref = &dispatch;
         let plan_ref = &plan;
-        // `DS4_PROMPT_LANES=2`: the worker issues for the same lane (its
+        // `WW_PROMPT_LANES=2`: the worker issues for the same lane (its
         // thread-local streams are the lane's; -1 outside a pair).
         let lane = crate::runtime::lanes::current();
         let result = std::thread::scope(|scope| {
@@ -8510,7 +8510,7 @@ fn forward<const E: usize, const K: usize>(
         }
     }
     let mut finished = false;
-    // `DS4_Y_BF16`: the caller's fused residual expand reads a BF16 output.
+    // `WW_Y_BF16`: the caller's fused residual expand reads a BF16 output.
     let want_y16 = std::mem::take(&mut rt.moe_y_b16);
     let mut y16: Option<Dev> = None;
     if let Some(work) = peer_work {
@@ -8669,11 +8669,11 @@ fn forward<const E: usize, const K: usize>(
     Ok(shared_out)
 }
 
-/// `DS4_DEFER_FINISH=1`: the next sliced peer collect on this device leaves its
+/// `WW_DEFER_FINISH=1`: the next sliced peer collect on this device leaves its
 /// finish slices for the fused residual expand that reads the MoE output.
 pub(crate) fn defer_finish() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DEFER_FINISH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DEFER_FINISH").as_deref() == Ok("1"))
 }
 pub(crate) struct DeferredFinishGuard(i32);
 impl DeferredFinishGuard {
@@ -9190,7 +9190,7 @@ mod tests {
         }
     }
 
-    /// `DS4_EARLY_STAGING=1` identity on the hardware: the stage-stream copies
+    /// `WW_EARLY_STAGING=1` identity on the hardware: the stage-stream copies
     /// (`ds_moe_peer_stage_decode`) land exactly the bytes of the legacy
     /// `ds_moe_peer_routes` + `ds_moe_peer_stage` pair, at the same peer
     /// addresses. Each round writes the sources with an async device copy on
@@ -9326,7 +9326,7 @@ mod tests {
         result
     }
 
-    /// `DS4_HOP_FUSION=...,collect` identity on the hardware (R4-9 stage 2):
+    /// `WW_HOP_FUSION=...,collect` identity on the hardware (R4-9 stage 2):
     /// the fused collect (peer push + owner poller + `scatter_peer` from the
     /// owner's landing) gives bit-identical `weighted` and bit-identical final
     /// MoE outputs (`ds_moe_finish`, the rank-ordered K-slot sum + shared
@@ -9542,7 +9542,7 @@ mod tests {
         result
     }
 
-    /// `DS4_HOP_FUSION=staging` identity on the hardware (R4-9 stage 1): the
+    /// `WW_HOP_FUSION=staging` identity on the hardware (R4-9 stage 1): the
     /// fused staging (side-stream push + peer poller) lands exactly the bytes
     /// of the legacy `ds_moe_peer_routes` + `ds_moe_peer_stage` copies, and
     /// hands out the same expert-output region. Both modes (flag, event), at
@@ -9743,7 +9743,7 @@ mod tests {
         result
     }
 
-    /// R4-9 direct staging (`DS4_HOP_FUSION_STAGING=direct`, §10.13), two GPUs,
+    /// R4-9 direct staging (`WW_HOP_FUSION_STAGING=direct`, §10.13), two GPUs,
     /// model-free: the real producers (`ds_hc_expand_prepare_to`, the last
     /// writer of the FFN input, and `ds_moe_route_topk_to`) run late on the
     /// owner's legacy stream (behind a 20 ms spin) with the peer's staging
@@ -10037,10 +10037,10 @@ mod tests {
         assert!(line.contains("resident no-wait"), "{line}");
         let (path, line) = decode_moe_path_text(true, true, false, true, true);
         assert_eq!(path, "resident-wait");
-        assert!(line.contains("disabled by DS4_EXPERT_STATS, DS4_MOE_STATS=1"), "{line}");
+        assert!(line.contains("disabled by WW_EXPERT_STATS, WW_MOE_STATS=1"), "{line}");
         let (path, line) = decode_moe_path_text(true, true, true, false, false);
         assert_eq!(path, "resident-wait");
-        assert!(line.contains("DS4_GPU_DISPATCH_VERIFY=1"), "{line}");
+        assert!(line.contains("WW_GPU_DISPATCH_VERIFY=1"), "{line}");
         assert_eq!(decode_moe_path_text(false, true, false, false, true).0, "resident-wait");
         let (path, line) = decode_moe_path_text(true, false, false, false, false);
         assert_eq!(path, "host");
@@ -10260,17 +10260,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs DS4_TEST_CUDA_DEVICE and the EXL3 checkpoint"]
+    #[ignore = "needs WW_TEST_CUDA_DEVICE and the EXL3 checkpoint"]
     fn real_checkpoint_eviction_and_reload() -> Result<()> {
         unsafe extern "C" {
             fn ds_set_device(device: i32) -> i32;
         }
-        let device = std::env::var("DS4_TEST_CUDA_DEVICE")?.parse()?;
+        let device = crate::env::var("WW_TEST_CUDA_DEVICE")?.parse()?;
         ensure!(
             unsafe { ds_set_device(device) } == 0,
             "cannot select test device"
         );
-        let root = std::env::var("DS4_TEST_PACK")
+        let root = crate::env::var("WW_TEST_PACK")
             .unwrap_or_else(|_| "/mnt/models/dsv41-flash-exl3".into());
         let weights = Weights::open(std::path::Path::new(&root))?;
         let x = (0..HIDDEN)
@@ -10324,14 +10324,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
     fn peer_experts_match_single_device_in_both_directions() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         let batch = 3;
@@ -10385,10 +10385,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs in CUDA_VISIBLE_DEVICES"]
     fn peer_staging_boundary_preserves_expert_outputs() -> Result<()> {
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         let input: Vec<_> = (0..129 * HIDDEN)
@@ -10613,7 +10613,7 @@ mod tests {
         cache.slots.clear();
     }
 
-    /// `DS4_RES_ACQUIRE_LITE=1`: over a decode-like sequence with pinned
+    /// `WW_RES_ACQUIRE_LITE=1`: over a decode-like sequence with pinned
     /// keys (published before they were pinned, then taken out of the order
     /// as the hot-set load does), LFU evictions under group protection with
     /// the rank-first pass on, and phases with resident rank shards (the
@@ -10625,7 +10625,7 @@ mod tests {
         touch_lite_matches_touch_with(true);
     }
 
-    /// The same in LRU mode (`frequencies = None`, `DS4_EXPERT_EVICTION`
+    /// The same in LRU mode (`frequencies = None`, `WW_EXPERT_EVICTION`
     /// not `lfu`): order entries carry frequency 0.
     #[test]
     fn touch_lite_matches_touch_lru() {
@@ -11029,16 +11029,16 @@ mod tests {
         assert!(fake_table::launches().is_empty());
     }
 
-    /// Device check of `DS4_SLOT_TABLE_BATCH`: after a batched layer that
+    /// Device check of `WW_SLOT_TABLE_BATCH`: after a batched layer that
     /// evicts and uploads, the device table equals the host map (no
     /// mismatches), and before the flush it did not. Run (GPU agent):
-    /// DS4_GPU_SLOT_TABLE=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    /// WW_GPU_SLOT_TABLE=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_slot_table_batch_matches_host_map -- --ignored --nocapture
     #[test]
-    #[ignore = "requires a CUDA device and DS4_GPU_SLOT_TABLE=1"]
+    #[ignore = "requires a CUDA device and WW_GPU_SLOT_TABLE=1"]
     fn cuda_slot_table_batch_matches_host_map() -> Result<()> {
-        ensure!(gpu_slot_table(), "set DS4_GPU_SLOT_TABLE=1");
+        ensure!(gpu_slot_table(), "set WW_GPU_SLOT_TABLE=1");
         cuda(unsafe { cudaSetDevice(0) })?;
         let mut cache = DeviceCache::new(0)?;
         cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
@@ -11093,8 +11093,8 @@ mod tests {
     #[test]
     #[ignore]
     fn acquire_host_bench() {
-        let pinned_n: usize = std::env::var("BENCH_PINNED").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
-        let evictable_n: usize = std::env::var("BENCH_EVICTABLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+        let pinned_n: usize = crate::env::var("BENCH_PINNED").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
+        let evictable_n: usize = crate::env::var("BENCH_EVICTABLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
         let mut cache = DeviceCache::new(0).unwrap();
         cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
         // Deterministic spread of resident keys over the 40 backbone layers.
@@ -11144,7 +11144,7 @@ mod tests {
             }
         }
         let touch_ns = start.elapsed().as_nanos() as f64 / touches as f64;
-        // `DS4_RES_ACQUIRE_LITE=1` hit path over the same keys.
+        // `WW_RES_ACQUIRE_LITE=1` hit path over the same keys.
         cache.lite = true;
         cache.order_excludes_pinned = true;
         let start = std::time::Instant::now();
@@ -11166,7 +11166,7 @@ mod tests {
             found += usize::from(cache.eviction_candidate(cache.clock / 2).is_some());
         }
         let search_ns = start.elapsed().as_nanos() as f64 / searches as f64;
-        // The decode eviction as production runs it (`DS4_EVICT_RANK_FIRST`
+        // The decode eviction as production runs it (`WW_EVICT_RANK_FIRST`
         // default on, `decoding` set by every full-slot acquire): the
         // rank-first pass scans the whole order when no rank shard is
         // resident, then falls back to the plain search.
@@ -11309,7 +11309,7 @@ mod tests {
         packed
     }
 
-    /// `DS4_EXPERT_GRID_FIT`: the host job count of every waiting-path pass
+    /// `WW_EXPERT_GRID_FIT`: the host job count of every waiting-path pass
     /// (`pass_jobs` over the host routes) equals the device builder's job
     /// count (`counts[1]`, modelled by `model_builder_jobs`), over random
     /// routes with heavy duplication across tokens (and within tokens), for
@@ -11661,7 +11661,7 @@ mod tests {
         split.0.slots.clear();
     }
 
-    /// `DS4_ROUTE_TOPK_V2`: the register-state `route_topk_kernel` overload
+    /// `WW_ROUTE_TOPK_V2`: the register-state `route_topk_kernel` overload
     /// against the baseline `route_topk_kernel`, bit for bit on the packed
     /// (expert, weight) pairs and on the `remote` copy, at 1 / 6 / 8 / 36 / 48
     /// / 128 / 1,000 tokens, over continuous logits, coarsely quantized logits
@@ -11669,7 +11669,7 @@ mod tests {
     /// scores, and rows with +-inf and NaN logits; also a null-`remote` launch.
     /// A launch counter asserts the v2 kernel ran whenever it was forced on.
     /// Model-free, one GPU. Run:
-    /// DS4_TEST_DEVICE=0 cargo test --release --locked cuda_route_topk_v2_matches -- --ignored --nocapture
+    /// WW_TEST_DEVICE=0 cargo test --release --locked cuda_route_topk_v2_matches -- --ignored --nocapture
     #[test]
     #[ignore = "requires a CUDA device"]
     fn cuda_route_topk_v2_matches() -> Result<()> {
@@ -11689,7 +11689,7 @@ mod tests {
         let _restore = Restore;
         const H2D: i32 = 1;
         const D2H: i32 = 2;
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         cuda(unsafe { cudaSetDevice(dev) })?;
         let mut state = 0xbb67_ae85_84ca_a73bu64;
         let mut next = move || {
@@ -11785,7 +11785,7 @@ mod tests {
         result
     }
 
-    /// `DS4_EXPERT_GRID_FIT` device identity check (model-free, one GPU,
+    /// `WW_EXPERT_GRID_FIT` device identity check (model-free, one GPU,
     /// ~0.4 GB): synthetic expert slots for 20 experts, random routes (six
     /// distinct experts per token) at 1, 6, 36 and 48 tokens. For each pass
     /// shape the waiting path launches (single device parity -1 into rank
@@ -11796,7 +11796,7 @@ mod tests {
     /// and the pass run at the fitted grid must give bit-identical output
     /// words to the padded launch (output poisoned before each run). Run
     /// (GPU agent):
-    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_expert_grid_fit_matches -- --ignored --nocapture
     #[test]
@@ -11954,7 +11954,7 @@ mod tests {
     /// fetched. `FETCH_SPLIT_NO_JOIN=1` is a negative control: the late pass
     /// skips the join and should then read poisoned slots (reported, not
     /// asserted). Run (GPU agent):
-    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_fetch_split_matches_single_pass -- --ignored --nocapture
     #[test]
@@ -11970,7 +11970,7 @@ mod tests {
         const H2D: i32 = 1;
         const D2H: i32 = 2;
         const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
-        let no_join = std::env::var("FETCH_SPLIT_NO_JOIN").as_deref() == Ok("1");
+        let no_join = crate::env::var("FETCH_SPLIT_NO_JOIN").as_deref() == Ok("1");
         cuda(unsafe { cudaSetDevice(0) })?;
         let (batch, k) = (6usize, TOP_K);
         let max_rows = batch * k;
@@ -12178,7 +12178,7 @@ mod tests {
         result
     }
 
-    // ---- DS4_EXPERT_EPILOGUE_FUSE / DS4_DRAFT_EXPERT_GROUP -----------------
+    // ---- WW_EXPERT_EPILOGUE_FUSE / WW_DRAFT_EXPERT_GROUP -----------------
     // docs/expert-epilogue-2026-12-07.md.
     unsafe extern "C" {
         fn ds_expert_epilogue_force(v: i32);
@@ -12207,8 +12207,8 @@ mod tests {
 
     /// The kernel sequence of one expert pass under every flag combination
     /// (the sequence `launch_fused` / `ds_moe_run_dev` issue): the target's
-    /// passes follow DS4_EXPERT_EPILOGUE_FUSE only, the drafter's
-    /// DS4_DRAFT_EXPERT_GROUP only; a refused counter set (capture, grid
+    /// passes follow WW_EXPERT_EPILOGUE_FUSE only, the drafter's
+    /// WW_DRAFT_EXPERT_GROUP only; a refused counter set (capture, grid
     /// above the counters' 1024 jobs) keeps the standalone epilogues.
     #[test]
     fn expert_pass_plan_sequences() {
@@ -12378,7 +12378,7 @@ mod tests {
         bytes
     }
 
-    /// DS4_EXPERT_EPILOGUE_FUSE identity on the hardware (model-free, ~0.5 GB
+    /// WW_EXPERT_EPILOGUE_FUSE identity on the hardware (model-free, ~0.5 GB
     /// per device): synthetic slots, random routes at 1 / 6 / 36 / 48 tokens,
     /// the resident passes of a waiting layer (single, both parity-staged
     /// peer layouts, fetch-split first and late passes) at the padded and the
@@ -12389,7 +12389,7 @@ mod tests {
     /// finish against copy + `ds_moe_finish` (the scatter is a plain fp32
     /// copy) with random peer slots, the peer slots of `weighted` poisoned.
     /// Run (GPU agent):
-    /// DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_expert_epilogue_fuse_matches -- --ignored --nocapture
     #[test]
@@ -12580,7 +12580,7 @@ mod tests {
         Ok(())
     }
 
-    /// DS4_DRAFT_EXPERT_GROUP (and DS4_EXPERT_EPILOGUE_FUSE through the same
+    /// WW_DRAFT_EXPERT_GROUP (and WW_EXPERT_EPILOGUE_FUSE through the same
     /// grouped entry) identity on the hardware, model-free: host-built groups
     /// like `Dispatch::run_group` (expert-major rows, 16-row jobs, rank
     /// slots) through `ds_moe_run_dev` with the drafter's MCG codebook (128

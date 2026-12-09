@@ -1,11 +1,11 @@
-# R4-6b: a host-light, C1-gated head split (`DS4_DECODE_TP_SOLO`), CPU design study (2026-12-07)
+# R4-6b: a host-light, C1-gated head split (`WW_DECODE_TP_SOLO`), CPU design study (2026-12-07)
 
 CPU-only. No GPU, container or harness was touched. Branch `docs/r4-6b-host-light-headsplit` from `main` `0e0e82a` (production r71: C1 404k 23.03 ms per step, 275 tok/s; C6 `forward_ms` 53.6).
 
 **Inputs.**
 
 - The r70 R4-6 screen ([r70 report](../benchmarks/reports/r70-c1-levers-20261206.md), Step 8). Its read-only SQLite exports in `/tmp/r70-nsys`:
-  - `GSC-c1` = XS: `DS4_DECODE_TP=1`, arena off, 90 steps, traced 28.38 ms;
+  - `GSC-c1` = XS: `WW_DECODE_TP=1`, arena off, 90 steps, traced 28.38 ms;
   - `GC-c1` = the control: r69 production, arena v2 on, 95 steps, traced 26.95 ms.
   - Both ran the r69 env (no hop fusion, no HC side stream), C1-only boots.
 - The r71 production C1 capture `/tmp/r71-nsys/GX1C-c1` (104 steps, traced 24.72 ms) as the baseline for the new design.
@@ -67,7 +67,7 @@ Per-range figures come from the existing `nsys_range_api.py`. All figures are **
 - **Queue it after L1/L1b/L2/L3.** Its descriptor bundle reuses L1's upload ring.
 - **Use the stage gates of §6** (≥ 0.4 ms below both controls). The ≤ 21 ms target belongs to the cumulative plan, not to this lever.
 
-## 1. Host-cost inventory of the as-built `DS4_DECODE_TP=1` path (XS = GSC-c1 against GC-c1)
+## 1. Host-cost inventory of the as-built `WW_DECODE_TP=1` path (XS = GSC-c1 against GC-c1)
 
 ### 1.1 Whole step, engine thread (the only issuing thread in both captures)
 
@@ -86,7 +86,7 @@ Host busy for r71 production (GX1C-c1) is 14.92 ms of 24.72. That baseline is us
 | Call | GC per step | XS per step | Δ calls per layer | Δ ms per step | Where it comes from in XS |
 |---|---:|---:|---:|---:|---|
 | `cudaLaunchKernel` | 3,253 (2.21) | 3,814 (2.27) | **+14.0** | **+1.44** | Peer: q rotation, 4 attention kernels, `window_rows`, out rotation, `wo_a` half ×3. BF16 `wo_b` exchange: `pack_bf16` ×2 and `unpack_cols` ×2 per layer (`project_halves` default path). Minus the q `interleave` |
-| `cudaMalloc` | 9.7 (16.3) | 108.7 (13.2) | +2.5 | **+1.28** | Pool misses on pooled transients: 68 per step inside `attention` (peer `q_peer`/`o_peer`/`packed_peer`/picks/`tok_peer`/`peer_freqs`/`peer_table`, `buffer_on` `:2755`, exact-length pool, `DS4_POOL_CLASSES=0`), 22 inside `moe` |
+| `cudaMalloc` | 9.7 (16.3) | 108.7 (13.2) | +2.5 | **+1.28** | Pool misses on pooled transients: 68 per step inside `attention` (peer `q_peer`/`o_peer`/`packed_peer`/picks/`tok_peer`/`peer_freqs`/`peer_table`, `buffer_on` `:2755`, exact-length pool, `WW_POOL_CLASSES=0`), 22 inside `moe` |
 | `cudaFree` | 9.8 (13.1) | 109.1 (10.3) | +2.5 | **+0.99** | **102 per step inside `res_acquire`**, in bursts of 16–153 frees in ~7 % of layers: an expert miss → `reserve` → `run_pressure` (`moe.rs:650`) → `trim_scratch` frees every idle pooled buffer. The next layers `cudaMalloc` them again. Each burst also starts with `cudaMemGetInfo` (30–51 µs) and ~16 fence record/wait pairs |
 | `cudaStreamWaitEvent` | 745 (1.14) | 1,540 (0.90) | +19.9 | +0.54 | `ds_tp_project_split` fork/join, `project_halves` exchange (2 per direction), `ds4_peer_fork`, pool fences |
 | `cudaEventRecord` | 925 (0.48) | 1,796 (0.48) | +21.8 | +0.42 | same, plus one after every pinned upload (`ds_pinned_h2d`) |
@@ -129,7 +129,7 @@ Host busy for r71 production (GX1C-c1) is 14.92 ms of 24.72. That baseline is us
 | 5 | **Copies and uploads** (+7 per layer: peer copies, pinned H2D, 2-D copies; plus their slot syncs) | **1.15** | Yes. One multi-segment push replaces the peer copies, and the peer descriptors ride the owner's existing upload: −1 upload per layer even against the control |
 | 6 | Event create/destroy/query | 0.16 | Yes (persistent events, no pool fences) |
 
-**Caveat: the arena-off confound.** No arena-off nsys control exists. The bracket prices arena-off at ~1.1 ms of untraced C1 step (SA/SB 27.42 / 27.47 against 26.45 / 26.27). So at most ~1 ms of the +7.9 is the arena-off pool path rather than `DS4_DECODE_TP` itself. Contributor 1 needs both: arena off puts peer and owner transients in the pool, and the mirrors plus the duplicate `wo_a` rows supply the pressure (C1 fills ×1.23).
+**Caveat: the arena-off confound.** No arena-off nsys control exists. The bracket prices arena-off at ~1.1 ms of untraced C1 step (SA/SB 27.42 / 27.47 against 26.45 / 26.27). So at most ~1 ms of the +7.9 is the arena-off pool path rather than `WW_DECODE_TP` itself. Contributor 1 needs both: arena off puts peer and owner transients in the pool, and the mirrors plus the duplicate `wo_a` rows supply the pressure (C1 fills ×1.23).
 
 ## 2. Kernel side: what the screen actually split, and the 13.7 vs 17.97 discrepancy
 
@@ -189,17 +189,17 @@ The ledger walks each step backward from the next `gather_embed`. At each gap it
 
 Ideal (0.5× core and `wo_a`, zero exchange cost): −41.8 µs per layer, −1.67 ms traced.
 
-## 3. Design: `DS4_DECODE_TP_SOLO=1`
+## 3. Design: `WW_DECODE_TP_SOLO=1`
 
 ### 3.1 Flag and gate
 
-- **`DS4_DECODE_TP_SOLO`**: unset / `0` = today's path; `1` = on. The ungated `DS4_DECODE_TP` stays the research path and stays `Off` in the arena allow-list.
-- **Requires** `DS4_HOP_FUSION` with `tp` in flag mode, `DS4_GROUP_ATTN/ROT/WIN=1` and `DS4_FAST_ATTN=1`. Anything else gives a boot refusal line and the flag is inert.
+- **`WW_DECODE_TP_SOLO`**: unset / `0` = today's path; `1` = on. The ungated `WW_DECODE_TP` stays the research path and stays `Off` in the arena allow-list.
+- **Requires** `WW_HOP_FUSION` with `tp` in flag mode, `WW_GROUP_ATTN/ROT/WIN=1` and `WW_FAST_ATTN=1`. Anything else gives a boot refusal line and the flag is inert.
 - **Gate, evaluated once per scheduler step before layer 0** (all 40 layers use the same mode within a step). All must hold:
   - `SpecWidth::solo_step(verifying)` (`src/spec_width.rs:63`);
   - no prompt rows;
   - every span has `pos ≥ 64` and no replay window;
-  - rows ≤ R_solo = `DS4_SPEC_K_SOLO + 1` (10);
+  - rows ≤ R_solo = `WW_SPEC_K_SOLO + 1` (10);
   - hop fusion enabled (it turns itself off after a timeout);
   - not capturing;
   - `tp_decode_ready`;
@@ -262,7 +262,7 @@ Ideal (0.5× core and `wo_a`, zero exchange cost): −41.8 µs per layer, −1.6
 | 4 `HS_PAYLOAD` | 64 KiB (33 KB used, regions 256 B aligned) | packed rows, picks, descriptors, pairs, delta rows |
 | 5 `HS_DOWN` | 320 KiB | `wo_b` input, 10 × 8192 fp32: one half written locally, one half pushed |
 | Persistent per-device peer buffers (plain `cudaMalloc`, `hop.cu` tag, outside pool/arena) | `q_peer` 640 KiB, `o_peer` 640 KiB | the peer's q and attention output (32 heads × 512 × 10 rows fp32) |
-| Peer rotary rows | in L1's upload ring if `DS4_UPLOAD_STREAM` is on, else a 2-slot per-step region (2 × 10 × 64 fp32) | one H2D per step per device, not per layer |
+| Peer rotary rows | in L1's upload ring if `WW_UPLOAD_STREAM` is on, else a 2-slot per-step region (2 × 10 × 64 fp32) | one H2D per step per device, not per layer |
 | Attention workspace | existing persistent `scratch()` per device | unchanged |
 
 About 1.7 MiB per GPU in total.
@@ -317,7 +317,7 @@ Against the as-built's +198 µs per layer.
 
 ### 3.5 Arena v2 compatibility
 
-New allow-list entry `("DS4_DECODE_TP_SOLO", Audited::Either, …)`. `DS4_DECODE_TP` stays `Off`. The audit:
+New allow-list entry `("WW_DECODE_TP_SOLO", Audited::Either, …)`. `WW_DECODE_TP` stays `Off`. The audit:
 
 1. **No arena slice is ever a remote-store target.** Remote stores go only to boot landings (`HS_PAYLOAD`, `HS_DOWN`, TP input/return). The mirror is written only by copy-engine copies on A's legacy stream (build, ring re-sync) and by B's local `append_rows` from the landing.
 2. **Arena slices read by pushes.**
@@ -326,7 +326,7 @@ New allow-list entry `("DS4_DECODE_TP_SOLO", Audited::Either, …)`. `DS4_DECODE
    - A's `down` half lives in its landing, not the arena.
 3. **B's kernels read only B-resident persistent memory:** landings, mirror, rings, `q_peer`/`o_peer`, peer weights (`PeerWeight`, static), the persistent attention workspace. **Every buffer B writes is persistent.**
 4. **A's arena slices** (`q_home`, `o_home`, `kv`, `scratch_*`, `freqs`) are touched only on A's legacy stream, as in `forward_group`.
-5. **Poison boot** (`DS4_DECODE_ARENA_POISON=1`) with the flag on, plus the allow-list unit test (`Either` accepts 0/1/unset only).
+5. **Poison boot** (`WW_DECODE_ARENA_POISON=1`) with the flag on, plus the allow-list unit test (`Either` accepts 0/1/unset only).
 
 **Why the as-built path was refused.** Its peer transients came from `buffer_on` (pool, `arena_bypass`). In the new path no peer transient exists, so `buffer_on` / `on_device` are not called from it.
 
@@ -334,7 +334,7 @@ New allow-list entry `("DS4_DECODE_TP_SOLO", Audited::Either, …)`. `DS4_DECODE
 
 **States per session:** `Absent → Building → Ready → (Stale → Building) → Releasing → Absent`.
 
-**Build (when the gate would be on except for the mirror, after `DS4_DECODE_TP_SOLO_MIN` = 8 consecutive solo steps).** The minimum avoids C6 wave-tail thrash, where one session finishes last.
+**Build (when the gate would be on except for the mirror, after `WW_DECODE_TP_SOLO_MIN` = 8 consecutive solo steps).** The minimum avoids C6 wave-tail thrash, where one session finishes last.
 
 - **What is copied:**
   - the compressed values of every source the peer's layers read (GPU 2: sources 2/8/14, 3 × 202,075 rows × 584 B; GPU 1: source 20, 404,151 rows): 354 + 236 MB;
@@ -357,10 +357,10 @@ New allow-list entry `("DS4_DECODE_TP_SOLO", Audited::Either, …)`. `DS4_DECODE
 
 **Release.**
 
-- **When:** after `DS4_DECODE_TP_SOLO_KEEP` = 16 consecutive non-solo steps, at session end, at swap-out or suspend, and on any `Stale` + non-solo state.
+- **When:** after `WW_DECODE_TP_SOLO_KEEP` = 16 consecutive non-solo steps, at session end, at swap-out or suspend, and on any `Stale` + non-solo state.
 - **How:**
   1. Record `released` on B's legacy stream at the first non-solo step. Its last reader is the previous step's peer chain.
-  2. At a later step start, when `cudaEventQuery(released)` is complete, hand the allocations to the deferred free list (the `DS4_FREE_BATCH` all-stream-fenced path) and return the bytes to the expert cache budget.
+  2. At a later step start, when `cudaEventQuery(released)` is complete, hand the allocations to the deferred free list (the `WW_FREE_BATCH` all-stream-fenced path) and return the bytes to the expert cache budget.
   3. The `wo_a` upper rows (330 MiB per GPU, `PeerWeight`) are registered reclaimable with `reserve` rather than freed: re-uploading costs 13 ms of H2D.
 - **Cost:** one `cudaEventQuery` per step while `Releasing`, and one batched free of ≤ 4 allocations (≤ 0.5 ms host, once per C1 → C6 transition, at a step boundary).
 - **C6 then carries no mirror**, so C6 VRAM and fills equal production.
@@ -412,7 +412,7 @@ The §8 equality chain (links 1–7, GPU-verified on r69: `cuda_tp_wo_a_halves_m
 | **Total, stage 2** | **≈ 0.71 GB ≈ 53 expert slots** | **≈ 0.59 GB ≈ 44 slots** | |
 | Total, stage 1 | ≈ 1.06 GB | ≈ 0.94 GB | |
 
-- **C1 headroom.** r71 C1 floors are GPU 1 112–520 MiB and GPU 2 420–848 MiB over the bracket arms, with `DS4_MOE_HEADROOM_MIB=1024` held.
+- **C1 headroom.** r71 C1 floors are GPU 1 112–520 MiB and GPU 2 420–848 MiB over the bracket arms, with `WW_MOE_HEADROOM_MIB=1024` held.
   - The mirror never OOMs: `reserve` evicts LFU slots.
   - 53 slots are ~0.8 % of the ~80 GiB cache. By F8's analogy (0.26–0.36 GB → fills ×1.02–1.03), expect C1 fills ×1.03–1.06, about +0.03–0.1 ms per step.
   - The screen's ×1.23 came from arena off, never-released mirrors from the earlier C6 phase (the ungated path mirrored all six sessions), the duplicate rows and the churn. None of that remains in stage 2.
@@ -456,7 +456,7 @@ The §8 equality chain (links 1–7, GPU-verified on r69: `cuda_tp_wo_a_halves_m
 **A/B (2-sample cap).**
 
 - Poison boot first.
-- **C / X / C:** production r71 env against + `DS4_DECODE_TP_SOLO=1`, arena v2 on in all arms.
+- **C / X / C:** production r71 env against + `WW_DECODE_TP_SOLO=1`, arena v2 on in all arms.
 - Workload: prime, C6 404k, C1 404k (2 waves), 25k C6 (1 wave).
 
 **Gates.**
@@ -515,7 +515,7 @@ Device-side sequence counters for its pollers. **Only if** stage 2's nsys shows 
 - **Host lead erosion.** If the real per-layer host cost is above ~60 µs traced (2× this model), the attention lead goes negative and the step turns host-bound again, as in the screen. The stage-1 nsys gate measures this before stage 2.
 - **Gate thrash at C6 wave tails.** The 8-step minimum and the 16-step keep are guesses. Watch `tp_solo_mirror_builds` in C6 and 25k.
 - **Pending-slot interplay.** The "keep" `wq_b` and the "landed" `wo_b` variants use the TP input / return channels in a different pattern from r71. The pending-slot checks refuse a second producer before a wait, and the model checker must cover a gated layer followed by a fallback layer.
-- **L1 interplay.** The bundle and the peer rotary rows should use L1's ring when `DS4_UPLOAD_STREAM=attn` is on. Without L1 they use `ds_pinned_h2d` (one slot per layer).
+- **L1 interplay.** The bundle and the peer rotary rows should use L1's ring when `WW_UPLOAD_STREAM=attn` is on. Without L1 they use `ds_pinned_h2d` (one slot per layer).
 - **Measurement.** C1 brackets have shown a 0.01–0.18 ms C–D spread. A 0.4 ms gate is ≥ 2× that.
 
 ### REVIEW-CHECKLIST

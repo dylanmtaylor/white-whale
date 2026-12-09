@@ -1,9 +1,9 @@
-//! `DS4_MEMINFO_CACHE=1` (lever F3, 2026-12-05): answer the expert cache's
+//! `WW_MEMINFO_CACHE=1` (lever F3, 2026-12-05): answer the expert cache's
 //! free-VRAM question (`capacity()`) from the engine's own allocation
 //! accounting between real `cudaMemGetInfo` queries.
 //!
 //! What a real query returns in production (`ds_moe_cache_bytes` with
-//! `DS4_ASYNC_TRANSIENTS=0` and the pool-slack correction off) is the driver's
+//! `WW_ASYNC_TRANSIENTS=0` and the pool-slack correction off) is the driver's
 //! free bytes. Between two queries that number changes only through
 //!
 //! - plain `cudaMalloc`/`cudaFree` (transients, arena chunks, kernel scratch,
@@ -18,12 +18,12 @@
 //! is the model's error; every resync measures it (`max_overestimate_bytes`
 //! is the safety argument: the floor is weakened by at most that much, and
 //! only within one decode step). Resync (a real query) happens on the first
-//! query of each device in each decode step, every `DS4_MEMINFO_CACHE_EVERY`
-//! estimates, after more than `DS4_MEMINFO_CACHE_DRIFT_MIB` of tracked change,
+//! query of each device in each decode step, every `WW_MEMINFO_CACHE_EVERY`
+//! estimates, after more than `WW_MEMINFO_CACHE_DRIFT_MIB` of tracked change,
 //! whenever the estimate falls below half the expert headroom, outside the
 //! decode scope, and after any reclaim or pressure pass.
 //!
-//! `DS4_MEMINFO_CACHE=2` (C6 host path, 2026-12-06; design and safety
+//! `WW_MEMINFO_CACHE=2` (C6 host path, 2026-12-06; design and safety
 //! argument in `docs/c6-host-path-2026-12-06.md`): an *anchored, never
 //! crediting* estimator. F3 failed its gate because it credited frees the
 //! moment the engine issued them (a finished session's attention storage,
@@ -38,14 +38,14 @@
 //! estimate is at most the driver's value plus the bytes of *untracked*
 //! allocations made since the anchor (library workspaces, lazy module loads,
 //! other processes), which verify mode measures. With
-//! `DS4_MEMINFO_CACHE_STRICT=1` (the default) an estimate is served only
+//! `WW_MEMINFO_CACHE_STRICT=1` (the default) an estimate is served only
 //! when nothing tracked moved at all since the anchor (the estimate is then
 //! the anchor itself, so every capacity decision equals the one the driver
 //! query would have produced, up to the untracked bytes); with `=0` the
 //! conservative formula is served after allocations too (frees are credited
 //! only at the next real query: more evictions, never fewer). Any failed
 //! device allocation since the anchor, a reclaim, a pressure pass or a
-//! prompt-buffer release forces a real query. `DS4_MEMINFO_CACHE_PREQUERY=1`
+//! prompt-buffer release forces a real query. `WW_MEMINFO_CACHE_PREQUERY=1`
 //! (the default) takes the anchor in the route-wait window of a layer whose
 //! router has not finished yet (the host would block there anyway), so the
 //! queries leave the `res_acquire` critical path.
@@ -57,7 +57,7 @@ unsafe extern "C" {
     fn ds_meminfo_enable(on: i32);
 }
 
-/// `DS4_MEMINFO_CACHE=1` (F3, net accounting) or `=2` (anchored, never
+/// `WW_MEMINFO_CACHE=1` (F3, net accounting) or `=2` (anchored, never
 /// crediting frees).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -106,22 +106,22 @@ pub(crate) fn parse_with(
         Some("1") => Mode::Net,
         Some("2") => Mode::Anchored,
         None | Some("") | Some("0") => return Ok(None),
-        Some(v) => return Err(format!("DS4_MEMINFO_CACHE must be 0, 1 or 2, got {v:?}")),
+        Some(v) => return Err(format!("WW_MEMINFO_CACHE must be 0, 1 or 2, got {v:?}")),
     };
     let switch = |name: &str, v: Option<&str>| match v.map(str::trim) {
         None | Some("") | Some("1") => Ok(true),
         Some("0") => Ok(false),
         Some(v) => Err(format!("{name} must be 0 or 1, got {v:?}")),
     };
-    let strict = switch("DS4_MEMINFO_CACHE_STRICT", strict)?;
-    let prequery = switch("DS4_MEMINFO_CACHE_PREQUERY", prequery)?;
+    let strict = switch("WW_MEMINFO_CACHE_STRICT", strict)?;
+    let prequery = switch("WW_MEMINFO_CACHE_PREQUERY", prequery)?;
     let every = match every.map(str::trim) {
         None | Some("") => 8,
         Some(v) => v
             .parse::<u32>()
             .ok()
             .filter(|n| (1..=1024).contains(n))
-            .ok_or_else(|| format!("DS4_MEMINFO_CACHE_EVERY must be 1..=1024, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_MEMINFO_CACHE_EVERY must be 1..=1024, got {v:?}"))?,
     };
     let drift_mib = match drift_mib.map(str::trim) {
         None | Some("") => 64,
@@ -129,7 +129,7 @@ pub(crate) fn parse_with(
             .parse::<u64>()
             .ok()
             .filter(|n| (1..=65536).contains(n))
-            .ok_or_else(|| format!("DS4_MEMINFO_CACHE_DRIFT_MIB must be 1..=65536, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_MEMINFO_CACHE_DRIFT_MIB must be 1..=65536, got {v:?}"))?,
     };
     Ok(Some(Config {
         mode,
@@ -145,7 +145,7 @@ pub(crate) fn parse_with(
 /// Async transients allocate from a stream-ordered pool the wrappers do not
 /// count, and the slack correction adds pool bytes the model does not follow.
 pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {
-    for flag in ["DS4_ASYNC_TRANSIENTS", "DS4_POOL_SLACK_FREE"] {
+    for flag in ["WW_ASYNC_TRANSIENTS", "WW_POOL_SLACK_FREE"] {
         // Both are read natively as "on" when the value starts with '1'.
         if let Some(v) = get(flag).filter(|v| v.starts_with('1')) {
             return Some((flag, v));
@@ -157,15 +157,15 @@ pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static 
 pub(crate) fn config() -> Option<Config> {
     static CONFIG: std::sync::OnceLock<Option<Config>> = std::sync::OnceLock::new();
     *CONFIG.get_or_init(|| {
-        let env = |k: &str| std::env::var(k).ok();
-        REPORTED.store(env("DS4_MEMINFO_CACHE").is_some(), Relaxed);
+        let env = |k: &str| crate::env::var(k).ok();
+        REPORTED.store(env("WW_MEMINFO_CACHE").is_some(), Relaxed);
         let config = match parse_with(
-            env("DS4_MEMINFO_CACHE").as_deref(),
-            env("DS4_MEMINFO_CACHE_EVERY").as_deref(),
-            env("DS4_MEMINFO_CACHE_DRIFT_MIB").as_deref(),
-            env("DS4_MEMINFO_CACHE_VERIFY").as_deref(),
-            env("DS4_MEMINFO_CACHE_STRICT").as_deref(),
-            env("DS4_MEMINFO_CACHE_PREQUERY").as_deref(),
+            env("WW_MEMINFO_CACHE").as_deref(),
+            env("WW_MEMINFO_CACHE_EVERY").as_deref(),
+            env("WW_MEMINFO_CACHE_DRIFT_MIB").as_deref(),
+            env("WW_MEMINFO_CACHE_VERIFY").as_deref(),
+            env("WW_MEMINFO_CACHE_STRICT").as_deref(),
+            env("WW_MEMINFO_CACHE_PREQUERY").as_deref(),
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -175,7 +175,7 @@ pub(crate) fn config() -> Option<Config> {
         }?;
         if let Some((flag, value)) = refused(env) {
             eprintln!(
-                "meminfo cache: DS4_MEMINFO_CACHE={} refused: {flag}={value} is outside the accounting model",
+                "meminfo cache: WW_MEMINFO_CACHE={} refused: {flag}={value} is outside the accounting model",
                 if config.mode == Mode::Net { 1 } else { 2 }
             );
             return None;
@@ -231,7 +231,7 @@ pub(crate) enum Reason {
     Periodic,
     Drift,
     LowWater,
-    /// `DS4_MEMINFO_CACHE_VERIFY=1`: a check that would have been estimated.
+    /// `WW_MEMINFO_CACHE_VERIFY=1`: a check that would have been estimated.
     Verify,
     /// `ds_meminfo_sample` failed: the driver answers, the anchor is dropped.
     SampleFailed,
@@ -316,7 +316,7 @@ impl Model {
         })
     }
 
-    /// Mode 2 decision (`DS4_MEMINFO_CACHE=2`); `epoch` as in `decide`.
+    /// Mode 2 decision (`WW_MEMINFO_CACHE=2`); `epoch` as in `decide`.
     pub(crate) fn decide_anchored(&mut self, config: &Config, s: Sample, epoch: Option<u64>, low_water: usize) -> Decision {
         self.mode = Mode::Anchored;
         let Some(epoch) = epoch else { return Decision::Real(Reason::OutOfScope) };
@@ -632,10 +632,10 @@ mod tests {
         assert!(parse(Some("1"), Some("0"), None, None).is_err());
         assert!(parse(Some("1"), None, Some("x"), None).is_err());
         assert!(refused(|_| None).is_none());
-        assert!(refused(|k| (k == "DS4_ASYNC_TRANSIENTS").then(|| "0".into())).is_none());
-        assert!(refused(|k| (k == "DS4_POOL_SLACK_FREE").then(|| "0".into())).is_none());
-        assert_eq!(refused(|k| (k == "DS4_ASYNC_TRANSIENTS").then(|| "1".into())).unwrap().0, "DS4_ASYNC_TRANSIENTS");
-        assert_eq!(refused(|k| (k == "DS4_POOL_SLACK_FREE").then(|| "1".into())).unwrap().0, "DS4_POOL_SLACK_FREE");
+        assert!(refused(|k| (k == "WW_ASYNC_TRANSIENTS").then(|| "0".into())).is_none());
+        assert!(refused(|k| (k == "WW_POOL_SLACK_FREE").then(|| "0".into())).is_none());
+        assert_eq!(refused(|k| (k == "WW_ASYNC_TRANSIENTS").then(|| "1".into())).unwrap().0, "WW_ASYNC_TRANSIENTS");
+        assert_eq!(refused(|k| (k == "WW_POOL_SLACK_FREE").then(|| "1".into())).unwrap().0, "WW_POOL_SLACK_FREE");
     }
 
     /// A device as the driver sees it: plain allocations (tracked), a slot
@@ -894,7 +894,7 @@ mod tests {
         assert_eq!(m.estimate(sim.sample()), Some(sim.real_free() as i64));
     }
 
-    // ---- `DS4_MEMINFO_CACHE=2` -------------------------------------------
+    // ---- `WW_MEMINFO_CACHE=2` -------------------------------------------
 
     /// The capacity check in mode 2, as `cache_free_bytes` runs it: served
     /// estimates are recorded with the driver's value at that instant.

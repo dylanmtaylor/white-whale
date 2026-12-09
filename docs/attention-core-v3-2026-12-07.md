@@ -1,19 +1,19 @@
-# Attention core stage B-lite: `DS4_FAST_ATTN_V3` (head-group sharing, 2026-12-07)
+# Attention core stage B-lite: `WW_FAST_ATTN_V3` (head-group sharing, 2026-12-07)
 
-CPU-only engineering. No GPU, container or harness was touched. Branch `experiment/attention-core-b` from `main` (`3731f84`, production r75, where `DS4_FAST_ATTN_V2=1` is in `production.env`). This is the "next candidate #1" of the [r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md) §7 ("head-group sharing … ~0.8 ms C6") and the step the [stage A doc](attention-core-v2-2026-12-07.md) §6/§11 names: one CTA per key tile covering all head groups, so K and V cross L2 once instead of four times.
+CPU-only engineering. No GPU, container or harness was touched. Branch `experiment/attention-core-b` from `main` (`3731f84`, production r75, where `WW_FAST_ATTN_V2=1` is in `production.env`). This is the "next candidate #1" of the [r75 report](../benchmarks/reports/r75-kernel-levers-20261207.md) §7 ("head-group sharing … ~0.8 ms C6") and the step the [stage A doc](attention-core-v2-2026-12-07.md) §6/§11 names: one CTA per key tile covering all head groups, so K and V cross L2 once instead of four times.
 
 **Status.**
-- Built, default off: `DS4_FAST_ATTN_V3=1` enables it, and nothing else does. It wins over `DS4_FAST_ATTN_V2` (v3 reuses v2's gather, so V2 need not be set).
+- Built, default off: `WW_FAST_ATTN_V3=1` enables it, and nothing else does. It wins over `WW_FAST_ATTN_V2` (v3 reuses v2's gather, so V2 need not be set).
 - New kernels `fast_qk_g3<G>` and `fast_pv_g3<G>` in `native/attention_fast_v3.cuh` (G = nheads / 16). `fast_keys_g2` (v2) and `fast_softmax_g` (v1) are reused unchanged. The scratch layout is unchanged.
 - The v1 and v2 kernels are untouched: **all 81 pre-existing kernels of `attention.cu` have byte-identical SASS** before and after this branch (§6).
 - The exactness argument is per kernel (§4). The CPU model `tools/check_attention_v2_fragments.py` now also models v3 (every operand register per head group, the ring protocol with hazard tracking, epilogue addresses, negative controls).
 - The ignored GPU identity tests `cuda_fast_attn_v3_matches_v2` and `cuda_fast_attn_v3_matches_v1` are written but **not run** (no GPU here). They are the first thing the GPU owner runs.
-- **Stage B fusion (`DS4_FAST_ATTN_V3=2`) is not implemented:** with all heads in one CTA it does not fit, and with fewer heads per CTA it gives back the sharing (§5). `2` is rejected by the flag parser (stays off).
+- **Stage B fusion (`WW_FAST_ATTN_V3=2`) is not implemented:** with all heads in one CTA it does not fit, and with fewer heads per CTA it gives back the sharing (§5). `2` is rejected by the flag parser (stays off).
 - Full CPU suite and `tests/run_moe_pressure.sh` pass.
 
 ## 0. Summary
 
-| | v2 (production) | v3 (`DS4_FAST_ATTN_V3=1`) |
+| | v2 (production) | v3 (`WW_FAST_ATTN_V3=1`) |
 |---|---|---|
 | qk grid | (10 tiles, 4 groups, rows): one CTA per (64-key tile, 16 heads, row) | (10 tiles, 1, rows): one CTA per (64-key tile, row), all 4 groups |
 | pv grid | (8 feature blocks, 4 groups, rows) | (8 feature blocks, 1, rows), all 4 groups |
@@ -58,8 +58,8 @@ CPU-only engineering. No GPU, container or harness was touched. Branch `experime
 ### 2.3 Dispatch
 
 - `fast_group_launch` (`native/attention.cu`): version 3 = `fast_keys_g2`, then `fast_v3_core<G>` (`fast_qk_g3<G>`, `fast_softmax_g` over `16G` heads, `fast_pv_g3<G>`), G = `nheads / 16` ∈ {1, 2, 3, 4} (production 4, TP half 2). `cols % 64 != 0` falls through to v1 as before.
-- `fast_version()` = `ds4_attn_fast_version(V2, V3)`: 3 if `DS4_FAST_ATTN_V3=1`, else 2 if `DS4_FAST_ATTN_V2=1`, else 1. Both flags are read once (function-local statics). Both `ds4_attn_sparse_fast_group` and the TP `_heads` entry use it.
-- Since the row threshold (§14) both entries call `fast_version_for(total)` = `ds4_attn_fast_version_rows(fast_version(), total, DS4_FAST_ATTN_V3_MIN_ROWS)`: v3 drops to v2 for a launch below the threshold; unset/0 keeps the line above unchanged.
+- `fast_version()` = `ds4_attn_fast_version(V2, V3)`: 3 if `WW_FAST_ATTN_V3=1`, else 2 if `WW_FAST_ATTN_V2=1`, else 1. Both flags are read once (function-local statics). Both `ds4_attn_sparse_fast_group` and the TP `_heads` entry use it.
+- Since the row threshold (§14) both entries call `fast_version_for(total)` = `ds4_attn_fast_version_rows(fast_version(), total, WW_FAST_ATTN_V3_MIN_ROWS)`: v3 drops to v2 for a launch below the threshold; unset/0 keeps the line above unchanged.
 - `ds4_attn_sparse_fast_group_version` (test entry) accepts version 3; `ds4_attn_fast_group_plan` reports v3 grids and shared memory.
 - Plain launches, no attribute calls, no host sync: decode-graph capture is unaffected.
 
@@ -115,7 +115,7 @@ The same kernels with the same grids and arguments as in v2; the softmax grid is
 | Floating point | same TU and flags (`-O3`, no fast-math); no adds next to the conversions or multiplies, so no new contractions |
 | TP half (32 heads) | G = 2: q rows 0–31 of the half's q, score / prob / scale / divisor rows `gt·64 + 0..31` (the 64-head stride is kept), as v2 with `head0 ∈ {0, 16}` |
 
-## 5. Stage B fusion (`DS4_FAST_ATTN_V3=2`): not feasible here
+## 5. Stage B fusion (`WW_FAST_ATTN_V3=2`): not feasible here
 
 The question: with all heads in one CTA, can qk → softmax → pv run in one kernel without the scratch round trip, keeping `fast_softmax_g`'s exact reduction order? **No, not within the shared-memory budget, and not without giving the sharing back.**
 
@@ -198,17 +198,17 @@ Per owner layer, from the r75 per-launch times (C6 37 rows: qk 19.1 µs, pv 22�
 **Command (GPU owner):**
 
 ```bash
-CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-DS4_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+WW_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_fast_attn_v3_matches -- --ignored --nocapture --test-threads=1
 ```
 
-Also re-run `cuda_grouped_sparse_fast_matches_per_session` and `cuda_tp_head_split_attention_matches_single_gpu` with `DS4_FAST_ATTN_V3=1`: they exercise v3 through the production entry points against the per-session (v1) kernels.
+Also re-run `cuda_grouped_sparse_fast_matches_per_session` and `cuda_tp_head_split_attention_matches_single_gpu` with `WW_FAST_ATTN_V3=1`: they exercise v3 through the production entry points against the per-session (v1) kernels.
 
 ## 9. REVIEW-CHECKLIST (self-audit)
 
 **Default path**
-- [x] Flag unset, empty or not exactly `1`: `fast_version()` returns v2's choice (`DS4_FAST_ATTN_V2`), exactly as before. Both flags are function-local statics.
+- [x] Flag unset, empty or not exactly `1`: `fast_version()` returns v2's choice (`WW_FAST_ATTN_V2`), exactly as before. Both flags are function-local statics.
 - [x] v1 and v2 kernels byte-identical in SASS (all 81 base kernels).
 - [x] `fast_group_launch`'s v1 and v2 branches unchanged; the v3 branch is checked first and only for `version == 3`.
 - [x] No Rust-side behaviour change: test externs, a new test file and a refactor of the v2 identity test into a helper (same body, version pair as an argument).
@@ -223,12 +223,12 @@ Also re-run `cuda_grouped_sparse_fast_matches_per_session` and `cuda_tp_head_spl
 - [x] Registers 80 / 0 spills / `__launch_bounds__(256, 3)`.
 - [x] TP launch (32 heads, G = 2) covered by the identity test and the plan test.
 - [x] Flag in `gen_override.py` EXTRA (bare key); `override.yml` regenerated with the script (+1 line). `production.env`, `deploy/`, TODO.md, the ledger and the reports untouched.
-- [x] `docs/engine.md` row added after `DS4_FAST_ATTN_V2`.
+- [x] `docs/engine.md` row added after `WW_FAST_ATTN_V2`.
 - [x] Secrets grep: no `sk-` in the diff.
 - [x] Files touched: `native/attention_fast_v3.cuh` (new), `native/attention.cu` (include + dispatch only), `src/attention_fast_v2_tests.rs` (helper refactor), `src/attention_fast_v3_tests.rs` (new), `src/attention.rs` (one `include!`), the tool / harness / docs files above. Not touched: `native/dense.cu`, `native/moe.cu`, the v1/v2 kernels.
 
 **Not done here (GPU owner)**
-- [ ] `cuda_fast_attn_v3_matches_v2` / `_v1`, plus the two production-entry identity tests with `DS4_FAST_ATTN_V3=1`.
+- [ ] `cuda_fast_attn_v3_matches_v2` / `_v1`, plus the two production-entry identity tests with `WW_FAST_ATTN_V3=1`.
 - [ ] ncu (§10), A/B (§11), nsys gate.
 
 ## 10. ncu: what to confirm first
@@ -255,9 +255,9 @@ launch__occupancy_limit_registers,launch__grid_size,l1tex__data_bank_conflicts_p
 
 1. **Identity first:** §8.1 on a GPU. Stop if any byte differs.
 2. **ncu** (§10) with its gate.
-3. **Bracket C / X / C** (one boot per arm, one session at 600 W, a fresh prefix tier, `production.env` + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, core dumps and the watchdog on). **2 samples per measured phase** (cap):
-   - **C** = an image built from this branch, production env (`DS4_FAST_ATTN_V2=1`, `DS4_FAST_ATTN_V3` unset);
-   - **X** = C + `DS4_FAST_ATTN_V3=1` (override.yml passes the bare key; check `docker inspect`);
+3. **Bracket C / X / C** (one boot per arm, one session at 600 W, a fresh prefix tier, `production.env` + `WW_STEP_TIMING=1 WW_MOE_STATS=0`, core dumps and the watchdog on). **2 samples per measured phase** (cap):
+   - **C** = an image built from this branch, production env (`WW_FAST_ATTN_V2=1`, `WW_FAST_ATTN_V3` unset);
+   - **X** = C + `WW_FAST_ATTN_V3=1` (override.yml passes the bare key; check `docker inspect`);
    - per boot: prime; C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `tools/long_decode.py --clients 1 --output 768 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`.
 4. **Gates:**
    - **identity:** `rows[*].sha256` identical across C / X / C in every phase (`benchmarks/harness/analysis/compare_outputs.py`);
@@ -266,7 +266,7 @@ launch__occupancy_limit_registers,launch__grid_size,l1tex__data_bank_conflicts_p
    - **C1 404k:** step ≤ max(C, C′) + 0.05 ms (must not regress; a gain is a bonus);
    - **25k:** within the C–C band or better;
    - **no collateral:** nothing else on the path worse by > 0.2 ms (C6) / 0.05 ms (C1).
-5. **nsys gate:** one light-trace boot of X (`DS4_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1):
+5. **nsys gate:** one light-trace boot of X (`WW_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1):
 
    ```bash
    python3 benchmarks/harness/analysis/nsys_idle_ledger.py <x.sqlite> --layers --pairs --json > /tmp/x-ledger.json
@@ -296,7 +296,7 @@ launch__occupancy_limit_registers,launch__grid_size,l1tex__data_bank_conflicts_p
 
 Manual resolutions (the only conflicts were the `EXTRA` line in `benchmarks/harness/gen_override.py`, three times):
 
-- **`gen_override.py` EXTRA:** sorted union, no duplicates: main's 109 keys + `DS4_FAST_ATTN_V3`, `DS4_INDEX_SCORE_EPILOGUE`, `DS4_DENSE_GROUPED`, `DS4_HEAD_TOKEN_TILES`, `DS4_STABLE_DOT_WS_R`, `DS4_STABLE_DOT_WS_TB`, `DS4_DRAFT_EXPERT_GROUP`, `DS4_EXPERT_EPILOGUE_FUSE` (117). No branch removed a key; keys r75 promoted into `production.env` stay out of EXTRA (all branches forked after that commit). `override.yml` regenerated by the script after each merge (153 production, 112 experimental) and byte-identical on rerun.
+- **`gen_override.py` EXTRA:** sorted union, no duplicates: main's 109 keys + `WW_FAST_ATTN_V3`, `WW_INDEX_SCORE_EPILOGUE`, `WW_DENSE_GROUPED`, `WW_HEAD_TOKEN_TILES`, `WW_STABLE_DOT_WS_R`, `WW_STABLE_DOT_WS_TB`, `WW_DRAFT_EXPERT_GROUP`, `WW_EXPERT_EPILOGUE_FUSE` (117). No branch removed a key; keys r75 promoted into `production.env` stay out of EXTRA (all branches forked after that commit). `override.yml` regenerated by the script after each merge (153 production, 112 experimental) and byte-identical on rerun.
 
 Auto-merged, checked by hand:
 
@@ -306,11 +306,11 @@ Auto-merged, checked by hand:
 
 CPU verification: `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 315 + 10 passed (main: 302 + 10), 96 + 1 ignored (main: 87 + 1), warnings identical to main (11 bin + 4 test, same list); `run_moe_pressure.sh` exit 0 in all modes; `python3 -m unittest discover -s tests` 51 OK; `check_attention_v2_fragments.py` passes. No GPU test has run on the merged tree.
 
-## 14. Row threshold (`DS4_FAST_ATTN_V3_MIN_ROWS`)
+## 14. Row threshold (`WW_FAST_ATTN_V3_MIN_ROWS`)
 
-**Why.** r77 (`benchmarks/reports/r77-warm-kernels-20261207.md`) measured `DS4_FAST_ATTN_V3=1` at C6 `forward_ms` −0.44 / −0.53 ms and 25k +1.4 / +1.3 %, but C1 +0.08 / +0.10 ms, failing the C1 gate (§11, ≤ +0.05). §12 predicted it: v3 launches 4× fewer qk / pv CTAs, and at C1's ~7–10 rows (1 + `DS4_SPEC_K_SOLO` 9) that is 100 / 80 CTAs on 188 SMs. At C6 (~36 rows) v3's grid still fills the GPU and its L2 saving wins.
+**Why.** r77 (`benchmarks/reports/r77-warm-kernels-20261207.md`) measured `WW_FAST_ATTN_V3=1` at C6 `forward_ms` −0.44 / −0.53 ms and 25k +1.4 / +1.3 %, but C1 +0.08 / +0.10 ms, failing the C1 gate (§11, ≤ +0.05). §12 predicted it: v3 launches 4× fewer qk / pv CTAs, and at C1's ~7–10 rows (1 + `WW_SPEC_K_SOLO` 9) that is 100 / 80 CTAs on 188 SMs. At C6 (~36 rows) v3's grid still fills the GPU and its L2 saving wins.
 
-**What.** `DS4_FAST_ATTN_V3_MIN_ROWS=<n>` (decimal 0–4096; default unset = 0 = no threshold = v3 at every launch, today's semantics). With v3 selected (`DS4_FAST_ATTN_V3=1`), each grouped launch picks its kernel from its own row count `total`:
+**What.** `WW_FAST_ATTN_V3_MIN_ROWS=<n>` (decimal 0–4096; default unset = 0 = no threshold = v3 at every launch, today's semantics). With v3 selected (`WW_FAST_ATTN_V3=1`), each grouped launch picks its kernel from its own row count `total`:
 
 | `total` (rows) | n unset / 0 | n = 16 | n = 32 |
 |---|---|---|---|
@@ -321,20 +321,20 @@ CPU verification: `cargo test --release --locked --features recipe-prefill,flash
 - Exact either way: v2 and v3 are both bit-identical to v1 (§4, `cuda_fast_attn_v3_matches_v2` / `_v1`), so mixing them across launches, layers or steps cannot change an output.
 - The threshold never turns v3 on by itself and never touches v1 / v2 selections (`ds4_attn_fast_version_rows(version, rows, n)` returns `version` unless `version == 3 && n > 0 && rows < n`).
 - Per launch: both production entries (`ds4_attn_sparse_fast_group`, the TP `_heads` entry) decide from that launch's `total`; the explicit-version test entry is unaffected.
-- Runtime-switchable (force cell `fast_attn_v3_min_rows_forced`, -1 = environment, setter `ds_set_flag_fast_attn_v3_min_rows`), like `DS4_FAST_ATTN_V3` (class A, runtime-flags doc §3), so a warm bracket can sweep it. The boot parse is `ds4_attn_fast_v3_min_rows_parse` (invalid = 0); the runtime validator accepts only 0–4096 and the Rust encoding is tested against the native parse.
-- Not on the decode arena v2 allow-list, and neither is `DS4_FAST_ATTN_V3` (the core's scratch is the per-device `Buffer`); the arena audit accepts every value of both (tested).
-- `/metrics`: `fast_attn_v3_launches`, `fast_attn_v2_launches` (host counters of grouped launches per version, incremented at issue; a captured decode graph counts once at capture, not per replay). The warm bracket diffs them per phase: with n = 16 or 32 the C1 phase should show v3 ≈ 0 and the C6 phase mostly v3 (`warm_bracket.py` keeps `fast_attn_*` in each phase's `counters`). The TP head-split path issues two launches per layer (peer + home), so it counts 2 per layer. Under `DS4_DECODE_GRAPH` (off in production; runtime changes are refused there) the graph tail launches over the padded bucket, so the threshold compares against the bucket row count, fixed at capture.
+- Runtime-switchable (force cell `fast_attn_v3_min_rows_forced`, -1 = environment, setter `ds_set_flag_fast_attn_v3_min_rows`), like `WW_FAST_ATTN_V3` (class A, runtime-flags doc §3), so a warm bracket can sweep it. The boot parse is `ds4_attn_fast_v3_min_rows_parse` (invalid = 0); the runtime validator accepts only 0–4096 and the Rust encoding is tested against the native parse.
+- Not on the decode arena v2 allow-list, and neither is `WW_FAST_ATTN_V3` (the core's scratch is the per-device `Buffer`); the arena audit accepts every value of both (tested).
+- `/metrics`: `fast_attn_v3_launches`, `fast_attn_v2_launches` (host counters of grouped launches per version, incremented at issue; a captured decode graph counts once at capture, not per replay). The warm bracket diffs them per phase: with n = 16 or 32 the C1 phase should show v3 ≈ 0 and the C6 phase mostly v3 (`warm_bracket.py` keeps `fast_attn_*` in each phase's `counters`). The TP head-split path issues two launches per layer (peer + home), so it counts 2 per layer. Under `WW_DECODE_GRAPH` (off in production; runtime changes are refused there) the graph tail launches over the padded bucket, so the threshold compares against the bucket row count, fixed at capture.
 
-**Choosing n.** C1 runs 10 rows (`DS4_SPEC_K_SOLO=9`); C6 runs up to 6 × (1 + `DS4_SPEC_K` 5) = 36 rows, fewer when the confidence gate trims drafts or sessions finish. 16 splits them with margin; 32 is the stricter arm and checks whether partly-trimmed C6 steps (17–31 rows) prefer v2. Anything ≤ 10 would keep C1 on v3.
+**Choosing n.** C1 runs 10 rows (`WW_SPEC_K_SOLO=9`); C6 runs up to 6 × (1 + `WW_SPEC_K` 5) = 36 rows, fewer when the confidence gate trims drafts or sessions finish. 16 splits them with margin; 32 is the stricter arm and checks whether partly-trimmed C6 steps (17–31 rows) prefer v2. Anything ≤ 10 would keep C1 on v3.
 
 **Tests (CPU).** `attention::tests::fast_attn_v3_row_threshold_dispatch` (rows 1/8/16/36/48 at n = 0/16/32; v1 / v2 untouched), `fast_attn_v3_min_rows_parse_matches_the_flag_encoding`, `runtime_flags::tests::native_setters_override_and_restore` (the force cell through `ds4_attn_fast_version_for_rows`, restore to boot), plus the registry tests (`every_flag_accepts_...`, `encodings_match_...`, `the_arena_audit_...`). No GPU test is needed for exactness beyond §8.1 (no kernel changed); the first GPU run should still hash-compare.
 
-**A/B plan (warm bracket, one boot).** Image built from `experiment/admin-switch-v3-threshold`, production env (`DS4_FAST_ATTN_V3` unset at boot, `DS4_ADMIN_FLAGS` unset = on):
+**A/B plan (warm bracket, one boot).** Image built from `experiment/admin-switch-v3-threshold`, production env (`WW_FAST_ATTN_V3` unset at boot, `WW_ADMIN_FLAGS` unset = on):
 
 ```bash
-DS4_IMAGE=<image of this branch> PRIME=warm PHASES=pre,c6,c1,25k STOP_PRODUCTION=1 CORES=1 WATCHDOG=1 \
+WW_IMAGE=<image of this branch> PRIME=warm PHASES=pre,c6,c1,25k STOP_PRODUCTION=1 CORES=1 WATCHDOG=1 \
   env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
-  C X1:DS4_FAST_ATTN_V3=1,DS4_FAST_ATTN_V3_MIN_ROWS=16 X2:DS4_FAST_ATTN_V3=1,DS4_FAST_ATTN_V3_MIN_ROWS=32 C
+  C X1:WW_FAST_ATTN_V3=1,WW_FAST_ATTN_V3_MIN_ROWS=16 X2:WW_FAST_ATTN_V3=1,WW_FAST_ATTN_V3_MIN_ROWS=32 C
 ```
 
 Gates (2 samples per measured phase, the cap):
@@ -344,7 +344,7 @@ Gates (2 samples per measured phase, the cap):
 - **25k:** ≥ the controls;
 - **dispatch check:** per phase, `fast_attn_v3_launches` delta ≈ 0 in C1 and dominant in C6 for X1.
 
-Expected: C6 keeps v3's ~−0.5 ms and 25k its +1.3 %, C1 stays on v2 (control timing). If X1 and X2 tie, prefer 16 (more C6 steps on v3). Promotion (not on this branch): `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS=<n>` into `production.env`, then the usual override / profile / engine.md / `~/llm` template steps.
+Expected: C6 keeps v3's ~−0.5 ms and 25k its +1.3 %, C1 stays on v2 (control timing). If X1 and X2 tie, prefer 16 (more C6 steps on v3). Promotion (not on this branch): `WW_FAST_ATTN_V3=1` + `WW_FAST_ATTN_V3_MIN_ROWS=<n>` into `production.env`, then the usual override / profile / engine.md / `~/llm` template steps.
 
 **Result (r79, 2026-12-08, [report](../benchmarks/reports/r79-exactness-v3-20261208.md)).** Warm bracket on `tp2-r79-cand-20261208` with the r79 env (cuBLAS workspace 32), `PHASES=pre,c6,c1,25k,needle`:
 
@@ -355,5 +355,5 @@ Expected: C6 keeps v3's ~−0.5 ms and 25k its +1.3 %, C1 stays on v2 (control t
 | n = 32 | 18.74 | 37.48 | 745.2 | 0 / 14,760 | 11,760 / 12,120 |
 | C | 18.75 | 37.69 | 737.7 | 0 / 14,760 | 0 / 23,920 |
 
-n = 16 passes every gate (C6 −0.41 ms, C1 below both controls, 25k +1.2 %, hashes identical); n = 32 misses the C6 gate (−0.21), as expected from its trimmed steps. Cold nsys gate (GC / GX1 / GCC): attention family on the C6 path 1.75 / **1.46** / 1.72 ms (gate ≤ 1.5; the 2.24 baseline of §11 was before r77's promotions). **Promoted:** `DS4_FAST_ATTN_V3=1` + `DS4_FAST_ATTN_V3_MIN_ROWS=16`, image `tp2-r79-20261208`.
+n = 16 passes every gate (C6 −0.41 ms, C1 below both controls, 25k +1.2 %, hashes identical); n = 32 misses the C6 gate (−0.21), as expected from its trimmed steps. Cold nsys gate (GC / GX1 / GCC): attention family on the C6 path 1.75 / **1.46** / 1.72 ms (gate ≤ 1.5; the 2.24 baseline of §11 was before r77's promotions). **Promoted:** `WW_FAST_ATTN_V3=1` + `WW_FAST_ATTN_V3_MIN_ROWS=16`, image `tp2-r79-20261208`.
 

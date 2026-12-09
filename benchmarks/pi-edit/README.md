@@ -43,7 +43,7 @@ For the occupied-server experiment, `--probe-after-turn 4 --probe-after-turn 5 -
 
 ## Concurrent cold prefixes
 
-Round 46 uses the first saved request from each of the three round 45 long, cold-build trials. Set `CAPTURES` to the directory containing `flags-long-cold`, `selfupdate-long-cold` and `variant-long-cold`. Set `DSV41_API_KEY` or `API_KEY` for replay. Run the six waves in sequence on an exclusive server, first on the round 43 release, then on the observer build with `DS4_PREFIX_OVERLAP=1`. Give each boot its own empty prefix directory. Preserve the two receipts under separate filenames.
+Round 46 uses the first saved request from each of the three round 45 long, cold-build trials. Set `CAPTURES` to the directory containing `flags-long-cold`, `selfupdate-long-cold` and `variant-long-cold`. Set `DSV41_API_KEY` or `API_KEY` for replay. Run the six waves in sequence on an exclusive server, first on the round 43 release, then on the observer build with `WW_PREFIX_OVERLAP=1`. Give each boot its own empty prefix directory. Preserve the two receipts under separate filenames.
 
 ```sh
 python3 prefix_overlap.py "$CAPTURES" > control.jsonl
@@ -82,7 +82,7 @@ For action inspection, start the same release with a copy of a measured arm’s 
 
 ### Native scheduler prefix-wait bracket (round 49)
 
-Use three fresh isolated prefix tiers and the same candidate image, fixtures and model settings. Set `DS4_PREFIX_OVERLAP=1` on all three servers and `DS4_PREFIX_WAIT_MS=0`, `10000`, then `0`. The client reads `DSV41_API_KEY` or `API_KEY`. Run from this directory against the corresponding boot.
+Use three fresh isolated prefix tiers and the same candidate image, fixtures and model settings. Set `WW_PREFIX_OVERLAP=1` on all three servers and `WW_PREFIX_WAIT_MS=0`, `10000`, then `0`. The client reads `DSV41_API_KEY` or `API_KEY`. Run from this directory against the corresponding boot.
 
 ```sh
 python3 native_prefix_wait.py "$CAPTURES" off --base "$BASE" > before.jsonl
@@ -95,7 +95,7 @@ The ten timing waves send their cohort together over HTTP, use the captured 64,0
 
 ### Replay a recorded native pressure window
 
-Set `DS4_PI_PRESSURE_CAPTURE_DIR` to a **new directory path** when running the Pi trial or `prefix_fanout.py`. Its parent must exist. The forwarding process creates a mode-0700 directory and records the exact outgoing POST body, response bytes, pre-send timestamp and completion marker in private per-turn directories. It omits the authorization header. The same process can run distinct cases and phases into one fixture on one server boot. A second process needs a fresh directory. Use one fixture per independent source boot and keep the original live Pi grading and system receipts alongside it.
+Set `WW_PI_PRESSURE_CAPTURE_DIR` to a **new directory path** when running the Pi trial or `prefix_fanout.py`. Its parent must exist. The forwarding process creates a mode-0700 directory and records the exact outgoing POST body, response bytes, pre-send timestamp and completion marker in private per-turn directories. It omits the authorization header. The same process can run distinct cases and phases into one fixture on one server boot. A second process needs a fresh directory. Use one fixture per independent source boot and keep the original live Pi grading and system receipts alongside it.
 
 Run the following from this directory. Repeat the replay command on each fresh, isolated arm with its own arm label and receipt file. The replay key is read from `API_KEY`.
 
@@ -128,7 +128,7 @@ The optional `signal(turn, count, monotonic_ns)` receives only nonempty visible
 events after flush. Use it to wake already prepared workers. Keep any blocking
 work off the relay thread. The fine-grained timestamp array is opt-in and
 contains no content. Persist the raw stream privately with
-`DS4_PI_PRESSURE_CAPTURE_DIR` when independent replay is needed. Check
+`WW_PI_PRESSURE_CAPTURE_DIR` when independent replay is needed. Check
 `relay.complete` before using full-turn measures. The receipt starts partial
 and becomes complete after a terminated, flushed stream with finish and usage
 reaches EOF.

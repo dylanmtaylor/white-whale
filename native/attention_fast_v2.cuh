@@ -1,4 +1,4 @@
-// DS4_FAST_ATTN_V2 (stage A of the attention-core plan): data-movement rewrite
+// WW_FAST_ATTN_V2 (stage A of the attention-core plan): data-movement rewrite
 // of the grouped decode attention core (`fast_keys_g`, `fast_qk_g`, `fast_pv_g`
 // in attention_fast.cuh). Every output element sees the identical sequence of
 // value-touching operations as the v1 kernel:

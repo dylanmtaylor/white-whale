@@ -78,7 +78,7 @@ def snapshot(m, arm):
     if (arm == "on") != bool(wait and wait["max_ms"] > 0):
         raise ValueError("live scheduler wait setting differs from requested arm")
     if not isinstance(m.get("prefix_overlap"), dict):
-        raise ValueError("native comparison requires DS4_PREFIX_OVERLAP=1 on all boots")
+        raise ValueError("native comparison requires WW_PREFIX_OVERLAP=1 on all boots")
     return dict(requests_started=m["requests_started"], prefix_reused_tokens=m["prefix_reused_tokens"],
                 observed_overlap_rows=m["prefix_overlap"]["draft_mode_rows"],
                 **{k: wait[k] if wait else 0 for k in COUNTERS})

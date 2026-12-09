@@ -1,7 +1,7 @@
-//! Context-parallel decode indexer (`DS4_CP_INDEX=1`, default off), stage 1a.
+//! Context-parallel decode indexer (`WW_CP_INDEX=1`, default off), stage 1a.
 //!
 //! The index keys of a compressed source are split into alternating blocks of
-//! `DS4_CP_INDEX_BLOCK` token positions (default 8192, i.e. 8192 / ratio
+//! `WW_CP_INDEX_BLOCK` token positions (default 8192, i.e. 8192 / ratio
 //! rows): the first GPU of the pair owns the even blocks, the second the odd
 //! ones. The layer owner still keeps (and appends) the full key history; the
 //! other GPU holds a persistent compact shard of its blocks per session,
@@ -72,26 +72,26 @@ unsafe extern "C" {
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    crate::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-/// `DS4_CP_INDEX=1`: decode index scans of long contexts run on both GPUs.
+/// `WW_CP_INDEX=1`: decode index scans of long contexts run on both GPUs.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_CP_INDEX").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_CP_INDEX").as_deref() == Ok("1"))
 }
 
-/// `DS4_CP_INDEX_BLOCK`: token positions per shard block (default 8192). It
+/// `WW_CP_INDEX_BLOCK`: token positions per shard block (default 8192). It
 /// must keep every eight-row candidate block and every compressor pair inside
 /// one shard block for both ratios, i.e. be a multiple of 16.
 pub(crate) fn block_tokens() -> usize {
     static BLOCK: OnceLock<usize> = OnceLock::new();
     *BLOCK.get_or_init(|| {
-        let v = env_usize("DS4_CP_INDEX_BLOCK", 8192);
+        let v = env_usize("WW_CP_INDEX_BLOCK", 8192);
         if valid_block_tokens(v) {
             v
         } else {
-            eprintln!("DS4_CP_INDEX_BLOCK={v} is not a multiple of 16 in [1024, 1048576]; using 8192");
+            eprintln!("WW_CP_INDEX_BLOCK={v} is not a multiple of 16 in [1024, 1048576]; using 8192");
             8192
         }
     })
@@ -100,17 +100,17 @@ fn valid_block_tokens(v: usize) -> bool {
     v % 16 == 0 && (1024..=1 << 20).contains(&v)
 }
 
-/// `DS4_CP_INDEX_MIN_ROWS`: shortest visible key history (rows) that is split
+/// `WW_CP_INDEX_MIN_ROWS`: shortest visible key history (rows) that is split
 /// (default 65536, at least 32768).
 pub(crate) fn min_rows() -> usize {
     static MIN: OnceLock<usize> = OnceLock::new();
-    *MIN.get_or_init(|| env_usize("DS4_CP_INDEX_MIN_ROWS", 65536).max(2 * TOP_BLOCK_ROWS))
+    *MIN.get_or_init(|| env_usize("WW_CP_INDEX_MIN_ROWS", 65536).max(2 * TOP_BLOCK_ROWS))
 }
-/// `DS4_CP_INDEX_BACKOFF`: selections a key history skips the split after its
+/// `WW_CP_INDEX_BACKOFF`: selections a key history skips the split after its
 /// shard could not be allocated (default 64, i.e. ~64 decode steps).
 fn backoff_calls() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
-    *N.get_or_init(|| env_usize("DS4_CP_INDEX_BACKOFF", 64).min(u32::MAX as usize) as u32)
+    *N.get_or_init(|| env_usize("WW_CP_INDEX_BACKOFF", 64).min(u32::MAX as usize) as u32)
 }
 /// Every side must hold at least one full candidate budget of eight-row blocks
 /// before the split is worthwhile (2048 blocks x 8 rows).
@@ -122,7 +122,7 @@ pub(super) fn mode_supported(mode: i32) -> bool {
     mode == 2
 }
 
-/// Counters for `/metrics` (`cp_index`), present when `DS4_CP_INDEX` is set.
+/// Counters for `/metrics` (`cp_index`), present when `WW_CP_INDEX` is set.
 #[derive(serde::Serialize, Clone, Debug, Default)]
 pub(crate) struct Stats {
     exchanges: u64,
@@ -162,7 +162,7 @@ static SHARD_BYTES: AtomicU64 = AtomicU64::new(0);
 static LINK_BYTES: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn stats() -> Option<Stats> {
-    std::env::var_os("DS4_CP_INDEX").map(|_| Stats {
+    crate::env::var_os("WW_CP_INDEX").map(|_| Stats {
         exchanges: EXCHANGES.load(Relaxed),
         jobs: JOBS.load(Relaxed),
         rows: ROWS.load(Relaxed),

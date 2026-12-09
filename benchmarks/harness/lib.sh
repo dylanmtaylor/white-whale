@@ -2,23 +2,26 @@
 # Shared helpers for the benchmark harness. Source it; do not run it.
 #
 # Configuration (environment variables):
-#   DS4_BENCH_OUT     output directory (default: benchmarks/harness/out)
-#   DS4_ENV_FILE      env file holding the API key: LITELLM_MASTER_KEY or DSV41_API_KEY
+#   WW_BENCH_OUT     output directory (default: benchmarks/harness/out)
+#   WW_ENV_FILE      env file holding the API key: LITELLM_MASTER_KEY or DSV41_API_KEY
 #                     (default: ~/llm/models/.env); the server and the clients use it
-#   DS4_IMAGE         required when starting a server, e.g. ds4-flash-rs:tp2-r68d-20261206
-#   DS4_PROD_CONTAINER  production container stopped before a run (default dsv41-flash-rust)
-#   DS4_RESTORE_CMD   command run by restore_production (default: model-cli switch dsv41-flash-rust
+#   WW_IMAGE         required when starting a server, e.g. ds4-flash-rs:tp2-r68d-20261206
+#   WW_PROD_CONTAINER  production container stopped before a run (default dsv41-flash-rust)
+#   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch dsv41-flash-rust
 #                     when model-cli is installed)
-#   DS4_GPUS          host GPU indices sampled for free VRAM (default 1,2)
+#   WW_GPUS          host GPU indices sampled for free VRAM (default 1,2)
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
 set -o pipefail
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HARNESS/../.." && pwd)"
-OUT="${DS4_BENCH_OUT:-$HARNESS/out}"
-ENV_FILE="${DS4_ENV_FILE:-$HOME/llm/models/.env}"
+# WW_* names; legacy-prefix exports and ENV=VAL arguments are mapped (one deprecation line each).
+# shellcheck source=../../tools/ww_env.sh
+source "$REPO/tools/ww_env.sh"; ww_env_import
+OUT="${WW_BENCH_OUT:-$HARNESS/out}"
+ENV_FILE="${WW_ENV_FILE:-$HOME/llm/models/.env}"
 SERVICE=dsv41-flash-exl3
 mkdir -p "$OUT" "$OUT/prefix-scratch"
-OUT="$(cd "$OUT" && pwd)"; export DS4_BENCH_OUT="$OUT"
+OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 
 load_key() {
     if [ -z "${API_KEY:-}" ] && [ -f "$ENV_FILE" ]; then
@@ -26,21 +29,32 @@ load_key() {
         k=$(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$ENV_FILE" | head -1 | cut -d= -f2-)
         [ -n "$k" ] && export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
     fi
-    [ -n "${API_KEY:-}" ] || { echo "no API key: set DS4_ENV_FILE or API_KEY" >&2; return 1; }
+    [ -n "${API_KEY:-}" ] || { echo "no API key: set WW_ENV_FILE or API_KEY" >&2; return 1; }
 }
 
 compose() {
     (cd "$REPO" && docker compose --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
-        -f "$HARNESS/override.yml" ${DS4_EXTRA_COMPOSE:-} "$@")
+        -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }
 
 # apply_env ENV=VAL...: production settings first, then the caller's.
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
-    local kv; for kv in "$@"; do export "$kv"; done
-    export DS4_TP2_IMAGE="${DS4_IMAGE:?set DS4_IMAGE to the engine image under test}"
-    export DS4_HOST_PREFIX_DIR="$OUT/prefix-scratch" DS4_PLANS_DIR="$REPO/plans"
-    export DS4_RUN_UID=$(id -u) DS4_RUN_GID=$(id -g)
+    local kv; for kv in "$@"; do export "$(ww_env_kv "$kv")"; done
+    export WW_TP2_IMAGE="${WW_IMAGE:?set WW_IMAGE to the engine image under test}"
+    export WW_HOST_PREFIX_DIR="$OUT/prefix-scratch" WW_PLANS_DIR="$REPO/plans"
+    export WW_RUN_UID=$(id -u) WW_RUN_GID=$(id -g)
+}
+
+# require_ww_image IMAGE: the compose files pass WW_* names only; an image built before the rename
+# (no io.whitewhale.env-prefix label) reads the legacy names and would boot on engine defaults.
+require_ww_image() {
+    local p
+    p=$(docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' "$1" 2>/dev/null) || return 0
+    [ "$p" = WW_ ] && return 0
+    echo "$1 predates the WW_* env prefix: it would ignore every setting. Use a checkout from before the" \
+         "rename (WT=) or convert the env with tools/env_rename.py --reverse (docs/rename-white-whale-2026-12-09.md)" >&2
+    return 1
 }
 
 # server_up ENV=VAL...: stop production and any previous harness server, start a fresh one, wait
@@ -48,7 +62,8 @@ apply_env() {
 server_up() {
     load_key || return 1
     apply_env "$@"
-    { docker stop -t 240 "${DS4_PROD_CONTAINER:-dsv41-flash-rust}"; docker rm "${DS4_PROD_CONTAINER:-dsv41-flash-rust}"; } >/dev/null 2>&1 || true
+    require_ww_image "$WW_TP2_IMAGE" || return 1
+    { docker stop -t 240 "${WW_PROD_CONTAINER:-dsv41-flash-rust}"; docker rm "${WW_PROD_CONTAINER:-dsv41-flash-rust}"; } >/dev/null 2>&1 || true
     compose down --timeout 240 >/dev/null 2>&1 || true
     rm -rf "$OUT/prefix-scratch"/*
     compose up --no-build -d >/dev/null 2>&1 || return 1
@@ -68,11 +83,11 @@ save_log() { docker logs "$SERVICE" > "$OUT/$1.server.log" 2>&1 || true; }
 xid_count() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 
 restore_production() {
-    local cmd="${DS4_RESTORE_CMD:-}"
+    local cmd="${WW_RESTORE_CMD:-}"
     if [ -z "$cmd" ] && command -v model-cli >/dev/null; then cmd="model-cli switch dsv41-flash-rust"; fi
     [ -n "$cmd" ] && env -u SHELLOPTS $cmd >/dev/null 2>&1 || true
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s
-    while true; do nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits -i "${DS4_GPUS:-1,2}" | tr '\n' ' '; echo; sleep 2; done > "$1"
+    while true; do nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits -i "${WW_GPUS:-1,2}" | tr '\n' ' '; echo; sleep 2; done > "$1"
 }

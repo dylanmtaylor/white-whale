@@ -2,7 +2,7 @@
 """usage: nsys_c1_next.py <sqlite> [tail|balance|all]
 
 Companion to nsys_idle_ledger.py (--pairs) for docs/c1-next-levers-2026-12-06.md. Standard library
-only; opens the export read-only. Light-trace DS4_NVTX=1 decode captures (resident TP2, layers 0-19
+only; opens the export read-only. Light-trace WW_NVTX=1 decode captures (resident TP2, layers 0-19
 on device 0, 20-39 on device 1, drafter on device 1).
 
 tail     The step tail (layer-39 `finish` on device 1 -> next device-0 `gather_embed`), split at
@@ -12,7 +12,7 @@ tail     The step tail (layer-39 `finish` on device 1 -> next device-0 `gather_e
          device, both-idle; kernel time per (sub-phase, device, name); host API time per sub-phase;
          and the both-idle gaps of the tail keyed by (sub-phase, kernel before, kernel after, copies
          in flight).
-balance  Collect hop balance per MoE layer (DS4_HOP_FUSION=...,collect, push mode): u = owner's last
+balance  Collect hop balance per MoE layer (WW_HOP_FUSION=...,collect, push mode): u = owner's last
          `rotate_output` end - the peer's collect `hop_push_kernel` end (u > 0: the owner is the late
          side, the poller returns at once). Prints the distribution and, from it, the per-step
          gain of shortening the owner chain, the peer chain or both by d us (per-layer max model:

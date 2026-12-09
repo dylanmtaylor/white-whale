@@ -18,34 +18,34 @@ while read -r symbol; do wrap+=(-Xlinker "--wrap=$symbol"); done < <(
 )
 "$cuda/bin/nvcc" --cudart shared "$scratch/test.o" "$archive" "${wrap[@]}" \
     -lcublasLt -lcublas -lcuda -ldl -o "$scratch/moe_pressure"
-export CUDA_VISIBLE_DEVICES="" DS4_SLOT_ASYNC_ALLOC=0 DS4_FREE_ALL_DEVICES=0 DS4_STAGE_STREAM=0
-export DS4_XFER_COLLECT=1 DS4_COLLECT_SLICES=2 DS4_HALF_COLLECT=1 LD_LIBRARY_PATH="$cuda/lib64:${LD_LIBRARY_PATH:-}"
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure"
-if (( ${#features[@]} )); then DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" flash-mirror; fi
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" plain-retirement
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" early-staging
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hc-side
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" dense-workspace
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" dense-scratch-recovery
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging-direct
-DS4_EXPAND_PREPARE_V2=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging-direct
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-collect
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" upload-stream
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" split-argmax
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" expert-grid-fit
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" expert-epilogue
-DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" pooled-collect
-DS4_SLOT_ASYNC_ALLOC=1 DS4_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" slot-pressure
-DS4_RECIPE_ASYNC_META=1 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
-DS4_RECIPE_ASYNC_META=0 DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
-DS4_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" prompt-release
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefill-copy-hide
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefill-copy-hide
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" engram-return
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" engram-return
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefix-store
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefix-store
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prompt-release
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 DS4_SLOT_ASYNC_ALLOC=1 "$scratch/moe_pressure" prompt-lanes
-DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prompt-lanes
+export CUDA_VISIBLE_DEVICES="" WW_SLOT_ASYNC_ALLOC=0 WW_FREE_ALL_DEVICES=0 WW_STAGE_STREAM=0
+export WW_XFER_COLLECT=1 WW_COLLECT_SLICES=2 WW_HALF_COLLECT=1 LD_LIBRARY_PATH="$cuda/lib64:${LD_LIBRARY_PATH:-}"
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure"
+if (( ${#features[@]} )); then WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" flash-mirror; fi
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" plain-retirement
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" early-staging
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hc-side
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" dense-workspace
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" dense-scratch-recovery
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging-direct
+WW_EXPAND_PREPARE_V2=1 WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-staging-direct
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" hop-collect
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" upload-stream
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" split-argmax
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" expert-grid-fit
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" expert-epilogue
+WW_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" pooled-collect
+WW_SLOT_ASYNC_ALLOC=1 WW_ASYNC_TRANSIENTS=1 "$scratch/moe_pressure" slot-pressure
+WW_RECIPE_ASYNC_META=1 WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
+WW_RECIPE_ASYNC_META=0 WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" cold-recipe
+WW_ASYNC_TRANSIENTS=0 "$scratch/moe_pressure" prompt-release
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefill-copy-hide
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefill-copy-hide
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" engram-return
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" engram-return
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prefix-store
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prefix-store
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 "$scratch/moe_pressure" prompt-release
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 WW_SLOT_ASYNC_ALLOC=1 "$scratch/moe_pressure" prompt-lanes
+WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=0 "$scratch/moe_pressure" prompt-lanes

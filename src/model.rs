@@ -42,30 +42,30 @@ struct Target {
 }
 
 pub(crate) fn spec_k() -> Result<usize> {
-    let mode = std::env::var("DS4_DRAFTER").unwrap_or_else(|_| "none".into());
+    let mode = crate::env::var("WW_DRAFTER").unwrap_or_else(|_| "none".into());
     let default = match mode.as_str() {
         "none" => return Ok(0),
         "released" => 5,
         "code" => 7,
-        _ => bail!("DS4_DRAFTER must be none, released or code"),
+        _ => bail!("WW_DRAFTER must be none, released or code"),
     };
-    let width = match std::env::var("DS4_SPEC_K") {
-        Ok(v) => v.parse::<usize>().context("invalid DS4_SPEC_K")?,
+    let width = match crate::env::var("WW_SPEC_K") {
+        Ok(v) => v.parse::<usize>().context("invalid WW_SPEC_K")?,
         Err(std::env::VarError::NotPresent) => default,
         Err(e) => return Err(e.into()),
     };
     ensure!(
         (1..=draft::MAX_DRAFT_WIDTH).contains(&width),
-        "DS4_SPEC_K must be in 1..={}",
+        "WW_SPEC_K must be in 1..={}",
         draft::MAX_DRAFT_WIDTH
     );
     Ok(width)
 }
 
-/// Decode warm-up shape (`DS4_WARMUP_DECODE`): tokens the single boot
+/// Decode warm-up shape (`WW_WARMUP_DECODE`): tokens the single boot
 /// request decodes with the drafter, the forced lookup-shaped verification
-/// widths that follow (each capped at `DS4_LOOKUP_K`), the concurrent wave
-/// (6 sessions, of which 4 run longer, clamped to `DS4_MAX_SEQS`), its prompt
+/// widths that follow (each capped at `WW_LOOKUP_K`), the concurrent wave
+/// (6 sessions, of which 4 run longer, clamped to `WW_MAX_SEQS`), its prompt
 /// length (above the indexer's top-512 threshold of both compression ratios
 /// with margin), the tokens per wave session and the step cap of each loop.
 const WARMUP_SINGLE_TOKENS: usize = 16;
@@ -78,7 +78,7 @@ const WARMUP_CONCURRENT_PROMPT: usize = 2304;
 const WARMUP_WAVE_TOKENS: usize = 8;
 const WARMUP_MAX_STEPS: usize = 64;
 
-/// The concurrent warm-up wave under the resident limit (`DS4_MAX_SEQS`):
+/// The concurrent warm-up wave under the resident limit (`WW_MAX_SEQS`):
 /// `(sessions, long)`. The `sessions - long` short sessions finish after
 /// ~`WARMUP_WAVE_TOKENS` tokens, so the batch shrinks from `sessions` to
 /// `long` rows on its own. `None` when only one session fits.
@@ -100,21 +100,21 @@ fn warm_up_tokens(seed: u32, len: usize) -> Vec<u32> {
         .collect()
 }
 
-/// `DS4_POOL_TRIM=1`: trim the transient pools once a large prompt has finished.
+/// `WW_POOL_TRIM=1`: trim the transient pools once a large prompt has finished.
 fn pool_trim() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_POOL_TRIM").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_POOL_TRIM").as_deref() == Ok("1"))
 }
-/// `DS4_RANK_DROP=1`: free the prompt rank shards once no prompt is in progress.
+/// `WW_RANK_DROP=1`: free the prompt rank shards once no prompt is in progress.
 fn rank_drop() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RANK_DROP").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RANK_DROP").as_deref() == Ok("1"))
 }
 pub(crate) fn bounded_replay() -> Result<bool> {
-    match std::env::var("DS4_PREFILL_BOUNDED_REPLAY").as_deref() {
+    match crate::env::var("WW_PREFILL_BOUNDED_REPLAY").as_deref() {
         Ok("1") => Ok(true),
         Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
-        _ => bail!("DS4_PREFILL_BOUNDED_REPLAY must be 0 or 1"),
+        _ => bail!("WW_PREFILL_BOUNDED_REPLAY must be 0 or 1"),
     }
 }
 
@@ -152,7 +152,7 @@ fn checkpoints(prompt: usize, chunk: usize) -> Vec<usize> {
     points
 }
 
-/// `DS4_PREFIX_PENDING_PIN`: the checkpoints of a finished prompt to pin,
+/// `WW_PREFIX_PENDING_PIN`: the checkpoints of a finished prompt to pin,
 /// among those it passed (`passed` = `points[..next_point]`, ascending):
 /// `last_compute`, the last full-chunk checkpoint, which an agent's next,
 /// longer turn restores while its prompt ends in the same chunk (its own
@@ -204,7 +204,7 @@ fn cached<T>(result: Result<T>, operation: &str) -> Option<T> {
     }
 }
 
-/// Opt-in host wall-clock split of concurrent decode steps (`DS4_STEP_TIMING=1`).
+/// Opt-in host wall-clock split of concurrent decode steps (`WW_STEP_TIMING=1`).
 /// Prints averages over every 256 steps with at least two decoding requests.
 pub(crate) mod step_timing {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -224,7 +224,7 @@ pub(crate) mod step_timing {
         if let Some(on) = crate::runtime_flags::STEP_TIMING.flag() {
             return on;
         }
-        *ON.get_or_init(|| std::env::var("DS4_STEP_TIMING").as_deref() == Ok("1"))
+        *ON.get_or_init(|| crate::env::var("WW_STEP_TIMING").as_deref() == Ok("1"))
     }
     /// The runtime-flag generation of the open window: a window never mixes
     /// two generations (a change drops the partial window, like `reset`).
@@ -238,7 +238,7 @@ pub(crate) mod step_timing {
 
     /// `/metrics` `step_timing`: monotonic sums since serving started over
     /// the steps the `step-timing` log line averages (decode steps with two
-    /// or more sessions, while `DS4_STEP_TIMING` is on).
+    /// or more sessions, while `WW_STEP_TIMING` is on).
     #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
     pub(crate) struct Stats {
         pub steps: u64,
@@ -314,7 +314,7 @@ impl Scores {
 }
 // Consume independent target draws only through the first rejection. The next
 // anchor is always sampled by the target, including when every proposal agrees.
-/// `DS4_TREE_PROBE=1`: how often a depth-1 branch (the drafter's runner-up
+/// `WW_TREE_PROBE=1`: how often a depth-1 branch (the drafter's runner-up
 /// for the first position) would rescue a round whose first draft is rejected.
 fn tree_probe(accepted: usize, proposed: usize, next: u32, runner: u32) {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -364,7 +364,7 @@ enum ProposalSource {
 struct DraftStats {
     learned: Counts,
     lookup: Counts,
-    /// Learned rounds drafted at `DS4_SPEC_K_SOLO` (logged only with it set).
+    /// Learned rounds drafted at `WW_SPEC_K_SOLO` (logged only with it set).
     learned_solo: Counts,
 }
 
@@ -394,7 +394,7 @@ impl DraftStats {
         }
     }
     /// The per-request line; the `solo_*` fields appear only with
-    /// `DS4_SPEC_K_SOLO` on (`solo_width`), so the line is unchanged without it.
+    /// `WW_SPEC_K_SOLO` on (`solo_width`), so the line is unchanged without it.
     fn line(name: &str, count: &Counts, solo: Option<(usize, &Counts)>) -> String {
         let mut line = format!(
             "speculative source={name} rounds={} proposed={} accepted={}",
@@ -453,7 +453,7 @@ pub(crate) struct Session {
     next_point: usize,
     reused: usize,
     started: std::time::Instant,
-    /// Admission number (`Model::arrivals`): `DS4_PROMPT_ORDER=arrival` runs
+    /// Admission number (`Model::arrivals`): `WW_PROMPT_ORDER=arrival` runs
     /// the prompt chunk of the smallest one first.
     arrival: u64,
     emitted: usize,
@@ -461,7 +461,7 @@ pub(crate) struct Session {
     /// Boot warm-up only: verify these tokens as a lookup proposal at the
     /// next decode step (consumed by `step_batch`; always empty otherwise).
     warm_proposal: Vec<u32>,
-    /// `DS4_CONFIDENCE_TRACE=1`: this session's trace id (0 when off) and
+    /// `WW_CONFIDENCE_TRACE=1`: this session's trace id (0 when off) and
     /// verified decode rounds so far.
     trace_id: u64,
     trace_rounds: u64,
@@ -582,7 +582,7 @@ struct Proposal {
     source: ProposalSource,
     tokens: Vec<u32>,
     learned_width: usize,
-    /// The step drafted at `DS4_SPEC_K_SOLO` (one verifying session).
+    /// The step drafted at `WW_SPEC_K_SOLO` (one verifying session).
     solo_width: bool,
 }
 
@@ -605,7 +605,7 @@ struct DecodePlan {
     source: ProposalSource,
     rows: usize,
     solo_width: bool,
-    /// `DS4_CONFIDENCE_TRACE=1` only: the step this round verifies in.
+    /// `WW_CONFIDENCE_TRACE=1` only: the step this round verifies in.
     trace: Option<round_trace::StepInfo>,
 }
 
@@ -628,7 +628,7 @@ pub struct Model {
     idle_tool_limit: usize,
     prefix: PrefixCache,
     spec_k: usize,
-    /// `DS4_SPEC_K_SOLO`: the learned width for steps with one verifying
+    /// `WW_SPEC_K_SOLO`: the learned width for steps with one verifying
     /// session (`None` = `spec_k` for every step). The step rule is built
     /// from `spec_k` each step, so the two cannot disagree.
     spec_k_solo: Option<usize>,
@@ -647,31 +647,31 @@ pub struct Model {
     warming: bool,
     /// A large prompt chunk ran since the transient pools were last trimmed.
     prompt_dirty: bool,
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: a prompt chunk ran since the last
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: a prompt chunk ran since the last
     /// release of the prompt-sized buffers.
     prompt_buffers_dirty: bool,
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: consecutive steps with no prompt in
-    /// flight (`DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`).
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: consecutive steps with no prompt in
+    /// flight (`WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS`).
     prompt_release_streak: usize,
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: steps left in which the scheduler issues
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: steps left in which the scheduler issues
     /// the released buffers' completed deferred frees.
     prompt_release_collect: usize,
-    /// Sessions admitted so far (alternates homes under `DS4_HOMES=2`).
+    /// Sessions admitted so far (alternates homes under `WW_HOMES=2`).
     homes_assigned: usize,
     /// Admissions so far: the next `Session::arrival`.
     arrivals: u64,
-    /// `DS4_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
+    /// `WW_PROMPT_ORDER`: which prefilling sessions run a chunk per step.
     prompt_order: prompt_order::Scheduler,
-    /// `DS4_PREFIX_PENDING_PIN`: pin a finished prompt's last checkpoint in
+    /// `WW_PREFIX_PENDING_PIN`: pin a finished prompt's last checkpoint in
     /// the RAM prefix tier until no prompt is left prefilling (or a later
     /// admission restores it).
     pending_pin: bool,
-    /// `DS4_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
+    /// `WW_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
     /// else 1 (today's path).
     prompt_lanes: usize,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
     force_lanes: Option<usize>,
-    /// `DS4_PREFIX_STORE_ASYNC=1`: pinned image slots and the stores whose
+    /// `WW_PREFIX_STORE_ASYNC=1`: pinned image slots and the stores whose
     /// copies are queued (waited for at the end of the chunk that follows).
     /// (Declared in this order: pending stores wait for their copies before
     /// the pinned slots are freed; `prefix` above lands its workers first.)
@@ -689,7 +689,7 @@ impl Model {
         let open_started = std::time::Instant::now();
         let tp2 = crate::moe::tp2_prefill_enabled()?;
         let preload =
-            crate::moe::encoder_preload_layers(std::env::var("DS4_TP2_PRELOAD_LAYERS"), tp2)?;
+            crate::moe::encoder_preload_layers(crate::env::var("WW_TP2_PRELOAD_LAYERS"), tp2)?;
         let max_chunk = if tp2 && crate::runtime::tp_dense() {
             16384
         } else {
@@ -708,39 +708,39 @@ impl Model {
                 && cfg["eos_token_id"] == 1,
             "unexpected model configuration"
         );
-        let idle_tool_limit = match std::env::var("DS4_IDLE_TOOL_PREFILL_MAX_TOKENS") {
+        let idle_tool_limit = match crate::env::var("WW_IDLE_TOOL_PREFILL_MAX_TOKENS") {
             Ok(value) => value
                 .parse::<usize>()
-                .context("invalid DS4_IDLE_TOOL_PREFILL_MAX_TOKENS")?,
+                .context("invalid WW_IDLE_TOOL_PREFILL_MAX_TOKENS")?,
             Err(std::env::VarError::NotPresent) => 0,
             Err(e) => return Err(e.into()),
         };
-        let batch_drafter = match std::env::var("DS4_BATCH_DRAFT").as_deref() {
+        let batch_drafter = match crate::env::var("WW_BATCH_DRAFT").as_deref() {
             Ok("0") => false,
             Ok("1") | Err(std::env::VarError::NotPresent) => true,
-            _ => bail!("DS4_BATCH_DRAFT must be 0 or 1"),
+            _ => bail!("WW_BATCH_DRAFT must be 0 or 1"),
         };
-        let adaptive_budget = match std::env::var("DS4_ADAPTIVE_DRAFT_BUDGET").as_deref() {
+        let adaptive_budget = match crate::env::var("WW_ADAPTIVE_DRAFT_BUDGET").as_deref() {
             Ok("0") | Err(std::env::VarError::NotPresent) => false,
             Ok("1") => true,
-            _ => bail!("DS4_ADAPTIVE_DRAFT_BUDGET must be 0 or 1"),
+            _ => bail!("WW_ADAPTIVE_DRAFT_BUDGET must be 0 or 1"),
         };
         ensure!(
             !adaptive_budget || batch_drafter,
-            "DS4_ADAPTIVE_DRAFT_BUDGET requires DS4_BATCH_DRAFT=1"
+            "WW_ADAPTIVE_DRAFT_BUDGET requires WW_BATCH_DRAFT=1"
         );
         let spec_k = spec_k()?;
         let spec_width = spec_width::SpecWidth::configured(spec_k)?;
         spec_width::publish(&spec_width);
-        if let Some(line) = spec_width.boot_line(std::env::var("DS4_SPEC_K_SOLO").ok().as_deref()) {
+        if let Some(line) = spec_width.boot_line(crate::env::var("WW_SPEC_K_SOLO").ok().as_deref()) {
             eprintln!("{line}");
         }
-        // `DS4_CONFIDENCE_POLICY[_SOLO]`: parsed once here (a bad value fails
+        // `WW_CONFIDENCE_POLICY[_SOLO]`: parsed once here (a bad value fails
         // the boot); unset prints nothing and the threshold gate is unchanged.
         if let Some(policy) = draft::confidence::policy::configured()? {
             eprintln!("{}", policy.boot_line());
         }
-        // `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED`: parsed once here (a
+        // `WW_PROMPT_ORDER` / `WW_HEAD_PARALLEL_MIXED`: parsed once here (a
         // bad value fails the boot); unset prints and reports nothing.
         let order = prompt_order::configured()?;
         if order.reported || order.pending_pin {
@@ -753,7 +753,7 @@ impl Model {
                 if order.pending_pin { "on" } else { "off" }
             );
         }
-        // `DS4_PROMPT_LANES`: parsed once here (a bad value fails the boot);
+        // `WW_PROMPT_LANES`: parsed once here (a bad value fails the boot);
         // `2` with an unaudited setting refuses to boot.
         let lanes = prompt_lanes::configured()?;
         if lanes.lanes == 2 {
@@ -783,15 +783,15 @@ impl Model {
             rt: Runtime::open(pack, devices)?,
             engram: Arc::new(Engram::new(tok)?),
             bounded_replay: bounded_replay()?,
-            prune_prefill_decoder: match std::env::var("DS4_PREFILL_DECODER_PRUNE").as_deref() {
+            prune_prefill_decoder: match crate::env::var("WW_PREFILL_DECODER_PRUNE").as_deref() {
                 Err(std::env::VarError::NotPresent) | Ok("0") => false,
                 Ok("1") => true,
-                _ => anyhow::bail!("DS4_PREFILL_DECODER_PRUNE must be 0 or 1"),
+                _ => anyhow::bail!("WW_PREFILL_DECODER_PRUNE must be 0 or 1"),
             },
-            overlap_prefill_engram: match std::env::var("DS4_OVERLAP_PREFILL_ENGRAM").as_deref() {
+            overlap_prefill_engram: match crate::env::var("WW_OVERLAP_PREFILL_ENGRAM").as_deref() {
                 Ok("1") => true,
                 Ok("0") | Err(std::env::VarError::NotPresent) => false,
-                _ => bail!("DS4_OVERLAP_PREFILL_ENGRAM must be 0 or 1"),
+                _ => bail!("WW_OVERLAP_PREFILL_ENGRAM must be 0 or 1"),
             },
             max_ctx,
             chunk,
@@ -806,7 +806,7 @@ impl Model {
         // Pin the token embedding table before serving so the first prompt
         // does not pay for it.
         residual::warm_embed_table(&model.rt)?;
-        // `DS4_PROMPT_LANES=2`: the second lane's streams and objects. Any
+        // `WW_PROMPT_LANES=2`: the second lane's streams and objects. Any
         // failure serves with one lane (logged, never a boot failure).
         let mut model = model;
         if lanes.lanes == 2 {
@@ -842,10 +842,10 @@ impl Model {
     pub fn max_context(&self) -> usize {
         self.max_ctx
     }
-    /// `DS4_WARMUP=1`: before serving, run one synthetic prompt (two full
+    /// `WW_WARMUP=1`: before serving, run one synthetic prompt (two full
     /// chunks and a tail) so the first request after a boot does not pay the
     /// first-use cost of the prompt kernels (~1 s at 60k). With
-    /// `DS4_WARMUP_DECODE=1` (the default under `DS4_WARMUP`) the same request
+    /// `WW_WARMUP_DECODE=1` (the default under `WW_WARMUP`) the same request
     /// keeps the drafter on and decodes ~16 tokens, then forces three wide
     /// lookup-shaped verifications, and one wave of 6 concurrent sessions
     /// (clamped to `max_seqs`) decodes until two of them finish and the batch
@@ -854,13 +854,13 @@ impl Model {
     /// serving. Decode warm-up failures are logged and non-fatal unless the
     /// CUDA context is left unusable. See docs/decode-warmup-2026-12-05.md.
     pub fn warm_up(&mut self, max_seqs: usize) -> Result<()> {
-        if std::env::var("DS4_WARMUP").as_deref() != Ok("1") {
+        if crate::env::var("WW_WARMUP").as_deref() != Ok("1") {
             return Ok(());
         }
-        let decode = match std::env::var("DS4_WARMUP_DECODE").as_deref() {
+        let decode = match crate::env::var("WW_WARMUP_DECODE").as_deref() {
             Ok("1") | Err(std::env::VarError::NotPresent) => true,
             Ok("0") => false,
-            _ => bail!("DS4_WARMUP_DECODE must be 0 or 1"),
+            _ => bail!("WW_WARMUP_DECODE must be 0 or 1"),
         };
         let started = std::time::Instant::now();
         let len = (2 * self.chunk + 200).min(self.max_ctx - 8);
@@ -877,13 +877,13 @@ impl Model {
                 if single_ok {
                     let assigned = self.homes_assigned;
                     let multi = self.warm_up_concurrent_decode(max_seqs);
-                    // Under `DS4_HOMES=2` keep the first real request on the
+                    // Under `WW_HOMES=2` keep the first real request on the
                     // same home as with the prompt-only warm-up.
                     self.homes_assigned = assigned;
                     match multi {
                         Ok(Some(summary)) => eprintln!("warm-up decode: {summary}"),
                         Ok(None) => eprintln!(
-                            "warm-up decode: no concurrent wave (DS4_MAX_SEQS={max_seqs})"
+                            "warm-up decode: no concurrent wave (WW_MAX_SEQS={max_seqs})"
                         ),
                         Err(error) => eprintln!(
                             "warm-up concurrent decode failed (continuing without it): {error:#}"
@@ -901,7 +901,7 @@ impl Model {
                     })
                     .context(
                         "the CUDA context is unusable after the decode warm-up \
-                         (set DS4_WARMUP_DECODE=0 to boot with the prompt-only warm-up)",
+                         (set WW_WARMUP_DECODE=0 to boot with the prompt-only warm-up)",
                     )
             }
             other => other.map(|_| ()),
@@ -913,7 +913,7 @@ impl Model {
         step_timing::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
-        let freed = if std::env::var("DS4_WARMUP_TRIM").as_deref() != Ok("0") {
+        let freed = if crate::env::var("WW_WARMUP_TRIM").as_deref() != Ok("0") {
             self.rt.trim_pools()
         } else {
             0
@@ -935,7 +935,7 @@ impl Model {
         Ok(())
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: one release pass (no-op when the flag
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: one release pass (no-op when the flag
     /// is off or refused). A failed pass is logged and counted; buffers whose
     /// free was not submitted stay owned and are reused or regrown as before.
     fn release_prompt_buffers(&mut self) {
@@ -998,7 +998,7 @@ impl Model {
             steps += 1;
         }
         // Lookup-sized verifications (adaptive lookup widths 16, 64 and the
-        // `DS4_LOOKUP_K` maximum): the first coding request verifies such
+        // `WW_LOOKUP_K` maximum): the first coding request verifies such
         // spans, which random warm-up text never proposes by itself. Widths
         // are clamped to the configured lookup; none without prompt lookup.
         let mut widths: Vec<usize> = WARMUP_LOOKUP_WIDTHS
@@ -1381,7 +1381,7 @@ impl Model {
                 .map(|_| Err(anyhow::anyhow!(message.clone())))
                 .collect();
         }
-        // `DS4_PREFIX_STORE_ASYNC=1`: no store copy crosses a step boundary
+        // `WW_PREFIX_STORE_ASYNC=1`: no store copy crosses a step boundary
         // (normally none is pending here: the chunk after the store point
         // waited for it), and finished images are published.
         if crate::prompt_rebalance::store_async() {
@@ -1395,7 +1395,7 @@ impl Model {
             .filter(|s| !s.is_suspended() && !s.finished && !s.is_prefill())
             .count();
         let single_client = verifying == 1;
-        // `DS4_SPEC_K_SOLO`: the learned width for this step's session count.
+        // `WW_SPEC_K_SOLO`: the learned width for this step's session count.
         let rule = spec_width::SpecWidth {
             multi: self.spec_k,
             solo: self.spec_k_solo,
@@ -1419,7 +1419,7 @@ impl Model {
                 eprintln!("rank shards dropped: {:.1} GiB", freed as f64 / (1u64 << 30) as f64);
             }
         }
-        // `DS4_POOL_TRIM=1`: once no prompt is in progress after a large one,
+        // `WW_POOL_TRIM=1`: once no prompt is in progress after a large one,
         // free the transient pools' idle prompt-sized buffers so decode can
         // pool its own (a full pool made every decode transient cudaMalloc +
         // cudaFree, ~13 % of host time at 400k contexts).
@@ -1435,7 +1435,7 @@ impl Model {
                 eprintln!("transient pools trimmed: {:.1} GiB", freed as f64 / (1u64 << 30) as f64);
             }
         }
-        // `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): once no prompt is in
+        // `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): once no prompt is in
         // progress, free the grow-only buffers its chunks sized (TP staging,
         // dense prompt scratch, rank I/O, MoE kernel/cold scratch, peer link)
         // so the expert cache can grow into that memory during decode.
@@ -1458,7 +1458,7 @@ impl Model {
                 self.release_prompt_buffers();
             }
         }
-        // `DS4_PROMPT_ORDER=arrival[:N]`: the one prefilling session that runs
+        // `WW_PROMPT_ORDER=arrival[:N]`: the one prefilling session that runs
         // a chunk this step (`None` = round robin: all of them, unchanged).
         // The boot warm-up keeps round robin: its concurrent wave relies on
         // one joint prompt step.
@@ -1482,7 +1482,7 @@ impl Model {
         let first_token_watch: Option<Vec<bool>> =
             ((prompt_order::stats::enabled() || self.pending_pin) && !self.warming)
                 .then(|| sessions.iter().map(|s| s.is_prefill()).collect());
-        // `DS4_PROMPT_LANES=2`: this step's prompt chunks run here, paired
+        // `WW_PROMPT_LANES=2`: this step's prompt chunks run here, paired
         // where they can be (`prompt_lanes`); the loop below skips them.
         let mut lanes_ran = vec![false; sessions.len()];
         if self.lanes_now() == 2 && !self.warming {
@@ -1603,7 +1603,7 @@ impl Model {
                 )
             })
             .flatten();
-        // `DS4_DECODE_ARENA=1|2`: drafting and the target passes below take
+        // `WW_DECODE_ARENA=1|2`: drafting and the target passes below take
         // their transients from the decode arena (prompt chunks above did
         // not). v2 sits out steps whose sessions span two homes.
         self.rt.set_decode_arena_two_homes(two_homes);
@@ -1703,7 +1703,7 @@ impl Model {
         results.into_iter().map(Option::unwrap).collect()
     }
 
-    /// `DS4_PREFIX_PENDING_PIN`: the session's prompt ended in this step; pin
+    /// `WW_PREFIX_PENDING_PIN`: the session's prompt ended in this step; pin
     /// its last full-chunk checkpoint and its final checkpoint (stored or
     /// restored) in the RAM prefix tier (`pin_targets`).
     fn pin_finished_prompt(&mut self, session: &Session) {
@@ -1722,7 +1722,7 @@ impl Model {
         }
     }
 
-    /// `DS4_PROMPT_LANES=2`: the step's prompt chunks (`run`, in issue order):
+    /// `WW_PROMPT_LANES=2`: the step's prompt chunks (`run`, in issue order):
     /// prepare each (prefix stores as `prefill_step` does them), pair the
     /// pairable ones (`prompt_lanes::group`), run pairs as two lanes and the
     /// rest alone. Sets `results` and `ran` for every slot of `run`. Returns
@@ -1795,7 +1795,7 @@ impl Model {
 
     fn store_prefill(&mut self, session: &Session, ram_only: bool) -> Result<()> {
         self.rt.set_home(session.home);
-        // `DS4_PREFIX_STORE_ASYNC=1`: copy-stream store, published when the
+        // `WW_PREFIX_STORE_ASYNC=1`: copy-stream store, published when the
         // bytes landed; anything it cannot take runs the synchronous store.
         if crate::prompt_rebalance::store_async() && self.prompt_lanes < 2 && crate::runtime::lanes::current() < 0 {
             match self.store_prefill_async(session, ram_only) {
@@ -1840,7 +1840,7 @@ impl Model {
         Ok(())
     }
 
-    /// `DS4_PREFIX_STORE_ASYNC=1`: queue the store's copies (`Ok(true)`), or
+    /// `WW_PREFIX_STORE_ASYNC=1`: queue the store's copies (`Ok(true)`), or
     /// `Ok(false)` for the synchronous store (nothing to encode, or a part
     /// that can only be read synchronously). The DSpark sidecar is
     /// snapshotted now, as the synchronous store does, and written when the
@@ -1872,7 +1872,7 @@ impl Model {
         Ok(true)
     }
 
-    /// `DS4_PREFIX_STORE_ASYNC=1`: wait (host) for the queued store copies
+    /// `WW_PREFIX_STORE_ASYNC=1`: wait (host) for the queued store copies
     /// and hand their images to the workers; the tier publishes them when
     /// ready (non-blocking here, blocking before any lookup). Called after
     /// the forward of the chunk that follows a store point, at the start of
@@ -1889,7 +1889,7 @@ impl Model {
 
     /// `prefill_step` up to its forward: the prefix store due at this chunk's
     /// start, then the chunk's shape and replay decisions. Shared with the
-    /// two-lane path (`DS4_PROMPT_LANES=2`), which prepares both chunks of a
+    /// two-lane path (`WW_PROMPT_LANES=2`), which prepares both chunks of a
     /// pair before issuing either.
     fn prefill_prepare(&mut self, session: &mut Session, interruptible: bool) -> Result<ChunkPlan> {
         self.rt.set_home(session.home);
@@ -1909,7 +1909,7 @@ impl Model {
         let point = session.points.get(session.next_point).copied();
         let mut n = prefill_rows(pos, prompt.len(), self.chunk, point);
         let replay = self.bounded_replay && self.chunk > 128;
-        // Two chunks per step (`DS4_PIPELINE_PREFILL`) when the pair is a plain
+        // Two chunks per step (`WW_PIPELINE_PREFILL`) when the pair is a plain
         // bounded-replay pair: not the final rows the drafter observes and not
         // an interruptible agent turn.
         if batch::pipeline_prefill() && replay && !interruptible && n == self.chunk {
@@ -2126,7 +2126,7 @@ impl Model {
         let forward_started = std::time::Instant::now();
         let mut targets = self.forward_batch(&mut items);
         self.rt.verification = false;
-        // `DS4_HOP_FUSION`: a poller timeout anywhere in this step (the
+        // `WW_HOP_FUSION`: a poller timeout anywhere in this step (the
         // results above were read back, so every poller of the step has run)
         // fails the step through the error path; nothing of it is committed.
         if let Err(e) = crate::hop::check_step() {
@@ -2173,7 +2173,7 @@ impl Model {
         }
     }
 
-    /// `DS4_SPLIT_ARGMAX`: select every split session of the step in one
+    /// `WW_SPLIT_ARGMAX`: select every split session of the step in one
     /// batched call per head pass (`Runtime::select_split_batch`) before the
     /// per-session finish, instead of one selection round trip (event pair,
     /// candidate copy, merge, read-back) per session. Each selected session's
@@ -2372,7 +2372,7 @@ mod tests {
     #[test]
     #[ignore = "requires both inference GPUs, bounded replay and a private RAM prefix tier"]
     fn replay_prefix_matches_independent_physical_chunks() -> Result<()> {
-        let pack = std::path::PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let ids: Vec<u32> = (0..2311).map(|i| 1000 + (i * 37 % 7800) as u32).collect();
@@ -2423,9 +2423,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK, DS4_DRAFTER=code, independent prefix tiers and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK, WW_DRAFTER=code, independent prefix tiers and both inference GPUs"]
     fn deferred_decoder_rebuilds_every_target_and_draft_checkpoint() -> Result<()> {
-        let pack = std::path::PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let text: String = (0..1400)
@@ -2543,14 +2543,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn cuda_live_session_rotates_before_prefill_mid_prompt_and_during_sampled_decode() -> Result<()>
     {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask both inference GPUs"
         );
-        let pack = std::path::PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json"))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut plain = tok.clone();

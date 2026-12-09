@@ -194,7 +194,7 @@ struct Executor {
                 quantize_input<<<dim3((cols+255)/256,padded), 256, 0, ds_stream()>>>(input+local*cols,buf+work.x,buf+work.sx,cols,tokens,count);
             CUDA(cudaGetLastError());
             // The legacy stream as before, or the issuing prompt lane's stream
-            // (`DS4_PROMPT_LANES=2`): on the legacy stream every prompt GEMM of
+            // (`WW_PROMPT_LANES=2`): on the legacy stream every prompt GEMM of
             // a lane would be a device-wide barrier with the other lane.
             BLAS(cublasLtMatmul(lt,p.op,&alpha,buf+work.w,p.a,buf+work.x,p.b,&beta,result,p.c,result,p.c,
                                &p.algorithm,buf+work.blas,work.algorithm_bytes,ds_lane_or_legacy()));

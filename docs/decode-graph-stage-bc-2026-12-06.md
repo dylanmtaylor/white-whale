@@ -1,14 +1,14 @@
-# Decode graphs, stage B/C: the routing-free attention + dense segment per layer (`DS4_DECODE_GRAPH=2`, 2026-12-06)
+# Decode graphs, stage B/C: the routing-free attention + dense segment per layer (`WW_DECODE_GRAPH=2`, 2026-12-06)
 
 Lever F9 of [the E0 re-ranking](../benchmarks/reports/e0-r68c-c1-20261205.md) (§C), aimed at the single-client gap:
 at C1 404k native takes **26.7 ms per step** against vLLM's **18.6 ms** with full decode graphs (§B), about
 0.2 ms per layer of launch and host latency across 40 layers. Predecessor: the stage A prototype and design
-[`decode-step-graphs-2026-12-05.md`](decode-step-graphs-2026-12-05.md) (`DS4_DECODE_GRAPH=1`, branch
+[`decode-step-graphs-2026-12-05.md`](decode-step-graphs-2026-12-05.md) (`WW_DECODE_GRAPH=1`, branch
 `experiment/decode-step-graphs`, `3c82c64`).
 
 **Status.** Branch `experiment/decode-graph-stage-bc` (from `main` `15e797b`, `main` `de0b787` merged in `8e37136`).
 The prototype is ported onto main (commit "Port the decode-step graph prototype"), and stage B/C is implemented behind
-`DS4_DECODE_GRAPH=2`. `DS4_DECODE_GRAPH` unset or `0` keeps the production path unchanged. `=1` is the prototype,
+`WW_DECODE_GRAPH=2`. `WW_DECODE_GRAPH` unset or `0` keeps the production path unchanged. `=1` is the prototype,
 with the same segment and state machine as `3c82c64`.
 
 **Measured on the GPUs 2026-12-06 (01:51–02:57 PST): correct, not promoted, merged default-off**
@@ -16,7 +16,7 @@ with the same segment and state machine as `3c82c64`.
 
 - **The driver accepts the multi-device captures** (head 19 nodes, tail 37 nodes on both GPUs). Identity holds in
   every boot (prime, C6 and C1 404k coding, 25k C6), with `VERIFY=1` (45,440 route read-backs, 0 mismatches), with
-  maximum padding (`DS4_DECODE_GRAPH_BUCKETS=31,36`), with the injected capture failure (`capture_failed` = 1, then
+  maximum padding (`WW_DECODE_GRAPH_BUCKETS=31,36`), with the injected capture failure (`capture_failed` = 1, then
   normal replays) and with arena poison (391,740 checks, clean). No fault, no hang, Xid 17 → 17.
 - **The §7 gating measurement says the low end applies:** at C1 404k both GPUs are idle only 1.14 ms per step inside
   the segments `=2` captures (C6: 0.76 ms); the host waits 9.2 ms per C1 step in `res_wait`.
@@ -60,13 +60,13 @@ Summary:
 
 **Configuration**: `benchmarks/harness/production.env`. The flags that shape this path:
 
-- residual and attention grouping: `DS4_FUSE_RESIDUAL=1`, `DS4_GROUP_ATTN/ROT/WIN=1`, `DS4_FAST_ATTN=1`;
-- index and compressor: `DS4_GPU_INDEX=1`, `DS4_DECODE_INDEX_MMA=1` (score mode 2), `DS4_BATCH_TOPK=1`,
-  `DS4_DECODE_DEVICE_PAIRS=1`, `DS4_GPU_COMPRESS=1`;
-- tensor-parallel projections: `DS4_TP_DENSE=1` (the decode TP projection never uses the BF16 wire, which is for
+- residual and attention grouping: `WW_FUSE_RESIDUAL=1`, `WW_GROUP_ATTN/ROT/WIN=1`, `WW_FAST_ATTN=1`;
+- index and compressor: `WW_GPU_INDEX=1`, `WW_DECODE_INDEX_MMA=1` (score mode 2), `WW_BATCH_TOPK=1`,
+  `WW_DECODE_DEVICE_PAIRS=1`, `WW_GPU_COMPRESS=1`;
+- tensor-parallel projections: `WW_TP_DENSE=1` (the decode TP projection never uses the BF16 wire, which is for
   prompts > 128 rows only);
-- `DS4_FUSED_GEMV` unset, so an MXFP8 projection is three launches: `prepare`, `mx_project`, `mx_sum`;
-- MoE and arena: `DS4_GPU_DISPATCH=1`, `DS4_GPU_SLOT_TABLE=1`, `DS4_DECODE_ARENA=2`.
+- `WW_FUSED_GEMV` unset, so an MXFP8 projection is three launches: `prepare`, `mx_project`, `mx_sum`;
+- MoE and arena: `WW_GPU_DISPATCH=1`, `WW_GPU_SLOT_TABLE=1`, `WW_DECODE_ARENA=2`.
 
 Line numbers refer to this branch. Ops are API calls on the engine thread: launches, async copies, event
 records/waits. Counts are approximate; the C1 step was never profiled (the E0 report says so).
@@ -104,7 +104,7 @@ the same function (`attend` → `forward_dev`, `src/batch.rs:73`).
 | L9 | Grouped query rotation + window packing (`ds4_attn_transform` ×2) | `src/attention.rs:2473, 2490` | 2 | F (freqs) | **head graph** |
 | L10 | Per session `apply_span` (`src/attention.rs:3532`): `device_freqs` (uploads when the position changes, i.e. once per step per device and base), `x`/`qr` slices (pool + D2D) on compressor/index layers, window checks, ring `on()`, sink pointer, `FastTok` collection (host) | `src/attention.rs:3568–3960` | 0–3 per session | V (pos, width, window slot, picks/cache pointers) → data | eager body; slices become **views** of the fixed `x`/`qr` (no copy) |
 | L11 | Compressor (layers 2/8/14 ratio 2, layer 20 ratio 1): `compressor.wkv` + `wgate` (3+3), `pool_pairs_split` (1; the pair count depends on position parity and rows), `append_resident`: normalize, `indexer.wk` (3), normalize, **per-call rotary upload**, 2 transforms, `prepare_tail` (may regrow the session's compressed cache), pack | `src/attention.rs:3692` → `1494`, `1606`, `1681` | ~16 per session | **V**: row count `n = (carry + rows) / 2` follows parity; append growth is a `cudaMalloc` + copy | eager body |
-| L12 | Index selection (layers 2/8/14/20 and 24/28/32/36), `select` (`src/attention.rs:1794`) → `device_select` (`:2057`). Steps: picks `writable` (grows with `n × 512`); `indexer.wq_b` (3) and `weights_proj` (3); query rotation (1); workspace `rt.buffer`; tiles of `2,097,152 / width` rows; per tile `ds4_attn_index_select` (`native/attention.cu:877`): `index_ids` (grid `width/256 × rows`, `pos` by value), `score_mma_keys` (grid `width/slots × rows`), `rank_positions`. The selection then depends on the tile shape: one CUB `DeviceTopK` per row when `wide_index_sort` (`width ≥ 8192` and `rows ≤ 2` or `width ≥ rows × 8192`: layer 20 at 404k, ratio-2 sources at low row counts); tiled `select_tile` ×2 with `DS4_BATCH_TOPK` (filtered layers 24–36, width 16,384); otherwise a segmented radix sort. Then `chronological_ids`; layer 20 adds `rank_blocks` and a second selection over `width/8` blocks with keep 2048 | as listed; `native/attention_index.cuh:62` (`wide_index_sort`), `:68` (`use_tiled_selection`), `:299` (`DeviceTopK`) | ~12–40 per session | **V**: width (= visible compressed rows, +rows/ratio per step) sets every grid, the tile split, the sort strategy, CUB's `num_items` and temp bytes; `pos` by value | eager body |
+| L12 | Index selection (layers 2/8/14/20 and 24/28/32/36), `select` (`src/attention.rs:1794`) → `device_select` (`:2057`). Steps: picks `writable` (grows with `n × 512`); `indexer.wq_b` (3) and `weights_proj` (3); query rotation (1); workspace `rt.buffer`; tiles of `2,097,152 / width` rows; per tile `ds4_attn_index_select` (`native/attention.cu:877`): `index_ids` (grid `width/256 × rows`, `pos` by value), `score_mma_keys` (grid `width/slots × rows`), `rank_positions`. The selection then depends on the tile shape: one CUB `DeviceTopK` per row when `wide_index_sort` (`width ≥ 8192` and `rows ≤ 2` or `width ≥ rows × 8192`: layer 20 at 404k, ratio-2 sources at low row counts); tiled `select_tile` ×2 with `WW_BATCH_TOPK` (filtered layers 24–36, width 16,384); otherwise a segmented radix sort. Then `chronological_ids`; layer 20 adds `rank_blocks` and a second selection over `width/8` blocks with keep 2048 | as listed; `native/attention_index.cuh:62` (`wide_index_sort`), `:68` (`use_tiled_selection`), `:299` (`DeviceTopK`) | ~12–40 per session | **V**: width (= visible compressed rows, +rows/ratio per step) sets every grid, the tile split, the sort strategy, CUB's `num_items` and temp bytes; `pos` by value | eager body |
 | L13 | Grouped attention: descriptors uploaded (`rt.to_device`), workspace `scratch()` (grow-only), `ds4_attn_sparse_fast_group` (4 kernels; grid `cols × total`, `cols` = max over sessions of `span + width` rounded to 64) | `src/attention.rs:2562–2575` | 1 + 4 | F (workspace fingerprinted) + V (descriptors → table; `cols` → key) | descriptors in the **per-layer table upload**; kernels in the **tail graph** |
 | L14 | `finish_span` per session: window epoch/`next_pos`, ring sizing (no launch once sized), (ring slot, packed row) pairs; pairs upload + `window_rows` | `src/attention.rs:3444`, `:2581–2601` | 1 + 1 | V (ring slots by position, ring wrap) → table | bookkeeping in the body; pairs in the **table**, kernel in the **tail graph** |
 | L15 | Grouped output rotation + FP8 QDQ | `src/attention.rs:2620` | 1 | F (freqs) | **tail graph** |
@@ -162,7 +162,7 @@ path computes. Identity has to be proved on the GPU (§9).
 
 **Eligibility** (step level; `Ineligible` × 40 otherwise): stage A's rules plus `attention::graph_eligible`:
 
-- grouped attention, rotations and window writes, fast attention, GPU index, no `DS4_DECODE_TP`;
+- grouped attention, rotations and window writes, fast attention, GPU index, no `WW_DECODE_TP`;
 - every session at position ≥ 64 and without a replay window.
 
 These are exactly the conditions under which `forward_group` takes the grouped `rotations` + `collect` route for
@@ -259,7 +259,7 @@ layers are host-free between the two graphs, apart from the table upload.
 - **The arena-v2 per-site proof still holds.** No graph reads or writes an arena slice: the graphs touch only
   fixed regions, session-owned rings/caches/picks, weights, cached vectors and TP staging. Replays run on the
   owner's legacy stream, and the two-device fence (§5) orders peer legacy work like the eager TP projection did.
-  `DS4_DECODE_GRAPH` is therefore not on the v2 allow-list (unlisted flags do not refuse v2).
+  `WW_DECODE_GRAPH` is therefore not on the v2 allow-list (unlisted flags do not refuse v2).
 - **Fingerprints** (any change drops the graph and recaptures; `stale`):
   - the process-wide dense-scratch epoch;
   - the TP staging epoch (new: `parallel_dense::staging_epoch`, bumped on every staging regrowth);
@@ -290,7 +290,7 @@ layers are host-free between the two graphs, apart from the table upload.
 As in stage A, the tail's `ds_moe_router_start` records the read-back event as an **external event-record node**
 (`cudaEventRecordExternal`). After the replay, `forward_resident` waits on that event exactly as today
 (`router.scores`, `src/moe.rs:3849`), takes the graph's routes and shared output (`FfnEntry`), and starts the peer
-staging behind the replay on the legacy stream. `DS4_DECODE_GRAPH_VERIFY=1` compares the released read-back with a
+staging behind the replay on the legacy stream. `WW_DECODE_GRAPH_VERIFY=1` compares the released read-back with a
 synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched`).
 
 ## 3. Multi-device capture (new in `=2`)
@@ -313,7 +313,7 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
     disabled for the process (logged; `/metrics` `disabled: true`; every later segment runs eagerly as
     `capture_disabled`, and held graphs are destroyed), because eager work on such a stream would be captured or
     fail.
-  - `DS4_DECODE_GRAPH_INJECT_FAIL=1` (smoke test): the first head recording launches an empty kernel on the legacy
+  - `WW_DECODE_GRAPH_INJECT_FAIL=1` (smoke test): the first head recording launches an empty kernel on the legacy
     stream right after `wq_b`, once the peer has joined. With strict recording this invalidates a multi-device
     capture, so the failed-capture path, the eager rerun and the stream check run once (`capture_failed` = 1,
     `disabled` must stay false).
@@ -333,7 +333,7 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   runs eagerly (correct, no gain). The fallback design is to split each segment at its TP projection into
   per-device graphs and keep `ds_tp_project` eager: four graphs per layer, ~16 eager ops left.
 
-## 4. Implementation (`DS4_DECODE_GRAPH=2`)
+## 4. Implementation (`WW_DECODE_GRAPH=2`)
 
 | Piece | Where |
 |---|---|
@@ -345,11 +345,11 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
 | TP staging epoch | `src/parallel_dense.rs`, `Runtime::tp_staging_epoch` |
 | `Runtime::tensor_parallel` | `src/runtime.rs` |
 
-- **Strict recording** (`DS4_DECODE_GRAPH_STRICT`, default 1). Both private streams are *blocking*, so a launch that
+- **Strict recording** (`WW_DECODE_GRAPH_STRICT`, default 1). Both private streams are *blocking*, so a launch that
   bypasses `ds_stream()` on either device fails the recording instead of going missing from replays. This assumes
   no other host thread enqueues legacy-stream work on those devices during the microseconds of a recording (the
   same assumption as stage A; prompt threads are scoped and joined before decode). Use
-  `DS4_DECODE_GRAPH_STRICT=0` if that changes.
+  `WW_DECODE_GRAPH_STRICT=0` if that changes.
 - **Node-count check.** `=1` keeps stage A's single count. `=2` keeps one count per (segment kind, verification,
   bucket), **not per layer**: the first layer recorded for a (kind, verification, bucket) sets the reference and
   every other layer's recording must match it (`node_mismatch` disables that key). This assumes every backbone layer
@@ -387,9 +387,9 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   - `routes_verified` / `routes_mismatched`;
   - `graph_fallbacks` by reason.
 
-  `DS4_DECODE_GRAPH_TRACE=1` logs each recording with its segment and node count.
+  `WW_DECODE_GRAPH_TRACE=1` logs each recording with its segment and node count.
 - **Graph count.** 20 layers × ≤ 17 buckets × (1 head + 1–2 tails) per device ≈ 700–1,000 per device at most. In
-  practice a C1 session touches 3–6 buckets (~250–500 graphs in total). `DS4_DECODE_GRAPH_MAX` (default 2048) caps
+  practice a C1 session touches 3–6 buckets (~250–500 graphs in total). `WW_DECODE_GRAPH_MAX` (default 2048) caps
   them. Their driver memory is unmeasured (§9).
 - **Unchanged default.** Every new branch is gated on `mode() == 2`, a planned step, an active cursor or an active
   recording. The two native additions are no-ops unless a recording is open (`tp_peer_copy`) or `=2` launches a
@@ -423,7 +423,7 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   bucket, ~0.5 MiB per row.
 - **Executable graphs:** unmeasured. Sample free VRAM in the validation (harness `vram_sampler`) against the flag-off
   arm.
-- **No change** to `DS4_MOE_HEADROOM_MIB` or the cache size; the fills-per-token gate applies.
+- **No change** to `WW_MOE_HEADROOM_MIB` or the cache size; the fills-per-token gate applies.
 
 ## 7. Expected value (estimate, not a measurement)
 
@@ -446,7 +446,7 @@ synchronous copy on every replayed layer (`routes_verified` / `routes_mismatched
   launches the experts, then issues the next layer's attention while the small 7-row MoE runs. Saving 0.14–0.23 ms
   on each of 40 layers bounds it at 5.6–9 ms; ≈ 6 ms is the realistic ceiling because part of that host time
   overlaps GPU work already.
-- **Gating measurement (before any A/B).** One `nsys` capture of `=0` at C1 404k (production image, `DS4_NVTX=1`,
+- **Gating measurement (before any A/B).** One `nsys` capture of `=0` at C1 404k (production image, `WW_NVTX=1`,
   `nsys-light.yml`, the E0 runner) analysed with `benchmarks/harness/analysis/nsys_wait_split.py` and
   `nsys_range_api.py`. Per step, measure `res_wait` and the **both-GPUs-idle time inside the `attention` and
   expand ranges** (host issuing the layer's attention/dense launches while neither GPU runs). That idle is what
@@ -484,8 +484,8 @@ fresh prefix tier per arm, at most 2 rounds/waves per measurement. Run the hang 
 flag-on arm. Watch Xids (stop on any new Xid or fatal line, release-trace rules).
 
 1. **Identity first** (stop on any mismatch).
-   - `decode.sh dg2-id DS4_DECODE_GRAPH=2 DS4_DECODE_GRAPH_TRACE=1` at C1 and C6 (`CLIENTS="1 6" WAVES=2 VARY=7`),
-     against the same with `DS4_DECODE_GRAPH=0`. Compare the per-prompt `*_sha256`: C1 must match exactly, and C6
+   - `decode.sh dg2-id WW_DECODE_GRAPH=2 WW_DECODE_GRAPH_TRACE=1` at C1 and C6 (`CLIENTS="1 6" WAVES=2 VARY=7`),
+     against the same with `WW_DECODE_GRAPH=0`. Compare the per-prompt `*_sha256`: C1 must match exactly, and C6
      hash sets must match as well as the A1/A2 controls match.
    - Check `/metrics` `decode_graph`:
      - `replays_by_segment.head` and `.tail` ≫ captures;
@@ -494,25 +494,25 @@ flag-on arm. Watch Xids (stop on any new Xid or fatal line, release-trace rules)
      - `stale` near 0 after warm-up.
    - **`capture_failed` on every head/tail means multi-device graphs are rejected:** record the CUDA error from the
      log and switch to the split design (§3).
-   - Repeat C1 with `DS4_DECODE_GRAPH_BUCKETS=36` (maximum padding, row independence); hashes must equal the `=0`
+   - Repeat C1 with `WW_DECODE_GRAPH_BUCKETS=36` (maximum padding, row independence); hashes must equal the `=0`
      arm.
-   - Repeat C1/C6 once with `DS4_DECODE_GRAPH_VERIFY=1` (not timed): `routes_verified > 0`,
+   - Repeat C1/C6 once with `WW_DECODE_GRAPH_VERIFY=1` (not timed): `routes_verified > 0`,
      `routes_mismatched = 0`.
-   - Once, a short C1 smoke with `DS4_DECODE_GRAPH_INJECT_FAIL=1`: the log shows the injected launch and one
+   - Once, a short C1 smoke with `WW_DECODE_GRAPH_INJECT_FAIL=1`: the log shows the injected launch and one
      `decode graph capture failed … segment Head`; `/metrics` shows `capture_failed = 1`, `disabled: false`,
      `region_failed = 0`; hashes equal the `=0` arm; later heads replay normally.
 2. **A/B/A at C1 404k and C6 404k** (coding fixture, `tools/long_decode.py --histories … --clients 1|6 --output 768
-   --rounds 2`), `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, with A1 `=0` / B `=2` / A2 `=0`.
-   - **Primary metric: step ms.** C1 has no `DS4_STEP_TIMING` line (it counts ≥ 2 sessions), so use the wave decode
+   --rounds 2`), `WW_STEP_TIMING=1 WW_MOE_STATS=0`, with A1 `=0` / B `=2` / A2 `=0`.
+   - **Primary metric: step ms.** C1 has no `WW_STEP_TIMING` line (it counts ≥ 2 sessions), so use the wave decode
      span / `batch_steps` delta as in the E0 report.
    - Secondary: tok/s, hashes against A1, prime seconds (prefill is ineligible and must not move).
    - Run the §7 gating measurement (`=0` nsys at C1 404k) before this A/B; with `=2`, one more capture shows how
      much of that idle time went.
 3. **25k C6** (`decode.sh`, `CLIENTS=6 WAVES=2`), B against A: must hold within noise. Record the
    `rows_over_max` share.
-4. **Poison run with arena v2** (`DS4_DECODE_ARENA_POISON=1 DS4_DECODE_GRAPH=2`, C1 + C6, one wave each): zero poison
+4. **Poison run with arena v2** (`WW_DECODE_ARENA_POISON=1 WW_DECODE_GRAPH=2`, C1 + C6, one wave each): zero poison
    findings, `arena_v2_fallbacks` and `survivors` unchanged against the control.
-5. **Needles** (`quality.sh dg2-quality DS4_DECODE_GRAPH=2`, 100k/400k).
+5. **Needles** (`quality.sh dg2-quality WW_DECODE_GRAPH=2`, 100k/400k).
 6. **VRAM**: free-VRAM minima of B against A (graph memory + 2 × 19.6 MiB), and fills per token ≤ 1.05× control.
 7. **Faults**: Xid before/after each arm, no `core.*`, no fatal line, watchdog silent.
 

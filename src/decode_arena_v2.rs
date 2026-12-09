@@ -1,4 +1,4 @@
-//! `DS4_DECODE_ARENA=2`: a per-device bump arena for decode-step transients
+//! `WW_DECODE_ARENA=2`: a per-device bump arena for decode-step transients
 //! that only the owner device's main (legacy) stream touches, reused with no
 //! event fence (design: `docs/decode-arena-v2-2026-12-05.md`).
 //!
@@ -22,8 +22,8 @@
 //! Which buffers may come from here is decided by the caller (`Runtime`):
 //! anything a side stream, the peer GPU or its copy engine reads after the
 //! issuing call returns, and anything kept across steps, takes the pooled
-//! path. Over the cap (`DS4_DECODE_ARENA_MIB`, default 256 per device) or
-//! above the slice limit (`DS4_DECODE_ARENA_MAX_SLICE_MIB`, default 64) a
+//! path. Over the cap (`WW_DECODE_ARENA_MIB`, default 256 per device) or
+//! above the slice limit (`WW_DECODE_ARENA_MAX_SLICE_MIB`, default 64) a
 //! request also takes the pooled path and is counted.
 use super::Allocation;
 use std::collections::BTreeMap;
@@ -38,7 +38,7 @@ pub(super) const ALIGN: usize = 256;
 /// overruns up to this many bytes instead of writing into the next slice.
 const TAIL_PAD: usize = 256;
 const DEFAULT_MIB: usize = 256;
-/// Default `DS4_DECODE_ARENA_MAX_SLICE_MIB`: above the 46–48 MiB indexer
+/// Default `WW_DECODE_ARENA_MAX_SLICE_MIB`: above the 46–48 MiB indexer
 /// workspace (48 per 404k step), below the 25k step logits (~150 MiB, one per
 /// step) and the warm-up's wide verifications.
 const DEFAULT_MAX_SLICE_MIB: usize = 64;
@@ -58,9 +58,9 @@ pub(super) struct Config {
     pub(super) max_slice: usize,
 }
 
-/// Parse `DS4_DECODE_ARENA`, `DS4_DECODE_ARENA_MIB` and
-/// `DS4_DECODE_ARENA_MAX_SLICE_MIB`: `Ok(Some)` only for
-/// `DS4_DECODE_ARENA=2`. `0`, `1` and unset are not this arena (`1` is v1,
+/// Parse `WW_DECODE_ARENA`, `WW_DECODE_ARENA_MIB` and
+/// `WW_DECODE_ARENA_MAX_SLICE_MIB`: `Ok(Some)` only for
+/// `WW_DECODE_ARENA=2`. `0`, `1` and unset are not this arena (`1` is v1,
 /// parsed by `decode_arena::config`); anything else is rejected there.
 pub(super) fn config(
     flag: Result<String, std::env::VarError>,
@@ -73,19 +73,19 @@ pub(super) fn config(
         return Ok(None);
     }
     let mib = match mib {
-        Ok(raw) => raw.parse::<usize>().context("DS4_DECODE_ARENA_MIB must be a positive integer")?,
+        Ok(raw) => raw.parse::<usize>().context("WW_DECODE_ARENA_MIB must be a positive integer")?,
         Err(NotPresent) => DEFAULT_MIB,
-        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_MIB"),
+        Err(e) => return Err(e).context("invalid WW_DECODE_ARENA_MIB"),
     };
-    anyhow::ensure!(mib > 0, "DS4_DECODE_ARENA_MIB must be a positive integer");
-    let limit = mib.checked_mul(1 << 20).context("DS4_DECODE_ARENA_MIB overflows bytes")?;
+    anyhow::ensure!(mib > 0, "WW_DECODE_ARENA_MIB must be a positive integer");
+    let limit = mib.checked_mul(1 << 20).context("WW_DECODE_ARENA_MIB overflows bytes")?;
     let max_slice = match max_slice_mib {
-        Ok(raw) => raw.parse::<usize>().context("DS4_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer")?,
+        Ok(raw) => raw.parse::<usize>().context("WW_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer")?,
         Err(NotPresent) => DEFAULT_MAX_SLICE_MIB,
-        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_MAX_SLICE_MIB"),
+        Err(e) => return Err(e).context("invalid WW_DECODE_ARENA_MAX_SLICE_MIB"),
     };
-    anyhow::ensure!(max_slice > 0, "DS4_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer");
-    let max_slice = max_slice.checked_mul(1 << 20).context("DS4_DECODE_ARENA_MAX_SLICE_MIB overflows bytes")?;
+    anyhow::ensure!(max_slice > 0, "WW_DECODE_ARENA_MAX_SLICE_MIB must be a positive integer");
+    let max_slice = max_slice.checked_mul(1 << 20).context("WW_DECODE_ARENA_MAX_SLICE_MIB overflows bytes")?;
     Ok(Some(Config { limit, max_slice }))
 }
 
@@ -98,13 +98,13 @@ pub(super) enum Audited {
     On,
     /// Unset, empty, `0` or `1`: both paths are audited.
     Either,
-    /// `DS4_HOP_FUSION`: unset, empty, or a comma list of the audited stages
+    /// `WW_HOP_FUSION`: unset, empty, or a comma list of the audited stages
     /// (`staging`, `tp`, `collect`).
     HopStages,
-    /// `DS4_UPLOAD_STREAM`: unset, empty, `0`, `attn` or `attn,route` (the
+    /// `WW_UPLOAD_STREAM`: unset, empty, `0`, `attn` or `attn,route` (the
     /// values `upload_stream::parse` accepts).
     UploadStream,
-    /// `DS4_SPLIT_ARGMAX`: unset, empty, `0`, `1` or `greedy`.
+    /// `WW_SPLIT_ARGMAX`: unset, empty, `0`, `1` or `greedy`.
     SplitArgmax,
 }
 
@@ -112,40 +112,40 @@ pub(super) enum Audited {
 /// its audited value (design note, "Eligibility"). Anything else, including
 /// values the engine itself would read as off, refuses v2 for the process.
 pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
-    ("DS4_ASYNC_TRANSIENTS", Audited::Off, "transients retire through their own CUDA pool"),
-    ("DS4_DECODE_TP", Audited::Off, "the peer reads owner attention buffers on its own stream"),
-    ("DS4_DECODE_PEER_MOVE", Audited::Off, "the layer handoff copy reads the source on the peer's stream after return"),
-    ("DS4_DECODE_PIPELINE", Audited::Off, "pipelined decode is not audited"),
-    ("DS4_MOE_CUDA_GRAPH", Audited::Off, "MoE replays on a non-blocking stream with pointer-keyed graphs"),
-    ("DS4_CPU_EXPERTS", Audited::Off, "host threads and side streams read the MoE input"),
-    ("DS4_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
-    ("DS4_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
-    ("DS4_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
+    ("WW_ASYNC_TRANSIENTS", Audited::Off, "transients retire through their own CUDA pool"),
+    ("WW_DECODE_TP", Audited::Off, "the peer reads owner attention buffers on its own stream"),
+    ("WW_DECODE_PEER_MOVE", Audited::Off, "the layer handoff copy reads the source on the peer's stream after return"),
+    ("WW_DECODE_PIPELINE", Audited::Off, "pipelined decode is not audited"),
+    ("WW_MOE_CUDA_GRAPH", Audited::Off, "MoE replays on a non-blocking stream with pointer-keyed graphs"),
+    ("WW_CPU_EXPERTS", Audited::Off, "host threads and side streams read the MoE input"),
+    ("WW_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
+    ("WW_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
+    ("WW_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
     // Audited 2026-12-05 (docs/nowait-arena-audit-2026-12-05.md): the no-wait
     // layer joins the peer like the waiting path and allocates nothing new.
-    ("DS4_RESIDENT_NOWAIT", Audited::Either, "only 0 and 1 are audited"),
-    ("DS4_SYNC_FREE", Audited::Off, "the sync-free MoE publishes its input to CPU expert threads"),
-    ("DS4_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
-    ("DS4_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
-    ("DS4_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
+    ("WW_RESIDENT_NOWAIT", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_SYNC_FREE", Audited::Off, "the sync-free MoE publishes its input to CPU expert threads"),
+    ("WW_EXPERT_PARALLEL_DRAFT", Audited::Off, "the drafter's peer expert path is not audited"),
+    ("WW_EXPERT_STAGED", Audited::On, "unstaged expert parallelism has the peer read owner buffers directly"),
+    ("WW_HOMES_THREADS", Audited::Off, "per-home issuing threads would take arena ownership from each other"),
     // docs/context-parallel-attention-2026-12-05.md (c): the peer reads owner
     // arena buffers (index queries, weights, descriptors) only between the
     // link's begin and end, and the owner's legacy stream waits on end before
     // the selection returns; the peer writes only link-owned buffers.
-    // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
-    ("DS4_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
+    // Pending a GPU confirmation with WW_DECODE_ARENA_POISON=1.
+    ("WW_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
     // docs/early-staging-2026-12-06.md: with `1` the peer's stage stream reads
     // the arena MoE input `x` (and the persistent routes); the peer's legacy
     // stream waits for the copies before it records `done`, and the owner's
     // legacy stream waits on `done` (`ds_moe_peer_end`, also in `PeerWork`'s
     // drop) before `x` can be dropped. The same join as the legacy copy.
-    ("DS4_EARLY_STAGING", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_EARLY_STAGING", Audited::Either, "only 0 and 1 are audited"),
     // docs/fetch-hiding-2026-12-06.md: the split resident layer allocates no
     // arena buffer; both expert passes, the views and the builds run on the
     // owner's (or the peer's) legacy stream like the single pass, and the
     // fetch stream reads only pinned cold copies and writes expert slots.
-    // Pending a GPU confirmation with DS4_DECODE_ARENA_POISON=1.
-    ("DS4_FETCH_SPLIT", Audited::Either, "only 0 and 1 are audited"),
+    // Pending a GPU confirmation with WW_DECODE_ARENA_POISON=1.
+    ("WW_FETCH_SPLIT", Audited::Either, "only 0 and 1 are audited"),
     // docs/c1-levers-2026-12-06.md (lever 2): with `1` a fused residual
     // boundary's projection and mix update run on a side stream of the same
     // device and read the arena slices `h_inv` and the projection output
@@ -155,7 +155,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // and in `HcJoinGuard` on every exit of `forward_layers`); they are
     // dropped only after that wait is enqueued, so every later use of their
     // bytes is ordered after the side stream's last use.
-    ("DS4_HC_SIDE_STREAM", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_HC_SIDE_STREAM", Audited::Either, "only 0 and 1 are audited"),
     // docs/r4-9-hop-fusion-2026-12-06.md, "Implementation notes", arena audit:
     // no arena slice is ever the target of a P2P store (remote stores go only
     // to the boot-allocated landing buffers). The pushes read arena slices:
@@ -176,10 +176,10 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // joined by `SideJoin` (also ordered by the collect chain: the push
     // publishes after its loads, the collect poller follows that publish); the
     // peer reads only its staging landing and writes only persistent buffers.
-    // Fallback layers keep `done`, which still joins the `DS4_EARLY_STAGING`
+    // Fallback layers keep `done`, which still joins the `WW_EARLY_STAGING`
     // stage stream.
-    // Direct producers (§10.13; `DS4_HOP_FUSION_STAGING=direct`,
-    // `DS4_HOP_FUSION_TP_INPUT=direct`, no entry of their own: they only
+    // Direct producers (§10.13; `WW_HOP_FUSION_STAGING=direct`,
+    // `WW_HOP_FUSION_TP_INPUT=direct`, no entry of their own: they only
     // remove readers): the FFN-input kernel (`expand_prepare` / `prepare`)
     // writes the arena `x` and the q norm writes the arena `qr` exactly as
     // before, on the owner's legacy stream, and additionally store the same
@@ -191,7 +191,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // safe). A layer whose `x` was not stored by its producer pushes `x` on
     // the side stream as above (joined by `SideJoin`); `wo_b`'s input keeps
     // its legacy-stream push.
-    ("DS4_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
+    ("WW_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
     // docs/upload-stream-2026-12-07.md: with `attn` the three grouped decode
     // attention uploads no longer allocate an arena slice at all: the copy
     // stream writes only the persistent ring (plain cudaMalloc at boot,
@@ -206,7 +206,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // of `forward` between the start and the wait (declared after the slice,
     // so it drops first); so every later legacy use of the slice's bytes
     // follows the copy stream's last read of them.
-    ("DS4_UPLOAD_STREAM", Audited::UploadStream, "only attn and attn,route are audited"),
+    ("WW_UPLOAD_STREAM", Audited::UploadStream, "only attn and attn,route are audited"),
     // docs/split-argmax-2026-12-07.md, arena audit: the owner's logits half
     // is an ordinary owner buffer, written by the owner's head projection
     // and read by the owner's `score_parts` (or the fallback `interleave`),
@@ -217,7 +217,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // candidate buffers are persistent `cudaMalloc`s, and the fallback's
     // peer-written landing is pooled (`pooled_buffer`). No arena slice is
     // touched by the peer or a copy stream after the issuing call returns.
-    ("DS4_SPLIT_ARGMAX", Audited::SplitArgmax, "only 0, 1 and greedy are audited"),
+    ("WW_SPLIT_ARGMAX", Audited::SplitArgmax, "only 0, 1 and greedy are audited"),
     // docs/index-select-batch-2026-12-07.md, arena audit: with `1` a grouped
     // decode layer keeps each session's index queries and weights (arena
     // slices from `project`) alive until the layer's flush, inside the same
@@ -227,9 +227,9 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // selection kernels, layer 20's block selection) is enqueued on the
     // owner's legacy stream before the slices drop; no side stream, copy
     // engine or peer touches them. The picks and blocks they write are
-    // session-owned `GpuBuffer`s outside the arena. `DS4_INDEX_SELECT_RADIX`
+    // session-owned `GpuBuffer`s outside the arena. `WW_INDEX_SELECT_RADIX`
     // only changes the kernels inside the same workspace.
-    ("DS4_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
     // docs/expert-epilogue-2026-12-07.md, arena audit: with `1` the expert
     // passes' fused projections read and write the same scratch (the per-
     // device `DeviceCache` scratch, outside the arena) as the standalone
@@ -239,12 +239,12 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // ring slot: the v1 bypass, never an arena slice) and `weighted` on the
     // owner's legacy stream instead of `scatter_peer` writing one into the
     // other there; the destination is retired after the finish is enqueued.
-    // `DS4_DRAFT_EXPERT_GROUP=1` only moves the drafter's descriptor write
+    // `WW_DRAFT_EXPERT_GROUP=1` only moves the drafter's descriptor write
     // into its rotation kernel (same scratch, same stream). No new arena
     // slice, side stream, copy engine or peer access.
-    ("DS4_EXPERT_EPILOGUE_FUSE", Audited::Either, "only 0 and 1 are audited"),
-    ("DS4_DRAFT_EXPERT_GROUP", Audited::Either, "only 0 and 1 are audited"),
-    ("DS4_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_EXPERT_EPILOGUE_FUSE", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_DRAFT_EXPERT_GROUP", Audited::Either, "only 0 and 1 are audited"),
+    ("WW_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -297,7 +297,7 @@ pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option
     }
 }
 
-/// `DS4_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):
+/// `WW_DECODE_ARENA_POISON=1` (diagnostic, the GPU-run lifetime check):
 /// every slice's tail past the request (rounding slack plus the pad) is
 /// canary-filled at hand-out; at drop the tail is copied to pinned host memory
 /// on the main stream and the request bytes are NaN-filled there; the next
@@ -306,7 +306,7 @@ pub(super) fn poison_requested(flag: Result<String, std::env::VarError>) -> anyh
     match flag.as_deref() {
         Ok("1") => Ok(true),
         Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
-        _ => anyhow::bail!("DS4_DECODE_ARENA_POISON must be 0 or 1"),
+        _ => anyhow::bail!("WW_DECODE_ARENA_POISON must be 0 or 1"),
     }
 }
 /// Canary byte of the slice tails.
@@ -916,14 +916,14 @@ pub(crate) struct Stats {
     arena_v2_grows: u64,
     arena_v2_fallbacks: u64,
     arena_v2_foreign_thread: u64,
-    /// Requests above `DS4_DECODE_ARENA_MAX_SLICE_MIB`, served pooled.
+    /// Requests above `WW_DECODE_ARENA_MAX_SLICE_MIB`, served pooled.
     arena_v2_oversize: u64,
     arena_v2_disabled_steps: u64,
     arena_v2_survivors: u64,
     arena_v2_released_chunks: u64,
     arena_v2_retired_chunks: u64,
     arena_v2_consolidations: u64,
-    /// `DS4_DECODE_ARENA_POISON=1`: returns whose canaries were checked, and
+    /// `WW_DECODE_ARENA_POISON=1`: returns whose canaries were checked, and
     /// returns past the per-step slot budget (not checked).
     arena_v2_poison_checked: u64,
     arena_v2_poison_unchecked: u64,
@@ -1046,9 +1046,9 @@ mod tests {
             move |k: &str| map.get(k).cloned()
         };
         assert_eq!(effective(c, env(&[])), (c, None), "all unset");
-        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        let production = [("WW_ASYNC_TRANSIENTS", "0"), ("WW_EXPERT_STAGED", "1"), ("WW_EXPERT_PARALLEL_DRAFT", "0")];
         assert_eq!(effective(c, env(&production)), (c, None));
-        assert_eq!(effective(None, env(&[("DS4_DECODE_TP", "1")])), (None, None));
+        assert_eq!(effective(None, env(&[("WW_DECODE_TP", "1")])), (None, None));
         for &(flag, want, _) in ALLOW_LIST {
             let bad: &[&str] = match want {
                 Audited::Off => &["1", "2", "yes"],
@@ -1063,18 +1063,18 @@ mod tests {
                 assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with(flag)), "{flag}={value}");
             }
         }
-        for flag in ["DS4_PREFETCH", "DS4_DECODE_PIPELINE", "DS4_HOMES_THREADS", "DS4_SYNC_FREE"] {
+        for flag in ["WW_PREFETCH", "WW_DECODE_PIPELINE", "WW_HOMES_THREADS", "WW_SYNC_FREE"] {
             assert!(effective(c, env(&[(flag, "1")])).0.is_none(), "{flag}");
         }
-        assert!(effective(c, env(&[("DS4_EXPERT_STAGED", "0")])).0.is_none());
+        assert!(effective(c, env(&[("WW_EXPERT_STAGED", "0")])).0.is_none());
         for good in ["", "staging", "tp", "staging,tp", " tp , staging ", "staging,tp,collect", "staging,collect"] {
-            assert_eq!(effective(c, env(&[("DS4_HOP_FUSION", good)])), (c, None), "{good:?}");
+            assert_eq!(effective(c, env(&[("WW_HOP_FUSION", good)])), (c, None), "{good:?}");
         }
         for good in ["", "0", "attn", "attn,route", "route,attn"] {
-            assert_eq!(effective(c, env(&[("DS4_UPLOAD_STREAM", good)])), (c, None), "{good:?}");
+            assert_eq!(effective(c, env(&[("WW_UPLOAD_STREAM", good)])), (c, None), "{good:?}");
         }
         for good in ["", "0", "1", "greedy"] {
-            assert_eq!(effective(c, env(&[("DS4_SPLIT_ARGMAX", good)])), (c, None), "split argmax {good:?}");
+            assert_eq!(effective(c, env(&[("WW_SPLIT_ARGMAX", good)])), (c, None), "split argmax {good:?}");
         }
     }
 
@@ -1086,18 +1086,18 @@ mod tests {
             let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             move |k: &str| map.get(k).cloned()
         };
-        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        let production = [("WW_ASYNC_TRANSIENTS", "0"), ("WW_EXPERT_STAGED", "1"), ("WW_EXPERT_PARALLEL_DRAFT", "0")];
         for value in ["0", "1"] {
             let mut flags = production.to_vec();
-            flags.push(("DS4_CP_INDEX", value));
-            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_CP_INDEX={value}");
+            flags.push(("WW_CP_INDEX", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "WW_CP_INDEX={value}");
             // The poison run that validates the audit keeps the arena on too.
-            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            flags.push(("WW_DECODE_ARENA_POISON", "1"));
             assert_eq!(effective(c, env(&flags)), (c, None));
         }
         for value in ["2", "yes", "true"] {
-            let (off, reason) = effective(c, env(&[("DS4_CP_INDEX", value)]));
-            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_CP_INDEX")), "{value}");
+            let (off, reason) = effective(c, env(&[("WW_CP_INDEX", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("WW_CP_INDEX")), "{value}");
         }
     }
 
@@ -1110,18 +1110,18 @@ mod tests {
             move |k: &str| map.get(k).cloned()
         };
         let production = [
-            ("DS4_ASYNC_TRANSIENTS", "0"),
-            ("DS4_EXPERT_STAGED", "1"),
-            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
-            ("DS4_DECODE_ARENA_POISON", "1"),
+            ("WW_ASYNC_TRANSIENTS", "0"),
+            ("WW_EXPERT_STAGED", "1"),
+            ("WW_EXPERT_PARALLEL_DRAFT", "0"),
+            ("WW_DECODE_ARENA_POISON", "1"),
         ];
         for value in ["1", "0", ""] {
             let mut flags = production.to_vec();
-            flags.push(("DS4_FETCH_SPLIT", value));
-            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_FETCH_SPLIT={value:?}");
+            flags.push(("WW_FETCH_SPLIT", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "WW_FETCH_SPLIT={value:?}");
         }
-        let (off, reason) = effective(c, env(&[("DS4_FETCH_SPLIT", "yes")]));
-        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_FETCH_SPLIT")));
+        let (off, reason) = effective(c, env(&[("WW_FETCH_SPLIT", "yes")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("WW_FETCH_SPLIT")));
     }
 
     #[test]
@@ -1132,19 +1132,19 @@ mod tests {
             let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             move |k: &str| map.get(k).cloned()
         };
-        let production = [("DS4_ASYNC_TRANSIENTS", "0"), ("DS4_EXPERT_STAGED", "1"), ("DS4_EXPERT_PARALLEL_DRAFT", "0")];
+        let production = [("WW_ASYNC_TRANSIENTS", "0"), ("WW_EXPERT_STAGED", "1"), ("WW_EXPERT_PARALLEL_DRAFT", "0")];
         for value in ["0", "1", ""] {
             let mut flags = production.to_vec();
-            flags.push(("DS4_HC_SIDE_STREAM", value));
-            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_HC_SIDE_STREAM={value:?}");
+            flags.push(("WW_HC_SIDE_STREAM", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "WW_HC_SIDE_STREAM={value:?}");
             // With early staging (the lever it is meant to ride with) and the poison run.
-            flags.push(("DS4_EARLY_STAGING", "1"));
-            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            flags.push(("WW_EARLY_STAGING", "1"));
+            flags.push(("WW_DECODE_ARENA_POISON", "1"));
             assert_eq!(effective(c, env(&flags)), (c, None));
         }
         for value in ["2", "yes", "true"] {
-            let (off, reason) = effective(c, env(&[("DS4_HC_SIDE_STREAM", value)]));
-            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_HC_SIDE_STREAM")), "{value}");
+            let (off, reason) = effective(c, env(&[("WW_HC_SIDE_STREAM", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("WW_HC_SIDE_STREAM")), "{value}");
         }
     }
 
@@ -1158,24 +1158,24 @@ mod tests {
         };
         // Production r71 plus each arm of the A/B, and the poison run.
         let production = [
-            ("DS4_ASYNC_TRANSIENTS", "0"),
-            ("DS4_EXPERT_STAGED", "1"),
-            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
-            ("DS4_HOP_FUSION", "staging,tp,collect"),
-            ("DS4_HC_SIDE_STREAM", "1"),
-            ("DS4_EARLY_STAGING", "1"),
-            ("DS4_FETCH_SPLIT", "1"),
+            ("WW_ASYNC_TRANSIENTS", "0"),
+            ("WW_EXPERT_STAGED", "1"),
+            ("WW_EXPERT_PARALLEL_DRAFT", "0"),
+            ("WW_HOP_FUSION", "staging,tp,collect"),
+            ("WW_HC_SIDE_STREAM", "1"),
+            ("WW_EARLY_STAGING", "1"),
+            ("WW_FETCH_SPLIT", "1"),
         ];
         for value in ["", "0", "attn", "attn,route"] {
             let mut flags = production.to_vec();
-            flags.push(("DS4_UPLOAD_STREAM", value));
-            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_UPLOAD_STREAM={value:?}");
-            flags.push(("DS4_DECODE_ARENA_POISON", "1"));
+            flags.push(("WW_UPLOAD_STREAM", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "WW_UPLOAD_STREAM={value:?}");
+            flags.push(("WW_DECODE_ARENA_POISON", "1"));
             assert_eq!(effective(c, env(&flags)), (c, None));
         }
         for value in ["1", "route", "attn,attn", "all"] {
-            let (off, reason) = effective(c, env(&[("DS4_UPLOAD_STREAM", value)]));
-            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("DS4_UPLOAD_STREAM")), "{value}");
+            let (off, reason) = effective(c, env(&[("WW_UPLOAD_STREAM", value)]));
+            assert!(off.is_none() && reason.as_deref().is_some_and(|r| r.starts_with("WW_UPLOAD_STREAM")), "{value}");
         }
     }
 
@@ -1189,22 +1189,22 @@ mod tests {
         };
         // F2's arm X: production flags plus NOWAIT (and the poison run's flag).
         let production = [
-            ("DS4_ASYNC_TRANSIENTS", "0"),
-            ("DS4_EXPERT_STAGED", "1"),
-            ("DS4_EXPERT_PARALLEL_DRAFT", "0"),
-            ("DS4_DECODE_ARENA_POISON", "1"),
+            ("WW_ASYNC_TRANSIENTS", "0"),
+            ("WW_EXPERT_STAGED", "1"),
+            ("WW_EXPERT_PARALLEL_DRAFT", "0"),
+            ("WW_DECODE_ARENA_POISON", "1"),
         ];
         for value in ["1", "0", ""] {
             let mut flags = production.to_vec();
-            flags.push(("DS4_RESIDENT_NOWAIT", value));
-            assert_eq!(effective(c, env(&flags)), (c, None), "DS4_RESIDENT_NOWAIT={value:?}");
+            flags.push(("WW_RESIDENT_NOWAIT", value));
+            assert_eq!(effective(c, env(&flags)), (c, None), "WW_RESIDENT_NOWAIT={value:?}");
         }
         // Values the engine would read as off are still outside the audit.
-        let (off, reason) = effective(c, env(&[("DS4_RESIDENT_NOWAIT", "yes")]));
-        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_RESIDENT_NOWAIT")));
+        let (off, reason) = effective(c, env(&[("WW_RESIDENT_NOWAIT", "yes")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("WW_RESIDENT_NOWAIT")));
         // The sync-free branch of the same function stays refused.
-        let (off, reason) = effective(c, env(&[("DS4_RESIDENT_NOWAIT", "1"), ("DS4_SYNC_FREE", "1")]));
-        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("DS4_SYNC_FREE")));
+        let (off, reason) = effective(c, env(&[("WW_RESIDENT_NOWAIT", "1"), ("WW_SYNC_FREE", "1")]));
+        assert!(off.is_none() && reason.is_some_and(|r| r.starts_with("WW_SYNC_FREE")));
     }
 
     #[test]

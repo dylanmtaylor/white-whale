@@ -24,37 +24,37 @@ KEY = "mock-key-not-a-secret"
 
 class PlanTests(unittest.TestCase):
     def test_controls_arms_gates_and_value_continuation(self):
-        p = wb.parse_plan(["C", "X1:DS4_A=1", "X2:DS4_UPLOAD_STREAM=attn,route,DS4_B=", "C",
-                           "GATE:G1:DS4_A=0", "C"])
+        p = wb.parse_plan(["C", "X1:WW_A=1", "X2:WW_UPLOAD_STREAM=attn,route,WW_B=", "C",
+                           "GATE:G1:WW_A=0", "C"])
         names = [a["name"] for a in p["arms"]]
         self.assertEqual(names, ["C1", "X1", "X2", "C2", "G1", "C3"])
         x2 = p["arms"][2]
-        self.assertEqual(x2["set"], {"DS4_UPLOAD_STREAM": "attn,route", "DS4_B": ""})
+        self.assertEqual(x2["set"], {"WW_UPLOAD_STREAM": "attn,route", "WW_B": ""})
         self.assertTrue(p["arms"][4]["gate"])
         self.assertEqual(p["warnings"], [])
         self.assertEqual(p["phases"], ["c6", "c1", "25k"])
 
     def test_explicit_control_names_and_single_string(self):
-        p = wb.parse_plan(["C2 X:DS4_A=1 C"])
+        p = wb.parse_plan(["C2 X:WW_A=1 C"])
         self.assertEqual([a["name"] for a in p["arms"]], ["C2", "X", "C1"])
 
     def test_errors(self):
-        for specs, msg in ((["X:DS4_A=1"], "at least one control"),
-                           (["C", "X:DS4_A=1", "X:DS4_B=1", "C"], "duplicate"),
+        for specs, msg in ((["X:WW_A=1"], "at least one control"),
+                           (["C", "X:WW_A=1", "X:WW_B=1", "C"], "duplicate"),
                            (["C", "X:ds4_a=1"], "bad flag"),
                            (["C", "X:"], "empty token"),
-                           (["C", "X:DS4_A=1,DS4_A=2"], "twice"),
+                           (["C", "X:WW_A=1,WW_A=2"], "twice"),
                            (["C", "X"], "expected C"),
-                           (["C", "C7:DS4_A=1"], "reserved"),
+                           (["C", "C7:WW_A=1"], "reserved"),
                            (["C", "GATE:C"], "implicit"),
-                           (["C", "X:junk,DS4_A=1"], "no FLAG=")):
+                           (["C", "X:junk,WW_A=1"], "no FLAG=")):
             with self.subTest(specs=specs), self.assertRaisesRegex(wb.PlanError, msg):
                 wb.parse_plan(specs)
         with self.assertRaisesRegex(wb.PlanError, "PHASES"):
             wb.parse_plan(["C"], "c6,c9")
 
     def test_warnings_for_unbracketed_and_session_wide(self):
-        p = wb.parse_plan(["X1:DS4_A=1", "C", "X2:DS4_STEP_TIMING=0"])
+        p = wb.parse_plan(["X1:WW_A=1", "C", "X2:WW_STEP_TIMING=0"])
         w = " | ".join(p["warnings"])
         self.assertIn("X1: no control on one side", w)
         self.assertIn("X2: no control on one side", w)
@@ -62,18 +62,18 @@ class PlanTests(unittest.TestCase):
         self.assertIn("first warm arm is not a control", w)
 
     def test_neighbours_skip_gate_arms(self):
-        p = wb.parse_plan(["C", "X1:DS4_A=1", "GATE:G:DS4_A=2", "X2:DS4_B=1", "C"])
+        p = wb.parse_plan(["C", "X1:WW_A=1", "GATE:G:WW_A=2", "X2:WW_B=1", "C"])
         warm = [a for a in p["arms"] if not a["gate"]]
         self.assertEqual(wb.neighbours(warm, "X2"), ("C1", "C2"))
         self.assertEqual(wb.neighbours(warm, "C1"), (None, "C2"))
 
     def test_expected_flags_unset_equals_absent(self):
-        boot = {"DS4_A": "1", "DS4_B": "attn,route"}
-        exp = wb.expected_flags(boot, {"set": {"DS4_A": "", "DS4_C": "2"}})
-        self.assertEqual(exp, {"DS4_B": "attn,route", "DS4_C": "2"})
-        self.assertEqual(wb.flag_mismatches(exp, {"DS4_A": "", "DS4_B": "attn,route", "DS4_C": "2"}), {})
-        self.assertEqual(wb.flag_mismatches(exp, {"DS4_B": "attn", "DS4_C": "2"}),
-                         {"DS4_B": ("attn,route", "attn")})
+        boot = {"WW_A": "1", "WW_B": "attn,route"}
+        exp = wb.expected_flags(boot, {"set": {"WW_A": "", "WW_C": "2"}})
+        self.assertEqual(exp, {"WW_B": "attn,route", "WW_C": "2"})
+        self.assertEqual(wb.flag_mismatches(exp, {"WW_A": "", "WW_B": "attn,route", "WW_C": "2"}), {})
+        self.assertEqual(wb.flag_mismatches(exp, {"WW_B": "attn", "WW_C": "2"}),
+                         {"WW_B": ("attn,route", "attn")})
 
 
 class MetricsTests(unittest.TestCase):
@@ -82,12 +82,12 @@ class MetricsTests(unittest.TestCase):
                   "enabled": True}, "decode_arena_v2": {"arena_v2_hits": 5, "arena_v2_high_water": 9},
                   "meminfo_cache": {"real_by_reason": [1, 2]}, "hop_fusion_tp_wait_us": 1.5,
                   "decode_moe": {"path": "resident-wait"}, "runtime_flags_generation": 3,
-                  "runtime_flags": {"generation": 3, "changed": {"DS4_A": "1"}}}
+                  "runtime_flags": {"generation": 3, "changed": {"WW_A": "1"}}}
         after = {"batch_steps": 160, "peak_active": 6, "active": 6, "decode_arena": {"decode_expert_fills": 25,
                  "enabled": True}, "decode_arena_v2": {"arena_v2_hits": 9, "arena_v2_high_water": 12},
                  "meminfo_cache": {"real_by_reason": [4, 2]}, "hop_fusion_tp_wait_us": 4.0, "new_counter": 7,
                  "decode_moe": {"path": "resident-wait"}, "runtime_flags_generation": 3,
-                 "runtime_flags": {"generation": 3, "changed": {"DS4_A": "1"}}}
+                 "runtime_flags": {"generation": 3, "changed": {"WW_A": "1"}}}
         d = wb.metrics_delta(before, after)
         self.assertEqual(d, {"batch_steps": 60, "decode_arena.decode_expert_fills": 15,
                              "decode_arena_v2.arena_v2_hits": 4, "meminfo_cache.real_by_reason.0": 3,
@@ -141,7 +141,7 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(ps["fills"], 99)
 
     def test_phase_counters_keep_the_fast_attn_dispatch_split(self):
-        # DS4_FAST_ATTN_V3_MIN_ROWS A/B: the per-phase v2/v3 launch deltas are the dispatch gate.
+        # WW_FAST_ATTN_V3_MIN_ROWS A/B: the per-phase v2/v3 launch deltas are the dispatch gate.
         ps = wb.phase_summary("c1", self.coding([2.8], 1), {"batch_steps": 121, "fast_attn_v3_launches": 0,
                               "fast_attn_v2_launches": 4840}, "", 0, 1)
         self.assertEqual(ps["counters"]["fast_attn_v2_launches"], 4840)
@@ -205,7 +205,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(v["X"]["verdict"], "worse than both")
 
     def test_gate_unset_arms_are_left_out_and_small_wins_flagged(self):
-        p = wb.parse_plan(["C", "X:DS4_A=0", "C", "GATE:G:DS4_B="])
+        p = wb.parse_plan(["C", "X:WW_A=0", "C", "GATE:G:WW_B="])
         self.assertTrue(any("cannot unset" in w for w in p["warnings"]))
 
         def arm(name, control, c1):
@@ -254,7 +254,7 @@ class FaultTests(unittest.TestCase):
 
     def test_process_wide_fallback_is_a_fault(self):
         for line in ("2026-12-07T00:00:00Z hop fusion: disabled for the process (peer wait timeout)",
-                     "2026-12-07T00:00:00Z decode graph: ... DS4_DECODE_GRAPH disabled for this process"):
+                     "2026-12-07T00:00:00Z decode graph: ... WW_DECODE_GRAPH disabled for this process"):
             b = types.SimpleNamespace(running=lambda: True, xid_count=lambda: 0, logs_since=lambda t, l=line: l)
             with self.subTest(line=line), self.assertRaisesRegex(wb.Fault, "process-wide fallback"):
                 self.session(b).check_fault(0, 0, "x")
@@ -313,13 +313,13 @@ class MockRunTests(unittest.TestCase):
         try:
             self.assertEqual(wb.Engine(eng.base, "wrong").req("GET", "/admin/flags")[0], 401)
             e = wb.Engine(eng.base, KEY)
-            self.assertEqual(e.req("POST", "/admin/flags", {"set": {"DS4_MOE_CACHE_GIB": "70"}})[0], 400)
-            self.assertEqual(e.req("POST", "/admin/flags", {"set": {"DS4_NOPE": "1"}})[0], 400)
-            st, r = e.req("POST", "/admin/flags", {"set": {"DS4_MOCK_SPEED": "abc"}})
+            self.assertEqual(e.req("POST", "/admin/flags", {"set": {"WW_MOE_CACHE_GIB": "70"}})[0], 400)
+            self.assertEqual(e.req("POST", "/admin/flags", {"set": {"WW_NOPE": "1"}})[0], 400)
+            st, r = e.req("POST", "/admin/flags", {"set": {"WW_MOCK_SPEED": "abc"}})
             self.assertEqual(st, 400)
             self.assertEqual(e.flags()["generation"], 0)   # nothing applied
             with self.assertRaisesRegex(wb.ArmError, "rejected"):
-                wb.apply_arm(e, {"name": "X", "set": {"DS4_MOCK_SPEED": "abc"}}, e.flags()["flags"])
+                wb.apply_arm(e, {"name": "X", "set": {"WW_MOCK_SPEED": "abc"}}, e.flags()["flags"])
         finally:
             eng.close()
 
@@ -328,25 +328,25 @@ class MockRunTests(unittest.TestCase):
         try:
             e = wb.Engine(eng.base, KEY)
             drains = []
-            rec = wb.apply_arm(e, {"name": "X", "set": {"DS4_SPLIT_ARGMAX": "0"}}, e.flags()["flags"],
+            rec = wb.apply_arm(e, {"name": "X", "set": {"WW_SPLIT_ARGMAX": "0"}}, e.flags()["flags"],
                                drain_fn=lambda: drains.append(1))
             self.assertEqual(drains, [1])
             self.assertEqual(rec["set"]["retries_409"], 1)
-            self.assertEqual(rec["effective"]["DS4_SPLIT_ARGMAX"], "0")
+            self.assertEqual(rec["effective"]["WW_SPLIT_ARGMAX"], "0")
             self.assertEqual(rec["generation"], 2)
         finally:
             eng.close()
 
     def test_full_mock_session_and_report(self):
-        specs = ["C", "X1:DS4_MOCK_SPEED=0.9", "X2:DS4_MOCK_SPEED=1.05", "C", "X3:DS4_MOCK_BREAK_HASH=1",
-                 "X4:DS4_UPLOAD_STREAM=attn", "GATE:G:DS4_FAST_ATTN_V2=0", "C"]
+        specs = ["C", "X1:WW_MOCK_SPEED=0.9", "X2:WW_MOCK_SPEED=1.05", "C", "X3:WW_MOCK_BREAK_HASH=1",
+                 "X4:WW_UPLOAD_STREAM=attn", "GATE:G:WW_FAST_ATTN_V2=0", "C"]
         rc, o, _ = self.run_session(specs, step_timing_metrics=True)
         self.assertEqual(rc, 0)
         arms = wb.jsonl(o / "arms.jsonl")
         self.assertEqual([a["name"] for a in arms], ["C1", "X1", "X2", "C2", "X3", "X4", "C3"])
         gens = [a["generation"] for a in arms]
         self.assertEqual(gens, sorted(gens))
-        self.assertEqual(arms[5]["effective_changed"], {"DS4_UPLOAD_STREAM": "attn"})
+        self.assertEqual(arms[5]["effective_changed"], {"WW_UPLOAD_STREAM": "attn"})
         self.assertFalse(arms[4]["hashes_ok"])
         self.assertTrue(all(a["hashes_ok"] for i, a in enumerate(arms) if i != 4))
         self.assertEqual(arms[1]["phases"]["c6"]["step_timing"]["source"], "metrics")
@@ -361,19 +361,19 @@ class MockRunTests(unittest.TestCase):
         self.assertIn("C1 ", text)
         gs = (o / "gate_cmds.sh").read_text()
         self.assertIn("GX1:gate,", gs)
-        self.assertIn("DS4_MOCK_SPEED=0.9", gs)
+        self.assertIn("WW_MOCK_SPEED=0.9", gs)
         self.assertIn("GG:gate,", gs)
         self.assertIn("GC:gate,", gs)
         self.assertIn("GCC:gate,", gs)
         self.assertEqual(subprocess.run(["bash", "-n", str(o / "gate_cmds.sh")]).returncode, 0)
         # second session on the same prefix tier: the prime restores
-        rc, o2, _ = self.run_session(["C", "X:DS4_MOCK_SPEED=0.9", "C"], out="s2")
+        rc, o2, _ = self.run_session(["C", "X:WW_MOCK_SPEED=0.9", "C"], out="s2")
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads((o2 / "session.json").read_text())["prime_result"]["restored"])
 
     def test_needle_phase_is_hash_checked(self):
         # r79: the 100k needle probe (output class of the prompt path) as an identity-only phase
-        rc, o, _ = self.run_session(["C", "X1:DS4_MOCK_BREAK_HASH=1", "C"], phases="c1,needle")
+        rc, o, _ = self.run_session(["C", "X1:WW_MOCK_BREAK_HASH=1", "C"], phases="c1,needle")
         self.assertEqual(rc, 0)
         arms = wb.jsonl(o / "arms.jsonl")
         self.assertTrue(arms[0]["phases"]["needle"]["hashes"]["ok"])
@@ -383,13 +383,13 @@ class MockRunTests(unittest.TestCase):
         self.assertEqual(wb.report(o)[1]["verdicts"]["X1"]["verdict"], "invalid")
 
     def test_fault_stops_the_session(self):
-        rc, o, _ = self.run_session(["C", "X1:DS4_MOCK_FAULT=1", "C"])
+        rc, o, _ = self.run_session(["C", "X1:WW_MOCK_FAULT=1", "C"])
         self.assertEqual(rc, 3)
         self.assertIn("fatal log line", (o / "FAULT").read_text())
         self.assertEqual([a["name"] for a in wb.jsonl(o / "arms.jsonl")], ["C1"])
 
     def test_non_switchable_flag_aborts_before_prime(self):
-        rc, o, _ = self.run_session(["C", "X1:DS4_MOE_CACHE_GIB=70", "C"])
+        rc, o, _ = self.run_session(["C", "X1:WW_MOE_CACHE_GIB=70", "C"])
         self.assertEqual(rc, 4)
         self.assertIn("not switchable", (o / "ARM-ERROR").read_text())
         self.assertFalse((o / "prime.jsonl").exists())
@@ -399,14 +399,14 @@ class ScriptTests(unittest.TestCase):
     def test_bash_syntax_and_dry_run(self):
         sh = HARNESS / "warm_bracket.sh"
         self.assertEqual(subprocess.run(["bash", "-n", str(sh)]).returncode, 0)
-        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"} | {"DS4_IMAGE": "img:test"}
-        r = subprocess.run(["bash", str(sh), "--dry-run", "C", "X:DS4_A=1", "C"], capture_output=True, text=True,
+        env = {k: v for k, v in os.environ.items() if k != "SHELLOPTS"} | {"WW_IMAGE": "img:test"}
+        r = subprocess.run(["bash", str(sh), "--dry-run", "C", "X:WW_A=1", "C"], capture_output=True, text=True,
                            env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('-d \'{"set": {"DS4_A": "1"}}\' http://127.0.0.1:8001/admin/flags', r.stdout)
+        self.assertIn('-d \'{"set": {"WW_A": "1"}}\' http://127.0.0.1:8001/admin/flags', r.stdout)
         self.assertIn("/admin/flags/reset", r.stdout)
         self.assertIn('Bearer $API_KEY', r.stdout)
-        bad = subprocess.run(["bash", str(sh), "--dry-run", "X:DS4_A=1"], capture_output=True, text=True, env=env)
+        bad = subprocess.run(["bash", str(sh), "--dry-run", "X:WW_A=1"], capture_output=True, text=True, env=env)
         self.assertEqual(bad.returncode, 2)
 
 
@@ -416,7 +416,8 @@ DOCKER_STUB = r"""#!/bin/bash
 S=$STUB_DIR; echo "docker $*" >> $S/calls
 name() { for a in "$@"; do case $a in name=*) n=${a#name=^}; echo ${n%\$};; esac; done; }
 case $1 in
-image) [ "$3" = --format ] || [ "$4" = --format ] && echo sha256:0123456789abcdef0123456789abcdef; exit 0;;
+image) if [ "$3" = -f ]; then [ -e $S/legacy_image ] || echo WW_; exit 0; fi  # io.whitewhale.env-prefix label
+       [ "$3" = --format ] || [ "$4" = --format ] && echo sha256:0123456789abcdef0123456789abcdef; exit 0;;
 ps) n=$(name "$@"); if [ -n "$n" ]; then [ -e $S/run.$n ] && echo id$n; else ls $S | sed -n 's/^run\.//p'; fi; exit 0;;
 stop) rm -f $S/run.$4; exit 0;;
 rm) exit 0;;
@@ -446,15 +447,15 @@ class RealPathSafetyTests(unittest.TestCase):
         (d / "models.env").write_text(f"LITELLM_MASTER_KEY={self.SECRET}\n")
         self.env = {k: v for k, v in os.environ.items() if k not in ("SHELLOPTS", "API_KEY")} | {
             "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "STUB_DIR": str(d / "state"),
-            "DS4_IMAGE": "img:stub", "DS4_ENV_FILE": str(d / "models.env"), "DS4_BENCH_OUT": str(d / "out"),
-            "PREFIX_ROOT": str(d / "tiers"), "DS4_GPU_LOCK": str(d / "gpu.lock"), "DS4_RESTORE_CMD": str(d / "bin" / "restore"),
-            "DS4_BASE": "http://127.0.0.1:9", "WATCHDOG": "0"}
+            "WW_IMAGE": "img:stub", "WW_ENV_FILE": str(d / "models.env"), "WW_BENCH_OUT": str(d / "out"),
+            "PREFIX_ROOT": str(d / "tiers"), "WW_GPU_LOCK": str(d / "gpu.lock"), "WW_RESTORE_CMD": str(d / "bin" / "restore"),
+            "WW_BASE": "http://127.0.0.1:9", "WATCHDOG": "0"}
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def run_sh(self, extra=None, **kw):
-        return subprocess.run(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:DS4_FAST_ATTN_V2=0", "C"],
+        return subprocess.run(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:WW_FAST_ATTN_V2=0", "C"],
                               env=self.env | (extra or {}), capture_output=True, text=True, timeout=120, **kw)
 
     def state(self, name):
@@ -486,6 +487,14 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertNotIn("docker stop", self.calls())
         self.assertNotIn("compose", self.calls())
         self.assertFalse(self.state("restored"))
+
+    def test_refuses_an_image_from_before_the_ww_env_prefix(self):
+        (self.d / "state" / "legacy_image").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("predates the WW_* env prefix", r.stderr)
+        self.assertNotIn("docker stop", self.calls())
+        self.assertNotIn("compose", self.calls())
 
     def test_refuses_when_the_gpu_lock_is_held(self):
         import fcntl
@@ -521,7 +530,7 @@ class RealPathSafetyTests(unittest.TestCase):
         import signal
         import time
         (self.d / "state" / "run.dsv41-flash-rust").touch()
-        p = subprocess.Popen(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:DS4_FAST_ATTN_V2=0", "C"],
+        p = subprocess.Popen(["bash", str(HARNESS / "warm_bracket.sh"), "C", "X:WW_FAST_ATTN_V2=0", "C"],
                              env=self.env | {"STOP_PRODUCTION": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         deadline = time.monotonic() + 60

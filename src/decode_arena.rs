@@ -1,4 +1,4 @@
-//! `DS4_DECODE_ARENA=1`: a per-device decode scratch arena that the expert
+//! `WW_DECODE_ARENA=1`: a per-device decode scratch arena that the expert
 //! cache cannot reclaim (design: `docs/decode-arena-2026-12-05.md`).
 //!
 //! Buffers handed out while a decode step runs (target verification pass and
@@ -6,11 +6,11 @@
 //! the arena. A dropped arena buffer returns to the arena's free list instead
 //! of the transient pool, so `capacity()`'s idle-transient reclaim (and the
 //! `cudaFree` + re-`cudaMalloc` per layer it caused) never sees it. The arena
-//! grows to a high-water mark under a hard cap (`DS4_DECODE_ARENA_MIB`,
+//! grows to a high-water mark under a hard cap (`WW_DECODE_ARENA_MIB`,
 //! default 512 per device). At the cap it frees the oldest idle buffers that
 //! cannot serve the request to admit a new size class; if that does not make
 //! room the request falls back to the pooled path and is counted. Idle buffers
-//! unused for `DS4_DECODE_ARENA_IDLE_STEPS` decode steps (default 256) are
+//! unused for `WW_DECODE_ARENA_IDLE_STEPS` decode steps (default 256) are
 //! freed, so a shape change (404k rows, then 25k rows) does not keep the old
 //! family of classes. Its bytes are taken from the device at growth, through
 //! the same reservation path as a pooled miss; from then on they are ordinary
@@ -20,7 +20,7 @@
 //! epoch and reissued only after a snapshot of both GPUs' legacy streams and
 //! every registered side stream has completed. Side streams are registered
 //! only with lifetime tracking on, so the arena requires
-//! `DS4_FREE_ALL_DEVICES=1` (and refuses to start without it): its reuse is
+//! `WW_FREE_ALL_DEVICES=1` (and refuses to start without it): its reuse is
 //! then exactly as strong as the pool's in production. Every free (aging, cap
 //! eviction, last-resort release) goes through `ds_free`, which defers the
 //! `cudaFree` behind the same all-stream fence.
@@ -43,8 +43,8 @@ pub(super) struct Config {
     pub(super) idle_steps: u64,
 }
 
-/// Parse `DS4_DECODE_ARENA`, `DS4_DECODE_ARENA_MIB` and
-/// `DS4_DECODE_ARENA_IDLE_STEPS`: `Ok(None)` when the arena is off.
+/// Parse `WW_DECODE_ARENA`, `WW_DECODE_ARENA_MIB` and
+/// `WW_DECODE_ARENA_IDLE_STEPS`: `Ok(None)` when the arena is off.
 pub(super) fn config(
     flag: Result<String, std::env::VarError>,
     mib: Result<String, std::env::VarError>,
@@ -56,20 +56,20 @@ pub(super) fn config(
         Ok("1") => {}
         // `2` is the bump arena (`decode_arena_v2`).
         Ok("0" | "2") | Err(NotPresent) => return Ok(None),
-        Ok(other) => anyhow::bail!("DS4_DECODE_ARENA must be 0, 1 or 2, got {other:?}"),
-        Err(e) => return Err(e.clone()).context("invalid DS4_DECODE_ARENA"),
+        Ok(other) => anyhow::bail!("WW_DECODE_ARENA must be 0, 1 or 2, got {other:?}"),
+        Err(e) => return Err(e.clone()).context("invalid WW_DECODE_ARENA"),
     }
     let mib = match mib {
-        Ok(raw) => raw.parse::<usize>().context("DS4_DECODE_ARENA_MIB must be a positive integer")?,
+        Ok(raw) => raw.parse::<usize>().context("WW_DECODE_ARENA_MIB must be a positive integer")?,
         Err(NotPresent) => DEFAULT_MIB,
-        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_MIB"),
+        Err(e) => return Err(e).context("invalid WW_DECODE_ARENA_MIB"),
     };
-    anyhow::ensure!(mib > 0, "DS4_DECODE_ARENA_MIB must be a positive integer");
-    let bytes = mib.checked_mul(1 << 20).context("DS4_DECODE_ARENA_MIB overflows bytes")?;
+    anyhow::ensure!(mib > 0, "WW_DECODE_ARENA_MIB must be a positive integer");
+    let bytes = mib.checked_mul(1 << 20).context("WW_DECODE_ARENA_MIB overflows bytes")?;
     let idle_steps = match idle_steps {
-        Ok(raw) => raw.parse::<u64>().context("DS4_DECODE_ARENA_IDLE_STEPS must be a nonnegative integer")?,
+        Ok(raw) => raw.parse::<u64>().context("WW_DECODE_ARENA_IDLE_STEPS must be a nonnegative integer")?,
         Err(NotPresent) => DEFAULT_IDLE_STEPS,
-        Err(e) => return Err(e).context("invalid DS4_DECODE_ARENA_IDLE_STEPS"),
+        Err(e) => return Err(e).context("invalid WW_DECODE_ARENA_IDLE_STEPS"),
     };
     Ok(Some(Config { limit: bytes / size_of::<f32>(), idle_steps }))
 }
@@ -85,9 +85,9 @@ pub(super) fn effective(
 ) -> (Option<Config>, Option<&'static str>) {
     match requested {
         None => (None, None),
-        Some(_) if async_transients => (None, Some("DS4_ASYNC_TRANSIENTS=1 retires scratch through its own CUDA pool")),
+        Some(_) if async_transients => (None, Some("WW_ASYNC_TRANSIENTS=1 retires scratch through its own CUDA pool")),
         Some(_) if !lifetime_tracking => (None, Some(
-            "requires DS4_FREE_ALL_DEVICES=1: side streams are registered for the reuse fence only with lifetime tracking on",
+            "requires WW_FREE_ALL_DEVICES=1: side streams are registered for the reuse fence only with lifetime tracking on",
         )),
         some => (some, None),
     }
@@ -102,7 +102,7 @@ pub(super) fn publish_enabled(on: bool) {
 /// Whether `/metrics` carries the arena counters: only when the variable is
 /// set (either arm of an A/B), so the default response is unchanged.
 pub(crate) fn reported() -> bool {
-    std::env::var_os("DS4_DECODE_ARENA").is_some()
+    crate::env::var_os("WW_DECODE_ARENA").is_some()
 }
 
 /// Capacity handed out for `len` elements: 256-element (1 KiB) steps up to
@@ -387,7 +387,7 @@ pub(super) fn set_scope(on: bool) {
 /// Counts decode scopes entered (one per scheduler step with decoding).
 static STEP: AtomicU64 = AtomicU64::new(0);
 
-/// The current decode step while inside the decode scope (`DS4_MEMINFO_CACHE`
+/// The current decode step while inside the decode scope (`WW_MEMINFO_CACHE`
 /// serves estimates only inside one step), `None` outside it.
 pub(crate) fn scope_step() -> Option<u64> {
     SCOPE.load(Relaxed).then(|| STEP.load(Relaxed))
@@ -505,9 +505,9 @@ mod tests {
         assert_eq!(effective(c, false, true), (c, None));
         assert_eq!(effective(None, false, false), (None, None));
         let (off, why) = effective(c, false, false);
-        assert!(off.is_none() && why.unwrap().contains("DS4_FREE_ALL_DEVICES=1"));
+        assert!(off.is_none() && why.unwrap().contains("WW_FREE_ALL_DEVICES=1"));
         let (off, why) = effective(c, true, true);
-        assert!(off.is_none() && why.unwrap().contains("DS4_ASYNC_TRANSIENTS"));
+        assert!(off.is_none() && why.unwrap().contains("WW_ASYNC_TRANSIENTS"));
     }
 
     #[test]

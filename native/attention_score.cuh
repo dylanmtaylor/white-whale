@@ -249,7 +249,7 @@ __global__ void score_mma_keys(const uint8_t *keys, const float *queries,
     }
 }
 
-// Multi-row decode scorer (`DS4_DECODE_INDEX_MMA=3`, internal score mode 5).
+// Multi-row decode scorer (`WW_DECODE_INDEX_MMA=3`, internal score mode 5).
 // Mode 2 (`score_mma_keys<false>`) runs one block row per query row, so every
 // row gathers and converts the same dense keys again. Here one warp loads the
 // A fragments of a 16-key tile once and keeps them in registers while it
@@ -347,7 +347,7 @@ score_mma_rows(const uint8_t *keys, const float *queries, const float *weights,
     }
 }
 
-// Quad-relay epilogue for the multi-row scorer (`DS4_INDEX_SCORE_EPILOGUE=2`,
+// Quad-relay epilogue for the multi-row scorer (`WW_INDEX_SCORE_EPILOGUE=2`,
 // internal score mode 6; `=3`, mode 7, is the variant without the column
 // permutation). Same scores as `score_mma_rows` above, bit for bit.
 //

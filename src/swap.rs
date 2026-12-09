@@ -4,8 +4,9 @@ use crate::restore_timing::Tier;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use crate::env;
 use std::{
-    env, fs,
+    fs,
     fs::File,
     io::Write,
     ops::Deref,
@@ -89,7 +90,7 @@ fn budget(name: &str, default_mib: usize) -> Result<usize> {
         Ok(value) => value
             .parse::<usize>()
             .with_context(|| format!("invalid {name}"))?,
-        Err(env::VarError::NotPresent) => default_mib,
+        Err(std::env::VarError::NotPresent) => default_mib,
         Err(e) => return Err(e.into()),
     };
     mib.checked_mul(1 << 20)
@@ -97,13 +98,13 @@ fn budget(name: &str, default_mib: usize) -> Result<usize> {
 }
 impl SwapStore {
     pub(crate) fn configured() -> Result<Self> {
-        let ram = budget("DS4_SWAP_RAM_MIB", 48 * 1024)?;
-        let disk = budget("DS4_SWAP_DISK_MIB", 128 * 1024)?;
-        let directory = env::var_os("DS4_SWAP_DIR")
+        let ram = budget("WW_SWAP_RAM_MIB", 48 * 1024)?;
+        let disk = budget("WW_SWAP_DISK_MIB", 128 * 1024)?;
+        let directory = env::var_os("WW_SWAP_DIR")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
             .or_else(|| {
-                env::var_os("DS4_PREFIX_DIR")
+                env::var_os("WW_PREFIX_DIR")
                     .filter(|p| !p.is_empty())
                     .map(|p| PathBuf::from(p).join("live"))
             })
@@ -124,7 +125,7 @@ impl SwapStore {
         if disk != 0 {
             let path = directory
                 .as_deref()
-                .context("live disk KV needs a directory; set DS4_SWAP_DIR")?;
+                .context("live disk KV needs a directory; set WW_SWAP_DIR")?;
             fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)

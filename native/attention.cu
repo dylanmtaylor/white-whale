@@ -1,3 +1,4 @@
+#include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include <cub/block/block_radix_sort.cuh>
@@ -38,7 +39,7 @@ struct Buffer {
     void *ptr = nullptr;
     size_t capacity = 0;
     cudaEvent_t flash_copied = nullptr, flash_dst_ready = nullptr;
-    // `DS4_PREFILL_COPY_HIDE`: the owner legacy point the hidden mirror's copy
+    // `WW_PREFILL_COPY_HIDE`: the owner legacy point the hidden mirror's copy
     // stream waits for (`ds4_attn_flash_peer_rot_hidden`).
     cudaEvent_t flash_src_ready = nullptr;
     ~Buffer() {
@@ -114,7 +115,7 @@ __global__ void normalize_rows(float *x, const float *gamma, int width, float *r
     for (int j = threadIdx.x; j < width; j += blockDim.x) {
         const float v = bf16(__fmul_rn(__fmul_rn(RoundInput ? bf16(row[j]) : row[j], inv), gamma[j]));
         row[j] = v;
-        // `DS4_HOP_FUSION_TP_INPUT=direct`: the same value, once, plain store
+        // `WW_HOP_FUSION_TP_INPUT=direct`: the same value, once, plain store
         // into the peer's TP-input landing (null: none).
         if (remote) remote[size_t(blockIdx.x) * width + j] = v;
     }
@@ -160,7 +161,7 @@ __global__ void transform_heads(float *data, __nv_bfloat16 *window, const float2
     }
 }
 
-// Fused prompt-attention query/output passes (`DS4_FLASH_ROT`): the same
+// Fused prompt-attention query/output passes (`WW_FLASH_ROT`): the same
 // per-row arithmetic as transform_heads (q: rotate, no quantization; output:
 // inverse rotate + 32-column FP8 QDQ), fused with the BF16 casts around the
 // flash kernel so the 32-head fp32 tensors are read and written once.
@@ -447,7 +448,7 @@ extern "C" int ds4_attn_window(int dev, void *handle, int start, int rows,
     return 0;
 }
 
-// ---- `DS4_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores on a copy stream ----
+// ---- `WW_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores on a copy stream ----
 // docs/prompt-owner-rebalance-2026-12-08.md §3. A store copies a session's
 // window rings and compressed rows D2H into one pinned image laid out exactly
 // as `encode_snapshot` writes it. Per device: `ds4_store_begin` makes the
@@ -565,7 +566,7 @@ extern "C" int ds4_attn_window_rows(int dev, const void *pairs, int rows) {
 }
 
 // `remote` (null: none): the peer's TP-input landing; each normalized element
-// is also stored there (the fused `wq_b` input, `DS4_HOP_FUSION_TP_INPUT=direct`).
+// is also stored there (the fused `wq_b` input, `WW_HOP_FUSION_TP_INPUT=direct`).
 extern "C" int ds4_attn_normalize_to(int dev, float *x, const float *gamma, int width, int batch, float *remote) {
     TRY(cudaSetDevice(dev));
     if (width < 1 || width > 5120) return (int)cudaErrorInvalidValue;
@@ -586,7 +587,7 @@ extern "C" int ds4_attn_transform(int dev, float *x, uint16_t *window, const flo
 
 // ---------------------------------------------------------------------------
 namespace {
-// `DS4_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md). New kernels only;
+// `WW_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md). New kernels only;
 // normalize_rows / transform_heads / window_rows above are untouched so the
 // A/B compares like with like. Every element sees the same FP32 operations,
 // in the same order, with the same rounding points as the old kernels:
@@ -598,7 +599,7 @@ namespace {
 //  - head_rotate / head_quant: transform_heads' body, parameterized by the
 //    logical block index instead of blockIdx.x.
 // The q norm stays a separate launch: it normalizes `qr` (wq_a's output, the
-// `wq_b` input and, with DS4_HOP_FUSION_TP_INPUT=direct, the TP wire), while
+// `wq_b` input and, with WW_HOP_FUSION_TP_INPUT=direct, the TP wire), while
 // the q rotation acts on wq_b's output; a GEMM sits between them.
 template <bool RoundInput, int Width, int Threads>
 __device__ __forceinline__ void norm_row(float *row, const float *gamma, float *remote,
@@ -837,7 +838,7 @@ extern "C" int ds4_attn_sparse_fast(int dev, void *scratch, const float *queries
     return (int)cudaGetLastError();
 }
 
-// DS4_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
+// WW_FAST_ATTN_V2=1 (default off): the grouped decode core runs the stage-A
 // data-movement kernels of attention_fast_v2.cuh (bit-identical, see there).
 extern "C" int ds4_attn_fast_v2_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
 // Runtime overrides (`POST /admin/flags`, src/runtime_flags.rs): -1 = follow
@@ -847,22 +848,22 @@ static std::atomic<int> fast_attn_v2_forced{-1}, fast_attn_v3_forced{-1};
 extern "C" void ds_set_flag_fast_attn_v2(int v) { fast_attn_v2_forced.store(v, std::memory_order_relaxed); }
 extern "C" void ds_set_flag_fast_attn_v3(int v) { fast_attn_v3_forced.store(v, std::memory_order_relaxed); }
 static bool fast_attn_v2_env() {
-    static const bool on = ds4_attn_fast_v2_mode(std::getenv("DS4_FAST_ATTN_V2"));
+    static const bool on = ds4_attn_fast_v2_mode(ds_getenv_flag("WW_FAST_ATTN_V2"));
     return on;
 }
 static bool fast_attn_v2() {
     const int f = fast_attn_v2_forced.load(std::memory_order_relaxed);
     return f < 0 ? fast_attn_v2_env() : f != 0;
 }
-// DS4_FAST_ATTN_V3=1 (default off): head-group sharing (attention_fast_v3.cuh)
+// WW_FAST_ATTN_V3=1 (default off): head-group sharing (attention_fast_v3.cuh)
 // on top of v2's gather and v1's softmax. Only "1" enables it; it wins over
-// DS4_FAST_ATTN_V2 (v3 reuses fast_keys_g2, so V2 need not be set).
+// WW_FAST_ATTN_V2 (v3 reuses fast_keys_g2, so V2 need not be set).
 extern "C" int ds4_attn_fast_v3_mode(const char *v) { return v && std::strcmp(v, "1") == 0; }
 extern "C" int ds4_attn_fast_version(int v2, int v3) { return v3 ? 3 : v2 ? 2 : 1; }
 static int fast_version() {
     const int f2 = fast_attn_v2_forced.load(std::memory_order_relaxed);
     const int f3 = fast_attn_v3_forced.load(std::memory_order_relaxed);
-    static const bool v3_env = ds4_attn_fast_v3_mode(std::getenv("DS4_FAST_ATTN_V3"));
+    static const bool v3_env = ds4_attn_fast_v3_mode(ds_getenv_flag("WW_FAST_ATTN_V3"));
     if (f2 < 0 && f3 < 0) {
         static const int version = ds4_attn_fast_version(fast_attn_v2_env(), v3_env);
         return version;
@@ -872,7 +873,7 @@ static int fast_version() {
 // Host-only probe for the runtime-flag tests: the version the next grouped
 // launch would run.
 extern "C" int ds4_attn_fast_version_now() { return fast_version(); }
-// DS4_FAST_ATTN_V3_MIN_ROWS=<n> (default unset = 0 = no threshold): with v3
+// WW_FAST_ATTN_V3_MIN_ROWS=<n> (default unset = 0 = no threshold): with v3
 // selected, a grouped launch of fewer than n rows runs v2 instead (v3 launches
 // 4x fewer CTAs and under-fills the SMs at C1's ~7-10 rows). Both are
 // bit-identical to v1, so this is a per-launch dispatch rule only. Accepted:
@@ -893,7 +894,7 @@ extern "C" void ds_set_flag_fast_attn_v3_min_rows(int v) {
     fast_attn_v3_min_rows_forced.store(v, std::memory_order_relaxed);
 }
 static int fast_attn_v3_min_rows() {
-    static const int env = ds4_attn_fast_v3_min_rows_parse(std::getenv("DS4_FAST_ATTN_V3_MIN_ROWS"));
+    static const int env = ds4_attn_fast_v3_min_rows_parse(ds_getenv_flag("WW_FAST_ATTN_V3_MIN_ROWS"));
     const int f = fast_attn_v3_min_rows_forced.load(std::memory_order_relaxed);
     return f < 0 ? env : f;
 }
@@ -1010,7 +1011,7 @@ extern "C" int ds4_attn_sparse_fast_group_heads(int dev, void *scratch, const vo
 }
 
 // Test entry: the grouped launch with an explicit kernel version (1, 2 or 3),
-// independent of DS4_FAST_ATTN_V2 / _V3, so one process can compare them.
+// independent of WW_FAST_ATTN_V2 / _V3, so one process can compare them.
 extern "C" int ds4_attn_sparse_fast_group_version(int dev, void *scratch, const void *tok, int total, int cols,
                                                   int nheads, int version) {
     if (nheads <= 0 || nheads > heads || nheads % 16 || version < 1 || version > 3)
@@ -1266,7 +1267,7 @@ extern "C" int ds4_attn_flash_rot(int dev, void *scratch, const float *queries, 
     if (int e = ds4_attn_flash_pages(dev,scratch,prior,current,pos,batch,cache,compressed_rows,width,heads)) return e;
     return ds4_attn_flash_heads_rot(dev,scratch,queries,pos,batch,compressed_rows,picks,width,sink,out,heads,freqs,false,false,nullptr);
 }
-// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
 // head-parallel mirror of `ds4_attn_flash_peer_rot` (window / compressed pages
 // and the index picks, owner -> peer) on a registered non-blocking copy stream
 // of the owner instead of the owner's legacy stream, where it ran between the
@@ -1287,7 +1288,7 @@ extern "C" int ds4_attn_flash_rot(int dev, void *scratch, const float *queries, 
 // owner writer of the sources (the next layer's pages, the next selection)
 // is ordered after the copy. A peer scratch growth first drains the copy
 // streams that may still write the old peer buffer.
-// Indexed [ds_lane_slot()][dev] (`DS4_PROMPT_LANES=2`: one mirror stream per lane).
+// Indexed [ds_lane_slot()][dev] (`WW_PROMPT_LANES=2`: one mirror stream per lane).
 static cudaStream_t mirror_streams[2][16];
 extern "C" void ds_copy_hide_add(int index, unsigned long long n);
 extern "C" int ds_copy_hide_fault();
@@ -1436,7 +1437,7 @@ extern "C" int ds4_attn_index_bytes(int width, int rows, size_t *bytes) {
     return 0;
 }
 
-// `DS4_PROMPT_INDEX_V2` (internal score modes 8 and 9): dense causal prompt
+// `WW_PROMPT_INDEX_V2` (internal score modes 8 and 9): dense causal prompt
 // tiles, `attention_prompt_index.cuh` (included below).
 static inline bool prompt_v2_mode(int score_mode) { return score_mode == 8 || score_mode == 9; }
 static int prompt_index_v2_bytes(int width, int rows, size_t *bytes);

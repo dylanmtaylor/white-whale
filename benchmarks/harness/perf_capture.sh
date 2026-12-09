@@ -13,7 +13,7 @@ sleep 15
 perf record -F 999 --call-graph dwarf,32768 -p "$(pgrep -x ds4-flash-rs | head -1)" -o "$OUT/$label.perf.data" -- sleep "${DUR:-6}"
 wait; server_down
 S="$OUT/symfs"; mkdir -p "$S/usr/local/bin" "$S/usr/lib/x86_64-linux-gnu" "$S/usr/local/cuda/targets/x86_64-linux/lib"
-cid=$(docker create "$DS4_IMAGE"); docker cp "$cid:/usr/local/bin/ds4-flash-rs" "$S/usr/local/bin/"; docker rm "$cid" >/dev/null
+cid=$(docker create "$WW_IMAGE"); docker cp "$cid:/usr/local/bin/ds4-flash-rs" "$S/usr/local/bin/"; docker rm "$cid" >/dev/null
 for f in /usr/lib/x86_64-linux-gnu/libcuda.so.* /usr/local/cuda/targets/x86_64-linux/lib/libcudart.so.*; do [ -f "$f" ] && cp -L "$f" "$S$f"; done
 perf report -i "$OUT/$label.perf.data" --symfs="$S" --no-children --sort dso,sym -g none --stdio 2>/dev/null | grep "%" | head -40 > "$OUT/$label.perf.txt"
 perf script -i "$OUT/$label.perf.data" --symfs="$S" -F tid,ip,sym 2>/dev/null > "$OUT/$label.perf.stacks"

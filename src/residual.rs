@@ -7,7 +7,7 @@ const CONTROLS: usize = 24;
 
 pub(crate) fn fast_rms() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("DS4_FAST_RMS").is_some_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| crate::env::var_os("WW_FAST_RMS").is_some_and(|v| v == "1"))
 }
 
 extern "C" {
@@ -135,11 +135,11 @@ fn checked(code: c_int, op: &str) -> Result<()> {
     Ok(())
 }
 
-/// `DS4_GPU_EMBED=1`: gather token embeddings on the device from a pinned copy
+/// `WW_GPU_EMBED=1`: gather token embeddings on the device from a pinned copy
 /// of the BF16 table instead of converting and uploading rows on the host.
 fn gpu_embed() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("DS4_GPU_EMBED").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| crate::env::var("WW_GPU_EMBED").as_deref() == Ok("1"))
 }
 
 // One process-wide pinned table (1.3 GiB); both GPUs read it over PCIe.
@@ -173,13 +173,13 @@ pub(crate) fn warm_embed_table(rt: &Runtime) -> Result<()> {
     Ok(())
 }
 
-/// `DS4_H_BF16=1`: prompt chunks keep the four residual streams in BF16
+/// `WW_H_BF16=1`: prompt chunks keep the four residual streams in BF16
 /// (they are BF16-exact; half the bytes for every pass over them). The
 /// hyper-connection projection then runs a custom FP32-accumulating kernel
 /// instead of the fp32 cuBLAS GEMM (a separate output class).
 pub(crate) fn h_bf16(rt: &Runtime) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_H_BF16").as_deref() == Ok("1")) && rt.target_prefill
+    *ON.get_or_init(|| crate::env::var("WW_H_BF16").as_deref() == Ok("1")) && rt.target_prefill
 }
 
 /// Streams stored as BF16 occupy half the f32 slots of `batch * 4 * DIM`.
@@ -371,7 +371,7 @@ pub(crate) fn prepare(
 }
 
 /// `prepare` whose kernel also stores the branch input into `remote` (a
-/// peer's hop landing, `DS4_HOP_FUSION_STAGING=direct`; null: none). Same
+/// peer's hop landing, `WW_HOP_FUSION_STAGING=direct`; null: none). Same
 /// kernel, same values; `remote` gets each element once with a plain store.
 pub(crate) fn prepare_to(
     rt: &mut Runtime,
@@ -432,7 +432,7 @@ pub(crate) fn prepare_to(
     Ok(input)
 }
 
-/// `DS4_HC_SIDE_STREAM`: `Some(on)` for unset, empty, `0` or `1`; `None`
+/// `WW_HC_SIDE_STREAM`: `Some(on)` for unset, empty, `0` or `1`; `None`
 /// (a startup error at the first fused decode boundary) for anything else.
 fn parse_hc_side(value: Option<&str>) -> Option<bool> {
     match value {
@@ -442,8 +442,8 @@ fn parse_hc_side(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// `DS4_HC_SIDE_STREAM=1` (decode boundaries, default off; prompt chunks
-/// take the same mechanism under `DS4_PROMPT_PEER_WORK=1`, see
+/// `WW_HC_SIDE_STREAM=1` (decode boundaries, default off; prompt chunks
+/// take the same mechanism under `WW_PROMPT_PEER_WORK=1`, see
 /// `prompt_rebalance::hc_tail`): at a fused residual
 /// boundary the hyper-connection projection of the new streams and the
 /// deferred mix update run on a per-device side stream, overlapped with the
@@ -454,16 +454,16 @@ fn parse_hc_side(value: Option<&str>) -> Option<bool> {
 pub(crate) fn hc_side_stream() -> Result<bool> {
     static VALUE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     match *VALUE.get_or_init(|| {
-        let value = parse_hc_side(std::env::var("DS4_HC_SIDE_STREAM").ok().as_deref());
+        let value = parse_hc_side(crate::env::var("WW_HC_SIDE_STREAM").ok().as_deref());
         if value == Some(true) {
             eprintln!(
-                "fused residual boundaries: hyper-connection projection and mix update on a side stream (DS4_HC_SIDE_STREAM=1)"
+                "fused residual boundaries: hyper-connection projection and mix update on a side stream (WW_HC_SIDE_STREAM=1)"
             );
         }
         value
     }) {
         Some(on) => Ok(on),
-        None => bail!("DS4_HC_SIDE_STREAM must be 0 or 1"),
+        None => bail!("WW_HC_SIDE_STREAM must be 0 or 1"),
     }
 }
 
@@ -478,7 +478,7 @@ fn hc_side_eligible(target_prefill: bool, b16: bool, graph_mode: u8, capturing: 
 
 /// A side-stream tail not yet joined: the projection output and `h_inv` it
 /// reads stay alive until the legacy stream has waited for it (arena v2
-/// slices are free at drop; see `DS4_HC_SIDE_STREAM` in decode_arena_v2.rs).
+/// slices are free at drop; see `WW_HC_SIDE_STREAM` in decode_arena_v2.rs).
 struct HcPending {
     device: i32,
     keep: Vec<Dev>,
@@ -489,7 +489,7 @@ thread_local! {
 }
 
 /// Join a pending side-stream tail (no CUDA call when none is pending, so
-/// with `DS4_HC_SIDE_STREAM` off this is a no-op). Every op that reads `mix`
+/// with `WW_HC_SIDE_STREAM` off this is a no-op). Every op that reads `mix`
 /// or writes `h` after a fused boundary calls it first: the residual entry
 /// points below, the Engram apply and the layer-20 move in `forward_layers`,
 /// and `HcJoinGuard` on every exit.
@@ -549,7 +549,7 @@ fn hc_tail_on_side(
     // Persistent vectors first (a first use uploads synchronously).
     let scale = rt.vector_ptr(&format!("{stem}.hc_{branch}_scale"), 3)?;
     let base = rt.vector_ptr(&format!("{stem}.hc_{branch}_base"), CONTROLS)?;
-    // BF16 streams (prompt chunks, `DS4_PROMPT_PEER_WORK`) use the custom
+    // BF16 streams (prompt chunks, `WW_PROMPT_PEER_WORK`) use the custom
     // projection kernels, not a dense context: its split-sum scratch is a
     // fresh buffer kept with the tail instead.
     let b16 = is_b16(h, batch);
@@ -614,11 +614,11 @@ fn hc_tail_on_side(
     }
 }
 
-/// `DS4_FUSE_RESIDUAL=1`: one kernel expands a branch output into the streams
+/// `WW_FUSE_RESIDUAL=1`: one kernel expands a branch output into the streams
 /// and prepares the next branch's input (same arithmetic, one pass over h).
 pub(crate) fn fuse_residual() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("DS4_FUSE_RESIDUAL").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| crate::env::var("WW_FUSE_RESIDUAL").as_deref() == Ok("1"))
 }
 
 /// `expand(h, y, mix)` followed by `prepare(stem, branch, h, mix)` in one pass
@@ -637,7 +637,7 @@ pub(crate) fn expand_prepare(
 }
 
 /// `expand_prepare` whose fused kernel (the last writer of the branch input)
-/// also stores it into `remote` (`DS4_HOP_FUSION_STAGING=direct`; null:
+/// also stores it into `remote` (`WW_HOP_FUSION_STAGING=direct`; null:
 /// none). Same kernel, same values, one plain store per element.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_prepare_to(
@@ -652,7 +652,7 @@ pub(crate) fn expand_prepare_to(
 ) -> Result<Dev> {
     hc_join()?;
     let b16 = is_b16(h, batch);
-    // A half-length `y` is a BF16 branch output (`DS4_Y_BF16`, BF16 streams only).
+    // A half-length `y` is a BF16 branch output (`WW_Y_BF16`, BF16 streams only).
     let y16 = b16 && y.len() == (batch * DIM).div_ceil(2);
     ensure!(
         (h.len() == batch * 4 * DIM || b16)
@@ -696,7 +696,7 @@ pub(crate) fn expand_prepare_to(
         },
         "expand residual branch and prepare the next",
     )?;
-    // `DS4_HC_SIDE_STREAM=1` (decode) / `DS4_PROMPT_PEER_WORK=1` (prompt
+    // `WW_HC_SIDE_STREAM=1` (decode) / `WW_PROMPT_PEER_WORK=1` (prompt
     // chunks): the projection and mix update go to the side stream; only
     // the next residual op (which joins first) reads `mix` or writes `h`.
     let tail = crate::prompt_rebalance::hc_tail(
@@ -705,7 +705,7 @@ pub(crate) fn expand_prepare_to(
         rt.target_prefill,
         b16,
         crate::decode_graph::mode(),
-        // A prompt lane (`DS4_PROMPT_LANES=2`) redirects `ds_stream()` to the
+        // A prompt lane (`WW_PROMPT_LANES=2`) redirects `ds_stream()` to the
         // lane's stream; the side stream orders against the legacy stream
         // only, so lanes keep the legacy order (as a capture does).
         crate::decode_graph::capturing() || crate::runtime::lanes::current() >= 0,
@@ -911,14 +911,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn resident_branches_match_scalar_mixing_and_final_readout() -> Result<()> {
-        let visible = std::env::var("CUDA_VISIBLE_DEVICES")?;
+        let visible = crate::env::var("CUDA_VISIBLE_DEVICES")?;
         ensure!(
             visible.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let mut rt = Runtime::open(&pack, [0, 1])?;
         rt.layer(0)?;
         for batch in [1usize, 3] {
@@ -1082,7 +1082,7 @@ mod tests {
     #[test]
     fn hc_join_without_a_pending_tail_issues_nothing() {
         // No pending tail: returns before any CUDA call (the default path
-        // with DS4_HC_SIDE_STREAM unset never has one), so this runs without a
+        // with WW_HC_SIDE_STREAM unset never has one), so this runs without a
         // device and repeatedly.
         assert!(HC_PENDING.with(|p| p.borrow().is_none()));
         hc_join().unwrap();
@@ -1091,7 +1091,7 @@ mod tests {
         assert!(HC_PENDING.with(|p| p.borrow().is_none()));
     }
 
-    /// `DS4_HC_SIDE_STREAM=1` identity on the hardware (model-free, one GPU):
+    /// `WW_HC_SIDE_STREAM=1` identity on the hardware (model-free, one GPU):
     /// several fused boundaries back to back, each `expand_prepare` on the
     /// legacy stream, then the hyper-connection projection (stable_dot +
     /// split sum, mode 5 like the decode `hc_*_fn`) and the mix update either
@@ -1253,7 +1253,7 @@ mod tests {
         fn ds_hc_prepare_kernel(v2: c_int, parallel_rms: c_int, h16: c_int) -> *const c_void;
     }
 
-    /// `DS4_EXPAND_PREPARE_V2`: only an exact "1" selects v2, and every
+    /// `WW_EXPAND_PREPARE_V2`: only an exact "1" selects v2, and every
     /// (variant, ParallelRms, stream type, branch-output type) launch maps to
     /// its own kernel. The launches pick their kernel through these same
     /// selection functions, so this covers the host-side dispatch.
@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(seen.len(), 2 * (6 + 4));
     }
 
-    /// `DS4_EXPAND_PREPARE_V2=1` identity on the hardware (model-free, one
+    /// `WW_EXPAND_PREPARE_V2=1` identity on the hardware (model-free, one
     /// GPU): the load-hoisted kernels against v1 on random inputs, bit for
     /// bit: the fused expand_prepare (new streams, next-branch input, h_inv)
     /// and the mix-updating prepare (input, updated mix), for every stream /

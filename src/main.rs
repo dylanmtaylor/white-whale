@@ -8,6 +8,9 @@ mod decode_graph;
 mod draft;
 mod draft_attention;
 mod engram;
+mod env;
+#[cfg(test)]
+mod env_registry;
 mod hop;
 mod upload_stream;
 mod model;
@@ -89,7 +92,7 @@ struct Fixture {
     output_ids: Vec<u32>,
 }
 fn select_cards() -> Result<()> {
-    if let Ok(value) = std::env::var("CUDA_VISIBLE_DEVICES") {
+    if let Ok(value) = crate::env::var("CUDA_VISIBLE_DEVICES") {
         ensure!(
             value.split(',').count() == 2 && !value.split(',').any(|s| s.trim().is_empty()),
             "set CUDA_VISIBLE_DEVICES to the two inference GPU UUIDs"
@@ -115,19 +118,21 @@ fn select_cards() -> Result<()> {
 }
 fn main() -> Result<()> {
     use std::io::Write;
+    // First, while single-threaded: legacy-prefix flag names become `WW_*` (one line each).
+    env::normalize_process_env();
     let args = Args::parse();
     if let Some(name) = &args.drafter {
-        std::env::set_var("DS4_DRAFTER", name);
+        std::env::set_var("WW_DRAFTER", name);
     }
     if let Some(k) = args.spec_k {
-        std::env::set_var("DS4_SPEC_K", k.to_string());
+        std::env::set_var("WW_SPEC_K", k.to_string());
     }
-    // `DS4_CUBLAS_WORKSPACE_MIB`: set the cuBLAS pool variable while the
+    // `WW_CUBLAS_WORKSPACE_MIB`: set the cuBLAS pool variable while the
     // process is still single-threaded (Runtime::open repeats it as a no-op).
     runtime::dense_contexts::configure_cublas_pool()?;
     let key = if matches!(args.command, Action::Serve { .. }) {
-        let key = std::env::var("DSV41_API_KEY")
-            .or_else(|_| std::env::var("LITELLM_MASTER_KEY"))
+        let key = crate::env::var("DSV41_API_KEY")
+            .or_else(|_| crate::env::var("LITELLM_MASTER_KEY"))
             .context("server API key required")?;
         ensure!(!key.trim().is_empty(), "server API key is empty");
         key

@@ -1,4 +1,4 @@
-//! `DS4_CONFIDENCE_POLICY` / `DS4_CONFIDENCE_POLICY_SOLO`: the gate policy
+//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy
 //! family `benchmarks/harness/analysis/confidence_replay.py` replays, as an
 //! engine rule. Same grammar and the same arithmetic as the replay's
 //! `Policy.parse` / `Policy.keep` (`tests/confidence_policy_cases.json` holds
@@ -152,7 +152,7 @@ fn split_spec(spec: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The engine's score as the replay sees it: the decimal `DS4_CONFIDENCE_TRACE`
+/// The engine's score as the replay sees it: the decimal `WW_CONFIDENCE_TRACE`
 /// prints (`{:?}` of the f32 sigmoid), read as an f64, which is what Python's
 /// `float()` makes of that text. Shortest round-trip decimals are strictly
 /// monotone in the f32 value, so ordering against an f32 threshold is unchanged.
@@ -161,8 +161,8 @@ pub(crate) fn as_traced(score: f32) -> f64 {
 }
 
 /// The boot configuration. `multi: None` = the multi side keeps the legacy
-/// `DS4_CONFIDENCE_THRESHOLD` + `DS4_CONFIDENCE_BATCH_DELTA` rule (only
-/// `DS4_CONFIDENCE_POLICY_SOLO` set).
+/// `WW_CONFIDENCE_THRESHOLD` + `WW_CONFIDENCE_BATCH_DELTA` rule (only
+/// `WW_CONFIDENCE_POLICY_SOLO` set).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Configured {
     pub solo: Side,
@@ -172,7 +172,7 @@ pub(crate) struct Configured {
 }
 
 impl Configured {
-    /// `policy` = `DS4_CONFIDENCE_POLICY`, `solo` = `DS4_CONFIDENCE_POLICY_SOLO`
+    /// `policy` = `WW_CONFIDENCE_POLICY`, `solo` = `WW_CONFIDENCE_POLICY_SOLO`
     /// (empty = unset), `legacy_multi` = the threshold the legacy rule applies
     /// when two or more sessions verify (0 = no gate). `None` when both unset.
     pub(crate) fn from_env_values(
@@ -185,9 +185,9 @@ impl Configured {
         let (solo_side, multi) = match (policy, solo) {
             (None, None) => return Ok(None),
             (Some(p), s) => {
-                let parsed = Policy::parse(p).context("invalid DS4_CONFIDENCE_POLICY")?;
+                let parsed = Policy::parse(p).context("invalid WW_CONFIDENCE_POLICY")?;
                 let solo_side = match s {
-                    Some(s) => Side::parse(s).context("invalid DS4_CONFIDENCE_POLICY_SOLO")?,
+                    Some(s) => Side::parse(s).context("invalid WW_CONFIDENCE_POLICY_SOLO")?,
                     None => parsed.solo,
                 };
                 (solo_side, Some(parsed.multi))
@@ -195,13 +195,13 @@ impl Configured {
             (None, Some(s)) => {
                 ensure!(
                     !s.contains('/'),
-                    "DS4_CONFIDENCE_POLICY_SOLO takes one side (no '/')"
+                    "WW_CONFIDENCE_POLICY_SOLO takes one side (no '/')"
                 );
-                (Side::parse(s).context("invalid DS4_CONFIDENCE_POLICY_SOLO")?, None)
+                (Side::parse(s).context("invalid WW_CONFIDENCE_POLICY_SOLO")?, None)
             }
         };
         if let Some(s) = solo {
-            ensure!(!s.contains('/'), "DS4_CONFIDENCE_POLICY_SOLO takes one side (no '/')");
+            ensure!(!s.contains('/'), "WW_CONFIDENCE_POLICY_SOLO takes one side (no '/')");
         }
         let multi_name = match &multi {
             Some(m) => m.name(),
@@ -225,8 +225,8 @@ impl Configured {
 
     pub(crate) fn boot_line(&self) -> String {
         let multi = match &self.multi {
-            Some(m) => format!("{} (replaces DS4_CONFIDENCE_THRESHOLD + DS4_CONFIDENCE_BATCH_DELTA)", m.name()),
-            None => "legacy DS4_CONFIDENCE_THRESHOLD + DS4_CONFIDENCE_BATCH_DELTA".into(),
+            Some(m) => format!("{} (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)", m.name()),
+            None => "legacy WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA".into(),
         };
         format!(
             "confidence policy: {} (solo steps: {}; multi-session steps: {multi}); traced as policy={}",
@@ -238,7 +238,7 @@ impl Configured {
 }
 
 fn env(name: &str) -> Result<Option<String>> {
-    match std::env::var(name) {
+    match crate::env::var(name) {
         Ok(v) => Ok(Some(v)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(e) => Err(e).with_context(|| format!("invalid {name}")),
@@ -257,8 +257,8 @@ pub(crate) fn configured() -> Result<Option<&'static Configured>> {
 }
 
 fn load() -> Result<Option<Configured>> {
-    let policy = env("DS4_CONFIDENCE_POLICY")?;
-    let solo = env("DS4_CONFIDENCE_POLICY_SOLO")?;
+    let policy = env("WW_CONFIDENCE_POLICY")?;
+    let solo = env("WW_CONFIDENCE_POLICY_SOLO")?;
     if policy.as_deref().is_none_or(|v| v.trim().is_empty())
         && solo.as_deref().is_none_or(|v| v.trim().is_empty())
     {
@@ -267,12 +267,12 @@ fn load() -> Result<Option<Configured>> {
     let legacy = super::legacy_thresholds()?;
     let config = Configured::from_env_values(policy.as_deref(), solo.as_deref(), legacy.multi)?;
     if config.is_some() {
-        let adaptive = env("DS4_ADAPTIVE_DRAFT_BUDGET")?.is_some_and(|v| v == "1");
-        let budget = env("DS4_BATCH_DRAFT_BUDGET_PER_REQUEST")?.is_some_and(|v| !v.is_empty());
+        let adaptive = env("WW_ADAPTIVE_DRAFT_BUDGET")?.is_some_and(|v| v == "1");
+        let budget = env("WW_BATCH_DRAFT_BUDGET_PER_REQUEST")?.is_some_and(|v| !v.is_empty());
         ensure!(
             !adaptive && !budget,
-            "DS4_CONFIDENCE_POLICY / DS4_CONFIDENCE_POLICY_SOLO cannot be combined with \
-             DS4_ADAPTIVE_DRAFT_BUDGET or DS4_BATCH_DRAFT_BUDGET_PER_REQUEST"
+            "WW_CONFIDENCE_POLICY / WW_CONFIDENCE_POLICY_SOLO cannot be combined with \
+             WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST"
         );
     }
     Ok(config)
@@ -393,7 +393,7 @@ mod tests {
         assert!(Configured::from_env_values(None, Some("a/b"), 0.5).is_err());
         assert!(Configured::from_env_values(Some("fixed:0.5"), Some("cap:2/cap:3"), 0.5).is_err());
         assert!(Configured::from_env_values(Some("fixed:"), None, 0.5).is_err());
-        assert!(solo_only.boot_line().contains("legacy DS4_CONFIDENCE_THRESHOLD"));
+        assert!(solo_only.boot_line().contains("legacy WW_CONFIDENCE_THRESHOLD"));
         Ok(())
     }
 

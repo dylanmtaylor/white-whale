@@ -105,7 +105,7 @@ impl EngramRows {
 
     pub fn apply(&self, rt: &mut Runtime, h: &mut Dev) -> Result<()> {
         let batch = self.records.len();
-        // BF16 residual streams (`DS4_H_BF16`) occupy half the f32 slots.
+        // BF16 residual streams (`WW_H_BF16`) occupy half the f32 slots.
         let bf16_h = h.len() * 2 == batch * 4 * DIM;
         ensure!(
             h.len() == batch * 4 * DIM || bf16_h,
@@ -125,7 +125,7 @@ impl EngramRows {
         };
         ensure!(status == 0, "CUDA Engram unpack failed ({status})");
         drop(packed);
-        // `DS4_ENGRAM_RETURN_SLICED=1`: the peer's half of the projection
+        // `WW_ENGRAM_RETURN_SLICED=1`: the peer's half of the projection
         // comes back in token slices and each slice's rows are applied as
         // soon as they landed. `apply` is row-local (one block per token and
         // stream), so a launch over rows [t0, t1) computes exactly those rows
@@ -404,9 +404,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to an inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to an inference GPU ordinal"]
     fn cuda_engram_matches_signed_nibbles_scales_and_scalar_update() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let batch = 3;
         let records = batch * HEADS;
         let mut bytes = vec![[0u8; ROW_BYTES]; records];

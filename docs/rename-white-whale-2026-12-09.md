@@ -2,12 +2,13 @@
 
 The native Rust + CUDA DeepSeek V4.1 Flash TP2 engine is now named **White Whale**. This
 document stages the rename so that no step changes serving behaviour without a GPU validation,
-and so that names other tools depend on (model ids, LiteLLM routes, the served model name, the
-`DS4_*` flags) are kept or aliased, not renamed.
+and so that names other tools depend on (model ids, LiteLLM routes, the served model name) are kept,
+and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stage 1b).
 
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Implemented on `chore/rename-white-whale` (not merged) |
+| 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Implemented on `chore/rename-white-whale` (engine) and `chore/ww-env-prefix` (~/llm); needs one new image and two GPU boots (below) |
 | 2 | `white-whale:` image tags as the primary name; model-cli entry `white-whale` next to `dsv41-flash-rust` | Plan below; needs a model-cli code change and a GPU boot |
 | 3 | Crate/binary `ds4-flash-rs` → `white-whale` | Plan below; needs a rebuild, identity run and tooling checks |
 
@@ -17,7 +18,8 @@ and so that names other tools depend on (model ids, LiteLLM routes, the served m
 |---|---|
 | Served model name `DeepSeek V4.1 Flash` (`src/api.rs` `MODEL_NAME`, `/v1/models` `id`, the `--served-model-name` check at `src/main.rs:156`) | Client and LiteLLM compatibility. |
 | LiteLLM route names `DeepSeek V4.1 Flash (Rust TP2)`, `DeepSeek V4.1 Flash Rust (deepseek)`, `DeepSeek V4.1 Flash Rust (openai)` | Clients (Claude Code, omp, Pi, cron jobs) select by these names; LiteLLM spend logs key on them. |
-| `DS4_*` environment prefix (280+ flags) | Used by `compose.yml`, every `deploy/profiles/*.yml`, the model-cli template, env files, the harness arm strings (`WT=...,DS4_IMAGE=...,DS4_X=1`), `/admin/flags` names and every doc and report. Renaming breaks the replay of every recorded experiment and buys nothing. |
+| ~~`DS4_*` environment prefix~~ | Superseded by a user decision on 2026-12-09: the prefix IS renamed to `WW_*` (stage 1b), with `DS4_*` kept as a deprecated alias so recorded arm strings and old env files still work. Reports and raw results keep the names they were run with. |
+| C preprocessor macros `DS4_RECIPE_PREFILL`, `DS4_FLASHINFER_PREFILL` (`-D` in `build.rs`), `DS4_MXFP8_TILES_ONLY`, `DS4_SELECTION_FIXTURE` | Compile-time macros, not environment variables (two share an env flag's spelling). `tools/env_rename.py` skips preprocessor lines, `-D` and the macro-only names. |
 | Native library `libds4.a` / `cargo:rustc-link-lib=static=ds4` (`build.rs:147,157`) | Internal link name, not user-visible; `tests/run_moe_pressure.sh` and the docs take its path. |
 | Host cache dirs `~/.cache/ds4-flash-rs/prefix` (`compose.yml:124`, model-cli template line 184, `docs/serving.md:11`, `DS4_HOST_PREFIX_DIR` in `docs/engine.md`) and the in-container default `ds4-flash-rs/live` (`src/swap.rs:119`) | They hold the restart-persistent KV and drafter windows. Renaming orphans the stored prefixes (cold re-prime, ~180 s for six clients) and leaves the old data on `/home`. Rename only with an explicit `mv` migration, if ever. |
 | `ds4-*` worktree names, `ds4-gdb:local` sidecar, compose service/container `dsv41-flash-exl3` (engine `compose.yml`) and `dsv41-flash-rust` (model-cli template) | Tooling names; the harness `SERVICE` default and model-cli running detection (`ContainerName`) key on them. |
@@ -234,6 +236,174 @@ Validation (CPU only, `CUDA_VISIBLE_DEVICES=`, `CUDA_HOME=/usr/local/cuda`,
 
 The first image built from this branch shows the change in its boot log (`docker logs <c> 2>&1 | grep '^serving'`) and in `/metrics | jq .engine`.
 
+## Stage 1b: env prefix `DS4_*` → `WW_*` (implemented, GPU validation pending)
+
+User decision (2026-12-09): every engine environment variable is renamed from `DS4_X` to `WW_X`.
+`DS4_X` stays readable as a deprecated alias, so old env files, shell exports and recorded arm
+strings keep working. Only variable NAMES change: the crate/binary `ds4-flash-rs`, `libds4.a`, the
+`ds_*`/`ds4_*` native functions, image tags, the model-cli id `dsv41-flash-rust`, the
+`~/.cache/ds4-*` directories, `ds4-gdb:local`, file magics (`DS4KV004`, ...), the C preprocessor
+macros (see "Never renamed") and the LiteLLM settings are unchanged.
+
+### Inventory
+
+Counted with `tools/env_rename.py --check` (tracked + untracked, not ignored; tokens are
+`DS4_[A-Z0-9][A-Z0-9_]*`, the `DS4_*` wildcard and a `^DS4_` regex anchor).
+
+| | Before | After |
+|---|---:|---:|
+| Engine repo, in scope (everything except the exclusions below) | 7,033 tokens in 216 files, 382 distinct names | **0** |
+| Historical, never edited: `benchmarks/reports/`, `benchmarks/results/`, `benchmarks/agent-followups/measurements/`, `benchmarks/micro/first-revision.patch` | 2,393 files | unchanged |
+| Owned by the benchmark write-up (not touched here): `README.md` (6 tokens); `BENCHMARKS.md`, `docs/benchmark-history.md` | — | convert at merge: `tools/env_rename.py -i README.md ...` |
+| The alias itself (helpers, their tests, the pre-rename `tests/fixtures/production.ds4.env`, this document) | — | 202 tokens in 9 files, on purpose |
+| ~/llm: `model-cli/templates/models/dsv41-flash-rust.yml` | 164 lines | 0 |
+| ~/llm: generated `models/dsv41-flash-rust.yml` | 163 lines | unchanged until the GPU step runs `go run . sync` |
+| ~/llm: model-cli Go code | 0 (no `DS4_` reference; no `CUDA_\|DS4_` env filter exists) | 0 |
+| ~/llm: `BENCHMARKS.md` (3), `patches/lil-runtime/launcher.py` (3, a different stack's `DS4_OMP_NUM_THREADS`) | — | not this engine's flags / owned elsewhere |
+
+Read sites after the change: 389 Rust reads through `crate::env::{var, var_os, flag}`, 40 native
+reads through `ds_getenv_flag`, 3 build-time variables through `build_var`, 4 Python reads through
+`ww_env.get`, and the bash drivers through `ww_env_import`. Registry (`src/env_registry.rs`): 315
+read flags, 15 names that only deploy files set (`UNREAD`: compose interpolation such as
+`WW_TP2_IMAGE`, retired settings such as `WW_MIXED_PREFILL_TURNS`), 6 test fixture names.
+
+### Alias semantics (identical in every language)
+
+- `WW_X` set: its value is used. `WW_X` unset and `DS4_X` set: the `DS4_X` value is used and
+  `env: DS4_X is deprecated, use WW_X` is logged ONCE per variable per process.
+- Both set and equal: the same deprecation line. Both set and different: the `WW_X` value wins and
+  `env: warning: WW_X and DS4_X are both set and differ; using WW_X (DS4_X is deprecated)` is
+  logged once. Values are never logged.
+- Names outside the prefix (`CUDA_VISIBLE_DEVICES`, `HOME`, ...) pass through unchanged.
+- Engine boot: `env::normalize_process_env()` is the first statement of `main` (single-threaded):
+  every `DS4_*` variable in the process environment is logged once and exported under its `WW_`
+  name when that is unset. From then on every Rust and native reader sees `WW_X`, so the boot log
+  has exactly one line per legacy variable, never one per step, and the native fallback never fires
+  in the server (it exists for the standalone native tests).
+- `/admin/flags`: GET, `/metrics` `runtime_flags` and every answer report `WW_*` names. A POST may
+  use `DS4_X`; it is normalised to `WW_X` (if one body names both spellings, the `WW_X` entry wins).
+  The decode arena v2 allow-list and the class-A registry use the `WW_` names.
+
+### Helpers (the only places that know the legacy prefix)
+
+| Language | Helper | Notes |
+|---|---|---|
+| Rust | `src/env.rs`: `var`, `var_os` (drop-ins for `std::env::*`), `flag`, `resolve` (pure), `message`, `normalize_process_env`, `legacy_name`, `canonical_name` | std-only, so `build.rs` and `tests/hop_fusion_stage0.rs` include it by `#[path]`. Every `std::env::var(_os)` in `src/` now calls `crate::env::*`. |
+| Build script | `build.rs` `build_var(name)` over `src/env.rs` | `WW_FLASHINFER_DIR`, `WW_CUDA_ARCH`, `WW_RECIPE_DIR`; `rerun-if-env-changed` for both spellings; a legacy hit is a `cargo:warning`. |
+| C/CUDA | `native/env_flag.cuh`: `const char *ds_getenv_flag(const char *ww_name)` derives `DS4_<rest>` | header-only (included by `release_trace.cuh`, which `build.rs` pre-includes, and explicitly by every reader file), so `tests/moe_pressure.cu`, `tests/pooled_lifetime.cu` and `tools/check_prompt_selection.cu` need no extra link symbol. |
+| Python | `tools/ww_env.py`: `get`, `resolve`, `normalize` (arm specs, POST bodies), `canonical_name` | `warm_bracket.py` (env reads; arm specs `X:DS4_A=1` become `WW_A`), `mock_engine.py` (POST aliases), `benchmarks/pi-edit/pressure_capture.py`. |
+| bash | `tools/ww_env.sh`: `ww_env_import`, `ww_env_kv` | `lib.sh` imports on source and maps every `ENV=VAL` argument; `warm_bracket.sh`, `confidence_trace_boot.sh`, `clear_mode3_hang.sh`, `hang/hang_*.sh` import at the top. A legacy export is copied to `WW_X` and un-exported, so children (compose, the container) see only `WW_*`. |
+
+Tooling: `tools/env_rename.py FILE|-` converts env files, compose `environment:` blocks, export
+lists, arm strings and prose (`-i` in place, `--reverse` back to `DS4_` for a pre-rename image);
+`--check [ROOT]` lists the remaining tokens outside the exclusions above (exit 1 if any). A line
+containing `ww-env: legacy` keeps its legacy names (used for the `^DS4_` leak check in the
+env dumps of `warm_bracket.sh` / `confidence_trace_boot.sh`). The historical r75 gate template
+(`warm_bracket.py gate_script`) and the r3-kernels scripts (`clear_mode3_hang.sh`) are copied
+through `env_rename.py`, so the copies speak `WW_*`.
+
+### Guards and tests
+
+- `src/env_registry/tests.rs`: every quoted `"WW_*"` literal in `src/`, `native/`, `build.rs`,
+  `tests/*.{rs,cu}`, `tools/*.cu` must be in `FLAGS` (or a fixture) and every registered flag must
+  still be read; no `std::env::var` in `src/` outside `src/env.rs`, no `getenv(` in native code
+  outside `env_flag.cuh`, no direct `env::var("WW_` in `build.rs`, no `"DS4_*"` literal anywhere
+  (a probe file with one bypass of each kind fails both tests). `old_and_new_production_env_resolve_identically`
+  parses the pre-rename `tests/fixtures/production.ds4.env` (verbatim copy) and today's
+  `benchmarks/harness/production.env`: same keys after mapping, every key known, and every
+  registered flag resolves to the same value from either file (legacy source for the old file,
+  canonical for the new). `runtime_flags_and_arena_audit_agree_on_both_files`: the `/admin/flags`
+  store boot values and snapshot and the decode arena v2 refusal are identical for both files.
+- `src/env.rs` tests (resolution table, messages, process fallback + normalisation), and
+  `runtime_flags::tests::legacy_names_in_a_post_are_normalised_aliases`.
+- `tests/test_ww_env.py`: Python helper, bash helper (subprocess), arm-spec aliases,
+  `env_rename.py` round trip `production.ds4.env` ⇄ `production.env` byte for byte, macro/identifier
+  preservation, `--check` clean, no direct `os.environ` read of a flag outside `ww_env.py`, every
+  bash script that reads `WW_*` imports the alias. `tests/test_warm_bracket.py`: an image without
+  the `io.whitewhale.env-prefix` label is refused before any destructive docker call.
+- ~/llm: `model-cli/internal/templates/templates_test.go` asserts the template carries no legacy
+  name and keeps the non-env `ds4-*` names.
+
+### Compatibility traps
+
+1. **A pre-rename image ignores every `WW_*` setting** and would boot on engine defaults. The
+   Dockerfile now labels images `io.whitewhale.env-prefix=WW_`; `lib.sh server_up` and
+   `warm_bracket.sh` refuse an image without the label. Run old images from a pre-rename checkout,
+   or convert the env with `tools/env_rename.py --reverse`.
+2. **Production order matters.** The ~/llm template names the new image tag together with the
+   `WW_*` env; running `go run . sync` + `model-cli switch dsv41-flash-rust` before that image is
+   built fails at `compose up` (image not found) instead of booting r82 without its settings. Do not
+   point the template back at `tp2-r82-20261208` while it uses `WW_*`.
+3. Host shell exports used for compose interpolation (`${WW_X:-default}`) must use the new names
+   when compose is run by hand; the harness maps legacy exports itself.
+4. Historical scripts under `benchmarks/results/` (`arm.sh`, `check.py`) match `DS4_` in env dumps
+   and logs; run them only through the converting copies above, or on pre-rename images.
+5. `benchmarks/harness/override.yml` was regenerated: same settings, `RAYON_NUM_THREADS` now sorts
+   before the `WW_*` block.
+
+### CPU validation (2026-12-09)
+
+- `CUDA_VISIBLE_DEVICES= CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CARGO_TARGET_DIR=/tmp/ds4-rename-target cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 429 passed, 102 ignored (GPU) in the binary; 14 passed, 1 ignored in `tests/hop_fusion_stage0.rs`.
+- The same with `DS4_FLASHINFER_DIR` instead (build script re-ran on the variable change): same counts; the build prints `warning: ds4-flash-rs@0.1.0: env: DS4_FLASHINFER_DIR is deprecated, use WW_FLASHINFER_DIR`.
+- `env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>`: passes (every case; no deprecation line, the script exports `WW_*`). `ds_getenv_flag` checked standalone with g++: legacy-only, both-differ and canonical cases, one line each over three reads.
+- `python3 -m unittest discover -s tests`: 111 tests OK (`tests/test_ww_env.py` new, `tests/test_warm_bracket.py` +1).
+- `cd ~/llm/model-cli && go test ./...` (worktree): all packages ok (new `internal/templates` test).
+- `bash -n` on every touched script, `tools/env_rename.py --check`: 0 remaining; `sk-` grep over both diffs: clean.
+- The binary's boot step: `DS4_FOO=1 DS4_SPEC_K=3 WW_SPEC_K=4 ds4-flash-rs --help` prints one deprecation line for
+  `DS4_FOO` and one conflict warning for `WW_SPEC_K` before the usage text.
+
+### GPU validation (one new image, two boots; for the GPU owner)
+
+```bash
+E=<engine checkout of chore/rename-white-whale>; cd $E
+TAG=ds4-flash-rs:ww-env-$(git rev-parse --short=7 HEAD)     # the ~/llm template names this tag
+nice -n 19 env CARGO_BUILD_JOBS=6 CUDA_HOME=/usr/local/cuda \
+  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+  cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t $TAG .
+docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' $TAG   # WW_
+
+# Boot 1: WW_ production env through the harness (C/C warm bracket, prefixes from the r82 tier).
+WW_IMAGE=$TAG STOP_PRODUCTION=1 PRIME=warm env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C C
+O=$(ls -td benchmarks/results/agents/warm-* | head -1)
+grep -c '^DS4_' $O/session.env                                  # 0
+grep -c '^WW_' $O/session.env                                   # every production setting
+grep -c 'is deprecated' $O/*.server.log $O/*.log 2>/dev/null    # 0 (boot log)
+cat $O/bracket.txt                                              # C1/C2 hashes == r82 (reports/r82-prefill-kernels-20261208.md)
+# while it runs (or in the saved metrics): /metrics .runtime_flags.flags and GET /admin/flags keys all start with WW_
+curl -s -H "Authorization: Bearer $KEY" localhost:8001/admin/flags | jq -r '.flags|keys[]' | grep -vc '^WW_'   # 0
+curl -s -H "Authorization: Bearer $KEY" -d '{"set":{"DS4_SPLIT_ARGMAX":"1"}}' localhost:8001/admin/flags      # applied as WW_SPLIT_ARGMAX
+
+# Boot 2: the OLD DS4_ env reaching the container (engine alias path), same image, same hashes.
+for f in compose.yml deploy/profiles/tp2-prefill.yml benchmarks/harness/override.yml; do
+  python3 tools/env_rename.py --reverse $f > ${f%.yml}.ds4.yml; done
+set -a; . tests/fixtures/production.ds4.env; set +a              # the verbatim pre-rename production.env
+P=$HOME/.cache/ds4-warm-bracket/$(docker image inspect -f '{{.Id}}' $TAG | cut -d: -f2 | cut -c1-16)
+export DS4_TP2_IMAGE=$TAG DS4_HOST_PREFIX_DIR=$P DS4_PLANS_DIR=$PWD/plans DS4_RUN_UID=$(id -u) DS4_RUN_GID=$(id -g) \
+       DS4_STEP_TIMING=1 DS4_MOE_STATS=0
+docker compose --env-file ~/llm/models/.env -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml \
+  -f benchmarks/harness/override.ds4.yml up --no-build -d
+until docker logs dsv41-flash-exl3 2>&1 | grep -q '^serving'; do sleep 5; done
+docker exec dsv41-flash-exl3 env | grep -c '^WW_'                # 0
+N=$(docker exec dsv41-flash-exl3 env | grep -c '^DS4_')
+docker logs dsv41-flash-exl3 2>&1 | grep -c 'is deprecated, use WW_'   # == $N (one line per variable)
+docker logs dsv41-flash-exl3 2>&1 | grep -c 'both set and differ'      # 0
+O2=/tmp/ww-env-legacy-boot; mkdir -p $O2
+python3 -I benchmarks/harness/warm_bracket.py plan C C > $O2/plan.json
+python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $O2/plan.json --out $O2 --prime warm --prefix-dir $P
+python3 -I benchmarks/harness/warm_bracket.py report --out $O2 --image $TAG   # hashes == boot 1 == r82
+docker compose -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml -f benchmarks/harness/override.ds4.yml down --timeout 240
+rm compose.ds4.yml deploy/profiles/tp2-prefill.ds4.yml benchmarks/harness/override.ds4.yml
+journalctl -k -b | grep -ci xid                                  # unchanged
+
+# Then production: in ~/llm (chore/ww-env-prefix merged), sync twice and switch.
+cd ~/llm/model-cli && go test ./... && env -u SHELLOPTS go run . sync && env -u SHELLOPTS go run . sync
+git -C ~/llm diff --stat models/dsv41-flash-rust.yml lite-llm/litellm_config.yaml   # model file: DS4_ -> WW_ + image; LiteLLM: no change
+model-cli switch dsv41-flash-rust
+docker exec dsv41-flash-rust env | grep -c '^DS4_'                # 0
+docker logs dsv41-flash-rust 2>&1 | grep -c 'is deprecated'      # 0
+```
+
 ## Stage 2: image tag prefix and model-cli alias entry (plan, not implemented)
 
 Goal: `white-whale:` becomes the primary image name and `model-cli switch white-whale` works,
@@ -243,8 +413,8 @@ Checklist:
 
 - [ ] Tag production: `deploy/tag-alias.sh` (stage 1). From the next release on, build with both tags: `docker build -t white-whale:tp2-rNN-<date> -t ds4-flash-rs:tp2-rNN-<date> .` and move both `:latest` tags. After one round, drop `ds4-flash-rs` from the build command only; never `docker rmi` the historical `ds4-flash-rs:*` tags that reports and arm strings reference.
 - [ ] Engine `compose.yml:4`: `image: white-whale:local` (local build tag).
-- [ ] `deploy/profiles/tp2-prefill.yml:3`: default `${DS4_TP2_IMAGE:-white-whale:tp2-r82-20261208}`. That default is still `ds4-flash-rs:tp2-r77-20261207` today (stale against production r82); fix it in the same change. The other ten profiles pin historical images and stay.
-- [ ] Harness defaults and examples: `benchmarks/harness/lib.sh:8` (comment), `benchmarks/harness/README.md:22,63`, `confidence_trace_boot.sh:37`, `clear_mode3_hang.sh:38`, `docs/testing.md:36`. `DS4_IMAGE` stays required; only defaults and examples change.
+- [ ] `deploy/profiles/tp2-prefill.yml:3`: default `${WW_TP2_IMAGE:-white-whale:tp2-r82-20261208}`. That default is still `ds4-flash-rs:tp2-r77-20261207` today (stale against production r82); fix it in the same change. The other ten profiles pin historical images and stay.
+- [ ] Harness defaults and examples: `benchmarks/harness/lib.sh:8` (comment), `benchmarks/harness/README.md:22,63`, `confidence_trace_boot.sh:37`, `clear_mode3_hang.sh:38`, `docs/testing.md:36`. `WW_IMAGE` stays required; only defaults and examples change.
 - [ ] `~/llm/model-cli/templates/models/dsv41-flash-rust.yml:4`: `image: white-whale:tp2-rNN-<date>`. The service name and `container_name: dsv41-flash-rust` stay.
 - [ ] model-cli code change (`~/llm/model-cli`), required before the new entry. Today two entries cannot share one compose file:
   - `sync` would emit a second set of LiteLLM `model_list` entries for the new id. Add an `alias_of: dsv41-flash-rust` field in `internal/config` so that sync emits routes once, under the unchanged names.
@@ -258,19 +428,19 @@ Risks:
 
 1. Two model-cli entries for one container: LiteLLM gets duplicate routes (identical `model_name`s become a load-balanced pair or fail validation), both entries appear as running, and resolving the default model is ambiguous. Only the `alias_of` code change mitigates this; without it, do not add the entry.
 2. Tag drift: `ds4-flash-rs:latest` and `white-whale:latest` can point at different images if a release forgets one. Release check: `docker image inspect -f '{{.Id}}' ds4-flash-rs:latest white-whale:latest` must print the same id twice.
-3. Recorded arm strings pin `DS4_IMAGE=ds4-flash-rs:...`; replaying an old experiment needs the old tag, so old tags are not pruned.
+3. Recorded arm strings pin `DS4_IMAGE=ds4-flash-rs:...` (legacy spelling, still accepted by the harness); replaying an old experiment needs the old tag, so old tags are not pruned.
 4. Changing the template's image reference makes compose recreate the container on the next `model-cli switch` or `up -d`, even though the image is the same. Do it in a maintenance window (six-client cold prime ~180 s; prefixes persist on disk).
 5. Disk-cleanup or prune commands that filter on the repository `ds4-flash-rs` will miss the `white-whale` repository.
 
 GPU validation (needs the GPUs; schedule with whoever owns them):
 
 1. `env -u SHELLOPTS bash deploy/tag-alias.sh`; `docker image inspect -f '{{.Id}}' ds4-flash-rs:tp2-r82-20261208 white-whale:tp2-r82-20261208` prints one id twice.
-2. Before switching: `docker exec dsv41-flash-rust env | grep '^DS4_' | sort > /tmp/env-old`; save the r82 warm-bracket hashes.
+2. Before switching: `docker exec dsv41-flash-rust env | grep '^WW_' | sort > /tmp/env-old`; save the r82 warm-bracket hashes.
 3. `cd ~/llm/model-cli && go test ./... && go run . sync && go run . sync && ./install.sh`; `git -C ~/llm diff lite-llm/litellm_config.yaml` shows no change (same route names, count and `api_base`).
 4. `model-cli list`: one running marker; `white-whale` listed, `dsv41-flash-rust` marked as alias.
 5. `model-cli switch white-whale`; wait until `docker logs dsv41-flash-rust 2>&1 | grep '^serving'` prints `serving DeepSeek V4.1 Flash on ... (engine: White Whale)`.
 6. `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` is `white-whale:tp2-r82-20261208`, and `docker inspect -f '{{.Image}}' dsv41-flash-rust` matches the id from step 1.
-7. `docker exec dsv41-flash-rust env | grep '^DS4_' | sort > /tmp/env-new; diff /tmp/env-old /tmp/env-new` is empty.
+7. `docker exec dsv41-flash-rust env | grep '^WW_' | sort > /tmp/env-new; diff /tmp/env-old /tmp/env-new` is empty.
 8. Smoke: native `/v1/models` (with key) returns `id: "DeepSeek V4.1 Flash"`; `/metrics | jq .engine` returns `"White Whale"`; one request through LiteLLM on each of the three routes returns an answer; `model-cli switch dsv41-flash-rust` reports "already running"; `eval $(model-cli claude)` prints the unchanged model name and compaction window (400000).
 9. Greedy identity: warm-bracket hashes (C1, C6, 25k, 100k needle) equal the r82 production hashes. The image is identical, so this checks wiring; one round is enough.
 10. Xid count (`journalctl -k | grep -ci xid`) unchanged.
@@ -288,7 +458,7 @@ Checklist:
 - [ ] `libds4.a` lookups: `tests/run_moe_pressure.sh` takes the archive as an argument and needs no change. Where docs or scripts show the archive path, use `ls -t <target>/release/build/*/*/out/libds4.a | head -1`, which works with any crate name. Historical design docs keep the old path as written.
 - [ ] `tests/test_warm_bracket.py` (6 matches) has image-name fixtures; update only those that assert a default.
 - [ ] CI: there is none in the repo (no `.github/`).
-- [ ] Unchanged: cache dirs, `libds4.a`, `DS4_*` (see "Never renamed").
+- [ ] Unchanged: cache dirs, `libds4.a`, the `WW_*` flag names (stage 1b; see "Never renamed").
 
 Risks:
 
@@ -303,7 +473,7 @@ Validation (GPU, after stage 2 is live):
 
 1. CPU: `cargo check --all-targets`, CPU-only `cargo test`, the Python unittests, `bash -n` on every edited script, `env -u SHELLOPTS bash tests/run_moe_pressure.sh $(ls -t $CARGO_TARGET_DIR/release/build/*/*/out/libds4.a | head -1)`.
 2. Build `white-whale:tp2-rNN-<date>` plus the `ds4-flash-rs:` alias tag; `docker run --rm --entrypoint ls IMG -l /usr/local/bin` shows `white-whale` (and the compat symlink if kept); `docker inspect -f '{{.Config.Entrypoint}}' IMG`.
-3. Boot through model-cli; check `grep '^serving'` in the logs; the `docker exec dsv41-flash-rust env | grep '^DS4_'` dump matches the pre-switch dump; `pgrep -x white-whale` finds one process.
+3. Boot through model-cli; check `grep '^serving'` in the logs; the `docker exec dsv41-flash-rust env | grep '^WW_'` dump matches the pre-switch dump; `pgrep -x white-whale` finds one process.
 4. Identity: warm-bracket hashes (C1, C6, 25k, 100k needle) are identical to the previous production image; one cold six-client prime lands within the ±8 % noise band (two samples max).
 5. Tooling: `perf_capture.sh` (6 s), `hang/hang_stacks.sh` with `DRY_RUN=1` and then one real stack dump of the running container, and one boot of the `nsys.yml` overlay up to `serving`.
 6. LiteLLM smoke on the three routes; Xid count unchanged.

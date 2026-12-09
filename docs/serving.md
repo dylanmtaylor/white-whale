@@ -7,8 +7,8 @@ The coding profile uses the locally built release image. It drafts repeated patt
 Run these commands from the root of this checkout beside the workstation stack’s `models/` directory.
 
 ```sh
-export DS4_RUN_UID="$(id -u)" DS4_RUN_GID="$(id -g)"
-install -d -m 700 "${DS4_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}"
+export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
+install -d -m 700 "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}"
 docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml up --no-build -d --wait
 ```
 
@@ -31,7 +31,7 @@ cd ~/llm
 docker compose -p models -f models/dsv41-flash-exl3.yml up -d --wait
 ```
 
-The TP2 prefill profile accepts `DS4_TP2_PRELOAD_LAYERS` from 0 (default) through 20. At startup both inference GPUs load their routed expert shards for the first requested encoder layers in checkpoint order. Each complete layer uses about 2.39 GiB per GPU. Each rank stops when it reaches its expert cache budget or its next allocation would leave less than 512 MiB free. Preloading copies weights before readiness and leaves routed access counts at zero. The `tp2_preload` startup log reports per-device slot counts and bytes, preload time and total model-open time.
+The TP2 prefill profile accepts `WW_TP2_PRELOAD_LAYERS` from 0 (default) through 20. At startup both inference GPUs load their routed expert shards for the first requested encoder layers in checkpoint order. Each complete layer uses about 2.39 GiB per GPU. Each rank stops when it reaches its expert cache budget or its next allocation would leave less than 512 MiB free. Preloading copies weights before readiness and leaves routed access counts at zero. The `tp2_preload` startup log reports per-device slot counts and bytes, preload time and total model-open time.
 
 ## Prefix caching and API
 

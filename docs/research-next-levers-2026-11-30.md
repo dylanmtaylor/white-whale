@@ -37,7 +37,7 @@ long-context decode time goes.
 - vLLM's work on the same problem: a faster `topKperRow` decode kernel plus a long-context variant,
   a per-row algorithm choice that fits one CUDA graph (+17 % per-token at 128K decode), and an
   "indexer overlap via multistream" item still open. Our top-k already runs on the GPU
-  (`DS4_GPU_INDEX=1`); the multistream overlap of indexer and attention is the lossless version of
+  (`WW_GPU_INDEX=1`); the multistream overlap of indexer and attention is the lossless version of
   MLI's second half and worth trying first.
 
 **Checked in the code (01:30):** this model already shares the indexer across layers. `select()`
@@ -73,7 +73,7 @@ in decode and the C6 profile shows 28 % idle on each GPU, much of it inter-kerne
   expert kernels without waiting for routes, read `counts[2]` (missing) at the layer end; with the
   pinned hot set, ~1.7 misses per step today. Removes the per-layer D2H bubble.
 
-**Measured (02:00):** the deferred miss check (`DS4_RESIDENT_NOWAIT`) is implemented, bit-identical,
+**Measured (02:00):** the deferred miss check (`WW_RESIDENT_NOWAIT`) is implemented, bit-identical,
 and flat at C4/C6 (478 / 502 vs 477 / 508). The host wait was not the bottleneck; the remaining
 decode floor is expert weight reads (~150 distinct experts × 12.7 MB per layer per six-client step
 ≈ 22 ms of the ~40 ms step across both GPUs) plus the owner/peer alternation. Graphs and fusion
@@ -146,7 +146,7 @@ local-inference-lab/rtx6kpro PCIe one-shot all-reduce; DeepSeek-V4.1-Flash paper
 | Item | Outcome |
 |---|---|
 | 1 indexer | Already shared across layers by the architecture; closed. |
-| 2 decode host syncs | `DS4_RESIDENT_NOWAIT` built, bit-identical, flat; decode floor is expert weight reads. |
+| 2 decode host syncs | `WW_RESIDENT_NOWAIT` built, bit-identical, flat; decode floor is expert weight reads. |
 | 3 tree speculation | Attention kernel done and tested; Markov branching, CSA2 pair compression of tentative rows, Engram per-node contexts and ring compaction remain (design doc). |
 | 4a FP8 staging | Not applicable: the S8B input is Hadamard-transformed per expert (`had_in(x, suh[e])`) before quantization, so there is no per-token quantized form to stage; an FP8 round-trip before the transform would change precision. |
 | 4b peer push of sums | The collect already runs on the transfer stream overlapped with the owner's kernels; a remote-store kernel would move the same bytes on the peer's critical path. Not pursued. |
@@ -155,15 +155,15 @@ local-inference-lab/rtx6kpro PCIe one-shot all-reduce; DeepSeek-V4.1-Flash paper
 
 ## Morning addendum (2026-11-30, 03:30)
 
-- Round 21 (`DS4_GPU_EMBED=1`): the token embedding gather moved to the GPU from a pinned table — the host conversion + 160 MiB upload was 37 ms of every 8k chunk with both GPUs idle. Fresh 60k / 196k 7.78 / 21.68 → 7.49 / 20.95 s, bit-identical.
-- Round 22 (`DS4_FUSE_RESIDUAL=1`): expand + next-branch prepare fused (one pass over h fewer): 7.52 / 20.86 → 7.44 / 20.59 s, bit-identical.
+- Round 21 (`WW_GPU_EMBED=1`): the token embedding gather moved to the GPU from a pinned table — the host conversion + 160 MiB upload was 37 ms of every 8k chunk with both GPUs idle. Fresh 60k / 196k 7.78 / 21.68 → 7.49 / 20.95 s, bit-identical.
+- Round 22 (`WW_FUSE_RESIDUAL=1`): expand + next-branch prepare fused (one pass over h fewer): 7.52 / 20.86 → 7.44 / 20.59 s, bit-identical.
 - New per-chunk host timers (`embed`, `engram_wait`, `engram_apply`, `move20`, `hc_attn`, `expand`, `tail`) account for the whole chunk now; timers around sync points report GPU queue drain, so size candidates from nsys.
-- The fresh profile: both GPUs idle only 4 % of a prompt chunk; one GPU alone 51 % (decode: 59 %). Item 4 (one-shot push) and the dense-wire question are closed: `DS4_HEAD_PARALLEL_PREFILL=0` is 17–23 % slower, `DS4_TP_DENSE=0` is invalid above chunk 512. The remaining structural lever is session-homed attention with one merged expert pass: `session-parallel-attention.md`.
+- The fresh profile: both GPUs idle only 4 % of a prompt chunk; one GPU alone 51 % (decode: 59 %). Item 4 (one-shot push) and the dense-wire question are closed: `WW_HEAD_PARALLEL_PREFILL=0` is 17–23 % slower, `WW_TP_DENSE=0` is invalid above chunk 512. The remaining structural lever is session-homed attention with one merged expert pass: `session-parallel-attention.md`.
 
 ## Day addendum (2026-11-30, 10:30–13:30): two homes built, host-side levers measured
 
-- Two-home decode implemented end to end (`DS4_HOMES=2`, `DS4_HOMES_MERGE=1`): exact (60/60 outputs identical) but −11–13 % at C4/C6. One host thread issues ~100 small kernels per layer per GPU and each lane's GPU time ≈ its issue time, so the lanes never overlap. Default off; `docs/session-parallel-attention.md`.
-- Host stalls on the single path (2 cudaMalloc/cudaFree per layer, ~30 synchronous copies per step, cudaMemGetInfo per layer) were all fixed or bypassed and all **flat** at C4/C6: pool size classes + eviction (`DS4_POOL_CLASSES`), pinned H2D ring (`DS4_PINNED_H2D`) — the GPUs are the critical path during the owner-only phases.
-- Fused GEMV (`DS4_FUSED_GEMV`): bit-exact but 4–5 % slower (serial last-CTA split sum, FP32 B operand). Default off.
+- Two-home decode implemented end to end (`WW_HOMES=2`, `WW_HOMES_MERGE=1`): exact (60/60 outputs identical) but −11–13 % at C4/C6. One host thread issues ~100 small kernels per layer per GPU and each lane's GPU time ≈ its issue time, so the lanes never overlap. Default off; `docs/session-parallel-attention.md`.
+- Host stalls on the single path (2 cudaMalloc/cudaFree per layer, ~30 synchronous copies per step, cudaMemGetInfo per layer) were all fixed or bypassed and all **flat** at C4/C6: pool size classes + eviction (`WW_POOL_CLASSES`), pinned H2D ring (`WW_PINNED_H2D`) — the GPUs are the critical path during the owner-only phases.
+- Fused GEMV (`WW_FUSED_GEMV`): bit-exact but 4–5 % slower (serial last-CTA split sum, FP32 B operand). Default off.
 - Standalone cold-weight GEMV benchmark (`/tmp/gemvbench/bench2.cu`, idle GPU 1): the production `mx_project` reaches 0.9–1.0 TB/s on the big projections (18–23 µs each); prefetch variants do not help; more splits +10 %. In production the same launches take 33–49 µs (p50), i.e. ~2× slower than standalone — bursty small-kernel load at stock clocks. A kernel rewrite is worth ≤ 2 % of the step.
 - Decode kernel time per layer per device is ≈ 2.0 ms of the 3.6 ms layer: experts 0.95 ms (≈55 % of HBM peak), dense GEMVs 0.29, attention 0.24, hyper-connection dots 0.11. The remaining structural lever stays the two-home overlap, which now needs a host thread per home (or far fewer launches) to pay off.

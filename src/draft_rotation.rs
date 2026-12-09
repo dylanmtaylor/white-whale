@@ -210,14 +210,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs"]
     fn cuda_live_draft_rotation_keeps_only_observed_rows_and_their_physical_slots() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
         let mut rt = Runtime::open(
-            std::path::Path::new(&std::env::var("DS4_TEST_PACK")?),
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
             [0, 1],
         )?;
         let trace = [0.25, 0.5, 1.];

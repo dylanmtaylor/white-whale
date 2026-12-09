@@ -1,10 +1,10 @@
-# R3-4a: a drafter width that depends on the session count (`DS4_SPEC_K_SOLO`)
+# R3-4a: a drafter width that depends on the session count (`WW_SPEC_K_SOLO`)
 
 TODO item 1, round 3, experiment R3-4a. Branch `experiment/spec-k-by-sessions`. The change is in code only. No GPU run has been done, so this note makes no performance claim.
 
 ## 1. Why
 
-R3-1 ([report](../benchmarks/reports/r3-speculation-c1-20261206.md)) measured `DS4_SPEC_K=9` against the default width of 7 for the code drafter:
+R3-1 ([report](../benchmarks/reports/r3-speculation-c1-20261206.md)) measured `WW_SPEC_K=9` against the default width of 7 for the code drafter:
 
 - **C1 404k: +3.2 %** (220.5 → 227.7 tok/s). Tokens per step rose from 5.86 to 6.35. Drafter positions 8 and 9 still land ~0.49 accepted tokens per step. Each extra drafted position costs ~0.64 ms (drafter plus verification).
 - **Batched steps lose:** 25k C6 −3.3 %, C6 404k −1.2 %. At C6, `draft_width` rose from 37 to 48 tokens per step and `forward_ms` by ~4 ms, for +0.28 accepted tokens per round.
@@ -16,9 +16,9 @@ All of K9's losses come from steps where several sessions decode. Its gain comes
 
 All references are to `main` `2b1ff13`. Branch line numbers are given in brackets.
 
-- **The width is set once at boot.** `spec_k()` (`src/model.rs:34`) resolves `DS4_SPEC_K` (default 7 for code weights, 5 for released, 0 with `DS4_DRAFTER=none`) into `Model::spec_k` (`src/model.rs:573`).
+- **The width is set once at boot.** `spec_k()` (`src/model.rs:34`) resolves `WW_SPEC_K` (default 7 for code weights, 5 for released, 0 with `WW_DRAFTER=none`) into `Model::spec_k` (`src/model.rs:573`).
 - **The width is applied per session per step** in `Model::step_batch` (`src/model.rs:1183` [1227]): `let width = self.spec_k.min(remaining)`. It becomes `Proposal::learned_width` and then `DraftInput::width`.
-- **The drafter runs once per step.** `learned_proposals` (`src/model.rs:1448`) calls `draft::propose_many`, which is grouped when `DS4_BATCH_DRAFT=1` and more than one session drafts, or per request otherwise. Every proposal is `width` rows long (`src/draft.rs:117-124`) before the confidence gate (`src/draft.rs:155`, `confidence::Gate::configured(concurrent_sessions, …)`) truncates it.
+- **The drafter runs once per step.** `learned_proposals` (`src/model.rs:1448`) calls `draft::propose_many`, which is grouped when `WW_BATCH_DRAFT=1` and more than one session drafts, or per request otherwise. Every proposal is `width` rows long (`src/draft.rs:117-124`) before the confidence gate (`src/draft.rs:155`, `confidence::Gate::configured(concurrent_sessions, …)`) truncates it.
 - **Verification checks the width.** `plan_decode` rejects a learned proposal longer than its `learned_width` (`src/model.rs:1505`). The target verifies `1 + proposal` rows per session.
 - **What the scheduler passes in.** On every pass, `scheduler::schedule` (`src/api/scheduler.rs:571-584`) hands `step_batch` the resident slots that are `ready`. Waiting, held and swapped-out sessions are never in the slice.
 
@@ -44,16 +44,16 @@ Counting the verifying sessions, rather than the sessions that use the learned d
 
 ## 4. The rule
 
-`DS4_SPEC_K_SOLO=<k>` (`src/spec_width.rs`, included as `model::spec_width`):
+`WW_SPEC_K_SOLO=<k>` (`src/spec_width.rs`, included as `model::spec_width`):
 
 | Verifying sessions in the step | Learned width |
 |---|---|
 | 0 | n/a (no decode) |
-| 1 | `k` if `DS4_SPEC_K_SOLO` is set to 1–16, else `DS4_SPEC_K` |
-| ≥ 2 | `DS4_SPEC_K` (unchanged) |
+| 1 | `k` if `WW_SPEC_K_SOLO` is set to 1–16, else `WW_SPEC_K` |
+| ≥ 2 | `WW_SPEC_K` (unchanged) |
 
-- **Accepted values:** unset or `0` means off. `1..=16` is the drafter's proposal limit (`draft::MAX_DRAFT_WIDTH`, shared by `DS4_SPEC_K`, `propose_many` and the confidence head). Anything else fails at boot, including an empty value. Under `DS4_DRAFTER=none` the value is ignored, and the boot log says so.
-- **Unchanged:** the prompt-lookup proposals (they never read `spec_k`), the confidence gate and its threshold (`concurrent_sessions == 1` already selects the unbatched threshold 0.4), `DS4_CONFIDENCE_BATCH_DELTA` and the adaptive and fixed batch budgets. The budgets only act with more than one drafted request, and in those steps the width is `K`.
+- **Accepted values:** unset or `0` means off. `1..=16` is the drafter's proposal limit (`draft::MAX_DRAFT_WIDTH`, shared by `WW_SPEC_K`, `propose_many` and the confidence head). Anything else fails at boot, including an empty value. Under `WW_DRAFTER=none` the value is ignored, and the boot log says so.
+- **Unchanged:** the prompt-lookup proposals (they never read `spec_k`), the confidence gate and its threshold (`concurrent_sessions == 1` already selects the unbatched threshold 0.4), `WW_CONFIDENCE_BATCH_DELTA` and the adaptive and fixed batch budgets. The budgets only act with more than one drafted request, and in those steps the width is `K`.
 - **The width is still capped per session** by the remaining output (`step_k.min(remaining)`), as before.
 
 ### Buffers and rings
@@ -68,7 +68,7 @@ The only bound is therefore `max(K, K_SOLO) ≤ 16`, which the parser enforces. 
 
 ### Warm-up
 
-The decode warm-up (`DS4_WARMUP_DECODE=1`, the production default) already covers both widths:
+The decode warm-up (`WW_WARMUP_DECODE=1`, the production default) already covers both widths:
 
 - its single-session decode runs through `step_batch` with one verifying session, so it drafts at `K_SOLO`;
 - its concurrent wave (6 → 4 sessions) drafts at `K`.
@@ -81,7 +81,7 @@ Speculation is exact under greedy verification. `verify_proposals` (`src/model.r
 
 The committed sequence is therefore the target's greedy continuation, whatever the drafter proposed and however wide the proposal was. The one assumption is that the target's logits for a row do not depend on how many rows share the pass. R3-1 checked this for widths 7, 9 and 11: hashes were identical in all 10 boots, across prime, C6, C1 and 25k. The A/B below checks it again.
 
-With sampling (temperature > 0), each step draws one sample per verified row from a per-step seed, and the rows are consumed up to the first mismatch. A different width changes how many rows each step verifies and how many steps there are, so different random draws land on each position. Outputs then follow the same distribution but are not byte-identical. This is true of any `DS4_SPEC_K` change too.
+With sampling (temperature > 0), each step draws one sample per verified row from a per-step seed, and the rows are consumed up to the first mismatch. A different width changes how many rows each step verifies and how many steps there are, so different random draws land on each position. Outputs then follow the same distribution but are not byte-identical. This is true of any `WW_SPEC_K` change too.
 
 What changes in single-session steps:
 
@@ -129,7 +129,7 @@ So a ×1.00–1.05 rise per token is expected. R3-1's ×1.075 is a single sample
 
 - **`src/spec_width.rs` (new, `model::spec_width`):**
   - `SpecWidth { multi, solo }`:
-    - `parse` / `configured` read `DS4_SPEC_K_SOLO`; unset or `0` means off, `1..=16` is accepted, anything else is rejected, and the value is ignored without a drafter;
+    - `parse` / `configured` read `WW_SPEC_K_SOLO`; unset or `0` means off, `1..=16` is accepted, anything else is rejected, and the value is ignored without a drafter;
     - `for_step(verifying)` and `solo_step(verifying)` apply the rule;
     - `max()` is the sizing bound;
     - `boot_line()` builds the boot log line.
@@ -150,13 +150,13 @@ So a ×1.00–1.05 rise per token is expected. R3-1's ×1.075 is a single sample
 
 ## 8. GPU validation plan (2-sample cap)
 
-Run only when GPUs 1 and 2 are free. Use the R3-1 harness (`benchmarks/results/agents/r3-spec-20261206/`) with an image built from this branch, The harness forwards `DS4_SPEC_K_SOLO` from `benchmarks/harness/override.yml` as a bare key (`DS4_SPEC_K_SOLO:`, generated from `gen_override.py` `EXTRA`), like `DS4_SPEC_K:`. Compose passes it only when it is set in the environment. It must not be forwarded as `${DS4_SPEC_K_SOLO:-}`: the control arms would then get an empty value, which fails boot.
+Run only when GPUs 1 and 2 are free. Use the R3-1 harness (`benchmarks/results/agents/r3-spec-20261206/`) with an image built from this branch, The harness forwards `WW_SPEC_K_SOLO` from `benchmarks/harness/override.yml` as a bare key (`WW_SPEC_K_SOLO:`, generated from `gen_override.py` `EXTRA`), like `WW_SPEC_K:`. Compose passes it only when it is set in the environment. It must not be forwarded as `${WW_SPEC_K_SOLO:-}`: the control arms would then get an empty value, which fails boot.
 
-**Arms:** C / X / C on the same image, where X = `DS4_SPEC_K_SOLO=9`. Every boot uses the production env (`production.env`, r68c) plus `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, a fresh prefix tier, core dumps, the watchdog, and an env check confirming the flag reached the container (X only).
+**Arms:** C / X / C on the same image, where X = `WW_SPEC_K_SOLO=9`. Every boot uses the production env (`production.env`, r68c) plus `WW_STEP_TIMING=1 WW_MOE_STATS=0`, a fresh prefix tier, core dumps, the watchdog, and an env check confirming the flag reached the container (X only).
 
 **Each boot:**
 
-1. Boot log: X prints `speculation width: DS4_SPEC_K_SOLO=9 … DS4_SPEC_K=7 …`, and C prints no such line.
+1. Boot log: X prints `speculation width: WW_SPEC_K_SOLO=9 … WW_SPEC_K=7 …`, and C prints no such line.
 2. Prime: the cold six-client 404k coding prime.
 3. C6 404k: `long_decode.py --clients 6 --output 768 --rounds 2`.
 4. C1 404k: `--clients 1 --rounds 2`.
@@ -175,7 +175,7 @@ Run only when GPUs 1 and 2 are free. Use the R3-1 harness (`benchmarks/results/a
 
 **Promotion if X wins:**
 
-- set `DS4_SPEC_K_SOLO=9` as an env default in the production profile and template (`deploy/profiles/tp2-prefill.yml`, the model-cli template, `production.env`);
+- set `WW_SPEC_K_SOLO=9` as an env default in the production profile and template (`deploy/profiles/tp2-prefill.yml`, the model-cli template, `production.env`);
 - update the `docs/engine.md` row and the ledger;
 - no image change is needed beyond the branch merge.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: nsys_graph_gate.py <sqlite>
-F9 gating measurement (decode graphs stage B/C, docs/decode-graph-stage-bc-2026-12-06.md §7) from a DS4_NVTX=1 capture.
+F9 gating measurement (decode graphs stage B/C, docs/decode-graph-stage-bc-2026-12-06.md §7) from a WW_NVTX=1 capture.
 Per decode step (steps = gather_embed launches per device), on the engine thread's NVTX ranges:
   - attention   : the per-layer `attention` range (head + body + tail of the eager path)
   - expand gap  : from the end of `attention` to the start of the next `moe` (expand_prepare(ffn), Engram gather, prepare)

@@ -59,7 +59,7 @@ __device__ __forceinline__ void score_block(const float *row_scores, Winner *out
 }
 // One winner per 256 columns of `cols` columns per row (row stride `stride`).
 // Column i is vocabulary id `offset + i`: the full-vocabulary call passes
-// (vocab, vocab, 0); a tensor-parallel half (`DS4_SPLIT_ARGMAX`) passes its
+// (vocab, vocab, 0); a tensor-parallel half (`WW_SPLIT_ARGMAX`) passes its
 // half width, the half width and its first id. The Gumbel key is the global
 // id, so a half scores every column exactly as the full call does.
 template<bool Sample>
@@ -92,7 +92,7 @@ extern "C" int ds4_sample(int device,const float *logits,float *scratch,float *i
 }
 
 // ---------------------------------------------------------------------------
-// `DS4_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): the vocabulary head is
+// `WW_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): the vocabulary head is
 // tensor-parallel (owner: ids [0, half), peer: ids [half, 2*half)). Instead of
 // copying the peer's logits half to the owner and reducing the interleaved
 // rows, each GPU reduces its own half with `score_parts` (global ids, the same
@@ -294,7 +294,7 @@ __global__ void split_interleave(const float *home, const float *peer, float *ou
     out[at]=home[i];
     out[at+half]=peer[i];
 }
-// Fallback (`DS4_SPLIT_ARGMAX=greedy` with a sampled session): the full
+// Fallback (`WW_SPLIT_ARGMAX=greedy` with a sampled session): the full
 // [rows, 2*half] logits on the owner, the bytes `ds_tp_project` gathers. The
 // peer half is pushed by the peer's legacy stream (the stream that owns it)
 // into `landing` ([rows, half] on the owner), after the owner's `start`.

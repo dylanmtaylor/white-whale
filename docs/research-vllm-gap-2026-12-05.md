@@ -4,7 +4,7 @@ Desk research from the repository's own measurements and profiles; no new GPU ru
 busy with the fault reproduction loop). Numbers are the latest matched or near-matched comparisons
 on this host at 600 W per GPU.
 
-> **Update 2026-12-05 (later the same day).** The matched measurement on the production workload overturned §1's conclusion: on the six-stream **404k coding** fixture vLLM is ~55 % faster (430 vs 276–279 tok/s, same tokens per step, 66 vs ~100 ms per step), see `benchmarks/reports/vllm-gap-coding-20261205.md`. The profile (`profile-coding-404k-20261205.md`) showed the native step is host-bound (both GPUs idle 48 %: per-layer `capacity()` free/reallocate churn, 852 `cudaFree` per step), not kernel-bound. Promoted since: `DS4_LAZY_CAPACITY=1` (+7 % coding, +5 % 25k; round 68a) and the LSE-stride fault fix (round 68, `lse-stride-fix-validation-20261205.md`). Rejected: the decode arena (`arena-ab-20261205.md`). Items 2–5 below are superseded by the ranked levers in the profile report and TODO item 1; the "native leads everywhere but prose" framing in §1 is wrong.
+> **Update 2026-12-05 (later the same day).** The matched measurement on the production workload overturned §1's conclusion: on the six-stream **404k coding** fixture vLLM is ~55 % faster (430 vs 276–279 tok/s, same tokens per step, 66 vs ~100 ms per step), see `benchmarks/reports/vllm-gap-coding-20261205.md`. The profile (`profile-coding-404k-20261205.md`) showed the native step is host-bound (both GPUs idle 48 %: per-layer `capacity()` free/reallocate churn, 852 `cudaFree` per step), not kernel-bound. Promoted since: `WW_LAZY_CAPACITY=1` (+7 % coding, +5 % 25k; round 68a) and the LSE-stride fault fix (round 68, `lse-stride-fix-validation-20261205.md`). Rejected: the decode arena (`arena-ab-20261205.md`). Items 2–5 below are superseded by the ranked levers in the profile report and TODO item 1; the "native leads everywhere but prose" framing in §1 is wrong.
 
 ## 1. Where the gaps actually are
 
@@ -58,12 +58,12 @@ at 25k) and slower prefill.
 
 | Lever | Result at ~400k ×6 | Verdict |
 |---|---|---|
-| Stream-ordered transients + allocate-first (`DS4_ASYNC_TRANSIENTS=1`, `DS4_RESERVE_ON_FAIL=1`) | 198/195 → 209 | Unsafe (Xid 31 with side-stream readers); rolled back twice |
+| Stream-ordered transients + allocate-first (`WW_ASYNC_TRANSIENTS=1`, `WW_RESERVE_ON_FAIL=1`) | 198/195 → 209 | Unsafe (Xid 31 with side-stream readers); rolled back twice |
 | Lazy capacity, pool size classes, reclaim variants, fused GEMV, deferred miss check (`NOWAIT`) | all flat (±2 %) | Host-side cuts no longer pay |
 | CPU experts for misses (recipe `cpuexp`), with/without sync-free MoE | flat to −10 % | 24-core host; recipe authors saw the same |
-| Expert prefetch from a lookahead router (`DS4_PREFETCH`) | −9 / −16 % | Extra router + readback + evictions cost more |
-| Tensor-parallel decode attention (`DS4_DECODE_TP`) | −20 % | KV mirror evicts experts |
-| Two-home decode (`DS4_HOMES=2`), exact | −11–13 % at C4/C6 | One host thread issues ~100 kernels per layer per GPU; lanes never overlap |
+| Expert prefetch from a lookahead router (`WW_PREFETCH`) | −9 / −16 % | Extra router + readback + evictions cost more |
+| Tensor-parallel decode attention (`WW_DECODE_TP`) | −20 % | KV mirror evicts experts |
+| Two-home decode (`WW_HOMES=2`), exact | −11–13 % at C4/C6 | One host thread issues ~100 kernels per layer per GPU; lanes never overlap |
 | Owner-side dense copies, peer move, drafter confidence gate 0.2, pool trim | −2 to −15 % | Rejected |
 | Stream-wide expert-slot fence (Dec 4) | −27 to −57 % | Rejected; also did not fix the fault |
 
@@ -77,7 +77,7 @@ at 25k) and slower prefill.
    fixture once with `deploy/profiles/reference-drafter.yml` (released DSpark, k=5) to see how much
    of vLLM's essay advantage is draft acceptance rather than engine structure. Cost: harness only.
 2. **Decode warm-up at boot** (0.5 day, lossless): the first single-client wave after other work
-   pays 2.31 s to first token versus 0.28 s on vLLM. `DS4_WARMUP` runs one prefill-shaped prompt
+   pays 2.31 s to first token versus 0.28 s on vLLM. `WW_WARMUP` runs one prefill-shaped prompt
    only; add a short decode (1, 4 and 6 rows, with the drafter) so the first real request does not
    pay first-shape costs. Affects the first request of a boot only, but that is what every
    benchmark harness measures first.
@@ -96,7 +96,7 @@ at 25k) and slower prefill.
    mirroring KV. Expected 15–25 % at 400k, some gain at 25k. Needs the item 3 groundwork first.
 5. **Session-aware drafter policy** (1–2 days): accept-rate-driven choice between code-tuned and
    released drafter weights per session would raise tokens per step on prose. Cost caveat: the
-   drafter's 384 experts (~4.8 GiB) are not pinned in production (correction 2026-12-05: `DS4_HOT_PIN`
+   drafter's 384 experts (~4.8 GiB) are not pinned in production (correction 2026-12-05: `WW_HOT_PIN`
    pins backbone experts only; see `drafter-host-time-2026-12-05.md`), the LFU holds them on the
    drafting GPU and they already miss at 404k; holding two drafters
    costs expert-cache room, which this regime cannot spare (see §2). Only viable if item 1 shows

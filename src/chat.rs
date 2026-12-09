@@ -781,7 +781,7 @@ mod tests {
     fn checkpoint_goldens_and_plain_control_spelling() {
         use std::{fs, path::PathBuf};
         let pack = PathBuf::from(
-            std::env::var_os("DS4_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
+            crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
         );
         let t = Tokenizer::from_file(pack.join("tokenizer.json")).unwrap();
         let mut plain = t.clone();

@@ -2,8 +2,8 @@
 
 Two default-off, bit-exact flags on branch `experiment/expert-epilogue` (base `main` 3731f84 = production r75):
 
-- `DS4_EXPERT_EPILOGUE_FUSE=1`: the target's expert passes fuse their split-K epilogues into the two `project` launches, and the waiting decode layer's `scatter_peer` + `finish` become one kernel.
-- `DS4_DRAFT_EXPERT_GROUP=1`: the drafter's MTP-stage expert groups get the same epilogue fusion, plus the inline descriptor write folded into the input rotation.
+- `WW_EXPERT_EPILOGUE_FUSE=1`: the target's expert passes fuse their split-K epilogues into the two `project` launches, and the waiting decode layer's `scatter_peer` + `finish` become one kernel.
+- `WW_DRAFT_EXPERT_GROUP=1`: the drafter's MTP-stage expert groups get the same epilogue fusion, plus the inline descriptor write folded into the input rotation.
 
 Inputs: r75 report §7 "Plateau estimate" (drafter experts grouped + expert epilogues, ~1.0 ms C6 / 0.45 C1), the r73 kernel roofline rows #2, #14 and (11)/(12), and the grid-fit and fetch-hiding designs. Nothing here was run on a GPU. The A/B plan and gates are in §8.
 
@@ -43,7 +43,7 @@ The counts do not depend on rows, apart from the per-256-row scatter. The rows o
 | Per split device | +7 today / +5 fused | same |
 | Per step (40 MoE layers) | −200 launches (of 3,777 at C1) | −200 |
 
-**Production collects through the fused hop** (`DS4_HOP_FUSION=staging,tp,collect`, `ds_moe_peer_collect_fused`). That path keeps `scatter_peer` (from the collect landing) + `finish` (§2.3), so in production only the projection epilogues fuse: per layer 14 → **10**, **−160 launches per step** (+ −2 per fetch-split late pass). The −200 above applies only to layers that take the copy collect (fused collect disabled or fallen back). `resident_layer_launches` models the copy collect.
+**Production collects through the fused hop** (`WW_HOP_FUSION=staging,tp,collect`, `ds_moe_peer_collect_fused`). That path keeps `scatter_peer` (from the collect landing) + `finish` (§2.3), so in production only the projection epilogues fuse: per layer 14 → **10**, **−160 launches per step** (+ −2 per fetch-split late pass). The −200 above applies only to layers that take the copy collect (fused collect disabled or fallen back). `resident_layer_launches` models the copy collect.
 
 These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_layer_launches(fuse, passes, builds, peer_rows)` = builds + passes × (5 or 3) + scatter + 1.
 
@@ -57,7 +57,7 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
   - The `g36x1x16` shapes the roofline (#14) attributed to the drafter are under `res_launch`. They are the **target's fetch-split late passes** with one fetched expert (grid fit = 1 job).
   - So the drafter was already grouped within each layer. Cross-layer grouping is impossible: stage s+1's input is stage s's output.
 - **Launches per stage.** `write_descriptors` (`moe.cu:1731`, inline descriptors, production default) + the 5 pass kernels (`moe.cu:1746`) + `finish<3>` (`moe.rs:8266`) = **7**.
-- **With `DS4_DRAFT_EXPERT_GROUP=1`:** `rotate_input_staged` + 2 fused projections + `finish` = **4**. That is −9 launches per drafter forward (C1 and C6 alike: `DS4_BATCH_DRAFT=1` runs one forward per step).
+- **With `WW_DRAFT_EXPERT_GROUP=1`:** `rotate_input_staged` + 2 fused projections + `finish` = **4**. That is −9 launches per drafter forward (C1 and C6 alike: `WW_BATCH_DRAFT=1` runs one forward per step).
 
 ## 2. What changed
 
@@ -83,9 +83,9 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
   - Main-loop instruction classes are identical to the standalone `project` (HMMA 6, LDG.E 12, LD.E 6 static).
   - The tail adds 56–60 `LDG.E.STRONG.GPU` (the `__ldcg` partial loads), the Hadamard `SHFL.BFLY`s and 4 bytes of shared memory.
 - **The plan.** `pass_plan` (`:546`) / `plan_for` (`:634`) is the single source of the kernel sequence. `launch_fused` (`:676`) switches over it, and `ds_expert_pass_plan` exposes it to the CPU tests.
-  - The target family (MUL1 codebook, `mcg = 0`) follows `DS4_EXPERT_EPILOGUE_FUSE`; the drafter (`mcg = 1`) follows `DS4_DRAFT_EXPERT_GROUP`.
+  - The target family (MUL1 codebook, `mcg = 0`) follows `WW_EXPERT_EPILOGUE_FUSE`; the drafter (`mcg = 1`) follows `WW_DRAFT_EXPERT_GROUP`.
   - `ds_expert_epilogue_force` / `ds_draft_expert_group_force` override the environment for tests.
-- **Graphs.** Captured MoE graphs (`DS4_MOE_CUDA_GRAPH`, off in production) keep the standalone plan explicitly.
+- **Graphs.** Captured MoE graphs (`WW_MOE_CUDA_GRAPH`, off in production) keep the standalone plan explicitly.
 
 ### 2.2 Drafter descriptor fold
 
@@ -93,9 +93,9 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
 - block (0,0,0) stores jobs and routes exactly as `write_descriptors` did;
 - every block rotates its row from the parameter copy of the routes (the same values the device copy holds).
 
-`ds_moe_run_dev` (`:2033`) uses it when the plan is staged: drafter, flag on, inline descriptors at ≤ 8 / 64 / 256 rows. The copied-descriptor path (> 256 rows, or `DS4_MOE_INLINE_METADATA=0`) keeps its `cudaMemcpy` and only fuses.
+`ds_moe_run_dev` (`:2033`) uses it when the plan is staged: drafter, flag on, inline descriptors at ≤ 8 / 64 / 256 rows. The copied-descriptor path (> 256 rows, or `WW_MOE_INLINE_METADATA=0`) keeps its `cudaMemcpy` and only fuses.
 
-### 2.3 Gathered finish (`DS4_EXPERT_EPILOGUE_FUSE=1`, waiting decode path)
+### 2.3 Gathered finish (`WW_EXPERT_EPILOGUE_FUSE=1`, waiting decode path)
 
 - **Native.** `finish_gather<top_k>` (`moe.cu:441`) takes a `__grid_constant__` map `short src[1024]`:
   - −1 = the slot this device wrote;
@@ -106,9 +106,9 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
   - `collect_finish_plan` (`moe.rs:5727`) picks `[CollectCopy, FinishGather]` only when the flag is on, the layer has peer rows, there is no CPU-expert combine (it writes `weighted` between collect and finish), and the map fits (≤ 1,024 slots = 170 tokens at top-6).
   - The compact destination is retired after the finish is enqueued (`moe.rs:5345`).
 - **Not covered:**
-  - the fused hop collect (`DS4_HOP_FUSION=…,collect`, **production**: r71 onward runs `staging,tp,collect`). R4-9 §10.12 keeps today's kernels there, so in production the gathered finish only runs on layers whose fused collect falls back to the copy collect;
+  - the fused hop collect (`WW_HOP_FUSION=…,collect`, **production**: r71 onward runs `staging,tp,collect`). R4-9 §10.12 keeps today's kernels there, so in production the gathered finish only runs on layers whose fused collect falls back to the copy collect;
   - the no-wait path's `ds_moe_peer_collect_dev_n` (not production);
-  - the prompt path, which already has `finish_peer` / `DS4_FUSED_FINISH`.
+  - the prompt path, which already has `finish_peer` / `WW_FUSED_FINISH`.
 
 ## 3. Exactness
 
@@ -150,7 +150,7 @@ These numbers are the CPU test `expert_epilogue_launch_accounting`: `resident_la
 - **GPU (ignored, not run here):**
   - `cuda_expert_epilogue_fuse_matches` (moe.rs). Synthetic slots; tokens 1 / 6 / 36 / 48; single, parity 0/1 staged (peer layout), fetch-split first and late passes; padded and fitted grids; **each visible device** (run with `CUDA_VISIBLE_DEVICES=1,2`). Standalone vs fused twice (a counter left non-zero would break the second run) must give bit-identical `weighted`. Then the gathered finish against device copy + `ds_moe_finish`, with the peer slots of `weighted` poisoned. Asserts that fused passes actually ran and that none were refused.
   - `cuda_draft_expert_group_dev_matches` (moe.rs). `ds_moe_run_dev` with the drafter's MCG codebook (128 experts top-3) and the target's (384 top-6), tokens 1 / 9 / 27 / 54 / 100 (inline capacities 8 / 64 / 256 and the copied path), splits 8 and 2, inline on/off; standalone vs fused twice.
-  - `cuda_draft_expert_group_matches` (draft.rs, needs `DS4_TEST_PACK`). The checkpoint drafter end to end: `forward_logits` (factored out of `propose_many`, no behaviour change) and `propose_many`, flag forced off/on; all logits words and the proposals must be identical.
+  - `cuda_draft_expert_group_matches` (draft.rs, needs `WW_TEST_PACK`). The checkpoint drafter end to end: `forward_logits` (factored out of `propose_many`, no behaviour change) and `propose_many`, flag forced off/on; all logits words and the proposals must be identical.
 
 ## 6. Arena v2
 
@@ -158,7 +158,7 @@ Both flags are allow-listed as `Either`, with the audit in `src/decode_arena_v2.
 - No new arena slice, side stream, copy engine or peer access.
 - The fused kernels use the same `DeviceCache` scratch (outside the arena) on the same stream, plus a persistent counter block.
 - The gathered finish reads the peer-collect destination (pooled or ring: the v1 bypass) and `weighted`, on the owner's legacy stream, where `scatter_peer` + `finish` did. The destination is retired after the finish.
-- To confirm on the GPU: one `DS4_DECODE_ARENA_POISON=1` boot of X2.
+- To confirm on the GPU: one `WW_DECODE_ARENA_POISON=1` boot of X2.
 
 ## 7. Commands
 
@@ -167,32 +167,32 @@ Identity first (one inference GPU, then both; no server):
 ```bash
 cd /tmp/ds4-expert-epi
 export CARGO_TARGET_DIR=/tmp/ds4-expert-epi-target CUDA_HOME=/usr/local/cuda \
-  DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID
+  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID
 F="--release --locked --features recipe-prefill,flashinfer-prefill"
-DS4_FAST_BUILD=1 CUDA_VISIBLE_DEVICES=1,2 cargo test $F cuda_expert_epilogue_fuse_matches -- --ignored --nocapture
+WW_FAST_BUILD=1 CUDA_VISIBLE_DEVICES=1,2 cargo test $F cuda_expert_epilogue_fuse_matches -- --ignored --nocapture
 CUDA_VISIBLE_DEVICES=1 cargo test $F cuda_draft_expert_group_dev_matches -- --ignored --nocapture
-DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_DRAFTER=code CUDA_VISIBLE_DEVICES=1,2 \
+WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_DRAFTER=code CUDA_VISIBLE_DEVICES=1,2 \
   cargo test $F cuda_draft_expert_group_matches -- --ignored --nocapture
 # regression: the grid-fit and fetch-split identities still hold with the flag on
-DS4_FAST_BUILD=1 DS4_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F cuda_expert_grid_fit_matches -- --ignored --nocapture
-DS4_FAST_BUILD=1 DS4_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F cuda_fetch_split_matches_single_pass -- --ignored --nocapture
+WW_FAST_BUILD=1 WW_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F cuda_expert_grid_fit_matches -- --ignored --nocapture
+WW_FAST_BUILD=1 WW_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F cuda_fetch_split_matches_single_pass -- --ignored --nocapture
 ```
 
 ## 8. A/B plan (GPU owner; r73/r75 protocol, 2-sample cap)
 
 1. **Image:** `cargo build $F && docker build -t ds4-flash-rs:tp2-epi-20261207 .` With both flags unset, the image runs today's kernels (byte-identical SASS), so C is production on the candidate image.
 2. **Bracket C / X1 / X2 / C2**, one boot each, in this order, at 600 W.
-   - X1 = `DS4_EXPERT_EPILOGUE_FUSE=1`; X2 = X1 + `DS4_DRAFT_EXPERT_GROUP=1`.
-   - Each boot: fresh prefix tier, `DS4_STEP_TIMING=1`, prime; C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `--clients 1 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`.
+   - X1 = `WW_EXPERT_EPILOGUE_FUSE=1`; X2 = X1 + `WW_DRAFT_EXPERT_GROUP=1`.
+   - Each boot: fresh prefix tier, `WW_STEP_TIMING=1`, prime; C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `--clients 1 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`.
    - With r75's `session.sh` / `check.py` copied into a new results directory `$O`:
    ```bash
    W=/tmp/ds4-expert-epi; IMG=ds4-flash-rs:tp2-epi-20261207
-   C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
-   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X1:abx,$C,DS4_EXPERT_EPILOGUE_FUSE=1,$K" \
-     "X2:abx,$C,DS4_EXPERT_EPILOGUE_FUSE=1,DS4_DRAFT_EXPERT_GROUP=1,$K" "C2:abx,$C,$K"
+   C="WT=$W,WW_IMAGE=$IMG,WW_STEP_TIMING=1"
+   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X1:abx,$C,WW_EXPERT_EPILOGUE_FUSE=1,$K" \
+     "X2:abx,$C,WW_EXPERT_EPILOGUE_FUSE=1,WW_DRAFT_EXPERT_GROUP=1,$K" "C2:abx,$C,$K"
    ```
    `$K` is r75's check-token list. Two samples per measured phase, no more; quote the ±8 % band.
-3. **nsys light gate:** one boot each of C and X2 with `DS4_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1).
+3. **nsys light gate:** one boot each of C and X2 with `WW_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1).
    - Run `nsys_idle_ledger.py --layers --pairs --json`, then `nsys_path_families.py` (taught the new kernel names on this branch) and `nsys_phase_shapes.py`.
    - Fused kernels count in `expert pass project (target)`, so compare **project + epilogues together**: GC-c6 18.82 + 1.83 (r73) / r75 GXALL-c6 12.91 + 1.43.
 
@@ -208,7 +208,7 @@ DS4_FAST_BUILD=1 DS4_EXPERT_EPILOGUE_FUSE=1 CUDA_VISIBLE_DEVICES=1 cargo test $F
   - nothing else on the path worse by > 0.2 ms (C6) / 0.05 ms (C1).
   - Look at `project_*_fused` µs per launch against `project`: the tail cost (§9 doubt 1).
 - **Speed:** C6 `forward_ms` ≤ min(C, C2) − 0.3; C1 step ≤ min(C, C2) − 0.1.
-- **Health:** no Xid, core or fatal line; watchdog silent; fills ≤ 1.05×; 25k within the C–C2 band; one poison boot (`DS4_DECODE_ARENA_POISON=1`) of X2 clean.
+- **Health:** no Xid, core or fatal line; watchdog silent; fills ≤ 1.05×; 25k within the C–C2 band; one poison boot (`WW_DECODE_ARENA_POISON=1`) of X2 clean.
 - **Promotion:** keep-gains rule. X1 and X2 are independent: X2 adds only the drafter.
 
 ## 9. REVIEW-CHECKLIST (self-audit)

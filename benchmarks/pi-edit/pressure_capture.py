@@ -9,6 +9,10 @@ import tempfile
 import threading
 import time
 from urllib.request import urlopen
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
 
 
 _roots = {}
@@ -69,7 +73,7 @@ def _captured(req, case, turn, root):
 
 
 def open_request(req, case, turn):
-    directory = os.environ.get("DS4_PI_PRESSURE_CAPTURE_DIR")
+    directory = ww_env.get("WW_PI_PRESSURE_CAPTURE_DIR")
     if directory:
         return _captured(req, case, turn, Path(directory).absolute())
     return urlopen(req, timeout=180)

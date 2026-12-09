@@ -15,7 +15,7 @@ changed here. The two levers combine; section 3 says how.
 ## Summary
 
 - **The pipeline as asked (chunk A in layers 0–19 while chunk B runs layers 20–39 with GPU 2 as owner) has almost
-  nothing to overlap.** With bounded replay (`DS4_PREFILL_BOUNDED_REPLAY=1`, `FIRST_LOCAL_DECODER = 21`), a prompt
+  nothing to overlap.** With bounded replay (`WW_PREFILL_BOUNDED_REPLAY=1`, `FIRST_LOCAL_DECODER = 21`), a prompt
   chunk runs all 12,288 rows through layers 0–19 and the layer-20 attention input, then writes layer 20's last
   source. After that it keeps only 128 rows (48 of the 204 chunks), or none (156 chunks skip the decoder). After the
   hand-off a chunk has **12.5 ms** of work (9.4 ms of it the hand-off copy itself), or **77–134 ms** on the 48
@@ -26,10 +26,10 @@ changed here. The two levers combine; section 3 says how.
   for the other GPU with the other chunk's work. Simulated prime (two chunks per step, from two different sessions):
   **158.0–164.9 s (−38 to −45 s)**, against a floor of 143.6 s (GPU 0's busy time). Making each GPU the owner of
   one of the two chunks (the "each GPU owns one, is peer of the other" variant) adds only another 1.5–8 s. It also
-  needs per-session prompt homes, and `DS4_HOMES=2` already changes outputs even when run serially. Not proposed.
+  needs per-session prompt homes, and `WW_HOMES=2` already changes outputs even when run serially. Not proposed.
 - **The streams are what make it work.** If both chunks are queued on the same in-order (legacy) stream per GPU,
   interleaved layer by layer, the simulator gives **−6.5 to −8 s**. That reproduces the measured null result of the
-  same-prompt `DS4_PIPELINE_PREFILL` (2026-11-30: "the owner's stream is the critical path"). Splitting each layer
+  same-prompt `WW_PIPELINE_PREFILL` (2026-11-30: "the owner's stream is the critical path"). Splitting each layer
   into 8 alternately issued phases on one stream gets −18 to −28 s, with more fragile host code.
 - **Arrival order (lever 6)** does not change the wall in the ideal case (203.3 s). It cuts the mean first token
   **201.8 → 118.7 s (−41 %)**, and the first stream gets its first token at 34 s. As the engine is today it costs wall
@@ -40,7 +40,7 @@ changed here. The two levers combine; section 3 says how.
 - **Memory:** the second lane needs its own prompt working set, about **+4.5–5 GiB per GPU** with every
   grow-only prompt buffer doubled. Doubling only the cross-GPU buffers and sharing the GPU-local scratch in strict
   alternation gives **~3–3.5 GiB**. The prime leaves ~1 GiB headroom (the expert cache fills the rest), so the cache
-  gives that memory up through its reserve / OOM-evict path. Keep `DS4_PROMPT_BUFFER_RELEASE=1`. It never fires
+  gives that memory up through its reserve / OOM-evict path. Keep `WW_PROMPT_BUFFER_RELEASE=1`. It never fires
   while a prompt is in flight. The lane-2 buffers must be registered with it.
 - **Cost: 13–18 engineering days** for the stream version. The bulk is the per-lane stream audit and the
   per-lane native state (peer link, descriptors, staging, scratch, transient-pool fences), plus a 2–3 day GPU
@@ -52,7 +52,7 @@ changed here. The two levers combine; section 3 says how.
 
 The profile names the devices container-locally: GPU 0 = host GPU 1, GPU 1 = host GPU 2. `stage_owner(layer)` is
 GPU 0 for layers 0–19 and GPU 1 for 20–39 (`src/runtime.rs`). `forward_layers` moves `h` / `mix` to GPU 1 at layer
-20 (`move_activation_bf16`, the 503 MB P2P 0→1 copy). Head-parallel attention (`DS4_HEAD_PARALLEL_PREFILL`) splits
+20 (`move_activation_bf16`, the 503 MB P2P 0→1 copy). Head-parallel attention (`WW_HEAD_PARALLEL_PREFILL`) splits
 the heads 32/32 for every chunk, and the full-slot expert parallelism splits the experts even/odd. The KV,
 compressed sources and index selection stay on the owner; the peer reads mirrors (`src/attention.rs`,
 `forward_group_tp`).
@@ -106,7 +106,7 @@ prime it adds up to 49 s, 24 % of 203 s. The "~10 %" estimate is too low. The th
 | **Two lanes, same owner, per-lane streams** (`pairs2`) | two sessions' layers 0–19, each GPU fills its waits with the other lane | **158.0–164.9 s (−38 to −45 s)** | **GO for stage 1** |
 | Two lanes, one in-order stream per GPU, per layer | same, but issue order fixed per layer | 195.2–196.8 s (−6.5 to −8 s) | matches the 2026-11-30 null result |
 | Same, 4 / 8 issue phases per layer, lane B skewed half a phase | | 183.2–191.2 / 175.8–184.9 s | fallback if streams cannot be made safe |
-| Two lanes, owner swapped for the second lane | each GPU owns one chunk, is peer of the other | 152.3–157.1 s (pairs), 153.9–160.6 s (continuous) | +1.5–8 s over same-owner; needs per-session prompt homes (KV of layers 0–19 on GPU 1, `DS4_HOMES=2` decode, which changes outputs even serially (ledger E4) and was rejected again on speed in round 31). Not proposed |
+| Two lanes, owner swapped for the second lane | each GPU owns one chunk, is peer of the other | 152.3–157.1 s (pairs), 153.9–160.6 s (continuous) | +1.5–8 s over same-owner; needs per-session prompt homes (KV of layers 0–19 on GPU 1, `WW_HOMES=2` decode, which changes outputs even serially (ledger E4) and was rejected again on speed in round 31). Not proposed |
 
 Why the same owner: the session's attention state for layers 0–19 (KV, compressed sources, indexer cache) lives on
 GPU 0 and the decode path expects it there. A second lane on GPU 0 changes where nothing is stored. It only changes
@@ -150,18 +150,18 @@ swap's balanced floor (131.3 s) is the most it could add.
   | Prompt descriptors (`rows`, `jobs`, `cold`, `counts`, pinned `host_counts` / `host_cold`, `counts_ready`) | `PromptDesc prompt_descs[16]` | one per device | per (device, lane): the counts read-back of lane A must not be overwritten by lane B's build |
   | Counts mirror | `CountsMirror counts_mirrors[16]` | one per device | per lane |
   | TP-dense staging (9 buffers × 2 links) | `src/parallel_dense.rs` `Link` | grow-only, 1.54 GiB head-parallel | **second set** (cross-GPU wires) |
-  | cuBLASLt prompt scratch + handle | `native/dense.cu` `Context::lt` | one per GPU, 0.8 GiB | per lane, or alternated (2.4). **Workspace size identical per handle:** r78 showed `DS4_CUBLAS_WORKSPACE_MIB` changes algorithm choice |
+  | cuBLASLt prompt scratch + handle | `native/dense.cu` `Context::lt` | one per GPU, 0.8 GiB | per lane, or alternated (2.4). **Workspace size identical per handle:** r78 showed `WW_CUBLAS_WORKSPACE_MIB` changes algorithm choice |
   | MoE kernel scratch | `moe.rs` `DeviceCache::scratch` | 0.78 GiB | per lane or alternated |
   | Cold ring (`ds_cold_stage`) + cold scratch | `recipe_prefill.cu` `ColdStream`, `dense.cu` `PinnedRing` | one ring per device | per lane (the ring recycles slots after its own group's kernels; a second consumer stream breaks that fence) |
   | Head-parallel peer workspace (pages, indices, LSE) | attention, persistent | one per device | per lane (the 2026-12-05 Xid 31 was an LSE stride overwriting indices in exactly this workspace) |
-  | Transients (`h`, `mix`, `x`, `y`, q/o halves) | `Runtime::pools` | stream-ordered reuse on one stream | **pool frees must be fenced against the lane stream that used the buffer** (or one pool per lane): with two streams a block freed by lane A could otherwise be handed to lane B while A's kernels still read it. The `DS4_POOL_TRIM` Xid 31 (ledger) was this class |
+  | Transients (`h`, `mix`, `x`, `y`, q/o halves) | `Runtime::pools` | stream-ordered reuse on one stream | **pool frees must be fenced against the lane stream that used the buffer** (or one pool per lane): with two streams a block freed by lane A could otherwise be handed to lane B while A's kernels still read it. The `WW_POOL_TRIM` Xid 31 (ledger) was this class |
   | Expert-cache slot acquisition | `DeviceCache::acquire_for_group` (`group_start` clock) | protects the current group | must protect both lanes' in-flight groups: lane B's eviction must not free a slot lane A acquired whose kernels have not run |
   | Engram gather worker | `with_prefetched_engrams` | one worker per chunk | one per lane (two threads; pure CPU reads of mmapped rows) |
   | Phase timers / NVTX / `prefill-timing` | `runtime::phase` | global per chunk | per lane (otherwise the timing log interleaves) |
 
 - **Exactness argument.** Each chunk runs the same kernels on the same shapes and inputs as when it runs alone. Its
   routes, `x`, `h`, `mix` and scratch are its own (per-lane buffers, or alternation fenced by events). Expert
-  placement does not change arithmetic: hot / cold comes from the static cold plan (`DS4_COLD_PLAN`), and a slot
+  placement does not change arithmetic: hot / cold comes from the static cold plan (`WW_COLD_PLAN`), and a slot
   is only an address. The remaining sources of difference are kernels whose result depends on *timing* (atomics
   with order-dependent float sums) and library heuristics that depend on the stream or workspace. The prime hashes
   are identical across boots today, which argues against the first. The second is the cuBLASLt workspace size
@@ -170,7 +170,7 @@ swap's balanced floor (131.3 s) is the most it could add.
 - **Host thread.** One engine thread is enough on throughput: 49 s of non-blocked host time over a 158–165 s prime
   is ~30–31 %. The constraint is latency. The host blocks ~11 times per layer per lane on events, so before each
   blocking wait on lane A, lane B's next phase must already be queued (the half-phase skew). Two issuing threads
-  (`DS4_HOMES_THREADS`-style) are not needed. They would also break the single-thread invariants that
+  (`WW_HOMES_THREADS`-style) are not needed. They would also break the single-thread invariants that
   `decode_arena_v2`, `hop`, `upload_stream` and `moe/peer_ring` refuse to boot without.
 - **Decode interaction.** Unchanged in kind: prompt pairs run first in the step, then the decode group. Hop-fusion
   landings are decode-only (`moe::staging_x_target` returns null under `target_prefill`). The HC side stream and the
@@ -247,7 +247,7 @@ A second chunk in flight needs a second working set. Per-GPU estimate at 12,288 
 | **Total, all doubled** | **~4.8 GiB** | **~4.9 GiB** | |
 | **Total, scratch alternated** | ~3.2 GiB | ~3.3 GiB | |
 
-- The prime runs at the 1 GiB cache headroom (`DS4_MOE_HEADROOM_MIB=1024`). r78's lowest free VRAM was 278 / 166 MiB
+- The prime runs at the 1 GiB cache headroom (`WW_MOE_HEADROOM_MIB=1024`). r78's lowest free VRAM was 278 / 166 MiB
   in the 400k needles, so the memory has to come out of the expert cache. Reserve lane B's grow-only buffers
   through the cache's reserve path (as TP staging already does), not through the OOM-and-retry path. That path
   worked in r78 (29 recovered retries) but is not something to schedule on. 4.8 GiB is ~370 experts of 13.3 MB per
@@ -257,7 +257,7 @@ A second chunk in flight needs a second working set. Per-GPU estimate at 12,288 
 - Admission: start lane B only if the reserve succeeds. Otherwise the pair runs serially (one lane, today's path).
   Above ~400k tokens the 128-row decoder tails and the bigger indexer working set are the tightest point. Check the
   VRAM floor in the A/B.
-- **`DS4_PROMPT_BUFFER_RELEASE`: keep it on.** `release_prompt_buffers` runs only between scheduler steps with no
+- **`WW_PROMPT_BUFFER_RELEASE`: keep it on.** `release_prompt_buffers` runs only between scheduler steps with no
   prompt in flight (`prompt_release::due`), so it never runs inside a pipelined prime. Register lane B's classes
   (second TP link set, second peer link, per-lane LT / kernel / cold scratch) in `prompt_release` so they are freed
   after the prime too. Otherwise decode permanently loses ~3–5 GiB of cache per GPU, which undoes R4-1c (coding
@@ -273,7 +273,7 @@ writer to every one of those structures):
   persistent peer workspace (`docs/flash-mla-lse-stride-fix-2026-12-05.md`). Round 12's chunk-16384 run hit a CE
   write fault (`FAULT_PDE`, GPU 1, "updating attention window failed with error 719", ledger) with event-ordered
   copies off. The pool-trim run faulted on a pooled buffer read after free. Asynchronous TP2 peer prefill faulted
-  until `DS4_TP2_ASYNC_PEER=0`. Every per-device singleton in the table of 2.2 that is missed becomes a
+  until `WW_TP2_ASYNC_PEER=0`. Every per-device singleton in the table of 2.2 that is missed becomes a
   cross-lane write race. These show up as Xid 31 (wrong address) or as silent output changes.
 - Implicit legacy-stream ordering lost on lane B (2.2). Silent corruption is the likely failure, not a crash. The
   per-lane trace identity test and `compute-sanitizer --tool racecheck/memcheck` on a small pair are mandatory.
@@ -291,7 +291,7 @@ Lever 6 alone: 1–2 days (scheduler order + head-parallel gate for mixed steps)
 
 0. *(this document, CPU)* Simulator go/no-go. Result: layer-20 pipeline **NO-GO** (−4.6 s); per-layer single-stream
    interleave **NO-GO** (−6.5 to −8 s); two-lane streams **GO** (−38 to −45 s simulated).
-1. *(GPU, 2–3 days, prototype behind `DS4_PROMPT_LANES=2`, not production quality)* Lane-B streams via the
+1. *(GPU, 2–3 days, prototype behind `WW_PROMPT_LANES=2`, not production quality)* Lane-B streams via the
    `ds_capture_streams` hook, second `PeerEvents` / `PromptDesc` / TP link / LT context, everything else alternated
    or serialised by events. Measure two cold sessions (2 × 60k, then 2 × 196k) paired against the same pair run
    serially on the same boot, plus one nsys capture of a pair step. **Go if the pair step ≤ 0.85× the serial pair
@@ -302,7 +302,7 @@ Lever 6 alone: 1–2 days (scheduler order + head-parallel gate for mixed steps)
 
 **A/B plan** (cold arms only, fresh boot per arm; two samples per arm, A/B/A bracket, quote the ±8 % band):
 
-- Arms: A = production r77 env; B = candidate image, `DS4_PROMPT_LANES=2`; A' = candidate image with the flag
+- Arms: A = production r77 env; B = candidate image, `WW_PROMPT_LANES=2`; A' = candidate image with the flag
   unset (must equal A: proves the off path is untouched).
 - Workloads: the six-client cold 404k prime (`six_streams.py --seed 26611502719397 --input 404000 --output 128`),
   `six_cold.py --seed 880001`, the 100k needle hash (`needle_hash.py`, seed 3901), C1 / C6 404k decode and the 25k
@@ -325,11 +325,11 @@ Lever 6 alone: 1–2 days (scheduler order + head-parallel gate for mixed steps)
       `attention*.cu` that a prompt chunk writes is per lane or explicitly fenced: `PeerEvents`, `prompt_descs`,
       `counts_mirrors`, `ColdStream`, `PinnedRing`, `Link` staging, `Context::lt`, the head-parallel peer
       workspace, the MoE kernel / cold scratch, `select_tile` / index scratch.
-- [ ] Each lane's cuBLASLt handle has the same workspace size as today's (`DS4_CUBLAS_WORKSPACE_MIB`); no lane falls
+- [ ] Each lane's cuBLASLt handle has the same workspace size as today's (`WW_CUBLAS_WORKSPACE_MIB`); no lane falls
       back to the cuBLAS default pool.
 - [ ] Transient pool: a block freed by one lane is not handed to the other lane before the freeing lane's stream has
       passed its last use (stream-ordered free with an event, or one pool per lane). Test with
-      `DS4_ASYNC_TRANSIENTS=0` (production) and under `compute-sanitizer --tool memcheck`.
+      `WW_ASYNC_TRANSIENTS=0` (production) and under `compute-sanitizer --tool memcheck`.
 - [ ] Expert-cache eviction never frees a slot that the other lane acquired for an issued-but-not-run group.
       Unit test with a 2-slot cache and two lanes.
 - [ ] Chunks are never concatenated: each lane's GEMMs keep their 12,288-row (or tail) shapes; no shared split-K
@@ -344,11 +344,11 @@ Lever 6 alone: 1–2 days (scheduler order + head-parallel gate for mixed steps)
       prompts and for `capture_features` chunks. Metrics: pair steps, single fallbacks, lane B bytes.
 - [ ] `prompt_release` frees lane B classes after the prime; `release_prompt_buffers` still refuses to run with a
       chunk in flight; the new classes appear in the `prompt buffers released:` line.
-- [ ] `DS4_PREFILL_TIMING` and NVTX ranges are per lane (`lane=a|b` field) so `prefill_timing.py` /
+- [ ] `WW_PREFILL_TIMING` and NVTX ranges are per lane (`lane=a|b` field) so `prefill_timing.py` /
       `nsys_prefill.py` still work; `nsys_prefill.py` chunk windows overlap under pairs (extend it).
-- [ ] Flag off (`DS4_PROMPT_LANES` unset): byte-identical behaviour and no extra allocations (A' arm).
+- [ ] Flag off (`WW_PROMPT_LANES` unset): byte-identical behaviour and no extra allocations (A' arm).
 - [ ] Refusal table entries (as `hop.rs`, `upload_stream.rs`, `decode_arena_v2.rs` have): refuse to boot with
-      `DS4_HOMES=2`, `DS4_HOMES_THREADS=1`, `DS4_PIPELINE_PREFILL=1`, `DS4_MOE_CUDA_GRAPH=1`, `DS4_POOL_TRIM=1`
+      `WW_HOMES=2`, `WW_HOMES_THREADS=1`, `WW_PIPELINE_PREFILL=1`, `WW_MOE_CUDA_GRAPH=1`, `WW_POOL_TRIM=1`
       until audited.
 - [ ] Tests: per-lane `trace_act` identity against the serial run (2 × 24k pair, then a 404k prefix pair); prime
       hashes 6/6; 100k needle hash; compute-sanitizer racecheck + memcheck on a 2 × 4k pair; three back-to-back

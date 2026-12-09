@@ -56,12 +56,12 @@ pub(super) struct PrefixWait {
 }
 impl PrefixWait {
     pub(super) fn configured() -> Result<Option<Self>> {
-        let ms: u64 = match std::env::var("DS4_PREFIX_WAIT_MS") {
-            Ok(value) => value.parse().context("DS4_PREFIX_WAIT_MS must be an integer")?,
+        let ms: u64 = match crate::env::var("WW_PREFIX_WAIT_MS") {
+            Ok(value) => value.parse().context("WW_PREFIX_WAIT_MS must be an integer")?,
             Err(std::env::VarError::NotPresent) => 0,
             Err(error) => return Err(error.into()),
         };
-        ensure!(ms <= 10_000, "DS4_PREFIX_WAIT_MS must be between 0 and 10000");
+        ensure!(ms <= 10_000, "WW_PREFIX_WAIT_MS must be between 0 and 10000");
         Ok((ms != 0).then(|| Self { max_ms: ms, ..Self::default() }))
     }
 }
@@ -75,7 +75,7 @@ pub(super) struct Limits {
 impl Limits {
     pub(super) fn configured() -> Result<Self> {
         fn setting(name: &str, default: usize) -> Result<usize> {
-            match std::env::var(name) {
+            match crate::env::var(name) {
                 Ok(s) => s
                     .parse()
                     .with_context(|| format!("{name} must be an integer")),
@@ -83,18 +83,18 @@ impl Limits {
                 Err(e) => Err(e.into()),
             }
         }
-        let resident = setting("DS4_MAX_SEQS", MAX_SEQS)?;
-        let live = setting("DS4_MAX_LIVE_SEQS", 32)?;
-        let quantum = setting("DS4_SWAP_QUANTUM_STEPS", 32)?;
+        let resident = setting("WW_MAX_SEQS", MAX_SEQS)?;
+        let live = setting("WW_MAX_LIVE_SEQS", 32)?;
+        let quantum = setting("WW_SWAP_QUANTUM_STEPS", 32)?;
         ensure!(
             (1..=MAX_SEQS).contains(&resident),
-            "DS4_MAX_SEQS must be between 1 and {MAX_SEQS}"
+            "WW_MAX_SEQS must be between 1 and {MAX_SEQS}"
         );
         ensure!(
             (resident..=64).contains(&live),
-            "DS4_MAX_LIVE_SEQS must be between DS4_MAX_SEQS and 64"
+            "WW_MAX_LIVE_SEQS must be between WW_MAX_SEQS and 64"
         );
-        ensure!(quantum > 0, "DS4_SWAP_QUANTUM_STEPS must be positive");
+        ensure!(quantum > 0, "WW_SWAP_QUANTUM_STEPS must be positive");
         Ok(Self {
             resident,
             live,

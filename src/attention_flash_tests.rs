@@ -39,8 +39,8 @@ fn cuda_flash_pair_error_drains_submitted_owner_and_peer_work() -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(25));
         unsafe { &*data.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
     }
-    let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-    let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+    let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+    let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
     ensure!(owner != peer, "pair test requires different devices");
     for failure in [0, 1, 2] {
         let finished = AtomicUsize::new(0);
@@ -65,9 +65,9 @@ fn cuda_flash_pair_error_drains_submitted_owner_and_peer_work() -> Result<()> {
 // The host oracle uses an exactly zero query head and sink, for which the
 // output is the arithmetic mean of visible values plus one zero-valued sink.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+#[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
 fn cuda_flash_mla_matches_cpu_mean_and_scalar_attention() -> Result<()> {
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
         let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
@@ -401,9 +401,9 @@ fn flash_lse_writes_stay_below_window_indices() {
 // that the window indices still hold exactly what `flash_indices` wrote and
 // that every LSE row of the tile landed in the LSE slice.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+#[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
 fn cuda_flash_head_parallel_lse_leaves_window_indices_intact() -> Result<()> {
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     const LOCAL: usize = HEADS / 2;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
@@ -481,9 +481,9 @@ fn cuda_flash_head_parallel_lse_leaves_window_indices_intact() -> Result<()> {
 // Context-parallel attention prototype: two partial passes over disjoint
 // halves of the selected keys, merged, against the single pass.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE"]
+#[ignore = "requires WW_TEST_DEVICE"]
 fn cuda_sparse_fast_split_kv_merge_matches_single_pass() -> Result<()> {
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
         let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
@@ -621,9 +621,9 @@ fn cuda_sparse_fast_split_kv_merge_matches_single_pass() -> Result<()> {
 // Tree verification attention: node rows with ancestor masks and per-node
 // depth against the host mean oracle (zero query head, zero sink).
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE"]
+#[ignore = "requires WW_TEST_DEVICE"]
 fn cuda_sparse_fast_tree_matches_host_mean() -> Result<()> {
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
         let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);
@@ -756,7 +756,7 @@ fn cuda_sparse_fast_tree_matches_host_mean() -> Result<()> {
 // Markov chain; chain B starts at the runner-up of the branch step and
 // continues greedily. Model-free: a small random vocabulary and tables.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE"]
+#[ignore = "requires WW_TEST_DEVICE"]
 fn cuda_markov_tree_matches_host_chain_and_runner_up() -> Result<()> {
     unsafe extern "C" {
         fn ds4_markov(
@@ -784,7 +784,7 @@ fn cuda_markov_tree_matches_host_chain_and_runner_up() -> Result<()> {
             branch_rows: i32,
         ) -> i32;
     }
-    let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+    let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
     let sample = |i: usize| {
         let z = (i as u32).wrapping_mul(0x9e3779b9);
         let z = (z ^ (z >> 15)).wrapping_mul(0x735a2d97);

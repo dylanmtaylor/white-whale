@@ -21,7 +21,7 @@
 // arena, never grown, freed only at process exit. Remote stores target only
 // these landings.
 //
-// `DS4_HOP_FUSION_MODE=event`: the same P2P stores, but the consumer waits a
+// `WW_HOP_FUSION_MODE=event`: the same P2P stores, but the consumer waits a
 // cross-device event recorded right after the producer instead of polling
 // (no flag, no timeout machinery).
 #include <cuda_runtime.h>
@@ -530,7 +530,7 @@ extern "C" int ds_hop_counters(unsigned long long *out /* [5] */) {
     return 0;
 }
 
-// Poller wait totals for one kind (DS4_STEP_TIMING): nanoseconds and waits,
+// Poller wait totals for one kind (WW_STEP_TIMING): nanoseconds and waits,
 // summed over both devices.
 extern "C" int ds_hop_wait_stats(int kind, unsigned long long *ns, unsigned long long *waits) {
     if (!g || kind < 0 || kind >= KINDS) return int(cudaErrorInvalidValue);

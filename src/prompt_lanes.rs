@@ -1,4 +1,4 @@
-//! `DS4_PROMPT_LANES=1|2` (docs/prompt-lanes-2026-12-08.md): two sessions'
+//! `WW_PROMPT_LANES=1|2` (docs/prompt-lanes-2026-12-08.md): two sessions'
 //! prompt chunks per scheduler step, issued layer by layer on their own CUDA
 //! streams ("lanes"), so each GPU fills the time it waits for the other GPU
 //! with the other chunk's work (stage 1 of docs/prefill-interleave-2026-12-08.md).
@@ -7,7 +7,7 @@
 //! one `prefill_step` per prefilling session and nothing here is consulted.
 //!
 //! `2`: `step_batch` takes the sessions that run a chunk this step (all
-//! prefilling sessions under `DS4_PROMPT_ORDER=rr`, the two earliest under
+//! prefilling sessions under `WW_PROMPT_ORDER=rr`, the two earliest under
 //! `arrival`), pairs the pairable chunks in issue order and runs each pair
 //! through layers 0–19 with lane-private resources; layer 20 onwards (the
 //! hand-off, the bounded-replay tail, the logits) runs per chunk afterwards,
@@ -23,12 +23,12 @@ use std::sync::{
     OnceLock,
 };
 
-/// `DS4_PROMPT_LANES`: unset, empty or `1` = one lane; `2` = two lanes.
+/// `WW_PROMPT_LANES`: unset, empty or `1` = one lane; `2` = two lanes.
 pub(crate) fn parse(value: Option<&str>) -> Result<usize> {
     match value.map(str::trim) {
         None | Some("") | Some("1") => Ok(1),
         Some("2") => Ok(2),
-        Some(other) => bail!("DS4_PROMPT_LANES must be 1 or 2 (got {other:?})"),
+        Some(other) => bail!("WW_PROMPT_LANES must be 1 or 2 (got {other:?})"),
     }
 }
 
@@ -37,7 +37,7 @@ pub(crate) struct Config {
     /// Requested lanes (1 or 2). The engine may still run one lane if the
     /// second could not be created at boot (`stats::boot_fallback`).
     pub lanes: usize,
-    /// `DS4_PROMPT_LANES` was set (any value): `/metrics` reports `prompt_lanes`.
+    /// `WW_PROMPT_LANES` was set (any value): `/metrics` reports `prompt_lanes`.
     pub reported: bool,
 }
 
@@ -47,10 +47,10 @@ static CONFIG: OnceLock<std::result::Result<Config, String>> = OnceLock::new();
 pub(crate) fn configured() -> Result<Config> {
     CONFIG
         .get_or_init(|| {
-            let raw = match std::env::var("DS4_PROMPT_LANES") {
+            let raw = match crate::env::var("WW_PROMPT_LANES") {
                 Ok(v) => Some(v),
                 Err(std::env::VarError::NotPresent) => None,
-                Err(e) => return Err(format!("invalid DS4_PROMPT_LANES: {e}")),
+                Err(e) => return Err(format!("invalid WW_PROMPT_LANES: {e}")),
             };
             parse(raw.as_deref())
                 .map(|lanes| Config {
@@ -65,22 +65,22 @@ pub(crate) fn configured() -> Result<Config> {
 
 /// Settings the two-lane path has not been audited with (each one adds a
 /// per-device singleton or a second issuing thread on the prompt path, or
-/// keeps device state that both lanes would write). `DS4_PROMPT_LANES=2`
+/// keeps device state that both lanes would write). `WW_PROMPT_LANES=2`
 /// refuses to boot with any of them, like the other refusal tables
 /// (`hop.rs`, `upload_stream.rs`, `decode_arena_v2.rs`).
 pub(crate) fn refusals(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
     let on = |name: &str, value: &str| get(name).is_some_and(|v| v.trim() == value);
     let mut out = Vec::new();
     for (name, value, why) in [
-        ("DS4_HOMES", "2", "DS4_HOMES=2 (per-session prompt homes)"),
-        ("DS4_HOMES_THREADS", "1", "DS4_HOMES_THREADS=1 (a second issuing thread)"),
-        ("DS4_PIPELINE_PREFILL", "1", "DS4_PIPELINE_PREFILL=1 (same-prompt two-chunk pipeline)"),
-        ("DS4_MOE_CUDA_GRAPH", "1", "DS4_MOE_CUDA_GRAPH=1 (captured expert groups)"),
-        ("DS4_POOL_TRIM", "1", "DS4_POOL_TRIM=1 (pool trims inside a prompt)"),
-        ("DS4_CPU_EXPERTS", "1", "DS4_CPU_EXPERTS=1 (slot promotions on a side stream)"),
-        ("DS4_GPU_PROMPT_DESC", "1", "DS4_GPU_PROMPT_DESC=1 (kernels read the shared slot table)"),
-        ("DS4_DEFER_FINISH", "1", "DS4_DEFER_FINISH=1 (per-device deferred finish)"),
-        ("DS4_PREFETCH", "1", "DS4_PREFETCH=1 (per-device lookahead state)"),
+        ("WW_HOMES", "2", "WW_HOMES=2 (per-session prompt homes)"),
+        ("WW_HOMES_THREADS", "1", "WW_HOMES_THREADS=1 (a second issuing thread)"),
+        ("WW_PIPELINE_PREFILL", "1", "WW_PIPELINE_PREFILL=1 (same-prompt two-chunk pipeline)"),
+        ("WW_MOE_CUDA_GRAPH", "1", "WW_MOE_CUDA_GRAPH=1 (captured expert groups)"),
+        ("WW_POOL_TRIM", "1", "WW_POOL_TRIM=1 (pool trims inside a prompt)"),
+        ("WW_CPU_EXPERTS", "1", "WW_CPU_EXPERTS=1 (slot promotions on a side stream)"),
+        ("WW_GPU_PROMPT_DESC", "1", "WW_GPU_PROMPT_DESC=1 (kernels read the shared slot table)"),
+        ("WW_DEFER_FINISH", "1", "WW_DEFER_FINISH=1 (per-device deferred finish)"),
+        ("WW_PREFETCH", "1", "WW_PREFETCH=1 (per-device lookahead state)"),
     ] {
         if on(name, value) {
             out.push(why);
@@ -166,7 +166,7 @@ pub(crate) fn issue_plan(layers: usize) -> Vec<(usize, usize, Half)> {
     out
 }
 
-/// `/metrics` `prompt_lanes` (present whenever `DS4_PROMPT_LANES` is set).
+/// `/metrics` `prompt_lanes` (present whenever `WW_PROMPT_LANES` is set).
 pub(crate) mod stats {
     use super::*;
 
@@ -294,7 +294,7 @@ pub(crate) fn boot_line(lanes: usize, bytes: Option<[usize; 2]>) -> Option<Strin
             mib(b[1])
         )),
         (_, None) => Some(
-            "prompt lanes: 2 requested, the second lane is unavailable (no stream tracking: needs DS4_FREE_ALL_DEVICES=1); serving with 1 lane"
+            "prompt lanes: 2 requested, the second lane is unavailable (no stream tracking: needs WW_FREE_ALL_DEVICES=1); serving with 1 lane"
                 .into(),
         ),
     }
@@ -302,7 +302,7 @@ pub(crate) fn boot_line(lanes: usize, bytes: Option<[usize; 2]>) -> Option<Strin
 
 /// Read an environment variable for `refusals`.
 pub(crate) fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+    crate::env::var(name).ok()
 }
 
 /// Refuse to boot with an unaudited setting (see `refusals`).
@@ -310,7 +310,7 @@ pub(crate) fn check_refusals() -> Result<()> {
     let refused = refusals(env);
     if !refused.is_empty() {
         bail!(
-            "DS4_PROMPT_LANES=2 is not audited with {}",
+            "WW_PROMPT_LANES=2 is not audited with {}",
             refused.join(", ")
         );
     }
@@ -346,17 +346,17 @@ mod tests {
             move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
         };
         assert!(refusals(env(&[])).is_empty());
-        assert!(refusals(env(&[("DS4_HOMES", "1"), ("DS4_POOL_TRIM", "0"), ("DS4_PREFETCH", "0")])).is_empty());
+        assert!(refusals(env(&[("WW_HOMES", "1"), ("WW_POOL_TRIM", "0"), ("WW_PREFETCH", "0")])).is_empty());
         let all = refusals(env(&[
-            ("DS4_HOMES", "2"),
-            ("DS4_HOMES_THREADS", "1"),
-            ("DS4_PIPELINE_PREFILL", "1"),
-            ("DS4_MOE_CUDA_GRAPH", "1"),
-            ("DS4_POOL_TRIM", "1"),
-            ("DS4_CPU_EXPERTS", "1"),
-            ("DS4_GPU_PROMPT_DESC", "1"),
-            ("DS4_DEFER_FINISH", "1"),
-            ("DS4_PREFETCH", "1"),
+            ("WW_HOMES", "2"),
+            ("WW_HOMES_THREADS", "1"),
+            ("WW_PIPELINE_PREFILL", "1"),
+            ("WW_MOE_CUDA_GRAPH", "1"),
+            ("WW_POOL_TRIM", "1"),
+            ("WW_CPU_EXPERTS", "1"),
+            ("WW_GPU_PROMPT_DESC", "1"),
+            ("WW_DEFER_FINISH", "1"),
+            ("WW_PREFETCH", "1"),
         ]));
         assert_eq!(all.len(), 9);
         // The production set refuses nothing.
@@ -368,8 +368,8 @@ mod tests {
             .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
             .collect();
         let got = refusals(|k| kv.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()));
-        assert!(got.is_empty(), "production.env is refused by DS4_PROMPT_LANES=2: {got:?}");
-        assert!(kv.iter().any(|(k, v)| k == "DS4_FREE_ALL_DEVICES" && v == "1"), "lanes need stream tracking");
+        assert!(got.is_empty(), "production.env is refused by WW_PROMPT_LANES=2: {got:?}");
+        assert!(kv.iter().any(|(k, v)| k == "WW_FREE_ALL_DEVICES" && v == "1"), "lanes need stream tracking");
     }
 
     #[test]

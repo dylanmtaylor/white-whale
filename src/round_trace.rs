@@ -1,4 +1,4 @@
-//! `DS4_CONFIDENCE_TRACE=1`: one `draft-confidence` line per verified decode
+//! `WW_CONFIDENCE_TRACE=1`: one `draft-confidence` line per verified decode
 //! round (learned, lookup or target-only), attributed to its session, step
 //! and round so a multi-session trace can be replayed per session on the CPU
 //! (`benchmarks/harness/analysis/confidence_replay.py`). Off by default: no
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 pub(super) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DS4_CONFIDENCE_TRACE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1"))
 }
 
 /// Trace id of a new session (1, 2, ...; 0 when tracing is off).
@@ -53,7 +53,7 @@ pub(super) struct Round<'a> {
 
 /// The trace line. The first three fields keep the pre-2026-12-07 layout
 /// (`kept`, `accepted`, `scores`), so older parsers still read it; lookup and
-/// target rounds print `scores=[]`. With `DS4_CONFIDENCE_POLICY[_SOLO]` set,
+/// target rounds print `scores=[]`. With `WW_CONFIDENCE_POLICY[_SOLO]` set,
 /// ` policy=SOLO/MULTI` (replay notation) follows `committed`; without it the
 /// line is unchanged.
 pub(super) fn line(
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn counters_stay_at_zero_when_off() {
-        // The test environment never sets DS4_CONFIDENCE_TRACE.
+        // The test environment never sets WW_CONFIDENCE_TRACE.
         if !enabled() {
             assert_eq!(next_session(), 0);
             assert_eq!(next_session(), 0);
