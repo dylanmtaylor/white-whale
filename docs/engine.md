@@ -1,12 +1,27 @@
 # Generation and drafters
 
-This is the engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash. The name is branding only: the served model name stays `DeepSeek V4.1 Flash`, and the crate, binary and image are still `ds4-flash-rs` (staged rename plan: [rename-white-whale-2026-12-09.md](notes/rename-white-whale-2026-12-09.md)). Every flag below is a `WW_*` environment variable; the pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias (one `env: ... is deprecated` boot line per variable, the `WW_` value wins when both are set; "Stage 1b" in the rename plan, `tools/env_rename.py` converts env files). `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
+This is the engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash.
 
-The 40-layer target runs in two consecutive stages. Attention, hidden states, shared projections and the vocabulary head stay on the owning GPU. Target expert batches run across both cards. Decode and prompt batches of up to 128 rows use staged peer transfers. Wider prompt batches use direct peer access. Six routed experts are selected per layer. The CUDA kernels multiply the checkpoint's 3-bit EXL3 trellises and packed MXFP8 dense weights in place. The int4 Engram tables are memory-mapped on the host. Expert slots grow on demand and give back VRAM for temporary buffers and attention state.
+- **Naming:** the name is branding only. The served model name stays `DeepSeek V4.1 Flash`, and the crate, binary and image are still `ds4-flash-rs` (staged rename plan: [rename-white-whale-2026-12-09.md](notes/rename-white-whale-2026-12-09.md)).
+- **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias (one `env: ... is deprecated` boot line per variable, the `WW_` value wins when both are set; "Stage 1b" in the rename plan, `tools/env_rename.py` converts env files).
+- **Identification:** `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
+
+The 40-layer target runs in two consecutive stages.
+
+- Attention, hidden states, shared projections and the vocabulary head stay on the owning GPU.
+- Target expert batches run across both cards. Six routed experts are selected per layer.
+- Decode and prompt batches of up to 128 rows use staged peer transfers. Wider prompt batches use direct peer access.
+- The CUDA kernels multiply the checkpoint's 3-bit EXL3 trellises and packed MXFP8 dense weights in place.
+- The int4 Engram tables are memory-mapped on the host.
+- Expert slots grow on demand and give back VRAM for temporary buffers and attention state.
 
 ## Native TP2 target
 
-The target architecture shards work within each transformer layer across both RTX PRO 6000 cards. For example, each rank owns 32 of 64 attention heads and 1,152 of the 2,304 routed-expert intermediate channels. The two ranks compute the gate/up projections on their output shards and the down projection on their input shards, then reduce the partial outputs. The current release above uses two successive backbone stages. Its optional output-row split for selected dense matrices covers only part of this design.
+The target architecture shards work within each transformer layer across both RTX PRO 6000 cards.
+
+- For example, each rank owns 32 of 64 attention heads and 1,152 of the 2,304 routed-expert intermediate channels.
+- The two ranks compute the gate/up projections on their output shards and the down projection on their input shards, then reduce the partial outputs.
+- The current release above uses two successive backbone stages. Its optional output-row split for selected dense matrices covers only part of this design.
 
 | Serving property | Minimum or reference setting |
 |---|---|
@@ -18,7 +33,12 @@ The target architecture shards work within each transformer layer across both RT
 
 The two-rank layout and 8,192-token scheduler are development targets. The installed vLLM image supplies the baseline. [Measured settings and cold first-output times](../benchmarks/reports/local-vllm-prefill.md)
 
-The deployed profile uses the code-tuned DSpark drafter with up to seven proposals. It reads the three MTP shards from the pack's `drafter-code-k7` overlay and checks their tensor names, shapes and types. The released DSpark weights in the main checkpoint are also supported. A learned confidence head can shorten a draft when later positions are unlikely to match. When an edit copies text from the input, prompt lookup can propose up to 128 source tokens. The target scores the proposals, commits the matching prefix and supplies the next token. Speculative output is streamed to the client as it is verified.
+The deployed profile uses the code-tuned DSpark drafter with up to seven proposals.
+
+- **Drafter weights:** it reads the three MTP shards from the pack's `drafter-code-k7` overlay and checks their tensor names, shapes and types. The released DSpark weights in the main checkpoint are also supported.
+- **Confidence head:** a learned confidence head can shorten a draft when later positions are unlikely to match.
+- **Prompt lookup:** when an edit copies text from the input, prompt lookup can propose up to 128 source tokens.
+- **Verification:** the target scores the proposals, commits the matching prefix and supplies the next token. Speculative output is streamed to the client as it is verified.
 
 | Setting | Deployed value | Purpose |
 |---|---|---|
@@ -219,16 +239,21 @@ From the repository root on the workstation, select the released drafter with th
 WW_DRAFTER=released docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml up --no-build -d --wait
 ```
 
-For a target-only control, set both `WW_DRAFTER=none` and `WW_PROMPT_LOOKUP=0`. Standalone commands also accept `--drafter code|released|none` and `--spec-k N`. Compose sets the numerical and hardware switches used in the benchmarks. [Deployment configuration](../compose.yml)
+- For a target-only control, set both `WW_DRAFTER=none` and `WW_PROMPT_LOOKUP=0`.
+- Standalone commands also accept `--drafter code|released|none` and `--spec-k N`.
+- Compose sets the numerical and hardware switches used in the benchmarks. [Deployment configuration](../compose.yml)
 
 ### Allocation recovery
 
 Every plain (cudaMalloc) scratch growth on the prompt path gets one evict-and-retry when the cudaMalloc is refused,
 on by default (2026-12-08; [design, inventory, GPU plan](notes/prefill-scratch-recovery-2026-12-08.md)). The recovery is
-the expert cache's allocation pressure pass, the same one the MoE allocations use. It reclaims idle pools first, then
-LFU expert slots, each freed behind its slot-lifetime fence; pinned and peer-protected slots stay; the meminfo estimate
-is invalidated. The pass runs until the bytes still missing plus `WW_SCRATCH_RECOVERY_MARGIN_MIB` are physically free,
-then the growth runs once more.
+the expert cache's allocation pressure pass, the same one the MoE allocations use:
+
+- It reclaims idle pools first, then LFU expert slots, each freed behind its slot-lifetime fence.
+- Pinned and peer-protected slots stay.
+- The meminfo estimate is invalidated.
+- The pass runs until the bytes still missing plus `WW_SCRATCH_RECOVERY_MARGIN_MIB` are physically free, then the
+  growth runs once more.
 
 The growths that retry:
 
@@ -244,9 +269,10 @@ The growths that retry:
 
 The context-parallel index (off) still falls back instead.
 
-Each recovery logs `scratch recovery: <buffer> device=… needed X MiB, evicted N slots` (or `scratch recovery failed:
-…`). `/metrics` counts them as `scratch_recoveries` and `scratch_recovery_failures`. Outputs are unchanged, because only
-allocation placement moves.
+- Each recovery logs `scratch recovery: <buffer> device=… needed X MiB, evicted N slots` (or `scratch recovery failed:
+  …`).
+- `/metrics` counts them as `scratch_recoveries` and `scratch_recovery_failures`.
+- Outputs are unchanged, because only allocation placement moves.
 
 Every request that ends in an error response also logs one server-side line where the error is produced:
 `request error id=… phase=request|queue|admit|resume|prefill|decode class=…: <text>`. `/metrics` counts them under
@@ -254,5 +280,9 @@ Every request that ends in an error response also logs one server-side line wher
 
 ## Runtime-switchable flags
 
-26 dispatch-only flags (kernel variants, tilings, the split argmax, the confidence threshold pair and step timing) can be changed on a running server through `/admin/flags`; a change is adopted between two engine calls on the inference thread, never inside a step or prompt chunk, and every other flag is boot-only. The list, accepted values, refusal rules and `WW_ADMIN_FLAGS` are in [CONFIGURATION.md](../CONFIGURATION.md#runtime-flags-endpoint); the per-flag safety argument and the tests are in the [runtime flags note](notes/runtime-flags-2026-12-07.md).
+26 dispatch-only flags can be changed on a running server through `/admin/flags`:
+
+- **Which flags:** kernel variants, tilings, the split argmax, the confidence threshold pair and step timing. Every other flag is boot-only.
+- **When a change applies:** a change is adopted between two engine calls on the inference thread, never inside a step or prompt chunk.
+- **Reference:** the list, accepted values, refusal rules and `WW_ADMIN_FLAGS` are in [CONFIGURATION.md](../CONFIGURATION.md#runtime-flags-endpoint). The per-flag safety argument and the tests are in the [runtime flags note](notes/runtime-flags-2026-12-07.md).
 
