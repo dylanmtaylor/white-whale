@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT. Prompt rendering follows DeepSeek-V4.1-Flash-1017 encoding/encoding.py (Copyright (c) 2023 DeepSeek, MIT); see THIRD_PARTY_NOTICES.md.
 //! DeepSeek V4.1 prompt rendering. Keep text and template control tokens
 //! separate: user text spelling a role marker must encode as ordinary BPE.
 use anyhow::{anyhow, bail, ensure, Context, Result};
