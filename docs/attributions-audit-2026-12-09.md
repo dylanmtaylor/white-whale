@@ -79,5 +79,5 @@ bundle of every crate's MIT copyright line (e.g. `cargo about`) would be the com
   and so is the host disassembly of the edited objects (the raw `.o` files differ in every object, edited or not, only by
   nvcc's per-compile module identifiers).
 - `python3 -m unittest discover -s tests` passes.
-- Not changed (owned by other work): the r80 report and ledger wording "vendored FlashMLA"; read it as "FlashInfer's
-  sparse-MLA prefill kernel (FlashMLA ABI)".
+- Follow-up done 2026-12-09 (commit 6b51707): the r80 report and ledger wording "vendored FlashMLA" now reads
+  "adapted FlashInfer sparse-MLA (FlashMLA layout)".
