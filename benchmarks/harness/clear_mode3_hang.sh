@@ -29,7 +29,7 @@ set -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../tools/ww_env.sh
 source "$HERE/../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
-MAIN=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine          # arm.sh hard-codes this REPO (histories, tools)
+MAIN=${MAIN:-$(cd "$HERE/../.." && pwd)}   # the checkout holding r3-kernels-20261206 (histories, tools); MAIN= overrides
 SRC=$MAIN/benchmarks/results/agents/r3-kernels-20261206
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 NAME=${NAME:-clear-mode3-hang-$(date +%Y%m%d)}

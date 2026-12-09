@@ -1,0 +1,12 @@
+# Build context of deploy/Dockerfile.source: only what `cargo build` and the runtime stage read.
+**
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!src
+!native
+!tools
+!tests
+!THIRD_PARTY_NOTICES.md
+!LICENSE
+**/__pycache__

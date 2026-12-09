@@ -1,0 +1,75 @@
+# syntax=docker/dockerfile:1
+# White Whale image built from a clean checkout: the engine is compiled in a pinned CUDA 13.5 builder and
+# the runtime stage bundles the three CUDA libraries it links (libcudart, libcublas, libcublasLt), so the
+# container needs no host CUDA toolkit (run it with deploy/profiles/bundled-cuda.yml). Only the NVIDIA
+# driver comes from the host (NVIDIA Container Toolkit). docs/portability-2026-12-09.md
+#
+# Build from the repository root (deploy/build-image.sh source does exactly this):
+#   docker build -f deploy/Dockerfile.source \
+#     --build-context recipe=/mnt/models/dsv41-flash-exl3/recipe \
+#     --build-arg REVISION=$(git rev-parse HEAD) -t ds4-flash-rs:ww-env-latest .
+# Named contexts:
+#   recipe      REQUIRED: the model pack's recipe/ directory (the pinned Diffbot expert GEMM kernel the
+#               recipe-prefill feature compiles; build.rs WW_RECIPE_DIR)
+#   flashinfer  optional: a FlashInfer checkout at 946200de (csrc/ + include/); default: fetched from GitHub.
+#               build.rs verifies every used file against tools/flashinfer-sm120.sha256 either way.
+# The host-built fast path (cargo build on the host, then `docker build .`) stays in the root Dockerfile.
+
+ARG CUDA_IMAGE=nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+ARG RUNTIME_IMAGE=ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+
+# Placeholder for the required `--build-context recipe=<pack>/recipe` (empty: the build stops with a message).
+FROM scratch AS recipe
+
+FROM ${CUDA_IMAGE} AS toolchain
+ARG RUST_VERSION=1.100.0
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 \
+ && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain ${RUST_VERSION}
+
+FROM toolchain AS flashinfer-src
+ARG FLASHINFER_COMMIT=946200de1ae94fc93fdd0926f0a13afd1fa7f0f1
+RUN git init -q /flashinfer \
+ && git -C /flashinfer fetch -q --depth 1 https://github.com/flashinfer-ai/flashinfer.git ${FLASHINFER_COMMIT} \
+ && git -C /flashinfer checkout -q FETCH_HEAD
+
+# Override with `--build-context flashinfer=<dir>` to build offline.
+FROM scratch AS flashinfer
+COPY --from=flashinfer-src /flashinfer/csrc /csrc
+COPY --from=flashinfer-src /flashinfer/include /include
+
+FROM toolchain AS builder
+WORKDIR /src
+COPY . .
+# CARGO_BUILD_JOBS empty = all cores; WW_CUDA_ARCH defaults to sm_120f in build.rs.
+ARG CARGO_BUILD_JOBS=
+RUN --mount=type=bind,from=recipe,target=/recipe \
+    --mount=type=bind,from=flashinfer,target=/flashinfer \
+    --mount=type=cache,target=/opt/cargo/registry \
+    test -f /recipe/kernels/xmoe_do_i8/dof_gemm.cu \
+      || { echo "pass the model pack's recipe directory: --build-context recipe=<pack>/recipe" >&2; exit 1; } \
+ && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer \
+ && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
+ && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
+ && install -D target/release/ds4-flash-rs /out/bin/ds4-flash-rs \
+ && mkdir -p /out/lib \
+ && cp -L /usr/local/cuda/lib64/libcudart.so.13 /usr/local/cuda/lib64/libcublas.so.13 \
+          /usr/local/cuda/lib64/libcublasLt.so.13 /out/lib/
+
+FROM ${RUNTIME_IMAGE}
+ARG REVISION=
+LABEL org.opencontainers.image.title="White Whale" \
+      org.opencontainers.image.description="Native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash" \
+      org.opencontainers.image.revision="${REVISION}" \
+      io.whitewhale.env-prefix="WW_" \
+      io.whitewhale.cuda="bundled-13.5"
+# The binary's RUNPATH is /usr/local/cuda/lib64: the bundled libraries live there (a host toolkit mounted
+# over it, as compose.yml does by default, takes precedence).
+COPY --from=builder /out/lib/ /usr/local/cuda/lib64/
+COPY --from=builder /out/bin/ds4-flash-rs /usr/local/bin/ds4-flash-rs
+COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/ds4-flash-rs/
+ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+ENTRYPOINT ["/usr/local/bin/ds4-flash-rs"]

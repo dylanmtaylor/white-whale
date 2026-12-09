@@ -448,6 +448,12 @@ docker exec dsv41-flash-rust env | grep -c '^DS4_'                # 0
 docker logs dsv41-flash-rust 2>&1 | grep -c 'is deprecated'      # 0
 ```
 
+On `chore/portability` (docs/portability-2026-12-09.md) the steps above run unchanged: the new
+machine-setup names (`WW_GPUS`, `WW_MODEL_DIR`, `WW_CUDA_DIR`, `WW_PORT`, `WW_API_KEY`) are Compose-only
+with this workstation's values as defaults; `tools/env_rename.py --reverse` turns them into unset `DS4_*`
+names in boot 2, which keeps the same defaults, and the key still comes from `LITELLM_MASTER_KEY` in
+`~/llm/models/.env`. The GPU check added there runs in both boots (both see GPUs 1 and 2).
+
 If a run instead goes through `warm_bracket.sh`, its exit trap gzips the server log to
 `<out>/session.server.log.gz`: check it with `zgrep -c 'is deprecated' <out>/session.server.log.gz`.
 

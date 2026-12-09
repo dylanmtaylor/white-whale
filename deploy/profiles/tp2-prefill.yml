@@ -214,4 +214,4 @@ services:
       WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"
       # Each GPU stages its expert misses and launches its groups on its own host thread for full-slot prompts (round 17: tails after decode 5-22% faster).
       WW_PROMPT_THREADS: "${WW_PROMPT_THREADS:-1}"
-    command: ["serve", "--host", "0.0.0.0", "--port", "8001", "--served-model-name", "DeepSeek V4.1 Flash", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--served-model-name", "DeepSeek V4.1 Flash", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]

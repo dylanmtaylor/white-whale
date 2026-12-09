@@ -43,6 +43,13 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tools"))  # runs under python3 -I
 import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
 AGENTS = REPO / "benchmarks" / "results" / "agents"
+
+
+def default_base():
+    """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001> (as warm_bracket.sh / lib.sh)."""
+    return ww_env.get("WW_BASE") or f"http://127.0.0.1:{ww_env.get('WW_PORT', '8001')}"
+
+
 HIST = AGENTS / "vllm-gap-coding-20261205" / "histories.json"
 REF25 = AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
 GATE_TEMPLATE = AGENTS / "r75-20261207"
@@ -1035,7 +1042,7 @@ def dry_run(plan, a):
     P(f"boot env     production.env + {a.session_env}")
     P(f"boot         {a.compose}")
     P("safety       refuse if production is up (unless STOP_PRODUCTION=1), if dsv41-flash-exl3 already runs, if another")
-    P("             process holds the GPU lock or GPUs 1,2; trap restores production on exit; hang watchdog beside the boot")
+    P("             process holds the GPU lock or the WW_GPUS cards (default 1,2); trap restores production on exit; hang watchdog beside the boot")
     P("\n== prime (once)")
     steps = ["prime"] + (["prime-coding"] if {"c6", "c1"} & set(plan["phases"]) else []) \
         + (["prime-25k"] if "25k" in plan["phases"] else [])
@@ -1083,11 +1090,11 @@ def main(argv=None):
     for x in ("plan", "out", "image", "prefix_dir", "compose", "session_env"):
         d.add_argument("--" + x.replace("_", "-"), default="")
     d.add_argument("--prime", choices=("warm", "cold"), default="warm")
-    d.add_argument("--base", default="http://127.0.0.1:8001")
+    d.add_argument("--base", default=default_base())
     r = sub.add_parser("run")
     r.add_argument("--plan", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--base", default="http://127.0.0.1:8001")
+    r.add_argument("--base", default=default_base())
     r.add_argument("--backend", choices=("docker", "mock"), default="docker")
     r.add_argument("--prime", choices=("warm", "cold"), default="warm")
     r.add_argument("--prefix-dir", default="")

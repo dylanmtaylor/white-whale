@@ -7,7 +7,7 @@
 H="$(dirname "$0")"; source "$H/lib.sh"
 label=$1; shift
 server_up "$@" || exit 1
-python3 "$REPO/tools/long_ctx_decode.py" --seed 4242 --words "${WORDS:-127000}" --waves 2 > "$OUT/$label-ld.jsonl" 2>&1 &
+python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed 4242 --words "${WORDS:-127000}" --waves 2 > "$OUT/$label-ld.jsonl" 2>&1 &
 until grep -q '"prime"' "$OUT/$label-ld.jsonl" 2>/dev/null; do sleep 5; done
 sleep 15
 perf record -F 999 --call-graph dwarf,32768 -p "$(pgrep -x ds4-flash-rs | head -1)" -o "$OUT/$label.perf.data" -- sleep "${DUR:-6}"

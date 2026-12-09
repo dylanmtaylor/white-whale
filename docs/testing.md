@@ -9,7 +9,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## GPU and checkpoint tests
 
-The GPU suite needs exclusive use of both inference GPUs. Let active requests finish before stopping the coding profile. Run the commands below from the checkout root with the same exported `LITELLM_MASTER_KEY` used at startup. On the managed workstation, you can instead add `--env-file ../models/.env` immediately after `docker compose` in both commands. The suite includes checkpoint tokenizer, real EXL3, attention, peer-copy, speculative rollback and sampling fixtures.
+The GPU suite needs exclusive use of both inference GPUs. Let active requests finish before stopping the coding profile. Run the commands below from the checkout root with the same exported `WW_API_KEY` (or `LITELLM_MASTER_KEY`) used at startup, or add `--env-file deploy/.env` immediately after `docker compose` in both commands (on the managed workstation: `--env-file ../models/.env`). The suite includes checkpoint tokenizer, real EXL3, attention, peer-copy, speculative rollback and sampling fixtures.
 
 ```sh
 export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
@@ -80,7 +80,7 @@ done
 
 ### Six resident 404k-token code reviews
 
-With the candidate profile running on an idle native endpoint, use its API key in `DSV41_API_KEY` or `LITELLM_MASTER_KEY`. Each invocation generates a fresh seed and submits six distinct Python modules concurrently in one pass. The receipt requires six admissions, zero prefix reuse or swapping, completed streams, and a single metrics observation with all six decoding and their full prompt token count resident before the first stream ends. The client samples available host RAM and free GPU memory on physical cards 1 and 2 for localhost runs.
+With the candidate profile running on an idle native endpoint, use its API key in `DSV41_API_KEY` or `LITELLM_MASTER_KEY`. Each invocation generates a fresh seed and submits six distinct Python modules concurrently in one pass. The receipt requires six admissions, zero prefix reuse or swapping, completed streams, and a single metrics observation with all six decoding and their full prompt token count resident before the first stream ends. The client samples available host RAM and free GPU memory on the `WW_GPUS` cards (default physical cards 1 and 2) for localhost runs.
 
 ```sh
 python3 tools/six_capacity.py --base http://127.0.0.1:8001 --out six-capacity.json
@@ -95,7 +95,7 @@ The GPU test compares both rank directions, append-only mirror copies, truncatio
 On two RTX PRO 6000 Blackwell cards, the 512-query index-stage median with resident mirrors was 1.178/4.298/8.624 ms on the owner GPU versus 0.713/2.295/4.496 ms split across both GPUs at 32,768/131,072/252,500 indexed positions. Batched-MQA medians were 1.090/3.923/7.958 ms versus 0.671/2.106/4.186 ms. These are index-stage timings only; end-to-end request TTFT has not been qualified. The recommended TP2 profile enables the flag; set `WW_TP2_INDEX=0` to disable it.
 
 ```bash
-export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,noheader | paste -sd,)"
+export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i "${WW_GPUS:-1,2}" --query-gpu=uuid --format=csv,noheader | paste -sd,)"
 WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_TP2_INDEX=1 WW_PREFILL_INDEX_FP8=1 WW_PREFILL_SAMPLED_TOPK=1 \
   cargo test --release --locked cuda_peer_index -- --ignored --nocapture --test-threads=1
 ```
@@ -103,7 +103,7 @@ WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_TP2_INDEX=1 WW_PREFILL_INDEX_FP8=1 
 `WW_CP_INDEX=1` (default off, stage 1a of [context-parallel decode indexing](context-parallel-attention-2026-12-05.md)) splits the unfiltered decode index scans of layers 2/8/14/20 by 8,192-token block across both GPUs, one exchange per layer for all sessions, and merges the two local top-512 lists exactly (score mode 2 only). The model-free GPU test batches several sessions and compares picks and layer-20 candidate blocks with the unsharded scan, including after a rollback with rewritten keys. Validate the arena allow-list entry with `WW_DECODE_ARENA_POISON=1`. Run it with and without the production selector flags:
 
 ```bash
-export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 1,2 --query-gpu=uuid --format=csv,noheader | paste -sd,)"
+export CUDA_VISIBLE_DEVICES="$(nvidia-smi -i "${WW_GPUS:-1,2}" --query-gpu=uuid --format=csv,noheader | paste -sd,)"
 WW_PREFILL_SAMPLED_TOPK=1 WW_BATCH_TOPK=1 \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_cp_index -- --ignored --nocapture --test-threads=1
 cargo test --release --locked --features recipe-prefill,flashinfer-prefill cuda_cp_index -- --ignored --nocapture --test-threads=1

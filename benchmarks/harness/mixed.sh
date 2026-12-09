@@ -8,8 +8,8 @@ label=$1; shift
 before=$(xid_count)
 server_up "$@" || exit 1
 s=${SEED:-$(( (RANDOM<<15) + RANDOM ))}
-python3 "$REPO/tools/long_ctx_decode.py" --seed $s --words 32000 --waves 3 > "$OUT/$label-100k.jsonl" 2> "$OUT/$label.err"
-python3 "$REPO/tools/long_ctx_decode.py" --seed $((s+50)) --words 127000 --waves 1 > "$OUT/$label-400k.jsonl" 2>> "$OUT/$label.err"
+python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed $s --words 32000 --waves 3 > "$OUT/$label-100k.jsonl" 2> "$OUT/$label.err"
+python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed $((s+50)) --words 127000 --waves 1 > "$OUT/$label-400k.jsonl" 2>> "$OUT/$label.err"
 after=$(xid_count)
 save_log "$label"; [ -n "${KEEP:-}" ] || server_down
 echo "$label 100k=$(grep -o '"aggregate_tok_s": [0-9.]*' "$OUT/$label-100k.jsonl" | cut -d' ' -f2 | tr '\n' ' ')" \

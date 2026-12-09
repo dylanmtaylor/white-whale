@@ -10,7 +10,7 @@ H="$(dirname "$0")"; source "$H/lib.sh"
 label=$1; shift
 export WW_EXTRA_COMPOSE="-f $H/nsys.yml"
 server_up WW_NVTX=1 "$@" || exit 1
-python3 "$REPO/tools/long_ctx_decode.py" --seed $((RANDOM+6000000)) --words "${WORDS:-127000}" --waves 3 > "$OUT/$label-ld.jsonl" 2>&1 &
+python3 "$REPO/tools/long_ctx_decode.py" --base "$BASE" --seed $((RANDOM+6000000)) --words "${WORDS:-127000}" --waves 3 > "$OUT/$label-ld.jsonl" 2>&1 &
 sleep "${DELAY:-218}"
 docker exec "$SERVICE" /opt/nsys/target-linux-x64/nsys start --session=ds4 --sample=none -o "/out/$label" --force-overwrite=true
 sleep "${DUR:-6}"

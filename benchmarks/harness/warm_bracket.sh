@@ -31,7 +31,10 @@
 #   PREFIX_KEEP=3     per-image tiers kept under PREFIX_ROOT (current one included; the engine caps each tier at
 #                     64 GiB but not their sum, ~25 GB per image): older <16-hex> tier directories are deleted
 #   WW_GPU_LOCK      lock file for "one GPU job at a time" (default /tmp/ds4-gpu-job.lock)
-#   WW_BASE          engine URL (default http://127.0.0.1:8001; tests point it at a closed port)
+#   WW_BASE          engine URL (default http://127.0.0.1:$WW_PORT, WW_PORT default 8001; tests point it at a
+#                     closed port)
+#   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose and the GPU-in-use check
+#   WW_ENV_FILE      env file with the key and compose settings (default ~/llm/models/.env, else deploy/.env)
 #   MOCK_ARGS         --mock only: extra mock_engine.py options (--conflict-once --step-timing-metrics ...)
 # Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,9 +63,10 @@ case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
 export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0${BOOT_ENV:+ $BOOT_ENV}"
 PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/ds4-warm-bracket}
 WT=${WT:-$ROOT}
-BASE=${WW_BASE:-http://127.0.0.1:8001}
+BASE=${WW_BASE:-http://127.0.0.1:${WW_PORT:-8001}}
 ts=$(date +%Y%m%d-%H%M%S)
 ENV_FILE_=${WW_ENV_FILE:-$HOME/llm/models/.env}
+[ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE_" ] || ENV_FILE_=$ROOT/deploy/.env   # as lib.sh
 COMPOSE_TXT="docker compose --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
 
 plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2

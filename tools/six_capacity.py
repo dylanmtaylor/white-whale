@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from prefill_overlap import idle, stream
 from six_streams import STREAMS, api_keys, query
+import ww_env
 
 
 OUTPUT = 128
@@ -46,7 +47,7 @@ def local_memory(sample_gpu):
     if sample_gpu:
         try:
             output = subprocess.check_output(
-                ["nvidia-smi", "-i", "1,2", "--query-gpu=index,memory.free",
+                ["nvidia-smi", "-i", ww_env.get("WW_GPUS", "1,2"), "--query-gpu=index,memory.free",
                  "--format=csv,noheader,nounits"], stderr=subprocess.DEVNULL, text=True, timeout=3)
             for line in output.splitlines():
                 gpu, free = line.split(",")

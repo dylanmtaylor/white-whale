@@ -3,13 +3,16 @@
 #
 # Configuration (environment variables):
 #   WW_BENCH_OUT     output directory (default: benchmarks/harness/out)
-#   WW_ENV_FILE      env file holding the API key: LITELLM_MASTER_KEY or DSV41_API_KEY
-#                     (default: ~/llm/models/.env); the server and the clients use it
+#   WW_ENV_FILE      env file holding the API key: WW_API_KEY, LITELLM_MASTER_KEY or DSV41_API_KEY
+#                     (default: ~/llm/models/.env when it exists, else deploy/.env); compose reads it
+#                     (--env-file) for the server's settings and key, the clients for the key
+#   WW_PORT          engine port (default 8001); WW_BASE overrides the whole URL (http://127.0.0.1:$WW_PORT)
 #   WW_IMAGE         required when starting a server, e.g. ds4-flash-rs:tp2-r68d-20261206
 #   WW_PROD_CONTAINER  production container stopped before a run (default dsv41-flash-rust)
 #   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch dsv41-flash-rust
 #                     when model-cli is installed)
-#   WW_GPUS          host GPU indices sampled for free VRAM (default 1,2)
+#   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
+#                     container; the samplers and GPU-in-use checks query them
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
 set -o pipefail
 HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +22,9 @@ REPO="$(cd "$HARNESS/../.." && pwd)"
 source "$REPO/tools/ww_env.sh"; ww_env_import
 OUT="${WW_BENCH_OUT:-$HARNESS/out}"
 ENV_FILE="${WW_ENV_FILE:-$HOME/llm/models/.env}"
+[ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE" ] || ENV_FILE="$REPO/deploy/.env"
+PORT="${WW_PORT:-8001}"
+BASE="${WW_BASE:-http://127.0.0.1:$PORT}"
 SERVICE=dsv41-flash-exl3
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
@@ -26,13 +32,18 @@ OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 load_key() {
     if [ -z "${API_KEY:-}" ] && [ -f "$ENV_FILE" ]; then
         local k
-        k=$(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$ENV_FILE" | head -1 | cut -d= -f2-)
+        # WW_API_KEY first: compose resolves ${WW_API_KEY:-${LITELLM_MASTER_KEY}} the same way.
+        k=$(grep -E '^WW_API_KEY=' "$ENV_FILE" | head -1 | cut -d= -f2-)
+        [ -n "$k" ] || k=$(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$ENV_FILE" | head -1 | cut -d= -f2-)
         [ -n "$k" ] && export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
     fi
-    [ -n "${API_KEY:-}" ] || { echo "no API key: set WW_ENV_FILE or API_KEY" >&2; return 1; }
+    [ -n "${API_KEY:-}" ] || { echo "no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in" \
+        "~/llm/models/.env), or set WW_ENV_FILE / API_KEY (looked in $ENV_FILE)" >&2; return 1; }
 }
 
 compose() {
+    # The prefix bind mount does not create its host directory (create_host_path: false).
+    [ -z "${WW_HOST_PREFIX_DIR:-}" ] || mkdir -p "$WW_HOST_PREFIX_DIR"
     (cd "$REPO" && docker compose --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
         -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }

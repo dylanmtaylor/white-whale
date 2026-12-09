@@ -12,7 +12,10 @@ services:
     user: "${WW_RUN_UID:-1000}:${WW_RUN_GID:-1000}"
     network_mode: host
     environment:
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set the LiteLLM master key}
+      # The bearer token clients must send (no LiteLLM needed). WW_API_KEY is the setup name; the
+      # LiteLLM stack's LITELLM_MASTER_KEY is the fallback. Passed under the container name every
+      # image reads (pre-portability images only know DSV41_API_KEY / LITELLM_MASTER_KEY).
+      LITELLM_MASTER_KEY: ${WW_API_KEY:-${LITELLM_MASTER_KEY:?set WW_API_KEY (any bearer token) in deploy/.env}}
       WW_MAX_SEQS: ${WW_MAX_SEQS:-6}
       WW_MAX_LIVE_SEQS: ${WW_MAX_LIVE_SEQS:-32}
       WW_SWAP_QUANTUM_STEPS: ${WW_SWAP_QUANTUM_STEPS:-32}
@@ -117,6 +120,11 @@ services:
       WW_IDLE_TOOL_PREFILL_MAX_TOKENS: ${WW_IDLE_TOOL_PREFILL_MAX_TOKENS:-32768}
       RAYON_NUM_THREADS: "${RAYON_NUM_THREADS:-24}"
       CUDA_DEVICE_ORDER: PCI_BUS_ID
+      # Host GPUs: WW_GPUS, exactly two host indices or UUIDs (nvidia-smi -L), given to the NVIDIA
+      # container runtime. Inside the container they are always devices 0 and 1; the engine refuses
+      # to start unless both are RTX PRO 6000 Blackwell (sm_120) cards.
+      NVIDIA_VISIBLE_DEVICES: ${WW_GPUS:-1,2}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
       CUDA_VISIBLE_DEVICES: "0,1"
       LD_LIBRARY_PATH: /usr/local/cuda/lib64
     volumes:
@@ -126,21 +134,19 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${WW_PLANS_DIR:-${HOME}/llm/custom-deepseek-4.1-flash-inference-engine/plans}
+        source: ${WW_PLANS_DIR:-./plans}
         target: /plans
         read_only: true
-      - /usr/local/cuda:/usr/local/cuda:ro
-      - /mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3:ro
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              device_ids: ["1", "2"]
-              capabilities: [gpu]
-    command: ["serve", "--host", "0.0.0.0", "--port", "8001", "--served-model-name", "DeepSeek V4.1 Flash", "--max-context", "524288", "--chunk-size", "8192"]
+      # Host CUDA toolkit (CUDA 13, libcudart/libcublas/libcublasLt): the host-built image (Dockerfile)
+      # links against it. The self-contained image (deploy/Dockerfile.source) bundles those libraries;
+      # run it with deploy/profiles/bundled-cuda.yml, which drops this mount.
+      - ${WW_CUDA_DIR:-/usr/local/cuda}:/usr/local/cuda:ro
+      # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
+      - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
+    runtime: nvidia
+    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--served-model-name", "DeepSeek V4.1 Flash", "--max-context", "524288", "--chunk-size", "8192"]
     healthcheck:
-      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8001; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s
       timeout: 5s
       # The static expert placement loads ~70 GiB of pinned experts per GPU before serving.

@@ -10,7 +10,7 @@
 pub(crate) static FLAGS: &[&str] = &[
     "WW_ACT_TRACE", "WW_ADAPTIVE_DRAFT_BUDGET", "WW_ADAPTIVE_DRAFT_BUDGET_TRACE",
     "WW_ADAPTIVE_LOOKUP", "WW_ADMIN_FLAGS", "WW_AGENT_TEXT_CACHE", "WW_ALLOC_TRACE",
-    "WW_ASYNC_TRANSIENTS", "WW_BATCH_DRAFT", "WW_BATCH_DRAFT_BUDGET_PER_REQUEST",
+    "WW_API_KEY", "WW_ASYNC_TRANSIENTS", "WW_BATCH_DRAFT", "WW_BATCH_DRAFT_BUDGET_PER_REQUEST",
     "WW_BATCH_TOPK", "WW_BENCH_ATTN", "WW_BUFFER_FILL", "WW_C1_OUTPUT_CONSENSUS", "WW_COLD_CTAS",
     "WW_COLD_PLAN", "WW_COLD_PROMPT", "WW_COLD_RING", "WW_COLD_UPLOAD_PINNED", "WW_COLLECT_SLICES",
     "WW_CONFIDENCE_BATCH_DELTA", "WW_CONFIDENCE_POLICY", "WW_CONFIDENCE_POLICY_SOLO",
@@ -96,6 +96,9 @@ pub(crate) static FLAGS: &[&str] = &[
 pub(crate) static UNREAD: &[&str] = &[
     // Compose interpolation only (image, bind mounts, container user).
     "WW_CPUEXP_DIR", "WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_RUN_GID", "WW_RUN_UID", "WW_TP2_IMAGE",
+    // Compose interpolation only, machine setup (docs/portability-2026-12-09.md): host GPUs, model pack,
+    // host CUDA toolkit, port. WW_API_KEY is read by the engine (FLAGS) and also interpolated by compose.
+    "WW_CUDA_DIR", "WW_GPUS", "WW_MODEL_DIR", "WW_PORT",
     // Retired settings still present in deploy files (docs/runtime-flags-2026-12-07.md).
     "WW_ASYNC_UPLOADS", "WW_DEBUG_SYNC_SITES", "WW_EXPERT_READAHEAD", "WW_KERNEL_SCRATCH_PREFLIGHT",
     "WW_MIXED_PREFILL_TURNS", "WW_PAGECACHE_ADOPT", "WW_PREFILL_CHUNK", "WW_Q_DIRECT",

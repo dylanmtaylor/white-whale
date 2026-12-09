@@ -17,7 +17,7 @@ for k in sorted(prod):
 for k in sorted(set(EXTRA) - set(prod)):
     lines.append(f'      {k}:')
 lines += ["    volumes:",
-          "      - ${WW_CPUEXP_DIR:-/mnt/models/dsv41-flash-exl3/recipe/cpuexp/build}:/cpuexp:ro",
+          "      - ${WW_CPUEXP_DIR:-${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}/recipe/cpuexp/build}:/cpuexp:ro",
           "    healthcheck:", "      start_period: 900s", ""]
 (here / "override.yml").write_text("\n".join(lines))
 print(f"override.yml: {len(prod)} production settings, {len(set(EXTRA) - set(prod))} experimental")

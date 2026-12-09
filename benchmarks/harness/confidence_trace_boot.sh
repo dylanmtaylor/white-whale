@@ -3,7 +3,7 @@
 #
 # Stage-0 "wide trace" boot of docs/speculation-acceptance-study-2026-12-07.md (section 4). NOT a timing run: tracing
 # prints one log line per verified round, which distorts throughput (ledger 1201). GPU boot; run it only when you own
-# GPUs 1 and 2. Run with `env -u SHELLOPTS bash` (the login SHELLOPTS onecmd trap).
+# the inference GPUs (WW_GPUS, default 1,2). Run with `env -u SHELLOPTS bash` (the login SHELLOPTS onecmd trap).
 #
 # Settings: production.env + WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 (every learned round drafts and verifies
 # its full width, so the trace has each round's full confidence curve and its true accepted length), WW_STEP_TIMING=1,
@@ -78,11 +78,11 @@ xb=$(xid_count)
 {
 echo "start $(now) label=$label image=$IMAGE image_id=$(docker image inspect "$IMAGE" --format '{{.Id}}') revision=$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') essay=$ESSAY args=WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0 ${extra[*]}"
 echo "xid_before=$xb"
-nvidia-smi --query-gpu=index,memory.used,memory.free --format=csv,noheader -i 1,2
+nvidia-smi --query-gpu=index,memory.used,memory.free --format=csv,noheader -i "${WW_GPUS:-1,2}"
 } > "$O/$label.meta"
 load_key || exit 1
 uvpy() { (cd "$REPO/tools" && uv run -q --with tokenizers==0.22.2 python "$@"); }
-snap() { curl -s -m 10 -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8001/metrics > "$O/$label.metrics-$1.json"; echo "phase_$1 $(now)" >> "$O/$label.meta"; }
+snap() { curl -s -m 10 -H "Authorization: Bearer $API_KEY" "$BASE/metrics" > "$O/$label.metrics-$1.json"; echo "phase_$1 $(now)" >> "$O/$label.meta"; }
 begin() { echo "phase_start_$1 $(now)" >> "$O/$label.meta"; }
 faulted() { [ -e "$O/HANG-$label" ] || docker logs $SERVICE 2>&1 | grep -qE 'error 700|terminating worker|illegal memory|Could not retire|Warp MMU|engine marked unavailable|hop fusion: poller timeout|hop fusion: disabled for the process' || [ "$(xid_count)" != "$xb" ]; }
 ok() { [ "$crc" = 0 ] && ! faulted; }
@@ -92,27 +92,27 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
     docker exec $SERVICE env | grep -E '^CUDA_|^WW_|^DS4_' | sort > "$O/$label.env"  # ww-env: legacy (a leaked DS4_ name shows in the dump)
     grep -qx 'WW_CONFIDENCE_TRACE=1' "$O/$label.env" && grep -qx 'WW_CONFIDENCE_THRESHOLD=0' "$O/$label.env" \
         || { echo "env check failed: trace flags not in the container" >> "$O/$label.meta"; crc=8; }
-    curl -s -m 10 -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8001/metrics > "$O/$label.metrics-start.json"
+    curl -s -m 10 -H "Authorization: Bearer $API_KEY" "$BASE/metrics" > "$O/$label.metrics-start.json"
     env -u SHELLOPTS bash "$HARNESS/hang/hang_watchdog.sh" "$O" "$label" & wd=$!
     if ok; then
         begin prime
-        uvpy six_streams.py --seed 26611502719397 --input 404000 --output 128 --rounds 1 \
+        uvpy six_streams.py --base "$BASE" --seed 26611502719397 --input 404000 --output 128 --rounds 1 \
             > "$O/$label.prime.jsonl" 2> "$O/$label.prime.err" || crc=$?
         snap prime
     fi
     if ok; then
         begin c6
-        uvpy long_decode.py --histories "$HIST" --clients 6 --output 768 --rounds 2 > "$O/$label.jsonl" 2> "$O/$label.err" || crc=$?
+        uvpy long_decode.py --base "$BASE" --histories "$HIST" --clients 6 --output 768 --rounds 2 > "$O/$label.jsonl" 2> "$O/$label.err" || crc=$?
         snap c6
     fi
     if ok; then
         begin c1
-        uvpy long_decode.py --histories "$HIST" --clients 1 --output 768 --rounds 2 > "$O/$label-c1.jsonl" 2> "$O/$label-c1.err" || crc=$?
+        uvpy long_decode.py --base "$BASE" --histories "$HIST" --clients 1 --output 768 --rounds 2 > "$O/$label-c1.jsonl" 2> "$O/$label-c1.err" || crc=$?
         snap c1
     fi
     if ok; then
         begin 25k
-        WW_GPUS=1,2 SERVER=external CLIENTS=6 WAVES=2 VARY=7 env -u SHELLOPTS bash "$HARNESS/decode.sh" "$label-c6-25k" \
+        SERVER=external CLIENTS=6 WAVES=2 VARY=7 env -u SHELLOPTS bash "$HARNESS/decode.sh" "$label-c6-25k" \
             > "$O/$label-c6-25k.summary" 2>&1 || crc=$?
         snap 25k
     fi
@@ -121,7 +121,7 @@ if server_up WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW
         SERVER=external WORDS=127000 WAVES=2 env -u SHELLOPTS bash "$HARNESS/long_ctx.sh" "$label-400k" > "$O/$label-400k.out" 2>&1 || crc=$?
         snap essay
     fi
-    curl -s -m 10 -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8001/metrics > "$O/$label.metrics-final.json"
+    curl -s -m 10 -H "Authorization: Bearer $API_KEY" "$BASE/metrics" > "$O/$label.metrics-final.json"
     [ -n "$wd" ] && kill $wd 2>/dev/null
     faulted && touch "$O/FAULT-$label"
     sleep 3

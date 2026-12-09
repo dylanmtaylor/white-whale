@@ -4229,6 +4229,40 @@ fn parse_cpus(text: &str) -> Result<Vec<i32>> {
     Ok(cpus)
 }
 
+/// One logical CPU per physical core of `allowed` (a CPU is kept when it is the lowest of its SMT
+/// siblings), then every sixth core is left free for the engine's own host threads. On the 9965WX
+/// (24 cores in four CCDs of six, SMT siblings 24-47) this is the measured layout 0-4,6-10,12-16,18-22.
+fn derive_cpu_pool(allowed: &[i32], first_sibling: impl Fn(i32) -> i32) -> Vec<i32> {
+    let mut cores: Vec<i32> = allowed.iter().copied().filter(|&c| first_sibling(c) == c).collect();
+    cores.sort_unstable();
+    cores.dedup();
+    cores.into_iter().enumerate().filter(|(i, _)| i % 6 != 5).map(|(_, c)| c).collect()
+}
+
+/// The CPU expert pool when `WW_CPU_EXPERTS_CPUS` is unset: derived from this process's allowed CPUs
+/// (`/proc/self/status`) and the SMT topology (`/sys/devices/system/cpu`), not from one host's layout.
+fn host_cpu_pool() -> Result<Vec<i32>> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let allowed = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+        .context("no Cpus_allowed_list in /proc/self/status")?;
+    let allowed = parse_cpus(allowed.trim())?;
+    let first_sibling = |c: i32| {
+        std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"))
+            .ok()
+            .and_then(|t| parse_cpus(t.trim()).ok())
+            .and_then(|v| v.into_iter().min())
+            .unwrap_or(c)
+    };
+    let pool = derive_cpu_pool(&allowed, first_sibling);
+    ensure!(
+        pool.len() >= 2,
+        "cpu experts: could not derive a CPU pool (got {pool:?}); set WW_CPU_EXPERTS_CPUS (e.g. 0-4,6-10,12-16,18-22)"
+    );
+    Ok(pool)
+}
+
 /// Start the CPU expert runtime and register every backbone layer's cold
 /// experts (pointers into the pinned full-slot copies).
 pub(crate) fn init_cpu_experts() -> Result<()> {
@@ -4237,9 +4271,14 @@ pub(crate) fn init_cpu_experts() -> Result<()> {
     }
     let lib = crate::env::var("WW_CPU_EXPERTS_LIB")
         .unwrap_or_else(|_| "/cpuexp/libcpuexp_rt.so".into());
-    let cpus = parse_cpus(
-        &crate::env::var("WW_CPU_EXPERTS_CPUS").unwrap_or_else(|_| "0-4,6-10,12-16,18-22".into()),
-    )?;
+    let cpus = match crate::env::var("WW_CPU_EXPERTS_CPUS") {
+        Ok(list) => parse_cpus(&list)?,
+        Err(_) => {
+            let pool = host_cpu_pool()?;
+            eprintln!("cpu experts: WW_CPU_EXPERTS_CPUS unset, derived pool {pool:?}");
+            pool
+        }
+    };
     let max_t: i32 = crate::env::var("WW_CPU_EXPERTS_MAX_T")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -8698,6 +8737,16 @@ pub(crate) fn flush_deferred_finish(rt: &Runtime) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derived_cpu_pool_matches_the_9965wx_layout() {
+        let allowed: Vec<i32> = (0..48).collect();
+        let pool = derive_cpu_pool(&allowed, |c| c % 24);
+        assert_eq!(pool, parse_cpus("0-4,6-10,12-16,18-22").unwrap());
+        // No SMT, restricted cpuset: every sixth allowed core stays free.
+        let pool = derive_cpu_pool(&[2, 3, 4, 5, 6, 7, 8, 9], |c| c);
+        assert_eq!(pool, vec![2, 3, 4, 5, 6, 8, 9]);
+    }
     use Layer::Backbone;
     #[test]
     fn encoder_preload_validates_bounds_and_tp2() {

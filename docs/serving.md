@@ -1,6 +1,16 @@
 # Serving the engine
 
-## Run on this workstation
+## Run
+
+Machine setup (GPUs, model pack, key, port, directories) is configuration only: copy `deploy/.env.example` to `deploy/.env`, set `WW_API_KEY` and whatever differs from the defaults, and pass the file to Compose. [Requirements and setup on another machine](../README.md#setup-on-another-machine) · [Variables and design](portability-2026-12-09.md)
+
+```sh
+docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
+```
+
+The recommended profile is `deploy/profiles/tp2-prefill.yml`. The commands below are the workstation's earlier coding-profile recipe; on another machine replace `--env-file ../models/.env` with `--env-file deploy/.env`.
+
+### The coding profile on the benchmark workstation
 
 The coding profile uses the locally built release image. It drafts repeated patterns using each client’s own verified output at single- and multi-client loads and reuses vocabulary-head weights across verification rows. It retains tiled attention ranking, shared prefix restoration and LFU expert eviction. After a coding tool call, idle GPUs prepare up to 32,768 tokens of history for the next request. The HTTP server reuses tokenized text when an agent sends the same file or tool result in a later turn. [Concurrent decoding measurements](../benchmarks/reports/concurrent-repetition.md)
 
@@ -12,9 +22,9 @@ install -d -m 700 "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}"
 docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml up --no-build -d --wait
 ```
 
-For a fresh installation, build the named image first using Rust, a C++ host compiler and CUDA 13 with sm_120 support. CUDA 13.5 and Rust 1.100 were used here. The Docker image packages the host-built executable and mounts the host toolkit read-only. [Build the current release](../README.md#build-and-serve-from-a-fresh-clone) · [Restore the previous coding profile](../benchmarks/reports/concurrent-repetition.md)
+For a fresh installation, build the named image first: either from source inside Docker (`deploy/build-image.sh source`, no host toolkit needed) or on the host using Rust, a C++ host compiler and CUDA 13 with sm_120 support (`deploy/build-image.sh host`; CUDA 13.5 and Rust 1.100 were used here). The host-built image packages the executable and mounts the host toolkit (`WW_CUDA_DIR`) read-only. [Build the current release](../README.md#build-the-image) · [Restore the previous coding profile](../benchmarks/reports/concurrent-repetition.md)
 
-This selects the Rust engine for the existing DeepSeek service on port 8001 and uses its existing secret for authentication. It replaces the DeepSeek container in the `models` Compose project. The Rust server drains accepted requests on shutdown. Compose allows up to four minutes before forcing a stop. Finish active requests before switching. If another rotation model holds the GPUs, stop that model with `model-cli stop` first. The Compose file selects host GPUs 1 and 2. LiteLLM continues to serve clients on port 4000. The prior LFU and base LRU images have separate launch commands. [Checkpoint profiles](../benchmarks/reports/expert-cache.md#running-the-candidate-on-this-workstation)
+This selects the Rust engine for the existing DeepSeek service on port 8001 (`WW_PORT`) and uses its existing secret for authentication. It replaces the DeepSeek container in the `models` Compose project. The Rust server drains accepted requests on shutdown. Compose allows up to four minutes before forcing a stop. Finish active requests before switching. If another rotation model holds the GPUs, stop that model with `model-cli stop` first. The Compose file gives the container the host GPUs in `WW_GPUS` (default `1,2`, the workstation's two RTX PRO 6000 cards); the engine refuses to start unless both are RTX PRO 6000 Blackwell. LiteLLM continues to serve clients on port 4000. The prior LFU and base LRU images have separate launch commands. [Checkpoint profiles](../benchmarks/reports/expert-cache.md#running-the-candidate-on-this-workstation)
 
 Launch a coding client from its project directory using one of these commands.
 

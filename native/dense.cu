@@ -123,6 +123,30 @@ struct Context {
 extern "C" void ds_dense_set_lane(void *ctx, int lane) { if (ctx) static_cast<Context *>(ctx)->lane_tag = lane; }
 extern "C" void ds_dense_reuse_input_once(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = true; }
 extern "C" void ds_dense_reuse_input_clear(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = false; }
+// Startup check (docs/portability-2026-12-09.md): exactly two visible CUDA devices, both RTX PRO 6000
+// Blackwell (sm_120), the same test ds_dense_create applies per device. Property queries only: no
+// context is created on any device, so a wrongly selected card (e.g. the desktop GPU) is only enumerated.
+extern "C" int ds_check_inference_devices() {
+  int count = 0;
+  CUDA(cudaGetDeviceCount(&count));
+  if (count != 2) {
+    snprintf(error_message, sizeof(error_message),
+             "%d CUDA device(s) visible, the engine needs exactly 2", count);
+    return -1;
+  }
+  for (int device = 0; device < count; ++device) {
+    cudaDeviceProp gpu{};
+    CUDA(cudaGetDeviceProperties(&gpu, device));
+    if (!std::strstr(gpu.name, "RTX PRO 6000") || gpu.major != 12 ||
+        gpu.minor != 0) {
+      snprintf(error_message, sizeof(error_message),
+               "CUDA device %d (%s, sm_%d%d) is not an RTX PRO 6000 Blackwell (sm_120)",
+               device, gpu.name, gpu.major, gpu.minor);
+      return -1;
+    }
+  }
+  return 0;
+}
 extern "C" int ds_dense_create(int device, void **out) {
   CUDA(cudaSetDevice(device));
   cudaDeviceProp gpu{};

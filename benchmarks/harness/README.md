@@ -14,12 +14,14 @@ start a fresh engine with production settings plus per-run overrides, the client
 
 - The engine image under test (build per the top-level README) and its Compose files (this repo).
 - Two inference GPUs as in `deploy/profiles/tp2-prefill.yml`, Docker Compose, `nvidia-smi`, Python 3.
-- An env file with the server API key: `LITELLM_MASTER_KEY=...` or `DSV41_API_KEY=...`
-  (`WW_ENV_FILE`, default `~/llm/models/.env`).
+- An env file with the server API key: `WW_API_KEY=...` (or `LITELLM_MASTER_KEY=...` / `DSV41_API_KEY=...`)
+  and any machine setup (`WW_GPUS`, `WW_MODEL_DIR`, `WW_PORT`, ...; see `deploy/.env.example`):
+  `WW_ENV_FILE`, default `~/llm/models/.env` when it exists, else `deploy/.env`. Compose reads it with `--env-file`.
 - Optional: Nsight Systems (`profile.sh`), `perf` with `kernel.perf_event_paranoid <= 1`
   (`perf_capture.sh`), the vLLM recipe's sandboxed quality probe (`quality.sh`).
 - Run scripts with `env -u SHELLOPTS bash <script>` if your login shell exports `SHELLOPTS`
-  (see the top-level AGENTS.md note); otherwise plain `./script.sh` works.
+  (its `onecmd` option makes a child `bash script.sh` run only the first line and exit 0); otherwise plain
+  `./script.sh` works.
 
 ## Configuration
 
@@ -27,10 +29,11 @@ start a fresh engine with production settings plus per-run overrides, the client
 |---|---|---|
 | `WW_IMAGE` | (required) | Engine image, e.g. `ds4-flash-rs:tp2-r68d-20261206` (current production image) |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`) |
-| `WW_ENV_FILE` | `~/llm/models/.env` | API key file |
+| `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
 | `WW_PROD_CONTAINER` | `dsv41-flash-rust` | Production container stopped before each run |
 | `WW_RESTORE_CMD` | `model-cli switch dsv41-flash-rust` | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips) |
-| `WW_GPUS` | `1,2` | Host GPU indices sampled for free VRAM |
+| `WW_GPUS` | `1,2` | The two inference GPUs (host indices or UUIDs): Compose gives them to the container; VRAM samplers and GPU-in-use checks query them |
+| `WW_PORT` | `8001` | Engine port; `WW_BASE` (default `http://127.0.0.1:$WW_PORT`) is the URL every driver and client uses |
 | `WW_CPUEXP_DIR` | recipe `cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
 Engine settings come from `production.env` (Round 67 production profile).
@@ -56,7 +59,7 @@ passes all settings into the container; regenerate it after editing `production.
 | `warm_bracket.sh [--dry-run\|--mock] ARM...` | Warm bracket: one boot + one prime, then per arm a runtime flag flip (`/admin/flags`), C6/C1 404k coding + 25k C6, per-arm deltas, hashes, Xid, verdict vs neighbouring controls (section below) |
 
 `SERVER=external` makes `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` use whatever
-already serves on `127.0.0.1:8001` instead of starting the engine.
+already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the engine.
 
 ## Warm bracket mode (`warm_bracket.sh`)
 
@@ -124,7 +127,7 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPE
   the exit trap restores production in all of them and ignores a second Ctrl-C while it does; `RESTORE-FAILED` +
   a stderr line when production is not running afterwards.
 - **Safety**: refuses to start while production is up unless `STOP_PRODUCTION=1`, while another harness engine runs,
-  while another process uses GPUs 1,2 (checked again after production is stopped), or while another warm-bracket run
+  while another process uses the `WW_GPUS` cards (checked again after production is stopped), or while another warm-bracket run
   holds `WW_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it). No `pkill`; runs under `env -u SHELLOPTS`; the API key is read from `WW_ENV_FILE` at run
   time and only ever appears in output as `$API_KEY`.
 - **Cold identity gate with the needle** (r79): `results/agents/r79-20261208/arm.sh` kind `abxn` = the r77 cold

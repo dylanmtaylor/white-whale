@@ -75,7 +75,8 @@ enum Action {
         #[arg(default_value = "tests/reference.json")]
         fixture: PathBuf,
     },
-    /// Serve Anthropic and OpenAI APIs. Requires DSV41_API_KEY or LITELLM_MASTER_KEY.
+    /// Serve Anthropic and OpenAI APIs. Requires a bearer token: WW_API_KEY (or DSV41_API_KEY /
+    /// LITELLM_MASTER_KEY).
     Serve {
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
@@ -114,7 +115,26 @@ fn select_cards() -> Result<()> {
         );
         std::env::set_var("CUDA_VISIBLE_DEVICES", cards.join(","));
     }
-    Ok(())
+    check_inference_devices()
+}
+extern "C" {
+    fn ds_check_inference_devices() -> std::ffi::c_int;
+    fn ds_dense_error() -> *const std::ffi::c_char;
+}
+/// Exactly two visible devices, both RTX PRO 6000 Blackwell (sm_120), before any CUDA context exists
+/// (docs/portability-2026-12-09.md). Compose selects the host cards with `WW_GPUS`.
+fn check_inference_devices() -> Result<()> {
+    if unsafe { ds_check_inference_devices() } == 0 {
+        return Ok(());
+    }
+    let why = unsafe { std::ffi::CStr::from_ptr(ds_dense_error()) }.to_string_lossy().into_owned();
+    let show = |name: &str| crate::env::var(name).unwrap_or_else(|_| "unset".into());
+    Err(anyhow!(
+        "inference GPUs: {why}. Set WW_GPUS to the host indices or UUIDs (nvidia-smi -L) of exactly two \
+         RTX PRO 6000 Blackwell GPUs (container NVIDIA_VISIBLE_DEVICES={}, CUDA_VISIBLE_DEVICES={})",
+        show("NVIDIA_VISIBLE_DEVICES"),
+        show("CUDA_VISIBLE_DEVICES"),
+    ))
 }
 fn main() -> Result<()> {
     use std::io::Write;
@@ -131,9 +151,10 @@ fn main() -> Result<()> {
     // process is still single-threaded (Runtime::open repeats it as a no-op).
     runtime::dense_contexts::configure_cublas_pool()?;
     let key = if matches!(args.command, Action::Serve { .. }) {
-        let key = crate::env::var("DSV41_API_KEY")
+        let key = crate::env::var("WW_API_KEY")
+            .or_else(|_| crate::env::var("DSV41_API_KEY"))
             .or_else(|_| crate::env::var("LITELLM_MASTER_KEY"))
-            .context("server API key required")?;
+            .context("server API key required: set WW_API_KEY (any bearer token clients send)")?;
         ensure!(!key.trim().is_empty(), "server API key is empty");
         key
     } else {

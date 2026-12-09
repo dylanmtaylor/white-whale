@@ -9,16 +9,18 @@
 #      and waits up to CORE_WAIT s (180) for the core to stop growing,
 #   4. runs cuda-gdb (target cudacore) on every core.* in <out-dir>/prefix-scratch against the container's binary,
 #   5. saves the server log and stops the container.
-# Env: SVC (dsv41-flash-exl3), METRICS_URL (http://127.0.0.1:8001/metrics), WW_ENV_FILE (~/llm/models/.env),
+# Env: SVC (dsv41-flash-exl3), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics), API_KEY or WW_ENV_FILE
+#      (~/llm/models/.env, else deploy/.env),
 #      POLL, STILL, CORE_WAIT, plus hang_stacks.sh's SAMPLES / GAP / WW_GDB_IMAGE.
 O=$1; label=$2
 [ -d "$O" ] && [ -n "$label" ] || { echo "usage: hang_watchdog.sh <out-dir> <label>" >&2; exit 64; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../tools/ww_env.sh
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
-SVC=${SVC:-dsv41-flash-exl3}; URL=${METRICS_URL:-http://127.0.0.1:8001/metrics}
+SVC=${SVC:-dsv41-flash-exl3}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 POLL=${POLL:-30}; STILL=${STILL:-10}; CORE_WAIT=${CORE_WAIT:-180}
-KEY=$(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' "${WW_ENV_FILE:-$HOME/llm/models/.env}" 2>/dev/null | head -1 | cut -d= -f2-)
+EF=${WW_ENV_FILE:-$HOME/llm/models/.env}; [ -n "${WW_ENV_FILE:-}" ] || [ -f "$EF" ] || EF="$HERE/../../../deploy/.env"
+KEY=${API_KEY:-$(grep -E '^(WW_API_KEY|LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$EF" 2>/dev/null | sort -r | head -1 | cut -d= -f2-)}  # WW_API_KEY sorts first
 log() { echo "$(date -Is) $*" >> "$O/HANG-$label"; }
 
 user_core() { # trigger a GPU core through the driver's pipe, if the boot created one; wait for the file to settle

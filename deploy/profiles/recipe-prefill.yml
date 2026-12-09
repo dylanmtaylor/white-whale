@@ -3,4 +3,4 @@ services:
     image: ds4-flash-rs:recipe-prefill-20261126
     environment:
       WW_RECIPE_PREFILL: "${WW_RECIPE_PREFILL:-1}"
-    command: ["serve", "--bind", "0.0.0.0:8001", "--max-context", "524288", "--chunk-size", "128"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-context", "524288", "--chunk-size", "128"]
