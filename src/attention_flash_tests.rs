@@ -545,7 +545,7 @@ fn cuda_sparse_fast_split_kv_merge_matches_single_pass() -> Result<()> {
             "single-pass sparse attention",
         )?;
         let entries = rows * HEADS;
-        let mut partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
+        let partial = |ids_dev: &GpuBuffer, sinks_dev: &GpuBuffer| -> Result<(GpuBuffer, GpuBuffer, GpuBuffer)> {
             let m = upload(dev, &vec![f32::NAN; entries])?;
             let l = upload(dev, &vec![f32::NAN; entries])?;
             let o = upload(dev, &vec![f32::NAN; queries.len()])?;

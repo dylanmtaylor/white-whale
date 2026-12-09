@@ -255,7 +255,6 @@ impl Model {
         struct Lane<'i, 'b, 'a> {
             home: Option<i32>,
             items: &'i mut [&'b mut ForwardItem<'a>],
-            ids_start: usize,
             rows: usize,
             errors: Vec<Option<anyhow::Error>>,
             h: Dev,
@@ -280,7 +279,6 @@ impl Model {
                 errors: (0..lane_items.len()).map(|_| None).collect(),
                 capture: lane_items.iter().any(|s| s.capture_features),
                 items: lane_items,
-                ids_start,
                 rows,
                 h,
                 mix,

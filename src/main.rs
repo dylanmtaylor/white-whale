@@ -1,3 +1,10 @@
+// Builds without both native features (plain `cargo test`) leave the feature-only
+// helpers, FFI declarations and probe constants unused. The production build
+// (`--features recipe-prefill,flashinfer-prefill`) keeps dead_code enforced.
+#![cfg_attr(
+    not(all(feature = "recipe-prefill", feature = "flashinfer-prefill")),
+    allow(dead_code)
+)]
 mod api;
 mod attention;
 mod chat;

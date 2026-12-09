@@ -3487,6 +3487,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
+    #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
     let (mut verified, mut mismatched) = (0usize, 0usize);
     ensure!(
         !cold_experts().is_empty(),
@@ -3515,11 +3516,13 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                 cache.pinned.insert(key);
                 continue;
             }
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let parts = checkpoint_parts(&weights, key)?;
             #[cfg(feature = "recipe-prefill")]
             tp2::warm_expert(&weights, &parts);
             let capacity = cache.capacity(SLOT_BYTES)?;
             let group_start = cache.clock;
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let slot = cache.acquire(&weights, key, capacity, group_start)?;
             if pin {
                 cache.pinned.insert(key);
@@ -3578,6 +3581,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                     cache.pinned.insert(key);
                     continue;
                 }
+                #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
                 let parts = checkpoint_parts(&weights, key)?;
                 let capacity = cache.capacity(SLOT_BYTES)?;
                 let group_start = cache.clock;
@@ -7226,6 +7230,7 @@ impl Dispatch<'_> {
             }
         }
         drop(_cold_range);
+        #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
         let mut bytes = rows.len()
             * ((splits as usize * HIDDEN + 2 * INTER) * size_of::<f32>()
                 + HIDDEN * 2
@@ -8243,7 +8248,7 @@ fn forward<const E: usize, const K: usize>(
         && expert_stats::path().is_none()
         && peer_table_ready;
     let (routes, mut shared_out) = if use_gpu_router {
-        let mut packed = match pre_packed.take() {
+        let packed = match pre_packed.take() {
             Some(packed) => packed,
             None => {
                 let bias_dev = rt.vector_ptr(&format!("{base}.gate.bias"), E)?;
