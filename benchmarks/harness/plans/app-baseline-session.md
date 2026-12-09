@@ -1,5 +1,10 @@
 # App fixture: baseline session B (plan, 2026-12-09)
 
+**Outcome (2026-12-09):** run as session B on `white-whale:da0c298`. All steps ran except 7 (optional). Measured times
+were prime 4.5 min, a C1 pass 4.0 min, effort low 4.3 min, effort max 5.0 min, C2 6.8 min, C3 7.9 min, quality 10.6 min
+and trace boot 6.6 min (including boot). [Report](../../reports/app-baseline-20261209.md).
+
+
 The first GPU session on the v2 app fixture (`tools/app_build.py`, harness README "App phase"): ~40k-token frozen
 history, 8,192 tokens and 4 round trips per user turn, a 0.5 s tool delay, thinking on. Goal: numbers for the regime
 the user's real session was in (~50k context, thinking on, planning at ~130 tok/s) before any optimisation arm. Nothing

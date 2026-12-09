@@ -1,6 +1,6 @@
-<!-- status: open
-conclusion: Plan: branch the first draft position (top-2) only on solo steps the confidence gate empties. Implemented default-off and runtime-switchable on perf/tree-lowconf (WW_TREE_LOWCONF, §8); odd positions only, so the modelled app gain is +7–14 % at p = 0.25, q = 0.5 (§3.1): measurement bracket with a +8 % bar; not yet measured on a GPU.
-link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
+<!-- status: rejected
+conclusion: Measured on the app fixture (session B, 2026-12-09): the confidence gate empties only 0.74 % of solo steps (0.53 % of decode time), p 0.333, q 0.233; modelled tree (2) +0.13 % parity-free, +0.10 % parity-limited against the +15 % bar (needs 52-70 % of decode time in gated steps). Implementation stays default-off; the even-position extension is not worth building. Caveat: the fixture's planning text drafts at ~2.6 accepted/step against ~1.07 live; reopen if a live probe boot shows f >= 30 %.
+link: ../../benchmarks/reports/app-baseline-20261209.md
 -->
 # Tree speculation for low-confidence steps: plan (2026-12-09)
 
@@ -164,6 +164,30 @@ pooled from one branch's nodes), so only a share φ of the gated rounds become t
   p ≥ 0.52. **+15 % is therefore not a realistic bar for this implementation**; the bracket is a measurement bracket
   with a +8 % promotion bar (plan §3), and the even-position extension (§8.6) is valued from the measured p and q.
 
+### 3.2 Measured (app baseline session B, 2026-12-09)
+
+[Report](../../benchmarks/reports/app-baseline-20261209.md#p-q-and-gated-share-probe). App fixture v2, three tasks, C1,
+`WW_SPEC_PROBE=1` on `white-whale:da0c298`, two repeat passes (identical counters) plus a first pass:
+
+| | Measured | Assumed above |
+|---|---|---|
+| f (gated share of decode time) | **0.53 %** (0.74 % of solo steps; effort low 0.36 %, max 0.59 %) | ~50 % |
+| p | 0.333 (per task 0.32–0.35; effort low 0.23, max 0.25) | 0.15–0.25 |
+| q | 0.233 (0.18–0.38) | 0.48–0.50 |
+| top-4 | 0.62 | — |
+| S (gated step, probe removed) | 12.9 ms (all steps: 17.85 ms) | 15 ms |
+| step gain g, tree (2) | +33 % @0.75 ms, +21 % @1.5 ms | +17–48 % |
+| **phase gain G** | **+0.13 / +0.09 %** parity-free, **+0.10 / +0.07 %** parity-limited (§3.1, F = 0) | +8–19 % |
+
+The per-step model holds (a gated step would gain ~+33 %), but on this fixture such steps are rare. The "thinking" is
+mostly code drafted inside the reasoning, at 2.5 accepted drafts per drafted step. All gated steps score 0.1–0.4. A
++15 % phase gain needs f ≥ 52 % (70 % parity-limited) at the measured h, and f ≥ 29.5 % even for a perfect tree.
+**Verdict: rejected on the app fixture.** The default-off implementation (§8) stays in the tree but needs no GPU
+bracket. Do not build the even-position extension (§8.6). Caveat: the fixture's planning prose drafts at ~2.6 accepted
+per step, against ~1.07 in the live omp session (BENCHMARKS.md, live probes), so it does not reproduce the live
+low-acceptance regime. Reopen only if a production probe boot (`WW_SPEC_PROBE=1`) during a real agent session shows
+f ≥ 30 %.
+
 ## 4. Identity
 
 Claim: with a greedy target, tree verification commits **the same tokens** as chain verification.
@@ -276,6 +300,11 @@ measured p, q, f and S (the report prints `GO` when the more favourable row cost
 r = 0.75 ms: h = 0.6, g = 1.6 × 15 / 16.5 − 1 = +45.5 %, G = 1 / (0.5 + 0.5 / 1.455) − 1 = +18.5 % (go before fixed
 costs); at r = 1.5 ms, g = +33.3 %, G = +14.3 % (no-go). If p alone is high (≥ 0.4), check the free `min:1` chain
 (stage 0b) first.
+
+**Measured (2026-12-09, session B).** The probe ran as designed (0.47 ms per gated step). Results were: p = 0.333, q = 0.233,
+f = 0.53 %, S = 12.9 ms, and a modelled G of +0.13 % (parity-free) or +0.10 % (parity-limited). The verdict is no-go
+(§3.2). Note: before this session the harness did not pass `WW_SPEC_PROBE` / `WW_CONFIDENCE_TRACE` to the container
+(`gen_override.py` `EXTRA`). That is fixed now, and `--require-probe` caught it.
 
 ## 8. Implementation (`WW_TREE_LOWCONF`, branch `perf/tree-lowconf`)
 

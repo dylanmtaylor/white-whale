@@ -1,5 +1,11 @@
 # Low-confidence tree speculation: warm bracket (plan, 2026-12-09)
 
+**Outcome (2026-12-09):** not run, and not recommended. Session B measured the inputs on the app fixture: gated share
+0.53 % of decode time, p 0.333, q 0.233, modelled app gain +0.10 % parity-limited
+([report](../../reports/app-baseline-20261209.md#p-q-and-gated-share-probe), tree note §3.2). Even a perfect tree cannot
+reach the +8 % bar at f = 0.53 %. Run only the identity tests (§0) if the default-off code is to be kept.
+
+
 Stage 4 of the [tree plan](../../../docs/notes/tree-speculation-lowconf-2026-12-09.md) (§5), for the implementation on
 branch `perf/tree-lowconf` (§8 of the note). Nothing here has run on a GPU. All four `WW_TREE_LOWCONF*` flags are
 runtime-switchable, so every arm is a warm flip on one boot (harness README, "Warm bracket mode").

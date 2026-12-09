@@ -6,7 +6,7 @@ Early runs generally used two RTX PRO 6000 cards at 375 W, six measured code-edi
 
 Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and is flat (inside the control spread) on the rest; reject only if it is net-flat or something regresses beyond noise. Always bracket a candidate with controls from the same session: this host drifted ~3.5% within one evening.
 
-**Serving status (2026-12-09): production runs container `white-whale` on `white-whale:013676d` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; rollbacks `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`), r82's engine code and settings with the `WW_*` environment names, the direct harness API and the White Whale names, bit-identical to `tp2-r82-20261208` ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
+**Serving status (2026-12-09): production runs container `white-whale` on `white-whale:da0c298` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; rollbacks `white-whale:013676d`, `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`), r82's engine code and settings with the `WW_*` environment names, the direct harness API, the White Whale names and the default-off spec probe / gate levers / prefix grid, bit-identical to `tp2-r82-20261208` ([app baseline](reports/app-baseline-20261209.md)) ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
 
 **Research history.** Rounds 44 and 45 retained the production expert placement and idle-prefill cap. Rounds 46–49 measured a cold shared-prefix gain and repaired CUDA lifetime gaps. Round 50 found a memory dip on initially successful scratch allocations. Round 51 protected large plain scratch allocations on both frozen Pi fixtures. Round 52 reproduced the cold-prefix benefit and captured pressure on smaller allocations during live edits. Rounds 53–54 found a substantial tool-return latency gain from earlier snapshots, but the live lookup changed greedy tool choices. Round 55 reproduced the change with an in-memory split and traced the tool decision to two shape-sensitive compressor projections on one exchange. Round 56 prevented the observed frozen-replay scratch OOMs and passed six live task grades, but the 2 GiB configuration missed one long-decode comparison. The 1.5 GiB follow-up passed both frozen memory workloads and missed reasoning parity on one response. Round 57 measured a reproducible streaming stall during simultaneous cold prefills on Round 43. Round 58 reduced this stall to about 1.31 seconds at both contention levels. Experiment queue: retired 2026-12-09 (`git show 57a1834:TODO.md`)
 
@@ -30,15 +30,16 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
 - **Prefix snapshot key excludes the engine binary and most prompt-path flags:** wipe the disk tier on an image or flag change ([README](../README.md#operate)).
 - **r4-6b host-light head split:** −0.45 to −0.70 ms estimated, not started ([note](../docs/notes/r4-6b-host-light-headsplit-2026-12-07.md)).
 - **R4-10 stage 0 (two session groups per layer):** NO-GO, parked with a re-open trigger (§5 of the [note](../docs/notes/r4-10-stage0-2026-12-06.md)).
-- **App-building fixture baseline:** first GPU session of `tools/app_build.py` (warm-bracket `app` phase) to fix its reference hashes, noise band and per-task accepted/proposed per step; reasoning text drafts at ~1.1–1.7 accepted per step against 5.7 on code ([BENCHMARKS.md](../BENCHMARKS.md#throughput-by-content-class), [harness README](harness/README.md#app-phase-app-building-agent-fixture)).
+- **Multi-session decode at ~50k (from the app baseline):** at C3 each app-fixture agent decodes at 127–147 tok/s, 53–62 % of C1's 239 (plan threshold 70 %); the six-stream work was tuned at 404k ([app baseline](reports/app-baseline-20261209.md#concurrency-1-pass-each)).
+- **Probe boot during a real agent session:** the app fixture drafts planning prose at ~2.6 accepted per step against ~1.07 live; one production boot with `WW_SPEC_PROBE=1` (boot-only, ~0.5 ms per gated step) during a real omp session measures the live gated share f, which decides whether low-confidence work matters at all ([app baseline](reports/app-baseline-20261209.md#planning-prose-versus-long-code-in-thinking)).
 - **Lookup A/B on the app fixture:** control + four lookup arms, all boot-only today (~9–10 min per cold arm), CPU replay screen first ([plan](harness/plans/app-lookup-ab.md)).
-- **Tree speculation for low-confidence steps:** top-2 at position 1 only on solo steps the gate empties; estimated +8–19 % on reasoning-heavy phases before fixed costs, go bar +15 % on the app fixture at identical hashes; stage 0 is a trace + probe boot ([note](../docs/notes/tree-speculation-lowconf-2026-12-09.md)).
 
 Concluded studies (verdicts, so the ledger records what the dated notes found):
 
 - **Draft blend (`WW_DRAFT_BLEND`):** NO-GO, not built; the best buildable blend gained +0.86 % on Pi transcripts but lost 1.10 % on 25k edits ([note](../docs/notes/draft-blend-2026-12-08.md)).
 - **Cross-session prefill interleave:** the CPU simulation gave GO for two same-owner lanes (simulated prime 158–165 s); the built stage 1 (`WW_PROMPT_LANES=2`) failed its go-on gate in r80 and stays default-off ([note](../docs/notes/prefill-interleave-2026-12-08.md), [r80](reports/r80-prefill-round-20261208.md)).
 - **Tree speculation:** not recommended by the [speculation study](../docs/notes/speculation-acceptance-study-2026-12-07.md); the [design](../docs/notes/tree-speculation-design.md) was never started.
+- **Low-confidence tree speculation and gate levers (app fixture):** rejected on measurement; the gate empties 0.74 % of solo steps (0.53 % of decode time), modelled tree (2) +0.13 % (+0.10 % parity-limited) against a +15 % bar; lever replay M +0.02 %, S −0.38 %, B −0.34 %, all below the +3 % kill rule. `WW_TREE_LOWCONF` and the levers stay default-off ([app baseline](reports/app-baseline-20261209.md), [tree note](../docs/notes/tree-speculation-lowconf-2026-12-09.md)).
 - **Kernel plateau:** the [r73 roofline](../docs/notes/kernel-roofline-r73-2026-12-07.md) ranking was worked through in r75–r77, after which the plateau rule (next exact item < 0.3 ms C1, < 1 ms C6) was met ([r77 §8](reports/r77-warm-kernels-20261207.md)); what is left at C1 is launch/host cost, −0.35 to −0.75 ms in total ([C1 launch removal](../docs/notes/c1-launch-removal-2026-12-08.md)).
 - **Idle attribution (method):** `benchmarks/harness/analysis/nsys_idle_ledger.py` replaces the partial `nsys_*` idle views with one exact per-cause ledger (closes to 0.01 ms per device); budget levers by **critical-path** idle, not per-GPU idle (C6: 29.9 of ~40 ms per GPU; C1: 7.9 ms, and C1 kernels alone already sum to 18.9 ms against vLLM's 18.4 ms step); its ranking put R4-1 and early staging (N1) first ([note](../docs/notes/idle-attribution-2026-12-06.md)).
 - **Research after round 20d (2026-11-30):** indexer reuse closed (the architecture already shares it), FP8 expert staging not applicable (per-expert Hadamard input), peer push of sums and CPU cold experts not pursued, two-home decode built but −11–13 % at C4/C6 (one host thread issues both lanes); tree speculation (its item 3) was never started ([note](../docs/notes/research-next-levers-2026-11-30.md)).
@@ -775,6 +776,26 @@ headers on a 480k-token window-capped request; conformance 7/9 (the known tool b
 restart. Xid 519 → 519. The checkout directory rename is pending.
 
 [Report](reports/rename-switch-20261209.md)
+
+**App-building baseline with the speculation probe; gate-lever replay (session B, 2026-12-09 04:10–05:40 PST).**
+`main` da0c298 as `white-whale:da0c298`. Identity `warm_bracket.sh C C` (cold prime, needle): all r82 digests equal
+(prime `50f2bb3e38a0`, C6 `998fc871fe10`, C1 `8dfdab7eb628`, 25k `83501200f849`, needle `bca8b3906203`); C1 18.78 /
+18.70 ms, 25k 751 / 748 tok/s. App fixture v2, 3 tasks (threejs, fastapi, rust-cli), C1, `WW_SPEC_PROBE=1`: 239.0
+tok/s decode (first pass 232.5), 4.27 tokens per step, 17.85 ms per step, thinking share 0.91 (mostly code drafted
+inside the reasoning), pass-to-pass 0.04 %, hashes prime = repeat = trace. First-pass prefill share 11.4 %; all 27
+restores at `predicted_restore`; 15 of 27 requests recompute 6–12k rows of the last turn (TTFT 1.0–1.4 s). **The gate
+empties only 0.74 % of solo steps (0.53 % of decode time); p 0.333, q 0.233; modelled tree (2) +0.13 % parity-free,
++0.10 % parity-limited (bar +15 %, needs f >= 52–70 %): tree speculation rejected on the fixture.** Caveat: the
+fixture's planning prose drafts at ~2.6 accepted per step against ~1.07 in the live omp session, so the live regime
+needs its own probe boot. Gate-lever replay on a valid trace
+boot (`--step-ms 17.85`): M +0.02 %, S −0.38 % (631 lost acceptances), B −0.34 %: all killed (< +3 %), bracket not
+run. Effort low −6.6 % wall but GSM8K 96.5 % (193/200, baseline 197) and HumanEval 159/164: default effort kept.
+C2 / C3 per-client 151–188 / 127–147 tok/s (C3 53–62 % of C1, aggregate 341 tok/s): next round targets
+multi-session steps at ~50k. Harness fix: `WW_CONFIDENCE_TRACE` (and `WW_SPEC_PROBE`) added to `gen_override.py`
+`EXTRA` (the probe boot first came up without the probe). Promoted `white-whale:da0c298` (= `latest`, alias),
+production healthy, LiteLLM smoke ok, prefix tier kept (523 snapshots). Xid 519 → 519.
+
+[Report](reports/app-baseline-20261209.md) · [Raw](results/agents/app-baseline-20261209/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 

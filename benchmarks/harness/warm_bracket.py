@@ -103,9 +103,9 @@ PRIME_STEPS = {
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
        "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "needle": 25, "flip": 20,
-       # app (v2 defaults): not measured yet; ~2.7 min per task (~25k output tokens at ~180 tok/s, one cold 45k
-       # prefill, ~25 tool delays of 0.5 s) x 5 tasks (budget, revise after the first session); app-short: pre-v2
-       "prime-app": {"cold": 870, "warm": 810}, "app": 810,
+       # app (v2 defaults): session B (reports/app-baseline-20261209.md) measured 3 tasks (threejs, fastapi, rust)
+       # at 274 s first pass / 238 s repeat (~80-90 s per task); x 5 tasks, rounded up; app-short: pre-v2
+       "prime-app": {"cold": 470, "warm": 410}, "app": 410,
        "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120}
 
 

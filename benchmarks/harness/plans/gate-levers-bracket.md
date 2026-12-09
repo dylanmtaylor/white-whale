@@ -1,5 +1,13 @@
 # Gate levers: forced minimum chain and drafter skip (plan, 2026-12-09)
 
+**Outcome (2026-12-09, session B, [report](../../reports/app-baseline-20261209.md#step-3-trace-boot-and-gate-lever-replay)):**
+the replay (§2) ran on a valid trace boot of the app fixture (3 tasks, hashes = the probe passes), with
+`--step-ms 17.85` (measured app C1 step) and the production policy. M (min chain 1) +0.02 %, M2 +0.01 %, S (draft skip)
+−0.38 % (631 acceptances lost in skipped rounds), B −0.34 %. Row cost 0.75 / 1.5 ms moves these by < 0.4 point. **All
+arms are below the +3 % kill rule, so the GPU bracket (§3) was not run.** The cause: the gate empties only 89 of 11,142
+solo rounds (0.8 %) on this fixture. Both levers stay default-off.
+
+
 Two small, default-off, runtime-switchable speculation levers for the thinking-heavy coding regime, where the
 confidence gate empties most solo steps (about one accepted draft per step on planning text). Code:
 `src/gate_levers.rs` (branch `perf/gate-levers`). Nothing here has run on a GPU yet.
