@@ -14,7 +14,9 @@ Records (JSONL on stdout): one per task, then one summary record (`"summary": tr
   proposed, accepted, from the engine's per-request `speculative source=...` log lines when --log-cmd/--log-file is
   given), accepted_per_step, proposed_per_step, rows (per request); with an engine booted with WW_SPEC_PROBE=1 (C1
   only) also probe (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time,
-  modelled tree (2) phase gain at 0.75 / 1.5 ms per row).
+  modelled tree (2) phase gain at 0.75 / 1.5 ms per row); with WW_TREE_LOWCONF on (C1) tree (`/metrics` spec_tree
+  deltas) and tree_rates (fired share of gated rounds, root/child hit rates, extra tokens per tree round and their
+  share of the output).
 benchmarks/harness/warm_bracket.py runs it as the `app` phase (PHASES=...,app) and parses the log itself.
 
   python3 tools/app_build.py                              # C1, all tasks, production server ($WW_BASE / :8001)
@@ -181,6 +183,11 @@ PROBE_KEYS = ("steps_gated", "steps_drafted", "steps_other", "drafted_proposed",
               "gated_top2_hit", "gated_top4_hit", "gated_time_ms", "drafted_time_ms", "other_time_ms", "probe_ms",
               "committed_prob_sum")
 PROBE_LISTS = ("confidence_hist", "confidence_top1_hit")
+# `/metrics` `spec_tree` (WW_TREE_LOWCONF, runtime-switchable; docs/notes/tree-speculation-lowconf-2026-12-09.md
+# section 8): cumulative counters of tree rounds (fired), root hits on candidate 1 / 2 / later, depth-2 child hits,
+# tokens committed beyond the gated step's one, extra verify rows, gated rounds left single-row, drafting host time.
+TREE_KEYS = ("fired", "root_hit_c1", "root_hit_c2", "root_hit_later", "child_hit", "tokens_committed_extra",
+             "rows_extra", "skipped_parity", "skipped_other", "draft_ms")
 # Row costs (ms per extra verify row) the tree model is evaluated at (the note's 0.75 / 1.5 ms bracket at ~50k).
 ROW_MS = (0.75, 1.5)
 GO_GAIN = 0.15
@@ -336,6 +343,52 @@ def probe_add(parts):
         n = max(len(x.get(k) or []) for x in parts)
         out[k] = [sum((x.get(k) or [])[i] if i < len(x.get(k) or []) else 0 for x in parts) for i in range(n)]
     return out
+
+
+def tree_delta(before, after):
+    """`spec_tree` counter deltas between two /metrics samples, or None when either sample has no tree block (the
+    tree was never on)."""
+    a, b = (before or {}).get("spec_tree"), (after or {}).get("spec_tree")
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return None
+    return {k: b.get(k, 0) - a.get(k, 0) for k in TREE_KEYS}
+
+
+def tree_from_flat(delta):
+    """The tree counters from a flattened /metrics delta (warm_bracket: `spec_tree.fired`, ...), or None."""
+    if not isinstance(delta, dict) or "spec_tree.fired" not in delta:
+        return None
+    return {k: delta.get(f"spec_tree.{k}", 0) for k in TREE_KEYS}
+
+
+def tree_add(parts):
+    """Sum of tree deltas (None entries skipped); None when there is none."""
+    parts = [x for x in parts if x]
+    if not parts:
+        return None
+    return {k: sum(x.get(k, 0) for x in parts) for k in TREE_KEYS}
+
+
+def tree_rates(d, output_tokens=None):
+    """Per tree round: root-hit rates (candidate 1, 2, later, any), child hits, extra tokens and rows, drafting ms; the
+    fired share of gated solo rounds (the rest skipped: odd/even position, score, path) and the extra tokens' share of
+    the output. None when no gated round was seen."""
+    if not d:
+        return None
+    fired = d.get("fired", 0)
+    gated = fired + d.get("skipped_parity", 0) + d.get("skipped_other", 0)
+    if not gated:
+        return None
+    r = lambda x: None if x is None else round(x, 4)  # noqa: E731
+    per = lambda k: r(d.get(k, 0) / fired) if fired else None  # noqa: E731
+    hits = d.get("root_hit_c1", 0) + d.get("root_hit_c2", 0) + d.get("root_hit_later", 0)
+    return dict(fired=fired, gated=gated, fired_share=r(fired / gated),
+                skipped_parity=d.get("skipped_parity", 0), skipped_other=d.get("skipped_other", 0),
+                c1=per("root_hit_c1"), c2=per("root_hit_c2"), later=per("root_hit_later"),
+                hit=r(hits / fired) if fired else None, child=per("child_hit"),
+                extra_per_fired=per("tokens_committed_extra"), rows_per_fired=per("rows_extra"),
+                draft_ms_per_fired=per("draft_ms"),
+                extra_share=r(d.get("tokens_committed_extra", 0) / output_tokens) if output_tokens else None)
 
 
 def tree_gain(p, q, f, step_ms, row_ms, rows=2):
@@ -565,6 +618,9 @@ def summary(records, clients, spec=None, wall=None):
     probe = probe_add(r.get("probe") for r in records) if clients == 1 else None
     if probe is not None:
         out["probe"], out["probe_rates"] = probe, probe_rates(probe)
+    tree = tree_add(r.get("tree") for r in records) if clients == 1 else None
+    if tree is not None:
+        out["tree"], out["tree_rates"] = tree, tree_rates(tree, tokens)
     return out
 
 
@@ -620,6 +676,9 @@ def main(argv=None):
             probe = probe_delta(m0, m1)
             if probe is not None:
                 rec["probe"], rec["probe_rates"] = probe, probe_rates(probe)
+            tree = tree_delta(m0, m1)
+            if tree is not None:
+                rec["tree"], rec["tree_rates"] = tree, tree_rates(tree, rec["output_tokens"])
             d = rec["metrics_delta"] or {}
             rec["tokens_per_step"] = round(rec["output_tokens"] / d["batch_steps"], 3) if d.get("batch_steps") else None
         with lock:

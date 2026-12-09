@@ -227,6 +227,54 @@ class LogTests(unittest.TestCase):
         self.assertEqual(ab.metrics_delta({"batch_steps": 1}, {"other": 2}), {})
 
 
+class TreeTests(unittest.TestCase):
+    """WW_TREE_LOWCONF counters (`/metrics` spec_tree): deltas, flat form, sums, rates and the warm-bracket lines."""
+    def sample(self, **kw):
+        return {"batch_steps": 1, "spec_tree": {k: 0 for k in ab.TREE_KEYS} | kw}
+
+    def test_deltas_flat_sum_and_rates(self):
+        a = self.sample(fired=10, root_hit_c1=2, skipped_parity=4)
+        b = self.sample(fired=30, root_hit_c1=6, root_hit_c2=8, root_hit_later=2, child_hit=3, tokens_committed_extra=19,
+                        rows_extra=40, skipped_parity=14, skipped_other=6, draft_ms=4.0)
+        d = ab.tree_delta(a, b)
+        assert d is not None
+        self.assertEqual((d["fired"], d["root_hit_c1"], d["skipped_parity"]), (20, 4, 10))
+        self.assertIsNone(ab.tree_delta({"batch_steps": 1}, b))          # tree never on: no block
+        self.assertEqual(ab.tree_from_flat(wb.flatten(b)), b["spec_tree"])
+        self.assertIsNone(ab.tree_from_flat({"batch_steps": 2}))
+        tot = ab.tree_add([d, None, d])
+        assert tot is not None
+        self.assertEqual((tot["fired"], tot["tokens_committed_extra"]), (40, 38))
+        self.assertIsNone(ab.tree_add([None]))
+        r = ab.tree_rates(d, output_tokens=190)
+        assert r is not None
+        self.assertEqual((r["fired"], r["gated"], r["fired_share"]), (20, 36, round(20 / 36, 4)))
+        self.assertEqual((r["c1"], r["c2"], r["later"], r["hit"], r["child"]), (0.2, 0.4, 0.1, 0.7, 0.15))
+        self.assertEqual((r["extra_per_fired"], r["rows_per_fired"], r["draft_ms_per_fired"]), (0.95, 2.0, 0.2))
+        self.assertEqual(r["extra_share"], 0.1)
+        self.assertIsNone(ab.tree_rates(self.sample()["spec_tree"]))      # no gated round
+        only_skips = ab.tree_rates(dict(self.sample(skipped_other=3)["spec_tree"]))
+        assert only_skips is not None
+        self.assertEqual((only_skips["fired"], only_skips["hit"], only_skips["extra_share"]), (0, None, None))
+
+    def test_bracket_lines(self):
+        d = ab.tree_delta(self.sample(), self.sample(fired=4, root_hit_c1=1, root_hit_c2=2, tokens_committed_extra=3,
+                                                     rows_extra=8, skipped_parity=4, draft_ms=1.0))
+        app = {"tree_rates": ab.tree_rates(d, 30), "tree_tasks": {"rust-cli": ab.tree_rates(d, 30)}}
+        lines = wb.tree_lines({"name": "T21", "phases": {"app": app}})
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("spec tree T21"))
+        self.assertIn("fired 4/8 gated rounds (50.0%", lines[1])
+        self.assertIn("c1=25.0% c2=50.0%", lines[1])
+        self.assertIn("+0.750 tokens and 2.000 rows per tree round (10.0% of the output)", lines[1])
+        self.assertEqual(wb.tree_lines({"name": "C", "phases": {"app": {}}}), [])
+        # The app phase picks the tree block from the phase's flat /metrics delta.
+        flat = {f"spec_tree.{k}": v for k, v in (d or {}).items()}
+        s = wb.app_phase([], "", None, flat)
+        self.assertEqual(s["tree"]["fired"], 4)
+        self.assertEqual(s["tree_rates"]["c2"], 0.5)
+
+
 class ProbeTests(unittest.TestCase):
     def sample(self, **kw):
         sp = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}
