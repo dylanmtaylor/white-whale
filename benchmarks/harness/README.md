@@ -39,7 +39,7 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WW_IMAGE` | (required) | Engine image under test, e.g. `white-whale:latest` (production, = `ds4-flash-rs:api-efaf4ca`) or a candidate `white-whale:<sha>`; images without the `io.whitewhale.env-prefix=WW_` label are refused |
+| `WW_IMAGE` | (required) | Engine image under test, e.g. `white-whale:latest` (production, = `white-whale:013676d`) or a candidate `white-whale:<sha>`; images without the `io.whitewhale.env-prefix=WW_` label are refused |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
 | `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
 | `WW_PROD_CONTAINER` | `white-whale` | Production container stopped before each run (model-cli's container for `white-whale`). The pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
