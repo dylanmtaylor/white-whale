@@ -33,7 +33,8 @@ DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|u
 # (historical); BENCHMARKS.md was converted when the comparison work merged.
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
               "benchmarks/micro/first-revision.patch", "docs/benchmark-history.md")
-ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
+ALIAS_IMPL = (
+    "ww-top/src/config.rs",  # ww-top key/base resolution: WW_ first, legacy spelling as fallback"src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
               "docs/rename-white-whale-2026-12-09.md")
 OWNED_ELSEWHERE = ()

@@ -22,7 +22,7 @@ once per interval and shows capacity, throughput, GPU state, every counter with 
 
 ## Flags
 
-The setup variables are the same ones the harness and compose use (CONFIGURATION.md); `DS4_*` spellings work as fallbacks.
+The setup variables are the same ones the harness and compose use (CONFIGURATION.md); the deprecated legacy-prefixed spellings work as fallbacks.
 
 | Flag | Default | Notes |
 |---|---|---|
@@ -265,5 +265,5 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 |---|---|
 | `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas) and the live fixture |
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name |
-| `config::tests` | Base, key and GPU resolution order, legacy `DS4_*` fallbacks, env-file order |
+| `config::tests` | Base, key and GPU resolution order, legacy the legacy prefix fallbacks, env-file order |
 | `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) and `metrics-proposed.json`; 401 and connection-refused handling; the key never appears in the output |
