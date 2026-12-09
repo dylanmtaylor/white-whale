@@ -14,7 +14,7 @@
 //!   (`sessions == 1`), the multi side otherwise; without `/` one side serves both.
 //!
 //! The gate only truncates a proposal the Markov chain already drafted, so
-//! greedy outputs never change (docs/confidence-gate-policy-2026-12-07.md).
+//! greedy outputs never change (docs/notes/confidence-gate-policy-2026-12-07.md).
 use anyhow::{bail, ensure, Context, Result};
 use std::sync::OnceLock;
 

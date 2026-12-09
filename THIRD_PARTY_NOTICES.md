@@ -14,8 +14,10 @@ this file, with file and line evidence for every item, is `docs/attributions-aud
 | FlashInfer SM120 sparse MLA | [flashinfer-ai/flashinfer](https://github.com/flashinfer-ai/flashinfer) @ `946200de` | BSD-3-Clause (files), Apache-2.0 (repository, NOTICE below) | `flashinfer-prefill` compiles the hash-pinned sources through `native/flash_mla.cu` |
 | DeepGEMM | [deepseek-ai/DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) | MIT | `native/attention_mqa.cuh` ports `sm120_fp8_mqa_logits` scheduling |
 | FlashMLA | [deepseek-ai/FlashMLA](https://github.com/deepseek-ai/FlashMLA) | MIT | No FlashMLA source is included; credited for the sparse-MLA KV layout and sink conventions FlashInfer's kernel follows |
-| CUB (CUDA Toolkit / CCCL 3.5.0) | NVIDIA CUDA Toolkit 13.5 | BSD-3-Clause | Header templates (`cub::BlockRadixSort`, `DeviceTopK`, ...) compiled into `native/attention*.cu*` |
-| CUDA runtime, cuBLAS, cuBLASLt, NVTX | NVIDIA CUDA Toolkit | NVIDIA CUDA Toolkit EULA | Dynamically linked, not shipped in the engine image |
+| CUB (CUDA Toolkit / CCCL 3.5.0) | NVIDIA CUDA Toolkit 13.5 | BSD-3-Clause; the `cub::DeviceTopK` headers are Apache-2.0 WITH LLVM-exception | Header templates (`cub::BlockRadixSort`, `DeviceTopK`, ...) compiled into `native/attention*.cu*` |
+| NVTX3 | NVIDIA CUDA Toolkit 13.5 (`nvtx3/`) | Apache-2.0 WITH LLVM-exception | Header-only, compiled into `native/moe.cu` (NVTX ranges) |
+| CUDA runtime, cuBLAS, cuBLASLt | NVIDIA CUDA Toolkit 13.5 | NVIDIA CUDA Toolkit EULA (not MIT) | Dynamically linked. The host-binary image (`Dockerfile`) mounts the host toolkit and ships none of them; the self-contained image (`deploy/Dockerfile.source`) bundles unmodified `libcudart.so.13`, `libcublas.so.13` and `libcublasLt.so.13`, redistributable under the EULA (§1.1.2 Distribution Requirements, Attachment A §2.6) |
+| LiteLLM (optional integration) | [BerriAI/litellm](https://github.com/BerriAI/litellm) v1.109.0 | MIT (outside its `enterprise/` directory) | `integrations/litellm-context-errors/apply.py` quotes short excerpts of `litellm/proxy/common_request_processing.py` and `litellm/proxy/_types.py` to patch them |
 | Rust crates | crates.io, `Cargo.lock` | see "Rust dependencies" | Statically linked |
 
 ## DeepSeek (tool prompt, prompt format, model)
@@ -189,7 +191,7 @@ SOFTWARE.
 
 https://github.com/deepseek-ai/FlashMLA (head `98cea9223f942d0dac14e19a7151da860207d169` at the time of the audit). No FlashMLA
 source is compiled into the engine. FlashInfer's SM120 sparse-MLA kernel follows FlashMLA's KV-cache ABI and attention-sink
-convention, and the engine's prefill reports call it "the FlashMLA prefill kernel"; the kernel itself is FlashInfer's (above).
+convention; the kernel itself is FlashInfer's (above).
 
 MIT License
 
@@ -215,9 +217,17 @@ SOFTWARE.
 
 ## CUB (NVIDIA CUDA Toolkit)
 
-CUB 3.5.0 headers from the CUDA Toolkit 13.5 (CCCL) are instantiated in the attention and index kernels. The CUDA runtime,
-cuBLAS, cuBLASLt and NVTX are used under the NVIDIA CUDA Toolkit End User License Agreement and dynamically linked; the
-engine image does not ship them.
+CUB 3.5.0 headers from the CUDA Toolkit 13.5 (CCCL) are instantiated in the attention and index kernels. Most CUB headers
+carry the BSD-3-Clause notice below; the `cub::DeviceTopK` headers (`cub/device/device_topk.cuh`, `cub/agent/agent_topk.cuh`)
+are `Apache-2.0 WITH LLVM-exception` (Apache-2.0 text below; the LLVM exception lets portions embedded in compiled object code be
+redistributed without complying with sections 4(a), 4(b) and 4(d)). NVTX3 (`nvtx3/nvToolsExt.h`, header-only, compiled into `native/moe.cu`) is also
+`Apache-2.0 WITH LLVM-exception`, (c) NVIDIA CORPORATION & AFFILIATES.
+
+The CUDA runtime, cuBLAS and cuBLASLt are used under the NVIDIA CUDA Toolkit End User License Agreement, not MIT, and are
+dynamically linked. The host-binary image (`Dockerfile`) ships none of them; it mounts the host toolkit. The self-contained
+image (`deploy/Dockerfile.source`) bundles the unmodified `libcudart.so.13`, `libcublas.so.13` and `libcublasLt.so.13` in
+`/usr/local/cuda/lib64`; they remain under the EULA and are redistributed under its section 1.1.2 (Distribution
+Requirements) as files listed in Attachment A (section 2.6).
 
 Copyright (c) 2011, Duane Merrill. All rights reserved.
 Copyright (c) 2011-2022, NVIDIA CORPORATION. All rights reserved.
@@ -250,7 +260,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Rust dependencies
 
-The 152 crates of `Cargo.lock` that are built for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
+The 152 crates of `Cargo.lock` that the engine (`ds4-flash-rs`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
 x86_64-unknown-linux-gnu`), grouped by the license expression they declare. Where an expression offers a choice, the engine
 uses the crate under MIT or Apache-2.0. The full license texts are in each crate's source and repository. None of the crates'
 registry sources contains a NOTICE file. Texts that must accompany binary copies and are not MIT or Apache-2.0 are
@@ -279,6 +289,20 @@ Okanohara, `sais.hxx` (c) 2008-2009 Yuta Mori).
 **MIT AND BSD-3-Clause** (1): matchit 0.8.4
 
 **Zlib** (1): foldhash 0.2.0
+
+### ww-top (dashboard)
+
+`ww-top/` is a separate workspace member (the terminal dashboard, docs/dashboard.md); it is not linked into the engine and
+not part of the image. Besides crates already listed above (`clap`, `serde_json` and others), it builds these 47, all MIT
+or Apache-2.0 (ureq is built without TLS, so no `ring`/`rustls`/`webpki-roots`):
+
+**MIT OR Apache-2.0** (28): base64 0.23.1, by_address 1.2.1, deranged 0.5.9, document-features 0.2.12, indoc 2.0.8, kasuari 0.4.13, line-clipping 0.3.8, litrs 1.1.0, lock_api 0.4.14, num-conv 0.2.2, num-traits 0.2.19, num_threads 0.1.8, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking_lot 0.12.5, parking_lot_core 0.9.12, powerfmt 0.2.1, rustc_version 0.4.1, scopeguard 1.2.0, semver 1.0.28, signal-hook-mio 0.2.5, time 0.3.55, time-core 0.1.9, unicode-truncate 2.0.1, ureq 3.6.0, ureq-proto 0.7.2, utf8-zero 0.8.1
+
+**MIT** (16): convert_case 0.10.0, crossterm 0.29.0, darling 0.24.1, darling_core 0.24.1, darling_macro 0.24.1, derive_more 2.1.1, derive_more-impl 2.1.1, instability 0.3.14, libm 0.2.16, lru 0.18.5, ratatui 0.30.2, ratatui-core 0.1.2, ratatui-crossterm 0.1.2, ratatui-widgets 0.3.2, strum 0.28.0, strum_macros 0.28.0
+
+**Apache-2.0 OR MIT** (2): autocfg 1.5.1, signal-hook 0.3.18 (declared as `Apache-2.0/MIT`)
+
+**Apache-2.0** (1): approx 0.5.1
 
 ### Oniguruma (onig_sys 69.9.3)
 
@@ -389,10 +413,39 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
+## LiteLLM (optional `integrations/litellm-context-errors`)
+
+`integrations/litellm-context-errors/apply.py` patches an installed LiteLLM (`litellm/litellm:v1.109.0`) and quotes short
+excerpts of two of its proxy source files to find the lines it replaces. Those files are outside LiteLLM's `enterprise/`
+directory, so they are MIT licensed (LiteLLM's `LICENSE`: content under `enterprise/` has its own license; everything else
+is MIT):
+
+MIT License
+
+Copyright (c) 2023 Berri AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Apache License 2.0
 
-Applies to FlashInfer (repository license) and the Apache-2.0 crates above (`tokenizers`, `esaxx-rs`, `spm_precompiled`,
-`sync_wrapper`).
+Applies to FlashInfer (repository license), the CUB `DeviceTopK` and NVTX3 headers (with the LLVM exception) and the
+Apache-2.0 crates above (`tokenizers`, `esaxx-rs`, `spm_precompiled`, `sync_wrapper`).
 
 ```
                                  Apache License

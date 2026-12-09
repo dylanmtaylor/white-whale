@@ -4,7 +4,7 @@
 Kernel launches of a light nsys decode capture (WW_NVTX=1, `nsys export --type sqlite`) grouped by
 (device, innermost NVTX range open on the launching thread at the launch call, kernel, grid, block):
 launches per step, mean µs per launch and ms per step (steps = device-0 `gather_embed` count).
-Standard library only; opens the export read-only. Used by docs/kernel-roofline-r73-2026-12-07.md
+Standard library only; opens the export read-only. Used by docs/notes/kernel-roofline-r73-2026-12-07.md
 to map launch shapes to matrices (grid.x = rows / 64, grid.z = split-K for `mx_project`; grid.y =
 padded job bound for the expert `project`). Never write its output into the repository.
 """

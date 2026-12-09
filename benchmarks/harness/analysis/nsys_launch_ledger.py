@@ -5,7 +5,7 @@ Host-side launch ledger of a WW_NVTX=1 decode capture (light trace, `nsys launch
 per engine-thread phase, per step and per layer, the host wall time, the CUDA API calls issued
 (kernel launches, stream waits, event records, async copies, blocking calls) and, when the capture
 has a CUPTI kernel table, the GPU time of the kernels those launches issued (by device). Written
-for docs/c1-launch-removal-2026-12-08.md. Standard library only; opens the export read-only.
+for docs/notes/c1-launch-removal-2026-12-08.md. Standard library only; opens the export read-only.
 
 Phases (engine thread NVTX, same names as nsys_idle_ledger.py):
   attn       the `attention` range of a layer (includes `attn_q`)

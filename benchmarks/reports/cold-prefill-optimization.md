@@ -21,7 +21,7 @@ The three-arm experiment and the model-backed checkpoint test used the pruning w
 
 ### Build and activate
 
-For existing installations, build the new executable and image from this checkout, then recreate the container with the cold-prefill overlay last. The preceding concurrent-coding image predates this setting. New installations also need the model and prefix directories from the [build instructions](../../README.md#build-and-serve-from-a-fresh-clone).
+For existing installations, build the new executable and image from this checkout, then recreate the container with the cold-prefill overlay last. The preceding concurrent-coding image predates this setting. New installations also need the model and prefix directories from the [build instructions](../../README.md#setup-on-another-machine).
 
 ```sh
 cargo build --release --locked

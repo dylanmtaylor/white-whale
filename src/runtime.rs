@@ -354,7 +354,7 @@ fn dev_hc_side_drain(device: i32) {
 /// default workspace outside the tracked wrappers; a no-op at boot, where no
 /// anchor exists yet), install the engine-owned workspace when
 /// `WW_CUBLAS_WORKSPACE_MIB` is set, and log the untracked bytes.
-/// docs/eager-side-contexts-2026-12-07.md.
+/// docs/notes/eager-side-contexts-2026-12-07.md.
 fn create_dense_context(
     device: i32,
     role: dense_contexts::Role,
@@ -1831,7 +1831,7 @@ impl Runtime {
             rt.contexts.insert(dev, ctx);
         }
         // `WW_HC_SIDE_STREAM=1`: the side contexts now, before the warm-up
-        // and before any meminfo anchor (docs/eager-side-contexts-2026-12-07.md).
+        // and before any meminfo anchor (docs/notes/eager-side-contexts-2026-12-07.md).
         rt.create_hc_contexts(
             crate::model::residual::hc_side_stream()?,
             crate::model::residual::fuse_residual(),
@@ -1844,7 +1844,7 @@ impl Runtime {
         // `WW_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
         // before any decode (warm-up included). Off: nothing happens.
         crate::hop::init(devices, rt.parallel.is_some())?;
-        // `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the copy
+        // `WW_UPLOAD_STREAM` (docs/notes/upload-stream-2026-12-07.md): the copy
         // stream and the per-device upload ring, once. Off: nothing happens.
         crate::upload_stream::init(devices)?;
         Ok(rt)
@@ -3356,7 +3356,7 @@ impl Runtime {
     }
 }
 impl Runtime {
-    /// `WW_ENGRAM_RETURN_SLICED=1` (docs/prompt-owner-rebalance-2026-12-08.md
+    /// `WW_ENGRAM_RETURN_SLICED=1` (docs/notes/prompt-owner-rebalance-2026-12-08.md
     /// §4): `linear_dev` of an already uploaded tensor-parallel matrix on a
     /// prompt chunk with the peer's half returned in token slices; after slice
     /// `k` (tokens `[t0, t1)`) of the output landed, `consume(out_ptr, t0, t1)`
@@ -4044,6 +4044,7 @@ pub(crate) fn verification_mx_tiles(configured: i32, single_upto: usize, batch: 
 /// Each output element is the in-order FP32 sum of these partials, so two
 /// launches over the same K produce the same bits for a row only if they
 /// agree on this count.
+#[cfg(test)]
 pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
     (cols / 32).min((512 * 64usize).div_ceil(full_rows)).max(1)
 }
@@ -4053,7 +4054,7 @@ pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
 /// `full_rows` = the whole matrix's row count so `ds_project` picks the
 /// split-K count of the full matrix. With `full_rows = rows / 2` a 4,096-row
 /// half of the 8,192 x 4,096 `wo_a` ran 8 splits against the full matrix's 4,
-/// which changed the FP32 summation order (docs/r4-6-c1-headsplit-2026-12-06.md).
+/// which changed the FP32 summation order (docs/notes/r4-6-c1-headsplit-2026-12-06.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HalfLaunch {
     pub(crate) rows: i32,
@@ -4142,7 +4143,7 @@ pub(crate) fn dense_grouped(var: std::result::Result<String, std::env::VarError>
 /// `WW_STABLE_DOT_WS_R` (unset: 0 = the automatic 8/16 choice; else 4, 8 or
 /// 16 rows per CTA) and `WW_STABLE_DOT_WS_TB` (unset: 8; else 4, 8 or 16
 /// tokens per CTA) for the weight-stationary `stable_dot`
-/// (`WW_STABLE_DOT_WS=1`). Any pair is exact (docs/dense-grouped-launches-2026-12-07.md §5).
+/// (`WW_STABLE_DOT_WS=1`). Any pair is exact (docs/notes/dense-grouped-launches-2026-12-07.md §5).
 pub(crate) fn stable_dot_ws_tiles(
     r: std::result::Result<String, std::env::VarError>,
     tb: std::result::Result<String, std::env::VarError>,

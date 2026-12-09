@@ -255,7 +255,6 @@ impl Model {
         struct Lane<'i, 'b, 'a> {
             home: Option<i32>,
             items: &'i mut [&'b mut ForwardItem<'a>],
-            ids_start: usize,
             rows: usize,
             errors: Vec<Option<anyhow::Error>>,
             h: Dev,
@@ -280,7 +279,6 @@ impl Model {
                 errors: (0..lane_items.len()).map(|_| None).collect(),
                 capture: lane_items.iter().any(|s| s.capture_features),
                 items: lane_items,
-                ids_start,
                 rows,
                 h,
                 mix,
@@ -1302,7 +1300,7 @@ mod tests {
         Ok(())
     }
 
-    /// docs/prompt-owner-rebalance-2026-12-08.md: A/B identity of the three
+    /// docs/notes/prompt-owner-rebalance-2026-12-08.md: A/B identity of the three
     /// prompt flags on one model (weights), production flags (fused residual,
     /// BF16 streams, TP dense with the BF16 wire, overlapped Engram, stream
     /// tracking), no disk prefix directory. A 3 x 12288 + 77-token prompt runs

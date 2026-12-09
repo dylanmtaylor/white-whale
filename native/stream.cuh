@@ -11,7 +11,7 @@ static inline cudaStream_t ds_stream() {
     return (d >= 0 && d < 16) ? ds_capture_streams[d] : nullptr;
 }
 
-// `WW_PROMPT_LANES=2` (native/lanes.cu, docs/prompt-lanes-2026-12-08.md):
+// `WW_PROMPT_LANES=2` (native/lanes.cu, docs/notes/prompt-lanes-2026-12-08.md):
 // the prompt lane this thread is issuing (-1: none, 0 = lane A, 1 = lane B).
 // While a lane is entered, ds_capture_streams[d] holds that lane's blocking
 // stream on every device, so ds_stream() is the lane's compute stream.

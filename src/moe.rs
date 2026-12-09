@@ -50,6 +50,10 @@ const DRAFT_TOP_K: usize = 3;
 const SLOT_BYTES: usize = 3 * (HIDDEN * INTER * 3 / 8 + 2 * (HIDDEN + INTER));
 #[cfg(feature = "recipe-prefill")]
 mod tp2;
+#[cfg(not(feature = "recipe-prefill"))]
+mod recipe_off;
+#[cfg(not(feature = "recipe-prefill"))]
+use recipe_off::*;
 #[cfg(feature = "recipe-prefill")]
 pub(crate) const RANK_SLOT_BYTES: usize =
     3 * (HIDDEN * (INTER / 2) * 3 / 8 + 2 * (HIDDEN + INTER / 2));
@@ -209,7 +213,9 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_create(device: i32, out: *mut *mut c_void) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_destroy(stream: *mut c_void);
     fn ds_moe_peer_tag(link: *mut c_void, lane: i32);
     fn ds_moe_peer_bytes(link: *const c_void) -> usize;
@@ -240,6 +246,7 @@ unsafe extern "C" {
         peer_x: *mut *mut c_void,
         peer_output: *mut *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_cold(
         stream: *mut c_void,
         jobs: *const Job,
@@ -257,7 +264,9 @@ unsafe extern "C" {
     #[cfg(feature = "recipe-prefill")]
     fn ds_cold_scratch_release(stream: *mut c_void, floor: usize, released: *mut usize) -> i32;
     fn ds_moe_peer_release(link: *mut c_void, floor: usize, released: *mut usize) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_ring_init(stream: *mut c_void, slots: i32) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stage(
         stream: *mut c_void,
         pinned: *const *const c_void,
@@ -444,6 +453,7 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_dev(
         scratch: *mut *mut c_void,
         capacity: *mut usize,
@@ -2032,6 +2042,10 @@ impl DeviceCache {
         if !self.cold_stream.is_null() {
             return Ok(());
         }
+        ensure!(
+            cfg!(feature = "recipe-prefill"),
+            "cold-expert prompt groups require the recipe-prefill build feature"
+        );
         let count = cold_ring();
         let mut stream = ptr::null_mut();
         cuda(unsafe { ds_cold_stream_create(self.device, &mut stream) })?;
@@ -3341,7 +3355,7 @@ fn report_pass(
 
 /// `WW_EXPERT_STATS=<path>`: per (layer, expert) routing counts, split into
 /// decode and prompt rows, written as JSON every 60 s. Input for a static
-/// expert placement plan (`docs/static-expert-placement.md`).
+/// expert placement plan (`docs/notes/static-expert-placement.md`).
 mod expert_stats {
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
     const LAYERS: usize = 40;
@@ -3413,7 +3427,7 @@ mod expert_stats {
     }
 }
 
-/// Static cold-expert plan (`docs/static-expert-placement.md`): the experts
+/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts
 /// listed in `WW_COLD_PLAN` (JSON `{"cold": {"<layer>": [expert ids]}}`) are
 /// copied once at startup into pinned, portable host memory in the full-slot
 /// layout. `WW_COLD_PROMPT=1` lets wide prompt groups run them from there.
@@ -3473,6 +3487,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
+    #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
     let (mut verified, mut mismatched) = (0usize, 0usize);
     ensure!(
         !cold_experts().is_empty(),
@@ -3501,11 +3516,13 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                 cache.pinned.insert(key);
                 continue;
             }
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let parts = checkpoint_parts(&weights, key)?;
             #[cfg(feature = "recipe-prefill")]
             tp2::warm_expert(&weights, &parts);
             let capacity = cache.capacity(SLOT_BYTES)?;
             let group_start = cache.clock;
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let slot = cache.acquire(&weights, key, capacity, group_start)?;
             if pin {
                 cache.pinned.insert(key);
@@ -3564,6 +3581,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                     cache.pinned.insert(key);
                     continue;
                 }
+                #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
                 let parts = checkpoint_parts(&weights, key)?;
                 let capacity = cache.capacity(SLOT_BYTES)?;
                 let group_start = cache.clock;
@@ -4631,7 +4649,7 @@ fn forward_resident<const E: usize, const K: usize>(
     // expert reads x and writes only its own pooled output, so the staged
     // bytes are the same), with the copies on the link's own peer stream
     // (`ds_moe_peer_stage_decode`) so neither legacy stream waits for them.
-    // docs/early-staging-2026-12-06.md.
+    // docs/notes/early-staging-2026-12-06.md.
     let staging = early_staging()?;
     // `WW_HOP_FUSION=staging` (R4-9 stage 1, decided by the caller before the
     // outer link opened): the staging is one fused hop issued right after the
@@ -5671,7 +5689,7 @@ fn sync_free_promote(rt: &mut Runtime, primary: i32, peer: Option<i32>) -> Resul
     Ok(())
 }
 
-/// `WW_FETCH_SPLIT=1` (R4-7, `docs/fetch-hiding-2026-12-06.md`): on the
+/// `WW_FETCH_SPLIT=1` (R4-7, `docs/notes/fetch-hiding-2026-12-06.md`): on the
 /// waiting resident decode path, a layer whose acquires had to fetch experts
 /// runs two expert passes per device: the experts that were already resident
 /// right after the acquires, then (after the fetch stream joins) only the
@@ -5850,7 +5868,7 @@ const JOB_ROWS: usize = 16;
 /// `WW_EXPERT_GRID_FIT=1`: the waiting path's expert passes launch `project`
 /// with grid.y = the pass's exact job count, computed on the host from the
 /// routes it already read back, instead of the descriptor bound (batch * K,
-/// or the late pass's fetched routes). docs/expert-grid-fit-2026-12-07.md.
+/// or the late pass's fetched routes). docs/notes/expert-grid-fit-2026-12-07.md.
 fn expert_grid_fit() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if let Some(on) = crate::runtime_flags::EXPERT_GRID_FIT.flag() {
@@ -5916,7 +5934,7 @@ fn expert_grid(fit: bool, bound: usize, needed: impl FnOnce() -> usize, splits: 
 /// waiting path's peer collect copies the peer rows only, and the finish
 /// reads them in place of the scattered rank slots (`ds_moe_finish_gather`,
 /// one kernel instead of `scatter_peer` + `finish`).
-/// docs/expert-epilogue-2026-12-07.md.
+/// docs/notes/expert-epilogue-2026-12-07.md.
 fn expert_epilogue_fuse() -> bool {
     unsafe { ds_expert_epilogue_on() != 0 }
 }
@@ -5970,7 +5988,7 @@ fn collect_finish_plan(fuse: bool, cpu_combine: bool, peer_rows: usize, map_fits
 }
 
 /// Launches of one waiting decode layer's expert work on the critical
-/// stream(s), for the accounting in docs/expert-epilogue-2026-12-07.md and
+/// stream(s), for the accounting in docs/notes/expert-epilogue-2026-12-07.md and
 /// its CPU test. `passes`: expert passes (primary + peer first passes, plus
 /// a late pass per fetch-split device); `builds`: descriptor builds (with a
 /// fetch split also the `fetch_split_view` per pass); `peer_rows`: whether
@@ -7212,6 +7230,7 @@ impl Dispatch<'_> {
             }
         }
         drop(_cold_range);
+        #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
         let mut bytes = rows.len()
             * ((splits as usize * HIDDEN + 2 * INTER) * size_of::<f32>()
                 + HIDDEN * 2
@@ -8229,7 +8248,7 @@ fn forward<const E: usize, const K: usize>(
         && expert_stats::path().is_none()
         && peer_table_ready;
     let (routes, mut shared_out) = if use_gpu_router {
-        let mut packed = match pre_packed.take() {
+        let packed = match pre_packed.take() {
             Some(packed) => packed,
             None => {
                 let bias_dev = rt.vector_ptr(&format!("{base}.gate.bias"), E)?;
@@ -11153,9 +11172,9 @@ mod tests {
     /// CPU cost of the resident decode hit path (`acquire` on a resident
     /// key: LFU touch, sibling updates, eviction-order maintenance) and of an
     /// eviction-candidate search, at production-like cache sizes. Run with
-    /// `cargo test --release ... acquire_host_bench -- --ignored --nocapture`.
+    /// `cargo test --release ... acquire_host_bench -- --nocapture` (CPU only,
+    /// ~0.05 s; the default suite runs it as a smoke test, timings unchecked).
     #[test]
-    #[ignore]
     fn acquire_host_bench() {
         let pinned_n: usize = crate::env::var("BENCH_PINNED").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
         let evictable_n: usize = crate::env::var("BENCH_EVICTABLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
@@ -12243,7 +12262,7 @@ mod tests {
     }
 
     // ---- WW_EXPERT_EPILOGUE_FUSE / WW_DRAFT_EXPERT_GROUP -----------------
-    // docs/expert-epilogue-2026-12-07.md.
+    // docs/notes/expert-epilogue-2026-12-07.md.
     unsafe extern "C" {
         fn ds_expert_epilogue_force(v: i32);
         fn ds_draft_expert_group_force(v: i32);

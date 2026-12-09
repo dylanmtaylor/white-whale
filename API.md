@@ -1,6 +1,6 @@
 # White Whale HTTP API
 
-The single reference for the engine's HTTP endpoints. Everything below comes from `src/api.rs`, `src/chat.rs` and `src/api/scheduler.rs`, or from captures of the scripted test engine (`tests/fixtures/api/`, checked against fresh captures by `cargo test`). Machine setup (GPUs, pack, port) is in [docs/portability-2026-12-09.md](docs/portability-2026-12-09.md); serving behaviour (prefix cache, KV offload) in [docs/serving.md](docs/serving.md).
+The single reference for the engine's HTTP endpoints. Everything below comes from `src/api.rs`, `src/chat.rs` and `src/api/scheduler.rs`, or from captures of the scripted test engine (`tests/fixtures/api/`, checked against fresh captures by `cargo test`). Every variable and flag is in [CONFIGURATION.md](CONFIGURATION.md); serving behaviour (prefix cache, KV offload) in [docs/serving.md](docs/serving.md).
 
 ## Overview
 
@@ -73,7 +73,7 @@ Two modes, chosen at boot:
 | GET | `/models/{id}` | `/v1/models/{id}` | both | key mode | no | |
 | GET | `/anthropic/v1/models/{id}` | `/v1/models/{id}` | both | key mode | no | 404 in the Anthropic shape |
 | GET | `/metrics` | | - | key mode | no | Scheduler, swap, prefix and error counters (JSON) |
-| GET | `/admin/flags` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` ([docs/runtime-flags-2026-12-07.md](docs/runtime-flags-2026-12-07.md)) |
+| GET | `/admin/flags` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` ([docs/runtime-flags-2026-12-07.md](docs/notes/runtime-flags-2026-12-07.md)) |
 | POST | `/admin/flags` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` |
 | POST | `/admin/flags/reset` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` |
 | GET | `/health` | | - | never | no | Empty 200 |

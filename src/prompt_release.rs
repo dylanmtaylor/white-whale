@@ -1,4 +1,4 @@
-//! `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c, `docs/prompt-buffer-release-2026-12-06.md`):
+//! `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c, `docs/notes/prompt-buffer-release-2026-12-06.md`):
 //! once no prompt is in progress, free the grow-only buffers that a prompt
 //! chunk sized and that nothing else ever shrinks, so the expert cache can use
 //! that memory during decode.

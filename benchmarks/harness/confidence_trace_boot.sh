@@ -1,7 +1,7 @@
 #!/bin/bash
 # confidence_trace_boot.sh [WW_IMAGE=img] [ESSAY=1] [OUT=dir] [ENV=VAL...]
 #
-# Stage-0 "wide trace" boot of docs/speculation-acceptance-study-2026-12-07.md (section 4). NOT a timing run: tracing
+# Stage-0 "wide trace" boot of docs/notes/speculation-acceptance-study-2026-12-07.md (section 4). NOT a timing run: tracing
 # prints one log line per verified round, which distorts throughput (ledger 1201). GPU boot; run it only when you own
 # the inference GPUs (WW_GPUS, default 1,2). Run with `env -u SHELLOPTS bash` (the login SHELLOPTS onecmd trap).
 #

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """usage: nsys_c1_next.py <sqlite> [tail|balance|all]
 
-Companion to nsys_idle_ledger.py (--pairs) for docs/c1-next-levers-2026-12-06.md. Standard library
+Companion to nsys_idle_ledger.py (--pairs) for docs/notes/c1-next-levers-2026-12-06.md. Standard library
 only; opens the export read-only. Light-trace WW_NVTX=1 decode captures (resident TP2, layers 0-19
 on device 0, 20-39 on device 1, drafter on device 1).
 

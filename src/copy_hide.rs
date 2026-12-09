@@ -1,5 +1,5 @@
 //! `WW_PREFILL_COPY_HIDE=1`: hide the exposed prompt-path copies (prefill
-//! lever 1, docs/prefill-copy-hiding-2026-12-08.md). Boot-only, default off;
+//! lever 1, docs/notes/prefill-copy-hiding-2026-12-08.md). Boot-only, default off;
 //! with the flag unset every call site takes its previous path unchanged.
 //!
 //! Three copies move; none changes a byte or a kernel:

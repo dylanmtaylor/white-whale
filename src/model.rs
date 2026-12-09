@@ -852,7 +852,7 @@ impl Model {
     /// shrinks to 4. Every warm-up
     /// prompt bypasses the prefix store and every session is dropped before
     /// serving. Decode warm-up failures are logged and non-fatal unless the
-    /// CUDA context is left unusable. See docs/decode-warmup-2026-12-05.md.
+    /// CUDA context is left unusable. See docs/notes/decode-warmup-2026-12-05.md.
     pub fn warm_up(&mut self, max_seqs: usize) -> Result<()> {
         if crate::env::var("WW_WARMUP").as_deref() != Ok("1") {
             return Ok(());

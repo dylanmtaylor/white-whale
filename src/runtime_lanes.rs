@@ -1,5 +1,5 @@
 //! `WW_PROMPT_LANES=2`: the runtime side of the two prompt lanes
-//! (docs/prompt-lanes-2026-12-08.md, `native/lanes.cu`).
+//! (docs/notes/prompt-lanes-2026-12-08.md, `native/lanes.cu`).
 //!
 //! Lane A is the runtime's own resources (today's contexts, TP links, MoE
 //! scratch and peer links, attention workspace). Lane B is a second set of the

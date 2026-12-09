@@ -1,7 +1,7 @@
 """White Whale environment flags for the Python tools: `WW_*` names, legacy `DS4_*` as an alias.
 
 The one place in the Python tooling that knows about the alias (src/env.rs is the Rust twin,
-native/env_flag.cuh the native one, tools/ww_env.sh the bash one; docs/rename-white-whale-2026-12-09.md,
+native/env_flag.cuh the native one, tools/ww_env.sh the bash one; docs/notes/rename-white-whale-2026-12-09.md,
 "Stage 1b"). `get("WW_X")` reads WW_X first and falls back to the deprecated DS4_X, logging
 `env: DS4_X is deprecated, use WW_X` once per variable; when both are set and differ, WW_X wins and a
 warning is logged once. `canonical_name` / `normalize` map flag names in arm specs and POST bodies.
@@ -78,7 +78,7 @@ def normalize(assignments: dict) -> dict:
     return out
 
 
-# --- Machine setup (docs/portability-2026-12-09.md): one resolution for the key, the URL and the pack. ---
+# --- Machine setup (docs/notes/portability-2026-12-09.md): one resolution for the key, the URL and the pack. ---
 REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 KEY_NAMES = ("WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY")
 DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-exl3"

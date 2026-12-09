@@ -1,10 +1,14 @@
 # White Whale vs vLLM — DeepSeek V4.1 Flash on two RTX PRO 6000
 
-The current comparison of White Whale (production image `ds4-flash-rs:tp2-r82-20261208`) against the local vLLM recipe
-for the same checkpoint, measured 2026-12-08 20:48 – 23:38 PST. Both engines ran on the same two GPUs with the same
-client scripts, prompts and seeds. Each engine had three fresh boots, interleaved N1, V1, N2, V2, N3, V3. Every row
-below is the **median of the three runs [min–max]**. Older numbers from other images and mixed sessions are in
-[docs/benchmark-history.md](docs/benchmark-history.md). The raw session record is
+The current comparison of White Whale (image `ds4-flash-rs:tp2-r82-20261208`, production at the time) against the local
+vLLM recipe for the same checkpoint, measured 2026-12-08 20:48 – 23:38 PST. Both engines ran on the same two GPUs with the same
+client scripts, prompts and seeds. Each engine had three fresh boots, interleaved N1, V1, N2, V2, N3, V3. Unless a row
+says otherwise it is the **median of the three runs [min–max]**; the cold single-prompt rows pool 6 samples (2 seed sets
+× 3 runs), the 400k-essay decode rows pool 6 waves (2 per run) and the 400k needle row pools 15 requests (5 per run),
+with [min–max] over the pooled samples. Production has since moved to `ds4-flash-rs:ww-env-6c3a5e2`
+(`ww-env-latest`, 2026-12-09): r82's engine with the `WW_*` environment names, bit-identical outputs
+([validation](benchmarks/reports/ww-env-validation-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
+[docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
 [benchmarks/reports/final-native-vs-vllm-20261209.md](benchmarks/reports/final-native-vs-vllm-20261209.md), and the raw
 data is in [benchmarks/results/agents/final-vllm-20261209/](benchmarks/results/agents/final-vllm-20261209/).
 
@@ -24,10 +28,12 @@ vLLM still wins on these:
 - restoring six cached 400k prompts;
 - the first wave of six concurrent prompts that share a 25k prefix;
 - its own best per-prompt prefill samples;
-- a slightly shorter C1 step and more tokens per C6 step.
+- a slightly shorter C1 step and more tokens per C6 step;
+- the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
+- the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
 
 Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs were bit-identical across
-runs and matched the r68c references. Neither engine faulted: Xid count 519 before and after, six boots.
+runs and matched the A1/e0–e2/r68c reference classes. Neither engine faulted: Xid count 519 before and after, six boots.
 
 ## Results
 
@@ -104,7 +110,7 @@ Rates are aggregate tokens/s. "Native" means White Whale.
 | C1 404k waves 0 / 1 / 2 (tok/s) | 330 / 330 / 331 | 324 / 331 / 332 | 319 / 331 / 332 | 268 / 274 / 283 | 258 / 276 / 250 | 273 / 275 / 286 |
 | C1 step (ms) | 18.70 | 18.64 | 18.68 | 18.32 | 19.16 | 18.15 |
 | 25k C6 / C1, measured wave (tok/s) | 746 / 476 | 733 / 476 | 727 / 470 | 458 / 251 | 439 / 252 | 447 / 269 |
-| Short decode C1 / C4 / C6, median (tok/s) | 430 / 764 / 778 | 434 / 768 / 779 | 430 / 758 / 768 | 258 / 453 / 494 | 251 / 464 / 501 | 252 / 453 / 483 |
+| Short decode C1 / C4 / C6, median (tok/s) | 430 / 764 / 778 | 434 / 768 / 779 | 430 / 758 / 768 | 258 / 449 / 495 | 251 / 459 / 504 | 252 / 450 / 483 |
 | Cold 60k / 196k / 505k, seed set a (s) | 4.61 / 14.85 / 40.03 | 4.56 / 14.60 / 39.29 | 4.55 / 14.86 / 41.90 | 6.11 / 20.01 / 54.45 | 8.42 / 19.54 / 43.76 | 6.03 / 19.62 / 53.49 |
 | Cold 60k / 196k / 505k, seed set b (s) | 4.88 / 15.44 / 42.54 | 4.62 / 15.67 / 41.42 | 4.91 / 15.68 / 41.47 | 6.35 / 19.89 / 54.22 | 4.40 / 14.08 / 37.72 | 5.98 / 19.58 / 53.45 |
 | Warm repeat 60k / 196k / 505k (s) | 0.052 / 0.077 / 0.103 | 0.052 / 0.081 / 0.104 | 0.052 / 0.079 / 0.102 | 0.186 / 0.275 / 0.400 | 0.189 / 0.298 / 0.521 | 0.185 / 0.263 / 0.431 |
@@ -138,12 +144,13 @@ Spread here is (max − min) ÷ median over the three runs.
 | 25k C6 | 4 % |
 | Short decode C6 | 4 % |
 
-Prefill is bimodal: per-prompt rates were either ~9.3–10.0k tok/s or ~11.5–13.9k tok/s.
+Prefill is bimodal: per-prompt rates were either ~9.3–10.0k tok/s or ~11.5–13.9k tok/s, with one sample between them
+(V2 60k seed set a: 7,132 tok/s, 8.42 s).
 
 - Runs V1 and V3 stayed in the slow mode throughout.
 - V2 had the slowest prime (404.6 s; 67 s per prompt) but the fastest single prompts (seed set b: 4.40 / 14.08 / 37.72 s)
   and needles (29.4 s against 43.3 s).
-- Resulting spreads: single prompts 30–64 % and the prime 51 %.
+- Resulting spreads: single prompts 30–66 % (60k: (8.42 − 4.40) ÷ 6.07) and the prime 51 %.
 - These rows had no prefix-cache hits; the vLLM counters were unchanged across them.
 - The cause was not isolated. Candidates are the NVMe Engram gather and page-cache state, and the CPU-expert pools.
 
@@ -168,7 +175,8 @@ The medians use every sample, so the fast mode does not move them.
   - N2 differs in clients 3 and 4 of wave 0 and client 3 of wave 1, and equals r82's X6 class (`f2a1, 2e08 | 1263`).
 
   The essay contexts are six concurrent cold 401k prompts. Their prefilled KV evidently depends on boot-to-boot timing,
-  as the cold-prefix class effect does (TODO item 6). The essays are not a gate fixture, and retrieval was unaffected.
+  as the cold-prefix class effect does (item 6 of the retired TODO, "Trace the first numerical difference in cold-prefix
+  reuse"; `git show 57a1834:TODO.md`). The essays are not a gate fixture, and retrieval was unaffected.
 - **vLLM output stability.** These outputs were identical across V1–V3:
   - the prime outputs (128 tokens);
   - the 400k needle answers;
@@ -179,7 +187,8 @@ The medians use every sample, so the fast mode does not move them.
   which of these, or batch-dependent kernels, causes the drift was not isolated. vLLM returns reasoning in `reasoning`,
   which `needle_hash.py` does not read, so vLLM's needle rows hash content only.
 - **100k needles at a 400-token budget:**
-  - vLLM answered both depths (2/2) in every run;
+  - vLLM answered both depths (2/2) in V1 and V2; in V3 it spent the whole budget reasoning at depth 0.95
+    (`ok=false`, `finish=length`, 1/2);
   - White Whale spends the whole budget reasoning at depth 0.3 (`finish=length`, 1/2). This is the unchanged r68c
     behaviour; it answers at 2,000 tokens (r78).
 
@@ -207,19 +216,24 @@ The medians use every sample, so the fast mode does not move them.
    - At C1, vLLM's step is 2 % shorter (18.32 against 18.68 ms). White Whale still decodes 19 % faster because it
      commits 6.19 tokens per step against 5.11.
    - At C6, vLLM commits slightly more tokens per step (4.79 against 4.62), but its step is 39 % longer.
-6. **100k needle at 400 tokens:** 2/2 against 1/2; see Correctness.
+6. **First tokens of the 400k essay decode waves.** In pass 1, wave 0 (the first decode wave after the cold prime), the
+   slowest client got its first token after 4.0–4.5 s on vLLM against 5.4–6.0 s on White Whale; wave 1 was closer
+   (3.95–4.15 against 4.32–4.34 s).
+7. **100k needle at 400 tokens:** vLLM 2/2, 2/2, 1/2 against White Whale's 1/2 in every run; see Correctness.
 
 ## Method
 
 **White Whale:**
 
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
-  revision `19c0529`), the production image (`latest`).
-- Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env`. That file
-  holds the same `WW_*` settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine
-  defaults `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
-- Two observability flags were added, as in every r77–r82 bracket: `WW_STEP_TIMING=1` (host clock only) and
-  `WW_MOE_STATS=0`.
+  revision `19c0529`), the production image (`latest`) at the time. Production now runs `ds4-flash-rs:ww-env-6c3a5e2`
+  (`ww-env-latest`), bit-identical to it ([validation](benchmarks/reports/ww-env-validation-20261209.md)).
+- Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness
+  checkout `627e0f7`. The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and
+  the run) used them; the current image reads the `WW_*` equivalents, which are the names used below. The file holds
+  the same settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine defaults
+  `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
+- Two observability flags were added, as in every r77–r82 bracket, as run: `DS4_STEP_TIMING=1` (host clock only; now `WW_STEP_TIMING`) and `DS4_MOE_STATS=0` (now `WW_MOE_STATS`). <!-- ww-env: legacy -->
 - A fresh, empty prefix tier per boot.
 - GPU core dumps and the hang watchdog were armed.
 - Harness checkout `627e0f7`.
@@ -245,9 +259,12 @@ The medians use every sample, so the fast mode does not move them.
 
 **Same for both:**
 
-- GPUs 1 and 2 (RTX PRO 6000 Blackwell, 600 W limit, no clock lock); GPU 0 unused.
+- GPUs 1 and 2 (RTX PRO 6000 Blackwell, 600 W limit, no clock lock). GPU 0 (RTX 5080) was not used by either engine; it
+  ran the Winnow decision model (~9.9 GiB) and desktop processes. LiteLLM, SearXNG and other unrelated containers were up
+  (`<run>.ambient`).
 - Port 8001 with the same API key.
-- One short warm-up chat request after boot.
+- One short warm-up chat request after boot. White Whale additionally runs its own boot-time warm-up (`WW_WARMUP=1`,
+  `WW_WARMUP_DECODE=1`; included in its boot time); vLLM compiles remaining kernels on first use.
 - The production service was stopped for the whole session and restored after it.
 
 **Ambient state**, recorded before each boot (`<run>.ambient`) and every 5 s during the run (`<run>.smi.csv`):
@@ -316,5 +333,5 @@ r68c–r82. Each change was A/B-gated with bit-identical outputs. The main chang
 
 The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
 items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
-[docs/idle-attribution-2026-12-06.md](docs/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
+[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
 still `ds4-flash-rs` pending a rename round.

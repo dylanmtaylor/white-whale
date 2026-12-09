@@ -1,6 +1,6 @@
 # F9 stage B/C measured: decode graphs for the attention + dense + router segment (`DS4_DECODE_GRAPH=2`, 2026-12-06)
 
-TODO item 1, lever F9. Design, flags and validation plan: [decode-graph-stage-bc-2026-12-06](../../docs/decode-graph-stage-bc-2026-12-06.md). The branch `experiment/decode-graph-stage-bc` (`b7e0105`) had `main` (`de0b787`) merged into it (`8e37136`). The only conflict was the `EXTRA` list in `benchmarks/harness/gen_override.py`; it was resolved as the union of both sides plus `DS4_DECODE_GRAPH_INJECT_FAIL`, which the branch had not forwarded. The CPU suite passes (198 passed, 63 ignored).
+TODO item 1, lever F9. Design, flags and validation plan: [decode-graph-stage-bc-2026-12-06](../../docs/notes/decode-graph-stage-bc-2026-12-06.md). The branch `experiment/decode-graph-stage-bc` (`b7e0105`) had `main` (`de0b787`) merged into it (`8e37136`). The only conflict was the `EXTRA` list in `benchmarks/harness/gen_override.py`; it was resolved as the union of both sides plus `DS4_DECODE_GRAPH_INJECT_FAIL`, which the branch had not forwarded. The CPU suite passes (198 passed, 63 ignored).
 
 The image is `ds4-flash-rs:graph-bc-20261206` (`sha256:e543d120…`, revision `8e37136`), built with `--features recipe-prefill,flashinfer-prefill`. Every arm ran:
 

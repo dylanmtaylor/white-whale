@@ -37,7 +37,9 @@ if [ $DRY = 1 ]; then O=${OUT:-/tmp/$NAME-dryrun}; else O=$MAIN/benchmarks/resul
 # 2026-12-07 (r74): the flag is merged into main, so the default is now the PRODUCTION image with the main checkout's
 # harness (production.env r73; mode-1 arms = production). IMG= / WT= restore the old pair
 # (IMG=ds4-flash-rs:multirow-scorer-20261206 WT=/tmp/ds4-multirow-scorer) or name another one.
-IMG=${IMG:-ds4-flash-rs:tp2-r73-20261207}; WT=${WT:-$MAIN}
+# 2026-12-09: the default follows WW_IMAGE, else the current production alias (the r73 image predates the WW_* rename
+# and the harness gate refuses it).
+IMG=${IMG:-${WW_IMAGE:-ds4-flash-rs:ww-env-latest}}; WT=${WT:-$MAIN}
 USER_CORE=${USER_CORE:-1}; ABX=${ABX:-2}
 
 die() { echo "clear_mode3_hang: $*" >&2; exit 1; }

@@ -159,6 +159,7 @@ services:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s
       timeout: 5s
-      # The static expert placement loads ~70 GiB of pinned experts per GPU before serving.
+      # The static expert placement pins ~70 GB of cold experts in host RAM (in total) and loads the hot set
+      # into VRAM per GPU before serving.
       start_period: 300s
       retries: 3

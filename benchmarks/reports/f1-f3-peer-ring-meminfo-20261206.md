@@ -1,6 +1,6 @@
 # F1 and F3 measured: persistent peer-collect ring and cached free-memory accounting (2026-12-06)
 
-TODO item 1, levers F1 (`DS4_PEER_OUTPUT_RING`) and F3 (`DS4_MEMINFO_CACHE`). Design, counters and gates: [peer-output-buffers-2026-12-05](../../docs/peer-output-buffers-2026-12-05.md). The branch `experiment/peer-output-buffers` (`da2ee7c`) had main merged into it (`905611a`); the only conflict was the predicted `src/api.rs` `Metrics` field, resolved by keeping both sides. The ordering test was then fixed (`e93fd8a`, see A).
+TODO item 1, levers F1 (`DS4_PEER_OUTPUT_RING`) and F3 (`DS4_MEMINFO_CACHE`). Design, counters and gates: [peer-output-buffers-2026-12-05](../../docs/notes/peer-output-buffers-2026-12-05.md). The branch `experiment/peer-output-buffers` (`da2ee7c`) had main merged into it (`905611a`); the only conflict was the predicted `src/api.rs` `Metrics` field, resolved by keeping both sides. The ordering test was then fixed (`e93fd8a`, see A).
 
 The image is `ds4-flash-rs:peer-ring-20261206` (`sha256:b9baafc9…`, revision `e93fd8a`), built with `--features recipe-prefill,flashinfer-prefill`. Every arm ran:
 

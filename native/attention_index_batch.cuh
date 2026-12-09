@@ -1,4 +1,4 @@
-// Batched decode index selection (docs/index-select-batch-2026-12-07.md).
+// Batched decode index selection (docs/notes/index-select-batch-2026-12-07.md).
 //
 // `WW_INDEX_SELECT_BATCH=1`: the top-512 selections of every session of one
 // index layer run as one launch sequence. Each job (one session's scan tile,

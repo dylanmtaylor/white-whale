@@ -29,7 +29,7 @@ SERVICE=dsv41-flash-exl3
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 
-# Machine-setup names Compose interpolates (docs/portability-2026-12-09.md) and the harness exports. They must
+# Machine-setup names Compose interpolates (docs/notes/portability-2026-12-09.md) and the harness exports. They must
 # never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
 # apply_env or ENV=VAL arguments set), because the shell environment overrides ~/llm/models/.env in Compose.
 SETUP_VARS=(WW_HOST_PREFIX_DIR WW_PLANS_DIR WW_GPUS WW_PORT WW_MODEL_DIR WW_CUDA_DIR WW_HOST_CUDA_TARGET WW_API_KEY
@@ -89,7 +89,7 @@ require_ww_image() {
     echo "$1 predates the WW_* env prefix: it would ignore every setting this harness passes. Run the" \
          "pre-rename checkout's own harness instead (git worktree add /tmp/ds4-pre-ww 627e0f7; then" \
          "/tmp/ds4-pre-ww/benchmarks/harness/warm_bracket.sh or its drivers). WT= does not help: it only" \
-         "swaps the tools/ checkout (docs/rename-white-whale-2026-12-09.md, Stage 1b)" >&2
+         "swaps the tools/ checkout (docs/notes/rename-white-whale-2026-12-09.md, Stage 1b)" >&2
     return 1
 }
 

@@ -1,4 +1,4 @@
-//! `WW_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): keep the
+//! `WW_SPLIT_ARGMAX` (docs/notes/split-argmax-2026-12-07.md): keep the
 //! tensor-parallel vocabulary head's two output halves on the GPUs that
 //! computed them and select the target token from per-half candidates.
 //!

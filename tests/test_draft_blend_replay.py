@@ -196,8 +196,17 @@ class BlendReplay(unittest.TestCase):
         self.assertEqual(a.modelled, a.rounds["learned"])
 
 
-@unittest.skipUnless(CORPUS.is_file() and TOKENIZER.is_file(),
-                     f"needs the draft-blend corpus (set {CORPUS_ENV}; not committed) and the checkpoint tokenizer")
+def _corpus_skip_reason():
+    missing = []
+    if not CORPUS.is_file():
+        missing.append(f"the draft-blend corpus at {CORPUS} (not committed; set {CORPUS_ENV} to its path, "
+                       "e.g. ~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz)")
+    if not TOKENIZER.is_file():
+        missing.append(f"the checkpoint tokenizer at {TOKENIZER}")
+    return "needs " + " and ".join(missing)
+
+
+@unittest.skipUnless(CORPUS.is_file() and TOKENIZER.is_file(), _corpus_skip_reason())
 class CommittedCorpus(unittest.TestCase):
     def test_port_reproduces_the_traced_25k_rounds_and_pi_turns_end_at_eos(self):
         sessions = db.load_corpus([CORPUS])

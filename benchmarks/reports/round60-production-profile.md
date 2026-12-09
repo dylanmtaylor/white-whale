@@ -21,7 +21,7 @@ The Round 59 one-peer diagnostic passed on 36 fresh boots. Its one-sided 95% low
 
 The latency comparison above measures the native SSE stream. On the live Pi coding task, the disabled control passed both held-out Go tests. The enabled arm reached 222 MiB free on GPU 1 and tripped the 256 MiB guard before any cold peer arrived or any bounded mixed turn ran. The paired Pi latency comparison remains incomplete. [Live Pi results](visible-pi-round60.md)
 
-The nine-boot release brackets and ten-boot candidate suite were not run for this selection. The Round 43 quality, capacity and throughput checks describe the earlier image. [Native results](../results/agents/round60-visible-answer.json) · [Round 43 release results](../results/decode/round43-release.json) · [Research queue](../../TODO.md)
+The nine-boot release brackets and ten-boot candidate suite were not run for this selection. The Round 43 quality, capacity and throughput checks describe the earlier image. [Native results](../results/agents/round60-visible-answer.json) · [Round 43 release results](../results/decode/round43-release.json) · [Research queue](../experiment-ledger.md#open-items-2026-12-09)
 
 ## Deployment verification
 

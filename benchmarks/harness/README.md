@@ -1,14 +1,24 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see `docs/rename-white-whale-2026-12-09.md`). Settings and driver
-variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by `tools/ww_env.sh`
-(one deprecation line each). Images built before the prefix rename (no `io.whitewhale.env-prefix` label) are
-refused: they would ignore every `WW_*` setting; run them with the pre-rename checkout's own harness
-(`git worktree add /tmp/ds4-pre-ww 627e0f7`; `WT=` only swaps the `tools/` checkout and does not help).
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
 
-Everything used to produce the numbers in `../experiment-ledger.md` from round 35 on: drivers that
-start a fresh engine with production settings plus per-run overrides, the client workloads
-(`../../tools/*.py`), the release gate, profiling, and the analysis scripts.
+- Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
+  `tools/ww_env.sh` (one deprecation line each).
+- Images built before the prefix rename (no `io.whitewhale.env-prefix` label) are refused: they would ignore every
+  `WW_*` setting. Run them with the pre-rename checkout's own harness (`git worktree add /tmp/ds4-pre-ww 627e0f7`;
+  `WT=` only swaps the `tools/` checkout and does not help).
+
+Everything used to produce the numbers in `../experiment-ledger.md` from round 35 on:
+
+- drivers that start a fresh engine with production settings plus per-run overrides;
+- the client workloads (`../../tools/*.py`);
+- the release gate;
+- profiling;
+- the analysis scripts.
+
+The final White Whale vs vLLM comparison ([BENCHMARKS.md](../../BENCHMARKS.md)) was driven by
+[`../results/agents/final-vllm-20261209/final.sh`](../results/agents/final-vllm-20261209/final.sh) (kept with its
+results): `SERVER=external` drivers plus `tools/long_decode.py --external` and `tools/six_streams.py --baseline` for vLLM.
 
 ## Requirements
 
@@ -25,48 +35,56 @@ start a fresh engine with production settings plus per-run overrides, the client
 
 ## Configuration
 
+Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_EXTRA_COMPOSE` and the `warm_bracket.sh` names is in [CONFIGURATION.md, Harness variables](../../CONFIGURATION.md#harness-variables); machine setup names such as `WW_GPUS`, `WW_MODEL_DIR` and `WW_PORT` are in [Setup variables](../../CONFIGURATION.md#setup-variables) and are read from `WW_ENV_FILE`):
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `WW_IMAGE` | (required) | Engine image, e.g. `ds4-flash-rs:ww-env-6c3a5e2` (current production image, alias `ww-env-latest`) |
-| `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`) |
+| `WW_IMAGE` | (required) | Engine image under test, e.g. `ds4-flash-rs:ww-env-6c3a5e2` (the production image, alias `ww-env-latest`); images without the `io.whitewhale.env-prefix=WW_` label are refused |
+| `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
 | `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
-| `WW_PROD_CONTAINER` | `dsv41-flash-rust` | Production container stopped before each run |
-| `WW_RESTORE_CMD` | `model-cli switch dsv41-flash-rust` | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips) |
-| `WW_GPUS` | `1,2` | The two inference GPUs (host indices or UUIDs): Compose gives them to the container; VRAM samplers and GPU-in-use checks query them |
-| `WW_PORT` | `8001` | Engine port; `WW_BASE` (default `http://127.0.0.1:$WW_PORT`) is the URL every driver and client uses |
-| `WW_CPUEXP_DIR` | recipe `cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
+| `WW_PROD_CONTAINER` | `dsv41-flash-rust` | Production container stopped before each run (model-cli's container name for `white-whale`) |
+| `WW_RESTORE_CMD` | `model-cli switch dsv41-flash-rust` when model-cli is installed | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips); `dsv41-flash-rust` is the deprecated alias of `white-whale` and selects the same container |
+| `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
-Engine settings come from `production.env` (Round 67 production profile).
-Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
-Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.
-`./long_ctx.sh hr2048 WW_MOE_HEADROOM_MIB=2048`. `override.yml` (generated by `gen_override.py`)
-passes all settings into the container; regenerate it after editing `production.env`.
+- Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
+- Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
+  service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
+- Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.
+  `./long_ctx.sh hr2048 WW_MOE_HEADROOM_MIB=2048`.
+- `override.yml` (generated by `gen_override.py`) passes all settings into the container; regenerate it after editing
+  `production.env`.
 
 ## Drivers
 
 | Script | Measures |
 |---|---|
-| `decode.sh <label>` | Agentic code-edit decode (`edit_scaling.py`, 25.6k-token edits), `CLIENTS="1 4 6"`, `WAVES`, `VARY=7`. Aggregate tok/s per client count |
+| `decode.sh <label>` | Agentic code-edit decode (`edit_scaling.py`, 25.6k-token edits), `CLIENTS` (default `"4 6"`; `gate.sh` passes `"1 4 6"`), `WAVES`, `VARY=7`. Aggregate tok/s per client count |
 | `long_ctx.sh <label>` | N concurrent long contexts primed, then concurrent ~800-token essays (`long_ctx_decode.py`). `WORDS=127000` ≈ 400k tokens, `32000` ≈ 100k. Prime seconds, aggregate decode tok/s, request errors, GPU faults. `SAMPLE=1 WORDS=32000 WAVES=1` is the essay → 6 × 100k out-of-memory check |
 | `mixed.sh <label>` | Three waves of 6 × 100k decode, then 6 × 400k prompts and a decode wave: catches state-dependent slowdowns and the async-peer GPU fault |
 | `prompts.sh <label>` | Cold single-request time to first token / prefill tok/s after a warm-up prompt. `PROMPTS="160000,<seed>"` ≈ 505k tokens; default ≈ 60k and 196k |
 | `repro196.sh <label> <runs>` | Stability: one cold 196k prompt per fresh server, GPU-fault (Xid) count |
 | `agent_tail.sh <label>` | Agent turn after a busy wave: one 6-client wave, then fresh ~1k–16k-token prompts (TTFT each), then decode again |
 | `quality.sh <label>` | GSM8K-200, HumanEval-164 (external probe) and needle retrieval at ~100k / ~400k |
-| `gate.sh <label>` | All of the above in the release-gate order (~1.5 h) |
-| `profile.sh <label>` | Nsight capture of 6 × 400k decode (`DELAY=218`, `DUR=6`) plus the analyses below |
+| `gate.sh <label>` | Release gate, in this order: `quality.sh`, `repro196.sh` (5 runs), `prompts.sh` at 505k, `mixed.sh`, the essay → 6 × 100k check (`long_ctx.sh`) and `decode.sh` (`CLIENTS="1 4 6"`); it does not run `agent_tail.sh`. About 1.5 h (estimated from the phases, not timed) |
+| `profile.sh <label>` | Nsight capture of 6 × 400k decode (`DELAY=218`, `DUR=6`; see the profile-timing pitfall below: 218 s is calibrated for an older, slower prime) plus the analyses below |
 | `perf_capture.sh <label>` | Host CPU profile (perf, DWARF stacks) during 6 × 400k decode, with symbol resolution |
 | `warm_bracket.sh [--dry-run\|--mock] ARM...` | Warm bracket: one boot + one prime, then per arm a runtime flag flip (`/admin/flags`), C6/C1 404k coding + 25k C6, per-arm deltas, hashes, Xid, verdict vs neighbouring controls (section below) |
 
 `SERVER=external` makes `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` use whatever
-already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the engine.
+already serves on `$WW_BASE` (default `127.0.0.1:8001`) instead of starting the engine. `mixed.sh`, `repro196.sh` and
+`warm_bracket.sh` always start their own engine.
 
 ## Warm bracket mode (`warm_bracket.sh`)
 
-A cold-boot bracket arm (`abx` in the session drivers) costs ~10 min: boot ~1.3 min, six-stream 404k prime
-~3.5 min, then the C6 coding phase recomputes the six 404k prompts cold again in its warm-up wave (~3.5 min)
-before ~1.5 min of measured phases. Warm mode boots once, primes once, and runs every arm on the same server by
-flipping flags through the engine's runtime-flags endpoint (`feature/runtime-flags`):
+A cold-boot bracket arm (`abx` in the session drivers) costs ~10 min:
+
+- boot ~1.3 min;
+- six-stream 404k prime ~3.5 min;
+- then the C6 coding phase recomputes the six 404k prompts cold again in its warm-up wave (~3.5 min);
+- then ~1.5 min of measured phases.
+
+Warm mode boots once, primes once, and runs every arm on the same server by flipping flags through the engine's
+runtime-flags endpoint (`feature/runtime-flags`):
 
 ```bash
 WW_IMAGE=ds4-flash-rs:<candidate> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
@@ -75,90 +93,119 @@ env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --dry-run C X1:WW_FOO=1
 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPEED=0.9 C   # CPU-only, fake engine
 ```
 
-- **Arms** (run order): `C` = control (`POST /admin/flags/reset`, boot values); `NAME:FLAG=VAL[,FLAG=VAL]`
-  = reset, then `POST /admin/flags {"set": {...}}` (`VAL` empty = unset; a token without `=` continues the previous
-  value, e.g. `WW_UPLOAD_STREAM=attn,route`); `GATE:NAME:FLAG=VAL[,...]` = not run warm, written into the cold
-  gate script. Recommended order `C / X1 / X2 / C / X3 / X4 / C`. Every arm's flags must be in the endpoint's
-  `switchable` list; the session checks this right after boot and aborts before the prime otherwise.
-- **Session** (`benchmarks/results/agents/warm-<ts>/` or `WW_BENCH_OUT`): one boot with `production.env` +
-  `WW_STEP_TIMING=1 WW_MOE_STATS=0` (+ `BOOT_ENV`), GPU core dumps (`core-compose.yml`, `CORES=1`) and the
-  hang watchdog. Prime once: `six_streams.py` 404k (6/6 hashes vs the reference), one C6 coding pass and one 25k
-  pass, so every arm, including the first, starts from the same restored prefixes. Per arm: drain, reset, set,
-  `GET /admin/flags` must show exactly boot values + the arm's set (generation recorded), drain, `/metrics`
-  snapshot, then `PHASES` (default `c6,c1,25k`: `long_decode.py --clients 6 --output 768 --rounds 2`,
-  `--clients 1 --rounds 2`, `edit_scaling.py --clients 6 --waves 2 --vary 7`; optional `pre` first, a C6
-  `--rounds 1` warm-up pass after the flip that absorbs the arm's first-use costs, hash-checked but never used for a
-  verdict: r77 ran every kernel bracket as `PHASES=pre,c6,c1,25k`), a `/metrics` snapshot after
-  every phase (`runtime_flags_generation` must stay at the arm's generation), Xid / fatal-line / hang / container
-  checks after every phase. Per arm and phase: counter deltas (batch steps, fills, arena v2, hop fusion, upload
-  stream, split argmax, meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms,
-  C6 forward ms and rows/step (step timing), tokens/step, 25k tok/s, VRAM floor, row hashes vs the frozen
-  references (prime, A1 per client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`), Xid before/after, recovery lines.
-- **100k needle phase** (`needle`, r79, optional: `PHASES=pre,c6,c1,25k,needle`): `tools/needle_hash.py` sends the
-  `needles.py` prompts of seed 3901 (32,000 words, ~101k tokens, depths 0.3 and 0.95, 400 tokens, greedy) and the
-  phase compares each depth's (content, reasoning) hash with `NEEDLE_REF`, the r68c output class (depth 0.3:
-  `e3b0c44298fc` / `061524684184`, empty at the 400-token limit; depth 0.95: `4a6fdf5d7a52` / `c7a81ed537b4`).
-  Identity only (no verdict metric; ~25 s). The prime, coding and 25k references do not see prompt-path GEMM
-  algorithm changes: r76's 8 MiB cuBLAS workspace moved exactly these two outputs (`reports/r78-...` section 1) and
-  passed every other fixture. In a warm session only the first computation is cold (r79: 20 s, nothing reused); later
-  arms (and later sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 prompt
-  tokens reused, 3 s), so they check the decode path and the last few prompt rows only. Boot-level settings (workspace, chunk, prefill flags) need a cold boot: use the
-  cold driver below.
-- **Output**: `runner.log`, `session.json` (boot flags, switchable list, boot/prime times, whether the prime
-  restored), `arms.jsonl`, `<arm>/` (phase JSONL, metrics snapshots), `bracket.txt` (table: C1 step ms, C6 forward
-  and step ms, 25k tok/s, tokens/step, rows/step, fills, hashes, Xid delta, generation, verdict) and
-  `summary.json`. Verdict per arm: `beats both neighbouring controls` (better than the previous and the next control
-  on at least one of C1 step ms / C6 ms / 25k tok/s and worse than both on none), `mixed`, `worse than both`,
-  `not better than both`, `invalid` (hashes differ or fault), `no-bracket` (a control is missing on one side).
-  `report` also prints the control spread (the session's noise band) and marks a win that is not larger than that
-  spread on any metric as `(within control spread)`; such an arm still gets a gate entry, but treat it as noise until
-  the cold gate says otherwise. C6 ms is the step-timing forward ms when the
-  engine exports cumulative step-timing counters in `/metrics` (`step_timing` block), else the C6 step ms from client
-  spans: the step-timing log lines cover 256 multi-session steps and carry partial windows across arm boundaries
-  (one line per C6 phase in r73), so a log-sourced forward ms mixes two arms and is shown but not used for verdicts.
-- **Faults**: an Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`),
-  host stacks are saved (`hang/hang_stacks.sh stacks` -> `fault.*`), the log is saved, cores move from the prefix
-  tier to `cores/`, the container is stopped and production is restored by the exit trap (`restore_production`;
-  only when production was up at the start, `RESTORE=always` forces it, `NO_RESTORE=1` skips). A flag that cannot be
-  applied or verified (400, 409 after retries, mismatching `GET`) stops the session too (`ARM-ERROR`). A process-wide
-  fallback in the log (`hop fusion: disabled for the process`, `... disabled for this process`) is a `FAULT` as well:
-  every later arm, controls included, would run the fallback. Exit codes: 0 done, 2 refused / boot failed, 3 `FAULT`
-  (also: engine unreachable), 4 `ARM-ERROR`, 5 `CRASH` (harness exception, traceback in `CRASH`), 130 interrupted;
-  the exit trap restores production in all of them and ignores a second Ctrl-C while it does; `RESTORE-FAILED` +
-  a stderr line when production is not running afterwards.
-- **Safety**: refuses to start while production is up unless `STOP_PRODUCTION=1`, while another harness engine runs,
-  while another process uses the `WW_GPUS` cards (checked again after production is stopped), or while another warm-bracket run
-  holds `WW_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it). No `pkill`; runs under `env -u SHELLOPTS`; the API key is read from `WW_ENV_FILE` at run
-  time and only ever appears in output as `$API_KEY`.
-- **Cold identity gate with the needle** (r79): `results/agents/r79-20261208/arm.sh` kind `abxn` = the r77 cold
-  `abx` arm (prime, C6 404k x2, C1 x2, 25k x2) plus `needle_hash.py` on the same boot (fresh prefix tier, so the
-  needle prompts are computed cold), and its `check.py` fails an arm whose `<label>-nhash.jsonl` differs from the
-  r68c needle hashes (besides prime / A1 / 25k). Use `abxn` for every cold bracket that touches the prompt path or a
-  boot-time setting.
-- **Cold nsys gate** (`gate_cmds.sh`, written by the report, never run automatically): tracing needs a profiled
-  boot per arm, so the winners (and `GATE:` arms) get the r75 gate flow: `GC`, `G<arm>`..., `GCC` through copies of
-  `r75-20261207/{session,arm,watchdog}.sh`, `check.py`, `nsys-light.yml` in `agents/<session>-gate/`, then
-  `analyze_gate.sh` / `cmp_gate.sh`. Arms that unset a flag (`FLAG=`) are left out with a note: `arm.sh` exports
-  `FLAG=` and `override.yml` reads `${FLAG:-default}`, so the cold boot would get the production value (the same
-  holds for `BOOT_ENV`); give such arms an explicit off value.
+- **Arms** (run order):
+  - `C` = control (`POST /admin/flags/reset`, boot values).
+  - `NAME:FLAG=VAL[,FLAG=VAL]` = reset, then `POST /admin/flags {"set": {...}}` (`VAL` empty = unset; a token
+    without `=` continues the previous value, e.g. `WW_UPLOAD_STREAM=attn,route`).
+  - `GATE:NAME:FLAG=VAL[,...]` = not run warm, written into the cold gate script.
+  - Recommended order `C / X1 / X2 / C / X3 / X4 / C`.
+  - Every arm's flags must be in the endpoint's `switchable` list; the session checks this right after boot and
+    aborts before the prime otherwise.
+- **Session** (`benchmarks/results/agents/warm-<ts>/` or `WW_BENCH_OUT`):
+  - One boot with `production.env` + `WW_STEP_TIMING=1 WW_MOE_STATS=0` (+ `BOOT_ENV`), GPU core dumps
+    (`core-compose.yml`, `CORES=1`) and the hang watchdog.
+  - Prime once: `six_streams.py` 404k (6/6 hashes vs the reference), one C6 coding pass and one 25k pass, so every
+    arm, including the first, starts from the same restored prefixes.
+  - Per arm: drain, reset, set, `GET /admin/flags` must show exactly boot values + the arm's set (generation
+    recorded), drain, `/metrics` snapshot, then `PHASES`.
+  - Phases (default `c6,c1,25k`): `long_decode.py --clients 6 --output 768 --rounds 2`, `--clients 1 --rounds 2`,
+    `edit_scaling.py --clients 6 --waves 2 --vary 7`.
+  - Optional `pre` first: a C6 `--rounds 1` warm-up pass after the flip that absorbs the arm's first-use costs,
+    hash-checked but never used for a verdict (r77 ran every kernel bracket as `PHASES=pre,c6,c1,25k`).
+  - After every phase: a `/metrics` snapshot (`runtime_flags_generation` must stay at the arm's generation) and
+    Xid / fatal-line / hang / container checks.
+  - Per arm and phase: counter deltas (batch steps, fills, arena v2, hop fusion, upload stream, split argmax,
+    meminfo cache, spec-k, prefix reuse), C1 step ms (decode span / batch steps), C6 step ms, C6 forward ms and
+    rows/step (step timing), tokens/step, 25k tok/s, VRAM floor, row hashes vs the frozen references (prime, A1 per
+    client, `e0-e2-20261205/C2-c6-25k-c6.jsonl`), Xid before/after, recovery lines.
+- **100k needle phase** (`needle`, r79, optional: `PHASES=pre,c6,c1,25k,needle`):
+  - `tools/needle_hash.py` sends the `needles.py` prompts of seed 3901 (32,000 words, ~101k tokens, depths 0.3 and
+    0.95, 400 tokens, greedy).
+  - The phase compares each depth's (content, reasoning) hash with `NEEDLE_REF`, the r68c output class (depth 0.3:
+    `e3b0c44298fc` / `061524684184`, empty at the 400-token limit; depth 0.95: `4a6fdf5d7a52` / `c7a81ed537b4`).
+    Identity only (no verdict metric; ~25 s).
+  - The prime, coding and 25k references do not see prompt-path GEMM algorithm changes: r76's 8 MiB cuBLAS
+    workspace moved exactly these two outputs (`reports/r78-...` section 1) and passed every other fixture.
+  - In a warm session only the first computation is cold (r79: 20 s, nothing reused); later arms (and later
+    sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 prompt tokens
+    reused, 3 s), so they check the decode path and the last few prompt rows only.
+  - Boot-level settings (workspace, chunk, prefill flags) need a cold boot: use the cold driver below.
+- **Output**:
+  - Files: `runner.log`, `session.json` (boot flags, switchable list, boot/prime times, whether the prime restored),
+    `arms.jsonl`, `<arm>/` (phase JSONL, metrics snapshots), `bracket.txt` (table: C1 step ms, C6 forward and step
+    ms, 25k tok/s, tokens/step, rows/step, fills, hashes, Xid delta, generation, verdict) and `summary.json`.
+  - Verdict per arm: `beats both neighbouring controls` (better than the previous and the next control on at least
+    one of C1 step ms / C6 ms / 25k tok/s and worse than both on none), `mixed`, `worse than both`,
+    `not better than both`, `invalid` (hashes differ or fault), `no-bracket` (a control is missing on one side).
+  - `report` also prints the control spread (the session's noise band) and marks a win that is not larger than that
+    spread on any metric as `(within control spread)`; such an arm still gets a gate entry, but treat it as noise
+    until the cold gate says otherwise.
+  - C6 ms is the step-timing forward ms when the engine exports cumulative step-timing counters in `/metrics`
+    (`step_timing` block), else the C6 step ms from client spans.
+  - The step-timing log lines cover 256 multi-session steps and carry partial windows across arm boundaries (one line
+    per C6 phase in r73), so a log-sourced forward ms mixes two arms and is shown but not used for verdicts.
+- **Faults**:
+  - An Xid change, a fatal log line, the hang watchdog or a dead container stops the session (`FAULT`): host stacks
+    are saved (`hang/hang_stacks.sh stacks` -> `fault.*`), the log is saved, cores move from the prefix tier to
+    `cores/`, the container is stopped and production is restored by the exit trap (`restore_production`; only when
+    production was up at the start, `RESTORE=always` forces it, `NO_RESTORE=1` skips).
+  - A flag that cannot be applied or verified (400, 409 after retries, mismatching `GET`) stops the session too
+    (`ARM-ERROR`).
+  - A process-wide fallback in the log (`hop fusion: disabled for the process`, `... disabled for this process`) is a
+    `FAULT` as well: every later arm, controls included, would run the fallback.
+  - Exit codes: 0 done, 2 refused / boot failed, 3 `FAULT` (also: engine unreachable), 4 `ARM-ERROR`, 5 `CRASH`
+    (harness exception, traceback in `CRASH`), 130 interrupted.
+  - The exit trap restores production in all of them and ignores a second Ctrl-C while it does; `RESTORE-FAILED` +
+    a stderr line when production is not running afterwards.
+- **Safety**:
+  - Refuses to start while production is up unless `STOP_PRODUCTION=1`, while another harness engine runs, while
+    another process uses the `WW_GPUS` cards (checked again after production is stopped), or while another
+    warm-bracket run holds `WW_GPU_LOCK` (`flock`, default `/tmp/ds4-gpu-job.lock`; the other drivers do not take it).
+  - No `pkill`; runs under `env -u SHELLOPTS`.
+  - The API key is read from `WW_ENV_FILE` at run time and only ever appears in output as `$API_KEY`.
+- **Cold identity gate with the needle** (r79):
+  - `results/agents/r79-20261208/arm.sh` kind `abxn` = the r77 cold `abx` arm (prime, C6 404k x2, C1 x2, 25k x2)
+    plus `needle_hash.py` on the same boot (fresh prefix tier, so the needle prompts are computed cold).
+  - Its `check.py` fails an arm whose `<label>-nhash.jsonl` differs from the r68c needle hashes (besides prime / A1 /
+    25k).
+  - Use it for every cold bracket that touches the prompt path or a boot-time setting.
+  - That `arm.sh` is a historical copy: it hard-codes its own output directory in the legacy-prefix `BENCH_OUT`
+    variable and its env check greps for the legacy prefix only, so on a `WW_*` image `<label>.env` comes out empty.
+  - On current images use `warm_bracket.py` with the `needle` phase and a cold prime
+    (`plan --phases c6,c1,25k,needle ...`, `run --prime cold`, as in the 2026-12-09
+    [validation](../reports/ww-env-validation-20261209.md)), or copy `arm.sh` through `tools/env_rename.py` first.
+- **Cold nsys gate** (`gate_cmds.sh`, written by the report, never run automatically):
+  - Tracing needs a profiled boot per arm, so the winners (and `GATE:` arms) get the r75 gate flow: `GC`,
+    `G<arm>`..., `GCC` through copies of `r75-20261207/{session,arm,watchdog}.sh`, `check.py`, `nsys-light.yml` in
+    `agents/<session>-gate/`, then `analyze_gate.sh` / `cmp_gate.sh`.
+  - Arms that unset a flag (`FLAG=`) are left out with a note: `arm.sh` exports `FLAG=` and `override.yml` reads
+    `${FLAG:-default}`, so the cold boot would get the production value (the same holds for `BOOT_ENV`); give such
+    arms an explicit off value.
 
 ### Warm prime (`PRIME=warm`, default) vs `PRIME=cold`
 
 The engine's prefix tier (`WW_PREFIX_DIR=/prefix`, bind-mounted from `WW_HOST_PREFIX_DIR`; `WW_PREFIX_RAM_MIB`
 6 GiB, `WW_PREFIX_DISK_MIB` 64 GiB) stores content-addressed KV snapshots (`<sha256>.kv`) at prefill boundaries
-and restores them for an identical token prefix, across boots. The other drivers empty `prefix-scratch/` before
-every boot on purpose (independent arms). `PRIME=warm` instead mounts a persistent tier,
-`$PREFIX_ROOT/<image id>` (`~/.cache/ds4-warm-bracket/...`; `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose), so
-the second and later sessions on the same image restore the six 404k prime prompts, the six coding prompts and the
-25k edits instead of recomputing them (~7 min of cold prefill per boot); the first session on an image primes cold
-and fills it. The live-swap subdirectory (`live/`), stale core pipes and cores are cleared before boot. Prime wall
-time, `prefix_reused_tokens` and `restored` are recorded either way. Caveats:
+and restores them for an identical token prefix, across boots.
+
+- The other drivers empty `prefix-scratch/` before every boot on purpose (independent arms).
+- `PRIME=warm` instead mounts a persistent tier, `$PREFIX_ROOT/<image id>` (`~/.cache/ds4-warm-bracket/...`;
+  `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose), so the second and later sessions on the same image restore the
+  six 404k prime prompts, the six coding prompts and the 25k edits instead of recomputing them (~7 min of cold
+  prefill per boot).
+- The first session on an image primes cold and fills it.
+- The live-swap subdirectory (`live/`), stale core pipes and cores are cleared before boot.
+- Prime wall time, `prefix_reused_tokens` and `restored` are recorded either way.
+
+Caveats:
+
 - The snapshot key covers the prefill flags, chunk size, tokenizer, config and checkpoint files, but **not the
   engine binary**: a stored snapshot from another image is restored as-is. Hence the per-image default, keyed by the
   image **ID** (`docker image inspect --format {{.Id}}`, first 16 hex digits), not the tag: a rebuilt image under the
-  same tag gets a new, empty tier. **Hard rule:** `PREFIX_SCOPE=shared` or `PREFIX_DIR=` only when the prefill path
-  (prompt kernels, chunking, TP2 prefill staging, prefill flags) is identical between the images that share the tier;
-  otherwise `PRIME=cold` (fresh, emptied tier) so the prefill under test computes the prompts.
+  same tag gets a new, empty tier.
+- **Hard rule:** `PREFIX_SCOPE=shared` or `PREFIX_DIR=` only when the prefill path (prompt kernels, chunking, TP2
+  prefill staging, prefill flags) is identical between the images that share the tier; otherwise `PRIME=cold`
+  (fresh, emptied tier) so the prefill under test computes the prompts.
 - The disk tier evicts oldest-written files above 64 GiB per tier (checked at boot and on store), but nothing caps
   the sum over tiers (one full session writes ~25 GB per image). The script keeps the `PREFIX_KEEP` (3) most
   recently used `<16-hex>` tiers under `PREFIX_ROOT` and deletes the older ones (logged in `runner.log`).
@@ -167,17 +214,29 @@ time, `prefix_reused_tokens` and `restored` are recorded either way. Caveats:
 
 ### What carries across arms
 
-The arms share one process, so anything stateful carries over: the expert cache (fills per arm and phase are
-reported, compare them before reading a C6 delta), the prefix RAM tier and page cache (the same for every arm after
-the prime), CUDA allocator state, and process-wide fallbacks (a fault, see above). Drafter and prompt-lookup state
-(`WW_ADAPTIVE_LOOKUP`, learned drafter) is per request and does not carry. Interleaved controls are the guard for
-the rest: compare an arm with its two neighbouring controls, never with a control from the other end of the session.
+The arms share one process, so anything stateful carries over:
+
+- the expert cache (fills per arm and phase are reported, compare them before reading a C6 delta);
+- the prefix RAM tier and page cache (the same for every arm after the prime);
+- CUDA allocator state;
+- process-wide fallbacks (a fault, see above).
+
+Drafter and prompt-lookup state (`WW_ADAPTIVE_LOOKUP`, learned drafter) is per request and does not carry.
+Interleaved controls are the guard for the rest: compare an arm with its two neighbouring controls, never with a
+control from the other end of the session.
 
 ### When warm mode is valid
 
-Valid for **dispatch-only** flags: settings read per step or per launch that select kernels, launch shapes, stream
-use for already-allocated resources, drafter or verification widths, host bookkeeping. Requires a **cold boot**
-(`arm.sh`-style sessions, one boot per arm, fresh prefix tier):
+Valid for **dispatch-only** flags: settings read per step or per launch that select
+
+- kernels;
+- launch shapes;
+- stream use for already-allocated resources;
+- drafter or verification widths;
+- host bookkeeping.
+
+Requires a **cold boot** (`arm.sh`-style sessions, one boot per arm, fresh prefix tier):
+
 - boot-time allocation: arena / pool / cache sizes (`WW_DECODE_ARENA_MIB`, `WW_MOE_CACHE_GIB`,
   `WW_TRANSIENT_POOL_MIB`, headroom), expert placement, page policies, anything sized before `serving`;
 - prefill-path changes (prompt kernels, chunking, TP2 prefill staging): they also change what the prefix tier
@@ -187,44 +246,62 @@ use for already-allocated resources, drafter or verification widths, host bookke
 - the warm-up path itself (`WW_WARMUP*`), poison / debug-sync / NVTX / nsys profiling (needs a profiled boot);
 - final promotion evidence and the vLLM comparison: confirm a warm winner with a cold `abx` bracket (or the cold
   gate) on a fresh boot, as production starts cold.
+
 The endpoint itself refuses non-switchable flags (400), so warm mode cannot silently apply a boot-time setting.
 Interleaved controls also absorb state drift across the session (fragmentation, live sessions, page cache); a
-control spread above the usual ±5 % C6 noise means the session is not usable for close calls.
+control spread above the usual ±8 % C6 noise means the session is not usable for close calls.
 
 ### Measured (r77, 2026-12-07)
 
-Validation against a cold `abx` arm of the same image (`reports/r77-warm-kernels-20261207.md` §3): warm controls agree
-with each other to 0.00 ms (C1) / 0.06 ms (C6 `forward_ms`), with the cold arm on C1 (+0.03 ms) and 25k, and the known
-lever `WW_FAST_ATTN_V2=0` reproduces r75's cold delta (C6 +2.78 / C1 +0.81 ms against +3.15 / +0.84). The warm C6 level is
-~0.5 ms (1.3 %) below the cold arm's like-for-like value (the cold C6 phase contains the cold prefill of the coding
-prompts: 10.4k against ~7.2k fills), so compare warm arms only with their neighbouring warm controls. Times: a warm arm
-94–99 s with `pre,c6,c1,25k` (46 s with `c6,c1`), a cold arm 9.8 min; the first session on an image primes cold (479 s),
-later ones restore the tier (40–64 s; the six 404k prompts in ~10 s). The first control of a session shows ~5 % more C6
-fills, and sweeping many tile shapes grows persistent scratch (VRAM floor −55 MiB per new `WW_STABLE_DOT_WS_R/_TB` pair,
-not released by `reset`). The verdict uses `forward_ms`: a lever whose gain is in `draft_ms` (`WW_HEAD_TOKEN_TILES=8`,
-the drafter head) shows as "mixed"; read the per-arm draft / finish columns in `arms.jsonl` as well.
+Validation against a cold `abx` arm of the same image (`reports/r77-warm-kernels-20261207.md` §3):
+
+- Warm controls agree with each other to 0.00 ms (C1) / 0.06 ms (C6 `forward_ms`), and with the cold arm on C1
+  (+0.03 ms) and 25k.
+- The known lever `WW_FAST_ATTN_V2=0` reproduces r75's cold delta (C6 +2.78 / C1 +0.81 ms against +3.15 / +0.84).
+- The warm C6 level is ~0.5 ms (1.3 %) below the cold arm's like-for-like value (the cold C6 phase contains the cold
+  prefill of the coding prompts: 10.4k against ~7.2k fills), so compare warm arms only with their neighbouring warm
+  controls.
+- Times: a warm arm 94–99 s with `pre,c6,c1,25k` (46 s with `c6,c1`), a cold arm 9.8 min; the first session on an
+  image primes cold (479 s), later ones restore the tier (40–64 s; the six 404k prompts in ~10 s).
+- The first control of a session shows ~5 % more C6 fills, and sweeping many tile shapes grows persistent scratch
+  (VRAM floor −55 MiB per new `WW_STABLE_DOT_WS_R/_TB` pair, not released by `reset`).
+- The verdict uses `forward_ms`: a lever whose gain is in `draft_ms` (`WW_HEAD_TOKEN_TILES=8`, the drafter head)
+  shows as "mixed"; read the per-arm draft / finish columns in `arms.jsonl` as well.
 
 ### Expected session time
 
-One boot (~1.5 min) + one prime (cold: ~8–9 min = 404k prime 3.5 + coding warm-up 4 + 25k 1; warm tier: a few
-seconds per 404k prompt to restore, ~1–2 min estimated, not yet measured on hardware) + per arm the measured phases
-(C6 3 waves ~35 s, C1 3 waves ~10 s, 25k 2 waves ~45 s, flip/drain/snapshots ~15 s: ~2 min by the r73/r75
-timings; budget up to ~7 min per arm with longer `PHASES` or slow drains). `C/X1/X2/C/X3/X4/C` = 7 arms: ~25 min
-with a cold prime, ~17 min warm, against ~70 min for the same bracket with cold boots. `--dry-run` prints the
-estimate for a given plan.
+A session is one boot + one prime + per arm the measured phases:
+
+| Part | Time |
+|---|---|
+| One boot | ~1.5 min |
+| One prime, cold | ~8–9 min = 404k prime 3.5 + coding warm-up 4 + 25k 1 |
+| One prime, warm tier | a few seconds per 404k prompt to restore; measured 40–64 s, see above |
+| Per arm, the measured phases | C6 3 waves ~35 s, C1 3 waves ~10 s, 25k 2 waves ~45 s, flip/drain/snapshots ~15 s: ~2 min by the r73/r75 timings; budget up to ~7 min per arm with longer `PHASES` or slow drains |
+
+`C/X1/X2/C/X3/X4/C` = 7 arms: ~25 min with a cold prime, ~17 min warm, against ~70 min for the same bracket with
+cold boots. `--dry-run` prints the estimate for a given plan.
 
 ### Testing the harness without a GPU
 
 `--mock` runs the whole arm loop against `mock_engine.py` (the endpoint spec plus `/mock/run`, which returns the
-JSONL records the real tools print and writes step-timing lines with the engine's 256-step carry-over). Mock flags:
-`WW_MOCK_SPEED` (step-time multiplier), `WW_MOCK_BREAK_HASH=1`, `WW_MOCK_FAULT=1`; `MOCK_ARGS="--conflict-once
---step-timing-metrics --reset-step-timing"` exercise 409 handling and the `/metrics` step-timing source. Unit tests:
-`python3 -m unittest tests.test_warm_bracket`.
+JSONL records the real tools print and writes step-timing lines with the engine's 256-step carry-over).
+
+- Mock flags: `WW_MOCK_SPEED` (step-time multiplier), `WW_MOCK_BREAK_HASH=1`, `WW_MOCK_FAULT=1`.
+- `MOCK_ARGS="--conflict-once --step-timing-metrics --reset-step-timing"` exercise 409 handling and the `/metrics`
+  step-timing source.
+- Unit tests: `python3 -m unittest tests.test_warm_bracket`.
 
 ## Comparing with vLLM
 
-Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine), wait until it
-serves, warm it with one request, then run the same workloads against it:
+- Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.
+- Warm it with one request.
+- Then run the same workloads against it.
+
+Only `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` support `SERVER=external` (not
+`mixed.sh`, `repro196.sh` or `warm_bracket.sh`). The 2026-12-08 comparison in [BENCHMARKS.md](../../BENCHMARKS.md) ran
+[`final.sh`](../results/agents/final-vllm-20261209/final.sh), which adds `tools/long_decode.py --external` (C6/C1 404k)
+and `tools/six_streams.py --baseline` (the prime) to the drivers below:
 
 ```bash
 SERVER=external CLIENTS="1 4 6" VARY=7 ./decode.sh vllm-decode
@@ -254,8 +331,11 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 ## Kernel microbenchmarks
 
 `kernels/gemv_bench.cu`: cold-weight expert/dense GEMV at production shapes (rotating weight copies
-so every launch reads HBM), production kernel vs split and prefetch variants. Build with
-`nvcc -O3 -arch=sm_120 -Inative -o gemv_bench benchmarks/harness/kernels/gemv_bench.cu` from the repo root and run `./gemv_bench <cuda-device>` on an idle GPU.
+so every launch reads HBM), production kernel vs split and prefetch variants.
+
+- Build with `nvcc -O3 -arch=sm_120 -Inative -o gemv_bench benchmarks/harness/kernels/gemv_bench.cu` from the repo root.
+- Run `./gemv_bench <cuda-device>` on an idle GPU.
+
 Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 
 ## Hang and fault capture (`hang/`)
@@ -265,12 +345,13 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 | `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to the production image + main checkout (`IMG=` / `WT=` override); run 2026-12-07 (r74): all clean, mode 3 promoted |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-ds4-flash-rs:ww-env-latest}` + the main checkout (`IMG=` / `WT=` override; it was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by the image gate); run 2026-12-07 (r74): all clean, mode 3 promoted |
 
-The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
-(`set sysroot`); with gdb's default `target:` sysroot it needs `CAP_SYS_ADMIN` to `setns`, gets EIO for the executable and
-every library, and prints only `??` frames (r3-kernels GX3, 2026-12-06). Release builds keep `.symtab` and line tables
-(`debug = 1`), so nothing else is needed. Run `cuda-gdb` with `env -u SHELLOPTS` (it is a bash wrapper).
+- The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
+  (`set sysroot`). With gdb's default `target:` sysroot it needs `CAP_SYS_ADMIN` to `setns`, gets EIO for the
+  executable and every library, and prints only `??` frames (r3-kernels GX3, 2026-12-06).
+- Release builds keep `.symtab` and line tables (`debug = 1`), so nothing else is needed.
+- Run `cuda-gdb` with `env -u SHELLOPTS` (it is a bash wrapper).
 
 ## Older script names in the ledger
 
@@ -298,6 +379,9 @@ Ledger rows up to round 42 name the scripts as run from `/tmp/c46`. Equivalents 
   after earlier sessions; always also run `mixed.sh` and the essay check.
 - **First request after boot** pays one-time costs; `prompts.sh` warms up first. vLLM's first
   long-context wave compiles kernels: compare its later waves.
-- **Profile timing.** Captures at the start of a decode wave include prefix restores (large H2D
-  copies); `profile.sh` defaults to 15 s into the wave.
-- **Noise.** C6 waves vary ±5 %; compare runs from the same session and repeat close calls.
+- **Profile timing.** Captures at the start of a decode wave include prefix restores (large H2D copies).
+  - `profile.sh`'s `DELAY=218` was calibrated to land ~15 s into the first wave after a ~203 s prime.
+  - The r82 settings prime six 400k essay contexts in ~181 s (untraced, BENCHMARKS.md) and the waves take ~19–22 s,
+    so 218 s now falls near the end of the second wave; the traced (`WW_NVTX=1`) prime was not re-timed.
+  - Recalibrate `DELAY` from a traced prime before relying on the capture window.
+- **Noise.** C6 waves vary ±8 % (the band quoted in the r69–r82 reports); compare runs from the same session and repeat close calls.

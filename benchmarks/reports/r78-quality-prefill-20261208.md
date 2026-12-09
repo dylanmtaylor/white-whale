@@ -156,7 +156,7 @@ boot; run 2 follows it directly.
 
 ## 5. The prime's critical path (job 2)
 
-Full analysis, diagram and tables: [docs/prefill-profile-2026-12-08.md](../../docs/prefill-profile-2026-12-08.md).
+Full analysis, diagram and tables: [docs/notes/prefill-profile-2026-12-08.md](../../docs/notes/prefill-profile-2026-12-08.md).
 
 **Scheduling.** `step_batch` runs one prompt chunk per prefilling session per step, serially on the engine thread:
 strict round robin (chunk order `0, 12288, 0×5, 24576, 12288×5, …`). Every chunk is single-request with no decoder, so

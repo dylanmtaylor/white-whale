@@ -1,11 +1,42 @@
 # Testing
 
-Run the host-side Rust and Python tests from the root of the engine checkout. The Rust build compiles the CUDA sources and needs the CUDA toolkit.
+Run the host-side Rust and Python tests from the root of the engine checkout. The Rust build compiles the CUDA sources and needs the CUDA toolkit (nvcc), but no GPU.
+
+## CPU suite
+
+```sh
+env -u SHELLOPTS bash tools/test_all.sh          # add --quick to skip the debug cargo test
+```
+
+`tools/test_all.sh` runs every host-side check with `CUDA_VISIBLE_DEVICES=` (no GPU, no containers), in this order: `bash -n` on every tracked `*.sh`, `py_compile` on `tools/` and `benchmarks/harness/`, `tools/env_rename.py --check .`, `tools/gen_configuration.py --check`, the Python unittest suite, `cargo test --release --locked` without features, the same with `--features recipe-prefill,flashinfer-prefill`, `benchmarks/harness/warm_bracket.sh` in `--dry-run` and `--mock` mode, and `cargo test --locked` (debug). It prints a summary with the test counts and exits 1 if any step failed. The feature step needs `WW_FLASHINFER_DIR` (FlashInfer `946200de` checkout, on the workstation `/home/theo/.cache/flashinfer-946200de-handoff`) and the model pack's `recipe/` (`WW_RECIPE_DIR`, default `/mnt/models/dsv41-flash-exl3/recipe`); without them the step is reported SKIP. Individual steps:
 
 ```sh
 cargo test --release --locked
+WW_FLASHINFER_DIR=... cargo test --release --locked --features recipe-prefill,flashinfer-prefill
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Counts on 2026-12-09 (`fix/tests`): Rust 421 passed / 92 ignored without features, 435 passed / 101 ignored with both features (debug without features: 421 / 92), plus 14 passed / 1 ignored in `tests/hop_fusion_stage0.rs`; Python 131 tests, 1 skipped. The skipped Python test (`test_draft_blend_replay.CommittedCorpus`) needs the uncommitted draft-blend corpus: set `WW_DRAFT_BLEND_CORPUS` to it (the author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`; default location `benchmarks/results/agents/draft-blend-20261208/corpus.json.xz`) plus the checkpoint tokenizer.
+
+### Build features and the default build
+
+The production image is always built with both native features: `deploy/build-image.sh` (host mode) and `deploy/Dockerfile.source` run `cargo build --release --locked --features recipe-prefill,flashinfer-prefill`. The features stay opt-in (not `default`) because `flashinfer-prefill` needs an external FlashInfer checkout and `recipe-prefill` the model pack's `recipe/` kernels at build time, so a plain `cargo build`/`cargo test` must work without either. Rust code that calls a feature-only native symbol is `#[cfg(feature = ...)]`-gated like the native object; where a call site is shared, `src/moe/recipe_off.rs` supplies same-signature stand-ins that return `cudaErrorNotSupported` (compiled only without `recipe-prefill`). Those paths are unreachable anyway: `WW_RECIPE_PREFILL=1`/`WW_TP2_PREFILL=1` fail at boot without the feature. The full-feature build therefore compiles exactly the production code. Without both features the crate allows `dead_code` (feature-only helpers are unused there); the full-feature build keeps every warning on, and both builds are warning-free.
+
+## Ignored tests
+
+102 `#[ignore]` attributes, all with a reason string; all need hardware or local data except one offline helper. With both features 101 library tests plus 1 integration test are ignored (some are compiled only with a feature).
+
+| Reason | Count | Notes |
+|---|---|---|
+| One inference GPU (`WW_TEST_DEVICE`, a CUDA device, an RTX PRO 6000) | 48 | kernel parity and timing fixtures |
+| Two peer-capable GPUs (`WW_TEST_DEVICE` + `WW_TEST_PEER`, both inference GPUs) | 16 | includes `tests/hop_fusion_stage0.rs` |
+| Checkpoint (`WW_TEST_PACK`/EXL3 pack) and one or two GPUs | 25 | real weights |
+| GPU plus an opt-in engine flag | 12 | `WW_PREFILL_LT=1`, `WW_PREFILL_BLAS=1`, `WW_GPU_SLOT_TABLE=1`, `WW_FREE_ALL_DEVICES=1`, `WW_ASYNC_TRANSIENTS=1`, `WW_PROMPT_LANES=2`, `WW_DRAFTER=code` with prefix tiers; export the flag and run the test by name |
+| Offline helper (`render_requests_for_replay`: `WW_RENDER_IN`, `WW_RENDER_OUT`, `WW_TEST_PACK`) | 1 | not a test |
+
+No ignored test is slow-on-CPU or flaky. `chat::tests::checkpoint_goldens_and_plain_control_spelling` (CPU, needs the pack's tokenizer, prints a skip note without it) and `moe::tests::acquire_host_bench` (host-side benchmark) run in the default suite.
+
+`env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER]` runs the ignored tests (`--include-ignored --test-threads=1`) on `WW_GPUS` (default 1,2) with the engine flags of the command below and the production features. It refuses to start while a process holds one of the inference GPUs; stop the serving profile first and restart it afterwards (commands below).
 
 ## GPU and checkpoint tests
 

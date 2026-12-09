@@ -319,7 +319,11 @@ def stream(args, key, prompt, expected, barrier, idx):
 
 
 def api_keys(proxy):
-    native = os.environ.get("DSV41_API_KEY") or os.environ["LITELLM_MASTER_KEY"]
+    # WW_API_KEY, then DSV41_API_KEY (the native key when LITELLM_MASTER_KEY is the proxy's), then ww_env's order
+    # (API_KEY, LITELLM_MASTER_KEY, the env files).
+    native = ww_env.get("WW_API_KEY") or os.environ.get("DSV41_API_KEY") or ww_env.api_key()
+    if not native:
+        sys.exit("no API key: set WW_API_KEY (or LITELLM_MASTER_KEY / DSV41_API_KEY)")
     return native, (os.environ.get("LITELLM_MASTER_KEY") or native) if proxy else native
 
 

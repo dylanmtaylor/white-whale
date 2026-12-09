@@ -571,7 +571,7 @@ struct Job {
 /// limit, unreadable) answers in the wire's JSON error shape.
 async fn post_body(
     state: Arc<ServerState>,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+    body: RequestBody,
     wire: Wire,
     count: bool,
 ) -> Response {
@@ -579,6 +579,19 @@ async fn post_body(
         Ok(body) => post_request(state, body, wire, count).await,
         Err(rejection) => wire.logged_error(rejection.status(), ErrorPhase::Request, &rejection.body_text()),
     }
+}
+type RequestBody = Result<Bytes, axum::extract::rejection::BytesRejection>;
+async fn messages(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Anthropic, false).await
+}
+async fn count_tokens(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Anthropic, true).await
+}
+async fn chat_completions(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::OpenAi, false).await
+}
+async fn responses(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Responses, false).await
 }
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
@@ -989,9 +1002,6 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("GET", "/health", "-", false),
 ];
 fn router(state: Arc<ServerState>) -> Router {
-    let messages = |count| post(move |State(s), b| post_body(s, b, Wire::Anthropic, count));
-    let chat = || post(|State(s), b| post_body(s, b, Wire::OpenAi, false));
-    let responses = || post(|State(s), b| post_body(s, b, Wire::Responses, false));
     let private = Router::new().route("/metrics", get(metrics));
     let private = admin_routes(private, crate::runtime_flags::global().enabled())
         .route("/v1/models", get(models))
@@ -1000,14 +1010,14 @@ fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/models/{id}", get(model))
         .route("/models/{id}", get(model))
         .route("/anthropic/v1/models/{id}", get(model))
-        .route("/v1/messages", messages(false))
-        .route("/anthropic/v1/messages", messages(false))
-        .route("/v1/messages/count_tokens", messages(true))
-        .route("/anthropic/v1/messages/count_tokens", messages(true))
-        .route("/v1/chat/completions", chat())
-        .route("/chat/completions", chat())
-        .route("/v1/responses", responses())
-        .route("/responses", responses())
+        .route("/v1/messages", post(messages))
+        .route("/anthropic/v1/messages", post(messages))
+        .route("/v1/messages/count_tokens", post(count_tokens))
+        .route("/anthropic/v1/messages/count_tokens", post(count_tokens))
+        .route("/v1/chat/completions", post(chat_completions))
+        .route("/chat/completions", post(chat_completions))
+        .route("/v1/responses", post(responses))
+        .route("/responses", post(responses))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     private
         .route("/health", get(|| async { StatusCode::OK }))

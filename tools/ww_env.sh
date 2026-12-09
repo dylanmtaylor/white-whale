@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # White Whale environment flags for the bash drivers: `WW_*` names, legacy `DS4_*` as an alias.
 # The one place in the shell tooling that knows about the alias (src/env.rs, native/env_flag.cuh and
-# tools/ww_env.py are the other three; docs/rename-white-whale-2026-12-09.md, "Stage 1b"). Source it.
+# tools/ww_env.py are the other three; docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b"). Source it.
 #
 #   ww_env_import      every exported DS4_X: export it as WW_X when WW_X is unset, then un-export DS4_X
 #                      (children see only WW_*; the calling script keeps its own variable). Logs `env: DS4_X is deprecated, use WW_X` once per

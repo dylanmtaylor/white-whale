@@ -6,7 +6,7 @@ TODO item 1, lever F2 from [E0 on r68c §C](e0-r68c-c1-20261205.md). The plan wa
 
 ## 1. Arena v2 is refused under NOWAIT
 
-The v2 allow-list (`src/decode_arena_v2.rs` `ALLOW_LIST`, [design note](../../docs/decode-arena-v2-2026-12-05.md) "Eligibility") lists `DS4_RESIDENT_NOWAIT` as `Audited::Off`. The image's revision `9163b2b` contains the same entry, plus the unit test that asserts the refusal.
+The v2 allow-list (`src/decode_arena_v2.rs` `ALLOW_LIST`, [design note](../../docs/notes/decode-arena-v2-2026-12-05.md) "Eligibility") lists `DS4_RESIDENT_NOWAIT` as `Audited::Off`. The image's revision `9163b2b` contains the same entry, plus the unit test that asserts the refusal.
 
 One boot-only check (X0, 23:42–23:43 PST) used production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=1 DS4_RESIDENT_NOWAIT=1`, a fresh prefix tier and core dumps on. It logged:
 

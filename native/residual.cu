@@ -96,7 +96,7 @@ __device__ __forceinline__ float ldh(const __nv_bfloat16 *p) { return __bfloat16
 __device__ __forceinline__ void sth(float *p, float v) { *p = v; }
 __device__ __forceinline__ void sth(__nv_bfloat16 *p, float v) { *p = __float2bfloat16_rn(v); }
 
-// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/notes/expand-prepare-v2-2026-12-07.md):
 // the norm weights of the final loop are loaded into registers up front, so
 // the 20 load -> store iterations of the output loop no longer wait one full
 // load latency each (a store to `out`/`remote` may alias the next `norm`
@@ -225,7 +225,7 @@ prepare_v2(const H *__restrict__ h, float *__restrict__ mix, const float *__rest
 // The next branch's mix update needs the hyper-connection projection of the
 // new streams (a GEMM between the two kernels), so it runs in mix_update.
 //
-// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/notes/expand-prepare-v2-2026-12-07.md):
 // every global input of the row (x, the four old streams, the norm weights)
 // is loaded into registers before the first store. In v1 each iteration's
 // stores to `h` may alias the next iteration's `x` load (no restrict), so
@@ -673,7 +673,7 @@ extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
 // legacy stream; ds_hc_side_join makes the legacy stream wait for `done`.
 // The caller (src/residual.rs) joins before any later op that reads mix or
 // writes h and keeps the side's buffers alive until then. Same kernels, same
-// inputs: the results are bit-identical. docs/c1-levers-2026-12-06.md.
+// inputs: the results are bit-identical. docs/notes/c1-levers-2026-12-06.md.
 // One issuing thread (the decode engine thread) per device; never while a
 // decode graph is being captured (that thread's capture stream is set).
 namespace {

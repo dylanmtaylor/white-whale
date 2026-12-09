@@ -1,6 +1,6 @@
 # F2 measured: `DS4_RESIDENT_NOWAIT=1` with decode arena v2 (2026-12-05/06)
 
-TODO item 1, lever F2. This follows the [blocked F2 attempt](f2-resident-nowait-20261205.md) and the [NOWAIT arena audit](../../docs/nowait-arena-audit-2026-12-05.md). Branch `experiment/nowait-arena` (`ee1ab1a`) is `main` (`6b7324b`) plus three changes: an allow-list entry that lets arena v2 run under `DS4_RESIDENT_NOWAIT=1`, the boot log line `decode MoE path: …`, and the `/metrics` `decode_moe` counters.
+TODO item 1, lever F2. This follows the [blocked F2 attempt](f2-resident-nowait-20261205.md) and the [NOWAIT arena audit](../../docs/notes/nowait-arena-audit-2026-12-05.md). Branch `experiment/nowait-arena` (`ee1ab1a`) is `main` (`6b7324b`) plus three changes: an allow-list entry that lets arena v2 run under `DS4_RESIDENT_NOWAIT=1`, the boot log line `decode MoE path: …`, and the `/metrics` `decode_moe` counters.
 
 The image is `ds4-flash-rs:nowait-arena-20261205` (`sha256:7f8f13ee…`, revision `ee1ab1a`), built with `--features recipe-prefill,flashinfer-prefill`. Every arm ran production.env (`DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128 DS4_FREE_BATCH=1 DS4_LAZY_CAPACITY=1 DS4_WARMUP_DECODE=1`) plus `DS4_MOE_STATS=0`. No arm set `DS4_EXPERT_STATS` or `DS4_GPU_DISPATCH_VERIFY`. All arms ran at 600 W, with a fresh prefix tier and GPU core dumps on. The harness was `/tmp/ds4-nowait/benchmarks/harness`, whose override.yml forwards the flags. Each arm's flags were checked with `docker exec … env` (`<arm>.env`).
 

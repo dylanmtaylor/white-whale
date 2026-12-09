@@ -1,4 +1,4 @@
-//! R4-9 hop fusion (`WW_HOP_FUSION`, docs/r4-9-hop-fusion-2026-12-06.md):
+//! R4-9 hop fusion (`WW_HOP_FUSION`, docs/notes/r4-9-hop-fusion-2026-12-06.md):
 //! cross-device decode hops as P2P stores into persistent landing buffers on
 //! the consuming GPU, published with a 64-bit monotonic sequence number and
 //! consumed by a one-CTA poller kernel (`native/hop.cu`).
