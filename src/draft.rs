@@ -26,6 +26,10 @@ pub struct DraftState {
     /// `WW_TREE_LOWCONF=1`: the tree of a solo round the gate emptied, or why
     /// there is none (taken by the step that plans the verification).
     pub(crate) tree: Option<crate::model::spec_tree::Draft>,
+    /// `WW_SPEC_SAMPLING`: the sampled chain of the round being verified
+    /// and the drafter's rows it was drawn from (set by `propose_many`,
+    /// taken by the verification; cleared at every proposal).
+    pub(crate) spec_sampling: Option<crate::model::spec_sampling::Draft>,
 }
 impl DraftState {
     pub fn new() -> Self {
@@ -35,6 +39,7 @@ impl DraftState {
             runner_up: None,
             spec_probe: None,
             tree: None,
+            spec_sampling: None,
         }
     }
     pub fn ready(&self, pos: usize) -> bool {
@@ -50,6 +55,7 @@ impl DraftState {
             runner_up: None,
             spec_probe: None,
             tree: None,
+            spec_sampling: None,
         })
     }
     pub(crate) fn rotation_snapshot(&self, rt: &mut Runtime, pos: usize) -> Result<Vec<u8>> {
@@ -58,7 +64,7 @@ impl DraftState {
     }
     pub(crate) fn restore_rotation(rt: &mut Runtime, pos: usize, bytes: &[u8]) -> Result<Self> {
         let (attention, trace) = DraftAttention::decode_rotation(rt, pos, bytes)?;
-        Ok(Self { attention, trace, runner_up: None, spec_probe: None, tree: None })
+        Ok(Self { attention, trace, runner_up: None, spec_probe: None, tree: None, spec_sampling: None })
     }
     pub(crate) fn release_device(self) {
         self.attention.release_device();
@@ -86,6 +92,7 @@ impl DraftState {
         seed: u32,
         width: usize,
         concurrent_sessions: usize,
+        sampling: Option<crate::model::spec_sampling::Request>,
     ) -> Result<Vec<u32>> {
         propose_many(
             rt,
@@ -96,6 +103,7 @@ impl DraftState {
                 seed,
                 width,
                 tree_ready: false,
+                sampling,
             }],
             concurrent_sessions,
             None,
@@ -115,6 +123,9 @@ pub(crate) struct DraftInput<'a> {
     /// `WW_TREE_LOWCONF`: the session's attention state can verify a tree
     /// this step (`AttentionState::tree_ready`).
     pub tree_ready: bool,
+    /// `WW_SPEC_SAMPLING`: draw this request's chain from the drafter's
+    /// distribution (`sample_chains`); `None` = the greedy chain.
+    pub sampling: Option<crate::model::spec_sampling::Request>,
 }
 
 // Sharing the feed-forward and head weights saves a traversal per additional
@@ -126,6 +137,74 @@ pub(crate) fn propose_many(
     concurrent_sessions: usize,
     adaptive_cost: Option<confidence::CostCurve>,
 ) -> Result<Vec<Vec<u32>>> {
+    // A sampled chain lives only from its proposal to its verification.
+    for r in requests.iter_mut() {
+        r.state.spec_sampling = None;
+    }
+    let (mut proposals, logits) = propose_greedy(rt, requests, concurrent_sessions, adaptive_cost)?;
+    sample_chains(rt, requests, &logits, &mut proposals)?;
+    Ok(proposals)
+}
+
+/// `WW_SPEC_SAMPLING`: replace each sampling request's greedy chain by a
+/// chain of the same length drawn from the drafter's distribution
+/// (`Runtime::markov_sample`), and keep the drafter's rows for the
+/// verification. The length is the one the confidence gate, the budgets and
+/// the levers chose on the greedy chain, so it does not depend on the drawn
+/// tokens: each drawn position is distributed exactly as q (the rule's
+/// requirement). Requests without sampling, and empty proposals (including
+/// the tree rounds' emptied ones), are untouched.
+fn sample_chains(
+    rt: &mut Runtime,
+    requests: &mut [DraftInput<'_>],
+    logits: &Dev,
+    proposals: &mut [Vec<u32>],
+) -> Result<()> {
+    // One batched draw for every sampled session of the step (one launch
+    // triple per position, one read-back), not one per session.
+    let mut offset = 0;
+    let mut members = Vec::new();
+    let mut batch = Vec::new();
+    for (index, (r, proposal)) in requests.iter().zip(proposals.iter()).enumerate() {
+        let first_row = offset;
+        offset += r.width;
+        let Some(request) = r.sampling else { continue };
+        if proposal.is_empty() {
+            continue;
+        }
+        ensure!(proposal.len() <= r.width, "DSpark proposal longer than its width");
+        members.push(index);
+        batch.push(crate::runtime::MarkovSample {
+            first_row,
+            seed: r.seed,
+            rows: proposal.len(),
+            temperature: request.temperature,
+            rng: request.rng,
+        });
+    }
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let drawn = rt.markov_sample_batch(logits, &batch)?;
+    for ((index, (tokens, q)), b) in members.into_iter().zip(drawn).zip(&batch) {
+        proposals[index] = tokens.clone();
+        requests[index].state.spec_sampling = Some(crate::model::spec_sampling::Draft {
+            q,
+            q_temperature: b.temperature,
+            tokens,
+        });
+    }
+    Ok(())
+}
+
+/// The greedy proposals (gate, budgets, tree and probes as before) and the
+/// drafter's logits they were selected from (`sample_chains` draws from them).
+fn propose_greedy(
+    rt: &mut Runtime,
+    requests: &mut [DraftInput<'_>],
+    concurrent_sessions: usize,
+    adaptive_cost: Option<confidence::CostCurve>,
+) -> Result<(Vec<Vec<u32>>, Dev)> {
     ensure!(!requests.is_empty(), "empty draft batch");
     ensure!(
         concurrent_sessions >= requests.len(),
@@ -163,9 +242,9 @@ pub(crate) fn propose_many(
             tree_lowconf(rt, r, &logits, proposal, tree_plan);
         }
         if requests.len() == 1 {
-            return Ok(proposals);
+            return Ok((proposals, logits));
         }
-        return allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost);
+        return Ok((allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost)?, logits));
     }
     if let [r] = requests {
         let ids = if probe {
@@ -178,7 +257,7 @@ pub(crate) fn propose_many(
         let mut proposal = finish_proposal(rt, r, gate.as_ref(), &h, &mix, &ids)?;
         spec_probe(rt, r, &logits, &proposal, concurrent_sessions);
         tree_lowconf(rt, r, &logits, &mut proposal, tree_plan);
-        return Ok(vec![proposal]);
+        return Ok((vec![proposal], logits));
     }
     let mut proposals = Vec::with_capacity(requests.len());
     let mut offset = 0;
@@ -203,7 +282,8 @@ pub(crate) fn propose_many(
         proposals.push(result);
         offset += r.width;
     }
-    allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost)
+    let proposals = allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost)?;
+    Ok((proposals, logits))
 }
 
 /// `WW_SPEC_PROBE=1`: on a solo round the confidence gate emptied, keep the
@@ -824,7 +904,7 @@ mod tests {
                 let mut inputs: Vec<DraftInput<'_>> = states
                     .iter_mut()
                     .zip(widths.iter().zip(&seeds))
-                    .map(|(state, (&width, &seed))| DraftInput { state, home: None, pos: 0, seed, width, tree_ready: false })
+                    .map(|(state, (&width, &seed))| DraftInput { state, home: None, pos: 0, seed, width, tree_ready: false, sampling: None })
                     .collect();
                 let batched =
                     select_batched(&mut rt, &mut inputs, gate.as_ref(), &logits, &h, &mix, rows)?;
@@ -896,7 +976,7 @@ mod tests {
                     let mut inputs: Vec<DraftInput<'_>> = states
                         .iter_mut()
                         .zip(widths.iter().zip(&seeds))
-                        .map(|(state, (&width, &seed))| DraftInput { state, home: None, pos: committed, seed, width, tree_ready: false })
+                        .map(|(state, (&width, &seed))| DraftInput { state, home: None, pos: committed, seed, width, tree_ready: false, sampling: None })
                         .collect();
                     let mut noise = Vec::new();
                     for r in inputs.iter() {

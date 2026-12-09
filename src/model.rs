@@ -34,6 +34,8 @@ pub(crate) mod spec_probe;
 pub(crate) mod spec_tree;
 #[path = "gate_levers.rs"]
 pub(crate) mod gate_levers;
+#[path = "spec_sampling.rs"]
+pub(crate) mod spec_sampling;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -496,6 +498,8 @@ struct DraftStats {
     tree: spec_tree::Counts,
     /// `WW_GATE_MIN_CHAIN` / `WW_DRAFT_SKIP`: skip state and counts.
     levers: gate_levers::SessionLevers,
+    /// `WW_SPEC_SAMPLING`: this request's sampled rounds.
+    spec_sampling: spec_sampling::Counts,
 }
 
 #[derive(Default)]
@@ -557,6 +561,10 @@ impl Drop for DraftStats {
                 }
                 if name == "learned" {
                     line.push_str(&self.levers.counts.suffix());
+                    // Only once a sampled round was verified.
+                    if !self.spec_sampling.is_empty() {
+                        line.push_str(&self.spec_sampling.suffix());
+                    }
                 }
                 eprintln!("{line}");
             }
@@ -914,6 +922,11 @@ impl Model {
         }
         // `WW_GATE_MIN_CHAIN` / `WW_DRAFT_SKIP*`: a bad value fails the boot.
         gate_levers::validate_env()?;
+        // `WW_SPEC_SAMPLING[_DRAFT_TEMP]`: likewise; the line only when on.
+        spec_sampling::validate_env()?;
+        if let Some(line) = spec_sampling::boot_line() {
+            eprintln!("{line}");
+        }
         if let Some(line) = gate_levers::boot_line() {
             eprintln!("{line}");
         }
@@ -1092,6 +1105,7 @@ impl Model {
         step_timing::reset();
         spec_probe::reset();
         spec_tree::reset();
+        spec_sampling::reset();
         gate_levers::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
@@ -1315,6 +1329,21 @@ impl Model {
         limit: usize,
         temperature: f32,
     ) -> Result<Session> {
+        self.start_request_seeded(ids, limit, temperature, None)
+    }
+
+    /// `start_request` with the request's `seed`: a sampled session's random
+    /// stream (every target draw, and with `WW_SPEC_SAMPLING` every draft
+    /// draw) comes from `StdRng::seed_from_u64(seed)`, so a repeated request
+    /// with the same seed and the same logits samples the same tokens.
+    /// Without a seed the stream is seeded from entropy, as before.
+    pub(crate) fn start_request_seeded(
+        &mut self,
+        ids: Vec<u32>,
+        limit: usize,
+        temperature: f32,
+        seed: Option<u64>,
+    ) -> Result<Session> {
         ensure!(
             self.gpu_fault.is_none(),
             "CUDA runtime is unavailable after a prior cache snapshot/restore failure: {}",
@@ -1412,7 +1441,7 @@ impl Model {
             pos,
             limit,
             temperature,
-            rng: (temperature > 0.).then(StdRng::from_entropy),
+            rng: (temperature > 0.).then(|| seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64)),
             suspended: None,
             cache,
             draft,
@@ -1816,9 +1845,12 @@ impl Model {
         } else {
             decoding.iter().map(|(_, s, _)| s.pos).sum::<usize>() / decoding.len() / 8192
         };
+        // `WW_SPEC_SAMPLING`: read once per step (flags change between steps).
+        let (spec_on, spec_draft_temp) = (spec_sampling::enabled(), spec_sampling::draft_temp());
         for (slot, (_, s, plan)) in decoding.iter_mut().enumerate() {
             if plan.source == ProposalSource::Learned {
                 slots.push(slot);
+                let sampling = spec_sampling::request(spec_on, spec_draft_temp, s.temperature, || s.next_seed());
                 inputs.push(DraftInput {
                     home: s.home,
                     tree_ready: s.cache.tree_ready(),
@@ -1826,6 +1858,7 @@ impl Model {
                     pos: s.pos,
                     seed: s.ids[s.pos],
                     width: plan.learned_width,
+                    sampling,
                 });
             }
         }
@@ -2323,7 +2356,7 @@ impl Model {
                 out.push(match self.rt.layer(39) {
                     Ok(()) => r
                         .state
-                        .propose(&mut self.rt, r.pos, r.seed, r.width, concurrent_sessions),
+                        .propose(&mut self.rt, r.pos, r.seed, r.width, concurrent_sessions, r.sampling),
                     Err(e) => Err(anyhow::anyhow!("{e:#}")),
                 });
             }
@@ -2352,7 +2385,7 @@ impl Model {
                 .iter_mut()
                 .map(|r| {
                     r.state
-                        .propose(&mut self.rt, r.pos, r.seed, r.width, concurrent_sessions)
+                        .propose(&mut self.rt, r.pos, r.seed, r.width, concurrent_sessions, r.sampling)
                 })
                 .collect(),
             false,
@@ -2475,7 +2508,10 @@ impl Model {
             .zip(targets.iter())
             .map(|(one, target)| {
                 let (halves, _, rows) = target.as_ref().ok()?.logits.as_ref()?.split_rows()?;
+                // `WW_SPEC_SAMPLING` rounds verify on the full rows.
+                let sampled = one.session.draft.as_ref().is_some_and(|d| d.spec_sampling.is_some());
                 (rows == one.plan.rows
+                    && !sampled
                     && split_argmax::path(mode, one.session.temperature) == split_argmax::Path::Split)
                     .then(|| (std::rc::Rc::as_ptr(halves) as usize, rows))
             })
@@ -2541,21 +2577,37 @@ impl Model {
             return self.finish_tree(session, plan, tree, target);
         }
         let pos = session.pos;
-        let scores = session.scores(&mut self.rt, &target, plan.rows)?;
-        let proposed = &session.ids[pos + 1..];
+        // `WW_SPEC_SAMPLING`: the round's sampled chain (taken every round,
+        // so none outlives the round it was drawn for).
+        let sampled = session.draft.as_mut().and_then(|d| d.spec_sampling.take());
+        let sampled = sampled.filter(|_| plan.source == ProposalSource::Learned);
         let probe = spec_probe::enabled();
         let candidates = if probe {
             session.draft.as_mut().and_then(|d| d.spec_probe.take())
         } else {
             None
         };
-        let (accepted, next, probe_step) = verify_and_probe(
-            proposed,
-            |row| scores.sample(row),
-            plan.source == ProposalSource::Learned,
-            candidates.as_ref(),
-            probe,
-        )?;
+        let proposed = session.ids[pos + 1..].to_vec();
+        let (accepted, next, probe_step) = match sampled {
+            Some(draft) => {
+                let (accepted, next, counts) = self.verify_sampled(session, &target, plan, &proposed, draft)?;
+                session.stats.spec_sampling.merge(&counts);
+                spec_sampling::record(&counts);
+                let step = probe.then(|| spec_probe::classify(true, proposed.len(), accepted, next, candidates.as_ref()));
+                (accepted, next, step)
+            }
+            None => {
+                let scores = session.scores(&mut self.rt, &target, plan.rows)?;
+                verify_and_probe(
+                    &proposed,
+                    |row| scores.sample(row),
+                    plan.source == ProposalSource::Learned,
+                    candidates.as_ref(),
+                    probe,
+                )?
+            }
+        };
+        let proposed = &proposed[..];
         session.probe_step = probe_step;
         if plan.source == ProposalSource::Learned {
             if let Some(runner) = session.draft.as_mut().and_then(|d| d.runner_up.take()) {
@@ -2630,6 +2682,45 @@ impl Model {
         Ok(session.emit(tokens, next))
     }
 
+    /// `WW_SPEC_SAMPLING`: verify a learned round whose chain was drawn from
+    /// the drafter (`spec_sampling`): the exact rule on the device
+    /// (`Runtime::spec_verify`) when the stored rows match the proposal and
+    /// the logits are rows, else the plain rule (the target's own draws),
+    /// which is exact for any draft. One seed draw per round either way.
+    fn verify_sampled(
+        &mut self,
+        session: &mut Session,
+        target: &Target,
+        plan: &DecodePlan,
+        proposed: &[u32],
+        draft: spec_sampling::Draft,
+    ) -> Result<(usize, u32, spec_sampling::Counts)> {
+        let logits = target.logits.as_ref().context("missing target scores")?;
+        let selected = matches!(logits, crate::runtime::Logits::Selected(_));
+        let mode = spec_sampling::mode(&draft.tokens, proposed, selected, draft.q.device() == self.rt.device);
+        let (accepted, next, residual) = match mode {
+            spec_sampling::Mode::Exact => {
+                let seed = session.next_seed();
+                let rows = self.rt.spec_verify(
+                    logits,
+                    plan.rows,
+                    &draft.q,
+                    proposed,
+                    session.temperature,
+                    draft.q_temperature,
+                    seed,
+                )?;
+                spec_sampling::scan(proposed, &rows)?
+            }
+            spec_sampling::Mode::Plain => {
+                let scores = session.scores(&mut self.rt, target, plan.rows)?;
+                let (accepted, next) = verify_proposals(proposed, |row| scores.sample(row))?;
+                (accepted, next, false)
+            }
+        };
+        Ok((accepted, next, spec_sampling::Counts::round(mode, proposed.len(), accepted, residual)))
+    }
+
     /// `finish_decode` for a `WW_TREE_LOWCONF` round: the acceptance walk
     /// (`spec_tree::walk`: the target's root token, then the branch it
     /// names, checked as a chain), the commit (`finish_verify_tree`: the
@@ -2646,6 +2737,9 @@ impl Model {
     ) -> Result<Step> {
         let pos = session.pos;
         ensure!(session.ids.len() == pos + plan.rows, "tree rows missing from the history");
+        if let Some(draft) = session.draft.as_mut() {
+            draft.spec_sampling = None;
+        }
         let scores = session.scores(&mut self.rt, &target, plan.rows)?;
         let walk = spec_tree::walk(tree, |row| scores.sample(row))?;
         if spec_probe::enabled() {
