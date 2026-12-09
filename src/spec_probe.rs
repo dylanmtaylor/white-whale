@@ -49,7 +49,10 @@ pub(crate) struct Candidates {
 
 impl Candidates {
     /// From the first position's biased logits (`-inf` = excluded). `None`
-    /// when no entry is finite.
+    /// when no entry is finite. Non-finite entries (e.g. a NaN logit, which
+    /// the device Markov selection maps to block id -1, `markov_parts`) are
+    /// skipped here, so the probe ranks only the finite candidates; such a
+    /// step reads as a miss for a committed token whose entry was skipped.
     pub(crate) fn from_row(row: Vec<f32>, score: f32, cost_ns: u64) -> Option<Self> {
         let mut best: Vec<(u32, f32)> = Vec::with_capacity(TOP + 1);
         for (id, &v) in row.iter().enumerate() {

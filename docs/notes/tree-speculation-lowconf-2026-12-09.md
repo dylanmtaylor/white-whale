@@ -118,7 +118,7 @@ is ~1.0 ms, sibling rows share fewer experts than chain rows, so the upper value
 | 0.15 | 0.3 | +10 / +5 % | +7 / −2 % | +28 / +17 % | +22 / +5 % | +21 / −2 % |
 | 0.15 | 0.5 | +10 / +5 % | +7 / −2 % | +43 / +31 % | +38 / +19 % | +47 / +19 % |
 | 0.25 | 0.5 | +19 / +14 % | +19 / +9 % | +48 / +35 % | +48 / +27 % | +55 / +26 % |
-| 0.4 | 0.5 | +33 / +27 % | +42 / +30 % | +55 / +42 % | +65 / +41 % | +69 / +37 % |
+| 0.4 | 0.5 | +33 / +27 % | +42 / +30 % | +55 / +42 % | +65 / +41 % | +68 / +37 % |
 | 0.5 | 0.5 | +43 / +36 % | +59 / +46 % | +59 / +46 % | +77 / +52 % | +78 / +45 % |
 
 Reading it:
@@ -229,9 +229,11 @@ draft attempted), and its decode wall time (draft through commit, `step_batch`) 
 over the 129,280 × 256 BF16 Markov head, the same work as one `markov` position, tens of µs), a synchronous
 517 KB device-to-host copy and a host scan of 129,280 floats with `exp` (together ~0.1–0.3 ms expected). Drafted and
 other steps pay nothing; multi-session steps are untouched. The confidence curve of solo rounds is kept for the
-first score (`WW_CONFIDENCE_TRACE`'s read-back, no extra copy). The probe's own time is counted in `probe_ms` and is
-inside `gated_time_ms`; the tools subtract it from the gated time and the gated step time. Decode tok/s of a probe
-session is therefore not a production number.
+first score (`WW_CONFIDENCE_TRACE`'s read-back, no extra copy). The probe's own time (kernel, copy and host scan) is
+counted in `probe_ms` and is inside `gated_time_ms`; the tools subtract it from the gated time and the gated step time. Decode tok/s of a probe
+session is therefore not a production number. Non-finite entries of the row (a NaN logit, which the device
+`markov_parts` selection maps to block id −1) are skipped by the host scan: such a step ranks only the finite
+candidates.
 
 **Counters.** `/metrics` `spec_probe` (cumulative, warm-up dropped): `steps_gated`, `steps_drafted`, `steps_other`,
 `drafted_proposed`, `drafted_accepted`, `gated_top1_hit`, `gated_top2_hit` (the runner-up exactly),
@@ -246,7 +248,7 @@ line follows.
 env; the warm bracket's single control arm then runs with the probe on:
 
 ```bash
-BOOT_ENV="WW_SPEC_PROBE=1" PHASES=app,c1 WW_IMAGE=ds4-flash-rs:<image with perf/spec-probe> STOP_PRODUCTION=1 \
+BOOT_ENV="WW_SPEC_PROBE=1" PHASES=app,c1 WW_IMAGE=white-whale:<sha of a main with the probe> STOP_PRODUCTION=1 \
   env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C
 # standalone on a probe boot (C1, per task numbers from /metrics deltas):
 python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench' > app-probe.jsonl
@@ -254,8 +256,10 @@ python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale
 
 `bracket.txt` then has a `spec probe C` block: overall and per task, the gated share of solo steps and of decode
 time, p, q, top-4, the gated step ms (probe removed) and the modelled phase gain below; `summary.json` has the raw
-counters under `phases.app.probe` / `probe_rates` / `probe_tasks`. Identity: the prime-app and app hashes must match
-the last production session's app hashes (same image otherwise).
+counters under `phases.app.probe` / `probe_rates` / `probe_tasks`. Identity: the app hashes must match the
+session's own prime-app pass (the fixture has no frozen reference yet; the probe never changes outputs). Before the
+session, check that the image has the probe: `/metrics` must carry a `spec_probe` block (an older image ignores the
+unknown flag silently); `app_build.py --require-probe` fails with "engine has no spec_probe counters" otherwise.
 
 **Formulas** (`tools/app_build.py` `probe_rates`, `tree_gain`):
 

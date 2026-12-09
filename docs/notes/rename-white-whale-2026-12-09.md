@@ -13,8 +13,8 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 |---|---|---|
 | 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); alias tags `white-whale:latest` and `white-whale:ww-env-6c3a5e2` set |
 | 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); production runs `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) |
-| 2 | `white-whale:` image tags as the primary name; compose service/container `white-whale` (harness `white-whale-bench`); model-cli template/container | Implemented on `chore/rename-stage2-3` (engine + `~/llm`), CPU-validated; the production switch runs in the GPU session ([Stage 2](#stage-2-image-name-service-and-container-names-implemented)) |
-| 3 | Crate/binary/library `white-whale` / `libwhitewhale.a`, `x-ww-*` headers, warm-tier root, name checker | Implemented on `chore/rename-stage2-3`, CPU-validated; rebuild, identity run, tooling checks, prefix-tier and checkout moves in the GPU session ([Stage 3](#stage-3-crate-binary-library-implemented)) |
+| 2 | `white-whale:` image tags as the primary name; compose service/container `white-whale` (harness `white-whale-bench`); model-cli template/container | Merged; switched to production 2026-12-09 ([report](../../benchmarks/reports/rename-switch-20261209.md)): container `white-whale` on `white-whale:013676d` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), hashes = r82 ([Stage 2](#stage-2-image-name-service-and-container-names-implemented)) |
+| 3 | Crate/binary/library `white-whale` / `libwhitewhale.a`, `x-ww-*` headers, warm-tier root, name checker | Merged; switched to production 2026-12-09 ([report](../../benchmarks/reports/rename-switch-20261209.md)): rebuilt, identity = r82, `x-ww-*` + `x-ds4-*` headers seen, prefix tier moved to `~/.cache/white-whale/prefix` (503 snapshots kept, `WW_HOST_PREFIX_DIR` in `~/llm/models/.env`). Checkout directory rename (5b) pending ([Stage 3](#stage-3-crate-binary-library-implemented)) |
 
 ## Never renamed (all stages)
 
@@ -550,6 +550,11 @@ Implemented on `chore/rename-stage2-3` together with stage 2 (same GPU session, 
 The GPU session (with the prefix-tier migration and the optional checkout rename) is [one session below](#gpu-session-stages-2-and-3-one-production-down-window).
 
 ## GPU session, stages 2 and 3 (one production-down window)
+
+**Run 2026-12-09 03:16-04:05 PST ([report](../../benchmarks/reports/rename-switch-20261209.md)): steps 1-5a, 5c and a
+fast step-6 subset passed; switched to production. Step 5b (checkout directory rename) is pending: deferred while agent
+worktrees under /tmp hang off this checkout.** Non-interactive `codex exec` / `pi -p` need `< /dev/null` when stdin is
+an open pipe (both waited 600 s otherwise).
 
 Order matters: nothing moves a production tag or touches production's container until the new image has passed the
 identity check, and production is down exactly once (step 5). Run each block in one `env -u SHELLOPTS bash` session.

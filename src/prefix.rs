@@ -38,7 +38,11 @@ fn mib_env(name: &str, default: usize) -> Result<usize> {
 fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
-fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
+/// `grid`: `WW_PREFIX_GRID` in effect. A grid boot never restores a snapshot
+/// a legacy boot stored: a legacy idle tool prefill stores at arbitrary
+/// 64-token points, so a legacy snapshot at a chunk multiple may come from a
+/// row split cold prefill never runs (docs/notes/prefix-grid-2026-12-09.md).
+fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     #[derive(Deserialize)]
     struct Index {
         weight_map: HashMap<String, String>,
@@ -78,6 +82,9 @@ fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
     }
     if crate::moe::tp2_prefill_enabled()? {
         h.update(b"Diffbot S8B TP2 expert prefill v1");
+    }
+    if grid {
+        h.update(b"chunk-grid restore points and idle stores v1");
     }
     h.update((chunk as u64).to_le_bytes());
     h.update(Sha256::digest(fs::read(root.join("tokenizer.json"))?));
@@ -156,6 +163,173 @@ pub(crate) mod tier_stats {
     }
 }
 
+/// `WW_PREFIX_GRID=1` (boot-only, default off): restore candidates at the
+/// chunk multiples below a prompt's last full chunk, not only at its own
+/// `checkpoints()`, and idle tool prefill stores only on that grid plus the
+/// last 64-token block (docs/notes/prefix-grid-2026-12-09.md). Inert where
+/// the identity argument does not hold (`inert_reason`); a grid boot keys
+/// its snapshots in its own namespace and names its disk files `g1-*.kv`.
+pub(crate) mod grid {
+    use anyhow::{bail, Result};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+    /// Disk file-name prefix of a grid boot's snapshots (`PrefixCache::file`).
+    pub(crate) const FILE_PREFIX: &str = "g1-";
+
+    pub(crate) fn parse(value: Option<&str>) -> Result<bool> {
+        match value {
+            None | Some("0") => Ok(false),
+            Some("1") => Ok(true),
+            Some(other) => bail!("WW_PREFIX_GRID must be 0 or 1, got {other:?}"),
+        }
+    }
+    /// The requested value; a bad value fails the boot (`PrefixCache::new`).
+    pub(crate) fn requested() -> Result<bool> {
+        parse(crate::env::var("WW_PREFIX_GRID").ok().as_deref())
+    }
+
+    /// The effective settings the identity argument depends on.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Settings {
+        pub chunk: usize,
+        pub max_ctx: usize,
+        /// `WW_PIPELINE_PREFILL=1`.
+        pub pipeline: bool,
+        /// `WW_PREFILL_BOUNDED_REPLAY=1` (effective only for chunks > 128).
+        pub bounded_replay: bool,
+        /// `WW_PREFILL_DECODER_PRUNE=1`.
+        pub decoder_prune: bool,
+        /// `WW_PROMPT_LANES`.
+        pub lanes: usize,
+        /// TP2 expert prefill on (`moe::tp2_prefill_enabled`).
+        pub tp2_prefill: bool,
+        /// `WW_FULL_TAIL_ROWS`.
+        pub full_tail_rows: usize,
+    }
+    impl Settings {
+        pub(crate) fn current(chunk: usize, max_ctx: usize) -> Self {
+            Self {
+                chunk,
+                max_ctx,
+                pipeline: crate::model::batch::pipeline_prefill(),
+                bounded_replay: crate::model::bounded_replay().unwrap_or(false),
+                decoder_prune: crate::env::var("WW_PREFILL_DECODER_PRUNE").as_deref() == Ok("1"),
+                lanes: crate::model::prompt_lanes::configured().map_or(1, |c| c.lanes),
+                tp2_prefill: crate::moe::tp2_prefill_enabled().unwrap_or(true),
+                full_tail_rows: crate::moe::full_tail_rows(),
+            }
+        }
+    }
+
+    /// Why a requested grid is inert under `s`, or `None` when it is in effect.
+    pub(crate) fn inert_reason(s: &Settings) -> Option<&'static str> {
+        if s.pipeline {
+            return Some("WW_PIPELINE_PREFILL=1 runs two-chunk steps, so cold prefill does not end at every chunk multiple");
+        }
+        if s.chunk <= 128 {
+            return Some("chunk <= 128 disables bounded replay and leaves no decoder tail per chunk (identity not argued)");
+        }
+        if !s.bounded_replay && s.decoder_prune {
+            return Some("WW_PREFILL_DECODER_PRUNE=1 without WW_PREFILL_BOUNDED_REPLAY=1 defers decoder windows across chunk ends (identity not argued)");
+        }
+        if s.lanes == 2 {
+            return Some("WW_PROMPT_LANES=2 pairs prompt chunks across sessions (identity not argued)");
+        }
+        if s.tp2_prefill && s.full_tail_rows < s.max_ctx {
+            return Some("WW_FULL_TAIL_ROWS < max context: the expert path depends on the rows left, so a snapshot's producer may have run a chunk on a different path than cold prefill");
+        }
+        None
+    }
+
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    /// Set once by `PrefixCache::new` (the boot decision).
+    pub(crate) fn set_active(on: bool) {
+        ACTIVE.store(on, Relaxed);
+    }
+
+    /// Where an admission restore landed.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Kind {
+        /// A chunk multiple that is not one of the prompt's `checkpoints()`.
+        Grid,
+        /// A power of two times the chunk (not also the last full chunk).
+        Pow2,
+        /// The prompt's last full chunk (`last_compute`).
+        LastCompute,
+        /// The prompt's last 64-token block (`last_prefix`).
+        LastPrefix,
+    }
+    impl Kind {
+        pub(crate) fn label(self) -> &'static str {
+            match self {
+                Kind::Grid => "grid",
+                Kind::Pow2 => "pow2",
+                Kind::LastCompute => "last_compute",
+                Kind::LastPrefix => "last_prefix",
+            }
+        }
+    }
+
+    // Foreground: grid, pow2, last_compute, last_prefix, rows saved; then
+    // the same five for idle tool replays.
+    static COUNTS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+
+    /// One admission restore of `kind`; `rows_saved` = the position minus
+    /// the furthest legacy checkpoint present below it (grid restores only).
+    pub(crate) fn record(kind: Kind, rows_saved: usize, idle: bool) {
+        let base = if idle { 5 } else { 0 };
+        let slot = match kind {
+            Kind::Grid => 0,
+            Kind::Pow2 => 1,
+            Kind::LastCompute => 2,
+            Kind::LastPrefix => 3,
+        };
+        COUNTS[base + slot].fetch_add(1, Relaxed);
+        COUNTS[base + 4].fetch_add(rows_saved as u64, Relaxed);
+    }
+
+    #[derive(Clone, Debug, Default, serde::Serialize)]
+    pub(crate) struct Stats {
+        /// `false` when requested but inert (`inert_reason`).
+        pub active: bool,
+        /// Foreground admission restores at a grid-only chunk multiple, a
+        /// power of two times the chunk, the last full chunk and the last
+        /// 64-token block.
+        pub restores_grid: u64,
+        pub restores_pow2: u64,
+        pub restores_last_compute: u64,
+        pub restores_last_prefix: u64,
+        /// Prompt rows the foreground grid restores skipped beyond the best
+        /// legacy checkpoint present at the same admission.
+        pub rows_saved: u64,
+        /// The same five for idle tool replays (`idle_tool_step`).
+        pub idle_restores_grid: u64,
+        pub idle_restores_pow2: u64,
+        pub idle_restores_last_compute: u64,
+        pub idle_restores_last_prefix: u64,
+        pub idle_rows_saved: u64,
+    }
+
+    /// `/metrics` `prefix_grid`: present whenever `WW_PREFIX_GRID` is set.
+    pub(crate) fn stats() -> Option<Stats> {
+        crate::env::var_os("WW_PREFIX_GRID")?;
+        let c = |i: usize| COUNTS[i].load(Relaxed);
+        Some(Stats {
+            active: ACTIVE.load(Relaxed),
+            restores_grid: c(0),
+            restores_pow2: c(1),
+            restores_last_compute: c(2),
+            restores_last_prefix: c(3),
+            rows_saved: c(4),
+            idle_restores_grid: c(5),
+            idle_restores_pow2: c(6),
+            idle_restores_last_compute: c(7),
+            idle_restores_last_prefix: c(8),
+            idle_rows_saved: c(9),
+        })
+    }
+}
+
 /// Which checkpoint of a finished prompt a pending pin holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PinKind {
@@ -189,6 +363,8 @@ pub struct PrefixCache {
     /// image is being assembled off the engine thread, in store order. They
     /// are published (`land`) before any lookup or later store.
     inflight: VecDeque<Inflight>,
+    /// Disk file-name prefix: `grid::FILE_PREFIX` on a grid boot, else empty.
+    file_prefix: &'static str,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -211,6 +387,17 @@ impl Drop for PrefixCache {
 }
 impl PrefixCache {
     pub fn new(root: &Path, prefill_chunk: usize, capacity: usize) -> Result<Self> {
+        // `WW_PREFIX_GRID`: a bad value fails the boot; a requested grid
+        // that is inert says why.
+        let grid = grid::requested()? && {
+            let reason = grid::inert_reason(&grid::Settings::current(prefill_chunk, capacity));
+            eprintln!("prefix grid: {}", match reason {
+                None => "on (restore at chunk multiples; idle tool prefill on the grid)".to_string(),
+                Some(why) => format!("requested but inert: {why}"),
+            });
+            reason.is_none()
+        };
+        grid::set_active(grid);
         let ram_limit = mib_env("WW_PREFIX_RAM_MIB", 2048)?;
         let disk_limit = mib_env("WW_PREFIX_DISK_MIB", 65536)?;
         let mut dir = crate::env::var_os("WW_PREFIX_DIR")
@@ -253,7 +440,8 @@ impl PrefixCache {
             draft_identity: dh.finalize().into(),
             // Keep cache content isolated by the physical prefill configuration,
             // while keying/restoring snapshots at independent 64-token blocks.
-            identity: namespace(root, prefill_chunk)?,
+            identity: namespace_with(root, prefill_chunk, grid)?,
+            file_prefix: if grid { grid::FILE_PREFIX } else { "" },
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -274,6 +462,10 @@ impl PrefixCache {
         }
         Ok(out)
     }
+    /// `WW_PREFIX_GRID=1` in effect for this boot (`grid::inert_reason`).
+    pub(crate) fn grid(&self) -> bool {
+        !self.file_prefix.is_empty()
+    }
     pub fn enabled(&self) -> bool {
         self.ram_limit > 0 || self.dir.is_some()
     }
@@ -285,19 +477,35 @@ impl PrefixCache {
         let Some(dir) = &self.dir else {
             return format!("prefix tier: disk off, ram {ram} MiB");
         };
-        let (mut files, mut bytes) = (0usize, 0u64);
+        // [this boot's file class, the other class]: grid (`g1-*.kv`) and
+        // legacy (`<hex>.kv`) boots share the directory, LRU and limit.
+        let (mut files, mut bytes) = ([0usize; 2], [0u64; 2]);
         if let Ok(entries) = fs::read_dir(dir) {
             for e in entries.flatten() {
-                if e.file_name().to_str().is_some_and(|n| n.ends_with(".kv")) {
-                    files += 1;
-                    bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+                let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
+                if !name.ends_with(".kv") {
+                    continue;
                 }
+                let class = usize::from(name.starts_with(grid::FILE_PREFIX) != !self.file_prefix.is_empty());
+                files[class] += 1;
+                bytes[class] += e.metadata().map(|m| m.len()).unwrap_or(0);
             }
         }
+        let other = if files[1] == 0 {
+            String::new()
+        } else {
+            format!(
+                "; {} {} snapshots, {} MiB, share the LRU",
+                files[1],
+                if self.file_prefix.is_empty() { "grid" } else { "legacy" },
+                bytes[1] >> 20
+            )
+        };
         format!(
-            "prefix tier: {} ({files} snapshots, {} MiB of {} MiB disk), ram {ram} MiB",
+            "prefix tier: {} ({} snapshots, {} MiB of {} MiB disk{other}), ram {ram} MiB",
             dir.display(),
-            bytes >> 20,
+            files[0],
+            bytes[0] >> 20,
             self.disk_limit >> 20
         )
     }
@@ -456,7 +664,7 @@ impl PrefixCache {
     fn file(&self, key: &Key) -> Option<PathBuf> {
         self.dir
             .as_ref()
-            .map(|p| p.join(format!("{}.kv", hex(key))))
+            .map(|p| p.join(format!("{}{}.kv", self.file_prefix, hex(key))))
     }
     fn remember(&mut self, key: Key, data: Bytes) {
         if data.len() > self.ram_limit {
@@ -597,7 +805,12 @@ impl PrefixCache {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(k) = name.to_str().and_then(|n| n.strip_suffix(".kv")) else {
+            // Both namespaces' files share one LRU and one byte limit.
+            let Some(k) = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".kv"))
+                .map(|n| n.strip_prefix(grid::FILE_PREFIX).unwrap_or(n))
+            else {
                 continue;
             };
             if k.len() != 64
@@ -930,6 +1143,7 @@ impl PrefixCache {
             pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
+            file_prefix: "",
         }
     }
 
@@ -988,14 +1202,117 @@ mod tests {
         ] {
             fs::write(d.path().join(name), data)?;
         }
-        let original = namespace(d.path(), 64)?.finalize();
+        let original = namespace_with(d.path(), 64, false)?.finalize();
         fs::write(d.path().join("tokenizer.json"), "{ }")?;
-        assert_ne!(original, namespace(d.path(), 64)?.finalize());
+        assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
         fs::write(d.path().join("tokenizer.json"), "{}")?;
-        assert_ne!(original, namespace(d.path(), 32)?.finalize());
+        assert_ne!(original, namespace_with(d.path(), 32, false)?.finalize());
         fs::write(d.path().join("shard"), "changed")?;
-        assert_ne!(original, namespace(d.path(), 64)?.finalize());
+        assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
         Ok(())
+    }
+
+    /// `WW_PREFIX_GRID`: a grid boot keys snapshots apart from a legacy boot
+    /// (same pack, same chunk), and the key stays a pure function of both.
+    #[test]
+    fn prefix_grid_has_its_own_namespace() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        for (name, data) in [
+            ("tokenizer.json", "{}"),
+            ("config.json", "{}"),
+            ("model.safetensors.index.json", r#"{"weight_map":{"x":"shard"}}"#),
+            ("shard", "1"),
+        ] {
+            fs::write(d.path().join(name), data)?;
+        }
+        let legacy = namespace_with(d.path(), 12288, false)?.finalize();
+        let grid = namespace_with(d.path(), 12288, true)?.finalize();
+        assert_ne!(legacy, grid);
+        assert_eq!(legacy, namespace_with(d.path(), 12288, false)?.finalize());
+        assert_eq!(grid, namespace_with(d.path(), 12288, true)?.finalize());
+        assert_ne!(grid, namespace_with(d.path(), 8192, true)?.finalize());
+        Ok(())
+    }
+
+    /// `WW_PREFIX_GRID` is inert wherever the identity argument does not
+    /// hold, judged on the effective settings.
+    #[test]
+    fn prefix_grid_inert_on_the_effective_settings() {
+        let production = grid::Settings {
+            chunk: 12288,
+            max_ctx: 524_288,
+            pipeline: false,
+            bounded_replay: true,
+            decoder_prune: true,
+            lanes: 1,
+            tp2_prefill: true,
+            full_tail_rows: 524_288,
+        };
+        assert_eq!(grid::inert_reason(&production), None);
+        let inert = |s: grid::Settings| grid::inert_reason(&s).is_some();
+        assert!(inert(grid::Settings { pipeline: true, ..production }));
+        // recipe-prefill.yml: --chunk-size 128, decoder prune on by default.
+        assert!(inert(grid::Settings { chunk: 128, ..production }));
+        assert!(inert(grid::Settings { bounded_replay: false, ..production }));
+        assert!(!inert(grid::Settings { bounded_replay: false, decoder_prune: false, ..production }));
+        assert!(inert(grid::Settings { lanes: 2, ..production }));
+        // Base compose: WW_FULL_TAIL_ROWS=24576 (chunk 8192).
+        assert!(inert(grid::Settings { chunk: 8192, full_tail_rows: 24_576, ..production }));
+        assert!(!inert(grid::Settings { full_tail_rows: 24_576, tp2_prefill: false, ..production }));
+        assert!(!inert(grid::Settings { full_tail_rows: 1 << 20, ..production }));
+    }
+
+    /// Grid snapshots are `g1-<hex>.kv` beside legacy `<hex>.kv`: the boot
+    /// line counts each class apart, and the disk LRU trims both.
+    #[test]
+    fn prefix_grid_files_share_the_disk_tier_and_count_apart() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let hexname = "ab".repeat(32);
+        fs::write(d.path().join(format!("{hexname}.kv")), vec![0u8; 3 * MIB])?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(d.path().join(format!("{}{hexname}.kv", grid::FILE_PREFIX)), vec![0u8; 2 * MIB])?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(d.path().join(format!("{}{}.kv", grid::FILE_PREFIX, "cd".repeat(32))), vec![0u8; MIB])?;
+        let make = |prefix: &'static str| PrefixCache {
+            identity: Sha256::new(),
+            draft_identity: [0; 32],
+            chunk: 64,
+            capacity: 1 << 20,
+            ram_limit: MIB,
+            disk_limit: 16 * MIB,
+            dir: Some(d.path().to_path_buf()),
+            ram: VecDeque::new(),
+            ram_bytes: 0,
+            pins: Vec::new(),
+            pinned_bytes: 0,
+            persists: Vec::new(),
+            inflight: VecDeque::new(),
+            file_prefix: prefix,
+        };
+        let line = make(grid::FILE_PREFIX).boot_line();
+        assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
+        let line = make("").boot_line();
+        assert!(line.contains("(1 snapshots, 3 MiB of 16 MiB disk; 2 grid snapshots, 3 MiB, share the LRU)"), "{line}");
+        assert!(make(grid::FILE_PREFIX).file(&[0xab; 32]).unwrap().ends_with(format!("g1-{hexname}.kv")));
+        assert!(make("").file(&[0xab; 32]).unwrap().ends_with(format!("{hexname}.kv")));
+        // A 1 MiB limit evicts oldest first across both classes.
+        PrefixCache::trim_disk_in(d.path(), MIB, 0)?;
+        let left: Vec<String> = fs::read_dir(d.path())?
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].starts_with("g1-cd"));
+        Ok(())
+    }
+
+    #[test]
+    fn prefix_grid_parses_zero_one_only() {
+        assert!(!grid::parse(None).unwrap());
+        assert!(!grid::parse(Some("0")).unwrap());
+        assert!(grid::parse(Some("1")).unwrap());
+        for bad in ["", "true", "2", " 1"] {
+            assert!(grid::parse(Some(bad)).is_err(), "{bad:?}");
+        }
     }
 
     /// `WW_PREFIX_STORE_ASYNC=1` state machine: an in-flight store counts as
@@ -1020,6 +1337,7 @@ mod tests {
             pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
+            file_prefix: "",
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -1108,6 +1426,7 @@ mod tests {
             pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
+            file_prefix: "",
         };
         let mut cache = make();
         let mut capacity = make();
@@ -1190,6 +1509,7 @@ mod tests {
             pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
+            file_prefix: "",
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -1221,6 +1541,7 @@ mod tests {
             pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
+            file_prefix: "",
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;

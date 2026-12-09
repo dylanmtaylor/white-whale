@@ -180,6 +180,8 @@ services:
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
       WW_CUBLAS_WORKSPACE_MIB: "${WW_CUBLAS_WORKSPACE_MIB:-32}"
+      # 2026-12-09: production image white-whale:013676d (= white-whale:latest = ds4-flash-rs:ww-env-latest): rename stages
+      # 2/3, hashes = r82 (benchmarks/reports/rename-switch-20261209.md); rollback ds4-flash-rs:api-efaf4ca.
       # 2026-12-09: production image ds4-flash-rs:api-efaf4ca (= ww-env-latest): direct-API merge, hashes = r82
       # (benchmarks/reports/direct-api-validation-20261209.md); rollback ds4-flash-rs:ww-env-6c3a5e2.
       # 2026-12-09: ds4-flash-rs:ww-env-6c3a5e2: r82 + WW_* names, hashes = r82

@@ -83,22 +83,30 @@ PHASES = {
     # sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 tokens reused).
     "needle": dict(tool="needle_hash", clients=1),
     # "app": the app-building agent fixture (tools/app_build.py, C1, five multi-turn tasks with thinking and canned tool
-    # results); identity vs the session's prime-app pass, verdict metric app tok/s (docs: harness README, "App phase").
-    "app": dict(tool="app_build", clients=1),
+    # results, v2 defaults: ~40k-token frozen history, 8,192 tokens per request, 0.5 s tool delay); identity vs the
+    # session's prime-app pass, verdict metric app tok/s (docs: harness README, "App phase").
+    "app": dict(tool="app_build", clients=1, args=[]),
+    # "app-short": the pre-v2 quick settings (no history, 1,024 tokens, 2 requests per turn, no tool delay), a
+    # regression guard; identity vs prime-app-short, no verdict metric.
+    "app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
 }
+APP_PHASES = ("app", "app-short")
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
 # that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
 PRIME_STEPS = {
     "prime": dict(tool="six_streams"),
     "prime-coding": dict(tool="long_decode", clients=6, rounds=1),
     "prime-25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
-    "prime-app": dict(tool="app_build", clients=1),
+    "prime-app": dict(tool="app_build", clients=1, args=[]),
+    "prime-app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
 }
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
        "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "needle": 25, "flip": 20,
-       # app: not measured yet; ~20k output tokens at ~150-250 tok/s (budget, revise after the first session)
-       "prime-app": {"cold": 150, "warm": 120}, "app": 120}
+       # app (v2 defaults): not measured yet; ~2.7 min per task (~25k output tokens at ~180 tok/s, one cold 45k
+       # prefill, ~25 tool delays of 0.5 s) x 5 tasks (budget, revise after the first session); app-short: pre-v2
+       "prime-app": {"cold": 870, "warm": 810}, "app": 810,
+       "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120}
 
 
 class PlanError(ValueError):
@@ -439,7 +447,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
                fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
-    if phase == "app":
+    if phase in APP_PHASES:
         out.update(app_phase(records, log, ref, delta))
         out["counters"] = {k: v for k, v in delta.items()
                            if k.startswith(("prefix_reused", "requests_started", "batch_steps", "gate_min_chain.",
@@ -598,9 +606,11 @@ def arm_metrics(arm_rec):
             "k25_tok_s": k25.get("tok_s"),
             "c1_tokens_per_step": c1.get("tokens_per_step"),
             "c6_rows_per_step": c6.get("rows_per_step"),
-            "app_tok_s": app.get("tok_s"),
+            "app_tok_s": None if arm_rec.get("app_hashes_ok") is False else app.get("tok_s"),
+            "app_failed": arm_rec.get("app_hashes_ok") is False,
             "app_accepted_per_step": app.get("accepted_per_step"),
             "app_thinking_share": app.get("thinking_share"),
+            "app_short_tok_s": ph.get("app-short", {}).get("tok_s"),
             "fills": {p: v.get("fills") for p, v in ph.items()},
             "clean_forward": clean}
 
@@ -754,7 +764,7 @@ def tool_cmd(step, base, tools_dir):
     if spec["tool"] == "needle_hash":
         return ["python3", "needle_hash.py", "--base", base]
     if spec["tool"] == "app_build":
-        return ["python3", "app_build.py", "--clients", str(spec["clients"]), "--base", base]
+        return ["python3", "app_build.py", "--clients", str(spec["clients"]), *spec.get("args", []), "--base", base]
     if spec["tool"] == "long_decode":
         return uv + ["long_decode.py", "--histories", str(HIST), "--clients", str(spec["clients"]),
                      "--output", str(OUTPUT), "--rounds", str(spec["rounds"]), "--base", base]
@@ -797,7 +807,7 @@ class Session:
         self.hang = Path(a.hang_file) if a.hang_file else None
         self.log = self.out / "runner.log"
         self.sampler = VramSampler(backend, 0.2 if a.backend == "mock" else 2.0)
-        self.app_ref = None  # {task: sha256} from the prime-app pass
+        self.app_refs: dict[str, Any] = {}  # phase -> {task: sha256} from its prime pass (prime-app, prime-app-short)
 
     def note(self, msg):
         line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
@@ -845,8 +855,7 @@ class Session:
             steps.append("prime-coding")
         if "25k" in self.plan["phases"]:
             steps.append("prime-25k")
-        if "app" in self.plan["phases"]:
-            steps.append("prime-app")
+        steps += [f"prime-{p}" for p in APP_PHASES if p in self.plan["phases"]]
         for s in steps:
             recs, d, _, _, t0, t1 = self.step("prime", s, "", since, xid0)
             r = dict(wall_s=round(t1 - t0, 1), prefix_reused_tokens=d.get("prefix_reused_tokens"),
@@ -859,10 +868,11 @@ class Session:
             elif s == "prime-coding":
                 h = coding_hashes(recs, 6)
                 r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
-            elif s == "prime-app":
+            elif s.startswith("prime-app"):
                 # the app fixture has no frozen reference yet: this pass (boot values) is the session's reference
-                self.app_ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
-                r["hashes_ok"], r["hashes"] = bool(self.app_ref), self.app_ref
+                ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
+                self.app_refs[s[len("prime-"):]] = ref
+                r["hashes_ok"], r["hashes"] = bool(ref), ref
             else:
                 ref = ref25()
                 good = sum(1 for x in recs if "shared_tok_s" in x and x["wave"] in ref and sig25(x) == sig25(ref[x["wave"]]))
@@ -904,7 +914,7 @@ class Session:
                     raise ArmError(f"{arm['name']} {p}: runtime_flags_generation {g} != arm generation {gen}")
             log = self.backend.logs_since(t0)
             rec["phases"][p] = phase_summary(p, recs, d, log, t0, t1, self.sampler.floor(t0, t1),
-                                             ref=self.app_ref if p == "app" else None)
+                                             ref=self.app_refs.get(p) if p in APP_PHASES else None)
             ps = rec["phases"][p]
             self.note(f"  {p}: {ps['seconds']} s, hashes {ps['hashes']['good']}/{ps['hashes']['total']}"
                       + "".join(f", {k}={ps[k]}" for k in ("step_ms", "forward_ms", "tok_s", "tokens_per_step", "fills")
@@ -918,7 +928,11 @@ class Session:
         fatal, recov = fault_scan(log)
         rec["fatal_lines"], rec["recovery_lines"] = len(fatal), len(recov)
         rec["recovery_samples"] = recov[:3]
-        rec["hashes_ok"] = all(v["hashes"]["ok"] for v in rec["phases"].values())
+        # an app hash difference fails the app phase only (its tok/s leaves the verdict); c1/c6/25k/needle verdicts
+        # stay valid. Any other phase's difference invalidates the arm.
+        rec["hashes_ok"] = all(v["hashes"]["ok"] for p, v in rec["phases"].items() if p not in APP_PHASES)
+        app = [v["hashes"]["ok"] for p, v in rec["phases"].items() if p in APP_PHASES]
+        rec["app_hashes_ok"] = all(app) if app else None
         rec["ok"] = rec["hashes_ok"] and not fatal and rec["xid_after"] == xid0
         rec["metrics"] = arm_metrics(rec)
         rec["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -964,6 +978,9 @@ class Session:
                 fh.write(json.dumps(rec) + "\n")
             if not rec["hashes_ok"]:
                 self.note(f"arm {arm['name']}: hashes differ from the reference (arm marked invalid, session continues)")
+            elif rec.get("app_hashes_ok") is False:
+                self.note(f"arm {arm['name']}: app hashes differ from the session's prime-app pass (app phase failed, "
+                          "excluded from the verdict; other phases kept)")
         post_flags(self.engine, "/admin/flags/reset", {}, drain_fn=lambda: drain(self.engine))
         meta["end"] = datetime.now().astimezone().isoformat(timespec="seconds")
         (self.out / "session.json").write_text(json.dumps(meta, indent=1))
@@ -1032,13 +1049,15 @@ def report(out, gate=True, wt=None, image=None):
              f"{'C6 r/st':>9}{'fills c6':>9}{'hashes':>8}{'xid':>5}  verdict"]
     app = any("app" in a.get("phases", {}) for a in arms)
     if app:  # app phase: decode tok/s, accepted drafts per drafted step, thinking share, app hash identity
-        lines[1] = lines[1].replace("  verdict", f"{'app t/s':>9}{'app a/st':>9}{'think%':>8}{'app id':>8}  verdict")
+        lines[1] = lines[1].replace("  verdict", f"{'app t/s':>9}{'app a/st':>9}{'think%':>8}{'app ref':>12}  verdict")
     for a in arms:
         m = a["metrics"]
         vv = v.get(a["name"], {})
         verdict = "control" if a["control"] else vv.get("verdict", "")
         if vv.get("beats_outside_spread") is False:
             verdict += " (within control spread)"
+        if m.get("app_failed"):
+            verdict += " (app phase failed: hash diff vs session ref, excluded)"
         if not a["control"] and vv.get("metrics"):
             verdict += "  [" + " ".join(f"{k}:{x['delta_pct']:+.1f}%" for k, x in vv["metrics"].items() if x) + "]"
         lines.append(f"{a['name']:<10}{fmt(a.get('generation'), 5)}{fmt(m.get('c1_step_ms'), 9)}"
@@ -1048,7 +1067,7 @@ def report(out, gate=True, wt=None, image=None):
                      f"{fmt(a.get('xid_after', 0) - a.get('xid_before', 0), 5)}"
                      + (f"{fmt(m.get('app_tok_s'), 9, 1)}{fmt(m.get('app_accepted_per_step'), 9)}"
                         f"{fmt(None if m.get('app_thinking_share') is None else 100 * m['app_thinking_share'], 8, 1)}"
-                        f"{app_identity(a):>8}" if app else "") + f"  {verdict}")
+                        f"{app_identity(a):>12}" if app else "") + f"  {verdict}")
     for a in arms:
         lines.extend(probe_lines(a))
         lines.extend(tree_lines(a))
@@ -1088,8 +1107,9 @@ def report(out, gate=True, wt=None, image=None):
 
 
 def app_identity(arm):
+    """App hash identity against the session's own prime-app pass (no frozen reference exists yet)."""
     h = (arm.get("phases", {}).get("app") or {}).get("hashes")
-    return "-" if not h else "ok" if h["ok"] else f"{h['good']}/{h['total']}"
+    return "-" if not h else "session ok" if h["ok"] else f"session {h['good']}/{h['total']}"
 
 
 def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
@@ -1161,14 +1181,15 @@ def dry_run(plan, a):
     P("             process holds the GPU lock or the WW_GPUS cards (default 1,2); trap restores production on exit; hang watchdog beside the boot")
     P("\n== prime (once)")
     steps = ["prime"] + (["prime-coding"] if {"c6", "c1"} & set(plan["phases"]) else []) \
-        + (["prime-25k"] if "25k" in plan["phases"] else []) + (["prime-app"] if "app" in plan["phases"] else [])
+        + (["prime-25k"] if "25k" in plan["phases"] else []) + [f"prime-{p}" for p in APP_PHASES if p in plan["phases"]]
     for s in steps:
         P(f"  {s:<13} (cd tools && {shlex.join(tool_cmd(s, base, 'tools'))})")
     P(f"  check: prime hashes == {PRIME_REF}; coding rows == A1; 25k signatures == {REF25.name}")
     if "needle" in plan["phases"]:
         P(f"  needle phase: (content, reasoning) hashes per depth == {NEEDLE_REF}")
-    if "app" in plan["phases"]:
-        P("  app phase: per-task output hashes == the prime-app pass (no frozen reference yet)")
+    for p in APP_PHASES:
+        if p in plan["phases"]:
+            P(f"  {p} phase: per-task output hashes == the prime-{p} pass (no frozen reference yet)")
     P("\n== arms")
     P(f"  each arm: drain -> {curl('POST', base, '/admin/flags/reset', {})}")
     for x in warm:

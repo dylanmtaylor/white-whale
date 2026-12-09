@@ -840,6 +840,9 @@ struct Metrics {
     /// `WW_PROMPT_ORDER` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_order: Option<crate::model::prompt_order::stats::Stats>,
+    /// `WW_PREFIX_GRID` counters; present whenever the variable is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_grid: Option<crate::prefix::grid::Stats>,
     /// `WW_PROMPT_LANES` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_lanes: Option<crate::model::prompt_lanes::stats::Stats>,
@@ -929,6 +932,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.cp_index = crate::attention::cp_index::stats();
     sample.prompt_order = crate::model::prompt_order::stats::stats();
     sample.prompt_lanes = crate::model::prompt_lanes::stats::stats();
+    sample.prefix_grid = crate::prefix::grid::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();

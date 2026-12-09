@@ -191,7 +191,7 @@ class State:
                 if self.flags.get("WW_MOCK_BREAK_HASH") == "1":
                     recs[0]["reasoning_sha"] = "bad6440fb197"
                 return recs
-            if step in ("app", "prime-app"):
+            if step in ("app", "prime-app", "app-short", "prime-app-short"):
                 return self.app(speed)
             spw, fwd, sessions = SHAPE[step]
             fwd *= speed
