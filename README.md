@@ -140,7 +140,7 @@ curl -fsS http://127.0.0.1:8001/health
 | API clients, context limits, KV offload | [Serving guide](docs/serving.md) |
 | Reproduce benchmarks | [Benchmark index](benchmarks/) |
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
-| Build and test | [Testing guide](docs/testing.md) |
+| Build and test | [Testing guide](docs/testing.md) · CPU suite: `env -u SHELLOPTS bash tools/test_all.sh` |
 | Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Benchmark history and fixed faults](docs/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation
