@@ -15,7 +15,7 @@ Status:
 
 | Date | Note | Status | Conclusion | Ledger / report |
 |---|---|---|---|---|
-| 2026-12-09 | [White Whale rename: staged plan](rename-white-whale-2026-12-09.md) | open | Staged White Whale rename: stages 1/1b (branding, `DS4_` → `WW_`) merged and validated; image and crate renames still planned. | [ww-env-validation-20261209](../../benchmarks/reports/ww-env-validation-20261209.md) |
+| 2026-12-09 | [White Whale rename: staged plan](rename-white-whale-2026-12-09.md) | open | Staged White Whale rename: stages 1/1b merged and GPU-validated; stages 2/3 (image, service/container, crate/binary/library, x-ww headers) implemented and CPU-validated, GPU switch and the prefix-tier and checkout moves pending. | [ww-env-validation-20261209](../../benchmarks/reports/ww-env-validation-20261209.md) |
 | 2026-12-09 | [Portability: set up White Whale on another machine by configuration only](portability-2026-12-09.md) | record | Machine setup as configuration (`WW_GPUS`, `WW_MODEL_DIR`, bundled-CUDA image); GPU selection design and validation record, GPU-validated 2026-12-09. | [ww-env-validation-20261209](../../benchmarks/reports/ww-env-validation-20261209.md) |
 | 2026-12-09 | [Attributions audit](../attributions-audit-2026-12-09.md) | record | Third-party code and license audit behind THIRD_PARTY_NOTICES.md. | [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES.md) |
 | 2026-12-08 | [Prompt path: owner-only work, async prefix stores, sliced Engram return](prompt-owner-rebalance-2026-12-08.md) | open | Owner-only work, async prefix stores and sliced Engram return are live since r82; §4.4 (Engram early issue, ~1 s on the prime) is open. | [ledger](../../benchmarks/experiment-ledger.md#open-items-2026-12-09) |

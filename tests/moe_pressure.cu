@@ -1,5 +1,5 @@
 // Model-free host fault injection against the recipe-prefill native archive.
-// Run tests/run_moe_pressure.sh PATH/TO/libds4.a. No device is opened.
+// Run tests/run_moe_pressure.sh PATH/TO/libwhitewhale.a. No device is opened.
 #include "../native/cpuexp.cu" // initialize its publisher without starting the CPU runtime
 #include "../native/moe_types.cuh"
 #include <cassert>

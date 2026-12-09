@@ -7,7 +7,7 @@
 # Build from the repository root (deploy/build-image.sh source does exactly this):
 #   docker build -f deploy/Dockerfile.source \
 #     --build-context recipe=/mnt/models/dsv41-flash-exl3/recipe \
-#     --build-arg REVISION=$(git rev-parse HEAD) -t ds4-flash-rs:ww-env-latest .
+#     --build-arg REVISION=$(git rev-parse HEAD) -t white-whale:latest .
 # Named contexts:
 #   recipe      REQUIRED: the model pack's recipe/ directory (the pinned Diffbot expert GEMM kernel the
 #               recipe-prefill feature compiles; build.rs WW_RECIPE_DIR)
@@ -53,7 +53,7 @@ RUN --mount=type=bind,from=recipe,target=/recipe \
  && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer \
  && if [ -n "$CARGO_BUILD_JOBS" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi \
  && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
- && install -D target/release/ds4-flash-rs /out/bin/ds4-flash-rs \
+ && install -D target/release/white-whale /out/bin/white-whale \
  && mkdir -p /out/lib \
  && cp -L /usr/local/cuda/lib64/libcudart.so.13 /usr/local/cuda/lib64/libcublas.so.13 \
           /usr/local/cuda/lib64/libcublasLt.so.13 /out/lib/
@@ -65,12 +65,15 @@ LABEL org.opencontainers.image.title="White Whale" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT AND LicenseRef-NVIDIA-CUDA-EULA" \
       io.whitewhale.env-prefix="WW_" \
+      io.whitewhale.image="white-whale" \
       io.whitewhale.cuda="bundled-13.5"
 # The binary's RUNPATH is /usr/local/cuda/lib64: the bundled libraries live there (a host toolkit mounted
 # over it, as compose.yml does by default, takes precedence).
 COPY --from=builder /out/lib/ /usr/local/cuda/lib64/
-COPY --from=builder /out/bin/ds4-flash-rs /usr/local/bin/ds4-flash-rs
-COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/ds4-flash-rs/
+COPY --from=builder /out/bin/white-whale /usr/local/bin/white-whale
+# Deprecated pre-rename binary name (symlink), removed after one release cycle (docs/notes/rename-white-whale-2026-12-09.md).
+RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
 ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
-ENTRYPOINT ["/usr/local/bin/ds4-flash-rs"]
+ENTRYPOINT ["/usr/local/bin/white-whale"]

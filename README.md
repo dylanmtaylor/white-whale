@@ -1,6 +1,6 @@
 # White Whale
 
-White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)), and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. The binary, crate and image tags are still `ds4-flash-rs` pending a rename round.
+White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)), and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. The crate, binary and image are `white-whale` ([names](#names-you-will-see)).
 
 Requires two NVIDIA RTX PRO 6000 Blackwell GPUs (enforced) and about 256 GB of host RAM; see [Requirements](#requirements). White Whale was built and tuned on one system, the [benchmark workstation](#benchmark-workstation) (two RTX PRO 6000 Blackwell on a Threadripper PRO 9965WX with 256 GB RAM and NVMe), and every published number comes from it: you can try it on other systems that meet the hard requirements, but may not reach the same performance, and other platforms are untested.
 
@@ -37,8 +37,8 @@ The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlie
 
 ## Run
 
-- Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`. `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout ([below](#build-the-image)); no image is published to a registry.
-- This workstation's production image is **`ds4-flash-rs:api-efaf4ca`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`; rollback `ds4-flash-rs:ww-env-6c3a5e2`). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names and the direct harness API ([API.md](API.md)), with bit-identical outputs ([env validation](benchmarks/reports/ww-env-validation-20261209.md), [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
+- Compose runs `${WW_TP2_IMAGE:-white-whale:latest}`. `white-whale:latest` is a **local tag** you build from this checkout ([below](#build-the-image)); release builds are also published as `ghcr.io/theogravity/white-whale:<version>` ([below](#pull-a-published-image)).
+- This workstation's production image is **`ds4-flash-rs:api-efaf4ca`** (tagged `white-whale:latest` and `white-whale:api-efaf4ca`; `ds4-flash-rs:ww-env-latest` is the deprecated pre-rename alias kept for one release cycle; rollback `ds4-flash-rs:ww-env-6c3a5e2`). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names and the direct harness API ([API.md](API.md)), with bit-identical outputs ([env validation](benchmarks/reports/ww-env-validation-20261209.md), [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
 - The benchmark tables were measured on `tp2-r82-20261208`.
 
 ### Requirements
@@ -87,9 +87,12 @@ The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlie
 
 | Name | Where | Why |
 |---|---|---|
-| `dsv41-flash-exl3` / `dsv41-flash-rust` | Compose service and container: `dsv41-flash-exl3` from this repo's `compose.yml` and the benchmark harness (`docker logs dsv41-flash-exl3`); `dsv41-flash-rust` when model-cli runs the engine (`docker logs dsv41-flash-rust`) | Historical: `dsv41-flash-exl3` is the vLLM recipe's name; model-cli keeps the engine's old container name so the `white-whale` rename does not recreate it |
+| `white-whale` / `white-whale-bench` | Compose service `white-whale` in every compose file. Container `white-whale` from this repo's `compose.yml` and from model-cli (`docker logs white-whale`); `white-whale-bench` for the benchmark harness's engine (`benchmarks/harness/override.yml`), so it is never mistaken for production. The repo's `compose.yml` and model-cli share compose project `models` and service `white-whale`, so they address the same container (stop one before using the other); the harness runs as its own project `white-whale-bench` (`docker compose -p white-whale-bench ...`) and never touches either | Renamed 2026-12-09 ([rename note, stage 2](docs/notes/rename-white-whale-2026-12-09.md)). Before: `dsv41-flash-exl3` (this repo and the harness, the vLLM recipe's name) and `dsv41-flash-rust` (model-cli). A production container still named `dsv41-flash-rust` is recognised by model-cli and the harness for one release cycle |
 | `DeepSeek V4.1 Flash` | The `model` field clients send (`--served-model-name` in `compose.yml` and `deploy/profiles/tp2-prefill.yml`) | |
-| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/notes/rename-white-whale-2026-12-09.md)) |
+| `white-whale:*`, `ds4-flash-rs:*` | Image tags | `white-whale:<short sha>` and `white-whale:latest` are the primary names (`deploy/build-image.sh`). `ds4-flash-rs:ww-env-latest` is a deprecated alias of `white-whale:latest` for one release cycle; older `ds4-flash-rs:*` tags name the images that reports and arm strings measured and are kept |
+| `white-whale` (binary, crate), `libwhitewhale.a` | `/usr/local/bin/white-whale` in the image, `target/release/white-whale`, the native library | Renamed from `ds4-flash-rs` / `libds4.a` (stage 3). The image keeps a deprecated `/usr/local/bin/ds4-flash-rs` symlink for one release cycle. The native `ds_*`/`ds4_*` symbols and the `DS4KV004` snapshot magic stay (binary compatibility of stored prefix tiers) |
+| `x-ww-*-max-tokens` | Response headers when the output budget is capped ([API.md](API.md#response-headers)) | The pre-rename `x-ds4-*` twins are sent too for one release cycle |
+| `~/.cache/ds4-flash-rs/prefix` | Default prefix tier (`WW_HOST_PREFIX_DIR`) | Kept as the default for one release cycle because existing tiers live there; migrate with `mv ~/.cache/ds4-flash-rs/prefix ~/.cache/white-whale/prefix` (server down; only the `prefix` subdirectory) and set `WW_HOST_PREFIX_DIR`. The boot line `prefix tier: ...` shows what was mounted |
 | `WW_*` | Environment variables | The old `DS4_` prefix still works as a deprecated alias; each legacy name used logs one boot line (`env: <legacy name> is deprecated, use <WW_ name>`) |
 | `White Whale` | The `engine` field of `/metrics` | |
 
@@ -118,14 +121,14 @@ The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlie
      -H 'Content-Type: application/json' \
      -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
    ```
-   With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `docker logs dsv41-flash-exl3` shows the refusal.
+   With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `docker logs white-whale` shows the refusal.
 
 ### Operate
 
 Run these from the checkout, with `ww` defined as in step 5 (host-built image: drop `--env-file deploy/bundled-cuda.env`).
 
 - Stop: `ww down` (graceful; up to 4 min for in-flight requests).
-- Logs: `docker logs -f dsv41-flash-exl3`.
+- Logs: `docker logs -f white-whale`.
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token.
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
@@ -162,7 +165,7 @@ find "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}" -maxdepth 1 -name
 
 ### Build the image
 
-`deploy/build-image.sh` tags `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}` from the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`.
+`deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`. Without a tag argument it tags `white-whale:<short sha>` and moves `white-whale:latest` (the Compose default) plus the deprecated alias `ds4-flash-rs:ww-env-latest`; with `WW_TP2_IMAGE` set or a tag argument it tags only that name (`LATEST=1` also moves the moving tags).
 
 ```sh
 # Self-contained (deploy/Dockerfile.source): pinned nvidia/cuda:13.5.0-devel builder, CUDA runtime libraries bundled.
@@ -175,6 +178,24 @@ WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh ho
 ```
 
 Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/notes/portability-2026-12-09.md#image-build).
+
+### Pull a published image
+
+Release tags are built by [`.github/workflows/release-image.yml`](.github/workflows/release-image.yml) from `deploy/Dockerfile.source` (the self-contained image; no GPU is used by the build) and pushed to the GitHub container registry with build provenance and an SBOM:
+
+The repository and its package are private today: log in first with a token that has `read:packages` (`echo "$GHCR_TOKEN" | docker login ghcr.io -u <github user> --password-stdin`); a public package needs no login. Artifact attestations are only created once the repository is public.
+
+```sh
+docker pull ghcr.io/theogravity/white-whale:<version>          # also :<major>.<minor>, :latest (non-prerelease), :sha-<short>
+# select it instead of the local tag; it bundles CUDA, so add bundled-cuda.env after .env
+WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> \
+  docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up -d --wait
+```
+
+- `WW_TP2_IMAGE` (or a line in `deploy/.env`) selects the image; the default stays the local `white-whale:latest`, which this workstation builds with `deploy/build-image.sh`.
+- Licences: the engine is MIT; the image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA (label `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- The build fetches the model pack's `recipe/kernels/` at the revision pinned above and FlashInfer 946200de; the weights are not in the image.
+- Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0` (`workflow_dispatch` with the tag republishes it). Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.
 
 ### This workstation
 
@@ -196,7 +217,7 @@ With no setup variables set, every default is this workstation's:
 
 With the existing `model-cli` setup:
 
-- `model-cli switch white-whale` selects the configured image (`dsv41-flash-rust` is the deprecated alias); overrides go in `~/llm/models/.env`.
+- `model-cli switch white-whale` runs container `white-whale` with `${WW_TP2_IMAGE:-white-whale:latest}` (`dsv41-flash-rust` is the deprecated alias id; a container still running under that old name is stopped and replaced on the next switch); overrides go in `~/llm/models/.env`.
 - The vLLM profile remains available as `dsv41-flash-exl3`.
 
 By hand, with the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
@@ -210,7 +231,7 @@ curl -fsS http://127.0.0.1:8001/health
 ```
 
 - Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`).
-- `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` shows which image serves.
+- `docker inspect -f '{{.Config.Image}}' white-whale` shows which image serves.
 
 ## Project guide
 

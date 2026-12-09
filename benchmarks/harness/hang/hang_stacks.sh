@@ -8,12 +8,13 @@
 #       and a one-line verdict in <out-prefix>.summary (frames, unresolved `??` frames, engine frames).
 #   hang_stacks.sh cudacore <core> <binary|container|image> <out-file>
 #       cuda-gdb `target cudacore` (the 2026-12-05 recipe) against the engine binary: exception, kernel, PC,
-#       disassembly at $errorpc, kernels and warps. A container or image argument extracts /usr/local/bin/ds4-flash-rs.
+#       disassembly at $errorpc, kernels and warps. A container or image argument extracts the engine binary (its entrypoint).
 #   hang_stacks.sh cores <dir> <binary|container|image> <out-prefix>
 #       cudacore for every core.* in <dir> (GPU cores from CUDA_COREDUMP_FILE=/prefix/core.%h.%p).
 #
 # Env: WW_GDB_IMAGE (ds4-gdb:local; built from gdb-sidecar.Dockerfile if missing), SAMPLES (2), GAP (5 s),
-# ENGINE_EXE (/usr/local/bin/ds4-flash-rs), ENGINE_CRATE (ds4_flash_rs; frames counted as engine frames), CUDA_GDB (/usr/local/cuda/bin/cuda-gdb), DRY_RUN=1 prints commands only.
+# ENGINE_EXE (default: the image's entrypoint when it is the engine, else /usr/local/bin/white-whale, falling back to the
+# pre-rename /usr/local/bin/ds4-flash-rs), ENGINE_CRATE (regex, white_whale|ds4_flash_rs; frames counted as engine frames), CUDA_GDB (/usr/local/cuda/bin/cuda-gdb), DRY_RUN=1 prints commands only.
 #
 # Root cause of the unsymbolised GX3 stacks (r3-kernels, 2026-12-06): the sidecar ran plain `gdb -p <pid>` with the
 # default sysroot "target:". The engine lives in another mount namespace, so gdb tried to setns() into it to read
@@ -26,7 +27,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 IMG=${WW_GDB_IMAGE:-ds4-gdb:local}
 SAMPLES=${SAMPLES:-2}; GAP=${GAP:-5}
-EXE=${ENGINE_EXE:-/usr/local/bin/ds4-flash-rs}
+EXE=${ENGINE_EXE:-}   # empty: per target, see engine_exe
+CRATE_RE=${ENGINE_CRATE:-white_whale|ds4_flash_rs}   # crate idents after / before the rename's stage 3
 CUDA_GDB=${CUDA_GDB:-/usr/local/cuda/bin/cuda-gdb}
 run() { if [ "${DRY_RUN:-0}" = 1 ]; then printf '+'; printf ' %q' "$@"; echo; else "$@"; fi; }
 
@@ -35,9 +37,17 @@ ensure_image() {
     run docker build -q -t "$IMG" -f "$HERE/gdb-sidecar.Dockerfile" "$HERE" >/dev/null
 }
 
+# engine_exe <container|image>: ENGINE_EXE, else the entrypoint when it names the engine (white-whale, or ds4-flash-rs
+# on pre-rename images), else empty (sidecar_dump.sh then tries both install paths).
+engine_exe() {
+    [ -n "$EXE" ] && { echo "$EXE"; return; }
+    local e; e=$(docker inspect -f '{{index .Config.Entrypoint 0}}' "$1" 2>/dev/null)
+    case ${e##*/} in white-whale|ds4-flash-rs) echo "$e" ;; esac
+}
+
 sidecar() { # sidecar <container> <mode>
     run docker run --rm --pid="container:$1" --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
-        -e ENGINE_EXE="$EXE" \
+        -e ENGINE_EXE="$(engine_exe "$1")" \
         -v "$HERE/sidecar_dump.sh:/sidecar_dump.sh:ro" --entrypoint /bin/sh "$IMG" /sidecar_dump.sh "$2"
 }
 
@@ -55,22 +65,24 @@ stacks() { # stacks <container> <out-prefix>
     { echo "## after $(date -Is)"; sidecar "$c" threads; } >> "$o.threads" 2>&1
     local f=$o.stacks.1 frames unres eng thr
     frames=$(grep -c '^#[0-9]' "$f"); unres=$(grep -c '^#[0-9].* in ?? ()$' "$f")   # no symbol AND no object
-    eng=$(grep -c "${ENGINE_CRATE:-ds4_flash_rs}::" "$f"); thr=$(grep -c '^Thread ' "$f")
+    eng=$(grep -cE "($CRATE_RE)::" "$f"); thr=$(grep -c '^Thread ' "$f")
     local verdict=symbolised
     { [ "$frames" = 0 ] || [ "$eng" = 0 ] || grep -q 'Input/output error' "$f"; } && verdict=UNSYMBOLISED
     echo "$(date -Is) container=$c threads=$thr frames=$frames unresolved=$unres engine_frames=$eng samples=$SAMPLES gap=${GAP}s verdict=$verdict" | tee "$o.summary"
 }
 
 engine_binary() { # engine_binary <binary|container|image> <dest-dir>: prints the path of a host copy of the binary
-    local src=$1 d=$2 c
+    local src=$1 d=$2 c e
     if [ -f "$src" ]; then echo "$src"; return 0; fi
+    e=$(engine_exe "$src"); e=${e:-/usr/local/bin/white-whale}
+    # -L: follow the deprecated ds4-flash-rs -> white-whale symlink
     if docker container inspect "$src" >/dev/null 2>&1; then
-        docker cp "$src:$EXE" "$d/ds4-flash-rs" >/dev/null || return 1
+        docker cp -L "$src:$e" "$d/${e##*/}" >/dev/null || return 1
     else
         c=$(docker create "$src") || return 1
-        docker cp "$c:$EXE" "$d/ds4-flash-rs" >/dev/null; docker rm "$c" >/dev/null
+        docker cp -L "$c:$e" "$d/${e##*/}" >/dev/null; docker rm "$c" >/dev/null
     fi
-    echo "$d/ds4-flash-rs"
+    echo "$d/${e##*/}"
 }
 
 cudacore() { # cudacore <core> <binary|container|image> <out-file>

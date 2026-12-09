@@ -13,14 +13,15 @@
 #   c1     long_decode.py --clients 1 --output 768 --rounds 2      (C1 404k coding)
 #   25k    edit_scaling.py --clients 6 --waves 2 --vary 7          (decode.sh SERVER=external)
 #   essay  ESSAY=1 only: long_ctx.sh WORDS=127000 WAVES=2 (6 x 400k essays; ~10 min of cold prefill)
-# Then production is restored (model-cli switch dsv41-flash-rust) whatever happened.
+# Then production is restored (model-cli switch white-whale) whatever happened.
 #
 # Image. The attributed trace line (session/step/round/source/width/sessions/committed) needs an engine built from
 # experiment/confidence-trace-replay (default-off flag; identical to r71 otherwise):
 #   cd <worktree> && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
 #     && docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-#        -t ds4-flash-rs:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
-# (the Dockerfile copies target/release/ds4-flash-rs: build without CARGO_TARGET_DIR, or copy the binary there).
+#        -t white-whale:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
+# (the Dockerfile copies target/release/white-whale (ds4-flash-rs before the rename's stage 3): build without
+# CARGO_TARGET_DIR, or copy the binary there).
 # The production image (ds4-flash-rs:tp2-r71-20261206) also works but prints the legacy line (kept/accepted/scores,
 # learned rounds only): C1 is then fine, C6 / 25k can be attributed per phase only.
 #
@@ -56,7 +57,7 @@ mkdir -p "$O"
 # the r71 core-dump settings.
 cat > "$O/trace-compose.yml" <<'YML'
 services:
-  dsv41-flash-exl3:
+  white-whale:
     environment:
       WW_CONFIDENCE_TRACE: "1"
       CUDA_ENABLE_COREDUMP_ON_EXCEPTION: "1"

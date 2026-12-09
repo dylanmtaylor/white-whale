@@ -44,7 +44,7 @@ Two modes, chosen at boot:
 
 | Mode | When | Behaviour |
 |---|---|---|
-| Open | `WW_API_KEY`, `DSV41_API_KEY` and `LITELLM_MASTER_KEY` all unset or empty | Every route answers without credentials; `Authorization` / `x-api-key` headers are ignored |
+| Open | `WW_API_KEY`, `DSV41_API_KEY` (deprecated) and `LITELLM_MASTER_KEY` all unset or empty | Every route answers without credentials; `Authorization` / `x-api-key` headers are ignored |
 | Key required | The first non-empty of `WW_API_KEY`, `DSV41_API_KEY`, `LITELLM_MASTER_KEY` | Every route except `/health` needs `Authorization: Bearer <key>` or `x-api-key: <key>`; otherwise HTTP 401 |
 
 - The 401 body uses the path's wire shape with `type: "authentication_error"`.
@@ -348,12 +348,12 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Header | When | Value |
 |---|---|---|
 | `request-id`, `x-request-id` | Every response | `req_<hex>` |
-| `x-ds4-effective-max-tokens` | Output budget capped by the window or a default larger than the room | Tokens the request may generate |
-| `x-ds4-requested-max-tokens` | Same, explicit budget | The requested budget |
-| `x-ds4-default-max-tokens` | Same, no budget in the request | The default that applied |
+| `x-ww-effective-max-tokens` | Output budget capped by the window or a default larger than the room | Tokens the request may generate |
+| `x-ww-requested-max-tokens` | Same, explicit budget | The requested budget |
+| `x-ww-default-max-tokens` | Same, no budget in the request | The default that applied |
 | `x-ww-dropped-tools` | `WW_DROP_UNSUPPORTED_TOOLS=1` dropped at least one tool | Comma-separated tool types |
 
-The `x-ds4-*` names predate the White Whale rename and are kept for existing clients; new headers use `x-ww-*`.
+Deprecated: each `x-ww-*-max-tokens` header is also sent under its pre-rename name (`x-ds4-effective-max-tokens`, `x-ds4-requested-max-tokens`, `x-ds4-default-max-tokens`, same value) for one release cycle; switch clients to the `x-ww-*` names ([rename note](docs/notes/rename-white-whale-2026-12-09.md), stage 3).
 
 ## Client recipes
 

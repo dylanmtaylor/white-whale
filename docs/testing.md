@@ -64,7 +64,7 @@ Build the two-rank expert and FlashInfer kernels into the serving image from the
 
 ```sh
 cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-docker build -t ds4-flash-rs:tp2-prefill-20261127 .
+docker build -t white-whale:latest .   # the tp2-prefill.yml default (WW_TP2_IMAGE)
 export WW_FLASHINFER_PREFILL=1
 docker compose -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml -f deploy/profiles/tp2-prefill.yml up -d --force-recreate --no-build --wait
 ```

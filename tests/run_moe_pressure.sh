@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# A recipe-enabled libds4.a supplies the production peer and shard code.
+# A recipe-enabled libwhitewhale.a supplies the production peer and shard code.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:?supply the absolute path to a recipe-prefill libds4.a}
+# Default: the newest RECIPE-ENABLED libwhitewhale.a (it defines ds_recipe_*) under $CARGO_TARGET_DIR (or target/), in
+# either cargo build-dir layout (release/build/<crate>-<hash>/out/ before cargo 1.100, release/build/<crate>/<hash>/out/
+# since); a no-feature build's archive next to it is skipped.
+t=${CARGO_TARGET_DIR:-target}
+archive=${1:-}
+if [[ -z $archive ]]; then
+    while read -r a; do
+        [[ $(nm -g --defined-only "$a" 2>/dev/null | grep -c ' T ds_recipe_') -gt 0 ]] && { archive=$a; break; }
+    done < <(ls -t "$t"/release/build/*/out/libwhitewhale.a "$t"/release/build/*/*/out/libwhitewhale.a 2>/dev/null || true)
+fi
+[[ -n $archive && -f $archive ]] || { echo "supply the path to a recipe-prefill libwhitewhale.a (none found under $t)" >&2; exit 64; }
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cuda=${CUDA_HOME:-/usr/local/cuda}

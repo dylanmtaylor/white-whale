@@ -7,7 +7,7 @@ once per interval and shows capacity, throughput, GPU state, every counter with 
 - Read-only: it sends `GET /metrics`, `GET /v1/models` (once per connection) and, only when `/metrics` has no
   `runtime_flags` block, `GET /admin/flags`. It never generates load.
 - The engine build is unchanged: `default-members = ["."]` keeps `cargo build --release --features
-  recipe-prefill,flashinfer-prefill` at the root building only `target/release/ds4-flash-rs`.
+  recipe-prefill,flashinfer-prefill` at the root building only `target/release/white-whale`.
 
 ## Run
 
