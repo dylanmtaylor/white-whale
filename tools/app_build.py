@@ -8,7 +8,10 @@ Each task is a 3-4 turn conversation against the OpenAI chat route with three fu
 run). The model plans (thinking on) and writes files; the driver answers every tool call with a canned result (file
 written, canned install/test output) after --tool-delay, so the transcript grows like a real agent session. A client's
 tasks share one frozen history (tools/app_history.py, seeded: --history N tokens, 0 = none), so from its second task on
-the history prefix is restored. Greedy (temperature 0), so every task's output hash is an identity gate. History is
+the history prefix is restored. Greedy (temperature 0) by default, so every task's output hash is an identity gate;
+--temperature > 0 is a measurement only (the engine ignores seeds). Task sets (--tasks): `default` (five app-building
+tasks, warm_bracket's `app` phase) and `planning` (four tasks whose turns ask for architecture, trade-off and design
+reasoning before any code, one with a ~1.8k-token module to review): the low-acceptance free-form planning regime. History is
 replayed with the driver's own tool-call ids (never the server's), so the prompts of a rerun are byte-identical.
 
 Records (JSONL on stdout): one per task, then one summary record (`"summary": true`):
@@ -34,6 +37,10 @@ quick settings) and parses the log itself.
   python3 tools/app_build.py --effort low --tasks fastapi-todo,rust-cli,pandas-pipeline
   python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench'   # + accepted/proposed
   python3 tools/app_build.py --clients 3                  # three concurrent sessions, task order rotated per client
+  python3 tools/app_build.py --tasks planning --temperature 1   # the planning set, sampled (no identity gate)
+
+At C1 a table goes to stderr (report_lines): per task and overall, accepted / proposed per drafted step in the
+thinking and the visible segment, the probe's gated share, p, q and the tree (2) model (parity-free / -limited).
 """
 import argparse
 import hashlib
@@ -181,8 +188,321 @@ TASKS: list[dict[str, Any]] = [
          tests=["E   KeyError: 'tip_amount'\n1 failed, 7 passed in 1.12s",
                 "============ 9 passed in 1.07s ============"]),
 ]
-TASK_IDS = [t["id"] for t in TASKS]
-TASK_BY_ID = {t["id"]: t for t in TASKS}
+# The planning set (`--tasks planning`): turns that ask for architecture, trade-off and design reasoning (thinking on)
+# before any code, the regime of a live planning session (free-form prose in the reasoning, ~1.1 accepted drafts per
+# step live against ~2.6 on the default set's short planning prose). The FastAPI review task carries a ~1.8k-token
+# module (FASTAPI_INVENTORY) in its first turn. Same canned tool results as the default set.
+FASTAPI_INVENTORY = '''import asyncio
+import sqlite3
+import time
+import uuid
+from datetime import datetime, timedelta
+from typing import Optional
+
+import httpx
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from pydantic import BaseModel
+
+app = FastAPI(title="inventory-service")
+
+DB_PATH = "inventory.db"
+conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+conn.row_factory = sqlite3.Row
+
+_price_cache: dict[str, tuple[float, float]] = {}
+_reservations: list[dict] = []
+_stats = {"requests": 0, "reservations": 0, "cache_hits": 0}
+_supplier_client: Optional[httpx.AsyncClient] = None
+CACHE_TTL = 30.0
+
+
+class ReserveRequest(BaseModel):
+    sku: str
+    quantity: int
+    customer_id: str
+
+
+class Reservation(BaseModel):
+    id: str
+    sku: str
+    quantity: int
+    customer_id: str
+    expires_at: datetime
+
+
+def init_db():
+    cur = conn.cursor()
+    cur.execute("CREATE TABLE IF NOT EXISTS stock (sku TEXT PRIMARY KEY, available INTEGER NOT NULL)")
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS reservations (id TEXT PRIMARY KEY, sku TEXT, quantity INTEGER, "
+        "customer_id TEXT, expires_at TEXT)"
+    )
+    conn.commit()
+
+
+@app.on_event("startup")
+async def startup():
+    init_db()
+    asyncio.create_task(expire_loop())
+
+
+async def get_supplier_client() -> httpx.AsyncClient:
+    global _supplier_client
+    if _supplier_client is None:
+        await asyncio.sleep(0)  # let other startup work run
+        _supplier_client = httpx.AsyncClient(base_url="https://supplier.example.com", timeout=5.0)
+    return _supplier_client
+
+
+async def fetch_price(sku: str) -> float:
+    now = time.time()
+    hit = _price_cache.get(sku)
+    if hit and now - hit[1] < CACHE_TTL:
+        _stats["cache_hits"] = _stats["cache_hits"] + 1
+        return hit[0]
+    client = await get_supplier_client()
+    resp = await client.get(f"/prices/{sku}")
+    resp.raise_for_status()
+    price = resp.json()["price"]
+    _price_cache[sku] = (price, now)
+    return price
+
+
+def available(sku: str) -> int:
+    row = conn.execute("SELECT available FROM stock WHERE sku = ?", (sku,)).fetchone()
+    if row is None:
+        raise HTTPException(404, f"unknown sku {sku}")
+    return row["available"]
+
+
+@app.post("/reserve", response_model=Reservation)
+async def reserve(req: ReserveRequest, background: BackgroundTasks):
+    _stats["requests"] += 1
+    if req.quantity <= 0:
+        raise HTTPException(400, "quantity must be positive")
+    have = available(req.sku)
+    if have < req.quantity:
+        raise HTTPException(409, f"only {have} left")
+    price = await fetch_price(req.sku)
+    conn.execute("UPDATE stock SET available = ? WHERE sku = ?", (have - req.quantity, req.sku))
+    res = Reservation(
+        id=str(uuid.uuid4()),
+        sku=req.sku,
+        quantity=req.quantity,
+        customer_id=req.customer_id,
+        expires_at=datetime.utcnow() + timedelta(minutes=15),
+    )
+    conn.execute(
+        "INSERT INTO reservations VALUES (?, ?, ?, ?, ?)",
+        (res.id, res.sku, res.quantity, res.customer_id, res.expires_at.isoformat()),
+    )
+    conn.commit()
+    _reservations.append(res.model_dump())
+    _stats["reservations"] += 1
+    background.add_task(notify_customer, res.customer_id, res.id, price * res.quantity)
+    return res
+
+
+@app.delete("/reserve/{reservation_id}")
+async def cancel(reservation_id: str):
+    for r in _reservations:
+        if r["id"] == reservation_id:
+            have = available(r["sku"])
+            conn.execute("UPDATE stock SET available = ? WHERE sku = ?", (have + r["quantity"], r["sku"]))
+            conn.execute("DELETE FROM reservations WHERE id = ?", (reservation_id,))
+            conn.commit()
+            _reservations.remove(r)
+            return {"cancelled": reservation_id}
+    raise HTTPException(404, "no such reservation")
+
+
+async def expire_loop():
+    while True:
+        now = datetime.utcnow()
+        for r in _reservations:
+            if r["expires_at"] < now:
+                have = available(r["sku"])
+                conn.execute("UPDATE stock SET available = ? WHERE sku = ?", (have + r["quantity"], r["sku"]))
+                conn.execute("DELETE FROM reservations WHERE id = ?", (r["id"],))
+                _reservations.remove(r)
+        conn.commit()
+        await asyncio.sleep(5)
+
+
+def notify_customer(customer_id: str, reservation_id: str, total: float):
+    # synchronous on purpose: the mail gateway has no async client
+    import requests
+
+    requests.post(
+        "https://mail.example.com/send",
+        json={"to": customer_id, "template": "reserved", "reservation": reservation_id, "total": total},
+        timeout=10,
+    )
+
+
+@app.post("/restock/{sku}")
+async def restock(sku: str, quantity: int):
+    have = available(sku)
+    await asyncio.sleep(0.01)  # audit hook placeholder
+    conn.execute("UPDATE stock SET available = ? WHERE sku = ?", (have + quantity, sku))
+    conn.commit()
+    return {"sku": sku, "available": have + quantity}
+
+
+@app.get("/stats")
+async def stats():
+    return {**_stats, "open_reservations": len(_reservations), "cached_prices": len(_price_cache)}
+
+
+@app.get("/quote/{sku}")
+async def quote(sku: str, quantity: int = 1):
+    prices = await asyncio.gather(*[fetch_price(sku) for _ in range(quantity)])
+    return {"sku": sku, "unit": prices[0], "total": sum(prices)}
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    if _supplier_client is not None:
+        await _supplier_client.aclose()
+    conn.close()
+
+
+CUSTOMER_LIMIT = 20
+
+
+@app.post("/reserve/bulk")
+async def reserve_bulk(items: list[ReserveRequest], background: BackgroundTasks):
+    results = []
+    for item in items:
+        held = sum(r["quantity"] for r in _reservations if r["customer_id"] == item.customer_id)
+        if held + item.quantity > CUSTOMER_LIMIT:
+            results.append({"sku": item.sku, "error": "customer limit"})
+            continue
+        try:
+            res = await reserve(item, background)
+            results.append(res.model_dump())
+        except HTTPException as e:
+            results.append({"sku": item.sku, "error": e.detail})
+    return results
+
+
+@app.post("/admin/import")
+async def import_stock(rows: dict[str, int]):
+    cur = conn.cursor()
+    cur.execute("BEGIN")
+    for sku, qty in rows.items():
+        cur.execute("INSERT OR REPLACE INTO stock VALUES (?, ?)", (sku, qty))
+        await asyncio.sleep(0)  # yield so large imports do not block the loop
+    conn.commit()
+    _price_cache.clear()
+    return {"imported": len(rows)}
+
+
+@app.get("/reservations/{customer_id}")
+async def list_reservations(customer_id: str):
+    mine = [r for r in _reservations if r["customer_id"] == customer_id]
+    for r in mine:
+        r["total"] = await fetch_price(r["sku"]) * r["quantity"]
+    return mine
+'''
+PLANNING_TASKS: list[dict[str, Any]] = [
+    dict(id="plan-configurator-state", project="configurator-plan", install="added 238 packages, audited 239 packages in 7s",
+         turns=[
+             "We are building a Three.js product configurator (Vite, TypeScript) for modular sofas: the customer picks "
+             "a layout from up to six modules (corner, armless seat, chaise, ottoman), a fabric per module from 40 "
+             "fabrics, leg style and cushion firmness; the scene must update live, prices come from a rules table "
+             "with bundle discounts, configurations must be shareable by URL and saved to the customer account, and "
+             "undo/redo is required. Before writing any code, design the data model and the state management. Weigh "
+             "three options in depth: (a) a single immutable store with reducers and a scene-sync layer that diffs "
+             "the state, (b) an observable/signals model where scene objects subscribe to fine-grained fields, (c) an "
+             "entity-component approach where the scene graph is the source of truth and the UI reads from it. For "
+             "each, reason about undo/redo, URL encoding, validation of invalid layouts, rendering cost of updates, "
+             "testability and how a new module type would be added. Pick one and justify it, then scaffold the project "
+             "(package.json, tsconfig.json, vite.config.ts, index.html) and write the state types.",
+             "Before implementing, think through the failure cases of the design you picked: two modules snapped to "
+             "the same anchor, a fabric discontinued after a configuration was shared, a URL from an older schema "
+             "version, and undo across a layout change that removed a module. Decide how each is handled and where in "
+             "the code that logic lives, then implement src/state.ts and src/pricing.ts with the rules table.",
+             "The product team now wants a 'compare two configurations side by side' view and server-side price "
+             "validation at checkout. Reason about what this changes in the architecture (shared code between client "
+             "and server, the rules table as data, versioning), list the risks, decide, then make the changes.",
+         ],
+         tests=["vite v6.0.7 building for production...\nsrc/state.ts:88:5 - error TS2322: Type 'ModuleId | undefined' "
+                "is not assignable to type 'ModuleId'.\nFound 1 error.",
+                "vite v6.0.7 building for production...\n✓ 24 modules transformed.\n✓ built in 2.73s"]),
+    dict(id="plan-fastapi-review", project="inventory-service", install="Successfully installed fastapi-0.115.6 "
+         "uvicorn-0.34.0 httpx-0.28.1 requests-2.32.3 pytest-8.3.4 pytest-asyncio-0.25.0",
+         turns=[
+             "Review this FastAPI module (app/main.py of our inventory service) for concurrency bugs. It runs under "
+             "uvicorn with 4 workers in production and we see oversold stock, occasional 'database is locked' errors "
+             "and the event loop stalling for seconds. Before changing anything, go through it carefully: for every "
+             "bug, explain the interleaving or the blocking call that causes it, how likely it is under load, and its "
+             "consequence. Then plan the fix: what changes in the storage layer, the in-memory state, the background "
+             "work and the HTTP clients, in which order, and how we test each fix (including how to reproduce the "
+             "races in a test). Do not write code yet.\n\n```python\n" + FASTAPI_INVENTORY + "```",
+             "Good. Now weigh two directions for the storage layer: keep SQLite with a single writer and proper "
+             "transactions (BEGIN IMMEDIATE, conditional UPDATE ... WHERE available >= ?), or move to PostgreSQL with "
+             "row locks or SERIALIZABLE transactions. Consider the 4-worker deployment, the expiry loop running in "
+             "every worker, the in-memory caches, and the migration cost. Decide, then write the new storage module "
+             "and the fixed reserve/cancel endpoints with tests that reproduce the oversell race.",
+             "Here is the test run:\n\n____ test_concurrent_reserve_never_oversells ____\nE   assert 11 <= 10\n"
+             "FAILED tests/test_reserve.py::test_concurrent_reserve_never_oversells\n1 failed, 8 passed in 2.31s\n\n"
+             "Reason about why the race is still possible with your change before touching the code, then fix it.",
+         ],
+         tests=["____ test_concurrent_reserve_never_oversells ____\nE   assert 11 <= 10\n1 failed, 8 passed in 2.31s",
+                "============ 10 passed in 2.44s ============"]),
+    dict(id="plan-rust-async", project="sync-cli-async", install="    Updating crates.io index\n     Locking 112 packages",
+         turns=[
+             "We maintain `syncr`, a Rust CLI (clap, ~12k lines) that mirrors files between a local directory and an "
+             "S3-compatible bucket. Today it is fully synchronous: blocking reqwest, std::fs, a rayon pool for "
+             "hashing, a progress bar with indicatif, and a SQLite state database via rusqlite. Uploads of many small "
+             "files are slow and we want to move to tokio with bounded concurrency. Plan the migration before any "
+             "code: which crates change (reqwest async, aws-sdk-s3 or keep raw HTTP, tokio::fs or spawn_blocking), "
+             "what stays synchronous and why, how rusqlite (not Send across awaits) is handled, how cancellation "
+             "(Ctrl-C) and retries with backoff work, how errors are reported, and how to keep the CLI usable during "
+             "the migration. List the risks with their likelihood and mitigations, and order the steps so every step "
+             "ships and is testable. Then write the new Cargo.toml and the src/runtime.rs skeleton.",
+             "Reason about the concurrency limits in detail: per-host connection limits, memory for in-flight file "
+             "buffers, the progress bar under concurrency, and backpressure from the state database. Choose the "
+             "structure (a JoinSet with a semaphore, a bounded channel pipeline, or buffer_unordered on a stream), "
+             "justify it, then implement the upload pipeline.",
+             "cargo test says:\n\nerror: future cannot be sent between threads safely\n  --> src/state.rs:41:5\n   "
+             "= help: within `rusqlite::Connection`, the trait `Sync` is not implemented for `RefCell<...>`\n\n"
+             "Think about the options (a dedicated state thread with a channel, a Mutex around the connection, "
+             "spawn_blocking per call), pick one, and fix it.",
+         ],
+         tests=["error: future cannot be sent between threads safely\n  --> src/state.rs:41:5\nerror: could not "
+                "compile `syncr` due to 1 previous error",
+                "running 23 tests\n.......................\ntest result: ok. 23 passed; 0 failed; finished in 0.41s"]),
+    dict(id="plan-dashboard-spec", project="ops-dashboard", install="added 402 packages in 12s",
+         turns=[
+             "Write the technical plan for an operations dashboard for our fleet of 300 delivery vans: a live map with "
+             "van positions (updates every 5 s), per-van status (route progress, battery or fuel, alerts), a timeline "
+             "of incidents, and daily KPIs (on-time rate, distance, energy per km). Users are 20 dispatchers on "
+             "desktop. Think it through before any code: the components and their boundaries, the data flow from the "
+             "telematics feed (WebSocket vs SSE vs polling, server aggregation, client state), what is computed on "
+             "the server versus the client, how the map stays smooth with 300 moving markers, error and stale-data "
+             "handling, access control, and the testing strategy (unit, contract tests against the feed, visual "
+             "regression for the map, load testing). Compare at least two architectures and pick one. Then start: "
+             "write the project layout and the TypeScript types for the feed messages.",
+             "Reason about the incident timeline: how incidents are correlated with van positions, how the client "
+             "catches up after a reconnect without missing or duplicating events, and how dispatchers acknowledge "
+             "incidents concurrently. Decide the protocol and the state model, then implement the client store and "
+             "the reconnect logic with tests.",
+             "The load test shows the map dropping to 12 fps with 300 vans and the incident list re-rendering on "
+             "every position update. Analyse the likely causes in your design before changing anything, plan the fix, "
+             "then implement it.",
+         ],
+         tests=["Error: expected 300 markers to update within 16 ms, took 81 ms\n Test Files  1 failed | 3 passed (4)",
+                "✓ Compiled successfully\n Test Files  4 passed (4)\n      Tests  27 passed (27)"]),
+]
+TASK_IDS = [t["id"] for t in TASKS]  # the default set (warm_bracket's `app` phase)
+PLANNING_IDS = [t["id"] for t in PLANNING_TASKS]
+ALL_TASKS = TASKS + PLANNING_TASKS
+TASK_BY_ID = {t["id"]: t for t in ALL_TASKS}
+# --tasks accepts these set names (and task ids, mixed): default = the five app-building tasks, planning = the four
+# design-reasoning tasks
+TASK_SETS = {"default": TASK_IDS, "planning": PLANNING_IDS}
 # Thinking-token counter for servers whose usage lacks reasoning_tokens (set by main from --tokenizer, if loadable).
 COUNT_TOKENS = None
 TEST_WORDS = re.compile(r"\b(test|pytest|vitest|build|tsc|cargo (check|test|build|run)|npm run|python -m)\b")
@@ -361,6 +681,10 @@ def segment_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         drafted = sum(a.get("steps_drafted", 0) for a in acc)
         if drafted:
             seg[f"{part}_drafted_accepted_per_step"] = round(sum(a.get("drafted_accepted", 0) for a in acc) / drafted, 3)
+            seg[f"{part}_drafted_proposed_per_step"] = round(sum(a.get("drafted_proposed", 0) for a in acc) / drafted, 3)
+        rates = probe_rates(probe_add(r.get(f"{part}_probe") for r in rows))
+        if rates is not None:
+            seg[f"{part}_probe_rates"] = rates  # p, q, gated share and the tree model within the segment
     return seg
 
 
@@ -545,6 +869,16 @@ def tree_gain(p, q, f, step_ms, row_ms, rows=2):
     return 1 / ((1 - f) + f / (1 + g)) - 1
 
 
+def tree_gain_parity(p, q, f, step_ms, row_ms, fixed_ms=0.0):
+    """The parity-limited tree (2) phase gain (the note's section 3.1: trees fire only at odd anchor positions):
+    phi = 1 / (2 - h) of the gated steps carry a tree, g = (1 + phi h) S / (S + phi (2 r + F)) - 1, then the same
+    phase formula as tree_gain."""
+    h = p + (1 - p) * q
+    phi = 1 / (2 - h)
+    g = (1 + phi * h) * step_ms / (step_ms + phi * (2 * row_ms + fixed_ms)) - 1
+    return 1 / ((1 - f) + f / (1 + g)) - 1
+
+
 def probe_rates(d):
     """p, q, gated shares of solo steps and decode time, gated step ms (probe cost removed) and the modelled tree (2)
     phase gain at ROW_MS, from probe counters. None without gated or drafted steps."""
@@ -570,6 +904,7 @@ def probe_rates(d):
     if p is not None and q is not None and f is not None and step_ms:
         gains = {str(ms): tree_gain(p, q, f, step_ms, ms) for ms in ROW_MS}
         out["tree2_gain"] = {k: round(v, 4) for k, v in gains.items()}
+        out["tree2_gain_parity"] = {str(ms): round(tree_gain_parity(p, q, f, step_ms, ms), 4) for ms in ROW_MS}
         out["go"] = max(gains.values()) >= GO_GAIN
     return out
 
@@ -666,12 +1001,15 @@ def segment_steps(out, r):
 
 
 def request_extra(args) -> dict[str, Any]:
-    """Body fields from --effort / --thinking (API.md, Thinking and effort): thinking.type enabled|disabled, and
-    reasoning_effort (a name, or an integer budget 1-100) when given."""
+    """Body fields from --effort / --thinking / --temperature (API.md, Thinking and effort): thinking.type
+    enabled|disabled, reasoning_effort (a name, or an integer budget 1-100) when given, temperature when not 0."""
     extra: dict[str, Any] = {"thinking": {"type": "disabled" if getattr(args, "thinking", "on") == "off" else "enabled"}}
     effort = getattr(args, "effort", None)
     if effort is not None:
         extra["reasoning_effort"] = int(effort) if str(effort).isdigit() else effort
+    temperature = getattr(args, "temperature", 0.0) or 0.0
+    if temperature:
+        extra["temperature"] = temperature  # overrides the body's 0 (greedy bodies stay byte-identical)
     return extra
 
 
@@ -985,6 +1323,60 @@ def client_summaries(records):
     return out
 
 
+def _f(x, spec=".3f", none="-"):
+    return none if x is None else format(x, spec)
+
+
+def _pct(x, none="-"):
+    return none if x is None else f"{100 * x:.2f}%"
+
+
+def report_lines(records, s) -> list[str]:
+    """A readable per-task and overall table (stderr): decode tok/s, tokens per step, thinking share; per segment
+    (thinking / visible) accepted / proposed per drafted step from the probe (else tokens per step - 1, the /metrics
+    boundary approximation); the engine log's accepted / proposed per drafted round (whole requests); the probe's
+    gated share of solo steps / decode time, p, q, top-4 and the tree (2) model (parity-free / parity-limited at
+    ROW_MS). The gate-lever model needs a trace boot (benchmarks/harness/analysis/gate_lever_replay.py)."""
+    def seg(g, part):
+        a, pr = g.get(f"{part}_drafted_accepted_per_step"), g.get(f"{part}_drafted_proposed_per_step")
+        if a is not None:
+            return f"{a:.2f}/{_f(pr, '.2f')}"
+        approx = g.get(f"{part}_accepted_per_step")
+        return f"~{approx:.2f}" if approx is not None else "-"
+
+    def tree(pr):
+        if not pr or "tree2_gain" not in pr:
+            return "-"
+        free, par = pr["tree2_gain"], pr.get("tree2_gain_parity") or {}
+        return " ".join(f"{100 * free[str(ms)]:+.2f}/{100 * par.get(str(ms), 0):+.2f}%" for ms in ROW_MS)
+
+    head = (f"{'task':26s} {'tok/s':>7s} {'tok/step':>8s} {'think':>6s} {'think acc/prop':>14s} {'vis acc/prop':>12s} "
+            f"{'log acc/prop':>12s} {'gated st/time':>15s} {'p':>6s} {'q':>6s} {'top4':>6s}  tree(2) free/parity @"
+            + "/".join(str(ms) for ms in ROW_MS) + " ms")
+    lines = [f"temperature {s.get('settings', {}).get('temperature', 0)}"
+             + ("" if s.get("identity_gate", True) else " (sampled: hashes are not an identity gate)"), head]
+    for name, r in [(job_name(r), r) for r in records] + [("all", s)]:
+        g, pr = r.get("segments") or {}, r.get("probe_rates") or {}
+        log = (f"{r['accepted_per_step']:.2f}/{_f(r.get('proposed_per_step'), '.2f')}"
+               if r.get("accepted_per_step") is not None else "-")
+        gated = (f"{_pct(pr.get('gated_step_share'))}/{_pct(pr.get('gated_time_share'))}" if pr else "-")
+        lines.append(f"{name:26s} {_f(r.get('decode_tok_s'), '.1f'):>7s} {_f(r.get('tokens_per_step')):>8s} "
+                     f"{_f(r.get('thinking_share')):>6s} {seg(g, 'thinking'):>14s} {seg(g, 'visible'):>12s} "
+                     f"{log:>12s} {gated:>15s} {_f(pr.get('p')):>6s} {_f(pr.get('q')):>6s} {_f(pr.get('top4')):>6s}  "
+                     f"{tree(pr)}")
+    for part in ("thinking", "visible"):
+        pr = (s.get("segments") or {}).get(f"{part}_probe_rates")
+        if pr:
+            lines.append(f"  {part} segment: gated {_pct(pr.get('gated_step_share'))} of steps / "
+                         f"{_pct(pr.get('gated_time_share'))} of time, p {_f(pr.get('p'))} q {_f(pr.get('q'))}, "
+                         f"tree(2) {tree(pr)}")
+    probe = s.get("probe")
+    if probe and probe.get("confidence_hist"):
+        lines.append("  gated confidence histogram (0.1 buckets): " + " ".join(map(str, probe["confidence_hist"]))
+                     + "; top-1 hits: " + " ".join(map(str, probe.get("confidence_top1_hit") or [])))
+    return lines
+
+
 def load_counter(path):
     """Token counter from the checkpoint tokenizer, or None (no file or no `tokenizers` module)."""
     try:
@@ -1001,6 +1393,17 @@ def effort_arg(value: str):
     raise argparse.ArgumentTypeError(f"effort must be one of {', '.join(EFFORTS)} or an integer 1-100")
 
 
+def task_names(spec: str) -> list[str]:
+    """Task ids from a --tasks value: set names (TASK_SETS) expand in place, duplicates are dropped (first kept);
+    unknown names are returned as they are (the caller reports them)."""
+    out: list[str] = []
+    for part in (x.strip() for x in spec.split(",")):
+        for t in TASK_SETS.get(part, [part] if part else []):
+            if t not in out:
+                out.append(t)
+    return out
+
+
 def client_jobs(chosen, clients):
     """Client c runs every chosen task, its order rotated by c; c > 0 uses project variants (distinct prompts)."""
     return [[variant(chosen[(c + i) % len(chosen)], c) for i in range(len(chosen))] for c in range(clients)]
@@ -1010,7 +1413,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default=ww_env.base_url())
     ap.add_argument("--model", default=ww_env.model_id())
-    ap.add_argument("--tasks", default=",".join(TASK_IDS), help="comma list of task ids (default: all)")
+    ap.add_argument("--tasks", default="default",
+                    help="comma list of task ids and set names: default (the five app-building tasks), planning (the "
+                         "four design-reasoning tasks); default: default")
+    ap.add_argument("--temperature", type=float, default=0.0,
+                    help="sampling temperature (0 = greedy: every task hash is an identity gate; > 0 is a measurement "
+                         "only, the engine ignores seeds)")
     ap.add_argument("--clients", type=int, default=1, choices=range(1, 7),
                     help="concurrent sessions: client c runs every task (order rotated by c, project names and "
                          "history seed + c), so the sessions share no prompt beyond the tool definitions")
@@ -1041,10 +1449,12 @@ def main(argv=None):
                     help="unused unless the server omits usage.completion_tokens_details.reasoning_tokens (then the "
                          "reasoning text is tokenized to count thinking tokens)")
     args = ap.parse_args(argv)
-    names = [t for t in args.tasks.split(",") if t]
-    bad = [t for t in names if t not in TASK_IDS]
+    names = task_names(args.tasks)
+    bad = [t for t in names if t not in TASK_BY_ID]
     if bad or not names:
-        ap.error(f"unknown task(s) {bad}; known: {', '.join(TASK_IDS)}")
+        ap.error(f"unknown task(s) {bad}; known: {', '.join(TASK_SETS)}, {', '.join(TASK_BY_ID)}")
+    if not 0 <= args.temperature <= 2:
+        ap.error("--temperature must be 0 to 2")
     if args.max_tokens < 16 or args.requests_per_turn < 1 or args.history < 0 or args.tool_delay < 0:
         ap.error("--max-tokens >= 16, --requests-per-turn >= 1, --history >= 0 and --tool-delay >= 0")
     if args.tool_delay > IDLE_DELAY_S and args.history >= args.idle_cap:
@@ -1062,7 +1472,7 @@ def main(argv=None):
             return 2
     global COUNT_TOKENS
     COUNT_TOKENS = load_counter(args.tokenizer)
-    chosen = [t for t in TASKS if t["id"] in names]
+    chosen = [t for t in ALL_TASKS if t["id"] in names]  # canonical order, whatever the argument order
     jobs = client_jobs(chosen, args.clients)
     start = time.time()
     records: list[dict[str, Any]] = []
@@ -1132,11 +1542,16 @@ def main(argv=None):
     s = summary(records, args.clients, spec, wall)
     s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
-                         tool_delay=args.tool_delay, idle_cap=args.idle_cap)
+                         tool_delay=args.tool_delay, idle_cap=args.idle_cap, temperature=args.temperature,
+                         tasks=args.tasks)
+    # greedy only: at T > 0 the hashes differ run to run and are not an identity gate
+    s["identity_gate"] = args.temperature == 0
     s["regime"] = regime(records)
     s["log_error"] = log_error
     s["errors"] = errors
     print(f"{s['regime']['label']}", file=sys.stderr)
+    if c1:
+        print("\n".join(report_lines(records, s)), file=sys.stderr)
     emit(s)
     return 1 if errors else 0
 

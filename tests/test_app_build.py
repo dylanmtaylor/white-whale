@@ -873,5 +873,129 @@ class AppScopedInvalidationTests(unittest.TestCase):
         self.assertIn("app ref", text)
 
 
+FROZEN_PLANNING = "cdd947a2890299e8954fdb1734f05c402c19c16068df2ee67d69c89f418ac5e3"  # the planning set's task definitions (turns, canned results): a change re-baselines its hashes
+
+
+class PlanningSetTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {"WW_API_KEY": KEY, "WW_MODEL_ID": "test-model"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_set_shape_and_selection(self):
+        self.assertEqual(len(ab.PLANNING_TASKS), 4)
+        self.assertEqual(ab.TASK_SETS["default"], ab.TASK_IDS)
+        self.assertEqual(len(ab.TASK_IDS), 5)
+        self.assertFalse(set(ab.PLANNING_IDS) & set(ab.TASK_IDS))
+        for t in ab.PLANNING_TASKS:
+            self.assertEqual(len(t["turns"]), 3, t["id"])
+            self.assertTrue(t["tests"] and t["install"])
+            self.assertRegex(t["turns"][0], r"(?i)before (writing |changing |any )|plan|design")
+        self.assertEqual(ab.task_names("planning"), ab.PLANNING_IDS)
+        self.assertEqual(ab.task_names("default"), ab.TASK_IDS)
+        self.assertEqual(ab.task_names("rust-cli,planning,rust-cli"), ["rust-cli", *ab.PLANNING_IDS])
+        self.assertEqual(ab.task_names("nope"), ["nope"])
+        # the canned results work for the new tasks (first build/test fails, later ones pass)
+        t = ab.TASK_BY_ID["plan-fastapi-review"]
+        self.assertIn("1 failed", ab.tool_result(t, 0, "run", {"command": "pytest -q"}, 0))
+        self.assertIn("10 passed", ab.tool_result(t, 2, "run", {"command": "pytest -q"}, 0))
+
+    def test_frozen_definitions(self):
+        got = ab.hashlib.sha256(json.dumps(ab.PLANNING_TASKS, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual(got, FROZEN_PLANNING)
+
+    def first_prompts(self, history):
+        """The messages of each planning task's first request (a stub request that stops after it)."""
+        seen = []
+
+        def stub(base, key, messages, max_tokens, model, extra=None, metrics_fn=None):
+            seen.append((json.dumps(messages, ensure_ascii=False), extra, max_tokens))
+            raise StopIteration
+
+        args = ab.argparse.Namespace(requests_per_turn=4, max_tokens=8192, base="http://x", model="m",
+                                     tool_delay=0.5, effort=None, thinking="on", temperature=0.0)
+        for t in ab.PLANNING_TASKS:
+            with self.assertRaises(StopIteration):
+                ab.run_task(t, args, KEY, do_request=stub, session=ab.new_session(ah.generate(history)))
+        return seen
+
+    def test_prompts_deterministic_and_sized(self):
+        a, b = self.first_prompts(40000), self.first_prompts(40000)
+        self.assertEqual(a, b)
+        for (_, extra, max_tokens) in a:
+            self.assertEqual((extra, max_tokens), ({"thinking": {"type": "enabled"}}, 8192))
+        # character-ratio estimates of the first user turn: the review task carries the ~1.8k-token module
+        turn = {t["id"]: ab.user_tokens(t["turns"][0]) for t in ab.PLANNING_TASKS}
+        self.assertTrue(1500 <= turn["plan-fastapi-review"] <= 2600, turn)
+        for tid, n in turn.items():
+            if tid != "plan-fastapi-review":
+                self.assertTrue(150 <= n <= 700, (tid, n))
+        # the first prompt is the 40k history plus system and the turn
+        hist = ah.size(ah.generate(40000))
+        for (msgs, _, _), t in zip(a, ab.PLANNING_TASKS):
+            self.assertIn(t["project"], msgs)
+        self.assertTrue(39000 <= hist <= 41000, hist)
+        enc = real_counter()
+        if enc is not None:  # real tokenizer: the module is 1.6k-2.0k tokens
+            self.assertTrue(1600 <= enc(ab.FASTAPI_INVENTORY) <= 2000)
+
+    def test_temperature_body_and_settings(self):
+        args = ab.argparse.Namespace(effort=None, thinking="on", temperature=0.0)
+        self.assertNotIn("temperature", ab.request_extra(args))   # greedy bodies unchanged
+        args.temperature = 1.0
+        self.assertEqual(ab.request_extra(args)["temperature"], 1.0)
+        srv = FakeServer(require_key=True)
+        try:
+            for temp, gate in (("0", True), ("1", False)):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = ab.main(["--base", srv.base, "--model", "test-model", "--tasks", "plan-rust-async",
+                                  "--temperature", temp, "--tokenizer", "/nonexistent", *ab.SHORT_ARGS])
+                self.assertEqual(rc, 0)
+                s = json.loads(out.getvalue().splitlines()[-1])
+                self.assertEqual((s["settings"]["temperature"], s["identity_gate"]), (float(temp), gate))
+                self.assertEqual(srv.bodies[-1]["temperature"], float(temp))
+                self.assertIn("all", err.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                ab.main(["--base", srv.base, "--temperature", "3"])
+        finally:
+            srv.close()
+
+
+class PlanningReportTests(unittest.TestCase):
+    def test_parity_model_matches_session_b(self):
+        # session B, default set: p 0.333, q 0.233, f 0.53 %, S 12.87 ms -> +0.13 % / +0.10 % at 0.75 ms
+        self.assertAlmostEqual(ab.tree_gain(0.333, 0.233, 0.0053, 12.87, 0.75), 0.0013, places=4)
+        self.assertAlmostEqual(ab.tree_gain_parity(0.333, 0.233, 0.0053, 12.87, 0.75), 0.0010, places=4)
+        # h = 1: phi = 1, the parity-limited model equals the free one
+        self.assertAlmostEqual(ab.tree_gain_parity(1.0, 0.0, 0.3, 15.0, 0.75), ab.tree_gain(1.0, 0.0, 0.3, 15.0, 0.75))
+
+    def test_segment_rates_and_report(self):
+        probe = dict(steps_gated=4, gated_top1_hit=1, gated_top2_hit=1, gated_top4_hit=3, steps_drafted=6,
+                     steps_other=0, drafted_proposed=30, drafted_accepted=12, gated_time_ms=61.0,
+                     drafted_time_ms=90.0, other_time_ms=0.0, probe_ms=1.0, committed_prob_sum=1.2,
+                     confidence_hist=[0, 0, 4] + [0] * 7, confidence_top1_hit=[0, 0, 1] + [0] * 7)
+        rows = [dict(output_tokens=40, reasoning_tokens=30, thinking_tokens=30, visible_tokens=10, thinking_s=1.0,
+                     visible_s=0.5, thinking_steps=10, visible_steps=5, thinking_probe=probe, visible_probe=probe)]
+        g = ab.segment_summary(rows)
+        self.assertEqual((g["thinking_drafted_accepted_per_step"], g["thinking_drafted_proposed_per_step"]), (2.0, 5.0))
+        self.assertEqual(g["visible_probe_rates"]["p"], 0.25)
+        self.assertIn("0.75", g["thinking_probe_rates"]["tree2_gain_parity"])
+        rec = dict(task="plan-rust-async", project="sync-cli-async", segments=g, decode_tok_s=120.0,
+                   tokens_per_step=2.5, thinking_share=0.75, accepted_per_step=1.5, proposed_per_step=4.0,
+                   probe_rates=ab.probe_rates(probe))
+        s = dict(rec, summary=True, settings=dict(temperature=1.0), identity_gate=False,
+                 probe=ab.probe_add([probe]))
+        lines = ab.report_lines([rec], s)
+        self.assertIn("not an identity gate", lines[0])
+        self.assertTrue(lines[2].startswith("plan-rust-async") and lines[3].startswith("all"))
+        self.assertIn("2.00/5.00", lines[2])
+        self.assertIn("1.50/4.00", lines[2])
+        self.assertTrue(any(x.startswith("  thinking segment") for x in lines))
+        self.assertIn("histogram", lines[-1])
+
+
 if __name__ == "__main__":
     unittest.main()
