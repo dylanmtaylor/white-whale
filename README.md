@@ -32,7 +32,9 @@ See [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tabl
 
 ## Run
 
-The current production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`; since 2026-12-09: r82's engine code and settings with the `WW_*` environment names, bit-identical outputs, [validation](benchmarks/reports/ww-env-validation-20261209.md); its settings are `deploy/profiles/tp2-prefill.yml` and the model-cli template). The benchmark tables were measured on `tp2-r82-20261208`. Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`: `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout (below; r82 plus the `WW_*` environment names). No image is published to a registry. The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed (`benchmarks/reports/lse-stride-fix-validation-20261205.md`); every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
+Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`. `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout (below); no image is published to a registry.
+
+This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`; since 2026-12-09: r82's engine code and settings with the `WW_*` environment names, bit-identical outputs, [validation](benchmarks/reports/ww-env-validation-20261209.md); settings in `deploy/profiles/tp2-prefill.yml` and the model-cli template). The benchmark tables were measured on `tp2-r82-20261208`.
 
 ### Requirements
 
@@ -46,6 +48,16 @@ The current production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-fl
 | Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions are untested |
 | Build | Docker BuildKit only (`deploy/build-image.sh source`), or on the host: CUDA 13.5 toolkit, Rust 1.100, FlashInfer `946200de` (`deploy/build-image.sh host`) | |
 
+### Names you will see
+
+| Name | Where | Why |
+|---|---|---|
+| `dsv41-flash-exl3` | Compose service and container (`docker logs dsv41-flash-exl3`) | Historical: the vLLM recipe's name, kept so model-cli and the harness address one name |
+| `DeepSeek V4.1 Flash` | The `model` field clients send (`--served-model-name` in `compose.yml` and `deploy/profiles/tp2-prefill.yml`) | |
+| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/rename-white-whale-2026-12-09.md)) |
+| `WW_*` | Environment variables | The old `DS4_` prefix still works as a deprecated alias; each legacy name used logs one boot line (`env: <legacy name> is deprecated, use <WW_ name>`) |
+| `White Whale` | The `engine` field of `/metrics` | |
+
 ### Setup on another machine
 
 1. Download the pack (any NVMe path; ~328 GiB):
@@ -53,9 +65,12 @@ The current production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-fl
 2. `cp deploy/.env.example deploy/.env` (gitignored) and set `WW_API_KEY` (any bearer token; no LiteLLM is needed, it is just the token clients send), `WW_GPUS` (the two RTX PRO 6000 cards: host indices or UUIDs from `nvidia-smi -L`), `WW_MODEL_DIR` (the pack), and where they differ from the defaults `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`. Every variable: [portability](docs/portability-2026-12-09.md).
 3. Create the prefix directory, owned by the container user: `install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"` (or your `WW_HOST_PREFIX_DIR`).
 4. Build the image (next section): `env -u SHELLOPTS bash deploy/build-image.sh source`.
-5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`):
-   `docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`
-   (the first boot pins ~70 GiB of experts per GPU and takes several minutes).
+5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`). The `ww` function is reused under [Operate](#operate):
+   ```sh
+   ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
+   ww up --no-build -d --wait
+   ```
+   The first boot pins ~70 GiB of experts per GPU and takes several minutes.
 6. Smoke test:
    ```sh
    set -a; . deploy/.env; set +a
@@ -65,6 +80,33 @@ The current production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-fl
      -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
    ```
    With wrong cards in `WW_GPUS` the container exits at startup with `inference GPUs: ... Set WW_GPUS ...` (`docker logs dsv41-flash-exl3`).
+
+### Operate
+
+Run these from the checkout, with `ww` defined as in step 5 (host-built image: drop `--env-file deploy/bundled-cuda.env`).
+
+- Stop: `ww down` (graceful; up to 4 min for in-flight requests).
+- Logs: `docker logs -f dsv41-flash-exl3`.
+- `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
+- `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token.
+- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](docs/runtime-flags-2026-12-07.md)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
+- Upgrade: update the checkout, rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), `ww down`, wipe the prefix tier (below), `ww up --no-build -d --wait`.
+
+The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
+
+- `<sha256>.kv`: prefix snapshots (64 GiB disk tier, oldest written evicted first), restored across boots.
+- `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
+- `.cache.lock`: the store's lock file.
+
+The directory is not split per image. A snapshot key covers the prefill flags, chunk size, tokenizer, config and checkpoint files, but not the engine binary, so a new image restores the old snapshots as-is. When you switch images, stop the server and wipe the tier (the next boot starts cold):
+
+```sh
+set -a; . deploy/.env; set +a
+ww down
+find "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}" -maxdepth 1 -name '*.kv' -delete
+```
+
+`.cache.lock` and `live/` can stay. (The benchmark harness keeps a separate tier per image id instead; see `benchmarks/harness/README.md`.)
 
 ### Build the image
 
@@ -99,7 +141,7 @@ curl -fsS http://127.0.0.1:8001/health
 | Reproduce benchmarks | [Benchmark index](benchmarks/) |
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) |
-| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Compose profiles](deploy/profiles/) |
+| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Benchmark history and fixed faults](docs/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation
 

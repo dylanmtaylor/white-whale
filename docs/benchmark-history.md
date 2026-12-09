@@ -72,7 +72,7 @@ Moved from the top of `~/llm/BENCHMARKS.md` on 2026-12-09 (paths made relative t
 - All four together: prime **182.6 s** against 204.7–205.6 s for the controls, and the 505k single prompt 39.5–41.6 s against 46.1–48.1 s.
 r79 changes (still in place): 32 MiB cuBLAS workspace (bit-identical to r68c, 100k needle gated), attention core v3 for launches of 16+ rows. r81: prefill allocation recovery and request error logging.
 
-Everything promoted since 2026-12-05 passed the 400k retrieval, poison-lifetime and A/B gates. The Dec 4 Xid 31 was an LSE stride bug in the FlashInfer prefill launch, fixed 2026-12-05.
+The Xid 31 prompt-path fault of 2026-12-04/05 was traced to an LSE stride bug in the FlashInfer sparse-MLA prefill launch and fixed 2026-12-05 ([validation](../benchmarks/reports/lse-stride-fix-validation-20261205.md)). Every later image passes the 400k retrieval gate, poison-mode lifetime boots and the full A/B brackets with bit-identical greedy outputs.
 
 Decode numbers are from the r77 bracket (cold controls; two measured waves per fixture, same scripts as the vLLM recipe). Prime and prompt numbers are from r82 (native, fresh boot, empty prefix tier) and r78 (vLLM, fresh boot):
 
