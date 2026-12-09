@@ -1,6 +1,6 @@
 # Compose profiles
 
-Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see `docs/rename-white-whale-2026-12-09.md`).
+Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see the [rename note](../../docs/rename-white-whale-2026-12-09.md)).
 
 The root [compose.yml](../../compose.yml) alone is **not** the recommended configuration (88 GiB expert cache, 4 GiB transient pool, no cold-expert plan, `WW_TP2_ASYNC_PEER=1`): the production settings need the TP2 profile overlay [tp2-prefill.yml](tp2-prefill.yml). That overlay selects `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`, a local moving tag built from this checkout; the published benchmarks ([BENCHMARKS.md](../../BENCHMARKS.md)) used `ds4-flash-rs:tp2-r82-20261208`. The other overlays below reproduce earlier or experimental images/configurations.
 
@@ -21,4 +21,4 @@ The root [compose.yml](../../compose.yml) alone is **not** the recommended confi
 
 For a native comparison using the workstation vLLM drafter and prefix-tier limits, append [reference-drafter.yml](reference-drafter.yml). It selects the released DSpark with five proposals, disables source and output lookup, and sets the native prefix tiers to 48 GiB RAM and 128 GiB disk. The [recipe-prefill.yml](recipe-prefill.yml) overlay selects the optional S8B build and 128-token physical prefill chunks. [Local reference, build and controls](../../benchmarks/reports/local-vllm-prefill.md)
 
-Pass the setup file to Compose: `--env-file deploy/.env` (from `deploy/.env.example`; on the workstation `--env-file ../models/.env` from the checkout next to the stack's `models/` directory). For a fresh clone, follow the [setup instructions](../../README.md#setup-on-another-machine). For the self-contained image built by `deploy/build-image.sh source` add `--env-file deploy/bundled-cuda.env` after the setup file: it moves the host CUDA toolkit bind out of the way and leaves every other mount (including the harness `/cpuexp` mount) as is.
+How to pass the setup file (`--env-file deploy/.env`, plus `deploy/bundled-cuda.env` for the self-contained image) and run the recommended profile: [README, Run](../../README.md#run). What each overlay and variable sets: [CONFIGURATION.md](../../CONFIGURATION.md#compose-files-and-profiles).

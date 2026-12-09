@@ -11,31 +11,7 @@ default. With no new variable set the effective container is unchanged here (see
 
 ## Variables
 
-All are read by Compose (interpolation) unless noted; put them in `deploy/.env` (from
-`deploy/.env.example`, gitignored) and pass `--env-file deploy/.env`. On the workstation's model-cli stack
-the same names go in `~/llm/models/.env`, the env file Compose reads for `~/llm/models/*.yml`.
-
-| Name | Default | Where used | What it controls |
-|---|---|---|---|
-| `WW_API_KEY` | none (required; falls back to `LITELLM_MASTER_KEY`) | `compose.yml`, model-cli template, engine (`serve`), harness `load_key` | Bearer token clients must send. Compose passes it to the container as `LITELLM_MASTER_KEY` (the name every image, including pre-portability ones, reads); the engine itself now also reads `WW_API_KEY` first (then `DSV41_API_KEY`, `LITELLM_MASTER_KEY`). No LiteLLM needed |
-| `WW_GPUS` | `1,2` | `compose.yml` (`NVIDIA_VISIBLE_DEVICES`), model-cli template, harness (`nvidia-smi -i`, GPU-in-use checks, VRAM samplers), `tools/six_capacity.py` | The two inference GPUs: host indices or UUIDs (`nvidia-smi -L`), comma-separated, exactly two |
-| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | `compose.yml`, model-cli template, `override.yml` (`WW_CPUEXP_DIR` default), `deploy/build-image.sh` | Host path of the model pack, mounted read-only at the fixed container path `/mnt/models/dsv41-flash-exl3` |
-| `WW_HOST_PREFIX_DIR` | `$HOME/.cache/ds4-flash-rs/prefix` | `compose.yml`, model-cli template, harness | Prefix cache (64 GiB disk tier) and live KV swap (`/prefix/live`, 128 GiB disk tier): ~192 GiB, NVMe. Must exist and be writable by `WW_RUN_UID` (the bind does not create it; `lib.sh` creates it for harness runs) |
-| `WW_PLANS_DIR` | `./plans` (repo root; was `$HOME/llm/custom-deepseek-4.1-flash-inference-engine/plans`) | `compose.yml`, model-cli template (absolute default there) | Static expert placement plans (`WW_COLD_PLAN=/plans/cold-local.json`) |
-| `WW_CUDA_DIR` | `/usr/local/cuda` | `compose.yml`, model-cli template, `deploy/build-image.sh host` (`CUDA_HOME`) | Host CUDA 13 toolkit mounted at `/usr/local/cuda` for images built with the root `Dockerfile`. `deploy/bundled-cuda.env` sets it to the empty `./deploy/no-host-cuda` |
-| `WW_HOST_CUDA_TARGET` | `/usr/local/cuda` | `compose.yml` | Container path of the `WW_CUDA_DIR` bind. `deploy/bundled-cuda.env` sets `/opt/no-host-cuda`, so the self-contained image's bundled `/usr/local/cuda/lib64` stays visible |
-| `WW_PORT` | `8001` | `compose.yml` / `tp2-prefill.yml` / `recipe-prefill.yml` command and healthcheck, model-cli template, harness (`BASE`), `warm_bracket.py`, hang watchdog | HTTP port (host networking) |
-| `WW_TP2_IMAGE` | `ds4-flash-rs:ww-env-latest` | `tp2-prefill.yml`, `deploy/build-image.sh` | Engine image (local tag) |
-| `WW_RUN_UID` / `WW_RUN_GID` | `1000` | `compose.yml` | Container user; must own `WW_HOST_PREFIX_DIR` |
-| `RAYON_NUM_THREADS` | `24` | `compose.yml`, engine | Host thread pool; 24 = the 9965WX's physical cores. Set to the physical core count |
-| `WW_ENV_FILE` | `~/llm/models/.env` if it exists, else `deploy/.env` | harness (`lib.sh`, `warm_bracket.sh`, hang watchdog) | Env file the harness passes to Compose and reads the key from. The error for a missing key names both files |
-| `WW_BASE` | `http://127.0.0.1:$WW_PORT` | harness, `warm_bracket.py` | Engine URL for every driver and client (`--base`) |
-| `WW_RECIPE_DIR` | `$WW_MODEL_DIR/recipe` | `build.rs`, `deploy/build-image.sh` | The pack's `recipe/` dir: the Diffbot expert GEMM kernel the `recipe-prefill` feature compiles (named build context `recipe` for the source build) |
-| `WW_FLASHINFER_DIR` | host build: required; source build: fetched from GitHub | `build.rs`, `deploy/build-image.sh` | FlashInfer checkout at `946200de` (`csrc/`, `include/`; build.rs checks `tools/flashinfer-sm120.sha256`) |
-| `WW_CPU_EXPERTS_CPUS` | unset: derived (was `0-4,6-10,12-16,18-22`) | engine (`WW_CPU_EXPERTS=1` only; off in production) | CPU expert pool. Unset now derives one logical CPU per physical core of the allowed set (`/proc/self/status`; per core the lowest allowed SMT sibling from `/sys`, so cpusets of second threads work), leaving every sixth core free, and logs it. The sixth-core rule mirrors the 9965WX's six-core CCDs (one core per CCD free; exactly the old default there) and is only a heuristic on other CPUs. Refuses with a message when fewer than two cores result |
-
-`WW_GPUS`, `WW_MODEL_DIR`, `WW_CUDA_DIR`, `WW_PORT` are registered in `src/env_registry.rs` `UNREAD`
-(Compose only); `WW_API_KEY` in `FLAGS` (read by `src/main.rs`).
+Every setup variable with its default, the files it appears in and its effect: [CONFIGURATION.md](../CONFIGURATION.md#setup-variables) (generated; the nuances this note recorded, such as `WW_API_KEY` reaching the container as `LITELLM_MASTER_KEY` and `bundled-cuda.env` moving rather than removing the CUDA bind, are in its notes column). The template with one comment per variable is `deploy/.env.example` (generated from the same metadata). On the workstation's model-cli stack the same names go in `~/llm/models/.env`. The table as written on 2026-12-09: `git show f90a0f9:docs/portability-2026-12-09.md`.
 
 ## GPU selection
 
@@ -95,23 +71,7 @@ passes `--host 0.0.0.0 --port ${WW_PORT:-8001}`.
 
 ## What stays host-fixed
 
-- **Hardware class.** Two RTX PRO 6000 Blackwell 96 GB cards (enforced), sm_120 kernels (`WW_CUDA_ARCH`
-  sm_120 / sm_120f / sm_120a only).
-- **Sizing, not re-derived:** `WW_MOE_CACHE_GIB` 80 (TP2 profile; 88 in the base compose), `WW_MOE_HEADROOM_MIB` 1024, `WW_TRANSIENT_POOL_MIB` 12288, 524,288-token context, six resident
-  sessions, live tiers 48 GiB RAM / 128 GiB disk, prefix tiers 6 GiB RAM / 64 GiB disk. They assume the
-  96 GiB cards, which the card check guarantees.
-- **`plans/cold-local.json`** (static expert placement: which experts live in pinned host RAM) was built
-  from this workstation's expert-routing statistics. It is shipped and host-independent in effect: it
-  depends on the model and the 2 × 96 GiB VRAM split, both fixed; a different workload mix could favour a
-  different plan (`tools/make_plan.py`), not a different machine.
-- **Host RAM:** 256 GB tested (~70 GB pinned cold experts, ~100 GB Engram page cache, ~12 GB process,
-  54 GiB RAM tiers). **Disk:** ~328 GiB pack + ~192 GiB tiers, NVMe.
-- **Model pack revision:** weights and JSON files at `451f7dcb` (byte-identical in `6110453b`, checked
-  through the HF tree API), `recipe/` at `6110453b`; documented download pins `6110453b`. The repo's `main`
-  has moved on (`df0e545f`, untested).
-- **CPU:** `RAYON_NUM_THREADS=24` is this host's physical core count (documented, not derived).
-- Engine defaults that name this host's pack path (`--model-dir`, `WW_PACK` in a test) are container paths:
-  the mount target stays `/mnt/models/dsv41-flash-exl3`, so they need no change.
+Hardware class, sizing, RAM/disk, pack revision and CPU threads: [README, Requirements](../README.md#requirements) (merged there 2026-12-09).
 
 ## No-op on this host
 

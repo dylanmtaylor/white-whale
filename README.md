@@ -43,12 +43,12 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 
 | What | Needed | Notes |
 |---|---|---|
-| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced: the engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked). The VRAM budgets (80 GiB expert cache per GPU, 12 GiB transient pool) and `plans/cold-local.json` assume them. Other GPUs on the host are fine; `WW_GPUS` picks the two |
+| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced: the engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked). The sizing is fixed, not re-derived per host, and assumes these cards: 80 GiB expert cache per GPU, 1 GiB MoE headroom and a 12 GiB transient pool in the TP2 profile (the base `compose.yml` alone: 88 / 4 / 4 GiB), 524,288-token context, six resident sessions and the KV tiers below. Kernels are built for sm_120 only (`WW_CUDA_ARCH` sm_120 / sm_120f / sm_120a). `plans/cold-local.json` depends on the model and the 2 × 96 GiB split, not on the host. Other GPUs on the host are fine; `WW_GPUS` picks the two |
 | Driver / container stack | NVIDIA driver 615.71.09 tested: it reports CUDA 13.4, and the CUDA 13.5 runtime runs on it through minor-version compatibility. Docker 29.10.1 with Compose v5.8.0 tested (no lower bound is claimed; Compose must support nested `${A:-${B:?}}` defaults and `runtime:`), NVIDIA Container Toolkit with the `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`; tested 1.20.2) | Compose selects the GPUs through `runtime: nvidia` + `NVIDIA_VISIBLE_DEVICES` |
-| Host RAM | 256 GB tested | ~70 GB pinned cold experts, ~100 GB page cache for the Engram tables, ~12 GB process, 48 GiB live-KV RAM tier + 6 GiB prefix RAM tier. Less was not tested |
+| Host RAM | 256 GB tested | ~70 GB pinned cold experts, ~100 GB page cache for the Engram tables, ~12 GB process, 48 GiB live-KV RAM tier + 6 GiB prefix RAM tier (54 GiB). Less was not tested |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB for the prefix (64 GiB) and live-swap (128 GiB) tiers | The Engram tables are read randomly from the pack |
-| CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count |
-| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions are untested |
+| CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count (default 24, this host's; not derived) |
+| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions (the repo's `main` is at `df0e545f`) are untested. Container paths (`/mnt/models/dsv41-flash-exl3`, `/prefix`, `/plans`) are fixed; only the host side is configurable |
 | Build | Docker BuildKit only (`deploy/build-image.sh source`), or on the host: CUDA 13.5 toolkit, Rust 1.100, FlashInfer `946200de` (`deploy/build-image.sh host`) | |
 
 ### Names you will see
@@ -65,7 +65,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 
 1. Download the pack (any NVMe path; ~328 GiB):
    `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
-2. `cp deploy/.env.example deploy/.env` (gitignored) and set `WW_API_KEY` (any bearer token; no LiteLLM is needed, it is just the token clients send), `WW_GPUS` (the two RTX PRO 6000 cards: host indices or UUIDs from `nvidia-smi -L`), `WW_MODEL_DIR` (the pack), and where they differ from the defaults `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`. Every variable: [portability](docs/portability-2026-12-09.md).
+2. `cp deploy/.env.example deploy/.env` (gitignored) and set `WW_API_KEY` (any bearer token; no LiteLLM is needed, it is just the token clients send), `WW_GPUS` (the two RTX PRO 6000 cards: host indices or UUIDs from `nvidia-smi -L`), `WW_MODEL_DIR` (the pack), and where they differ from the defaults `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`. Every variable: [CONFIGURATION.md](CONFIGURATION.md#setup-variables).
 3. Create the prefix directory, owned by the container user: `install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"` (or your `WW_HOST_PREFIX_DIR`).
 4. Build the image (next section): `env -u SHELLOPTS bash deploy/build-image.sh source`.
 5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`). The `ww` function is reused under [Operate](#operate):
@@ -92,7 +92,7 @@ Run these from the checkout, with `ww` defined as in step 5 (host-built image: d
 - Logs: `docker logs -f dsv41-flash-exl3`.
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token.
-- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](docs/runtime-flags-2026-12-07.md)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
+- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
 - Upgrade: update the checkout, rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), `ww down`, wipe the prefix tier (below), `ww up --no-build -d --wait`.
 
 The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
@@ -125,6 +125,8 @@ git clone https://github.com/flashinfer-ai/flashinfer.git /tmp/flashinfer && git
 WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh host
 ```
 
+Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/portability-2026-12-09.md#image-build).
+
 ### This workstation
 
 The TP2 profile (`deploy/profiles/tp2-prefill.yml`; required for the production settings, the root Compose file alone is not the recommended configuration) enables the measured TP2 coding defaults: the 12,288-token prefill chunk (`WW_PREFILL_CHUNK`), LFU expert eviction, peer-index split, batch-aware speculative confidence, batched top-k, output consensus, repeated-output lookup, and text caching. It serves six resident sessions with a 512k context and RAM/disk KV rotation. With no setup variables set every default is this workstation's: GPUs 1 and 2, the pack at `/mnt/models/dsv41-flash-exl3`, port 8001, the host toolkit at `/usr/local/cuda`. For the existing `model-cli` setup, select the configured image with `model-cli switch white-whale` (`dsv41-flash-rust` is the deprecated alias; overrides go in `~/llm/models/.env`); the vLLM profile remains available as `dsv41-flash-exl3`. By hand, with the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
@@ -136,6 +138,8 @@ install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
 docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
 curl -fsS http://127.0.0.1:8001/health
 ```
+
+Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`). `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` shows which image serves.
 
 ## Project guide
 

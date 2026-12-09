@@ -2,50 +2,9 @@
 
 ## Run
 
-Machine setup (GPUs, model pack, key, port, directories) is configuration only: copy `deploy/.env.example` to `deploy/.env`, set `WW_API_KEY` and whatever differs from the defaults, and pass the file to Compose. [Requirements and setup on another machine](../README.md#setup-on-another-machine) · [Variables and design](portability-2026-12-09.md)
+Setup, the `ww` Compose function, operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade) and the image build: [README, Run](../README.md#run). Every variable, flag, route and Compose profile: [CONFIGURATION.md](../CONFIGURATION.md). Overlays of earlier releases: [Compose profiles](../deploy/profiles/README.md).
 
-```sh
-docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
-```
-
-That line runs the host-built image. For the self-contained image (`deploy/build-image.sh source`) add `--env-file deploy/bundled-cuda.env` after `--env-file deploy/.env`.
-
-The recommended profile is `deploy/profiles/tp2-prefill.yml`. The commands below are the workstation's earlier coding-profile recipe; on another machine replace `--env-file ../models/.env` with `--env-file deploy/.env`.
-
-### The coding profile on the benchmark workstation
-
-The coding profile uses the locally built release image. It drafts repeated patterns using each client’s own verified output at single- and multi-client loads and reuses vocabulary-head weights across verification rows. It retains tiled attention ranking, shared prefix restoration and LFU expert eviction. After a coding tool call, idle GPUs prepare up to 32,768 tokens of history for the next request. The HTTP server reuses tokenized text when an agent sends the same file or tool result in a later turn. [Concurrent decoding measurements](../benchmarks/reports/concurrent-repetition.md)
-
-Run these commands from the root of this checkout beside the workstation stack’s `models/` directory.
-
-> **Warning:** these overlays pin images built before the `WW_*` rename. Those images read only the legacy `DS4_` names, so they ignore the `WW_*` settings in the Compose files and boot on engine defaults. Convert the files first with `python3 tools/env_rename.py --reverse <file> > <copy>` and pass the copies ([profiles](../deploy/profiles/README.md)).
-
-```sh
-export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
-install -d -m 700 "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}"
-docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml up --no-build -d --wait
-```
-
-For a fresh installation, build the named image first: either from source inside Docker (`deploy/build-image.sh source`, no host toolkit needed) or on the host using Rust, a C++ host compiler and CUDA 13 with sm_120 support (`deploy/build-image.sh host`; CUDA 13.5 and Rust 1.100 were used here). The host-built image packages the executable and mounts the host toolkit (`WW_CUDA_DIR`) read-only. [Build the current release](../README.md#build-the-image) · [Restore the previous coding profile](../benchmarks/reports/concurrent-repetition.md)
-
-This selects the Rust engine for the existing DeepSeek service on port 8001 (`WW_PORT`) and uses its existing secret for authentication. It replaces the DeepSeek container in the `models` Compose project. The Rust server drains accepted requests on shutdown. Compose allows up to four minutes before forcing a stop. Finish active requests before switching. If another rotation model holds the GPUs, stop that model with `model-cli stop` first. The Compose file gives the container the host GPUs in `WW_GPUS` (default `1,2`, the workstation's two RTX PRO 6000 cards); the engine refuses to start unless both are RTX PRO 6000 Blackwell. LiteLLM continues to serve clients on port 4000. The prior LFU and base LRU images have separate launch commands. [Checkpoint profiles](../benchmarks/reports/expert-cache.md#running-the-candidate-on-this-workstation)
-
-Launch a coding client from its project directory using one of these commands.
-
-```sh
-eval "$(model-cli codex white-whale)"
-eval "$(model-cli claude white-whale)"
-eval "$(model-cli pi white-whale)"
-```
-
-The rotation menu displays the original DeepSeek label for both implementations. To see which binary is serving, run `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` (model-cli's container; `dsv41-flash-exl3` when started from this repo's Compose). The regular DeepSeek model entry points to the original serving recipe. A later `model-cli switch dsv41-flash-exl3` can start that recipe. Use the Compose command above to select Rust again. Use this command to restore the original service.
-
-```sh
-cd ~/llm
-docker compose -p models -f models/dsv41-flash-exl3.yml up -d --wait
-```
-
-The TP2 prefill profile accepts `WW_TP2_PRELOAD_LAYERS` from 0 (default) through 20. At startup both inference GPUs load their routed expert shards for the first requested encoder layers in checkpoint order. Each complete layer uses about 2.39 GiB per GPU. Each rank stops when it reaches its expert cache budget or its next allocation would leave less than 512 MiB free. Preloading copies weights before readiness and leaves routed access counts at zero. The `tp2_preload` startup log reports per-device slot counts and bytes, preload time and total model-open time.
+Both KV tiers on disk, the prefix snapshots and the live swap (`live/`), live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`). The directory is shared by every image: the snapshot key covers neither the engine binary nor most prompt-path flags, so a new image restores old snapshots as-is. Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](../README.md#operate)). The benchmark harness keeps a separate tier per image id instead ([harness](../benchmarks/harness/README.md)).
 
 ## Prefix caching and API
 
