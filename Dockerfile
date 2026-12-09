@@ -2,7 +2,11 @@ FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884
 LABEL org.opencontainers.image.title="White Whale" \
       org.opencontainers.image.description="Native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash" \
       org.opencontainers.image.licenses="MIT" \
-      io.whitewhale.env-prefix="WW_"
-COPY target/release/ds4-flash-rs /usr/local/bin/ds4-flash-rs
-COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/ds4-flash-rs/
-ENTRYPOINT ["/usr/local/bin/ds4-flash-rs"]
+      io.whitewhale.env-prefix="WW_" \
+      io.whitewhale.image="white-whale"
+COPY target/release/white-whale /usr/local/bin/white-whale
+# Deprecated pre-rename binary name for tooling that runs or copies it by path; removed after one release cycle
+# (docs/notes/rename-white-whale-2026-12-09.md, stage 3). Copy the binary out with `docker cp -L` or by the entrypoint path.
+RUN ln -s white-whale /usr/local/bin/ds4-flash-rs
+COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/white-whale/
+ENTRYPOINT ["/usr/local/bin/white-whale"]

@@ -264,6 +264,9 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_TREE_LOWCONF_WIDTH", &["2", "3", "4"]),
         ("WW_TREE_LOWCONF_DEPTH", &["1", "2"]),
         ("WW_TREE_LOWCONF_MAX_CONF", &["0", "0.4", "1"]),
+        ("WW_GATE_MIN_CHAIN", &["0", "1", "2"]),
+        ("WW_DRAFT_SKIP_AFTER", &["1", "4", "64"]),
+        ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -281,6 +284,12 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
     assert!(s.parse(&set(&[("WW_FAST_ATTN_V3_MIN_ROWS", "0x10")])).is_err());
     assert!(s.parse(&set(&[("WW_FAST_ATTN_V3_MIN_ROWS", "99999")])).is_err());
     assert!(s.parse(&set(&[("WW_CONFIDENCE_THRESHOLD", "NaN")])).is_err());
+    for (name, bad) in [
+        ("WW_GATE_MIN_CHAIN", "3"), ("WW_DRAFT_SKIP_AFTER", "0"), ("WW_DRAFT_SKIP_AFTER", "65"),
+        ("WW_DRAFT_SKIP_PROBE_EVERY", "0"), ("WW_DRAFT_SKIP_PROBE_EVERY", "08x"), ("WW_DRAFT_SKIP", "2"),
+    ] {
+        assert!(s.parse(&set(&[(name, bad)])).is_err(), "{name}={bad:?} accepted");
+    }
 }
 
 #[test]
@@ -325,6 +334,15 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_TREE_LOWCONF_DEPTH", Some("2")), 2);
     assert_eq!(code("WW_TREE_LOWCONF_MAX_CONF", None), crate::model::spec_tree::MAX_CONF_UNSET);
     assert_eq!(code("WW_TREE_LOWCONF_MAX_CONF", Some("0.3")), u64::from(0.3f32.to_bits()));
+    assert_eq!(code("WW_GATE_MIN_CHAIN", None), 0);
+    assert_eq!(code("WW_GATE_MIN_CHAIN", Some("0")), 0);
+    assert_eq!(code("WW_GATE_MIN_CHAIN", Some("2")), 2);
+    assert_eq!(code("WW_DRAFT_SKIP", None), 0);
+    assert_eq!(code("WW_DRAFT_SKIP", Some("1")), 1);
+    assert_eq!(code("WW_DRAFT_SKIP_AFTER", None), 4);
+    assert_eq!(code("WW_DRAFT_SKIP_AFTER", Some("12")), 12);
+    assert_eq!(code("WW_DRAFT_SKIP_PROBE_EVERY", None), 8);
+    assert_eq!(code("WW_DRAFT_SKIP_PROBE_EVERY", Some("3")), 3);
     for mode in [
         crate::runtime::split_argmax::Mode::Off,
         crate::runtime::split_argmax::Mode::All,
@@ -366,6 +384,8 @@ fn without_changes_the_effective_values_are_the_environment() {
         &HEAD_ROW_TILES, &VERIFY_MX_TILES, &VERIFY_MX_TILES_UPTO, &SPLIT_ARGMAX, &CONFIDENCE_THRESHOLD,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &TREE_LOWCONF,
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
+        &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
+        &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -482,6 +502,49 @@ fn tree_lowconf_flags_switch_at_runtime() {
     for cell in [&TREE_LOWCONF, &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF] {
         assert_eq!(cell.get(), None);
     }
+}
+
+/// The speculation levers (src/gate_levers.rs) switch at a step boundary:
+/// the readers follow the published values and return to the boot
+/// environment (unset in the test process) on a reset.
+#[test]
+fn gate_levers_switch_at_runtime_and_reset() {
+    use crate::model::gate_levers::{min_chain, skip_config, SkipConfig};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = (min_chain(), skip_config());
+    let Change::Set(set_) = s
+        .parse(&set(&[
+            ("WW_GATE_MIN_CHAIN", "1"),
+            ("WW_DRAFT_SKIP", "1"),
+            ("WW_DRAFT_SKIP_AFTER", "6"),
+            ("WW_DRAFT_SKIP_PROBE_EVERY", "3"),
+        ]))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    // Not idle-only: adopted on a busy engine.
+    assert!(matches!(s.adopt(Change::Set(set_), true), Outcome::Applied { .. }));
+    assert_eq!(min_chain(), 1);
+    assert_eq!(skip_config(), Some(SkipConfig { after: 6, probe_every: 3 }));
+    let Change::Set(set_) = s.parse(&set(&[("WW_GATE_MIN_CHAIN", "2"), ("WW_DRAFT_SKIP", "0")])).unwrap() else {
+        unreachable!()
+    };
+    assert!(matches!(s.adopt(Change::Set(set_), true), Outcome::Applied { .. }));
+    assert_eq!((min_chain(), skip_config()), (2, None));
+    // "" = unset: the defaults (k = 4, m = 8) with the switch on.
+    let Change::Set(set_) = s
+        .parse(&set(&[("WW_DRAFT_SKIP", "1"), ("WW_DRAFT_SKIP_AFTER", ""), ("WW_DRAFT_SKIP_PROBE_EVERY", "")]))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(matches!(s.adopt(Change::Set(set_), true), Outcome::Applied { .. }));
+    assert_eq!(skip_config(), Some(SkipConfig { after: 4, probe_every: 8 }));
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((min_chain(), skip_config()), boot);
+    assert_eq!(GATE_MIN_CHAIN.get(), None);
 }
 
 #[test]

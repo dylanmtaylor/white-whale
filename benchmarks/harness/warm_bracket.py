@@ -441,7 +441,9 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
     out["step_timing"] = st
     if phase == "app":
         out.update(app_phase(records, log, ref, delta))
-        out["counters"] = {k: v for k, v in delta.items() if k.startswith(("prefix_reused", "requests_started", "batch_steps"))}
+        out["counters"] = {k: v for k, v in delta.items()
+                           if k.startswith(("prefix_reused", "requests_started", "batch_steps", "gate_min_chain.",
+                                            "draft_skip."))}
         return out
     if phase == "needle":
         out["hashes"] = needle_hashes(records)
@@ -484,7 +486,8 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
                 out["tokens_per_step"] = round(toks / bs, 2)
     keep = ("decode_arena", "decode_arena_v2", "hop_fusion", "upload_stream", "split_argmax", "meminfo_cache",
             "spec_k_", "multi_", "six_target", "prefix_reused", "requests_started", "batch_steps", "rotations",
-            "resumes", "prompt_buffer_release", "decode_moe", "cp_index", "step_timing", "fast_attn_")
+            "resumes", "prompt_buffer_release", "decode_moe", "cp_index", "step_timing", "fast_attn_",
+            "gate_min_chain.", "draft_skip.")
     out["counters"] = {k: v for k, v in delta.items() if k.startswith(keep)}
     return out
 
@@ -665,7 +668,7 @@ def control_spread(arms):
 
 # --------------------------------------------------------------------------------------- backends
 class DockerBackend:
-    service = "dsv41-flash-exl3"
+    service = "white-whale-bench"  # harness container (override.yml container_name)
 
     def logs_cmd(self, since):
         # Epoch seconds: docker reads a zone-less ISO timestamp as LOCAL time, which on a UTC-8 host pointed 8 h into
@@ -1115,11 +1118,13 @@ N={shlex.quote(tmp)}
 R={shlex.quote(str(Path(wt) / "tools" / "env_rename.py"))}
 set -o pipefail
 [ -f "$R" ] || {{ echo "missing $R: WT={wt} predates the WW_* env prefix (run that checkout's own gate flow)" >&2; exit 1; }}
+# a WT with the white-whale compose service (rename note, stage 2) also needs the copies' service names renamed
+S=; grep -q '^  white-whale:' {shlex.quote(str(Path(wt) / "compose.yml"))} && S=--services
 mkdir -p "$G" "$N/nsys" "$N/cores" || exit 1
 for f in {files}; do
     [ -e "$T/$f" ] || {{ echo "missing $T/$f" >&2; exit 1; }}
     sed -e "s#/[^ \\"=]*/benchmarks/results/agents/{template.name}#$G#g" -e "s#/tmp/r75#$N#g" \\
-        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" | python3 -I "$R" - > "$G/$f" && [ -s "$G/$f" ] \\
+        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" | python3 -I "$R" $S - > "$G/$f" && [ -s "$G/$f" ] \\
         || {{ echo "converting $T/$f failed" >&2; exit 1; }}
 done
 echo "$(date -Is) gate session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> "$G/runner.log"
@@ -1152,7 +1157,7 @@ def dry_run(plan, a):
       + (" (kept across sessions; restores stored 404k prompts)" if a.prime == "warm" else " (emptied before boot)"))
     P(f"boot env     production.env + {a.session_env}")
     P(f"boot         {a.compose}")
-    P("safety       refuse if production is up (unless STOP_PRODUCTION=1), if dsv41-flash-exl3 already runs, if another")
+    P("safety       refuse if production is up (unless STOP_PRODUCTION=1), if the harness engine (white-whale-bench) already runs, if another")
     P("             process holds the GPU lock or the WW_GPUS cards (default 1,2); trap restores production on exit; hang watchdog beside the boot")
     P("\n== prime (once)")
     steps = ["prime"] + (["prime-coding"] if {"c6", "c1"} & set(plan["phases"]) else []) \

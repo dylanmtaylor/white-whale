@@ -3,6 +3,6 @@
 target/**
 !target/release
 target/release/**
-!target/release/ds4-flash-rs
+!target/release/white-whale
 !THIRD_PARTY_NOTICES.md
 !LICENSE

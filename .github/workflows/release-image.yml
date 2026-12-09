@@ -1,0 +1,154 @@
+# Publish the self-contained White Whale image (deploy/Dockerfile.source: pinned CUDA 13.5 builder, bundled CUDA
+# runtime libraries) to ghcr.io/theogravity/white-whale when a release tag v* is pushed. No GPU is needed: the build
+# only compiles (nvcc targets sm_120 without a device); nothing in the Dockerfile runs the engine.
+# Cost estimate (standard ubuntu-latest runner, 4 vCPU / 16 GB / ~14 GB free disk before cleanup): 30-50 min cold
+# (pull the ~9 GB CUDA devel base, rustup, cargo + nvcc; build.rs runs nvcc one file at a time, the FlashInfer prefill
+# kernels dominate), less with a warm GHA cache. Risks: disk (base image + target/ + BuildKit layers need ~35-40 GB,
+# hence the cleanup step; a "no space left on device" failure means more must be removed or a larger runner) and
+# memory (CARGO_BUILD_JOBS=2 keeps rustc + nvcc inside 16 GB).
+# Release: git tag v0.1.0 && git push origin v0.1.0  ->  ghcr.io/theogravity/white-whale:0.1.0 (README, "Pull a published image").
+name: release-image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)publish, e.g. v0.1.0"
+        required: true
+  pull_request:
+    paths:
+      - Dockerfile
+      - deploy/Dockerfile.source
+      - .dockerignore
+      - .github/workflows/release-image.yml
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/theogravity/white-whale
+  # The model pack revision README pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
+  PACK_REPO: diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000
+  PACK_REVISION: 6110453b901e4b51da66f539f3802b5c7f18e8e8
+
+jobs:
+  check:
+    # Lint both Dockerfiles on pull requests (no build, no push).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: docker build --check
+        run: |
+          docker build --check .
+          docker build --check -f deploy/Dockerfile.source .
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    concurrency:
+      group: release-image-${{ github.event.inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Free disk space (CUDA devel base + Rust toolchain + build cache need ~40 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Version
+        id: v
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          # prereleases (v1.2.3-rc.1) never move :latest or :major.minor
+          if [[ $TAG == *-* ]]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # A venv: ubuntu-24.04's system pip is externally managed (PEP 668). huggingface_hub >= 0.34 ships the `hf` CLI
+      # (`huggingface-cli` is the deprecated name).
+      - name: Fetch the model pack recipe kernels (public repo, no token)
+        run: |
+          python -m venv "$RUNNER_TEMP/hf"
+          "$RUNNER_TEMP/hf/bin/pip" install --quiet 'huggingface_hub>=0.34'
+          "$RUNNER_TEMP/hf/bin/hf" download "$PACK_REPO" --revision "$PACK_REVISION" --include 'recipe/kernels/**' \
+            --local-dir "$RUNNER_TEMP/pack"
+          test -f "$RUNNER_TEMP/pack/recipe/kernels/xmoe_do_i8/dof_gemm.cu"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.v.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.v.outputs.tag }},enable=${{ steps.v.outputs.prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ steps.v.outputs.prerelease == 'false' }}
+            type=raw,value=sha-${{ steps.v.outputs.short }}
+          labels: |
+            org.opencontainers.image.title=White Whale
+            org.opencontainers.image.revision=${{ steps.v.outputs.revision }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA
+
+      # FlashInfer 946200de is fetched by the Dockerfile's flashinfer-src stage (pinned commit; build.rs verifies
+      # every used file against tools/flashinfer-sm120.sha256). The io.whitewhale.* labels come from the Dockerfile.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.source
+          build-contexts: recipe=${{ runner.temp }}/pack/recipe
+          # CARGO_BUILD_JOBS=2: memory on the 16 GB runner (nvcc already runs one file at a time in build.rs)
+          build-args: |
+            REVISION=${{ steps.v.outputs.revision }}
+            CARGO_BUILD_JOBS=2
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          # mode=min: only the final image layers; mode=max would push the ~9 GB devel builder past the 10 GB GHA cache
+          cache-to: type=gha,mode=min
+          provenance: mode=max
+          sbom: true
+
+      # Artifact attestations need a public repository (or GitHub Enterprise Cloud); the repo is private today, so
+      # this step runs only once it is public. The build-push provenance and SBOM above are attached either way.
+      - uses: actions/attest-build-provenance@v2
+        if: github.event.repository.visibility == 'public'
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

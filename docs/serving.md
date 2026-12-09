@@ -65,7 +65,7 @@ The server tokenizes the fully rendered request, including role markers, tool de
 | Explicit output budget greater than 524,288 | HTTP 400 with the requested budget and available room |
 | Native `POST /v1/messages/count_tokens` with 524,289 input | HTTP 200 with the full count, zero inference admissions |
 
-For a valid prompt, the native service caps an otherwise valid output budget at the remaining room, preserving the original serving recipe's behavior. When it caps the budget, it sends `x-ds4-effective-max-tokens` and either `x-ds4-requested-max-tokens` or `x-ds4-default-max-tokens`. LiteLLM delivered the capped output and usage but omitted those custom response headers in the tested routes.
+For a valid prompt, the native service caps an otherwise valid output budget at the remaining room, preserving the original serving recipe's behavior. When it caps the budget, it sends `x-ww-effective-max-tokens` and either `x-ww-requested-max-tokens` or `x-ww-default-max-tokens` (plus the deprecated `x-ds4-*` twins for one release cycle; [API.md](../API.md#response-headers)). LiteLLM delivered the capped output and usage but omitted those custom response headers in the tested routes.
 
 | API | Over-limit error |
 |---|---|

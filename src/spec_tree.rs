@@ -151,6 +151,41 @@ pub(crate) fn score_allows(config: &Config, score: f32) -> bool {
     }
 }
 
+/// A round the tree may take, decided before the confidence gate runs: every
+/// condition but the gate's own outcome holds (tree on, one decoding session
+/// and draft request, the session's attention state ready, the tree fits the
+/// draft width, the anchor position and decode path eligible). The tree then
+/// fires on a round the gate empties whose first score passes the bound
+/// (`fires`); the gate's min chain (`WW_GATE_MIN_CHAIN`) yields to it exactly
+/// then (`confidence::Gate::tree_fires`), and takes every other emptied round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Eligible {
+    pub config: Config,
+}
+impl Eligible {
+    pub(crate) fn fires(&self, score: f32) -> bool {
+        score_allows(&self.config, score)
+    }
+}
+
+/// The pre-gate decision for one round: `None` = the tree is off or the step
+/// is not solo (nothing counted); `Some(Err(why))` = a solo round the tree
+/// cannot take (counted if the gate empties it); `Some(Ok(_))` = eligible.
+/// `path` = `attention::tree_decode_eligible` at the anchor position.
+pub(crate) fn plan(
+    config: Option<Config>,
+    solo: bool,
+    ready: bool,
+    width: usize,
+    path: impl FnOnce(&Config) -> Result<(), Skip>,
+) -> Option<Result<Eligible, Skip>> {
+    let config = config.filter(|_| solo)?;
+    if !ready || config.width * config.depth > width {
+        return Some(Err(Skip::Other));
+    }
+    Some(path(&config).map(|()| Eligible { config }))
+}
+
 /// The causal mask of chain row `row` over the block's rows (bit j = row j
 /// visible, itself included). The kernels never build masks (a row's
 /// visibility is its `(level, shift)` pair); the masks state and test it.
@@ -315,6 +350,13 @@ pub(crate) fn walk(layout: &Layout, mut draw: impl FnMut(usize) -> Result<u32>) 
 pub(crate) enum Draft {
     Fire { layout: Layout, cost_ns: u64 },
     Skip(Skip),
+}
+
+/// A tree round's outcome for the speculation levers (`WW_DRAFT_SKIP`'s skip
+/// state): a learned round whose accepted count is the walk's (an accepted
+/// node ends a skip like any accepted draft; an empty walk extends the run).
+pub(crate) fn lever_outcome(walk: &Walk, solo: bool) -> super::gate_levers::Outcome {
+    super::gate_levers::Outcome::Learned { accepted: walk.accepted, solo }
 }
 
 /// Why a gated solo round did not become a tree (counted, not logged).

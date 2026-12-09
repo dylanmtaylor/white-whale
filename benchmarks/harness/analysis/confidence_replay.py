@@ -95,6 +95,13 @@ class Round:
     prompt: int | None = None
     committed: list[int] | None = None
     policy: str | None = None
+    # src/gate_levers.rs fields (absent = 0 / None): `min_chain=N` on a round the gate emptied and
+    # WW_GATE_MIN_CHAIN forced to N drafts (kept = N then), `draft_skip=skip|probe` on a WW_DRAFT_SKIP
+    # decision, `probe_rank=R` (WW_SPEC_PROBE) on a gated round: the committed token's rank in the drafter's
+    # first-position top-4 (-1 = not among them).
+    min_chain: int = 0
+    draft_skip: str | None = None
+    probe_rank: int | None = None
     ts: datetime | None = None
     lineno: int = 0
     phase: str = "all"
@@ -152,6 +159,9 @@ def parse_line(line: str, lineno: int = 0) -> Round | StepTiming | None:
         r.prompt = int(fields["prompt"])
         r.committed = _list(fields["committed"], int)
     r.policy = fields.get("policy")
+    r.min_chain = int(fields.get("min_chain", 0))
+    r.draft_skip = fields.get("draft_skip")
+    r.probe_rank = int(fields["probe_rank"]) if "probe_rank" in fields else None
     return r
 
 
@@ -308,7 +318,10 @@ def policy_mismatches(rounds: list[Round], legacy_sessions: int = 1) -> tuple[in
         if r.policy is None or r.source != "learned" or not r.scores:
             continue
         checked += 1
-        bad += Policy.parse(r.policy).keep(r.scores, r.is_solo(legacy_sessions)) != r.kept
+        keep = Policy.parse(r.policy).keep(r.scores, r.is_solo(legacy_sessions))
+        if keep == 0 and r.min_chain:
+            keep = min(r.min_chain, len(r.scores))  # WW_GATE_MIN_CHAIN forced the emptied round
+        bad += keep != r.kept
     return checked, bad
 
 

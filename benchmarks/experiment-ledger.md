@@ -6,7 +6,7 @@ Early runs generally used two RTX PRO 6000 cards at 375 W, six measured code-edi
 
 Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and is flat (inside the control spread) on the rest; reject only if it is net-flat or something regresses beyond noise. Always bracket a candidate with controls from the same session: this host drifted ~3.5% within one evening.
 
-**Serving status (2026-12-09): production runs `ds4-flash-rs:ww-env-6c3a5e2` (= `ww-env-latest`, also tagged `white-whale:latest`), r82's engine code and settings with the `WW_*` environment names, bit-identical to `tp2-r82-20261208` ([validation](reports/ww-env-validation-20261209.md)); `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
+**Serving status (2026-12-09): production runs `ds4-flash-rs:api-efaf4ca` (= `ww-env-latest`, also tagged `white-whale:latest`; rollback `ww-env-6c3a5e2`), r82's engine code and settings with the `WW_*` environment names and the direct harness API, bit-identical to `tp2-r82-20261208` ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md)); `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
 
 **Research history.** Rounds 44 and 45 retained the production expert placement and idle-prefill cap. Rounds 46–49 measured a cold shared-prefix gain and repaired CUDA lifetime gaps. Round 50 found a memory dip on initially successful scratch allocations. Round 51 protected large plain scratch allocations on both frozen Pi fixtures. Round 52 reproduced the cold-prefix benefit and captured pressure on smaller allocations during live edits. Rounds 53–54 found a substantial tool-return latency gain from earlier snapshots, but the live lookup changed greedy tool choices. Round 55 reproduced the change with an in-memory split and traced the tool decision to two shape-sensitive compressor projections on one exchange. Round 56 prevented the observed frozen-replay scratch OOMs and passed six live task grades, but the 2 GiB configuration missed one long-decode comparison. The 1.5 GiB follow-up passed both frozen memory workloads and missed reasoning parity on one response. Round 57 measured a reproducible streaming stall during simultaneous cold prefills on Round 43. Round 58 reduced this stall to about 1.31 seconds at both contention levels. Experiment queue: retired 2026-12-09 (`git show 57a1834:TODO.md`)
 
@@ -746,6 +746,19 @@ without a host CUDA mount (prime and 25k hashes equal). ~/llm `feature/model-cli
 lines, 25k hashes = WW boot, LiteLLM answers; `switch white-whale` keeps it running). Xid 519 → 519.
 
 [Report](reports/ww-env-validation-20261209.md) · [Raw](results/agents/ww-env-validation-20261209/)
+
+**Direct-API merge: GPU validation, production switch (2026-12-09 02:33–03:15 PST).** No speed change intended.
+`main` efaf4ca was built from a clean worktree with `deploy/build-image.sh host ds4-flash-rs:api-efaf4ca` (cargo 87 s).
+Identity: `warm_bracket.sh C C` with a cold prime and the needle phase. Prime, C6, C1, 25k and the 100k needle matched the
+references in both arms, with digests identical to the ww-env validation. Sanity numbers: C1 18.72 / 18.67 ms, C6 forward
+37.52 / 37.78 ms, 25k 749 / 745 tok/s, cold prime 189 s. Three API boots (keyed, open, open + `WW_ADMIN_FLAGS=1`)
+behaved as API.md says. Claude Code, Codex (namespace `multi_agent_v1` sent and accepted, function calls round-trip),
+Pi, omp, opencode and the OpenAI SDK used DeepSeek-style all worked against the engine directly. `api_conformance.py`
+live gave 7/9, with two false FAILs from the tool's eager scripted checks. Promoted: `ww-env-latest` (and
+`white-whale:latest`) moved to `api-efaf4ca`. Through LiteLLM, the three routes answer, Claude Code WebSearch works, and a
+469k-token `openai/` request without `max_tokens` gets `x-ds4-default-max-tokens: 65536`. Xid 519 → 519.
+
+[Report](reports/direct-api-validation-20261209.md)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 

@@ -386,3 +386,36 @@ fn parsers_and_config_overrides() {
     assert!(score_allows(&c, 0.29) && !score_allows(&c, 0.3) && !score_allows(&c, f32::NAN));
     assert!(score_allows(&Config { max_conf: None, ..c }, f32::NAN));
 }
+
+#[test]
+fn plan_decides_before_the_gate() {
+    let c = Config { width: 2, depth: 2, max_conf: Some(0.3) };
+    let ok = |_: &Config| Ok(());
+    assert_eq!(plan(None, true, true, 9, ok), None, "tree off");
+    assert_eq!(plan(Some(c), false, true, 9, ok), None, "not solo: nothing counted");
+    assert_eq!(plan(Some(c), true, false, 9, ok), Some(Err(Skip::Other)), "state not ready");
+    assert_eq!(plan(Some(c), true, true, 3, ok), Some(Err(Skip::Other)), "2 x 2 rows exceed width 3");
+    assert_eq!(plan(Some(c), true, true, 9, |_| Err(Skip::Parity)), Some(Err(Skip::Parity)));
+    let e = plan(Some(c), true, true, 4, ok).unwrap().unwrap();
+    assert!(e.fires(0.29) && !e.fires(0.3) && !e.fires(f32::NAN));
+}
+
+/// Tree rounds drive `WW_DRAFT_SKIP`'s state like learned rounds: empty walks
+/// extend the empty run into a skip, an accepted node ends it; a tree round is
+/// never counted as a forced min chain.
+#[test]
+fn tree_rounds_update_the_skip_state() {
+    use super::super::gate_levers::{SessionLevers, SkipConfig};
+    let config = Some(SkipConfig { after: 2, probe_every: 3 });
+    let miss = Walk { root: 3, branch: None, accepted: 0, next: 3 };
+    let hit = Walk { root: 7, branch: Some(1), accepted: 1, next: 9 };
+    let mut levers = SessionLevers::default();
+    levers.verified_with(config, lever_outcome(&miss, true), 0, 0);
+    assert!(!levers.skip.skipping());
+    levers.verified_with(config, lever_outcome(&miss, true), 0, 0);
+    assert!(levers.skip.skipping(), "two empty tree rounds start the skip");
+    levers.verified_with(config, lever_outcome(&hit, true), 0, 0);
+    assert!(!levers.skip.skipping(), "an accepted tree node ends it");
+    assert_eq!(levers.counts.skip.recoveries, 1);
+    assert_eq!(levers.counts.min_chain, Default::default(), "never a forced round");
+}

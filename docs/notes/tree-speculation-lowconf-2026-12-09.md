@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Plan: branch the first draft position (top-2) only on solo steps the confidence gate empties; estimated +8–19 % on reasoning-heavy C1 text before fixed costs, if the unknowns hold. Implemented default-off and runtime-switchable on perf/tree-lowconf (WW_TREE_LOWCONF, §8; odd positions only, ~0.5–0.8 ms fixed cost per tree round estimated); not yet measured on a GPU.
+conclusion: Plan: branch the first draft position (top-2) only on solo steps the confidence gate empties. Implemented default-off and runtime-switchable on perf/tree-lowconf (WW_TREE_LOWCONF, §8); odd positions only, so the modelled app gain is +7–14 % at p = 0.25, q = 0.5 (§3.1): measurement bracket with a +8 % bar; not yet measured on a GPU.
 link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
 -->
 # Tree speculation for low-confidence steps: plan (2026-12-09)
@@ -137,6 +137,33 @@ Reading it:
   0b) needs no tree. It captures the `p` term; the tree adds only `(1 − p) q`. If p turns out ≥ 0.4, the chain may be
   enough.
 
+### 3.1 The parity limit of the implementation (added with §8)
+
+The implementation fires only when the anchor sits at an **odd** position (§8.1: a ratio-2 compressed pair must be
+pooled from one branch's nodes), so only a share φ of the gated rounds become trees:
+
+- **Fired share.** On a run of consecutive gated rounds the parity is not random: a fired round commits 1 + a tokens
+  (a = 1 with probability h = p + (1 − p) q at depth 1), so the next anchor stays odd with probability h, and a
+  skipped (even) round commits 1 token and makes the next anchor odd. The stationary share of odd anchors is
+  **φ = 1 / (2 − h)** (h = 0.625 → φ = 0.727). Gated rounds scattered among drafted ones see random parity, φ = 0.5;
+  the truth lies between and the bracket measures it (`fired_share`).
+- **Model with the limit.** Per gated round 1 + φ h tokens for S + φ (n r + F), F = the fixed cost per tree round:
+  g = (1 + φ h) S / (S + φ (n r + F)) − 1, phase gain G = 1 / ((1 − f) + f / (1 + g)) − 1.
+- **Numbers, shape (2), p = 0.25, q = 0.5, S = 15 ms, f = 0.5:**
+
+| r (ms/row) | F (ms) | φ = 1/(2 − h) | φ = 0.5 (random) | parity-free (φ = 1) |
+|---:|---:|---:|---:|---:|
+| 0.75 | 0.65 | +13.7 % | +10.1 % | +17.4 % |
+| 0.75 | 1.25 | +12.4 % | +9.2 % | +15.7 % |
+| 1.5 | 0.65 | +10.5 % | +7.8 % | +13.3 % |
+| 1.5 | 1.25 | +9.3 % | +7.0 % | +11.7 % |
+
+- **What +15 % needs** (φ = 1/(2 − h)): q ≥ 0.56 at p = 0.25 with the cheap row and fixed costs, q ≥ 0.75 with the
+  expensive ones (p = 0.15: q ≥ 0.61 / 0.78; p = 0.4: q ≥ 0.45 / 0.68). The review's estimate with the c1-404k costs
+  (§8.3) is +6–8 % at random parity and +9–12 % at the 73 % fired share, i.e. +15 % only if q ≥ 0.68 (p = 0.25) or
+  p ≥ 0.52. **+15 % is therefore not a realistic bar for this implementation**; the bracket is a measurement bracket
+  with a +8 % promotion bar (plan §3), and the even-position extension (§8.6) is valued from the measured p and q.
+
 ## 4. Identity
 
 Claim: with a greedy target, tree verification commits **the same tokens** as chain verification.
@@ -255,9 +282,18 @@ and ignored. Status stays **open** until the GPU identity tests and the bracket
 ### 8.1 Design assumptions (read these first)
 
 - **Trigger.** A decode step with exactly one decoding session, a learned round, and an empty proposal after the
-  confidence gate (`propose_many`'s single-request paths, `tree_lowconf` in `src/draft.rs:240`). Optional
+  confidence gate (`propose_many`'s single-request paths, `tree_lowconf` in `src/draft.rs`). Optional
   `WW_TREE_LOWCONF_MAX_CONF`: the gate's first score must be below it (unset = the gate's own decision; the gate's curve
-  is kept on solo rounds while the tree is on, as the probe does, `src/confidence.rs`). `width × depth` must fit the
+  is kept on solo rounds while the tree is on, as the probe does, `src/confidence.rs`).
+- **Decided before the gate, shared with the min chain** (`WW_GATE_MIN_CHAIN`, merged from `perf/gate-levers`).
+  Everything but the gate's own outcome is decided first (`spec_tree::plan`: tree on, solo, the session's attention
+  state ready, `width × depth` fits, `tree_decode_eligible` at the anchor position incl. parity) and handed to the gate
+  (`Gate::with_tree`); the gate's lever hook (`gated_action`) gives an emptied round to the tree exactly when the tree
+  takes it (eligible and the first score passes the bound) and the min chain to every other emptied round (an even
+  position, a busy state, a score above the bound). If drafting the tree then fails (no runner-up, a CUDA error), the
+  round falls back to the min chain. Tree rounds go through the same post-verify bookkeeping as chain rounds
+  (`levers.verified` with the walk's accepted count, `take_forced`, the trace's lever fields), so `WW_DRAFT_SKIP`'s
+  state sees them. `width × depth` must fit the
   round's learned draft width (`WW_SPEC_K_SOLO` = 9 in production), so every row bound sized at boot from the draft
   width (hop-fusion landings, warm-up shapes) covers the tree. Lookup rounds and multi-session steps are never trees.
 - **Candidates** (same drafter logits, no extra drafter forward): width 2 = `ds4_markov_tree` branching at step 0 (chain
@@ -334,10 +370,20 @@ candidate's row; an EOS target token is never accepted); the bonus is the target
 
 Per tree round, beyond the extra verify rows (`width × depth`): candidates ≈ 0.03–0.05 ms at width 2 (≈ 0.1–0.3 ms at
 width 3–4: the 517 KB row read-back), one extra index-selection pass per extra branch at each of the 8 index layers
-(≈ 0.4–0.6 ms of GPU time at width 2, the dominant fixed cost), ≈ 20–30 small copy / remap launches (≈ 0.1 ms), and on
-a later-branch win ≈ 0.05 ms of commit moves; rotary tables, the per-path Engram n-grams and the walk are < 0.03 ms.
-Total ≈ **0.5–0.8 ms** for (2), 0.7–1.0 for (2,1), 1.0–1.7 for width 3: −3 to −5 points of the affected step's gain at
-~15 ms (§3: −3 % per 0.5 ms). The bracket plan's §5 has the table.
+(≈ 0.4–0.6 ms of GPU time at width 2 at ~50k), ≈ 20–30 small copy / remap launches (≈ 0.1 ms), and on a later-branch
+win ≈ 0.05 ms of commit moves; rotary tables, the per-path Engram n-grams and the walk are < 0.03 ms. Two selection
+costs grow with the context and were missing from the first estimate:
+
+- the **anchor group** (anchor + branch 0) leaves the batched radix selection (`WW_INDEX_SELECT_BATCH` /
+  `_RADIX`, which a gated step's single row uses) for the unbatched `device_select` (sampled multi-row path);
+- a **depth-1 branch** is a 1-row selection, so it loses the multi-row score mode 5's shared key tiles (one pass over
+  the keys for all rows of a call, widths ≥ 16,384): every extra branch re-reads the keys, **≈ 0.6 ms per extra branch
+  at c1 404k**.
+
+Total ≈ **0.5–0.8 ms** for (2) at ~50k, but ≈ 1.2–1.5 ms at 404k; 0.7–1.0 / ~1.5 for (2,1); 1.0–1.7 / ~2.5 for width 3:
+−3 to −5 points of the affected step's gain at ~15 ms (§3: −3 % per 0.5 ms), more at 404k. **The "c1 404k flat" guard
+is at risk**: c1 has gated rounds too, and there a tree round pays the 404k selection cost for the same hit rates. The
+bracket plan's §5 has the table.
 
 - **`WW_SPEC_K_SOLO`**: unchanged; the drafter drafts its solo width as before, the tree only reads logits rows 0–1 of
   that forward, and fires only when `width × depth ≤` that width.
@@ -360,12 +406,13 @@ changes have been hash-identical in every bracket), plus three new places:
    untouched per-session kernel on per-path chain buffers, for v1, v2 and v3 (GPU test below).
 2. **Group-wise index selection**: the branch's rows are selected in a separate `device_select` call with 1–2 rows
    (depth 1–2) instead of inside one call of 1 + width × depth rows, and outside the batched selection. Exact only if
-   the selection is row-count invariant: `index_score_mode(.., rows, ..)` picks the scorer by row count and the
-   one-row top-k takes a different algorithm (`rank_positions` + `DeviceTopK`) than the sampled multi-row path. Both
-   are exact top-k (ties to the earlier position) over the same scores, so they agree **if the scores are bit-equal
-   across modes**; the chain already relies on this (a gated step selects 1 row, a drafted one 2–10), and the batched
-   vs unbatched selection is exact by its note. Any decode path where this fails would already show as a hash change
-   between gate settings.
+   the selection is row-count and path invariant: `index_score_mode(.., rows, ..)` picks the scorer by row count, and
+   in production (`WW_INDEX_SELECT_BATCH=1`, `_RADIX=1`) every chain row is selected by the batched radix select
+   (`index_batch`) while the tree's groups take the unbatched `device_select` (the sampled path for 2+ rows,
+   `rank_positions` + `DeviceTopK` for 1 row). All are exact top-k (ties to the earlier position) over the same scores,
+   so they agree **if the scores are bit-equal across modes and the batched / unbatched selections agree** (exact by the
+   index-select-batch note; its GPU identity tests are the evidence). The chain relies on the score-mode part already
+   (a gated step scores 1 row, a drafted one 2–10); the unbatched path is new for production decode rows.
 3. **Row-count-dependent dense / MoE arithmetic**: the tree adds rows to a step (3–9 instead of 1), the same range
    chain verification uses at C1 (2–10 rows). The r76 lesson (an 8 MiB cuBLAS workspace changed outputs through
    algorithm selection by row count) is the risk class: anything whose algorithm, tiling or split-K depends on the
@@ -387,23 +434,35 @@ EOS at the root and at a child, draw order; **identity on a fake engine: tree on
 1,000 random steps** (gated, drafted and ineligible steps mixed, the committed text equals the greedy reference);
 counters, suffix and merge; parsers and runtime-cell precedence); runtime flags (accepted values, encodings, a test that
 the process store's adoption reaches `spec_tree::config` flag by flag and a reset restores it, the registry tests);
-`model` (the speculative-line tree suffix); Python (`tests/test_app_build.py`: tree deltas, flat form, sums, rates,
-bracket lines, app phase).
+`model` (the speculative-line tree suffix); `attention` (the commit plan applied to host models of the ring and both
+compressed sources for every shape, winning branch and accepted count: winner moved, losers truncated, the unpaired
+ratio-2 row picked through the layout; `move_row`'s bounds; the position predicate's floor and parity; `SOURCE_RATIOS`
+= the ratios of `source`); composition with the gate levers (`spec_tree::plan`; the min chain yields only to a tree
+that fires and keeps parity-skipped / above-bound rounds; tree rounds drive `WW_DRAFT_SKIP`'s state and never count as
+forced); Python (`tests/test_app_build.py`: tree deltas, flat form, sums, rates, bracket lines, app phase).
 
 GPU, `#[ignore]` with a reason (commands in the header of `tools/test_gpu.sh`, docs/testing.md):
 `cuda_tree_attention_matches_the_chain_layout_and_the_masked_mean` (expectation: **bit-identical** to the per-path
 chain kernel for every row and version; head 0 within 0.004 of the host mean over the explicitly masked keys),
 `cuda_tree_copy_and_pick_remap` (exact), `cuda_tree_lowconf_candidates_follow_the_markov_chain` (exact ids),
-`cuda_tree_lowconf_commits_the_greedy_tokens` (identical token sequences, every tree arm fires).
+`cuda_e2e_tree_lowconf_identity` (a ~2k and a ~34k-token request, the long one through score mode 5 and the layer
+24–36 filtered selection: identical tokens, identical target attention snapshot and drafter snapshot after the last
+token, every tree arm fires with a later branch winning, i.e. the commit moves and the key swap ran, 2×2 with child
+hits).
 
 ### 8.6 Limits and what remains
 
-- **Odd positions only**: about half of the gated solo rounds are skipped (`skipped_parity`). Firing on even positions
-  needs, per extra branch and ratio-2 source, one more pooled pair (anchor row + the branch's first node, the device
-  pooling kernel with the anchor's row as carry) appended as an extra compressed row, then the same swap / remap / move
-  machinery; not built.
-- **GPU session**: run the four GPU tests (identity first), then the bracket
+- **Odd positions only** (§3.1): 27–50 % of the gated solo rounds are skipped (`skipped_parity`; such a round takes the
+  min chain when `WW_GATE_MIN_CHAIN` is on).
+- **Follow-up design: even positions.** At an even anchor a depth-1 node completes the ratio-2 pair (anchor, node).
+  Per extra branch k ≥ 1 and ratio-2 source (owners 2, 8, 14): pool one more pair with the existing device pooling
+  kernel (`ds4_attn_pool_pairs_split`, the anchor's compressor row as the carry, branch k's first node as the row) and
+  append it as an extra compressed row past the block's rows; `Layout::compressed_rows` maps branch k's logical index
+  `pos / 2` to it; `select_tree`'s key swap, the pick remap and `compact_tree_branch` then work unchanged (they move
+  through the map). Cost: W − 1 extra pool + norm + `indexer.wk` launches at three layers (≈ 0.1 ms). Value: φ → 1,
+  i.e. the parity-free column of §3.1 at the measured p, q, r and F; build it only if that column clears the bar.
+- **GPU session**: run the GPU tests (identity first), then the measurement bracket
   ([plan](../../benchmarks/harness/plans/tree-lowconf-bracket.md): C / T21 / T22 / T31 / C on app + c1 + 25k + needle,
-  two reversed sessions; go at app ≥ +15 % against both neighbouring controls with c1 / 25k flat and every hash
-  identical). Record the measured fixed cost per tree round from the step timing (tree vs gated step time at equal
-  context) next to §8.3's estimate.
+  two reversed sessions; promote at app ≥ +8 % against both neighbouring controls with c1 / 25k / needle flat and every
+  hash identical). Record the fired share, the cost per tree round (tree vs gated step time at equal context), the hit
+  rates and the realised and parity-free modelled gains next to §3.1 and §8.3.

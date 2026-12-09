@@ -88,7 +88,13 @@ def call(base, key, wire, proxy, messages, budget, stream, timeout):
         mime = response.headers.get_content_type()
         row = dict(http_status=response.status, content_type=mime,
                    limit_headers={k.lower(): v for k, v in response.headers.items()
-                                  if k.lower().startswith("x-ds4-")})
+                                  if k.lower().startswith("x-ww-") and k.lower() != "x-ww-dropped-tools"})
+        # the deprecated pre-rename x-ds4-* names must mirror x-ww-* (one release cycle)
+        legacy = {k.lower().replace("x-ds4-", "x-ww-", 1): v for k, v in response.headers.items()
+                  if k.lower().startswith("x-ds4-")}
+        if not row["limit_headers"]:  # an image from before the rename's stage 3 sends only x-ds4-*
+            row["limit_headers"] = legacy
+        row["legacy_headers_match"] = legacy == row["limit_headers"]
         if mime == "text/event-stream":
             completion = Completion()
             for frame in frames(response):
@@ -172,10 +178,11 @@ def validate(row, window):
         if not proxy:
             expected = {}
             if requested != 1:
-                expected = {"x-ds4-effective-max-tokens": "1",
-                            ("x-ds4-default-max-tokens" if requested is None else "x-ds4-requested-max-tokens"):
+                expected = {"x-ww-effective-max-tokens": "1",
+                            ("x-ww-default-max-tokens" if requested is None else "x-ww-requested-max-tokens"):
                                 str(4096 if requested is None else requested)}
             require(row["limit_headers"] == expected, "incorrect cap disclosure headers")
+            require(row["legacy_headers_match"], "x-ds4-* headers do not mirror x-ww-*")
 
 
 def main():

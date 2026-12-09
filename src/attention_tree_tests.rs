@@ -229,3 +229,137 @@ fn cuda_tree_copy_and_pick_remap() -> Result<()> {
     assert!(out[..100].iter().chain(&out[684..]).all(|&v| v == 0));
     Ok(())
 }
+
+// ---- CPU tests of the tree commit (no GPU: the moves are planned purely and
+// applied here to host models of the ring and the compressed sources) ----
+
+/// Host model of one verification block: every buffer holds tags (physical row
+/// r of the block = 1_000 + r; committed history = its position), written the
+/// way the forward writes them (window slot by physical position, ratio-1
+/// compressed row per physical row, ratio-2 pairs over physical positions with
+/// the carried row of position pos - 1). Then the commit plan is applied and
+/// the ordinary rollback truncates. The surviving state must be exactly the
+/// state of the chain [anchor, winning nodes]: winner moved, losers gone, the
+/// unpaired ratio-2 row picked through the layout.
+#[test]
+fn tree_commit_plan_moves_the_winner_and_discards_the_losers() {
+    use crate::model::spec_tree::Layout;
+    let tag = |r: usize| 1_000 + r;
+    let mut checked = 0;
+    for width in 2..=4usize {
+        for depth in 1..=2usize {
+            let tree = Layout::new(depth, (0..width).map(|k| (0..depth).map(|l| (10 * k + l) as u32).collect()).collect())
+                .unwrap();
+            let rows = tree.rows();
+            for pos in [2049usize, 4095, 300_001] {
+                assert!(tree.fits(pos, &SOURCE_RATIOS));
+                for k in 0..width {
+                    for accepted in 0..=depth {
+                        // Forward writes.
+                        let mut ring = vec![usize::MAX; 2 * WINDOW];
+                        for p in pos.saturating_sub(2 * WINDOW)..pos {
+                            ring[p % (2 * WINDOW)] = p;
+                        }
+                        for r in 0..rows {
+                            ring[(pos + r) % (2 * WINDOW)] = tag(r);
+                        }
+                        let mut ratio1: Vec<usize> = (0..pos).chain((0..rows).map(tag)).collect();
+                        // pos odd: position pos - 1 is the carried half.
+                        let carry = pos - 1;
+                        let mut ratio2: Vec<(usize, usize)> = (0..(pos - 1) / 2).map(|i| (2 * i, 2 * i + 1)).collect();
+                        for j in 0..(1 + rows) / 2 {
+                            let first = if j == 0 { carry } else { tag(2 * j - 1) };
+                            ratio2.push((first, tag(2 * j)));
+                        }
+                        // Commit.
+                        let plan = tree_commit_plan(&tree, pos, k, accepted).expect("fits");
+                        if k == 0 {
+                            assert!(plan.slots.iter().all(|&(d, s)| d == s) && plan.rows.iter().all(|m| m.1 == m.2));
+                        }
+                        for &(dst, src) in &plan.slots {
+                            ring[dst] = ring[src];
+                        }
+                        for &(ratio, logical, physical) in &plan.rows {
+                            match ratio {
+                                1 => ratio1[logical] = ratio1[physical],
+                                2 => ratio2[logical] = ratio2[physical],
+                                _ => unreachable!(),
+                            }
+                        }
+                        let next = pos + 1 + accepted;
+                        ratio1.truncate(next);
+                        ratio2.truncate(next / 2);
+                        let pending = (next % 2 == 1).then(|| {
+                            let branch = (accepted > 0).then_some(k);
+                            tag(tree_pending_row(Some(&tree), branch, next - 1 - pos))
+                        });
+                        // The chain of the committed path.
+                        let path = |l: usize| if l == 0 { tag(0) } else { tag(tree.row(k, l)) };
+                        for l in 0..=accepted {
+                            assert_eq!(ring[(pos + l) % (2 * WINDOW)], path(l), "ring {width}x{depth} k {k} a {accepted}");
+                            assert_eq!(ratio1[pos + l], path(l));
+                        }
+                        assert_eq!(ratio1.len(), next, "losers past the commit are gone");
+                        assert_eq!(ratio1[..pos], (0..pos).collect::<Vec<_>>()[..]);
+                        assert_eq!(ratio2[(pos - 1) / 2], (carry, tag(0)));
+                        if accepted == 2 {
+                            assert_eq!(ratio2[(pos + 1) / 2], (path(1), path(2)), "the branch's own pair");
+                        }
+                        assert_eq!(ratio2.len(), next / 2);
+                        assert_eq!(pending, (next % 2 == 1).then(|| path(next - 1 - pos)), "unpaired row");
+                        // Older window rows are untouched.
+                        for p in pos - WINDOW..pos {
+                            assert_eq!(ring[p % (2 * WINDOW)], p);
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 3 * (2 * 2 + 2 * 3 + 3 * 2 + 3 * 3 + 4 * 2 + 4 * 3));
+}
+
+#[test]
+fn tree_pending_row_and_move_row_bounds() {
+    use crate::model::spec_tree::Layout;
+    let tree = Layout::new(2, vec![vec![5, 6], vec![7, 8], vec![9, 4]]).unwrap();
+    assert_eq!(tree_pending_row(Some(&tree), Some(2), 1), 5);
+    assert_eq!(tree_pending_row(Some(&tree), Some(1), 2), 4);
+    assert_eq!(tree_pending_row(Some(&tree), Some(1), 0), 0);
+    assert_eq!(tree_pending_row(Some(&tree), None, 0), 0);
+    assert_eq!(tree_pending_row(None, None, 3), 3, "a chain row is its level");
+    assert!(move_row_ok(10, 12, 584, 13 * 584));
+    assert!(!move_row_ok(10, 12, 584, 13 * 584 - 1), "the source row must be written");
+    assert!(!move_row_ok(12, 12, 584, 20 * 584) && !move_row_ok(13, 12, 584, 20 * 584), "only later onto earlier");
+    assert!(!move_row_ok(0, 1, 0, 10));
+    assert!(!move_row_ok(0, usize::MAX, 132, usize::MAX));
+}
+
+/// The position predicate of `tree_decode_eligible`: the long-context floor
+/// (1,057) and the parity rule (odd anchors only), for every shape.
+#[test]
+fn tree_position_predicate_floor_and_parity() {
+    use crate::model::spec_tree::Skip;
+    for width in 2..=4 {
+        for depth in 1..=2 {
+            assert_eq!(tree_position_ok(1055, width, depth), Err(Skip::Other));
+            assert_eq!(tree_position_ok(1056, width, depth), Err(Skip::Other));
+            assert_eq!(tree_position_ok(1057, width, depth), Ok(()));
+            assert_eq!(tree_position_ok(1058, width, depth), Err(Skip::Parity));
+            for pos in [33_001usize, 404_151] {
+                assert_eq!(tree_position_ok(pos, width, depth), Ok(()));
+                assert_eq!(tree_position_ok(pos + 1, width, depth), Err(Skip::Parity));
+            }
+        }
+    }
+    assert_eq!(tree_position_ok(2049, 5, 1), Err(Skip::Other), "invalid shape");
+}
+
+/// `SOURCE_RATIOS` lists exactly the ratios `source` uses.
+#[test]
+fn source_ratios_cover_every_source() {
+    let used: std::collections::BTreeSet<usize> = (0..40).filter_map(source).map(|(_, r)| r).collect();
+    let listed: std::collections::BTreeSet<usize> = SOURCE_RATIOS.into_iter().collect();
+    assert_eq!(used, listed);
+}

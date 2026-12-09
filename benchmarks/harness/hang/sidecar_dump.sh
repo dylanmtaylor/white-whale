@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs INSIDE the gdb sidecar, which shares the engine container's PID namespace (--pid=container:<name>) but NOT its
-# mount namespace. Usage: sidecar_dump.sh stacks|threads|maps|pid   (ENGINE_EXE overrides /usr/local/bin/ds4-flash-rs)
+# mount namespace. Usage: sidecar_dump.sh stacks|threads|maps|pid   (ENGINE_EXE overrides the engine path; default: /usr/local/bin/white-whale, then the pre-rename /usr/local/bin/ds4-flash-rs)
 #
 # Why the explicit sysroot: gdb's default sysroot is "target:", which for a process in another mount namespace makes
 # gdb setns() into that namespace to read /proc/<pid>/exe and every shared library. setns(CLONE_NEWNS) needs
@@ -9,15 +9,17 @@
 # (r3-kernels GX3, 2026-12-06). /proc/<pid>/root is the engine's root filesystem as seen from the shared PID namespace
 # and needs only ptrace access, so pointing sysroot and the executable there gives full Rust + libc + libcuda symbols.
 mode=${1:-stacks}
-exe=${ENGINE_EXE:-/usr/local/bin/ds4-flash-rs}
 p=
-for d in /proc/[0-9]*; do                       # exact executable first (cmdline may be rewritten), then the old cmdline rule
-    [ "$(readlink "$d/exe" 2>/dev/null)" = "$exe" ] && { p=${d#/proc/}; break; }
+for exe in ${ENGINE_EXE:-/usr/local/bin/white-whale /usr/local/bin/ds4-flash-rs}; do
+    for d in /proc/[0-9]*; do                   # exact executable first (cmdline may be rewritten), then the old cmdline rule
+        [ "$(readlink "$d/exe" 2>/dev/null)" = "$exe" ] && { p=${d#/proc/}; break; }
+    done
+    if [ -z "$p" ]; then
+        for d in /proc/[0-9]*; do tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q "^$exe" && { p=${d#/proc/}; break; }; done
+    fi
+    [ -n "$p" ] && break
 done
-if [ -z "$p" ]; then
-    for d in /proc/[0-9]*; do tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q "^$exe" && { p=${d#/proc/}; break; }; done
-fi
-[ -n "$p" ] || { echo "sidecar: no process running $exe in this PID namespace"; ps -eo pid,comm,args 2>/dev/null || ls /proc; exit 2; }
+[ -n "$p" ] || { echo "sidecar: no process running ${ENGINE_EXE:-white-whale or ds4-flash-rs} in this PID namespace"; ps -eo pid,comm,args 2>/dev/null || ls /proc; exit 2; }
 r=/proc/$p/root
 case $mode in
 pid) echo "$p" ;;

@@ -681,6 +681,12 @@ impl PackedRows {
     }
 }
 
+/// `Rows::move_row`'s precondition: a later row onto an earlier one, both
+/// inside the `len` bytes written.
+fn move_row_ok(dst: usize, src: usize, stride: usize, len: usize) -> bool {
+    stride > 0 && dst < src && src.checked_add(1).and_then(|n| n.checked_mul(stride)).is_some_and(|end| end <= len)
+}
+
 #[derive(Default)]
 struct Rows {
     /// `WW_DECODE_TP`: copy of the written bytes on the peer GPU and how
@@ -798,7 +804,7 @@ impl Rows {
     fn move_row(&mut self, dst: usize, src: usize, stride: usize) -> Result<()> {
         let writer = self.writer.ok_or_else(|| state_error("tree commit on host compressed rows"))?;
         let (buffer, len) = &self.devices[&writer];
-        require_state!(dst < src && (src + 1) * stride <= *len, "invalid tree compressed row move");
+        require_state!(move_row_ok(dst, src, stride, *len), "invalid tree compressed row move");
         let data = buffer.data::<u8>();
         cuda_ok(
             unsafe {
@@ -811,6 +817,8 @@ impl Rows {
         if let Some((_, synced)) = &mut self.tp_mirror {
             *synced = (*synced).min(from);
         }
+        // `cp` counts index-key rows (only key `Rows` have any); the same
+        // `bytes / INDEX_BYTES` convention as `truncate`.
         self.cp.truncate(from / INDEX_BYTES);
         for (&dev, (_, uploaded)) in self.devices.iter_mut() {
             if dev != writer {
@@ -1267,11 +1275,7 @@ impl AttentionState {
                         // The unpaired row is position next - 1 (a tree:
                         // the committed branch's node at that level).
                         if next - 1 >= mark.pos {
-                            let level = next - 1 - mark.pos;
-                            let row = match (&mark.tree, mark.tree_branch) {
-                                (Some(t), Some(k)) if level > 0 => t.row(k, level),
-                                _ => level,
-                            };
+                            let row = tree_pending_row(mark.tree.as_ref(), mark.tree_branch, next - 1 - mark.pos);
                             Some(PendingRow {
                                 kv: kv.clone(),
                                 gates: gates.clone(),
@@ -1363,6 +1367,8 @@ impl AttentionState {
         k: usize,
         accepted: usize,
     ) -> Result<()> {
+        let plan = tree_commit_plan(tree, pos, k, accepted)
+            .ok_or_else(|| state_error("tree branch straddles a compressed row"))?;
         let row_bytes = (DIM * size_of::<u16>()) as u64;
         let mut pairs: std::collections::BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();
         for w in self.windows.values_mut() {
@@ -1372,11 +1378,9 @@ impl AttentionState {
                 .ok_or_else(|| state_error("tree commit without a device window"))?;
             let base = ring.data::<u8>() as u64;
             let table = pairs.entry(ring.device).or_default();
-            for level in 1..=accepted {
-                let dst = ((pos + level) % (2 * WINDOW)) as u64;
-                let src = ((pos + tree.row(k, level)) % (2 * WINDOW)) as u64;
-                table.push(base + dst * row_bytes);
-                table.push(base + src * row_bytes);
+            for &(dst, src) in &plan.slots {
+                table.push(base + dst as u64 * row_bytes);
+                table.push(base + src as u64 * row_bytes);
             }
             w.epoch += 1;
         }
@@ -1394,13 +1398,9 @@ impl AttentionState {
                 )
             })?;
         }
-        let next = pos + 1 + accepted;
         for (&owner, src) in &mut self.sources {
             let (_, ratio) = source(owner).ok_or_else(|| state_error("unknown compressed source"))?;
-            let map = tree
-                .compressed_rows(k, pos, ratio)
-                .ok_or_else(|| state_error("tree branch straddles a compressed row"))?;
-            for (logical, physical) in map.into_iter().filter(|&(l, _)| l < next / ratio) {
+            for &(_, logical, physical) in plan.rows.iter().filter(|m| m.0 == ratio) {
                 src.keys.move_row(logical, physical, INDEX_BYTES)?;
                 src.values.move_row(logical, physical, KV_BYTES)?;
             }
@@ -2150,8 +2150,48 @@ fn source(layer: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// The compression ratios of the sources above (`spec_tree::Layout::fits`).
+/// The compression ratios of the sources above (`spec_tree::Layout::fits`);
+/// `source_ratios_cover_every_source` checks it against `source`.
 const SOURCE_RATIOS: [usize; 2] = [2, 1];
+
+/// `WW_TREE_LOWCONF` commit of branch `k`'s first `accepted` nodes (pure;
+/// `compact_tree_branch` executes it on every layer's ring and every source).
+#[derive(Debug, PartialEq)]
+struct TreeCommitPlan {
+    /// Window-ring slot moves (dst, src), the same in every layer.
+    slots: Vec<(usize, usize)>,
+    /// Compressed-row moves (ratio, logical index, physical index) kept by the
+    /// commit (logical index below `(pos + 1 + accepted) / ratio`).
+    rows: Vec<(usize, usize, usize)>,
+}
+
+/// The moves of `TreeCommitPlan`; `None` if a branch would straddle a
+/// compressed row (never at a position `begin_verify_tree` accepted).
+fn tree_commit_plan(tree: &TreeLayout, pos: usize, k: usize, accepted: usize) -> Option<TreeCommitPlan> {
+    let next = pos + 1 + accepted;
+    let slots = (1..=accepted)
+        .map(|level| ((pos + level) % (2 * WINDOW), (pos + tree.row(k, level)) % (2 * WINDOW)))
+        .collect();
+    let mut rows = Vec::new();
+    for ratio in SOURCE_RATIOS {
+        for (logical, physical) in tree.compressed_rows(k, pos, ratio)? {
+            if logical < next / ratio {
+                rows.push((ratio, logical, physical));
+            }
+        }
+    }
+    Some(TreeCommitPlan { slots, rows })
+}
+
+/// The verification row holding the unpaired compressor row at `level`
+/// (offset from the block start) after a commit: a tree's committed branch's
+/// node, else the chain row `level`.
+fn tree_pending_row(tree: Option<&TreeLayout>, branch: Option<usize>, level: usize) -> usize {
+    match (tree, branch) {
+        (Some(t), Some(k)) if level > 0 => t.row(k, level),
+        _ => level,
+    }
+}
 
 /// A runtime submits all attention operations to each card's default stream.
 /// Scratch can be reused immediately by the next chunk or another session.
@@ -2815,7 +2855,7 @@ pub(crate) fn tree_decode_eligible(
     width: usize,
     depth: usize,
 ) -> std::result::Result<(), crate::model::spec_tree::Skip> {
-    use crate::model::spec_tree::{Layout, Skip};
+    use crate::model::spec_tree::Skip;
     let device_pairs = rt.gpu_pair_pool && decode_device_pairs();
     let path = group_attn()
         && group_rot()
@@ -2827,8 +2867,20 @@ pub(crate) fn tree_decode_eligible(
         && !decode_tp()
         && !cp_index::enabled()
         && !crate::decode_graph::enabled();
-    // Ratio 2: more than TOP (+ margin) compressed rows before the block.
-    if !path || pos < 2 * (TOP + 16) + 1 {
+    if !path {
+        return Err(Skip::Other);
+    }
+    tree_position_ok(pos, width, depth)
+}
+
+/// The position part of `tree_decode_eligible` (pure): past the top-k budget
+/// of every source (ratio 2: more than `TOP` + 16 compressed rows before the
+/// block, i.e. `pos >= 1,057`), and every branch's compressed rows pooled from
+/// its own nodes (`Layout::fits`: the anchor at an odd position, else
+/// `Skip::Parity`).
+fn tree_position_ok(pos: usize, width: usize, depth: usize) -> std::result::Result<(), crate::model::spec_tree::Skip> {
+    use crate::model::spec_tree::{Layout, Skip};
+    if pos < 2 * (TOP + 16) + 1 {
         return Err(Skip::Other);
     }
     let shape = Layout::new(depth, (0..width as u32).map(|k| vec![k; depth]).collect()).map_err(|_| Skip::Other)?;

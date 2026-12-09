@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production, model-cli and the repo's `compose.yml` use project `models`, service `white-whale`, so a harness `compose down` never removes production); production (model-cli) is container `white-whale`.
 
 - Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
   `tools/ww_env.sh` (one deprecation line each).
@@ -39,11 +39,11 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WW_IMAGE` | (required) | Engine image under test, e.g. `ds4-flash-rs:ww-env-6c3a5e2` (the production image, alias `ww-env-latest`); images without the `io.whitewhale.env-prefix=WW_` label are refused |
+| `WW_IMAGE` | (required) | Engine image under test, e.g. `white-whale:latest` (production, = `ds4-flash-rs:api-efaf4ca`) or a candidate `white-whale:<sha>`; images without the `io.whitewhale.env-prefix=WW_` label are refused |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
 | `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
-| `WW_PROD_CONTAINER` | `dsv41-flash-rust` | Production container stopped before each run (model-cli's container name for `white-whale`) |
-| `WW_RESTORE_CMD` | `model-cli switch dsv41-flash-rust` when model-cli is installed | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips); `dsv41-flash-rust` is the deprecated alias of `white-whale` and selects the same container |
+| `WW_PROD_CONTAINER` | `white-whale` | Production container stopped before each run (model-cli's container for `white-whale`). The pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
+| `WW_RESTORE_CMD` | `model-cli switch white-whale` when model-cli is installed | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips) |
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
@@ -87,7 +87,7 @@ Warm mode boots once, primes once, and runs every arm on the same server by flip
 runtime-flags endpoint (`feature/runtime-flags`):
 
 ```bash
-WW_IMAGE=ds4-flash-rs:<candidate> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
+WW_IMAGE=white-whale:<candidate> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
   C X1:WW_SPLIT_ARGMAX=0 X2:WW_UPLOAD_STREAM=attn C X3:WW_FAST_ATTN_V2=0 X4:WW_INDEX_SELECT_RADIX= C
 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --dry-run C X1:WW_FOO=1 C   # plan + exact curl payloads
 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh --mock C X1:WW_MOCK_SPEED=0.9 C   # CPU-only, fake engine
@@ -189,7 +189,7 @@ The engine's prefix tier (`WW_PREFIX_DIR=/prefix`, bind-mounted from `WW_HOST_PR
 and restores them for an identical token prefix, across boots.
 
 - The other drivers empty `prefix-scratch/` before every boot on purpose (independent arms).
-- `PRIME=warm` instead mounts a persistent tier, `$PREFIX_ROOT/<image id>` (`~/.cache/ds4-warm-bracket/...`;
+- `PRIME=warm` instead mounts a persistent tier, `$PREFIX_ROOT/<image id>` (`~/.cache/white-whale-bracket/...`; an existing pre-rename `~/.cache/ds4-warm-bracket` is moved there once by the first real run;
   `PREFIX_SCOPE=shared` or `PREFIX_DIR=` to choose), so the second and later sessions on the same image restore the
   six 404k prime prompts, the six coding prompts and the 25k edits instead of recomputing them (~7 min of cold
   prefill per boot).
@@ -391,7 +391,7 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 | `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-ds4-flash-rs:ww-env-latest}` + the main checkout (`IMG=` / `WT=` override; it was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by the image gate); run 2026-12-07 (r74): all clean, mode 3 promoted |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override; it was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by the image gate); run 2026-12-07 (r74): all clean, mode 3 promoted |
 
 - The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
   (`set sysroot`). With gdb's default `target:` sysroot it needs `CAP_SYS_ADMIN` to `setns`, gets EIO for the

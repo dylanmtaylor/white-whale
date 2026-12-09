@@ -64,7 +64,7 @@ Build the two-rank expert and FlashInfer kernels into the serving image from the
 
 ```sh
 cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-docker build -t ds4-flash-rs:tp2-prefill-20261127 .
+docker build -t white-whale:latest .   # the tp2-prefill.yml default (WW_TP2_IMAGE)
 export WW_FLASHINFER_PREFILL=1
 docker compose -f compose.yml -f deploy/profiles/decode-round2.yml -f deploy/profiles/coding.yml -f deploy/profiles/concurrent-coding.yml -f deploy/profiles/tp2-prefill.yml up -d --force-recreate --no-build --wait
 ```
@@ -111,7 +111,7 @@ done
 
 ### Low-confidence tree speculation (`WW_TREE_LOWCONF`)
 
-Four ignored tests (docs/notes/tree-speculation-lowconf-2026-12-09.md §8). `cuda_tree_attention_matches_the_chain_layout_and_the_masked_mean` (one GPU): the grouped decode attention (v1, v2, v3) over tree blocks of every shape must equal, bit for bit, the untouched per-session kernel run on each branch laid out as its own chain, and head 0 (zero query, zero sink) must match a host mean over the explicitly masked keys. `cuda_tree_copy_and_pick_remap` (one GPU): the copy and pick-remap helpers. `cuda_tree_lowconf_candidates_follow_the_markov_chain` (checkpoint): branch 0 is the Markov chain, branch 1 starts at the runner-up, children are the chain's next token. `cuda_tree_lowconf_commits_the_greedy_tokens` (checkpoint, production decode flags): one long greedy reasoning request generated control / 2x1 / 2x2 / 3x1 / control on one model; every arm commits the same tokens and every tree arm fires. Commands: the header of `tools/test_gpu.sh`.
+Four ignored tests (docs/notes/tree-speculation-lowconf-2026-12-09.md §8). `cuda_tree_attention_matches_the_chain_layout_and_the_masked_mean` (one GPU): the grouped decode attention (v1, v2, v3) over tree blocks of every shape must equal, bit for bit, the untouched per-session kernel run on each branch laid out as its own chain, and head 0 (zero query, zero sink) must match a host mean over the explicitly masked keys. `cuda_tree_copy_and_pick_remap` (one GPU): the copy and pick-remap helpers. `cuda_tree_lowconf_candidates_follow_the_markov_chain` (checkpoint): branch 0 is the Markov chain, branch 1 starts at the runner-up, children are the chain's next token. `cuda_e2e_tree_lowconf_identity` (checkpoint, production decode flags): a ~2k-token and a ~34k-token greedy reasoning request, control and tree arms on one model (the long one past 32,768 positions: score mode 5 and the layer 24–36 filtered selection); every arm commits the same tokens and leaves the same target attention snapshot (window rows, compressed sources, pending pair rows) and drafter snapshot as the control, every tree arm fires with a later branch winning (the commit moves ran), the 2x2 arm with child hits. Commands: the header of `tools/test_gpu.sh`.
 
 ### Six resident 404k-token code reviews
 

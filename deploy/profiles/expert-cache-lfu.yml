@@ -1,5 +1,5 @@
 services:
-  dsv41-flash-exl3:
+  white-whale:
     image: ds4-flash-rs:expert-cache-policy-3209b98
     environment:
       WW_EXPERT_EVICTION: lfu

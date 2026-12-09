@@ -51,7 +51,7 @@ class RestoreProduction(unittest.TestCase):
             env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump))
             r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertTrue(dump.exists(), r.stderr)
-            self.assertEqual((t / "model-cli.env.args").read_text().split(), ["switch", "dsv41-flash-rust"])
+            self.assertEqual((t / "model-cli.env.args").read_text().split(), ["switch", "white-whale"])
             self.assertGreater(int((t / "exported").read_text()), 100, "apply_env exported production.env")
             setup = (t / "setup_vars").read_text().split()
             for name in REVIEW_LIST:

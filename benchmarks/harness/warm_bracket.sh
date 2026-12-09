@@ -18,13 +18,13 @@
 #   PREFIX_SCOPE=image  warm tier directory per image id ($PREFIX_ROOT/<image-id>); `shared` = one tier for every
 #                     image (only when the prefill path is identical: the snapshot key covers prefill flags,
 #                     chunk and checkpoint files, not the engine binary). PREFIX_DIR= overrides the directory.
-#   PREFIX_ROOT       default ~/.cache/ds4-warm-bracket
+#   PREFIX_ROOT       default ~/.cache/white-whale-bracket (an old ~/.cache/ds4-warm-bracket is moved there once)
 #   PHASES=c6,c1,25k  any subset/order of pre (C6 warm-up pass after the flip, no verdict), c6 (404k coding,
 #                     6 clients, --rounds 2), c1 (1 client, --rounds 2),
 #                     25k (edit_scaling 6 clients, --waves 2 --vary 7)
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
-#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, dsv41-flash-rust) is up: it is stopped for
+#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, white-whale; or the pre-rename dsv41-flash-rust) is up: it is stopped for
 #                     the session and restored by the exit trap (restore_production; NO_RESTORE=1 skips)
 #   WT                checkout whose tools/ run the phases and that the gate script uses (default: this repo)
 #   WW_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
@@ -42,7 +42,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
-SERVICE=dsv41-flash-exl3
+SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
 usage() { sed -n '2,40p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
@@ -61,13 +61,14 @@ export PHASES=${PHASES:-c6,c1,25k}
 PRIME=${PRIME:-warm}
 case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
 export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0${BOOT_ENV:+ $BOOT_ENV}"
-PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/ds4-warm-bracket}
+PREFIX_ROOT_DEFAULT=0; [ -n "${PREFIX_ROOT:-}" ] || PREFIX_ROOT_DEFAULT=1
+PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/white-whale-bracket}
 WT=${WT:-$ROOT}
 BASE=${WW_BASE:-http://127.0.0.1:${WW_PORT:-8001}}
 ts=$(date +%Y%m%d-%H%M%S)
 ENV_FILE_=${WW_ENV_FILE:-$HOME/llm/models/.env}
 [ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE_" ] || ENV_FILE_=$ROOT/deploy/.env   # as lib.sh
-COMPOSE_TXT="docker compose --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
+COMPOSE_TXT="docker compose -p white-whale-bench --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
 
 plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2
 
@@ -120,9 +121,18 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
 exec 9>"${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}"
 flock -n 9 || die "another GPU job holds ${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock}: one GPU job at a time"
 running() { docker ps -q -f "name=^$1\$" | grep -q .; }
-PROD=${WW_PROD_CONTAINER:-dsv41-flash-rust}
+# one-time move of the pre-rename warm-tier root (rename note, stage 3), under the GPU lock so no harness engine
+# has a tier mounted; real runs only (dry/mock runs have no side effects)
+OLD_PREFIX_ROOT=$HOME/.cache/ds4-warm-bracket
+if [ $PREFIX_ROOT_DEFAULT = 1 ] && [ -d "$OLD_PREFIX_ROOT" ] && [ ! -e "$PREFIX_ROOT" ]; then
+    mv "$OLD_PREFIX_ROOT" "$PREFIX_ROOT" && echo "warm_bracket: moved $OLD_PREFIX_ROOT to $PREFIX_ROOT (one-time rename)" >&2
+fi
+PROD=${WW_PROD_CONTAINER:-white-whale}
+# the pre-rename model-cli container counts as production too (one release cycle, rename note stage 2)
+PRODS=("$PROD"); [ "$PROD" = dsv41-flash-rust ] || PRODS+=(dsv41-flash-rust)
+prod_running() { local c; for c in "${PRODS[@]}"; do running "$c" && return 0; done; return 1; }
 running "$SERVICE" && die "a harness engine ($SERVICE) is already running: one GPU job at a time"
-prod_up=0; running "$PROD" && prod_up=1
+prod_up=0; prod_running && prod_up=1
 if [ $prod_up = 1 ] && [ "${STOP_PRODUCTION:-0}" != 1 ]; then
     die "production ($PROD) is up. Rerun with STOP_PRODUCTION=1 to stop it for this session; the exit trap restores it"
 fi
@@ -178,8 +188,8 @@ on_exit() {
     if [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; }; then
         echo "$(date -Is) restoring production" >> "$OUT/runner.log"
         restore_production
-        if running "$PROD"; then
-            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> "$OUT/runner.log"
+        if prod_running; then
+            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E '^(white-whale|dsv41-flash-rust) ')" >> "$OUT/runner.log"
         else
             echo "$(date -Is) RESTORE FAILED: $PROD is not running (restore it by hand)" | tee -a "$OUT/runner.log" >&2
             touch "$OUT/RESTORE-FAILED"
@@ -195,7 +205,7 @@ read -r -a SE <<< "$SESSION_ENV"
 apply_env "${SE[@]}"
 export WW_HOST_PREFIX_DIR="$P"
 [ "${CORES:-1}" = 1 ] && export WW_EXTRA_COMPOSE="-f $HERE/core-compose.yml"
-[ $prod_up = 1 ] && { docker stop -t 240 "$PROD"; docker rm "$PROD"; } >/dev/null 2>&1
+[ $prod_up = 1 ] && for c in "${PRODS[@]}"; do { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1; done
 compose down --timeout 240 >/dev/null 2>&1
 for _ in $(seq 1 30); do apps=$(gpu_apps); [ -z "$apps" ] && break; sleep 2; done
 [ -z "$apps" ] || die "inference GPUs ${WW_GPUS:-1,2} still in use after stopping production: $apps"

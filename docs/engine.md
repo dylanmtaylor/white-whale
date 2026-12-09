@@ -2,7 +2,7 @@
 
 This is the engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash.
 
-- **Naming:** the name is branding only. The served model name stays `DeepSeek V4.1 Flash`, and the crate, binary and image are still `ds4-flash-rs` (staged rename plan: [rename-white-whale-2026-12-09.md](notes/rename-white-whale-2026-12-09.md)).
+- **Naming:** the crate, binary (`/usr/local/bin/white-whale`), native library (`libwhitewhale.a`), image (`white-whale:*`) and compose service/container are `white-whale`; the served model name stays `DeepSeek V4.1 Flash`. Deprecated for one release cycle: the `ds4-flash-rs` binary symlink in the image, the `ds4-flash-rs:ww-env-latest` image alias and the old prefix-tier default `~/.cache/ds4-flash-rs/prefix`. Intentionally unchanged: the native `ds_*`/`ds4_*` C symbols and the `DS4KV004` snapshot magic (binary compatibility of stored prefix tiers) ([rename note](notes/rename-white-whale-2026-12-09.md)).
 - **Flags:** every flag below is a `WW_*` environment variable. The pre-2026-12-09 spelling with the legacy `DS4` prefix is still read as a deprecated alias (one `env: ... is deprecated` boot line per variable, the `WW_` value wins when both are set; "Stage 1b" in the rename plan, `tools/env_rename.py` converts env files).
 - **Identification:** `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
 

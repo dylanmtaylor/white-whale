@@ -162,7 +162,7 @@ fn main() {
         objects.push(object);
     }
     if !objects.is_empty() {
-        let lib = out.join("libds4.a");
+        let lib = out.join("libwhitewhale.a");
         let _ = fs::remove_file(&lib);
         assert!(Command::new("ar")
             .arg("crs")
@@ -172,7 +172,7 @@ fn main() {
             .unwrap()
             .success());
         println!("cargo:rustc-link-search=native={}", out.display());
-        println!("cargo:rustc-link-lib=static=ds4");
+        println!("cargo:rustc-link-lib=static=whitewhale");
     }
     println!("cargo:rustc-link-search=native={}/lib64", cuda.display());
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}/lib64", cuda.display());
