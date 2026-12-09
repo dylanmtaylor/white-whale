@@ -1,7 +1,7 @@
 //! Decode-step CUDA graphs for the resident decode path, bucketed by the
 //! step's row count (default off; `WW_DECODE_GRAPH`).
 //!
-//! `WW_DECODE_GRAPH=1` (prototype, docs/decode-step-graphs-2026-12-05.md):
+//! `WW_DECODE_GRAPH=1` (prototype, docs/notes/decode-step-graphs-2026-12-05.md):
 //! per (device, layer, bucket) one graph records the segment between the
 //! attention output and the expert dispatch:
 //!
@@ -10,7 +10,7 @@
 //! top-k → router read-back start (pinned D2H and an external event record) →
 //! shared expert (w1, w3, SwiGLU, w2).
 //!
-//! `WW_DECODE_GRAPH=2` (stage B/C, docs/decode-graph-stage-bc-2026-12-06.md):
+//! `WW_DECODE_GRAPH=2` (stage B/C, docs/notes/decode-graph-stage-bc-2026-12-06.md):
 //! the routing-free attention + dense part of every layer, as two graphs per
 //! (device, layer, bucket):
 //!

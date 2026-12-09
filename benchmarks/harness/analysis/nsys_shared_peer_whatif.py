@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What-if for lever 1 of docs/c1-levers-2026-12-06.md (shared expert on the peer).
+"""What-if for lever 1 of docs/notes/c1-levers-2026-12-06.md (shared expert on the peer).
 
 Reads an nsys SQLite export read-only (standard library only). For every decode MoE layer it
 measures, relative to the owner's route_topk end: the shared expert (busy, span, end), the route/x

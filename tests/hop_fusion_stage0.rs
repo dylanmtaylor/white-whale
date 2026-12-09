@@ -1,4 +1,4 @@
-//! R4-9 hop fusion, stage 0 (docs/r4-9-hop-fusion-2026-12-06.md §7): a
+//! R4-9 hop fusion, stage 0 (docs/notes/r4-9-hop-fusion-2026-12-06.md §7): a
 //! model-free two-GPU microbenchmark and ordering test of cross-device hops.
 //!
 //! It prices and checks, at the payload sizes the decode step really moves,

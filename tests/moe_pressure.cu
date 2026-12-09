@@ -729,7 +729,7 @@ static void early_staging_ordering() {
     device = owner;
 }
 
-// WW_PREFILL_COPY_HIDE=1 (docs/prefill-copy-hiding-2026-12-08.md): stream /
+// WW_PREFILL_COPY_HIDE=1 (docs/notes/prefill-copy-hiding-2026-12-08.md): stream /
 // event ordering of the three moved prompt copies, with negative controls
 // (`ds_copy_hide_test_fault`) that the same checks must catch.
 extern "C" int ds_moe_peer_stage_sliced(PeerEvents *, const void *, size_t, size_t, int);
@@ -1096,7 +1096,7 @@ extern "C" int ds_dense_prepare(void *, int, int, int, int, int, int, int, int, 
 extern "C" void ds_slot_free(int, void *);
 extern "C" void ds_dense_y_bf16_once(void *);
 extern "C" void ds_dense_y_bf16_clear(void *);
-// Prefill scratch recovery (docs/prefill-scratch-recovery-2026-12-08.md):
+// Prefill scratch recovery (docs/notes/prefill-scratch-recovery-2026-12-08.md):
 // a dense scratch regrow whose cudaMalloc is refused reports `malloc_oom`,
 // leaves the failed buffer empty (its old allocation freed exactly once) and
 // submits nothing; the expert-cache pressure pass then frees an evicted slot
@@ -1613,7 +1613,7 @@ static void hop_collect_ordering() {
 }
 
 
-// WW_UPLOAD_STREAM (docs/upload-stream-2026-12-07.md): an attention upload
+// WW_UPLOAD_STREAM (docs/notes/upload-stream-2026-12-07.md): an attention upload
 // is one H2D on the device's copy stream `up`, issued after `up` waited the
 // slot's `consumed` event; `copied` is recorded on `up` after the copy and
 // the legacy stream waits it before the consumer; nothing is copied on the
@@ -2030,7 +2030,7 @@ static void expert_epilogue() {
     std::printf("expert epilogue: pass 5 -> 3 launches, drafter group 6 -> 3, gathered finish 2 -> 1\n");
 }
 
-// WW_PROMPT_LANES=2 (docs/prompt-lanes-2026-12-08.md, native/lanes.cu): the
+// WW_PROMPT_LANES=2 (docs/notes/prompt-lanes-2026-12-08.md, native/lanes.cu): the
 // lane stream protocol. Each lane has one blocking, registered stream per
 // device; entering a lane installs them as this thread's streams on both
 // devices; two lanes' launches interleave with no cross-lane wait; the only
@@ -2237,7 +2237,7 @@ static void prompt_lanes_protocol() {
     std::fprintf(stderr, "prompt lanes: stream protocol, publish fence, fenced slot free, lane tags, join, drain ok\n");
 }
 
-// ---- docs/prompt-owner-rebalance-2026-12-08.md: stream/event protocols ----
+// ---- docs/notes/prompt-owner-rebalance-2026-12-08.md: stream/event protocols ----
 struct Context;
 extern "C" int __real_ds_project(Context *, const void *, const float *, float *, int, int, int, int, int, int, int,
                                  int, int);

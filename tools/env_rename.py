@@ -13,7 +13,7 @@ Only environment variable NAMES change. Untouched: C preprocessor macros that sh
 `DS4_SELECTION_FIXTURE`), lower-case identifiers (`ds4_*`, `ds4-flash-rs`, `libds4.a`), file magics
 (`DS4KV004`). The engine accepts `DS4_X` as a deprecated alias of `WW_X` (one helper per language:
 src/env.rs, native/env_flag.cuh, tools/ww_env.py, tools/ww_env.sh), so converting is safe in both
-directions. See docs/rename-white-whale-2026-12-09.md, "Stage 1b".
+directions. See docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b".
 """
 import argparse
 import re
@@ -29,13 +29,13 @@ C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cu", ".cuh", ".hpp"}
 DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|undef|endif)\b")
 
 # --check scope. Historical records keep the names they were run with; the alias helpers and their
-# tests name the legacy spelling on purpose. docs/benchmark-history.md is the pre-rename benchmark narrative
+# tests name the legacy spelling on purpose. docs/notes/benchmark-history.md is the pre-rename benchmark narrative
 # (historical); BENCHMARKS.md was converted when the comparison work merged.
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
-              "benchmarks/micro/first-revision.patch", "docs/benchmark-history.md")
+              "benchmarks/micro/first-revision.patch", "docs/notes/benchmark-history.md")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
-              "docs/rename-white-whale-2026-12-09.md",
+              "docs/notes/rename-white-whale-2026-12-09.md",
               "ww-top/src/config.rs")  # ww-top key/base resolution: WW_ first, legacy spelling as fallback
 OWNED_ELSEWHERE = ()
 

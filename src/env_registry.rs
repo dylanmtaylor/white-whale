@@ -1,4 +1,4 @@
-//! The registry of engine environment flags (docs/rename-white-whale-2026-12-09.md, "Stage 1b").
+//! The registry of engine environment flags (docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b").
 //!
 //! [`FLAGS`] lists every `WW_*` name the engine reads: the Rust readers ([`crate::env`]), the native
 //! readers (`ds_getenv_flag`), `build.rs` and the test hooks. The tests below fail when a source file
@@ -97,10 +97,10 @@ pub(crate) static FLAGS: &[&str] = &[
 pub(crate) static UNREAD: &[&str] = &[
     // Compose interpolation only (image, bind mounts, container user).
     "WW_CPUEXP_DIR", "WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_RUN_GID", "WW_RUN_UID", "WW_TP2_IMAGE",
-    // Compose interpolation only, machine setup (docs/portability-2026-12-09.md): host GPUs, model pack,
+    // Compose interpolation only, machine setup (docs/notes/portability-2026-12-09.md): host GPUs, model pack,
     // host CUDA toolkit, port. WW_API_KEY is read by the engine (FLAGS) and also interpolated by compose.
     "WW_CUDA_DIR", "WW_GPUS", "WW_HOST_CUDA_TARGET", "WW_MODEL_DIR", "WW_PORT",
-    // Retired settings still present in deploy files (docs/runtime-flags-2026-12-07.md). Exception:
+    // Retired settings still present in deploy files (docs/notes/runtime-flags-2026-12-07.md). Exception:
     // WW_PREFILL_CHUNK is not retired: it is Compose interpolation for tp2-prefill.yml's `--chunk-size`.
     "WW_ASYNC_UPLOADS", "WW_DEBUG_SYNC_SITES", "WW_EXPERT_READAHEAD", "WW_KERNEL_SCRATCH_PREFLIGHT",
     "WW_MIXED_PREFILL_TURNS", "WW_PAGECACHE_ADOPT", "WW_PREFILL_CHUNK", "WW_Q_DIRECT",

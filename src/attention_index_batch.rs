@@ -1,6 +1,6 @@
 //! Batched decode index selection (`WW_INDEX_SELECT_BATCH=1`, default off;
 //! `WW_INDEX_SELECT_RADIX=1` adds the stage 2 radix select). Design and
-//! exactness argument: `docs/index-select-batch-2026-12-07.md`.
+//! exactness argument: `docs/notes/index-select-batch-2026-12-07.md`.
 //!
 //! Without the flag every session runs `device_select` at its index layer:
 //! per scan tile one `ds4_attn_index_select` call, i.e. causal ids, the

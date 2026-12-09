@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lever 2 of docs/c1-levers-2026-12-06.md: the hyper-connection tail after each fused residual boundary.
+"""Lever 2 of docs/notes/c1-levers-2026-12-06.md: the hyper-connection tail after each fused residual boundary.
 
 Reads an nsys SQLite export read-only (standard library only). For every expand_prepare kernel followed
 by stable_dot, mx_sum, mix_update (the HC projection, its split sum and the deferred mix update) it

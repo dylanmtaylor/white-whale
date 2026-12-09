@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Used by docs/attention-core-v2-2026-12-07.md and docs/attention-core-v3-2026-12-07.md.
+# Used by docs/notes/attention-core-v2-2026-12-07.md and docs/notes/attention-core-v3-2026-12-07.md.
 # Run: python3 tools/check_attention_v2_fragments.py
 """CPU model of fast_qk_g2 / fast_pv_g2 / fast_keys_g2 operand addressing, and of
 the v3 head-group-sharing kernels fast_qk_g3<G> / fast_pv_g3<G> (check_qk3 /

@@ -31,7 +31,7 @@ Where vLLM still leads:
 - a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);
 - the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
 
-The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/benchmark-history.md](docs/benchmark-history.md).
+The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md).
 
 ## Run
 
@@ -57,7 +57,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 |---|---|---|
 | `dsv41-flash-exl3` / `dsv41-flash-rust` | Compose service and container: `dsv41-flash-exl3` from this repo's `compose.yml` and the benchmark harness (`docker logs dsv41-flash-exl3`); `dsv41-flash-rust` when model-cli runs the engine (`docker logs dsv41-flash-rust`) | Historical: `dsv41-flash-exl3` is the vLLM recipe's name; model-cli keeps the engine's old container name so the `white-whale` rename does not recreate it |
 | `DeepSeek V4.1 Flash` | The `model` field clients send (`--served-model-name` in `compose.yml` and `deploy/profiles/tp2-prefill.yml`) | |
-| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/rename-white-whale-2026-12-09.md)) |
+| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/notes/rename-white-whale-2026-12-09.md)) |
 | `WW_*` | Environment variables | The old `DS4_` prefix still works as a deprecated alias; each legacy name used logs one boot line (`env: <legacy name> is deprecated, use <WW_ name>`) |
 | `White Whale` | The `engine` field of `/metrics` | |
 
@@ -73,7 +73,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
    ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
    ww up --no-build -d --wait
    ```
-   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](docs/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
+   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](docs/notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
 6. Smoke test:
    ```sh
    set -a; . deploy/.env; set +a
@@ -125,7 +125,7 @@ git clone https://github.com/flashinfer-ai/flashinfer.git /tmp/flashinfer && git
 WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh host
 ```
 
-Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/portability-2026-12-09.md#image-build).
+Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/notes/portability-2026-12-09.md#image-build).
 
 ### This workstation
 
@@ -150,7 +150,7 @@ Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) |
 | Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
-| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Benchmark history and fixed faults](docs/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
+| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/notes/development-history.md) · [Benchmark history and fixed faults](docs/notes/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation
 
@@ -162,7 +162,7 @@ Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-
 | Desktop GPU | NVIDIA GeForce RTX 5080, excluded from benchmarks |
 | Storage | Samsung 9100 PRO NVMe drives |
 
-The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock; some older results in [docs/benchmark-history.md](docs/benchmark-history.md) used 375 W per inference GPU. Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap). The 2026-12-08 comparison ran at stock GPU clocks, 600 W, with no offsets (`<run>.ambient` in its results; `/etc/lact/config.yaml` sets only the power cap and fans).
+The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock; some older results in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md) used 375 W per inference GPU. Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap). The 2026-12-08 comparison ran at stock GPU clocks, 600 W, with no offsets (`<run>.ambient` in its results; `/etc/lact/config.yaml` sets only the power cap and fans).
 
 ## Acknowledgements
 

@@ -1,5 +1,5 @@
 //! Evict-and-retry for plain (cudaMalloc) scratch growth on the prompt path
-//! (docs/prefill-scratch-recovery-2026-12-08.md).
+//! (docs/notes/prefill-scratch-recovery-2026-12-08.md).
 //!
 //! A grow-only scratch buffer is regrown right before the work that uses it.
 //! When the native growth reports a refused cudaMalloc (`malloc_oom`), it has

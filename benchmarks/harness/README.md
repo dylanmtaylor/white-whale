@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see the [rename note](../../docs/rename-white-whale-2026-12-09.md)). Settings and driver
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). Settings and driver
 variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by `tools/ww_env.sh`
 (one deprecation line each). Images built before the prefix rename (no `io.whitewhale.env-prefix` label) are
 refused: they would ignore every `WW_*` setting; run them with the pre-rename checkout's own harness

@@ -191,7 +191,7 @@ for st, c, ev in db.execute("select streamId,correlationId,eventId from CUPTI_AC
         waits.append((api[c][0], st, ev, c))
 
 wait_by_corr = {w[3]: w for w in waits}
-# WW_UPLOAD_STREAM (r73, docs/upload-stream-2026-12-07.md): the per-device copy stream `up` carries the
+# WW_UPLOAD_STREAM (r73, docs/notes/upload-stream-2026-12-07.md): the per-device copy stream `up` carries the
 # attention uploads (small H2D, cudaMemcpyAsync) and, with `attn,route`, the router read-back D2H, each
 # followed by a cudaEventRecord on it (`copied` / `ready`); the legacy stream waits `copied`, `up` waits
 # `topk_done`, and the host waits `ready` (cudaEventSynchronize in res_wait). It is created non-blocking, so

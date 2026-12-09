@@ -1,6 +1,6 @@
 // Engine environment flags: `WW_*` names, legacy `DS4_*` spelling as a deprecated alias.
 // The one place in the native code that knows about the alias (src/env.rs is the Rust twin;
-// docs/rename-white-whale-2026-12-09.md, "Stage 1b"). release_trace.cuh includes this header, and
+// docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b"). release_trace.cuh includes this header, and
 // build.rs pre-includes that one into every native TU, so every reader can call ds_getenv_flag.
 //
 // ds_getenv_flag("WW_X") returns getenv("WW_X"); when that is unset it returns the legacy

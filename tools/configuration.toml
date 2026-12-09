@@ -524,7 +524,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"

@@ -450,7 +450,7 @@ fn parse_hc_side(value: Option<&str>) -> Option<bool> {
 /// next branch, instead of between `expand_prepare` and the next branch on
 /// the legacy stream. Only the next residual op reads `mix` or writes `h`,
 /// and it joins first. Same kernels and inputs: bit-identical.
-/// docs/c1-levers-2026-12-06.md (lever 2).
+/// docs/notes/c1-levers-2026-12-06.md (lever 2).
 pub(crate) fn hc_side_stream() -> Result<bool> {
     static VALUE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     match *VALUE.get_or_init(|| {

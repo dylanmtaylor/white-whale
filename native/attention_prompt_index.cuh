@@ -1,4 +1,4 @@
-// Prompt index v2 (`WW_PROMPT_INDEX_V2`, docs/prompt-indexer-v2-2026-12-08.md).
+// Prompt index v2 (`WW_PROMPT_INDEX_V2`, docs/notes/prompt-indexer-v2-2026-12-08.md).
 //
 // A prompt tile's dense causal scan (the owner index layers 2, 8 and 14: no
 // candidate positions, no candidate blocks) in internal score mode 8 (9: the

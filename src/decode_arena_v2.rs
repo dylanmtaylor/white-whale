@@ -1,6 +1,6 @@
 //! `WW_DECODE_ARENA=2`: a per-device bump arena for decode-step transients
 //! that only the owner device's main (legacy) stream touches, reused with no
-//! event fence (design: `docs/decode-arena-v2-2026-12-05.md`).
+//! event fence (design: `docs/notes/decode-arena-v2-2026-12-05.md`).
 //!
 //! The arena owns a few large chunks per device, allocated once through the
 //! plain-scratch path (so they are ordinary used VRAM to the expert cache and
@@ -121,7 +121,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     ("WW_DEFER_FINISH", Audited::Off, "MoE finish slices are enqueued after the call returns"),
     ("WW_PREFETCH", Audited::Off, "the prefetch keeps a decode buffer past its call"),
     ("WW_LOOKAHEAD_PROBE", Audited::Off, "lookahead routing is not audited"),
-    // Audited 2026-12-05 (docs/nowait-arena-audit-2026-12-05.md): the no-wait
+    // Audited 2026-12-05 (docs/notes/nowait-arena-audit-2026-12-05.md): the no-wait
     // layer joins the peer like the waiting path and allocates nothing new.
     ("WW_RESIDENT_NOWAIT", Audited::Either, "only 0 and 1 are audited"),
     ("WW_SYNC_FREE", Audited::Off, "the sync-free MoE publishes its input to CPU expert threads"),
@@ -134,19 +134,19 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // the selection returns; the peer writes only link-owned buffers.
     // Pending a GPU confirmation with WW_DECODE_ARENA_POISON=1.
     ("WW_CP_INDEX", Audited::Either, "only 0 and 1 are audited"),
-    // docs/early-staging-2026-12-06.md: with `1` the peer's stage stream reads
+    // docs/notes/early-staging-2026-12-06.md: with `1` the peer's stage stream reads
     // the arena MoE input `x` (and the persistent routes); the peer's legacy
     // stream waits for the copies before it records `done`, and the owner's
     // legacy stream waits on `done` (`ds_moe_peer_end`, also in `PeerWork`'s
     // drop) before `x` can be dropped. The same join as the legacy copy.
     ("WW_EARLY_STAGING", Audited::Either, "only 0 and 1 are audited"),
-    // docs/fetch-hiding-2026-12-06.md: the split resident layer allocates no
+    // docs/notes/fetch-hiding-2026-12-06.md: the split resident layer allocates no
     // arena buffer; both expert passes, the views and the builds run on the
     // owner's (or the peer's) legacy stream like the single pass, and the
     // fetch stream reads only pinned cold copies and writes expert slots.
     // Pending a GPU confirmation with WW_DECODE_ARENA_POISON=1.
     ("WW_FETCH_SPLIT", Audited::Either, "only 0 and 1 are audited"),
-    // docs/c1-levers-2026-12-06.md (lever 2): with `1` a fused residual
+    // docs/notes/c1-levers-2026-12-06.md (lever 2): with `1` a fused residual
     // boundary's projection and mix update run on a side stream of the same
     // device and read the arena slices `h_inv` and the projection output
     // (plus the step-long h and mix). Both slices are held until the legacy
@@ -156,7 +156,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // dropped only after that wait is enqueued, so every later use of their
     // bytes is ordered after the side stream's last use.
     ("WW_HC_SIDE_STREAM", Audited::Either, "only 0 and 1 are audited"),
-    // docs/r4-9-hop-fusion-2026-12-06.md, "Implementation notes", arena audit:
+    // docs/notes/r4-9-hop-fusion-2026-12-06.md, "Implementation notes", arena audit:
     // no arena slice is ever the target of a P2P store (remote stores go only
     // to the boot-allocated landing buffers). The pushes read arena slices:
     // the staging push reads `x` on the owner's hop side stream, and
@@ -192,7 +192,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // the side stream as above (joined by `SideJoin`); `wo_b`'s input keeps
     // its legacy-stream push.
     ("WW_HOP_FUSION", Audited::HopStages, "only staging, tp and collect are audited"),
-    // docs/upload-stream-2026-12-07.md: with `attn` the three grouped decode
+    // docs/notes/upload-stream-2026-12-07.md: with `attn` the three grouped decode
     // attention uploads no longer allocate an arena slice at all: the copy
     // stream writes only the persistent ring (plain cudaMalloc at boot,
     // outside the arena and the pools) from pinned host slots, and the
@@ -207,7 +207,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // so it drops first); so every later legacy use of the slice's bytes
     // follows the copy stream's last read of them.
     ("WW_UPLOAD_STREAM", Audited::UploadStream, "only attn and attn,route are audited"),
-    // docs/split-argmax-2026-12-07.md, arena audit: the owner's logits half
+    // docs/notes/split-argmax-2026-12-07.md, arena audit: the owner's logits half
     // is an ordinary owner buffer, written by the owner's head projection
     // and read by the owner's `score_parts` (or the fallback `interleave`),
     // both on the owner's legacy stream; the step input `x` is read by the
@@ -218,7 +218,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // peer-written landing is pooled (`pooled_buffer`). No arena slice is
     // touched by the peer or a copy stream after the issuing call returns.
     ("WW_SPLIT_ARGMAX", Audited::SplitArgmax, "only 0, 1 and greedy are audited"),
-    // docs/index-select-batch-2026-12-07.md, arena audit: with `1` a grouped
+    // docs/notes/index-select-batch-2026-12-07.md, arena audit: with `1` a grouped
     // decode layer keeps each session's index queries and weights (arena
     // slices from `project`) alive until the layer's flush, inside the same
     // `forward_group` call (never across steps), and the flush takes one
@@ -230,7 +230,7 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     // session-owned `GpuBuffer`s outside the arena. `WW_INDEX_SELECT_RADIX`
     // only changes the kernels inside the same workspace.
     ("WW_INDEX_SELECT_BATCH", Audited::Either, "only 0 and 1 are audited"),
-    // docs/expert-epilogue-2026-12-07.md, arena audit: with `1` the expert
+    // docs/notes/expert-epilogue-2026-12-07.md, arena audit: with `1` the expert
     // passes' fused projections read and write the same scratch (the per-
     // device `DeviceCache` scratch, outside the arena) as the standalone
     // row kernels, on the same legacy stream, plus a persistent per-(device,

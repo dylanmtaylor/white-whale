@@ -1,5 +1,5 @@
 //! `WW_DECODE_ARENA=1`: a per-device decode scratch arena that the expert
-//! cache cannot reclaim (design: `docs/decode-arena-2026-12-05.md`).
+//! cache cannot reclaim (design: `docs/notes/decode-arena-2026-12-05.md`).
 //!
 //! Buffers handed out while a decode step runs (target verification pass and
 //! drafter, never prompt chunks) come from size-classed allocations owned by

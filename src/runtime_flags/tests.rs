@@ -223,7 +223,7 @@ fn registry_names_are_unique_and_read_somewhere_in_the_engine() {
     }
 }
 
-/// Class B (docs/runtime-flags-2026-12-07.md): allocation, sizing, stream or
+/// Class B (docs/notes/runtime-flags-2026-12-07.md): allocation, sizing, stream or
 /// path decisions made once at boot. None of them is accepted.
 const BOOT_ONLY: &[&str] = &[
     "WW_HOP_FUSION", "WW_HOP_FUSION_STAGING", "WW_HOP_FUSION_TP_INPUT", "WW_HOP_FUSION_TP_RETURN",

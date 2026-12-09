@@ -1,6 +1,6 @@
 # Compose profiles
 
-Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see the [rename note](../../docs/rename-white-whale-2026-12-09.md)).
+Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
 
 The root [compose.yml](../../compose.yml) alone is **not** the recommended configuration (88 GiB expert cache, 4 GiB transient pool, no cold-expert plan, `WW_TP2_ASYNC_PEER=1`): the production settings need the TP2 profile overlay [tp2-prefill.yml](tp2-prefill.yml). That overlay selects `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`, a local moving tag built from this checkout; the published benchmarks ([BENCHMARKS.md](../../BENCHMARKS.md)) used `ds4-flash-rs:tp2-r82-20261208`. The other overlays below reproduce earlier or experimental images/configurations.
 

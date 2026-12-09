@@ -1,4 +1,4 @@
-//! `WW_PREFIX_STORE_ASYNC=1` (docs/prompt-owner-rebalance-2026-12-08.md §3):
+//! `WW_PREFIX_STORE_ASYNC=1` (docs/notes/prompt-owner-rebalance-2026-12-08.md §3):
 //! a prefix-checkpoint store becomes D2H copies on each device's store stream
 //! into a pinned image laid out exactly as `encode_snapshot` writes it, an
 //! assembly into the entry's `Vec` on a worker thread, and a publication into

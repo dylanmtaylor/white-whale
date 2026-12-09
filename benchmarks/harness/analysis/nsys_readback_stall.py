@@ -1,4 +1,4 @@
-"""Router read-back stall behind the prompt MoE x staging (docs/prefill-copy-hiding-2026-12-08.md §2.1).
+"""Router read-back stall behind the prompt MoE x staging (docs/notes/prefill-copy-hiding-2026-12-08.md §2.1).
 
 Usage: python3 -I nsys_readback_stall.py CAPTURE.sqlite [X_MB]
 

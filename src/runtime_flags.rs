@@ -1,4 +1,4 @@
-//! Runtime-switchable dispatch flags (docs/runtime-flags-2026-12-07.md).
+//! Runtime-switchable dispatch flags (docs/notes/runtime-flags-2026-12-07.md).
 //!
 //! A small set of `WW_*` flags only choose between kernel variants or host
 //! policies that are re-decided at every launch and own no persistent state
@@ -549,7 +549,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 }
 
 /// Every class-A flag; the classification and the per-flag safety argument
-/// are in docs/runtime-flags-2026-12-07.md.
+/// are in docs/notes/runtime-flags-2026-12-07.md.
 pub(crate) static FLAGS: [Flag; 26] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,

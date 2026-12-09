@@ -9,7 +9,7 @@
 //! per 404k step for it (E0 on r68c). With the ring, each device owns `slots`
 //! grow-only buffers that are reused round-robin.
 //!
-//! Ordering (see `docs/peer-output-buffers-2026-12-05.md`): in decode the
+//! Ordering (see `docs/notes/peer-output-buffers-2026-12-05.md`): in decode the
 //! collect copy (`peer_collect_copy`, `cudaMemcpyPeerAsync`) and its readers
 //! (`scatter_peer*`) are both enqueued on the primary's legacy stream, so the
 //! copy of a later layer into a slot is ordered after every earlier reader of

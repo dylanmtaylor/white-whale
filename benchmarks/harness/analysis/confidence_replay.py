@@ -28,7 +28,7 @@ and multi (K=7) width; rounds are replayed at the width they were drafted at. A 
 draft, not a smaller K (the DSpark block is non-causal: a smaller K drafts different tokens). Rounds where the policy
 keeps more than the trace proposed and every traced proposal was accepted are counted as `inexact` (lower bound).
 
-Cost model (docs/speculation-acceptance-study-2026-12-07.md section 1.4): step_ms = S_ref + row_ms * (rows - R_ref),
+Cost model (docs/notes/speculation-acceptance-study-2026-12-07.md section 1.4): step_ms = S_ref + row_ms * (rows - R_ref),
 where S_ref is the measured production step of the fixture, R_ref its verify rows per step under the reference policy
 replayed on the same trace (default `fixed:0.4/fixed:0.5`, production) and row_ms ~1.0 ms at C1, 0.8-1.0 at C6.
 Drafting cost is unchanged by any replayable policy (the drafter always runs at the traced width).

@@ -3,7 +3,7 @@
 
 Static SASS instruction-class counts (loads, stores, ldmatrix, MMA, conversions, barriers) per kernel
 whose mangled name contains <len><kernel>E (or <len><kernel>I<args>E for a template instance, reported as
-kernel<args>). Used by docs/attention-core-v2-2026-12-07.md and docs/attention-core-v3-2026-12-07.md."""
+kernel<args>). Used by docs/notes/attention-core-v2-2026-12-07.md and docs/notes/attention-core-v3-2026-12-07.md."""
 import re, sys, collections
 text = open(sys.argv[1]).read()
 want = sys.argv[2].split(",")

@@ -1,7 +1,7 @@
 # White Whale env rename + portability: GPU validation (2026-12-09)
 
-Deferred GPU session for Stage 1b of `docs/rename-white-whale-2026-12-09.md` (`DS4_*` -> `WW_*` with aliases) and
-the GPU plan of `docs/portability-2026-12-09.md` (`WW_GPUS`, `WW_MODEL_DIR`, bundled CUDA, ...), run on `main`
+Deferred GPU session for Stage 1b of `docs/notes/rename-white-whale-2026-12-09.md` (`DS4_*` -> `WW_*` with aliases) and
+the GPU plan of `docs/notes/portability-2026-12-09.md` (`WW_GPUS`, `WW_MODEL_DIR`, bundled CUDA, ...), run on `main`
 6c3a5e2 (00:03-00:50 PST). Raw data, scripts and logs: `benchmarks/results/agents/ww-env-validation-20261209/`.
 
 **Verdict: every check passed.** Hashes identical in every boot (and to the r82 references); both refusal tests
@@ -74,13 +74,13 @@ Xid: 519 before the session, 519 after every boot, 519 at the end (`journalctl -
 
 ## Doc fixes made in this session
 
-- `docs/rename-white-whale-2026-12-09.md`: step 0 builds with `deploy/build-image.sh host` from `main` (was a raw
+- `docs/notes/rename-white-whale-2026-12-09.md`: step 0 builds with `deploy/build-image.sh host` from `main` (was a raw
   cargo + docker build "from chore/rename-white-whale"); the boot traps call `restore_production` instead of a bare
   `model-cli switch` (with the portability template a leaked `WW_HOST_PREFIX_DIR` / `WW_GPUS` export would override
   `models/.env` in production); `plan` gets `--phases c6,c1,25k,needle` (the default phases omit the needle the
   text compares); step 3 notes that `model-cli switch` keeps a running container even when the image changed
   (`model-cli stop` first).
-- `docs/portability-2026-12-09.md`: refusal messages verbatim (`void`), GPU plan marked run.
+- `docs/notes/portability-2026-12-09.md`: refusal messages verbatim (`void`), GPU plan marked run.
 
 ## Skipped
 

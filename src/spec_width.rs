@@ -1,5 +1,5 @@
 //! `WW_SPEC_K_SOLO`: a learned-drafter width that depends on how many
-//! sessions verify in a decode step (docs/spec-k-by-sessions-2026-12-06.md).
+//! sessions verify in a decode step (docs/notes/spec-k-by-sessions-2026-12-06.md).
 //!
 //! `WW_SPEC_K` (the configured width `K`) applies whenever two or more
 //! sessions verify in the step. With `WW_SPEC_K_SOLO=<k>` set, a step whose

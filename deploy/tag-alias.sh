@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 1 of the White Whale rename (docs/rename-white-whale-2026-12-09.md):
+# Stage 1 of the White Whale rename (docs/notes/rename-white-whale-2026-12-09.md):
 # add white-whale:* alias tags to an existing engine image. Tags only; nothing
 # is rebuilt, pushed, started or stopped, and the ds4-flash-rs:* tags stay.
 #

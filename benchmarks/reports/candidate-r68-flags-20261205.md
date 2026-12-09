@@ -1,6 +1,6 @@
 # Candidate r68 flag qualification: batched reclaim fence and decode warm-up promoted (2026-12-05)
 
-TODO item 1, steps 3–6. This session qualifies the remaining performance flags of `candidate/r68` ([candidate doc](../../docs/candidate-r68-2026-12-05.md)) on GPUs 1 and 2. The baseline is production `ds4-flash-rs:tp2-r68-lse-fix-20261205` with `DS4_LAZY_CAPACITY=1`: coding ~299 tok/s, 25k C6 ~528 tok/s, cold 196k TTFT 16.2 s ([validation](lse-stride-fix-validation-20261205.md)).
+TODO item 1, steps 3–6. This session qualifies the remaining performance flags of `candidate/r68` ([candidate doc](../../docs/notes/candidate-r68-2026-12-05.md)) on GPUs 1 and 2. The baseline is production `ds4-flash-rs:tp2-r68-lse-fix-20261205` with `DS4_LAZY_CAPACITY=1`: coding ~299 tok/s, 25k C6 ~528 tok/s, cold 196k TTFT 16.2 s ([validation](lse-stride-fix-validation-20261205.md)).
 
 **Outcome: `DS4_FREE_BATCH=1` and `DS4_WARMUP_DECODE=1` are promoted.**
 

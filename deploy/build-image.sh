@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the White Whale engine image (docs/portability-2026-12-09.md).
+# Build the White Whale engine image (docs/notes/portability-2026-12-09.md).
 #
 # Usage: deploy/build-image.sh [source|host] [TAG]
 #   source  (default) self-contained image from this checkout: deploy/Dockerfile.source compiles the engine
