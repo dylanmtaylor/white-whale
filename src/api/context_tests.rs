@@ -263,10 +263,19 @@ async fn get_json(state: &Arc<ServerState>, path: &str) -> Value {
 /// engine; the engine parks inside its third step while the test reads `/metrics`. Returns the
 /// sample taken mid-stream, the one after the end, the response's request id and the stream.
 async fn streamed_metrics_samples() -> (Value, Value, String, String) {
+    // A keyed server: `ApiConfig::from_env` defaults WW_METRICS_CLIENT_TAG to on with a key.
+    streamed_metrics_samples_with(true).await
+}
+async fn streamed_metrics_samples_with(client_tag: bool) -> (Value, Value, String, String) {
     use super::conformance_tests::{state_with, tokenizer, KEY};
     use tower::ServiceExt;
     let tok = tokenizer();
-    let config = ApiConfig { key: Some(KEY.into()), image_tag: Some("white-whale:test".into()), ..ApiConfig::default() };
+    let config = ApiConfig {
+        key: Some(KEY.into()),
+        image_tag: Some("white-whale:test".into()),
+        metrics_client_tag: client_tag,
+        ..ApiConfig::default()
+    };
     let (state, jobs) = state_with(&tok, config, 4096);
     let script: Vec<u32> = ["Let", " me", " think.", "</think>", "Hello", " world."]
         .iter()
@@ -337,6 +346,9 @@ async fn metrics_show_a_request_row_during_a_streamed_response() {
     assert_eq!(row["prompt_tokens_done"], row["prompt_tokens"]);
     assert_eq!(row["context_tokens"].as_u64(), Some(row["prompt_tokens"].as_u64().unwrap() + 2));
     assert!(row["ttft_ms"].as_f64().is_some_and(|t| t >= 0.0));
+    // TTFT counts from arrival (headers received), so it includes the tokenization time.
+    let prepare = row["prepare_ms"].as_f64().unwrap();
+    assert!(prepare >= 0.0 && prepare <= row["ttft_ms"].as_f64().unwrap());
     assert!(row["tok_s_recent"].as_f64().is_some_and(|r| r >= 0.0));
     assert!(row["finished_at"].is_null());
     assert!(row["started_at"].as_u64().unwrap() > 1_700_000_000_000, "unix ms");
@@ -434,7 +446,8 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("errors.http_4xx", "u64"), ("errors.http_5xx", "u64"), ("errors.oom_retries", "u64"),
         ("errors.context_length_exceeded", "u64"), ("errors.request_errors", "u64"),
         ("requests[].id", "string"), ("requests[].wire", "string"), ("requests[].model_id", "string"),
-        ("requests[].phase", "string"), ("requests[].started_at", "u64"), ("requests[].context_tokens", "u64"),
+        ("requests[].phase", "string"), ("requests[].started_at", "u64"), ("requests[].prepare_ms", "f64"),
+        ("requests[].context_tokens", "u64"),
         ("requests[].prompt_tokens", "u64"), ("requests[].prompt_tokens_done", "u64"),
         ("requests[].generated_tokens", "u64"), ("requests[].reasoning_tokens", "u64"),
         ("requests[].ttft_ms", "f64"), ("requests[].tok_s_recent", "f64"), ("requests[].steps", "u64"),
@@ -444,7 +457,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
     {
         assert_eq!(shape.get(k).copied(), Some(t), "{k}");
     }
-    assert_eq!(shape.len(), 67, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 68, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]
@@ -474,6 +487,7 @@ async fn write_ww_top_engine_fixture() {
     for row in [&mut live, &mut done] {
         row["started_at"] = json!(1_765_295_012_000u64);
         row["ttft_ms"] = json!(12.5);
+        row["prepare_ms"] = json!(0.75);
         row["tok_s_recent"] = json!(if row["phase"] == "done" { 0.0 } else { 61.25 });
     }
     done["finished_at"] = json!(1_765_295_013_000u64);
@@ -490,4 +504,21 @@ async fn write_ww_top_engine_fixture() {
     after["queue"]["wait_ms_max"] = json!(0.5);
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/ww-top/tests/fixtures/metrics-engine.json");
     std::fs::write(path, serde_json::to_string_pretty(&after).unwrap() + "\n").unwrap();
+}
+
+/// An open-server default (`WW_METRICS_CLIENT_TAG` off): the row has no client identifier.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_client_tag_is_null_when_disabled() {
+    let (during, after, _, _) = streamed_metrics_samples_with(false).await;
+    assert!(during["requests"][0]["client_tag"].is_null());
+    assert!(after["requests"][0]["client_tag"].is_null());
+}
+
+#[test]
+fn client_tag_default_follows_the_key() {
+    // `ApiConfig::from_env`: switch_value("WW_METRICS_CLIENT_TAG", raw, key.is_some()).
+    for (keyed, raw, want) in [(false, None, false), (true, None, true), (false, Some("1"), true), (true, Some("0"), false)] {
+        assert_eq!(switch_value("WW_METRICS_CLIENT_TAG", raw, keyed).unwrap(), want, "{keyed} {raw:?}");
+    }
+    assert!(switch_value("WW_METRICS_CLIENT_TAG", Some("yes"), true).is_err());
 }

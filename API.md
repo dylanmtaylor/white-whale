@@ -117,7 +117,7 @@ One JSON object, read-only, no engine call: the scheduler, swap, prefix, decode-
 | `reasoning_tokens` | u64 | C | Output tokens emitted inside thinking segments |
 | `requests_completed` | u64 | C | Requests answered without an error (`requests_started` counts admissions) |
 | `draft_proposed`, `draft_accepted` | u64 | C | Speculative draft tokens proposed / accepted (learned + lookup) |
-| `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival to first output token, summed over `ttft_count` requests |
+| `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival (request headers received, before body read, JSON parse and tokenization) to the first committed output token, summed over `ttft_count` requests |
 | `uptime_s` | f64 | G | Since the listener was bound |
 | `boot_time_s` | f64 | | Process start to the listener bound (checkpoint open, warm-up) |
 | `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
@@ -133,16 +133,17 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `wire` | string | `anthropic`, `openai`, `responses` |
 | `model_id` | string | The model id as requested |
 | `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done` |
-| `started_at` | u64 | Arrival, unix ms |
+| `started_at` | u64 | Arrival (request headers received), unix ms |
+| `prepare_ms` | f64 | Arrival to the request being queued: body read, JSON parse, chat template, tokenization (part of `ttft_ms`) |
 | `context_tokens` | u64 | Prompt + generated tokens |
 | `prompt_tokens`, `prompt_tokens_done` | u64 | Prompt length; rows processed (restored + prefilled; the whole prompt once decoding) |
 | `generated_tokens`, `reasoning_tokens` | u64 | As the totals, this request |
-| `ttft_ms` | f64 or null | Arrival to first output token; null until then |
+| `ttft_ms` | f64 or null | Arrival to the first committed output token (includes `prepare_ms` and the queue wait); null until then |
 | `tok_s_recent` | f64 | Engine-computed EWMA of committed tokens/s, time constant 2 s, decayed to the read time; 0 when done |
 | `steps` | u64 | Engine steps this request ran in |
 | `accepted_draft_tokens`, `proposed_draft_tokens` | u64 | Speculative decoding, this request |
 | `restored_prefix_tokens` | u64 | Prompt tokens restored from the prefix tier at admission |
-| `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters) |
+| `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters). Null on an open server (no key: `/metrics` answers anyone) unless `WW_METRICS_CLIENT_TAG=1`; a keyed server publishes it unless `WW_METRICS_CLIENT_TAG=0` |
 | `finished_at` | u64 or null | Unix ms; null while in flight |
 
 **`step_time_ms`**: the wall clock of the last 256 scheduler steps (`engine.step`, prompt chunks included), host `Instant` only (no device sync, so no flag gates it).
@@ -156,13 +157,14 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `histogram.bounds_ms` | f64[] | Bucket upper bounds: 5, 10, 20, 50, 100, 200, 500 |
 | `histogram.counts` | u64[] | C: steps per bucket since boot, one more entry than `bounds_ms` (the last is `+Inf`) |
 
-**`expert_cache`**: host-side expert slot lookups (`acquire_for_group`: a resident slot is a hit, an upload a miss; cold-plan experts served from pinned host memory count as neither), relaxed atomics, no device sync.
+**`expert_cache`**: in full-expert units throughout. Host-side lookups of full (decode-format) slots in `acquire_for_group` (a resident slot is a hit, an upload a miss; TP2 prompt rank shards and cold-plan experts served from pinned host memory count as neither). Per-device counters on their own cache lines (each TP2 rank thread writes its own), relaxed atomics, no device sync.
 
 | Field | Type | Kind | Meaning |
 |---|---|---|---|
-| `hits`, `misses` | u64 | C | Lookups |
-| `evictions` | u64 | C | Slots evicted (`remove_victim`) |
-| `resident_experts`, `capacity` | u64 | G | Resident slots and the `WW_MOE_CACHE_GIB` budget in full-expert slots, summed over devices |
+| `hits`, `misses` | u64 | C | Full-slot lookups |
+| `evictions` | u64 | C | Slots evicted (`remove_victim`, any format) |
+| `resident_experts` | u64 | G | Resident bytes in full-slot equivalents (`resident_bytes / SLOT_BYTES`, rank shards by size), summed over devices |
+| `capacity` | u64 | G | The `WW_MOE_CACHE_GIB` budget in full slots, summed over devices; the budget keeps `resident_experts` <= `capacity` |
 
 **`prefix_tier`** (the prefix store, not the live swap tier `swap.*`)
 
@@ -174,13 +176,13 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `restores`, `restore_tokens` | u64 | C | Target snapshots restored at admission (RAM + disk) and their tokens |
 | `stores` | u64 | C | Snapshot entries saved (targets and DSpark sidecars) |
 
-**`queue`**: `depth` (u64, G: the waiting list plus the intake channel), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
+**`queue`**: `depth` (u64, G: the waiting list as of the scheduler's last `record()` plus the intake channel read now; a job moving between the two in that gap is counted 0 or 2 times, a transient +-1), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
 
-**`gpu[]`** (absent when no device is visible): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
+**`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`). Its cost under load is **unmeasured**: before relying on it, the next GPU session runs a decode benchmark with and without a 10 Hz `/metrics` poller (A/B, the usual noise band); if the poller arm is slower, set `WW_METRICS_GPU=0`.
 
-Cost: the request rows, the rings and the totals are updated under the scheduler's existing metrics lock, at `record()` calls it already makes: per step two clock reads around the step, one ring write and one histogram increment, per resident request a few integer copies, one slab lookup and one `exp()` (under 1 us per step in total). Nothing allocates per step: rows are created at arrival, the rings are fixed arrays and the finished list is preallocated. The expert-cache counters are one relaxed atomic add per lookup. None of this changes what is computed or committed.
+Cost: the request rows, the rings and the totals are updated under the scheduler's existing metrics lock, at `record()` calls it already makes: per step about four clock reads (two around the step, one in each `record()` that sees resident requests), one ring write and one histogram increment, per resident request a few integer copies, one slab lookup and one `exp()` (under 1 us per step in total). Nothing allocates per step: rows are created at arrival, the rings are fixed arrays and the finished list reaches its 16 entries once. The expert-cache counters are one relaxed atomic add per full-slot lookup on a per-device cache line. A `/metrics` read holds the lock only to copy (about 3 us with 80 rows and full rings, `api::live::tests::snapshot_cost`); sorting and rendering happen after. None of this changes what is computed or committed.
 
 ## Request fields
 

@@ -2,12 +2,13 @@
 //! queue-wait rings, the step-time histogram and the read-time views of them.
 //!
 //! Hot-path cost (API.md, `/metrics`): everything here is updated under the scheduler's existing
-//! `Metrics` lock, inside `record()` calls the scheduler already makes. Per step: one `Instant::now()`
-//! for the step wall clock (two around `engine.step`), one ring write and one histogram increment,
-//! and per resident request a handful of integer copies, one slab lookup and one `exp()` for the
-//! rate EWMA. Nothing allocates per step: the rings are fixed arrays, the request slab and the
-//! finished list are allocated when a request arrives or at boot. Percentiles sort a copy of a ring
-//! when `/metrics` is read, on the HTTP thread.
+//! `Metrics` lock, inside `record()` calls the scheduler already makes. Per step about four
+//! `Instant::now()` reads (two around `engine.step`, one in each of the two `record()` calls that
+//! see resident requests; ~20 ns each), one ring write and one histogram increment, and per
+//! resident request a handful of integer copies, one slab lookup and one `exp()` for the rate EWMA.
+//! Nothing allocates per step: the rings are fixed arrays, rows are created at arrival and the
+//! finished list reaches its 16 entries once. A `/metrics` read holds the lock only to copy
+//! (`Live::snapshot`); sorting and the row views run after it is released.
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -56,9 +57,11 @@ impl Ring {
         v
     }
     /// Nearest-rank percentile `p` in [0, 100]; `None` when empty.
+    #[cfg(test)]
     pub(super) fn percentile(&self, p: f64) -> Option<f64> {
         percentile_sorted(&self.sorted(), p)
     }
+    #[cfg(test)]
     pub(super) fn max(&self) -> Option<f64> {
         self.values[..self.len].iter().copied().reduce(f32::max).map(f64::from)
     }
@@ -140,14 +143,18 @@ pub(super) enum Phase {
     Done,
 }
 
-/// One request's row. Strings are set once at arrival.
+/// One request's row. Strings are set once at arrival; `Arc<str>` so a `/metrics` snapshot copies
+/// rows under the lock without allocating per string.
 #[derive(Clone, Debug)]
 pub(super) struct Row {
-    pub id: String,
+    pub id: Arc<str>,
     pub wire: &'static str,
-    pub model_id: String,
-    pub client_tag: Option<String>,
+    pub model_id: Arc<str>,
+    pub client_tag: Option<Arc<str>>,
+    /// Arrival (headers received), unix ms.
     pub started_at_ms: u64,
+    /// Arrival to the row's creation: body read, JSON parse, chat template, tokenization.
+    pub prepare_ms: f64,
     pub phase: Phase,
     pub prompt_tokens: u64,
     pub prompt_tokens_done: u64,
@@ -162,13 +169,14 @@ pub(super) struct Row {
     pub finished_at_ms: Option<u64>,
 }
 impl Row {
-    pub(super) fn new(id: String, wire: &'static str, model_id: String, client_tag: Option<String>, prompt: usize) -> Self {
+    pub(super) fn new(id: &str, wire: &'static str, model_id: &str, client_tag: Option<&str>, prompt: usize) -> Self {
         Self {
-            id,
+            id: id.into(),
             wire,
-            model_id,
-            client_tag,
+            model_id: model_id.into(),
+            client_tag: client_tag.map(Into::into),
             started_at_ms: unix_ms(),
+            prepare_ms: 0.0,
             phase: Phase::Queued,
             prompt_tokens: prompt as u64,
             prompt_tokens_done: 0,
@@ -185,11 +193,12 @@ impl Row {
     }
     fn view(&self, now_s: f64) -> RequestView {
         RequestView {
-            id: self.id.clone(),
+            id: self.id.to_string(),
             wire: self.wire,
-            model_id: self.model_id.clone(),
+            model_id: self.model_id.to_string(),
             phase: self.phase,
             started_at: self.started_at_ms,
+            prepare_ms: self.prepare_ms,
             context_tokens: self.prompt_tokens + self.generated_tokens,
             prompt_tokens: self.prompt_tokens,
             prompt_tokens_done: self.prompt_tokens_done,
@@ -201,7 +210,7 @@ impl Row {
             accepted_draft_tokens: self.accepted_draft_tokens,
             proposed_draft_tokens: self.proposed_draft_tokens,
             restored_prefix_tokens: self.restored_prefix_tokens,
-            client_tag: self.client_tag.clone(),
+            client_tag: self.client_tag.as_deref().map(str::to_owned),
             finished_at: self.finished_at_ms,
         }
     }
@@ -216,6 +225,8 @@ pub(super) struct RequestView {
     pub phase: Phase,
     /// Arrival, unix ms.
     pub started_at: u64,
+    /// Arrival to admission-ready: body, JSON, template, tokenization (ms).
+    pub prepare_ms: f64,
     pub context_tokens: u64,
     pub prompt_tokens: u64,
     pub prompt_tokens_done: u64,
@@ -240,7 +251,8 @@ pub(super) struct Table {
 }
 impl Default for Table {
     fn default() -> Self {
-        Self { live: Vec::with_capacity(64), finished: VecDeque::with_capacity(FINISHED) }
+        // Nothing allocated: `fn metrics` swaps a default in while it clones the counters.
+        Self { live: Vec::new(), finished: VecDeque::new() }
     }
 }
 impl Table {
@@ -264,6 +276,9 @@ impl Table {
         row.finished_at_ms = Some(now_ms);
         if self.finished.len() == FINISHED {
             self.finished.pop_front();
+        } else if self.finished.capacity() < FINISHED {
+            // Once per process: the list never grows past FINISHED.
+            self.finished.reserve_exact(FINISHED - self.finished.len());
         }
         self.finished.push_back(row);
     }
@@ -271,11 +286,70 @@ impl Table {
     pub(super) fn in_flight(&self) -> usize {
         self.live.iter().flatten().count()
     }
+    /// Copies of the in-flight rows (slab order) and then the finished ones; returns the in-flight
+    /// count. One allocation; the strings are shared.
+    fn copy_rows(&self) -> (Vec<Row>, usize) {
+        let mut rows = Vec::with_capacity(self.live.len() + self.finished.len());
+        rows.extend(self.live.iter().flatten().cloned());
+        let live = rows.len();
+        rows.extend(self.finished.iter().cloned());
+        (rows, live)
+    }
     /// In-flight rows (arrival order), then the finished ones (oldest first).
+    #[cfg(test)]
     pub(super) fn views(&self, now_s: f64) -> Vec<RequestView> {
-        let mut live: Vec<&Row> = self.live.iter().flatten().collect();
-        live.sort_by_key(|r| r.started_at_ms);
-        live.into_iter().chain(self.finished.iter()).map(|r| r.view(now_s)).collect()
+        let (rows, live) = self.copy_rows();
+        render_rows(rows, live, now_s)
+    }
+}
+
+fn render_rows(mut rows: Vec<Row>, live: usize, now_s: f64) -> Vec<RequestView> {
+    rows[..live].sort_by_key(|r| r.started_at_ms);
+    rows.iter().map(|r| r.view(now_s)).collect()
+}
+
+/// What a `/metrics` read copies under the lock (`Live::snapshot`); rendered after release.
+pub(super) struct Snapshot {
+    rows: Option<(Vec<Row>, usize)>,
+    now_s: f64,
+    steps: Ring,
+    forward: Ring,
+    histogram: Histogram,
+    queue_wait: Ring,
+}
+/// The rendered views of a `Snapshot`.
+pub(super) struct Rendered {
+    pub requests: Option<Vec<RequestView>>,
+    pub step_time: StepTime,
+    pub queue: Queue,
+}
+impl Snapshot {
+    pub(super) fn render(self) -> Rendered {
+        let steps = self.steps.sorted();
+        let fwd = self.forward.sorted();
+        let waits = self.queue_wait.sorted();
+        Rendered {
+            requests: self.rows.map(|(rows, live)| render_rows(rows, live, self.now_s)),
+            step_time: StepTime {
+                window_steps: RING as u64,
+                steps_in_window: self.steps.len() as u64,
+                p50: percentile_sorted(&steps, 50.),
+                p95: percentile_sorted(&steps, 95.),
+                max: steps.last().map(|&v| f64::from(v)),
+                mean: self.steps.mean(),
+                forward_ms_p50: percentile_sorted(&fwd, 50.),
+                forward_ms_p95: percentile_sorted(&fwd, 95.),
+                histogram: HistogramView {
+                    bounds_ms: HISTOGRAM_BOUNDS_MS.to_vec(),
+                    counts: self.histogram.counts.to_vec(),
+                },
+            },
+            queue: Queue {
+                depth: 0,
+                wait_ms_p50: percentile_sorted(&waits, 50.),
+                wait_ms_max: waits.last().map(|&v| f64::from(v)),
+            },
+        }
     }
 }
 
@@ -312,19 +386,18 @@ impl Live {
     pub(super) fn seconds(&self, at: Instant) -> f64 {
         at.saturating_duration_since(self.epoch).as_secs_f64()
     }
-    pub(super) fn step_time(&self) -> StepTime {
-        let sorted = self.steps.sorted();
-        let fwd = self.forward.sorted();
-        StepTime {
-            window_steps: RING as u64,
-            steps_in_window: self.steps.len() as u64,
-            p50: percentile_sorted(&sorted, 50.),
-            p95: percentile_sorted(&sorted, 95.),
-            max: self.steps.max(),
-            mean: self.steps.mean(),
-            forward_ms_p50: percentile_sorted(&fwd, 50.),
-            forward_ms_p95: percentile_sorted(&fwd, 95.),
-            histogram: HistogramView { bounds_ms: HISTOGRAM_BOUNDS_MS.to_vec(), counts: self.histogram.counts.to_vec() },
+    /// The copies a `/metrics` read takes under the lock: three 1 KiB rings, the histogram and
+    /// the rows (strings shared). Measured (`snapshot_cost`, 64 in-flight + 16 finished rows, full
+    /// rings, release build, three runs): 2.9-3.2 us held, against 14.0-14.3 us when the whole state
+    /// was cloned and the views and percentiles were built under the lock (the first version).
+    pub(super) fn snapshot(&self, now: Instant) -> Snapshot {
+        Snapshot {
+            rows: self.requests_enabled.then(|| self.table.copy_rows()),
+            now_s: self.seconds(now),
+            steps: self.steps.clone(),
+            forward: self.forward.clone(),
+            histogram: self.histogram.clone(),
+            queue_wait: self.queue_wait.clone(),
         }
     }
 }
@@ -620,7 +693,7 @@ mod tests {
         assert_eq!(t.insert(Row::new("req_c".into(), "responses", "m".into(), None, 1)), a);
         // The finished list keeps the last FINISHED rows.
         for i in 0..40 {
-            let s = t.insert(Row::new(format!("req_{i}"), "openai", "m".into(), None, 1));
+            let s = t.insert(Row::new(&format!("req_{i}"), "openai", "m", None, 1));
             t.finish(s, i);
         }
         let v = t.views(0.0);
@@ -630,6 +703,47 @@ mod tests {
         assert_eq!(done[0].id, format!("req_{}", 40 - FINISHED));
         assert_eq!(t.finished.capacity(), FINISHED, "no growth beyond the preallocated list");
         assert_eq!(t.in_flight(), 2);
+    }
+
+    /// The work `fn metrics` does under the scheduler's lock (`Live::snapshot`) against the
+    /// previous approach (clone everything, build views and percentiles under the lock), at a
+    /// full table (64 in flight + 16 finished) and full rings. Prints the figures quoted on
+    /// `Live::snapshot`; asserts only a loose bound (CI noise).
+    #[test]
+    fn snapshot_cost() {
+        let mut live = Live::default();
+        for i in 0..80 {
+            let mut row = Row::new(&format!("req_675abcd{i:06x}"), "anthropic", "DeepSeek V4.1 Flash", Some("agent-a"), 48_000);
+            row.ttft_ms = Some(2210.5);
+            let slot = live.table.insert(row);
+            if i < 16 {
+                live.table.finish(slot, 1);
+            }
+        }
+        for i in 0..RING {
+            live.steps.push(i as f32);
+            live.forward.push(i as f32);
+            live.queue_wait.push(i as f32);
+            live.histogram.add(i as f64);
+        }
+        let now = Instant::now();
+        let n = 2000;
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(live.snapshot(now));
+        }
+        let new_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        let t = Instant::now();
+        for _ in 0..n {
+            let copy = live.clone();
+            std::hint::black_box(copy.snapshot(now).render());
+        }
+        let old_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        eprintln!("metrics lock hold: snapshot {new_us:.2} us, clone+render {old_us:.2} us");
+        assert!(new_us < 200.0, "{new_us} us");
+        let r = live.snapshot(now).render();
+        assert_eq!(r.requests.unwrap().len(), 80);
+        assert_eq!(r.step_time.max, Some((RING - 1) as f64));
     }
 
     #[test]

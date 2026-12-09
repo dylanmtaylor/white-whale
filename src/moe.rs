@@ -1075,8 +1075,8 @@ impl MoeCache {
                 let key = victim.2;
                 let bytes = key.2.bytes();
                 if let Some((slot, ..)) = cache.slots.remove(&key) {
-                    expert_cache::resident(cache.device, cache.slots.len() + cache.promoting.len());
                     cache.resident_bytes -= bytes;
+                    expert_cache::resident(cache.device, cache.resident_bytes);
                     cache.rank_bytes = cache.rank_bytes.saturating_sub(bytes);
                     unsafe { ds_slot_free(cache.device, slot as *mut c_void) };
                     freed += bytes;
@@ -2171,9 +2171,10 @@ impl DeviceCache {
         self.mirror_slot(key, 0)?;
         self.slots.remove(&key);
         self.eviction_order.remove(&victim);
-        expert_cache::evicted(self.device, self.slots.len() + self.promoting.len());
+        expert_cache::evicted(self.device);
         let bytes = key.2.bytes();
         self.resident_bytes -= bytes;
+        expert_cache::resident(self.device, self.resident_bytes);
         if key.2 != SlotFormat::Full {
             self.rank_bytes = self.rank_bytes.saturating_sub(bytes);
         }
@@ -2433,6 +2434,7 @@ impl DeviceCache {
             }
         })?;
         self.resident_bytes += SLOT_BYTES;
+        expert_cache::resident(self.device, self.resident_bytes);
         self.uploads += 1;
         crate::runtime::decode_arena::note_expert_fill();
         self.promoting.push((key, pending.commit(), done as usize));
@@ -2493,7 +2495,6 @@ impl DeviceCache {
         mirror(self, key, slot)?;
         self.record_access(key, None, stamp);
         self.slots.insert(key, (slot, stamp));
-        expert_cache::resident(self.device, self.slots.len() + self.promoting.len());
         Ok(())
     }
 
@@ -2770,11 +2771,16 @@ impl DeviceCache {
         self.clock += 1;
         let stamp = self.clock;
         self.decoding = key.2 == SlotFormat::Full;
+        let full = key.2 == SlotFormat::Full;
         if let Some(slot) = self.touch(key, stamp) {
-            expert_cache::hit();
+            if full {
+                expert_cache::hit(self.device);
+            }
             return Ok(slot);
         }
-        expert_cache::miss();
+        if full {
+            expert_cache::miss(self.device);
+        }
         let pending = self.upload_slot(weights, key, capacity, group_start, stage_prompt_weights)?;
         self.publish_slot(key, pending.ptr as usize, stamp, Self::mirror_slot)?;
         // `WW_PROMPT_LANES=2`: the slot is shared. The other lane may find it
@@ -2782,6 +2788,7 @@ impl DeviceCache {
         // upload and the slot-table entry (no-op outside a pair).
         crate::runtime::lanes::publish(self.device)?;
         self.resident_bytes += key.2.bytes();
+        expert_cache::resident(self.device, self.resident_bytes);
         if key.2 != SlotFormat::Full {
             self.rank_bytes += key.2.bytes();
         } else {
@@ -6180,36 +6187,48 @@ fn step_timing_on() -> bool {
     *ON.get_or_init(|| crate::env::var("WW_STEP_TIMING").as_deref() == Ok("1"))
 }
 
-/// `/metrics` `expert_cache` (docs/dashboard.md): host-side expert slot lookups in
-/// `acquire_for_group` (a resident slot = hit, an upload = miss; cold-plan pinned experts served
-/// from host memory count as neither), slots evicted (`remove_victim`), and resident / capacity
-/// in full-expert slots summed over devices. Relaxed atomics on the host: no device sync.
+/// `/metrics` `expert_cache` (docs/dashboard.md), in full-expert units throughout: lookups of
+/// full (decode-format) slots in `acquire_for_group` (resident = hit, upload = miss; rank shards of
+/// a TP2 prompt and cold-plan experts served from pinned host memory count as neither), slots
+/// evicted (`remove_victim`, any format), resident bytes as full-slot equivalents
+/// (`resident_bytes / SLOT_BYTES`, rank shards included by size) and the `WW_MOE_CACHE_GIB` budget
+/// in full slots, summed over devices; the budget keeps resident <= capacity. Hit/miss counters are
+/// per device on their own cache line (each TP2 rank thread writes its own), relaxed host atomics:
+/// no device sync.
 pub(crate) mod expert_cache {
+    use super::SLOT_BYTES;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     const DEVICES: usize = 8;
-    static HITS: AtomicU64 = AtomicU64::new(0);
-    static MISSES: AtomicU64 = AtomicU64::new(0);
+    #[repr(align(128))]
+    struct Line([AtomicU64; 2]);
+    static LOOKUPS: [Line; DEVICES] = [const { Line([const { AtomicU64::new(0) }; 2]) }; DEVICES];
     static EVICTIONS: AtomicU64 = AtomicU64::new(0);
     static RESIDENT: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
     static CAPACITY: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
-    pub(super) fn hit() {
-        HITS.fetch_add(1, Relaxed);
+    fn slot(device: i32) -> Option<usize> {
+        usize::try_from(device).ok().filter(|&d| d < DEVICES)
     }
-    pub(super) fn miss() {
-        MISSES.fetch_add(1, Relaxed);
-    }
-    pub(super) fn resident(device: i32, slots: usize) {
-        if let Some(r) = usize::try_from(device).ok().and_then(|d| RESIDENT.get(d)) {
-            r.store(slots as u64, Relaxed);
+    pub(super) fn hit(device: i32) {
+        if let Some(d) = slot(device) {
+            LOOKUPS[d].0[0].fetch_add(1, Relaxed);
         }
     }
-    pub(super) fn evicted(device: i32, slots: usize) {
+    pub(super) fn miss(device: i32) {
+        if let Some(d) = slot(device) {
+            LOOKUPS[d].0[1].fetch_add(1, Relaxed);
+        }
+    }
+    pub(super) fn resident(device: i32, resident_bytes: usize) {
+        if let Some(d) = slot(device) {
+            RESIDENT[d].store((resident_bytes / SLOT_BYTES) as u64, Relaxed);
+        }
+    }
+    pub(super) fn evicted(_device: i32) {
         EVICTIONS.fetch_add(1, Relaxed);
-        resident(device, slots);
     }
     pub(super) fn capacity(device: i32, slots: usize) {
-        if let Some(c) = usize::try_from(device).ok().and_then(|d| CAPACITY.get(d)) {
-            c.store(slots as u64, Relaxed);
+        if let Some(d) = slot(device) {
+            CAPACITY[d].store(slots as u64, Relaxed);
         }
     }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -6223,8 +6242,8 @@ pub(crate) mod expert_cache {
     pub(crate) fn stats() -> Stats {
         let sum = |a: &[AtomicU64; DEVICES]| a.iter().map(|v| v.load(Relaxed)).sum();
         Stats {
-            hits: HITS.load(Relaxed),
-            misses: MISSES.load(Relaxed),
+            hits: LOOKUPS.iter().map(|l| l.0[0].load(Relaxed)).sum(),
+            misses: LOOKUPS.iter().map(|l| l.0[1].load(Relaxed)).sum(),
             evictions: EVICTIONS.load(Relaxed),
             resident_experts: sum(&RESIDENT),
             capacity: sum(&CAPACITY),

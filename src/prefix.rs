@@ -172,7 +172,7 @@ pub(crate) mod tier_stats {
         /// Target snapshots restored at admission (RAM + disk) and the prompt tokens they covered.
         pub restores: u64,
         pub restore_tokens: u64,
-        /// Target snapshots saved into the tier.
+        /// Snapshot entries saved into the tier (`save`): targets and DSpark sidecars.
         pub stores: u64,
     }
     pub(crate) fn tier() -> Tier {

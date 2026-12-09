@@ -112,7 +112,13 @@ parses. Differences from the original proposal, all handled by `ww-top`:
 - Extra totals: `reasoning_tokens`, `requests_completed`; extra blocks/fields: `build {engine, version, revision,
   image_label}` beside `image {label, revision}`, `prefix_tier.snapshots_legacy`/`snapshots_grid`,
   `errors.request_errors`. TTFT is measured from arrival (not admission).
-- `gpu[]` has no `uuid` (no NVML; `cudaMemGetInfo` only) and is absent when no device is visible.
+- `gpu[]` has no `uuid` (no NVML; `cudaMemGetInfo` only) and is absent when no device is visible or with
+  `WW_METRICS_GPU=0`. Its cost is unmeasured: the next GPU session must A/B a decode benchmark with and without a
+  10 Hz `/metrics` poller before anyone relies on it (API.md, `/metrics`).
+- `expert_cache` counts full (decode-format) slots only; `resident_experts` is `resident_bytes / SLOT_BYTES`, so it
+  stays at or below `capacity`.
+- `requests[].client_tag` is null on an open server unless `WW_METRICS_CLIENT_TAG=1`. Rows add `prepare_ms`
+  (arrival to queued); TTFT counts from the arrival of the request headers.
 - `WW_METRICS_REQUESTS=0` drops `requests[]`; `WW_IMAGE_TAG` sets the image label; `WW_BUILD_REVISION` (set by the
   images) the revision.
 

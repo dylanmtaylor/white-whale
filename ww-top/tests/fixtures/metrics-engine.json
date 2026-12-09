@@ -181,6 +181,7 @@
       "model_id": "DeepSeek V4.1 Flash",
       "phase": "decode",
       "started_at": 1765295012000,
+      "prepare_ms": 0.75,
       "context_tokens": 23,
       "prompt_tokens": 21,
       "prompt_tokens_done": 21,
@@ -201,6 +202,7 @@
       "model_id": "DeepSeek V4.1 Flash",
       "phase": "done",
       "started_at": 1765295012000,
+      "prepare_ms": 0.75,
       "context_tokens": 28,
       "prompt_tokens": 21,
       "prompt_tokens_done": 21,
@@ -240,8 +242,8 @@
         0,
         0,
         0,
-        0,
         1,
+        0,
         0,
         0
       ]

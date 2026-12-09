@@ -77,6 +77,11 @@ pub struct ApiConfig {
     pub metrics_requests: bool,
     /// `/metrics` `build.revision`: `WW_BUILD_REVISION` (set by the images), else the build's git revision.
     pub build_revision: String,
+    /// `WW_METRICS_GPU` (default 1): sample `gpu[]` (cudaMemGetInfo) on each `/metrics` read.
+    pub metrics_gpu: bool,
+    /// `WW_METRICS_CLIENT_TAG`: publish `requests[].client_tag`; default on with a key, off on an
+    /// open server (the tag is a client identifier).
+    pub metrics_client_tag: bool,
 }
 impl Default for ApiConfig {
     fn default() -> Self {
@@ -91,6 +96,8 @@ impl Default for ApiConfig {
             image_tag: None,
             metrics_requests: true,
             build_revision: GIT_REVISION.into(),
+            metrics_gpu: true,
+            metrics_client_tag: false,
         }
     }
 }
@@ -154,11 +161,11 @@ impl ApiConfig {
                     .context("WW_DEFAULT_MAX_TOKENS must be a positive integer (unset = the remaining window)")?,
             ),
         };
-        let metrics_requests = match env("WW_METRICS_REQUESTS")?.as_deref() {
-            None | Some("1") => true,
-            Some("0") => false,
-            Some(_) => anyhow::bail!("WW_METRICS_REQUESTS must be 0 or 1"),
-        };
+        let switch = |name: &str, default: bool| -> Result<bool> { switch_value(name, env(name)?.as_deref(), default) };
+        let metrics_requests = switch("WW_METRICS_REQUESTS", true)?;
+        let metrics_gpu = switch("WW_METRICS_GPU", true)?;
+        // A client identifier: on by default only when a key is required.
+        let metrics_client_tag = switch("WW_METRICS_CLIENT_TAG", key.is_some())?;
         Ok(Self {
             model_id,
             aliases,
@@ -169,6 +176,8 @@ impl ApiConfig {
             image_tag: env("WW_IMAGE_TAG")?,
             metrics_requests,
             build_revision: env("WW_BUILD_REVISION")?.unwrap_or_else(|| GIT_REVISION.into()),
+            metrics_gpu,
+            metrics_client_tag,
         })
     }
     fn accepts(&self, id: &str) -> bool {
@@ -189,6 +198,16 @@ impl ApiConfig {
             s += " (any model id accepted)";
         }
         s
+    }
+}
+
+/// A 0/1 switch: unset (or empty) = `default`.
+fn switch_value(name: &str, raw: Option<&str>, default: bool) -> Result<bool> {
+    match raw {
+        None => Ok(default),
+        Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        Some(_) => anyhow::bail!("{name} must be 0 or 1"),
     }
 }
 
@@ -616,7 +635,11 @@ async fn post_body(
     wire: Wire,
     count: bool,
 ) -> Response {
-    let id = id.map_or_else(|| "-".to_owned(), |axum::Extension(RequestId(id))| id);
+    // Without the middleware (never in `router()`): arrival = now, id "-".
+    let id = id.map_or_else(
+        || RequestId { id: "-".into(), at: Instant::now(), unix_ms: live::unix_ms() },
+        |axum::Extension(id)| id,
+    );
     match body {
         Ok(body) => post_request_with_id(state, body, wire, count, id).await,
         Err(rejection) => wire.logged_error(rejection.status(), ErrorPhase::Request, &rejection.body_text()),
@@ -637,10 +660,16 @@ async fn responses(State(s): State<Arc<ServerState>>, id: Option<axum::Extension
 }
 #[cfg(test)]
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
-    post_request_with_id(state, body, wire, count, "-".into()).await
+    post_request_with_id(state, body, wire, count, RequestId::now("-")).await
 }
-/// `id`: the `request-id` header value (`/metrics` `requests[].id`).
-async fn post_request_with_id(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool, id: String) -> Response {
+/// `arrival`: the `request-id` header value and the arrival time (`/metrics` `requests[]`).
+async fn post_request_with_id(
+    state: Arc<ServerState>,
+    body: Bytes,
+    wire: Wire,
+    count: bool,
+    arrival: RequestId,
+) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
         Err(_) => return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "too many pending requests"),
@@ -702,9 +731,13 @@ async fn post_request_with_id(state: Arc<ServerState>, body: Bytes, wire: Wire, 
     let requested = input.requested;
     let default_max = input.default_max;
     let effective = input.max_tokens as u64;
-    let mut track = live::Track::default();
+    let mut track = live::Track { arrival: arrival.at, ..live::Track::default() };
     if state.config.metrics_requests {
-        let row = live::Row::new(id, wire.name(), input.model.clone(), input.client_tag.clone(), input.ids.len());
+        // An open server does not publish client identifiers unless WW_METRICS_CLIENT_TAG=1.
+        let tag = input.client_tag.as_deref().filter(|_| state.config.metrics_client_tag);
+        let mut row = live::Row::new(&arrival.id, wire.name(), &input.model, tag, input.ids.len());
+        row.started_at_ms = arrival.unix_ms;
+        row.prepare_ms = arrival.at.elapsed().as_secs_f64() * 1e3;
         let index = state.metrics.lock().unwrap().live.table.insert(row);
         track.row = Some(live::RowGuard::new(state.metrics.clone(), index));
     }
@@ -821,13 +854,26 @@ async fn method_not_allowed(method: Method, uri: Uri) -> Response {
 }
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 /// `request-id` and `x-request-id` on every response.
-/// The `request-id` value, also handed to the handlers (the `/metrics` `requests[].id`).
+/// The `request-id` value and the arrival time (headers received, before the body is read,
+/// parsed or tokenized), handed to the handlers: `/metrics` `requests[].id`, `started_at`, the
+/// origin of `ttft_ms` and `prepare_ms`.
 #[derive(Clone)]
-struct RequestId(String);
+struct RequestId {
+    id: String,
+    at: Instant,
+    unix_ms: u64,
+}
+impl RequestId {
+    #[cfg(test)]
+    fn now(id: &str) -> Self {
+        Self { id: id.into(), at: Instant::now(), unix_ms: live::unix_ms() }
+    }
+}
 async fn request_id(mut req: Request, next: Next) -> Response {
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let (arrival, unix_ms) = (Instant::now(), live::unix_ms());
+    let at = unix_ms / 1000;
     let id = format!("req_{at:x}{:06x}", NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
-    req.extensions_mut().insert(RequestId(id.clone()));
+    req.extensions_mut().insert(RequestId { id: id.clone(), at: arrival, unix_ms });
     let mut response = next.run(req).await;
     match response.status().as_u16() {
         400..=499 => HTTP_4XX.fetch_add(1, Ordering::Relaxed),
@@ -1027,25 +1073,23 @@ static CONTEXT_LENGTH_EXCEEDED: AtomicU64 = AtomicU64::new(0);
 const GIT_REVISION: &str = env!("WHITE_WHALE_GIT_REVISION");
 
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
-    let (mut sample, live) = {
-        let m = s.metrics.lock().unwrap();
-        let mut sample = m.clone();
-        // The table and rings are rendered below; the sample does not need its own copy.
-        sample.live = live::Live::default();
-        // Views of the scheduler-side state, built under the lock (no engine call).
-        let now = Instant::now();
-        let views = m.live.requests_enabled.then(|| m.live.table.views(m.live.seconds(now)));
-        let step_time = m.live.step_time();
-        let queue = live::Queue {
-            depth: 0,
-            wait_ms_p50: m.live.queue_wait.percentile(50.),
-            wait_ms_max: m.live.queue_wait.max(),
-        };
-        (sample, (views, step_time, queue))
+    // Under the scheduler's lock only copies: the counters (with the scheduler state moved out
+    // for the clone and back), the rings (fixed arrays) and the rows (`Arc<str>` strings). Sorting,
+    // percentiles and the row views run after the lock is released (live::tests::snapshot_cost).
+    let (mut sample, snap) = {
+        let mut m = s.metrics.lock().unwrap();
+        let state = std::mem::take(&mut m.live);
+        let sample = m.clone();
+        let snap = state.snapshot(Instant::now());
+        m.live = state;
+        (sample, snap)
     };
-    let (views, step_time, mut queue) = live;
-    sample.requests = views;
-    sample.step_time_ms = step_time;
+    let rendered = snap.render();
+    sample.requests = rendered.requests;
+    sample.step_time_ms = rendered.step_time;
+    let mut queue = rendered.queue;
+    // `waiting` is the scheduler's last record(); the channel is read now, so a job moving from
+    // the channel to the waiting list in between can be counted 0 or 2 times (transient +-1).
     queue.depth = (sample.waiting + (s.queue.max_capacity() - s.queue.capacity())) as u64;
     sample.queue = queue;
     if let Some(since) = sample.serving_since {
@@ -1104,7 +1148,9 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
         context_length_exceeded: CONTEXT_LENGTH_EXCEEDED.load(Ordering::Relaxed),
         request_errors: sample.request_errors.total,
     };
-    sample.gpu = tokio::task::spawn_blocking(live::gpus).await.unwrap_or_default();
+    if s.config.metrics_gpu {
+        sample.gpu = tokio::task::spawn_blocking(live::gpus).await.unwrap_or_default();
+    }
     Json(sample)
 }
 

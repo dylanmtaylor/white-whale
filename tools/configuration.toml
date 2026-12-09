@@ -1963,6 +1963,24 @@ source = "src/moe/meminfo.rs"
 doc = "Diagnostic: every capacity check still queries the driver, but the meminfo estimate is also computed and its discrepancy recorded."
 note = "Only meaningful with WW_MEMINFO_CACHE=1 or 2."
 
+[flags.WW_METRICS_CLIENT_TAG]
+group = "observability"
+kind = "bool"
+default = "1 with an API key, 0 on an open server"
+status = "active"
+source = "src/api.rs"
+doc = "1 publishes /metrics requests[].client_tag (Anthropic metadata.user_id, else OpenAI user; first 64 characters), 0 sends null. An open server (no key) answers /metrics to anyone who can reach the port, so it does not publish these client identifiers unless this is 1."
+note = "Read at boot (src/api.rs@@let metrics_client_tag = switch(\"WW_METRICS_CLIENT_TAG\", key.is_some())?;@@); only 0 or 1 accepted."
+
+[flags.WW_METRICS_GPU]
+group = "observability"
+kind = "bool"
+default = "1 (gpu[] sampled)"
+status = "active"
+source = "src/api.rs"
+doc = "0 drops the /metrics gpu[] block (cudaMemGetInfo per device on a short-lived thread, cached 1 s). Its cost under decode load is not measured yet: disable it if the A/B with a 10 Hz /metrics poller during a decode benchmark shows any."
+note = "Read at boot (src/api.rs@@let metrics_gpu = switch(\"WW_METRICS_GPU\", true)?;@@); only 0 or 1 accepted. ww-top reads utilisation and memory from nvidia-smi regardless."
+
 [flags.WW_METRICS_REQUESTS]
 group = "observability"
 kind = "bool"
@@ -1970,7 +1988,7 @@ default = "1 (per-request table on)"
 status = "active"
 source = "src/api.rs"
 doc = "0 drops the /metrics requests[] table (in-flight and the last 16 finished requests); the totals, step-time, queue and error blocks stay."
-note = "Only 0 or 1 accepted (src/api.rs@@let metrics_requests = match env(\"WW_METRICS_REQUESTS\")?.as_deref() {@@). The table costs a few integer copies per resident request per step under the existing metrics lock (API.md, /metrics)."
+note = "Only 0 or 1 accepted (src/api.rs@@let metrics_requests = switch(\"WW_METRICS_REQUESTS\", true)?;@@). The table costs a few integer copies per resident request per step under the existing metrics lock (API.md, /metrics)."
 
 [flags.WW_MMA_HEAD]
 group = "decode"
