@@ -83,22 +83,30 @@ PHASES = {
     # sessions on a warm tier) restore the stored prompts almost entirely (r79: 202,368 of 202,383 tokens reused).
     "needle": dict(tool="needle_hash", clients=1),
     # "app": the app-building agent fixture (tools/app_build.py, C1, five multi-turn tasks with thinking and canned tool
-    # results); identity vs the session's prime-app pass, verdict metric app tok/s (docs: harness README, "App phase").
-    "app": dict(tool="app_build", clients=1),
+    # results, v2 defaults: ~40k-token frozen history, 8,192 tokens per request, 0.5 s tool delay); identity vs the
+    # session's prime-app pass, verdict metric app tok/s (docs: harness README, "App phase").
+    "app": dict(tool="app_build", clients=1, args=[]),
+    # "app-short": the pre-v2 quick settings (no history, 1,024 tokens, 2 requests per turn, no tool delay), a
+    # regression guard; identity vs prime-app-short, no verdict metric.
+    "app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
 }
+APP_PHASES = ("app", "app-short")
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
 # that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
 PRIME_STEPS = {
     "prime": dict(tool="six_streams"),
     "prime-coding": dict(tool="long_decode", clients=6, rounds=1),
     "prime-25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
-    "prime-app": dict(tool="app_build", clients=1),
+    "prime-app": dict(tool="app_build", clients=1, args=[]),
+    "prime-app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
 }
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
        "prime-25k": {"cold": 60, "warm": 50}, "pre": 30, "c6": 40, "c1": 12, "25k": 45, "needle": 25, "flip": 20,
-       # app: not measured yet; ~20k output tokens at ~150-250 tok/s (budget, revise after the first session)
-       "prime-app": {"cold": 150, "warm": 120}, "app": 120}
+       # app (v2 defaults): not measured yet; ~60-80k output tokens at ~130-250 tok/s + 5 x 40k prefill (one cold)
+       # + ~60 tool delays of 0.5 s (budget, revise after the first session); app-short: the pre-v2 ~20k tokens
+       "prime-app": {"cold": 600, "warm": 540}, "app": 540,
+       "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120}
 
 
 class PlanError(ValueError):
@@ -439,7 +447,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
                fills=delta.get("decode_arena.decode_expert_fills"), vram_min=vram_min)
     st = step_timing_metrics(delta) or step_timing(log, t0, t1)
     out["step_timing"] = st
-    if phase == "app":
+    if phase in APP_PHASES:
         out.update(app_phase(records, log, ref, delta))
         out["counters"] = {k: v for k, v in delta.items() if k.startswith(("prefix_reused", "requests_started", "batch_steps"))}
         return out
@@ -569,6 +577,7 @@ def arm_metrics(arm_rec):
             "app_tok_s": app.get("tok_s"),
             "app_accepted_per_step": app.get("accepted_per_step"),
             "app_thinking_share": app.get("thinking_share"),
+            "app_short_tok_s": ph.get("app-short", {}).get("tok_s"),
             "fills": {p: v.get("fills") for p, v in ph.items()},
             "clean_forward": clean}
 
@@ -722,7 +731,7 @@ def tool_cmd(step, base, tools_dir):
     if spec["tool"] == "needle_hash":
         return ["python3", "needle_hash.py", "--base", base]
     if spec["tool"] == "app_build":
-        return ["python3", "app_build.py", "--clients", str(spec["clients"]), "--base", base]
+        return ["python3", "app_build.py", "--clients", str(spec["clients"]), *spec.get("args", []), "--base", base]
     if spec["tool"] == "long_decode":
         return uv + ["long_decode.py", "--histories", str(HIST), "--clients", str(spec["clients"]),
                      "--output", str(OUTPUT), "--rounds", str(spec["rounds"]), "--base", base]
@@ -765,7 +774,7 @@ class Session:
         self.hang = Path(a.hang_file) if a.hang_file else None
         self.log = self.out / "runner.log"
         self.sampler = VramSampler(backend, 0.2 if a.backend == "mock" else 2.0)
-        self.app_ref = None  # {task: sha256} from the prime-app pass
+        self.app_refs: dict[str, Any] = {}  # phase -> {task: sha256} from its prime pass (prime-app, prime-app-short)
 
     def note(self, msg):
         line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
@@ -813,8 +822,7 @@ class Session:
             steps.append("prime-coding")
         if "25k" in self.plan["phases"]:
             steps.append("prime-25k")
-        if "app" in self.plan["phases"]:
-            steps.append("prime-app")
+        steps += [f"prime-{p}" for p in APP_PHASES if p in self.plan["phases"]]
         for s in steps:
             recs, d, _, _, t0, t1 = self.step("prime", s, "", since, xid0)
             r = dict(wall_s=round(t1 - t0, 1), prefix_reused_tokens=d.get("prefix_reused_tokens"),
@@ -827,10 +835,11 @@ class Session:
             elif s == "prime-coding":
                 h = coding_hashes(recs, 6)
                 r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
-            elif s == "prime-app":
+            elif s.startswith("prime-app"):
                 # the app fixture has no frozen reference yet: this pass (boot values) is the session's reference
-                self.app_ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
-                r["hashes_ok"], r["hashes"] = bool(self.app_ref), self.app_ref
+                ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
+                self.app_refs[s[len("prime-"):]] = ref
+                r["hashes_ok"], r["hashes"] = bool(ref), ref
             else:
                 ref = ref25()
                 good = sum(1 for x in recs if "shared_tok_s" in x and x["wave"] in ref and sig25(x) == sig25(ref[x["wave"]]))
@@ -872,7 +881,7 @@ class Session:
                     raise ArmError(f"{arm['name']} {p}: runtime_flags_generation {g} != arm generation {gen}")
             log = self.backend.logs_since(t0)
             rec["phases"][p] = phase_summary(p, recs, d, log, t0, t1, self.sampler.floor(t0, t1),
-                                             ref=self.app_ref if p == "app" else None)
+                                             ref=self.app_refs.get(p) if p in APP_PHASES else None)
             ps = rec["phases"][p]
             self.note(f"  {p}: {ps['seconds']} s, hashes {ps['hashes']['good']}/{ps['hashes']['total']}"
                       + "".join(f", {k}={ps[k]}" for k in ("step_ms", "forward_ms", "tok_s", "tokens_per_step", "fills")
@@ -1126,14 +1135,15 @@ def dry_run(plan, a):
     P("             process holds the GPU lock or the WW_GPUS cards (default 1,2); trap restores production on exit; hang watchdog beside the boot")
     P("\n== prime (once)")
     steps = ["prime"] + (["prime-coding"] if {"c6", "c1"} & set(plan["phases"]) else []) \
-        + (["prime-25k"] if "25k" in plan["phases"] else []) + (["prime-app"] if "app" in plan["phases"] else [])
+        + (["prime-25k"] if "25k" in plan["phases"] else []) + [f"prime-{p}" for p in APP_PHASES if p in plan["phases"]]
     for s in steps:
         P(f"  {s:<13} (cd tools && {shlex.join(tool_cmd(s, base, 'tools'))})")
     P(f"  check: prime hashes == {PRIME_REF}; coding rows == A1; 25k signatures == {REF25.name}")
     if "needle" in plan["phases"]:
         P(f"  needle phase: (content, reasoning) hashes per depth == {NEEDLE_REF}")
-    if "app" in plan["phases"]:
-        P("  app phase: per-task output hashes == the prime-app pass (no frozen reference yet)")
+    for p in APP_PHASES:
+        if p in plan["phases"]:
+            P(f"  {p} phase: per-task output hashes == the prime-{p} pass (no frozen reference yet)")
     P("\n== arms")
     P(f"  each arm: drain -> {curl('POST', base, '/admin/flags/reset', {})}")
     for x in warm:

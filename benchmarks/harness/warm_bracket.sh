@@ -21,7 +21,8 @@
 #   PREFIX_ROOT       default ~/.cache/ds4-warm-bracket
 #   PHASES=c6,c1,25k  any subset/order of pre (C6 warm-up pass after the flip, no verdict), c6 (404k coding,
 #                     6 clients, --rounds 2), c1 (1 client, --rounds 2),
-#                     25k (edit_scaling 6 clients, --waves 2 --vary 7)
+#                     25k (edit_scaling 6 clients, --waves 2 --vary 7), needle, app (app_build.py v2 defaults:
+#                     40k history, 8,192 tokens, 0.5 s tool delay), app-short (pre-v2 quick settings)
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
 #   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, dsv41-flash-rust) is up: it is stopped for

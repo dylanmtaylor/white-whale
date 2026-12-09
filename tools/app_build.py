@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
 """App-building agent fixture: deterministic multi-turn coding-agent sessions (plan with thinking, then write files),
-for measuring decode speed on the text an app-building agent actually produces (planning, thinking, code, tool calls).
+for measuring decode speed on the text an app-building agent actually produces (planning, thinking, code, tool calls),
+in the regime of a real session (v2 defaults): ~40k tokens of frozen agent history before the first task, up to 8,192
+tokens and 4 tool round trips per user turn, a 0.5 s tool delay (idle tool prefill can start after 200 ms).
 
 Each task is a 3-4 turn conversation against the OpenAI chat route with three function tools (write_file, read_file,
-run). The model plans (thinking on: the engine default) and writes files; the driver answers every tool call with a
-canned result (file written, canned install/test output), so the transcript grows like a real agent session. Greedy
-(temperature 0), so every task's output hash is an identity gate. History is replayed with the driver's own tool-call
-ids (never the server's), so the prompts of a rerun are byte-identical and the prefix tier restores them.
+run). The model plans (thinking on) and writes files; the driver answers every tool call with a canned result (file
+written, canned install/test output) after --tool-delay, so the transcript grows like a real agent session. A client's
+tasks share one frozen history (tools/app_history.py, seeded: --history N tokens, 0 = none), so from its second task on
+the history prefix is restored. Greedy (temperature 0), so every task's output hash is an identity gate. History is
+replayed with the driver's own tool-call ids (never the server's), so the prompts of a rerun are byte-identical.
 
 Records (JSONL on stdout): one per task, then one summary record (`"summary": true`):
-  task, wall_s, requests, output_tokens, reasoning_tokens, thinking_share, decode_tok_s, sha256, t0/t1 (epoch),
-  metrics_delta (batch_steps, requests_started, prefix_reused_tokens), tokens_per_step, spec (learned/lookup rounds,
-  proposed, accepted, from the engine's per-request `speculative source=...` log lines when --log-cmd/--log-file is
-  given), accepted_per_step, proposed_per_step, rows (per request); with an engine booted with WW_SPEC_PROBE=1 (C1
-  only) also probe (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time,
-  modelled tree (2) phase gain at 0.75 / 1.5 ms per row).
-benchmarks/harness/warm_bracket.py runs it as the `app` phase (PHASES=...,app) and parses the log itself.
+  task, client, wall_s, requests, output_tokens, reasoning_tokens, thinking_share, decode_tok_s, sha256, t0/t1,
+  metrics_delta (batch_steps, requests_started, prefix_reused_tokens, idle_tool_prefill_tokens), tokens_per_step,
+  spec (learned/lookup rounds, proposed, accepted, from the engine's per-request `speculative source=...` log lines
+  when --log-cmd/--log-file is given), accepted_per_step, proposed_per_step, segments and turns_summary (prefill /
+  decode / tool share of wall time, thinking share, decode tok/s and tokens per step in the thinking and the visible
+  segment), rows (per request: prompt / restored tokens, ttft_s, ttfv_s (first non-thinking token), thinking and
+  visible tokens and tok/s, grid position and predicted restore point (src/model.rs `checkpoints()`), the engine's
+  `prefix tier=` line, idle prefill tokens after it); with an engine booted with WW_SPEC_PROBE=1 (C1 only) also probe
+  (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time, modelled tree (2)
+  phase gain at 0.75 / 1.5 ms per row). With --clients > 1 the summary adds clients_summary and aggregate_decode_tok_s.
+benchmarks/harness/warm_bracket.py runs it as the `app` phase (these defaults) and `app-short` (SHORT_ARGS: the pre-v2
+quick settings) and parses the log itself.
 
   python3 tools/app_build.py                              # C1, all tasks, production server ($WW_BASE / :8001)
-  python3 tools/app_build.py --tasks fastapi-todo,rust-cli --max-tokens 768
+  python3 tools/app_build.py --history 0 --max-tokens 1024 --requests-per-turn 2 --tool-delay 0   # = app-short
+  python3 tools/app_build.py --effort low --tasks fastapi-todo,rust-cli,pandas-pipeline
   python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench'   # + accepted/proposed
-  python3 tools/app_build.py --clients 6                  # C6: six concurrent sessions (tasks, then variants)
+  python3 tools/app_build.py --clients 3                  # three concurrent sessions, task order rotated per client
 """
 import argparse
 import hashlib
@@ -39,8 +48,9 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
 import ww_env  # noqa: E402  (WW_BASE / WW_PORT / WW_MODEL_ID / key resolution)
+import app_history  # noqa: E402  (--history: the frozen agent history generator)
 
-VERSION = 1
+VERSION = 2
 SYSTEM = """You are a coding agent working inside a sandboxed workspace at /work/{project}. You build complete, \
 working applications for the user.
 
@@ -174,7 +184,19 @@ COUNT_TOKENS = None
 TEST_WORDS = re.compile(r"\b(test|pytest|vitest|build|tsc|cargo (check|test|build|run)|npm run|python -m)\b")
 SPEC_RE = re.compile(r"speculative source=(learned|lookup) rounds=(\d+) proposed=(\d+) accepted=(\d+)")
 TS_RE = re.compile(r"^(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)?)\s")
-METRIC_KEYS = ("batch_steps", "requests_started", "prefix_reused_tokens")
+METRIC_KEYS = ("batch_steps", "requests_started", "prefix_reused_tokens", "idle_tool_prefill_tokens")
+PREFIX_RE = re.compile(r"prefix tier=(ram|disk) tokens=(\d+)")
+# Engine prompt grid (src/model.rs `checkpoints()`, src/prefix.rs PREFIX_BLOCK_TOKENS) and idle tool prefill
+# (src/model.rs `finished_tool` / `idle_tool_delay`: 200 ms after a finished request, prompt + output <= the cap).
+CHUNK = 12288
+PREFIX_BLOCK = 64
+IDLE_DELAY_S = 0.2
+IDLE_CAP_DEFAULT = 32768
+IDLE_MIN_OUTPUT = 512
+SLEEP = time.sleep  # the tool delay (tests replace it)
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+# app-short (the pre-v2 quick settings, regression guard): no history, 1,024 tokens, 2 requests per turn, no delay
+SHORT_ARGS = ["--history", "0", "--max-tokens", "1024", "--requests-per-turn", "2", "--tool-delay", "0"]
 # `/metrics` `spec_probe` (engine booted with WW_SPEC_PROBE=1; docs/notes/tree-speculation-lowconf-2026-12-09.md):
 # cumulative counters over solo decode steps; the two lists are 10 buckets of the gate's first-position score.
 PROBE_KEYS = ("steps_gated", "steps_drafted", "steps_other", "drafted_proposed", "drafted_accepted", "gated_top1_hit",
@@ -193,7 +215,7 @@ def job_name(rec):
 
 
 def variant(task, v):
-    """Variant v > 0 (C6 with more clients than tasks): a distinct project name, so the sessions share no prompt."""
+    """Variant v > 0 (client v of --clients): a distinct project name, so the sessions share no prompt."""
     return task if not v else dict(task, project=f"{task['project']}-{v + 1}")
 
 
@@ -224,16 +246,132 @@ def parse_args(raw):
         return None
 
 
+# --------------------------------------------------------------------------------------------- prompt grid
+def checkpoints(prompt: int, chunk: int = CHUNK) -> list[int]:
+    """The prefix checkpoints the engine stores and restores for a prompt of `prompt` tokens: a Python copy of
+    src/model.rs `checkpoints()` (power-of-two multiples of the chunk below the last checkpoint that are 64-token
+    aligned and >= 256, then the last full compute chunk `last_compute` if 64-aligned, then the last 64-token block
+    `last_prefix`)."""
+    if prompt <= 0:
+        return []
+    last_compute = (prompt - 1) // chunk * chunk
+    last_prefix = (prompt - 1) // PREFIX_BLOCK * PREFIX_BLOCK
+    last = min(last_compute, last_prefix)
+    points, boundary = [], chunk
+    while boundary < last:
+        if boundary >= 256 and boundary % PREFIX_BLOCK == 0:
+            points.append(boundary)
+        boundary *= 2
+    if last_compute > 0 and last_compute % PREFIX_BLOCK == 0 and (not points or points[-1] != last_compute):
+        points.append(last_compute)
+    if last_prefix > 0 and (not points or points[-1] != last_prefix):
+        points.append(last_prefix)
+    return sorted(set(points))
+
+
+def pow2_point(prompt: int, chunk: int = CHUNK) -> int:
+    """The largest power-of-two checkpoint (chunk x 2^k) of the prompt's list, 0 when there is none."""
+    return max((p for p in checkpoints(prompt, chunk) if p % chunk == 0 and (p // chunk) & (p // chunk - 1) == 0),
+               default=0)
+
+
+def predicted_restore(prompt: int, stored: list[tuple[int, int]], chunk: int = CHUNK) -> int:
+    """Where the engine would restore `prompt`: the largest point of its own `checkpoints()` list that an earlier
+    prompt stored. `stored` = [(earlier prompt tokens, tokens of it shared with this prompt)]; a point counts when it
+    is in the earlier prompt's list and within the shared part. Ignores RAM-tier eviction and pins."""
+    mine = set(checkpoints(prompt, chunk))
+    best = 0
+    for earlier, shared in stored:
+        for p in checkpoints(earlier, chunk):
+            if p in mine and p <= shared and p > best:
+                best = p
+    return best
+
+
+def prefill_steps(cached: int, prompt: int, chunk: int = CHUNK) -> int:
+    """Prompt steps of a request from `cached` to `prompt`: the engine splits at every chunk and checkpoint boundary
+    (src/model.rs `prefill_rows`). 0 when nothing is left to compute."""
+    if prompt <= cached:
+        return 0
+    cuts = {p for p in checkpoints(prompt, chunk) if cached < p < prompt}
+    pos, n = cached, 0
+    while pos < prompt:
+        nxt = min([pos + chunk, prompt] + [p for p in cuts if p > pos])
+        pos, n = nxt, n + 1
+    return n
+
+
+def grid_label(r: dict[str, Any]) -> str:
+    """'restored at X of Y prompt tokens (grid g, predicted Z)' for one request row."""
+    return (f"restored at {r.get('restored') or 0} of {r.get('prompt_tokens')} prompt tokens "
+            f"(grid {r.get('grid')}, pow2 {r.get('pow2_point')}, predicted {r.get('predicted_restore')})")
+
+
+# ----------------------------------------------------------------------------------------- segment accounting
+def _rate(tokens, seconds):
+    return round(tokens / seconds, 2) if seconds and seconds > 0 and tokens else None
+
+
+def segment_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Wall split and thinking/visible split over request rows (a turn, a task or a client):
+    wall = request walls + tool delays; prefill = time to the first output token (includes queueing at C>1);
+    decode = first to last output token; other = the rest (stream tail after the last token); shares of wall; thinking share of output tokens; decode tok/s per segment;
+    output tokens per batch step per segment (C1 only, from /metrics samples at the thinking -> visible boundary;
+    accepted per step ~= tokens per step - 1)."""
+    wall = sum(r.get("wall_s") or 0 for r in rows) + sum(r.get("tool_s") or 0 for r in rows)
+    pre = sum(r.get("ttft_s") or 0 for r in rows)
+    dec = sum(r.get("decode_s") or 0 for r in rows)
+    tool = sum(r.get("tool_s") or 0 for r in rows)
+    out = sum(r.get("output_tokens") or 0 for r in rows)
+    think = [r.get("reasoning_tokens") for r in rows]
+    known = all(x is not None for x in think)
+    tt = sum(x or 0 for x in think) if known else None
+    t_s = sum(r.get("thinking_s") or 0 for r in rows)
+    v_s = sum(r.get("visible_s") or 0 for r in rows)
+    t_tok = sum(r.get("thinking_tokens") or 0 for r in rows if r.get("thinking_s"))
+    v_tok = sum(r.get("visible_tokens") or 0 for r in rows if r.get("visible_s"))
+    seg: dict[str, Any] = dict(
+        requests=len(rows), wall_s=round(wall, 3), prefill_s=round(pre, 3), decode_s=round(dec, 3),
+        tool_s=round(tool, 3), other_s=round(wall - pre - dec - tool, 3),
+        prefill_share=round(pre / wall, 4) if wall else None, decode_share=round(dec / wall, 4) if wall else None,
+        tool_share=round(tool / wall, 4) if wall else None,
+        output_tokens=out, thinking_tokens=tt, thinking_share=round(tt / out, 4) if tt is not None and out else None,
+        thinking_tok_s=_rate(t_tok, t_s), visible_tok_s=_rate(v_tok, v_s),
+        prompt_tokens_max=max((r.get("prompt_tokens") or 0 for r in rows), default=0),
+        restored_tokens=sum(r.get("restored") or 0 for r in rows),
+        computed_prompt_tokens=sum(max((r.get("prompt_tokens") or 0) - (r.get("restored") or 0), 0) for r in rows))
+    for part in ("thinking", "visible"):
+        steps = [r.get(f"{part}_steps") for r in rows]
+        toks = [r.get(f"{part}_tokens") for r in rows]
+        pairs = [(t, s) for t, s in zip(toks, steps) if s and t is not None]
+        if pairs:
+            tps = sum(t for t, _ in pairs) / sum(s for _, s in pairs)
+            seg[f"{part}_tokens_per_step"] = round(tps, 3)
+            seg[f"{part}_accepted_per_step"] = round(tps - 1, 3)
+        acc = [(r.get(f"{part}_probe") or {}) for r in rows]
+        drafted = sum(a.get("steps_drafted", 0) for a in acc)
+        if drafted:
+            seg[f"{part}_drafted_accepted_per_step"] = round(sum(a.get("drafted_accepted", 0) for a in acc) / drafted, 3)
+    return seg
+
+
+def turn_summaries(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    turns = sorted({r["turn"] for r in rows})
+    return [dict(turn=t, **segment_summary([r for r in rows if r["turn"] == t])) for t in turns]
+
+
 # ------------------------------------------------------------------------------------------------------- stream
-def read_stream(lines) -> dict[str, Any]:
+def read_stream(lines, on_visible=None) -> dict[str, Any]:
     """Parse an OpenAI chat-completions SSE stream (iterable of bytes lines, with the arrival time of each).
-    Returns reasoning, content, tool calls (name, arguments, server id), usage, finish, delta counts and times."""
+    Returns reasoning, content, tool calls (name, arguments, server id), usage, finish, delta counts and times
+    (`visible_first`: the first content or tool-call delta; `on_visible()` is called once at that moment)."""
     # Typed accumulators; `out` gets the joined values at the end.
     reasoning: list[str] = []
     content: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
     reasoning_deltas = content_deltas = 0
-    out: dict[str, Any] = dict(usage=None, finish=None, done=False, first=None, last=None, reasoning_end=None)
+    out: dict[str, Any] = dict(usage=None, finish=None, done=False, first=None, last=None, reasoning_end=None,
+                               visible_first=None, visible_mark=None)
     for line, t in lines:
         if not line.startswith(b"data:"):
             continue
@@ -263,12 +401,17 @@ def read_stream(lines) -> dict[str, Any]:
                 args = fn.get("arguments")
                 slot["arguments"] += args if isinstance(args, str) else json.dumps(args) if args is not None else ""
                 slot["id"] = slot["id"] or c.get("id")
+            if (delta.get("content") or delta.get("tool_calls")) and out["visible_first"] is None:
+                out["visible_first"] = t
+                if on_visible is not None:
+                    out["visible_mark"] = on_visible()
             if thought or delta.get("content") or delta.get("tool_calls"):
                 out["first"] = out["first"] or t
                 out["last"] = t
     return dict(reasoning="".join(reasoning), content="".join(content), calls=[calls[k] for k in sorted(calls)],
                 usage=out["usage"], finish=out["finish"], done=out["done"], first=out["first"], last=out["last"],
-                reasoning_deltas=reasoning_deltas, content_deltas=content_deltas, reasoning_end=out["reasoning_end"])
+                reasoning_deltas=reasoning_deltas, content_deltas=content_deltas, reasoning_end=out["reasoning_end"],
+                visible_first=out["visible_first"], visible_mark=out["visible_mark"])
 
 
 def output_digest(outputs):
@@ -376,18 +519,33 @@ def probe_rates(d):
     return out
 
 
-def request(base, key, messages, max_tokens, model):
+def request(base, key, messages, max_tokens, model, extra=None, metrics_fn=None):
+    """One streamed chat completion. `extra`: body fields (reasoning_effort, thinking); `metrics_fn`: C1 /metrics
+    sampler, called before the request, at the first visible delta and after the stream (segment step accounting)."""
     body = {"model": model, "messages": messages, "tools": TOOLS, "stream": True,
-            "stream_options": {"include_usage": True}, "temperature": 0, "max_tokens": max_tokens}
+            "stream_options": {"include_usage": True}, "temperature": 0, "max_tokens": max_tokens, **(extra or {})}
     req = Request(base.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                   {"Content-Type": "application/json", **ww_env.auth_headers(key)})
+    m0 = metrics_fn() if metrics_fn else None
     began = time.time()
     with urlopen(req, timeout=3600) as resp:
-        out = read_stream((line, time.time()) for line in resp)
+        out = read_stream(((line, time.time()) for line in resp), on_visible=metrics_fn)
     out["began"], out["end"] = began, time.time()
+    out["m0"], out["m1"] = m0, (metrics_fn() if metrics_fn else None)
     if not out["done"] or not out["usage"]:
         raise RuntimeError(f"incomplete stream (done={out['done']}, usage={out['usage']!r})")
     return out
+
+
+def restored_tokens(usage):
+    """Prefix tokens the server restored: OpenAI `prompt_tokens_details.cached_tokens`, else DeepSeek's
+    `prompt_cache_hit_tokens`, else Anthropic's `cache_read_input_tokens`; None when the usage has none."""
+    u = usage or {}
+    for v in ((u.get("prompt_tokens_details") or {}).get("cached_tokens"), u.get("prompt_cache_hit_tokens"),
+              u.get("cache_read_input_tokens")):
+        if isinstance(v, int):
+            return v
+    return None
 
 
 def row(out, prompt_tokens_expected=None):
@@ -398,26 +556,119 @@ def row(out, prompt_tokens_expected=None):
     if reasoning is None and COUNT_TOKENS is not None:
         reasoning, source = COUNT_TOKENS(out["reasoning"]), "tokenizer"
     span = (out["last"] - out["first"]) if out["first"] and out["last"] else 0.0
-    return dict(prompt_tokens=u.get("prompt_tokens"), cached_tokens=(u.get("prompt_tokens_details") or {}).get(
-                    "cached_tokens"), output_tokens=tokens, reasoning_tokens=reasoning,
-                reasoning_source=source, reasoning_deltas=out["reasoning_deltas"], content_deltas=out["content_deltas"],
-                tool_calls=[c["name"] for c in out["calls"]], finish=out["finish"],
-                ttft_s=round(out["first"] - out["began"], 4) if out["first"] else None,
-                decode_s=round(span, 4), wall_s=round(out["end"] - out["began"], 4),
-                decode_tok_s=round((tokens - 1) / span, 2) if span > 0 and tokens > 1 else None)
+    prompt = u.get("prompt_tokens")
+    restored = restored_tokens(u)
+    r: dict[str, Any] = dict(prompt_tokens=prompt, cached_tokens=(u.get("prompt_tokens_details") or {}).get("cached_tokens"),
+             restored=restored, output_tokens=tokens, reasoning_tokens=reasoning,
+             reasoning_source=source, reasoning_deltas=out["reasoning_deltas"], content_deltas=out["content_deltas"],
+             tool_calls=[c["name"] for c in out["calls"]], finish=out["finish"],
+             ttft_s=round(out["first"] - out["began"], 4) if out["first"] else None,
+             decode_s=round(span, 4), wall_s=round(out["end"] - out["began"], 4),
+             decode_tok_s=round((tokens - 1) / span, 2) if span > 0 and tokens > 1 else None,
+             began=round(out["began"], 4), end=round(out["end"], 4))
+    # thinking / visible segments: thinking = first output delta .. last reasoning delta (its tokens include
+    # </think>); visible = the rest, timed from the last reasoning delta (or the first delta without thinking)
+    vis_first = out.get("visible_first")
+    r["ttfv_s"] = round(vis_first - out["began"], 4) if vis_first else None
+    if reasoning is not None:
+        visible = max(tokens - reasoning, 0)
+        t_end = out.get("reasoning_end")
+        r["thinking_tokens"], r["visible_tokens"] = reasoning, visible
+        r["thinking_s"] = round(t_end - out["first"], 4) if reasoning and t_end and out["first"] else 0.0
+        start = t_end if reasoning and t_end else out["first"]
+        r["visible_s"] = round(out["last"] - start, 4) if visible and start and out["last"] else 0.0
+        r["thinking_tok_s"] = round((reasoning - 1) / r["thinking_s"], 2) if r["thinking_s"] > 0 and reasoning > 1 else None
+        n = visible if reasoning else visible - 1
+        r["visible_tok_s"] = round(n / r["visible_s"], 2) if r["visible_s"] > 0 and n > 0 else None
+    steps = segment_steps(out, r)
+    if steps:
+        r.update(steps)
+    return r
 
 
-def run_task(task, args, key, transcript_dir=None, do_request=request):
-    """Drive one task's conversation. Returns the task record (without engine-log fields)."""
-    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM.format(project=task["project"])}]
+def segment_steps(out, r):
+    """C1 batch steps per segment from the /metrics samples around the request (before, at the first visible delta,
+    after): prompt steps (`prefill_steps`, from the restored point) are taken out of the first segment. The boundary
+    sample lands a few steps late (SSE + one GET), so this is an approximation at the per-request level."""
+    m0, mark, m1 = out.get("m0"), out.get("visible_mark"), out.get("m1")
+    if not (m0 and m1 and isinstance(m0.get("batch_steps"), int) and isinstance(m1.get("batch_steps"), int)):
+        return None
+    pre = prefill_steps(r.get("restored") or 0, r.get("prompt_tokens") or 0)
+    total = m1["batch_steps"] - m0["batch_steps"]
+    res: dict[str, Any] = dict(batch_steps=total, prefill_steps=pre)
+    if r.get("thinking_tokens") and mark and isinstance(mark.get("batch_steps"), int):
+        res["thinking_steps"] = max(mark["batch_steps"] - m0["batch_steps"] - pre, 0)
+        res["visible_steps"] = m1["batch_steps"] - mark["batch_steps"]
+        res["thinking_probe"], res["visible_probe"] = probe_delta(m0, mark), probe_delta(mark, m1)
+    else:
+        res["visible_steps"] = max(total - pre, 0)
+        res["visible_probe"] = probe_delta(m0, m1)
+    if res.get("thinking_probe") is None:
+        res.pop("thinking_probe", None)
+    if res.get("visible_probe") is None:
+        res.pop("visible_probe", None)
+    return res
+
+
+def request_extra(args) -> dict[str, Any]:
+    """Body fields from --effort / --thinking (API.md, Thinking and effort): thinking.type enabled|disabled, and
+    reasoning_effort (a name, or an integer budget 1-100) when given."""
+    extra: dict[str, Any] = {"thinking": {"type": "disabled" if getattr(args, "thinking", "on") == "off" else "enabled"}}
+    effort = getattr(args, "effort", None)
+    if effort is not None:
+        extra["reasoning_effort"] = int(effort) if str(effort).isdigit() else effort
+    return extra
+
+
+def user_tokens(text: str) -> int:
+    """Token estimate of one user message (tokenizer when loadable, else the history generator's prose ratio)."""
+    if COUNT_TOKENS is not None:
+        return COUNT_TOKENS(text) + app_history.MESSAGE_OVERHEAD
+    return int(len(text) / app_history.CPT_CONTENT) + app_history.MESSAGE_OVERHEAD
+
+
+def new_session(history=None, metrics_fn=None) -> dict[str, Any]:
+    """Per-client state across its tasks: the frozen history, the prompts stored so far (for predicted_restore),
+    the C1 /metrics sampler."""
+    return dict(history=history or [], stored=[], metrics_fn=metrics_fn, last=None)
+
+
+def run_task(task, args, key, transcript_dir=None, do_request=request, session=None):
+    """Drive one task's conversation. Returns the task record (without engine-log fields). With a session history the
+    system prompt names the shared workspace /work/projects and the first user turn names the task's project."""
+    session = session if session is not None else new_session()
+    history = session["history"]
+    if history:
+        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM.format(project="projects")}, *history]
+    else:
+        messages = [{"role": "system", "content": SYSTEM.format(project=task["project"])}]
+    extra = request_extra(args)
+    delay = getattr(args, "tool_delay", 0.0) or 0.0
+    cap = getattr(args, "idle_cap", IDLE_CAP_DEFAULT)
     outputs, rows = [], []
+    shared = 0  # tokens of this task's prompts shared with earlier tasks (system + history), estimated
     for turn, text in enumerate(task["turns"]):
+        if turn == 0 and history:
+            text = f"Next task, a new project in /work/projects/{task['project']}. {text}"
         messages.append({"role": "user", "content": text})
         runs = 0
         for r in range(args.requests_per_turn):
-            out = do_request(args.base, key, messages, args.max_tokens, args.model)
+            out = do_request(args.base, key, messages, args.max_tokens, args.model, extra, session["metrics_fn"])
             outputs.append(out)
-            rows.append(dict(turn=turn, request=r, **row(out)))
+            rw: dict[str, Any] = dict(turn=turn, request=r, **row(out))
+            prompt = rw["prompt_tokens"] or 0
+            if not rows and history:
+                shared = max(prompt - user_tokens(text), 0)
+            stored = [(p, p if t is task else min(p, shared)) for p, t in session["stored"]]
+            rw.update(grid=prompt // CHUNK, pow2_point=pow2_point(prompt), last_compute=(prompt - 1) // CHUNK * CHUNK
+                      if prompt else 0, predicted_restore=predicted_restore(prompt, stored))
+            session["stored"].append((prompt, task))
+            last = session["last"]
+            if last is not None and out.get("m0") and last[1]:
+                # idle tool prefill ran (or not) between the previous request's end and this request's start
+                idle = (out["m0"].get("idle_tool_prefill_tokens") or 0) - (last[1].get("idle_tool_prefill_tokens") or 0)
+                last[0]["idle_prefill_tokens"] = idle
+            rows.append(rw)
             calls = [dict(id=f"call_{task['id']}_{turn}_{r}_{i}", type="function",
                           function=dict(name=c["name"], arguments=c["arguments"])) for i, c in enumerate(out["calls"])]
             msg: dict[str, Any] = {"role": "assistant", "content": out["content"]}
@@ -426,14 +677,22 @@ def run_task(task, args, key, transcript_dir=None, do_request=request):
             if calls:
                 msg["tool_calls"] = calls
             messages.append(msg)
+            rw["idle_eligible"] = bool(calls) and delay > IDLE_DELAY_S and out["finish"] != "length" \
+                and prompt + rw["output_tokens"] <= cap and rw["output_tokens"] >= IDLE_MIN_OUTPUT
+            session["last"] = (rw, out.get("m1"))
             if not calls or out["finish"] == "length":
+                rw["tool_s"] = 0.0
                 break
+            t_tool = time.time()
             for c, raw in zip(calls, out["calls"]):
                 parsed = parse_args(raw["arguments"])
+                if delay > 0:
+                    SLEEP(delay)  # the tool "runs": idle tool prefill may start after 200 ms
                 messages.append({"role": "tool", "tool_call_id": c["id"],
                                  "content": tool_result(task, turn, raw["name"], parsed, runs)})
                 command = parsed.get("command") if isinstance(parsed, dict) else None
                 runs += raw["name"] == "run" and isinstance(command, str) and bool(TEST_WORDS.search(command))
+            rw["tool_s"] = round(time.time() - t_tool, 4)
     if transcript_dir:
         os.makedirs(transcript_dir, exist_ok=True)
         with open(os.path.join(transcript_dir, f"{task['project']}.json"), "w") as f:
@@ -458,7 +717,8 @@ def task_record(task, rows, outputs) -> dict[str, Any]:
                 wall_s=round(outputs[-1]["end"] - outputs[0]["began"], 3) if outputs else 0.0,
                 t0=outputs[0]["began"] if outputs else None, t1=outputs[-1]["end"] if outputs else None,
                 last_prompt_tokens=rows[-1]["prompt_tokens"] if rows else None,
-                sha256=output_digest(outputs), rows=rows)
+                sha256=output_digest(outputs), segments=segment_summary(rows), turns_summary=turn_summaries(rows),
+                rows=rows)
 
 
 # ------------------------------------------------------------------------------------------------- engine log
@@ -526,6 +786,34 @@ def attribute(records, log, slack=2.0):
     return spec_totals([x for x in lines if x[0] is None or lo <= x[0] < hi])
 
 
+def prefix_lines(log):
+    """[(epoch, tier, tokens)] from the engine's `prefix tier=ram|disk tokens=N` restore lines (timestamped only)."""
+    out = []
+    for line in log.splitlines():
+        m = PREFIX_RE.search(line)
+        ts = TS_RE.match(line) if m else None
+        if m is None or ts is None:
+            continue
+        try:
+            out.append((log_epoch(ts.group(1)), m.group(1), int(m.group(2))))
+        except ValueError:
+            continue
+    return out
+
+
+def attach_prefix(records, log, slack=0.25):
+    """C1: put each restore line on the request whose start .. first output token window holds it (the engine prints
+    it when the request is admitted). Rows without one get prefix_line None."""
+    lines = prefix_lines(log)
+    for rec in records:
+        for r in rec.get("rows", []):
+            if r.get("began") is None:
+                continue
+            hi = r["began"] + (r.get("ttft_s") if r.get("ttft_s") is not None else r.get("wall_s") or 0) + slack
+            hit = [x for x in lines if r["began"] - slack <= x[0] <= hi]
+            r["prefix_line"] = dict(tier=hit[0][1], tokens=hit[0][2]) if hit else None
+
+
 def fetch_log(args, since):
     if args.log_file:
         with open(args.log_file, errors="replace") as f:
@@ -552,7 +840,15 @@ def summary(records, clients, spec=None, wall=None):
                wall_s=round(wall, 3) if wall is not None else None,
                wall_tok_s=round(tokens / wall, 2) if wall else None,
                sha256=hashlib.sha256("".join(r["sha256"] for r in records).encode()).hexdigest(),
-               hashes={job_name(r): r["sha256"] for r in records})
+               hashes={job_name(r): r["sha256"] for r in records},
+               segments=segment_summary([x for r in records for x in r.get("rows", [])]))
+    if clients > 1:
+        per = client_summaries(records)
+        out["clients_summary"] = per
+        rates = [c["decode_tok_s"] for c in per if c["decode_tok_s"]]
+        # aggregate: every client's own decode rate added up (concurrent streams), beside wall_tok_s (all output
+        # tokens over the session wall time, tool delays and prefill included)
+        out["aggregate_decode_tok_s"] = round(sum(rates), 2) if rates else None
     deltas = [r.get("metrics_delta") for r in records]
     if clients == 1 and deltas and all(deltas):
         steps = sum(d.get("batch_steps", 0) for d in deltas)
@@ -568,6 +864,24 @@ def summary(records, clients, spec=None, wall=None):
     return out
 
 
+def client_summaries(records):
+    """Per client (--clients > 1): its tasks in order, output tokens, wall (first start .. last end), decode tok/s
+    (its output tokens over its own decode seconds) and the segment split of its requests."""
+    out = []
+    for c in sorted({r.get("client", 0) for r in records}):
+        mine = [r for r in records if r.get("client", 0) == c]
+        tokens = sum(r["output_tokens"] for r in mine)
+        dec = sum(x["decode_s"] for r in mine for x in r.get("rows", []))
+        dtok = sum(max(x["output_tokens"] - 1, 0) for r in mine for x in r.get("rows", []) if x["decode_s"] > 0)
+        t0 = [r["t0"] for r in mine if r.get("t0") is not None]
+        t1 = [r["t1"] for r in mine if r.get("t1") is not None]
+        out.append(dict(client=c, tasks=[job_name(r) for r in mine], output_tokens=tokens,
+                        wall_s=round(max(t1) - min(t0), 3) if t0 and t1 else None,
+                        decode_tok_s=round(dtok / dec, 2) if dec else None,
+                        segments=segment_summary([x for r in mine for x in r.get("rows", [])])))
+    return out
+
+
 def load_counter(path):
     """Token counter from the checkpoint tokenizer, or None (no file or no `tokenizers` module)."""
     try:
@@ -578,16 +892,42 @@ def load_counter(path):
     return lambda text: len(tok.encode(text, add_special_tokens=False).ids) if text else 0
 
 
+def effort_arg(value: str):
+    if value in EFFORTS or (value.isdigit() and 1 <= int(value) <= 100):
+        return value
+    raise argparse.ArgumentTypeError(f"effort must be one of {', '.join(EFFORTS)} or an integer 1-100")
+
+
+def client_jobs(chosen, clients):
+    """Client c runs every chosen task, its order rotated by c; c > 0 uses project variants (distinct prompts)."""
+    return [[variant(chosen[(c + i) % len(chosen)], c) for i in range(len(chosen))] for c in range(clients)]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default=ww_env.base_url())
     ap.add_argument("--model", default=ww_env.model_id())
     ap.add_argument("--tasks", default=",".join(TASK_IDS), help="comma list of task ids (default: all)")
     ap.add_argument("--clients", type=int, default=1, choices=range(1, 7),
-                    help="concurrent sessions; more clients than tasks run distinct variants of the tasks")
-    ap.add_argument("--max-tokens", type=int, default=1024, help="per request (thinking + answer + tool calls)")
-    ap.add_argument("--requests-per-turn", type=int, default=2,
+                    help="concurrent sessions: client c runs every task (order rotated by c, project names and "
+                         "history seed + c), so the sessions share no prompt beyond the tool definitions")
+    ap.add_argument("--history", type=int, default=40000,
+                    help="tokens of frozen agent history (tools/app_history.py, seeded) before each session's tasks; "
+                         "0 = none (the pre-v2 fixture)")
+    ap.add_argument("--history-seed", type=int, default=app_history.DEFAULT_SEED)
+    ap.add_argument("--max-tokens", type=int, default=8192, help="per request (thinking + answer + tool calls)")
+    ap.add_argument("--requests-per-turn", type=int, default=4,
                     help="tool-call round trips per user turn before the next user turn")
+    ap.add_argument("--effort", type=effort_arg, default=None,
+                    help="reasoning_effort: none|minimal|low|medium|high|xhigh|max|ultra or 1-100 (default: not sent, "
+                         "the engine's 75)")
+    ap.add_argument("--thinking", choices=("on", "off"), default="on", help="thinking.type enabled|disabled")
+    ap.add_argument("--tool-delay", type=float, default=0.5,
+                    help="seconds slept before each canned tool result (> 0.2 lets idle tool prefill start); 0 = the "
+                         "pre-v2 instant results")
+    ap.add_argument("--idle-cap", type=int, default=int(ww_env.get("WW_IDLE_TOOL_PREFILL_MAX_TOKENS")
+                                                         or IDLE_CAP_DEFAULT),
+                    help="the engine's WW_IDLE_TOOL_PREFILL_MAX_TOKENS (only for the idle_eligible column)")
     ap.add_argument("--log-cmd", default="", help="command printing the engine log with -t timestamps; {since} = "
                     "session start (epoch s), e.g. 'docker logs -t --since {since} white-whale-bench'")
     ap.add_argument("--log-file", default="", help="engine log file (docker logs -t format) instead of --log-cmd")
@@ -600,21 +940,27 @@ def main(argv=None):
     bad = [t for t in names if t not in TASK_IDS]
     if bad or not names:
         ap.error(f"unknown task(s) {bad}; known: {', '.join(TASK_IDS)}")
-    if args.max_tokens < 16 or args.requests_per_turn < 1:
-        ap.error("--max-tokens >= 16 and --requests-per-turn >= 1")
+    if args.max_tokens < 16 or args.requests_per_turn < 1 or args.history < 0 or args.tool_delay < 0:
+        ap.error("--max-tokens >= 16, --requests-per-turn >= 1, --history >= 0 and --tool-delay >= 0")
+    if args.tool_delay > IDLE_DELAY_S and args.history >= args.idle_cap:
+        print(f"note: prompts start above the idle tool prefill cap ({args.history} >= {args.idle_cap} tokens): idle "
+              "prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to "
+              "exercise it", file=sys.stderr)
     key = ww_env.client_key(args.base)
     global COUNT_TOKENS
     COUNT_TOKENS = load_counter(args.tokenizer)
     chosen = [t for t in TASKS if t["id"] in names]
-    jobs = [variant(chosen[i % len(chosen)], i // len(chosen)) for i in range(max(args.clients, len(chosen)))]
+    jobs = client_jobs(chosen, args.clients)
     start = time.time()
     records = []
     lock = threading.Lock()
+    c1 = args.clients == 1
 
-    def one(task):
-        m0 = metrics(args.base, key) if args.clients == 1 else None
-        rec = run_task(task, args, key, args.transcripts or None)
-        if args.clients == 1:
+    def one(task, client, session):
+        m0 = metrics(args.base, key) if c1 else None
+        rec = run_task(task, args, key, args.transcripts or None, session=session)
+        rec["client"] = client
+        if c1:
             m1 = metrics(args.base, key)
             rec["metrics_delta"] = metrics_delta(m0, m1)
             probe = probe_delta(m0, m1)
@@ -626,24 +972,35 @@ def main(argv=None):
             records.append(rec)
         return rec
 
-    if args.clients == 1:
-        for task in jobs:
-            one(task)
+    def client(c):
+        sampler = (lambda: metrics(args.base, key)) if c1 else None
+        session = new_session(app_history.generate(args.history, args.history_seed + c), sampler)
+        for task in jobs[c]:
+            one(task, c, session)
+
+    if c1:
+        client(0)
     else:
         with ThreadPoolExecutor(args.clients) as pool:
-            list(pool.map(one, jobs))
+            list(pool.map(client, range(args.clients)))
     wall = time.time() - start
-    order = {(t["id"], t["project"]): i for i, t in enumerate(jobs)}
-    records.sort(key=lambda r: order[(r["task"], r["project"])])
+    order = {(c, t["id"], t["project"]): (c, i) for c, js in enumerate(jobs) for i, t in enumerate(js)}
+    records.sort(key=lambda r: order[(r["client"], r["task"], r["project"])])
     log = fetch_log(args, start)
     spec = attribute(records, log) if log is not None else None
-    if spec is not None and args.clients > 1:
+    if log is not None and c1:
+        attach_prefix(records, log)
+    if spec is not None and not c1:
         for r in records:  # concurrent sessions: per-task windows overlap, keep the session totals only
             for k in ("spec", "accepted_per_step", "proposed_per_step"):
                 r.pop(k, None)
     for r in records:
         print(json.dumps(r), flush=True)
-    print(json.dumps(summary(records, args.clients, spec, wall)), flush=True)
+    s = summary(records, args.clients, spec, wall)
+    s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
+                         requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
+                         tool_delay=args.tool_delay, idle_cap=args.idle_cap)
+    print(json.dumps(s), flush=True)
     return 0
 
 

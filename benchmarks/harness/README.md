@@ -297,42 +297,85 @@ JSONL records the real tools print and writes step-timing lines with the engine'
 `tools/app_build.py` drives five deterministic app-building agent sessions: a Vite + Three.js product configurator, a
 FastAPI + SQLite todo API with tests, a Rust CLI with clap + serde, a Next.js dashboard page with charts and a pandas
 data pipeline. Each is a 3–4 turn conversation on the OpenAI chat route with three function tools (`write_file`,
-`read_file`, `run`): the model plans (thinking on, the engine default) and writes files, and the driver answers every
-tool call with a canned result (file written, canned install/build/test output), so the transcript grows like a real
+`read_file`, `run`): the model plans (thinking on) and writes files, and the driver answers every tool call with a
+canned result (file written, canned install/build/test output) after a tool delay, so the transcript grows like a real
 agent session. Greedy (temperature 0); history is replayed with the driver's own tool-call ids, so reruns send
 byte-identical prompts. Why: the headline C1/C6 fixtures decode code, while agent sessions spend much of their decode
 on planning and thinking text ([BENCHMARKS.md, throughput by content class](../../BENCHMARKS.md#throughput-by-content-class)).
 
-Recorded per task (one JSONL record each, then a `"summary": true` record): wall time, output tokens, decode tok/s,
-thinking share (`usage.completion_tokens_details.reasoning_tokens` ÷ output tokens; `reasoning_content` delta counts
-beside it), `/metrics` deltas (`batch_steps`, `requests_started`, `prefix_reused_tokens`) and output tokens per batch
-step (a lower bound: batch steps include each request's short prefill), accepted and proposed drafts per drafted step
-from the engine's per-request `speculative source=… rounds proposed accepted` log lines (when a log is given), and the
-sha256 of the task's generated text (reasoning, content, tool names and arguments) for the identity gate.
+Since v2 (2026-12-09) the defaults reproduce the regime of a real session (~50k context, thinking on, long planning
+phases at ~130 tok/s): the v1 fixture sent prompts well below 50k, capped requests at 1,024 tokens and 2 per turn, and
+answered tools instantly, so idle tool prefill never ran.
+
+| Option | `app` (v2 default) | `app-short` (v1, regression guard) | Why |
+|---|---|---|---|
+| `--history N` | 40000 | 0 | Frozen agent history before each session's first task (below); prompts start at ~45k |
+| `--max-tokens` | 8192 | 1024 | Thinking phases are long; 1,024 cut most planning requests (`length_stops`) |
+| `--requests-per-turn` | 4 | 2 | Tool round trips per user turn |
+| `--tool-delay` (s) | 0.5 | 0 | Sleep before each canned tool result; > 0.2 s lets idle tool prefill start (`src/model.rs` `idle_tool_delay`) |
+| `--effort` | not sent (engine 75) | not sent | `reasoning_effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` or 1–100 ([API.md](../../API.md#thinking-and-effort)) |
+| `--thinking` | on | on | Sent as `thinking.type` `enabled` / `disabled` |
+| `--clients` | 1 | 1 | 2–6: concurrent sessions, each runs every task (order rotated per client, own project names and history seed) |
+
+The history (`tools/app_history.py`) is generated, not committed: seeded `random.Random`, stdlib only, so the same
+(N, seed) gives the same bytes on every host (default 40k: 98 messages, 152 KB, 39,871 real tokens; sha256 pinned in the tests). It is
+earlier work of the same family: eight small projects (Python, TypeScript, Rust) with user requests, planning in
+`reasoning_content`, `write_file` calls with complete source files, `run` calls and canned results, and short answers.
+Sizing uses per-kind characters-per-token ratios calibrated against the checkpoint tokenizer; the real count lands
+within ±2 % of N (tests; measured −1.1 % to +0.6 % at 5k–80k). A session's tasks share its history, so from the second
+task on the system + history prefix is restored. Idle tool prefill only runs for prompt + output up to
+`WW_IDLE_TOOL_PREFILL_MAX_TOKENS` (default 32,768): with the 40k history it cannot fire unless the engine is booted with
+a larger cap (the tool prints a note; pass `--idle-cap` to match).
+
+Recorded per request (`rows`), per turn (`turns_summary`), per task (`segments`) and per session (summary):
+
+| Field | Meaning |
+|---|---|
+| `ttft_s`, `ttfv_s` | Time to the first output token, to the first non-thinking token (content or tool call) |
+| `prompt_tokens`, `restored` | Prompt tokens; restored prefix (`cached_tokens`, else `prompt_cache_hit_tokens` / `cache_read_input_tokens`) |
+| `prefix_line` | The engine's `prefix tier=ram\|disk tokens=N` line in the request's admission window (C1, with a log) |
+| `grid`, `pow2_point`, `last_compute`, `predicted_restore` | `prompt_tokens // 12288`; the largest chunk × 2^k checkpoint; the last full chunk; the point the engine should restore at from the session's earlier prompts (Python copy of `src/model.rs` `checkpoints()`, no eviction) |
+| `thinking_tokens`, `visible_tokens`, `thinking_tok_s`, `visible_tok_s` | Output split at the last reasoning delta (reasoning tokens include `</think>`) |
+| `prefill_steps`, `thinking_steps`, `visible_steps` | C1: batch steps per segment from `/metrics` samples before, at the first visible delta and after the request; prompt steps (chunk and checkpoint splits from the restored point) are taken out of the thinking segment |
+| `tool_s`, `idle_eligible`, `idle_prefill_tokens` | Tool delay after the request; whether idle prefill could start (tool call, delay > 0.2 s, prompt + output ≤ cap, ≥ 512 output tokens); `/metrics idle_tool_prefill_tokens` gained before the next request |
+| `prefill_share`, `decode_share`, `tool_share` (+ `other_s`) | Of wall time = request walls + tool delays; prefill = to the first token (includes queueing at C > 1), decode = first to last token |
+| `thinking_share`, `*_tokens_per_step`, `*_accepted_per_step` | Thinking share of output tokens; output tokens per batch step per segment, accepted ≈ tokens per step − 1 (an approximation: the boundary sample lands a few steps late); with `WW_SPEC_PROBE=1` also `*_drafted_accepted_per_step` |
+| `clients_summary`, `aggregate_decode_tok_s` | `--clients` > 1: per client tasks, tokens, wall, decode tok/s; the clients' decode rates added up (beside `wall_tok_s`) |
+
+Per task also (unchanged from v1): wall time, output tokens, decode tok/s, thinking share, `/metrics` deltas
+(`batch_steps`, `requests_started`, `prefix_reused_tokens`, `idle_tool_prefill_tokens`), output tokens per batch step,
+accepted and proposed drafts per drafted step from the engine's per-request `speculative source=… rounds proposed
+accepted` log lines (when a log is given), and the sha256 of the task's generated text (reasoning, content, tool names
+and arguments) for the identity gate.
 
 ```bash
 # standalone, C1 (production or a harness engine; the key and URL resolve as for the other tools)
 python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench' > app.jsonl
-python3 tools/app_build.py --tasks fastapi-todo,rust-cli --max-tokens 768 --transcripts /tmp/app-transcripts
-python3 tools/app_build.py --clients 6          # C6: six concurrent sessions (the tasks, then distinct variants)
+python3 tools/app_build.py --tasks fastapi-todo,rust-cli,pandas-pipeline --effort low      # 3 tasks, effort low
+python3 tools/app_build.py --history 0 --max-tokens 1024 --requests-per-turn 2 --tool-delay 0   # = app-short
+python3 tools/app_build.py --clients 3          # three concurrent sessions
+python3 tools/app_history.py --tokens 40000 --count   # history size (real count under uv --with tokenizers)
 
-# warm bracket: the `app` phase (prime adds a prime-app pass whose hashes are the session's reference)
+# warm bracket: the `app` / `app-short` phases (prime adds prime-app / prime-app-short, the session's references)
 PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:... C
 ```
 
-- In a bracket the phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`, `app a/st`
-  (accepted per drafted step), `think%` and `app id` (hash identity against the prime-app pass) columns.
+- In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`,
+  `app a/st` (accepted per drafted step), `think%` and `app id` (hash identity against the prime-app pass) columns.
+  `app-short` is identity-checked against its own prime pass and reported as `app_short_tok_s` (no verdict).
 - The fixture has no frozen reference hashes yet: identity is checked within a session. Freeze them (as `A1` and
-  `NEEDLE_REF`) after the first GPU session.
-- Defaults: 1,024 tokens per request, at most 2 requests per user turn; ~120 s per pass is a budget, not a
-  measurement. `--transcripts DIR` saves the full conversations for CPU replays (lookup screens).
-- Plans built on it: [lookup A/B](plans/app-lookup-ab.md),
+  `NEEDLE_REF`) after the first GPU session. v2 hashes differ from v1 (the prompts changed); `app-short` keeps v1's.
+- Budget: ~540 s per `app` pass, ~120 s per `app-short` pass (estimates, not measurements). `--transcripts DIR` saves
+  the full conversations for CPU replays (lookup screens).
+- Plans built on it: [app baseline session](plans/app-baseline-session.md), [lookup A/B](plans/app-lookup-ab.md),
   [low-confidence tree speculation](../../docs/notes/tree-speculation-lowconf-2026-12-09.md).
 - With an engine booted with `WW_SPEC_PROBE=1` (boot-only: `BOOT_ENV="WW_SPEC_PROBE=1"`), each C1 task record and the
   summary also carry the `/metrics` `spec_probe` deltas and their rates (p, q, gated share of solo steps and of decode
   time, modelled tree (2) phase gain), and the report adds a `spec probe <arm>` block
   ([how to measure p and q](../../docs/notes/tree-speculation-lowconf-2026-12-09.md#7-how-to-measure-p-and-q-ww_spec_probe1)).
-- Unit tests (fake OpenAI server in-process, mock bracket session): `python3 -m unittest tests.test_app_build`.
+- Unit tests (fake OpenAI server in-process, mock bracket session, history determinism, grid rule):
+  `python3 -m unittest tests.test_app_build` (the real-token ±2 % check runs under
+  `uv run --with tokenizers==0.22.2`).
 
 ## Comparing with vLLM
 

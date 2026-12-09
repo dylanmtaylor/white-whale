@@ -20,8 +20,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "harness"))
 import app_build as ab  # noqa: E402  # type: ignore[import-not-found]
 import warm_bracket as wb  # noqa: E402  # type: ignore[import-not-found]
+import app_history as ah  # noqa: E402  # type: ignore[import-not-found]
 
 KEY = "fake-key-not-a-secret"
+FROZEN_40K = "7b5c81a6f94bab7d56d0076aa7380ac248e914590ed1000a7b278d3a081e7b07"  # app_history v1, seed 20261209
 
 
 def stamp(t):
@@ -33,8 +35,9 @@ class FakeServer:
     results it answers in text. /metrics counts batch steps (2 tokens per step) like the engine's JSON."""
 
     def __init__(self, log_path=None, require_key=True, probe=False):
-        self.bodies, self.lock, self.log = [], threading.Lock(), log_path
-        self.m: dict[str, Any] = dict(batch_steps=0, requests_started=0, prefix_reused_tokens=0)
+        self.bodies, self.lock, self.log, self.idle_after = [], threading.Lock(), log_path, 0
+        self.m: dict[str, Any] = dict(batch_steps=0, requests_started=0, prefix_reused_tokens=0,
+                                      idle_tool_prefill_tokens=0)
         if probe:  # WW_SPEC_PROBE=1 engine: per request 4 gated (1 top-1, 1 runner-up, 3 top-4) and 6 drafted steps
             self.m["spec_probe"] = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}
         srv = self
@@ -50,7 +53,11 @@ class FakeServer:
                 if not self.authed():
                     return self.send_error(401)
                 if self.path == "/metrics":
-                    body = json.dumps(srv.m).encode()
+                    with srv.lock:
+                        if srv.idle_after:
+                            srv.idle_after -= 1
+                            srv.m["idle_tool_prefill_tokens"] += 100 * (srv.idle_after == 0)
+                        body = json.dumps(srv.m).encode()
                 elif self.path == "/v1/models":
                     body = b'{"data": []}'
                 else:
@@ -68,6 +75,9 @@ class FakeServer:
                 with srv.lock:
                     srv.bodies.append(body)
                 n = len(body["messages"])
+                if srv.log:
+                    with open(srv.log, "a") as f:
+                        f.write(f"{stamp(time.time())} prefix tier=ram tokens={90 * n}\n")
                 last = body["messages"][-1]["role"]
                 if last == "user":
                     thinking = ["Let", " me", " plan", f" step {n}."]
@@ -101,6 +111,9 @@ class FakeServer:
                 with srv.lock:
                     srv.m["batch_steps"] += (tokens + 1) // 2
                     srv.m["requests_started"] += 1
+                    # idle prefill after a tool-call response: visible from the second /metrics sample on (the
+                    # client's post-request sample, then the next request's pre-request sample)
+                    srv.idle_after = 2 if calls else 0
                     sp = srv.m.get("spec_probe")
                     if sp:
                         for k, v in dict(steps_gated=4, gated_top1_hit=1, gated_top2_hit=1, gated_top4_hit=3,
@@ -293,7 +306,8 @@ class DriverTests(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = ab.main(["--base", self.srv.base, "--model", "test-model", "--tasks", "fastapi-todo,rust-cli",
-                          "--log-file", str(self.log), "--tokenizer", str(self.d / "none.json"), *extra])
+                          "--log-file", str(self.log), "--tokenizer", str(self.d / "none.json"), *ab.SHORT_ARGS,
+                          *extra])
         self.assertEqual(rc, 0)
         return [json.loads(l) for l in buf.getvalue().splitlines()]
 
@@ -368,17 +382,28 @@ class DriverTests(unittest.TestCase):
         self.assertIn("tree (2) phase gain", lines[1])
         self.assertEqual(wb.probe_lines({"name": "C", "phases": {"app": {}}}), [])
 
-    def test_requests_per_turn_cap_and_c6_variants(self):
+    def test_requests_per_turn_cap_and_client_aggregation(self):
         recs = self.run_main("--requests-per-turn", "1", "--clients", "3")
         tasks, summary = recs[:-1], recs[-1]
-        self.assertEqual([ab.job_name(r) for r in tasks], ["fastapi-todo", "rust-cli", "fastapi-todo@todo-api-2"])
+        # every client runs every task, order rotated per client, project variants for clients 1 and 2
+        self.assertEqual([ab.job_name(r) for r in tasks],
+                         ["fastapi-todo", "rust-cli", "rust-cli@ledger-cli-2", "fastapi-todo@todo-api-2",
+                          "fastapi-todo@todo-api-3", "rust-cli@ledger-cli-3"])
+        self.assertEqual([r["client"] for r in tasks], [0, 0, 1, 1, 2, 2])
         self.assertEqual(tasks[0]["requests"], 4)
         self.assertNotIn("spec", tasks[0])          # concurrent sessions: session totals only
         self.assertNotIn("metrics_delta", tasks[0])
+        self.assertNotIn("thinking_steps", tasks[0]["rows"][0])   # no /metrics boundary samples at C > 1
         self.assertIsNone(summary["decode_tok_s"])
         self.assertEqual(summary["clients"], 3)
         self.assertIn("fastapi-todo@todo-api-2", summary["hashes"])
-        self.assertNotEqual(summary["hashes"]["fastapi-todo"], "")
+        per = summary["clients_summary"]
+        self.assertEqual([c["client"] for c in per], [0, 1, 2])
+        self.assertEqual(per[1]["tasks"], ["rust-cli@ledger-cli-2", "fastapi-todo@todo-api-2"])
+        self.assertEqual(sum(c["output_tokens"] for c in per), summary["output_tokens"])
+        self.assertEqual(per[0]["output_tokens"], tasks[0]["output_tokens"] + tasks[1]["output_tokens"])
+        self.assertAlmostEqual(summary["aggregate_decode_tok_s"], sum(c["decode_tok_s"] for c in per), places=1)
+        self.assertEqual(summary["segments"]["requests"], sum(r["requests"] for r in tasks))
 
     def test_argument_errors(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -464,6 +489,230 @@ class WarmBracketAppTests(unittest.TestCase):
         self.assertIn("app a/st", text)
         self.assertEqual(summary["verdicts"]["X1"]["metrics"]["app_tok_s"]["beats_both"], True)
         self.assertEqual(summary["verdicts"]["X2"]["verdict"], "invalid")
+
+
+def real_counter():
+    """The checkpoint tokenizer as encode(text) -> count, or None (no `tokenizers` module or no checkpoint)."""
+    try:
+        from tokenizers import Tokenizer  # type: ignore[import-not-found]
+        import ww_env  # type: ignore[import-not-found]
+        tok = Tokenizer.from_file(ww_env.model_file("tokenizer.json"))
+    except Exception:
+        return None
+    return lambda text: len(tok.encode(text, add_special_tokens=False).ids) if text else 0
+
+
+class HistoryTests(unittest.TestCase):
+    def test_deterministic_and_well_formed(self):
+        a, b = ah.generate(12000, 7), ah.generate(12000, 7)
+        self.assertEqual(json.dumps(a), json.dumps(b))                 # same seed -> same bytes
+        self.assertNotEqual(ah.digest(a), ah.digest(ah.generate(12000, 8)))
+        self.assertNotEqual(ah.digest(a), ah.digest(ah.generate(13000, 7)))
+        self.assertEqual(ah.generate(0), [])
+        self.assertEqual(a[0]["role"], "user")
+        self.assertEqual(a[-1]["role"], "assistant")
+        self.assertNotIn("tool_calls", a[-1])
+        open_ids: list[str] = []
+        for m in a:   # every tool call is answered right after its assistant message, ids unique
+            if m["role"] == "tool":
+                self.assertEqual(m["tool_call_id"], open_ids.pop(0))
+            else:
+                self.assertEqual(open_ids, [], m["role"])
+                open_ids = [c["id"] for c in m.get("tool_calls") or []]
+                for c in m.get("tool_calls") or []:
+                    json.loads(c["function"]["arguments"])
+        ids = [c["id"] for m in a for c in m.get("tool_calls") or []]
+        self.assertEqual(len(ids), len(set(ids)))
+        for n in (5000, 40000):     # the proxy lands within 1 % of N
+            self.assertLess(abs(ah.size(ah.generate(n)) - n), 0.01 * n)
+
+    def test_frozen_bytes(self):
+        # the default history's bytes are part of the fixture: a change re-baselines every app hash
+        self.assertEqual(ah.digest(ah.generate(40000)), FROZEN_40K)
+
+    def test_real_token_count_within_2_percent(self):
+        enc = real_counter()
+        if enc is None:
+            self.skipTest("needs the `tokenizers` module and the checkpoint tokenizer "
+                          "(uv run --with tokenizers==0.22.2 python -m unittest tests.test_app_build)")
+        for n, seed in ((10000, 1), (40000, ah.DEFAULT_SEED), (40000, 9), (80000, 4)):
+            got = ah.count_tokens(ah.generate(n, seed), enc)
+            self.assertLess(abs(got - n), 0.02 * n, (n, seed, got))
+
+
+class GridTests(unittest.TestCase):
+    """tools/app_build.py's copy of src/model.rs `checkpoints()` (power-of-two chunk multiples below the last point,
+    then last_compute, then last_prefix; PREFIX_BLOCK_TOKENS 64, chunk 12288)."""
+
+    def test_checkpoints_match_the_rust_tests(self):
+        # src/model.rs pin_targets_take_last_compute_and_the_final_checkpoint
+        self.assertEqual(ab.checkpoints(404_000)[-2:], [393_216, 403_968])
+        self.assertEqual(ab.checkpoints(404_000)[:6], [12288, 24576, 49152, 98304, 196608, 393216])
+        self.assertEqual(ab.checkpoints(24_577)[-1], 24_576)
+        self.assertEqual(ab.checkpoints(4793), [4736])
+        self.assertEqual(ab.checkpoints(0), [])
+        self.assertEqual(ab.checkpoints(64), [])
+        self.assertEqual(ab.checkpoints(65), [64])
+
+    def test_grid_cases(self):
+        self.assertEqual((ab.checkpoints(10_000), ab.pow2_point(10_000)), ([9984], 0))
+        self.assertEqual((ab.checkpoints(30_000), ab.pow2_point(30_000)), ([12288, 24576, 29952], 24576))
+        self.assertEqual((ab.checkpoints(50_000), ab.pow2_point(50_000)), ([12288, 24576, 49152, 49984], 49152))
+        self.assertEqual(ab.pow2_point(45_000), 24576)            # 36864 = 3 x chunk is last_compute, not 2^k
+        # an agent's next turn restores the old last_compute while it stays in the same chunk ...
+        self.assertEqual(ab.predicted_restore(31_000, [(30_000, 30_000)]), 24576)
+        self.assertEqual(ab.predicted_restore(40_000, [(30_000, 30_000)]), 24576)
+        self.assertEqual(ab.predicted_restore(52_000, [(50_000, 50_000)]), 49152)
+        self.assertEqual(ab.predicted_restore(60_000, [(50_000, 50_000), (52_000, 52_000)]), 49152)
+        # ... and only the shared part of another task's prompt counts (system + history ~41k)
+        self.assertEqual(ab.predicted_restore(50_000, [(45_000, 41_000)]), 24576)
+        self.assertEqual(ab.predicted_restore(10_000, [(9_000, 9_000)]), 0)
+        self.assertEqual(ab.predicted_restore(30_000, []), 0)
+        self.assertEqual((ab.prefill_steps(0, 30_000), ab.prefill_steps(24_576, 31_000), ab.prefill_steps(5, 5)),
+                         (4, 2, 0))
+        self.assertIn("restored at 24576 of 31000", ab.grid_label(dict(restored=24576, prompt_tokens=31000, grid=2,
+                                                                       pow2_point=24576, predicted_restore=24576)))
+
+
+class SegmentTests(unittest.TestCase):
+    def out(self, **kw):
+        base = dict(reasoning="r", content="c", calls=[], first=1.0, last=5.0, reasoning_end=3.0, visible_first=3.2,
+                    reasoning_deltas=1, content_deltas=1, finish="stop", began=0.5, end=5.5,
+                    usage={"prompt_tokens": 31000, "completion_tokens": 301,
+                           "prompt_tokens_details": {"cached_tokens": 24576},
+                           "completion_tokens_details": {"reasoning_tokens": 201}},
+                    m0={"batch_steps": 1000}, visible_mark={"batch_steps": 1102}, m1={"batch_steps": 1152})
+        base.update(kw)
+        return base
+
+    def test_row_segments(self):
+        r = ab.row(self.out())
+        self.assertEqual((r["restored"], r["thinking_tokens"], r["visible_tokens"]), (24576, 201, 100))
+        self.assertEqual((r["ttft_s"], r["ttfv_s"], r["thinking_s"], r["visible_s"]), (0.5, 2.7, 2.0, 2.0))
+        self.assertEqual((r["thinking_tok_s"], r["visible_tok_s"]), (100.0, 50.0))
+        # 2 prompt steps (24576 -> 29952 -> 31000) come out of the thinking segment
+        self.assertEqual((r["prefill_steps"], r["thinking_steps"], r["visible_steps"]), (2, 100, 50))
+        no_think = ab.row(self.out(reasoning="", reasoning_end=None, visible_first=1.0, visible_mark=None,
+                                   usage={"prompt_tokens": 100, "completion_tokens": 51,
+                                          "completion_tokens_details": {"reasoning_tokens": 0}}))
+        self.assertEqual((no_think["thinking_s"], no_think["visible_s"], no_think["visible_tok_s"]), (0.0, 4.0, 12.5))
+        self.assertEqual((no_think["restored"], no_think["visible_steps"]), (None, 150))   # 2 prompt steps (64-token checkpoint)
+        self.assertNotIn("batch_steps", ab.row(self.out(m0=None)))
+        # Anthropic / DeepSeek usage names for the restored prefix
+        self.assertEqual(ab.restored_tokens({"cache_read_input_tokens": 7}), 7)
+        self.assertEqual(ab.restored_tokens({"prompt_cache_hit_tokens": 5}), 5)
+
+    def test_summary_shares_and_per_segment_steps(self):
+        rows = [dict(ab.row(self.out()), turn=0, request=0, tool_s=1.0),
+                dict(ab.row(self.out()), turn=1, request=0, tool_s=0.0)]
+        seg = ab.segment_summary(rows)
+        self.assertEqual((seg["wall_s"], seg["prefill_s"], seg["decode_s"], seg["tool_s"]), (11.0, 1.0, 8.0, 1.0))
+        # the rest of the wall is the stream tail after the last token (usage frame, close): other_s
+        self.assertEqual(seg["other_s"], 1.0)
+        self.assertAlmostEqual(seg["prefill_share"] + seg["decode_share"] + seg["tool_share"] + 1 / 11, 1.0, places=3)
+        self.assertEqual((seg["thinking_share"], seg["thinking_tok_s"], seg["visible_tok_s"]), (round(402 / 602, 4),
+                                                                                                100.5, 50.0))
+        self.assertEqual((seg["thinking_tokens_per_step"], seg["thinking_accepted_per_step"]), (2.01, 1.01))
+        self.assertEqual((seg["visible_tokens_per_step"], seg["visible_accepted_per_step"]), (2.0, 1.0))
+        self.assertEqual((seg["restored_tokens"], seg["computed_prompt_tokens"]), (2 * 24576, 2 * (31000 - 24576)))
+        turns = ab.turn_summaries(rows)
+        self.assertEqual([t["turn"] for t in turns], [0, 1])
+        self.assertEqual(turns[0]["wall_s"], 6.0)
+        probe = {"steps_drafted": 10, "drafted_accepted": 15}
+        seg = ab.segment_summary([dict(rows[0], thinking_probe=probe, visible_probe=dict(probe, drafted_accepted=5))])
+        self.assertEqual((seg["thinking_drafted_accepted_per_step"], seg["visible_drafted_accepted_per_step"]),
+                         (1.5, 0.5))
+
+
+class LongRegimeDriverTests(unittest.TestCase):
+    srv: FakeServer
+    d: Path
+    log: Path
+    setUp, tearDown, run_main = DriverTests.setUp, DriverTests.tearDown, DriverTests.run_main
+
+    def test_history_effort_tool_delay_and_prefix_lines(self):
+        slept: list[float] = []
+        with patch.object(ab, "SLEEP", lambda s: slept.append(s)):
+            recs = self.run_main("--history", "3000", "--tool-delay", "0.25", "--effort", "low", "--thinking", "off",
+                                 "--requests-per-turn", "2", "--tasks", "fastapi-todo,rust-cli")
+        tasks, summary = recs[:-1], recs[-1]
+        b = self.srv.bodies
+        hist = ah.generate(3000)
+        first = b[0]["messages"]
+        self.assertIn("/work/projects", first[0]["content"])
+        self.assertEqual(first[1:1 + len(hist)], hist)
+        self.assertTrue(first[1 + len(hist)]["content"].startswith("Next task, a new project in /work/projects/todo-api."))
+        # the second task starts from the same system + history prefix
+        second_task = b[tasks[0]["requests"]]["messages"]
+        self.assertEqual(second_task[:1 + len(hist)], first[:1 + len(hist)])
+        self.assertIn("/work/projects/ledger-cli", second_task[1 + len(hist)]["content"])
+        self.assertTrue(all(x["reasoning_effort"] == "low" and x["thinking"] == {"type": "disabled"} for x in b))
+        # one sleep per tool call (write_file + run per tool round), recorded as tool_s
+        calls = sum(len(r["tool_calls"]) for t in tasks for r in t["rows"])
+        self.assertEqual(slept, [0.25] * calls)
+        r0 = tasks[0]["rows"][0]
+        self.assertEqual(r0["tool_calls"], ["write_file", "run"])
+        self.assertFalse(r0["idle_eligible"])            # 8 output tokens < 512
+        self.assertEqual(r0["idle_prefill_tokens"], 100)  # /metrics idle_tool_prefill_tokens between the requests
+        self.assertEqual(tasks[0]["metrics_delta"]["idle_tool_prefill_tokens"], 400)
+        # engine restore lines attached per request, grid fields present
+        n0 = len(first)
+        self.assertEqual(r0["prefix_line"], {"tier": "ram", "tokens": 90 * n0})
+        self.assertEqual((r0["grid"], r0["predicted_restore"]), (100 * n0 // ab.CHUNK, 0))
+        self.assertEqual(r0["restored"], 90 * n0)
+        self.assertIn("thinking_steps", r0)
+        self.assertIn("turns_summary", tasks[0])
+        self.assertEqual(summary["settings"]["history"], 3000)
+        self.assertEqual(summary["settings"]["effort"], "low")
+        # rerun: same prompts (history frozen), same hashes
+        n_first = len(b)
+        again = self.run_main("--history", "3000", "--tasks", "fastapi-todo,rust-cli", "--requests-per-turn", "2",
+                              "--effort", "low", "--thinking", "off")
+        self.assertEqual([r["sha256"] for r in again[:-1]], [r["sha256"] for r in tasks])
+        self.assertEqual(json.dumps(self.srv.bodies[n_first]["messages"]), json.dumps(first))
+
+    def test_effort_values_and_idle_eligibility(self):
+        ns = type("A", (), dict(thinking="on", effort="60"))()
+        self.assertEqual(ab.request_extra(ns), {"thinking": {"type": "enabled"}, "reasoning_effort": 60})
+        self.assertEqual(ab.request_extra(type("A", (), dict(thinking="on", effort=None))()),
+                         {"thinking": {"type": "enabled"}})
+        for bad in ("101", "huge", "0"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                ab.main(["--base", self.srv.base, "--effort", bad])
+        # a 40k history with a delay above 200 ms is above the default idle cap: the tool says so
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), patch.object(ab, "SLEEP", lambda s: None):
+            self.run_main("--history", "40000", "--tool-delay", "0.5", "--tasks", "rust-cli", "--requests-per-turn", "1")
+        self.assertIn("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", err.getvalue())
+
+    def test_defaults_are_the_long_regime(self):
+        ap_defaults: dict[str, Any] = {}
+        real = ab.argparse.ArgumentParser.parse_args
+
+        def grab(self_, argv=None, namespace=None):
+            ns = real(self_, argv, namespace)
+            ap_defaults.update(vars(ns))
+            raise SystemExit(0)
+        with patch.object(ab.argparse.ArgumentParser, "parse_args", grab), self.assertRaises(SystemExit):
+            ab.main([])
+        self.assertEqual((ap_defaults["history"], ap_defaults["max_tokens"], ap_defaults["requests_per_turn"],
+                          ap_defaults["tool_delay"], ap_defaults["thinking"], ap_defaults["effort"]),
+                         (40000, 8192, 4, 0.5, "on", None))
+
+
+class AppShortPhaseTests(unittest.TestCase):
+    def test_phase_commands(self):
+        self.assertEqual(wb.tool_cmd("app-short", "http://h:1", "tools"),
+                         ["python3", "app_build.py", "--clients", "1", *ab.SHORT_ARGS, "--base", "http://h:1"])
+        self.assertEqual(wb.tool_cmd("prime-app-short", "http://h:1", "tools")[4:-2], ab.SHORT_ARGS)
+        plan = wb.parse_plan(["C", "X:WW_A=1", "C"], "c1,app,app-short")
+        a = type("A", (), dict(base="http://h:1", image="img", out="/tmp/o", prime="warm", prefix_dir="/p",
+                               session_env="", compose=""))()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wb.dry_run(plan, a)
+        self.assertIn("prime-app-short", buf.getvalue())
+        self.assertIn("app-short phase: per-task output hashes == the prime-app-short pass", buf.getvalue())
 
 
 if __name__ == "__main__":
