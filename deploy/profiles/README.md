@@ -2,7 +2,9 @@
 
 Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
 
-The root [compose.yml](../../compose.yml) alone is **not** the recommended configuration (88 GiB expert cache, 4 GiB transient pool, no cold-expert plan, `WW_TP2_ASYNC_PEER=1`): the production settings need the TP2 profile overlay [tp2-prefill.yml](tp2-prefill.yml). That overlay selects `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`, a local moving tag built from this checkout; the published benchmarks ([BENCHMARKS.md](../../BENCHMARKS.md)) used `ds4-flash-rs:tp2-r82-20261208`. The other overlays below reproduce earlier or experimental images/configurations.
+- The root [compose.yml](../../compose.yml) alone is **not** the recommended configuration: it has an 88 GiB expert cache, a 4 GiB transient pool, no cold-expert plan and `WW_TP2_ASYNC_PEER=1`.
+- The production settings need the TP2 profile overlay [tp2-prefill.yml](tp2-prefill.yml). It selects `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`, a local moving tag built from this checkout; the published benchmarks ([BENCHMARKS.md](../../BENCHMARKS.md)) used `ds4-flash-rs:tp2-r82-20261208`.
+- The other overlays below reproduce earlier or experimental images/configurations.
 
 | Profile | Overlays after the base | Build and measurements |
 |---|---|---|
@@ -19,6 +21,12 @@ The root [compose.yml](../../compose.yml) alone is **not** the recommended confi
 
 **Historical overlays** (every row except the TP2 profile) pin images built before the `WW_*` rename. Those images read only the legacy `DS4_` names, so they ignore the `WW_*` settings in `compose.yml` and these files and boot on engine defaults. To reproduce one, convert the base and overlay files first, e.g. `python3 tools/env_rename.py --reverse compose.yml > /tmp/compose.ds4.yml` (and likewise for each overlay), and pass the converted files to Compose.
 
-For a native comparison using the workstation vLLM drafter and prefix-tier limits, append [reference-drafter.yml](reference-drafter.yml). It selects the released DSpark with five proposals, disables source and output lookup, and sets the native prefix tiers to 48 GiB RAM and 128 GiB disk. The [recipe-prefill.yml](recipe-prefill.yml) overlay selects the optional S8B build and 128-token physical prefill chunks. [Local reference, build and controls](../../benchmarks/reports/local-vllm-prefill.md)
+For a native comparison using the workstation vLLM drafter and prefix-tier limits, append [reference-drafter.yml](reference-drafter.yml). It:
+
+- selects the released DSpark with five proposals;
+- disables source and output lookup;
+- sets the native prefix tiers to 48 GiB RAM and 128 GiB disk.
+
+The [recipe-prefill.yml](recipe-prefill.yml) overlay selects the optional S8B build and 128-token physical prefill chunks. [Local reference, build and controls](../../benchmarks/reports/local-vllm-prefill.md)
 
 How to pass the setup file (`--env-file deploy/.env`, plus `deploy/bundled-cuda.env` for the self-contained image) and run the recommended profile: [README, Run](../../README.md#run). What each overlay and variable sets: [CONFIGURATION.md](../../CONFIGURATION.md#compose-files-and-profiles).
