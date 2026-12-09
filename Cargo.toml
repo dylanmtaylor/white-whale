@@ -28,3 +28,6 @@ tempfile = "3.27.0"
 
 [profile.release]
 debug = 1
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

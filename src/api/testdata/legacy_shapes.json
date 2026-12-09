@@ -1,0 +1,416 @@
+{
+  "openai": {
+    "id": "<id>",
+    "object": "chat.completion",
+    "created": 0,
+    "model": "DeepSeek V4.1 Flash",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Hello world.",
+          "reasoning_content": "Let me think.",
+          "tool_calls": [
+            {
+              "id": "<id>",
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "arguments": "{\"city\":\"Paris\"}"
+              }
+            }
+          ]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 174,
+      "completion_tokens": 8,
+      "total_tokens": 182
+    }
+  },
+  "openai_stream": [
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "role": "assistant",
+              "content": ""
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "reasoning_content": "Let"
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "reasoning_content": " me"
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "reasoning_content": " think."
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "content": "Hello"
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "content": " world."
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "type": "function",
+                  "id": "<id>",
+                  "function": {
+                    "name": "get_weather",
+                    "arguments": "{\"city\":\"Paris\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {},
+            "finish_reason": "tool_calls"
+          }
+        ]
+      }
+    },
+    {
+      "event": null,
+      "data": {
+        "id": "<id>",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "DeepSeek V4.1 Flash",
+        "choices": [],
+        "usage": {
+          "prompt_tokens": 174,
+          "completion_tokens": 8,
+          "total_tokens": 182
+        }
+      }
+    },
+    {
+      "event": null,
+      "data": "[DONE]"
+    }
+  ],
+  "anthropic": {
+    "id": "<id>",
+    "type": "message",
+    "role": "assistant",
+    "model": "DeepSeek V4.1 Flash",
+    "content": [
+      {
+        "type": "thinking",
+        "thinking": "Let me think.",
+        "signature": ""
+      },
+      {
+        "type": "text",
+        "text": "Hello world."
+      },
+      {
+        "type": "tool_use",
+        "id": "<id>",
+        "name": "get_weather",
+        "input": {
+          "city": "Paris"
+        }
+      }
+    ],
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 174,
+      "output_tokens": 8
+    }
+  },
+  "anthropic_stream": [
+    {
+      "event": "message_start",
+      "data": {
+        "type": "message_start",
+        "message": {
+          "id": "<id>",
+          "type": "message",
+          "role": "assistant",
+          "model": "DeepSeek V4.1 Flash",
+          "content": [],
+          "stop_reason": null,
+          "stop_sequence": null,
+          "usage": {
+            "input_tokens": 174,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "event": "content_block_start",
+      "data": {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "thinking",
+          "thinking": "",
+          "signature": ""
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "thinking_delta",
+          "thinking": "Let"
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "thinking_delta",
+          "thinking": " me"
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "thinking_delta",
+          "thinking": " think."
+        }
+      }
+    },
+    {
+      "event": "content_block_stop",
+      "data": {
+        "type": "content_block_stop",
+        "index": 0
+      }
+    },
+    {
+      "event": "content_block_start",
+      "data": {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {
+          "type": "text",
+          "text": ""
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "text_delta",
+          "text": "Hello"
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "text_delta",
+          "text": " world."
+        }
+      }
+    },
+    {
+      "event": "content_block_stop",
+      "data": {
+        "type": "content_block_stop",
+        "index": 1
+      }
+    },
+    {
+      "event": "content_block_start",
+      "data": {
+        "type": "content_block_start",
+        "index": 2,
+        "content_block": {
+          "type": "tool_use",
+          "id": "<id>",
+          "name": "get_weather",
+          "input": {}
+        }
+      }
+    },
+    {
+      "event": "content_block_delta",
+      "data": {
+        "type": "content_block_delta",
+        "index": 2,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"city\":\"Paris\"}"
+        }
+      }
+    },
+    {
+      "event": "content_block_stop",
+      "data": {
+        "type": "content_block_stop",
+        "index": 2
+      }
+    },
+    {
+      "event": "message_delta",
+      "data": {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use",
+          "stop_sequence": null
+        },
+        "usage": {
+          "output_tokens": 8
+        }
+      }
+    },
+    {
+      "event": "message_stop",
+      "data": {
+        "type": "message_stop"
+      }
+    }
+  ],
+  "count_tokens": {
+    "input_tokens": 174
+  },
+  "models": {
+    "object": "list",
+    "data": [
+      {
+        "id": "<id>",
+        "object": "model",
+        "created": 0,
+        "owned_by": "local"
+      }
+    ]
+  }
+}

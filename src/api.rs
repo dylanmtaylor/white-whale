@@ -4,6 +4,8 @@ use crate::{
     model::{Model, Session, Step},
 };
 #[cfg(test)]
+mod conformance_tests;
+#[cfg(test)]
 mod context_tests;
 mod request_errors;
 mod scheduler;
@@ -1096,7 +1098,7 @@ mod tests {
     use super::*;
     use tokenizers::{models::wordlevel::WordLevel, AddedToken};
 
-    struct TestSession {
+    pub(super) struct TestSession {
         id: u32,
         prefix: u32,
         rounds: usize,
@@ -1106,29 +1108,32 @@ mod tests {
         reused: usize,
     }
     #[derive(Default)]
-    struct TestEngine {
-        calls: Vec<Vec<u32>>,
+    pub(super) struct TestEngine {
+        pub(super) calls: Vec<Vec<u32>>,
         // Inject requests after the first quantum of an existing request.
-        arrivals: Option<(mpsc::Sender<Job>, Vec<Job>)>,
-        arrival_step: usize,
-        stalled: Option<mpsc::Receiver<Result<Event, Infallible>>>,
-        output_token: u32,
-        prefill_ticks: usize,
-        reused: usize,
-        store: Option<SwapStore>,
-        fail_resume: Option<u32>,
-        large_state: Option<u32>,
-        cancel_on_suspend: Option<(u32, oneshot::Receiver<Result<Value>>)>,
-        restored: Vec<u32>,
-        idle_arrival: Option<(mpsc::Sender<Job>, Job)>,
-        grace_barrier: Mutex<Option<Arc<std::sync::Barrier>>>,
-        idle_calls: usize,
-        idle_calls_at_start: Option<usize>,
-        close_after_step: Option<oneshot::Receiver<Result<Value>>>,
-        first_step_delay: Duration,
+        pub(super) arrivals: Option<(mpsc::Sender<Job>, Vec<Job>)>,
+        pub(super) arrival_step: usize,
+        pub(super) stalled: Option<mpsc::Receiver<Result<Event, Infallible>>>,
+        pub(super) output_token: u32,
+        pub(super) prefill_ticks: usize,
+        pub(super) reused: usize,
+        pub(super) store: Option<SwapStore>,
+        pub(super) fail_resume: Option<u32>,
+        pub(super) large_state: Option<u32>,
+        pub(super) cancel_on_suspend: Option<(u32, oneshot::Receiver<Result<Value>>)>,
+        pub(super) restored: Vec<u32>,
+        pub(super) idle_arrival: Option<(mpsc::Sender<Job>, Job)>,
+        pub(super) grace_barrier: Mutex<Option<Arc<std::sync::Barrier>>>,
+        pub(super) idle_calls: usize,
+        pub(super) idle_calls_at_start: Option<usize>,
+        pub(super) close_after_step: Option<oneshot::Receiver<Result<Value>>>,
+        pub(super) first_step_delay: Duration,
         /// Runs inside every step (as the step's launches would), with the
         /// step number.
-        step_hook: Option<Box<dyn FnMut(usize)>>,
+        pub(super) step_hook: Option<Box<dyn FnMut(usize)>>,
+        /// When nonempty: emit these tokens one per step instead of
+        /// `output_token`, ending with EOS after the last one.
+        pub(super) script: Vec<u32>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -1223,14 +1228,18 @@ mod tests {
                     assert!(s.saved.is_none());
                     ensure!(s.id != 99, "bad session");
                     s.rounds += 1;
+                    let emitted = s.rounds.saturating_sub(s.prefill_ticks);
+                    let scripted_end = !self.script.is_empty() && emitted >= self.script.len();
                     Ok(Step {
-                        tokens: if s.rounds > s.prefill_ticks {
+                        tokens: if emitted == 0 {
+                            vec![]
+                        } else if self.script.is_empty() {
                             vec![self.output_token]
                         } else {
-                            vec![]
+                            vec![self.script[(emitted - 1).min(self.script.len() - 1)]]
                         },
-                        finished: s.rounds == s.limit + s.prefill_ticks,
-                        eos: false,
+                        finished: s.rounds == s.limit + s.prefill_ticks || scripted_end,
+                        eos: scripted_end && s.rounds < s.limit + s.prefill_ticks,
                     })
                 })
                 .collect()
