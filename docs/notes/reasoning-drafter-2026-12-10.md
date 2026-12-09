@@ -1,4 +1,4 @@
-<!-- status: rejected
+<!-- status: open
 conclusion: Plan for a reasoning-tuned DSpark head (KL self-distillation of the 65 non-expert drafter tensors on target-generated planning/agent traces at T = 1). No training script exists in the pack, but DeepSeek's reference `inference/model.py` has the DSpark forward (forward-only, TileLang kernels); a trainable PyTorch port with FP4-dequantized frozen experts is the main build (3-4 days). Estimated 10-13 engineering days and ~26-43 h of production downtime (pilot 2M tokens first, full run 20-30M tokens); GO = held-out planning prose at T = 1 from 1.26 to >= 2.0 accepted per drafted step with code no worse than -0.2. Biggest unknown: whether prose acceptance is data-limited or entropy-limited; the pilot answers it before the full spend.
 link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
 -->
