@@ -5,3 +5,4 @@ target/**
 target/release/**
 !target/release/ds4-flash-rs
 !THIRD_PARTY_NOTICES.md
+!LICENSE

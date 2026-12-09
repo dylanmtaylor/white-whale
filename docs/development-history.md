@@ -1,5 +1,7 @@
 # Implementation and qualification log, 2026-11-25
 
+> This log ends on 2026-11-27. Later work, round by round, is in the [experiment ledger](../benchmarks/experiment-ledger.md).
+
 The target is one native text inference engine for the installed DeepSeek V4.1 Flash 3-bit EXL3 pack, with the existing authenticated LiteLLM routes and coding clients. All model execution uses Rust, CUDA C++ and cuBLAS. Testing used the two RTX PRO 6000s. The RTX 5080 continued to serve its existing workload.
 
 1. Captured token IDs and next-token log probabilities from the previous DeepSeek service for four raw prompts, then stopped it. The local fixture can be checked offline. [Reference](../tests/reference.json)

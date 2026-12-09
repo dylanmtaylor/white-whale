@@ -1,11 +1,11 @@
 # Runtime-switchable dispatch flags (2026-12-07)
 
-Branch `feature/runtime-flags` (from `candidate/r77`, c6fc3be). CPU-only work; no GPU run has exercised the endpoint.
+Branch `feature/runtime-flags` (from `candidate/r77`, c6fc3be). Written as CPU-only work; the endpoint has since been GPU-exercised: r77 warm brackets ([r77 report](../benchmarks/reports/r77-warm-kernels-20261207.md)), the r79 `WW_ADMIN_FLAGS=0` boot (AOFF, [r79 report](../benchmarks/reports/r79-exactness-v3-20261208.md)) and validation boot 1 of the `WW_*` rename ([report](../benchmarks/reports/ww-env-validation-20261209.md)).
 
 **Why.** An A/B arm costs 20–25 min because every flag change needs a fresh boot and a cold prime. Flags that only pick a kernel variant or a host policy at launch time can change between two decode steps on a warm server, so a bracket runs control / X1 / X2 / control on one boot. Everything that sizes, allocates or sets up state at boot stays boot-only.
 
 **Summary.**
-- 25 flags are switchable (class A, table in §3); 26 since `WW_FAST_ATTN_V3_MIN_ROWS` (§3, attention-core-v3 doc §14). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO` (merged from main r76) stay boot-only; where a policy side applies, the threshold and batch-delta overrides have no effect (§3.1).
+- 25 flags are switchable (class A, table in §3); 26 since `WW_FAST_ATTN_V3_MIN_ROWS` (§3, attention-core-v3 doc §14). 258 flags read by `src/` and `native/` stay boot-only (class B, §4). Counts at the time of writing; today `src/env_registry.rs` registers 318 `WW_*` names and `src/runtime_flags.rs` 26 switchable flags. `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO` (merged from main r76) stay boot-only; where a policy side applies, the threshold and batch-delta overrides have no effect (§3.1).
 - Default path: each class-A reader keeps its old boot read (`OnceLock` / `static const`). In front of it sits one relaxed atomic load of an override cell, `NONE` until a runtime change. Without a change, the values are the environment's by construction, and kernels are unchanged.
 - Changes are adopted only by the scheduler, on the inference thread, at the top of its loop: between engine calls. A change cannot land inside a step, a prompt chunk, an admission or a swap (§5).
 - `/metrics` gains `runtime_flags_generation`, a `runtime_flags` block identical to `GET /admin/flags`, and a cumulative `step_timing` block for per-arm diffs (§2.4).
@@ -129,7 +129,7 @@ Notes:
 
 ## 4. Class B: boot-only
 
-Every other `WW_*` name read in `src/` and `native/` (258 flags, grouped by the reason they must stay fixed). The class-B test (`class_b_flags_are_refused`) checks a representative set against the registry. The registry test (`registry_names_are_unique_and_read_somewhere_in_the_engine`) checks that every class-A name has a reader. `WW_FLASHINFER_DIR` (build script) and `DS4_MXFP8_TILES_ONLY` (preprocessor macro) are not runtime variables. `WW_MIXED_PREFILL_TURNS`, `WW_KERNEL_SCRATCH_PREFLIGHT` and `WW_SCRATCH_PREFLIGHT_MIN_MIB` appear in `production.env` but have no reader in this tree.
+Every other `WW_*` name read in `src/` and `native/` (258 flags when written; the registry now lists 318 names in total, 26 switchable; grouped by the reason they must stay fixed). The class-B test (`class_b_flags_are_refused`) checks a representative set against the registry. The registry test (`registry_names_are_unique_and_read_somewhere_in_the_engine`) checks that every class-A name has a reader. `WW_FLASHINFER_DIR` (build script) and `DS4_MXFP8_TILES_ONLY` (preprocessor macro) are not runtime variables. `WW_MIXED_PREFILL_TURNS`, `WW_KERNEL_SCRATCH_PREFLIGHT` and `WW_SCRATCH_PREFLIGHT_MIN_MIB` appear in `production.env` but have no reader in this tree.
 
 | Group | Reason | Flags |
 |---|---|---|

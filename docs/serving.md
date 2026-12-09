@@ -8,6 +8,8 @@ Machine setup (GPUs, model pack, key, port, directories) is configuration only: 
 docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
 ```
 
+That line runs the host-built image. For the self-contained image (`deploy/build-image.sh source`) add `--env-file deploy/bundled-cuda.env` after `--env-file deploy/.env`.
+
 The recommended profile is `deploy/profiles/tp2-prefill.yml`. The commands below are the workstation's earlier coding-profile recipe; on another machine replace `--env-file ../models/.env` with `--env-file deploy/.env`.
 
 ### The coding profile on the benchmark workstation
@@ -15,6 +17,8 @@ The recommended profile is `deploy/profiles/tp2-prefill.yml`. The commands below
 The coding profile uses the locally built release image. It drafts repeated patterns using each client’s own verified output at single- and multi-client loads and reuses vocabulary-head weights across verification rows. It retains tiled attention ranking, shared prefix restoration and LFU expert eviction. After a coding tool call, idle GPUs prepare up to 32,768 tokens of history for the next request. The HTTP server reuses tokenized text when an agent sends the same file or tool result in a later turn. [Concurrent decoding measurements](../benchmarks/reports/concurrent-repetition.md)
 
 Run these commands from the root of this checkout beside the workstation stack’s `models/` directory.
+
+> **Warning:** these overlays pin images built before the `WW_*` rename. Those images read only the legacy `DS4_` names, so they ignore the `WW_*` settings in the Compose files and boot on engine defaults. Convert the files first with `python3 tools/env_rename.py --reverse <file> > <copy>` and pass the copies ([profiles](../deploy/profiles/README.md)).
 
 ```sh
 export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
@@ -29,12 +33,12 @@ This selects the Rust engine for the existing DeepSeek service on port 8001 (`WW
 Launch a coding client from its project directory using one of these commands.
 
 ```sh
-eval "$(model-cli codex dsv41-flash-exl3)"
-eval "$(model-cli claude dsv41-flash-exl3)"
-eval "$(model-cli pi dsv41-flash-exl3)"
+eval "$(model-cli codex white-whale)"
+eval "$(model-cli claude white-whale)"
+eval "$(model-cli pi white-whale)"
 ```
 
-The rotation menu displays the original DeepSeek label for both implementations. To see which binary is serving, run `docker inspect -f '{{.Config.Image}}' dsv41-flash-exl3`. The regular DeepSeek model entry points to the original serving recipe. A later `model-cli switch dsv41-flash-exl3` can start that recipe. Use the Compose command above to select Rust again. Use this command to restore the original service.
+The rotation menu displays the original DeepSeek label for both implementations. To see which binary is serving, run `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` (model-cli's container; `dsv41-flash-exl3` when started from this repo's Compose). The regular DeepSeek model entry points to the original serving recipe. A later `model-cli switch dsv41-flash-exl3` can start that recipe. Use the Compose command above to select Rust again. Use this command to restore the original service.
 
 ```sh
 cd ~/llm

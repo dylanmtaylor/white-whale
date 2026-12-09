@@ -93,7 +93,10 @@ def main():
     args = parser.parse_args()
     if args.rounds < 2 or args.tokens < 2:
         parser.error("need at least two rounds and tokens")
-    key = os.getenv("DSV41_API_KEY") or os.environ["LITELLM_MASTER_KEY"]
+    # WW_API_KEY, then DSV41_API_KEY (as before), then ww_env's order (API_KEY, LITELLM_MASTER_KEY, the env files).
+    key = ww_env.get("WW_API_KEY") or os.environ.get("DSV41_API_KEY") or ww_env.api_key()
+    if not key:
+        parser.error("no API key: set WW_API_KEY (or LITELLM_MASTER_KEY / DSV41_API_KEY)")
     prompts = PROMPTS
     if args.edit_source:
         prompts = {"edit": 'Update this Go source file so SkipUpdate also recognizes the value "true" case-insensitively. Keep the other behavior, comments, and formatting. Return the complete updated source as a single Go code block.\n\n```go\n' + args.edit_source.read_text() + '\n```'}

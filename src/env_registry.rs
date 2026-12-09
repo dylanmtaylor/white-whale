@@ -100,7 +100,8 @@ pub(crate) static UNREAD: &[&str] = &[
     // Compose interpolation only, machine setup (docs/portability-2026-12-09.md): host GPUs, model pack,
     // host CUDA toolkit, port. WW_API_KEY is read by the engine (FLAGS) and also interpolated by compose.
     "WW_CUDA_DIR", "WW_GPUS", "WW_HOST_CUDA_TARGET", "WW_MODEL_DIR", "WW_PORT",
-    // Retired settings still present in deploy files (docs/runtime-flags-2026-12-07.md).
+    // Retired settings still present in deploy files (docs/runtime-flags-2026-12-07.md). Exception:
+    // WW_PREFILL_CHUNK is not retired: it is Compose interpolation for tp2-prefill.yml's `--chunk-size`.
     "WW_ASYNC_UPLOADS", "WW_DEBUG_SYNC_SITES", "WW_EXPERT_READAHEAD", "WW_KERNEL_SCRATCH_PREFLIGHT",
     "WW_MIXED_PREFILL_TURNS", "WW_PAGECACHE_ADOPT", "WW_PREFILL_CHUNK", "WW_Q_DIRECT",
     "WW_SCRATCH_PREFLIGHT_MIN_MIB",
