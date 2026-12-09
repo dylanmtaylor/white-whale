@@ -2438,6 +2438,15 @@ source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache disk tier in MiB; 0 disables the disk tier."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails."
 
+[flags.WW_PREFIX_GRID]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix.rs"
+doc = "Restores a new prompt's prefix at every chunk multiple (k x chunk) below its last full chunk, not only at its own checkpoints (powers of two x chunk, last full chunk, last 64-token block), and keeps idle tool prefill stores on the same grid, so an agent turn that crossed a chunk boundary resumes at the previous turn's last full chunk."
+note = "0, 1 or unset; other values fail boot (grid::parse, src/prefix.rs@@pub(crate) fn parse(value: Option<&str>) -> Result<bool> {@@). Boot-only: a grid boot keys snapshots in its own namespace (a legacy disk tier is not reused). Inert, with a boot line, under WW_PIPELINE_PREFILL=1. Setting it (any value) adds prefix_grid {active, restores_grid, restores_pow2, rows_saved} to /metrics and a 'prefix grid restore=' line per restore. Identity argument and GPU plan: docs/notes/prefix-grid-2026-12-09.md. Ledger: open, not GPU-validated."
+
 [flags.WW_PREFIX_OVERLAP]
 group = "observability"
 kind = "bool"

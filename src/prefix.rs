@@ -39,6 +39,13 @@ fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
+    namespace_with(root, chunk, grid::active())
+}
+/// `grid`: `WW_PREFIX_GRID` in effect. A grid boot never restores a snapshot
+/// a legacy boot stored: a legacy idle tool prefill stores at arbitrary
+/// 64-token points, so a legacy snapshot at a chunk multiple may come from a
+/// row split cold prefill never runs (docs/notes/prefix-grid-2026-12-09.md).
+fn namespace_with(root: &Path, chunk: usize, grid: bool) -> Result<Sha256> {
     #[derive(Deserialize)]
     struct Index {
         weight_map: HashMap<String, String>,
@@ -78,6 +85,9 @@ fn namespace(root: &Path, chunk: usize) -> Result<Sha256> {
     }
     if crate::moe::tp2_prefill_enabled()? {
         h.update(b"Diffbot S8B TP2 expert prefill v1");
+    }
+    if grid {
+        h.update(b"chunk-grid restore points and idle stores v1");
     }
     h.update((chunk as u64).to_le_bytes());
     h.update(Sha256::digest(fs::read(root.join("tokenizer.json"))?));
@@ -153,6 +163,88 @@ pub(crate) mod tier_stats {
             prefix_pinned: PINNED.load(Relaxed),
             prefix_pinned_bytes: PINNED_BYTES.load(Relaxed),
         }
+    }
+}
+
+/// `WW_PREFIX_GRID=1` (boot-only, default off): restore candidates at every
+/// chunk multiple (`k * chunk`), not only at the prompt's own `checkpoints()`,
+/// and idle tool prefill stores only on that grid
+/// (docs/notes/prefix-grid-2026-12-09.md). Inert where the identity argument
+/// does not hold (`inert_reason`), and a grid boot keys its snapshots in its
+/// own namespace.
+pub(crate) mod grid {
+    use anyhow::{bail, Result};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::OnceLock;
+
+    pub(crate) fn parse(value: Option<&str>) -> Result<bool> {
+        match value {
+            None | Some("0") => Ok(false),
+            Some("1") => Ok(true),
+            Some(other) => bail!("WW_PREFIX_GRID must be 0 or 1, got {other:?}"),
+        }
+    }
+    /// The requested value; a bad value fails `Model::open` (boot).
+    pub(crate) fn requested() -> Result<bool> {
+        parse(crate::env::var("WW_PREFIX_GRID").ok().as_deref())
+    }
+    /// Why a requested grid is inert, or `None` when it is in effect.
+    pub(crate) fn inert_reason() -> Option<&'static str> {
+        if crate::model::batch::pipeline_prefill() {
+            return Some("WW_PIPELINE_PREFILL=1 runs two-chunk steps, so cold prefill does not end at every chunk multiple");
+        }
+        let replay = crate::model::bounded_replay().unwrap_or(false);
+        if !replay && crate::env::var("WW_PREFILL_DECODER_PRUNE").as_deref() == Ok("1") {
+            return Some("WW_PREFILL_DECODER_PRUNE=1 without WW_PREFILL_BOUNDED_REPLAY=1 defers decoder windows across chunk ends (identity not argued)");
+        }
+        None
+    }
+    /// The grid is in effect: requested and not inert.
+    pub(crate) fn active() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| requested().unwrap_or(false) && inert_reason().is_none())
+    }
+
+    static RESTORES_GRID: AtomicU64 = AtomicU64::new(0);
+    static RESTORES_POW2: AtomicU64 = AtomicU64::new(0);
+    static ROWS_SAVED: AtomicU64 = AtomicU64::new(0);
+
+    /// One admission restore at `pos`: `grid_only` when `pos` is not among
+    /// the prompt's legacy `checkpoints()`; `rows_saved` = `pos` minus the
+    /// furthest legacy checkpoint present below it (0 for a legacy restore).
+    pub(crate) fn record(grid_only: bool, rows_saved: usize) {
+        if grid_only {
+            RESTORES_GRID.fetch_add(1, Relaxed);
+            ROWS_SAVED.fetch_add(rows_saved as u64, Relaxed);
+        } else {
+            RESTORES_POW2.fetch_add(1, Relaxed);
+        }
+    }
+
+    #[derive(Clone, Debug, Default, serde::Serialize)]
+    pub(crate) struct Stats {
+        /// `false` when requested but inert (`inert_reason`).
+        pub active: bool,
+        /// Admission restores (foreground and idle tool replay) at a
+        /// grid-only chunk multiple.
+        pub restores_grid: u64,
+        /// Admission restores at a legacy checkpoint (powers of two times
+        /// the chunk, the last full chunk, the last 64-token block).
+        pub restores_pow2: u64,
+        /// Prompt rows the grid restores skipped beyond the best legacy
+        /// checkpoint present at the same admission.
+        pub rows_saved: u64,
+    }
+
+    /// `/metrics` `prefix_grid`: present whenever `WW_PREFIX_GRID` is set.
+    pub(crate) fn stats() -> Option<Stats> {
+        crate::env::var_os("WW_PREFIX_GRID")?;
+        Some(Stats {
+            active: active(),
+            restores_grid: RESTORES_GRID.load(Relaxed),
+            restores_pow2: RESTORES_POW2.load(Relaxed),
+            rows_saved: ROWS_SAVED.load(Relaxed),
+        })
     }
 }
 
@@ -972,6 +1064,38 @@ mod tests {
         fs::write(d.path().join("shard"), "changed")?;
         assert_ne!(original, namespace(d.path(), 64)?.finalize());
         Ok(())
+    }
+
+    /// `WW_PREFIX_GRID`: a grid boot keys snapshots apart from a legacy boot
+    /// (same pack, same chunk), and the key stays a pure function of both.
+    #[test]
+    fn prefix_grid_has_its_own_namespace() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        for (name, data) in [
+            ("tokenizer.json", "{}"),
+            ("config.json", "{}"),
+            ("model.safetensors.index.json", r#"{"weight_map":{"x":"shard"}}"#),
+            ("shard", "1"),
+        ] {
+            fs::write(d.path().join(name), data)?;
+        }
+        let legacy = namespace_with(d.path(), 12288, false)?.finalize();
+        let grid = namespace_with(d.path(), 12288, true)?.finalize();
+        assert_ne!(legacy, grid);
+        assert_eq!(legacy, namespace_with(d.path(), 12288, false)?.finalize());
+        assert_eq!(grid, namespace_with(d.path(), 12288, true)?.finalize());
+        assert_ne!(grid, namespace_with(d.path(), 8192, true)?.finalize());
+        Ok(())
+    }
+
+    #[test]
+    fn prefix_grid_parses_zero_one_only() {
+        assert!(!grid::parse(None).unwrap());
+        assert!(!grid::parse(Some("0")).unwrap());
+        assert!(grid::parse(Some("1")).unwrap());
+        for bad in ["", "true", "2", " 1"] {
+            assert!(grid::parse(Some(bad)).is_err(), "{bad:?}");
+        }
     }
 
     /// `WW_PREFIX_STORE_ASYNC=1` state machine: an in-flight store counts as
