@@ -508,59 +508,135 @@ extern "C" int ds4_markov(int device,const void *emb,const void *head,const floa
 // WW_SPEC_SAMPLING (docs/notes/spec-sampling-2026-12-10.md): speculative
 // sampling for temperature > 0 (Leviathan et al. 2023, Chen et al. 2023).
 //
-// Drafting: `ds4_markov_sample` draws the chain from the drafter's own
-// distribution q_i = softmax((base_i + Markov(x_{i-1})) / tq) instead of
-// taking its argmax. Each position writes its full Markov-biased row to
-// `q_out` (the values `markov_parts` compares, nonfinite -> -inf) and draws
-// x_i by Gumbel-max over that row with `score_block<true>`'s formula (the
-// row index i and `seed` key the Philox noise). The next position's Markov
-// source is read on device: no host sync inside the chain.
-// `score_parts` for one row whose Gumbel key row is `row` (not blockIdx.y).
-__global__ void score_parts_row(const float *scores, Winner *parts, int cols, unsigned row,
-                                float temperature, unsigned long long seed) {
-    score_block<true>(scores,&parts[blockIdx.x],cols,0,row,temperature,seed);
-}
-__global__ void markov_row_prior(const __nv_bfloat16 *emb,const __nv_bfloat16 *head,
-        const float *base,int vocab,int seed,const float *prior,float *out) {
-    int source=prior ? int(*prior) : seed;
+// Drafting: `ds4_markov_sample_batch` draws the chains of up to
+// MARKOV_SAMPLE_MAX sessions from the drafter's own distribution
+// q_i = softmax((base_i + Markov(x_{i-1})) / tq) instead of taking its
+// argmax. Per position, ONE launch computes every active session's full
+// Markov-biased row (the head is read once for all sessions; each session's
+// source embedding sits in shared memory; same fmaf order as `markov_parts`)
+// into that session's `q` row, ONE launch scores all those rows (Gumbel-max,
+// Philox key (id, position, 0, 0) with the session's `rng`) and ONE launch
+// reduces them into ids[slot * 16 + position]. The next position's Markov
+// source is read on device: no host sync inside the chains.
+//
+// Nonfinite entries: a row value that is not finite is written as -inf
+// (Q = 0 in the verification) and can never be drawn (it scores
+// {-inf, INT_MAX}, so any finite entry wins); only NaN (an invalid Markov
+// source poisons the row) yields id -1, which the host rejects.
+#define MARKOV_SAMPLE_MAX 16
+#define MARKOV_SAMPLE_STRIDE 16
+struct MarkovSampleTable {
+    int count;
+    int slot[MARKOV_SAMPLE_MAX];          // ids[slot * 16 + position]
+    int seed[MARKOV_SAMPLE_MAX];          // the anchor token (position 0's source)
+    const float *base[MARKOV_SAMPLE_MAX]; // the session's drafter logits, row 0
+    float *q[MARKOV_SAMPLE_MAX];          // the session's q rows, row 0
+    float temperature[MARKOV_SAMPLE_MAX];
+    unsigned long long rng[MARKOV_SAMPLE_MAX];
+};
+__global__ void markov_rows_batch(const __nv_bfloat16 *emb,const __nv_bfloat16 *head,int vocab,
+        MarkovSampleTable t,int pos,const float *ids) {
+    __shared__ float x[MARKOV_SAMPLE_MAX][256];
+    __shared__ bool valid[MARKOV_SAMPLE_MAX];
+    for (int k=0;k<t.count;++k) {
+        int source=pos ? int(ids[t.slot[k]*MARKOV_SAMPLE_STRIDE+pos-1]) : t.seed[k];
+        bool ok=source>=0 && source<vocab;
+        if (threadIdx.x==0) valid[k]=ok;
+        for (int j=threadIdx.x;j<256;j+=blockDim.x)
+            x[k][j]=ok ? __bfloat162float(emb[size_t(source)*256+j]) : 0.f;
+    }
+    __syncthreads();
     int lane=threadIdx.x%32, warp=threadIdx.x/32;
-    bool valid=source>=0 && source<vocab;
-    float x[8];
-    #pragma unroll
-    for(int j=0;j<8;++j) x[j]=valid ? __bfloat162float(emb[size_t(source)*256+lane+j*32]) : 0.f;
-    for(int t=0;t<8;++t) {
-        int id=blockIdx.x*64+t*8+warp;
+    for(int t8=0;t8<8;++t8) {
+        int id=blockIdx.x*64+t8*8+warp;
         if (id>=vocab) continue;
-        float sum=0;
+        float h[8];
         #pragma unroll
-        for(int j=0;j<8;++j)
-            sum=fmaf(x[j],__bfloat162float(head[size_t(id)*256+lane+j*32]),sum);
-        for(int d=16;d;d/=2) sum+=__shfl_down_sync(0xffffffff,sum,d);
-        if (!lane) {
-            float v=sum+base[id];
-            // An invalid source poisons the row (NaN): the draw then yields
-            // id -1 and the host rejects the chain, as `markov_parts` does.
-            out[id]=valid ? (isfinite(v)?v:-INFINITY) : NAN;
+        for(int j=0;j<8;++j) h[j]=__bfloat162float(head[size_t(id)*256+lane+j*32]);
+        for (int k=0;k<t.count;++k) {
+            float sum=0;
+            #pragma unroll
+            for(int j=0;j<8;++j) sum=fmaf(x[k][lane+j*32],h[j],sum);
+            for(int d=16;d;d/=2) sum+=__shfl_down_sync(0xffffffff,sum,d);
+            if (!lane) {
+                float v=sum+t.base[k][size_t(pos)*vocab+id];
+                t.q[k][size_t(pos)*vocab+id]=valid[k] ? (isfinite(v)?v:-INFINITY) : NAN;
+            }
         }
     }
 }
-extern "C" int ds4_markov_sample(int device,const void *emb,const void *head,const float *base,
-        float *q_out,float *scratch,float *ids,int seed,int rows,int vocab,
-        float temperature,unsigned long long rng) {
-    if (seed<0 || seed>=vocab || rows<=0 || !(temperature>0.f)) return int(cudaErrorInvalidValue);
+// Gumbel-max over one q row (as `score_block<true>`), except that -inf
+// entries score {-inf, INT_MAX} (never drawn) and only NaN invalidates.
+__global__ void score_draft_rows(MarkovSampleTable t,int pos,Winner *parts,int vocab) {
+    const int k=blockIdx.y;
+    const float *row=t.q[k]+size_t(pos)*vocab;
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    Winner v{-INFINITY,INT_MAX};
+    if (i<vocab) {
+        float s=row[i];
+        if (isnan(s)) v={0.f,-1};
+        else if (s!=-INFINITY) {
+            const unsigned long long seed=t.rng[k];
+            uint4 bits=curand_Philox4x32_10(make_uint4(i,pos,0,0),make_uint2(unsigned(seed),unsigned(seed>>32)));
+            float u=(float(bits.x>>9)+0.5f)*0x1p-23f;
+            float noise=logf(-logf(u));
+            const float temperature=t.temperature[k];
+            float g=temperature>=1.f ? s/temperature-noise : s-temperature*noise;
+            v=isnan(g) ? Winner{0.f,-1} : Winner{g,i};
+        }
+    }
+    block_best(v,&parts[size_t(k)*gridDim.x+blockIdx.x],nullptr);
+}
+__global__ void finish_draft_rows(const Winner *parts,int count,MarkovSampleTable t,int pos,float *ids) {
+    Winner w{-INFINITY,INT_MAX};
+    for (int i=threadIdx.x;i<count;i+=blockDim.x)
+        w=best(w,parts[size_t(blockIdx.x)*count+i]);
+    // An all -inf row (no drawable token) reports -1 like a NaN row.
+    __shared__ Winner r;
+    block_best(w,&r,nullptr);
+    __syncthreads();
+    if (threadIdx.x==0)
+        ids[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=float(r.id==INT_MAX ? -1 : r.id);
+}
+// `count` sessions: session k draws rows[k] tokens. `scratch` holds
+// count x ceil(vocab / 256) winners; `ids` count x 16 floats (slot k at
+// k * 16). Every pointer of the table must be on `device`.
+extern "C" int ds4_markov_sample_batch(int device,const void *emb,const void *head,int count,
+        const float *const *base,float *const *q,const int *seed,const int *rows,
+        const float *temperature,const unsigned long long *rng,float *scratch,float *ids,int vocab) {
+    if (count<=0 || count>MARKOV_SAMPLE_MAX) return int(cudaErrorInvalidValue);
+    int longest=0;
+    for (int k=0;k<count;++k) {
+        if (seed[k]<0 || seed[k]>=vocab || rows[k]<=0 || rows[k]>MARKOV_SAMPLE_STRIDE || !(temperature[k]>0.f))
+            return int(cudaErrorInvalidValue);
+        longest=rows[k]>longest ? rows[k] : longest;
+    }
     auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
     int parts=(vocab+255)/256;
-    for(int i=0;i<rows;++i) {
-        float *row=q_out+size_t(i)*vocab;
-        markov_row_prior<<<(vocab+63)/64, 256, 0, ds_stream()>>>((const __nv_bfloat16*)emb,(const __nv_bfloat16*)head,
-            base+size_t(i)*vocab,vocab,seed,i ? ids+i-1 : nullptr,row);
+    for (int pos=0;pos<longest;++pos) {
+        // The sessions still drafting at this position, compacted.
+        MarkovSampleTable t{};
+        for (int k=0;k<count;++k) {
+            if (rows[k]<=pos) continue;
+            int n=t.count++;
+            t.slot[n]=k; t.seed[n]=seed[k]; t.base[n]=base[k]; t.q[n]=q[k];
+            t.temperature[n]=temperature[k]; t.rng[n]=rng[k];
+        }
+        markov_rows_batch<<<(vocab+63)/64, 256, 0, ds_stream()>>>((const __nv_bfloat16*)emb,(const __nv_bfloat16*)head,
+            vocab,t,pos,ids);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
-        score_parts_row<<<parts, 256, 0, ds_stream()>>>(row,(Winner*)scratch,vocab,unsigned(i),temperature,rng);
+        score_draft_rows<<<dim3(parts,t.count), 256, 0, ds_stream()>>>(t,pos,(Winner*)scratch,vocab);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
-        finish_parts<<<1, 256, 0, ds_stream()>>>((Winner*)scratch,parts,ids+i);
+        finish_draft_rows<<<t.count, 256, 0, ds_stream()>>>((const Winner*)scratch,parts,t,pos,ids);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
     }
     return 0;
+}
+// One session (the batch of one; ids holds `rows` floats).
+extern "C" int ds4_markov_sample(int device,const void *emb,const void *head,const float *base,
+        float *q_out,float *scratch,float *ids,int seed,int rows,int vocab,
+        float temperature,unsigned long long rng) {
+    return ds4_markov_sample_batch(device,emb,head,1,&base,&q_out,&seed,&rows,&temperature,&rng,scratch,ids,vocab);
 }
 
 // Verification: one block per verify row. Row i < rows_q carries the draft

@@ -1,6 +1,6 @@
 //! `WW_SPEC_SAMPLING` (CPU): the rule's distribution and acceptance on the
 //! reference arithmetic, the host scan, greedy identity, seeds, runtime switch.
-use super::reference::{fallback_row, philox, probabilities, sample, verify_row};
+use super::reference::{fallback_row, philox, probabilities, sample, sample_draft, verify_row};
 use super::*;
 use rand::{rngs::StdRng, RngCore, SeedableRng};
 
@@ -47,7 +47,7 @@ fn run(tp: f32, tq: f32, exact: bool) -> Run {
     let mut accepted = 0;
     for i in 0..TRIALS {
         let (draw, verify) = seeds(i);
-        let x = sample(&Q, tq, draw, 0).unwrap();
+        let x = sample_draft(&Q, tq, draw, 0).unwrap();
         let (ok, residual) = if exact {
             verify_row(&P, tp, Some((&Q, tq, x)), verify, 0).unwrap()
         } else {
@@ -278,4 +278,38 @@ fn counts_and_parse() {
     assert_eq!(parse_draft_temp(Some("0.5")), Ok(0.5));
     assert!(parse_draft_temp(Some("0")).is_err());
     assert!(parse_draft_temp(Some("5")).is_err());
+}
+
+/// A nonfinite drafter value (written as -inf by the row kernel) is never
+/// drawn and does not fail the chain; the draws still follow q with that
+/// entry at probability 0, and the exact rule (Q = 0 there) still commits p.
+#[test]
+fn a_nonfinite_drafter_entry_is_never_drawn() {
+    let mut q = Q;
+    q[1] = f32::NEG_INFINITY;
+    let mut counts = vec![0u64; q.len()];
+    let mut committed = vec![0u64; q.len()];
+    for i in 0..TRIALS {
+        let (draw, verify) = seeds(i);
+        let x = sample_draft(&q, 1., draw, 0).expect("a -inf entry must not fail the draw");
+        counts[x as usize] += 1;
+        let (ok, residual) = verify_row(&P, 1., Some((&q, 1., x)), verify, 0).unwrap();
+        committed[if ok { x } else { residual } as usize] += 1;
+    }
+    assert_eq!(counts[1], 0);
+    let qp: Vec<f64> = probabilities(&q, 1.).into_iter().map(f64::from).collect();
+    assert_eq!(qp[1], 0.);
+    let chi_q = chi_square(&counts, &qp);
+    let chi_p = chi_square(&committed, &target(1.));
+    eprintln!("nonfinite entry: draws vs q chi2={chi_q:.2} (df 6), committed vs p chi2={chi_p:.2} (df 7)");
+    assert!(chi_q < 27.86 && chi_p < CRIT_DF7, "df 6 critical 27.86");
+    // Finite rows: the drafter's draw equals the target sampler's.
+    for i in 0..1000 {
+        assert_eq!(sample_draft(&Q, 0.8, seeds(i).0, 2), sample(&Q, 0.8, seeds(i).0, 2));
+    }
+    // NaN (an invalid Markov source) and an all -inf row fail the chain.
+    let mut nan = Q;
+    nan[3] = f32::NAN;
+    assert_eq!(sample_draft(&nan, 1., 1, 0), None);
+    assert_eq!(sample_draft(&[f32::NEG_INFINITY; 4], 1., 1, 0), None);
 }

@@ -62,6 +62,37 @@ flip '{"WW_SPEC_SAMPLING":""}'  && run C2
 
 Second session: the same order (C/X/C is symmetric). With X5: C X X5 C, then C X5 X C.
 
+**2c. Multi-session cost at T = 1 (promotion precondition):** the draws are batched across sessions (one launch
+triple per position for all sampled sessions), but the per-step cost under concurrency is unmeasured. Repeat the
+`run` loop for the planning set with `--clients 2` and `--clients 3` (C/X/C), and once with `WW_STEP_TIMING=1` to read
+draft_ms per step at C1/C2/C3: expected draft_ms + ≈ L × 0.05–0.07 ms per step, nearly flat in the session count.
+
+**2d. Distribution check (reviewer's quality gate, flag off vs on):** one moderate-entropy prompt (e.g. "Write one
+sentence about a lighthouse keeper."), thinking off, ~1,000 requests per arm, `max_tokens` 6, `temperature` 1, a
+distinct `seed` per request (0..999, the same seeds in both arms). Token 1 comes from the prefill (no draft involved);
+tokens 2–4 are produced by verified rounds. Histogram tokens 2, 3 and 4 separately (top 20 tokens + "other") per arm
+and run a chi-square homogeneity test between the arms per position: expect p > 0.01 on all three (the two arms
+sample the same p by different routes). A failure is a defect, not noise.
+
+```bash
+for arm in off on; do
+  flip "{\"WW_SPEC_SAMPLING\": \"$([ $arm = on ] && echo 1)\"}"
+  for s in $(seq 0 999); do
+    curl -s localhost:8001/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+      -d "{\"model\":\"deepseek-flash\",\"temperature\":1,\"seed\":$s,\"max_tokens\":6,\"thinking\":{\"type\":\"disabled\"},
+           \"messages\":[{\"role\":\"user\",\"content\":\"Write one sentence about a lighthouse keeper.\"}]}" \
+      | jq -c '.choices[0].message.content'
+  done > "$OUT/dist-$arm.jsonl"
+done
+```
+
+Tokenise the outputs with the model's tokenizer (`tools/ww_env.py model_file tokenizer.json`) and drop token 1.
+Requests that stop before token 4 count as "end" in that position's histogram.
+
+**2e. GSM8K-200 at T = 1 (sanity band):** the sandboxed quality probe through the OpenAI route with temperature 1 and a
+fixed seed per question (same seeds both arms), flag off vs on: scores within ±5 points. Needs a temperature/seed
+option in `quality_probe_sandboxed.py` (add it in the probe, not in this repo).
+
 ## 3. Metrics and kill criteria
 
 Per arm and task set (from `app_build`'s report and the `/metrics` deltas):
@@ -80,11 +111,13 @@ parse, tasks complete) and, if a T = 1 GSM8K/HumanEval run is wanted, run the sa
 both arms (needs a temperature option in `quality_probe_sandboxed.py`; equal scores within ±2 points expected, since
 the committed tokens are p-distributed in both arms).
 
-**Promote** (`WW_SPEC_SAMPLING=1` into the production profile) only if, in both sessions:
+**Promote** (`WW_SPEC_SAMPLING=1` into the production profile) only if, in both sessions (2d and 2e once):
 
 - 2a identity holds (all hashes) and X is flat at T = 0;
 - planning set at T = 1: tok/s ≥ +10 % against both neighbouring controls (goal +20–25 %);
 - default set at T = 1: not worse than both controls (code-heavy answers are the risk: §2 of the note);
+- C2 and C3 at T = 1 (2c): tok/s not worse than both controls;
+- 2d: chi-square homogeneity p > 0.01 at tokens 2, 3 and 4; 2e: GSM8K within ±5 points;
 - `fallback_resamples` = 0 and the T = 1 sanity checks pass.
 
 **Kill** if the planning set gains < +5 % in both sessions with X and X5, or if the default set regresses beyond the
@@ -95,4 +128,5 @@ out below the greedy rate, the drafter is mis-calibrated at T = 1 and the next s
 ## 4. Estimated time
 
 Boot + prime ~6 min; 2a ≈ 3 arms × ~3.5 min ≈ 11 min; 2b per arm planning ~4 min + default ~3 min ≈ 7 min, 3 arms ≈
-21 min per session; two sessions ≈ 55 min (≈ 75 min with X5).
+21 min per session; two sessions ≈ 55 min (≈ 75 min with X5); 2c ≈ 25 min; 2d ≈ 2 × 1,000 short requests ≈ 10 min;
+2e ≈ 2 × 15 min.

@@ -121,6 +121,21 @@ extern "C" {
         temperature: f32,
         rng: u64,
     ) -> i32;
+    fn ds4_markov_sample_batch(
+        device: i32,
+        emb: *const c_void,
+        head: *const c_void,
+        count: i32,
+        base: *const *const f32,
+        q: *const *mut f32,
+        seed: *const i32,
+        rows: *const i32,
+        temperature: *const f32,
+        rng: *const u64,
+        scratch: *mut f32,
+        ids: *mut f32,
+        vocab: i32,
+    ) -> i32;
     fn ds4_spec_verify(
         device: i32,
         p: *const f32,
@@ -440,6 +455,15 @@ impl Logits {
             _ => None,
         }
     }
+}
+
+/// One session's chain in `Runtime::markov_sample_batch`.
+pub(crate) struct MarkovSample {
+    pub(crate) first_row: usize,
+    pub(crate) seed: u32,
+    pub(crate) rows: usize,
+    pub(crate) temperature: f32,
+    pub(crate) rng: u64,
 }
 
 /// One session's share of a batched split selection.
@@ -3130,55 +3154,75 @@ impl Runtime {
         ensure!(e == 0, "CUDA Markov row failed ({e})");
         self.to_host(&out)
     }
-    /// `WW_SPEC_SAMPLING`: a chain of `rows` draft tokens drawn from the
-    /// drafter's distribution (`ds4_markov_sample`: per position the
-    /// Markov-biased row over the vocabulary, scaled by `temperature`, one
-    /// Gumbel-max draw keyed by `rng` and the position), plus those rows
-    /// (`rows` x vocabulary, the q the verification needs); the drafter's
-    /// logits start at row `first_row` of `logits`. The rows stay
-    /// out of the decode arenas: they live until the round is verified.
-    pub(crate) fn markov_sample(
+    /// `WW_SPEC_SAMPLING`: the chains of several sessions drawn from the
+    /// drafter's distribution (`ds4_markov_sample_batch`): per position one
+    /// launch computes every active session's Markov-biased row over the
+    /// vocabulary (the Markov head read once for all of them), one scores
+    /// and one reduces them; one id read-back for the whole call. Each
+    /// request: (first row of its drafter logits in `logits`, anchor token,
+    /// chain length, temperature, Philox key). Returns per request the drawn
+    /// tokens and its q rows (`rows` x vocabulary, pooled outside the decode
+    /// arenas: they live until the round is verified).
+    pub(crate) fn markov_sample_batch(
         &mut self,
         logits: &Dev,
-        first_row: usize,
-        seed: u32,
-        rows: usize,
-        temperature: f32,
-        rng: u64,
-    ) -> Result<(Vec<u32>, Dev)> {
+        requests: &[MarkovSample],
+    ) -> Result<Vec<(Vec<u32>, Dev)>> {
         const VOCAB: usize = 129280;
-        ensure!(
-            seed < VOCAB as u32
-                && (1..=16).contains(&rows)
-                && logits.len() >= (first_row + rows) * VOCAB
-                && logits.device() == self.device
-                && temperature > 0.
-                && temperature.is_finite(),
-            "invalid Markov sampling input"
-        );
+        const MAX: usize = 16;
+        ensure!(logits.device() == self.device, "Markov sampling logits on another device");
+        for r in requests {
+            ensure!(
+                r.seed < VOCAB as u32
+                    && (1..=16).contains(&r.rows)
+                    && logits.len() >= (r.first_row + r.rows) * VOCAB
+                    && r.temperature > 0.
+                    && r.temperature.is_finite(),
+                "invalid Markov sampling input"
+            );
+        }
         let emb = self.raw_bf16("mtp.2.markov_head.embed.weight", VOCAB, 256)?;
         let head = self.raw_bf16("mtp.2.markov_head.head.weight", VOCAB, 256)?;
-        let mut q = self.pooled_buffer(rows * VOCAB)?;
-        let mut tmp = self.pooled_buffer(VOCAB.div_ceil(256) * 2)?;
-        let mut ids = self.pooled_buffer(rows)?;
-        let e = unsafe {
-            ds4_markov_sample(
-                self.device,
-                emb,
-                head,
-                logits.as_ptr().add(first_row * VOCAB),
-                q.as_mut_ptr(),
-                tmp.as_mut_ptr(),
-                ids.as_mut_ptr(),
-                seed as i32,
-                rows as i32,
-                VOCAB as i32,
-                temperature,
-                rng,
-            )
-        };
-        ensure!(e == 0, "CUDA Markov sampling failed ({e})");
-        Ok((self.token_ids(&ids)?, q))
+        let mut out = Vec::with_capacity(requests.len());
+        for chunk in requests.chunks(MAX) {
+            let mut qs = Vec::with_capacity(chunk.len());
+            for r in chunk {
+                qs.push(self.pooled_buffer(r.rows * VOCAB)?);
+            }
+            let mut tmp = self.pooled_buffer(chunk.len() * VOCAB.div_ceil(256) * 2)?;
+            let mut ids = self.pooled_buffer(chunk.len() * 16)?;
+            let base: Vec<*const f32> =
+                chunk.iter().map(|r| unsafe { logits.as_ptr().add(r.first_row * VOCAB) }).collect();
+            let q: Vec<*mut f32> = qs.iter_mut().map(|d| d.as_mut_ptr()).collect();
+            let seed: Vec<i32> = chunk.iter().map(|r| r.seed as i32).collect();
+            let rows: Vec<i32> = chunk.iter().map(|r| r.rows as i32).collect();
+            let temperature: Vec<f32> = chunk.iter().map(|r| r.temperature).collect();
+            let rng: Vec<u64> = chunk.iter().map(|r| r.rng).collect();
+            let e = unsafe {
+                ds4_markov_sample_batch(
+                    self.device,
+                    emb,
+                    head,
+                    chunk.len() as i32,
+                    base.as_ptr(),
+                    q.as_ptr(),
+                    seed.as_ptr(),
+                    rows.as_ptr(),
+                    temperature.as_ptr(),
+                    rng.as_ptr(),
+                    tmp.as_mut_ptr(),
+                    ids.as_mut_ptr(),
+                    VOCAB as i32,
+                )
+            };
+            ensure!(e == 0, "CUDA Markov sampling failed ({e})");
+            let host = self.to_host(&ids)?;
+            for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
+                let tokens = crate::draft::confidence::ids_from_host(&host[k * 16..k * 16 + r.rows])?;
+                out.push((tokens, q));
+            }
+        }
+        Ok(out)
     }
 
     /// `WW_SPEC_SAMPLING` verification of one round (`ds4_spec_verify`):
@@ -6583,12 +6627,15 @@ mod tests {
             .sum();
         eprintln!("device committed tokens vs p: chi2={chi:.2} (df 7, critical 29.88 at 1e-4)");
         assert!(chi < 29.88);
-        // 3. The drafter's sampled chain: rows and draws.
-        let (cols, rows, anchor) = (517usize, 4usize, 9u32);
+        // 3. The drafter's sampled chains: rows and draws, a nonfinite entry,
+        //    and the batch of three equal to three single-session calls.
+        let (cols, rows) = (517usize, 4usize);
         let bf = |x: f32| half::bf16::from_f32(x);
         let emb: Vec<half::bf16> = (0..cols * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
         let head: Vec<half::bf16> = (0..cols * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
-        let base: Vec<f32> = (0..rows * cols).map(|_| uniform() * 4. - 2.).collect();
+        let mut base: Vec<f32> = (0..3 * rows * cols).map(|_| uniform() * 4. - 2.).collect();
+        base[7] = f32::NEG_INFINITY; // session 0, position 0, id 7: never drawn
+        base[cols + 11] = f32::INFINITY; // position 1, id 11: written as -inf
         let table = |data: &[half::bf16]| -> Result<*mut c_void> {
             let mut p = ptr::null_mut();
             checked(unsafe { ds_upload(dev, &mut p, data.as_ptr().cast(), ptr::null(), cols as i32, 256, 1) })?;
@@ -6596,34 +6643,61 @@ mod tests {
         };
         let (e, h) = (table(&emb)?, table(&head)?);
         let bd = upload(&base)?;
-        let qrows = upload(&vec![0.; rows * cols])?;
-        let scratch = upload(&vec![0.; cols.div_ceil(256) * 2])?;
-        let ids = upload(&vec![0.; rows])?;
-        let (tq, rng) = (0.8f32, 0x1234_5678_9abc_def0u64);
+        let anchors = [9i32, 300, 42];
+        let lens = [4i32, 2, 3];
+        let temps = [0.8f32, 1.0, 1.4];
+        let rngs = [0x1234_5678_9abc_def0u64, 7, 0xfeed];
+        let mut singles = Vec::new();
+        for k in 0..3 {
+            let qrows = upload(&vec![0.; rows * cols])?;
+            let scratch = upload(&vec![0.; cols.div_ceil(256) * 2])?;
+            let ids = upload(&vec![0.; rows])?;
+            let rc = unsafe {
+                ds4_markov_sample(dev, e, h, bd.1.add(k * rows * cols), qrows.1, scratch.1, ids.1, anchors[k], lens[k],
+                    cols as i32, temps[k], rngs[k])
+            };
+            assert_eq!(rc, 0);
+            let n = lens[k] as usize;
+            let (got_q, got_ids) = (read(&qrows, n * cols)?, read(&ids, n)?);
+            let mut source = anchors[k] as usize;
+            for i in 0..n {
+                for v in 0..cols {
+                    let bias: f32 = (0..256).map(|j| emb[source * 256 + j].to_f32() * head[v * 256 + j].to_f32()).sum();
+                    let raw = base[k * rows * cols + i * cols + v] + bias;
+                    let want = if raw.is_finite() { raw } else { f32::NEG_INFINITY };
+                    let got = got_q[i * cols + v];
+                    assert!(got == want || (got - want).abs() < 1e-3, "session {k} q row {i} id {v}: {got} vs {want}");
+                }
+                let row = &got_q[i * cols..(i + 1) * cols];
+                assert_eq!(reference::sample_draft(row, temps[k], rngs[k], i as u32), Some(got_ids[i] as u32),
+                    "session {k} draw {i}");
+                if k == 0 && i == 0 {
+                    assert_ne!(got_ids[0] as usize, 7);
+                }
+                source = got_ids[i] as usize;
+            }
+            singles.push((got_q, got_ids));
+        }
+        let qs: Vec<Buf> = (0..3).map(|_| upload(&vec![0.; rows * cols])).collect::<Result<_>>()?;
+        let scratch = upload(&vec![0.; 3 * cols.div_ceil(256) * 2])?;
+        let ids = upload(&vec![0.; 3 * 16])?;
+        let bases: Vec<*const f32> = (0..3).map(|k| unsafe { bd.1.add(k * rows * cols).cast_const() }).collect();
+        let qptr: Vec<*mut f32> = qs.iter().map(|b| b.1).collect();
         let rc = unsafe {
-            ds4_markov_sample(dev, e, h, bd.1, qrows.1, scratch.1, ids.1, anchor as i32, rows as i32, cols as i32, tq, rng)
+            ds4_markov_sample_batch(dev, e, h, 3, bases.as_ptr(), qptr.as_ptr(), anchors.as_ptr(), lens.as_ptr(),
+                temps.as_ptr(), rngs.as_ptr(), scratch.1, ids.1, cols as i32)
         };
         assert_eq!(rc, 0);
-        let (got_q, got_ids) = (read(&qrows, rows * cols)?, read(&ids, rows)?);
-        let mut source = anchor as usize;
-        let mut draw_mismatch = 0;
-        for i in 0..rows {
-            for v in 0..cols {
-                let bias: f32 = (0..256).map(|j| emb[source * 256 + j].to_f32() * head[v * 256 + j].to_f32()).sum();
-                let want = base[i * cols + v] + bias;
-                assert!((got_q[i * cols + v] - want).abs() < 1e-3, "q row {i} id {v}: {} vs {want}", got_q[i * cols + v]);
-            }
-            let row = &got_q[i * cols..(i + 1) * cols];
-            if reference::sample(row, tq, rng, i as u32) != Some(got_ids[i] as u32) {
-                draw_mismatch += 1;
-            }
-            source = got_ids[i] as usize;
+        let all_ids = read(&ids, 3 * 16)?;
+        for k in 0..3 {
+            let n = lens[k] as usize;
+            assert_eq!(read(&qs[k], n * cols)?, singles[k].0, "batched q rows of session {k}");
+            assert_eq!(all_ids[k * 16..k * 16 + n], singles[k].1[..], "batched draws of session {k}");
         }
         unsafe {
             ds_free(dev, e);
             ds_free(dev, h);
         }
-        assert!(draw_mismatch == 0, "{draw_mismatch} chain draws differ from the reference");
         Ok(())
     }
     #[test]

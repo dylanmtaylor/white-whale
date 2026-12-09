@@ -160,20 +160,37 @@ fn sample_chains(
     logits: &Dev,
     proposals: &mut [Vec<u32>],
 ) -> Result<()> {
+    // One batched draw for every sampled session of the step (one launch
+    // triple per position, one read-back), not one per session.
     let mut offset = 0;
-    for (r, proposal) in requests.iter_mut().zip(proposals.iter_mut()) {
-        let first = offset;
+    let mut members = Vec::new();
+    let mut batch = Vec::new();
+    for (index, (r, proposal)) in requests.iter().zip(proposals.iter()).enumerate() {
+        let first_row = offset;
         offset += r.width;
         let Some(request) = r.sampling else { continue };
         if proposal.is_empty() {
             continue;
         }
         ensure!(proposal.len() <= r.width, "DSpark proposal longer than its width");
-        let (tokens, q) = rt.markov_sample(logits, first, r.seed, proposal.len(), request.temperature, request.rng)?;
-        *proposal = tokens.clone();
-        r.state.spec_sampling = Some(crate::model::spec_sampling::Draft {
+        members.push(index);
+        batch.push(crate::runtime::MarkovSample {
+            first_row,
+            seed: r.seed,
+            rows: proposal.len(),
+            temperature: request.temperature,
+            rng: request.rng,
+        });
+    }
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let drawn = rt.markov_sample_batch(logits, &batch)?;
+    for ((index, (tokens, q)), b) in members.into_iter().zip(drawn).zip(&batch) {
+        proposals[index] = tokens.clone();
+        requests[index].state.spec_sampling = Some(crate::model::spec_sampling::Draft {
             q,
-            q_temperature: request.temperature,
+            q_temperature: b.temperature,
             tokens,
         });
     }

@@ -286,6 +286,30 @@ pub(crate) mod reference {
         }
         best.map(|(_, id)| id)
     }
+    /// The drafter's draw (`score_draft_rows`): as `sample`, except that a
+    /// -inf entry (a nonfinite Markov-biased value) is never drawn; only NaN
+    /// fails (`None`), as does a row with no finite entry.
+    pub(crate) fn sample_draft(row: &[f32], t: f32, seed: u64, key_row: u32) -> Option<u32> {
+        let mut best = None;
+        for (id, &s) in row.iter().enumerate() {
+            if s.is_nan() {
+                return None;
+            }
+            if s == f32::NEG_INFINITY {
+                continue;
+            }
+            let u = uniform([id as u32, key_row, 0, 0], seed);
+            let noise = (-u.ln()).ln();
+            let g = if t >= 1. { s / t - noise } else { s - t * noise };
+            if g.is_nan() {
+                return None;
+            }
+            if better(g, id as u32, best) {
+                best = Some((g, id as u32));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
     fn softmax(row: &[f32], t: f32) -> Vec<f32> {
         let m = row.iter().filter(|s| s.is_finite()).map(|s| s / t).fold(f32::NEG_INFINITY, f32::max);
         let e: Vec<f32> = row.iter().map(|s| if s.is_finite() { (s / t - m).exp() } else { 0. }).collect();
