@@ -15,18 +15,23 @@ lever needs from a round the policy empties (solo, keep 0):
     with WW_SPEC_PROBE=1 on this branch): the first forced draft is accepted iff probe_rank == 0 (exact); a second one
     (N = 2) is estimated with the fixture's measured first-position rate p (independence, as the tree note §3).
   - unknown: neither: counted as rejected (lower bound) and reported.
+  The N = 2 estimate assumes the second draft is accepted independently at p. Chain acceptances correlate (a right
+  first token makes the next one likelier), so this is most likely an under-estimate.
 Lever B needs only kept/accepted per round in session order (all trace formats with session/round fields).
 
 Holding the traced round sequence fixed is exact for rounds whose committed length does not change. A forced chain
 that accepts commits more (the next traced round then starts later than it would) and a skipped round that would
-have accepted commits fewer: both are reported (`gained`, `lost`) and treated as in confidence_replay.py (each traced
+have accepted commits fewer: both are reported (`forced_accepted`, `lost`) and treated as in confidence_replay.py (each traced
 round is a sample of a lever round).
 
-Cost: step_ms = S_ref + row_ms * (rows/step - ref rows/step) - draft_ms * skipped steps/step, with S_ref, row_ms
-from confidence_replay's defaults or --cost NAME=STEP_MS:ROW_MS, draft_ms the learned drafter's cost per solo step
-(acceptance study §1.4: ~1.9 ms kernels + 0.6 ms host at C1; default 2.5). Reference = the same policy, levers off.
+Cost: step_ms = S_ref + row_ms * (rows/step - ref rows/step) - draft_ms * skipped steps/step. S_ref is required:
+--step-ms (every fixture; pass the MEASURED step of the app C1 regime, ~15 ms at ~50k context, e.g. from the
+baseline session's step timing) or --cost NAME=STEP_MS:ROW_MS per fixture (wins). row_ms defaults to --row-ms (1.0).
+draft_ms = the learned drafter's cost per solo step (acceptance study §1.4: ~1.9 ms kernels + 0.6 ms host at C1;
+default 2.5). Reference = the same policy, levers off. confidence_replay's 23 ms default is the 404k C1 step and is
+deliberately not used.
 
-  gate_lever_replay.py LOG [--phases META] [--policy P] [--min-chain 0,1,2] [--skip 0,1] [--json]
+  gate_lever_replay.py LOG --step-ms MS [--phases META] [--policy P] [--config N:S ...] [--json]
   gate_lever_replay.py --self-test
 """
 from __future__ import annotations
@@ -38,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import confidence_replay as cr  # noqa: E402
+import confidence_replay as cr  # noqa: E402  # type: ignore[import-not-found]
 
 DRAFT_MS = 2.5
 
@@ -83,7 +88,7 @@ class Result:
     fixture: str
     config: str
     steps: int = 0
-    tokens: int = 0
+    tokens: float = 0.0
     rows: int = 0
     skipped: int = 0
     probes: int = 0
@@ -193,12 +198,14 @@ CONFIGS = [(1, False), (2, False), (0, True), (1, True)]
 
 
 def evaluate(fixtures: dict, policy: cr.Policy, configs, costs: dict, draft_ms: float, after: int,
-             probe_every: int) -> dict:
+             probe_every: int, default: cr.Cost | None = None) -> dict:
     out = {}
     for name, rs in fixtures.items():
         ref = replay(rs, policy, name)
-        mean_sessions = sum(r.sessions or 1 for r in rs) / len(rs) if rs else 1.0
-        cost = cr.cost_for(name, costs, mean_sessions, None, None)
+        cost = costs.get(name, default)
+        if cost is None:
+            raise SystemExit(f"no step cost for fixture {name!r}: pass --step-ms (the measured app C1 step) "
+                             f"or --cost {name}=STEP_MS:ROW_MS")
         row = {"reference": ref.as_dict(), "p_first": first_rate(rs, policy), "cost": cost.__dict__}
         for n, sk in configs:
             rep = replay(rs, policy, name, n, sk, after, probe_every)
@@ -236,7 +243,7 @@ def self_test() -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "gate lever replay").split("\n")[0])
     ap.add_argument("log", nargs="?", type=Path)
     ap.add_argument("--phases", type=Path, help="arm .meta with phase markers (as confidence_replay.py)")
     ap.add_argument("--keep-other", action="store_true")
@@ -246,6 +253,8 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-after", type=int, default=4)
     ap.add_argument("--probe-every", type=int, default=8)
     ap.add_argument("--draft-ms", type=float, default=DRAFT_MS)
+    ap.add_argument("--step-ms", type=float, help="measured step ms (S_ref) for every fixture; required unless --cost")
+    ap.add_argument("--row-ms", type=float, default=1.0, help="ms per extra verify row (default 1.0, C1)")
     ap.add_argument("--cost", action="append", default=[], metavar="NAME=STEP_MS:ROW_MS")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -271,7 +280,8 @@ def main(argv=None) -> int:
     configs = [(int(c.split(":")[0]), c.split(":")[1] == "1") for c in a.config] or CONFIGS
     report = {"policy": a.policy, "draft_ms": a.draft_ms, "skip_after": a.skip_after, "probe_every": a.probe_every,
               "fixtures": evaluate(cr.by_fixture(rounds), cr.Policy.parse(a.policy), configs, costs, a.draft_ms,
-                                   a.skip_after, a.probe_every)}
+                                   a.skip_after, a.probe_every,
+                                   cr.Cost(a.step_ms, a.row_ms) if a.step_ms is not None else None)}
     if a.json:
         print(json.dumps(report, indent=1, default=str))
     else:

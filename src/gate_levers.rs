@@ -217,7 +217,9 @@ pub(crate) enum Outcome {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SkipState {
-    /// Consecutive solo learned rounds that accepted nothing.
+    /// Consecutive solo learned rounds that accepted nothing (gate-emptied
+    /// or all drafts rejected). Lookup misses, target-only and multi-session
+    /// rounds neither count nor reset it; an accepted round resets it.
     empty_run: u32,
     skipping: bool,
     /// Skip-eligible steps since the last probe.

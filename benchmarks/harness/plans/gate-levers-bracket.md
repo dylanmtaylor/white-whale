@@ -39,43 +39,82 @@ recoveries}` (present while a lever is on or has counted); the per-request `spec
 `WW_SPEC_PROBE=1`, `probe_rank=R` on gated rounds. The warm bracket keeps the `gate_min_chain.*` / `draft_skip.*`
 deltas in each phase's `counters`.
 
-## 2. CPU replay first
+## 2. CPU replay first (before any GPU time)
 
-`benchmarks/harness/analysis/gate_lever_replay.py LOG --phases META` replays both levers on a trace boot:
-
-- Lever A is **exact** on a threshold-0 trace (`confidence_trace_boot.sh`: every learned round verifies its full
-  width, so the accepted length of the first N drafts is known) and on rounds with `probe_rank` for N = 1 (a trace
-  with `WW_CONFIDENCE_TRACE=1 WW_SPEC_PROBE=1` on this branch, production gate). N = 2 on probed rounds estimates the
-  second draft with the measured first-position rate p. Rounds with neither are counted `unknown` (rejected, lower
-  bound).
-- Lever B needs only kept/accepted per round in session order (any attributed trace). Skipped rounds that would have
-  accepted are reported as `lost`.
-- Cost: `S_ref + row_ms * Δrows/step - draft_ms * skipped steps/step` (`--draft-ms`, default 2.5).
-
-Kill before any GPU time if the replay predicts < +3 % on the app phase for both levers.
-
-## 3. GPU bracket (warm, one boot)
+Input: the cold trace boot of the app baseline session B (`benchmarks/harness/plans/app-baseline-session.md`, step
+6, on branch `perf/app-fixture-long`): production image with `WW_CONFIDENCE_POLICY=none/none`
+`WW_CONFIDENCE_THRESHOLD=0` `WW_CONFIDENCE_TRACE=1` `WW_SPEC_PROBE=1`, one pass of the long app fixture, server log
+saved as `trace.server.log`. Every learned round there drafts and verifies its full width, so lever A is exact on it.
+The replay runs **before** the bracket; the bracket runs only the arms that survive it.
 
 ```bash
-PHASES=c1,25k,app WW_IMAGE=<perf/gate-levers image> STOP_PRODUCTION=1 \
+python3 benchmarks/harness/analysis/gate_lever_replay.py $O/trace.server.log \
+  --step-ms <measured app C1 step, ~15 ms at ~50k> --config 1:0 --config 2:0 --config 0:1 --config 1:1
+```
+
+- Lever A: exact on that trace (the accepted length of the first N drafts is known). On a trace taken with the
+  production gate, rounds with `probe_rank` (`WW_CONFIDENCE_TRACE=1 WW_SPEC_PROBE=1` on this branch) are exact for
+  N = 1; N = 2 there assumes the second draft is accepted independently at the measured p, most likely an
+  under-estimate (chain acceptances correlate). Rounds with neither are counted `unknown` (rejected, lower bound).
+- Lever B needs only kept/accepted per round in session order. Skipped rounds that would have accepted are reported
+  as `lost`.
+- Cost: `S_ref + row_ms * Δrows/step - draft_ms * skipped steps/step`. `--step-ms` is required: pass the measured
+  app C1 step (session B step 2 step timing), not the 404k value (23 ms).
+
+**Replay kill rule: drop any single arm (M = 1:0, S = 0:1, B = 1:1) whose predicted app gain is < +3 %.** If all three
+are dropped, the bracket does not run.
+
+## 3. GPU bracket (warm, one boot): the surviving arms
+
+```bash
+PHASES=c1,25k,needle,app WW_IMAGE=<perf/gate-levers image> STOP_PRODUCTION=1 \
   env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh \
   C M:WW_GATE_MIN_CHAIN=1 S:WW_DRAFT_SKIP=1 B:WW_GATE_MIN_CHAIN=1,WW_DRAFT_SKIP=1 C
 ```
 
-- Verdict phase: `app` (the long app-building fixture, C1, thinking-heavy). Guards: `c1` (404k code, C1) and `25k`
-  (C6 edits; multi-session steps are untouched by both levers, so 25k must be flat by construction).
+(Leave out the arms §2 dropped.) The four flags are also in `gen_override.py` `EXTRA`, so a cold boot can set them
+through the harness.
+
+- Verdict phase: `app` (the long app-building fixture, C1, thinking-heavy). Guards: `c1` (404k code, C1), `25k`
+  (C6 edits; multi-session steps are untouched by both levers, so 25k must be flat by construction) and `needle`
+  (long-context retrieval hashes).
 - Two samples (run the bracket twice, or two rounds per phase), A/B/A with the controls at both ends; quote the
   controls' spread as the noise band (±8 % per measurement at most).
 - Optional fourth arm if M wins: `M2:WW_GATE_MIN_CHAIN=2`.
 - Per arm, read `gate_min_chain.accepted / gate_min_chain.steps` (measured p) and `draft_skip.steps_skipped /
-  batch_steps` from the phase counters, and compare with the replay.
+  batch_steps` from the phase counters, and compare with the replay. Compare arms on tokens per step and tok/s from
+  `/metrics` (see §5 c), never on the `speculative` line's accept rate.
+
+**GPU identity gate (every arm, M explicitly):** `rows[*].sha256` equal on prime, C6 (if run), C1 404k, 25k, needle,
+and app against the prime-app pass. Why M needs it even though greedy verification commits the target's argmax:
+lever A moves most thinking positions from the 1-row decode path to the multi-row verify path
+(`rt.verification = items.len() > 1 || items[0].rows > 1` in `decode_group` selects the prefill/dense-tile modes), so
+the target's logits for those positions come from different kernels. Today's gate already varies 1–10 verify rows
+per step with identical hashes, M stays at <= 3 rows (below `WW_FAST_ATTN_V3_MIN_ROWS=16`), and cuBLAS paths start
+only above 128 rows, so no new kernel family is involved; the gate confirms it.
 
 ## 4. Kill criteria
 
-- Replay < +3 % on app for a lever: do not run it on the GPU.
-- `c1` or `25k` worse than both neighbouring controls by more than the control spread: no-go.
-- **Any hash change** (app against the prime-app pass, c1 rows against A1, 25k signatures): a defect, stop the session.
+- Replay (§2) < +3 % on app for an arm (M, S or B): that arm does not run on the GPU.
+- `c1`, `25k` or `needle` worse than both neighbouring controls by more than the control spread: no-go for that arm.
+- **Any hash change** (the identity gate above): a defect, stop the session.
 - App gain within the control spread on both samples: no-go (keep default off).
 
 A win becomes the production default immediately (compose + profile + `production.env`), per the
 leave-on-best-config rule.
+
+## 5. Behaviour notes
+
+- (a) `empty_run` counts consecutive **solo learned rounds with 0 accepted**, whether the gate emptied them or every
+  verified draft was rejected (with lever A on, a rejected forced draft counts). It is **not** reset by lookup misses,
+  target-only rounds or multi-session rounds (those neither count nor reset); any learned or lookup round that accepts
+  a draft resets it (and ends a skip).
+- (b) During a skip the adaptive prompt lookup still sees the drafter as ready (`ready = true`), so short matches
+  (< 16 tokens) stay suppressed exactly as without the lever: lookup proposals are identical on and off. Letting the
+  lookup take those short matches while the drafter is skipped is possible gain left on the table; follow-up flag
+  proposal (not implemented): `WW_DRAFT_SKIP_LOOKUP_SHORT=1`, passing `ready = false` to the lookup on skipped steps.
+- (c) Under skip, skipped steps become `target` rounds, so the per-request `speculative source=learned` line's
+  accepted/proposed per round rises (the empty rounds leave the learned count). Cross-arm comparisons must use
+  tokens/step and tok/s from `/metrics` (`batch_steps`, phase tokens), not that line.
+- (d) Lever B changes only the timing of drafter expert reads, i.e. the LFU expert-cache residency pattern (fewer
+  drafter MoE passes); with CPU experts off in production there is no CPU-pool effect. Outputs are unaffected.

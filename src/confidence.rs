@@ -131,11 +131,7 @@ impl Gate {
                     None
                 },
                 adaptive_budget,
-                min_chain: if concurrent_sessions <= 1 && draft_batch_size == 1 {
-                    crate::model::gate_levers::min_chain()
-                } else {
-                    0
-                },
+                min_chain: step_min_chain(concurrent_sessions, draft_batch_size, crate::model::gate_levers::min_chain),
             }),
         )
     }
@@ -217,7 +213,9 @@ impl Gate {
     /// unless the tree lever owns it. Every other round keeps `keep`.
     fn lever_keep(&self, keep: usize, width: usize) -> usize {
         use crate::model::gate_levers::{gated_action, mark_forced, tree_fires, GatedAction};
-        if self.min_chain == 0 || self.adaptive_budget {
+        // `min_chain` is nonzero only on single-request steps (`step_min_chain`),
+        // where neither budget allocator is active (both need a batch > 1).
+        if self.min_chain == 0 {
             return keep;
         }
         match gated_action(keep, width, true, tree_fires(), self.min_chain) {
@@ -461,6 +459,18 @@ fn threshold_for_batch(threshold: f32, delta: f32, concurrent_sessions: usize) -
     }
 }
 
+/// `WW_GATE_MIN_CHAIN` for a step: only a solo step with one draft request
+/// (`n` is read only then). The batch allocators (`WW_ADAPTIVE_DRAFT_BUDGET`,
+/// `WW_BATCH_DRAFT_BUDGET_PER_REQUEST`) need `draft_batch_size > 1`, so a
+/// forced chain never meets them.
+fn step_min_chain(concurrent_sessions: usize, draft_batch_size: usize, n: impl FnOnce() -> usize) -> usize {
+    if concurrent_sessions <= 1 && draft_batch_size == 1 {
+        n()
+    } else {
+        0
+    }
+}
+
 fn batch_budget_active(per_request: Option<usize>, draft_batch_size: usize) -> bool {
     per_request.is_some() && draft_batch_size > 1
 }
@@ -602,6 +612,22 @@ mod tests {
             assert_eq!(take_forced(), 1);
         }
         Ok(())
+    }
+
+    /// The min chain and the batch allocators are disjoint: the chain only on
+    /// single-request solo steps, the allocators only on batches > 1.
+    #[test]
+    fn min_chain_never_meets_a_batch_allocator() {
+        for sessions in 0..8 {
+            for batch in 1..8 {
+                let n = step_min_chain(sessions, batch, || 2);
+                assert_eq!(n, if sessions <= 1 && batch == 1 { 2 } else { 0 }, "{sessions} {batch}");
+                if n > 0 {
+                    assert!(!batch_budget_active(Some(4), batch));
+                    assert_eq!(batch, 1, "the adaptive budget needs draft_batch_size > 1");
+                }
+            }
+        }
     }
 
     #[test]

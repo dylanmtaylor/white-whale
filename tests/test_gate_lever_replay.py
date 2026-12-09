@@ -9,8 +9,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks" / "harness" / "analysis"))
-import confidence_replay as cr  # noqa: E402
-import gate_lever_replay as gl  # noqa: E402
+import confidence_replay as cr  # noqa: E402  # type: ignore[import-not-found]
+import gate_lever_replay as gl  # noqa: E402  # type: ignore[import-not-found]
 
 POLICY = cr.Policy.parse("fixed:0.4/fixed:0.5")
 
@@ -146,12 +146,15 @@ class Parser(unittest.TestCase):
             log.write_text("\n".join(MIN_CHAIN + skip_trace()) + "\n")
             buf = io.StringIO()
             with redirect_stdout(buf):
-                self.assertEqual(gl.main([str(log)]), 0)
+                self.assertEqual(gl.main([str(log), "--step-ms", "15"]), 0)
             self.assertIn("min_chain=1 skip=0", buf.getvalue())
             buf = io.StringIO()
             with redirect_stdout(buf):
-                self.assertEqual(gl.main([str(log), "--json", "--config", "1:1"]), 0)
+                self.assertEqual(gl.main([str(log), "--json", "--config", "1:1", "--cost", "all=15:0.8"]), 0)
             self.assertIn('"min_chain=1 skip=1"', buf.getvalue())
+            self.assertIn('"step_ms": 15.0', buf.getvalue())
+            with self.assertRaises(SystemExit):
+                gl.main([str(log)])  # no step cost
 
 
 if __name__ == "__main__":
