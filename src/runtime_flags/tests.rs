@@ -499,6 +499,13 @@ fn step_timing_block_accumulates_multi_session_steps() {
 #[test]
 fn admin_flags_parse() {
     assert_eq!(parse_admin_flags(None), Ok(true));
+    // An open server (no API key) serves the admin routes only when asked explicitly.
+    assert_eq!(admin_decision(None, true), Ok(false));
+    assert_eq!(admin_decision(Some("1"), true), Ok(true));
+    assert_eq!(admin_decision(Some("0"), true), Ok(false));
+    assert_eq!(admin_decision(None, false), Ok(true));
+    assert_eq!(admin_decision(Some("0"), false), Ok(false));
+    assert!(admin_decision(Some("yes"), true).is_err());
     assert_eq!(parse_admin_flags(Some("1")), Ok(true));
     assert_eq!(parse_admin_flags(Some("0")), Ok(false));
     for bad in ["", "2", "true", "off", " 0", "0 ", "01"] {

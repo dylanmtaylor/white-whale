@@ -1,0 +1,479 @@
+# White Whale HTTP API
+
+The single reference for the engine's HTTP endpoints. Everything below comes from `src/api.rs`, `src/chat.rs` and `src/api/scheduler.rs`, or from captures of the scripted test engine (`tests/fixtures/api/`, checked against fresh captures by `cargo test`). Every variable and flag is in [CONFIGURATION.md](CONFIGURATION.md); serving behaviour (prefix cache, KV offload) in [docs/serving.md](docs/serving.md).
+
+## Overview
+
+One server speaks three wires on one port (default `8001`). Harnesses can use it directly, without LiteLLM.
+
+| Wire | Paths | Typical clients |
+|---|---|---|
+| Anthropic Messages | `/v1/messages`, `/anthropic/v1/messages` (+ `/count_tokens`) | Claude Code, Anthropic SDK, LiteLLM's `anthropic/` route |
+| OpenAI Chat Completions | `/v1/chat/completions`, `/chat/completions` | opencode, Pi, omp, OpenAI SDK, DeepSeek SDK, LiteLLM's `openai/` and `deepseek/` routes |
+| OpenAI Responses | `/v1/responses`, `/responses` | Codex (`wire_api = "responses"`), OpenAI SDK |
+
+Base URL per client (server on `127.0.0.1:8001`):
+
+| Client | Base URL setting | Requests go to |
+|---|---|---|
+| Anthropic SDK, Claude Code | `http://127.0.0.1:8001` | `/v1/messages` |
+| Anthropic SDK, DeepSeek style | `http://127.0.0.1:8001/anthropic` | `/anthropic/v1/messages` |
+| OpenAI SDK, Codex, opencode, Pi, omp | `http://127.0.0.1:8001/v1` | `/v1/chat/completions`, `/v1/responses` |
+| DeepSeek SDK / OpenAI SDK, DeepSeek style | `http://127.0.0.1:8001` | `/chat/completions`, `/models` |
+
+### Served model id and aliases
+
+- `WW_MODEL_ID` sets the served id; default `DeepSeek V4.1 Flash`. The legacy `--served-model-name` flag sets the same value; when both are set and differ, the flag wins and the boot log warns.
+- `WW_MODEL_ALIASES` adds accepted ids, comma-separated. Unset means `deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner`; empty means no aliases.
+- `WW_MODEL_ALIASES=*` accepts any model id. `*` is never listed by `/v1/models`.
+- Every response echoes the id the request sent (`model` field), not the canonical id.
+- An id that is neither served nor an alias gets HTTP 404 (see [Errors](#errors)); a missing `model` gets HTTP 400.
+- Two aliases change the thinking default:
+
+| Requested id | Thinking |
+|---|---|
+| `deepseek-chat` | Off, unless the request enables it: `thinking.type` `enabled`/`adaptive`, or `chat_template_kwargs.thinking` / `enable_thinking` `true` |
+| `deepseek-reasoner` | Always on (a `disabled` request is ignored) |
+| Any other id | On, unless the request disables it (see [Thinking and effort](#thinking-and-effort)) |
+
+The boot log line reads `serving "<id>" (aliases: ...) on <addr> (engine: White Whale; api key: required|none (open server))`.
+
+## Auth
+
+Two modes, chosen at boot:
+
+| Mode | When | Behaviour |
+|---|---|---|
+| Open | `WW_API_KEY`, `DSV41_API_KEY` and `LITELLM_MASTER_KEY` all unset or empty | Every route answers without credentials; `Authorization` / `x-api-key` headers are ignored |
+| Key required | The first non-empty of `WW_API_KEY`, `DSV41_API_KEY`, `LITELLM_MASTER_KEY` | Every route except `/health` needs `Authorization: Bearer <key>` or `x-api-key: <key>`; otherwise HTTP 401 |
+
+- The 401 body uses the path's wire shape with `type: "authentication_error"`.
+- An open server answers anyone who can reach the port: `serve` binds `0.0.0.0` by default (host networking in the compose files), and the boot log warns `OPEN SERVER on 0.0.0.0:...`. Set a key, or bind `--host 127.0.0.1`.
+- `/metrics` (read-only counters) stays reachable without a key on an open server.
+
+### Admin routes
+
+`/admin/flags` changes engine flags at runtime, so it follows the auth mode:
+
+| `WW_ADMIN_FLAGS` | Key required | Open server |
+|---|---|---|
+| unset | enabled | **disabled** (404) |
+| `1` | enabled | enabled (explicit opt-in) |
+| `0` | disabled (404) | disabled (404) |
+
+The boot log line is one of `admin flags: enabled (key required)`, `admin flags: enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1)` or `admin flags: disabled`.
+- The compose files pass `${WW_API_KEY:-${LITELLM_MASTER_KEY:-}}`, so an empty key in `deploy/.env` means an open server.
+- The `~/llm` model-cli template always passes the LiteLLM master key, so that stack stays key-protected.
+- The benchmark harness (`load_key`, `tools/ww_env.py client_key`) sends no key when none is configured, and fails only if the server answers an unauthenticated `GET /v1/models` with 401.
+
+## Endpoints
+
+`router()` in `src/api.rs` serves exactly these routes; `cargo test` fails if a route is missing here.
+
+| Method | Path | Same as | Wire | Auth | Streaming | Notes |
+|---|---|---|---|---|---|---|
+| POST | `/v1/messages` | | Anthropic | key mode | `stream: true` | Messages |
+| POST | `/anthropic/v1/messages` | `/v1/messages` | Anthropic | key mode | `stream: true` | DeepSeek's Anthropic path |
+| POST | `/v1/messages/count_tokens` | | Anthropic | key mode | no | `{"input_tokens": n}` for the fully rendered prompt |
+| POST | `/anthropic/v1/messages/count_tokens` | `/v1/messages/count_tokens` | Anthropic | key mode | no | |
+| POST | `/v1/chat/completions` | | OpenAI | key mode | `stream: true` | Chat Completions |
+| POST | `/chat/completions` | `/v1/chat/completions` | OpenAI | key mode | `stream: true` | DeepSeek / opencode path |
+| POST | `/v1/responses` | | Responses | key mode | `stream: true` | Stateless Responses |
+| POST | `/responses` | `/v1/responses` | Responses | key mode | `stream: true` | |
+| GET | `/v1/models` | | both | key mode | no | Canonical id, then aliases |
+| GET | `/models` | `/v1/models` | both | key mode | no | |
+| GET | `/anthropic/v1/models` | `/v1/models` | both | key mode | no | |
+| GET | `/v1/models/{id}` | | both | key mode | no | One entry, or 404 `model_not_found` |
+| GET | `/models/{id}` | `/v1/models/{id}` | both | key mode | no | |
+| GET | `/anthropic/v1/models/{id}` | `/v1/models/{id}` | both | key mode | no | 404 in the Anthropic shape |
+| GET | `/metrics` | | - | key mode | no | Scheduler, swap, prefix and error counters (JSON) |
+| GET | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) ([runtime flags](docs/notes/runtime-flags-2026-12-07.md)) |
+| POST | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) |
+| POST | `/admin/flags/reset` | | - | key mode | no | See [Admin routes](#admin-routes) |
+| GET | `/health` | | - | never | no | Empty 200 |
+
+- Unknown paths get a JSON 404 and wrong methods a JSON 405, both in the path's wire shape.
+- Wire by path: `/anthropic/...` and `/v1/messages...` are Anthropic; `/v1/responses...` and `/responses...` are Responses; everything else is OpenAI.
+- Every response carries `request-id` and `x-request-id` (same value, `req_<hex>`).
+
+### `/v1/models`
+
+One body satisfies both SDKs (`tests/fixtures/api/models.json`, aliases trimmed):
+
+```json
+{"object":"list","data":[{"id":"DeepSeek V4.1 Flash","object":"model","created":0,"owned_by":"local","type":"model","created_at":"1970-01-01T00:00:00Z","display_name":"DeepSeek V4.1 Flash"}, ...],"has_more":false,"first_id":"DeepSeek V4.1 Flash","last_id":"deepseek-reasoner"}
+```
+
+## Request fields
+
+Fields not listed are ignored without error (for example `metadata`, `top_p`, `top_k`, `logprobs`, `user`, `service_tier`, `cache_control`, `context_management`). Request headers such as `anthropic-version` and `anthropic-beta` are not read.
+
+### Fields common to all wires
+
+| Field | Status | Default | Limit / notes |
+|---|---|---|---|
+| `model` | honoured | required | Served id or alias, else 404 |
+| `stream` | honoured | `false` | Must be a boolean |
+| `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
+| `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
+| `n` | honoured | `1` | Only `1` |
+| `tools` | honoured | none | Function tools only, see [Tools](#tools) |
+| `tool_choice` | honoured | `auto` | `auto` / `none` only |
+| `response_format` | honoured | text | `json_object`, or `json_schema` (`json_schema.schema` added to the system prompt; not enforced by a grammar) |
+| `chat_template_kwargs` | honoured | none | `thinking` / `enable_thinking` (bool), `reasoning_effort`, `drop_thinking` |
+| `reasoning_effort`, `output_config.effort` | honoured | `75` budget | See [Thinking and effort](#thinking-and-effort) |
+| `thinking` | honoured | on | Only `type` is read: `disabled` turns thinking off; `budget_tokens` is ignored |
+
+### Anthropic Messages
+
+| Field | Status | Default | Notes |
+|---|---|---|---|
+| `max_tokens` | honoured | `4096` | Positive integer; capped at the remaining window |
+| `system` | honoured | none | String or text blocks; a leading `x-anthropic-billing-header` line is stripped |
+| `messages[].content` blocks | honoured | | `text`, `thinking`, `tool_use`, `tool_result` (string or blocks) |
+| `image`, `document` blocks | replaced | | Text `[image omitted: text-only server]` / `[document omitted: text-only server]`, also inside `tool_result` |
+| `redacted_thinking` blocks | dropped | | |
+| `server_tool_use`, `*_tool_result` (server) blocks | replaced | | Short note: `[server tool call omitted: <name>]`, `[server tool result omitted: <type>]` |
+| `role: "system"` inside `messages` | honoured | | Rendered in place (see [What LiteLLM adds](#what-litellm-adds)) |
+
+### OpenAI Chat Completions
+
+| Field | Status | Default | Notes |
+|---|---|---|---|
+| `max_completion_tokens`, `max_tokens` | honoured | remaining window | The first non-null wins; `WW_DEFAULT_MAX_TOKENS` caps the default |
+| `messages[].role` | honoured | | `system`, `developer`, `user`, `assistant`, `tool` |
+| `content` parts | honoured | | `text`, `input_text`, `output_text`; `image_url` / `input_image` / `file` become placeholders |
+| assistant `reasoning_content` / `reasoning` | honoured | | Previous thinking, kept per [thinking retention](#thinking-and-effort) |
+| assistant `tool_calls`, tool `tool_call_id` | honoured | | Arguments as JSON string or object |
+| `stream_options.include_usage` | honoured | `false` | Adds a final usage chunk |
+
+### OpenAI Responses
+
+The request is converted to the chat form above (`chat::responses_request`); nothing is stored.
+
+| Field | Status | Default | Notes |
+|---|---|---|---|
+| `input` | honoured | required | String (one user message) or items |
+| `instructions` | honoured | none | First system message |
+| `max_output_tokens` | honoured | remaining window | `WW_DEFAULT_MAX_TOKENS` caps the default |
+| `reasoning.effort` | honoured | `75` budget | Same mapping as `reasoning_effort` |
+| `reasoning.summary` | ignored | | Summaries are always empty |
+| `tools[type=function]` | honoured | | `name`, `description`, `parameters`; `strict` ignored |
+| `tool_choice` | honoured | `auto` | `auto` / `none` only |
+| `text.format` | honoured | text | `json_object`, `json_schema` (`schema`) |
+| `previous_response_id` | rejected | | 400: the server stores no responses |
+| `store`, `include`, `prompt_cache_key`, `text.verbosity`, `metadata`, `truncation`, `parallel_tool_calls`, `background` | ignored | | |
+
+Input items:
+
+| Item | Becomes |
+|---|---|
+| `message` (or an item with `role` and no `type`) | A message of that role; `input_text` / `output_text` / `refusal` text, `input_image` / `input_file` placeholders |
+| `reasoning` | Thinking of the following assistant turn (`content[].text`, else `summary[].text`) |
+| assistant `message`, `function_call` | One assistant turn (consecutive items merge) |
+| `function_call_output` | A tool result for `call_id` (string or text parts) |
+| `item_reference` | 400 (no stored items) |
+| any other type | 400 naming the type |
+
+## Thinking and effort
+
+- Thinking is on by default. It turns off with `thinking.type: "disabled"`, `chat_template_kwargs.thinking: false`, or effort `none` (alias rules above win).
+- The effort comes from `chat_template_kwargs.reasoning_effort`, else `reasoning_effort`, else `output_config.effort` (Responses: `reasoning.effort`).
+- The engine puts a `Reasoning Effort: <budget>` line into the system prompt when thinking:
+
+| Effort value | Budget (1-100) |
+|---|---|
+| absent / `null` | 75 |
+| `minimal`, `low` | 50 |
+| `medium`, `high`, `xhigh` | 75 |
+| `max`, `ultra` | 100 |
+| integer 1-100 | that number |
+| `none` | thinking off |
+| anything else | 400 `unsupported reasoning effort` |
+
+- Thinking retention in history: previous reasoning is rendered only after the last user message, unless the request has tools or sets `chat_template_kwargs.drop_thinking: false`; then all of it is kept.
+- Output: Anthropic `thinking` blocks (empty `signature`), OpenAI `reasoning_content`, Responses `reasoning` items with `content[].type = "reasoning_text"`, empty `summary`, no `encrypted_content`.
+
+## Tools
+
+- Schemas: OpenAI `{"type":"function","function":{name, description, parameters}}`, Anthropic `{name, description, input_schema}` (`type` absent or `custom`), Responses `{"type":"function", name, description, parameters}`.
+- The schemas go into the system prompt; the model answers in DSML, which the server parses into calls.
+- `tool_choice`: `auto` (default) and `none` (tools are then not rendered). `required`, `any` and named tools get HTTP 400: there is no constrained tool sampler, so a call cannot be forced.
+- Unsupported tool types get HTTP 400 naming the type: Anthropic server tools (`web_search_20250305`, `bash_*`, `text_editor_*`, `code_execution_*`, ...), OpenAI/Responses `web_search`, `custom`, `mcp`, `file_search` and other built-ins.
+- `WW_DROP_UNSUPPORTED_TOOLS=1` drops those tools instead; the response then carries `x-ww-dropped-tools: <types>` (absent when nothing was dropped).
+- Responses `namespace` tools (Codex 0.173 always sends `multi_agent_v1`) are supported: their nested function tools are rendered under their own names, and a call to one of them comes back as a `function_call` item with `namespace: "<namespace name>"`. They are never dropped.
+- Before this server rejected them, Anthropic server tools were rendered as plain functions. Through LiteLLM nothing changes: its web-search interception rewrites `web_search_20250305` into a function tool before the request reaches the engine.
+- Call ids: `call-<response id>-<n>` (`n` counts from 0 per response), e.g. `call-msg-6b191f99-6-0`, `call-chatcmpl-6b191f99-2-0`, `call-resp_6b191f99_4-0`.
+- Streaming: each call is sent whole once its DSML block closes (arguments in one delta, never split).
+- Tool results are rendered in the order of the assistant's calls, matched by id.
+
+## Streaming events
+
+All streams are SSE. Idle streams get a `:` comment every 15 s (axum `KeepAlive` default). Payloads below are captures from `tests/fixtures/api/` (scripted output: thinking `Let me think.`, text `Hello world.`, one `get_weather` call).
+
+### Anthropic (`anthropic.sse`)
+
+| # | `event:` | Example `data:` |
+|---|---|---|
+| 1 | `message_start` | `{"type":"message_start","message":{"id":"msg-6b191f99-6","type":"message","role":"assistant","model":"DeepSeek V4.1 Flash","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":167,"output_tokens":0,"cache_read_input_tokens":7,"cache_creation_input_tokens":0}}}` |
+| 2 | `ping` | `{"type":"ping"}` |
+| 3 | `content_block_start` | `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}` |
+| 4 | `content_block_delta` | `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let"}}` |
+| 5 | `content_block_stop` | `{"type":"content_block_stop","index":0}` |
+| 6 | `content_block_start` | `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}` |
+| 7 | `content_block_delta` | `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello"}}` |
+| 8 | `content_block_start` (tool) | `{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-msg-6b191f99-6-0","name":"get_weather","input":{}}}` |
+| 9 | `content_block_delta` (tool) | `{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"city\":\"Paris\"}"}}` |
+| 10 | `message_delta` | `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":8,"input_tokens":167,"cache_read_input_tokens":7,"cache_creation_input_tokens":0}}` |
+| 11 | `message_stop` | `{"type":"message_stop"}` |
+
+Each block closes with `content_block_stop` before the next opens.
+
+### OpenAI Chat Completions (`openai_chat.sse`)
+
+Frames have no `event:` line. Every chunk carries `id`, `object: "chat.completion.chunk"`, `created`, `model`.
+
+| # | `choices[0].delta` / body | Notes |
+|---|---|---|
+| 1 | `{"role":"assistant","content":""}` | First chunk |
+| 2 | `{"reasoning_content":"Let"}` | Thinking |
+| 3 | `{"content":"Hello"}` | Text |
+| 4 | `{"tool_calls":[{"index":0,"type":"function","id":"call-chatcmpl-6b191f99-2-0","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}` | Whole call |
+| 5 | `{}` with `finish_reason: "tool_calls"` | |
+| 6 | `"choices":[]`, `"usage":{"prompt_tokens":174,"completion_tokens":8,"total_tokens":182,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens_details":{"reasoning_tokens":4},"prompt_cache_hit_tokens":5,"prompt_cache_miss_tokens":169}` | Only with `stream_options.include_usage` |
+| 7 | `[DONE]` | |
+
+### OpenAI Responses (`responses.sse`)
+
+Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number` counting from 0. There is no `[DONE]`.
+
+| # | Event | Example fields |
+|---|---|---|
+| 0 | `response.created` | `"response":{"id":"resp_6b191f99_4","object":"response","created_at":1796808601,"status":"in_progress","model":"DeepSeek V4.1 Flash","output":[],"usage":null,"error":null,"incomplete_details":null}` |
+| 1 | `response.in_progress` | Same response object |
+| 2 | `response.output_item.added` | `"output_index":0,"item":{"id":"rs_6b191f99_4_0","type":"reasoning","summary":[],"content":[]}` |
+| 3 | `response.reasoning_text.delta` | `"item_id":"rs_6b191f99_4_0","output_index":0,"content_index":0,"delta":"Let"` |
+| 6 | `response.reasoning_text.done` | `"text":"Let me think."` |
+| 7 | `response.output_item.done` | Reasoning item with `"content":[{"type":"reasoning_text","text":"Let me think."}]` |
+| 8 | `response.output_item.added` | `"item":{"id":"msg_6b191f99_4_1","type":"message","role":"assistant","status":"in_progress","content":[]}` |
+| 9 | `response.content_part.added` | `"part":{"type":"output_text","text":"","annotations":[]}` |
+| 10 | `response.output_text.delta` | `"item_id":"msg_6b191f99_4_1","output_index":1,"content_index":0,"delta":"Hello","logprobs":[]` |
+| 12 | `response.output_text.done` | `"text":"Hello world.","logprobs":[]` |
+| 13 | `response.content_part.done` | `"part":{"type":"output_text","text":"Hello world.","annotations":[]}` |
+| 14 | `response.output_item.done` | Message item, `status: "completed"` |
+| 15 | `response.output_item.added` | `"item":{"id":"fc_6b191f99_4_2","type":"function_call","status":"in_progress","call_id":"call-resp_6b191f99_4-0","name":"get_weather","arguments":""}` |
+| 16 | `response.function_call_arguments.delta` | `"item_id":"fc_6b191f99_4_2","output_index":2,"delta":"{\"city\":\"Paris\"}"` |
+| 17 | `response.function_call_arguments.done` | `"name":"get_weather","arguments":"{\"city\":\"Paris\"}"` |
+| 18 | `response.output_item.done` | Function call item, `status: "completed"` |
+| 19 | `response.completed` | Full response: `output` (reasoning, message, function_call items) and `usage` |
+
+- Codex 0.173 (strings in its binary) parses items from `response.output_item.added` / `response.output_item.done`, ends a turn on `response.completed`, and handles `response.created`, `response.failed`, `response.incomplete`, `response.function_call_arguments.*` and the `response.reasoning_summary_*` events (never sent here: summaries are empty).
+- `tools/api_conformance.py` replays this stream through the OpenAI SDK's `responses.stream()` parser.
+- A response cut by the output limit ends with `response.incomplete` (`status: "incomplete"`, `incomplete_details.reason: "max_output_tokens"`) instead of `response.completed`.
+
+## Usage and stop reasons
+
+| Wire | Fields |
+|---|---|
+| Anthropic | `input_tokens` = prompt minus cached; `cache_read_input_tokens` = prefix tokens restored from the prefix cache; `cache_creation_input_tokens` = 0; `output_tokens`. In `message_start` (output 0) and in `message_delta` |
+| OpenAI | `prompt_tokens` (all), `completion_tokens`, `total_tokens`, `prompt_tokens_details.cached_tokens`, `completion_tokens_details.reasoning_tokens`, `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` (DeepSeek names) |
+| Responses | `input_tokens` (all), `input_tokens_details.cached_tokens`, `output_tokens`, `output_tokens_details.reasoning_tokens`, `total_tokens` |
+
+- Anthropic `input_tokens` is the **uncached** part only: the whole prompt is `input_tokens + cache_read_input_tokens` (a test asserts this with a restored prefix). Through LiteLLM, spend logs therefore price the restored prefix at the cache-read rate.
+- Cached = the prefix the scheduler restored at admission (`/metrics` `prefix_reused_tokens` sums the same values).
+- Reasoning tokens = generated tokens consumed before thinking ended, including the closing `</think>`.
+- Output tokens count every generated token, including an end-of-sequence token.
+
+| Outcome | Anthropic `stop_reason` | OpenAI `finish_reason` | Responses |
+|---|---|---|---|
+| Model finished | `end_turn` | `stop` | `completed` |
+| Tool call(s) | `tool_use` | `tool_calls` | `completed` |
+| Output limit | `max_tokens` | `length` | `incomplete`, `max_output_tokens` |
+| Stop sequence | `stop_sequence` (+ `stop_sequence`) | `stop` | `completed` |
+
+## Errors
+
+| Status | When | Anthropic `error.type` | OpenAI / Responses `error` |
+|---|---|---|---|
+| 400 | Invalid request, context overflow | `invalid_request_error` | `type: invalid_request_error`; overflow adds `code: context_length_exceeded`, `param` (`messages`, `input`, or the max-tokens field) |
+| 401 | Key mode, missing or wrong key | `authentication_error` | `type: authentication_error` |
+| 404 | Unknown model id | `not_found_error` | `type: invalid_request_error`, `param: model`, `code: model_not_found` |
+| 404 | Unknown path | `not_found_error` | `type: not_found_error` |
+| 405 | Wrong method | `invalid_request_error` | `type: invalid_request_error` |
+| 413 | Body over 32 MiB | `request_too_large` | `type: request_too_large` |
+| 429 | Intake full (see [Limits](#limits)) | `rate_limit_error` | `type: rate_limit_error` |
+| 500 | Inference failure (non-streaming) | `api_error` | `type: api_error` |
+
+Shapes:
+
+- Anthropic: `{"type":"error","error":{"type":"not_found_error","message":"..."}}`
+- OpenAI / Responses: `{"error":{"message":"...","type":"invalid_request_error","param":"model","code":"model_not_found"}}`
+
+Context overflow (the rendered prompt plus one output token must fit, and an explicit output budget must not exceed the window):
+
+- Every wire answers JSON 400 before streaming or admission, except a streamed Responses request.
+- A streamed Responses request gets HTTP 200 with `response.created` then `response.failed`, `response.error.code = "context_length_exceeded"` (`responses_overflow.sse`); Codex reads that event to compact.
+- `count_tokens` still answers with the full count.
+
+Errors after a stream started:
+
+| Wire | Frame |
+|---|---|
+| Anthropic | `event: error`, `{"type":"error","error":{"type":"api_error","message":"..."}}` |
+| OpenAI | `data: {"error":{"type":"api_error","message":"..."}}` then `data: [DONE]` |
+| Responses | `event: response.failed`, response `status: "failed"`, `error.code: "server_error"` |
+
+Other request errors (all 400): a final assistant message (`assistant-prefill continuations are unsupported`), a system-only conversation, unknown content or item types, invalid tool arguments in history.
+
+## Limits
+
+| Limit | Value | Source |
+|---|---|---|
+| Context window (prompt + output) | 524,288 tokens | `--max-context 524288` / `--max-model-len 524288` in the compose files |
+| Default output, Anthropic | 4,096 tokens | `DEFAULT_MAX_TOKENS` |
+| Default output, OpenAI chat and Responses | Remaining window; `WW_DEFAULT_MAX_TOKENS` caps it | `ApiConfig::default_max_tokens` |
+| GPU-resident requests | `WW_MAX_SEQS`, default and maximum 6 | `Limits` |
+| Live requests (resident + swapped to RAM/disk) | `WW_MAX_LIVE_SEQS`, default 32, `WW_MAX_SEQS` to 64 | `Limits` |
+| Intake queue | `max(WW_MAX_LIVE_SEQS, 8)` = 32 by default | `QUEUE` |
+| Requests being tokenized at once | `max(WW_MAX_LIVE_SEQS, 8)` | encoder semaphore |
+| Request body | 32 MiB | `BODY_LIMIT` |
+| Stop sequences | 16, each 1-1024 bytes | `prepare` |
+| Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
+
+- 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
+- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the `~/llm` model-cli stack uses 65536).
+
+### Response headers
+
+| Header | When | Value |
+|---|---|---|
+| `request-id`, `x-request-id` | Every response | `req_<hex>` |
+| `x-ds4-effective-max-tokens` | Output budget capped by the window or a default larger than the room | Tokens the request may generate |
+| `x-ds4-requested-max-tokens` | Same, explicit budget | The requested budget |
+| `x-ds4-default-max-tokens` | Same, no budget in the request | The default that applied |
+| `x-ww-dropped-tools` | `WW_DROP_UNSUPPORTED_TOOLS=1` dropped at least one tool | Comma-separated tool types |
+
+The `x-ds4-*` names predate the White Whale rename and are kept for existing clients; new headers use `x-ww-*`.
+
+## Client recipes
+
+Use the key from `WW_API_KEY` (or the LiteLLM master key on the `~/llm` stack). For an open server any non-empty string works where a client insists on one. Model: the served id or any alias.
+
+### Claude Code
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8001
+export ANTHROPIC_AUTH_TOKEN="$WW_API_KEY"
+export ANTHROPIC_MODEL=deepseek-flash
+export ANTHROPIC_DEFAULT_OPUS_MODEL=deepseek-flash ANTHROPIC_DEFAULT_SONNET_MODEL=deepseek-flash ANTHROPIC_DEFAULT_HAIKU_MODEL=deepseek-flash
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=524288 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000
+claude
+```
+
+- Claude Code's betas (`interleaved-thinking`, `context-management`, `effort`, `prompt-caching-scope`) need nothing: headers are not read, `output_config.effort` is honoured, `context_management` is ignored.
+- Web search: Claude Code's server tool is refused with a 400 naming `web_search_20250305`. Start the server with `WW_DROP_UNSUPPORTED_TOOLS=1` to drop it, or go through LiteLLM for SearXNG search.
+
+### Codex
+
+```bash
+codex -c model='"deepseek-flash"' -c model_provider='"whitewhale"' \
+  -c model_providers.whitewhale.name='"White Whale"' \
+  -c model_providers.whitewhale.base_url='"http://127.0.0.1:8001/v1"' \
+  -c model_providers.whitewhale.env_key='"WW_API_KEY"' \
+  -c model_providers.whitewhale.wire_api='"responses"' \
+  -c model_reasoning_summary='"none"' -c web_search='"disabled"' \
+  -c model_context_window=524288 -c model_auto_compact_token_limit=400000
+```
+
+- `wire_api = "responses"` is required: Codex 0.173 refuses `chat`.
+- Keep `web_search = "disabled"`, or Codex sends a hosted `web_search` tool (400, or dropped with `WW_DROP_UNSUPPORTED_TOOLS=1`).
+- Leave Codex stateless (the default): `previous_response_id` gets a 400.
+
+### opencode
+
+`@ai-sdk/openai-compatible` provider posting to `{baseURL}chat/completions`:
+
+```json
+{"provider":{"whitewhale":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://127.0.0.1:8001/v1/","apiKey":"{env:WW_API_KEY}"},
+  "models":{"deepseek-flash":{"limit":{"context":524288,"output":32768}}}}}}
+```
+
+### Pi and omp
+
+- `eval "$(model-cli pi --direct)"` / `eval "$(model-cli omp --direct)"` point at `http://localhost:<port>/v1` (chat completions) with the served id from the model's compose file (`--served-model-name`, else `WW_MODEL_ID` in its environment).
+- Without model-cli: any OpenAI chat provider with base `http://127.0.0.1:8001/v1` and model `deepseek-flash`.
+
+### DeepSeek and OpenAI SDKs
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8001", api_key=key)  # DeepSeek style: /chat/completions, /models
+r = client.chat.completions.create(model="deepseek-chat", messages=[{"role": "user", "content": "hi"}])
+```
+
+```python
+import anthropic
+client = anthropic.Anthropic(base_url="http://127.0.0.1:8001/anthropic", api_key=key)  # /anthropic/v1/messages
+```
+
+### curl
+
+```bash
+H=(-H "Authorization: Bearer $WW_API_KEY" -H 'content-type: application/json')   # drop the key for an open server
+curl -s localhost:8001/v1/chat/completions "${H[@]}" -d '{"model":"deepseek-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'
+curl -s localhost:8001/v1/messages "${H[@]}" -d '{"model":"deepseek-flash","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'
+curl -sN localhost:8001/v1/responses "${H[@]}" -d '{"model":"deepseek-flash","stream":true,"input":"hi","max_output_tokens":64}'
+```
+
+## What LiteLLM adds
+
+Going direct skips the `~/llm` LiteLLM proxy (`lite-llm/litellm_config.yaml`, `lite-llm/callbacks/`):
+
+| LiteLLM feature | Direct equivalent |
+|---|---|
+| Web search: `web_search` tool interception through SearXNG | None; server tools get a 400 or are dropped |
+| `mid_system` callback: folds Claude Code's inline `role: "system"` messages into user turns for a stable prompt prefix | None; they render in place as system turns (prefix reuse with Claude Code direct is not measured) |
+| `tool_json_compact` callback: strips whitespace from large JSON tool results for DeepSeek | None; results are rendered as sent |
+| `effort_clamp` callback: rewrites efforts per model profile | Not needed: profiles cover Qwen / GLM only, and this server accepts every effort in the table above |
+| Virtual keys, spend tracking, admin UI, request logs | One optional static key; `/metrics` counters |
+| Codex context-error patch (`integrations/litellm-context-errors/`) | Native `context_length_exceeded` on every wire |
+
+## Unsupported
+
+| Feature | Behaviour |
+|---|---|
+| `tool_choice` `required` / `any` / named tool | 400 |
+| `n` > 1 | 400 |
+| `logprobs`, `top_logprobs` | Ignored |
+| `top_p`, `top_k`, `presence_penalty`, `frequency_penalty`, `seed` | Ignored |
+| FIM / `/completions`, `suffix` | No route (404) |
+| Assistant prefill / prefix completion | 400 |
+| `previous_response_id`, `item_reference`, background responses | 400 (no storage); `background` ignored |
+| Images, documents, files | Text placeholders (text-only server) |
+| Hosted / server tools | 400, or dropped with `WW_DROP_UNSUPPORTED_TOOLS=1` |
+| Claude Code `latest_reminder` and other unknown body fields | Ignored |
+| Grammar-constrained JSON output | `response_format` / `text.format` only adds the schema to the prompt |
+
+## Conformance
+
+`tools/api_conformance.py` needs the `openai` and `anthropic` packages; run it through `uv run --no-project --with openai --with anthropic` (the unittest wrapper skips without them).
+
+| Check | Command |
+|---|---|
+| Router-level wire tests (CPU) | `cargo test --release --features recipe-prefill,flashinfer-prefill api::` |
+| Regenerate `tests/fixtures/api/` after an intended shape change | `cargo test ... capture_api_fixtures -- --ignored` |
+| Fixtures through the official SDK parsers (CPU) | `uv run --no-project --with openai --with anthropic python tools/api_conformance.py` |
+| Same against a live server (GPU session, tiny requests) | `uv run --no-project --with openai --with anthropic python tools/api_conformance.py --base http://127.0.0.1:8001` |
+
+### GPU validation plan (live server, tiny requests)
+
+| Check | How |
+|---|---|
+| SDK shapes on all wires | `tools/api_conformance.py --base http://127.0.0.1:8001` |
+| Claude Code direct | `ANTHROPIC_BASE_URL=http://127.0.0.1:8001`, model env vars set to `deepseek-flash`; one turn with a tool call |
+| Claude Code WebSearch through LiteLLM | One WebSearch turn via the proxy: its interception rewrites the server tool before the engine, so it must still work |
+| Codex direct | The provider block in [Codex](#codex); one `codex exec` turn with a shell call (namespace tools accepted) |
+| Pi, omp | `model-cli pi --direct`, `model-cli omp --direct` |
+| opencode, DeepSeek SDK | The recipes above |
+| LiteLLM unchanged | `anthropic/`, `openai/`, `deepseek/` routes answer as before (`openai/` capped by `WW_DEFAULT_MAX_TOKENS=65536`) |
+| Open-server boot | Without a key: boot log `api key: none (open server)`, the `OPEN SERVER` warning, `admin flags: disabled` |

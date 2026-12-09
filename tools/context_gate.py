@@ -17,7 +17,7 @@ def post(base, endpoint, key, payload):
     request = Request(
         base.rstrip("/") + endpoint,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+        headers={"Content-Type": "application/json", **ww_env.auth_headers(key)},
     )
     with urlopen(request, timeout=7200) as response:
         return json.load(response)
@@ -26,7 +26,7 @@ def post(base, endpoint, key, payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=ww_env.base_url())
-    parser.add_argument("--model", default="DeepSeek V4.1 Flash")
+    parser.add_argument("--model", default=ww_env.model_id())
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     key = os.getenv("DSV41_API_KEY") or os.environ["LITELLM_MASTER_KEY"]

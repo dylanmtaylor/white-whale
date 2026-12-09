@@ -12,10 +12,19 @@ services:
     user: "${WW_RUN_UID:-1000}:${WW_RUN_GID:-1000}"
     network_mode: host
     environment:
-      # The bearer token clients must send (no LiteLLM needed). WW_API_KEY is the setup name; the
-      # LiteLLM stack's LITELLM_MASTER_KEY is the fallback. Passed under the container name every
-      # image reads (pre-portability images only know DSV41_API_KEY / LITELLM_MASTER_KEY).
-      LITELLM_MASTER_KEY: ${WW_API_KEY:-${LITELLM_MASTER_KEY:?set WW_API_KEY (any bearer token) in deploy/.env}}
+      # Optional bearer token (API.md, "Auth"). WW_API_KEY is the setup name; the LiteLLM stack's
+      # LITELLM_MASTER_KEY is the fallback; both unset or empty = open server (no auth). Passed under
+      # the container name every image reads (pre-portability images only know DSV41_API_KEY /
+      # LITELLM_MASTER_KEY, and refuse to start without a key).
+      LITELLM_MASTER_KEY: ${WW_API_KEY:-${LITELLM_MASTER_KEY:-}}
+      # Served model id and accepted aliases (API.md, "Overview"). An empty WW_MODEL_ALIASES means
+      # no aliases; unset means the default list; `*` accepts any id.
+      WW_MODEL_ID: ${WW_MODEL_ID:-DeepSeek V4.1 Flash}
+      WW_MODEL_ALIASES: ${WW_MODEL_ALIASES-deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner}
+      # Output cap for OpenAI chat / Responses requests that set none (empty = the remaining window).
+      WW_DEFAULT_MAX_TOKENS: ${WW_DEFAULT_MAX_TOKENS:-}
+      # 1 = drop server/built-in tools (web_search, custom, mcp) instead of answering 400.
+      WW_DROP_UNSUPPORTED_TOOLS: ${WW_DROP_UNSUPPORTED_TOOLS:-0}
       WW_MAX_SEQS: ${WW_MAX_SEQS:-6}
       WW_MAX_LIVE_SEQS: ${WW_MAX_LIVE_SEQS:-32}
       WW_SWAP_QUANTUM_STEPS: ${WW_SWAP_QUANTUM_STEPS:-32}
@@ -145,7 +154,7 @@ services:
       # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
     runtime: nvidia
-    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--served-model-name", "DeepSeek V4.1 Flash", "--max-context", "524288", "--chunk-size", "8192"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "${WW_PORT:-8001}", "--max-context", "524288", "--chunk-size", "8192"]
     healthcheck:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/${WW_PORT:-8001}; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 15s

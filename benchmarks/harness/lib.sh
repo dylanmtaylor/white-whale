@@ -37,10 +37,20 @@ SETUP_VARS=(WW_HOST_PREFIX_DIR WW_PLANS_DIR WW_GPUS WW_PORT WW_MODEL_DIR WW_CUDA
 
 # load_key: API_KEY for the clients, resolved as tools/ww_env.sh ww_api_key (WW_API_KEY, LITELLM_MASTER_KEY,
 # DSV41_API_KEY; environment, then WW_ENV_FILE or ~/llm/models/.env then deploy/.env; empty values skipped).
+# No key configured: empty API_KEY (open server, API.md "Auth"), unless the server at $BASE answers an
+# unauthenticated GET /v1/models with 401 (a server that is down counts as open: one started from the
+# same env files has no key either).
 load_key() {
-    local k
-    k=$(ww_api_key) || { echo "no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in" \
-        "~/llm/models/.env), or set WW_ENV_FILE / API_KEY" >&2; return 1; }
+    local k code
+    if ! k=$(ww_api_key); then
+        code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$BASE/v1/models" 2>/dev/null) || true
+        if [ "$code" = 401 ]; then
+            echo "no API key: the server at $BASE requires one; put WW_API_KEY=<token> in deploy/.env (or" \
+                "LITELLM_MASTER_KEY in ~/llm/models/.env), or set WW_ENV_FILE / API_KEY" >&2
+            return 1
+        fi
+        k=""
+    fi
     export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
 }
 

@@ -221,7 +221,7 @@ class Engine:
     def req(self, method, path, body=None) -> tuple[int, dict[str, Any]]:
         data = None if body is None else json.dumps(body).encode()
         r = urllib.request.Request(self.base + path, data=data, method=method,
-                                   headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+                                   headers={**ww_env.auth_headers(self.key), "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(r, timeout=self.timeout) as resp:
                 raw = resp.read()
@@ -856,17 +856,13 @@ class Session:
         return 0
 
 
-def key_from_env():
-    """The bearer token, resolved as lib.sh load_key (tools/ww_env.py api_key)."""
-    k = ww_env.api_key()
-    if not k:
-        sys.exit("no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in ~/llm/models/.env), "
-                 "or set WW_ENV_FILE / API_KEY")
-    return k
+def key_from_env(base=None):
+    """The bearer token, resolved as lib.sh load_key (tools/ww_env.py client_key): "" for an open server."""
+    return ww_env.client_key(base)
 
 
 def cmd_run(a):
-    engine = Engine(a.base, key_from_env())
+    engine = Engine(a.base, key_from_env(a.base))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     if a.backend == "mock":
@@ -1012,7 +1008,7 @@ echo "      env -u SHELLOPTS bash $G/cmp_gate.sh GC <arm>   (per arm; GCC is the
 
 # ------------------------------------------------------------------------------------------ dry run
 def curl(method, base, path, body=None):
-    c = f"curl -s -m 30 -X {method} -H \"Authorization: Bearer $API_KEY\""
+    c = f"curl -s -m 30 -X {method} ${{API_KEY:+-H \"Authorization: Bearer $API_KEY\"}}"
     if body is not None:
         c += f" -H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))}"
     return c + f" {base}{path}"

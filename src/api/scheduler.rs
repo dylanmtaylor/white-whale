@@ -174,11 +174,16 @@ fn admit<'t, E: BatchEngine>(
     if reply.closed() {
         return None;
     }
-    let output = Output::new(wire, &input);
+    let mut output = Output::new(wire, &input);
     let prefix_donor = input.tools || input.requested.unwrap_or(DEFAULT_MAX_TOKENS) <= 512;
-    let session = output
-        .start(reply.stream())
-        .and_then(|_| engine.start(input.ids, input.max_tokens, input.temperature));
+    // Start the session first: the first event (Anthropic `message_start`)
+    // reports the prefix tokens restored at admission.
+    let session = engine
+        .start(input.ids, input.max_tokens, input.temperature)
+        .and_then(|session| {
+            output.cached = E::processed(&session);
+            output.start(reply.stream()).map(|_| session)
+        });
     match session {
         Ok(session) => Some(Box::new(Active {
             session,
@@ -194,7 +199,7 @@ fn admit<'t, E: BatchEngine>(
         })),
         Err(err) => {
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
-            respond(reply, wire, Err(err), runtime);
+            respond(reply, &output, Err(err), runtime);
             None
         }
     }
@@ -607,7 +612,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         request_errors::record_error(&a.output.id, ErrorPhase::Resume, &err);
                         respond(
                             a.reply,
-                            a.output.wire,
+                            &a.output,
                             Err(err.context("restoring live session")),
                             runtime,
                         );
@@ -683,7 +688,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 }
             }
             let tool = terminal.is_ok() && a.output.n_calls > 0 && a.parser.stop.is_none();
-            respond(a.reply, a.output.wire, terminal, runtime);
+            respond(a.reply, &a.output, terminal, runtime);
             if tool {
                 engine.finished_tool(a.session);
             }
