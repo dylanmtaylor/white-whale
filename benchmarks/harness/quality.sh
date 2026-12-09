@@ -10,7 +10,7 @@ label=$1; shift
 if [ "${SERVER:-}" = external ]; then load_key || exit 1; else server_up "$@" || exit 1; fi
 probe="${QUALITY_PROBE:-$HOME/llm/patches/dsv41-bench/quality_probe_sandboxed.py}"
 if [ -f "$probe" ]; then
-    PORT=$PORT SERVED_MODEL="DeepSeek V4.1 Flash" EVALDATA="${EVALDATA:-$HOME/dsv41-evaldata}" \
+    PORT=$PORT SERVED_MODEL="${WW_MODEL_ID:-DeepSeek V4.1 Flash}" EVALDATA="${EVALDATA:-$HOME/dsv41-evaldata}" \
     SANDBOX_IMAGE="${SANDBOX_IMAGE:-dsv41-flash-1017-exl3-3bpw-sm120-lmcache:latest}" OUT="$OUT/$label-quality.jsonl" \
         python3 "$probe" > "$OUT/$label-quality.txt" 2>&1
     grep -E "GSM8K|HumanEval" "$OUT/$label-quality.txt" | tee -a "$OUT/summary.log"

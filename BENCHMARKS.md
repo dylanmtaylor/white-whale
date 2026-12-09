@@ -321,8 +321,8 @@ None.
 
 ## How the engine got here
 
-White Whale went from 220 tok/s (C1) and 276–303 tok/s (C6) at the start of 2026-12-05 to the numbers above in rounds
-r68c–r82. Each change was A/B-gated with bit-identical outputs. The main changes:
+White Whale went from about 220 tok/s (C1, measured on the r68c image on 2026-12-05/06; the ledger's first C1 404k
+measurements) and 276–303 tok/s (C6) to the numbers above in rounds r68c–r82. Each change was A/B-gated with bit-identical outputs. The main changes:
 
 - decode arena v2, lazy capacity and batched reclaim;
 - session-aware drafter width, early staging and fetch hiding;

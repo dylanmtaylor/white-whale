@@ -1,0 +1,520 @@
+# Findings: how White Whale got fast, and what it took
+
+This is the story of the optimisation campaign behind White Whale, written for engineers who want to know why a
+from-scratch Rust and CUDA engine ended up ahead of vLLM on this model and these two GPUs, and what was tried along
+the way. It is a digest, not a changelog: every number links to its source, and the
+[experiment ledger](benchmarks/experiment-ledger.md) is the record. Where two sources disagree, the text says so.
+Estimates are marked as estimates. "As built" marks a rejected idea that might work with a different design.
+
+Shorthand used throughout:
+
+| Term | Meaning |
+|---|---|
+| C1 / C6 | One / six concurrent decoding sessions |
+| 404k coding | `tools/long_decode.py` on six (or one) ~404k-token coding histories, 768 output tokens |
+| 25k edits | `tools/edit_scaling.py`: six (or one) 25,625-token code-edit prompts |
+| Prime | Six cold ~404k prompts prefilled concurrently (`tools/six_streams.py`) |
+| Step / `forward_ms` | One speculative decode step (draft + verify + finish) / the target-forward part of it, from the engine's step timer |
+| Owner / peer | The GPU that owns a layer's attention and dense weights / the other GPU |
+| Hop | A cross-GPU dependency inside a layer (a copy plus an event, later a P2P store plus a flag) |
+
+## 1. What the engine is, and the constraints
+
+**Model.** DeepSeek V4.1 Flash as the Diffbot EXL3 3-bit pack: 40 layers, 384 routed experts per layer with top-6
+routing, sparse attention with a top-512 indexer, n-gram Engram tables, and a 3-layer MTP (DSpark) drafter
+([kernel roofline](docs/notes/kernel-roofline-r73-2026-12-07.md), [speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md),
+[development history](docs/notes/development-history.md)). One routed expert is 13,315,584 bytes. The ~322 GB pack
+does not fit in the host's ~246 GB of page cache ([ledger, prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28)).
+
+**Hardware.** Two RTX PRO 6000 Blackwell (96 GB, sm_120) at 1,702 GB/s measured each, 54 GB/s one way over PCIe
+peer-to-peer, and a 24-core Threadripper PRO 9965WX with 256 GB RAM ([roofline report](benchmarks/reports/roofline.md),
+[ledger, prompt shards](benchmarks/experiment-ledger.md#prompt-shards-from-gpu-resident-experts-2026-11-29),
+[README](README.md#benchmark-workstation)). The single-token weight-read floor is 6.48 ms, i.e. 154 target-only tok/s
+([roofline report](benchmarks/reports/roofline.md)). Every decode rate above that comes from speculation.
+
+**The layout the campaign converged on** ([engine guide](docs/engine.md), [static placement](docs/notes/static-expert-placement.md),
+[idle attribution](docs/notes/idle-attribution-2026-12-06.md)):
+
+- GPU 1 owns layers 0–19 and GPU 2 owns layers 20–39 (attention, dense projections, head); each layer's routed experts
+  are split between both GPUs by parity.
+- A static hot set is pinned in VRAM (10,460 experts, ~65 GiB per GPU at round 19). A cold set of 4,900 experts is
+  pinned in host RAM and streamed over PCIe when routed.
+- The int4 Engram tables are memory-mapped from the pack and live in the page cache.
+
+**Targets** (the ledger's gates and [BENCHMARKS.md](BENCHMARKS.md)):
+
+- six concurrent agents at ~404k tokens each, inside a 512k context;
+- greedy outputs bit-identical across runs and across A/B arms (the identity gate, §2);
+- no GPU faults: the kernel Xid count must not move during a session.
+
+**What "beating vLLM" meant.** The same two GPUs, client scripts, prompts and seeds; fresh boots; three runs per
+engine interleaved N1 V1 N2 V2 N3 V3; against the local vLLM recipe for the same checkpoint (vLLM nightly with the
+recipe patches, DSpark k=5, CPU decode experts, LMCache RAM and disk tiers) ([BENCHMARKS.md, method](BENCHMARKS.md#method)).
+
+**Scorecard.** Final medians from [BENCHMARKS.md](BENCHMARKS.md), which has the full table. The "early" column is the
+first comparable White Whale measurement in the ledger.
+
+| Measure | Early White Whale | Final White Whale | Final vLLM | Ratio |
+|---|---:|---:|---:|---:|
+| C6 404k coding decode (tok/s) | 275.6 on 2026-12-05, vLLM 430.4 that session ([gap report](benchmarks/reports/vllm-gap-coding-20261205.md)) | **525.9** | 392.1 | 1.34x |
+| C1 404k coding decode (tok/s) | 220.1–223.9 on r68c, vLLM 271.8 that session ([E0/C1](benchmarks/reports/e0-r68c-c1-20261205.md)) | **331.2** | 278.5 | 1.19x |
+| Six-client 404k prime, last first token (s) | 3,714.6 on 2026-11-25/26, 64-token chunks ([ledger](benchmarks/experiment-ledger.md#published-comparison-and-power-cap-2026-11-2526--report)) | **181.2** | 269.1 | 1.49x |
+| Cold 505k prompt TTFT (s) | 438.1 on 2026-11-26, vLLM 52.9 ([ledger](benchmarks/experiment-ledger.md#wide-tp2-prefill-and-the-packs-s8b-kernel-2026-11-2627--report)) | **41.45** | 53.47 | 1.29x |
+| 25k edits, C6 (tok/s) | 461.6 on 2026-11-26, vLLM 485–561 on another metric ([concurrent edits](benchmarks/reports/concurrent-edits.md)) | **733.4** | 447.2 | 1.64x |
+| Prime burst, mean TTFT (s) | | 181.0 | **159.1** | 0.88x |
+| Six cold 25.6k prompts sharing a prefix, slowest TTFT (s) | | 12.36 | **2.67** | 0.22x |
+
+The final session had no faults: the Xid count was 519 before and after six boots ([BENCHMARKS.md, faults](BENCHMARKS.md#faults)).
+
+## 2. How we measured
+
+The method is half the story. Most wrong turns in the ledger were measurement errors, not engineering errors.
+
+### Rules
+
+- **Controls on both sides.** Every candidate is bracketed by controls from the same session (A/B/A, or
+  C/X1/X2/C/X3/C). The host "drifted ~3.5 % within one evening" ([ledger preamble](benchmarks/experiment-ledger.md)).
+  Warm-bracket verdicts compare an arm only with its two neighbouring controls ([harness README](benchmarks/harness/README.md#what-carries-across-arms)).
+- **Keep gains unless regression** (from 2026-11-27): keep a change that gains somewhere and is flat inside the
+  control spread elsewhere; reject on a regression beyond noise ([ledger preamble](benchmarks/experiment-ledger.md)).
+- **Two samples per arm** in the experiment rounds from 2026-12-05 (the "2-sample cap", e.g. in
+  [F9](benchmarks/reports/f9-graph-stage-bc-20261206.md)). The final vLLM comparison used three fresh-boot runs per engine.
+- **One change per experiment**, behind a default-off flag whose off path issues exactly the old calls (stated in each
+  design note, e.g. [early staging](docs/notes/early-staging-2026-12-06.md)).
+- **Promote on all gates, not on one number:** throughput, expert fills, VRAM floor, identity and faults; for
+  prompt-path changes also the prime and cold single prompts (e.g. [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md)).
+
+### Gates
+
+| Gate | What it checks | Source |
+|---|---|---|
+| Identity | sha256 of greedy outputs against frozen references: prime 6/6, C6 404k 18/18, C1 404k 3/3, 25k 2/2; from r79 also the 100k needle at depths 0.3 and 0.95 | [harness README](benchmarks/harness/README.md#warm-bracket-mode-warm_bracketsh), [r79](benchmarks/reports/r79-exactness-v3-20261208.md) |
+| Faults | Kernel Xid count before and after, GPU core dumps armed, fatal log lines, a hang watchdog | [harness README](benchmarks/harness/README.md#hang-and-fault-capture-hang) |
+| Lifetime | Poison boots: freed arena memory is poisoned and later reads are checked (1,159,329 checked returns for arena v2) | [E3/E4](benchmarks/reports/e3-e4-20261205.md) |
+| Quality | GSM8K-200 197/200, HumanEval-164 159/164, needles at 100k and 400k; all 364 probe items identical from r68c to r77 | [r68c quality](benchmarks/reports/quality-r68c-20261206.md), [r78](benchmarks/reports/r78-quality-prefill-20261208.md) |
+
+Identity is what makes small A/Bs possible. With bit-identical outputs, two arms do the same work token for token,
+so a 1 % step-time difference belongs to the engine, not to the text. Speculative decoding makes this matter twice:
+different text drafts differently, which changes throughput (see the traps below).
+
+### Instruments
+
+- **Step timer.** `forward_ms` and the C1 step time are the stable measures. C6 aggregate tok/s moves ±8 % from wave
+  to wave ([harness README, pitfalls](benchmarks/harness/README.md#pitfalls-we-hit)). Across the three final runs the
+  C1 step varied 0.3 % and C6 forward time 5 % ([BENCHMARKS.md, spread](BENCHMARKS.md#run-to-run-spread)).
+- **Critical-path idle ledger** (`benchmarks/harness/analysis/nsys_idle_ledger.py`). From a light Nsight trace it
+  charges every idle nanosecond of each GPU to one cause and walks the critical path backward through kernels,
+  copies, host calls and cross-GPU hops; it closes to 0.01 ms per device. Its main finding: each GPU idled 42–43 /
+  37–38 ms of an 80 ms C6 step, but only 29.9 ms of the C6 step and 7.9 ms of the C1 step were idle on the critical
+  path ([idle attribution](docs/notes/idle-attribution-2026-12-06.md)). Budgets come from the second number.
+- **Conversion check.** The ledger predicted which kernel savings would reach the step. The multi-row scorer converted
+  at 0.83–0.88; the one-tile dense change converted at ~0, because its owner half ran beside the peer half
+  ([idle attribution §2](docs/notes/idle-attribution-2026-12-06.md)).
+- **Roofline per kernel family** on the critical path. The expert pass ran at 93 % of its standalone peak at C6, so
+  its lever is bytes, not the kernel. Attention, top-k selection and `expand_prepare` ran at 5–40 % of any roofline
+  and were latency-bound ([kernel roofline r73](docs/notes/kernel-roofline-r73-2026-12-07.md)).
+- **Plateau rule:** stop exact kernel work when the next item is worth < 0.3 ms at C1 and < 1 ms at C6. It was met
+  after r77 ([open items](benchmarks/experiment-ledger.md#open-items-2026-12-09), [r77](benchmarks/reports/r77-warm-kernels-20261207.md)).
+- **CPU models before GPU time:** a host-time replay for launch removal, a confidence-trace replay for gate policies,
+  a schedule model for two session groups, a simulation for prefill interleave
+  ([C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md), [r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md),
+  [R4-10](docs/notes/r4-10-stage0-2026-12-06.md), [prefill interleave](docs/notes/prefill-interleave-2026-12-08.md)).
+
+### Warm bracket mode
+
+A cold-boot arm costs ~9.8 min: boot, a 404k prime, a second cold prefill in the C6 warm-up wave, then the measured
+phases. Warm mode boots and primes once and flips dispatch-only flags through `POST /admin/flags`: 94–99 s per arm,
+36 arms in 62.7 min against ~353 min cold. Warm controls agreed with each other to 0.00 ms (C1) and 0.06 ms (C6), and
+`WW_FAST_ATTN_V2=0` reproduced r75's cold delta ([r77](benchmarks/reports/r77-warm-kernels-20261207.md),
+[harness README](benchmarks/harness/README.md#warm-bracket-mode-warm_bracketsh), [runtime flags](docs/notes/runtime-flags-2026-12-07.md)).
+Boot-time and prompt-path settings still need cold boots, and every warm winner was confirmed cold.
+
+### Traps that produced wrong conclusions
+
+| Trap | What happened | Source |
+|---|---|---|
+| First request after boot | The first prompt chunk after boot cost ~2.0 s instead of ~1.0 s; the "60k gap" to vLLM was mostly this. A boot warm-up (`WW_WARMUP`) removed it | [ledger, rounds 25–30](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers) |
+| Stored prefixes confound decode | A "600 tok/s" C4/C6 baseline restored prefixes from an old persistent tier whose arithmetic class made the model write more draftable, code-heavier edits. Raw decode without the drafter was equal, and the static layout was 4–17 % faster at equal state | [ledger, static placement](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design) |
+| Fixed prompts re-roll draftability | Any output-class change re-rolled the same 4–6 completions and their acceptance; `--vary` fixed it. "588 / 559" became 490 / 506 on varied content | [ledger, rounds 25–30](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers) |
+| Seeds and page cache | A reused seed restores from the disk prefix tier instead of prefilling; page-cache state carries over between arms and dominates TTFT; a C6 arm evicts the Engram pages and slows the next cold prompts | [ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27), [prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28) |
+| A cuBLAS workspace changed one answer | r76's 8 MiB engine-owned workspace changed a GEMM algorithm on the prompt path and moved one 100k needle answer, invisible to every other fixture. r79 restored identity with 32 MiB and added the needle to the gate | [r78](benchmarks/reports/r78-quality-prefill-20261208.md), [r79](benchmarks/reports/r79-exactness-v3-20261208.md) |
+| A test produced 500 Xids | A misaligned cache base in a new attention test faulted v1's own kernel (Xid 13 ×501 plus one Xid 43) and moved the counter 17 → 519. It was a test defect; every later session reads "519 → 519" | [r75](benchmarks/reports/r75-kernel-levers-20261207.md) |
+| Profile DELAY drift | `profile.sh` `DELAY=218` was calibrated for a ~203 s prime; at r82's ~181 s it lands near the end of the second wave | [harness README](benchmarks/harness/README.md#pitfalls-we-hit) |
+| Warm LMCache vs cold vLLM | A "vLLM 190 s" prime came from an LMCache that already held prompt blocks; fresh-tier vLLM primes took 447–472 s. Later vLLM arms each got a fresh LMCache directory | [gap report](benchmarks/reports/vllm-gap-coding-20261205.md), [benchmark history](docs/notes/benchmark-history.md) |
+| The harness overrode the caller | A mixed-workload script exported its own `WW_TP2_ASYNC_PEER=1` after the caller's settings; a test override ran a 256 MiB pool and non-production placement | [ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials), [pool trap](benchmarks/experiment-ledger.md#benchmark-trap-transient-pool-size-in-the-override-2026-11-29), [rounds 31–32](benchmarks/experiment-ledger.md#rounds-31-to-32-production-profiles-and-vllm-comparisons) |
+| A flag silently took the old path | `WW_RESIDENT_NOWAIT` only takes its branch with `WW_MOE_STATS` off, so an earlier rejection had measured the waiting path and was void | [F2](benchmarks/reports/f2-resident-nowait-20261205.md) |
+| Tracer inflation | Backtraces inflated the 404k step from ~117 to 132 ms; traced `cudaFree` costs ~720 µs; traced C1 host time overstated the launch lever about threefold | [profile](benchmarks/reports/profile-coding-404k-20261205.md), [idle attribution](docs/notes/idle-attribution-2026-12-06.md), [C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md) |
+
+## 3. The journey in phases
+
+### Phase A. Bring-up and correctness (2026-11-25 to 11-27)
+
+**Bottleneck.** A correct engine first: checkpoint reader, 40-layer target, sparse attention with a compressed
+cache, Engram lookup, EXL3 expert kernels, HTTP adapters. The first build matched the first token on 4/4 reference
+prompts but 0/4 full continuations; matching the deployed sm_120 attention byte format fixed the first token
+everywhere and one full continuation ([development history](docs/notes/development-history.md)).
+
+**Shipped** ([ledger, bring-up](benchmarks/experiment-ledger.md#bring-up-two-card-tuning-and-ceilings-2026-11-25--report-roofline-development-history)
+unless noted):
+
+| Change | Measured |
+|---|---|
+| Device-resident target, GPU sampler, packed MXFP8 dense | 25.75 → 44.50 tok/s single stream; 86 tok/s on a 256-token control |
+| Learned drafter: the pack's MTP/DSpark head with a code-tuned overlay | 269.8 (released) vs 300.6 (code-tuned) tok/s; target-only 84.4 |
+| Learned confidence cutoff 0.4 | verify rows 929 → 824 for the same 634 accepted; 260 → 270 tok/s |
+| Staged expert split across both cards | 287.97 vs 260.14 / 259.64 tok/s |
+| Joint six-client target, packed index scorer, radix dispatch | 336 → 399 tok/s on six coding clients; full windows 243 → 361 |
+| LFU expert eviction | uploads per 404k wave 2,676 → 1,191 (−55.5 %); 278.1 vs 263.8 / 258.6 tok/s ([expert cache](benchmarks/reports/expert-cache.md)) |
+| Shared packed KV rows on prefix restore | six 404k 296.6 vs 278.2 / 278.8; six 524k 287.7 vs 202.7 / 204.4 ([shared prefix](benchmarks/reports/shared-prefix.md)) |
+| Output repetition as a draft source (`WW_OUTPUT_LOOKUP=repeated`) | C4 590.2 vs 463.7, C6 582.9 vs 505.2 ([concurrent repetition](benchmarks/reports/concurrent-repetition.md)) |
+| 64-token prefix checkpoints, decoupled from the 8,192-token compute chunk | C4 / C6 +57.5 / +90.6 % on repeated 25k prompts ([prefix fix](benchmarks/reports/prefix-fix-benchmark-20261127.md)) |
+
+The drafter is not a lookup table. It is the checkpoint's 3-layer MTP head with a rank-256 Markov head and a learned
+confidence head; prompt and output lookup are a separate source chosen per round
+([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md)).
+
+**Rejected:** splitting all dense projections across both cards and direct remote expert reads (both slowed short
+coding); draft maximum 5 (−8.5 to −8.7 %); CPU host-expert overlap (C4 −6.7 %); Hyperflare-style depth calibration
+(−4.6 / −2.4 %); fixed and cost-aware shared draft budgets (−3 to −8 %); MoE-group CUDA graphs (±0.5 %)
+([ledger, earlier reports](benchmarks/experiment-ledger.md#earlier-reports-migrated), [concurrent edits](benchmarks/reports/concurrent-edits.md)).
+
+### Phase B. Prefill: from 64-token chunks to a two-GPU prompt path (2026-11-26 to 11-30)
+
+**Bottleneck.** With 64-token chunks cold prefill was 4.1–8.3× slower than vLLM (505k: 438.1 vs 52.9 s)
+([ledger](benchmarks/experiment-ledger.md#wide-tp2-prefill-and-the-packs-s8b-kernel-2026-11-2627--report)). Profiles then
+showed both GPUs idle 55 % of a 60k prompt, a host bounce of the layer-20 activation and synchronous peer copies
+([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27)).
+
+**Shipped** (cold samples with same-seed controls):
+
+| Change | Measured | Source |
+|---|---|---|
+| Decoder pruning (skip expiring work in layers 21–39 far from a snapshot) | 60k 43.6 vs 60.8 / 64.0 s | [ledger](benchmarks/experiment-ledger.md#cold-prefill-deferred-decoder-work-2026-11-26--report) |
+| 8,192-token physical chunks on TP2 rank shards, FP8 index | 505k 164.4 s on the Nov 27 defaults | [ledger](benchmarks/experiment-ledger.md#recommended-default-headline-and-prefix-checkpoint-fix-2026-11-27--report-report) |
+| Sampled-threshold exact top-512 | 196k 27.9 vs 34.2 / 31.7 s | [ledger](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28) |
+| Head-parallel prompt attention (heads 32–63 on the peer) | 196k 33.8 vs 41.9 / 35.4 s; turning it off later cost +17 to +23 % | [ledger](benchmarks/experiment-ledger.md#head-parallel-prompt-attention-2026-11-28) |
+| Static expert placement, one S8B group per device per layer (round 19) | tails after a C6 wave 1k–16k 0.33–2.32 s against ~0.6–4.2 s; zero expert uploads per chunk | [ledger](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design) |
+| GPU prompt router, async prefix store, half-precision staging, 4 slices, transfer-stream collect (round 20) | fresh 60k / 196k 9.3 / 25.8 → 7.8–7.9 / 21.8–21.9 s | [ledger](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design) |
+| Concurrent `wo_b` halves, fused finish, FP16 peer sums, fused rotation, BF16 residual streams, 12k chunks (rounds 25–29) | fresh 196k 20.63 → ~16.3 s | [ledger](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers) |
+| Persistent peer flash pages, 4-slice collect and `wo_b`, boot warm-up (round 30) | 505k 48.1 → 44.13 s; six × 404k 275 s | [ledger](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers) |
+| Drop prompt rank shards after prompts (round 31) | six × 404k 203 s (vLLM 265–287 then) | [ledger](benchmarks/experiment-ledger.md#rounds-31-to-32-production-profiles-and-vllm-comparisons) |
+
+Two of these changed the output class on purpose (FP16 peer sums, BF16 residual streams). Both passed GSM8K and
+HumanEval first; BF16 streams flipped one HumanEval item (159 vs 160 of 164) and were kept on the owner's preference
+([ledger, rounds 25–30](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers)).
+
+**Rejected, with reasons:** 12k and 16k chunks on the early path (slower, and 16k faulted); a full-slot path for every
+prompt before static placement (~1.9 s vs ~1.0 s per chunk); event-ordered peer copies on round 11 (Xid 31; re-gated
+safely on round 12); a pinned host expert tier (0 hits within one process); preloading layers (evicts Engram pages);
+an Engram random-read hint (synchronous gathers made random NVMe reads cost more); `mlock` of the Engram tables (helps
+after decode, costs ~1–2 s fresh, not deployed); any owner/peer expert split other than even (monotonically worse)
+([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27),
+[prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28),
+[earlier CPU expert and scheduling trials](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials)).
+
+### Phase C. Expert placement and the cache (2026-11-26 to 12-05)
+
+**Bottleneck.** At C6 the step is dominated by expert weight reads; every miss is a 13.3 MB upload on the critical
+path, and essays or long prompts push decode-hot experts out.
+
+**Shipped:**
+
+| Change | Measured | Source |
+|---|---|---|
+| LFU with lifetime counts (oracle bound 771 uploads per wave, LFU 1,191, LRU 2,676) | see Phase A | [expert cache](benchmarks/reports/expert-cache.md) |
+| Decode misses evict TP2 rank shards first | C6 after a 189k prompt 179–331 → 273–532 tok/s | [shard eviction](benchmarks/reports/expert-shard-eviction-20261127.md) |
+| 88 GiB cache with a 4 GiB reserve | C4 535.0 vs 499.0 / 500.5 | [C4/C6 round 3](benchmarks/reports/c46-round3-20261127.md) |
+| GPU-resident routing and expert dispatch (round 14) | C4 +13 %, C6 +4 % | [ledger](benchmarks/experiment-ledger.md#decode-gpu-resident-routing-and-expert-dispatch-2026-11-29--design-and-outcome) |
+| Static hot set plus pinned host cold set (round 19) | C6 +13–17 % at equal state; decode without the drafter +9 % | [ledger](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design) |
+| Pinned experts taken out of the eviction scan (round 36) | 400k essays +7 % | [ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials) |
+| Expert headroom 2 → 1 GiB with allocate-first (round 43) | median 101k 206.6 → 224.0, 401k 185.6 → 201.25 tok/s | [ledger](benchmarks/experiment-ledger.md#round-43-allocator-and-release-gates) |
+
+**Rejected:**
+
+- **CPU experts for decode, as built.** On 2026-11-26: 266.4 vs 297.2 / 298.8 tok/s at six 404k, with 0–4 of 36
+  outputs identical to GPU ([CPU experts](benchmarks/reports/cpu-experts.md)). With asynchronous promotion: −3 to −5 %;
+  on round 38: flat; with sync-free decode: worse ([ledger](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials),
+  [rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)). The pool served
+  a miss about as slowly as the upload it replaced, and the per-layer route read-back stayed. vLLM gains +10.8–15.7 %
+  from its CPU experts ([concurrent edits](benchmarks/reports/concurrent-edits.md)); here the pinned hot set leaves
+  few misses for them to take.
+- **Re-planned hot sets.** A plan fitted to 404k coding gained +5.2 % there but lost 4.3–5.0 % on 25k edits with
+  fills ×2.44; a code-plus-prose plan gained 4 % on essays and lost 5.5 % on 25k. A fixed pinned set trades one
+  workload for another ([E0–E2](benchmarks/reports/e0-e2-20261205.md),
+  [ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+- **Expert prefetch from a lookahead router:** 400k −9 to −16 %, 25k −8.6 %. The extra router, read-back and
+  speculative uploads cost more than they hid ([ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+
+### Phase D. Memory, lifetimes and the Xid 31 hunt (2026-11-27 to 12-05)
+
+**Bottleneck.** Intermittent copy-engine and MMU faults (Xid 31) stopped runs. Several real lifetime bugs were
+found and fixed along the way:
+
+| Fault | Cause | Fix |
+|---|---|---|
+| ~44 % of fresh processes faulted on the first cold request | A pooled `compact` buffer freed while GPU 2's copy engine still wrote into it | Keep it until the next router read ([ledger](benchmarks/experiment-ledger.md#stability-xid-31-copy-engine-fault-2026-11-27)) |
+| TP2 prompts after decode faulted in 4 of 5 runs | A peer push into a transient that the host could `cudaFree` | Pull on the consumer's stream, round 16 ([ledger](benchmarks/experiment-ledger.md#tp2-collect-peer-side-push-raced-with-the-owners-free-2026-11-29)) |
+| Deterministic fault after a 7.3k prompt | A GPU with no routed experts in a layer ran the previous layer's descriptors | Skip empty sides, round 18d ([ledger](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials)) |
+| Faults with stream-ordered transients (rounds 37–41) | Async frees ordered only after the legacy streams while side streams still read | Rolled back; async TP2 peer prefill off ([ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)) |
+
+One fault survived all of that. On 2026-12-04, fences, slot-free ordering and allocation gates did not stop it and
+cost up to 56.6 % of decode ([ledger, round 67](benchmarks/experiment-ledger.md#round-67-physical-headroom-before-moe-kernel-scratch-growth-2026-12-04-utc)).
+A release trace of every allocation showed the faulting address had never been mapped in the process: a bad pointer
+value, not a use-after-free ([release trace, coding prime](benchmarks/reports/release-trace-coding-20261205.md)).
+A GPU core dump then named the kernel: the head-parallel prompt attention passed an LSE stride of 64 into a 32-head
+workspace, so LSE floats overwrote window indices that the same launch was reading
+([core analysis](benchmarks/reports/release-trace-core-20261205.md), [fix note](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md)).
+After the fix a model-free canary fails on the old code, and 17 of 17 cold primes were clean against a pre-fix rate of
+3 in 42 ([validation](benchmarks/reports/lse-stride-fix-validation-20261205.md)). The stream-wide slot fence built
+during the hunt was removed, and no later session recorded a new Xid outside the r75 test defect (§2).
+
+The memory side produced its own fixes: deferred and all-device frees (rounds 18b and 34), evict-until-free on an
+OOM retry (round 35b) and physical preflight of large scratch (rounds 51–56)
+([ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials),
+[round 56](benchmarks/experiment-ledger.md#round-56-smaller-scratch-preflight-with-2-gib-expert-headroom-2026-12-03)).
+
+### Phase E. The decode critical path (2026-12-05 to 12-08)
+
+On 2026-12-05 vLLM led the production workload: C6 404k coding 430.4 against 275.6 tok/s. Tokens per step were
+about equal (~4.6 vs ~4.8 per sequence), but a native target pass took 99–102 ms against 64–71 ms per vLLM step
+([gap report](benchmarks/reports/vllm-gap-coding-20261205.md)). The gap was step time, not drafting.
+
+**E1. Host allocator churn.** The profile showed both GPUs idle 56.3 ms of a 116.9 ms traced step, 852 `cudaFree`
+per step from `capacity()` reclaiming transients that the next layer re-allocated, and 43.3 ms per step in expert
+acquisition ([profile](benchmarks/reports/profile-coding-404k-20261205.md)).
+
+| Change | Measured | Source |
+|---|---|---|
+| Lazy capacity query (`WW_LAZY_CAPACITY`, r68a) | C6 coding +5.5 to +8.5 %, allocations 704 → 456 per step; 400k essays +7 to +10 % | [allocator flags](benchmarks/reports/alloc-flags-coding-20261205.md), [gates](benchmarks/reports/lazy-capacity-gates-20261205.md) |
+| One all-stream fence per reclaim (`WW_FREE_BATCH`, r68b) | +4.1 to +5.0 % (313–315 tok/s), 3 of 3 brackets | [r68 flags](benchmarks/reports/candidate-r68-flags-20261205.md) |
+| Decode arena v2: per-step bump arena with same-stream reuse, 128 MiB (r68c) | +10.4 to +11.8 %, forward 70.7 → 62.1 ms, 25k +6.1 to +6.6 % | [E3/E4](benchmarks/reports/e3-e4-20261205.md), [design](docs/notes/decode-arena-v2-2026-12-05.md) |
+
+Arena v1 had lost (25k −12 to −14 %, fills ×3.2): its all-stream reader fence made it hold two to three layers of
+transients. v2 relies on stream order alone, so its working set is the live peak
+([arena A/B](benchmarks/reports/arena-ab-20261205.md), [v2 note](docs/notes/decode-arena-v2-2026-12-05.md)).
+Lazy capacity itself had been rejected on round 35b (+1 %, inside noise, on 400k essays); once the allocator was the
+bottleneck it was worth 7 % ([ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+
+**E2. Critical-path idle.** After the arena, C1 404k was compared for the first time: vLLM 271.8 against 220–224
+tok/s, a 26.6 ms step against 18.2–18.6 ms at 5.9 against 5.0 tokens per step ([E0/C1](benchmarks/reports/e0-r68c-c1-20261205.md)).
+The idle ledger showed the kernels on the C1 path already summed to 18.9 ms, so only idle removal was left, and that
+each layer made about six cross-GPU hops ([idle attribution](docs/notes/idle-attribution-2026-12-06.md),
+[round 4](docs/notes/vllm-gap-round4-2026-12-06.md)). R4-1 tested the hop hypothesis: with TP dense off at equal chunk
+size the C1 step fell 1.78 ms and C6 forward 4.95 ms, but that configuration cannot ship (prompt chunks ≤ 512, prime
++125 %) ([R4-1](benchmarks/reports/r4-1-tp-dense-20261206.md)). The next rounds removed the same latency and kept TP.
+
+| Change | Measured | Source |
+|---|---|---|
+| Solo drafter width 9 (`WW_SPEC_K_SOLO`, r68d) | C1 +3.2 %; K=9 for every step had cost 25k −3.3 % | [R3-4a](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| Early route/x staging before the shared expert (r69) | C1 +4.7 % alone | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md), [note](docs/notes/early-staging-2026-12-06.md) |
+| Fetch hiding: resident experts launch before the misses land (r69) | C6 forward −5.1 ms alone; fetches on the path 6.4 → 1.5 ms | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md), [note](docs/notes/fetch-hiding-2026-12-06.md) |
+| Hop fusion: P2P stores and flag pollers for staging and TP (r70) | with the next two rows: C1 step 26.45 / 26.27 → 23.74 ms, C6 forward 61.06 → 54.96 ms; hop latency on the C1 path 2.39 → 0.44 ms | [r70](benchmarks/reports/r70-c1-levers-20261206.md), [design](docs/notes/r4-9-hop-fusion-2026-12-06.md) |
+| Hyper-connection tail on a side stream (r70) | owner-expand tail on the path 0.66 / 1.40 → 0.09 ms | [r70](benchmarks/reports/r70-c1-levers-20261206.md) |
+| Prompt-buffer release after prompts (r70) | ~7.7 GiB released per 404k turn; coding fills ×0.59 | [r70](benchmarks/reports/r70-c1-levers-20261206.md) |
+| Hop fusion for the collect, push variant (r71) | C1 23.03 ms (275.2 tok/s), C6 forward 53.76 ms | [r71](benchmarks/reports/r71-collect-rows-20261206.md) |
+| Cached free-memory estimate and lite acquire (r73) | C6 forward −1.2 ms; `cudaMemGetInfo` on the path 0.58 → 0.03 ms | [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md), [note](docs/notes/c6-host-path-2026-12-06.md) |
+| Attention uploads and the route read-back on a copy stream (r73) | with the row above: C1 22.48 ms (282.0 tok/s), C6 forward 52.16 ms | [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md), [note](docs/notes/upload-stream-2026-12-07.md) |
+
+**E3. Kernels, once the path was kernel-bound.** By r73 most of the critical path was kernels (C6: 58.6 of 65.9 ms
+traced). The roofline ranked the attention core, indexer top-k selection, owner dense projections, `expand_prepare`,
+the indexer scorer and the router dots, each with a bit-exact mechanism ([kernel roofline](docs/notes/kernel-roofline-r73-2026-12-07.md)).
+
+| Change | Measured | Source |
+|---|---|---|
+| Multi-row indexer scorer (`WW_DECODE_INDEX_MMA=3`, r74) | C1 22.51 → 22.23 ms, C6 forward 53.40 / 53.04 → 51.68 ms | [r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md) |
+| r75 set: `expand_prepare` load hoisting, weight-stationary router with register top-k, attention core v2, batched radix top-k selection, exact expert grids, fused q/kv prep, split argmax, one-tile dense up to 48 rows | together: C1 22.27 → 19.52 ms (324.6 tok/s), C6 forward 51.1 → 41.29 ms (510 tok/s), 25k 727 vs 587 | [r75](benchmarks/reports/r75-kernel-levers-20261207.md) |
+| Indexer score epilogue, 8-token head tiles, weight-stationary dot tiles (r77) | C1 18.66 / 18.67 ms (331.4 tok/s) | [r77](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| Attention core v3 for launches of ≥ 16 rows (r79) | C6 forward −0.4 ms (warm); attention family on the C6 path 1.75 → 1.46 ms | [r79](benchmarks/reports/r79-exactness-v3-20261208.md) |
+
+The largest single r75 item was the attention core (C6 forward 48.05 ms alone against 51.09–51.24): it had run at
+5.5 % of tensor peak, reconverting FP32 queries for every MMA and gathering keys one CTA at a time
+([r75](benchmarks/reports/r75-kernel-levers-20261207.md), [roofline](docs/notes/kernel-roofline-r73-2026-12-07.md)).
+The top-k selection family went from 744 to 57 launches per C6 step. After r77 the plateau rule was met.
+
+**E4. Speculation policy.** The acceptance study found the drafter already strong at C1 (7.35 proposed, 5.39
+accepted per round) and each extra verify row costing ~1 ms at C1 ([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md)).
+A threshold-0 trace boot let gate policies be replayed on the CPU. The replay's top policy (`survival:0.25/fixed:0.5`,
+predicted C1 +2.65 %) lost on the GPU (C1 317.0 against 324.2 / 324.8 tok/s); a combined policy
+(`fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`) won 328.0 and was promoted. After the r75 kernels a verify row cost
+only 0.68–0.85 ms against the 1.24 ms the replay was calibrated on, which halved the predicted gains
+([r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md), [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md),
+[note](docs/notes/confidence-gate-policy-2026-12-07.md)).
+
+### Phase F. Prefill, second pass (2026-12-07 to 12-08)
+
+**Bottleneck.** The r78 profile of the 204 s prime: strict round robin, one 12,288-row chunk per session per step;
+both GPUs busy ~95 s, owner alone ~50 s, peer alone ~26 s, neither ~34 s (28 s of it exposed copies); a chunk cost
+876 ms plus 0.69 ms per 1k positions for the indexer ([r78](benchmarks/reports/r78-quality-prefill-20261208.md),
+[prefill profile](docs/notes/prefill-profile-2026-12-08.md)).
+
+| Change (r82) | Prime (controls 204.7–205.6 s) | Source |
+|---|---:|---|
+| Prompt indexer v2: taller tiles, FP8 multi-row scorer, radix top-512 (indexer 147 / 157 → 48 / 55 ms per chunk per GPU) | 185.9 s | [r82](benchmarks/reports/r82-prefill-kernels-20261208.md), [note](docs/notes/prompt-indexer-v2-2026-12-08.md) |
+| Owner-only work moved off the owner (`WW_PROMPT_PEER_WORK`) | 203.7 s | [r82](benchmarks/reports/r82-prefill-kernels-20261208.md), [note](docs/notes/prompt-owner-rebalance-2026-12-08.md) |
+| Async prefix stores (store gaps 2.74 → 1.03 s) | 203.4 s | same |
+| Sliced Engram return | 203.5 s | same |
+| All four | **182.6 s (−11 %)**; 505k 39.5–41.6 s | same |
+
+**Rejected:** copy hiding (prime −0.8 s against a −10 s gate; the freed copy time went to exposed cold-expert uploads,
++41 ms per chunk); two prompt lanes (pair/serial wall 0.89–0.98 against a ≤ 0.85 gate: one host thread blocks per
+lane); chunk 16384 (prime 208.6 s, outputs changed, two scratch OOMs); arrival-order scheduling v1–v3 (§5)
+([r80](benchmarks/reports/r80-prefill-round-20261208.md), [r82](benchmarks/reports/r82-prefill-kernels-20261208.md)).
+
+### Phase G. Robustness and operability (2026-12-07 to 12-09)
+
+- **Prefill scratch evict-and-retry** (r81). A dense prompt-scratch regrow had no recovery path and returned HTTP 500
+  on a first chunk after decode pressure; fixed and promoted with request-error logging
+  ([r81](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md), [note](docs/notes/prefill-scratch-recovery-2026-12-08.md)).
+  The final session logged 27–34 recovered MoE allocation retries per run, none exhausted ([BENCHMARKS.md, faults](BENCHMARKS.md#faults)).
+- **Eager side contexts and a tracked cuBLAS workspace** (r76, r79). cuBLAS's default 64 MiB workspace per handle,
+  created lazily in the first decode step, had broken the free-memory estimate
+  ([r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md), [note](docs/notes/eager-side-contexts-2026-12-07.md)).
+- **Runtime flags endpoint** (`/admin/flags`), the basis of warm brackets ([note](docs/notes/runtime-flags-2026-12-07.md)).
+- **`WW_*` rename and portability:** the r82 engine under the new names, bit-identical; GPU selection by `WW_GPUS`
+  ([validation](benchmarks/reports/ww-env-validation-20261209.md), [portability](docs/notes/portability-2026-12-09.md),
+  [rename plan](docs/notes/rename-white-whale-2026-12-09.md)).
+- **Dashboard** `ww-top` ([dashboard guide](docs/dashboard.md)).
+
+## 4. What made the difference, ranked
+
+Ranked by the size of the measured effect on the metric each change targeted. The large multiples came from
+structural changes in November; most December wins were 3–12 % each. Gains are against same-session controls unless
+the row says otherwise.
+
+| Change | Metric | Effect | Why it worked | Source |
+|---|---|---|---|---|
+| 8,192-token TP2 prompt chunks, then the static two-GPU prompt path (rounds 7–31) | Six-client 404k prime | 3,714.6 → 203 s over many rounds, not one bracket | Large chunks amortise weight reads; both GPUs work in every layer | [ledger](benchmarks/experiment-ledger.md#rounds-31-to-32-production-profiles-and-vllm-comparisons) |
+| 64-token prefix checkpoints | C4 / C6 on repeated prompts | +57.5 / +90.6 % | Restores the whole prefix instead of re-prefilling up to a chunk | [prefix fix](benchmarks/reports/prefix-fix-benchmark-20261127.md) |
+| Output repetition as a draft source | C4 / C6, 25k edits | +27 / +15 % | Edits repeat their input; copied tokens verify at high acceptance | [concurrent repetition](benchmarks/reports/concurrent-repetition.md) |
+| LFU eviction | Expert uploads per 404k wave | −55.5 % | Lifetime counts keep decode-hot experts resident | [expert cache](benchmarks/reports/expert-cache.md) |
+| r75 bit-exact kernel set | C1 step / C6 forward | 22.27 → 19.52 ms / 51.1 → 41.29 ms | Latency-bound kernels on a path that had become kernel-bound | [r75](benchmarks/reports/r75-kernel-levers-20261207.md) |
+| Hop fusion with the HC side stream and buffer release (r70–r71) | C1 step / C6 forward | 26.4 → 23.0 ms / 61.1 → 53.8 ms | Removes most of ~0.2 ms of cross-GPU signalling per layer | [r70](benchmarks/reports/r70-c1-levers-20261206.md), [r71](benchmarks/reports/r71-collect-rows-20261206.md) |
+| Decode arena v2 | C6 404k coding | +10.4 to +11.8 % | Transients reused in stream order; no `cudaFree` inside both-idle windows | [E3/E4](benchmarks/reports/e3-e4-20261205.md) |
+| Prompt indexer v2 (and the three rebalance flags) | Prime | 205 → 185.9 s (182.6 s with all four) | Indexer time grew with context; tiles 3.7–4.6× taller | [r82](benchmarks/reports/r82-prefill-kernels-20261208.md) |
+| Static expert placement | Prompt tails after decode; C6 at equal state | ~2× faster tails; +13–17 % | No per-chunk expert uploads; cold experts stream through a ring | [ledger](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design) |
+| Verified output repetition for a lone decoder | C1 25k / 404k | +24.8 / +8.6 % | Copies agreeing fields instead of drafting them | [single-client decode](benchmarks/reports/single-client-decode.md) |
+| Head-parallel prompt attention | Cold 60k / 196k | Turning it off cost +17 / +23 % | The peer attends half the heads | [ledger](benchmarks/experiment-ledger.md#rounds-21-to-24-decode-grouping-and-prompt-residuals) |
+| GPU-resident decode dispatch | C4 / C6 | +13 / +4 % | The host reads back compact routes only | [ledger](benchmarks/experiment-ledger.md#decode-gpu-resident-routing-and-expert-dispatch-2026-11-29--design-and-outcome) |
+| Lazy capacity, then batched free | C6 404k coding | +5.5 to +8.5 %, then +4.1 to +5.0 % | Fewer allocator calls inside both-idle windows | [allocator flags](benchmarks/reports/alloc-flags-coding-20261205.md), [r68 flags](benchmarks/reports/candidate-r68-flags-20261205.md) |
+| Early staging and fetch hiding | C1 / C6 forward | +6.1 % / −6.1 ms | The peer starts earlier; misses no longer block resident experts | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md) |
+| Solo drafter width 9 | C1 404k | +3.2 % | Extra rows are cheap only while one session decodes | [R3-4a](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| Host path (free-memory estimate, lite acquire, upload stream) | C1 step / C6 forward | −0.55 ms / −1.7 ms | Host calls taken off the critical path | [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md) |
+| Confidence-gate policy | C1 404k | +1.0 to +1.2 % | Policy chosen from a replayed confidence trace | [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md) |
+
+Attribution caveat: the December decode rounds were measured one at a time, each on top of the previous production
+image, so their gains compound and their order matters. A saving converts only when it is on the critical path at the
+time it lands ([idle attribution](docs/notes/idle-attribution-2026-12-06.md)).
+
+## 5. What did not work, and why
+
+| Idea | Expected | Measured | Why | Reopen trigger |
+|---|---|---|---|---|
+| Two-lane decode (two micro-batches) | Overlap one lane's router wait with the other's kernels | C6 479.6 vs 556; on round 20d 432 vs 502 | Two half batches double the per-layer fixed costs at ~30 rows | None recorded ([note](docs/notes/decode-pipelining.md)) |
+| Session-homed attention, two homes | Both GPUs run attention at C6 | −11 to −13 % (C4/C6); −36.7 % with two host threads (E4) | One host thread issues both lanes; GPU time per token +30 % | Far fewer launches per layer ([note](docs/notes/session-parallel-attention.md), [E3/E4](benchmarks/reports/e3-e4-20261205.md)) |
+| Two session groups per layer (R4-10) | Up to −7 ms per pass | Modelled −0.1 to −2.5 % with TP dense on | Group B waits for exactly the peer work the split should overlap | TP dense off (or a decode-only form) promoted ([note §5](docs/notes/r4-10-stage0-2026-12-06.md)) |
+| Head-split decode attention (R4-6), as built | C1 −1.2 ms | C1 −0.15 / −0.20 ms against a 0.7 ms gate | Host on the path 1.9 → 9.9 ms (traced) ate the gain | R4-6b host-light design, −0.45 to −0.70 ms estimated ([r70](benchmarks/reports/r70-c1-levers-20261206.md), [R4-6b](docs/notes/r4-6b-host-light-headsplit-2026-12-07.md)) |
+| TP dense off / full dense copies (R4-1) | Remove 4 of ~6 hops per layer | C1 −1.78 ms at equal chunk, but prime +125 %; decode-only copies: C1 fills ×1.98, C6 below controls | Prompts need TP above 512-row chunks; the copies cost expert cache | R4-1b, `wq_b`/`wo_b` copies only ([R4-1](benchmarks/reports/r4-1-tp-dense-20261206.md)) |
+| Direct-store collect (r71) | Fewer pushes | Exact; C1 step 32.49 vs 23.03 ms (+41 %) | The expert passes' remote stores stall | None ([r71](benchmarks/reports/r71-collect-rows-20261206.md)) |
+| Direct staging and TP input (r72) | Fewer pushes | Flat to +0.9 ms | The removed pushes were already off the path | None ([r72](benchmarks/reports/r72-direct-staging-20261206.md)) |
+| Decode CUDA graphs (F9 stage B/C) | 2–6 ms | C1 +1.3 %, inside the cross-boot band; fills ×1.16 | Launch cost was hidden behind GPU work at C1; a later model puts graphs at −0.14 to −0.40 ms for 2–5 weeks | A capture with the host back on the path ([F9](benchmarks/reports/f9-graph-stage-bc-20261206.md), [C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md)) |
+| Resident no-wait MoE (several rounds) | Remove the route read-back | F2 −7.3 %; F2b (with LFU touches) C1 −7.1 % | Resident hits lost their LFU touches; with touches, ~50 µs per layer of no-wait cost | None ([F2](benchmarks/reports/f2-nowait-arena-20261205.md), [F8/F2b](benchmarks/reports/f8-f2b-20261206.md)) |
+| Context-parallel decode index (F8) | C6 −1.5 to −2.7 ms | Flat; coding VRAM floor 220 vs 514–556 MiB | Unknown whether the owner scan is on the path | An nsys capture with the flag on, then stages 1b/1c ([F8/F2b](benchmarks/reports/f8-f2b-20261206.md)) |
+| Tree speculation | +40 % tokens per step at C1 (design estimate) | Modelled −3 % C1, −6 % C6 at depth 1; the runner-up rescues 8.9 % of rounds | Extra verify rows cost expert reads | Not recommended ([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md), [design](docs/notes/tree-speculation-design.md)) |
+| Draft blend, lookup plus learned | +2 % on agent transcripts | Replay +0.86 % on Pi, −1.10 % on 25k | Agent transcripts barely use lookup; the waste is lookup over-proposal | A lookup-length policy instead ([note](docs/notes/draft-blend-2026-12-08.md)) |
+| Drafter retrain | +1.5 to +5 % C1 (estimate) | Not run | 7–12 days plus training GPU time, high risk | None ([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md)) |
+| Wider drafts or a lower gate for every step | More tokens per step | K=9: C1 +3.2 %, 25k −3.3 %; gate 0.3: C6 +3.0 % did not repeat | Rows are expensive once more than one session decodes | Became the solo-only width ([R3-1](benchmarks/reports/r3-speculation-c1-20261206.md), [R3 kernels](benchmarks/reports/r3-kernels-20261206.md)) |
+| Fused MXFP8 GEMV | Fewer launches | −4 to −5 % | A serial last-CTA sum and doubled L2 reads | None ([ledger](benchmarks/experiment-ledger.md#rounds-21-to-24-decode-grouping-and-prompt-residuals)) |
+| Stream-ordered transients (`WW_ASYNC_TRANSIENTS`) | +3 to +8 % | Faults in rounds 37–41 | Frees ordered only after the legacy streams | Rolled back ([ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)) |
+| Arrival-order prompts (v1–v3) | Earlier mean TTFT | Mean TTFT −40 to −41 %; first C6 wave after the prime −5 to −19 %; v1 starved a short prompt (2.51 → 12.6 s) | Early finishers' checkpoints age out of the RAM prefix tier and restore from disk | v3a with the r82 settings, or a larger `WW_PREFIX_RAM_MIB` ([r80](benchmarks/reports/r80-prefill-round-20261208.md), [r81](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md), [r82](benchmarks/reports/r82-prefill-kernels-20261208.md)) |
+| Prefill copy hiding | Prime −12 to −17 s | −0.8 s | The freed copy time went to cold-expert uploads | None ([r80](benchmarks/reports/r80-prefill-round-20261208.md)) |
+| Two prompt lanes | Prime −20 to −35 s (simulated) | Gate failed (0.89–0.98 against ≤ 0.85) | One host thread blocks per lane | None ([note](docs/notes/prompt-lanes-2026-12-08.md)) |
+
+Three ideas lost first and won later, after the bottleneck moved:
+
+- lazy capacity (flat on round 35b, +7 % on 2026-12-05);
+- the cached free-memory estimate (rejected as F3, promoted as mode 2 in r73);
+- the one-tile dense policy (flat in R3-2, where its savings became idle time; promoted for up to 48 rows in r75 once
+  the C6 path was kernel-bound).
+
+Split argmax followed the same path: not promoted in r73, kept in r75 under keep-gains
+([F1/F3](benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md), [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md),
+[R3 kernels](benchmarks/reports/r3-kernels-20261206.md), [r75](benchmarks/reports/r75-kernel-levers-20261207.md)).
+
+## 6. Where vLLM still wins, and what is left
+
+From [BENCHMARKS.md, where vLLM still wins](BENCHMARKS.md#where-vllm-still-wins):
+
+| Gap | White Whale | vLLM | Why |
+|---|---:|---:|---|
+| Burst mean TTFT (6 × 404k) | 181.0 s | 159.1 s | vLLM serves the prompts one at a time; White Whale's round robin finishes all six together, 88 s sooner at the last first token |
+| Burst first-client TTFT | 180.3 s | 49.1 s | Same |
+| Six cold 25.6k prompts sharing a prefix | 12.36 s | 2.67 s | vLLM computes the shared prefix once (332,800 of 358,750 prompt tokens from its cache); White Whale prefills each copy |
+| Restore six cached ~401k contexts | 2.6 s | 1.5 s | GPU prefix cache against White Whale's RAM tier |
+| C1 404k step | 18.68 ms | 18.32 ms | White Whale still decodes 19 % faster: 6.19 against 5.11 tokens per step |
+| C6 tokens per step per sequence | 4.62 | 4.79 | vLLM's C6 step is 39 % longer |
+| Best single-prompt prefill samples | 12.9–13.4k tok/s | 13.4–13.9k tok/s | vLLM's prefill is bimodal; its median is 9.4–10.0k |
+
+Remaining levers, from the ledger's [open items](benchmarks/experiment-ledger.md#open-items-2026-12-09) (none is required):
+
+| Lever | Estimated value | Status |
+|---|---|---|
+| In-flight shared-prefix dedup for concurrent prompts | The largest TTFT gap (12.4 vs 2.7 s) | Open |
+| Arrival order v3a with the r82 settings or a larger prefix RAM tier | Mean TTFT −41 % if the first-wave cost goes away | Re-test |
+| EP expert balance across GPUs | ~1–2 s on the prime | Open |
+| Engram `wkv` return issued a layer early | ~1 s on the prime | Open |
+| PDL on the hot same-stream C1 kernel chains | −0.16 to −0.52 ms per C1 step (modelled) | Open |
+| R4-6b host-light head split | −0.45 to −0.70 ms per C1 step | Not started |
+| GPU clock locking | Unknown | Untested, needs sudo |
+| Prompt indexer mode 8 vs 9 | One sample each (185.9 vs 187.5 s) | Needs a second sample |
+
+All estimates in this table are the ledger's or the notes' estimates, not measurements.
+
+## 7. Lessons
+
+- **Only critical-path idle converts to speed.** Each GPU idled ~40 ms of an 80 ms C6 step, but only 29.9 ms of it
+  was on the critical path ([idle attribution](docs/notes/idle-attribution-2026-12-06.md)).
+- **Kernel speedups off the path become idle time.** The one-tile dense change halved two projections in R3-2 and did
+  not move the C6 step ([R3 kernels](benchmarks/reports/r3-kernels-20261206.md)).
+- **Re-test rejected ideas when the bottleneck moves.** Lazy capacity, the free-memory estimate and the one-tile
+  policy each lost once and won later (§5).
+- **Measure identity, not just speed.** A cuBLAS workspace size changed one needle answer and nothing else; only the
+  needle in the gate caught it ([r78](benchmarks/reports/r78-quality-prefill-20261208.md)).
+- **In speculative decoding, the text is a hidden variable.** Stored prefixes and fixed prompts each produced a
+  "faster" baseline that was really more draftable text ([ledger](benchmarks/experiment-ledger.md#static-expert-placement-phase-1-2026-11-29--design)).
+- **Bracket with controls on both sides.** The host drifted ~3.5 % in one evening, more than most single December
+  gains ([ledger preamble](benchmarks/experiment-ledger.md)).
+- **Try cheap config levers first.** Lazy capacity was an existing flag worth 7 %, and R4-1 was an env flip that
+  confirmed the hop hypothesis before hop fusion was built ([gates](benchmarks/reports/lazy-capacity-gates-20261205.md),
+  [R4-1](benchmarks/reports/r4-1-tp-dense-20261206.md)).
+- **Model on the CPU before spending GPU time.** The R4-10 schedule model and the draft-blend replay each stopped a
+  multi-day build using traces that already existed ([R4-10](docs/notes/r4-10-stage0-2026-12-06.md), [draft blend](docs/notes/draft-blend-2026-12-08.md)).
+- **Traced host time lies.** The launch-removal replay found the traced C1 host lever overstated about threefold
+  ([C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md)).
+- **Keep rejected code default-off, with its record.** Flags such as `WW_DECODE_PIPELINE`, `WW_RESIDENT_NOWAIT`,
+  `WW_DECODE_GRAPH`, `WW_CP_INDEX` and `WW_PROMPT_LANES` stayed in the tree; several earlier rejects came back (§5).
+- **One change per experiment, behind a flag whose off path is unchanged.** Branches could merge into `main` while
+  the controls kept reproducing production hashes (e.g. [F1/F3](benchmarks/reports/f1-f3-peer-ring-meminfo-20261206.md)).
+- **Never park a CUDA error.** The prompt-path Xid looked like a lifetime race for days; a release trace and one GPU
+  core dump showed a stride bug, and the fences had only cost speed ([core analysis](benchmarks/reports/release-trace-core-20261205.md)).
+- **Put remote data on the consumer's stream or into persistent buffers.** Peer copies into transients that the host
+  could free caused the Nov 27 and round 16 faults ([ledger](benchmarks/experiment-ledger.md#tp2-collect-peer-side-push-raced-with-the-owners-free-2026-11-29)).
+- **A rule that trades one workload for another is not a win.** Re-planned hot sets and K=9 for every step each moved
+  one fixture up and another down ([E0–E2](benchmarks/reports/e0-e2-20261205.md), [R3-1](benchmarks/reports/r3-speculation-c1-20261206.md)).
+
+## 8. Reading order
+
+1. [BENCHMARKS.md](BENCHMARKS.md): the final numbers and the method.
+2. The [experiment ledger](benchmarks/experiment-ledger.md): start at its [open items](benchmarks/experiment-ledger.md#open-items-2026-12-09),
+   then read from "Round 67" through "Final White Whale vs vLLM comparison" for the December rounds in order; the
+   tables below that block are the November history, newest first.
+3. Method: [idle attribution](docs/notes/idle-attribution-2026-12-06.md), [round 4 design](docs/notes/vllm-gap-round4-2026-12-06.md),
+   [kernel roofline r73](docs/notes/kernel-roofline-r73-2026-12-07.md), [harness README](benchmarks/harness/README.md).
+4. The big decode moves: [decode arena v2](docs/notes/decode-arena-v2-2026-12-05.md), [early staging](docs/notes/early-staging-2026-12-06.md),
+   [fetch hiding](docs/notes/fetch-hiding-2026-12-06.md), [hop fusion](docs/notes/r4-9-hop-fusion-2026-12-06.md),
+   [C6 host path](docs/notes/c6-host-path-2026-12-06.md), [speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md).
+5. Prefill: [static expert placement](docs/notes/static-expert-placement.md), [prefill profile](docs/notes/prefill-profile-2026-12-08.md),
+   [indexer v2](docs/notes/prompt-indexer-v2-2026-12-08.md), [owner rebalance](docs/notes/prompt-owner-rebalance-2026-12-08.md).
+6. Faults: the [LSE stride fix](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md) and its
+   [core analysis](benchmarks/reports/release-trace-core-20261205.md).
+7. Everything else: the [notes index](docs/notes/README.md), with a status and conclusion per note, and the
+   [reports](benchmarks/reports/) that the ledger links.

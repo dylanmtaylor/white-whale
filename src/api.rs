@@ -1,8 +1,11 @@
-//! Local HTTP adapter for LiteLLM's Anthropic and OpenAI routes.
+//! HTTP server: Anthropic Messages, OpenAI chat completions and OpenAI
+//! Responses wires, served directly to harnesses or behind LiteLLM (API.md).
 use crate::{
     chat::{self, Delta, Parser},
     model::{Model, Session, Step},
 };
+#[cfg(test)]
+mod conformance_tests;
 #[cfg(test)]
 mod context_tests;
 mod request_errors;
@@ -12,8 +15,8 @@ use crate::swap::{SwapStats, SwapStore};
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Request, State},
-    http::{HeaderMap, StatusCode},
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive},
@@ -43,10 +46,151 @@ use tokenizers::{
 use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
-pub const MODEL_NAME: &str = "DeepSeek V4.1 Flash";
-/// Engine name (branding only). The served model name above stays
-/// "DeepSeek V4.1 Flash" for client compatibility (LiteLLM routes, `/v1/models`).
+/// Served model id unless `WW_MODEL_ID` / `--served-model-name` say otherwise.
+pub const DEFAULT_MODEL_ID: &str = "DeepSeek V4.1 Flash";
+/// Extra accepted ids unless `WW_MODEL_ALIASES` says otherwise.
+pub const DEFAULT_MODEL_ALIASES: &str = "deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner";
+/// Engine name (branding only). The served model id stays
+/// "DeepSeek V4.1 Flash" by default for client compatibility (LiteLLM routes, `/v1/models`).
 pub const ENGINE_NAME: &str = "White Whale";
+
+/// Request-facing settings read at boot (API.md, "Overview" and "Auth").
+#[derive(Clone, Debug)]
+pub struct ApiConfig {
+    /// The canonical served id (`WW_MODEL_ID`, `--served-model-name`).
+    pub model_id: String,
+    /// Further accepted ids (`WW_MODEL_ALIASES`), canonical id excluded.
+    pub aliases: Vec<String>,
+    /// `WW_MODEL_ALIASES=*`: accept any model id.
+    pub any_model: bool,
+    /// Required bearer / x-api-key token; `None` = open server.
+    pub key: Option<String>,
+    /// `WW_DROP_UNSUPPORTED_TOOLS=1`: drop server/built-in tools instead of a 400.
+    pub drop_unsupported_tools: bool,
+    /// `WW_DEFAULT_MAX_TOKENS`: output cap for OpenAI chat / Responses requests
+    /// that set none (`None` = the remaining context window).
+    pub default_max_tokens: Option<u64>,
+}
+impl Default for ApiConfig {
+    fn default() -> Self {
+        let (aliases, any_model) = Self::parse_aliases(DEFAULT_MODEL_ALIASES, DEFAULT_MODEL_ID);
+        Self {
+            model_id: DEFAULT_MODEL_ID.into(),
+            aliases,
+            any_model,
+            key: None,
+            drop_unsupported_tools: false,
+            default_max_tokens: None,
+        }
+    }
+}
+impl ApiConfig {
+    fn parse_aliases(raw: &str, canonical: &str) -> (Vec<String>, bool) {
+        let mut aliases: Vec<String> = Vec::new();
+        let mut any = false;
+        for alias in raw.split(',').map(str::trim).filter(|a| !a.is_empty()) {
+            if alias == "*" {
+                any = true;
+            } else if alias != canonical && !aliases.iter().any(|a| a == alias) {
+                aliases.push(alias.into());
+            }
+        }
+        (aliases, any)
+    }
+    /// Read the environment; `served_model_name` is the CLI flag (wins over
+    /// `WW_MODEL_ID`, with a warning when both are set and differ).
+    pub fn from_env(served_model_name: Option<String>) -> Result<Self> {
+        fn env(name: &str) -> Result<Option<String>> {
+            match crate::env::var(name) {
+                Ok(v) if v.trim().is_empty() => Ok(None),
+                Ok(v) => Ok(Some(v.trim().to_owned())),
+                Err(std::env::VarError::NotPresent) => Ok(None),
+                Err(e) => Err(anyhow!("{name}: {e}")),
+            }
+        }
+        let model_id = match (served_model_name.filter(|s| !s.trim().is_empty()), env("WW_MODEL_ID")?) {
+            (Some(flag), Some(var)) if flag != var => {
+                eprintln!("warning: --served-model-name {flag:?} overrides WW_MODEL_ID={var:?}");
+                flag
+            }
+            (Some(flag), _) => flag,
+            (None, Some(var)) => var,
+            (None, None) => DEFAULT_MODEL_ID.into(),
+        };
+        let raw_aliases = match crate::env::var("WW_MODEL_ALIASES") {
+            Ok(v) => v,
+            Err(std::env::VarError::NotPresent) => DEFAULT_MODEL_ALIASES.into(),
+            Err(e) => anyhow::bail!("WW_MODEL_ALIASES: {e}"),
+        };
+        let (aliases, any_model) = Self::parse_aliases(&raw_aliases, &model_id);
+        let key = match env("WW_API_KEY")? {
+            Some(k) => Some(k),
+            None => match env("DSV41_API_KEY")? {
+                Some(k) => Some(k),
+                None => env("LITELLM_MASTER_KEY")?,
+            },
+        };
+        let drop_unsupported_tools = match env("WW_DROP_UNSUPPORTED_TOOLS")?.as_deref() {
+            None | Some("0") => false,
+            Some("1") => true,
+            Some(_) => anyhow::bail!("WW_DROP_UNSUPPORTED_TOOLS must be 0 or 1"),
+        };
+        let default_max_tokens = match env("WW_DEFAULT_MAX_TOKENS")? {
+            None => None,
+            Some(v) => Some(
+                v.parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .context("WW_DEFAULT_MAX_TOKENS must be a positive integer (unset = the remaining window)")?,
+            ),
+        };
+        Ok(Self {
+            model_id,
+            aliases,
+            any_model,
+            key,
+            drop_unsupported_tools,
+            default_max_tokens,
+        })
+    }
+    fn accepts(&self, id: &str) -> bool {
+        self.any_model || id == self.model_id || self.aliases.iter().any(|a| a == id)
+    }
+    /// Ids `/v1/models` lists: the canonical id, then the aliases (never `*`).
+    fn listed(&self) -> Vec<&str> {
+        std::iter::once(self.model_id.as_str())
+            .chain(self.aliases.iter().map(String::as_str))
+            .collect()
+    }
+    fn describe(&self) -> String {
+        let mut s = format!("{:?}", self.model_id);
+        if !self.aliases.is_empty() {
+            s += &format!(" (aliases: {})", self.aliases.join(", "));
+        }
+        if self.any_model {
+            s += " (any model id accepted)";
+        }
+        s
+    }
+}
+
+/// The requested model id is neither the served id nor an alias.
+#[derive(Debug)]
+struct ModelNotFound(String);
+impl std::fmt::Display for ModelNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ModelNotFound {}
+impl ModelNotFound {
+    fn new(id: &str, config: &ApiConfig) -> Self {
+        Self(format!(
+            "The model `{id}` does not exist on this server. It serves {}; GET /v1/models lists the accepted ids.",
+            config.describe()
+        ))
+    }
+}
 const QUEUE: usize = 8;
 const MAX_SEQS: usize = 6;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -56,6 +200,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
 struct ContextOverflow {
+    model: String,
     window: usize,
     prompt: usize,
     output: Option<(&'static str, u64)>,
@@ -63,6 +208,7 @@ struct ContextOverflow {
 impl std::fmt::Display for ContextOverflow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
+            model,
             window,
             prompt,
             output,
@@ -70,7 +216,7 @@ impl std::fmt::Display for ContextOverflow {
         match output {
             Some((field, requested)) => write!(
                 f,
-                "This model's maximum context length is {window} tokens ({MODEL_NAME}). \
+                "This model's maximum context length is {window} tokens ({model}). \
                  The prompt contains {prompt} tokens and {field} requests {requested} output tokens. \
                  At most {} output tokens fit with this prompt.",
                 window.saturating_sub(*prompt),
@@ -78,7 +224,7 @@ impl std::fmt::Display for ContextOverflow {
             None => write!(
                 f,
                 "prompt is too long: {prompt} tokens > {} maximum for generation. \
-                 This model's maximum context length is {window} tokens ({MODEL_NAME}). \
+                 This model's maximum context length is {window} tokens ({model}). \
                  Shorten the input to leave room for at least one output token.",
                 window.saturating_sub(1),
             ),
@@ -87,23 +233,54 @@ impl std::fmt::Display for ContextOverflow {
 }
 impl std::error::Error for ContextOverflow {}
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Wire {
     Anthropic,
     OpenAi,
+    /// OpenAI Responses (`/v1/responses`); errors use the OpenAI shape.
+    Responses,
 }
 impl Wire {
+    /// The wire a path speaks (errors, 401, 404/405 fallbacks): `/anthropic/...`
+    /// and `/v1/messages...` are Anthropic, `/v1/responses` and `/responses`
+    /// are Responses, everything else is OpenAI.
+    fn of_path(path: &str) -> Self {
+        if path.starts_with("/anthropic/") || path == "/anthropic" || path.starts_with("/v1/messages") {
+            Self::Anthropic
+        } else if path.starts_with("/v1/responses") || path.starts_with("/responses") {
+            Self::Responses
+        } else {
+            Self::OpenAi
+        }
+    }
+    fn tools(self) -> chat::ToolWire {
+        match self {
+            Self::Anthropic => chat::ToolWire::Anthropic,
+            Self::OpenAi => chat::ToolWire::OpenAi,
+            Self::Responses => chat::ToolWire::Responses,
+        }
+    }
+    fn model_not_found(self, msg: &str) -> Response {
+        let body = match self {
+            Self::Anthropic => json!({"type":"error","error":{"type":"not_found_error","message":msg}}),
+            _ => json!({"error":{"message":msg,"type":"invalid_request_error","param":"model","code":"model_not_found"}}),
+        };
+        (StatusCode::NOT_FOUND, Json(body)).into_response()
+    }
     fn error(self, code: StatusCode, msg: &str) -> Response {
         let ty = match code {
             StatusCode::UNAUTHORIZED => "authentication_error",
             StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
             StatusCode::NOT_FOUND => "not_found_error",
+            StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
             StatusCode::INTERNAL_SERVER_ERROR => "api_error",
             _ => "invalid_request_error",
         };
         let body = match self {
             Self::Anthropic => json!({"type":"error","error":{"type":ty,"message":msg}}),
-            Self::OpenAi => json!({"error":{"message":msg,"type":ty,"param":null,"code":null}}),
+            Self::OpenAi | Self::Responses => {
+                json!({"error":{"message":msg,"type":ty,"param":null,"code":null}})
+            }
         };
         (code, Json(body)).into_response()
     }
@@ -112,7 +289,7 @@ impl Wire {
     /// request id: logged and counted (request_errors) with id "-".
     fn logged_error(self, code: StatusCode, phase: ErrorPhase, msg: &str) -> Response {
         let class = match code {
-            StatusCode::BAD_REQUEST => ErrorClass::BadRequest,
+            StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => ErrorClass::BadRequest,
             StatusCode::TOO_MANY_REQUESTS => ErrorClass::Overloaded,
             StatusCode::UNAUTHORIZED => ErrorClass::Unauthorized,
             _ => ErrorClass::of_internal(msg),
@@ -122,8 +299,12 @@ impl Wire {
     }
 
     fn bad_request(self, error: anyhow::Error) -> Response {
-        if let (Self::OpenAi, Some(e)) = (self, error.downcast_ref::<ContextOverflow>()) {
-            let param = e.output.map_or("messages", |(field, _)| field);
+        if let Some(e) = error.downcast_ref::<ModelNotFound>() {
+            return self.model_not_found(&e.0);
+        }
+        if let (Self::OpenAi | Self::Responses, Some(e)) = (self, error.downcast_ref::<ContextOverflow>()) {
+            let whole = if self == Self::Responses { "input" } else { "messages" };
+            let param = e.output.map_or(whole, |(field, _)| field);
             let body = json!({"error": {"message":e.to_string(), "type":"invalid_request_error",
                                         "param":param, "code":"context_length_exceeded"}});
             return (StatusCode::BAD_REQUEST, Json(body)).into_response();
@@ -133,7 +314,7 @@ impl Wire {
 }
 
 struct ServerState {
-    key: String,
+    config: ApiConfig,
     tokenizer: Arc<Tokenizer>,
     plain: Tokenizer,
     text_cache: Option<chat::TextCache>,
@@ -144,6 +325,8 @@ struct ServerState {
     swap: SwapStore,
 }
 struct Prepared {
+    /// The model id as requested (echoed back in responses).
+    model: String,
     ids: Vec<u32>,
     thinking: bool,
     tools: bool,
@@ -153,13 +336,33 @@ struct Prepared {
     stops: Vec<String>,
     stream: bool,
     include_usage: bool,
+    /// Output limit applied when the request sets none (for the `x-ds4-*` headers).
+    default_max: u64,
+    /// Tool types removed under `WW_DROP_UNSUPPORTED_TOOLS=1`.
+    dropped: Vec<String>,
+    /// Responses: (tool name, namespace) of tools flattened out of `namespace` tools.
+    namespaces: Vec<(String, String)>,
 }
-fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
-    ensure!(
-        req["model"].as_str() == Some(MODEL_NAME),
-        "unknown or missing model (expected {MODEL_NAME})"
-    );
-    let (prompt, thinking, tools) = chat::render(&req)?;
+fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Result<Prepared> {
+    let config = &state.config;
+    let model = req["model"]
+        .as_str()
+        .with_context(|| format!("model is required (this server serves {})", config.describe()))?
+        .to_owned();
+    if !config.accepts(&model) {
+        return Err(ModelNotFound::new(&model, config).into());
+    }
+    let namespaces = if wire == Wire::Responses {
+        chat::flatten_namespaces(&mut req)
+    } else {
+        vec![]
+    };
+    let dropped = chat::screen_tools(&mut req, wire.tools(), config.drop_unsupported_tools)?;
+    if wire == Wire::Responses {
+        req = chat::responses_request(&req)?;
+    }
+    let (prompt, thinking, tools) =
+        chat::render_with(&req, chat::ThinkingDefault::for_model(&model))?;
     if !count {
         let last = req["messages"]
             .as_array()
@@ -181,13 +384,16 @@ fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
     let ids = prompt.encode(&state.tokenizer, &state.plain, state.text_cache.as_ref())?;
     if !count && ids.len() >= state.context {
         return Err(ContextOverflow {
+            model: config.model_id.clone(),
             window: state.context,
             prompt: ids.len(),
             output: None,
         }
         .into());
     }
-    let field = if !req["max_completion_tokens"].is_null() {
+    let field = if wire == Wire::Responses {
+        "max_output_tokens"
+    } else if !req["max_completion_tokens"].is_null() {
         "max_completion_tokens"
     } else {
         "max_tokens"
@@ -201,6 +407,7 @@ fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
                 .with_context(|| format!("{field} must be a positive integer"))?;
             if !count && value > state.context as u64 {
                 return Err(ContextOverflow {
+                    model: config.model_id.clone(),
                     window: state.context,
                     prompt: ids.len(),
                     output: Some((field, value)),
@@ -210,9 +417,13 @@ fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
             Some(value)
         }
     };
-    let max_tokens = requested
-        .unwrap_or(DEFAULT_MAX_TOKENS)
-        .min(state.context.saturating_sub(ids.len()) as u64) as usize;
+    let room = state.context.saturating_sub(ids.len()) as u64;
+    // Anthropic requires max_tokens; the OpenAI wires default to the window.
+    let default_max = match wire {
+        Wire::Anthropic => DEFAULT_MAX_TOKENS,
+        Wire::OpenAi | Wire::Responses => config.default_max_tokens.unwrap_or(room),
+    };
+    let max_tokens = requested.unwrap_or(default_max).min(room) as usize;
     let temperature = match req.get("temperature") {
         None | Some(Value::Null) => 1.,
         Some(v) => v
@@ -247,6 +458,7 @@ fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
         Some(v) => v.as_bool().context("stream must be a boolean")?,
     };
     Ok(Prepared {
+        model,
         ids,
         thinking,
         tools,
@@ -256,6 +468,9 @@ fn prepare(req: Value, state: &ServerState, count: bool) -> Result<Prepared> {
         stops,
         stream,
         include_usage: req["stream_options"]["include_usage"] == true,
+        default_max,
+        dropped,
+        namespaces,
     })
 }
 
@@ -360,6 +575,32 @@ struct Job {
     reply: Reply,
 }
 
+/// `post_request` behind the body extractor: a refused body (over the 32 MiB
+/// limit, unreadable) answers in the wire's JSON error shape.
+async fn post_body(
+    state: Arc<ServerState>,
+    body: RequestBody,
+    wire: Wire,
+    count: bool,
+) -> Response {
+    match body {
+        Ok(body) => post_request(state, body, wire, count).await,
+        Err(rejection) => wire.logged_error(rejection.status(), ErrorPhase::Request, &rejection.body_text()),
+    }
+}
+type RequestBody = Result<Bytes, axum::extract::rejection::BytesRejection>;
+async fn messages(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Anthropic, false).await
+}
+async fn count_tokens(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Anthropic, true).await
+}
+async fn chat_completions(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::OpenAi, false).await
+}
+async fn responses(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
+    post_body(s, body, Wire::Responses, false).await
+}
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
@@ -368,22 +609,40 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
     let task_state = state.clone();
     let input = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let req: Value = serde_json::from_slice(&body).context("invalid request JSON")?;
-        prepare(req, &task_state, count)
+        match serde_json::from_slice::<Value>(&body) {
+            Err(e) => (false, String::new(), Err(anyhow::Error::from(e).context("invalid request JSON"))),
+            Ok(req) => {
+                let stream = req["stream"] == true;
+                let model = req["model"].as_str().unwrap_or_default().to_owned();
+                (stream, model, prepare(req, &task_state, count, wire))
+            }
+        }
     })
     .await;
     let input = match input {
-        Ok(Ok(i)) => i,
-        Ok(Err(e)) => {
+        Ok((_, _, Ok(i))) => i,
+        Ok((stream, model, Err(e))) => {
             request_errors::record("-", ErrorPhase::Request, ErrorClass::BadRequest, &format!("{e:#}"));
+            if let (Wire::Responses, true, false, Some(overflow)) =
+                (wire, stream, count, e.downcast_ref::<ContextOverflow>())
+            {
+                return responses_overflow_stream(&model, &overflow.to_string());
+            }
             return wire.bad_request(e);
         }
         Err(_) => {
             return wire.logged_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorPhase::Request, "tokenizer worker failed")
         }
     };
+    let dropped = (!input.dropped.is_empty()).then(|| input.dropped.join(","));
+    let with_dropped = |mut response: Response| {
+        if let Some(v) = dropped.as_deref().and_then(|d| HeaderValue::from_str(d).ok()) {
+            response.headers_mut().insert("x-ww-dropped-tools", v);
+        }
+        response
+    };
     if count {
-        return Json(json!({"input_tokens":input.ids.len()})).into_response();
+        return with_dropped(Json(json!({"input_tokens":input.ids.len()})).into_response());
     }
     let slot = match state.queue.try_reserve() {
         Ok(s) => s,
@@ -399,6 +658,7 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
         }
     };
     let requested = input.requested;
+    let default_max = input.default_max;
     let effective = input.max_tokens as u64;
     let mut response = if input.stream {
         let (send, recv) = mpsc::channel(32);
@@ -428,16 +688,32 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
             ),
         }
     };
-    if response.status().is_success() && requested.unwrap_or(DEFAULT_MAX_TOKENS) > effective {
+    if response.status().is_success() && requested.unwrap_or(default_max) > effective {
         let headers = response.headers_mut();
         headers.insert("x-ds4-effective-max-tokens", effective.into());
         if let Some(n) = requested {
             headers.insert("x-ds4-requested-max-tokens", n.into());
         } else {
-            headers.insert("x-ds4-default-max-tokens", DEFAULT_MAX_TOKENS.into());
+            headers.insert("x-ds4-default-max-tokens", default_max.into());
         }
     }
-    response
+    with_dropped(response)
+}
+
+/// A streamed Responses request whose prompt does not fit: Codex reads
+/// `response.failed` with `context_length_exceeded` (and compacts), not an HTTP 400.
+fn responses_overflow_stream(model: &str, message: &str) -> Response {
+    let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let id = format!("resp_{created:x}_{:x}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    let mut response = json!({"id":id,"object":"response","created_at":created,"status":"in_progress",
+        "model":model,"output":[],"usage":null,"error":null,"incomplete_details":null});
+    let created_event = json!({"type":"response.created","sequence_number":0,"response":response.clone()});
+    response["status"] = json!("failed");
+    response["error"] = json!({"code":"context_length_exceeded","message":message});
+    let failed = json!({"type":"response.failed","sequence_number":1,"response":response});
+    let events = [("response.created", created_event), ("response.failed", failed)]
+        .map(|(name, data)| Ok::<_, Infallible>(Event::default().event(name).data(data.to_string())));
+    Sse::new(tokio_stream::iter(events)).into_response()
 }
 fn allowed(headers: &HeaderMap, key: &str) -> bool {
     let bearer = headers
@@ -448,22 +724,55 @@ fn allowed(headers: &HeaderMap, key: &str) -> bool {
         .map(|(_, v)| v);
     bearer == Some(key) || headers.get("x-api-key").and_then(|h| h.to_str().ok()) == Some(key)
 }
+/// No key configured (`WW_API_KEY` unset or empty): every route is open and
+/// credentials are ignored. Otherwise Bearer or x-api-key must match.
 async fn authenticate(State(state): State<Arc<ServerState>>, req: Request, next: Next) -> Response {
-    if allowed(req.headers(), &state.key) {
-        next.run(req).await
-    } else {
-        let wire = if req.uri().path().starts_with("/v1/messages") {
-            Wire::Anthropic
-        } else {
-            Wire::OpenAi
-        };
-        wire.logged_error(StatusCode::UNAUTHORIZED, ErrorPhase::Request, "a valid API key is required")
+    match &state.config.key {
+        None => next.run(req).await,
+        Some(key) if allowed(req.headers(), key) => next.run(req).await,
+        Some(_) => Wire::of_path(req.uri().path()).logged_error(
+            StatusCode::UNAUTHORIZED,
+            ErrorPhase::Request,
+            "a valid API key is required",
+        ),
     }
 }
-async fn models() -> Json<Value> {
-    Json(
-        json!({"object":"list","data":[{"id":MODEL_NAME,"object":"model","created":0,"owned_by":"local"}]}),
+/// One `/v1/models` entry, in a shape both the OpenAI and Anthropic SDKs parse.
+fn model_entry(id: &str) -> Value {
+    json!({"id":id,"object":"model","created":0,"owned_by":"local","type":"model",
+        "created_at":"1970-01-01T00:00:00Z","display_name":id})
+}
+async fn models(State(s): State<Arc<ServerState>>) -> Json<Value> {
+    let ids = s.config.listed();
+    Json(json!({"object":"list","data":ids.iter().map(|id| model_entry(id)).collect::<Vec<_>>(),
+        "has_more":false,"first_id":ids.first(),"last_id":ids.last()}))
+}
+async fn model(State(s): State<Arc<ServerState>>, uri: Uri, Path(id): Path<String>) -> Response {
+    if s.config.accepts(&id) {
+        Json(model_entry(&id)).into_response()
+    } else {
+        Wire::of_path(uri.path()).model_not_found(&ModelNotFound::new(&id, &s.config).0)
+    }
+}
+async fn fallback(method: Method, uri: Uri) -> Response {
+    Wire::of_path(uri.path()).error(StatusCode::NOT_FOUND, &format!("no route for {method} {}", uri.path()))
+}
+async fn method_not_allowed(method: Method, uri: Uri) -> Response {
+    Wire::of_path(uri.path()).error(
+        StatusCode::METHOD_NOT_ALLOWED,
+        &format!("method {method} is not allowed on {}", uri.path()),
     )
+}
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+/// `request-id` and `x-request-id` on every response.
+async fn request_id(req: Request, next: Next) -> Response {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let id = format!("req_{at:x}{:06x}", NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
+    let mut response = next.run(req).await;
+    let value = HeaderValue::from_str(&id).expect("ASCII request id");
+    response.headers_mut().insert("request-id", value.clone());
+    response.headers_mut().insert("x-request-id", value);
+    response
 }
 #[derive(Default, Clone, serde::Serialize)]
 struct Metrics {
@@ -676,44 +985,81 @@ fn admin_routes<S: Clone + Send + Sync + 'static>(router: Router<S>, enabled: bo
         .route("/admin/flags", get(admin_flags_get).post(admin_flags_post))
         .route("/admin/flags/reset", post(admin_flags_reset))
 }
+/// Every route `router()` serves (API.md's endpoint table is checked against
+/// this list): (method, path, wire, authenticated).
+#[cfg(test)]
+const ROUTES: &[(&str, &str, &str, bool)] = &[
+    ("GET", "/v1/models", "models", true),
+    ("GET", "/models", "models", true),
+    ("GET", "/anthropic/v1/models", "models", true),
+    ("GET", "/v1/models/{id}", "models", true),
+    ("GET", "/models/{id}", "models", true),
+    ("GET", "/anthropic/v1/models/{id}", "models", true),
+    ("POST", "/v1/messages", "anthropic", true),
+    ("POST", "/anthropic/v1/messages", "anthropic", true),
+    ("POST", "/v1/messages/count_tokens", "anthropic", true),
+    ("POST", "/anthropic/v1/messages/count_tokens", "anthropic", true),
+    ("POST", "/v1/chat/completions", "openai", true),
+    ("POST", "/chat/completions", "openai", true),
+    ("POST", "/v1/responses", "responses", true),
+    ("POST", "/responses", "responses", true),
+    ("GET", "/metrics", "-", true),
+    ("GET", "/admin/flags", "-", true),
+    ("POST", "/admin/flags", "-", true),
+    ("POST", "/admin/flags/reset", "-", true),
+    ("GET", "/health", "-", false),
+];
 fn router(state: Arc<ServerState>) -> Router {
     let private = Router::new().route("/metrics", get(metrics));
     let private = admin_routes(private, crate::runtime_flags::global().enabled())
         .route("/v1/models", get(models))
-        .route(
-            "/v1/messages",
-            post(|State(s), b| post_request(s, b, Wire::Anthropic, false)),
-        )
-        .route(
-            "/v1/messages/count_tokens",
-            post(|State(s), b| post_request(s, b, Wire::Anthropic, true)),
-        )
-        .route(
-            "/v1/chat/completions",
-            post(|State(s), b| post_request(s, b, Wire::OpenAi, false)),
-        )
+        .route("/models", get(models))
+        .route("/anthropic/v1/models", get(models))
+        .route("/v1/models/{id}", get(model))
+        .route("/models/{id}", get(model))
+        .route("/anthropic/v1/models/{id}", get(model))
+        .route("/v1/messages", post(messages))
+        .route("/anthropic/v1/messages", post(messages))
+        .route("/v1/messages/count_tokens", post(count_tokens))
+        .route("/anthropic/v1/messages/count_tokens", post(count_tokens))
+        .route("/v1/chat/completions", post(chat_completions))
+        .route("/chat/completions", post(chat_completions))
+        .route("/v1/responses", post(responses))
+        .route("/responses", post(responses))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     private
         .route("/health", get(|| async { StatusCode::OK }))
+        .fallback(fallback)
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn(request_id))
         .with_state(state)
 }
-pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) -> Result<()> {
-    ensure!(!key.trim().is_empty(), "a nonempty API key is required");
+pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConfig) -> Result<()> {
     // Record the boot values of the runtime-switchable flags before serving.
-    let admin = crate::runtime_flags::parse_admin_flags(crate::env::var("WW_ADMIN_FLAGS").ok().as_deref())
-        .map_err(|e| anyhow!(e))?;
+    let open = config.key.is_none();
+    let raw_admin = crate::env::var("WW_ADMIN_FLAGS").ok();
+    let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;
     let flags = crate::runtime_flags::global();
     flags.boot();
-    debug_assert_eq!(flags.enabled(), admin);
+    ensure!(
+        flags.enabled() == admin,
+        "runtime flag store armed before the open-server decision (call runtime_flags::set_open_server first)"
+    );
     eprintln!(
-        "runtime flags: {}",
-        if admin {
-            "admin endpoint enabled (WW_ADMIN_FLAGS=1: GET/POST /admin/flags, POST /admin/flags/reset)"
-        } else {
-            "admin endpoint disabled (WW_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)"
+        "admin flags: {}",
+        match (admin, open) {
+            (true, false) => "enabled (key required): GET/POST /admin/flags, POST /admin/flags/reset",
+            (true, true) => "enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1): anyone who can reach the port can change flags",
+            (false, _) => "disabled (/admin/flags absent, every flag fixed at its boot value)",
         }
     );
+    if open && (addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
+        eprintln!(
+            "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
+             answer anyone who can reach this port; set WW_API_KEY or bind --host 127.0.0.1"
+        );
+    }
     let limits = Limits::configured()?;
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
@@ -732,8 +1078,12 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
         swap_quantum_steps: limits.quantum,
         ..Metrics::default()
     }));
+    let (served, auth) = (
+        config.describe(),
+        if config.key.is_some() { "required" } else { "none (open server)" },
+    );
     let state = Arc::new(ServerState {
-        key,
+        config,
         tokenizer: Arc::new(tokenizer),
         plain,
         text_cache: match crate::env::var("WW_AGENT_TEXT_CACHE").as_deref() {
@@ -763,7 +1113,10 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         let listener = tokio::net::TcpListener::bind(addr).await?;
-        eprintln!("serving {MODEL_NAME} on {} (engine: {ENGINE_NAME})", listener.local_addr()?);
+        eprintln!(
+            "serving {served} on {} (engine: {ENGINE_NAME}; api key: {auth})",
+            listener.local_addr()?
+        );
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
@@ -787,12 +1140,22 @@ enum Kind {
 struct Output {
     wire: Wire,
     id: String,
+    /// The requested model id, echoed back.
+    model: String,
     created: u64,
     prompt: usize,
+    /// Prompt tokens restored from the prefix cache at admission.
+    cached: usize,
+    /// Generated tokens consumed while the model was still thinking.
+    reasoning_tokens: usize,
     blocks: Vec<Value>,
     active: Option<Kind>,
     n_calls: usize,
     include_usage: bool,
+    /// Responses `sequence_number` of the next event.
+    seq: Cell<u64>,
+    /// (tool name, namespace) for Responses calls (`function_call.namespace`).
+    namespaces: Vec<(String, String)>,
 }
 impl Output {
     fn new(wire: Wire, input: &Prepared) -> Self {
@@ -800,29 +1163,35 @@ impl Output {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let prefix = if wire == Wire::Anthropic {
-            "msg"
-        } else {
-            "chatcmpl"
+        let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let id = match wire {
+            Wire::Anthropic => format!("msg-{created:x}-{n:x}"),
+            Wire::OpenAi => format!("chatcmpl-{created:x}-{n:x}"),
+            Wire::Responses => format!("resp_{created:x}_{n:x}"),
         };
-        let id = format!(
-            "{prefix}-{created:x}-{:x}",
-            NEXT_ID.fetch_add(1, Ordering::Relaxed)
-        );
         Self {
             wire,
             id,
+            model: input.model.clone(),
             created,
             prompt: input.ids.len(),
+            cached: 0,
+            reasoning_tokens: 0,
             blocks: vec![],
             active: None,
             n_calls: 0,
             include_usage: input.include_usage,
+            seq: Cell::new(0),
+            namespaces: input.namespaces.clone(),
         }
     }
     fn chunk(&self, delta: Value, finish: Option<&str>) -> Value {
-        json!({"id":self.id,"object":"chat.completion.chunk","created":self.created,"model":MODEL_NAME,
+        json!({"id":self.id,"object":"chat.completion.chunk","created":self.created,"model":self.model,
             "choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+    }
+    fn anthropic_usage(&self, count: usize) -> Value {
+        json!({"input_tokens":self.prompt - self.cached,"output_tokens":count,
+            "cache_read_input_tokens":self.cached,"cache_creation_input_tokens":0})
     }
     fn anthropic(
         &self,
@@ -831,34 +1200,120 @@ impl Output {
         stop: Option<&str>,
         count: usize,
     ) -> Value {
-        json!({"id":self.id,"type":"message","role":"assistant","model":MODEL_NAME,"content":blocks,
-            "stop_reason":reason,"stop_sequence":stop,"usage":{"input_tokens":self.prompt,"output_tokens":count}})
+        json!({"id":self.id,"type":"message","role":"assistant","model":self.model,"content":blocks,
+            "stop_reason":reason,"stop_sequence":stop,"usage":self.anthropic_usage(count)})
+    }
+    fn openai_usage(&self, count: usize) -> Value {
+        json!({"prompt_tokens":self.prompt,"completion_tokens":count,"total_tokens":self.prompt+count,
+            "prompt_tokens_details":{"cached_tokens":self.cached},
+            "completion_tokens_details":{"reasoning_tokens":self.reasoning_tokens},
+            "prompt_cache_hit_tokens":self.cached,"prompt_cache_miss_tokens":self.prompt - self.cached})
+    }
+    fn responses_usage(&self, count: usize) -> Value {
+        json!({"input_tokens":self.prompt,"input_tokens_details":{"cached_tokens":self.cached},
+            "output_tokens":count,"output_tokens_details":{"reasoning_tokens":self.reasoning_tokens},
+            "total_tokens":self.prompt+count})
+    }
+    /// Responses output item id for block `index`.
+    fn item_id(&self, index: usize) -> String {
+        let kind = match self.blocks[index]["type"].as_str() {
+            Some("thinking") => "rs",
+            Some("tool_use") => "fc",
+            _ => "msg",
+        };
+        format!("{kind}_{}_{index}", self.id.trim_start_matches("resp_"))
+    }
+    /// Responses output item for block `index`, as it stands.
+    fn item(&self, index: usize) -> Value {
+        let b = &self.blocks[index];
+        let id = self.item_id(index);
+        match b["type"].as_str() {
+            Some("thinking") => json!({"id":id,"type":"reasoning","summary":[],
+                "content":[{"type":"reasoning_text","text":b["thinking"]}]}),
+            Some("tool_use") => {
+                let mut item = json!({"id":id,"type":"function_call","status":"completed",
+                    "call_id":b["id"],"name":b["name"],"arguments":b["input"].to_string()});
+                if let Some((_, ns)) = self.namespaces.iter().find(|(name, _)| b["name"] == name.as_str()) {
+                    item["namespace"] = json!(ns);
+                }
+                item
+            }
+            _ => json!({"id":id,"type":"message","role":"assistant","status":"completed",
+                "content":[{"type":"output_text","text":b["text"],"annotations":[],"logprobs":[]}]}),
+        }
+    }
+    fn response(&self, status: &str, usage: Value) -> Value {
+        let output: Vec<Value> = if status == "in_progress" {
+            vec![]
+        } else {
+            (0..self.blocks.len()).map(|i| self.item(i)).collect()
+        };
+        json!({"id":self.id,"object":"response","created_at":self.created,"status":status,
+            "model":self.model,"output":output,"usage":usage,"error":null,"incomplete_details":null})
+    }
+    /// One Responses SSE event: `event: <type>`, data `{type, sequence_number, ...fields}`.
+    fn event(&self, tx: Option<&EventChannel>, ty: &str, fields: Value) -> Result<()> {
+        let mut data = json!({"type":ty,"sequence_number":self.seq.get()});
+        if let Value::Object(fields) = fields {
+            data.as_object_mut().unwrap().extend(fields);
+        }
+        self.seq.set(self.seq.get() + 1);
+        send(tx, Some(ty), data)
     }
     fn start(&self, tx: Option<&EventChannel>) -> Result<()> {
         if tx.is_none() {
             return Ok(());
         }
         match self.wire {
-            Wire::Anthropic => send(
-                tx,
-                Some("message_start"),
-                json!({"type":"message_start","message":self.anthropic(&[],None,None,0)}),
-            ),
+            Wire::Anthropic => {
+                send(
+                    tx,
+                    Some("message_start"),
+                    json!({"type":"message_start","message":self.anthropic(&[],None,None,0)}),
+                )?;
+                send(tx, Some("ping"), json!({"type":"ping"}))
+            }
             Wire::OpenAi => send(
                 tx,
                 None,
                 self.chunk(json!({"role":"assistant","content":""}), None),
             ),
+            Wire::Responses => {
+                let response = self.response("in_progress", Value::Null);
+                self.event(tx, "response.created", json!({"response":response}))?;
+                self.event(tx, "response.in_progress", json!({"response":response}))
+            }
         }
     }
     fn close_block(&mut self, tx: Option<&EventChannel>) -> Result<()> {
-        if self.active.take().is_some() && self.wire == Wire::Anthropic && tx.is_some() {
-            let index = self.blocks.len() - 1;
-            send(
+        let Some(kind) = self.active.take() else { return Ok(()) };
+        if tx.is_none() {
+            return Ok(());
+        }
+        let index = self.blocks.len() - 1;
+        match self.wire {
+            Wire::Anthropic => send(
                 tx,
                 Some("content_block_stop"),
                 json!({"type":"content_block_stop","index":index}),
-            )?;
+            )?,
+            Wire::OpenAi => {}
+            Wire::Responses => {
+                let item_id = self.item_id(index);
+                match kind {
+                    Kind::Reason => self.event(tx, "response.reasoning_text.done", json!({"item_id":item_id,
+                        "output_index":index,"content_index":0,"text":self.blocks[index]["thinking"]}))?,
+                    Kind::Text => {
+                        let text = &self.blocks[index]["text"];
+                        self.event(tx, "response.output_text.done", json!({"item_id":item_id,
+                            "output_index":index,"content_index":0,"text":text,"logprobs":[]}))?;
+                        self.event(tx, "response.content_part.done", json!({"item_id":item_id,
+                            "output_index":index,"content_index":0,
+                            "part":{"type":"output_text","text":text,"annotations":[]}}))?;
+                    }
+                }
+                self.event(tx, "response.output_item.done", json!({"output_index":index,"item":self.item(index)}))?;
+            }
         }
         Ok(())
     }
@@ -870,19 +1325,33 @@ impl Output {
                 self.close_block(tx)?;
                 let id = format!("call-{}-{}", self.id, self.n_calls);
                 let i = self.blocks.len();
+                let args = c.args.to_string();
                 if tx.is_some() {
                     match self.wire {
                     Wire::Anthropic => {
                         send(tx,Some("content_block_start"),json!({"type":"content_block_start","index":i,"content_block":{"type":"tool_use","id":id,"name":c.name,"input":{}}}))?;
-                        send(tx,Some("content_block_delta"),json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":c.args.to_string()}}))?;
+                        send(tx,Some("content_block_delta"),json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":args}}))?;
                         send(tx,Some("content_block_stop"),json!({"type":"content_block_stop","index":i}))?;
                     }
-                    Wire::OpenAi => send(tx,None,self.chunk(json!({"tool_calls":[{"index":self.n_calls,"type":"function","id":id,"function":{"name":c.name,"arguments":c.args.to_string()}}]}),None))?
+                    Wire::OpenAi => send(tx,None,self.chunk(json!({"tool_calls":[{"index":self.n_calls,"type":"function","id":id,"function":{"name":c.name,"arguments":args}}]}),None))?,
+                    Wire::Responses => {}
                 }
                 }
                 self.n_calls += 1;
                 self.blocks
                     .push(json!({"type":"tool_use","id":id,"name":c.name,"input":c.args}));
+                if tx.is_some() && self.wire == Wire::Responses {
+                    let item_id = self.item_id(i);
+                    let mut item = self.item(i);
+                    item["status"] = json!("in_progress");
+                    item["arguments"] = json!("");
+                    self.event(tx, "response.output_item.added", json!({"output_index":i,"item":item}))?;
+                    self.event(tx, "response.function_call_arguments.delta",
+                        json!({"item_id":item_id,"output_index":i,"delta":args}))?;
+                    self.event(tx, "response.function_call_arguments.done",
+                        json!({"item_id":item_id,"output_index":i,"name":c.name,"arguments":args}))?;
+                    self.event(tx, "response.output_item.done", json!({"output_index":i,"item":self.item(i)}))?;
+                }
                 return Ok(());
             }
         };
@@ -892,31 +1361,57 @@ impl Output {
             if kind == Kind::Reason {
                 block["signature"] = json!("")
             }
+            let index = self.blocks.len();
             if self.wire == Wire::Anthropic && tx.is_some() {
                 send(
                     tx,
                     Some("content_block_start"),
-                    json!({"type":"content_block_start","index":self.blocks.len(),"content_block":block}),
+                    json!({"type":"content_block_start","index":index,"content_block":block}),
                 )?;
             }
             self.blocks.push(block);
             self.active = Some(kind);
+            if self.wire == Wire::Responses && tx.is_some() {
+                let item_id = self.item_id(index);
+                let mut item = self.item(index);
+                match kind {
+                    Kind::Reason => item["content"] = json!([]),
+                    Kind::Text => {
+                        item["content"] = json!([]);
+                        item["status"] = json!("in_progress");
+                    }
+                }
+                self.event(tx, "response.output_item.added", json!({"output_index":index,"item":item}))?;
+                if kind == Kind::Text {
+                    self.event(tx, "response.content_part.added", json!({"item_id":item_id,"output_index":index,
+                        "content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}))?;
+                }
+            }
         }
         let index = self.blocks.len() - 1;
+        if let Value::String(s) = &mut self.blocks[index][field] {
+            s.push_str(&text)
+        }
         if tx.is_none() {
-            if let Value::String(s) = &mut self.blocks[index][field] {
-                s.push_str(&text)
-            }
-        } else if self.wire == Wire::Anthropic {
-            send(
+            return Ok(());
+        }
+        match self.wire {
+            Wire::Anthropic => send(
                 tx,
                 Some("content_block_delta"),
                 json!({"type":"content_block_delta","index":index,"delta":{"type":format!("{field}_delta"),field:text}}),
-            )?;
-        } else {
-            send(tx, None, self.chunk(json!({openai:text}), None))?;
+            ),
+            Wire::OpenAi => send(tx, None, self.chunk(json!({openai:text}), None)),
+            Wire::Responses => {
+                let item_id = self.item_id(index);
+                match kind {
+                    Kind::Reason => self.event(tx, "response.reasoning_text.delta",
+                        json!({"item_id":item_id,"output_index":index,"content_index":0,"delta":text})),
+                    Kind::Text => self.event(tx, "response.output_text.delta",
+                        json!({"item_id":item_id,"output_index":index,"content_index":0,"delta":text,"logprobs":[]})),
+                }
+            }
         }
-        Ok(())
     }
     fn finish(
         &mut self,
@@ -935,24 +1430,42 @@ impl Output {
         } else {
             "end_turn"
         };
-        if self.wire == Wire::Anthropic {
-            if tx.is_some() {
-                send(
-                    tx,
-                    Some("message_delta"),
-                    json!({"type":"message_delta","delta":{"stop_reason":reason,"stop_sequence":stop},"usage":{"output_tokens":count}}),
-                )?;
-                send(tx, Some("message_stop"), json!({"type":"message_stop"}))?;
-                return Ok(Value::Null);
+        match self.wire {
+            Wire::Anthropic => {
+                if tx.is_some() {
+                    let ordered = json!({"output_tokens":count,"input_tokens":self.prompt - self.cached,
+                        "cache_read_input_tokens":self.cached,"cache_creation_input_tokens":0});
+                    send(
+                        tx,
+                        Some("message_delta"),
+                        json!({"type":"message_delta","delta":{"stop_reason":reason,"stop_sequence":stop},"usage":ordered}),
+                    )?;
+                    send(tx, Some("message_stop"), json!({"type":"message_stop"}))?;
+                    return Ok(Value::Null);
+                }
+                return Ok(self.anthropic(&self.blocks, Some(reason), stop, count));
             }
-            return Ok(self.anthropic(&self.blocks, Some(reason), stop, count));
+            Wire::Responses => {
+                let status = if length { "incomplete" } else { "completed" };
+                let mut response = self.response(status, self.responses_usage(count));
+                if length {
+                    response["incomplete_details"] = json!({"reason":"max_output_tokens"});
+                }
+                if tx.is_some() {
+                    let ty = if length { "response.incomplete" } else { "response.completed" };
+                    self.event(tx, ty, json!({"response":response}))?;
+                    return Ok(Value::Null);
+                }
+                return Ok(response);
+            }
+            Wire::OpenAi => {}
         }
         let reason = match reason {
             "max_tokens" => "length",
             "tool_use" => "tool_calls",
             _ => "stop",
         };
-        let usage = json!({"prompt_tokens":self.prompt,"completion_tokens":count,"total_tokens":self.prompt+count});
+        let usage = self.openai_usage(count);
         if tx.is_some() {
             send(tx, None, self.chunk(json!({}), Some(reason)))?;
             if self.include_usage {
@@ -983,7 +1496,7 @@ impl Output {
             msg["tool_calls"] = json!(calls);
         }
         Ok(
-            json!({"id":self.id,"object":"chat.completion","created":self.created,"model":MODEL_NAME,
+            json!({"id":self.id,"object":"chat.completion","created":self.created,"model":self.model,
             "choices":[{"index":0,"message":msg,"finish_reason":reason}],"usage":usage}),
         )
     }
@@ -1030,6 +1543,9 @@ impl<S> Active<'_, S> {
         let stream = self.reply.stream();
         for token in step.tokens {
             self.count += 1;
+            if self.parser.reasoning() {
+                self.output.reasoning_tokens += 1;
+            }
             if let Some(text) = self.decoder.step(token).map_err(|e| anyhow!("{e}"))? {
                 for delta in self.parser.push(&text, false)? {
                     self.output.append(delta, stream)?;
@@ -1062,7 +1578,7 @@ impl<S> Active<'_, S> {
         )?))
     }
 }
-fn respond(reply: Reply, wire: Wire, result: Result<Value>, runtime: &tokio::runtime::Handle) {
+fn respond(reply: Reply, output: &Output, result: Result<Value>, runtime: &tokio::runtime::Handle) {
     match reply {
         Reply::Json(tx) => {
             let _ = tx.send(result);
@@ -1073,7 +1589,7 @@ fn respond(reply: Reply, wire: Wire, result: Result<Value>, runtime: &tokio::run
                     return;
                 }
                 let detail = json!({"type":"api_error", "message":format!("{e:#}")});
-                match wire {
+                match output.wire {
                     Wire::Anthropic => {
                         let _ = send(
                             Some(&tx),
@@ -1084,6 +1600,11 @@ fn respond(reply: Reply, wire: Wire, result: Result<Value>, runtime: &tokio::run
                     Wire::OpenAi => {
                         let _ = send(Some(&tx), None, json!({"error":detail}));
                         let _ = done(Some(&tx));
+                    }
+                    Wire::Responses => {
+                        let mut response = output.response("failed", Value::Null);
+                        response["error"] = json!({"code":"server_error","message":format!("{e:#}")});
+                        let _ = output.event(Some(&tx), "response.failed", json!({"response":response}));
                     }
                 }
             }
@@ -1096,7 +1617,7 @@ mod tests {
     use super::*;
     use tokenizers::{models::wordlevel::WordLevel, AddedToken};
 
-    struct TestSession {
+    pub(super) struct TestSession {
         id: u32,
         prefix: u32,
         rounds: usize,
@@ -1106,29 +1627,32 @@ mod tests {
         reused: usize,
     }
     #[derive(Default)]
-    struct TestEngine {
-        calls: Vec<Vec<u32>>,
+    pub(super) struct TestEngine {
+        pub(super) calls: Vec<Vec<u32>>,
         // Inject requests after the first quantum of an existing request.
-        arrivals: Option<(mpsc::Sender<Job>, Vec<Job>)>,
-        arrival_step: usize,
-        stalled: Option<mpsc::Receiver<Result<Event, Infallible>>>,
-        output_token: u32,
-        prefill_ticks: usize,
-        reused: usize,
-        store: Option<SwapStore>,
-        fail_resume: Option<u32>,
-        large_state: Option<u32>,
-        cancel_on_suspend: Option<(u32, oneshot::Receiver<Result<Value>>)>,
-        restored: Vec<u32>,
-        idle_arrival: Option<(mpsc::Sender<Job>, Job)>,
-        grace_barrier: Mutex<Option<Arc<std::sync::Barrier>>>,
-        idle_calls: usize,
-        idle_calls_at_start: Option<usize>,
-        close_after_step: Option<oneshot::Receiver<Result<Value>>>,
-        first_step_delay: Duration,
+        pub(super) arrivals: Option<(mpsc::Sender<Job>, Vec<Job>)>,
+        pub(super) arrival_step: usize,
+        pub(super) stalled: Option<mpsc::Receiver<Result<Event, Infallible>>>,
+        pub(super) output_token: u32,
+        pub(super) prefill_ticks: usize,
+        pub(super) reused: usize,
+        pub(super) store: Option<SwapStore>,
+        pub(super) fail_resume: Option<u32>,
+        pub(super) large_state: Option<u32>,
+        pub(super) cancel_on_suspend: Option<(u32, oneshot::Receiver<Result<Value>>)>,
+        pub(super) restored: Vec<u32>,
+        pub(super) idle_arrival: Option<(mpsc::Sender<Job>, Job)>,
+        pub(super) grace_barrier: Mutex<Option<Arc<std::sync::Barrier>>>,
+        pub(super) idle_calls: usize,
+        pub(super) idle_calls_at_start: Option<usize>,
+        pub(super) close_after_step: Option<oneshot::Receiver<Result<Value>>>,
+        pub(super) first_step_delay: Duration,
         /// Runs inside every step (as the step's launches would), with the
         /// step number.
-        step_hook: Option<Box<dyn FnMut(usize)>>,
+        pub(super) step_hook: Option<Box<dyn FnMut(usize)>>,
+        /// When nonempty: emit these tokens one per step instead of
+        /// `output_token`, ending with EOS after the last one.
+        pub(super) script: Vec<u32>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -1223,14 +1747,18 @@ mod tests {
                     assert!(s.saved.is_none());
                     ensure!(s.id != 99, "bad session");
                     s.rounds += 1;
+                    let emitted = s.rounds.saturating_sub(s.prefill_ticks);
+                    let scripted_end = !self.script.is_empty() && emitted >= self.script.len();
                     Ok(Step {
-                        tokens: if s.rounds > s.prefill_ticks {
+                        tokens: if emitted == 0 {
+                            vec![]
+                        } else if self.script.is_empty() {
                             vec![self.output_token]
                         } else {
-                            vec![]
+                            vec![self.script[(emitted - 1).min(self.script.len() - 1)]]
                         },
-                        finished: s.rounds == s.limit + s.prefill_ticks,
-                        eos: false,
+                        finished: s.rounds == s.limit + s.prefill_ticks || scripted_end,
+                        eos: scripted_end && s.rounds < s.limit + s.prefill_ticks,
                     })
                 })
                 .collect()
@@ -1245,6 +1773,7 @@ mod tests {
     fn job(id: u32, max_tokens: usize) -> (Job, oneshot::Receiver<Result<Value>>) {
         let (send, recv) = oneshot::channel();
         let input = Prepared {
+            model: DEFAULT_MODEL_ID.into(),
             ids: vec![id],
             thinking: false,
             tools: false,
@@ -1254,6 +1783,9 @@ mod tests {
             stops: vec![],
             stream: false,
             include_usage: false,
+            default_max: DEFAULT_MAX_TOKENS,
+            dropped: vec![],
+            namespaces: vec![],
         };
         (
             Job {

@@ -18,10 +18,10 @@
 # ---- Setup variables: read by Docker Compose on the host (and the build/harness scripts), not by the engine ----
 
 [setup.WW_API_KEY]
-default = "(none: required)"
-effect = "Bearer token clients must send. Compose passes it into the container as LITELLM_MASTER_KEY, the name every image reads (so images built before the portability change work unchanged); the engine itself reads WW_API_KEY, then DSV41_API_KEY, then LITELLM_MASTER_KEY (src/main.rs)."
-notes = "Compose refuses to start when neither WW_API_KEY nor LITELLM_MASTER_KEY is set. Any non-empty string; no LiteLLM is needed. Also read by the harness (load_key)."
-example = "Bearer token clients must send (Authorization: Bearer / x-api-key); any string, no LiteLLM needed. Required."
+default = "(none: open server)"
+effect = "Optional bearer token clients must send when set (API.md, Auth). Compose passes it into the container as LITELLM_MASTER_KEY, the name every image reads; the engine reads WW_API_KEY, then DSV41_API_KEY, then LITELLM_MASTER_KEY (src/api.rs ApiConfig::from_env). All unset or empty = open server: no route needs a key."
+notes = "Images built before the direct-API change refuse an empty key. Any non-empty string; no LiteLLM is needed. The harness (load_key, tools/ww_env.py client_key) sends no key when none is configured and fails only when the server answers 401. The ~/llm model-cli template always passes the LiteLLM master key."
+example = "Optional bearer token (Authorization: Bearer / x-api-key); empty = no auth (open server). Any string, no LiteLLM needed."
 example_mode = "set"
 example_value = ""
 
@@ -160,14 +160,14 @@ default = "unset: the engine picks the two RTX PRO 6000 GPUs from nvidia-smi"
 effect = "When set it must name exactly two devices; compose.yml fixes it to 0,1 inside the container."
 
 [process.DSV41_API_KEY]
-source = "src/main.rs"
+source = "src/api.rs"
 default = "(none)"
-effect = "Second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY)."
+effect = "Second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY); empty values are skipped."
 
 [process.LITELLM_MASTER_KEY]
-source = "src/main.rs"
+source = "src/api.rs"
 default = "(none)"
-effect = "Last fallback for the server API key; serve fails when no key is set or it is blank."
+effect = "Last fallback for the server API key; when every key variable is unset or empty the server is open (no auth)."
 
 [process.CUBLAS_WORKSPACE_CONFIG]
 source = "src/dense_contexts.rs"
@@ -216,8 +216,8 @@ default = "8001"
 effect = "Bind port."
 
 [cli."serve --served-model-name"]
-default = "DeepSeek V4.1 Flash"
-effect = "Must equal the built-in model name (anything else fails at startup); requests must name this model."
+default = ""
+effect = "Same as WW_MODEL_ID (the served model id); wins when both are set, with a boot warning when they differ. Kept for compatibility; the compose files pass WW_MODEL_ID instead."
 
 [cli."infer <PROMPT>"]
 default = ""
@@ -414,11 +414,11 @@ note = "Accepts only 0 or 1. Short matches propose none (once learned costs are 
 [flags.WW_ADMIN_FLAGS]
 group = "server"
 kind = "bool"
-default = "unset (on)"
+default = "unset (on with an API key; OFF on an open server)"
 status = "active"
 source = "src/api.rs"
-doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them."
-note = "Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::parse_admin_flags(crate::env::var(\"WW_ADMIN_FLAGS\").ok().as_deref())@@). Boot-only, not itself switchable. admin_enabled() reads an invalid value as off (src/runtime_flags.rs@@parse_admin_flags(crate::env::var(\"WW_ADMIN_FLAGS\").ok().as_deref()).unwrap_or(false)@@)."
+doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them. Without an API key (open server) they need an explicit 1."
+note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). Boot-only, not itself switchable. admin_enabled() reads an invalid value as off."
 
 [flags.WW_AGENT_TEXT_CACHE]
 group = "server"
@@ -441,11 +441,11 @@ note = "see src/runtime.rs@@/// `WW_ALLOC_TRACE=1` (diagnostic, slow): histogram
 [flags.WW_API_KEY]
 group = "server"
 kind = "string"
-default = "unset (falls back to DSV41_API_KEY, then LITELLM_MASTER_KEY; serve fails if none is set)"
+default = "unset (falls back to DSV41_API_KEY, then LITELLM_MASTER_KEY; none set or all empty = open server)"
 status = "active"
-source = "src/main.rs"
-doc = "Bearer token clients must send to the server; required for the serve command and must be nonempty."
-note = "compose.yml passes it to the container as LITELLM_MASTER_KEY, which the engine reads as the last fallback (src/main.rs@@let key = crate::env::var(\"WW_API_KEY\")@@)."
+source = "src/api.rs"
+doc = "Optional bearer token (Authorization: Bearer or x-api-key) every route except /health requires when set; unset or empty leaves the server open and ignores credentials (API.md, Auth): then /admin/flags is off unless WW_ADMIN_FLAGS=1, /metrics stays readable, and the boot log warns when bound to 0.0.0.0."
+note = "compose.yml passes it to the container as LITELLM_MASTER_KEY, which the engine reads as the last fallback (src/api.rs@@let key = match env(\"WW_API_KEY\")? {@@). The boot line says api key: required or none (open server)."
 
 [flags.WW_ASYNC_TRANSIENTS]
 group = "memory"
@@ -904,6 +904,17 @@ source = "src/attention.rs"
 doc = "Tensor-parallel decode attention: query heads 0-31 on the layer owner and 32-63 on the peer, which reads mirrored window rings, compressed rows and picks."
 note = "See src/attention.rs@@/// `WW_DECODE_TP=1`: decode attention with the query heads split across@@. Non-off values refuse decode arena v2 (src/decode_arena_v2.rs@@(\"WW_DECODE_TP\", Audited::Off, \"the peer reads owner attention buffers on its own stream\"),@@) and hop fusion (src/hop.rs@@(\"WW_DECODE_TP\", &[\"\", \"0\"], \"head-split TP decode has its own wires\"),@@), and disable decode-graph eligibility (src/attention.rs@@&& sessions@@). Ledger: rejected (noise)."
 
+[flags.WW_DEFAULT_MAX_TOKENS]
+group = "server"
+kind = "int"
+default = "unset (the remaining context window)"
+status = "active"
+source = "src/api.rs"
+doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
+note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ds4-default-max-tokens header."
+example = "Output cap for OpenAI chat / Responses requests that set none (unset: the remaining window); recommended behind shared clients, e.g. 65536 (the ~/llm stack's value)."
+example_value = "65536"
+
 [flags.WW_DEFER_FINISH]
 group = "decode"
 kind = "bool"
@@ -958,6 +969,17 @@ status = "experimental"
 source = "native/moe.cu"
 doc = "Drafter expert passes fold the descriptor write into the input rotation and fuse split-K epilogues into the projection kernels."
 note = "Native read requires the exact string \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_DRAFT_EXPERT_GROUP\"); return v && v[0] == '1' && !v[1]; }();@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). Not in production; docs/engine.md records it as measured and rejected."
+
+[flags.WW_DROP_UNSUPPORTED_TOOLS]
+group = "server"
+kind = "bool"
+default = "0 (unsupported tools get HTTP 400)"
+status = "active"
+source = "src/api.rs"
+doc = "1 drops tools the server cannot render (Anthropic server tools such as web_search_20250305, OpenAI/Responses web_search, custom, mcp) instead of a 400 naming the type; the response carries x-ww-dropped-tools."
+note = "Only 0 or 1 accepted (src/api.rs@@let drop_unsupported_tools = match env(\"WW_DROP_UNSUPPORTED_TOOLS\")?.as_deref() {@@); the screen is chat::screen_tools."
+example = "1 = drop unsupported server/built-in tools (web_search, custom, mcp) instead of answering 400."
+example_value = "0"
 
 [flags.WW_EARLY_STAGE]
 group = "prefill"
@@ -1894,6 +1916,28 @@ status = "active"
 source = "src/runtime.rs"
 doc = "Uses the packed tensor-core layout (mode 7) for the BF16 vocabulary head instead of mode 3; set 0 to fall back."
 note = "Applies only when WW_PACKED_DENSE=1 and the head's row count is a multiple of 64 (src/runtime.rs@@\"BF16\" if name == \"head.weight\" => {@@)."
+
+[flags.WW_MODEL_ALIASES]
+group = "server"
+kind = "list"
+default = "deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner"
+status = "active"
+source = "src/api.rs"
+doc = "Extra accepted model ids, comma-separated; requests echo the id they sent; * accepts any id (never listed by /v1/models); set but empty = no aliases."
+note = "deepseek-chat defaults to no thinking unless the request enables it; deepseek-reasoner always thinks (src/chat.rs ThinkingDefault). Unknown ids get 404 model_not_found (API.md, Overview)."
+example = "Extra accepted model ids, comma-separated; * accepts any id; an empty value means no aliases."
+example_value = "deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner"
+
+[flags.WW_MODEL_ID]
+group = "server"
+kind = "string"
+default = "DeepSeek V4.1 Flash"
+status = "active"
+source = "src/api.rs"
+doc = "The served model id: listed first by /v1/models, named in context-length errors and the boot line."
+note = "serve --served-model-name sets the same value and wins when both are set, with a warning (src/api.rs@@(Some(flag), Some(var)) if flag != var => {@@). The model-cli template passes it in the service environment; model-cli reads it there for LiteLLM's route."
+example = "Served model id (API.md, Overview)."
+example_value = "DeepSeek V4.1 Flash"
 
 [flags.WW_MOE_CACHED_CAPACITY]
 group = "memory"

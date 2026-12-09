@@ -42,7 +42,7 @@ user_core() { # trigger a GPU core through the driver's pipe, if the boot create
 
 last=-1; still=0
 while sleep "$POLL"; do
-    m=$(curl -s -m 10 -H "Authorization: Bearer $KEY" "$URL") || continue
+    m=$(curl -s -m 10 ${KEY:+-H "Authorization: Bearer $KEY"} "$URL") || continue
     read -r tok active < <(echo "$m" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["processed_tokens"], m["active"])' 2>/dev/null) || continue
     if [ "${active:-0}" -gt 0 ] && [ "$tok" = "$last" ]; then still=$((still+1)); else still=0; fi
     last=$tok

@@ -16,6 +16,7 @@ Root documents:
 | [README](../README.md) | What White Whale is, headline numbers, requirements, setup, operation, build |
 | [CONFIGURATION.md](../CONFIGURATION.md) | Every setup variable, engine flag, runtime flag, route, CLI flag and Compose profile (generated) |
 | [BENCHMARKS.md](../BENCHMARKS.md) | The current White Whale vs vLLM comparison and its method |
+| [FINDINGS.md](../FINDINGS.md) | The optimisation journey: method, phases, what worked and what did not, with sources |
 | API.md (forthcoming) | Request and response details of the HTTP API |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Third-party licenses and notices |
 

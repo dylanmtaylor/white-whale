@@ -34,7 +34,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
 import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
-MODEL = "DeepSeek V4.1 Flash"
+MODEL = ww_env.model_id()
 LITELLM_MODEL = "DeepSeek V4.1 Flash (openai)"
 STREAMS = 6
 DEFAULT_SEED = 268815548685955
@@ -43,7 +43,7 @@ DEFAULT_SEED = 268815548685955
 def http(base, path, key, body=None):
     data = None if body is None else json.dumps(body).encode()
     return urlopen(Request(base.rstrip("/") + path, data=data,
-                           headers={"Authorization": "Bearer " + key,
+                           headers={**ww_env.auth_headers(key),
                                     "Content-Type": "application/json"}), timeout=21600)
 
 

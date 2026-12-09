@@ -411,10 +411,33 @@ pub(crate) fn parse_admin_flags(v: Option<&str>) -> Result<bool, String> {
     }
 }
 
+/// Set by `main` before anything reads the store: the server runs without an
+/// API key (API.md, "Auth").
+static OPEN_SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record whether `serve` runs open (no API key). Call before [`global`].
+pub(crate) fn set_open_server(open: bool) {
+    OPEN_SERVER.store(open, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the admin endpoints are served: `WW_ADMIN_FLAGS` as parsed by
+/// [`parse_admin_flags`], except that an open server (no API key) needs an
+/// explicit `WW_ADMIN_FLAGS=1` (unset = disabled).
+pub(crate) fn admin_decision(raw: Option<&str>, open: bool) -> Result<bool, String> {
+    match (raw, open) {
+        (None, true) => Ok(false),
+        (raw, _) => parse_admin_flags(raw),
+    }
+}
+
 /// The process value of `WW_ADMIN_FLAGS` (`serve` validates it first; an
 /// invalid value reads as disabled).
 pub(crate) fn admin_enabled() -> bool {
-    parse_admin_flags(crate::env::var("WW_ADMIN_FLAGS").ok().as_deref()).unwrap_or(false)
+    admin_decision(
+        crate::env::var("WW_ADMIN_FLAGS").ok().as_deref(),
+        OPEN_SERVER.load(std::sync::atomic::Ordering::SeqCst),
+    )
+    .unwrap_or(false)
 }
 
 /// The current generation (0 until the first runtime change).

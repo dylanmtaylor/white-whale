@@ -17,9 +17,9 @@ import json, os, time
 from urllib.request import Request, urlopen
 key = os.environ["API_KEY"]
 for topic in ["the history of the printing press", "how a garbage collector works"]:
-    body = {"model": "DeepSeek V4.1 Flash", "messages": [{"role": "user", "content": f"Write a short essay (about 250 words) on {topic}."}], "max_tokens": 600, "temperature": 0}
+    body = {"model": os.environ.get("WW_MODEL_ID") or "DeepSeek V4.1 Flash", "messages": [{"role": "user", "content": f"Write a short essay (about 250 words) on {topic}."}], "max_tokens": 600, "temperature": 0}
     t = time.time()
-    out = json.load(urlopen(Request(os.environ["BASE"] + "/v1/chat/completions", json.dumps(body).encode(), {"Authorization": "Bearer " + key, "Content-Type": "application/json"}), timeout=600))
+    out = json.load(urlopen(Request(os.environ["BASE"] + "/v1/chat/completions", json.dumps(body).encode(), {**({"Authorization": "Bearer " + key} if key else {}), "Content-Type": "application/json"}), timeout=600))
     print(json.dumps(dict(s=round(time.time() - t, 1), usage=out.get("usage"), text=out["choices"][0]["message"].get("content"))))
 PY
 fi
