@@ -470,7 +470,7 @@ def render_example(meta) -> str:
         L.append("")
     flags = [(n, f) for n, f in meta.get("flags", {}).items() if f.get("example")]
     if flags:
-        L.append("# ---- Engine settings (optional; read by the engine, passed through by compose.yml) ----")
+        L.append("# ---- Engine settings (optional; read by the engine) ----")
         L.append("")
         for n, f in flags:
             L.append(f"# {f['example']}")
