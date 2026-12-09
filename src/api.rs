@@ -44,6 +44,9 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
 pub const MODEL_NAME: &str = "DeepSeek V4.1 Flash";
+/// Engine name (branding only). The served model name above stays
+/// "DeepSeek V4.1 Flash" for client compatibility (LiteLLM routes, `/v1/models`).
+pub const ENGINE_NAME: &str = "White Whale";
 const QUEUE: usize = 8;
 const MAX_SEQS: usize = 6;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -464,6 +467,8 @@ async fn models() -> Json<Value> {
 }
 #[derive(Default, Clone, serde::Serialize)]
 struct Metrics {
+    /// Engine name (`ENGINE_NAME`); the served model name is unchanged.
+    engine: &'static str,
     max_seqs: usize,
     max_live_seqs: usize,
     swap_quantum_steps: usize,
@@ -580,6 +585,7 @@ struct Metrics {
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
+    sample.engine = ENGINE_NAME;
     (sample.multi_target_passes, sample.peak_target_batch) =
         crate::model::batch::target_batch_stats();
     sample.six_target_passes = crate::model::batch::six_target_passes();
@@ -757,7 +763,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         let listener = tokio::net::TcpListener::bind(addr).await?;
-        eprintln!("serving {MODEL_NAME} on {}", listener.local_addr()?);
+        eprintln!("serving {MODEL_NAME} on {} (engine: {ENGINE_NAME})", listener.local_addr()?);
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
@@ -2051,6 +2057,7 @@ mod tests {
         let mut m = Metrics::default();
         m.runtime_flags = Some(crate::runtime_flags::global().snapshot());
         let v = serde_json::to_value(&m).unwrap();
+        assert!(v["engine"].is_string());
         assert!(v["runtime_flags_generation"].is_u64());
         assert!(v["runtime_flags_enabled"].is_boolean());
         assert!(v["fast_attn_v3_launches"].is_u64() && v["fast_attn_v2_launches"].is_u64());

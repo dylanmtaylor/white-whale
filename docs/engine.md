@@ -1,5 +1,7 @@
 # Generation and drafters
 
+This is the engine reference for **White Whale**, the native Rust + CUDA TP2 engine for DeepSeek V4.1 Flash. The name is branding only: the served model name stays `DeepSeek V4.1 Flash`, and the crate, binary and image are still `ds4-flash-rs` and the flags `DS4_*` (staged rename plan: [rename-white-whale-2026-12-09.md](rename-white-whale-2026-12-09.md)). `/metrics` reports `"engine": "White Whale"` and the boot line ends with `(engine: White Whale)`.
+
 The 40-layer target runs in two consecutive stages. Attention, hidden states, shared projections and the vocabulary head stay on the owning GPU. Target expert batches run across both cards. Decode and prompt batches of up to 128 rows use staged peer transfers. Wider prompt batches use direct peer access. Six routed experts are selected per layer. The CUDA kernels multiply the checkpoint's 3-bit EXL3 trellises and packed MXFP8 dense weights in place. The int4 Engram tables are memory-mapped on the host. Expert slots grow on demand and give back VRAM for temporary buffers and attention state.
 
 ## Native TP2 target

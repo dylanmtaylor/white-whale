@@ -1,5 +1,7 @@
 # Benchmark harness
 
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are still tagged `ds4-flash-rs:*`; see `docs/rename-white-whale-2026-12-09.md`).
+
 Everything used to produce the numbers in `../experiment-ledger.md` from round 35 on: drivers that
 start a fresh engine with production settings plus per-run overrides, the client workloads
 (`../../tools/*.py`), the release gate, profiling, and the analysis scripts.
