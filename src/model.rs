@@ -152,8 +152,14 @@ fn checkpoints(prompt: usize, chunk: usize) -> Vec<usize> {
     points
 }
 
-/// `WW_PREFIX_GRID=1`: restore candidates for a new prompt. Adds every chunk
-/// multiple below its last full chunk to `checkpoints()` (powers of two, the
+/// `WW_PREFIX_GRID=1`: grid-only restore candidates per prompt, the chunk
+/// multiples right below `last_compute` (an agent's next turn restores its
+/// previous turn's `last_compute`, a few chunks back). Bounds the lookup's
+/// disk probes on a miss.
+const GRID_CANDIDATES: usize = 8;
+
+/// `WW_PREFIX_GRID=1`: restore candidates for a new prompt. Adds the
+/// `GRID_CANDIDATES` chunk multiples below its last full chunk to `checkpoints()` (powers of two, the
 /// last full chunk and the last 64-token block). With pipeline prefill off,
 /// cold prefill ends a chunk at every `k * chunk` up to `last_compute`
 /// (`prefill_rows` only clips at checkpoints, all of which are chunk
@@ -164,8 +170,11 @@ fn restore_points(prompt: usize, chunk: usize, grid: bool) -> Vec<usize> {
     let mut points = checkpoints(prompt, chunk);
     if grid {
         let last_compute = (prompt - 1) / chunk * chunk;
+        let first = last_compute
+            .saturating_sub(GRID_CANDIDATES * chunk)
+            .max(chunk);
         points.extend(
-            (chunk..last_compute)
+            (first..last_compute)
                 .step_by(chunk)
                 .filter(|&at| at >= 256 && at.is_multiple_of(PREFIX_BLOCK_TOKENS)),
         );
@@ -189,18 +198,43 @@ fn grid_candidates(prompt: usize, chunk: usize, full_path: impl Fn(usize) -> boo
 }
 
 /// `WW_PREFIX_GRID=1`: the idle tool prefill's store points, the chunk
-/// multiples in `(start, last]` (`last` = the last 64-token block of the
-/// finished turn). The replay stops at the last of them, so every chunk it
-/// runs is a full chunk starting at a chunk multiple, as in cold prefill.
-/// Empty (no idle work) when `start` is off the grid or no multiple fits.
+/// multiples in `(start, last]` and `last` itself (`last` = the last 64-token
+/// block of the finished turn). Every step but the final one is a full chunk
+/// starting at a chunk multiple, as in cold prefill. The final step
+/// `[last chunk multiple, last)` is the step cold prefill of a next prompt
+/// ending in the same 64-token block runs before its own `last_prefix`
+/// (its `last_compute` is that same multiple), with the decoder tail kept on
+/// both sides, so a short tool result restores `last` as before. Empty (no
+/// idle work) when `start` is off the grid or not below `last`.
 fn idle_grid_checkpoints(start: usize, last: usize, chunk: usize) -> Vec<usize> {
     if chunk == 0 || !start.is_multiple_of(chunk) || start >= last {
         return Vec::new();
     }
-    (start + chunk..=last)
+    let mut points: Vec<usize> = (start + chunk..=last)
         .step_by(chunk)
         .filter(|at| at.is_multiple_of(PREFIX_BLOCK_TOKENS))
-        .collect()
+        .collect();
+    if points.last() != Some(&last) {
+        points.push(last);
+    }
+    points
+}
+
+/// `WW_PREFIX_GRID=1` accounting: which kind of point a restore at `pos`
+/// landed on, for a prompt of `prompt` tokens with legacy `points`.
+fn restore_kind(pos: usize, prompt: usize, chunk: usize, points: &[usize]) -> crate::prefix::grid::Kind {
+    use crate::prefix::grid::Kind;
+    let last_compute = (prompt - 1) / chunk * chunk;
+    let last_prefix = (prompt - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+    if !points.contains(&pos) {
+        Kind::Grid
+    } else if pos == last_compute {
+        Kind::LastCompute
+    } else if pos == last_prefix {
+        Kind::LastPrefix
+    } else {
+        Kind::Pow2
+    }
 }
 
 /// `WW_PREFIX_GRID=1` accounting for a restore at `pos`: rows skipped beyond
@@ -699,8 +733,9 @@ pub struct Model {
     overlap_prefill_engram: bool,
     prune_prefill_decoder: bool,
     bounded_replay: bool,
-    /// `WW_PREFIX_GRID=1` in effect (`crate::prefix::grid::active`).
-    prefix_grid: bool,
+    /// `WW_PREFIX_GRID`: the admission in progress is an idle tool replay
+    /// (its restore is counted apart from foreground ones).
+    idle_admission: bool,
     max_ctx: usize,
     chunk: usize,
     /// Set during `warm_up`: the synthetic prompt bypasses the prefix store.
@@ -775,17 +810,6 @@ impl Model {
             Err(std::env::VarError::NotPresent) => 0,
             Err(e) => return Err(e.into()),
         };
-        // `WW_PREFIX_GRID`: a bad value fails the boot; inert (and said so)
-        // where the identity argument does not hold.
-        if crate::prefix::grid::requested()? {
-            eprintln!(
-                "prefix grid: {}",
-                match crate::prefix::grid::inert_reason() {
-                    None => "on (restore at every chunk multiple; idle tool prefill on the grid)".to_string(),
-                    Some(reason) => format!("requested but inert: {reason}"),
-                }
-            );
-        }
         let batch_drafter = match crate::env::var("WW_BATCH_DRAFT").as_deref() {
             Ok("0") => false,
             Ok("1") | Err(std::env::VarError::NotPresent) => true,
@@ -854,7 +878,7 @@ impl Model {
             rt: Runtime::open(pack, devices)?,
             engram: Arc::new(Engram::new(tok)?),
             bounded_replay: bounded_replay()?,
-            prefix_grid: crate::prefix::grid::active(),
+            idle_admission: false,
             prune_prefill_decoder: match crate::env::var("WW_PREFILL_DECODER_PRUNE").as_deref() {
                 Err(std::env::VarError::NotPresent) | Ok("0") => false,
                 Ok("1") => true,
@@ -1226,7 +1250,7 @@ impl Model {
         let home = self.rt.home_for(self.homes_assigned);
         self.homes_assigned += 1;
         self.rt.set_home(home);
-        let candidates = if self.prefix_grid && !points.is_empty() {
+        let candidates = if self.prefix.grid() && !points.is_empty() {
             grid_candidates(prompt_len, self.chunk, crate::moe::prompt_full_path)
         } else {
             points.clone()
@@ -1235,7 +1259,7 @@ impl Model {
             .then(|| cached(self.prefix.restore_at(&ids, &candidates, span), "restore").flatten())
             .flatten()
             .unwrap_or_default();
-        if self.prefix_grid && pos > 0 {
+        if self.prefix.grid() && pos > 0 {
             let grid_only = !points.contains(&pos);
             let saved = if grid_only {
                 let below: Vec<usize> = points.iter().copied().filter(|&at| at < pos).collect();
@@ -1248,14 +1272,21 @@ impl Model {
             } else {
                 0
             };
-            crate::prefix::grid::record(grid_only, saved);
+            let kind = restore_kind(pos, prompt_len, self.chunk, &points);
+            crate::prefix::grid::record(kind, saved, self.idle_admission);
             eprintln!(
-                "prefix grid restore={} tokens={pos} prompt={prompt_len} rows_saved={saved}",
-                if grid_only { "grid" } else { "pow2" }
+                "prefix grid restore={} tokens={pos} prompt={prompt_len} rows_saved={saved}{}",
+                kind.label(),
+                if self.idle_admission { " idle" } else { "" }
             );
         }
         let mut draft = (self.spec_k > 0 && limit > 2).then(DraftState::new);
-        if pos > 0 && draft.is_some() {
+        // A grid-only restore point lies below `last_compute`: the step that
+        // ends there observes >= 128 rows and rewrites the whole DSpark window
+        // (`draft_attention::observe_window`), so a restored sidecar would be
+        // overwritten before the first proposal. Skip the read.
+        let grid_only = pos > 0 && !points.contains(&pos);
+        if pos > 0 && draft.is_some() && !grid_only {
             let (sidecar, read_time) =
                 timed(timing.is_some(), || self.prefix.read_draft(&ids, pos, span));
             if let Some(profile) = &mut timing {
@@ -1361,12 +1392,15 @@ impl Model {
             IdleToolPrefill::Pending(ids, _) => {
                 // Reserve three output positions to enable the normal drafter.
                 // No token is sampled: stop at the last full input checkpoint.
-                let mut w = self.start_request(ids, 3, 0.)?;
+                self.idle_admission = true;
+                let started = self.start_request(ids, 3, 0.);
+                self.idle_admission = false;
+                let mut w = started?;
                 if !w.is_prefill() {
                     return Ok(0);
                 }
                 let last = (w.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
-                w.points = if self.prefix_grid {
+                w.points = if self.prefix.grid() {
                     idle_grid_checkpoints(w.pos, last, self.chunk)
                 } else {
                     idle_checkpoints(w.pos, last)
@@ -1380,12 +1414,7 @@ impl Model {
             IdleToolPrefill::Running(warm) => warm,
         };
         let before = warm.pos;
-        // The replay ends at its last checkpoint: the last 64-token block,
-        // or under `WW_PREFIX_GRID=1` the last chunk multiple before it.
-        let last = match warm.points.last() {
-            Some(&end) if self.prefix_grid => end,
-            _ => (warm.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS,
-        };
+        let last = (warm.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
         if before >= last {
             if before > warm.reused {
                 self.store_prefill(&warm, true)?;
@@ -2665,18 +2694,29 @@ mod tests {
             assert_eq!(restore_points(prompt, chunk, false), legacy, "off {prompt} @ {chunk}");
             assert_eq!(restore_points(prompt, chunk, true), grid, "grid {prompt} @ {chunk}");
         }
-        // 404k (the C1 guard length): legacy powers of two, grid every multiple.
+        // 404k (the C1 guard length): legacy powers of two plus the
+        // `GRID_CANDIDATES` chunk multiples right below `last_compute`.
         for (chunk, legacy, len) in [
-            (12288, vec![12288, 24576, 49152, 98304, 196608, 393216, 403968], 33),
-            (8192, vec![8192, 16384, 32768, 65536, 131072, 262144, 401408, 403968], 50),
+            (12288, vec![12288, 24576, 49152, 98304, 196608, 393216, 403968], 15),
+            (8192, vec![8192, 16384, 32768, 65536, 131072, 262144, 401408, 403968], 16),
         ] {
             assert_eq!(checkpoints(404_000, chunk), legacy);
             let grid = restore_points(404_000, chunk, true);
             assert_eq!(grid.len(), len);
             let last_compute = 403_999 / chunk * chunk;
-            let mut expect: Vec<usize> = (chunk..=last_compute).step_by(chunk).collect();
-            expect.push(403_968);
-            assert_eq!(grid, expect);
+            let extra: Vec<usize> = grid.iter().copied().filter(|at| !legacy.contains(at)).collect();
+            let expect: Vec<usize> =
+                ((last_compute - GRID_CANDIDATES * chunk)..last_compute).step_by(chunk).collect();
+            assert_eq!(extra, expect);
+        }
+        // The cap: never more than `GRID_CANDIDATES` grid-only points, at
+        // any length up to the full window.
+        for chunk in [8192, 12288] {
+            for prompt in (1..=64).map(|i| i * 8191 + 7) {
+                let legacy = checkpoints(prompt, chunk);
+                let extra = restore_points(prompt, chunk, true).iter().filter(|at| !legacy.contains(at)).count();
+                assert!(extra <= GRID_CANDIDATES, "{prompt} @ {chunk}: {extra}");
+            }
         }
     }
 
@@ -2736,35 +2776,152 @@ mod tests {
     #[test]
     fn prefix_grid_restricts_idle_checkpoints_to_chunk_multiples() {
         let chunk = 12288;
-        assert_eq!(idle_grid_checkpoints(0, 30_016, chunk), [12288, 24576]);
-        assert_eq!(idle_grid_checkpoints(12288, 30_016, chunk), [24576]);
-        assert_eq!(idle_grid_checkpoints(24576, 30_016, chunk), Vec::<usize>::new());
+        assert_eq!(idle_grid_checkpoints(0, 30_016, chunk), [12288, 24576, 30_016]);
+        assert_eq!(idle_grid_checkpoints(12288, 30_016, chunk), [24576, 30_016]);
+        assert_eq!(idle_grid_checkpoints(24576, 30_016, chunk), [30_016]);
+        assert_eq!(idle_grid_checkpoints(30_016, 30_016, chunk), Vec::<usize>::new());
         assert_eq!(idle_grid_checkpoints(0, 24576, chunk), [12288, 24576]);
-        assert_eq!(idle_grid_checkpoints(0, 12_224, chunk), Vec::<usize>::new());
+        // A turn under one chunk replays to its last 64-token block.
+        assert_eq!(idle_grid_checkpoints(0, 12_224, chunk), [12_224]);
         // A start off the grid (a legacy point) gets no idle work.
         assert_eq!(idle_grid_checkpoints(9984, 30_016, chunk), Vec::<usize>::new());
-        assert_eq!(idle_grid_checkpoints(0, 32_704, 8192), [8192, 16384, 24576]);
-        for (start, last) in [(0, 32_704), (8192, 65_472), (0, 524_224)] {
+        assert_eq!(idle_grid_checkpoints(0, 32_704, 8192), [8192, 16384, 24576, 32_704]);
+        for (start, last) in [(0, 32_704), (8192, 65_472), (0, 524_224), (0, 5_056)] {
             let points = idle_grid_checkpoints(start, last, 8192);
+            assert_eq!(points.last(), Some(&last));
             let mut pos = start;
             let mut next = 0;
-            while pos < *points.last().unwrap() {
+            let mut steps = Vec::new();
+            while pos < last {
                 if points.get(next) == Some(&pos) {
                     next += 1;
                 }
                 let rows = prefill_rows(pos, last + 64, 8192, points.get(next).copied());
-                assert_eq!(rows, 8192);
+                steps.push((pos, rows));
                 pos += rows;
-                assert!(pos.is_multiple_of(8192));
             }
-            // Each idle store is a restore candidate and a cold step end of
-            // the next, longer turn.
+            // Full chunks from chunk multiples, then the tail to `last`.
+            let (&(tail_pos, tail_rows), full) = steps.split_last().unwrap();
+            assert!(full.iter().all(|&(p, n)| p.is_multiple_of(8192) && n == 8192));
+            assert_eq!(tail_pos + tail_rows, last);
+            assert!(tail_pos.is_multiple_of(8192));
+            // Each chunk-multiple store is a cold step end of the next,
+            // longer turn, and a restore candidate within the cap.
             let next_turn = last + 5000;
-            for at in &points {
-                assert!(restore_points(next_turn, 8192, true).contains(at));
-                assert!(cold_step_ends(next_turn, 8192).contains(at));
+            let last_compute = (next_turn - 1) / 8192 * 8192;
+            for &at in points.iter().filter(|at| at.is_multiple_of(8192)) {
+                assert!(cold_step_ends(next_turn, 8192).contains(&at), "{at}");
+                if at + GRID_CANDIDATES * 8192 >= last_compute {
+                    assert!(restore_points(next_turn, 8192, true).contains(&at), "{at}");
+                }
             }
         }
+    }
+
+    /// Regression (review of 32da772): a ~20.6k turn whose tool result is
+    /// under 64 tokens ends in the same 64-token block. The legacy idle
+    /// replay stored that block (`last`) and the next turn restored it; the
+    /// grid replay must too. The idle steps up to `last` are the cold steps
+    /// of the next prompt (identity), with `last` its `last_prefix`.
+    #[test]
+    fn prefix_grid_idle_keeps_the_same_block_restore_for_short_tool_results() {
+        let chunk = 12288;
+        let turn = 20_600; // prompt + generated tokens, idle replay length
+        let last = (turn - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+        assert_eq!(last, 20_544);
+        for next_prompt in [turn + 1, last + 64] {
+            // Same 64-token block: `last` is the next prompt's `last_prefix`.
+            assert_eq!((next_prompt - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS, last);
+            let legacy_idle = idle_checkpoints(0, last);
+            let grid_idle = idle_grid_checkpoints(0, last, chunk);
+            for (grid, stored) in [(false, &legacy_idle), (true, &grid_idle)] {
+                let restored = restore_points(next_prompt, chunk, grid)
+                    .into_iter()
+                    .filter(|at| stored.contains(at))
+                    .max()
+                    .unwrap_or(0);
+                assert_eq!(restored, 20_544, "grid {grid}");
+            }
+            // Cold steps of the next prompt end at 12,288 and 20,544; the
+            // grid idle replay runs exactly those up to `last`.
+            let cold = cold_step_ends(next_prompt, chunk);
+            assert_eq!(&cold[..2], [12288, 20_544]);
+            assert_eq!(grid_idle, [12288, 20_544]);
+        }
+        // A turn under one chunk now gets idle work (legacy did too).
+        assert_eq!(idle_grid_checkpoints(0, 9_984, chunk), [9_984]);
+        assert!(cold_step_ends(10_000, chunk).starts_with(&[9_984]));
+    }
+
+    /// The DSpark window at the first proposal is the same after a resume at
+    /// a grid-only point (sidecar not read: a fresh state) as after cold
+    /// prefill: the step ending at `last_compute` (a checkpoint) observes its
+    /// last 128 rows, rewriting the whole window, and the steps after it are
+    /// the cold ones. Simulates `prefill_prepare`'s observe rule with bounded
+    /// replay and `draft_attention::observe_window`, recording which step
+    /// wrote each window row.
+    #[test]
+    fn prefix_grid_resume_leaves_the_cold_drafter_window() {
+        use crate::draft_attention::observe_window;
+        // Window rows `[start, end)` and, per row, the (step pos, step rows)
+        // whose observation wrote it.
+        fn run(prompt: usize, chunk: usize, from: usize) -> (usize, usize, Vec<(usize, (usize, usize))>) {
+            let points = checkpoints(prompt, chunk);
+            let mut next = points.partition_point(|&p| p <= from);
+            let (mut pos, mut start, mut end) = (from, 0, 0);
+            let mut writer = std::collections::BTreeMap::new();
+            while pos < prompt {
+                if points.get(next) == Some(&pos) {
+                    next += 1;
+                }
+                let horizon = points.get(next).copied().unwrap_or(prompt);
+                let n = prefill_rows(pos, prompt, chunk, points.get(next).copied());
+                let skip = skip_replay_chunk(pos, n, horizon);
+                let observe = !skip && pos + n > horizon.saturating_sub(128);
+                if observe {
+                    let retained = n.min(128);
+                    let (s, e, write_pos, w) = observe_window(start, end, pos + n - retained, retained);
+                    for row in write_pos..write_pos + w {
+                        writer.insert(row, (pos, n));
+                    }
+                    (start, end) = (s, e);
+                }
+                pos += n;
+            }
+            let window = (start..end).map(|row| (row, writer[&row])).collect();
+            (start, end, window)
+        }
+        for chunk in [8192, 12288] {
+            for prompt in [30_000, 61_000, 98_000, 100_003, 404_000] {
+                let cold = run(prompt, chunk, 0);
+                assert_eq!(cold.1, prompt);
+                assert_eq!(cold.1 - cold.0, 128);
+                let legacy = checkpoints(prompt, chunk);
+                for at in restore_points(prompt, chunk, true).into_iter().filter(|at| !legacy.contains(at)) {
+                    assert_eq!(run(prompt, chunk, at), cold, "resume at {at} of {prompt} @ {chunk}");
+                }
+            }
+        }
+        // `observe_window` itself: a window not ending at `pos` is dropped,
+        // and 128+ rows replace it entirely.
+        assert_eq!(observe_window(0, 0, 5000, 128), (5000, 5128, 5000, 128));
+        assert_eq!(observe_window(4872, 5000, 5000, 64), (4936, 5064, 5000, 64));
+        assert_eq!(observe_window(4872, 5000, 9000, 300), (9172, 9300, 9172, 128));
+        assert_eq!(observe_window(10, 20, 20, 0), (10, 20, 20, 0));
+    }
+
+    #[test]
+    fn prefix_grid_classifies_restore_points() {
+        use crate::prefix::grid::Kind;
+        let (prompt, chunk) = (98_000, 12288);
+        let points = checkpoints(prompt, chunk);
+        assert_eq!(restore_kind(61_440, prompt, chunk, &points), Kind::Grid);
+        assert_eq!(restore_kind(49_152, prompt, chunk, &points), Kind::Pow2);
+        assert_eq!(restore_kind(86_016, prompt, chunk, &points), Kind::LastCompute);
+        assert_eq!(restore_kind(97_984, prompt, chunk, &points), Kind::LastPrefix);
+        // A last_compute that is also a power of two counts as last_compute.
+        let points = checkpoints(100_000, chunk);
+        assert_eq!(restore_kind(98_304, 100_000, chunk, &points), Kind::LastCompute);
     }
 
     /// `WW_PREFIX_GRID` rows saved for an agent's next turn whose prompt
