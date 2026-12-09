@@ -296,7 +296,9 @@ JSONL records the real tools print and writes step-timing lines with the engine'
 
 `tools/app_build.py` drives five deterministic app-building agent sessions: a Vite + Three.js product configurator, a
 FastAPI + SQLite todo API with tests, a Rust CLI with clap + serde, a Next.js dashboard page with charts and a pandas
-data pipeline. Each is a 3–4 turn conversation on the OpenAI chat route with three function tools (`write_file`,
+data pipeline. `--tasks planning` selects four design-reasoning tasks instead: their turns ask for architecture and trade-off
+reasoning before any code, the live planning regime ([session B2](../reports/app-planning-20261210.md)). `--temperature`
+(default 0) samples; only T = 0 hashes are an identity gate. Each is a 3–4 turn conversation on the OpenAI chat route with three function tools (`write_file`,
 `read_file`, `run`): the model plans (thinking on) and writes files, and the driver answers every tool call with a
 canned result (file written, canned install/build/test output) after a tool delay, so the transcript grows like a real
 agent session. Greedy (temperature 0); history is replayed with the driver's own tool-call ids, so reruns send
@@ -362,6 +364,7 @@ python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale
 python3 tools/app_build.py --tasks fastapi-todo,rust-cli,pandas-pipeline --effort low      # 3 tasks, effort low
 python3 tools/app_build.py --history 0 --max-tokens 1024 --requests-per-turn 2 --tool-delay 0   # = app-short
 python3 tools/app_build.py --clients 3          # three concurrent sessions
+python3 tools/app_build.py --tasks planning --temperature 1   # the planning set (design reasoning), sampled
 python3 tools/app_history.py --tokens 40000 --count   # history size (real count under uv --with tokenizers)
 
 # warm bracket: the `app` / `app-short` phases (prime adds prime-app / prime-app-short, the session's references)

@@ -1,0 +1,56 @@
+== plan-t0-1.jsonl: 9 thinking-only requests moved to the thinking segment
+temperature 0.0
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      180.0    3.065  0.987      2.14/3.24            -    2.07/3.13     3.35%/2.58%  0.285  0.203  0.590  +0.57/+0.41% +0.36/+0.26%
+plan-fastapi-review          175.6    2.908  0.984      1.95/3.03            -    1.91/2.98     1.84%/1.44%  0.339  0.268  0.653  +0.38/+0.29% +0.27/+0.20%
+plan-rust-async              212.5    3.750  0.992      2.80/4.14            -    2.76/4.08     1.53%/1.12%  0.314  0.214  0.588  +0.27/+0.19% +0.18/+0.13%
+plan-dashboard-spec          199.6    3.347  0.941      2.34/3.44    6.19/8.92    2.35/3.45     3.89%/2.92%  0.316  0.183  0.591  +0.67/+0.48% +0.43/+0.31%
+all                          193.0    3.277  0.973      2.31/3.47    6.19/8.92    2.28/3.42     2.72%/2.06%  0.311  0.206  0.601  +0.48/+0.35% +0.32/+0.23%
+  thinking segment: gated 2.73% of steps / 2.08% of time, p 0.312 q 0.207, tree(2) +0.49/+0.35% +0.32/+0.23%
+  visible segment: gated 1.72% of steps / 0.92% of time, p 0.250 q 0.000, tree(2) +0.10/+0.06% +0.01/+0.01%
+  gated confidence histogram (0.1 buckets): 5 24 153 579 0 0 0 0 0 0; top-1 hits: 0 5 39 193 0 0 0 0 0 0
+== plan-t0-2.jsonl: 9 thinking-only requests moved to the thinking segment
+temperature 0.0
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      181.3    3.071  0.987      2.14/3.24            -    2.07/3.13     3.35%/2.66%  0.285  0.203  0.590  +0.59/+0.42% +0.38/+0.27%
+plan-fastapi-review          179.6    2.912  0.984      1.95/3.03            -    1.91/2.98     1.84%/1.45%  0.339  0.268  0.653  +0.38/+0.29% +0.27/+0.20%
+plan-rust-async              217.9    3.754  0.992      2.80/4.14            -    2.76/4.08     1.53%/1.13%  0.314  0.214  0.588  +0.26/+0.19% +0.17/+0.13%
+plan-dashboard-spec          205.3    3.349  0.941      2.34/3.44    6.19/8.92    2.35/3.45     3.89%/2.97%  0.316  0.183  0.591  +0.68/+0.49% +0.43/+0.31%
+all                          197.2    3.281  0.973      2.31/3.47    6.19/8.92    2.28/3.42     2.72%/2.10%  0.311  0.206  0.601  +0.49/+0.36% +0.32/+0.23%
+  thinking segment: gated 2.73% of steps / 2.11% of time, p 0.312 q 0.207, tree(2) +0.50/+0.36% +0.33/+0.24%
+  visible segment: gated 1.72% of steps / 0.94% of time, p 0.250 q 0.000, tree(2) +0.10/+0.06% +0.01/+0.01%
+  gated confidence histogram (0.1 buckets): 5 24 153 579 0 0 0 0 0 0; top-1 hits: 0 5 39 193 0 0 0 0 0 0
+== plan-t1.jsonl: 7 thinking-only requests moved to the thinking segment
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      167.1    2.829  0.994      1.88/3.24            -    1.83/3.15     2.64%/2.02%  0.209  0.159  0.529  +0.33/+0.22% +0.15/+0.10%
+plan-fastapi-review          144.6    2.356  0.901      1.39/2.73    1.44/2.61    1.36/2.66     2.42%/1.93%  0.239  0.154  0.463  +0.34/+0.23% +0.18/+0.12%
+plan-rust-async              165.5    2.757  0.985      1.82/3.19            -    1.76/3.09     2.99%/2.28%  0.210  0.168  0.403  +0.38/+0.26% +0.18/+0.12%
+plan-dashboard-spec          165.1    2.751  0.975      1.80/3.11    4.50/7.17    1.76/3.02     3.27%/2.53%  0.222  0.177  0.464  +0.46/+0.31% +0.24/+0.16%
+all                          160.9    2.681  0.968      1.74/3.08    1.62/2.87    1.69/2.99     2.80%/2.17%  0.219  0.165  0.472  +0.37/+0.25% +0.18/+0.12%
+  thinking segment: gated 2.79% of steps / 2.16% of time, p 0.217 q 0.166, tree(2) +0.37/+0.25% +0.18/+0.12%
+  visible segment: gated 3.20% of steps / 2.47% of time, p 0.294 q 0.083, tree(2) +0.44/+0.30% +0.23/+0.15%
+  gated confidence histogram (0.1 buckets): 1 18 142 725 0 0 0 0 0 0; top-1 hits: 0 5 26 163 0 0 0 0 0 0
+== default-t1.jsonl: 3 thinking-only requests moved to the thinking segment
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+threejs-configurator         213.5    4.346  0.355      2.50/3.97   6.58/10.28    3.37/5.32     1.72%/1.13%  0.231  0.060  0.446  +0.15/+0.09% +0.05/+0.03%
+fastapi-todo                 230.7    3.815  0.772      2.56/4.07    6.82/9.58    2.83/4.41     0.87%/0.65%  0.186  0.200  0.512  +0.11/+0.08% +0.06/+0.04%
+rust-cli                     185.3    3.310  0.975      2.34/3.88            -    2.32/3.84     0.92%/0.67%  0.208  0.316  0.604  +0.16/+0.12% +0.11/+0.08%
+nextjs-dashboard             173.3    3.104  0.897      2.07/3.58    3.94/6.88    2.12/3.67     1.24%/1.11%  0.250  0.100  0.400  +0.19/+0.13% +0.11/+0.08%
+pandas-pipeline              212.3    3.443  0.862      2.35/3.75    4.04/6.00    2.45/3.89     1.65%/1.22%  0.241  0.118  0.455  +0.20/+0.13% +0.09/+0.06%
+all                          204.8    3.587  0.772      2.37/3.85    5.66/8.60    2.60/4.18     1.29%/0.96%  0.227  0.147  0.477  +0.17/+0.11% +0.09/+0.06%
+  thinking segment: gated 1.34% of steps / 1.02% of time, p 0.235 q 0.151, tree(2) +0.18/+0.12% +0.10/+0.07%
+  visible segment: gated 0.73% of steps / 0.41% of time, p 0.071 q 0.077, tree(2) +0.01/+0.01% -0.03/-0.02%
+  gated confidence histogram (0.1 buckets): 0 10 52 246 0 0 0 0 0 0; top-1 hits: 0 0 5 65 0 0 0 0 0 0
+== trace.jsonl: 9 thinking-only requests moved to the thinking segment
+temperature 0.0
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      154.0    3.454  0.987      2.46/9.07            -    2.46/9.07     0.00%/0.00%      -      -      -  -
+plan-fastapi-review          149.6    3.274  0.984      2.28/9.01            -    2.28/9.01     0.00%/0.00%      -      -      -  -
+plan-rust-async              187.2    4.174  0.992      3.18/9.26            -    3.18/9.26     0.00%/0.00%      -      -      -  -
+plan-dashboard-spec          173.7    3.788  0.941      2.68/9.11   6.61/11.26    2.79/9.17     0.00%/0.00%      -      -      -  -
+all                          167.0    3.686  0.973      2.66/9.11   6.61/11.26    2.69/9.13     0.00%/0.00%      -      -      -  -
+  thinking segment: gated 0.00% of steps / 0.00% of time, p - q -, tree(2) -
+  visible segment: gated 0.00% of steps / 0.00% of time, p - q -, tree(2) -
+  gated confidence histogram (0.1 buckets): 0 0 0 0 0 0 0 0 0 0; top-1 hits: 0 0 0 0 0 0 0 0 0 0

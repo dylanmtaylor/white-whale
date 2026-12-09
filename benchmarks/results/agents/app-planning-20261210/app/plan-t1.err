@@ -1,0 +1,12 @@
+note: prompts start above the idle tool prefill cap (40000 >= 32768 tokens): idle prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to exercise it
+repeat regime: 4 of 28 requests restored beyond the in-process prediction (prompts stored by an earlier pass); prefill share and TTFT are not the real-session regime
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-configurator-state      167.1    2.829  0.994      1.44/2.79    2.00/3.35    1.83/3.15     2.64%/2.02%  0.209  0.159  0.529  +0.33/+0.22% +0.15/+0.10%
+plan-fastapi-review          144.6    2.356  0.901      1.39/2.73    1.44/2.61    1.36/2.66     2.42%/1.93%  0.239  0.154  0.463  +0.34/+0.23% +0.18/+0.12%
+plan-rust-async              165.5    2.757  0.985      3.75/6.49    1.79/3.15    1.76/3.09     2.99%/2.28%  0.210  0.168  0.403  +0.38/+0.26% +0.18/+0.12%
+plan-dashboard-spec          165.1    2.751  0.975      1.39/2.68    1.93/3.25    1.76/3.02     3.27%/2.53%  0.222  0.177  0.464  +0.46/+0.31% +0.24/+0.16%
+all                          160.9    2.681  0.968      1.42/2.76    1.91/3.24    1.69/2.99     2.80%/2.17%  0.219  0.165  0.472  +0.37/+0.25% +0.18/+0.12%
+  thinking segment: gated 2.80% of steps / 2.21% of time, p 0.219 q 0.194, tree(2) +0.41/+0.28% +0.22/+0.15%
+  visible segment: gated 2.80% of steps / 2.14% of time, p 0.219 q 0.149, tree(2) +0.35/+0.23% +0.16/+0.11%
+  gated confidence histogram (0.1 buckets): 1 18 142 725 0 0 0 0 0 0; top-1 hits: 0 5 26 163 0 0 0 0 0 0

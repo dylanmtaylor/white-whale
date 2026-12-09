@@ -979,7 +979,8 @@ def row(out, prompt_tokens_expected=None):
 def segment_steps(out, r):
     """C1 batch steps per segment from the /metrics samples around the request (before, at the first visible delta,
     after): prompt steps (`prefill_steps`, from the restored point) are taken out of the first segment. The boundary
-    sample lands a few steps late (SSE + one GET), so this is an approximation at the per-request level."""
+    sample lands a few steps late (SSE + one GET), so this is an approximation at the per-request level. A request
+    that never leaves its reasoning (no visible delta) is all thinking."""
     m0, mark, m1 = out.get("m0"), out.get("visible_mark"), out.get("m1")
     if not (m0 and m1 and isinstance(m0.get("batch_steps"), int) and isinstance(m1.get("batch_steps"), int)):
         return None
@@ -990,6 +991,10 @@ def segment_steps(out, r):
         res["thinking_steps"] = max(mark["batch_steps"] - m0["batch_steps"] - pre, 0)
         res["visible_steps"] = m1["batch_steps"] - mark["batch_steps"]
         res["thinking_probe"], res["visible_probe"] = probe_delta(m0, mark), probe_delta(mark, m1)
+    elif r.get("thinking_tokens") and out.get("visible_first") is None:
+        # no visible delta at all (e.g. a length stop inside the reasoning): every step is a thinking step
+        res["thinking_steps"], res["visible_steps"] = max(total - pre, 0), 0
+        res["thinking_probe"] = probe_delta(m0, m1)
     else:
         res["visible_steps"] = max(total - pre, 0)
         res["visible_probe"] = probe_delta(m0, m1)

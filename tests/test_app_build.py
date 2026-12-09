@@ -964,6 +964,23 @@ class PlanningSetTests(unittest.TestCase):
             srv.close()
 
 
+class ThinkingOnlySegmentTests(unittest.TestCase):
+    def test_length_stop_inside_reasoning_is_all_thinking(self):
+        probe = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}
+        m0 = dict(batch_steps=100, spec_probe=probe)
+        m1 = dict(batch_steps=400, spec_probe=dict(probe, steps_drafted=250, drafted_accepted=300))
+        out = dict(m0=m0, m1=m1, visible_mark=None, visible_first=None)
+        r = dict(restored=0, prompt_tokens=10, thinking_tokens=8192, visible_tokens=0)
+        res = ab.segment_steps(out, r)
+        self.assertEqual((res["thinking_steps"], res["visible_steps"]), (299, 0))
+        self.assertEqual(res["thinking_probe"]["steps_drafted"], 250)
+        self.assertNotIn("visible_probe", res)
+        # without thinking, the request stays visible
+        res = ab.segment_steps(out, dict(r, thinking_tokens=0))
+        self.assertEqual(res["visible_steps"], 299)
+        self.assertNotIn("thinking_steps", res)
+
+
 class PlanningReportTests(unittest.TestCase):
     def test_parity_model_matches_session_b(self):
         # session B, default set: p 0.333, q 0.233, f 0.53 %, S 12.87 ms -> +0.13 % / +0.10 % at 0.75 ms

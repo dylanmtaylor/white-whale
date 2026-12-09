@@ -1,5 +1,5 @@
 <!-- status: rejected
-conclusion: Measured on the app fixture (session B, 2026-12-09): the confidence gate empties only 0.74 % of solo steps (0.53 % of decode time), p 0.333, q 0.233; modelled tree (2) +0.13 % parity-free, +0.10 % parity-limited against the +15 % bar (needs 52-70 % of decode time in gated steps). Implementation stays default-off; the even-position extension is not worth building. Caveat: the fixture's planning text drafts at ~2.6 accepted/step against ~1.07 live; reopen if a live probe boot shows f >= 30 %.
+conclusion: Measured on the app fixture (session B, 2026-12-09): the confidence gate empties only 0.74 % of solo steps (0.53 % of decode time), p 0.333, q 0.233; modelled tree (2) +0.13 % parity-free, +0.10 % parity-limited against the +15 % bar (needs 52-70 % of decode time in gated steps). Implementation stays default-off; the even-position extension is not worth building. Measured on the planning set too (session B2): in the live low-acceptance regime (prose at T = 1: 1.26 accepted/step, live ~1.07) the gate empties only 2.7-2.8 % of solo steps (2.1-2.2 % of time); tree (2) +0.32 % parity-limited at T = 0, +0.18 % at T = 1 (+8 % needs f >= 44-64 %). Reopen only if a live probe boot shows f >= 30 %.
 link: ../../benchmarks/reports/app-baseline-20261209.md
 -->
 # Tree speculation for low-confidence steps: plan (2026-12-09)
@@ -187,6 +187,27 @@ bracket. Do not build the even-position extension (§8.6). Caveat: the fixture's
 per step, against ~1.07 in the live omp session (BENCHMARKS.md, live probes), so it does not reproduce the live
 low-acceptance regime. Reopen only if a production probe boot (`WW_SPEC_PROBE=1`) during a real agent session shows
 f ≥ 30 %.
+
+### 3.3 Measured on the planning set (session B2, 2026-12-10)
+
+[Report](../../benchmarks/reports/app-planning-20261210.md#step-4-speed-acceptance-and-probe-c1). `--tasks planning`
+(four design-reasoning tasks), C1, `WW_SPEC_PROBE=1` on `white-whale:da0c298`, greedy (two passes, identical counters)
+and T = 1. Its prose requests reproduce the live regime (T = 1: 1.26 accepted per step at 136 tok/s; live ~1.07 at
+~130).
+
+| | T = 0 | T = 1 | Session B (default set, T = 0) |
+|---|---|---|---|
+| f (gated share of decode time) | **2.10 %** (2.72 % of solo steps; prose requests 1.97 %) | **2.17 %** (2.80 %; prose 2.40 %) | 0.53 % |
+| p / q / top-4 | 0.311 / 0.206 / 0.60 | 0.219 / 0.165 / 0.47 | 0.333 / 0.233 / 0.62 |
+| S (gated step, probe removed) | 12.98 ms (all steps 16.64 ms) | 12.87 ms | 12.9 ms |
+| **G parity-free / parity-limited** @0.75 ms | +0.49 / **+0.32 %** | +0.37 / **+0.18 %** | +0.13 / +0.10 % |
+| G @1.5 ms | +0.36 / +0.23 % | +0.25 / +0.12 % | +0.09 / +0.07 % |
+| f needed for +8 % (parity-limited, 0.75 ms) | 44 % | 64 % | — |
+
+The gated share is about 4× the default set's, but in the low-acceptance regime too, 97 % of solo steps still draft.
+The loss is in drafted rounds with short accepted chains: at T = 1 they propose 2.55 and accept 1.26 on prose. Gated
+rounds are not where it happens. **Verdict: rejected on the planning set as well.** The gate-lever replay on the same
+set gives M +0.08 %, S −0.44 % and B −0.32 %, all killed. Neither bracket ran.
 
 ## 4. Identity
 

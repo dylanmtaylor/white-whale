@@ -89,6 +89,7 @@ drafted-step mean of 17.89 ms.
 
 Thinking segment: 2.88 tokens per step (2.50 drafted accepted per drafted step). Visible segment: 3.49 drafted
 accepted per drafted step.
+*Correction (session B2, [report](app-planning-20261210.md)):* the segment split counted the five requests that stopped at 8,192 tokens inside the reasoning as visible. Re-derived with the fix, the thinking segment is 3.22 drafted accepted per drafted step (4.59 proposed).
 
 **What the "thinking" is.** The 91 % thinking share is mostly *code written inside the reasoning*. The long
 reasoning blocks (up to ~29k characters, 8,192-token length stops) draft whole files before the `write_file` call.

@@ -5,6 +5,10 @@
 ([report](../../reports/app-baseline-20261209.md#p-q-and-gated-share-probe), tree note §3.2). Even a perfect tree cannot
 reach the +8 % bar at f = 0.53 %. Run only the identity tests (§0) if the default-off code is to be kept.
 
+**Outcome (session B2, planning set):** not run. In the live low-acceptance regime the modelled gain is +0.32 % (T = 0)
+and +0.18 % (T = 1) parity-limited at 0.75 ms, against the +8 % bar. The gate empties only 2.1–2.2 % of decode time
+([report](../../reports/app-planning-20261210.md#step-5-trace-boot-and-gate-lever-replay), tree note §3.3).
+
 
 Stage 4 of the [tree plan](../../../docs/notes/tree-speculation-lowconf-2026-12-09.md) (§5), for the implementation on
 branch `perf/tree-lowconf` (§8 of the note). Nothing here has run on a GPU. All four `WW_TREE_LOWCONF*` flags are

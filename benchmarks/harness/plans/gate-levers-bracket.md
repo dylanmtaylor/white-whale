@@ -7,6 +7,11 @@ the replay (§2) ran on a valid trace boot of the app fixture (3 tasks, hashes =
 arms are below the +3 % kill rule, so the GPU bracket (§3) was not run.** The cause: the gate empties only 89 of 11,142
 solo rounds (0.8 %) on this fixture. Both levers stay default-off.
 
+**Outcome (session B2, planning set, [report](../../reports/app-planning-20261210.md#step-5-trace-boot-and-gate-lever-replay)):**
+the replay ran on a valid trace boot of `--tasks planning`, the live low-acceptance regime, with `--step-ms 16.64`.
+It gives M +0.08 %, M2 +0.03 %, S −0.44 % (1,150 acceptances lost) and B −0.32 %, with 669 gated rounds out of 24,891
+solo rounds (2.7 %). All arms are killed and the bracket was not run.
+
 
 Two small, default-off, runtime-switchable speculation levers for the thinking-heavy coding regime, where the
 confidence gate empties most solo steps (about one accepted draft per step on planning text). Code:
