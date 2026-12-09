@@ -37,7 +37,7 @@ The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlie
 
 ## Run
 
-- Compose runs `${WW_TP2_IMAGE:-white-whale:latest}`. `white-whale:latest` is a **local tag** you build from this checkout ([below](#build-the-image)); no image is published to a registry.
+- Compose runs `${WW_TP2_IMAGE:-white-whale:latest}`. `white-whale:latest` is a **local tag** you build from this checkout ([below](#build-the-image)); release builds are also published as `ghcr.io/theogravity/white-whale:<version>` ([below](#pull-a-published-image)).
 - This workstation's production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (tagged `white-whale:latest`, and `ds4-flash-rs:ww-env-latest`, the deprecated pre-rename alias kept for one release cycle). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names, with bit-identical outputs ([validation](benchmarks/reports/ww-env-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
 - The benchmark tables were measured on `tp2-r82-20261208`.
 
@@ -175,6 +175,22 @@ WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh ho
 ```
 
 Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/notes/portability-2026-12-09.md#image-build).
+
+### Pull a published image
+
+Release tags are built by [`.github/workflows/release-image.yml`](.github/workflows/release-image.yml) from `deploy/Dockerfile.source` (the self-contained image; no GPU is used by the build) and pushed to the GitHub container registry with build provenance and an SBOM:
+
+```sh
+docker pull ghcr.io/theogravity/white-whale:<version>          # also :<major>.<minor>, :latest (non-prerelease), :sha-<short>
+# select it instead of the local tag; it bundles CUDA, so add bundled-cuda.env after .env
+WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> \
+  docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up -d --wait
+```
+
+- `WW_TP2_IMAGE` (or a line in `deploy/.env`) selects the image; the default stays the local `white-whale:latest`, which this workstation builds with `deploy/build-image.sh`.
+- Licences: the engine is MIT; the image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA (label `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- The build fetches the model pack's `recipe/kernels/` at the revision pinned above and FlashInfer 946200de; the weights are not in the image.
+- Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0` (`workflow_dispatch` with the tag republishes it). Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.
 
 ### This workstation
 

@@ -37,7 +37,7 @@ DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|u
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
               "benchmarks/micro/first-revision.patch", "docs/notes/benchmark-history.md")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
-              "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
+              "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/test_names.py", "tests/fixtures/",
               "docs/notes/rename-white-whale-2026-12-09.md",
               "ww-top/src/config.rs")  # ww-top key/base resolution: WW_ first, legacy spelling as fallback
 OWNED_ELSEWHERE = ()

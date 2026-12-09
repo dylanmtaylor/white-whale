@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Staged White Whale rename: stages 1/1b (branding, `DS4_` → `WW_`) merged and validated; image and crate renames still planned.
+conclusion: Staged White Whale rename: stages 1/1b merged and GPU-validated; stages 2/3 (image, service/container, crate/binary/library, x-ww headers) implemented and CPU-validated, GPU switch and the prefix-tier and checkout moves pending.
 link: ../../benchmarks/reports/ww-env-validation-20261209.md
 -->
 # White Whale rename: staged plan (2026-12-09)
@@ -14,7 +14,7 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 | 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); alias tags `white-whale:latest` and `white-whale:ww-env-6c3a5e2` set |
 | 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); production runs `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) |
 | 2 | `white-whale:` image tags as the primary name; compose service/container `white-whale` (harness `white-whale-bench`); model-cli template/container | Implemented on `chore/rename-stage2-3` (engine + `~/llm`), CPU-validated; the production switch runs in the GPU session ([Stage 2](#stage-2-image-name-service-and-container-names-implemented)) |
-| 3 | Crate/binary `ds4-flash-rs` → `white-whale` | Still planned; needs a rebuild, identity run and tooling checks |
+| 3 | Crate/binary/library `white-whale` / `libwhitewhale.a`, `x-ww-*` headers, warm-tier root, name checker | Implemented on `chore/rename-stage2-3`, CPU-validated; rebuild, identity run, tooling checks, prefix-tier and checkout moves in the GPU session ([Stage 3](#stage-3-crate-binary-library-implemented)) |
 
 ## Never renamed (all stages)
 
@@ -24,9 +24,10 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 | LiteLLM route names `DeepSeek V4.1 Flash (Rust TP2)`, `DeepSeek V4.1 Flash Rust (deepseek)`, `DeepSeek V4.1 Flash Rust (openai)` | Clients (Claude Code, omp, Pi, cron jobs) select by these names; LiteLLM spend logs key on them. |
 | ~~`DS4_*` environment prefix~~ | Superseded by a user decision on 2026-12-09: the prefix IS renamed to `WW_*` (stage 1b), with `DS4_*` kept as a deprecated alias so recorded arm strings and old env files still work. Reports and raw results keep the names they were run with. |
 | C preprocessor macros `DS4_RECIPE_PREFILL`, `DS4_FLASHINFER_PREFILL` (`-D` in `build.rs`), `DS4_MXFP8_TILES_ONLY`, `DS4_SELECTION_FIXTURE` | Compile-time macros, not environment variables (two share an env flag's spelling). `tools/env_rename.py` skips preprocessor lines, `-D` and the macro-only names. |
-| Native library `libds4.a` / `cargo:rustc-link-lib=static=ds4` (`build.rs:147,157`) | Internal link name, not user-visible; `tests/run_moe_pressure.sh` and the docs take its path. |
-| Host cache dirs `~/.cache/ds4-flash-rs/prefix` (`compose.yml:124`, model-cli template line 184, `docs/serving.md:11`, `DS4_HOST_PREFIX_DIR` in `docs/engine.md`) and the in-container default `ds4-flash-rs/live` (`src/swap.rs:119`) | They hold the restart-persistent KV and drafter windows. Renaming orphans the stored prefixes (cold re-prime, ~180 s for six clients) and leaves the old data on `/home`. Rename only with an explicit `mv` migration, if ever. |
-| `ds4-*` worktree names, `ds4-gdb:local` sidecar, compose service/container `dsv41-flash-exl3` (engine `compose.yml`) and `dsv41-flash-rust` (model-cli template) | Tooling names; the harness `SERVICE` default and model-cli running detection (`ContainerName`) key on them. |
+| ~~Native library `libds4.a`~~ | Renamed in stage 3 (`libwhitewhale.a`, `static=whitewhale`); internal, nothing outside the build and `tests/run_moe_pressure.sh` (which takes the path) used it. |
+| Native C symbols `ds_*` / `ds4_*` and the snapshot magic `DS4KV004` | Binary compatibility: the prefix-tier and drafter-window files on disk are read by magic, and the symbols are the native ABI between `libwhitewhale.a`, the Rust externs and the standalone CUDA tests. Renaming buys nothing and would orphan every stored tier. Intentional, permanent. |
+| Host cache dirs `~/.cache/ds4-flash-rs/prefix` (`compose.yml:124`, model-cli template line 184, `docs/serving.md:11`, `DS4_HOST_PREFIX_DIR` in `docs/engine.md`) and the in-container default `ds4-flash-rs/live` (`src/swap.rs:119`) | They hold the restart-persistent KV and drafter windows. Renaming orphans the stored prefixes (cold re-prime, ~180 s for six clients) and leaves the old data on `/home`. Stage 3 decision: the compose/template default stays here for one release cycle; migrate with `mv` (Stage 3 below), the next release switches the default to `~/.cache/white-whale/prefix`. The in-container live-swap fallback became `white-whale/live` (production sets `WW_PREFIX_DIR`, so it never used it). |
+| `ds4-*` worktree names, `ds4-gdb:local` sidecar, the GPU lock `/tmp/ds4-gpu-job.lock` | Tooling names; the lock must stay shared between old and new harness checkouts. (The compose service/container names were renamed in stage 2.) |
 | Winnow, LiteLLM, SearXNG | Unaffected. |
 
 ## Inventory (taken on `origin/main` before stage 1)
@@ -558,7 +559,60 @@ GPU validation (needs the GPUs; schedule with whoever owns them):
 9. Greedy identity: warm-bracket hashes (C1, C6, 25k, 100k needle) equal the r82 production hashes. The image is identical, so this checks wiring; one round is enough.
 10. Xid count (`journalctl -k | grep -ci xid`) unchanged.
 
-## Stage 3: crate and binary rename `ds4-flash-rs` → `white-whale` (plan, not implemented)
+## Stage 3: crate, binary, library (implemented)
+
+Implemented on `chore/rename-stage2-3` together with stage 2 (same GPU session, above). Decisions:
+
+| Item | Decision | Deprecated alias (one release cycle) |
+|---|---|---|
+| Cargo package / binary | `white-whale` (no `[[bin]]`; `Cargo.lock` updated, `--locked` builds pass). Crate ident `white_whale`; `src/runtime.rs` strips `concat!(env!("CARGO_CRATE_NAME"), "::")`, so alloc-trace labels keep their short form | — |
+| Image binary | `/usr/local/bin/white-whale` (entrypoint) in both Dockerfiles, `.dockerignore` admits `target/release/white-whale`, docs in `/usr/share/doc/white-whale/` | Symlink `/usr/local/bin/ds4-flash-rs -> white-whale` (`docker cp -L` to copy it out) |
+| Native library | `libwhitewhale.a`, `cargo:rustc-link-lib=static=whitewhale`. Find it with `ls -t $CARGO_TARGET_DIR/release/build/*/*/out/libwhitewhale.a \| head -1` (works for any crate dir) | — |
+| C symbols, `DS4KV004` | Unchanged on purpose (see "Never renamed") | — |
+| Harness/tooling | Derived, not hardcoded: `perf_capture.sh` pgrep `white-whale` then `ds4-flash-rs`, binary copied from the image entrypoint; `hang_stacks.sh` uses the entrypoint (or `ENGINE_EXE`) and counts frames of either crate ident (`ENGINE_CRATE` regex); `sidecar_dump.sh` tries both install paths; `nsys.yml` wraps `nsys launch` in `/bin/sh` picking whichever binary exists; `clear_mode3_hang.sh` reads the entrypoint; `analysis/nsys_callchains.py` strips either crate prefix; `draft_blend_replay.py` prints `--bin white-whale`. Pre-stage-3 images keep working with all of them | Both names accepted by the tools until the old images are no longer replayed |
+| Response headers | `x-ww-effective-max-tokens`, `x-ww-requested-max-tokens`, `x-ww-default-max-tokens` (`src/api.rs`, tests in `src/api/context_tests.rs`, API.md "Response headers", `tools/context_limits.py`, which also accepts an old image's `x-ds4-*` only) | The `x-ds4-*` names are sent too, same values |
+| `DSV41_API_KEY` | Kept as a deprecated key fallback (engine, `tools/ww_env.*` key order unchanged); documented as deprecated in CONFIGURATION.md and API.md | Yes; removal needs a client sweep first |
+| Prefix tier | Compose/template default stays `~/.cache/ds4-flash-rs/prefix` (compose cannot branch on an existing directory, and the live production mounts it); new boot line `prefix tier: /prefix (N snapshots, X MiB of Y MiB disk), ram Z MiB` shows what a boot mounted (an empty tier after a path change is visible at once) | The old default; the next release switches it |
+| Warm-bracket tiers | `~/.cache/white-whale-bracket` (stage 2 table) | One-time move |
+| Live swap fallback | `$XDG_CACHE_HOME`/`~/.cache` + `white-whale/live` (only without `WW_SWAP_DIR` and `WW_PREFIX_DIR`) | — |
+| Name checker | `tools/check_names.py` fails on live `ds4-flash-rs` (not as an image tag), `ds4_flash_rs`, `libds4`, `dsv41-flash-rust` outside an allow-list (every deprecated-alias site is listed with its reason) and the historical paths; in `tools/test_all.sh` (`names` step) and `tests/test_names.py` | Removing an alias = delete its ALLOW entry and fix what fails |
+
+GPU session, after the stage 2 steps (same window):
+
+```bash
+# 7. Prefix-tier migration (server down; ~180 s cold re-prime avoided because the files move with it)
+model-cli stop
+mv ~/.cache/ds4-flash-rs ~/.cache/white-whale                     # same filesystem: a rename, instant
+echo "WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix" >> ~/llm/models/.env   # the template default stays old for one cycle
+model-cli switch white-whale
+docker logs white-whale 2>&1 | grep '^prefix tier'                 # N snapshots > 0 (the tier came along)
+docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' white-whale   # /home/theo/.cache/white-whale/prefix
+# Next release: compose.yml, the model-cli template and tools/configuration.toml default to ~/.cache/white-whale/prefix,
+# the models/.env line can go; drop the .cache/ds4-flash-rs exception from tools/check_names.py.
+
+# 8. LAST step: rename the local checkout ~/llm/custom-deepseek-4.1-flash-inference-engine -> ~/llm/white-whale.
+#    The running production bind-mounts <checkout>/plans (WW_PLANS_DIR default in the model-cli template), so stop first.
+model-cli stop
+mv ~/llm/custom-deepseek-4.1-flash-inference-engine ~/llm/white-whale
+git -C ~/llm/white-whale worktree repair                             # every /tmp/ds4-*, /tmp/ww-* worktree points at the old .git
+for w in $(git -C ~/llm/white-whale worktree list --porcelain | sed -n 's/^worktree //p'); do git -C "$w" status -s >/dev/null || echo "broken: $w"; done
+# ~/llm (one commit on a branch): replace the path in every mention below, then re-sync and switch
+grep -rIl --exclude-dir=white-whale --exclude-dir=.git custom-deepseek-4.1-flash-inference-engine ~/llm
+#   as of 2026-12-09: AGENTS.md (4), README.md (6), BENCHMARKS.md (2), model-cli/README.md (1),
+#   model-cli/templates/models/white-whale.yml (1: WW_PLANS_DIR default ${HOME}/llm/custom-deepseek-4.1-flash-inference-engine/plans),
+#   generated models/white-whale.yml + models/dsv41-flash-rust.yml (1 each; regenerated by sync)
+#   ~/llm .gitignore / git status: the engine dir is untracked (?? custom-deepseek-...); add white-whale/ to .gitignore if desired
+# outside ~/llm: ~/.claude/projects/-home-theo-llm/memory/{project-engine-name-white-whale,ds4-rust-engine-c46-round3}.md;
+#   no crontab, ~/.local/bin or systemd unit names the path (checked 2026-12-09); shells/IDEs/tmux sessions with the old cwd
+sed -i 's#custom-deepseek-4.1-flash-inference-engine#white-whale#g' ~/llm/AGENTS.md ~/llm/README.md ~/llm/BENCHMARKS.md \
+  ~/llm/model-cli/README.md ~/llm/model-cli/templates/models/white-whale.yml
+cd ~/llm/model-cli && go test ./... && env -u SHELLOPTS go run . sync && env -u SHELLOPTS go run . sync
+grep -c 'llm/white-whale/plans' ~/llm/models/white-whale.yml                 # 1
+model-cli switch white-whale && docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' white-whale   # .../llm/white-whale/plans
+# engine repo: nothing tracked names the checkout directory (paths are repo-relative); harness defaults use $REPO.
+```
+
+### Original stage 3 plan (superseded, kept as written)
 
 Checklist:
 

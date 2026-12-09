@@ -162,7 +162,7 @@ effect = "When set it must name exactly two devices; compose.yml fixes it to 0,1
 [process.DSV41_API_KEY]
 source = "src/api.rs"
 default = "(none)"
-effect = "Second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY); empty values are skipped."
+effect = "Deprecated pre-rename name: second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY); empty values are skipped. Still read (engine and every client helper); use WW_API_KEY."
 
 [process.LITELLM_MASTER_KEY]
 source = "src/api.rs"
@@ -911,7 +911,7 @@ default = "unset (the remaining context window)"
 status = "active"
 source = "src/api.rs"
 doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
-note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ds4-default-max-tokens header."
+note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header (and its deprecated x-ds4- twin)."
 example = "Output cap for OpenAI chat / Responses requests that set none (unset: the remaining window); recommended behind shared clients, e.g. 65536 (the ~/llm stack's value)."
 example_value = "65536"
 

@@ -14,7 +14,7 @@ Checked tokens (tracked and untracked, not ignored, files):
 Allowed without a listing: the deprecated prefix-tier default `.cache/ds4-flash-rs/` (kept one release cycle, the live
 tier is there) and the deprecated binary symlink path `bin/ds4-flash-rs`. Everything else needs an ALLOW entry (file and
 token, with the reason) or must sit under a HISTORICAL path. The native `ds_*` / `ds4_*` C symbols, the `DS4KV004`
-magic, `ds4-*` worktree names, the vLLM recipe's `dsv41-flash-exl3` and the `DS4_*` env alias (tools/env_rename.py)
+magic, `ds4-*` worktree names, the vLLM recipe's `dsv41-flash-exl3` and the legacy env prefix alias (tools/env_rename.py)
 are out of scope on purpose.
 """
 import argparse

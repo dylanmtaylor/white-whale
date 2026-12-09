@@ -149,7 +149,7 @@ async fn full_window_fits_and_shortened_output_limits_reach_worker_and_client() 
                 json!({"max_tokens":2}),
                 false,
                 1,
-                Some(("x-ds4-requested-max-tokens", "2")),
+                Some(("x-ww-requested-max-tokens", "2")),
             ),
             (
                 json!({"max_tokens":10, "max_completion_tokens":1}),
@@ -161,25 +161,25 @@ async fn full_window_fits_and_shortened_output_limits_reach_worker_and_client() 
                 json!({"max_tokens":1, "max_completion_tokens":10}),
                 true,
                 1,
-                Some(("x-ds4-requested-max-tokens", "10")),
+                Some(("x-ww-requested-max-tokens", "10")),
             ),
             (
                 json!({"max_tokens":2,"max_completion_tokens":null}),
                 true,
                 1,
-                Some(("x-ds4-requested-max-tokens", "2")),
+                Some(("x-ww-requested-max-tokens", "2")),
             ),
             (
                 json!({}),
                 false,
                 1,
-                Some(("x-ds4-default-max-tokens", "4096")),
+                Some(("x-ww-default-max-tokens", "4096")),
             ),
             (
                 json!({"max_tokens":null}),
                 true,
                 1,
-                Some(("x-ds4-default-max-tokens", "4096")),
+                Some(("x-ww-default-max-tokens", "4096")),
             ),
         ] {
             let mut req = request(WINDOW - 1, opts);
@@ -207,11 +207,16 @@ async fn full_window_fits_and_shortened_output_limits_reach_worker_and_client() 
             // The OpenAI wire defaults to the remaining window (WW_DEFAULT_MAX_TOKENS unset):
             // nothing is shortened. Anthropic keeps the 4096 default.
             let shortened = shortened
-                .filter(|(header, _)| !(wire == Wire::OpenAi && *header == "x-ds4-default-max-tokens"));
+                .filter(|(header, _)| !(wire == Wire::OpenAi && *header == "x-ww-default-max-tokens"));
             if let Some((header, original)) = shortened {
                 assert_eq!(res.headers()[header], original);
+                assert_eq!(res.headers()["x-ww-effective-max-tokens"], "1");
+                // the deprecated pre-rename names mirror the new ones (one release cycle)
+                let legacy = header.replace("x-ww-", "x-ds4-");
+                assert_eq!(res.headers()[legacy.as_str()], original);
                 assert_eq!(res.headers()["x-ds4-effective-max-tokens"], "1");
             } else {
+                assert!(!res.headers().contains_key("x-ww-effective-max-tokens"));
                 assert!(!res.headers().contains_key("x-ds4-effective-max-tokens"));
             }
         }
