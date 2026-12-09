@@ -29,6 +29,11 @@ BASE="${WW_BASE:-http://127.0.0.1:$PORT}"
 # The harness engine's container (override.yml container_name). Compose service key: white-whale, as in compose.yml;
 # the container name differs from production's (white-whale) so the two are never confused.
 SERVICE=white-whale-bench
+# The harness's own compose project. compose.yml and the model-cli template both say `name: models` with service
+# white-whale, and compose addresses containers by project + service, so without -p a harness `compose down` would
+# remove PRODUCTION and `model-cli stop` would remove the harness engine. Every harness compose call goes through
+# compose() below, which always passes -p.
+HARNESS_PROJECT=white-whale-bench
 # Production containers: WW_PROD_CONTAINER, plus the pre-rename model-cli name until every host switched (rename
 # note, stage 2; drop dsv41-flash-rust after one release cycle).
 PROD_CONTAINERS=("${WW_PROD_CONTAINER:-white-whale}")
@@ -64,7 +69,7 @@ load_key() {
 compose() {
     # The prefix bind mount does not create its host directory (create_host_path: false).
     [ -z "${WW_HOST_PREFIX_DIR:-}" ] || mkdir -p "$WW_HOST_PREFIX_DIR"
-    (cd "$REPO" && docker compose --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
+    (cd "$REPO" && docker compose -p "$HARNESS_PROJECT" --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
         -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }
 

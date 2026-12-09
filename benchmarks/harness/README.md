@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`); production (model-cli) is `white-whale`.
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production, model-cli and the repo's `compose.yml` use project `models`, service `white-whale`, so a harness `compose down` never removes production); production (model-cli) is container `white-whale`.
 
 - Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
   `tools/ww_env.sh` (one deprecation line each).

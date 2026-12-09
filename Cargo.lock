@@ -546,28 +546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "white-whale"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "bytes",
- "clap",
- "half",
- "memmap2",
- "rand 0.8.8",
- "rayon",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokenizers",
- "tokio",
- "tokio-stream",
- "tower",
-]
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2043,6 +2021,28 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "white-whale"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "clap",
+ "half",
+ "memmap2",
+ "rand 0.8.8",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokenizers",
+ "tokio",
+ "tokio-stream",
+ "tower",
 ]
 
 [[package]]

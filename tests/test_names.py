@@ -71,6 +71,40 @@ class ComposeNames(unittest.TestCase):
         self.assertEqual(prods(WW_PROD_CONTAINER="other"), ["other", "dsv41-flash-rust"])
 
 
+class HarnessProject(unittest.TestCase):
+    """The harness engine runs in its own compose project: compose.yml and the model-cli template share project
+    `models` and service `white-whale`, and compose addresses containers by project + service."""
+
+    def scripts(self):
+        r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-co", "--exclude-standard", "benchmarks/harness",
+                            "tools", "tests"], capture_output=True, text=True, check=True)
+        return [REPO / f for f in r.stdout.split() if f.endswith((".sh", ".py")) and (REPO / f).is_file()]
+
+    def test_every_harness_docker_compose_call_names_the_project(self):
+        for f in self.scripts():
+            for i, line in enumerate(f.read_text().splitlines(), 1):
+                code = line.split("#", 1)[0] if f.suffix == ".sh" else line
+                if "docker compose" in code and f.name not in ("test_names.py", "gen_configuration.py"):
+                    self.assertIn("-p ", code, f"{f.relative_to(REPO)}:{i}: docker compose without -p")
+
+    def test_compose_function_passes_the_project_to_every_subcommand(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "docker").write_text('#!/bin/sh\necho "$@" >> "$CALLS"\n')
+            (t / "docker").chmod(0o755)
+            env = clean_env(PATH=f"{t}:{os.environ['PATH']}", CALLS=str(t / "calls"), WW_BENCH_OUT=str(t / "out"))
+            subprocess.run(["bash", "-c", f"source {REPO}/benchmarks/harness/lib.sh; server_down; compose up -d; "
+                            "compose config"], env=env, check=True, capture_output=True)
+            calls = (t / "calls").read_text().splitlines()
+            self.assertEqual(len(calls), 3)
+            for c in calls:
+                self.assertTrue(c.startswith("compose -p white-whale-bench "), c)
+
+    def test_warm_bracket_shows_the_project_in_its_dry_run_command(self):
+        self.assertIn('COMPOSE_TXT="docker compose -p white-whale-bench',
+                      (REPO / "benchmarks/harness/warm_bracket.sh").read_text())
+
+
 class ImageTags(unittest.TestCase):
     def dry(self, *args, **env):
         with tempfile.TemporaryDirectory() as t:

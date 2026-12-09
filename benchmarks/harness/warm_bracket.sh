@@ -68,7 +68,7 @@ BASE=${WW_BASE:-http://127.0.0.1:${WW_PORT:-8001}}
 ts=$(date +%Y%m%d-%H%M%S)
 ENV_FILE_=${WW_ENV_FILE:-$HOME/llm/models/.env}
 [ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE_" ] || ENV_FILE_=$ROOT/deploy/.env   # as lib.sh
-COMPOSE_TXT="docker compose --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
+COMPOSE_TXT="docker compose -p white-whale-bench --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
 
 plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2
 
