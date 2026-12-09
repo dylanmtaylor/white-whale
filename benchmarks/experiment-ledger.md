@@ -31,7 +31,7 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
 - **r4-6b host-light head split:** −0.45 to −0.70 ms estimated, not started ([note](../docs/notes/r4-6b-host-light-headsplit-2026-12-07.md)).
 - **R4-10 stage 0 (two session groups per layer):** NO-GO, parked with a re-open trigger (§5 of the [note](../docs/notes/r4-10-stage0-2026-12-06.md)).
 - **Multi-session decode at ~50k (from the app baseline):** at C3 each app-fixture agent decodes at 127–147 tok/s, 53–62 % of C1's 239 (plan threshold 70 %); the six-stream work was tuned at 404k ([app baseline](reports/app-baseline-20261209.md#concurrency-1-pass-each)).
-- **Probe boot during a real agent session:** the app fixture drafts planning prose at ~2.6 accepted per step against ~1.07 live; one production boot with `WW_SPEC_PROBE=1` (boot-only, ~0.5 ms per gated step) during a real omp session measures the live gated share f, which decides whether low-confidence work matters at all ([app baseline](reports/app-baseline-20261209.md#planning-prose-versus-long-code-in-thinking)).
+- **Probe boot during a real agent session:** the app fixture drafts planning prose at ~2.6 accepted per step against ~1.07 live; one production boot with `WW_SPEC_PROBE=1` (boot-only, ~0.5 ms per gated step) during a real omp session measures the live gated share f, which decides whether low-confidence work matters at all ([app baseline](reports/app-baseline-20261209.md#p-q-and-gated-share-probe)).
 - **Lookup A/B on the app fixture:** control + four lookup arms, all boot-only today (~9–10 min per cold arm), CPU replay screen first ([plan](harness/plans/app-lookup-ab.md)).
 
 Concluded studies (verdicts, so the ledger records what the dated notes found):
