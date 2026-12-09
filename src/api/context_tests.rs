@@ -243,3 +243,251 @@ fn text_cache_matches_full_encoding_across_edits_and_template_controls() {
         );
     }
 }
+
+// ---- `/metrics` v2 (docs/dashboard.md): request rows, totals and the serialized shape ----
+
+/// GET `path` through a fresh router over `state` with the conformance key.
+async fn get_json(state: &Arc<ServerState>, path: &str) -> Value {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .uri(path)
+        .header("authorization", format!("Bearer {}", super::conformance_tests::KEY))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let res = router(state.clone()).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    serde_json::from_slice(&to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap()
+}
+
+/// A streamed Anthropic request through the full router and the scheduler over the scripted
+/// engine; the engine parks inside its third step while the test reads `/metrics`. Returns the
+/// sample taken mid-stream, the one after the end, the response's request id and the stream.
+async fn streamed_metrics_samples() -> (Value, Value, String, String) {
+    use super::conformance_tests::{state_with, tokenizer, KEY};
+    use tower::ServiceExt;
+    let tok = tokenizer();
+    let config = ApiConfig { key: Some(KEY.into()), image_tag: Some("white-whale:test".into()), ..ApiConfig::default() };
+    let (state, jobs) = state_with(&tok, config, 4096);
+    let script: Vec<u32> = ["Let", " me", " think.", "</think>", "Hello", " world."]
+        .iter()
+        .map(|p| tok.token_to_id(p).unwrap())
+        .collect();
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let metrics = state.metrics.clone();
+    let handle = tokio::runtime::Handle::current();
+    let worker = std::thread::spawn(move || {
+        let mut reached = Some(reached_tx);
+        let mut engine = super::tests::TestEngine {
+            script,
+            step_hook: Some(Box::new(move |n| {
+                if n == 3 {
+                    reached.take().unwrap().send(()).unwrap();
+                    go_rx.recv().unwrap();
+                }
+            })),
+            ..Default::default()
+        };
+        let limits = scheduler::Limits { resident: 2, live: 8, quantum: 32 };
+        scheduler::schedule(&mut engine, &tok, jobs, limits, &metrics, &handle);
+    });
+    let body = json!({"model":DEFAULT_MODEL_ID,"stream":true,"max_tokens":64,
+        "metadata":{"user_id":"agent-7"},"thinking":{"type":"enabled"},
+        "messages":[{"role":"user","content":"x x"}]});
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("authorization", format!("Bearer {KEY}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    let res = router(state.clone()).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let id = res.headers()["request-id"].to_str().unwrap().to_owned();
+    tokio::time::timeout(Duration::from_secs(10), reached_rx).await.unwrap().unwrap();
+    let during = get_json(&state, "/metrics").await;
+    go_tx.send(()).unwrap();
+    let stream = String::from_utf8(to_bytes(res.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+    // The row leaves the table when the scheduler answers; poll briefly for the finished row.
+    let mut after = get_json(&state, "/metrics").await;
+    for _ in 0..200 {
+        if after["requests_completed"] == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        after = get_json(&state, "/metrics").await;
+    }
+    drop(state);
+    tokio::task::spawn_blocking(move || worker.join().unwrap()).await.unwrap();
+    (during, after, id, stream)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_show_a_request_row_during_a_streamed_response() {
+    let (during, after, id, stream) = streamed_metrics_samples().await;
+    let rows = during["requests"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{during:#}");
+    let row = &rows[0];
+    assert_eq!(row["id"], id.as_str(), "requests[].id is the request-id header");
+    assert_eq!((row["wire"].as_str(), row["model_id"].as_str()), (Some("anthropic"), Some(DEFAULT_MODEL_ID)));
+    assert_eq!(row["phase"], "decode");
+    assert_eq!(row["client_tag"], "agent-7");
+    assert_eq!(row["steps"], 2, "two steps consumed before the parked third");
+    assert_eq!(row["generated_tokens"], 2);
+    assert_eq!(row["prompt_tokens_done"], row["prompt_tokens"]);
+    assert_eq!(row["context_tokens"].as_u64(), Some(row["prompt_tokens"].as_u64().unwrap() + 2));
+    assert!(row["ttft_ms"].as_f64().is_some_and(|t| t >= 0.0));
+    assert!(row["tok_s_recent"].as_f64().is_some_and(|r| r >= 0.0));
+    assert!(row["finished_at"].is_null());
+    assert!(row["started_at"].as_u64().unwrap() > 1_700_000_000_000, "unix ms");
+    assert_eq!(during["requests_completed"], 0);
+    assert_eq!(during["ttft_count"], 1);
+    // After the stream: the row is in the finished list and the totals match the answer.
+    let usage = stream
+        .split("\n\n")
+        .filter_map(|f| f.lines().find_map(|l| l.strip_prefix("data: ")))
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .find(|v| v["type"] == "message_delta")
+        .unwrap()["usage"]["output_tokens"]
+        .as_u64()
+        .unwrap();
+    let done = &after["requests"].as_array().unwrap()[0];
+    assert_eq!((done["id"].as_str(), done["phase"].as_str()), (Some(id.as_str()), Some("done")));
+    assert!(done["finished_at"].as_u64().is_some());
+    assert_eq!(done["generated_tokens"].as_u64(), Some(usage));
+    assert_eq!(done["reasoning_tokens"], 4, "\"Let me think.</think>\" while thinking");
+    assert_eq!(after["generated_tokens"].as_u64(), Some(usage));
+    assert_eq!(after["reasoning_tokens"], 4);
+    assert_eq!(after["prompt_tokens"], done["prompt_tokens"], "nothing was restored");
+    assert_eq!((after["requests_completed"].as_u64(), after["ttft_count"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(after["queue"]["depth"], 0);
+    assert!(after["queue"]["wait_ms_p50"].as_f64().is_some());
+    let st = &after["step_time_ms"];
+    assert_eq!(st["window_steps"], 256);
+    assert!(st["steps_in_window"].as_u64().unwrap() >= 6);
+    assert!(st["p50"].as_f64().unwrap() <= st["p95"].as_f64().unwrap());
+    assert!(st["forward_ms_p50"].is_null(), "no WW_STEP_TIMING");
+    let counts: u64 = st["histogram"]["counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).sum();
+    assert_eq!(counts, st["steps_in_window"].as_u64().unwrap());
+    assert_eq!((after["build"]["image_label"].as_str(), after["image"]["label"].as_str()), (Some("white-whale:test"), Some("white-whale:test")));
+    assert_eq!(after["build"]["revision"], after["image"]["revision"]);
+}
+
+/// JSON type name of a value (the shape contract).
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() => "f64",
+        Value::Number(_) => "u64",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// The dashboard fields of a `/metrics` sample with their JSON types (API.md, `/metrics`).
+fn dashboard_shape(m: &Value) -> Vec<(String, &'static str)> {
+    let mut out = vec![];
+    for k in ["generated_tokens", "prompt_tokens", "reasoning_tokens", "requests_completed", "draft_proposed",
+        "draft_accepted", "ttft_ms_sum", "ttft_count", "uptime_s", "boot_time_s"]
+    {
+        out.push((k.to_string(), kind(&m[k])));
+    }
+    for block in ["build", "image", "step_time_ms", "expert_cache", "prefix_tier", "queue", "errors"] {
+        for (k, v) in m[block].as_object().unwrap_or_else(|| panic!("{block} missing")) {
+            out.push((format!("{block}.{k}"), kind(v)));
+        }
+    }
+    for (k, v) in m["step_time_ms"]["histogram"].as_object().unwrap() {
+        out.push((format!("step_time_ms.histogram.{k}"), kind(v)));
+    }
+    // A finished row: every field non-null (`finished_at` included).
+    let done = m["requests"].as_array().unwrap().iter().find(|r| r["phase"] == "done").unwrap();
+    for (k, v) in done.as_object().unwrap() {
+        out.push((format!("requests[].{k}"), kind(v)));
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_dashboard_fields_have_the_documented_types() {
+    let (_, after, _, _) = streamed_metrics_samples().await;
+    let shape: std::collections::HashMap<String, &str> = dashboard_shape(&after).into_iter().collect();
+    // Totals are numbers; f64 fields serialize as floats even when integral.
+    for (k, t) in [("generated_tokens", "u64"), ("prompt_tokens", "u64"), ("reasoning_tokens", "u64"),
+        ("requests_completed", "u64"), ("draft_proposed", "u64"), ("draft_accepted", "u64"),
+        ("ttft_ms_sum", "f64"), ("ttft_count", "u64"), ("uptime_s", "f64"), ("boot_time_s", "f64"),
+        ("build.engine", "string"), ("build.version", "string"), ("build.revision", "string"),
+        ("build.image_label", "string"), ("image.label", "string"), ("image.revision", "string"),
+        ("step_time_ms.window_steps", "u64"), ("step_time_ms.steps_in_window", "u64"),
+        ("step_time_ms.p50", "f64"), ("step_time_ms.p95", "f64"), ("step_time_ms.max", "f64"),
+        ("step_time_ms.mean", "f64"), ("step_time_ms.forward_ms_p50", "null"), ("step_time_ms.forward_ms_p95", "null"),
+        ("step_time_ms.histogram.bounds_ms", "array"), ("step_time_ms.histogram.counts", "array"),
+        ("expert_cache.hits", "u64"), ("expert_cache.misses", "u64"), ("expert_cache.evictions", "u64"),
+        ("expert_cache.resident_experts", "u64"), ("expert_cache.capacity", "u64"),
+        ("prefix_tier.ram_bytes", "u64"), ("prefix_tier.ram_capacity", "u64"), ("prefix_tier.disk_bytes", "u64"),
+        ("prefix_tier.disk_capacity", "u64"), ("prefix_tier.snapshots_legacy", "u64"),
+        ("prefix_tier.snapshots_grid", "u64"), ("prefix_tier.restores", "u64"),
+        ("prefix_tier.restore_tokens", "u64"), ("prefix_tier.stores", "u64"),
+        ("queue.depth", "u64"), ("queue.wait_ms_p50", "f64"), ("queue.wait_ms_max", "f64"),
+        ("errors.http_4xx", "u64"), ("errors.http_5xx", "u64"), ("errors.oom_retries", "u64"),
+        ("errors.context_length_exceeded", "u64"), ("errors.request_errors", "u64"),
+        ("requests[].id", "string"), ("requests[].wire", "string"), ("requests[].model_id", "string"),
+        ("requests[].phase", "string"), ("requests[].started_at", "u64"), ("requests[].context_tokens", "u64"),
+        ("requests[].prompt_tokens", "u64"), ("requests[].prompt_tokens_done", "u64"),
+        ("requests[].generated_tokens", "u64"), ("requests[].reasoning_tokens", "u64"),
+        ("requests[].ttft_ms", "f64"), ("requests[].tok_s_recent", "f64"), ("requests[].steps", "u64"),
+        ("requests[].accepted_draft_tokens", "u64"), ("requests[].proposed_draft_tokens", "u64"),
+        ("requests[].restored_prefix_tokens", "u64"), ("requests[].client_tag", "string"),
+        ("requests[].finished_at", "u64")]
+    {
+        assert_eq!(shape.get(k).copied(), Some(t), "{k}");
+    }
+    assert_eq!(shape.len(), 67, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    // The pre-existing fields are untouched (additive change).
+    for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
+        "processed_tokens", "request_errors", "swap", "runtime_flags"]
+    {
+        assert!(after.get(k).is_some(), "{k}");
+    }
+    // ww-top's engine fixture keeps this shape (`ww-top/tests/fixtures/metrics-engine.json`,
+    // rewritten by `write_ww_top_engine_fixture`); ww-top's tests parse it.
+    let fixture: Value = serde_json::from_str(include_str!("../../ww-top/tests/fixtures/metrics-engine.json")).unwrap();
+    let mut want = dashboard_shape(&after);
+    let mut have = dashboard_shape(&fixture);
+    want.sort();
+    have.sort();
+    assert_eq!(have, want, "ww-top/tests/fixtures/metrics-engine.json is stale: run write_ww_top_engine_fixture");
+}
+
+/// Writes `ww-top/tests/fixtures/metrics-engine.json` from the engine's serializer (a finished
+/// request plus an in-flight row; volatile values zeroed so the file only changes with the shape).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "fixture writer: run after a /metrics shape change"]
+async fn write_ww_top_engine_fixture() {
+    let (during, mut after, _, _) = streamed_metrics_samples().await;
+    let mut live = during["requests"][0].clone();
+    live["id"] = json!("req_live");
+    let mut done = after["requests"][0].clone();
+    done["id"] = json!("req_done");
+    for row in [&mut live, &mut done] {
+        row["started_at"] = json!(1_765_295_012_000u64);
+        row["ttft_ms"] = json!(12.5);
+        row["tok_s_recent"] = json!(if row["phase"] == "done" { 0.0 } else { 61.25 });
+    }
+    done["finished_at"] = json!(1_765_295_013_000u64);
+    after["requests"] = json!([live, done]);
+    for (k, v) in [("uptime_s", json!(5025.5)), ("boot_time_s", json!(212.25)), ("ttft_ms_sum", json!(12.5))] {
+        after[k] = v;
+    }
+    after["build"]["revision"] = json!("1ba724cea040");
+    after["image"]["revision"] = json!("1ba724cea040");
+    for k in ["p50", "p95", "max", "mean"] {
+        after["step_time_ms"][k] = json!(18.5);
+    }
+    after["queue"]["wait_ms_p50"] = json!(0.25);
+    after["queue"]["wait_ms_max"] = json!(0.5);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/ww-top/tests/fixtures/metrics-engine.json");
+    std::fs::write(path, serde_json::to_string_pretty(&after).unwrap() + "\n").unwrap();
+}

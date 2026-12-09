@@ -1075,6 +1075,7 @@ impl MoeCache {
                 let key = victim.2;
                 let bytes = key.2.bytes();
                 if let Some((slot, ..)) = cache.slots.remove(&key) {
+                    expert_cache::resident(cache.device, cache.slots.len() + cache.promoting.len());
                     cache.resident_bytes -= bytes;
                     cache.rank_bytes = cache.rank_bytes.saturating_sub(bytes);
                     unsafe { ds_slot_free(cache.device, slot as *mut c_void) };
@@ -1738,6 +1739,7 @@ impl DeviceCache {
             Err(e) => return Err(e.into()),
         };
         let recipe_prefill = recipe_prefill_enabled()?;
+        expert_cache::capacity(device, limit_bytes / SLOT_BYTES);
         Ok(Self {
             execution_devices: vec![device],
             idle_pool: None,
@@ -2169,6 +2171,7 @@ impl DeviceCache {
         self.mirror_slot(key, 0)?;
         self.slots.remove(&key);
         self.eviction_order.remove(&victim);
+        expert_cache::evicted(self.device, self.slots.len() + self.promoting.len());
         let bytes = key.2.bytes();
         self.resident_bytes -= bytes;
         if key.2 != SlotFormat::Full {
@@ -2490,6 +2493,7 @@ impl DeviceCache {
         mirror(self, key, slot)?;
         self.record_access(key, None, stamp);
         self.slots.insert(key, (slot, stamp));
+        expert_cache::resident(self.device, self.slots.len() + self.promoting.len());
         Ok(())
     }
 
@@ -2767,8 +2771,10 @@ impl DeviceCache {
         let stamp = self.clock;
         self.decoding = key.2 == SlotFormat::Full;
         if let Some(slot) = self.touch(key, stamp) {
+            expert_cache::hit();
             return Ok(slot);
         }
+        expert_cache::miss();
         let pending = self.upload_slot(weights, key, capacity, group_start, stage_prompt_weights)?;
         self.publish_slot(key, pending.ptr as usize, stamp, Self::mirror_slot)?;
         // `WW_PROMPT_LANES=2`: the slot is shared. The other lane may find it
@@ -6172,6 +6178,62 @@ fn step_timing_on() -> bool {
         return on;
     }
     *ON.get_or_init(|| crate::env::var("WW_STEP_TIMING").as_deref() == Ok("1"))
+}
+
+/// `/metrics` `expert_cache` (docs/dashboard.md): host-side expert slot lookups in
+/// `acquire_for_group` (a resident slot = hit, an upload = miss; cold-plan pinned experts served
+/// from host memory count as neither), slots evicted (`remove_victim`), and resident / capacity
+/// in full-expert slots summed over devices. Relaxed atomics on the host: no device sync.
+pub(crate) mod expert_cache {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    const DEVICES: usize = 8;
+    static HITS: AtomicU64 = AtomicU64::new(0);
+    static MISSES: AtomicU64 = AtomicU64::new(0);
+    static EVICTIONS: AtomicU64 = AtomicU64::new(0);
+    static RESIDENT: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
+    static CAPACITY: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
+    pub(super) fn hit() {
+        HITS.fetch_add(1, Relaxed);
+    }
+    pub(super) fn miss() {
+        MISSES.fetch_add(1, Relaxed);
+    }
+    pub(super) fn resident(device: i32, slots: usize) {
+        if let Some(r) = usize::try_from(device).ok().and_then(|d| RESIDENT.get(d)) {
+            r.store(slots as u64, Relaxed);
+        }
+    }
+    pub(super) fn evicted(device: i32, slots: usize) {
+        EVICTIONS.fetch_add(1, Relaxed);
+        resident(device, slots);
+    }
+    pub(super) fn capacity(device: i32, slots: usize) {
+        if let Some(c) = usize::try_from(device).ok().and_then(|d| CAPACITY.get(d)) {
+            c.store(slots as u64, Relaxed);
+        }
+    }
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+    pub(crate) struct Stats {
+        pub hits: u64,
+        pub misses: u64,
+        pub evictions: u64,
+        pub resident_experts: u64,
+        pub capacity: u64,
+    }
+    pub(crate) fn stats() -> Stats {
+        let sum = |a: &[AtomicU64; DEVICES]| a.iter().map(|v| v.load(Relaxed)).sum();
+        Stats {
+            hits: HITS.load(Relaxed),
+            misses: MISSES.load(Relaxed),
+            evictions: EVICTIONS.load(Relaxed),
+            resident_experts: sum(&RESIDENT),
+            capacity: sum(&CAPACITY),
+        }
+    }
+}
+pub(crate) use expert_cache::Stats as ExpertCacheStats;
+pub(crate) fn expert_cache_stats() -> ExpertCacheStats {
+    expert_cache::stats()
 }
 
 /// `/metrics` `decode_moe`: the decode MoE path chosen at boot and the resident

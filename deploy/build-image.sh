@@ -62,7 +62,7 @@ host)
     [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/white-whale)"
     run env CUDA_HOME="${WW_CUDA_DIR:-/usr/local/cuda}" WW_RECIPE_DIR="$recipe" WW_FLASHINFER_DIR="$WW_FLASHINFER_DIR" \
         cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-    run docker build --label "org.opencontainers.image.revision=$rev" "${tags[@]}" .
+    run docker build --label "org.opencontainers.image.revision=$rev" --build-arg "REVISION=$rev" "${tags[@]}" .
     ;;
 *) die "unknown mode $mode (source or host)" ;;
 esac

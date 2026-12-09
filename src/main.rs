@@ -148,6 +148,8 @@ fn check_inference_devices() -> Result<()> {
 }
 fn main() -> Result<()> {
     use std::io::Write;
+    // `/metrics` `boot_time_s` counts from here.
+    api::mark_process_start();
     // First, while single-threaded: legacy-prefix flag names become `WW_*` (one line each).
     env::normalize_process_env();
     let args = Args::parse();

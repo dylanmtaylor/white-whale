@@ -366,11 +366,22 @@ pub(crate) mod step_timing {
             STEP[phase].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
         }
     }
+    /// The forward phase of the last decode step (ns + 1; 0 = none since the last take), for the
+    /// `/metrics` `step_time_ms.forward_ms_*` ring. Set only while step timing is on.
+    static LAST_FORWARD: AtomicU64 = AtomicU64::new(0);
+    /// The last decode step's forward time (ms), once; `None` without step timing.
+    pub(crate) fn take_last_forward_ms() -> Option<f64> {
+        match LAST_FORWARD.swap(0, Relaxed) {
+            0 => None,
+            ns => Some((ns - 1) as f64 / 1e6),
+        }
+    }
     pub(crate) fn step(sessions: usize, rows: usize, draft_tokens: usize) {
         if !enabled() {
             return;
         }
         let phases: Vec<u64> = STEP.iter().map(|p| p.swap(0, Relaxed)).collect();
+        LAST_FORWARD.store(phases[FORWARD] + 1, Relaxed);
         let generation = crate::runtime_flags::generation();
         if WINDOW_GENERATION.swap(generation, Relaxed) != generation {
             for value in &TOTAL {
@@ -682,6 +693,12 @@ impl Session {
     /// Number of committed target input positions currently in this request's KV.
     pub(crate) fn processed_tokens(&self) -> usize {
         self.pos
+    }
+
+    /// Draft tokens (proposed, accepted) so far, learned and lookup proposals (`/metrics`).
+    pub(crate) fn draft_counts(&self) -> (u64, u64) {
+        let s = &self.stats;
+        ((s.learned.proposed + s.lookup.proposed) as u64, (s.learned.accepted + s.lookup.accepted) as u64)
     }
 
     pub(crate) fn is_suspended(&self) -> bool {

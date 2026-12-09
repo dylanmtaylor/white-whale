@@ -502,6 +502,15 @@ source = "src/runtime.rs"
 doc = "Overwrites every handed-out transient buffer with zeros or NaN bytes so results cannot depend on stale pool contents (diagnostic)."
 note = "Other values are ignored (no fill). see src/runtime.rs@@fn buffer_fill() -> Option<c_int> {@@ and :2324"
 
+[flags.WW_BUILD_REVISION]
+group = "observability"
+kind = "string"
+default = "unset (the git revision build.rs saw, else \"unknown\")"
+status = "active"
+source = "src/api.rs"
+doc = "Git revision /metrics reports as build.revision and image.revision. The images set it from their REVISION build argument (Dockerfile, deploy/Dockerfile.source; deploy/build-image.sh passes the checkout revision)."
+note = "Read at boot (src/api.rs@@build_revision: env(\"WW_BUILD_REVISION\")?.unwrap_or_else(|| GIT_REVISION.into()),@@); the fallback is baked by build.rs without watching .git, so a host build reports the revision of the last build-script run."
+
 [flags.WW_C1_OUTPUT_CONSENSUS]
 group = "draft"
 kind = "bool"
@@ -1773,6 +1782,15 @@ source = "src/model.rs"
 doc = "Longest session (tokens) whose finished turn is prefilled on idle GPUs while the client runs a tool."
 note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot."
 
+[flags.WW_IMAGE_TAG]
+group = "observability"
+kind = "string"
+default = "unset (null label)"
+status = "active"
+source = "src/api.rs"
+doc = "Image label /metrics reports as build.image_label and image.label (ww-top shows it in its header). The container cannot see its own image tag, so pass it here when wanted."
+note = "Read at boot (src/api.rs@@image_tag: env(\"WW_IMAGE_TAG\")?,@@); empty = unset."
+
 [flags.WW_INDEX_SCORE_EPILOGUE]
 group = "attention"
 kind = "enum"
@@ -1944,6 +1962,15 @@ status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Diagnostic: every capacity check still queries the driver, but the meminfo estimate is also computed and its discrepancy recorded."
 note = "Only meaningful with WW_MEMINFO_CACHE=1 or 2."
+
+[flags.WW_METRICS_REQUESTS]
+group = "observability"
+kind = "bool"
+default = "1 (per-request table on)"
+status = "active"
+source = "src/api.rs"
+doc = "0 drops the /metrics requests[] table (in-flight and the last 16 finished requests); the totals, step-time, queue and error blocks stay."
+note = "Only 0 or 1 accepted (src/api.rs@@let metrics_requests = match env(\"WW_METRICS_REQUESTS\")?.as_deref() {@@). The table costs a few integer copies per resident request per step under the existing metrics lock (API.md, /metrics)."
 
 [flags.WW_MMA_HEAD]
 group = "decode"

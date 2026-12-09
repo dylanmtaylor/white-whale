@@ -5,6 +5,8 @@ use std::process::Command;
 
 const LIVE: &str = include_str!("fixtures/metrics-sample.json");
 const PROPOSED: &str = include_str!("fixtures/metrics-proposed.json");
+/// Written by the engine's serializer (src/api/context_tests.rs `write_ww_top_engine_fixture`).
+const ENGINE: &str = include_str!("fixtures/metrics-engine.json");
 
 /// Serve `metrics` on `/metrics` (401 without `Bearer <key>` when `key` is set) until the test ends.
 fn stub(metrics: &'static str, key: Option<&'static str>) -> String {
@@ -128,4 +130,34 @@ fn screen_hides_proposed_panels_until_published() {
     assert!(prop.contains("step ms p50 18.4 p95 41.0 max 96.3") && prop.contains("since boot"));
     assert!(prop.contains("prefix RAM") && prop.contains("experts"));
     assert!(prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("uptime 1h23m"));
+}
+
+#[test]
+fn screen_renders_the_engine_serializer_sample() {
+    let (code, out) = ww_top(&["--screen", "150x56", "--base", &stub(ENGINE, None)]);
+    assert_eq!(code, 0);
+    assert!(out.contains(" requests (2) "), "{out}");
+    assert!(
+        out.contains("req_live")
+            && out.contains("req_done")
+            && out.contains("decode")
+            && out.contains("agent-"),
+        "{out}"
+    );
+    assert!(
+        out.contains("step ms p50 18.5 p95 18.5 max 18.5") && out.contains("since boot"),
+        "{out}"
+    );
+    assert!(
+        out.contains("white-whale:test @ 1ba724cea040") && out.contains("uptime 1h23m"),
+        "{out}"
+    );
+    let (code, json) = ww_top(&["--json", "--base", &stub(ENGINE, None)]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        v["derived"]["decode_tok_s"], 0.0,
+        "generated_tokens present: identical samples, zero rate"
+    );
+    assert_eq!(v["derived"]["step_ms"], 18.5);
 }

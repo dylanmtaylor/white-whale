@@ -67,6 +67,8 @@ LABEL org.opencontainers.image.title="White Whale" \
       io.whitewhale.env-prefix="WW_" \
       io.whitewhale.image="white-whale" \
       io.whitewhale.cuda="bundled-13.5"
+# /metrics build.revision (src/api.rs; empty = the build-time git fallback).
+ENV WW_BUILD_REVISION="${REVISION}"
 # The binary's RUNPATH is /usr/local/cuda/lib64: the bundled libraries live there (a host toolkit mounted
 # over it, as compose.yml does by default, takes precedence).
 COPY --from=builder /out/lib/ /usr/local/cuda/lib64/

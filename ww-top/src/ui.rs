@@ -451,15 +451,19 @@ fn draw_requests(f: &mut Frame, area: Rect, app: &App) {
             let style = match phase.as_str() {
                 "decode" => Style::new().fg(Color::Green),
                 "prefill" => Style::new().fg(Color::Cyan),
-                "queued" => Style::new().fg(Color::Yellow),
+                "queued" | "draining" => Style::new().fg(Color::Yellow),
+                "swapped" => Style::new().fg(Color::Magenta),
+                "done" => DIM,
                 _ => Style::new(),
             };
             let accept =
                 metrics::ratio(n(r, "accepted_draft_tokens"), n(r, "proposed_draft_tokens"))
                     .map(|a| format!("{:.0}%", a * 100.0))
                     .unwrap_or_else(|| "-".into());
-            let age = now
-                .zip(n(r, "started_at"))
+            // A finished row's age is its duration; the engine sends unix ms.
+            let end = n(r, "finished_at").map(metrics::unix_s).or(now);
+            let age = end
+                .zip(n(r, "started_at").map(metrics::unix_s))
                 .map(|(a, b)| fmt_dur((a - b).max(0.0)))
                 .unwrap_or_else(|| "-".into());
             let prompt = match (n(r, "prompt_tokens_done"), n(r, "context_tokens")) {
@@ -492,9 +496,9 @@ fn draw_requests(f: &mut Frame, area: Rect, app: &App) {
     ])
     .style(Style::new().add_modifier(Modifier::BOLD));
     let widths = [
-        Constraint::Length(13),
+        Constraint::Length(18),
         Constraint::Length(9),
-        Constraint::Length(7),
+        Constraint::Length(8),
         Constraint::Length(11),
         Constraint::Length(6),
         Constraint::Length(7),

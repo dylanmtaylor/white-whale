@@ -4,6 +4,9 @@ LABEL org.opencontainers.image.title="White Whale" \
       org.opencontainers.image.licenses="MIT" \
       io.whitewhale.env-prefix="WW_" \
       io.whitewhale.image="white-whale"
+# /metrics build.revision (deploy/build-image.sh passes the checkout revision; empty = the build-time git fallback).
+ARG REVISION=
+ENV WW_BUILD_REVISION="${REVISION}"
 COPY target/release/white-whale /usr/local/bin/white-whale
 # Deprecated pre-rename binary name for tooling that runs or copies it by path; removed after one release cycle
 # (docs/notes/rename-white-whale-2026-12-09.md, stage 3). Copy the binary out with `docker cp -L` or by the entrypoint path.

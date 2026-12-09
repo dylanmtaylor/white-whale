@@ -86,7 +86,7 @@ The boot log line is one of `admin flags: enabled (key required)`, `admin flags:
 | GET | `/v1/models/{id}` | | both | key mode | no | One entry, or 404 `model_not_found` |
 | GET | `/models/{id}` | `/v1/models/{id}` | both | key mode | no | |
 | GET | `/anthropic/v1/models/{id}` | `/v1/models/{id}` | both | key mode | no | 404 in the Anthropic shape |
-| GET | `/metrics` | | - | key mode | no | Scheduler, swap, prefix and error counters (JSON) |
+| GET | `/metrics` | | - | key mode | no | Counters, per-request rows, step times (JSON; see [`/metrics`](#metrics)) |
 | GET | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) ([runtime flags](docs/notes/runtime-flags-2026-12-07.md)) |
 | POST | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) |
 | POST | `/admin/flags/reset` | | - | key mode | no | See [Admin routes](#admin-routes) |
@@ -103,6 +103,84 @@ One body satisfies both SDKs (`tests/fixtures/api/models.json`, aliases trimmed)
 ```json
 {"object":"list","data":[{"id":"DeepSeek V4.1 Flash","object":"model","created":0,"owned_by":"local","type":"model","created_at":"1970-01-01T00:00:00Z","display_name":"DeepSeek V4.1 Flash"}, ...],"has_more":false,"first_id":"DeepSeek V4.1 Flash","last_id":"deepseek-reasoner"}
 ```
+
+### `/metrics`
+
+One JSON object, read-only, no engine call: the scheduler, swap, prefix, decode-path and error counters, the runtime flag snapshot (`runtime_flags`), and the dashboard blocks below (`ww-top`, [docs/dashboard.md](docs/dashboard.md)). Kind: **C** = cumulative since boot, **G** = gauge. Fields are only ever added; blocks marked "while on" appear only while their flag is set. The dashboard fields are checked for presence and type by `api::context_tests::metrics_dashboard_fields_have_the_documented_types`, and `ww-top/tests/fixtures/metrics-engine.json` is a sample from this serializer.
+
+**Totals (top level)**
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `generated_tokens` | u64 | C | Committed output tokens, thinking included (end-of-sequence counted as in `usage`) |
+| `prompt_tokens` | u64 | C | Prompt rows prefilled (restored prefix rows are in `prefix_reused_tokens`, not here) |
+| `reasoning_tokens` | u64 | C | Output tokens emitted inside thinking segments |
+| `requests_completed` | u64 | C | Requests answered without an error (`requests_started` counts admissions) |
+| `draft_proposed`, `draft_accepted` | u64 | C | Speculative draft tokens proposed / accepted (learned + lookup) |
+| `ttft_ms_sum`, `ttft_count` | f64, u64 | C | Arrival to first output token, summed over `ttft_count` requests |
+| `uptime_s` | f64 | G | Since the listener was bound |
+| `boot_time_s` | f64 | | Process start to the listener bound (checkpoint open, warm-up) |
+| `build` | object | | `engine`, `version` (crate), `revision` (`WW_BUILD_REVISION`, set by the images; else the build's `git rev-parse`; else `unknown`), `image_label` (`WW_IMAGE_TAG`, null when unset) |
+| `image` | object | | `label`, `revision`: the same values under the names `ww-top` reads |
+
+Totals and the request rows are folded in at the scheduler's existing `record()` calls (around every step), so a sample can trail the stream by one step; a request's last step is folded in when it ends. A cancelled request's last step (client gone) is not counted.
+
+**`requests[]`** (absent with `WW_METRICS_REQUESTS=0`): every request from arrival (queued) until it ends, then the last 16 finished ones. In-flight rows first (by arrival), then finished rows (oldest first).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The response's `request-id` header value |
+| `wire` | string | `anthropic`, `openai`, `responses` |
+| `model_id` | string | The model id as requested |
+| `phase` | string | `queued` (intake or waiting), `prefill`, `decode`, `draining` (resident, its stream is backed up: the client has not read the buffered events), `swapped` (suspended to the swap tier), `done` |
+| `started_at` | u64 | Arrival, unix ms |
+| `context_tokens` | u64 | Prompt + generated tokens |
+| `prompt_tokens`, `prompt_tokens_done` | u64 | Prompt length; rows processed (restored + prefilled; the whole prompt once decoding) |
+| `generated_tokens`, `reasoning_tokens` | u64 | As the totals, this request |
+| `ttft_ms` | f64 or null | Arrival to first output token; null until then |
+| `tok_s_recent` | f64 | Engine-computed EWMA of committed tokens/s, time constant 2 s, decayed to the read time; 0 when done |
+| `steps` | u64 | Engine steps this request ran in |
+| `accepted_draft_tokens`, `proposed_draft_tokens` | u64 | Speculative decoding, this request |
+| `restored_prefix_tokens` | u64 | Prompt tokens restored from the prefix tier at admission |
+| `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters) |
+| `finished_at` | u64 or null | Unix ms; null while in flight |
+
+**`step_time_ms`**: the wall clock of the last 256 scheduler steps (`engine.step`, prompt chunks included), host `Instant` only (no device sync, so no flag gates it).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `window_steps` | u64 | Ring size (256) |
+| `steps_in_window` | u64 | Steps in the ring now |
+| `p50`, `p95`, `max`, `mean` | f64 or null | Over the ring (nearest-rank percentiles); null before the first step |
+| `forward_ms_p50`, `forward_ms_p95` | f64 or null | Target forward of the last 256 decode steps; null unless `WW_STEP_TIMING=1` |
+| `histogram.bounds_ms` | f64[] | Bucket upper bounds: 5, 10, 20, 50, 100, 200, 500 |
+| `histogram.counts` | u64[] | C: steps per bucket since boot, one more entry than `bounds_ms` (the last is `+Inf`) |
+
+**`expert_cache`**: host-side expert slot lookups (`acquire_for_group`: a resident slot is a hit, an upload a miss; cold-plan experts served from pinned host memory count as neither), relaxed atomics, no device sync.
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `hits`, `misses` | u64 | C | Lookups |
+| `evictions` | u64 | C | Slots evicted (`remove_victim`) |
+| `resident_experts`, `capacity` | u64 | G | Resident slots and the `WW_MOE_CACHE_GIB` budget in full-expert slots, summed over devices |
+
+**`prefix_tier`** (the prefix store, not the live swap tier `swap.*`)
+
+| Field | Type | Kind | Meaning |
+|---|---|---|---|
+| `ram_bytes`, `ram_capacity` | u64 | G | RAM tier bytes and `WW_PREFIX_RAM_MIB` |
+| `disk_bytes`, `disk_capacity` | u64 | G | Snapshot files in the disk tier and `WW_PREFIX_DISK_MIB` (0 when the disk tier is off); updated at boot and on every disk store |
+| `snapshots_legacy`, `snapshots_grid` | u64 | G | Disk files by class (`<hex>.kv`, `g1-*.kv`; both share the LRU) |
+| `restores`, `restore_tokens` | u64 | C | Target snapshots restored at admission (RAM + disk) and their tokens |
+| `stores` | u64 | C | Snapshot entries saved (targets and DSpark sidecars) |
+
+**`queue`**: `depth` (u64, G: the waiting list plus the intake channel), `wait_ms_p50`, `wait_ms_max` (f64 or null: arrival to admission over the last 256 admissions).
+
+**`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
+
+**`gpu[]`** (absent when no device is visible): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
+
+Cost: the request rows, the rings and the totals are updated under the scheduler's existing metrics lock, at `record()` calls it already makes: per step two clock reads around the step, one ring write and one histogram increment, per resident request a few integer copies, one slab lookup and one `exp()` (under 1 us per step in total). Nothing allocates per step: rows are created at arrival, the rings are fixed arrays and the finished list is preallocated. The expert-cache counters are one relaxed atomic add per lookup. None of this changes what is computed or committed.
 
 ## Request fields
 

@@ -17,7 +17,23 @@ fn build_var(name: &str) -> Option<OsString> {
     r.value
 }
 
+/// `/metrics` `build.revision` fallback: the checkout's `git rev-parse --short=12 HEAD`, else
+/// "unknown". Not watched (a rerun recompiles every native kernel), so it is the revision of the
+/// last build-script run; images set the exact value at runtime (`WW_BUILD_REVISION`, Dockerfiles).
+fn git_revision() -> String {
+    Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
 fn main() {
+    println!("cargo:rustc-env=WHITE_WHALE_GIT_REVISION={}", git_revision());
     let cuda = PathBuf::from(env::var_os("CUDA_HOME").unwrap_or("/usr/local/cuda".into()));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=CUDA_HOME");

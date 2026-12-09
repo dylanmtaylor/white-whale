@@ -115,6 +115,10 @@ pub(super) trait BatchEngine {
     }
     fn prefill(session: &Self::Session) -> bool;
     fn processed(session: &Self::Session) -> usize;
+    /// Draft tokens (proposed, accepted) of this session so far (`/metrics` `requests[]`).
+    fn draft_counts(_session: &Self::Session) -> (u64, u64) {
+        (0, 0)
+    }
     fn pending_prefix(_session: &Self::Session) -> Option<PendingPrefix<'_>> {
         None
     }
@@ -148,6 +152,9 @@ impl BatchEngine for ServingModel {
     fn processed(session: &Session) -> usize {
         session.processed_tokens()
     }
+    fn draft_counts(session: &Session) -> (u64, u64) {
+        session.draft_counts()
+    }
     fn pending_prefix(session: &Session) -> Option<PendingPrefix<'_>> {
         Some(session.pending_prefix())
     }
@@ -170,7 +177,7 @@ fn admit<'t, E: BatchEngine>(
     job: Job,
     runtime: &tokio::runtime::Handle,
 ) -> Option<Box<Active<'t, E::Session>>> {
-    let Job { input, wire, reply } = job;
+    let Job { input, wire, reply, track } = job;
     if reply.closed() {
         return None;
     }
@@ -196,6 +203,7 @@ fn admit<'t, E: BatchEngine>(
             prefix_donor,
             slice_steps: 0,
             suspend_retry: None,
+            track,
         })),
         Err(err) => {
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
@@ -358,8 +366,12 @@ impl Rotation {
         match engine.suspend(&mut a.session) {
             Ok(()) => {
                 a.suspend_retry = None;
-                waiting.push_back(Waiting::Suspended(slots[i].take().unwrap()));
-                metrics.lock().unwrap().rotations += 1;
+                let a = slots[i].take().unwrap();
+                let mut m = metrics.lock().unwrap();
+                m.rotations += 1;
+                set_phase(&mut m, metrics, &a.track, live::Phase::Swapped);
+                drop(m);
+                waiting.push_back(Waiting::Suspended(a));
             }
             Err(err) => {
                 // Model::suspend preserves the live KV on failure. Let this
@@ -377,13 +389,107 @@ impl Rotation {
     }
 }
 
+/// A request row's phase, when the row lives in `metrics` (held as `m`).
+fn set_phase(m: &mut Metrics, metrics: &Mutex<Metrics>, track: &live::Track, phase: live::Phase) {
+    if let Some(row) = track.row.as_ref().filter(|g| g.owned_by(metrics)) {
+        if let Some(r) = m.live.table.get_mut(row.slot()) {
+            r.phase = phase;
+        }
+    }
+}
+
+/// Fold one resident request's progress into the totals and its row (`m` = `metrics` locked):
+/// a few integer deltas, one slab lookup and one EWMA update; no allocation.
+fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, now_s: f64) {
+    let (proposed, accepted) = E::draft_counts(&a.session);
+    let prompt = a.output.prompt as u64;
+    let prefill = E::prefill(&a.session);
+    let c = live::Current {
+        phase: Some(if !a.ready {
+            live::Phase::Draining
+        } else if prefill {
+            live::Phase::Prefill
+        } else {
+            live::Phase::Decode
+        }),
+        generated: a.count as u64,
+        reasoning: a.output.reasoning_tokens as u64,
+        // Out of prefill the whole prompt is processed.
+        prompt_done: if prefill { (E::processed(&a.session) as u64).min(prompt) } else { prompt },
+        proposed,
+        accepted,
+        restored: a.output.cached as u64,
+    };
+    let t = &mut a.track;
+    let r = &mut t.reported;
+    let generated = c.generated.saturating_sub(r.generated);
+    m.generated_tokens += generated;
+    m.reasoning_tokens += c.reasoning.saturating_sub(r.reasoning);
+    m.prompt_tokens += c.prompt_done.saturating_sub(r.prompt_done);
+    m.draft_proposed += c.proposed.saturating_sub(r.proposed);
+    m.draft_accepted += c.accepted.saturating_sub(r.accepted);
+    *r = live::Reported {
+        generated: r.generated.max(c.generated),
+        reasoning: r.reasoning.max(c.reasoning),
+        prompt_done: r.prompt_done.max(c.prompt_done),
+        proposed: r.proposed.max(c.proposed),
+        accepted: r.accepted.max(c.accepted),
+    };
+    let ttft_ms = t.first_token.map(|f| f.saturating_duration_since(t.arrival).as_secs_f64() * 1e3);
+    if let (false, Some(ms)) = (t.ttft_reported, ttft_ms) {
+        m.ttft_ms_sum += ms;
+        m.ttft_count += 1;
+        t.ttft_reported = true;
+    }
+    let Some(guard) = t.row.as_ref().filter(|g| g.owned_by(metrics)) else { return };
+    let Some(row) = m.live.table.get_mut(guard.slot()) else { return };
+    row.phase = c.phase.unwrap_or(row.phase);
+    row.prompt_tokens_done = c.prompt_done;
+    row.generated_tokens = c.generated;
+    row.reasoning_tokens = c.reasoning;
+    row.ttft_ms = ttft_ms;
+    row.steps = t.steps;
+    row.proposed_draft_tokens = c.proposed;
+    row.accepted_draft_tokens = c.accepted;
+    row.restored_prefix_tokens = c.restored;
+    row.rate.update(now_s, generated);
+}
+
+/// A request leaves the scheduler (answered or failed): last fold, the completion count, and its
+/// row moves to the finished list under the same lock.
+fn finish_tracked<E: BatchEngine>(metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, ok: bool) {
+    let mut m = metrics.lock().unwrap();
+    let now_s = m.live.seconds(Instant::now());
+    fold::<E>(&mut m, metrics, a, now_s);
+    m.requests_completed += u64::from(ok);
+    if let Some(guard) = a.track.row.as_mut().filter(|g| g.owned_by(metrics)) {
+        guard.finish_in(&mut m, live::unix_ms());
+    }
+}
+
+/// Scheduler gauges and, per resident request, `fold`. `step_ms`: the wall clock of the step that
+/// just ran (after `engine.step`), recorded in the step-time ring and histogram.
 fn record<E: BatchEngine>(
     metrics: &Mutex<Metrics>,
-    slots: &[Option<Box<Active<'_, E::Session>>>],
+    slots: &mut [Option<Box<Active<'_, E::Session>>>],
     waiting: &VecDeque<Waiting<'_, E::Session>>,
     batch: bool,
+    step_ms: Option<f64>,
 ) {
     let mut sample = metrics.lock().unwrap();
+    if let Some(ms) = step_ms {
+        sample.live.steps.push(ms as f32);
+        sample.live.histogram.add(ms);
+        if let Some(forward) = crate::model::step_timing::take_last_forward_ms() {
+            sample.live.forward.push(forward as f32);
+        }
+    }
+    if slots.iter().any(Option::is_some) {
+        let now_s = sample.live.seconds(Instant::now());
+        for a in slots.iter_mut().flatten() {
+            fold::<E>(&mut sample, metrics, a, now_s);
+        }
+    }
     let mut runnable = 0;
     let mut decode_rows = 0;
     sample.active = 0;
@@ -493,7 +599,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         // Step boundary: adopt queued runtime flag changes.
         flags.service(active != 0 || !waiting.is_empty());
         if active == 0 && waiting.is_empty() {
-            record::<E>(metrics, &slots, &waiting, false);
+            record::<E>(metrics, &mut slots, &waiting, false, None);
             let job = match jobs.try_recv() {
                 Ok(job) => job,
                 Err(mpsc::error::TryRecvError::Disconnected) => break,
@@ -570,8 +676,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             };
             slots[index] = match waiting.remove(i).unwrap() {
                 Waiting::New(job, _) => {
-                    let admitted = admit(engine, tokenizer, job, runtime);
-                    if let Some(a) = &admitted {
+                    let mut admitted = admit(engine, tokenizer, job, runtime);
+                    if let Some(a) = &mut admitted {
                         // At admission the committed position is exactly the prefix
                         // restored for this prompt. Live swap restores are separate.
                         let restored = E::processed(&a.session);
@@ -593,6 +699,12 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                         let mut m = metrics.lock().unwrap();
                         m.requests_started += 1;
                         m.prefix_reused_tokens += restored as u64;
+                        // Restored rows are not prefilled: `prompt_tokens` counts from here.
+                        a.track.reported.prompt_done = (restored as u64).min(a.output.prompt as u64);
+                        let wait = a.track.arrival.elapsed().as_secs_f64() * 1e3;
+                        m.live.queue_wait.push(wait as f32);
+                        let now_s = m.live.seconds(Instant::now());
+                        fold::<E>(&mut m, metrics, a, now_s);
                         if let (Some(counts), Some((unrestored, target, compatible))) =
                             (&mut m.prefix_overlap, overlap)
                         {
@@ -627,7 +739,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 }
             }
         }
-        record::<E>(metrics, &slots, &waiting, true);
+        record::<E>(metrics, &mut slots, &waiting, true, None);
         // Each runnable slot's phase going into the step (for error lines).
         let prefilling: Vec<bool> = slots
             .iter()
@@ -645,10 +757,12 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             }
             continue;
         }
+        let step_started = Instant::now();
         let outcomes = engine.step(&mut states);
+        let step_ms = step_started.elapsed().as_secs_f64() * 1e3;
         let expected = states.len();
         // Include the newly committed target KV before removing any finished row.
-        record::<E>(metrics, &slots, &waiting, false);
+        record::<E>(metrics, &mut slots, &waiting, false, Some(step_ms));
         rotation.cooldown = rotation.cooldown.saturating_sub(1);
         let cardinality_ok = outcomes.len() == expected;
         let mut outcomes = outcomes.into_iter();
@@ -658,6 +772,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 continue;
             }
             a.slice_steps = a.slice_steps.saturating_add(1);
+            a.track.steps += 1;
             let result = if cardinality_ok {
                 outcomes.next().unwrap().and_then(|step| a.consume(step))
             } else {
@@ -674,7 +789,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     Err(e)
                 }
             };
-            let a = slot.take().unwrap();
+            let mut a = slot.take().unwrap();
+            finish_tracked::<E>(metrics, &mut a, terminal.is_ok());
             if wait_bound.is_some() {
                 for item in &mut waiting {
                     if let Waiting::New(job, admission @ Admission::Held { .. }) = item {

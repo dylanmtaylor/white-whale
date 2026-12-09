@@ -8,6 +8,7 @@ use crate::{
 mod conformance_tests;
 #[cfg(test)]
 mod context_tests;
+mod live;
 mod request_errors;
 mod scheduler;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
@@ -70,6 +71,12 @@ pub struct ApiConfig {
     /// `WW_DEFAULT_MAX_TOKENS`: output cap for OpenAI chat / Responses requests
     /// that set none (`None` = the remaining context window).
     pub default_max_tokens: Option<u64>,
+    /// `WW_IMAGE_TAG`: optional image label reported by `/metrics` (`build.image_label`, `image.label`).
+    pub image_tag: Option<String>,
+    /// `WW_METRICS_REQUESTS` (default 1): keep the per-request `/metrics` table (`requests[]`).
+    pub metrics_requests: bool,
+    /// `/metrics` `build.revision`: `WW_BUILD_REVISION` (set by the images), else the build's git revision.
+    pub build_revision: String,
 }
 impl Default for ApiConfig {
     fn default() -> Self {
@@ -81,6 +88,9 @@ impl Default for ApiConfig {
             key: None,
             drop_unsupported_tools: false,
             default_max_tokens: None,
+            image_tag: None,
+            metrics_requests: true,
+            build_revision: GIT_REVISION.into(),
         }
     }
 }
@@ -144,6 +154,11 @@ impl ApiConfig {
                     .context("WW_DEFAULT_MAX_TOKENS must be a positive integer (unset = the remaining window)")?,
             ),
         };
+        let metrics_requests = match env("WW_METRICS_REQUESTS")?.as_deref() {
+            None | Some("1") => true,
+            Some("0") => false,
+            Some(_) => anyhow::bail!("WW_METRICS_REQUESTS must be 0 or 1"),
+        };
         Ok(Self {
             model_id,
             aliases,
@@ -151,6 +166,9 @@ impl ApiConfig {
             key,
             drop_unsupported_tools,
             default_max_tokens,
+            image_tag: env("WW_IMAGE_TAG")?,
+            metrics_requests,
+            build_revision: env("WW_BUILD_REVISION")?.unwrap_or_else(|| GIT_REVISION.into()),
         })
     }
     fn accepts(&self, id: &str) -> bool {
@@ -241,6 +259,14 @@ enum Wire {
     Responses,
 }
 impl Wire {
+    /// `/metrics` `requests[].wire`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+            Self::OpenAi => "openai",
+            Self::Responses => "responses",
+        }
+    }
     /// The wire a path speaks (errors, 401, 404/405 fallbacks): `/anthropic/...`
     /// and `/v1/messages...` are Anthropic, `/v1/responses` and `/responses`
     /// are Responses, everything else is OpenAI.
@@ -342,6 +368,8 @@ struct Prepared {
     dropped: Vec<String>,
     /// Responses: (tool name, namespace) of tools flattened out of `namespace` tools.
     namespaces: Vec<(String, String)>,
+    /// `metadata.user_id` / `user` (`/metrics` `requests[].client_tag`).
+    client_tag: Option<String>,
 }
 fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Result<Prepared> {
     let config = &state.config;
@@ -352,6 +380,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     if !config.accepts(&model) {
         return Err(ModelNotFound::new(&model, config).into());
     }
+    let client_tag = live::client_tag(&req);
     let namespaces = if wire == Wire::Responses {
         chat::flatten_namespaces(&mut req)
     } else {
@@ -471,6 +500,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         default_max,
         dropped,
         namespaces,
+        client_tag,
     })
 }
 
@@ -573,35 +603,44 @@ struct Job {
     input: Prepared,
     wire: Wire,
     reply: Reply,
+    /// Arrival time and the `/metrics` request row.
+    track: live::Track,
 }
 
 /// `post_request` behind the body extractor: a refused body (over the 32 MiB
 /// limit, unreadable) answers in the wire's JSON error shape.
 async fn post_body(
     state: Arc<ServerState>,
+    id: Option<axum::Extension<RequestId>>,
     body: RequestBody,
     wire: Wire,
     count: bool,
 ) -> Response {
+    let id = id.map_or_else(|| "-".to_owned(), |axum::Extension(RequestId(id))| id);
     match body {
-        Ok(body) => post_request(state, body, wire, count).await,
+        Ok(body) => post_request_with_id(state, body, wire, count, id).await,
         Err(rejection) => wire.logged_error(rejection.status(), ErrorPhase::Request, &rejection.body_text()),
     }
 }
 type RequestBody = Result<Bytes, axum::extract::rejection::BytesRejection>;
-async fn messages(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
-    post_body(s, body, Wire::Anthropic, false).await
+async fn messages(State(s): State<Arc<ServerState>>, id: Option<axum::Extension<RequestId>>, body: RequestBody) -> Response {
+    post_body(s, id, body, Wire::Anthropic, false).await
 }
-async fn count_tokens(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
-    post_body(s, body, Wire::Anthropic, true).await
+async fn count_tokens(State(s): State<Arc<ServerState>>, id: Option<axum::Extension<RequestId>>, body: RequestBody) -> Response {
+    post_body(s, id, body, Wire::Anthropic, true).await
 }
-async fn chat_completions(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
-    post_body(s, body, Wire::OpenAi, false).await
+async fn chat_completions(State(s): State<Arc<ServerState>>, id: Option<axum::Extension<RequestId>>, body: RequestBody) -> Response {
+    post_body(s, id, body, Wire::OpenAi, false).await
 }
-async fn responses(State(s): State<Arc<ServerState>>, body: RequestBody) -> Response {
-    post_body(s, body, Wire::Responses, false).await
+async fn responses(State(s): State<Arc<ServerState>>, id: Option<axum::Extension<RequestId>>, body: RequestBody) -> Response {
+    post_body(s, id, body, Wire::Responses, false).await
 }
+#[cfg(test)]
 async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool) -> Response {
+    post_request_with_id(state, body, wire, count, "-".into()).await
+}
+/// `id`: the `request-id` header value (`/metrics` `requests[].id`).
+async fn post_request_with_id(state: Arc<ServerState>, body: Bytes, wire: Wire, count: bool, id: String) -> Response {
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
         Err(_) => return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "too many pending requests"),
@@ -623,6 +662,9 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
         Ok((_, _, Ok(i))) => i,
         Ok((stream, model, Err(e))) => {
             request_errors::record("-", ErrorPhase::Request, ErrorClass::BadRequest, &format!("{e:#}"));
+            if e.downcast_ref::<ContextOverflow>().is_some() {
+                CONTEXT_LENGTH_EXCEEDED.fetch_add(1, Ordering::Relaxed);
+            }
             if let (Wire::Responses, true, false, Some(overflow)) =
                 (wire, stream, count, e.downcast_ref::<ContextOverflow>())
             {
@@ -660,12 +702,19 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
     let requested = input.requested;
     let default_max = input.default_max;
     let effective = input.max_tokens as u64;
+    let mut track = live::Track::default();
+    if state.config.metrics_requests {
+        let row = live::Row::new(id, wire.name(), input.model.clone(), input.client_tag.clone(), input.ids.len());
+        let index = state.metrics.lock().unwrap().live.table.insert(row);
+        track.row = Some(live::RowGuard::new(state.metrics.clone(), index));
+    }
     let mut response = if input.stream {
         let (send, recv) = mpsc::channel(32);
         slot.send(Job {
             input,
             wire,
             reply: Reply::Stream(EventChannel::new(send)),
+            track,
         });
         Sse::new(ReceiverStream::new(recv))
             .keep_alive(KeepAlive::default())
@@ -676,6 +725,7 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
             input,
             wire,
             reply: Reply::Json(send),
+            track,
         });
         match recv.await {
             Ok(Ok(v)) => Json(v).into_response(),
@@ -771,10 +821,19 @@ async fn method_not_allowed(method: Method, uri: Uri) -> Response {
 }
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 /// `request-id` and `x-request-id` on every response.
-async fn request_id(req: Request, next: Next) -> Response {
+/// The `request-id` value, also handed to the handlers (the `/metrics` `requests[].id`).
+#[derive(Clone)]
+struct RequestId(String);
+async fn request_id(mut req: Request, next: Next) -> Response {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let id = format!("req_{at:x}{:06x}", NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
+    req.extensions_mut().insert(RequestId(id.clone()));
     let mut response = next.run(req).await;
+    match response.status().as_u16() {
+        400..=499 => HTTP_4XX.fetch_add(1, Ordering::Relaxed),
+        500..=599 => HTTP_5XX.fetch_add(1, Ordering::Relaxed),
+        _ => 0,
+    };
     let value = HeaderValue::from_str(&id).expect("ASCII request id");
     response.headers_mut().insert("request-id", value.clone());
     response.headers_mut().insert("x-request-id", value);
@@ -916,9 +975,93 @@ struct Metrics {
     /// `recoveries`; present while it is on or has counted).
     #[serde(skip_serializing_if = "Option::is_none")]
     draft_skip: Option<crate::model::gate_levers::SkipCounts>,
+    // ---- Dashboard fields (docs/dashboard.md, API.md "/metrics"): totals for rates ----
+    /// Committed output tokens (thinking included) since boot.
+    generated_tokens: u64,
+    /// Prompt rows prefilled since boot (restored prefix rows are not counted: `prefix_reused_tokens`).
+    prompt_tokens: u64,
+    /// Output tokens emitted inside thinking segments since boot.
+    reasoning_tokens: u64,
+    /// Requests that ended with a complete answer.
+    requests_completed: u64,
+    /// Draft tokens proposed / accepted by speculative decoding since boot.
+    draft_proposed: u64,
+    draft_accepted: u64,
+    /// Arrival to first output token, summed over `ttft_count` requests.
+    ttft_ms_sum: f64,
+    ttft_count: u64,
+    /// Seconds since the listener was bound; process start to that point.
+    uptime_s: f64,
+    boot_time_s: f64,
+    build: live::Build,
+    image: live::Image,
+    /// In-flight and the last 16 finished requests (absent with `WW_METRICS_REQUESTS=0`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requests: Option<Vec<live::RequestView>>,
+    step_time_ms: live::StepTime,
+    expert_cache: crate::moe::ExpertCacheStats,
+    prefix_tier: crate::prefix::tier_stats::Tier,
+    queue: live::Queue,
+    errors: live::Errors,
+    /// Engine-visible devices (cudaMemGetInfo); absent when none is visible.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gpu: Vec<live::Gpu>,
+    /// Scheduler-side state behind the views above.
+    #[serde(skip)]
+    live: live::Live,
+    /// Listener bound (uptime origin) and process start (boot-time origin).
+    #[serde(skip)]
+    serving_since: Option<Instant>,
 }
+/// Process start (`mark_process_start`, first thing in `main`): the `boot_time_s` origin.
+static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+pub fn mark_process_start() {
+    PROCESS_START.get_or_init(Instant::now);
+}
+/// Responses by status class (counted in the `request_id` middleware) and context-length refusals.
+static HTTP_4XX: AtomicU64 = AtomicU64::new(0);
+static HTTP_5XX: AtomicU64 = AtomicU64::new(0);
+static CONTEXT_LENGTH_EXCEEDED: AtomicU64 = AtomicU64::new(0);
+/// Git revision of the build-script run (build.rs: `git rev-parse`, else "unknown"); the image's
+/// `WW_BUILD_REVISION` wins (`ApiConfig::build_revision`).
+const GIT_REVISION: &str = env!("WHITE_WHALE_GIT_REVISION");
+
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
-    let mut sample = s.metrics.lock().unwrap().clone();
+    let (mut sample, live) = {
+        let m = s.metrics.lock().unwrap();
+        let mut sample = m.clone();
+        // The table and rings are rendered below; the sample does not need its own copy.
+        sample.live = live::Live::default();
+        // Views of the scheduler-side state, built under the lock (no engine call).
+        let now = Instant::now();
+        let views = m.live.requests_enabled.then(|| m.live.table.views(m.live.seconds(now)));
+        let step_time = m.live.step_time();
+        let queue = live::Queue {
+            depth: 0,
+            wait_ms_p50: m.live.queue_wait.percentile(50.),
+            wait_ms_max: m.live.queue_wait.max(),
+        };
+        (sample, (views, step_time, queue))
+    };
+    let (views, step_time, mut queue) = live;
+    sample.requests = views;
+    sample.step_time_ms = step_time;
+    queue.depth = (sample.waiting + (s.queue.max_capacity() - s.queue.capacity())) as u64;
+    sample.queue = queue;
+    if let Some(since) = sample.serving_since {
+        sample.uptime_s = since.elapsed().as_secs_f64();
+        sample.boot_time_s = PROCESS_START.get().map_or(0.0, |p| since.saturating_duration_since(*p).as_secs_f64());
+    }
+    let (label, revision) = (s.config.image_tag.clone(), s.config.build_revision.clone());
+    sample.build = live::Build {
+        engine: ENGINE_NAME,
+        version: env!("CARGO_PKG_VERSION"),
+        revision: revision.clone(),
+        image_label: label.clone(),
+    };
+    sample.image = live::Image { label, revision };
+    sample.expert_cache = crate::moe::expert_cache_stats();
+    sample.prefix_tier = crate::prefix::tier_stats::tier();
     sample.engine = ENGINE_NAME;
     (sample.multi_target_passes, sample.peak_target_batch) =
         crate::model::batch::target_batch_stats();
@@ -954,6 +1097,14 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.spec_probe = crate::model::spec_probe::stats();
     sample.spec_tree = crate::model::spec_tree::stats();
     (sample.gate_min_chain, sample.draft_skip) = crate::model::gate_levers::stats();
+    sample.errors = live::Errors {
+        http_4xx: HTTP_4XX.load(Ordering::Relaxed),
+        http_5xx: HTTP_5XX.load(Ordering::Relaxed),
+        oom_retries: sample.scratch_recovery.scratch_recoveries,
+        context_length_exceeded: CONTEXT_LENGTH_EXCEEDED.load(Ordering::Relaxed),
+        request_errors: sample.request_errors.total,
+    };
+    sample.gpu = tokio::task::spawn_blocking(live::gpus).await.unwrap_or_default();
     Json(sample)
 }
 
@@ -1105,8 +1256,10 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         max_seqs: limits.resident,
         max_live_seqs: limits.live,
         swap_quantum_steps: limits.quantum,
+        live: live::Live { requests_enabled: config.metrics_requests, ..live::Live::default() },
         ..Metrics::default()
     }));
+    let bound_metrics = metrics.clone();
     let (served, auth) = (
         config.describe(),
         if config.key.is_some() { "required" } else { "none (open server)" },
@@ -1142,6 +1295,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         let listener = tokio::net::TcpListener::bind(addr).await?;
+        bound_metrics.lock().unwrap().serving_since = Some(Instant::now());
         eprintln!(
             "serving {served} on {} (engine: {ENGINE_NAME}; api key: {auth})",
             listener.local_addr()?
@@ -1566,10 +1720,15 @@ struct Active<'t, S> {
     prefix_donor: bool,
     slice_steps: usize,
     suspend_retry: Option<(Instant, Duration)>,
+    /// `/metrics` bookkeeping (arrival, first token, steps, the row).
+    track: live::Track,
 }
 impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {
         let stream = self.reply.stream();
+        if self.track.first_token.is_none() && (!step.tokens.is_empty() || step.eos) {
+            self.track.first_token = Some(Instant::now());
+        }
         for token in step.tokens {
             self.count += 1;
             if self.parser.reasoning() {
@@ -1815,12 +1974,14 @@ mod tests {
             default_max: DEFAULT_MAX_TOKENS,
             dropped: vec![],
             namespaces: vec![],
+            client_tag: None,
         };
         (
             Job {
                 input,
                 wire: Wire::OpenAi,
                 reply: Reply::Json(send),
+                track: live::Track::default(),
             },
             recv,
         )

@@ -1,0 +1,643 @@
+//! Dashboard metrics (`/metrics` v2, docs/dashboard.md): the per-request table, the step-time and
+//! queue-wait rings, the step-time histogram and the read-time views of them.
+//!
+//! Hot-path cost (API.md, `/metrics`): everything here is updated under the scheduler's existing
+//! `Metrics` lock, inside `record()` calls the scheduler already makes. Per step: one `Instant::now()`
+//! for the step wall clock (two around `engine.step`), one ring write and one histogram increment,
+//! and per resident request a handful of integer copies, one slab lookup and one `exp()` for the
+//! rate EWMA. Nothing allocates per step: the rings are fixed arrays, the request slab and the
+//! finished list are allocated when a request arrives or at boot. Percentiles sort a copy of a ring
+//! when `/metrics` is read, on the HTTP thread.
+use serde::Serialize;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// Steps (and admissions) the rings cover.
+pub(super) const RING: usize = 256;
+/// Finished requests kept in `requests[]` (with `finished_at`).
+pub(super) const FINISHED: usize = 16;
+/// Time constant of `tok_s_recent` (seconds).
+pub(super) const RATE_TAU_S: f64 = 2.0;
+/// Step-time histogram bucket upper bounds (ms); one more open bucket (`+Inf`).
+pub(super) const HISTOGRAM_BOUNDS_MS: [f64; 7] = [5., 10., 20., 50., 100., 200., 500.];
+
+pub(super) fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+/// The last `RING` samples (ms), overwritten in order. No allocation after construction.
+#[derive(Clone)]
+pub(super) struct Ring {
+    values: [f32; RING],
+    len: usize,
+    next: usize,
+}
+impl Default for Ring {
+    fn default() -> Self {
+        Self { values: [0.; RING], len: 0, next: 0 }
+    }
+}
+impl Ring {
+    pub(super) fn push(&mut self, ms: f32) {
+        self.values[self.next] = ms;
+        self.next = (self.next + 1) % RING;
+        self.len = (self.len + 1).min(RING);
+    }
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+    /// The held samples, ascending (read time only).
+    fn sorted(&self) -> Vec<f32> {
+        let mut v = self.values[..self.len].to_vec();
+        v.sort_unstable_by(f32::total_cmp);
+        v
+    }
+    /// Nearest-rank percentile `p` in [0, 100]; `None` when empty.
+    pub(super) fn percentile(&self, p: f64) -> Option<f64> {
+        percentile_sorted(&self.sorted(), p)
+    }
+    pub(super) fn max(&self) -> Option<f64> {
+        self.values[..self.len].iter().copied().reduce(f32::max).map(f64::from)
+    }
+    pub(super) fn mean(&self) -> Option<f64> {
+        (self.len > 0).then(|| self.values[..self.len].iter().map(|&v| f64::from(v)).sum::<f64>() / self.len as f64)
+    }
+}
+
+/// Nearest-rank percentile of an ascending slice.
+pub(super) fn percentile_sorted(sorted: &[f32], p: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
+    Some(f64::from(sorted[rank.clamp(1, sorted.len()) - 1]))
+}
+
+/// Time-weighted exponential moving average of a token rate (tokens/s) with time constant
+/// `RATE_TAU_S`: each update folds the tokens committed since the previous one in with weight
+/// `1 - exp(-dt / tau)`; a read decays the value by the time since the last update, so an idle
+/// request reads ~0 after a few seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Ewma {
+    rate: f64,
+    /// Seconds (on the caller's clock) of the last update; `None` before the first.
+    at: Option<f64>,
+}
+impl Ewma {
+    pub(super) fn update(&mut self, now_s: f64, tokens: u64) {
+        let Some(at) = self.at else {
+            self.at = Some(now_s);
+            return;
+        };
+        let dt = now_s - at;
+        if dt <= 0.0 {
+            // Same instant: keep the tokens for the next update by not moving `at`; the
+            // contribution `alpha * tokens / dt` tends to `tokens / tau` as dt -> 0.
+            self.rate += tokens as f64 / RATE_TAU_S;
+            return;
+        }
+        let alpha = 1.0 - (-dt / RATE_TAU_S).exp();
+        self.rate += alpha * (tokens as f64 / dt - self.rate);
+        self.at = Some(now_s);
+    }
+    pub(super) fn read(&self, now_s: f64) -> f64 {
+        match self.at {
+            Some(at) if now_s > at => self.rate * (-(now_s - at) / RATE_TAU_S).exp(),
+            _ => self.rate,
+        }
+    }
+}
+
+/// Cumulative step-time histogram over `HISTOGRAM_BOUNDS_MS`.
+#[derive(Clone, Default)]
+pub(super) struct Histogram {
+    counts: [u64; HISTOGRAM_BOUNDS_MS.len() + 1],
+}
+impl Histogram {
+    pub(super) fn add(&mut self, ms: f64) {
+        let i = HISTOGRAM_BOUNDS_MS.iter().position(|&b| ms <= b).unwrap_or(HISTOGRAM_BOUNDS_MS.len());
+        self.counts[i] += 1;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Phase {
+    /// Arrived, not admitted (intake channel or the scheduler's waiting list).
+    Queued,
+    /// Resident, prompt not fully processed.
+    Prefill,
+    /// Resident, generating.
+    Decode,
+    /// Resident but its stream is backed up: the client has not read the buffered events.
+    Draining,
+    /// Suspended to the swap tier (rotation).
+    Swapped,
+    /// Finished (in the finished list).
+    Done,
+}
+
+/// One request's row. Strings are set once at arrival.
+#[derive(Clone, Debug)]
+pub(super) struct Row {
+    pub id: String,
+    pub wire: &'static str,
+    pub model_id: String,
+    pub client_tag: Option<String>,
+    pub started_at_ms: u64,
+    pub phase: Phase,
+    pub prompt_tokens: u64,
+    pub prompt_tokens_done: u64,
+    pub generated_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub ttft_ms: Option<f64>,
+    pub rate: Ewma,
+    pub steps: u64,
+    pub accepted_draft_tokens: u64,
+    pub proposed_draft_tokens: u64,
+    pub restored_prefix_tokens: u64,
+    pub finished_at_ms: Option<u64>,
+}
+impl Row {
+    pub(super) fn new(id: String, wire: &'static str, model_id: String, client_tag: Option<String>, prompt: usize) -> Self {
+        Self {
+            id,
+            wire,
+            model_id,
+            client_tag,
+            started_at_ms: unix_ms(),
+            phase: Phase::Queued,
+            prompt_tokens: prompt as u64,
+            prompt_tokens_done: 0,
+            generated_tokens: 0,
+            reasoning_tokens: 0,
+            ttft_ms: None,
+            rate: Ewma::default(),
+            steps: 0,
+            accepted_draft_tokens: 0,
+            proposed_draft_tokens: 0,
+            restored_prefix_tokens: 0,
+            finished_at_ms: None,
+        }
+    }
+    fn view(&self, now_s: f64) -> RequestView {
+        RequestView {
+            id: self.id.clone(),
+            wire: self.wire,
+            model_id: self.model_id.clone(),
+            phase: self.phase,
+            started_at: self.started_at_ms,
+            context_tokens: self.prompt_tokens + self.generated_tokens,
+            prompt_tokens: self.prompt_tokens,
+            prompt_tokens_done: self.prompt_tokens_done,
+            generated_tokens: self.generated_tokens,
+            reasoning_tokens: self.reasoning_tokens,
+            ttft_ms: self.ttft_ms,
+            tok_s_recent: if self.phase == Phase::Done { 0.0 } else { self.rate.read(now_s) },
+            steps: self.steps,
+            accepted_draft_tokens: self.accepted_draft_tokens,
+            proposed_draft_tokens: self.proposed_draft_tokens,
+            restored_prefix_tokens: self.restored_prefix_tokens,
+            client_tag: self.client_tag.clone(),
+            finished_at: self.finished_at_ms,
+        }
+    }
+}
+
+/// `requests[]` element (API.md, `/metrics`).
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct RequestView {
+    pub id: String,
+    pub wire: &'static str,
+    pub model_id: String,
+    pub phase: Phase,
+    /// Arrival, unix ms.
+    pub started_at: u64,
+    pub context_tokens: u64,
+    pub prompt_tokens: u64,
+    pub prompt_tokens_done: u64,
+    pub generated_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub ttft_ms: Option<f64>,
+    pub tok_s_recent: f64,
+    pub steps: u64,
+    pub accepted_draft_tokens: u64,
+    pub proposed_draft_tokens: u64,
+    pub restored_prefix_tokens: u64,
+    pub client_tag: Option<String>,
+    /// Unix ms; null while in flight.
+    pub finished_at: Option<u64>,
+}
+
+/// In-flight rows in a slab (index = handle) plus the last `FINISHED` finished rows.
+#[derive(Clone)]
+pub(super) struct Table {
+    live: Vec<Option<Row>>,
+    finished: VecDeque<Row>,
+}
+impl Default for Table {
+    fn default() -> Self {
+        Self { live: Vec::with_capacity(64), finished: VecDeque::with_capacity(FINISHED) }
+    }
+}
+impl Table {
+    /// Insert at arrival (may grow the slab: arrival time, not per step).
+    pub(super) fn insert(&mut self, row: Row) -> usize {
+        if let Some(i) = self.live.iter().position(Option::is_none) {
+            self.live[i] = Some(row);
+            i
+        } else {
+            self.live.push(Some(row));
+            self.live.len() - 1
+        }
+    }
+    pub(super) fn get_mut(&mut self, slot: usize) -> Option<&mut Row> {
+        self.live.get_mut(slot)?.as_mut()
+    }
+    /// Move a row to the finished list (the oldest finished row drops at `FINISHED`; no allocation).
+    pub(super) fn finish(&mut self, slot: usize, now_ms: u64) {
+        let Some(mut row) = self.live.get_mut(slot).and_then(Option::take) else { return };
+        row.phase = Phase::Done;
+        row.finished_at_ms = Some(now_ms);
+        if self.finished.len() == FINISHED {
+            self.finished.pop_front();
+        }
+        self.finished.push_back(row);
+    }
+    #[cfg(test)]
+    pub(super) fn in_flight(&self) -> usize {
+        self.live.iter().flatten().count()
+    }
+    /// In-flight rows (arrival order), then the finished ones (oldest first).
+    pub(super) fn views(&self, now_s: f64) -> Vec<RequestView> {
+        let mut live: Vec<&Row> = self.live.iter().flatten().collect();
+        live.sort_by_key(|r| r.started_at_ms);
+        live.into_iter().chain(self.finished.iter()).map(|r| r.view(now_s)).collect()
+    }
+}
+
+/// The scheduler-side state behind `/metrics` v2 (not serialized itself; `fn metrics` renders the views).
+#[derive(Clone)]
+pub(super) struct Live {
+    /// `WW_METRICS_REQUESTS` (default on): keep the per-request table.
+    pub requests_enabled: bool,
+    pub table: Table,
+    /// Wall clock of every scheduler step (`engine.step`, prefill chunks included).
+    pub steps: Ring,
+    /// `WW_STEP_TIMING=1`: the target forward of each decode step.
+    pub forward: Ring,
+    pub histogram: Histogram,
+    /// Arrival to admission of the last `RING` admitted requests.
+    pub queue_wait: Ring,
+    /// Clock origin of the rate EWMAs.
+    pub epoch: Instant,
+}
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            requests_enabled: true,
+            table: Table::default(),
+            steps: Ring::default(),
+            forward: Ring::default(),
+            histogram: Histogram::default(),
+            queue_wait: Ring::default(),
+            epoch: Instant::now(),
+        }
+    }
+}
+impl Live {
+    pub(super) fn seconds(&self, at: Instant) -> f64 {
+        at.saturating_duration_since(self.epoch).as_secs_f64()
+    }
+    pub(super) fn step_time(&self) -> StepTime {
+        let sorted = self.steps.sorted();
+        let fwd = self.forward.sorted();
+        StepTime {
+            window_steps: RING as u64,
+            steps_in_window: self.steps.len() as u64,
+            p50: percentile_sorted(&sorted, 50.),
+            p95: percentile_sorted(&sorted, 95.),
+            max: self.steps.max(),
+            mean: self.steps.mean(),
+            forward_ms_p50: percentile_sorted(&fwd, 50.),
+            forward_ms_p95: percentile_sorted(&fwd, 95.),
+            histogram: HistogramView { bounds_ms: HISTOGRAM_BOUNDS_MS.to_vec(), counts: self.histogram.counts.to_vec() },
+        }
+    }
+}
+
+/// `step_time_ms` (docs/dashboard.md proposal names).
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct StepTime {
+    /// Ring size (the percentiles cover up to this many of the latest steps).
+    pub window_steps: u64,
+    /// Steps currently in the ring (< `window_steps` shortly after boot).
+    pub steps_in_window: u64,
+    pub p50: Option<f64>,
+    pub p95: Option<f64>,
+    pub max: Option<f64>,
+    pub mean: Option<f64>,
+    /// Target forward of decode steps; null unless `WW_STEP_TIMING=1`.
+    pub forward_ms_p50: Option<f64>,
+    pub forward_ms_p95: Option<f64>,
+    pub histogram: HistogramView,
+}
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct HistogramView {
+    pub bounds_ms: Vec<f64>,
+    /// Cumulative since boot; one more entry than `bounds_ms` (the last is `+Inf`).
+    pub counts: Vec<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct Queue {
+    /// Requests not yet admitted: the scheduler's waiting list plus the intake channel.
+    pub depth: u64,
+    pub wait_ms_p50: Option<f64>,
+    pub wait_ms_max: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct Errors {
+    pub http_4xx: u64,
+    pub http_5xx: u64,
+    /// `scratch_recoveries` (evict-and-retry of scratch growth).
+    pub oom_retries: u64,
+    pub context_length_exceeded: u64,
+    /// `request_errors.total`.
+    pub request_errors: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct Build {
+    pub engine: &'static str,
+    /// `CARGO_PKG_VERSION`.
+    pub version: &'static str,
+    /// Git revision: `WW_BUILD_REVISION` (set by the images), else the build's `git rev-parse`, else "unknown".
+    pub revision: String,
+    /// `WW_IMAGE_TAG` at boot (null when unset).
+    pub image_label: Option<String>,
+}
+/// `image` (docs/dashboard.md proposal; `ww-top`'s header): the same values as `build`.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct Image {
+    pub label: Option<String>,
+    pub revision: String,
+}
+
+/// `gpu[]`: engine-visible devices from `cudaMemGetInfo` (no NVML).
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct Gpu {
+    pub index: u32,
+    pub mem_used: u64,
+    pub mem_total: u64,
+}
+
+/// Device memory per engine-visible device, sampled on a short-lived thread (the CUDA device
+/// binding stays off the HTTP and inference threads). Decode-graph and MoE captures use
+/// `cudaStreamCaptureModeThreadLocal`, so this thread's calls cannot invalidate them. Cached for
+/// one second; empty when no device is visible (CPU tests).
+pub(super) fn gpus() -> Vec<Gpu> {
+    static CACHE: Mutex<Option<(Instant, Vec<Gpu>)>> = Mutex::new(None);
+    if let Some((at, v)) = &*CACHE.lock().unwrap() {
+        if at.elapsed().as_secs_f64() < 1.0 {
+            return v.clone();
+        }
+    }
+    let v = std::thread::Builder::new()
+        .name("metrics-gpu".into())
+        .spawn(|| {
+            unsafe extern "C" {
+                fn cudaGetDeviceCount(count: *mut i32) -> i32;
+                fn cudaSetDevice(device: i32) -> i32;
+                fn cudaMemGetInfo(free: *mut usize, total: *mut usize) -> i32;
+            }
+            let mut n = 0;
+            if unsafe { cudaGetDeviceCount(&mut n) } != 0 {
+                return Vec::new();
+            }
+            (0..n)
+                .filter_map(|d| {
+                    let (mut free, mut total) = (0usize, 0usize);
+                    let ok = unsafe { cudaSetDevice(d) == 0 && cudaMemGetInfo(&mut free, &mut total) == 0 };
+                    ok.then(|| Gpu { index: d as u32, mem_used: (total - free) as u64, mem_total: total as u64 })
+                })
+                .collect()
+        })
+        .ok()
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+    v
+}
+
+/// The handle a request carries from arrival to its end: its row in the owning `Metrics` table.
+/// Dropping it (a job discarded before admission, a cancelled stream) moves the row to the
+/// finished list; the scheduler's normal end does the same under its own lock (`finish_in`).
+pub(super) struct RowGuard {
+    owner: Arc<Mutex<super::Metrics>>,
+    slot: usize,
+    open: bool,
+}
+impl RowGuard {
+    pub(super) fn new(owner: Arc<Mutex<super::Metrics>>, slot: usize) -> Self {
+        Self { owner, slot, open: true }
+    }
+    /// The row's table is `metrics` (the scheduler's lock), i.e. updates may go through it.
+    pub(super) fn owned_by(&self, metrics: &Mutex<super::Metrics>) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.owner), metrics)
+    }
+    pub(super) fn slot(&self) -> usize {
+        self.slot
+    }
+    /// Finish the row with the owner's lock already held (`m` is the owner's `Metrics`).
+    pub(super) fn finish_in(&mut self, m: &mut super::Metrics, now_ms: u64) {
+        if self.open {
+            m.live.table.finish(self.slot, now_ms);
+            self.open = false;
+        }
+    }
+}
+impl Drop for RowGuard {
+    fn drop(&mut self) {
+        if self.open {
+            if let Ok(mut m) = self.owner.lock() {
+                m.live.table.finish(self.slot, unix_ms());
+            }
+        }
+    }
+}
+
+/// Per-request bookkeeping the scheduler owns (no lock): arrival, first token, steps, and the
+/// values last folded into the global totals (deltas are added under the `record()` lock).
+pub(super) struct Track {
+    pub arrival: Instant,
+    pub row: Option<RowGuard>,
+    pub first_token: Option<Instant>,
+    pub ttft_reported: bool,
+    pub steps: u64,
+    pub reported: Reported,
+}
+impl Default for Track {
+    fn default() -> Self {
+        Self { arrival: Instant::now(), row: None, first_token: None, ttft_reported: false, steps: 0, reported: Reported::default() }
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Reported {
+    pub generated: u64,
+    pub reasoning: u64,
+    pub prompt_done: u64,
+    pub proposed: u64,
+    pub accepted: u64,
+}
+
+/// A request's current values (from `Active` and the engine session).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Current {
+    pub phase: Option<Phase>,
+    pub generated: u64,
+    pub reasoning: u64,
+    pub prompt_done: u64,
+    pub proposed: u64,
+    pub accepted: u64,
+    pub restored: u64,
+}
+
+/// `requests[]` client tag: Anthropic `metadata.user_id`, else OpenAI `user`; at most 64 chars.
+pub(super) fn client_tag(req: &serde_json::Value) -> Option<String> {
+    let tag = req["metadata"]["user_id"].as_str().or_else(|| req["user"].as_str())?;
+    (!tag.is_empty()).then(|| tag.chars().take(64).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ring_percentiles_nearest_rank_and_wrap() {
+        let mut r = Ring::default();
+        assert_eq!((r.percentile(50.), r.max(), r.mean()), (None, None, None));
+        for v in 1..=100 {
+            r.push(v as f32);
+        }
+        assert_eq!(r.percentile(50.), Some(50.));
+        assert_eq!(r.percentile(95.), Some(95.));
+        assert_eq!(r.percentile(100.), Some(100.));
+        assert_eq!(r.percentile(0.), Some(1.));
+        assert_eq!(r.max(), Some(100.));
+        assert_eq!(r.mean(), Some(50.5));
+        // Overwrite: only the last RING samples count.
+        for _ in 0..RING {
+            r.push(7.);
+        }
+        assert_eq!(r.len(), RING);
+        assert_eq!((r.percentile(50.), r.percentile(95.), r.max()), (Some(7.), Some(7.), Some(7.)));
+        r.push(1000.);
+        assert_eq!(r.max(), Some(1000.));
+        assert_eq!(r.percentile(95.), Some(7.), "one outlier in 256 is above p95");
+        assert_eq!(percentile_sorted(&[3.], 95.), Some(3.));
+    }
+
+    #[test]
+    fn ewma_tracks_a_steady_rate_and_decays_when_idle() {
+        let mut e = Ewma::default();
+        e.update(0.0, 0);
+        // 50 tokens/s in 20 ms steps for 20 s (10 tau): converges to 50.
+        let mut t = 0.0;
+        for _ in 0..1000 {
+            t += 0.02;
+            e.update(t, 1);
+        }
+        assert!((e.read(t) - 50.0).abs() < 0.1, "{}", e.read(t));
+        // Bursty commits (5 tokens every 100 ms) read the same rate.
+        for _ in 0..200 {
+            t += 0.1;
+            e.update(t, 5);
+        }
+        assert!((e.read(t) - 50.0).abs() < 0.5);
+        // Idle: one tau later the read decays to ~1/e; ten taus later ~0.
+        assert!((e.read(t + RATE_TAU_S) - 50.0 / std::f64::consts::E).abs() < 0.5);
+        assert!(e.read(t + 10.0 * RATE_TAU_S) < 0.01);
+        // A step from 0 to 100 tok/s reads half after ln 2 * tau.
+        let mut s2 = Ewma::default();
+        s2.update(0.0, 0);
+        let mut t2 = 0.0;
+        while t2 < RATE_TAU_S * std::f64::consts::LN_2 - 1e-9 {
+            t2 += 0.01;
+            s2.update(t2, 1); // 100 tok/s
+        }
+        assert!((s2.read(t2) - 50.0).abs() < 2.0, "{}", s2.read(t2));
+        // Two updates at the same instant do not divide by zero.
+        let mut z = Ewma::default();
+        z.update(1.0, 0);
+        z.update(1.0, 4);
+        assert!((z.read(1.0) - 2.0).abs() < 1e-9 && z.read(1.0).is_finite());
+    }
+
+    #[test]
+    fn histogram_buckets_by_upper_bound() {
+        let mut h = Histogram::default();
+        for ms in [0.5, 5.0, 5.1, 20.0, 499.0, 500.0, 501.0, 1e6] {
+            h.add(ms);
+        }
+        assert_eq!(h.counts, [2, 1, 1, 0, 0, 0, 2, 2]);
+    }
+
+    #[test]
+    fn table_lifecycle_and_finished_bound() {
+        let mut t = Table::default();
+        let a = t.insert(Row::new("req_a".into(), "anthropic", "m".into(), Some("agent".into()), 100));
+        let b = t.insert(Row::new("req_b".into(), "openai", "m".into(), None, 10));
+        assert_eq!((a, b, t.in_flight()), (0, 1, 2));
+        let v = t.views(0.0);
+        assert_eq!(v[0].phase, Phase::Queued);
+        assert_eq!(v[0].ttft_ms, None);
+        // queued -> prefill -> decode -> done
+        let r = t.get_mut(a).unwrap();
+        r.phase = Phase::Prefill;
+        r.prompt_tokens_done = 40;
+        assert_eq!(t.views(0.0)[0].context_tokens, 100);
+        let r = t.get_mut(a).unwrap();
+        r.phase = Phase::Decode;
+        r.prompt_tokens_done = 100;
+        r.generated_tokens = 5;
+        r.ttft_ms = Some(12.5);
+        let v = &t.views(0.0)[0];
+        assert_eq!((v.phase, v.context_tokens, v.ttft_ms), (Phase::Decode, 105, Some(12.5)));
+        t.finish(a, 1234);
+        assert!(t.get_mut(a).is_none());
+        let v = t.views(0.0);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[1].id.as_str(), v[1].phase, v[1].finished_at), ("req_a", Phase::Done, Some(1234)));
+        assert_eq!(v[0].finished_at, None);
+        // A freed slab slot is reused; finishing twice is a no-op.
+        t.finish(a, 99);
+        assert_eq!(t.insert(Row::new("req_c".into(), "responses", "m".into(), None, 1)), a);
+        // The finished list keeps the last FINISHED rows.
+        for i in 0..40 {
+            let s = t.insert(Row::new(format!("req_{i}"), "openai", "m".into(), None, 1));
+            t.finish(s, i);
+        }
+        let v = t.views(0.0);
+        let done: Vec<_> = v.iter().filter(|r| r.phase == Phase::Done).collect();
+        assert_eq!(done.len(), FINISHED);
+        assert_eq!(done.last().unwrap().id, "req_39");
+        assert_eq!(done[0].id, format!("req_{}", 40 - FINISHED));
+        assert_eq!(t.finished.capacity(), FINISHED, "no growth beyond the preallocated list");
+        assert_eq!(t.in_flight(), 2);
+    }
+
+    #[test]
+    fn client_tag_from_metadata_or_user() {
+        assert_eq!(client_tag(&json!({"metadata":{"user_id":"agent-a"}})), Some("agent-a".into()));
+        assert_eq!(client_tag(&json!({"user":"u1"})), Some("u1".into()));
+        assert_eq!(client_tag(&json!({"user":""})), None);
+        assert_eq!(client_tag(&json!({})), None);
+        assert_eq!(client_tag(&json!({"user":"x".repeat(100)})).unwrap().len(), 64);
+    }
+}

@@ -118,6 +118,12 @@ pub const TTFT_SUM: [&str; 2] = ["ttft_ms_sum", "ttft.ms_sum"];
 pub const TTFT_COUNT: [&str; 2] = ["ttft_count", "ttft.count"];
 pub const UPTIME: [&str; 2] = ["uptime_s", "uptime_seconds"];
 
+/// A unix timestamp in seconds: the engine sends `started_at` / `finished_at` in unix ms (values
+/// above 1e11, i.e. after 1973 in ms), the original proposal in seconds; both are accepted.
+pub fn unix_s(v: f64) -> f64 {
+    if v > 1e11 { v / 1000.0 } else { v }
+}
+
 /// `requests[]` rows of the proposed schema (docs/dashboard.md); every field optional.
 pub fn requests(v: &Value) -> Option<&Vec<Value>> {
     v.get("requests")?.as_array()
@@ -435,6 +441,78 @@ mod tests {
         assert_eq!(counts.len(), bounds.len() + 1);
         let (_, zero) = histogram_delta(Some(&fx), &fx).unwrap();
         assert!(zero.iter().all(|c| *c == 0.0));
+    }
+
+    /// `tests/fixtures/metrics-engine.json` is written by the engine's own serializer
+    /// (src/api/context_tests.rs `write_ww_top_engine_fixture`; the engine test fails when the
+    /// file no longer matches its shape).
+    #[test]
+    fn engine_serializer_sample_parses() {
+        let fx: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/metrics-engine.json")).unwrap();
+        let mut prev = fx.clone();
+        for (k, d) in [
+            ("generated_tokens", 120.0),
+            ("prompt_tokens", 4096.0),
+            ("ttft_count", 2.0),
+        ] {
+            prev[k] = json!(fx[k].as_f64().unwrap() - d);
+        }
+        prev["ttft_ms_sum"] = json!(fx["ttft_ms_sum"].as_f64().unwrap() - 50.0);
+        let d = Derived::compute(&prev, &fx, 2.0);
+        assert_eq!(d.decode_tok_s, Some(60.0), "rate of generated_tokens");
+        assert_eq!(d.prompt_tok_s, Some(2048.0), "rate of prompt_tokens");
+        assert_eq!(
+            d.ttft_ms,
+            Some(25.0),
+            "interval mean from ttft_ms_sum / ttft_count"
+        );
+        assert_eq!(d.step_ms, num(&fx, "step_time_ms.p50"));
+        assert!(d.step_ms.is_some() && d.step_p95_ms.is_some() && d.step_max_ms.is_some());
+        assert_eq!(d.expert_hit_ratio, None, "no lookups in the CPU sample");
+        assert!(d.queue_wait_ms.is_some());
+        let rows = requests(&fx).unwrap();
+        assert_eq!(rows.len(), 2);
+        let phases: Vec<&str> = rows.iter().filter_map(|r| r["phase"].as_str()).collect();
+        assert_eq!(phases, ["decode", "done"]);
+        assert!(
+            rows.iter()
+                .all(|r| r["id"].is_string() && r["tok_s_recent"].is_number())
+        );
+        assert_eq!(
+            sum_requests(&fx, "tok_s_recent", Some("decode")),
+            Some(61.25)
+        );
+        assert!(
+            unix_s(rows[0]["started_at"].as_f64().unwrap()) < 2e9,
+            "unix ms -> s"
+        );
+        let (bounds, counts) = histogram_delta(None, &fx).unwrap();
+        assert_eq!(counts.len(), bounds.len() + 1);
+        assert!(counts.iter().sum::<f64>() > 0.0);
+        let flat = flatten(&fx);
+        assert!(flat.iter().all(|(k, _)| !k.starts_with("requests[")));
+        for k in [
+            "generated_tokens",
+            "expert_cache.hits",
+            "prefix_tier.ram_bytes",
+            "queue.depth",
+            "errors.http_4xx",
+            "uptime_s",
+        ] {
+            assert!(flat.iter().any(|(p, _)| p == k), "{k}");
+        }
+        // Across an engine upgrade (previous sample without the totals) the rate falls back to
+        // the rows' engine-computed rates.
+        let live: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/metrics-sample.json")).unwrap();
+        assert_eq!(Derived::compute(&live, &fx, 1.0).decode_tok_s, Some(61.25));
+    }
+
+    #[test]
+    fn unix_seconds_from_ms_or_s() {
+        assert_eq!(unix_s(1_765_295_012_000.0), 1_765_295_012.0);
+        assert_eq!(unix_s(1_765_295_012.25), 1_765_295_012.25);
     }
 
     #[test]

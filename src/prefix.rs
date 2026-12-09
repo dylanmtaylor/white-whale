@@ -149,6 +149,46 @@ pub(crate) mod tier_stats {
         pub prefix_pinned_bytes: u64,
     }
 
+    // `/metrics` `prefix_tier` (docs/dashboard.md): occupancy gauges published by the tier on
+    // every change, and store / restore totals.
+    pub(super) static RAM_BYTES: AtomicU64 = AtomicU64::new(0);
+    pub(super) static RAM_CAPACITY: AtomicU64 = AtomicU64::new(0);
+    pub(super) static DISK_BYTES: AtomicU64 = AtomicU64::new(0);
+    pub(super) static DISK_CAPACITY: AtomicU64 = AtomicU64::new(0);
+    /// Disk snapshot files by class: [legacy `<hex>.kv`, grid `g1-*.kv`].
+    pub(super) static SNAPSHOTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    pub(super) static RESTORE_TOKENS: AtomicU64 = AtomicU64::new(0);
+    pub(super) static STORES: AtomicU64 = AtomicU64::new(0);
+
+    /// `/metrics` `prefix_tier`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+    pub(crate) struct Tier {
+        pub ram_bytes: u64,
+        pub ram_capacity: u64,
+        pub disk_bytes: u64,
+        pub disk_capacity: u64,
+        pub snapshots_legacy: u64,
+        pub snapshots_grid: u64,
+        /// Target snapshots restored at admission (RAM + disk) and the prompt tokens they covered.
+        pub restores: u64,
+        pub restore_tokens: u64,
+        /// Target snapshots saved into the tier.
+        pub stores: u64,
+    }
+    pub(crate) fn tier() -> Tier {
+        Tier {
+            ram_bytes: RAM_BYTES.load(Relaxed),
+            ram_capacity: RAM_CAPACITY.load(Relaxed),
+            disk_bytes: DISK_BYTES.load(Relaxed),
+            disk_capacity: DISK_CAPACITY.load(Relaxed),
+            snapshots_legacy: SNAPSHOTS[0].load(Relaxed),
+            snapshots_grid: SNAPSHOTS[1].load(Relaxed),
+            restores: RESTORED_RAM.load(Relaxed) + RESTORED_DISK.load(Relaxed),
+            restore_tokens: RESTORE_TOKENS.load(Relaxed),
+            stores: STORES.load(Relaxed),
+        }
+    }
+
     pub(crate) fn stats() -> Stats {
         Stats {
             prefix_restored_from_ram: RESTORED_RAM.load(Relaxed),
@@ -460,6 +500,10 @@ impl PrefixCache {
                 out.dir = None;
             }
         }
+        tier_stats::RAM_CAPACITY.store(out.ram_limit as u64, std::sync::atomic::Ordering::Relaxed);
+        let disk = if out.dir.is_some() { out.disk_limit as u64 } else { 0 };
+        tier_stats::DISK_CAPACITY.store(disk, std::sync::atomic::Ordering::Relaxed);
+        out.publish_ram();
         Ok(out)
     }
     /// `WW_PREFIX_GRID=1` in effect for this boot (`grid::inert_reason`).
@@ -684,6 +728,7 @@ impl PrefixCache {
             // already has it).
             while self.ram_bytes + data.len() > self.ram_limit {
                 let Some(i) = self.ram.iter().position(|(k, _)| !self.pinned(k)) else {
+                    self.publish_ram();
                     return;
                 };
                 let (_, old) = self.ram.remove(i).unwrap();
@@ -692,6 +737,7 @@ impl PrefixCache {
         }
         self.ram_bytes += data.len();
         self.ram.push_back((key, data));
+        self.publish_ram();
     }
 
     fn pinned(&self, key: &Key) -> bool {
@@ -796,6 +842,9 @@ impl PrefixCache {
     pub(crate) fn pending_pins(&self) -> (usize, usize) {
         (self.pins.len(), self.pinned_bytes)
     }
+    fn publish_ram(&self) {
+        tier_stats::RAM_BYTES.store(self.ram_bytes as u64, std::sync::atomic::Ordering::Relaxed);
+    }
     fn trim_disk(&self, incoming: u64) -> Result<()> {
         let Some(dir) = &self.dir else { return Ok(()) };
         Self::trim_disk_in(dir, self.disk_limit, incoming)
@@ -830,19 +879,40 @@ impl PrefixCache {
             .iter()
             .fold(incoming, |n, (_, sz, _)| n.saturating_add(*sz));
         entries.sort_unstable_by_key(|(time, _, _)| *time);
-        for (_, sz, file) in entries {
+        let mut kept = entries.len();
+        for (_, sz, file) in &entries {
             if total <= disk_limit as u64 {
                 break;
             }
             match fs::remove_file(file) {
-                Ok(()) => total = total.saturating_sub(sz),
+                Ok(()) => total = total.saturating_sub(*sz),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    total = total.saturating_sub(sz)
+                    total = total.saturating_sub(*sz)
                 }
                 Err(e) => return Err(e.into()),
             }
+            kept -= 1;
+        }
+        // `/metrics` `prefix_tier`: what stays (the incoming file is counted by `note_disk_write`).
+        let mut classes = [0u64; 2];
+        for (_, _, file) in &entries[entries.len() - kept..] {
+            classes[Self::snapshot_class(file)] += 1;
+        }
+        tier_stats::DISK_BYTES.store(total - incoming.min(total), std::sync::atomic::Ordering::Relaxed);
+        for (gauge, n) in tier_stats::SNAPSHOTS.iter().zip(classes) {
+            gauge.store(n, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(())
+    }
+    /// 0 = legacy (`<hex>.kv`), 1 = grid (`g1-*.kv`).
+    fn snapshot_class(file: &Path) -> usize {
+        usize::from(file.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(grid::FILE_PREFIX)))
+    }
+    /// A snapshot file of `bytes` landed (after `trim_disk_in` published the rest).
+    fn note_disk_write(file: &Path, bytes: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        tier_stats::DISK_BYTES.fetch_add(bytes, Relaxed);
+        tier_stats::SNAPSHOTS[Self::snapshot_class(file)].fetch_add(1, Relaxed);
     }
     fn read_blob(&self, path: &Path, key: &Key, max_payload: usize) -> Result<Vec<u8>> {
         let mut f = File::open(path)?;
@@ -928,10 +998,12 @@ impl PrefixCache {
                 if state.is_err() {
                     // The undecodable entry leaves RAM: keep `ram_bytes` exact.
                     self.ram_bytes -= entry.1.len();
+                    self.publish_ram();
                 }
                 let state = state?;
                 self.ram.push_back(entry);
                 tier_stats::RESTORED_RAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
                 eprintln!("prefix tier=ram tokens={pos}");
                 return Ok(Some((pos, state, timing)));
             }
@@ -950,6 +1022,7 @@ impl PrefixCache {
                     Ok((state, data)) => {
                         self.remember(key, data);
                         tier_stats::RESTORED_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        tier_stats::RESTORE_TOKENS.fetch_add(pos as u64, std::sync::atomic::Ordering::Relaxed);
                         eprintln!("prefix tier=disk tokens={pos}");
                         return Ok(Some((pos, state, timing)));
                     }
@@ -1079,6 +1152,7 @@ impl PrefixCache {
         self.ram.iter().map(|(k, v)| (*k, v.to_vec())).collect()
     }
     fn save(&mut self, key: Key, data: Vec<u8>, ram_only: bool) {
+        tier_stats::STORES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if ram_only {
             self.remember(key, Bytes::from(data));
             return;
@@ -1107,6 +1181,7 @@ impl PrefixCache {
                         f.write_all(&Sha256::digest(&bytes))?;
                         f.write_all(&bytes)?;
                         f.persist(&path)?;
+                        Self::note_disk_write(&path, (bytes.len() + HEADER) as u64);
                         Ok(())
                     };
                     if let Err(e) = persist() {

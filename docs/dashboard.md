@@ -68,23 +68,23 @@ All rates come from two consecutive samples: `max(cur - prev, 0) / dt`. A counte
 restart) counts as 0 for that interval, never negative. Ratios use interval deltas and are blank when the
 denominator did not move.
 
-| Series | Formula | Available today |
+| Series | Formula | Available (engine at 1ba724ce / with the dashboard schema, `feature/metrics-v2`) |
 |---|---|---|
 | in flight, waiting | `active`, `waiting` (gauges) | yes |
 | req/s | rate of `requests_started` | yes |
 | steps/s | rate of `batch_steps` | yes |
 | context tok/s (est.) | rate of `processed_tokens`, the live sessions' context (prompt + generated). Tokens of a request that started and finished between two samples are missed. | yes (estimate) |
 | prefix reuse tok/s | rate of `prefix_reused_tokens` | yes |
-| decode tok/s | rate of `generated_tokens`, else sum of `requests[].tok_s_recent` over decode rows | no |
-| prompt tok/s | rate of `prompt_tokens` | no |
+| decode tok/s | rate of `generated_tokens`, else sum of `requests[].tok_s_recent` over decode rows | no / yes |
+| prompt tok/s | rate of `prompt_tokens` | no / yes |
 | step ms | `step_time_ms.p50`, else `Δ(step_timing.draft_ms_sum + forward_ms_sum + finish_ms_sum) / Δstep_timing.steps` | only with `WW_STEP_TIMING=1` (and only multi-session steps) |
-| TTFT | `Δttft_ms_sum / Δttft_count`, else mean `requests[].ttft_ms` | no |
-| draft acceptance | `Δdraft_accepted / Δdraft_proposed`, else summed over `requests[]` | no |
+| TTFT | `Δttft_ms_sum / Δttft_count`, else mean `requests[].ttft_ms` | no / yes |
+| draft acceptance | `Δdraft_accepted / Δdraft_proposed`, else summed over `requests[]` | no / yes |
 | errors/s | rate of `request_errors.total` | yes (JSON and CSV only) |
 | arena hit ratio | `Δarena_v2_hits / Δ(hits + fallbacks)` | yes (JSON and CSV only) |
 | meminfo hit ratio | `Δqueries_skipped / Δ(skipped + real)` | yes (JSON and CSV only) |
 | expert fills/s | rate of `decode_arena.decode_expert_fills` | yes (JSON and CSV only) |
-| expert hit ratio | `Δexpert_cache.hits / Δ(hits + misses)` | no |
+| expert hit ratio | `Δexpert_cache.hits / Δ(hits + misses)` | no / yes |
 
 ## What the live `/metrics` exposes (2026-12-09, r82 production)
 
@@ -95,8 +95,32 @@ denominator did not move.
 - Not exposed: generated or prompt token counters, TTFT, draft acceptance, per-request state, step-time
   distribution (only cumulative sums under `WW_STEP_TIMING`), expert-cache hits, prefix-tier (not swap-tier)
   occupancy, queue wait, uptime and image revision. The proposal below covers them.
+- `feature/metrics-v2` publishes all of them (see the next section for the few differences from the proposal).
 
-## Proposed `/metrics` extension (spec for the API branch)
+## `/metrics` dashboard schema (the contract; implemented in `feature/metrics-v2`)
+
+Status: implemented additively (no existing field renamed or removed) on `feature/metrics-v2`. API.md
+[`/metrics`](../API.md#metrics) is the reference for the served fields; the tables below stay the contract `ww-top`
+parses. Differences from the original proposal, all handled by `ww-top`:
+
+- `requests[].started_at` is unix **ms** (`finished_at` too); `ww-top` accepts seconds or ms (`metrics::unix_s`).
+- `requests[].phase` adds `swapped`, `draining` (resident, its stream backed up) and `done`; the last 16 finished
+  requests stay in `requests[]` with `finished_at`. Extra row fields: `prompt_tokens`, `reasoning_tokens`,
+  `finished_at`. `context_tokens` = prompt + generated.
+- `step_time_ms.window_steps` is 256 (plus `steps_in_window`); `forward_ms_p50`/`p95` need `WW_STEP_TIMING=1`;
+  `draft_ms_p50` and `finish_ms_p50` are not published.
+- Extra totals: `reasoning_tokens`, `requests_completed`; extra blocks/fields: `build {engine, version, revision,
+  image_label}` beside `image {label, revision}`, `prefix_tier.snapshots_legacy`/`snapshots_grid`,
+  `errors.request_errors`. TTFT is measured from arrival (not admission).
+- `gpu[]` has no `uuid` (no NVML; `cudaMemGetInfo` only) and is absent when no device is visible.
+- `WW_METRICS_REQUESTS=0` drops `requests[]`; `WW_IMAGE_TAG` sets the image label; `WW_BUILD_REVISION` (set by the
+  images) the revision.
+
+`tests/fixtures/metrics-engine.json` is a sample from the engine's serializer (written by
+`api::context_tests::write_ww_top_engine_fixture`; the engine's shape test fails when it goes stale) and is parsed
+and rendered by `ww-top`'s tests.
+
+### Original proposal
 
 Every field is optional for `ww-top`: the requests table, the histogram and the extra capacity rows appear as soon
 as the engine publishes them. `tests/fixtures/metrics-proposed.json` is the live sample plus every proposed field
@@ -263,7 +287,7 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 
 | Test | What it checks |
 |---|---|
-| `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas) and the live fixture |
+| `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas), the engine-serializer fixture (`metrics-engine.json`: rates from the new totals, rows, histogram, unix ms) and the live fixture |
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name |
 | `config::tests` | Base, key and GPU resolution order, legacy the legacy prefix fallbacks, env-file order |
-| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) and `metrics-proposed.json`; 401 and connection-refused handling; the key never appears in the output |
+| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) , `metrics-proposed.json` and `metrics-engine.json` (the engine's serializer: request rows, histogram, image label); 401 and connection-refused handling; the key never appears in the output |
