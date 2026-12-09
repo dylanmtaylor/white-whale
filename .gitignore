@@ -12,3 +12,15 @@ benchmarks/results/**/gpu-sampler.pid
 # nsys captures embed the target environment (API key): never commit them
 benchmarks/results/**/*.nsys-rep
 benchmarks/results/**/*.sqlite
+
+# Run-control markers and nohup logs written by GPU harness sessions (the running agent polls them; never commit new ones).
+# Markers committed before 2026-12-09 stay tracked; these rules only keep new ones out.
+benchmarks/results/**/DONE
+benchmarks/results/**/DONE-*
+benchmarks/results/**/FAULT-*
+benchmarks/results/**/SESSION-DONE
+benchmarks/results/**/RUN-DONE
+benchmarks/results/**/RUN*-DONE
+benchmarks/results/**/*.nohup
+# Process core dumps (host memory image: may hold the API key and prompts)
+benchmarks/results/**/core.*
