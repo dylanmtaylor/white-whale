@@ -81,7 +81,7 @@ def request(args, prompt, limit, key, *, bypass_proxy_cache=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=ww_env.base_url() + "/v1")
-    parser.add_argument("--model", default="DeepSeek V4.1 Flash")
+    parser.add_argument("--model", default=ww_env.model_id())
     parser.add_argument("--rounds", type=int, default=3, help="first round warms up, later rounds are measured")
     parser.add_argument("--tokens", type=int, default=1024)
     parser.add_argument("--bypass-proxy-cache", action="store_true",

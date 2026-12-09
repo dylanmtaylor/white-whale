@@ -120,6 +120,45 @@ def api_key(environ=None):
     return None
 
 
+DEFAULT_MODEL_ID = "DeepSeek V4.1 Flash"
+
+
+def model_id(environ=None):
+    """The served model id clients send: WW_MODEL_ID, else "DeepSeek V4.1 Flash" (src/api.rs DEFAULT_MODEL_ID)."""
+    return get("WW_MODEL_ID", environ=environ) or DEFAULT_MODEL_ID
+
+
+def server_requires_key(base, timeout=5):
+    """True when the engine at `base` answers 401 to an unauthenticated GET /v1/models. A server that is
+    down counts as open: one started from the same env files has no key either."""
+    from urllib.error import HTTPError, URLError
+    from urllib.request import urlopen
+    try:
+        urlopen(base.rstrip("/") + "/v1/models", timeout=timeout).close()
+    except HTTPError as e:
+        return e.code == 401
+    except (URLError, OSError):
+        return False
+    return False
+
+
+def client_key(base=None, environ=None):
+    """api_key(), or "" when none is configured and the server needs none (open server: send no header).
+    Raises SystemExit when the server requires a key and none is configured."""
+    key = api_key(environ)
+    if key:
+        return key
+    if server_requires_key(base or base_url(environ)):
+        raise SystemExit("no API key: the server requires one; put WW_API_KEY=<token> in deploy/.env (or "
+                         "LITELLM_MASTER_KEY in ~/llm/models/.env), or set WW_ENV_FILE / API_KEY")
+    return ""
+
+
+def auth_headers(key):
+    """Authorization header for `key`; none for an empty key (open server)."""
+    return {"Authorization": "Bearer " + key} if key else {}
+
+
 def base_url(environ=None):
     """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001>."""
     return get("WW_BASE", environ=environ) or f"http://127.0.0.1:{get('WW_PORT', '8001', environ=environ)}"

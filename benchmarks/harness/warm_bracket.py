@@ -856,17 +856,13 @@ class Session:
         return 0
 
 
-def key_from_env():
-    """The bearer token, resolved as lib.sh load_key (tools/ww_env.py api_key)."""
-    k = ww_env.api_key()
-    if not k:
-        sys.exit("no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in ~/llm/models/.env), "
-                 "or set WW_ENV_FILE / API_KEY")
-    return k
+def key_from_env(base=None):
+    """The bearer token, resolved as lib.sh load_key (tools/ww_env.py client_key): "" for an open server."""
+    return ww_env.client_key(base)
 
 
 def cmd_run(a):
-    engine = Engine(a.base, key_from_env())
+    engine = Engine(a.base, key_from_env(a.base))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     if a.backend == "mock":

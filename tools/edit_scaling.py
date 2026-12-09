@@ -24,7 +24,7 @@ def prompt(start):
 
 
 def stream(url, key, start, text, barrier):
-    body = {"model": "DeepSeek V4.1 Flash", "stream": True, "stream_options": {"include_usage": True},
+    body = {"model": ww_env.model_id(), "stream": True, "stream_options": {"include_usage": True},
             "max_tokens": 1500, "temperature": 0, "messages": [{"role": "user", "content": text}]}
     req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key})
     usage = finish = first = None

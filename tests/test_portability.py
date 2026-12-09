@@ -101,8 +101,68 @@ class KeyResolution(unittest.TestCase):
 
     def test_watchdog_and_warm_bracket_use_the_helpers(self):
         self.assertIn("KEY=$(ww_api_key)", (REPO / "benchmarks/harness/hang/hang_watchdog.sh").read_text())
-        self.assertIn("ww_env.api_key()", (REPO / "benchmarks/harness/warm_bracket.py").read_text())
+        self.assertIn("ww_env.client_key(base)", (REPO / "benchmarks/harness/warm_bracket.py").read_text())
         self.assertIn("k=$(ww_api_key)", LIB.read_text())
+
+
+class OpenServer(unittest.TestCase):
+    """No key configured means an open server (API.md "Auth"): clients send no header; a key is only
+    demanded when the server answers an unauthenticated GET /v1/models with 401."""
+
+    def serve(self, status):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(status)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def load_key(self, base, home):
+        env = clean_env(home, WW_BASE=base, WW_BENCH_OUT=str(home / "out"))
+        return subprocess.run(["bash", "-c", f'source {LIB}; load_key && printf "[%s]" "$API_KEY"'], env=env,
+                              capture_output=True, text=True)
+
+    def test_open_or_down_server_gets_an_empty_key_and_a_401_server_an_error(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            if (REPO / "deploy" / ".env").exists():
+                self.skipTest("a local deploy/.env would add a key")
+            for base, ok in [(self.serve(200), True), ("http://127.0.0.1:9", True), (self.serve(401), False)]:
+                r = self.load_key(base, t)
+                self.assertEqual(r.returncode == 0, ok, r.stderr)
+                if ok:
+                    self.assertEqual(r.stdout, "[]")
+                else:
+                    self.assertIn("requires one", r.stderr)
+                env = clean_env(t)
+                old_home = os.environ.get("HOME")
+                try:
+                    os.environ["HOME"] = str(t)  # env_files() expands ~ through os.environ
+                    if ok:
+                        self.assertTrue(ww_env.client_key(base, environ=env) == "", "a key was resolved")
+                    else:
+                        with self.assertRaises(SystemExit):
+                            ww_env.client_key(base, environ=env)
+                finally:
+                    os.environ["HOME"] = old_home
+
+    def test_auth_headers_and_model_id(self):
+        self.assertEqual(ww_env.auth_headers(""), {})
+        self.assertEqual(ww_env.auth_headers("k"), {"Authorization": "Bearer k"})
+        self.assertEqual(ww_env.model_id(environ={}), "DeepSeek V4.1 Flash")
+        self.assertEqual(ww_env.model_id(environ={"WW_MODEL_ID": "deepseek-flash"}), "deepseek-flash")
 
 
 class Defaults(unittest.TestCase):
