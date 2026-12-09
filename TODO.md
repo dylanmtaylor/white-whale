@@ -35,6 +35,9 @@ Promoted, in order (numbers are the round's own bracket):
   ([r77 §8](benchmarks/reports/r77-warm-kernels-20261207.md)); what is left at C1 is launch / host cost, sized at
   −0.35 to −0.75 ms in total ([C1 launch removal](docs/c1-launch-removal-2026-12-08.md)).
 - **Prefill list closed** in r82 ([r82 report](benchmarks/reports/r82-prefill-kernels-20261208.md), §1a below).
+- **`WW_*` env rename + portability GPU-validated 2026-12-09** ([report](benchmarks/reports/ww-env-validation-20261209.md)): WW and legacy `DS4_` env boots,
+  `WW_GPUS` UUID form and both refusals, the clean-checkout source image; hashes = r82 everywhere, Xid 519 → 519.
+  Production is `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) via the merged ~/llm template.
 - **Final vLLM comparison done 2026-12-08** on r82 (three fresh boots per engine, interleaved): White Whale leads on cold
   prefill (1.29–1.32x), the six-client prime (1.49x), C1 / C6 404k decode (1.19x / 1.34x) and 25k / short decode
   (1.6–1.9x); vLLM still leads on burst mean TTFT, six concurrent cold prompts sharing a 25k prefix (2.7 s against

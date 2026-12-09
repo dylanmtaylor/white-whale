@@ -701,6 +701,19 @@ Xid 519 → 519, no fault. Production r82 restored. The optimisation loop has pl
 
 [BENCHMARKS.md](../BENCHMARKS.md) · [Report](reports/final-native-vs-vllm-20261209.md) · [Raw](results/agents/final-vllm-20261209/)
 
+**`WW_*` env rename and portability: GPU validation, production switch (2026-12-09 00:03–00:50 PST).** No speed change
+intended. `main` 6c3a5e2 built two ways: `deploy/build-image.sh host` (`ds4-flash-rs:ww-env-6c3a5e2` = `ww-env-latest`,
+78 s incremental) and `deploy/build-image.sh source` from a clean worktree (bundled CUDA 13.5, 320 s). Six boots on GPUs
+1,2: WW env (C/C warm arms after a cold prime: prime, C6, C1, 25k, 100k needle = references; C1 18.57 / 18.52 ms,
+C6 forward 37.10 / 37.28 ms, 25k 751–754 tok/s, cold prime 190 s), legacy `DS4_` env (171 variables, 171 deprecation
+lines, no duplicate, `/admin/flags` in `WW_` names, hashes = WW boot), `WW_GPUS` as UUIDs (hashes equal), `WW_GPUS=0,1`
+and `WW_GPUS=1` (refused in ~5 s with the `inference GPUs:` message, exit 1, GPU 0 untouched), and the source image
+without a host CUDA mount (prime and 25k hashes equal). ~/llm `feature/model-cli-alias-of`, `chore/ww-env-prefix` and
+`chore/portability` merged; production switched to the WW template on `ww-env-latest` (0 `DS4_` names, 0 deprecation
+lines, 25k hashes = WW boot, LiteLLM answers; `switch white-whale` keeps it running). Xid 519 → 519.
+
+[Report](reports/ww-env-validation-20261209.md) · [Raw](results/agents/ww-env-validation-20261209/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

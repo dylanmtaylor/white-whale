@@ -27,7 +27,7 @@ start a fresh engine with production settings plus per-run overrides, the client
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WW_IMAGE` | (required) | Engine image, e.g. `ds4-flash-rs:tp2-r68d-20261206` (current production image) |
+| `WW_IMAGE` | (required) | Engine image, e.g. `ds4-flash-rs:ww-env-6c3a5e2` (current production image, alias `ww-env-latest`) |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`) |
 | `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
 | `WW_PROD_CONTAINER` | `dsv41-flash-rust` | Production container stopped before each run |

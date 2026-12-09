@@ -1,0 +1,854 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.source
+#1 transferring dockerfile: 4.62kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.6s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#3 resolve docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183 0.0s done
+#3 CACHED
+
+#4 [context recipe] load .dockerignore
+#4 transferring recipe:
+#4 transferring recipe: 2B done
+#4 DONE 0.0s
+
+#5 [internal] load metadata for docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#5 ...
+
+#6 [internal] load metadata for docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#6 DONE 0.5s
+
+#5 [internal] load metadata for docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#5 DONE 1.0s
+
+#7 [internal] load build context
+#7 transferring context: 4.72MB 0.0s done
+#7 DONE 0.1s
+
+#8 [stage-5 1/4] FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+#8 resolve docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 0.0s done
+#8 CACHED
+
+#9 [toolchain 1/3] FROM docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#9 resolve docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2 0.0s done
+#9 ...
+
+#10 [context recipe] load from client
+#10 transferring recipe: 158.24MB 0.2s done
+#10 DONE 0.3s
+
+#9 [toolchain 1/3] FROM docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#9 sha256:e273d7547fbb6f93a54cf72982da7f911ed136e14648d74de8aeb61598d1c0ff 91.33kB / 91.33kB 0.1s done
+#9 sha256:3205de2e369ca0c865b7298171f430a52162b953ec6860e0a0abd621707367bc 0B / 221B 0.2s
+#9 sha256:3205de2e369ca0c865b7298171f430a52162b953ec6860e0a0abd621707367bc 221B / 221B 0.2s done
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 0B / 3.03GB 0.2s
+#9 sha256:abc658c17cdcf51eb7f4d85912eac6475984fcdb3938f6ac37758139a2deb7aa 1.52kB / 1.52kB 0.3s done
+#9 sha256:fdaed1e979bd98b0b5169bb488ae15a3f3b72ce28a425c71483a5544a9b87156 1.68kB / 1.68kB 0.2s done
+#9 sha256:07f6aab61c0d4448e832e1b2ad70444f11d0be721e0121f79b53aad132e9f11e 60.32kB / 60.32kB 0.1s done
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 0B / 1.75GB 0.2s
+#9 sha256:61913d361b867bde8133062f6d92f1e9aab0e033e9fbf0fff656d484b2639dce 6.89kB / 6.89kB 0.1s done
+#9 sha256:35a8d77d12e86846049b73aefc1d9ca23eee5acb217dcc8904dc0c9923f6e8f4 186B / 186B 0.1s done
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 0B / 165.52MB 0.2s
+#9 sha256:3f7f4c851741dde2fb6ef827447b5fed567fa39ee5d66280ed35c09ea847af5b 436.68kB / 436.68kB 0.2s done
+#9 sha256:18735af53e11d0e5997841b58e85111ceb64a1c7d4ebed43c8050f56c94f720e 0B / 4.77MB 0.2s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 24.12MB / 165.52MB 0.5s
+#9 sha256:18735af53e11d0e5997841b58e85111ceb64a1c7d4ebed43c8050f56c94f720e 4.77MB / 4.77MB 0.3s done
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 42.99MB / 165.52MB 0.6s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 0B / 29.77MB 0.2s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 57.67MB / 165.52MB 0.8s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 3.15MB / 29.77MB 0.3s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 81.79MB / 165.52MB 0.9s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 6.29MB / 29.77MB 0.5s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 100.66MB / 165.52MB 1.1s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 9.44MB / 29.77MB 0.6s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 116.39MB / 165.52MB 1.2s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 13.63MB / 29.77MB 0.8s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 138.41MB / 165.52MB 1.4s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 17.83MB / 29.77MB 0.9s
+#9 sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 165.52MB / 165.52MB 1.6s done
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 22.02MB / 29.77MB 1.1s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 156.24MB / 3.03GB 2.1s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 88.08MB / 1.75GB 1.8s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 27.26MB / 29.77MB 1.2s
+#9 sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 29.77MB / 29.77MB 1.3s done
+#9 extracting sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a
+#9 extracting sha256:7a48b8f0e5c73d0cc2a85b008978396aa19d253dc1b96fdb0b769ee6dcbeca4a 0.3s done
+#9 extracting sha256:18735af53e11d0e5997841b58e85111ceb64a1c7d4ebed43c8050f56c94f720e 0.1s done
+#9 extracting sha256:3f7f4c851741dde2fb6ef827447b5fed567fa39ee5d66280ed35c09ea847af5b 0.0s done
+#9 extracting sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 184.55MB / 1.75GB 2.9s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 331.35MB / 3.03GB 3.3s
+#9 extracting sha256:51d91ac7747ac9c7bf7a47cc378b2ef0fb2cc81fe7d67af839abcb255d35846f 1.2s done
+#9 extracting sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 0.0s done
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 284.16MB / 1.75GB 3.8s
+#9 extracting sha256:35a8d77d12e86846049b73aefc1d9ca23eee5acb217dcc8904dc0c9923f6e8f4 0.0s done
+#9 extracting sha256:61913d361b867bde8133062f6d92f1e9aab0e033e9fbf0fff656d484b2639dce 0.0s done
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 488.64MB / 3.03GB 4.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 389.02MB / 1.75GB 4.7s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 640.68MB / 3.03GB 5.1s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 482.34MB / 1.75GB 5.4s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 811.60MB / 3.03GB 6.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 572.52MB / 1.75GB 6.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 663.75MB / 1.75GB 6.9s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 982.52MB / 3.03GB 7.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 752.88MB / 1.75GB 7.7s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.13GB / 3.03GB 8.1s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 847.25MB / 1.75GB 8.4s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.30GB / 3.03GB 9.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 941.62MB / 1.75GB 9.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.04GB / 1.75GB 9.9s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.46GB / 3.03GB 10.2s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.13GB / 1.75GB 10.8s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.22GB / 1.75GB 11.4s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.64GB / 3.03GB 11.7s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.33GB / 1.75GB 12.2s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.80GB / 3.03GB 12.9s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.42GB / 1.75GB 12.8s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.51GB / 1.75GB 13.4s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.61GB / 1.75GB 14.0s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 1.98GB / 3.03GB 14.3s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.71GB / 1.75GB 14.6s
+#9 sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 1.75GB / 1.75GB 15.0s done
+#9 extracting sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.15GB / 3.03GB 15.5s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.32GB / 3.03GB 16.1s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.49GB / 3.03GB 16.7s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.65GB / 3.03GB 17.3s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.82GB / 3.03GB 17.9s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 2.99GB / 3.03GB 18.5s
+#9 sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 3.03GB / 3.03GB 18.9s done
+#9 extracting sha256:f6f7067bb18425fc4c4a62647a618a690da5109c0102e5db5d55b916c08d60af 3.8s done
+#9 DONE 19.3s
+
+#9 [toolchain 1/3] FROM docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#9 extracting sha256:07f6aab61c0d4448e832e1b2ad70444f11d0be721e0121f79b53aad132e9f11e 0.0s done
+#9 extracting sha256:fdaed1e979bd98b0b5169bb488ae15a3f3b72ce28a425c71483a5544a9b87156 0.0s done
+#9 extracting sha256:abc658c17cdcf51eb7f4d85912eac6475984fcdb3938f6ac37758139a2deb7aa 0.0s done
+#9 extracting sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23
+#9 extracting sha256:b42097b7cd6870a8ca74c303a88e97e58e5b34731cd9c55b5d59f37b151c1b23 11.3s done
+#9 DONE 30.6s
+
+#9 [toolchain 1/3] FROM docker.io/nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+#9 extracting sha256:3205de2e369ca0c865b7298171f430a52162b953ec6860e0a0abd621707367bc 0.0s done
+#9 extracting sha256:e273d7547fbb6f93a54cf72982da7f911ed136e14648d74de8aeb61598d1c0ff 0.0s done
+#9 DONE 30.7s
+
+#11 [toolchain 2/3] RUN apt-get update  && apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3  && rm -rf /var/lib/apt/lists/*
+#11 0.278 Get:1 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64  InRelease [1578 B]
+#11 0.327 Get:2 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64  Packages [2181 kB]
+#11 0.346 Get:3 http://archive.ubuntu.com/ubuntu noble InRelease [256 kB]
+#11 4.540 Get:4 http://archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]
+#11 6.114 Get:5 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+#11 6.152 Get:6 http://archive.ubuntu.com/ubuntu noble-backports InRelease [126 kB]
+#11 7.032 Get:7 http://security.ubuntu.com/ubuntu noble-security/universe amd64 Packages [1632 kB]
+#11 7.475 Get:8 http://archive.ubuntu.com/ubuntu noble/restricted amd64 Packages [117 kB]
+#11 9.049 Get:9 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages [1808 kB]
+#11 11.90 Get:10 http://security.ubuntu.com/ubuntu noble-security/restricted amd64 Packages [2442 kB]
+#11 24.21 Get:11 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages [1612 kB]
+#11 30.07 Get:12 http://security.ubuntu.com/ubuntu noble-security/multiverse amd64 Packages [68.4 kB]
+#11 44.16 Get:13 http://archive.ubuntu.com/ubuntu noble/universe amd64 Packages [19.3 MB]
+#11 148.0 Get:14 http://archive.ubuntu.com/ubuntu noble/multiverse amd64 Packages [331 kB]
+#11 149.3 Get:15 http://archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages [2233 kB]
+#11 161.2 Get:16 http://archive.ubuntu.com/ubuntu noble-updates/restricted amd64 Packages [2565 kB]
+#11 175.7 Get:17 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages [1914 kB]
+#11 183.9 Get:18 http://archive.ubuntu.com/ubuntu noble-updates/multiverse amd64 Packages [61.2 kB]
+#11 184.1 Get:19 http://archive.ubuntu.com/ubuntu noble-backports/multiverse amd64 Packages [669 B]
+#11 184.1 Get:20 http://archive.ubuntu.com/ubuntu noble-backports/main amd64 Packages [49.0 kB]
+#11 184.4 Get:21 http://archive.ubuntu.com/ubuntu noble-backports/universe amd64 Packages [36.3 kB]
+#11 184.5 Fetched 37.0 MB in 3min 4s (201 kB/s)
+#11 184.5 Reading package lists...
+#11 185.0 Reading package lists...
+#11 185.5 Building dependency tree...
+#11 185.6 Reading state information...
+#11 185.7 build-essential is already the newest version (12.10ubuntu1).
+#11 185.7 build-essential set to manually installed.
+#11 185.7 The following additional packages will be installed:
+#11 185.7   git-man libbrotli1 libcurl3t64-gnutls libcurl4t64 liberror-perl libexpat1
+#11 185.7   libgssapi-krb5-2 libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0
+#11 185.7   libnghttp2-14 libpsl5t64 libpython3-stdlib libpython3.12-minimal
+#11 185.7   libpython3.12-stdlib librtmp1 libssh-4 media-types netbase python3-minimal
+#11 185.7   python3.12 python3.12-minimal tzdata
+#11 185.7 Suggested packages:
+#11 185.7   gettext-base git-daemon-run | git-daemon-sysvinit git-doc git-email git-gui
+#11 185.7   gitk gitweb git-cvs git-mediawiki git-svn krb5-doc krb5-user python3-doc
+#11 185.7   python3-tk python3-venv python3.12-venv python3.12-doc binfmt-support
+#11 185.7 Recommended packages:
+#11 185.7   less ssh-client krb5-locales publicsuffix
+#11 185.7 The following NEW packages will be installed:
+#11 185.7   curl git git-man libbrotli1 libcurl3t64-gnutls libcurl4t64 liberror-perl
+#11 185.7   libexpat1 libgssapi-krb5-2 libk5crypto3 libkeyutils1 libkrb5-3
+#11 185.7   libkrb5support0 libnghttp2-14 libpsl5t64 libpython3-stdlib
+#11 185.7   libpython3.12-minimal libpython3.12-stdlib librtmp1 libssh-4 media-types
+#11 185.7   netbase python3 python3-minimal python3.12 python3.12-minimal tzdata
+#11 185.7 The following packages will be upgraded:
+#11 185.7   ca-certificates
+#11 186.0 1 upgraded, 27 newly installed, 0 to remove and 95 not upgraded.
+#11 186.0 Need to get 13.6 MB of archives.
+#11 186.0 After this operation, 56.3 MB of additional disk space will be used.
+#11 186.0 Get:1 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libpython3.12-minimal amd64 3.12.3-1ubuntu0.18 [840 kB]
+#11 187.1 Get:2 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libexpat1 amd64 2.6.1-2ubuntu0.9 [104 kB]
+#11 187.1 Get:3 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 python3.12-minimal amd64 3.12.3-1ubuntu0.18 [2338 kB]
+#11 187.4 Get:4 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 python3-minimal amd64 3.12.3-0ubuntu2.1 [27.4 kB]
+#11 187.4 Get:5 http://archive.ubuntu.com/ubuntu noble/main amd64 media-types all 10.1.0 [27.5 kB]
+#11 187.4 Get:6 http://archive.ubuntu.com/ubuntu noble/main amd64 netbase all 6.4 [13.1 kB]
+#11 187.4 Get:7 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 tzdata all 2026f-0ubuntu0.24.04.1 [283 kB]
+#11 187.4 Get:8 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libpython3.12-stdlib amd64 3.12.3-1ubuntu0.18 [2071 kB]
+#11 187.5 Get:9 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 python3.12 amd64 3.12.3-1ubuntu0.18 [651 kB]
+#11 187.6 Get:10 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libpython3-stdlib amd64 3.12.3-0ubuntu2.1 [10.1 kB]
+#11 187.6 Get:11 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 python3 amd64 3.12.3-0ubuntu2.1 [23.0 kB]
+#11 187.6 Get:12 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 ca-certificates all 20261130ubuntu0.24.04.1 [131 kB]
+#11 187.6 Get:13 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libkrb5support0 amd64 1.20.1-6ubuntu2.12 [36.0 kB]
+#11 187.7 Get:14 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libk5crypto3 amd64 1.20.1-6ubuntu2.12 [81.9 kB]
+#11 187.7 Get:15 http://archive.ubuntu.com/ubuntu noble/main amd64 libkeyutils1 amd64 1.6.3-3build1 [9490 B]
+#11 187.7 Get:16 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libkrb5-3 amd64 1.20.1-6ubuntu2.12 [348 kB]
+#11 187.7 Get:17 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libgssapi-krb5-2 amd64 1.20.1-6ubuntu2.12 [143 kB]
+#11 187.7 Get:18 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libnghttp2-14 amd64 1.59.0-1ubuntu0.5 [74.7 kB]
+#11 187.9 Get:19 http://archive.ubuntu.com/ubuntu noble/main amd64 libpsl5t64 amd64 0.21.2-1.1build1 [57.1 kB]
+#11 187.9 Get:20 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libbrotli1 amd64 1.1.0-2ubuntu0.1 [331 kB]
+#11 187.9 Get:21 http://archive.ubuntu.com/ubuntu noble/main amd64 librtmp1 amd64 2.4+20151223.gitfa8646d.1-2build7 [56.3 kB]
+#11 187.9 Get:22 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libssh-4 amd64 0.10.6-2ubuntu0.6 [191 kB]
+#11 187.9 Get:23 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libcurl4t64 amd64 8.5.0-2ubuntu10.16 [344 kB]
+#11 188.0 Get:24 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 curl amd64 8.5.0-2ubuntu10.16 [226 kB]
+#11 188.0 Get:25 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libcurl3t64-gnutls amd64 8.5.0-2ubuntu10.16 [337 kB]
+#11 188.0 Get:26 http://archive.ubuntu.com/ubuntu noble/main amd64 liberror-perl all 0.17029-2 [25.6 kB]
+#11 188.0 Get:27 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 git-man all 1:2.43.0-1ubuntu7.5 [1101 kB]
+#11 188.0 Get:28 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 git amd64 1:2.43.0-1ubuntu7.5 [3687 kB]
+#11 188.2 debconf: delaying package configuration, since apt-utils is not installed
+#11 188.2 Fetched 13.6 MB in 2s (5666 kB/s)
+#11 188.2 Selecting previously unselected package libpython3.12-minimal:amd64.
+#11 188.2 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 17854 files and directories currently installed.)
+#11 188.2 Preparing to unpack .../libpython3.12-minimal_3.12.3-1ubuntu0.18_amd64.deb ...
+#11 188.2 Unpacking libpython3.12-minimal:amd64 (3.12.3-1ubuntu0.18) ...
+#11 188.3 Selecting previously unselected package libexpat1:amd64.
+#11 188.3 Preparing to unpack .../libexpat1_2.6.1-2ubuntu0.9_amd64.deb ...
+#11 188.3 Unpacking libexpat1:amd64 (2.6.1-2ubuntu0.9) ...
+#11 188.3 Selecting previously unselected package python3.12-minimal.
+#11 188.3 Preparing to unpack .../python3.12-minimal_3.12.3-1ubuntu0.18_amd64.deb ...
+#11 188.3 Unpacking python3.12-minimal (3.12.3-1ubuntu0.18) ...
+#11 188.3 Setting up libpython3.12-minimal:amd64 (3.12.3-1ubuntu0.18) ...
+#11 188.4 Setting up libexpat1:amd64 (2.6.1-2ubuntu0.9) ...
+#11 188.4 Setting up python3.12-minimal (3.12.3-1ubuntu0.18) ...
+#11 188.8 Selecting previously unselected package python3-minimal.
+#11 188.8 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 18173 files and directories currently installed.)
+#11 188.8 Preparing to unpack .../0-python3-minimal_3.12.3-0ubuntu2.1_amd64.deb ...
+#11 188.8 Unpacking python3-minimal (3.12.3-0ubuntu2.1) ...
+#11 188.8 Selecting previously unselected package media-types.
+#11 188.8 Preparing to unpack .../1-media-types_10.1.0_all.deb ...
+#11 188.8 Unpacking media-types (10.1.0) ...
+#11 188.8 Selecting previously unselected package netbase.
+#11 188.8 Preparing to unpack .../2-netbase_6.4_all.deb ...
+#11 188.8 Unpacking netbase (6.4) ...
+#11 188.9 Selecting previously unselected package tzdata.
+#11 188.9 Preparing to unpack .../3-tzdata_2026f-0ubuntu0.24.04.1_all.deb ...
+#11 188.9 Unpacking tzdata (2026f-0ubuntu0.24.04.1) ...
+#11 188.9 Selecting previously unselected package libpython3.12-stdlib:amd64.
+#11 188.9 Preparing to unpack .../4-libpython3.12-stdlib_3.12.3-1ubuntu0.18_amd64.deb ...
+#11 188.9 Unpacking libpython3.12-stdlib:amd64 (3.12.3-1ubuntu0.18) ...
+#11 188.9 Selecting previously unselected package python3.12.
+#11 188.9 Preparing to unpack .../5-python3.12_3.12.3-1ubuntu0.18_amd64.deb ...
+#11 188.9 Unpacking python3.12 (3.12.3-1ubuntu0.18) ...
+#11 189.0 Selecting previously unselected package libpython3-stdlib:amd64.
+#11 189.0 Preparing to unpack .../6-libpython3-stdlib_3.12.3-0ubuntu2.1_amd64.deb ...
+#11 189.0 Unpacking libpython3-stdlib:amd64 (3.12.3-0ubuntu2.1) ...
+#11 189.0 Setting up python3-minimal (3.12.3-0ubuntu2.1) ...
+#11 189.1 Selecting previously unselected package python3.
+#11 189.1 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 19142 files and directories currently installed.)
+#11 189.1 Preparing to unpack .../00-python3_3.12.3-0ubuntu2.1_amd64.deb ...
+#11 189.1 Unpacking python3 (3.12.3-0ubuntu2.1) ...
+#11 189.1 Preparing to unpack .../01-ca-certificates_20261130ubuntu0.24.04.1_all.deb ...
+#11 189.1 Unpacking ca-certificates (20261130ubuntu0.24.04.1) over (20260816ubuntu0.24.04.1) ...
+#11 189.3 Selecting previously unselected package libkrb5support0:amd64.
+#11 189.3 Preparing to unpack .../02-libkrb5support0_1.20.1-6ubuntu2.12_amd64.deb ...
+#11 189.3 Unpacking libkrb5support0:amd64 (1.20.1-6ubuntu2.12) ...
+#11 189.4 Selecting previously unselected package libk5crypto3:amd64.
+#11 189.4 Preparing to unpack .../03-libk5crypto3_1.20.1-6ubuntu2.12_amd64.deb ...
+#11 189.4 Unpacking libk5crypto3:amd64 (1.20.1-6ubuntu2.12) ...
+#11 189.4 Selecting previously unselected package libkeyutils1:amd64.
+#11 189.4 Preparing to unpack .../04-libkeyutils1_1.6.3-3build1_amd64.deb ...
+#11 189.4 Unpacking libkeyutils1:amd64 (1.6.3-3build1) ...
+#11 189.4 Selecting previously unselected package libkrb5-3:amd64.
+#11 189.4 Preparing to unpack .../05-libkrb5-3_1.20.1-6ubuntu2.12_amd64.deb ...
+#11 189.4 Unpacking libkrb5-3:amd64 (1.20.1-6ubuntu2.12) ...
+#11 189.5 Selecting previously unselected package libgssapi-krb5-2:amd64.
+#11 189.5 Preparing to unpack .../06-libgssapi-krb5-2_1.20.1-6ubuntu2.12_amd64.deb ...
+#11 189.5 Unpacking libgssapi-krb5-2:amd64 (1.20.1-6ubuntu2.12) ...
+#11 189.5 Selecting previously unselected package libnghttp2-14:amd64.
+#11 189.5 Preparing to unpack .../07-libnghttp2-14_1.59.0-1ubuntu0.5_amd64.deb ...
+#11 189.5 Unpacking libnghttp2-14:amd64 (1.59.0-1ubuntu0.5) ...
+#11 189.5 Selecting previously unselected package libpsl5t64:amd64.
+#11 189.5 Preparing to unpack .../08-libpsl5t64_0.21.2-1.1build1_amd64.deb ...
+#11 189.5 Unpacking libpsl5t64:amd64 (0.21.2-1.1build1) ...
+#11 189.5 Selecting previously unselected package libbrotli1:amd64.
+#11 189.5 Preparing to unpack .../09-libbrotli1_1.1.0-2ubuntu0.1_amd64.deb ...
+#11 189.5 Unpacking libbrotli1:amd64 (1.1.0-2ubuntu0.1) ...
+#11 189.6 Selecting previously unselected package librtmp1:amd64.
+#11 189.6 Preparing to unpack .../10-librtmp1_2.4+20151223.gitfa8646d.1-2build7_amd64.deb ...
+#11 189.6 Unpacking librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2build7) ...
+#11 189.6 Selecting previously unselected package libssh-4:amd64.
+#11 189.6 Preparing to unpack .../11-libssh-4_0.10.6-2ubuntu0.6_amd64.deb ...
+#11 189.6 Unpacking libssh-4:amd64 (0.10.6-2ubuntu0.6) ...
+#11 189.6 Selecting previously unselected package libcurl4t64:amd64.
+#11 189.6 Preparing to unpack .../12-libcurl4t64_8.5.0-2ubuntu10.16_amd64.deb ...
+#11 189.6 Unpacking libcurl4t64:amd64 (8.5.0-2ubuntu10.16) ...
+#11 189.6 Selecting previously unselected package curl.
+#11 189.6 Preparing to unpack .../13-curl_8.5.0-2ubuntu10.16_amd64.deb ...
+#11 189.6 Unpacking curl (8.5.0-2ubuntu10.16) ...
+#11 189.7 Selecting previously unselected package libcurl3t64-gnutls:amd64.
+#11 189.7 Preparing to unpack .../14-libcurl3t64-gnutls_8.5.0-2ubuntu10.16_amd64.deb ...
+#11 189.7 Unpacking libcurl3t64-gnutls:amd64 (8.5.0-2ubuntu10.16) ...
+#11 189.7 Selecting previously unselected package liberror-perl.
+#11 189.7 Preparing to unpack .../15-liberror-perl_0.17029-2_all.deb ...
+#11 189.7 Unpacking liberror-perl (0.17029-2) ...
+#11 189.7 Selecting previously unselected package git-man.
+#11 189.7 Preparing to unpack .../16-git-man_1%3a2.43.0-1ubuntu7.5_all.deb ...
+#11 189.7 Unpacking git-man (1:2.43.0-1ubuntu7.5) ...
+#11 189.8 Selecting previously unselected package git.
+#11 189.8 Preparing to unpack .../17-git_1%3a2.43.0-1ubuntu7.5_amd64.deb ...
+#11 189.8 Unpacking git (1:2.43.0-1ubuntu7.5) ...
+#11 189.8 Setting up media-types (10.1.0) ...
+#11 189.8 Setting up libkeyutils1:amd64 (1.6.3-3build1) ...
+#11 189.9 Setting up libbrotli1:amd64 (1.1.0-2ubuntu0.1) ...
+#11 189.9 Setting up libpsl5t64:amd64 (0.21.2-1.1build1) ...
+#11 189.9 Setting up libnghttp2-14:amd64 (1.59.0-1ubuntu0.5) ...
+#11 189.9 Setting up libkrb5support0:amd64 (1.20.1-6ubuntu2.12) ...
+#11 189.9 Setting up tzdata (2026f-0ubuntu0.24.04.1) ...
+#11 189.9 debconf: unable to initialize frontend: Dialog
+#11 189.9 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#11 189.9 debconf: falling back to frontend: Readline
+#11 189.9 debconf: unable to initialize frontend: Readline
+#11 189.9 debconf: (This frontend requires a controlling tty.)
+#11 189.9 debconf: falling back to frontend: Teletype
+#11 189.9 Configuring tzdata
+#11 189.9 ------------------
+#11 189.9 
+#11 189.9 Please select the geographic area in which you live. Subsequent configuration
+#11 189.9 questions will narrow this down by presenting a list of cities, representing
+#11 189.9 the time zones in which they are located.
+#11 189.9 
+#11 189.9   1. Africa      4. Arctic    7. Australia  10. Pacific
+#11 189.9   2. America     5. Asia      8. Europe     11. Etc
+#11 189.9   3. Antarctica  6. Atlantic  9. Indian     12. Legacy
+#11 189.9 Geographic area: 
+#11 189.9 Use of uninitialized value $_[1] in join or string at /usr/share/perl5/Debconf/DbDriver/Stack.pm line 112.
+#11 189.9 
+#11 189.9 Current default time zone: '/UTC'
+#11 189.9 Local time is now:      Wed Dec  9 08:32:57 UTC 2026.
+#11 189.9 Universal Time is now:  Wed Dec  9 08:32:57 UTC 2026.
+#11 189.9 Run 'dpkg-reconfigure tzdata' if you wish to change it.
+#11 189.9 
+#11 189.9 Use of uninitialized value $val in substitution (s///) at /usr/share/perl5/Debconf/Format/822.pm line 84, <GEN6> line 4.
+#11 189.9 Use of uninitialized value $val in concatenation (.) or string at /usr/share/perl5/Debconf/Format/822.pm line 85, <GEN6> line 4.
+#11 190.0 Setting up liberror-perl (0.17029-2) ...
+#11 190.0 Setting up ca-certificates (20261130ubuntu0.24.04.1) ...
+#11 190.0 debconf: unable to initialize frontend: Dialog
+#11 190.0 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#11 190.0 debconf: falling back to frontend: Readline
+#11 190.0 debconf: unable to initialize frontend: Readline
+#11 190.0 debconf: (This frontend requires a controlling tty.)
+#11 190.0 debconf: falling back to frontend: Teletype
+#11 190.5 Updating certificates in /etc/ssl/certs...
+#11 190.8 rehash: warning: skipping ca-certificates.crt,it does not contain exactly one certificate or CRL
+#11 190.8 0 added, 8 removed; done.
+#11 190.8 Running hooks in /etc/ca-certificates/update.d...
+#11 190.8 done.
+#11 190.8 Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2build7) ...
+#11 190.8 Setting up libk5crypto3:amd64 (1.20.1-6ubuntu2.12) ...
+#11 190.8 Setting up git-man (1:2.43.0-1ubuntu7.5) ...
+#11 190.8 Setting up netbase (6.4) ...
+#11 190.8 Setting up libkrb5-3:amd64 (1.20.1-6ubuntu2.12) ...
+#11 190.9 Setting up libpython3.12-stdlib:amd64 (3.12.3-1ubuntu0.18) ...
+#11 190.9 Setting up python3.12 (3.12.3-1ubuntu0.18) ...
+#11 191.3 Setting up libgssapi-krb5-2:amd64 (1.20.1-6ubuntu2.12) ...
+#11 191.3 Setting up libssh-4:amd64 (0.10.6-2ubuntu0.6) ...
+#11 191.3 Setting up libpython3-stdlib:amd64 (3.12.3-0ubuntu2.1) ...
+#11 191.3 Setting up libcurl4t64:amd64 (8.5.0-2ubuntu10.16) ...
+#11 191.3 Setting up libcurl3t64-gnutls:amd64 (8.5.0-2ubuntu10.16) ...
+#11 191.4 Setting up python3 (3.12.3-0ubuntu2.1) ...
+#11 191.4 running python rtupdate hooks for python3.12...
+#11 191.4 running python post-rtupdate hooks for python3.12...
+#11 191.4 Setting up git (1:2.43.0-1ubuntu7.5) ...
+#11 191.4 Setting up curl (8.5.0-2ubuntu10.16) ...
+#11 191.4 Processing triggers for libc-bin (2.39-0ubuntu8.9) ...
+#11 DONE 191.5s
+
+#12 [toolchain 3/3] RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.100.0
+#12 0.242 info: downloading installer
+#12 0.543 info: profile set to minimal
+#12 0.543 info: default host tuple is x86_64-unknown-linux-gnu
+#12 0.543 info: syncing channel updates for 1.100.0-x86_64-unknown-linux-gnu
+#12 0.773 info: latest update on 2026-11-12 for version 1.100.0 (0ef1bc386 2026-11-09)
+#12 0.773 info: downloading 3 components
+#12 6.419 
+#12 6.419 info: default toolchain set to 1.100.0-x86_64-unknown-linux-gnu
+#12 6.424   1.100.0-x86_64-unknown-linux-gnu installed - rustc 1.100.0 (0ef1bc386 2026-11-09)
+#12 6.424 
+#12 6.424 
+#12 6.424 Rust is installed now. Great!
+#12 6.424 
+#12 6.424 To get started you need Cargo's bin directory (/opt/cargo/bin) in your PATH
+#12 6.424 environment variable. This has not been done automatically.
+#12 6.424 
+#12 6.424 To configure your current shell, you need to source
+#12 6.424 the corresponding env file under /opt/cargo.
+#12 6.424 
+#12 6.424 Consider running the right command for your shell (note the leading DOT):
+#12 6.424 . "/opt/cargo/env" # For sh/ash/dash/pdksh/bash
+#12 6.424 cargo:rerun-if-env-changed=CC_x86_64-unknown-linux-gnu
+#12 6.424 CC_x86_64-unknown-linux-gnu = None
+#12 6.424 cargo:rerun-if-env-changed=CC_x86_64_unknown_linux_gnu
+#12 6.424 CC_x86_64_unknown_linux_gnu = None
+#12 6.424 cargo:rerun-if-env-changed=HOST_CC
+#12 6.424 HOST_CC = None
+#12 6.424 cargo:rerun-if-env-changed=CC
+#12 6.424 CC = None
+#12 6.426 cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+#12 6.454 cargo:rerun-if-env-changed=CPATH
+#12 6.454 cargo:rerun-if-env-changed=C_INCLUDE_PATH
+#12 6.454 cargo:rerun-if-env-changed=CPLUS_INCLUDE_PATH
+#12 6.454 cargo:rerun-if-env-changed=OBJC_INCLUDE_PATH
+#12 6.454 cargo:rerun-if-env-changed=OBJCPLUS_INCLUDE_PATH
+#12 6.454 cargo:rerun-if-env-changed=COMPILER_PATH
+#12 6.454 cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH
+#12 6.454 cargo:rerun-if-env-changed=GCC_EXEC_PREFIX
+#12 6.454 cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+#12 6.454 CRATE_CC_NO_DEFAULTS = None
+#12 6.454 cargo:rerun-if-env-changed=CFLAGS
+#12 6.454 CFLAGS = None
+#12 6.454 cargo:rerun-if-env-changed=HOST_CFLAGS
+#12 6.454 HOST_CFLAGS = None
+#12 6.454 cargo:rerun-if-env-changed=CFLAGS_x86_64_unknown_linux_gnu
+#12 6.454 CFLAGS_x86_64_unknown_linux_gnu = None
+#12 6.454 cargo:rerun-if-env-changed=CFLAGS_x86_64-unknown-linux-gnu
+#12 6.454 CFLAGS_x86_64-unknown-linux-gnu = None
+#12 DONE 6.5s
+
+#13 [builder 1/3] WORKDIR /src
+#13 DONE 0.0s
+
+#14 [builder 2/3] COPY . .
+#14 DONE 0.0s
+
+#15 [flashinfer-src 1/1] RUN git init -q /flashinfer  && git -C /flashinfer fetch -q --depth 1 https://github.com/flashinfer-ai/flashinfer.git 946200de1ae94fc93fdd0926f0a13afd1fa7f0f1  && git -C /flashinfer checkout -q FETCH_HEAD
+#15 DONE 2.4s
+
+#16 [flashinfer 1/2] COPY --from=flashinfer-src /flashinfer/csrc /csrc
+#16 DONE 0.1s
+
+#17 [flashinfer 2/2] COPY --from=flashinfer-src /flashinfer/include /include
+#17 DONE 0.1s
+
+#18 [builder 3/3] RUN --mount=type=bind,from=recipe,target=/recipe     --mount=type=bind,from=flashinfer,target=/flashinfer     --mount=type=cache,target=/opt/cargo/registry     test -f /recipe/kernels/xmoe_do_i8/dof_gemm.cu       || { echo "pass the model pack's recipe directory: --build-context recipe=<pack>/recipe" >&2; exit 1; }  && export CUDA_HOME=/usr/local/cuda WW_RECIPE_DIR=/recipe WW_FLASHINFER_DIR=/flashinfer  && if [ -n "" ]; then export CARGO_BUILD_JOBS; else unset CARGO_BUILD_JOBS; fi  && cargo build --release --locked --features recipe-prefill,flashinfer-prefill  && install -D target/release/ds4-flash-rs /out/bin/ds4-flash-rs  && mkdir -p /out/lib  && cp -L /usr/local/cuda/lib64/libcudart.so.13 /usr/local/cuda/lib64/libcublas.so.13           /usr/local/cuda/lib64/libcublasLt.so.13 /out/lib/
+#18 0.159     Updating crates.io index
+#18 0.570  Downloading crates ...
+#18 0.660   Downloaded ahash v0.8.14
+#18 0.670   Downloaded anstream v1.0.0
+#18 0.671   Downloaded anstyle-parse v1.0.0
+#18 0.672   Downloaded anstyle v1.0.14
+#18 0.680   Downloaded aho-corasick v1.1.5
+#18 0.684   Downloaded cfg-if v1.0.5
+#18 0.688   Downloaded axum v0.8.9
+#18 0.691   Downloaded crypto-common v0.1.7
+#18 0.691   Downloaded derive_builder_macro v0.20.2
+#18 0.694   Downloaded block-buffer v0.10.4
+#18 0.696   Downloaded base64 v0.13.1
+#18 0.697   Downloaded darling_core v0.20.11
+#18 0.698   Downloaded cc v1.11.3
+#18 0.700   Downloaded compact_str v0.9.1
+#18 0.701   Downloaded anstyle-query v1.1.5
+#18 0.702   Downloaded equivalent v1.0.3
+#18 0.702   Downloaded clap_lex v1.1.2
+#18 0.702   Downloaded clap_derive v4.6.9
+#18 0.703   Downloaded getrandom v0.2.17
+#18 0.704   Downloaded find-msvc-tools v0.1.15
+#18 0.704   Downloaded bytes v1.12.2
+#18 0.706   Downloaded axum-core v0.5.6
+#18 0.706   Downloaded darling_macro v0.20.11
+#18 0.707   Downloaded anyhow v1.0.105
+#18 0.708   Downloaded cpufeatures v0.2.17
+#18 0.712   Downloaded futures-task v0.3.34
+#18 0.713   Downloaded form_urlencoded v1.2.3
+#18 0.713   Downloaded errno v0.3.15
+#18 0.714   Downloaded esaxx-rs v0.1.10
+#18 0.715   Downloaded fnv v1.0.7
+#18 0.715   Downloaded heck v0.5.0
+#18 0.716   Downloaded castaway v0.2.4
+#18 0.716   Downloaded futures-core v0.3.34
+#18 0.717   Downloaded atomic-waker v1.1.2
+#18 0.717   Downloaded colorchoice v1.0.5
+#18 0.717   Downloaded itoa v1.0.19
+#18 0.721   Downloaded derive_builder_core v0.20.2
+#18 0.721   Downloaded foldhash v0.2.0
+#18 0.722   Downloaded darling v0.20.11
+#18 0.723   Downloaded percent-encoding v2.3.2
+#18 0.723   Downloaded rand_chacha v0.3.1
+#18 0.724   Downloaded ident_case v1.0.1
+#18 0.724   Downloaded monostate-impl v0.1.18
+#18 0.724   Downloaded http-body v1.1.0
+#18 0.724   Downloaded monostate v0.1.18
+#18 0.725   Downloaded macro_rules_attribute v0.2.3
+#18 0.725   Downloaded macro_rules_attribute-proc_macro v0.2.3
+#18 0.726   Downloaded generic-array v0.14.7
+#18 0.726   Downloaded crossbeam-deque v0.8.8
+#18 0.727   Downloaded httpdate v1.0.3
+#18 0.727   Downloaded pkg-config v0.3.34
+#18 0.727   Downloaded rand_chacha v0.9.0
+#18 0.728   Downloaded digest v0.10.7
+#18 0.728   Downloaded fastrand v2.5.0
+#18 0.729   Downloaded crossbeam-epoch v0.9.21
+#18 0.729   Downloaded rand_core v0.9.5
+#18 0.730   Downloaded rand_core v0.6.4
+#18 0.730   Downloaded quote v1.0.47
+#18 0.731   Downloaded is_terminal_polyfill v1.70.2
+#18 0.731   Downloaded mime v0.3.18
+#18 0.732   Downloaded pin-project-lite v0.2.18
+#18 0.734   Downloaded pastey v0.2.3
+#18 0.734   Downloaded paste v1.0.15
+#18 0.735   Downloaded http-body-util v0.1.5
+#18 0.736   Downloaded either v1.19.0
+#18 0.736   Downloaded ppv-lite86 v0.2.21
+#18 0.736   Downloaded crossbeam-utils v0.8.23
+#18 0.737   Downloaded console v0.16.6
+#18 0.738   Downloaded dary_heap v0.3.9
+#18 0.738   Downloaded derive_builder v0.20.2
+#18 0.740   Downloaded getrandom v0.3.4
+#18 0.741   Downloaded httparse v1.10.1
+#18 0.742   Downloaded once_cell v1.21.4
+#18 0.743   Downloaded matchit v0.8.4
+#18 0.743   Downloaded memmap2 v0.9.12
+#18 0.744   Downloaded onig v6.5.3
+#18 0.745   Downloaded clap v4.6.10
+#18 0.747   Downloaded half v2.7.1
+#18 0.748   Downloaded bitflags v2.13.2
+#18 0.750   Downloaded clap_builder v4.6.10
+#18 0.752   Downloaded getrandom v0.4.3
+#18 0.753   Downloaded log v0.4.35
+#18 0.754   Downloaded indicatif v0.18.6
+#18 0.755   Downloaded proc-macro2 v1.0.107
+#18 0.756   Downloaded rand v0.8.8
+#18 0.758   Downloaded mio v1.2.5
+#18 0.759   Downloaded rand v0.9.5
+#18 0.761   Downloaded indexmap v2.14.2
+#18 0.763   Downloaded memchr v2.8.3
+#18 0.764   Downloaded http v1.5.0
+#18 0.766   Downloaded minimal-lexical v0.2.1
+#18 0.767   Downloaded nom v7.1.3
+#18 0.769   Downloaded hyper-util v0.1.21
+#18 0.771   Downloaded hashbrown v0.17.2
+#18 0.773   Downloaded itertools v0.14.0
+#18 0.775   Downloaded hyper v1.13.0
+#18 0.778   Downloaded futures-util v0.3.34
+#18 0.782   Downloaded rayon v1.12.0
+#18 0.785   Downloaded portable-atomic v1.15.0
+#18 0.787   Downloaded onig_sys v69.9.3
+#18 0.795   Downloaded libc v0.2.191
+#18 0.810   Downloaded serde_urlencoded v0.7.1
+#18 0.811   Downloaded strsim v0.11.1
+#18 0.811   Downloaded tokio-macros v2.7.2
+#18 0.811   Downloaded unit-prefix v0.5.2
+#18 0.812   Downloaded sync_wrapper v1.0.2
+#18 0.812   Downloaded linux-raw-sys v0.12.1
+#18 0.838   Downloaded tower-layer v0.3.3
+#18 0.839   Downloaded tower-service v0.3.3
+#18 0.839   Downloaded rayon-cond v0.4.0
+#18 0.839   Downloaded utf8parse v0.2.2
+#18 0.840   Downloaded version_check v0.9.5
+#18 0.840   Downloaded rustversion v1.0.23
+#18 0.841   Downloaded serde_path_to_error v0.1.20
+#18 0.841   Downloaded slab v0.4.12
+#18 0.842   Downloaded signal-hook-registry v1.4.8
+#18 0.842   Downloaded sha2 v0.10.9
+#18 0.843   Downloaded shlex v2.0.1
+#18 0.844   Downloaded thiserror v2.0.21
+#18 0.845   Downloaded static_assertions v1.1.0
+#18 0.846   Downloaded zmij v1.0.23
+#18 0.846   Downloaded smallvec v1.16.6
+#18 0.847   Downloaded thiserror-impl v2.0.21
+#18 0.847   Downloaded tokio-stream v0.1.19
+#18 0.849   Downloaded tempfile v3.27.0
+#18 0.850   Downloaded serde_core v1.0.229
+#18 0.851   Downloaded ryu v1.0.23
+#18 0.852   Downloaded serde_derive v1.0.229
+#18 0.852   Downloaded socket2 v0.6.5
+#18 0.853   Downloaded tracing-core v0.1.36
+#18 0.854   Downloaded unicode-ident v1.0.27
+#18 0.855   Downloaded rayon-core v1.13.0
+#18 0.856   Downloaded unicode_categories v0.1.1
+#18 0.857   Downloaded unicode-normalization-alignments v0.1.12
+#18 0.858   Downloaded serde v1.0.229
+#18 0.859   Downloaded typenum v1.20.1
+#18 0.860   Downloaded tower v0.5.3
+#18 0.863   Downloaded unicode-segmentation v1.13.3
+#18 0.864   Downloaded zerocopy-derive v0.8.66
+#18 0.868   Downloaded serde_json v1.0.154
+#18 0.871   Downloaded regex v1.13.2
+#18 0.873   Downloaded tokenizers v0.22.2
+#18 0.876   Downloaded unicode-width v0.2.3
+#18 0.877   Downloaded syn v2.0.119
+#18 0.882   Downloaded syn v3.0.10
+#18 0.885   Downloaded regex-syntax v0.8.12
+#18 0.888   Downloaded zerocopy v0.8.66
+#18 0.896   Downloaded rustix v1.1.6
+#18 0.905   Downloaded spm_precompiled v0.1.4
+#18 0.908   Downloaded tracing v0.1.44
+#18 0.914   Downloaded regex-automata v0.4.19
+#18 0.920   Downloaded tokio v1.54.1
+#18 0.965    Compiling proc-macro2 v1.0.107
+#18 0.965    Compiling unicode-ident v1.0.27
+#18 0.965    Compiling quote v1.0.47
+#18 0.965    Compiling libc v0.2.191
+#18 0.965    Compiling cfg-if v1.0.5
+#18 0.965    Compiling serde_core v1.0.229
+#18 0.965    Compiling itoa v1.0.19
+#18 0.967    Compiling version_check v0.9.5
+#18 0.972    Compiling pin-project-lite v0.2.18
+#18 0.976    Compiling zerocopy v0.8.66
+#18 0.979    Compiling once_cell v1.21.4
+#18 0.982    Compiling shlex v2.0.1
+#18 0.984    Compiling serde v1.0.229
+#18 0.984    Compiling find-msvc-tools v0.1.15
+#18 0.986    Compiling futures-core v0.3.34
+#18 0.989    Compiling memchr v2.8.3
+#18 0.989    Compiling crossbeam-utils v0.8.23
+#18 0.989    Compiling crossbeam-epoch v0.9.21
+#18 0.990    Compiling bytes v1.12.2
+#18 0.990    Compiling strsim v0.11.1
+#18 0.990    Compiling fnv v1.0.7
+#18 0.990    Compiling ident_case v1.0.1
+#18 0.990    Compiling crossbeam-deque v0.8.8
+#18 0.990    Compiling getrandom v0.3.4
+#18 0.990    Compiling getrandom v0.4.3
+#18 0.990    Compiling zmij v1.0.23
+#18 0.990    Compiling smallvec v1.16.6
+#18 0.990    Compiling typenum v1.20.1
+#18 0.990    Compiling httparse v1.10.1
+#18 0.990    Compiling rayon-core v1.13.0
+#18 0.990    Compiling pkg-config v0.3.34
+#18 0.990    Compiling log v0.4.35
+#18 0.990    Compiling rustversion v1.0.23
+#18 0.990    Compiling utf8parse v0.2.2
+#18 0.990    Compiling hashbrown v0.17.2
+#18 0.990    Compiling bitflags v2.13.2
+#18 0.990    Compiling ryu v1.0.23
+#18 0.990    Compiling either v1.19.0
+#18 0.991    Compiling tower-service v0.3.3
+#18 0.991    Compiling serde_json v1.0.154
+#18 0.991    Compiling portable-atomic v1.15.0
+#18 0.991    Compiling equivalent v1.0.3
+#18 0.991    Compiling regex-syntax v0.8.12
+#18 0.991    Compiling thiserror v2.0.21
+#18 0.991    Compiling anstyle-query v1.1.5
+#18 0.991    Compiling futures-task v0.3.34
+#18 0.991    Compiling rustix v1.1.6
+#18 0.991    Compiling foldhash v0.2.0
+#18 0.991    Compiling atomic-waker v1.1.2
+#18 0.993    Compiling unicode-width v0.2.3
+#18 1.020    Compiling paste v1.0.15
+#18 1.052    Compiling tracing-core v0.1.36
+#18 1.074    Compiling colorchoice v1.0.5
+#18 1.087    Compiling cc v1.11.3
+#18 1.100    Compiling generic-array v0.14.7
+#18 1.102    Compiling ahash v0.8.14
+#18 1.135    Compiling anstyle-parse v1.0.0
+#18 1.138    Compiling percent-encoding v2.3.2
+#18 1.143    Compiling slab v0.4.12
+#18 1.151    Compiling is_terminal_polyfill v1.70.2
+#18 1.153    Compiling tower-layer v0.3.3
+#18 1.175    Compiling minimal-lexical v0.2.1
+#18 1.175    Compiling httpdate v1.0.3
+#18 1.175    Compiling anstyle v1.0.14
+#18 1.175    Compiling sync_wrapper v1.0.2
+#18 1.175    Compiling itertools v0.14.0
+#18 1.179    Compiling base64 v0.13.1
+#18 1.183    Compiling linux-raw-sys v0.12.1
+#18 1.183    Compiling static_assertions v1.1.0
+#18 1.184    Compiling anyhow v1.0.105
+#18 1.191    Compiling unicode-segmentation v1.13.3
+#18 1.228    Compiling mime v0.3.18
+#18 1.234    Compiling clap_lex v1.1.2
+#18 1.234    Compiling unit-prefix v0.5.2
+#18 1.243    Compiling heck v0.5.0
+#18 1.269    Compiling form_urlencoded v1.2.3
+#18 1.269    Compiling futures-util v0.3.34
+#18 1.276    Compiling pastey v0.2.3
+#18 1.279    Compiling macro_rules_attribute-proc_macro v0.2.3
+#18 1.285    Compiling unicode-normalization-alignments v0.1.12
+#18 1.287    Compiling matchit v0.8.4
+#18 1.297    Compiling cpufeatures v0.2.17
+#18 1.297    Compiling unicode_categories v0.1.1
+#18 1.303    Compiling ds4-flash-rs v0.1.0 (/src)
+#18 1.327    Compiling aho-corasick v1.1.5
+#18 1.327    Compiling nom v7.1.3
+#18 1.327    Compiling anstream v1.0.0
+#18 1.333    Compiling fastrand v2.5.0
+#18 1.360    Compiling tracing v0.1.44
+#18 1.390    Compiling http v1.5.0
+#18 1.410    Compiling indexmap v2.14.2
+#18 1.466    Compiling clap_builder v4.6.10
+#18 1.480    Compiling macro_rules_attribute v0.2.3
+#18 1.502    Compiling castaway v0.2.4
+#18 1.525    Compiling syn v3.0.10
+#18 1.525    Compiling syn v2.0.119
+#18 1.698    Compiling crypto-common v0.1.7
+#18 1.698    Compiling block-buffer v0.10.4
+#18 1.741    Compiling digest v0.10.7
+#18 1.769    Compiling onig_sys v69.9.3
+#18 1.769    Compiling esaxx-rs v0.1.10
+#18 1.795    Compiling errno v0.3.15
+#18 1.795    Compiling socket2 v0.6.5
+#18 1.795    Compiling mio v1.2.5
+#18 1.795    Compiling getrandom v0.2.17
+#18 1.795    Compiling console v0.16.6
+#18 1.795    Compiling memmap2 v0.9.12
+#18 1.820    Compiling sha2 v0.10.9
+#18 1.843    Compiling signal-hook-registry v1.4.8
+#18 1.850    Compiling rand_core v0.9.5
+#18 1.860    Compiling rand_core v0.6.4
+#18 1.874    Compiling http-body v1.1.0
+#18 1.907    Compiling http-body-util v0.1.5
+#18 1.959    Compiling rayon v1.12.0
+#18 2.025    Compiling axum-core v0.5.6
+#18 2.032    Compiling indicatif v0.18.6
+#18 2.080    Compiling regex-automata v0.4.19
+#18 2.259    Compiling tempfile v3.27.0
+#18 2.428    Compiling serde_path_to_error v0.1.20
+#18 2.839    Compiling serde_derive v1.0.229
+#18 2.839    Compiling tokio-macros v2.7.2
+#18 2.839    Compiling thiserror-impl v2.0.21
+#18 2.839    Compiling clap_derive v4.6.9
+#18 2.939    Compiling darling_core v0.20.11
+#18 3.005    Compiling tokio v1.54.1
+#18 3.141    Compiling zerocopy-derive v0.8.66
+#18 3.141    Compiling monostate-impl v0.1.18
+#18 3.224    Compiling rayon-cond v0.4.0
+#18 3.233    Compiling monostate v0.1.18
+#18 3.389    Compiling clap v4.6.10
+#18 3.479    Compiling regex v1.13.2
+#18 3.689    Compiling darling_macro v0.20.11
+#18 3.767    Compiling darling v0.20.11
+#18 3.780    Compiling derive_builder_core v0.20.2
+#18 4.014    Compiling compact_str v0.9.1
+#18 4.014    Compiling spm_precompiled v0.1.4
+#18 4.014    Compiling serde_urlencoded v0.7.1
+#18 4.014    Compiling dary_heap v0.3.9
+#18 4.032    Compiling derive_builder_macro v0.20.2
+#18 4.095    Compiling derive_builder v0.20.2
+#18 4.579    Compiling hyper v1.13.0
+#18 4.579    Compiling tower v0.5.3
+#18 4.579    Compiling tokio-stream v0.1.19
+#18 4.943    Compiling hyper-util v0.1.21
+#18 5.053    Compiling axum v0.8.9
+#18 5.230    Compiling ppv-lite86 v0.2.21
+#18 5.230    Compiling half v2.7.1
+#18 5.335    Compiling rand_chacha v0.9.0
+#18 5.335    Compiling rand_chacha v0.3.1
+#18 5.399    Compiling rand v0.9.5
+#18 5.409    Compiling rand v0.8.8
+#18 6.933    Compiling onig v6.5.3
+#18 7.106    Compiling tokenizers v0.22.2
+#18 68.62 warning: variable does not need to be mutable
+#18 68.62     --> src/moe.rs:8232:13
+#18 68.62      |
+#18 68.62 8232 |         let mut packed = match pre_packed.take() {
+#18 68.62      |             ----^^^^^^
+#18 68.62      |             |
+#18 68.62      |             help: remove this `mut`
+#18 68.62      |
+#18 68.62      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+#18 68.62 
+#18 68.84 warning: function `ds4_attn_flash` is never used
+#18 68.84   --> src/attention.rs:66:8
+#18 68.84    |
+#18 68.84 66 |     fn ds4_attn_flash(
+#18 68.84    |        ^^^^^^^^^^^^^^
+#18 68.84    |
+#18 68.84    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_flash_heads` is never used
+#18 68.84    --> src/attention.rs:184:8
+#18 68.84     |
+#18 68.84 184 |     fn ds4_attn_flash_heads(
+#18 68.84     |        ^^^^^^^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_flash_peer` is never used
+#18 68.84    --> src/attention.rs:198:8
+#18 68.84     |
+#18 68.84 198 |     fn ds4_attn_flash_peer(
+#18 68.84     |        ^^^^^^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_qkv_prep_plan` is never used
+#18 68.84    --> src/attention.rs:333:8
+#18 68.84     |
+#18 68.84 333 |     fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
+#18 68.84     |        ^^^^^^^^^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_sparse_fast_tree` is never used
+#18 68.84    --> src/attention.rs:404:8
+#18 68.84     |
+#18 68.84 404 |     fn ds4_attn_sparse_fast_tree(
+#18 68.84     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_sparse_fast_partial` is never used
+#18 68.84    --> src/attention.rs:422:8
+#18 68.84     |
+#18 68.84 422 |     fn ds4_attn_sparse_fast_partial(
+#18 68.84     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `ds4_attn_merge` is never used
+#18 68.84    --> src/attention.rs:441:8
+#18 68.84     |
+#18 68.84 441 |     fn ds4_attn_merge(
+#18 68.84     |        ^^^^^^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: field `ids_start` is never read
+#18 68.84    --> src/batch.rs:258:13
+#18 68.84     |
+#18 68.84 255 |         struct Lane<'i, 'b, 'a> {
+#18 68.84     |                ---- field in this struct
+#18 68.84 ...
+#18 68.84 258 |             ids_start: usize,
+#18 68.84     |             ^^^^^^^^^
+#18 68.84 
+#18 68.84 warning: method `restore` is never used
+#18 68.84    --> src/prefix.rs:664:12
+#18 68.84     |
+#18 68.84 212 | impl PrefixCache {
+#18 68.84     | ---------------- method in this implementation
+#18 68.84 ...
+#18 68.84 664 |     pub fn restore(
+#18 68.84     |            ^^^^^^^
+#18 68.84 
+#18 68.84 warning: function `mx_splits` is never used
+#18 68.84     --> src/runtime.rs:4047:15
+#18 68.84      |
+#18 68.84 4047 | pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
+#18 68.84      |               ^^^^^^^^^
+#18 68.84 
+#18 74.87 warning: `ds4-flash-rs` (bin "ds4-flash-rs") generated 11 warnings (run `cargo fix --bin "ds4-flash-rs" -p ds4-flash-rs` to apply 1 suggestion)
+#18 74.87     Finished `release` profile [optimized + debuginfo] target(s) in 1m 14s
+#18 DONE 75.1s
+
+#19 [stage-5 2/4] COPY --from=builder /out/lib/ /usr/local/cuda/lib64/
+#19 DONE 0.1s
+
+#20 [stage-5 3/4] COPY --from=builder /out/bin/ds4-flash-rs /usr/local/bin/ds4-flash-rs
+#20 DONE 0.1s
+
+#21 [stage-5 4/4] COPY THIRD_PARTY_NOTICES.md LICENSE /usr/share/doc/ds4-flash-rs/
+#21 DONE 0.0s
+
+#22 exporting to image
+#22 exporting layers
+#22 exporting layers 9.0s done
+#22 exporting manifest sha256:6846c2fa6a12c2c6a8ba77215fe59427ace9d03f4ff62bab8ede84f78e522702 done
+#22 exporting config sha256:f0d0c24181f378afd12dc496792e40f70fe1ba0668899322283723c5991f5511 0.0s done
+#22 exporting attestation manifest sha256:3feb5a2e49ecef902cd723d1fe24834ddda7f81237d1d5f7244dc8b1899b8603 0.0s done
+#22 exporting manifest list sha256:45641b2ccf94a1b27e16ca4691ea77b02a9dc8f9410e828caaada0734a6973c4 0.0s done
+#22 naming to docker.io/library/ds4-flash-rs:ww-env-src-6c3a5e2 done
+#22 unpacking to docker.io/library/ds4-flash-rs:ww-env-src-6c3a5e2
+#22 unpacking to docker.io/library/ds4-flash-rs:ww-env-src-6c3a5e2 1.1s done
+#22 DONE 10.1s
+WW_

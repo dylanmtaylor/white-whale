@@ -1,0 +1,14 @@
+2026-12-09T00:06:43-08:00 session start: 2 warm arms, phases c6,c1,25k,needle, prime cold
+2026-12-09T00:09:53-08:00 prime prime: 190.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-09T00:13:29-08:00 prime prime-coding: 216.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-09T00:14:05-08:00 prime prime-25k: 35.7 s, hashes ok, prefix_reused_tokens=153600
+2026-12-09T00:14:06-08:00 arm C1: generation 3, set {}
+2026-12-09T00:14:38-08:00   c6: 32.6 s, hashes 18/18, step_ms=42.08, forward_ms=37.105, tokens_per_step=23.0, fills=8469
+2026-12-09T00:14:50-08:00   c1: 11.4 s, hashes 3/3, step_ms=18.57, tokens_per_step=6.19, fills=967
+2026-12-09T00:15:13-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.554, tok_s=750.6, tokens_per_step=38.46, fills=3619
+2026-12-09T00:15:32-08:00   needle: 18.9 s, hashes 2/2, fills=1569
+2026-12-09T00:15:33-08:00 arm C2: generation 4, set {}
+2026-12-09T00:16:06-08:00   c6: 32.8 s, hashes 18/18, step_ms=41.9, forward_ms=37.284, tokens_per_step=23.08, fills=8841
+2026-12-09T00:16:17-08:00   c1: 11.3 s, hashes 3/3, step_ms=18.52, tokens_per_step=6.19, fills=913
+2026-12-09T00:16:40-08:00   25k: 22.9 s, hashes 2/2, forward_ms=42.514, tok_s=753.5, tokens_per_step=38.3, fills=3510
+2026-12-09T00:16:43-08:00   needle: 3.1 s, hashes 2/2, fills=2457

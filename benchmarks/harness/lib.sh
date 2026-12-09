@@ -7,7 +7,7 @@
 #                     (default: ~/llm/models/.env when it exists, else deploy/.env); compose reads it
 #                     (--env-file) for the server's settings and key, the clients for the key
 #   WW_PORT          engine port (default 8001); WW_BASE overrides the whole URL (http://127.0.0.1:$WW_PORT)
-#   WW_IMAGE         required when starting a server, e.g. ds4-flash-rs:tp2-r68d-20261206
+#   WW_IMAGE         required when starting a server, e.g. ds4-flash-rs:ww-env-6c3a5e2 (production since 2026-12-09)
 #   WW_PROD_CONTAINER  production container stopped before a run (default dsv41-flash-rust)
 #   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch dsv41-flash-rust
 #                     when model-cli is installed)

@@ -236,7 +236,7 @@ Validation (CPU only, `CUDA_VISIBLE_DEVICES=`, `CUDA_HOME=/usr/local/cuda`,
 
 The first image built from this branch shows the change in its boot log (`docker logs <c> 2>&1 | grep '^serving'`) and in `/metrics | jq .engine`.
 
-## Stage 1b: env prefix `DS4_*` → `WW_*` (implemented, GPU validation pending)
+## Stage 1b: env prefix `DS4_*` → `WW_*` (implemented, GPU-validated 2026-12-09)
 
 User decision (2026-12-09): every engine environment variable is renamed from `DS4_X` to `WW_X`.
 `DS4_X` stays readable as a deprecated alias, so old env files, shell exports and recorded arm
@@ -372,6 +372,10 @@ build with the features on: `cargo test --release --features recipe-prefill,flas
 
 ### GPU validation (one new image, two boots; for the GPU owner)
 
+**Run 2026-12-09 on `main` 6c3a5e2: every check passed, hashes identical to r82 in both boots, Xid 519 → 519;
+production now runs `ds4-flash-rs:ww-env-latest`** ([report](../benchmarks/reports/ww-env-validation-20261209.md)). The commands below are the ones that
+were run, with the fixes found on the way.
+
 Both boots are started by hand and left up while the checks run; production is stopped once with
 `model-cli stop` and restored by an EXIT trap, so a failure anywhere brings it back. The C/C arms
 run against the live server with `warm_bracket.py run` (the same code `warm_bracket.sh` uses),
@@ -381,18 +385,19 @@ in one `env -u SHELLOPTS bash` session.
 ```bash
 # 0. Build (CPU + docker build only). The ww-env-latest alias is what deploy/profiles/tp2-prefill.yml
 #    defaults to and what the ~/llm template names: it must exist before ~/llm chore/ww-env-prefix is merged.
-E=<engine checkout of chore/rename-white-whale>; cd $E
+E=<engine checkout of main>; cd $E                               # run 2026-12-09 from main 6c3a5e2
 TAG=ds4-flash-rs:ww-env-$(git rev-parse --short=7 HEAD)
-nice -n 19 env CARGO_BUILD_JOBS=6 CUDA_HOME=/usr/local/cuda \
-  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-  cargo build --release --locked --features recipe-prefill,flashinfer-prefill
-docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t $TAG .
+# deploy/build-image.sh host = the cargo build + root Dockerfile build with the revision label (portability)
+nice -n 19 env -u SHELLOPTS CARGO_BUILD_JOBS=6 WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+  WW_RECIPE_DIR=/mnt/models/dsv41-flash-exl3/recipe bash deploy/build-image.sh host $TAG   # prints WW_
 docker tag $TAG ds4-flash-rs:ww-env-latest
 docker image inspect -f '{{index .Config.Labels "io.whitewhale.env-prefix"}}' ds4-flash-rs:ww-env-latest   # WW_
 
 # 1. Boot 1: WW_ production env (benchmarks/harness/production.env) through the harness lib.
 cd $E; export WW_IMAGE=$TAG WW_BENCH_OUT=/tmp/ww-env-boot1
-model-cli stop; trap 'cd '"$E"'; source benchmarks/harness/lib.sh; server_down; model-cli switch dsv41-flash-rust' EXIT
+# restore_production, not a bare model-cli switch: it strips the WW_* / setup exports apply_env made (with the
+# ~/llm portability template a leaked WW_HOST_PREFIX_DIR / WW_GPUS would override models/.env in production)
+model-cli stop; trap 'cd '"$E"'; source benchmarks/harness/lib.sh; server_down; restore_production' EXIT
 source benchmarks/harness/lib.sh
 server_up WW_STEP_TIMING=1 WW_MOE_STATS=0 || exit 1          # boots, waits for ^serving, leaves it up
 docker exec dsv41-flash-exl3 env | grep -c '^DS4_'                # 0
@@ -405,7 +410,7 @@ curl -s "${H[@]}" localhost:8001/metrics | jq -r '.runtime_flags.flags|keys[]' |
 curl -s "${H[@]}" -H 'content-type: application/json' -d '{"set":{"DS4_SPLIT_ARGMAX":"1"}}' \
   localhost:8001/admin/flags | jq -c .applied                     # {"WW_SPLIT_ARGMAX":"1"}
 curl -s "${H[@]}" -X POST localhost:8001/admin/flags/reset >/dev/null
-python3 -I benchmarks/harness/warm_bracket.py plan C C > $WW_BENCH_OUT/plan.json
+python3 -I benchmarks/harness/warm_bracket.py plan --phases c6,c1,25k,needle C C > $WW_BENCH_OUT/plan.json   # default phases omit the needle
 python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $WW_BENCH_OUT/plan.json \
   --out $WW_BENCH_OUT --prime cold --prefix-dir $WW_BENCH_OUT/prefix-scratch
 python3 -I benchmarks/harness/warm_bracket.py report --out $WW_BENCH_OUT --image $TAG   # C1/C2 hashes == r82
@@ -418,7 +423,7 @@ for f in compose.yml deploy/profiles/tp2-prefill.yml benchmarks/harness/override
 DC=(docker compose --env-file ~/llm/models/.env -f compose.ds4.yml -f deploy/profiles/tp2-prefill.ds4.yml \
     -f benchmarks/harness/override.ds4.yml)
 model-cli stop
-trap 'cd '"$E"'; "${DC[@]}" down --timeout 240; rm -f compose.ds4.yml deploy/profiles/tp2-prefill.ds4.yml benchmarks/harness/override.ds4.yml; model-cli switch dsv41-flash-rust' EXIT
+trap 'cd '"$E"'; "${DC[@]}" down --timeout 240; rm -f compose.ds4.yml deploy/profiles/tp2-prefill.ds4.yml benchmarks/harness/override.ds4.yml; restore_production' EXIT
 source benchmarks/harness/lib.sh; load_key                       # API_KEY; lib.sh's alias import runs BEFORE the legacy exports
 mkdir -p $WW_BENCH_OUT/prefix-scratch
 set -a; . tests/fixtures/production.ds4.env; set +a              # verbatim pre-rename production.env (DS4_*)
@@ -433,7 +438,7 @@ docker logs dsv41-flash-exl3 2>&1 | grep -c 'is deprecated, use WW_'   # == $N: 
 docker logs dsv41-flash-exl3 2>&1 | grep -c 'both set and differ'      # 0
 docker logs dsv41-flash-exl3 2>&1 | grep 'is deprecated' | sort | uniq -d | wc -l   # 0 (no duplicate line)
 curl -s -H "Authorization: Bearer $API_KEY" localhost:8001/admin/flags | jq -r '.flags|keys[]' | grep -vc '^WW_'  # 0
-python3 -I benchmarks/harness/warm_bracket.py plan C C > $WW_BENCH_OUT/plan.json
+python3 -I benchmarks/harness/warm_bracket.py plan --phases c6,c1,25k,needle C C > $WW_BENCH_OUT/plan.json   # default phases omit the needle
 python3 -I benchmarks/harness/warm_bracket.py run --backend docker --plan $WW_BENCH_OUT/plan.json \
   --out $WW_BENCH_OUT --prime cold --prefix-dir $WW_BENCH_OUT/prefix-scratch
 python3 -I benchmarks/harness/warm_bracket.py report --out $WW_BENCH_OUT --image $TAG   # hashes == boot 1 == r82
@@ -443,7 +448,7 @@ journalctl -k -b | grep -ci xid                                  # unchanged acr
 # 3. Production: only after ds4-flash-rs:ww-env-latest exists. Merge ~/llm chore/ww-env-prefix, then:
 cd ~/llm/model-cli && go test ./... && env -u SHELLOPTS go run . sync && env -u SHELLOPTS go run . sync
 git -C ~/llm diff --stat models/dsv41-flash-rust.yml lite-llm/litellm_config.yaml   # model file: DS4_ -> WW_ + image; LiteLLM: no change
-model-cli switch dsv41-flash-rust
+model-cli stop; model-cli switch dsv41-flash-rust     # switch alone keeps a running container even when the image changed
 docker exec dsv41-flash-rust env | grep -c '^DS4_'                # 0
 docker logs dsv41-flash-rust 2>&1 | grep -c 'is deprecated'      # 0
 ```

@@ -1,0 +1,5 @@
+2026-12-09T00:36:54-08:00 session start: 1 warm arms, phases 25k, prime cold
+2026-12-09T00:40:02-08:00 prime prime: 188.1 s, hashes ok, prefix_reused_tokens=0
+2026-12-09T00:40:38-08:00 prime prime-25k: 35.8 s, hashes ok, prefix_reused_tokens=153600
+2026-12-09T00:40:39-08:00 arm C1: generation 1, set {}
+2026-12-09T00:41:02-08:00   25k: 22.9 s, hashes 2/2, forward_ms=42.443, tok_s=758.4, tokens_per_step=38.3, fills=472

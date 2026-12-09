@@ -55,10 +55,13 @@ Inside the container the cards are always devices 0 and 1 (`CUDA_VISIBLE_DEVICES
 `ds_check_inference_devices` (`native/dense.cu`): exactly two visible devices, each named
 `RTX PRO 6000` with compute capability 12.0 (the test `ds_dense_create` already applied per device).
 Otherwise it exits with, e.g.,
-`inference GPUs: CUDA device 0 (NVIDIA GeForce RTX 5080, sm_120) is not an RTX PRO 6000 Blackwell (sm_120). Set WW_GPUS to the host indices or UUIDs (nvidia-smi -L) of exactly two RTX PRO 6000 Blackwell GPUs (container NVIDIA_VISIBLE_DEVICES=0,1, CUDA_VISIBLE_DEVICES=0,1)`.
+`inference GPUs: CUDA device 0 (NVIDIA GeForce RTX 5080, sm_120) is not an RTX PRO 6000 Blackwell (sm_120). Set WW_GPUS to the host indices or UUIDs (nvidia-smi -L) of exactly two RTX PRO 6000 Blackwell GPUs (container NVIDIA_VISIBLE_DEVICES=void, CUDA_VISIBLE_DEVICES=0,1)`
+(verbatim from the 2026-12-09 GPU run with `WW_GPUS=0,1`).
 The check uses only `cudaGetDeviceCount` / `cudaGetDeviceProperties` (no `cudaSetDevice`, no context), so
 a wrongly selected card is only enumerated. The message names `WW_GPUS` (Compose-only, so the engine
-prints the container's `NVIDIA_VISIBLE_DEVICES` it resolved to).
+prints the `NVIDIA_VISIBLE_DEVICES` its own process sees, which on this host is `void`: in CDI mode the
+NVIDIA runtime injects the devices and rewrites the variable in the container process's environment; `docker exec env`
+and `docker inspect` still show the configured value, e.g. `0,1`).
 
 ## Image build
 
@@ -126,6 +129,9 @@ set and a dummy key file, from the main checkout's directory (`--project-directo
 
 ## GPU validation plan (to run later, GPU owner)
 
+**Run 2026-12-09 on `main` 6c3a5e2** ([report](../benchmarks/reports/ww-env-validation-20261209.md)): steps 1-4 (source image with `bundled-cuda.env`;
+the host-toolkit-over-bundled variant of step 4 not run) and 6 passed; step 5 (`WW_PORT=8002`) not run.
+
 Run after the `final-vllm-20261209` session; each boot through the harness (`lib.sh server_up`, production
 stopped and restored by an EXIT trap), cold prime on an empty prefix tier so hashes compare with r82.
 
@@ -140,7 +146,9 @@ stopped and restored by an EXIT trap), cold prime on an empty prefix tier so has
    `inference GPUs: CUDA device 0 (NVIDIA GeForce RTX 5080, ...) is not an RTX PRO 6000 Blackwell` message;
    during the attempt `nvidia-smi --query-compute-apps=pid,gpu_uuid --format=csv` lists no engine process
    on GPU 0 and GPU 0's memory use is unchanged (enumeration only). Also `WW_GPUS=1` (one card): exits with
-   `1 CUDA device(s) visible, the engine needs exactly 2`.
+   `inference GPUs: 1 CUDA device(s) visible, the engine needs exactly 2. Set WW_GPUS to ...` (same suffix).
+   Both refusals verified 2026-12-09 (`benchmarks/reports/ww-env-validation-20261209.md`): exit code 1 after ~5 s,
+   GPU 0 memory unchanged, no process on GPU 0, no Xid.
 4. **Clean-checkout source build:** `git clone` this branch into an empty dir, `deploy/build-image.sh source`
    (no host toolkit used), then boot with `--env-file deploy/bundled-cuda.env` (harness: export the two names) and repeat step 1's hashes;
    `docker exec dsv41-flash-exl3 ls /usr/local/cuda/lib64` shows the three bundled libraries and

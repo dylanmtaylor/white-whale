@@ -1,0 +1,28 @@
+xid_before=519 WW_GPUS=GPU-be8d705d-f8bc-da51-581c-d9391a90a9f6,GPU-3779f614-bbb2-d23b-42ec-bcdb441956f1
+Stopping dsv41-flash-rust...
+ Container dsv41-flash-rust Stopping 
+ Container dsv41-flash-rust Stopped 
+ Container dsv41-flash-rust Removing 
+ Container dsv41-flash-rust Removed 
+DeepSeek V4.1 Flash (custom Rust TP2, 512k ctx, 6 sessions) stopped.
+boot_s=79
+NVIDIA_VISIBLE_DEVICES=GPU-be8d705d-f8bc-da51-581c-d9391a90a9f6,GPU-3779f614-bbb2-d23b-42ec-bcdb441956f1
+Runtime=nvidia Mounts=/mnt/models/dsv41-flash-exl3/recipe/cpuexp/build:/cpuexp /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/plans:/plans /tmp/ww-val/boot3a/prefix-scratch:/prefix /mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3 /usr/local/cuda:/usr/local/cuda 
+DS4_ names: 0 deprecation lines: 0 inference-GPU lines: 0
+metrics engine: White Whale keys: 92
+engine pids: 1971931 1972056 
+  engine pid 1972056 on GPU 1 ( 85426 MiB)
+  engine pid 1972056 on GPU 2 ( 90294 MiB)
+GPU0: no engine process (PASS)
+  C1         control      {}
+2026-12-09T00:22:55-08:00 session start: 1 warm arms, phases 25k, prime cold
+2026-12-09T00:26:02-08:00 prime prime: 186.9 s, hashes ok, prefix_reused_tokens=0
+2026-12-09T00:26:38-08:00 prime prime-25k: 35.3 s, hashes ok, prefix_reused_tokens=153600
+2026-12-09T00:26:39-08:00 arm C1: generation 1, set {}
+2026-12-09T00:27:02-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.579, tok_s=751.9, tokens_per_step=38.3, fills=491
+run rc=0
+warm bracket boot3a: image ds4-flash-rs:ww-env-6c3a5e2 prime cold (222.2 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1        -        -        -    751.9        -        -        -      ok    0  control
+dsv41-flash-rust ds4-flash-rs:tp2-r82-20261208 Up 5 seconds (health: starting)
+xid_after=519

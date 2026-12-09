@@ -1,0 +1,21 @@
+xid_before=519 WW_GPUS=0,1
+Stopping dsv41-flash-rust...
+ Container dsv41-flash-rust Stopping 
+ Container dsv41-flash-rust Stopped 
+ Container dsv41-flash-rust Removing 
+ Container dsv41-flash-rust Removed 
+DeepSeek V4.1 Flash (custom Rust TP2, 512k ctx, 6 sessions) stopped.
+server exited during boot
+exited after 5 s
+ExitCode=1 Status=exited NVIDIA=NVIDIA_VISIBLE_DEVICES=0,1
+2:Error: inference GPUs: CUDA device 0 (NVIDIA GeForce RTX 5080, sm_120) is not an RTX PRO 6000 Blackwell (sm_120). Set WW_GPUS to the host indices or UUIDs (nvidia-smi -L) of exactly two RTX PRO 6000 Blackwell GPUs (container NVIDIA_VISIBLE_DEVICES=void, CUDA_VISIBLE_DEVICES=0,1)
+cuBLAS workspace: engine-owned, tracked, legacy 32 MiB / side 32 MiB per context; cuBLAS default pool CUBLAS_WORKSPACE_CONFIG=:64:1 (WW_CUBLAS_WORKSPACE_MIB)
+Error: inference GPUs: CUDA device 0 (NVIDIA GeForce RTX 5080, sm_120) is not an RTX PRO 6000 Blackwell (sm_120). Set WW_GPUS to the host indices or UUIDs (nvidia-smi -L) of exactly two RTX PRO 6000 Blackwell GPUs (container NVIDIA_VISIBLE_DEVICES=void, CUDA_VISIBLE_DEVICES=0,1)
+engine-like processes seen on GPU0 during attempt (excluding pre-existing pids):
+GPU0 memory.used before: 12263 MiB; samples range: 12263 MiB 12263 MiB 
+apps now: 
+pid, gpu_uuid
+7139, GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136
+18584, GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136
+dsv41-flash-rust ds4-flash-rs:tp2-r82-20261208 Up 5 seconds (health: starting)
+xid_after=519

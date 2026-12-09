@@ -1,0 +1,38 @@
+xid_before=519
+Stopping dsv41-flash-rust...
+ Container dsv41-flash-rust Stopping 
+ Container dsv41-flash-rust Stopped 
+ Container dsv41-flash-rust Removing 
+ Container dsv41-flash-rust Removed 
+DeepSeek V4.1 Flash (custom Rust TP2, 512k ctx, 6 sessions) stopped.
+shell WW_ exports: 1
+boot_s=75
+container WW_ names: 0  DS4_ names: 171
+NVIDIA_VISIBLE_DEVICES=1,2
+deprecation lines: 171
+both-set lines: 0
+duplicate deprecation lines: 0
+comm: file 1 is not in sorted order
+comm: file 2 is not in sorted order
+comm: input is not in sorted order
+admin/flags 26 non-WW: []
+engine pids: 1941667 1941755 
+  engine pid 1941755 on GPU 1 ( 85364 MiB)
+  engine pid 1941755 on GPU 2 ( 89910 MiB)
+GPU0: no engine process (PASS)
+  C1         control      {}
+2026-12-09T00:18:51-08:00 session start: 1 warm arms, phases c6,c1,25k,needle, prime warm
+2026-12-09T00:19:01-08:00 prime prime: 9.7 s, hashes ok, prefix_reused_tokens=2423808
+2026-12-09T00:19:31-08:00 prime prime-coding: 29.8 s, hashes ok, prefix_reused_tokens=4849408
+2026-12-09T00:19:54-08:00 prime prime-25k: 23.1 s, hashes ok, prefix_reused_tokens=307200
+2026-12-09T00:19:55-08:00 arm C1: generation 1, set {}
+2026-12-09T00:20:27-08:00   c6: 32.3 s, hashes 18/18, step_ms=42.14, forward_ms=36.969, tokens_per_step=23.0, fills=8204
+2026-12-09T00:20:38-08:00   c1: 11.4 s, hashes 3/3, step_ms=18.54, tokens_per_step=6.19, fills=967
+2026-12-09T00:21:01-08:00   25k: 22.8 s, hashes 2/2, forward_ms=42.385, tok_s=756.8, tokens_per_step=38.63, fills=3638
+2026-12-09T00:21:05-08:00   needle: 3.6 s, hashes 2/2, fills=2961
+run rc=0
+warm bracket boot2: image ds4-flash-rs:ww-env-6c3a5e2 prime warm (62.6 s, restored=True) boot 75 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.54    36.97    42.14    756.8     6.19      6.4     8204      ok    0  control
+dsv41-flash-rust ds4-flash-rs:tp2-r82-20261208 Up 5 seconds (health: starting)
+xid_after=519
