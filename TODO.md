@@ -4,6 +4,21 @@ These investigations are ordered by priority. The [experiment ledger](benchmarks
 
 ## 1. Close the remaining vLLM gap: six-client ~400k decode
 
+**Plateau reached; final comparison run 2026-12-08** (three fresh boots per engine, interleaved).
+
+White Whale r82 leads vLLM on:
+- cold prefill (1.29–1.32x);
+- the six-client prime (1.49x);
+- C1 and C6 404k decode (1.19x and 1.34x);
+- 25k and short decode (1.6–1.9x).
+
+vLLM still leads on:
+- burst mean TTFT;
+- six concurrent cold prompts sharing a 25k prefix (2.7 s against 12.4 s): the next lever, if any, is in-flight shared-prefix dedup;
+- the cached 400k restore.
+
+See [BENCHMARKS.md](BENCHMARKS.md).
+
 **Promoted 2026-12-05 (round 68a):** `DS4_LAZY_CAPACITY=1` is now the production default on the unchanged image (+7 % six-stream 404k coding, +5 % 25k C6, outputs identical, all memory gates passed; see [gates](benchmarks/reports/lazy-capacity-gates-20261205.md)). The decode arena was rejected ([A/B](benchmarks/reports/arena-ab-20261205.md)). **Qualified 2026-12-05 (14:33 PST), steps 2–6:** `candidate/r68` is merged into `main`, and production runs `ds4-flash-rs:tp2-r68b-20261205`. The image is now a default with `DS4_FREE_BATCH=1` (batched reclaim fence) and `DS4_WARMUP_DECODE=1` (decode warm-up).
 - **`DS4_FREE_BATCH=1`:** six-stream 404k coding +4.1 to +5.0 % in 3/3 brackets (~313 against 300–302 tok/s), host forward −3 ms per step, 25k C6 +1 to +2 %, 400k essays +6 %, 400k needles 5/5.
 - **`DS4_WARMUP_DECODE=1`:** boot +4.9 s, gain within noise.

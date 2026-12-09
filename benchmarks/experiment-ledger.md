@@ -674,6 +674,33 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 
 [Report](reports/r82-prefill-kernels-20261208.md) · [Raw](results/agents/r82-20261208/)
 
+**Final White Whale vs vLLM comparison on production r82 (2026-12-08 20:48–23:38 PST).** No candidate. Three fresh boots
+per engine, interleaved N1 V1 N2 V2 N3 V3, same scripts / prompts / seeds (`final.sh`). Native was booted by the harness
+with a fresh prefix tier; vLLM used the `dsv41-flash-exl3` compose with a fresh LMCache disk dir. Medians, native vs vLLM:
+- **Cold single prompts:** 60k / 196k / 505k 4.61 / 15.15 / 41.45 s against 6.07 / 19.60 / 53.47 s (1.29–1.32x).
+- **Cold six-client 404k prime:** 181.2 s against 269.1 s (vLLM 266.5–404.6). vLLM's mean / first TTFT are earlier:
+  159 / 49 s against 181 / 180 s.
+- **Warm repeats:** 0.05 / 0.08 / 0.10 s against 0.19 / 0.28 / 0.43 s.
+- **404k decode:** C1 331.2 against 278.5 tok/s (step 18.68 against 18.32 ms; 6.19 against 5.11 tokens per step);
+  C6 525.9 against 392.1.
+- **25k edits:** C6 733 against 447, C1 476 against 252. **Short decode** 1 / 4 / 6 clients: 431 / 764 / 778 against
+  252 / 450 / 495.
+- **400k essays:** 306 against 132 tok/s on the first pass, 326 against 194 on the second.
+- **Needles:** 400k 5/5 everywhere.
+
+vLLM wins:
+- burst mean and first TTFT;
+- six concurrent cold 25.6k prompts sharing a prefix: 2.7 s against 12.4 s (vLLM computes the shared prefix once);
+- the cached 6 × 400k restore: 1.5 s against 2.6 s;
+- its intermittent fast-prefill samples: up to 13.9k tok/s, against a median of 9.4–10.0k.
+
+Hashes: native prime, C6, C1, 25k and the 100k needle equal the references in 3/3 runs. The native essays show two
+classes across boots (N2 = r82 X6), not a gate fixture. vLLM's decode outputs differ from run to run.
+
+Xid 519 → 519, no fault. Production r82 restored. The optimisation loop has plateaued.
+
+[BENCHMARKS.md](../BENCHMARKS.md) · [Report](reports/final-native-vs-vllm-20261209.md) · [Raw](results/agents/final-vllm-20261209/)
+
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
 At the production 1 GiB expert headroom, a 64 MiB threshold and 512 MiB pre-allocation reserve let all six Pi requests finish with matching outputs. In the cold six-client burst the Round 60 control stopped at 69.25 MiB free on GPU 2. The candidate completed all 68 requests with at least 283.25 MiB sampled free. Cold priming took 47.66 s on the candidate. The guarded control supplied no corresponding time. On matched warm prefixes, long-context decode was 214.2 / 213.3 / 213.5 tok/s and shared coding throughput was 526.09 / 523.57 / 522.57 tok/s in deployed / candidate / deployed order. All 60 outputs matched both controls. The candidate also passed half- and full-window receipt checks, six concurrent 403,994-token requests and both held-out Go tests on the live Pi edit. The release matched the 197/200 GSM8K and 159/164 HumanEval baselines but stopped on the second 100k retrieval at 255.25 MiB free on GPU 2. The remaining nine release stages did not run. Round 60 remains the production default. [Report](reports/plain-scratch-round66.md) · [Measurements](results/agents/round66-plain-scratch.json)

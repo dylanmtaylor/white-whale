@@ -1,0 +1,24 @@
+2026-12-08T20:48:41-08:00 session start: N1:native V1:vllm N2:native V2:vllm N3:native V3:vllm; xid=519
+Stopping dsv41-flash-rust...
+ Container dsv41-flash-rust Stopping 
+ Container dsv41-flash-rust Stopped 
+ Container dsv41-flash-rust Removing 
+ Container dsv41-flash-rust Removed 
+DeepSeek V4.1 Flash (custom Rust TP2, 512k ctx, 6 sessions) stopped.
+2026-12-08T20:48:47-08:00 begin N1 native; gpu1/2 apps: []
+2026-12-08T21:10:00-08:00 end N1 rc=0 fault=0 prime_wall_s=187.493170168 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=34 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0 xid_after=519 
+2026-12-08T21:10:00-08:00 begin V1 vllm; gpu1/2 apps: []
+2026-12-08T21:44:23-08:00 end V1 rc=0 fault=0 prime_wall_s=275.804524098 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=519 
+2026-12-08T21:44:23-08:00 begin N2 native; gpu1/2 apps: []
+2026-12-08T22:05:58-08:00 end N2 rc=0 fault=0 prime_wall_s=190.102872599 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=27 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0 xid_after=519 
+2026-12-08T22:05:58-08:00 begin V2 vllm; gpu1/2 apps: []
+2026-12-08T22:42:04-08:00 end V2 rc=0 fault=0 prime_wall_s=411.331730859 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=519 
+2026-12-08T22:42:04-08:00 begin N3 native; gpu1/2 apps: []
+2026-12-08T23:03:45-08:00 end N3 rc=0 fault=0 prime_wall_s=187.501387212 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=29 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0 xid_after=519 
+2026-12-08T23:03:45-08:00 begin V3 vllm; gpu1/2 apps: []
+2026-12-08T23:38:16-08:00 end V3 rc=0 fault=0 prime_wall_s=272.895145164 fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0 xid_after=519 
+2026-12-08T23:38:16-08:00 restoring production
+No model is currently running.
+Starting dsv41-flash-rust (dsv41-flash-rust)...
+
+2026-12-08T23:38:17-08:00 session done; dsv41-flash-rust ds4-flash-rs:tp2-r82-20261208
