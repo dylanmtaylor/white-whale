@@ -28,7 +28,7 @@ The first requests after the essays asked for regression tests in six files from
 
 ## Expert transfers
 
-A separate instrumented build ran each plan once using the same request sequence. We sampled the counters while the server was idle before and after each wave. Local device 0 maps to host GPU 1 and local device 1 to host GPU 2. The slot counter includes new full or rank slots and submitted promotions. The cold-staging counter counts expert entries submitted to the temporary ring during prompt processing. Entries can recur. Transfer bytes and GPU stall time were not measured. [Counter implementation](https://github.com/theogravity/custom-deepseek-4.1-flash-inference-engine/commit/240c278ddc54e0b14fab6a8d7375adf1caafe780)
+A separate instrumented build ran each plan once using the same request sequence. We sampled the counters while the server was idle before and after each wave. Local device 0 maps to host GPU 1 and local device 1 to host GPU 2. The slot counter includes new full or rank slots and submitted promotions. The cold-staging counter counts expert entries submitted to the temporary ring during prompt processing. Entries can recur. Transfer bytes and GPU stall time were not measured. [Counter implementation](https://github.com/theogravity/white-whale/commit/240c278ddc54e0b14fab6a8d7375adf1caafe780)
 
 | Workload and counter | Production, host GPU 1 / 2 | 2% plan, host GPU 1 / 2 | Change across both GPUs |
 |---|---:|---:|---:|

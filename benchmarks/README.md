@@ -42,7 +42,7 @@ For the cache comparison, start fresh processes with `WW_AGENT_TEXT_CACHE=0`, th
 
 The Pi task includes the driver, starting tree and held-out grader. A separate set of CUDA microbenchmarks tests kernels from their corresponding historical revisions. The revision table maps workstation commit IDs in older benchmark receipts to their published Git revisions. Source trees differ only where identifying metadata or receipt fields were sanitized. [Pi coding task](pi-edit/) · [CUDA microbenchmarks](micro/) · [Revision table](source-revisions.tsv)
 
-The [workstation campaign archive](https://github.com/theogravity/custom-deepseek-4.1-flash-inference-engine/tree/archive/benchmark-campaigns/campaigns) preserves the earlier experiment drivers, including the rejected variants and per-kernel timing tables.
+The [workstation campaign archive](https://github.com/theogravity/white-whale/tree/archive/benchmark-campaigns/campaigns) preserves the earlier experiment drivers, including the rejected variants and per-kernel timing tables.
 
 ## Other benchmark commands
 
