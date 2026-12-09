@@ -141,6 +141,7 @@ curl -fsS http://127.0.0.1:8001/health
 | Reproduce benchmarks | [Benchmark index](benchmarks/) |
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) |
+| Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
 | Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Benchmark history and fixed faults](docs/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation

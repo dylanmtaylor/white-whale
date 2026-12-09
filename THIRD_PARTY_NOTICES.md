@@ -250,7 +250,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Rust dependencies
 
-The 152 crates of `Cargo.lock` that are built for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
+The 152 crates of `Cargo.lock` that the engine (`ds4-flash-rs`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
 x86_64-unknown-linux-gnu`), grouped by the license expression they declare. Where an expression offers a choice, the engine
 uses the crate under MIT or Apache-2.0. The full license texts are in each crate's source and repository. None of the crates'
 registry sources contains a NOTICE file. Texts that must accompany binary copies and are not MIT or Apache-2.0 are
@@ -279,6 +279,20 @@ Okanohara, `sais.hxx` (c) 2008-2009 Yuta Mori).
 **MIT AND BSD-3-Clause** (1): matchit 0.8.4
 
 **Zlib** (1): foldhash 0.2.0
+
+### ww-top (dashboard)
+
+`ww-top/` is a separate workspace member (the terminal dashboard, docs/dashboard.md); it is not linked into the engine and
+not part of the image. Besides crates already listed above (`clap`, `serde_json` and others), it builds these 47, all MIT
+or Apache-2.0 (ureq is built without TLS, so no `ring`/`rustls`/`webpki-roots`):
+
+**MIT OR Apache-2.0** (28): base64 0.23.1, by_address 1.2.1, deranged 0.5.9, document-features 0.2.12, indoc 2.0.8, kasuari 0.4.13, line-clipping 0.3.8, litrs 1.1.0, lock_api 0.4.14, num-conv 0.2.2, num-traits 0.2.19, num_threads 0.1.8, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking_lot 0.12.5, parking_lot_core 0.9.12, powerfmt 0.2.1, rustc_version 0.4.1, scopeguard 1.2.0, semver 1.0.28, signal-hook-mio 0.2.5, time 0.3.55, time-core 0.1.9, unicode-truncate 2.0.1, ureq 3.6.0, ureq-proto 0.7.2, utf8-zero 0.8.1
+
+**MIT** (16): convert_case 0.10.0, crossterm 0.29.0, darling 0.24.1, darling_core 0.24.1, darling_macro 0.24.1, derive_more 2.1.1, derive_more-impl 2.1.1, instability 0.3.14, libm 0.2.16, lru 0.18.5, ratatui 0.30.2, ratatui-core 0.1.2, ratatui-crossterm 0.1.2, ratatui-widgets 0.3.2, strum 0.28.0, strum_macros 0.28.0
+
+**Apache-2.0 OR MIT** (2): autocfg 1.5.1, signal-hook 0.3.18 (declared as `Apache-2.0/MIT`)
+
+**Apache-2.0** (1): approx 0.5.1
 
 ### Oniguruma (onig_sys 69.9.3)
 

@@ -1,7 +1,7 @@
 # Docs index
 
 Long-lived references: [engine.md](engine.md) (generation and drafters), [serving.md](serving.md) (running the engine),
-[testing.md](testing.md) (test suites), [development-history.md](development-history.md) (bring-up log). Promoted flags and
+[testing.md](testing.md) (test suites), [dashboard.md](dashboard.md) (`ww-top` live dashboard), [development-history.md](development-history.md) (bring-up log). Promoted flags and
 rejected experiments: the [experiment ledger](../benchmarks/experiment-ledger.md) (the TODO.md queue was retired on
 2026-12-09; its final status snapshot is `git show 57a1834:TODO.md`). Every other file here is a dated design or analysis note; its
 top lines say whether it was measured, and where.
