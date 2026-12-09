@@ -19,8 +19,9 @@
 # experiment/confidence-trace-replay (default-off flag; identical to r71 otherwise):
 #   cd <worktree> && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
 #     && docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-#        -t ds4-flash-rs:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
-# (the Dockerfile copies target/release/ds4-flash-rs: build without CARGO_TARGET_DIR, or copy the binary there).
+#        -t white-whale:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
+# (the Dockerfile copies target/release/white-whale (ds4-flash-rs before the rename's stage 3): build without
+# CARGO_TARGET_DIR, or copy the binary there).
 # The production image (ds4-flash-rs:tp2-r71-20261206) also works but prints the legacy line (kept/accepted/scores,
 # learned rounds only): C1 is then fine, C6 / 25k can be attributed per phase only.
 #

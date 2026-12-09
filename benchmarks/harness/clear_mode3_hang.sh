@@ -48,7 +48,8 @@ for f in arm.sh session.sh check.py summarize.py nsys-light.yml core-compose.yml
 [ -f "$WT/benchmarks/harness/lib.sh" ] || die "missing worktree $WT"
 docker image inspect "$IMG" >/dev/null 2>&1 || die "missing image $IMG"
 [ -x "$HERE/hang/hang_watchdog.sh" ] || die "missing $HERE/hang/hang_watchdog.sh"
-tmp=$(mktemp -d); c=$(docker create "$IMG") && docker cp "$c:/usr/local/bin/ds4-flash-rs" "$tmp/b" >/dev/null; docker rm "$c" >/dev/null 2>&1
+exe=$(docker image inspect -f '{{index .Config.Entrypoint 0}}' "$IMG")   # the engine binary (also on pre-stage-3 images)
+tmp=$(mktemp -d); c=$(docker create "$IMG") && docker cp -L "$c:$exe" "$tmp/b" >/dev/null; docker rm "$c" >/dev/null 2>&1
 syms=$(readelf -S -W "$tmp/b" 2>/dev/null | grep -cE '\.symtab|\.debug_info|\.debug_line'); rm -rf "$tmp"
 [ "$syms" = 3 ] || die "$IMG binary lacks .symtab/.debug_info/.debug_line (found $syms of 3): stacks would be unsymbolised"
 docker image inspect "${WW_GDB_IMAGE:-ds4-gdb:local}" >/dev/null 2>&1 || \

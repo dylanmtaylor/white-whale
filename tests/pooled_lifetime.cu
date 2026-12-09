@@ -1,5 +1,5 @@
 // Run on two peer-accessible GPUs after a recipe build. From the engine root:
-// nvcc -std=c++17 -O2 -arch=sm_120 -I native tests/pooled_lifetime.cu <path-to-libds4.a> -lcublas -lcublasLt -o /tmp/ds4-pooled-lifetime
+// nvcc -std=c++17 -O2 -arch=sm_120 -I native tests/pooled_lifetime.cu <path-to-libwhitewhale.a> -lcublas -lcublasLt -o /tmp/ds4-pooled-lifetime
 // CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 WW_SLOT_ASYNC_ALLOC=1 /tmp/ds4-pooled-lifetime
 // The slot cases also set WW_SLOT_ASYNC_ALLOC=1 and check whether freeing an
 // expert slot waits for a blocked peer-side reader before pool address reuse.

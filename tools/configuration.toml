@@ -53,7 +53,7 @@ example = "Static expert placement plans (relative to the repo root)."
 [setup.WW_HOST_PREFIX_DIR]
 default = "${HOME}/.cache/ds4-flash-rs/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
-notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (README, Operate). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it)."
+notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (README, Operate). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default is still the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migrate with the server down: mv ~/.cache/ds4-flash-rs ~/.cache/white-whale, then set WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix (docs/notes/rename-white-whale-2026-12-09.md, stage 3). The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
 example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
 example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 
@@ -177,7 +177,7 @@ effect = "When WW_CUBLAS_WORKSPACE_MIB is set and this is unset, the engine sets
 [process.XDG_CACHE_HOME]
 source = "src/swap.rs"
 default = "unset"
-effect = "Live-swap directory fallback ($XDG_CACHE_HOME/ds4-flash-rs/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache."
+effect = "Live-swap directory fallback ($XDG_CACHE_HOME/white-whale/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache."
 
 [process.CUDA_HOME]
 source = "build.rs"
@@ -2886,7 +2886,7 @@ note = "Host timers runtime-switchable via POST /admin/flags; the hop-fusion dev
 [flags.WW_SWAP_DIR]
 group = "prefix"
 kind = "path"
-default = "unset ($WW_PREFIX_DIR/live, else $XDG_CACHE_HOME or $HOME/.cache + ds4-flash-rs/live)"
+default = "unset ($WW_PREFIX_DIR/live, else $XDG_CACHE_HOME or $HOME/.cache + white-whale/live)"
 status = "active"
 source = "src/swap.rs"
 doc = "Directory for the disk tier of suspended (live) request KV images."

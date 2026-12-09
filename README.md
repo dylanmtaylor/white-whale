@@ -1,6 +1,6 @@
 # White Whale
 
-White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It provides Anthropic Messages and OpenAI Chat Completions APIs and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. The binary, crate and image tags are still `ds4-flash-rs` pending a rename round.
+White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It provides Anthropic Messages and OpenAI Chat Completions APIs and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. The crate, binary and image are `white-whale` ([names](#names-you-will-see)).
 
 Requires two NVIDIA RTX PRO 6000 Blackwell GPUs (enforced) and about 256 GB of host RAM; see [Requirements](#requirements). White Whale was built and tuned on one system, the [benchmark workstation](#benchmark-workstation) (two RTX PRO 6000 Blackwell on a Threadripper PRO 9965WX with 256 GB RAM and NVMe), and every published number comes from it: you can try it on other systems that meet the hard requirements, but may not reach the same performance, and other platforms are untested.
 

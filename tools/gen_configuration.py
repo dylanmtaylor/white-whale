@@ -423,7 +423,7 @@ def render(meta, flags, switch):
     # 6. CLI
     w("## Binary CLI flags")
     w("")
-    w("`ds4-flash-rs [global flags] <infer|bench|verify|serve> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand. Production runs `serve` (see the `command:` of the compose files).")
+    w("`white-whale [global flags] <infer|bench|verify|serve> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand. Production runs `serve` (see the `command:` of the compose files).")
     w("")
     w("| Scope | Flag | Default | Effect |")
     w("|---|---|---|---|")

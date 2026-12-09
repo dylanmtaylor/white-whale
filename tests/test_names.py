@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
+import check_names  # noqa: E402
 import env_rename  # noqa: E402
 
 
@@ -106,6 +107,67 @@ class ImageTags(unittest.TestCase):
             text = (REPO / f).read_text()
             self.assertIn('io.whitewhale.image="white-whale"', text, f)
             self.assertIn('io.whitewhale.env-prefix="WW_"', text, f)
+
+
+class NameChecker(unittest.TestCase):
+    def test_the_tree_has_no_live_pre_rename_names(self):
+        self.assertEqual(check_names.check(REPO), [])
+
+    def test_rules(self):
+        h = check_names.hits
+        self.assertEqual(h("cargo build --bin ds4-flash-rs"), [(1, "ds4-flash-rs")])
+        self.assertEqual(h("image: ds4-flash-rs:tp2-r82-20261208"), [])  # historical image tags stay valid
+        self.assertEqual(h("source: ${HOME}/.cache/ds4-flash-rs/prefix"), [])  # deprecated default, one cycle
+        self.assertEqual(h("ln -s white-whale /usr/local/bin/ds4-flash-rs"), [])
+        self.assertEqual(h("a libds4.a\nb ds4_flash_rs::x\nc dsv41-flash-rust"),
+                         [(1, "libds4"), (2, "ds4_flash_rs"), (3, "dsv41-flash-rust")])
+        self.assertEqual(h("ds4_flash_launch ds_getenv_flag DS4KV004 /mnt/models/dsv41-flash-exl3"), [])
+
+    def test_a_new_mention_fails_outside_the_allow_list_and_history(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            subprocess.run(["git", "init", "-q", str(t)], check=True)
+            (t / "docs/notes").mkdir(parents=True)
+            (t / "docs/notes/old.md").write_text("ran ds4-flash-rs\n")
+            (t / "README.md").write_text("ok dsv41-flash-rust\n")
+            (t / "run.sh").write_text("docker logs dsv41-flash-rust\n")
+            self.assertEqual(check_names.check(t), ["run.sh:1: dsv41-flash-rust"])
+            r = subprocess.run([sys.executable, str(REPO / "tools/check_names.py"), str(t)], capture_output=True,
+                               text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("run.sh:1: dsv41-flash-rust", r.stdout)
+
+    def test_suite_runs_the_checker(self):
+        self.assertIn("step names python3 tools/check_names.py .", (REPO / "tools/test_all.sh").read_text())
+
+
+class Stage3(unittest.TestCase):
+    def test_crate_binary_library(self):
+        cargo = (REPO / "Cargo.toml").read_text()
+        self.assertIn('name = "white-whale"', cargo.split("[workspace]")[0])
+        self.assertIn('name = "white-whale"', (REPO / "Cargo.lock").read_text())
+        build = (REPO / "build.rs").read_text()
+        self.assertIn('out.join("libwhitewhale.a")', build)
+        self.assertIn("cargo:rustc-link-lib=static=whitewhale", build)
+        self.assertIn("!target/release/white-whale", (REPO / ".dockerignore").read_text())
+        for f in ("Dockerfile", "deploy/Dockerfile.source"):
+            text = (REPO / f).read_text()
+            self.assertIn('ENTRYPOINT ["/usr/local/bin/white-whale"]', text, f)
+            self.assertIn("ln -s white-whale /usr/local/bin/ds4-flash-rs", text, f)
+        self.assertIn('concat!(env!("CARGO_CRATE_NAME"), "::")', (REPO / "src/runtime.rs").read_text())
+
+    def test_nsys_entrypoint_picks_the_installed_binary(self):
+        with tempfile.TemporaryDirectory() as t:
+            # the wrapper's logic with the paths swapped for a temp dir: new binary first, else the pre-rename one
+            script = (f'b={t}/white-whale; [ -x $b ] || b={t}/ds4-flash-rs; echo "$b" "$@"')
+            old = Path(t) / "ds4-flash-rs"
+            old.touch()
+            old.chmod(0o755)
+            r = subprocess.run(["sh", "-c", script, "white-whale", "serve", "--port", "1"], capture_output=True,
+                               text=True, check=True)
+            self.assertEqual(r.stdout.split(), [str(old), "serve", "--port", "1"])
+        self.assertIn("b=/usr/local/bin/white-whale; [ -x $$b ] || b=/usr/local/bin/ds4-flash-rs;",
+                      (REPO / "benchmarks/harness/nsys.yml").read_text())
 
 
 if __name__ == "__main__":

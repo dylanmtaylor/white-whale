@@ -7,7 +7,7 @@
 #           Docker with BuildKit and the model pack's recipe/ directory. Run the result with
 #           --env-file deploy/bundled-cuda.env (host CUDA bind moved out of the way).
 #   host    the workstation's fast path: cargo build on the host (Rust 1.100, CUDA 13.5 toolkit, FlashInfer
-#           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/ds4-flash-rs; the
+#           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/white-whale; the
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).
 #   TAG     the image name. Default: WW_TP2_IMAGE when set (the image deploy/profiles/tp2-prefill.yml runs), else the
 #           release scheme white-whale:<short sha> plus the moving tags white-whale:latest (the tp2-prefill.yml and
@@ -59,7 +59,7 @@ source)
     ;;
 host)
     [[ -n ${WW_FLASHINFER_DIR:-} ]] || die "host build: set WW_FLASHINFER_DIR to a FlashInfer 946200de checkout (csrc/, include/)"
-    [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/ds4-flash-rs)"
+    [[ -z ${CARGO_TARGET_DIR:-} ]] || die "host build: unset CARGO_TARGET_DIR (the Dockerfile copies target/release/white-whale)"
     run env CUDA_HOME="${WW_CUDA_DIR:-/usr/local/cuda}" WW_RECIPE_DIR="$recipe" WW_FLASHINFER_DIR="$WW_FLASHINFER_DIR" \
         cargo build --release --locked --features recipe-prefill,flashinfer-prefill
     run docker build --label "org.opencontainers.image.revision=$rev" "${tags[@]}" .

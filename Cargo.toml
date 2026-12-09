@@ -1,5 +1,5 @@
 [package]
-name = "ds4-flash-rs"
+name = "white-whale"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
@@ -7,7 +7,7 @@ description = "White Whale: native Rust + CUDA TP2 inference engine for DeepSeek
 
 [workspace]
 # The engine is the root package (default member: `cargo build` at the root builds only it and still writes
-# target/release/ds4-flash-rs); ww-top is the CUDA-free terminal dashboard (docs/dashboard.md).
+# target/release/white-whale); ww-top is the CUDA-free terminal dashboard (docs/dashboard.md).
 members = [".", "ww-top"]
 default-members = ["."]
 

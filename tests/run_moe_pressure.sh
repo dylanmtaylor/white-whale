@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A recipe-enabled libds4.a supplies the production peer and shard code.
+# A recipe-enabled libwhitewhale.a supplies the production peer and shard code.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:?supply the absolute path to a recipe-prefill libds4.a}
+archive=${1:?supply the absolute path to a recipe-prefill libwhitewhale.a}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cuda=${CUDA_HOME:-/usr/local/cuda}

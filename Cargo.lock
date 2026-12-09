@@ -546,7 +546,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ds4-flash-rs"
+name = "white-whale"
 version = "0.1.0"
 dependencies = [
  "anyhow",
