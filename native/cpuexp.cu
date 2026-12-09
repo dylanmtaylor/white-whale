@@ -1,4 +1,4 @@
-// CPU execution of decode routes whose expert has no VRAM slot
+/* SPDX-License-Identifier: MIT. Mailbox layout and protocol adapted from the Diffbot recipe (https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000, recipe/cpuexp/cpuexp_mbox.h, revision 6110453b), original Copyright (c) 2026 Diffbot, MIT; see THIRD_PARTY_NOTICES.md. */ // CPU execution of decode routes whose expert has no VRAM slot
 // (`DS4_CPU_EXPERTS=1`). The CPU side is the recipe's expert runtime
 // (`cpuexp/build/libcpuexp_rt.so`, MIT, built for this host's CPU), loaded with
 // dlopen. It computes EXL3 MUL1 experts from the pinned cold-plan copies with

@@ -1,4 +1,4 @@
-// Framework-independent adapter for FlashInfer's two DSV4 BF16 launchers.
+/* SPDX-License-Identifier: MIT. Compiles launch templates from FlashInfer (https://github.com/flashinfer-ai/flashinfer) commit 946200de, Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES, BSD-3-Clause; see THIRD_PARTY_NOTICES.md. */ // Framework-independent adapter for FlashInfer's two DSV4 BF16 launchers.
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include <mutex>
