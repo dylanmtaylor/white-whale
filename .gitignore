@@ -24,3 +24,6 @@ benchmarks/results/**/RUN*-DONE
 benchmarks/results/**/*.nohup
 # Process core dumps (host memory image: may hold the API key and prompts)
 benchmarks/results/**/core.*
+
+# Temporary handoff notes (delete after reading)
+/TODO.md
