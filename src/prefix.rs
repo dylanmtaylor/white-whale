@@ -661,6 +661,7 @@ impl PrefixCache {
         }
         state
     }
+    #[cfg(test)]
     pub fn restore(
         &mut self,
         tokens: &[u32],

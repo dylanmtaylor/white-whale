@@ -798,13 +798,19 @@ mod tests {
         assert_eq!(parser.stop, None);
     }
 
+    /// CPU only (~1 s). Needs the model pack's tokenizer and `encoding/tests`
+    /// goldens (`WW_PACK`, default `/mnt/models/dsv41-flash-exl3`); without the
+    /// pack it prints a skip note and passes.
     #[test]
-    #[ignore = "requires the checkpoint tokenizer and reference golden files"]
     fn checkpoint_goldens_and_plain_control_spelling() {
         use std::{fs, path::PathBuf};
         let pack = PathBuf::from(
             crate::env::var_os("WW_PACK").unwrap_or_else(|| "/mnt/models/dsv41-flash-exl3".into()),
         );
+        if !pack.join("tokenizer.json").is_file() {
+            eprintln!("skipped: no checkpoint tokenizer at {} (set WW_PACK)", pack.display());
+            return;
+        }
         let t = Tokenizer::from_file(pack.join("tokenizer.json")).unwrap();
         let mut plain = t.clone();
         plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());

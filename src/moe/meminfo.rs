@@ -676,8 +676,12 @@ mod tests {
                 lagged: Vec::new(),
             }
         }
+        /// `driver_plain` goes negative when a free returns more than the
+        /// driver consumed (`malloc_sub`) or frees run ahead of allocations;
+        /// signed arithmetic keeps debug builds from overflowing (release
+        /// wrapped to the same value).
         fn real_free(&self) -> usize {
-            self.total - self.untracked - self.driver_plain as usize - self.pool_reserved
+            (self.total as i64 - self.untracked as i64 - self.driver_plain - self.pool_reserved as i64) as usize
         }
         fn sample(&self) -> Sample {
             Sample {

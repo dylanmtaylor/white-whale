@@ -63,6 +63,7 @@ unsafe extern "C" {
     #[cfg(all(test, feature = "flashinfer-prefill"))]
     fn ds4_attn_flash_bytes(pos: i32, batch: i32, compressed_rows: i32, width: i32) -> usize;
     #[cfg(feature = "flashinfer-prefill")]
+    #[cfg(test)]
     fn ds4_attn_flash(
         dev: i32,
         scratch: *mut c_void,
@@ -181,6 +182,7 @@ unsafe extern "C" {
         freqs: *const f32,
     ) -> i32;
     #[cfg(feature = "flashinfer-prefill")]
+    #[cfg(test)]
     fn ds4_attn_flash_heads(
         dev: i32,
         scratch: *mut c_void,
@@ -190,23 +192,6 @@ unsafe extern "C" {
         compressed_rows: i32,
         ids: *const i32,
         width: i32,
-        sink: *const f32,
-        out: *mut f32,
-        heads: i32,
-    ) -> i32;
-    #[cfg(feature = "flashinfer-prefill")]
-    fn ds4_attn_flash_peer(
-        dev: i32,
-        scratch: *mut c_void,
-        peer: i32,
-        peer_scratch: *mut c_void,
-        pos: i32,
-        batch: i32,
-        compressed_rows: i32,
-        ids: *const i32,
-        peer_ids: *mut i32,
-        width: i32,
-        q: *const f32,
         sink: *const f32,
         out: *mut f32,
         heads: i32,
@@ -330,6 +315,7 @@ unsafe extern "C" {
         batch: i32,
     ) -> i32;
     // `WW_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md).
+    #[cfg(test)]
     fn ds4_attn_qkv_prep_plan(rows: i32, nheads: i32, npairs: i32, grids: *mut i32) -> i32;
     fn ds4_attn_normalize_to_v2(
         device: i32,
@@ -401,6 +387,7 @@ unsafe extern "C" {
         batch: i32,
         out: *mut f32,
     ) -> i32;
+    #[cfg(test)]
     fn ds4_attn_sparse_fast_tree(
         device: i32,
         scratch: *mut c_void,
@@ -419,6 +406,7 @@ unsafe extern "C" {
         batch: i32,
         out: *mut f32,
     ) -> i32;
+    #[cfg(test)]
     fn ds4_attn_sparse_fast_partial(
         device: i32,
         scratch: *mut c_void,
@@ -438,6 +426,7 @@ unsafe extern "C" {
         divisors: *mut f32,
         out: *mut f32,
     ) -> i32;
+    #[cfg(test)]
     fn ds4_attn_merge(
         device: i32,
         m0: *const f32,
@@ -4505,6 +4494,7 @@ fn apply_span(
     // and the peer heads [32, 64); KV-side work stays here.
     let local_heads = if peer.is_some() { HEADS / 2 } else { HEADS };
     // `WW_PREFILL_COPY_HIDE`: this state's identity in the peer picks key.
+    #[cfg_attr(not(feature = "flashinfer-prefill"), allow(unused_variables))]
     let state_key = &*state as *const AttentionState as usize;
     // A queued (batched) index selection writes the picks after the span
     // loop: only spans whose every row reaches the grouped attention launch

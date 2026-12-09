@@ -4044,6 +4044,7 @@ pub(crate) fn verification_mx_tiles(configured: i32, single_upto: usize, batch: 
 /// Each output element is the in-order FP32 sum of these partials, so two
 /// launches over the same K produce the same bits for a row only if they
 /// agree on this count.
+#[cfg(test)]
 pub(crate) fn mx_splits(full_rows: usize, cols: usize) -> usize {
     (cols / 32).min((512 * 64usize).div_ceil(full_rows)).max(1)
 }

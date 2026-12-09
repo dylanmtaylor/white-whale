@@ -50,6 +50,10 @@ const DRAFT_TOP_K: usize = 3;
 const SLOT_BYTES: usize = 3 * (HIDDEN * INTER * 3 / 8 + 2 * (HIDDEN + INTER));
 #[cfg(feature = "recipe-prefill")]
 mod tp2;
+#[cfg(not(feature = "recipe-prefill"))]
+mod recipe_off;
+#[cfg(not(feature = "recipe-prefill"))]
+use recipe_off::*;
 #[cfg(feature = "recipe-prefill")]
 pub(crate) const RANK_SLOT_BYTES: usize =
     3 * (HIDDEN * (INTER / 2) * 3 / 8 + 2 * (HIDDEN + INTER / 2));
@@ -209,7 +213,9 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_create(device: i32, out: *mut *mut c_void) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stream_destroy(stream: *mut c_void);
     fn ds_moe_peer_tag(link: *mut c_void, lane: i32);
     fn ds_moe_peer_bytes(link: *const c_void) -> usize;
@@ -240,6 +246,7 @@ unsafe extern "C" {
         peer_x: *mut *mut c_void,
         peer_output: *mut *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_cold(
         stream: *mut c_void,
         jobs: *const Job,
@@ -257,7 +264,9 @@ unsafe extern "C" {
     #[cfg(feature = "recipe-prefill")]
     fn ds_cold_scratch_release(stream: *mut c_void, floor: usize, released: *mut usize) -> i32;
     fn ds_moe_peer_release(link: *mut c_void, floor: usize, released: *mut usize) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_ring_init(stream: *mut c_void, slots: i32) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_cold_stage(
         stream: *mut c_void,
         pinned: *const *const c_void,
@@ -444,6 +453,7 @@ unsafe extern "C" {
         n_zero: i32,
         weighted: *mut f32,
     ) -> i32;
+    #[cfg(feature = "recipe-prefill")]
     fn ds_recipe_group_dev(
         scratch: *mut *mut c_void,
         capacity: *mut usize,
@@ -2032,6 +2042,10 @@ impl DeviceCache {
         if !self.cold_stream.is_null() {
             return Ok(());
         }
+        ensure!(
+            cfg!(feature = "recipe-prefill"),
+            "cold-expert prompt groups require the recipe-prefill build feature"
+        );
         let count = cold_ring();
         let mut stream = ptr::null_mut();
         cuda(unsafe { ds_cold_stream_create(self.device, &mut stream) })?;
@@ -3473,6 +3487,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
+    #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
     let (mut verified, mut mismatched) = (0usize, 0usize);
     ensure!(
         !cold_experts().is_empty(),
@@ -3501,11 +3516,13 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                 cache.pinned.insert(key);
                 continue;
             }
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let parts = checkpoint_parts(&weights, key)?;
             #[cfg(feature = "recipe-prefill")]
             tp2::warm_expert(&weights, &parts);
             let capacity = cache.capacity(SLOT_BYTES)?;
             let group_start = cache.clock;
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
             let slot = cache.acquire(&weights, key, capacity, group_start)?;
             if pin {
                 cache.pinned.insert(key);
@@ -3564,6 +3581,7 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
                     cache.pinned.insert(key);
                     continue;
                 }
+                #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
                 let parts = checkpoint_parts(&weights, key)?;
                 let capacity = cache.capacity(SLOT_BYTES)?;
                 let group_start = cache.clock;
@@ -7212,6 +7230,7 @@ impl Dispatch<'_> {
             }
         }
         drop(_cold_range);
+        #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
         let mut bytes = rows.len()
             * ((splits as usize * HIDDEN + 2 * INTER) * size_of::<f32>()
                 + HIDDEN * 2
@@ -8229,7 +8248,7 @@ fn forward<const E: usize, const K: usize>(
         && expert_stats::path().is_none()
         && peer_table_ready;
     let (routes, mut shared_out) = if use_gpu_router {
-        let mut packed = match pre_packed.take() {
+        let packed = match pre_packed.take() {
             Some(packed) => packed,
             None => {
                 let bias_dev = rt.vector_ptr(&format!("{base}.gate.bias"), E)?;
@@ -11153,9 +11172,9 @@ mod tests {
     /// CPU cost of the resident decode hit path (`acquire` on a resident
     /// key: LFU touch, sibling updates, eviction-order maintenance) and of an
     /// eviction-candidate search, at production-like cache sizes. Run with
-    /// `cargo test --release ... acquire_host_bench -- --ignored --nocapture`.
+    /// `cargo test --release ... acquire_host_bench -- --nocapture` (CPU only,
+    /// ~0.05 s; the default suite runs it as a smoke test, timings unchecked).
     #[test]
-    #[ignore]
     fn acquire_host_bench() {
         let pinned_n: usize = crate::env::var("BENCH_PINNED").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
         let evictable_n: usize = crate::env::var("BENCH_EVICTABLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);

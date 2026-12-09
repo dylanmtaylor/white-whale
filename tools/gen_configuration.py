@@ -15,6 +15,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
+from typing import overload
 
 REPO = Path(__file__).resolve().parents[1]
 META = REPO / "tools" / "configuration.toml"
@@ -90,12 +91,19 @@ def switchable():
     out = {}
     for m in re.finditer(r'Flag \{ name: "(WW_[A-Z0-9_]+)", accepts: "([^"]*)"(.*?)idle_only: (true|false)', body, re.S):
         out[m.group(1)] = (m.group(2), m.group(4) == "true")
-    n = int(re.search(r"pub\(crate\) static FLAGS: \[Flag; (\d+)\]", text).group(1))
+    size = re.search(r"pub\(crate\) static FLAGS: \[Flag; (\d+)\]", text)
+    if size is None:
+        raise Fail("src/runtime_flags.rs: no `static FLAGS: [Flag; N]` array length")
+    n = int(size.group(1))
     if len(out) != n:
         raise Fail(f"src/runtime_flags.rs: parsed {len(out)} switchable flags, the array has {n}")
     return out
 
 
+@overload
+def interpolate(value: None) -> None: ...
+@overload
+def interpolate(value: str) -> str: ...
 def interpolate(value):
     """Compose's ${VAR:-default} with the default taken (the value when nothing is exported)."""
     if value is None:
@@ -284,7 +292,7 @@ def appearances(name):
     return [rel(p) for p in files(SETUP_SCAN) if pat.search(p.read_text())]
 
 
-def render(meta, flags, unread, switch):
+def render(meta, flags, switch):
     prod = production()
     fm = meta["flags"]
     L = []
@@ -464,7 +472,7 @@ def compose_summary(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--check", action="store_true", help="exit 1 if CONFIGURATION.md is stale")
     args = ap.parse_args()
     try:
@@ -472,7 +480,7 @@ def main():
         flags, unread = registry()
         switch = switchable()
         validate(meta, flags, unread, switch)
-        text = render(meta, flags, unread, switch)
+        text = render(meta, flags, switch)
     except Fail as e:
         print(f"gen_configuration: {e}", file=sys.stderr)
         return 2
