@@ -1,0 +1,120 @@
+"""CPU tests for the machine-setup plumbing (docs/portability-2026-12-09.md): the harness never leaks its
+settings into the production stack, and every key lookup (lib.sh, the watchdog, warm_bracket.py, the tools)
+resolves the same token in the same order."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tools"))
+import ww_env  # noqa: E402  # type: ignore
+
+LIB = REPO / "benchmarks" / "harness" / "lib.sh"
+WW_SH = REPO / "tools" / "ww_env.sh"
+REVIEW_LIST = ["WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_GPUS", "WW_PORT", "WW_MODEL_DIR", "WW_CUDA_DIR",
+               "WW_API_KEY", "WW_TP2_IMAGE", "WW_EXTRA_COMPOSE"]
+L = ww_env.LEGACY_PREFIX
+
+
+def clean_env(home, **extra):
+    env = {k: v for k, v in os.environ.items()
+           if k != "SHELLOPTS" and not k.startswith(("WW_", L)) and k not in
+           ("API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY", "RAYON_NUM_THREADS")}
+    env["HOME"] = str(home)
+    env.update(extra)
+    return env
+
+
+class RestoreProduction(unittest.TestCase):
+    def test_model_cli_sees_no_harness_setting(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            stub = t / "bin"
+            stub.mkdir()
+            dump = t / "model-cli.env"
+            (stub / "model-cli").write_text('#!/bin/sh\nenv > "$STUB_DUMP"\necho "$@" > "$STUB_DUMP.args"\n')
+            (stub / "model-cli").chmod(0o755)
+            script = f"""
+                export WW_BENCH_OUT={t}/out
+                source {LIB}
+                printf '%s\\n' "${{SETUP_VARS[@]}}" > {t}/setup_vars
+                export WW_IMAGE=engine:test API_KEY=test-token
+                apply_env WW_GPUS=0,1 WW_PORT=9999 WW_MODEL_DIR=/x WW_CUDA_DIR=/y WW_HOST_CUDA_TARGET=/z \\
+                    WW_API_KEY=test-token RAYON_NUM_THREADS=3 {L}LEGACY_FLAG=1
+                export WW_EXTRA_COMPOSE="-f extra.yml"
+                env | grep -c '^WW_' > {t}/exported
+                restore_production
+            """
+            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump))
+            r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertTrue(dump.exists(), r.stderr)
+            self.assertEqual((t / "model-cli.env.args").read_text().split(), ["switch", "dsv41-flash-rust"])
+            self.assertGreater(int((t / "exported").read_text()), 100, "apply_env exported production.env")
+            setup = (t / "setup_vars").read_text().split()
+            for name in REVIEW_LIST:
+                self.assertIn(name, setup)
+            seen = {line.split("=", 1)[0] for line in dump.read_text().splitlines() if "=" in line}
+            leaked = sorted(n for n in seen if n.startswith(("WW_", L)) or n in setup)
+            self.assertEqual(leaked, [], "harness settings reached model-cli")
+            self.assertIn("PATH", seen)
+
+
+class KeyResolution(unittest.TestCase):
+    CASES = [
+        # (models/.env, deploy-style WW_ENV_FILE content or None, process env, expected)
+        ("WW_API_KEY=\nLITELLM_MASTER_KEY=from-models\n", None, {}, "from-models"),   # empty WW_API_KEY skipped
+        ("LITELLM_MASTER_KEY=lm\nWW_API_KEY=ww\n", None, {}, "ww"),                    # WW_API_KEY first
+        (None, "WW_API_KEY=explicit\n", {}, "explicit"),
+        ("LITELLM_MASTER_KEY=file\n", None, {"WW_API_KEY": "from-env"}, "from-env"),
+        ("LITELLM_MASTER_KEY=file\n", None, {"WW_API_KEY": "", "LITELLM_MASTER_KEY": "env-lm"}, "env-lm"),
+        ("WW_API_KEY=\n", None, {}, None),
+    ]
+
+    def test_bash_and_python_agree(self):
+        for models, explicit, penv, want in self.CASES:
+            with self.subTest(models=models, explicit=explicit, env=penv), tempfile.TemporaryDirectory() as t:
+                t = Path(t)
+                extra = dict(penv)
+                if models is not None:
+                    (t / "llm" / "models").mkdir(parents=True)
+                    (t / "llm" / "models" / ".env").write_text(models)
+                if explicit is not None:
+                    (t / "explicit.env").write_text(explicit)
+                    extra["WW_ENV_FILE"] = str(t / "explicit.env")
+                env = clean_env(t, **extra)
+                r = subprocess.run(["bash", "-c", f"source {WW_SH}; ww_api_key"], env=env,
+                                   capture_output=True, text=True)
+                got_sh = r.stdout.strip() if r.returncode == 0 else None
+                old_home = os.environ.get("HOME")
+                try:
+                    os.environ["HOME"] = str(t)
+                    got_py = ww_env.api_key(environ=env)
+                finally:
+                    os.environ["HOME"] = old_home
+                self.assertEqual(got_sh, want)
+                self.assertEqual(got_py, want)
+                if (REPO / "deploy" / ".env").exists():
+                    self.skipTest("a local deploy/.env would add a fallback")
+
+    def test_watchdog_and_warm_bracket_use_the_helpers(self):
+        self.assertIn("KEY=$(ww_api_key)", (REPO / "benchmarks/harness/hang/hang_watchdog.sh").read_text())
+        self.assertIn("ww_env.api_key()", (REPO / "benchmarks/harness/warm_bracket.py").read_text())
+        self.assertIn("k=$(ww_api_key)", LIB.read_text())
+
+
+class Defaults(unittest.TestCase):
+    def test_url_and_pack_defaults(self):
+        self.assertEqual(ww_env.base_url(environ={}), "http://127.0.0.1:8001")
+        self.assertEqual(ww_env.base_url(environ={"WW_PORT": "8123"}), "http://127.0.0.1:8123")
+        self.assertEqual(ww_env.base_url(environ={"WW_BASE": "http://h:1", "WW_PORT": "9"}), "http://h:1")
+        self.assertEqual(ww_env.model_file("tokenizer.json", environ={}),
+                         "/mnt/models/dsv41-flash-exl3/tokenizer.json")
+        self.assertEqual(ww_env.model_file("tokenizer.json", environ={"WW_MODEL_DIR": "/data/p"}),
+                         "/data/p/tokenizer.json")
+
+
+if __name__ == "__main__":
+    unittest.main()

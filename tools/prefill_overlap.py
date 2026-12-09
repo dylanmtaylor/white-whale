@@ -12,6 +12,9 @@ import time
 from urllib.request import Request, urlopen
 
 from six_streams import MODEL, api_keys, query
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 @dataclass
@@ -126,7 +129,7 @@ def measure(base, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--out", type=Path)
     group.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

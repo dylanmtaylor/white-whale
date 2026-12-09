@@ -45,11 +45,6 @@ import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
 AGENTS = REPO / "benchmarks" / "results" / "agents"
 
 
-def default_base():
-    """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001> (as warm_bracket.sh / lib.sh)."""
-    return ww_env.get("WW_BASE") or f"http://127.0.0.1:{ww_env.get('WW_PORT', '8001')}"
-
-
 HIST = AGENTS / "vllm-gap-coding-20261205" / "histories.json"
 REF25 = AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
 GATE_TEMPLATE = AGENTS / "r75-20261207"
@@ -862,16 +857,11 @@ class Session:
 
 
 def key_from_env():
-    k = os.environ.get("API_KEY") or os.environ.get("DSV41_API_KEY") or os.environ.get("LITELLM_MASTER_KEY")
+    """The bearer token, resolved as lib.sh load_key (tools/ww_env.py api_key)."""
+    k = ww_env.api_key()
     if not k:
-        p = Path(ww_env.get("WW_ENV_FILE", Path.home() / "llm/models/.env"))
-        if p.exists():
-            for line in p.read_text().splitlines():
-                if line.startswith(("LITELLM_MASTER_KEY=", "DSV41_API_KEY=")):
-                    k = line.split("=", 1)[1].strip()
-                    break
-    if not k:
-        sys.exit("no API key: set WW_ENV_FILE (LITELLM_MASTER_KEY / DSV41_API_KEY) or API_KEY")
+        sys.exit("no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in ~/llm/models/.env), "
+                 "or set WW_ENV_FILE / API_KEY")
     return k
 
 
@@ -1090,11 +1080,11 @@ def main(argv=None):
     for x in ("plan", "out", "image", "prefix_dir", "compose", "session_env"):
         d.add_argument("--" + x.replace("_", "-"), default="")
     d.add_argument("--prime", choices=("warm", "cold"), default="warm")
-    d.add_argument("--base", default=default_base())
+    d.add_argument("--base", default=ww_env.base_url())
     r = sub.add_parser("run")
     r.add_argument("--plan", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--base", default=default_base())
+    r.add_argument("--base", default=ww_env.base_url())
     r.add_argument("--backend", choices=("docker", "mock"), default="docker")
     r.add_argument("--prime", choices=("warm", "cold"), default="warm")
     r.add_argument("--prefix-dir", default="")

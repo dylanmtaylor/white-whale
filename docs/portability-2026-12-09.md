@@ -18,10 +18,11 @@ the same names go in `~/llm/models/.env`, the env file Compose reads for `~/llm/
 |---|---|---|---|
 | `WW_API_KEY` | none (required; falls back to `LITELLM_MASTER_KEY`) | `compose.yml`, model-cli template, engine (`serve`), harness `load_key` | Bearer token clients must send. Compose passes it to the container as `LITELLM_MASTER_KEY` (the name every image, including pre-portability ones, reads); the engine itself now also reads `WW_API_KEY` first (then `DSV41_API_KEY`, `LITELLM_MASTER_KEY`). No LiteLLM needed |
 | `WW_GPUS` | `1,2` | `compose.yml` (`NVIDIA_VISIBLE_DEVICES`), model-cli template, harness (`nvidia-smi -i`, GPU-in-use checks, VRAM samplers), `tools/six_capacity.py` | The two inference GPUs: host indices or UUIDs (`nvidia-smi -L`), comma-separated, exactly two |
-| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | `compose.yml`, `bundled-cuda.yml`, model-cli template, `override.yml` (`WW_CPUEXP_DIR` default), `deploy/build-image.sh` | Host path of the model pack, mounted read-only at the fixed container path `/mnt/models/dsv41-flash-exl3` |
-| `WW_HOST_PREFIX_DIR` | `$HOME/.cache/ds4-flash-rs/prefix` | `compose.yml`, `bundled-cuda.yml`, model-cli template, harness | Prefix cache (64 GiB disk tier) and live KV swap (`/prefix/live`, 128 GiB disk tier): ~192 GiB, NVMe. Must exist and be writable by `WW_RUN_UID` (the bind does not create it; `lib.sh` creates it for harness runs) |
-| `WW_PLANS_DIR` | `./plans` (repo root; was `$HOME/llm/custom-deepseek-4.1-flash-inference-engine/plans`) | `compose.yml`, `bundled-cuda.yml`, model-cli template (absolute default there) | Static expert placement plans (`WW_COLD_PLAN=/plans/cold-local.json`) |
-| `WW_CUDA_DIR` | `/usr/local/cuda` | `compose.yml`, model-cli template, `deploy/build-image.sh host` (`CUDA_HOME`) | Host CUDA 13 toolkit mounted at `/usr/local/cuda` for images built with the root `Dockerfile`. Not mounted with `deploy/profiles/bundled-cuda.yml` |
+| `WW_MODEL_DIR` | `/mnt/models/dsv41-flash-exl3` | `compose.yml`, model-cli template, `override.yml` (`WW_CPUEXP_DIR` default), `deploy/build-image.sh` | Host path of the model pack, mounted read-only at the fixed container path `/mnt/models/dsv41-flash-exl3` |
+| `WW_HOST_PREFIX_DIR` | `$HOME/.cache/ds4-flash-rs/prefix` | `compose.yml`, model-cli template, harness | Prefix cache (64 GiB disk tier) and live KV swap (`/prefix/live`, 128 GiB disk tier): ~192 GiB, NVMe. Must exist and be writable by `WW_RUN_UID` (the bind does not create it; `lib.sh` creates it for harness runs) |
+| `WW_PLANS_DIR` | `./plans` (repo root; was `$HOME/llm/custom-deepseek-4.1-flash-inference-engine/plans`) | `compose.yml`, model-cli template (absolute default there) | Static expert placement plans (`WW_COLD_PLAN=/plans/cold-local.json`) |
+| `WW_CUDA_DIR` | `/usr/local/cuda` | `compose.yml`, model-cli template, `deploy/build-image.sh host` (`CUDA_HOME`) | Host CUDA 13 toolkit mounted at `/usr/local/cuda` for images built with the root `Dockerfile`. `deploy/bundled-cuda.env` sets it to the empty `./deploy/no-host-cuda` |
+| `WW_HOST_CUDA_TARGET` | `/usr/local/cuda` | `compose.yml` | Container path of the `WW_CUDA_DIR` bind. `deploy/bundled-cuda.env` sets `/opt/no-host-cuda`, so the self-contained image's bundled `/usr/local/cuda/lib64` stays visible |
 | `WW_PORT` | `8001` | `compose.yml` / `tp2-prefill.yml` / `recipe-prefill.yml` command and healthcheck, model-cli template, harness (`BASE`), `warm_bracket.py`, hang watchdog | HTTP port (host networking) |
 | `WW_TP2_IMAGE` | `ds4-flash-rs:ww-env-latest` | `tp2-prefill.yml`, `deploy/build-image.sh` | Engine image (local tag) |
 | `WW_RUN_UID` / `WW_RUN_GID` | `1000` | `compose.yml` | Container user; must own `WW_HOST_PREFIX_DIR` |
@@ -30,7 +31,7 @@ the same names go in `~/llm/models/.env`, the env file Compose reads for `~/llm/
 | `WW_BASE` | `http://127.0.0.1:$WW_PORT` | harness, `warm_bracket.py` | Engine URL for every driver and client (`--base`) |
 | `WW_RECIPE_DIR` | `$WW_MODEL_DIR/recipe` | `build.rs`, `deploy/build-image.sh` | The pack's `recipe/` dir: the Diffbot expert GEMM kernel the `recipe-prefill` feature compiles (named build context `recipe` for the source build) |
 | `WW_FLASHINFER_DIR` | host build: required; source build: fetched from GitHub | `build.rs`, `deploy/build-image.sh` | FlashInfer checkout at `946200de` (`csrc/`, `include/`; build.rs checks `tools/flashinfer-sm120.sha256`) |
-| `WW_CPU_EXPERTS_CPUS` | unset: derived (was `0-4,6-10,12-16,18-22`) | engine (`WW_CPU_EXPERTS=1` only; off in production) | CPU expert pool. Unset now derives one logical CPU per physical core of the allowed set (`/proc/self/status`, SMT siblings from `/sys`), leaving every sixth core free, and logs it; on the 9965WX that is exactly the old default. Refuses with a message when fewer than two cores result |
+| `WW_CPU_EXPERTS_CPUS` | unset: derived (was `0-4,6-10,12-16,18-22`) | engine (`WW_CPU_EXPERTS=1` only; off in production) | CPU expert pool. Unset now derives one logical CPU per physical core of the allowed set (`/proc/self/status`; per core the lowest allowed SMT sibling from `/sys`, so cpusets of second threads work), leaving every sixth core free, and logs it. The sixth-core rule mirrors the 9965WX's six-core CCDs (one core per CCD free; exactly the old default there) and is only a heuristic on other CPUs. Refuses with a message when fewer than two cores result |
 
 `WW_GPUS`, `WW_MODEL_DIR`, `WW_CUDA_DIR`, `WW_PORT` are registered in `src/env_registry.rs` `UNREAD`
 (Compose only); `WW_API_KEY` in `FLAGS` (read by `src/main.rs`).
@@ -72,9 +73,11 @@ prints the container's `NVIDIA_VISIBLE_DEVICES` it resolved to).
   the same pinned `ubuntu:24.04` as `Dockerfile`, the binary, and `libcudart.so.13`, `libcublas.so.13`,
   `libcublasLt.so.13` (the binary's only CUDA `NEEDED` entries) in `/usr/local/cuda/lib64`, its RUNPATH.
   Labels: `io.whitewhale.env-prefix=WW_`, `io.whitewhale.cuda=bundled-13.5`, revision. Self-contained except
-  for the driver (injected by the NVIDIA runtime). Run it with `deploy/profiles/bundled-cuda.yml`, which
-  `!override`s the volume list without the toolkit mount (Compose >= 2.24.4). With the mount (default) the
-  host toolkit shadows the bundled libraries, which also works.
+  for the driver (injected by the NVIDIA runtime). Run it with `--env-file deploy/.env --env-file
+  deploy/bundled-cuda.env`: Compose has no "remove one volume" primitive, and an overlay that `!override`s
+  the volume list also drops mounts other files add (the harness `/cpuexp`), so the CUDA bind is never
+  removed, only moved: `WW_CUDA_DIR=./deploy/no-host-cuda` mounted at `WW_HOST_CUDA_TARGET=/opt/no-host-cuda`.
+  With the default bind the host toolkit shadows the bundled libraries, which also works.
 - `deploy/build-image.sh source`: `docker build -f deploy/Dockerfile.source --build-context
   recipe=$WW_RECIPE_DIR --build-arg REVISION=$(git rev-parse HEAD) -t $WW_TP2_IMAGE .`. `DRY_RUN=1` prints it.
 - Checked: `docker build --check` (no warnings) for both Dockerfiles, with and without the named contexts.
@@ -139,9 +142,9 @@ stopped and restored by an EXIT trap), cold prime on an empty prefix tier so has
    on GPU 0 and GPU 0's memory use is unchanged (enumeration only). Also `WW_GPUS=1` (one card): exits with
    `1 CUDA device(s) visible, the engine needs exactly 2`.
 4. **Clean-checkout source build:** `git clone` this branch into an empty dir, `deploy/build-image.sh source`
-   (no host toolkit used), then boot with `-f deploy/profiles/bundled-cuda.yml` and repeat step 1's hashes;
+   (no host toolkit used), then boot with `--env-file deploy/bundled-cuda.env` (harness: export the two names) and repeat step 1's hashes;
    `docker exec dsv41-flash-exl3 ls /usr/local/cuda/lib64` shows the three bundled libraries and
-   `ldd /usr/local/bin/ds4-flash-rs` resolves them there. Then the same image without `bundled-cuda.yml`
+   `ldd /usr/local/bin/ds4-flash-rs` resolves them there. Then the same image without `bundled-cuda.env`
    (host toolkit mounted over them): same hashes.
 5. **Port:** `WW_PORT=8002` boot: healthcheck healthy, `/health` on 8002, nothing on 8001.
 6. **model-cli:** after merging `~/llm chore/portability`, `go run . sync` twice, `model-cli switch

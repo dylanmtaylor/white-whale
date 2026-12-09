@@ -5,10 +5,14 @@ import json
 import struct
 from collections import Counter
 from pathlib import Path
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint", nargs="?", type=Path, default=Path("/mnt/models/dsv41-flash-exl3"))
+    parser.add_argument("checkpoint", nargs="?", type=Path, default=Path(ww_env.model_file("")))
     parser.add_argument("--gbps", nargs=2, type=float, default=[1702.39, 1702.74], help="Measured memory bandwidth for each stage, decimal GB/s")
     parser.add_argument("--packed", action="store_true", help="read checkpoint MXFP8 data and scales directly on the GPU")
     args = parser.parse_args()

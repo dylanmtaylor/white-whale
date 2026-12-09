@@ -19,8 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 SVC=${SVC:-dsv41-flash-exl3}; URL=${METRICS_URL:-http://127.0.0.1:${WW_PORT:-8001}/metrics}
 POLL=${POLL:-30}; STILL=${STILL:-10}; CORE_WAIT=${CORE_WAIT:-180}
-EF=${WW_ENV_FILE:-$HOME/llm/models/.env}; [ -n "${WW_ENV_FILE:-}" ] || [ -f "$EF" ] || EF="$HERE/../../../deploy/.env"
-KEY=${API_KEY:-$(grep -E '^(WW_API_KEY|LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$EF" 2>/dev/null | sort -r | head -1 | cut -d= -f2-)}  # WW_API_KEY sorts first
+KEY=$(ww_api_key)  # as lib.sh load_key: first non-empty WW_API_KEY / LITELLM_MASTER_KEY, env then env files
 log() { echo "$(date -Is) $*" >> "$O/HANG-$label"; }
 
 user_core() { # trigger a GPU core through the driver's pipe, if the boot created one; wait for the file to settle

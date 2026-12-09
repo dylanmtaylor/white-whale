@@ -13,6 +13,9 @@ from threading import Barrier
 
 from long_ctx_decode import context, wave
 from six_streams import MODEL, query
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 ENGINE = Path(__file__).resolve().parents[1]
 ENGINE_REV = "61e43d7f008d806f06174e57103d23e148aac0ff"
@@ -119,7 +122,7 @@ def measure(base, key, phase, number, prompts, limit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--setup-repo", type=Path, default=ENGINE.parent, help="checkout of the llm setup repository")
     parser.add_argument("--seed", type=int, default=441203)
     parser.add_argument("--visible-code-only", action="store_true",

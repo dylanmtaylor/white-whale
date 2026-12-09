@@ -17,6 +17,10 @@ from urllib.request import Request, urlopen
 from c1_proxy import Completion, frames, require
 from six_streams import (LITELLM_MODEL, MODEL, api_keys, continued_documents,
                          load_tokenizer, payload, query)
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def sized_messages(args, key):
@@ -176,10 +180,10 @@ def validate(row, window):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--litellm", nargs="?", const="http://127.0.0.1:4000", metavar="ROOT")
     parser.add_argument("--histories", type=Path, help="saved six-session 404k transcript JSON")
-    parser.add_argument("--tokenizer", type=Path, default=Path("/mnt/models/dsv41-flash-exl3/tokenizer.json"))
+    parser.add_argument("--tokenizer", type=Path, default=Path(ww_env.model_file("tokenizer.json")))
     parser.add_argument("--window", type=int, default=524288)
     parser.add_argument("--timeout", type=int, default=7200)
     args = parser.parse_args()

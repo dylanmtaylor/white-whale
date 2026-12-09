@@ -7,6 +7,9 @@
 #                      (children see only WW_*; the calling script keeps its own variable). Logs `env: DS4_X is deprecated, use WW_X` once per
 #                      variable; when both are set and differ, WW_X wins and a warning is logged.
 #   ww_env_kv K=V      print the assignment with a legacy key renamed (and the same one-line report).
+#   ww_api_key         print the engine's bearer token (same order as tools/ww_env.py api_key): API_KEY, then
+#                      the first non-empty WW_API_KEY / LITELLM_MASTER_KEY / DSV41_API_KEY from the environment,
+#                      then from WW_ENV_FILE, or ~/llm/models/.env then deploy/.env; status 1 when none.
 _WW_ENV_REPORTED=${_WW_ENV_REPORTED:-}
 
 _ww_env_report() { # _ww_env_report LEGACY WW differ(0|1)
@@ -47,4 +50,21 @@ ww_env_kv() {
         ;;
     *) printf '%s\n' "$kv" ;;
     esac
+}
+
+_WW_ENV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ww_api_key() {
+    local n f v files=()
+    for n in API_KEY WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
+        [ -n "${!n:-}" ] && { printf '%s\n' "${!n}"; return 0; }
+    done
+    if [ -n "${WW_ENV_FILE:-}" ]; then files=("$WW_ENV_FILE"); else files=("$HOME/llm/models/.env" "$_WW_ENV_REPO/deploy/.env"); fi
+    for f in "${files[@]}"; do
+        [ -f "$f" ] || continue
+        for n in WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
+            v=$(grep -E "^$n=" "$f" | head -1 | cut -d= -f2-)
+            [ -n "$v" ] && { printf '%s\n' "$v"; return 0; }
+        done
+    done
+    return 1
 }

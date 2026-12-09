@@ -138,9 +138,10 @@ services:
         target: /plans
         read_only: true
       # Host CUDA toolkit (CUDA 13, libcudart/libcublas/libcublasLt): the host-built image (Dockerfile)
-      # links against it. The self-contained image (deploy/Dockerfile.source) bundles those libraries;
-      # run it with deploy/profiles/bundled-cuda.yml, which drops this mount.
-      - ${WW_CUDA_DIR:-/usr/local/cuda}:/usr/local/cuda:ro
+      # links against it. The self-contained image (deploy/Dockerfile.source) bundles those libraries in
+      # /usr/local/cuda/lib64: run it with `--env-file deploy/bundled-cuda.env` (after deploy/.env), which moves
+      # this bind to an empty directory at WW_HOST_CUDA_TARGET=/opt/no-host-cuda; no other mount changes.
+      - ${WW_CUDA_DIR:-/usr/local/cuda}:${WW_HOST_CUDA_TARGET:-/usr/local/cuda}:ro
       # The model pack (diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), at the fixed container path.
       - ${WW_MODEL_DIR:-/mnt/models/dsv41-flash-exl3}:/mnt/models/dsv41-flash-exl3:ro
     runtime: nvidia

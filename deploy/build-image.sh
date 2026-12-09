@@ -5,7 +5,7 @@
 #   source  (default) self-contained image from this checkout: deploy/Dockerfile.source compiles the engine
 #           in a pinned nvidia/cuda:13.5.0-devel builder and bundles the CUDA runtime libraries. Needs only
 #           Docker with BuildKit and the model pack's recipe/ directory. Run the result with
-#           deploy/profiles/bundled-cuda.yml (no host CUDA toolkit mount).
+#           --env-file deploy/bundled-cuda.env (host CUDA bind moved out of the way).
 #   host    the workstation's fast path: cargo build on the host (Rust 1.100, CUDA 13.5 toolkit, FlashInfer
 #           checkout in WW_FLASHINFER_DIR), then the root Dockerfile copies target/release/ds4-flash-rs; the
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).

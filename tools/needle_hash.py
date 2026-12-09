@@ -15,6 +15,9 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from six_streams import MODEL, api_keys  # noqa: E402
 from needles import WORDS  # noqa: E402
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 # (content, reasoning) per depth for seed 3901, 32,000 words, 400 tokens
 REFERENCE = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
@@ -24,7 +27,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=3901); p.add_argument("--words", type=int, default=32000)
     p.add_argument("--depths", default="0.3,0.95"); p.add_argument("--max-tokens", type=int, default=400)
-    p.add_argument("--base", default="http://127.0.0.1:8001")
+    p.add_argument("--base", default=ww_env.base_url())
     a = p.parse_args(); key, _ = api_keys(False)
     for depth in (float(d) for d in a.depths.split(",")):
         i = [0.05, 0.3, 0.5, 0.7, 0.95].index(depth)  # needles.py seeds by the depth's index in its default list

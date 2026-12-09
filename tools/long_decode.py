@@ -12,6 +12,10 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 
 from six_streams import MODEL, PROMPTS, api_keys, chat_ids, check_output, http, id_digest, load_tokenizer, payload, query, stream
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 # Prometheus families recorded in --external mode (vLLM 0.23-era names). Prefix
@@ -284,11 +288,11 @@ def main():
     parser.add_argument("--clients", type=int, choices=range(1, 7), default=6)
     parser.add_argument("--output", type=int, default=768)
     parser.add_argument("--rounds", type=int, default=6, help="measured waves after one warm-up")
-    parser.add_argument("--tokenizer", type=Path, default=Path("/mnt/models/dsv41-flash-exl3/tokenizer.json"))
+    parser.add_argument("--tokenizer", type=Path, default=Path(ww_env.model_file("tokenizer.json")))
     parser.add_argument("--chunk-size", type=int, default=64)
     parser.add_argument("--sample-steady", action="store_true",
                         help="sample committed positions every 200 ms during all-client decode")
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--external", action="store_true",
                         help="vLLM-style OpenAI-compatible server (e.g. the vLLM recipe): require /tokenize to match "
                              "the frozen prompt digests, an idle server before each wave, zero preemptions and exactly "

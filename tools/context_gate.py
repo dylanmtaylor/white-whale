@@ -8,6 +8,9 @@ import random
 import secrets
 import time
 from urllib.request import Request, urlopen
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def post(base, endpoint, key, payload):
@@ -22,7 +25,7 @@ def post(base, endpoint, key, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--model", default="DeepSeek V4.1 Flash")
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()

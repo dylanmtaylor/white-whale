@@ -29,16 +29,19 @@ SERVICE=dsv41-flash-exl3
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 
+# Machine-setup names Compose interpolates (docs/portability-2026-12-09.md) and the harness exports. They must
+# never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
+# apply_env or ENV=VAL arguments set), because the shell environment overrides ~/llm/models/.env in Compose.
+SETUP_VARS=(WW_HOST_PREFIX_DIR WW_PLANS_DIR WW_GPUS WW_PORT WW_MODEL_DIR WW_CUDA_DIR WW_HOST_CUDA_TARGET WW_API_KEY
+            WW_TP2_IMAGE WW_EXTRA_COMPOSE WW_RUN_UID WW_RUN_GID WW_CPUEXP_DIR WW_PREFILL_CHUNK RAYON_NUM_THREADS)
+
+# load_key: API_KEY for the clients, resolved as tools/ww_env.sh ww_api_key (WW_API_KEY, LITELLM_MASTER_KEY,
+# DSV41_API_KEY; environment, then WW_ENV_FILE or ~/llm/models/.env then deploy/.env; empty values skipped).
 load_key() {
-    if [ -z "${API_KEY:-}" ] && [ -f "$ENV_FILE" ]; then
-        local k
-        # WW_API_KEY first: compose resolves ${WW_API_KEY:-${LITELLM_MASTER_KEY}} the same way.
-        k=$(grep -E '^WW_API_KEY=' "$ENV_FILE" | head -1 | cut -d= -f2-)
-        [ -n "$k" ] || k=$(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' "$ENV_FILE" | head -1 | cut -d= -f2-)
-        [ -n "$k" ] && export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
-    fi
-    [ -n "${API_KEY:-}" ] || { echo "no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in" \
-        "~/llm/models/.env), or set WW_ENV_FILE / API_KEY (looked in $ENV_FILE)" >&2; return 1; }
+    local k
+    k=$(ww_api_key) || { echo "no API key: put WW_API_KEY=<token> in deploy/.env (or LITELLM_MASTER_KEY in" \
+        "~/llm/models/.env), or set WW_ENV_FILE / API_KEY" >&2; return 1; }
+    export LITELLM_MASTER_KEY="$k" DSV41_API_KEY="$k" API_KEY="$k"
 }
 
 compose() {
@@ -55,6 +58,16 @@ apply_env() {
     export WW_TP2_IMAGE="${WW_IMAGE:?set WW_IMAGE to the engine image under test}"
     export WW_HOST_PREFIX_DIR="$OUT/prefix-scratch" WW_PLANS_DIR="$REPO/plans"
     export WW_RUN_UID=$(id -u) WW_RUN_GID=$(id -g)
+}
+
+# production_env CMD...: run CMD without any harness setting: every SETUP_VARS name and every exported
+# WW_* name (and legacy-prefix name) is removed (model-cli's compose would otherwise pick them up over models/.env).
+production_env() {
+    local unset=(-u SHELLOPTS) n
+    for n in "${SETUP_VARS[@]}" $(compgen -e); do
+        case $n in WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+    done
+    env "${unset[@]}" "$@"
 }
 
 # require_ww_image IMAGE: the compose files pass WW_* names only; an image built before the rename
@@ -98,7 +111,8 @@ xid_count() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 restore_production() {
     local cmd="${WW_RESTORE_CMD:-}"
     if [ -z "$cmd" ] && command -v model-cli >/dev/null; then cmd="model-cli switch dsv41-flash-rust"; fi
-    [ -n "$cmd" ] && env -u SHELLOPTS $cmd >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086  # WW_RESTORE_CMD is a command line
+    [ -n "$cmd" ] && production_env $cmd >/dev/null 2>&1 || true
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s

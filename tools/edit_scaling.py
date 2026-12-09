@@ -8,6 +8,9 @@ import os
 from threading import Barrier
 from time import monotonic
 from urllib.request import Request, urlopen
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def prompt(start):
@@ -95,7 +98,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", type=int, choices=range(1, 7), default=6)
     parser.add_argument("--waves", type=int, default=7, help="first wave is warm-up")
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--vary", type=int, default=0,
                         help="shift the requested functions by this many per wave, so output-class "
                              "comparisons average over distinct completions (0 = same prompts every wave)")

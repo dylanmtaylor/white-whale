@@ -148,7 +148,7 @@ def run(base, key, seed):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--base", default="http://127.0.0.1:8001")
+    ap.add_argument("--base", default=ww_env.base_url())
     ap.add_argument("--seed", type=int, help="document seed (default: a fresh random seed)")
     group = ap.add_mutually_exclusive_group(required=True)
     group.add_argument("--out", type=Path)

@@ -12,6 +12,9 @@ import time
 from urllib.request import Request, urlopen
 
 import edit_scaling
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def cold(url, key, seed, words):
@@ -38,7 +41,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, required=True, help="use a fresh seed so prompts miss the prefix cache")
     parser.add_argument("--words", type=int, default=6000)
     parser.add_argument("--interval", type=float, default=10.0)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     args = parser.parse_args()
     key = os.environ.get("DSV41_API_KEY") or os.environ["API_KEY"]
     url = args.base.rstrip("/") + "/v1/chat/completions"

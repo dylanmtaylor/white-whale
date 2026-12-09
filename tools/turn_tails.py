@@ -12,6 +12,10 @@ from statistics import median
 from urllib.request import Request, urlopen
 
 from six_streams import MODEL, api_keys
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 WORDS_PER_TOKEN = 1 / 3.16  # the random-code prompts tokenize at ~3.16 tokens per word
 
@@ -49,7 +53,7 @@ def ask(base, key, prompt):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--base", default="http://127.0.0.1:8001")
+    p.add_argument("--base", default=ww_env.base_url())
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--prefix-tokens", type=int, default=100_000)
     p.add_argument("--tails", default="1000,2000,4000,8000,16000")

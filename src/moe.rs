@@ -4229,11 +4229,20 @@ fn parse_cpus(text: &str) -> Result<Vec<i32>> {
     Ok(cpus)
 }
 
-/// One logical CPU per physical core of `allowed` (a CPU is kept when it is the lowest of its SMT
-/// siblings), then every sixth core is left free for the engine's own host threads. On the 9965WX
-/// (24 cores in four CCDs of six, SMT siblings 24-47) this is the measured layout 0-4,6-10,12-16,18-22.
-fn derive_cpu_pool(allowed: &[i32], first_sibling: impl Fn(i32) -> i32) -> Vec<i32> {
-    let mut cores: Vec<i32> = allowed.iter().copied().filter(|&c| first_sibling(c) == c).collect();
+/// One logical CPU per physical core of `allowed` (a CPU is kept when it is the lowest ALLOWED CPU among
+/// its SMT siblings, so a cpuset holding only the second threads still yields every core), then every
+/// sixth core is left free for the engine's own host threads. The "every sixth" rule mirrors the 9965WX
+/// (24 cores in four CCDs of six, SMT siblings 24-47: the measured layout 0-4,6-10,12-16,18-22, one core
+/// per CCD free); on other CPUs it is only a heuristic, set `WW_CPU_EXPERTS_CPUS` to tune.
+fn derive_cpu_pool(allowed: &[i32], siblings: impl Fn(i32) -> Vec<i32>) -> Vec<i32> {
+    let mut cores: Vec<i32> = allowed
+        .iter()
+        .copied()
+        .filter(|&c| {
+            let lowest = siblings(c).into_iter().filter(|s| allowed.contains(s)).min();
+            lowest.unwrap_or(c) == c
+        })
+        .collect();
     cores.sort_unstable();
     cores.dedup();
     cores.into_iter().enumerate().filter(|(i, _)| i % 6 != 5).map(|(_, c)| c).collect()
@@ -4248,14 +4257,13 @@ fn host_cpu_pool() -> Result<Vec<i32>> {
         .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
         .context("no Cpus_allowed_list in /proc/self/status")?;
     let allowed = parse_cpus(allowed.trim())?;
-    let first_sibling = |c: i32| {
+    let siblings = |c: i32| {
         std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"))
             .ok()
             .and_then(|t| parse_cpus(t.trim()).ok())
-            .and_then(|v| v.into_iter().min())
-            .unwrap_or(c)
+            .unwrap_or_else(|| vec![c])
     };
-    let pool = derive_cpu_pool(&allowed, first_sibling);
+    let pool = derive_cpu_pool(&allowed, siblings);
     ensure!(
         pool.len() >= 2,
         "cpu experts: could not derive a CPU pool (got {pool:?}); set WW_CPU_EXPERTS_CPUS (e.g. 0-4,6-10,12-16,18-22)"
@@ -8740,11 +8748,18 @@ mod tests {
 
     #[test]
     fn derived_cpu_pool_matches_the_9965wx_layout() {
+        // SMT siblings c and c + 24, as on the 9965WX.
+        let smt = |c: i32| vec![c % 24, c % 24 + 24];
         let allowed: Vec<i32> = (0..48).collect();
-        let pool = derive_cpu_pool(&allowed, |c| c % 24);
-        assert_eq!(pool, parse_cpus("0-4,6-10,12-16,18-22").unwrap());
+        assert_eq!(derive_cpu_pool(&allowed, smt), parse_cpus("0-4,6-10,12-16,18-22").unwrap());
+        // Only the second threads allowed: each core is still taken once (its allowed sibling).
+        let allowed = parse_cpus("24-47").unwrap();
+        assert_eq!(derive_cpu_pool(&allowed, smt), parse_cpus("24-28,30-34,36-40,42-46").unwrap());
+        // Mixed: cores 0-3 by their first thread, cores 4-7 by their second (28-31), none dropped.
+        let allowed = parse_cpus("0-3,28-31").unwrap();
+        assert_eq!(derive_cpu_pool(&allowed, smt), vec![0, 1, 2, 3, 28, 30, 31]);
         // No SMT, restricted cpuset: every sixth allowed core stays free.
-        let pool = derive_cpu_pool(&[2, 3, 4, 5, 6, 7, 8, 9], |c| c);
+        let pool = derive_cpu_pool(&[2, 3, 4, 5, 6, 7, 8, 9], |c| vec![c]);
         assert_eq!(pool, vec![2, 3, 4, 5, 6, 8, 9]);
     }
     use Layer::Backbone;

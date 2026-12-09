@@ -30,6 +30,9 @@ from tempfile import NamedTemporaryFile
 from urllib.request import Request, urlopen
 
 from code_speed import NON_TEXT_FIELDS, PROMPTS
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 MODEL = "DeepSeek V4.1 Flash"
 LITELLM_MODEL = "DeepSeek V4.1 Flash (openai)"
@@ -322,7 +325,7 @@ def api_keys(proxy):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", default="http://127.0.0.1:8001", help="native server root (default http://127.0.0.1:8001)")
+    ap.add_argument("--base", default=ww_env.base_url(), help="native server root (default $WW_BASE or http://127.0.0.1:$WW_PORT, port 8001)")
     ap.add_argument("--litellm", nargs="?", const="http://127.0.0.1:4000", metavar="ROOT",
                     help="send completions to the LiteLLM OpenAI alias (default proxy root http://127.0.0.1:4000)")
     ap.add_argument("--seed", type=int, help=f"document seed (default {DEFAULT_SEED} or the frozen histories' seed)")
@@ -333,7 +336,7 @@ def main():
     stage = ap.add_mutually_exclusive_group()
     stage.add_argument("--save-histories", type=Path, help="freeze six independent initial user turns, actual completions and token digests")
     stage.add_argument("--continue-histories", type=Path, help="extend the six frozen transcripts with a new receipt and instruction")
-    ap.add_argument("--tokenizer", type=Path, default=Path("/mnt/models/dsv41-flash-exl3/tokenizer.json"),
+    ap.add_argument("--tokenizer", type=Path, default=Path(ww_env.model_file("tokenizer.json")),
                     help="checkpoint tokenizer used to verify staged input IDs")
     ap.add_argument("--baseline", action="store_true", help="launch the same six clients against the serial control, without requiring concurrent engine metrics")
     args = ap.parse_args()

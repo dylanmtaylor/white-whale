@@ -11,6 +11,10 @@ import time
 
 from six_streams import (DEFAULT_SEED, STREAMS, api_keys, continued_documents, document,
                          load_tokenizer, query, stream)
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def inputs(args, key):
@@ -96,7 +100,7 @@ def run(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--base', default='http://127.0.0.1:8001')
+    ap.add_argument('--base', default=ww_env.base_url())
     ap.add_argument('--litellm', nargs='?', const='http://127.0.0.1:4000', metavar='ROOT')
     ap.add_argument('--agents', type=int, default=8)
     ap.add_argument('--seed', type=int, default=DEFAULT_SEED)
@@ -104,7 +108,7 @@ def main():
     ap.add_argument('--output', type=int, default=512)
     ap.add_argument('--shared', action='store_true', help='use the same register with distinct request-specific receipts')
     ap.add_argument('--histories', type=Path, help='extend the first six actual prior conversations from six_streams.py')
-    ap.add_argument('--tokenizer', type=Path, default=Path('/mnt/models/dsv41-flash-exl3/tokenizer.json'))
+    ap.add_argument('--tokenizer', type=Path, default=Path(ww_env.model_file("tokenizer.json")))
     ap.add_argument('--expect-tier', choices=['ram','disk','both'], default='ram')
     ap.add_argument('--allow-staggered-output', action='store_true', help='allow unequal cold prefill lengths to stagger output; warm fairness gates require overlap by default')
     ap.set_defaults(save_histories=None)

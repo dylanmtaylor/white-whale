@@ -15,6 +15,10 @@ import time
 from urllib.request import Request, urlopen
 
 from six_streams import MODEL, api_keys
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def context(seed, words):
@@ -76,7 +80,7 @@ def outputs(results):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--base", default="http://127.0.0.1:8001")
+    p.add_argument("--base", default=ww_env.base_url())
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--clients", type=int, default=6)
     p.add_argument("--words", type=int, default=32000, help="context words per client (~3.16 tokens each)")

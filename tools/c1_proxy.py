@@ -32,6 +32,10 @@ from urllib.request import Request, urlopen
 from code_speed import NON_TEXT_FIELDS
 from six_streams import (DEFAULT_SEED, LITELLM_MODEL, MODEL, api_keys, chat_ids, check_output,
                          continued_documents, document, fit_text, id_digest, load_tokenizer, payload, query)
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 CONTEXTS = (256, 4096, 16384, 65536, 131072, 262144, 404000, 524160)
 MEASUREMENTS = ("headers_ms", "first_sse_ms", "ttft_ms", "decode_ms", "total_ms",
@@ -290,7 +294,7 @@ def run(args, write):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--native", default="http://127.0.0.1:8001", help="native HTTP root")
+    ap.add_argument("--native", default=ww_env.base_url(), help="native HTTP root")
     ap.add_argument("--proxy", default="http://127.0.0.1:4000", help="LiteLLM HTTP root")
     ap.add_argument("--contexts", nargs="+", type=int, default=CONTEXTS)
     ap.add_argument("--output", type=int, default=128)
@@ -300,7 +304,7 @@ def main():
     ap.add_argument("--chunk-size", type=int, default=64, help="native prefill chunk for exact warm reuse checks")
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     ap.add_argument("--histories", type=Path, help="use agent zero's saved first turn and continuation at or above its prompt length")
-    ap.add_argument("--tokenizer", type=Path, default=Path("/mnt/models/dsv41-flash-exl3/tokenizer.json"),
+    ap.add_argument("--tokenizer", type=Path, default=Path(ww_env.model_file("tokenizer.json")),
                     help="checkpoint tokenizer for verifying saved histories (requires Python tokenizers)")
     ap.add_argument("--timeout", type=float, default=21600)
     args = ap.parse_args()

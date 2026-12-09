@@ -68,8 +68,8 @@ The current production image is **`ds4-flash-rs:tp2-r82-20261208`** (r82, 2026-1
 2. `cp deploy/.env.example deploy/.env` (gitignored) and set `WW_API_KEY` (any bearer token; no LiteLLM is needed, it is just the token clients send), `WW_GPUS` (the two RTX PRO 6000 cards: host indices or UUIDs from `nvidia-smi -L`), `WW_MODEL_DIR` (the pack), and where they differ from the defaults `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`. Every variable: [portability](docs/portability-2026-12-09.md).
 3. Create the prefix directory, owned by the container user: `install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"` (or your `WW_HOST_PREFIX_DIR`).
 4. Build the image (next section): `env -u SHELLOPTS bash deploy/build-image.sh source`.
-5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.yml`):
-   `docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml -f deploy/profiles/bundled-cuda.yml up --no-build -d --wait`
+5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`):
+   `docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`
    (the first boot pins ~70 GiB of experts per GPU and takes several minutes).
 6. Smoke test:
    ```sh
@@ -90,7 +90,7 @@ The current production image is **`ds4-flash-rs:tp2-r82-20261208`** (r82, 2026-1
 # Needs the pack's recipe/ directory ($WW_MODEL_DIR/recipe); FlashInfer 946200de is fetched unless WW_FLASHINFER_DIR is set.
 env -u SHELLOPTS bash deploy/build-image.sh source
 # Host fast path (the workstation's): cargo build on the host, then the root Dockerfile copies the binary;
-# the container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda), so run it without bundled-cuda.yml.
+# the container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda), so run it without bundled-cuda.env.
 git clone https://github.com/flashinfer-ai/flashinfer.git /tmp/flashinfer && git -C /tmp/flashinfer checkout 946200de1ae94fc93fdd0926f0a13afd1fa7f0f1
 WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh host
 ```

@@ -9,6 +9,10 @@ from statistics import median
 from urllib.request import Request, urlopen
 
 from six_streams import MODEL, api_keys, query
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 CASES = Path(__file__).resolve().parents[1] / "benchmarks/agent-followups/requests.json"
 
@@ -90,7 +94,7 @@ def run_case(base, key, history, case, prime):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--histories", type=Path, required=True)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--prime", action="store_true", help="populate KV entries without reporting warm medians")
     args = parser.parse_args()
     histories = json.loads(args.histories.read_text())

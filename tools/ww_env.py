@@ -76,3 +76,55 @@ def normalize(assignments: dict) -> dict:
                 continue
         out[name] = value
     return out
+
+
+# --- Machine setup (docs/portability-2026-12-09.md): one resolution for the key, the URL and the pack. ---
+REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
+KEY_NAMES = ("WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY")
+DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-exl3"
+
+
+def env_files(environ=None):
+    """WW_ENV_FILE when set, else ~/llm/models/.env then deploy/.env (the order tools/ww_env.sh uses)."""
+    explicit = get("WW_ENV_FILE", environ=environ)
+    if explicit:
+        return [explicit]
+    return [os.path.expanduser("~/llm/models/.env"), str(REPO / "deploy" / ".env")]
+
+
+def _file_values(path):
+    out = {}
+    try:
+        with open(path) as fh:
+            for line in fh:
+                k, sep, v = line.strip().partition("=")
+                if sep and not k.startswith("#"):
+                    out.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return out
+
+
+def api_key(environ=None):
+    """The engine's bearer token: API_KEY, then the first NON-EMPTY of WW_API_KEY, LITELLM_MASTER_KEY,
+    DSV41_API_KEY from the environment, then from each env file in turn. None when nothing is set."""
+    env = os.environ if environ is None else environ
+    for name in ("API_KEY",) + KEY_NAMES:
+        if env.get(name):
+            return env[name]
+    for path in env_files(environ):
+        values = _file_values(path)
+        for name in KEY_NAMES:
+            if values.get(name):
+                return values[name]
+    return None
+
+
+def base_url(environ=None):
+    """Engine URL: WW_BASE, else http://127.0.0.1:<WW_PORT, default 8001>."""
+    return get("WW_BASE", environ=environ) or f"http://127.0.0.1:{get('WW_PORT', '8001', environ=environ)}"
+
+
+def model_file(name, environ=None):
+    """A file of the model pack: $WW_MODEL_DIR/<name> (default /mnt/models/dsv41-flash-exl3)."""
+    return os.path.join(get("WW_MODEL_DIR", environ=environ) or DEFAULT_MODEL_DIR, name)

@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 CHECKS = ("auth", "stream", "codex", "claude", "pi", "pi-deepseek")
@@ -158,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-id", default="dsv41-flash-exl3")
     parser.add_argument("--proxy-port", type=int, default=4000)
-    parser.add_argument("--engine-port", type=int, default=8001)
+    parser.add_argument("--engine-port", type=int, default=int(ww_env.get("WW_PORT", "8001")))
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--checks", nargs="+", choices=CHECKS, default=CHECKS)
     args = parser.parse_args()

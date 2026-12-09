@@ -8,6 +8,9 @@ import statistics
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 PROMPTS = {
     "game": "Write a complete, playable Tetris game in Python using pygame. Output only the code.",
@@ -77,7 +80,7 @@ def request(args, prompt, limit, key, *, bypass_proxy_cache=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8001/v1")
+    parser.add_argument("--base", default=ww_env.base_url() + "/v1")
     parser.add_argument("--model", default="DeepSeek V4.1 Flash")
     parser.add_argument("--rounds", type=int, default=3, help="first round warms up, later rounds are measured")
     parser.add_argument("--tokens", type=int, default=1024)

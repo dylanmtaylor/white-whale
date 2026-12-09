@@ -8,6 +8,10 @@ import time
 from urllib.request import Request, urlopen
 
 from six_streams import MODEL, api_keys, query
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
 def probe(base, key, word_count, seed, timing_only=False, metrics=True, expect_cache_hit=False):
@@ -87,7 +91,7 @@ def probe(base, key, word_count, seed, timing_only=False, metrics=True, expect_c
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="http://127.0.0.1:8001")
+    parser.add_argument("--base", default=ww_env.base_url())
     parser.add_argument("--no-metrics", action="store_true",
                         help="do not read the engine's JSON /metrics (other servers, e.g. vLLM)")
     parser.add_argument("--timing-only", action="store_true",
