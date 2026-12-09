@@ -33,7 +33,7 @@ fn fixture() -> (Arc<ServerState>, mpsc::Receiver<Job>) {
             context: WINDOW,
             queue,
             metrics: Default::default(),
-            key: "fixture-key".into(),
+            config: ApiConfig { key: Some("fixture-key".into()), ..ApiConfig::default() },
             encoders: Arc::new(Semaphore::new(1)),
             swap: SwapStore::new(0, 0, None).unwrap(),
         }),
@@ -42,7 +42,7 @@ fn fixture() -> (Arc<ServerState>, mpsc::Receiver<Job>) {
 }
 
 fn request(input: usize, options: Value) -> Value {
-    let mut body = json!({"model":MODEL_NAME, "reasoning_effort":"none",
+    let mut body = json!({"model":DEFAULT_MODEL_ID, "reasoning_effort":"none",
         "messages":[{"role":"user","content": "x ".repeat(input - 4)}]});
     body.as_object_mut()
         .unwrap()
@@ -93,7 +93,7 @@ async fn overflow_is_json_before_streaming_or_admission_and_count_still_works() 
             assert_eq!(error["type"], "invalid_request_error");
             let message = error["message"].as_str().unwrap();
             assert!(
-                message.contains(MODEL_NAME)
+                message.contains(DEFAULT_MODEL_ID)
                     && message.contains("maximum context length is 10 tokens")
             );
             if param == "messages" {
@@ -204,6 +204,10 @@ async fn full_window_fits_and_shortened_output_limits_reach_worker_and_client() 
                     .unwrap()
                     .starts_with("text/event-stream"));
             }
+            // The OpenAI wire defaults to the remaining window (WW_DEFAULT_MAX_TOKENS unset):
+            // nothing is shortened. Anthropic keeps the 4096 default.
+            let shortened = shortened
+                .filter(|(header, _)| !(wire == Wire::OpenAi && *header == "x-ds4-default-max-tokens"));
             if let Some((header, original)) = shortened {
                 assert_eq!(res.headers()[header], original);
                 assert_eq!(res.headers()["x-ds4-effective-max-tokens"], "1");

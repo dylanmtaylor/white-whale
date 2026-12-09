@@ -155,25 +155,48 @@ fn string<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
         .with_context(|| format!("{field} must be a string"))
 }
 
+/// Stands in for an image block: the server is text-only.
+pub const IMAGE_PLACEHOLDER: &str = "[image omitted: text-only server]";
+/// Stands in for a document / file block.
+pub const DOCUMENT_PLACEHOLDER: &str = "[document omitted: text-only server]";
+
+/// Text for a non-text content block this text-only server can still accept:
+/// media become a placeholder, server-tool history a short note. `None` for
+/// `redacted_thinking` (dropped) and for every other type (rejected by the caller).
+fn substitute(b: &Value) -> Option<Option<String>> {
+    let ty = b["type"].as_str()?;
+    Some(match ty {
+        "image" | "input_image" | "image_url" => Some(IMAGE_PLACEHOLDER.into()),
+        "document" | "input_file" | "file" => Some(DOCUMENT_PLACEHOLDER.into()),
+        "redacted_thinking" => None,
+        "server_tool_use" => Some(format!(
+            "[server tool call omitted: {}]",
+            b["name"].as_str().unwrap_or("unknown")
+        )),
+        t if t.ends_with("_tool_result") && t != "tool_result" => {
+            Some(format!("[server tool result omitted: {t}]"))
+        }
+        _ => return None,
+    })
+}
+
 fn text_content(v: &Value) -> Result<String> {
     if let Some(text) = v.as_str() {
         return Ok(text.into());
     }
-    array(v, "content")?
-        .iter()
-        .map(|b| {
-            ensure!(
-                matches!(
-                    b["type"].as_str(),
-                    Some("text" | "input_text" | "output_text")
-                ),
-                "unsupported content type {}",
-                b["type"]
-            );
-            Ok(string(&b["text"], "text")?.to_owned())
-        })
-        .collect::<Result<Vec<_>>>()
-        .map(|parts| parts.join("\n\n"))
+    let mut parts = Vec::new();
+    for b in array(v, "content")? {
+        if matches!(b["type"].as_str(), Some("text" | "input_text" | "output_text")) {
+            parts.push(string(&b["text"], "text")?.to_owned());
+            continue;
+        }
+        match substitute(b) {
+            Some(Some(text)) => parts.push(text),
+            Some(None) => {}
+            None => bail!("unsupported content type {}", b["type"]),
+        }
+    }
+    Ok(parts.join("\n\n"))
 }
 
 #[derive(Debug, PartialEq)]
@@ -282,7 +305,11 @@ fn normalize(req: &Value) -> Result<Vec<Message>> {
                                     text_content(&b["content"])?
                                 },
                             },
-                            _ => bail!("unsupported user content type {}", b["type"]),
+                            _ => match substitute(b) {
+                                Some(Some(text)) => Block::Text(text),
+                                Some(None) => continue,
+                                None => bail!("unsupported user content type {}", b["type"]),
+                            },
                         };
                         blocks.push(block);
                     }
@@ -304,6 +331,7 @@ fn normalize(req: &Value) -> Result<Vec<Message>> {
                     .to_owned();
                 let mut calls = Vec::new();
                 let mut texts = Vec::new();
+                let mut notes: Vec<String> = Vec::new();
                 if let Some(s) = c.as_str() {
                     texts.push(s)
                 } else if !c.is_null() {
@@ -317,7 +345,11 @@ fn normalize(req: &Value) -> Result<Vec<Message>> {
                                 string(&b["id"], "tool_use id")?.into(),
                                 Call::from_history(&b["name"], &b["input"])?,
                             )),
-                            _ => bail!("unsupported assistant content type {}", b["type"]),
+                            _ => match substitute(b) {
+                                Some(Some(text)) => notes.push(text),
+                                Some(None) => {}
+                                None => bail!("unsupported assistant content type {}", b["type"]),
+                            },
                         }
                     }
                 }
@@ -330,6 +362,7 @@ fn normalize(req: &Value) -> Result<Vec<Message>> {
                         ));
                     }
                 }
+                texts.extend(notes.iter().map(String::as_str));
                 messages.push(Message::Assistant {
                     reason,
                     text: texts.join("\n\n"),
@@ -354,7 +387,8 @@ fn tool_schemas(req: &Value) -> Result<Vec<String>> {
     // instead of silently returning unconstrained text or a different call.
     ensure!(
         choice.is_null() || choice == "auto" || choice["type"] == "auto",
-        "only auto and none tool_choice are supported"
+        "tool_choice {choice} is not supported: this server has no constrained tool sampler, so it \
+         cannot force a tool call (required/any/a named tool); use \"auto\" (the model decides) or \"none\""
     );
     array(&req["tools"], "tools")?
         .iter()
@@ -375,7 +409,226 @@ fn tool_schemas(req: &Value) -> Result<Vec<String>> {
         .collect()
 }
 
+/// The request shape a tools list follows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ToolWire {
+    Anthropic,
+    OpenAi,
+    Responses,
+}
+
+/// Function tools this server can render, per wire. Everything else (server
+/// tools such as `web_search_20250305` or `web_search`, `custom`, `mcp`, ...)
+/// is rejected, or removed when `drop` is set (`WW_DROP_UNSUPPORTED_TOOLS=1`).
+/// Returns the removed tool types.
+pub fn screen_tools(req: &mut Value, wire: ToolWire, drop: bool) -> Result<Vec<String>> {
+    let Some(tools) = req.get_mut("tools").and_then(Value::as_array_mut) else {
+        return Ok(vec![]);
+    };
+    let supported = |tool: &Value| match (wire, tool["type"].as_str()) {
+        (ToolWire::Anthropic, None | Some("custom")) => true,
+        (ToolWire::OpenAi, None | Some("function")) => true,
+        (ToolWire::Responses, Some("function")) => true,
+        _ => false,
+    };
+    let unsupported: Vec<String> = tools
+        .iter()
+        .filter(|t| !supported(t))
+        .map(|t| t["type"].as_str().unwrap_or("(missing)").to_owned())
+        .collect();
+    if unsupported.is_empty() {
+        return Ok(vec![]);
+    }
+    if !drop {
+        let list = unsupported.join(", ");
+        match wire {
+            ToolWire::Anthropic => bail!(
+                "unsupported tool type {list}: this server runs no Anthropic server tools (web search, \
+                 code execution, ...) and only renders client tools with an input_schema. Route web search \
+                 through LiteLLM's web-search interception, or set WW_DROP_UNSUPPORTED_TOOLS=1 on the \
+                 server to drop such tools"
+            ),
+            _ => bail!(
+                "unsupported tool type {list}: only function tools are supported (no hosted web_search, \
+                 custom/freeform, mcp or other built-in tools); set WW_DROP_UNSUPPORTED_TOOLS=1 on the \
+                 server to drop such tools"
+            ),
+        }
+    }
+    tools.retain(|t| supported(t));
+    Ok(unsupported)
+}
+
+/// Text of a Responses content list (or string); images and files become placeholders.
+fn responses_text(v: &Value, field: &str) -> Result<String> {
+    if let Some(s) = v.as_str() {
+        return Ok(s.into());
+    }
+    let mut parts = Vec::new();
+    for part in array(v, field)? {
+        match part["type"].as_str() {
+            Some("input_text" | "output_text" | "text" | "summary_text" | "reasoning_text") => {
+                parts.push(string(&part["text"], "text")?.to_owned())
+            }
+            Some("refusal") => parts.push(string(&part["refusal"], "refusal")?.to_owned()),
+            Some("input_image") => parts.push(IMAGE_PLACEHOLDER.into()),
+            Some("input_file") => parts.push(DOCUMENT_PLACEHOLDER.into()),
+            _ => bail!("unsupported {field} part type {}", part["type"]),
+        }
+    }
+    Ok(parts.join("\n\n"))
+}
+
+/// Convert an OpenAI Responses request into the chat-completions form the
+/// renderer reads. Responses-only settings that need state (`previous_response_id`,
+/// `item_reference`) are refused; the server stores nothing.
+pub fn responses_request(req: &Value) -> Result<Value> {
+    ensure!(
+        req["previous_response_id"].is_null(),
+        "previous_response_id is not supported: this server stores no responses; send the full \
+         conversation in input (Codex: keep the default stateless mode)"
+    );
+    let mut out = serde_json::Map::new();
+    for key in ["model", "stream", "temperature", "max_output_tokens", "tools", "tool_choice"] {
+        if let Some(v) = req.get(key) {
+            out.insert(key.into(), v.clone());
+        }
+    }
+    if let Some(tools) = req["tools"].as_array() {
+        let converted = tools
+            .iter()
+            .map(|t| {
+                json!({"type":"function","function":{"name":t["name"],"description":t["description"],
+                    "parameters":t.get("parameters").cloned().unwrap_or_else(|| json!({}))}})
+            })
+            .collect::<Vec<_>>();
+        out.insert("tools".into(), json!(converted));
+    }
+    if let Some(effort) = req["reasoning"].get("effort").filter(|e| !e.is_null()) {
+        out.insert("reasoning_effort".into(), effort.clone());
+    }
+    match req["text"]["format"]["type"].as_str() {
+        None | Some("text") => {}
+        Some("json_object") => {
+            out.insert("response_format".into(), json!({"type":"json_object"}));
+        }
+        Some("json_schema") => {
+            let schema = req["text"]["format"].get("schema").context("missing text.format.schema")?;
+            out.insert(
+                "response_format".into(),
+                json!({"type":"json_schema","json_schema":{"schema":schema}}),
+            );
+        }
+        Some(other) => bail!("unsupported text.format type {other}"),
+    }
+    let mut messages: Vec<Value> = Vec::new();
+    if let Some(instructions) = req["instructions"].as_str().filter(|s| !s.is_empty()) {
+        messages.push(json!({"role":"system","content":instructions}));
+    }
+    // Consecutive reasoning, assistant message and function_call items form one
+    // assistant turn; reasoning folds into that turn's reasoning.
+    let mut turn: Option<(String, Vec<String>, Vec<Value>)> = None;
+    fn flush(messages: &mut Vec<Value>, turn: &mut Option<(String, Vec<String>, Vec<Value>)>) {
+        if let Some((reason, texts, calls)) = turn.take() {
+            let mut msg = json!({"role":"assistant","content":texts.join("\n\n")});
+            if !reason.is_empty() {
+                msg["reasoning_content"] = json!(reason);
+            }
+            if !calls.is_empty() {
+                msg["tool_calls"] = json!(calls);
+            }
+            messages.push(msg);
+        }
+    }
+    match &req["input"] {
+        Value::String(s) => messages.push(json!({"role":"user","content":s})),
+        Value::Array(items) => {
+            for item in items {
+                let ty = match item["type"].as_str() {
+                    Some(t) => t,
+                    None if item.get("role").is_some() => "message",
+                    None => bail!("input items need a type"),
+                };
+                match ty {
+                    "message" => {
+                        let role = string(&item["role"], "role")?;
+                        let text = responses_text(&item["content"], "content")?;
+                        if role == "assistant" {
+                            turn.get_or_insert_default().1.push(text);
+                        } else {
+                            ensure!(
+                                matches!(role, "user" | "system" | "developer"),
+                                "unsupported input message role {role}"
+                            );
+                            flush(&mut messages, &mut turn);
+                            messages.push(json!({"role":role,"content":text}));
+                        }
+                    }
+                    "reasoning" => {
+                        let text = if item["content"].as_array().is_some_and(|c| !c.is_empty()) {
+                            responses_text(&item["content"], "reasoning content")?
+                        } else if item["summary"].is_array() {
+                            responses_text(&item["summary"], "reasoning summary")?
+                        } else {
+                            String::new()
+                        };
+                        turn.get_or_insert_default().0.push_str(&text);
+                    }
+                    "function_call" => {
+                        let call = json!({"id":item["call_id"],"type":"function",
+                            "function":{"name":item["name"],"arguments":item["arguments"]}});
+                        turn.get_or_insert_default().2.push(call);
+                    }
+                    "function_call_output" => {
+                        flush(&mut messages, &mut turn);
+                        let output = responses_text(&item["output"], "function_call_output output")?;
+                        messages.push(json!({"role":"tool","tool_call_id":item["call_id"],"content":output}));
+                    }
+                    "item_reference" => bail!(
+                        "input item type item_reference is not supported: this server stores no \
+                         responses; send the full item"
+                    ),
+                    other => bail!("unsupported input item type {other}"),
+                }
+            }
+        }
+        Value::Null => bail!("input is required"),
+        _ => bail!("input must be a string or an array of items"),
+    }
+    flush(&mut messages, &mut turn);
+    out.insert("messages".into(), json!(messages));
+    Ok(Value::Object(out))
+}
+
+/// How a request that does not decide thinking itself is served; chosen by
+/// the requested model id (`deepseek-chat` / `deepseek-reasoner`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ThinkingDefault {
+    /// Thinking unless the request disables it (every other id).
+    #[default]
+    On,
+    /// No thinking unless the request enables it (`deepseek-chat`).
+    OffUnlessEnabled,
+    /// Always thinking (`deepseek-reasoner`).
+    Forced,
+}
+impl ThinkingDefault {
+    pub fn for_model(id: &str) -> Self {
+        match id {
+            "deepseek-chat" => Self::OffUnlessEnabled,
+            "deepseek-reasoner" => Self::Forced,
+            _ => Self::On,
+        }
+    }
+}
+
+/// `render_with` for the default id (tests and offline replays).
+#[cfg(test)]
 pub fn render(req: &Value) -> Result<(Prompt, bool, bool)> {
+    render_with(req, ThinkingDefault::On)
+}
+
+pub fn render_with(req: &Value, mode: ThinkingDefault) -> Result<(Prompt, bool, bool)> {
     let args = &req["chat_template_kwargs"];
     let toggle = args
         .get("thinking")
@@ -385,8 +638,16 @@ pub fn render(req: &Value) -> Result<(Prompt, bool, bool)> {
         .get("reasoning_effort")
         .or(req.get("reasoning_effort"))
         .or(req["output_config"].get("effort"));
-    let thinking =
-        toggle.unwrap_or(req["thinking"]["type"] != "disabled") && effort != Some(&json!("none"));
+    let thinking = match mode {
+        ThinkingDefault::On => {
+            toggle.unwrap_or(req["thinking"]["type"] != "disabled") && effort != Some(&json!("none"))
+        }
+        ThinkingDefault::OffUnlessEnabled => {
+            toggle.unwrap_or(matches!(req["thinking"]["type"].as_str(), Some("enabled" | "adaptive")))
+                && effort != Some(&json!("none"))
+        }
+        ThinkingDefault::Forced => true,
+    };
     let budget = match effort {
         None | Some(Value::Null) => 75,
         Some(v) => match v.as_str() {
@@ -683,6 +944,10 @@ impl Parser {
         }
         Ok(events)
     }
+    /// Still inside the thinking section (before `</think>`).
+    pub fn reasoning(&self) -> bool {
+        matches!(self.phase, Phase::Reason)
+    }
     pub fn incomplete_call(&self) -> bool {
         matches!(self.phase, Phase::Tools)
     }
@@ -752,6 +1017,84 @@ mod tests {
         let (p, _, _) = render(&request).unwrap();
         let s: String = p.0.into_iter().map(|(s, _)| s).collect();
         assert!(s.contains("<tool_result>A</tool_result>\n\nand\n\n<tool_result>B</tool_result><｜Assistant｜><think>"));
+    }
+
+    #[test]
+    fn responses_input_folds_reasoning_and_calls_into_one_assistant_turn() {
+        let req = json!({"model":"m","instructions":"Be brief.","reasoning":{"effort":"high","summary":"auto"},
+            "max_output_tokens":9,"store":false,"include":["reasoning.encrypted_content"],"prompt_cache_key":"k",
+            "text":{"verbosity":"low"},"input":[
+            {"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]},
+            {"role":"user","content":"question"},
+            {"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"sum"}],"encrypted_content":null},
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Looking."}]},
+            {"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"cmd\":\"ls\"}"},
+            {"type":"function_call_output","call_id":"c1","output":"a.txt"},
+            {"type":"message","role":"user","content":[{"type":"input_text","text":"next"},{"type":"input_image","image_url":"data:,"}]}]});
+        let chat = responses_request(&req).unwrap();
+        assert_eq!(chat["reasoning_effort"], "high");
+        assert_eq!(chat["max_output_tokens"], 9);
+        assert_eq!(chat["messages"], json!([
+            {"role":"system","content":"Be brief."},
+            {"role":"developer","content":"rules"},
+            {"role":"user","content":"question"},
+            {"role":"assistant","content":"Looking.","reasoning_content":"sum",
+             "tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":"{\"cmd\":\"ls\"}"}}]},
+            {"role":"tool","tool_call_id":"c1","content":"a.txt"},
+            {"role":"user","content":format!("next\n\n{IMAGE_PLACEHOLDER}")}]));
+        let (p, thinking, _) = render(&chat).unwrap();
+        assert!(thinking);
+        let text: String = p.0.iter().map(|(s, _)| s.as_str()).collect();
+        assert!(text.contains("<tool_result>a.txt</tool_result>"));
+        // Raw reasoning_text content wins over the summary.
+        let req = json!({"input":[{"type":"reasoning","summary":[{"type":"summary_text","text":"s"}],
+            "content":[{"type":"reasoning_text","text":"raw"}]},{"type":"message","role":"assistant","content":"a"},
+            {"role":"user","content":"u"}]});
+        assert_eq!(responses_request(&req).unwrap()["messages"][0]["reasoning_content"], "raw");
+    }
+
+    #[test]
+    fn responses_refuses_stored_state_and_unknown_items() {
+        for (req, needle) in [
+            (json!({"previous_response_id":"resp_1","input":"x"}), "previous_response_id"),
+            (json!({"input":[{"type":"item_reference","id":"x"}]}), "item_reference"),
+            (json!({"input":[{"type":"local_shell_call"}]}), "local_shell_call"),
+            (json!({"input":42}), "input must be"),
+            (json!({"input":"x","text":{"format":{"type":"grammar"}}}), "text.format"),
+        ] {
+            let err = format!("{:#}", responses_request(&req).unwrap_err());
+            assert!(err.contains(needle), "{err}");
+        }
+        let req = json!({"input":"x","text":{"format":{"type":"json_schema","name":"n","schema":{"type":"object"}}}});
+        assert_eq!(responses_request(&req).unwrap()["response_format"]["json_schema"]["schema"]["type"], "object");
+    }
+
+    #[test]
+    fn thinking_defaults_follow_the_requested_alias() {
+        let base = json!({"messages":[{"role":"user","content":"hi"}]});
+        let mode = |id, extra: Value| {
+            let mut req = base.clone();
+            req.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            render_with(&req, ThinkingDefault::for_model(id)).unwrap().1
+        };
+        assert!(mode("DeepSeek V4.1 Flash", json!({})));
+        assert!(!mode("deepseek-chat", json!({})));
+        assert!(mode("deepseek-chat", json!({"thinking":{"type":"enabled"}})));
+        assert!(mode("deepseek-chat", json!({"chat_template_kwargs":{"thinking":true}})));
+        assert!(!mode("deepseek-chat", json!({"reasoning_effort":"high"})));
+        assert!(mode("deepseek-reasoner", json!({"thinking":{"type":"disabled"}})));
+        assert!(!mode("deepseek-flash", json!({"thinking":{"type":"disabled"}})));
+    }
+
+    #[test]
+    fn screen_tools_keeps_function_tools_per_wire() {
+        let mut req = json!({"tools":[{"name":"a","input_schema":{}},{"type":"custom","name":"b","input_schema":{}},
+            {"type":"bash_20250124","name":"bash"}]});
+        assert!(screen_tools(&mut req.clone(), ToolWire::Anthropic, false).is_err());
+        assert_eq!(screen_tools(&mut req, ToolWire::Anthropic, true).unwrap(), ["bash_20250124"]);
+        assert_eq!(req["tools"].as_array().unwrap().len(), 2);
+        let mut req = json!({"tools":[{"type":"function","name":"f"},{"type":"mcp","server_label":"x"}]});
+        assert_eq!(screen_tools(&mut req, ToolWire::Responses, true).unwrap(), ["mcp"]);
     }
 
     #[test]

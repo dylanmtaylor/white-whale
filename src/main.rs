@@ -23,7 +23,7 @@ mod scratch_recovery;
 mod swap;
 mod weights;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Result};
 use clap::{Parser, Subcommand};
 use model::Model;
 use serde::Deserialize;
@@ -75,15 +75,18 @@ enum Action {
         #[arg(default_value = "tests/reference.json")]
         fixture: PathBuf,
     },
-    /// Serve Anthropic and OpenAI APIs. Requires a bearer token: WW_API_KEY (or DSV41_API_KEY /
-    /// LITELLM_MASTER_KEY).
+    /// Serve the Anthropic Messages, OpenAI chat and OpenAI Responses APIs (API.md). A bearer
+    /// token is required only when WW_API_KEY (or DSV41_API_KEY / LITELLM_MASTER_KEY) is set and
+    /// nonempty; otherwise the server is open.
     Serve {
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
         #[arg(long, default_value_t = 8001)]
         port: u16,
-        #[arg(long, default_value = "DeepSeek V4.1 Flash")]
-        served_model_name: String,
+        /// Served model id; same as WW_MODEL_ID (default "DeepSeek V4.1 Flash"). Kept for
+        /// compatibility: the flag wins over WW_MODEL_ID when both are set.
+        #[arg(long)]
+        served_model_name: Option<String>,
     },
 }
 #[derive(Deserialize)]
@@ -150,15 +153,10 @@ fn main() -> Result<()> {
     // `WW_CUBLAS_WORKSPACE_MIB`: set the cuBLAS pool variable while the
     // process is still single-threaded (Runtime::open repeats it as a no-op).
     runtime::dense_contexts::configure_cublas_pool()?;
-    let key = if matches!(args.command, Action::Serve { .. }) {
-        let key = crate::env::var("WW_API_KEY")
-            .or_else(|_| crate::env::var("DSV41_API_KEY"))
-            .or_else(|_| crate::env::var("LITELLM_MASTER_KEY"))
-            .context("server API key required: set WW_API_KEY (any bearer token clients send)")?;
-        ensure!(!key.trim().is_empty(), "server API key is empty");
-        key
-    } else {
-        String::new()
+    // Read the API settings (model id, aliases, optional key) before loading weights.
+    let api_config = match &args.command {
+        Action::Serve { served_model_name, .. } => Some(api::ApiConfig::from_env(served_model_name.clone())?),
+        _ => None,
     };
     select_cards()?;
     let tok =
@@ -173,18 +171,12 @@ fn main() -> Result<()> {
     )?;
     eprintln!("Opened checkpoint in {:.2}s", t.elapsed().as_secs_f64());
     match args.command {
-        Action::Serve {
-            host,
-            port,
-            served_model_name,
-        } => {
-            ensure!(
-                served_model_name == api::MODEL_NAME,
-                "this checkpoint serves model name {:?}",
-                api::MODEL_NAME
-            );
-            api::serve(model, tok, &format!("{host}:{port}"), key)
-        }
+        Action::Serve { host, port, .. } => api::serve(
+            model,
+            tok,
+            &format!("{host}:{port}"),
+            api_config.expect("read for serve"),
+        ),
         Action::Infer { prompt, max_tokens } => {
             let input = tok.encode(prompt, false).map_err(|e| anyhow!("{e}"))?;
             let mut ids = Vec::new();
