@@ -467,6 +467,8 @@ Going direct skips the `~/llm` LiteLLM proxy (`lite-llm/litellm_config.yaml`, `l
 
 ### GPU validation plan (live server, tiny requests)
 
+Validated on 2026-12-09 with `ds4-flash-rs:api-efaf4ca` (`main` efaf4ca; Claude Code 2.1.296, Codex 0.173.0, Pi 1.4.0, omp 19.4.9, opencode 1.18.18): every row passed. The live run of `api_conformance.py` reports two false FAILs, from scripted-only content checks on a live answer without a tool call ([report](benchmarks/reports/direct-api-validation-20261209.md)).
+
 | Check | How |
 |---|---|
 | SDK shapes on all wires | `tools/api_conformance.py --base http://127.0.0.1:8001` |

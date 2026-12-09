@@ -38,7 +38,7 @@ The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlie
 ## Run
 
 - Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`. `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout ([below](#build-the-image)); no image is published to a registry.
-- This workstation's production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names, with bit-identical outputs ([validation](benchmarks/reports/ww-env-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
+- This workstation's production image is **`ds4-flash-rs:api-efaf4ca`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`; rollback `ds4-flash-rs:ww-env-6c3a5e2`). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names and the direct harness API ([API.md](API.md)), with bit-identical outputs ([env validation](benchmarks/reports/ww-env-validation-20261209.md), [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
 - The benchmark tables were measured on `tp2-r82-20261208`.
 
 ### Requirements

@@ -180,7 +180,9 @@ services:
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
       WW_CUBLAS_WORKSPACE_MIB: "${WW_CUBLAS_WORKSPACE_MIB:-32}"
-      # 2026-12-09: production image ds4-flash-rs:ww-env-6c3a5e2 (= ww-env-latest): r82 + WW_* names, hashes = r82
+      # 2026-12-09: production image ds4-flash-rs:api-efaf4ca (= ww-env-latest): direct-API merge, hashes = r82
+      # (benchmarks/reports/direct-api-validation-20261209.md); rollback ds4-flash-rs:ww-env-6c3a5e2.
+      # 2026-12-09: ds4-flash-rs:ww-env-6c3a5e2: r82 + WW_* names, hashes = r82
       # (benchmarks/reports/ww-env-validation-20261209.md); settings below unchanged.
       # r82 (2026-12-08, image tp2-r82-20261208): prompt indexer v2 (mode 8) and the three owner-rebalance items, all
       # bit-identical (GPU identity tests passed; every cold arm's prime / C6 / C1 / 25k / 100k needle hashes = references).
