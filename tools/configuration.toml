@@ -5,6 +5,9 @@
 # values (src/runtime_flags.rs FLAGS), production values (compose.yml + deploy/profiles/tp2-prefill.yml), the
 # files a setup variable appears in, the HTTP routes and their auth (src/api.rs fn router / fn admin_routes; the
 # wire details are in API.md).
+# deploy/.env.example is generated from the same file: every [setup.X] entry needs `example` (its one-line comment;
+# optional `example_value`, and `example_mode` = "set" for an uncommented line or "mention" for the closing list); an
+# engine flag gets an .env.example line by adding `example` (and optionally `example_value`) to its [flags.X] entry.
 # References in doc/note text are written `path@@<stripped source line>@@` (several lines joined by " ⏎ " when one
 # is not unique); the generator renders them as path:line and fails when the line no longer exists, so a note
 # can not silently point at moved code.
