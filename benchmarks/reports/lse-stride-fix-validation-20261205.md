@@ -1,6 +1,6 @@
 # FlashInfer LSE stride fix: GPU validation and promotion (2026-12-05)
 
-Validates the root-cause fix for the prompt-path `Xid 31 FAULT_PDE ACCESS_TYPE_VIRT_READ` ([fix doc](../../docs/flash-mla-lse-stride-fix-2026-12-05.md), [core analysis](release-trace-core-20261205.md#catch-on-2026-12-05-0644-pst-sparse_mla_prefill_mg_kernel-read-window-indices-that-held-lse-floats), TODO item 2). Branch `fix/flash-mla-lse-stride`, commit `191959e`, on the production line `prod/drop-slot-fence` (`ccd79c8`). The fix passes the launch head count as FlashInfer's `stride_out_lse` (it was 64 for the 32-head head-parallel launch) and adds a launch guard.
+Validates the root-cause fix for the prompt-path `Xid 31 FAULT_PDE ACCESS_TYPE_VIRT_READ` ([fix doc](../../docs/notes/flash-mla-lse-stride-fix-2026-12-05.md), [core analysis](release-trace-core-20261205.md#catch-on-2026-12-05-0644-pst-sparse_mla_prefill_mg_kernel-read-window-indices-that-held-lse-floats), TODO item 2). Branch `fix/flash-mla-lse-stride`, commit `191959e`, on the production line `prod/drop-slot-fence` (`ccd79c8`). The fix passes the launch head count as FlashInfer's `stride_out_lse` (it was 64 for the 32-head head-parallel launch) and adds a launch guard.
 
 **Outcome: every check passed, and the fix is promoted.** Production now runs `ds4-flash-rs:tp2-r68-lse-fix-20261205` (= `ds4-flash-rs:latest`, `sha256:0c7edefe…`, revision `191959e`) with `DS4_LAZY_CAPACITY=1`.
 

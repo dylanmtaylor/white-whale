@@ -1,5 +1,5 @@
-//! `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md; levers L1 and L1b of
-//! docs/c1-next-levers-2026-12-06.md): the grouped decode attention's three
+//! `WW_UPLOAD_STREAM` (docs/notes/upload-stream-2026-12-07.md; levers L1 and L1b of
+//! docs/notes/c1-next-levers-2026-12-06.md): the grouped decode attention's three
 //! small per-layer H2D uploads (rotary angles, `FastTok` descriptors, window
 //! pairs) go through a per-device ring of pinned host + persistent device
 //! slots on a non-blocking copy stream (`native/upload.cu`), and the legacy

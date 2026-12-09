@@ -1,6 +1,6 @@
 //! Engine environment flags: `WW_*` names, legacy `DS4_*` spelling as a deprecated alias.
 //!
-//! The one place in the Rust code that knows about the alias (docs/rename-white-whale-2026-12-09.md,
+//! The one place in the Rust code that knows about the alias (docs/notes/rename-white-whale-2026-12-09.md,
 //! "Stage 1b"). Every flag read goes through [`var`] / [`var_os`] / [`flag`]: `WW_X` is read first;
 //! when it is unset, `DS4_X` is used and `env: DS4_X is deprecated, use WW_X` is logged once per
 //! variable. When both are set and differ, the `WW_X` value wins and a warning is logged once.

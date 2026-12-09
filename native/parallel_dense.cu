@@ -550,7 +550,7 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
 }
 
 // ---- `WW_ENGRAM_RETURN_SLICED=1`: the TP return in token slices ----
-// docs/prompt-owner-rebalance-2026-12-08.md §4. `ds_tp_project` with the
+// docs/notes/prompt-owner-rebalance-2026-12-08.md §4. `ds_tp_project` with the
 // peer's result returned in token slices `bounds[k]..bounds[k+1]` (k <
 // slices <= 8). Identical to `ds_tp_project` up to and including the peer's
 // projection (same buffers, same launches, same order); then, per slice, the
@@ -679,7 +679,7 @@ extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
 extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements);
 
 // R4-9 stage 3 (`WW_HOP_FUSION=tp`): the decode form of `ds_tp_project`
-// with both wires fused (docs/r4-9-hop-fusion-2026-12-06.md §2.1).
+// with both wires fused (docs/notes/r4-9-hop-fusion-2026-12-06.md §2.1).
 //   owner legacy: push x (fp32, raw) into the peer's TP-input landing, publish;
 //   peer legacy:  poll; project its half reading the landing into its local
 //                 `out_peer` and push it into the owner's TP-return landing

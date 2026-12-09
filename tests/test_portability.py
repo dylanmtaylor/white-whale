@@ -1,4 +1,4 @@
-"""CPU tests for the machine-setup plumbing (docs/portability-2026-12-09.md): the harness never leaks its
+"""CPU tests for the machine-setup plumbing (docs/notes/portability-2026-12-09.md): the harness never leaks its
 settings into the production stack, and every key lookup (lib.sh, the watchdog, warm_bracket.py, the tools)
 resolves the same token in the same order."""
 import os

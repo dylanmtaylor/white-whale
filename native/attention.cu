@@ -449,7 +449,7 @@ extern "C" int ds4_attn_window(int dev, void *handle, int start, int rows,
 }
 
 // ---- `WW_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores on a copy stream ----
-// docs/prompt-owner-rebalance-2026-12-08.md §3. A store copies a session's
+// docs/notes/prompt-owner-rebalance-2026-12-08.md §3. A store copies a session's
 // window rings and compressed rows D2H into one pinned image laid out exactly
 // as `encode_snapshot` writes it. Per device: `ds4_store_begin` makes the
 // device's store stream wait for everything queued on the legacy stream so
@@ -587,7 +587,7 @@ extern "C" int ds4_attn_transform(int dev, float *x, uint16_t *window, const flo
 
 // ---------------------------------------------------------------------------
 namespace {
-// `WW_QKV_PREP_FUSE=1` (docs/qkv-prep-fuse-2026-12-07.md). New kernels only;
+// `WW_QKV_PREP_FUSE=1` (docs/notes/qkv-prep-fuse-2026-12-07.md). New kernels only;
 // normalize_rows / transform_heads / window_rows above are untouched so the
 // A/B compares like with like. Every element sees the same FP32 operations,
 // in the same order, with the same rounding points as the old kernels:
@@ -1267,7 +1267,7 @@ extern "C" int ds4_attn_flash_rot(int dev, void *scratch, const float *queries, 
     if (int e = ds4_attn_flash_pages(dev,scratch,prior,current,pos,batch,cache,compressed_rows,width,heads)) return e;
     return ds4_attn_flash_heads_rot(dev,scratch,queries,pos,batch,compressed_rows,picks,width,sink,out,heads,freqs,false,false,nullptr);
 }
-// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// `WW_PREFILL_COPY_HIDE=1` (docs/notes/prefill-copy-hiding-2026-12-08.md): the
 // head-parallel mirror of `ds4_attn_flash_peer_rot` (window / compressed pages
 // and the index picks, owner -> peer) on a registered non-blocking copy stream
 // of the owner instead of the owner's legacy stream, where it ran between the

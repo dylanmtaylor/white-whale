@@ -1,5 +1,5 @@
-// `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md, lever L1/L1b of
-// docs/c1-next-levers-2026-12-06.md): the small per-layer H2D uploads of the
+// `WW_UPLOAD_STREAM` (docs/notes/upload-stream-2026-12-07.md, lever L1/L1b of
+// docs/notes/c1-next-levers-2026-12-06.md): the small per-layer H2D uploads of the
 // grouped decode attention (rotary angles, FastTok descriptors, window-ring
 // pairs) and, with `route`, the router read-back D2H leave the legacy stream
 // and run on a per-device non-blocking copy stream `up`. The legacy stream

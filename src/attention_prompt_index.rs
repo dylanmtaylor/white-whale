@@ -1,5 +1,5 @@
 //! Prompt index v2 (`WW_PROMPT_INDEX_V2`, default off;
-//! docs/prompt-indexer-v2-2026-12-08.md, kernels in
+//! docs/notes/prompt-indexer-v2-2026-12-08.md, kernels in
 //! `native/attention_prompt_index.cuh`).
 //!
 //! A prompt chunk's dense index tiles (the owner index layers 2, 8 and 14,

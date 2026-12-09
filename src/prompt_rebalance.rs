@@ -1,4 +1,4 @@
-//! Prompt-path owner-work rebalance (docs/prompt-owner-rebalance-2026-12-08.md).
+//! Prompt-path owner-work rebalance (docs/notes/prompt-owner-rebalance-2026-12-08.md).
 //! Three boot-only, default-off flags; with a flag unset every call site takes
 //! its previous path unchanged (same calls, same arguments).
 //!

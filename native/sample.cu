@@ -92,7 +92,7 @@ extern "C" int ds4_sample(int device,const float *logits,float *scratch,float *i
 }
 
 // ---------------------------------------------------------------------------
-// `WW_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): the vocabulary head is
+// `WW_SPLIT_ARGMAX` (docs/notes/split-argmax-2026-12-07.md): the vocabulary head is
 // tensor-parallel (owner: ids [0, half), peer: ids [half, 2*half)). Instead of
 // copying the peer's logits half to the owner and reducing the interleaved
 // rows, each GPU reduces its own half with `score_parts` (global ids, the same

@@ -1,5 +1,5 @@
 //! `WW_PROMPT_ORDER=rr|arrival|arrival:N`: which prefilling sessions run a
-//! prompt chunk in a scheduler step (docs/prompt-arrival-order-2026-12-08.md).
+//! prompt chunk in a scheduler step (docs/notes/prompt-arrival-order-2026-12-08.md).
 //!
 //! `rr` (default, also when unset): every prefilling session runs one chunk
 //! per step, in slot order, as before (`Model::step_batch`). Nothing here is

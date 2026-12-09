@@ -2,7 +2,7 @@
 # White Whale image built from a clean checkout: the engine is compiled in a pinned CUDA 13.5 builder and
 # the runtime stage bundles the three CUDA libraries it links (libcudart, libcublas, libcublasLt), so the
 # container needs no host CUDA toolkit (run it with --env-file deploy/bundled-cuda.env). Only the NVIDIA
-# driver comes from the host (NVIDIA Container Toolkit). docs/portability-2026-12-09.md
+# driver comes from the host (NVIDIA Container Toolkit). docs/notes/portability-2026-12-09.md
 #
 # Build from the repository root (deploy/build-image.sh source does exactly this):
 #   docker build -f deploy/Dockerfile.source \

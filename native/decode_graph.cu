@@ -1,4 +1,4 @@
-// Decode-step CUDA graphs (`WW_DECODE_GRAPH=1`, see docs/decode-step-graphs-2026-12-05.md).
+// Decode-step CUDA graphs (`WW_DECODE_GRAPH=1`, see docs/notes/decode-step-graphs-2026-12-05.md).
 //
 // A segment of the decode layer is recorded by pointing this thread's
 // `ds_capture_streams[device]` (native/stream.cuh) at a private non-blocking

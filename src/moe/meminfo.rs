@@ -24,7 +24,7 @@
 //! decode scope, and after any reclaim or pressure pass.
 //!
 //! `WW_MEMINFO_CACHE=2` (C6 host path, 2026-12-06; design and safety
-//! argument in `docs/c6-host-path-2026-12-06.md`): an *anchored, never
+//! argument in `docs/notes/c6-host-path-2026-12-06.md`): an *anchored, never
 //! crediting* estimator. F3 failed its gate because it credited frees the
 //! moment the engine issued them (a finished session's attention storage,
 //! ~450 MiB), while the driver's free count caught up only later, so the
@@ -490,7 +490,7 @@ static UNTRACKED: [AtomicU64; DEVICES] = [const { AtomicU64::new(0) }; DEVICES];
 
 /// A library object that allocates device memory outside the tracked
 /// wrappers was just created on `device` (`cublasCreate` inside
-/// `ds_dense_create`; see docs/eager-side-contexts-2026-12-07.md). Called
+/// `ds_dense_create`; see docs/notes/eager-side-contexts-2026-12-07.md). Called
 /// after the creation returns: an anchor taken before it is stale and is
 /// dropped at its next check; one taken after it already includes the bytes.
 /// Cheap and unconditional (also with the cache off).

@@ -1,4 +1,4 @@
-// `WW_PROMPT_LANES=2` (docs/prompt-lanes-2026-12-08.md): two sessions' prompt
+// `WW_PROMPT_LANES=2` (docs/notes/prompt-lanes-2026-12-08.md): two sessions' prompt
 // chunks issued layer by layer on their own CUDA streams ("lanes").
 //
 // Each lane owns one *blocking* stream per device (cudaStreamDefault, created

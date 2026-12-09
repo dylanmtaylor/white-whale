@@ -1,6 +1,6 @@
 # r69: early route/x staging (N1) and fetch hiding (R4-7), validated and promoted (2026-12-06)
 
-Round 4 items N1 ([design](../../docs/early-staging-2026-12-06.md), `DS4_EARLY_STAGING=1`) and R4-7 ([design](../../docs/fetch-hiding-2026-12-06.md), `DS4_FETCH_SPLIT=1`), plus the GPU identity tests of the head-parallel exactness fix ([R4-6 §8](../../docs/r4-6-c1-headsplit-2026-12-06.md)). Integration branch `candidate/r69` at `9cc88cf` (main + `experiment/early-staging` + `experiment/fetch-hiding` + `experiment/decode-tp-exact`, all default-off). Session 13:45–15:50 PST, GPUs 1 and 2 only, 11 boots.
+Round 4 items N1 ([design](../../docs/notes/early-staging-2026-12-06.md), `DS4_EARLY_STAGING=1`) and R4-7 ([design](../../docs/notes/fetch-hiding-2026-12-06.md), `DS4_FETCH_SPLIT=1`), plus the GPU identity tests of the head-parallel exactness fix ([R4-6 §8](../../docs/notes/r4-6-c1-headsplit-2026-12-06.md)). Integration branch `candidate/r69` at `9cc88cf` (main + `experiment/early-staging` + `experiment/fetch-hiding` + `experiment/decode-tp-exact`, all default-off). Session 13:45–15:50 PST, GPUs 1 and 2 only, 11 boots.
 
 ## Verdict
 

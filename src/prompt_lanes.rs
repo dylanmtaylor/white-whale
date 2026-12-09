@@ -1,7 +1,7 @@
-//! `WW_PROMPT_LANES=1|2` (docs/prompt-lanes-2026-12-08.md): two sessions'
+//! `WW_PROMPT_LANES=1|2` (docs/notes/prompt-lanes-2026-12-08.md): two sessions'
 //! prompt chunks per scheduler step, issued layer by layer on their own CUDA
 //! streams ("lanes"), so each GPU fills the time it waits for the other GPU
-//! with the other chunk's work (stage 1 of docs/prefill-interleave-2026-12-08.md).
+//! with the other chunk's work (stage 1 of docs/notes/prefill-interleave-2026-12-08.md).
 //!
 //! `1` (default, also when unset): today's path, untouched: `step_batch` runs
 //! one `prefill_step` per prefilling session and nothing here is consulted.

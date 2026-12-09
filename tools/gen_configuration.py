@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render CONFIGURATION.md from tools/configuration.toml and the code.
+"""Render CONFIGURATION.md and deploy/.env.example from tools/configuration.toml and the code.
 
-    python3 tools/gen_configuration.py           rewrite CONFIGURATION.md
-    python3 tools/gen_configuration.py --check   exit 1 if CONFIGURATION.md is stale or the metadata is incomplete
+    python3 tools/gen_configuration.py           rewrite CONFIGURATION.md and deploy/.env.example
+    python3 tools/gen_configuration.py --check   exit 1 if either file is stale or the metadata is incomplete
 
 Hand-written metadata (defaults, effects) lives in tools/configuration.toml. Everything the code can answer is
 computed here: read-site lines (`source` file + the quoted flag literal), runtime switchability and accepted values
@@ -20,6 +20,9 @@ from typing import overload
 REPO = Path(__file__).resolve().parents[1]
 META = REPO / "tools" / "configuration.toml"
 OUT = REPO / "CONFIGURATION.md"
+EXAMPLE = REPO / "deploy" / ".env.example"
+EXAMPLE_MODES = {"set", "commented", "mention"}
+GENERATED = {}  # path -> generated text, read instead of the file on disk (appearances of setup names)
 
 GROUPS = [
     ("server", "Server, scheduler and API"),
@@ -36,7 +39,7 @@ GROUPS = [
 ]
 KINDS = {"bool", "int", "float", "string", "path", "list", "enum"}
 STATUSES = {"active", "experimental", "legacy", "test", "build"}
-FLAG_FIELDS = {"group", "kind", "values", "default", "status", "source", "doc", "note", "ambiguous"}
+FLAG_FIELDS = {"group", "kind", "values", "default", "status", "source", "doc", "note", "ambiguous", "example", "example_value"}
 SETUP_SCAN = ["compose.yml", "deploy/profiles/*.yml", "deploy/.env.example", "deploy/bundled-cuda.env",
               "deploy/build-image.sh", "benchmarks/harness/override.yml", "benchmarks/harness/lib.sh",
               "benchmarks/harness/production.env", "benchmarks/harness/gen_override.py"]
@@ -264,7 +267,12 @@ def validate(meta, flags, unread, switch):
                     and n not in ("HOME", "NSYS_DIR", "WW_BENCH_OUT") \
                     and n not in ("CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES"):
                 errors.append(f"{rel(p)} interpolates {n}, which has no [setup] entry")
-    example = (REPO / "deploy/.env.example").read_text()
+    for n, e in meta.get("setup", {}).items():
+        if not e.get("example"):
+            errors.append(f"[setup.{n}]: missing example (the deploy/.env.example comment)")
+        if e.get("example_mode", "commented") not in EXAMPLE_MODES:
+            errors.append(f"[setup.{n}]: example_mode {e.get('example_mode')!r}")
+    example = GENERATED[EXAMPLE] = render_example(meta)
     for n in meta.get("setup", {}):
         if not re.search(rf"(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])", example):
             errors.append(f"setup variable {n} is not mentioned in deploy/.env.example")
@@ -289,7 +297,7 @@ def validate(meta, flags, unread, switch):
 
 def appearances(name):
     pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
-    return [rel(p) for p in files(SETUP_SCAN) if pat.search(p.read_text())]
+    return [rel(p) for p in files(SETUP_SCAN) if pat.search(GENERATED.get(p) or p.read_text())]
 
 
 def render(meta, flags, switch):
@@ -382,6 +390,7 @@ def render(meta, flags, switch):
     w("")
     w("- `GET /admin/flags` shows the effective values, the switchable list and the generation (0 = boot values); `POST /admin/flags` with `{\"set\": {\"WW_X\": \"value\"}}` (`\"\"` unsets) is adopted at the next step boundary, all-or-nothing; `POST /admin/flags/reset` returns every switchable flag to its boot value. All three need the API key.")
     w("- Changes are refused while `WW_DECODE_GRAPH` is on or `WW_MOE_CUDA_GRAPH=1` (captured graphs keep their kernel variants) and when the decode-arena-v2 audit would fail.")
+    w("- Where a `WW_CONFIDENCE_POLICY` side covers a step (every step in production), the policy replaces the threshold rule: overrides of `WW_CONFIDENCE_THRESHOLD` / `WW_CONFIDENCE_BATCH_DELTA` are accepted and bump the generation but change nothing on those steps. The policy itself is boot-only.")
     w("- `WW_ADMIN_FLAGS=0` (boot-only; default 1; any other value fails the boot) removes the routes (404) and every flag stays at its boot value.")
     w("- Precedence: an applied value overrides the environment for that flag until a reset or another `POST`; a restart returns to the environment. `/metrics` reports `runtime_flags_generation`.")
     w("")
@@ -448,6 +457,38 @@ def render(meta, flags, switch):
     return "\n".join(L)
 
 
+def render_example(meta) -> str:
+    """deploy/.env.example: one short comment per setup variable, defaults commented out."""
+    L = ["# White Whale setup: copy to deploy/.env (gitignored) and pass it to Compose with --env-file:",
+         "#   docker compose --env-file deploy/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up -d",
+         "# Generated by python3 tools/gen_configuration.py from tools/configuration.toml; do not edit by hand.",
+         "# Full table (defaults, effects, where each name is used): CONFIGURATION.md, \"Setup variables\".",
+         "# A commented line shows the default unless its comment says otherwise; set only what differs.",
+         "# No quotes, no ~ (Compose does not expand it); an empty value means \"use the default\".",
+         ""]
+    mentions = []
+    for n, e in meta["setup"].items():
+        mode = e.get("example_mode", "commented")
+        if mode == "mention":
+            mentions.append(f"# {n}: {e['example']}")
+            continue
+        value = e.get("example_value", e["default"])
+        L.append(f"# {e['example']}")
+        L.append(f"{'' if mode == 'set' else '#'}{n}={value}")
+        L.append("")
+    flags = [(n, f) for n, f in meta.get("flags", {}).items() if f.get("example")]
+    if flags:
+        L.append("# ---- Engine settings (optional; read by the engine) ----")
+        L.append("")
+        for n, f in flags:
+            L.append(f"# {f['example']}")
+            L.append(f"#{n}={f.get('example_value', '')}")
+            L.append("")
+    L.append("# Also recognised (not set in this template):")
+    L += mentions
+    return "\n".join(L) + "\n"
+
+
 def anchor(title: str) -> str:
     return re.sub(r"[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
 
@@ -484,11 +525,14 @@ def main():
     except Fail as e:
         print(f"gen_configuration: {e}", file=sys.stderr)
         return 2
+    example = render_example(meta)
     if args.check:
-        if not OUT.exists() or OUT.read_text() != text:
-            print("CONFIGURATION.md is stale: run python3 tools/gen_configuration.py", file=sys.stderr)
+        stale = [p.name for p, body in ((OUT, text), (EXAMPLE, example)) if not p.exists() or p.read_text() != body]
+        if stale:
+            print(f"{' and '.join(stale)} stale: run python3 tools/gen_configuration.py", file=sys.stderr)
             return 1
         return 0
+    EXAMPLE.write_text(example)
     OUT.write_text(text)
     print(f"CONFIGURATION.md: {len(flags)} engine flags, {len(switch)} switchable, {len(meta['setup'])} setup variables, "
           f"{len(routes())} routes, {len(meta['cli'])} CLI flags")

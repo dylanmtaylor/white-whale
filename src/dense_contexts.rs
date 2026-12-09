@@ -1,4 +1,4 @@
-//! Dense (cuBLAS) context creation policy (docs/eager-side-contexts-2026-12-07.md).
+//! Dense (cuBLAS) context creation policy (docs/notes/eager-side-contexts-2026-12-07.md).
 //!
 //! - **Eager side contexts.** With `WW_HC_SIDE_STREAM=1` (with
 //!   `WW_FUSE_RESIDUAL=1` and no decode graph mode: the static conditions

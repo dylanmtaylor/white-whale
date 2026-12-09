@@ -129,7 +129,7 @@ extern "C" {
     fn ds_dense_error() -> *const std::ffi::c_char;
 }
 /// Exactly two visible devices, both RTX PRO 6000 Blackwell (sm_120), before any CUDA context exists
-/// (docs/portability-2026-12-09.md). Compose selects the host cards with `WW_GPUS`.
+/// (docs/notes/portability-2026-12-09.md). Compose selects the host cards with `WW_GPUS`.
 fn check_inference_devices() -> Result<()> {
     if unsafe { ds_check_inference_devices() } == 0 {
         return Ok(());

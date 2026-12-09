@@ -1,6 +1,6 @@
 # R3-4a: session-aware drafter width (`DS4_SPEC_K_SOLO=9`), measured 2026-12-06
 
-TODO item 1, round 3, experiment R3-4a. This is the GPU validation from section 8 of the [design](../../docs/spec-k-by-sessions-2026-12-06.md). `DS4_SPEC_K_SOLO=<k>` drafts `k` positions in steps where exactly one session verifies. Steps with two or more verifying sessions keep `DS4_SPEC_K` (7).
+TODO item 1, round 3, experiment R3-4a. This is the GPU validation from section 8 of the [design](../../docs/notes/spec-k-by-sessions-2026-12-06.md). `DS4_SPEC_K_SOLO=<k>` drafts `k` positions in steps where exactly one session verifies. Steps with two or more verifying sessions keep `DS4_SPEC_K` (7).
 
 **Outcome: promoted.** Production now runs `ds4-flash-rs:tp2-r68d-20261206` with the r68c env plus `DS4_SPEC_K_SOLO=9`.
 

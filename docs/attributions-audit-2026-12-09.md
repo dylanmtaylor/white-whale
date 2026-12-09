@@ -1,3 +1,7 @@
+<!-- status: record
+conclusion: Third-party code and license audit behind THIRD_PARTY_NOTICES.md.
+link: ../THIRD_PARTY_NOTICES.md
+-->
 # Attributions audit (2026-12-09)
 
 Scope: every third-party or derived piece of code and data in the tree (benchmark results excluded), the Rust crates in

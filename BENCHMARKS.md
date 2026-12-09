@@ -8,7 +8,7 @@ says otherwise it is the **median of the three runs [min–max]**; the cold sing
 with [min–max] over the pooled samples. Production has since moved to `ds4-flash-rs:ww-env-6c3a5e2`
 (`ww-env-latest`, 2026-12-09): r82's engine with the `WW_*` environment names, bit-identical outputs
 ([validation](benchmarks/reports/ww-env-validation-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
-[docs/benchmark-history.md](docs/benchmark-history.md). The raw session record is
+[docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
 [benchmarks/reports/final-native-vs-vllm-20261209.md](benchmarks/reports/final-native-vs-vllm-20261209.md), and the raw
 data is in [benchmarks/results/agents/final-vllm-20261209/](benchmarks/results/agents/final-vllm-20261209/).
 
@@ -333,5 +333,5 @@ r68c–r82. Each change was A/B-gated with bit-identical outputs. The main chang
 
 The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
 items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
-[docs/idle-attribution-2026-12-06.md](docs/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
+[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
 still `ds4-flash-rs` pending a rename round.

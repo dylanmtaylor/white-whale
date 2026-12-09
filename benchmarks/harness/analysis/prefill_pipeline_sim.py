@@ -33,7 +33,7 @@ of `Model::step_batch` under the `WW_PROMPT_ORDER` policies (rr, arrival, arriva
 checked by both the Rust and the Python tests). Workloads: the six-client 404k prime, the r80 starvation probe
 (cold 196k at t = 0, cold 4.8k at t = 4 s), agents (one cold 404k while five agents send short turns on restored
 histories) and a stream of short prompts behind a cold 196k (the burst bound). See
-docs/prompt-order-v2-2026-12-08.md.
+docs/notes/prompt-order-v2-2026-12-08.md.
 
 Task dependencies inside a chunk come from the measured timeline: a task depends on the previous task of its own
 resource (stream order) and, when its resource sat idle before it (gap > GAP_MS), on the latest task of any other

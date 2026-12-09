@@ -343,7 +343,7 @@ __global__ void prepare_down(const RoutedRow *routes, const float *partial, half
 // per row, over the block's 128 features: the same per-element operations
 // in the same order (split 0..splits-1 from 0.f, the same rounding points
 // and Hadamard butterfly), reading the same partial words. Only which CTA
-// runs it, and when, changes. docs/expert-epilogue-2026-12-07.md.
+// runs it, and when, changes. docs/notes/expert-epilogue-2026-12-07.md.
 constexpr int GU_BLOCKS = I / 128, DOWN_BLOCKS = H / 128;
 static_assert(I % 128 == 0 && H % 128 == 0, "Hadamard blocks per projection");
 // Jobs per launch the arrival counters cover; a wider grid falls back to the
@@ -1290,7 +1290,7 @@ extern "C" int ds_moe_copy_h2d_async(void *dst, const void *src, size_t bytes) {
     return int(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, ds_stream()));
 }
 
-// `WW_FETCH_SPLIT=1` (R4-7, docs/fetch-hiding-2026-12-06.md): resident
+// `WW_FETCH_SPLIT=1` (R4-7, docs/notes/fetch-hiding-2026-12-06.md): resident
 // decode misses copy their cold expert on a per-device non-blocking fetch
 // stream instead of the legacy stream, so the layer's already-resident
 // experts can run while the copies land. Each copy first waits on an event
@@ -1983,7 +1983,7 @@ extern "C" int ds_moe_shared_swiglu(float *gate, const float *up, size_t count) 
     shared_swiglu<<<(count + 255) / 256, 256, 0, ds_stream()>>>(gate, up, count);
     return int(cudaGetLastError());
 }
-// Fused-epilogue controls and accounting (docs/expert-epilogue-2026-12-07.md).
+// Fused-epilogue controls and accounting (docs/notes/expert-epilogue-2026-12-07.md).
 extern "C" void ds_expert_epilogue_force(int v) { epilogue_forced.store(v); }
 extern "C" void ds_draft_expert_group_force(int v) { draft_group_forced.store(v); }
 extern "C" int ds_expert_epilogue_on() { return epilogue_fuse_on() ? 1 : 0; }
@@ -2950,7 +2950,7 @@ extern "C" int ds_moe_peer_stage_early(PeerEvents *p, const void *input, size_t 
     return 0;
 }
 
-// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): shared
+// `WW_PREFILL_COPY_HIDE=1` (docs/notes/prefill-copy-hiding-2026-12-08.md): shared
 // counters of the three hidden prompt-path copies, read by `/metrics`:
 //   0 x stagings issued sliced (`ds_moe_peer_stage_sliced`), 1 their slice
 //   copies, 2 hidden head-parallel mirrors, 3 their picks copies, 4 picks

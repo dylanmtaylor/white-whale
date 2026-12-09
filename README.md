@@ -2,6 +2,8 @@
 
 White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It provides Anthropic Messages and OpenAI Chat Completions APIs and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. The binary, crate and image tags are still `ds4-flash-rs` pending a rename round.
 
+Requires two NVIDIA RTX PRO 6000 Blackwell GPUs (enforced) and about 256 GB of host RAM; see [Requirements](#requirements). White Whale was built and tuned on one system, the [benchmark workstation](#benchmark-workstation) (two RTX PRO 6000 Blackwell on a Threadripper PRO 9965WX with 256 GB RAM and NVMe), and every published number comes from it: you can try it on other systems that meet the hard requirements, but may not reach the same performance, and other platforms are untested.
+
 ## Headline benchmarks
 
 White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (2026-12-08). Both ran on the same two GPUs with the same scripts and prompts, with a fresh boot per run and three runs per engine. The values are medians. Details, ranges, per-run values and the method are in [BENCHMARKS.md](BENCHMARKS.md).
@@ -31,25 +33,55 @@ Where vLLM still leads:
 - a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);
 - the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
 
-The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/benchmark-history.md](docs/benchmark-history.md).
+The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md).
 
 ## Run
 
-Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`. `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout (below); no image is published to a registry.
-
-This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`; since 2026-12-09: r82's engine code and settings with the `WW_*` environment names, bit-identical outputs, [validation](benchmarks/reports/ww-env-validation-20261209.md); settings in `deploy/profiles/tp2-prefill.yml` and the model-cli template). The benchmark tables were measured on `tp2-r82-20261208`.
+- Compose runs `${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}`. `ds4-flash-rs:ww-env-latest` is a **local tag** you build from this checkout ([below](#build-the-image)); no image is published to a registry.
+- This workstation's production image is **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `ds4-flash-rs:ww-env-latest`, also tagged `white-whale:latest`). Since 2026-12-09 it runs r82's engine code and settings with the `WW_*` environment names, with bit-identical outputs ([validation](benchmarks/reports/ww-env-validation-20261209.md)); its settings are in `deploy/profiles/tp2-prefill.yml` and the model-cli template.
+- The benchmark tables were measured on `tp2-r82-20261208`.
 
 ### Requirements
 
 | What | Needed | Notes |
 |---|---|---|
-| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced: the engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked). The VRAM budgets (80 GiB expert cache per GPU, 12 GiB transient pool) and `plans/cold-local.json` assume them. Other GPUs on the host are fine; `WW_GPUS` picks the two |
-| Driver / container stack | NVIDIA driver 615.71.09 tested: it reports CUDA 13.4, and the CUDA 13.5 runtime runs on it through minor-version compatibility. Docker 29.10.1 with Compose v5.8.0 tested (no lower bound is claimed; Compose must support nested `${A:-${B:?}}` defaults and `runtime:`), NVIDIA Container Toolkit with the `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`; tested 1.20.2) | Compose selects the GPUs through `runtime: nvidia` + `NVIDIA_VISIBLE_DEVICES` |
-| Host RAM | 256 GB tested | ~70 GB pinned cold experts, ~100 GB page cache for the Engram tables, ~12 GB process, 48 GiB live-KV RAM tier + 6 GiB prefix RAM tier. Less was not tested |
+| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced at startup and assumed by the sizing ([below](#gpu-check-and-fixed-sizing)). Other GPUs on the host are fine; `WW_GPUS` picks the two |
+| NVIDIA driver | 615.71.09 tested | It reports CUDA 13.4; the CUDA 13.5 runtime runs on it through minor-version compatibility |
+| Docker / Compose | Docker 29.10.1 with Compose v5.8.0 tested | No lower bound is claimed; Compose must support nested `${A:-${B:?}}` defaults and `runtime:` |
+| NVIDIA Container Toolkit | The `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`; tested 1.20.2) | Compose selects the GPUs through `runtime: nvidia` + `NVIDIA_VISIBLE_DEVICES` |
+| Host RAM | 256 GB tested; less was not tested | Budget [below](#memory-and-storage-budget) |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB for the prefix (64 GiB) and live-swap (128 GiB) tiers | The Engram tables are read randomly from the pack |
-| CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count |
-| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions are untested |
+| CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count (default 24, this host's; not derived) |
+| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions (the repo's `main` is at `df0e545f`) are untested. Container paths (`/mnt/models/dsv41-flash-exl3`, `/prefix`, `/plans`) are fixed; only the host side is configurable |
 | Build | Docker BuildKit only (`deploy/build-image.sh source`), or on the host: CUDA 13.5 toolkit, Rust 1.100, FlashInfer `946200de` (`deploy/build-image.sh host`) | |
+
+#### GPU check and fixed sizing
+
+- The engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked).
+- The sizing is fixed, not re-derived per host, and assumes these cards: 80 GiB expert cache per GPU, 1 GiB MoE headroom and a 12 GiB transient pool in the TP2 profile (the base `compose.yml` alone: 88 / 4 / 4 GiB), a 524,288-token context, six resident sessions and the KV tiers below.
+- Kernels are built for sm_120 only (`WW_CUDA_ARCH` sm_120 / sm_120f / sm_120a).
+- `plans/cold-local.json` depends on the model and the 2 × 96 GiB split, not on the host.
+
+#### Memory and storage budget
+
+| Use | Size |
+|---|---|
+| Pinned cold experts (host RAM) | ~70 GB |
+| Page cache for the Engram tables (host RAM) | ~100 GB |
+| Engine process (host RAM) | ~12 GB |
+| Live-KV RAM tier + prefix RAM tier (host RAM) | 48 GiB + 6 GiB = 54 GiB |
+| Model pack (NVMe) | ~328 GiB |
+| Prefix tier + live swap (NVMe) | 64 GiB + 128 GiB = ~192 GiB |
+
+#### Platform
+
+- White Whale was built and tuned on the [benchmark workstation](#benchmark-workstation), and every published number comes from it. Other systems that meet the hard requirements (two RTX PRO 6000 cards, ≥ 256 GB RAM) can run it but may not reach the same performance; other platforms are untested.
+- The CPU model is not the constraint: decode is GPU-paced, and at six sessions the host spends 33.4 ms of each step waiting in the route read-back ([kernel roofline](docs/notes/kernel-roofline-r73-2026-12-07.md)). Other x86-64 CPUs should work (untested); set `RAYON_NUM_THREADS` to their physical core count.
+- The GPUs need two CPU-attached PCIe slots: cold experts are copied from pinned host RAM over PCIe ([static expert placement](docs/notes/static-expert-placement.md)) and the two cards exchange activations peer-to-peer in every layer ([hop fusion](docs/notes/r4-9-hop-fusion-2026-12-06.md)). The link generation and width of the tested Threadripper PRO slots were not recorded.
+- **Untested:** a platform that splits the lanes x8 + x8 (as AM5 boards do) halves each card's link bandwidth for expert fetches and peer-to-peer copies; expect lower throughput at high concurrency.
+- Host RAM: 256 GB is the tested configuration. The budget above sums to ~236 GB with both RAM tiers full, so 192 GB would not hold it.
+- The model pack needs an NVMe drive, because the Engram tables are read randomly from it (the tested pack drive sits on a PCIe Gen5 x4 link, [round 8](benchmarks/reports/round8-20261129.md)).
+- The optional CPU-experts path (`WW_CPU_EXPERTS=1`) pays off only from about 180 GB/s of DRAM bandwidth ([research note](docs/notes/research-next-levers-2026-11-30.md)) and is off in production, so platforms with less memory bandwidth simply leave it off.
 
 ### Names you will see
 
@@ -57,7 +89,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 |---|---|---|
 | `dsv41-flash-exl3` / `dsv41-flash-rust` | Compose service and container: `dsv41-flash-exl3` from this repo's `compose.yml` and the benchmark harness (`docker logs dsv41-flash-exl3`); `dsv41-flash-rust` when model-cli runs the engine (`docker logs dsv41-flash-rust`) | Historical: `dsv41-flash-exl3` is the vLLM recipe's name; model-cli keeps the engine's old container name so the `white-whale` rename does not recreate it |
 | `DeepSeek V4.1 Flash` | The `model` field clients send (`--served-model-name` in `compose.yml` and `deploy/profiles/tp2-prefill.yml`) | |
-| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/rename-white-whale-2026-12-09.md)) |
+| `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/notes/rename-white-whale-2026-12-09.md)) |
 | `WW_*` | Environment variables | The old `DS4_` prefix still works as a deprecated alias; each legacy name used logs one boot line (`env: <legacy name> is deprecated, use <WW_ name>`) |
 | `White Whale` | The `engine` field of `/metrics` | |
 
@@ -65,7 +97,11 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 
 1. Download the pack (any NVMe path; ~328 GiB):
    `hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 --revision 6110453b901e4b51da66f539f3802b5c7f18e8e8 --local-dir /data/dsv41-flash-exl3`
-2. `cp deploy/.env.example deploy/.env` (gitignored) and set `WW_API_KEY` (any bearer token; no LiteLLM is needed, it is just the token clients send), `WW_GPUS` (the two RTX PRO 6000 cards: host indices or UUIDs from `nvidia-smi -L`), `WW_MODEL_DIR` (the pack), and where they differ from the defaults `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`. Every variable: [portability](docs/portability-2026-12-09.md).
+2. `cp deploy/.env.example deploy/.env` (gitignored) and set (every variable: [CONFIGURATION.md](CONFIGURATION.md#setup-variables)):
+   - `WW_API_KEY`: any bearer token; no LiteLLM is needed, it is just the token clients send.
+   - `WW_GPUS`: the two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L`.
+   - `WW_MODEL_DIR`: the pack.
+   - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`.
 3. Create the prefix directory, owned by the container user: `install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"` (or your `WW_HOST_PREFIX_DIR`).
 4. Build the image (next section): `env -u SHELLOPTS bash deploy/build-image.sh source`.
 5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`). The `ww` function is reused under [Operate](#operate):
@@ -73,7 +109,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
    ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
    ww up --no-build -d --wait
    ```
-   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](docs/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
+   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](docs/notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
 6. Smoke test:
    ```sh
    set -a; . deploy/.env; set +a
@@ -92,8 +128,13 @@ Run these from the checkout, with `ww` defined as in step 5 (host-built image: d
 - Logs: `docker logs -f dsv41-flash-exl3`.
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token.
-- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](docs/runtime-flags-2026-12-07.md)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
-- Upgrade: update the checkout, rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), `ww down`, wipe the prefix tier (below), `ww up --no-build -d --wait`.
+- `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
+- Upgrade:
+  1. update the checkout;
+  2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`);
+  3. `ww down`;
+  4. wipe the prefix tier (below);
+  5. `ww up --no-build -d --wait`.
 
 The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 
@@ -101,7 +142,15 @@ The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
 
-The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only: four base switches (`WW_FAST_RMS`, `WW_PACKED_DENSE`, `WW_FAST_ATTN`, `WW_TP_DENSE`); the prefill-path switches `WW_PREFILL_LT`, `WW_PREFILL_BLAS`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_FLASHINFER_PREFILL`, `WW_PREFILL_BATCHED_MQA` / `WW_PREFILL_INDEX_FP8` / `WW_PREFILL_INDEX_MMA`, `WW_RECIPE_PREFILL` and `WW_TP2_PREFILL`; the chunk size; the contents of `tokenizer.json`, `config.json` and the safetensors index; and each checkpoint shard's size, inode, mtime and ctime (not its contents). It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
+The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only:
+
+- four base switches (`WW_FAST_RMS`, `WW_PACKED_DENSE`, `WW_FAST_ATTN`, `WW_TP_DENSE`);
+- the prefill-path switches `WW_PREFILL_LT`, `WW_PREFILL_BLAS`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_FLASHINFER_PREFILL`, `WW_PREFILL_BATCHED_MQA` / `WW_PREFILL_INDEX_FP8` / `WW_PREFILL_INDEX_MMA`, `WW_RECIPE_PREFILL` and `WW_TP2_PREFILL`;
+- the chunk size;
+- the contents of `tokenizer.json`, `config.json` and the safetensors index;
+- each checkpoint shard's size, inode, mtime and ctime (not its contents).
+
+It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
 
 ```sh
 set -a; . deploy/.env; set +a
@@ -125,9 +174,32 @@ git clone https://github.com/flashinfer-ai/flashinfer.git /tmp/flashinfer && git
 WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh host
 ```
 
+Why two Dockerfiles, what the self-contained image bundles and why `bundled-cuda.env` moves the CUDA bind instead of removing it: [portability note, Image build](docs/notes/portability-2026-12-09.md#image-build).
+
 ### This workstation
 
-The TP2 profile (`deploy/profiles/tp2-prefill.yml`; required for the production settings, the root Compose file alone is not the recommended configuration) enables the measured TP2 coding defaults: the 12,288-token prefill chunk (`WW_PREFILL_CHUNK`), LFU expert eviction, peer-index split, batch-aware speculative confidence, batched top-k, output consensus, repeated-output lookup, and text caching. It serves six resident sessions with a 512k context and RAM/disk KV rotation. With no setup variables set every default is this workstation's: GPUs 1 and 2, the pack at `/mnt/models/dsv41-flash-exl3`, port 8001, the host toolkit at `/usr/local/cuda`. For the existing `model-cli` setup, select the configured image with `model-cli switch white-whale` (`dsv41-flash-rust` is the deprecated alias; overrides go in `~/llm/models/.env`); the vLLM profile remains available as `dsv41-flash-exl3`. By hand, with the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
+The TP2 profile (`deploy/profiles/tp2-prefill.yml`) is required for the production settings; the root Compose file alone is not the recommended configuration. It serves six resident sessions with a 512k context and RAM/disk KV rotation, and enables the measured TP2 coding defaults:
+
+- the 12,288-token prefill chunk (`WW_PREFILL_CHUNK`);
+- LFU expert eviction and the peer-index split;
+- batch-aware speculative confidence and batched top-k;
+- output consensus, repeated-output lookup and text caching.
+
+With no setup variables set, every default is this workstation's:
+
+| Setting | Default |
+|---|---|
+| GPUs | host GPUs 1 and 2 |
+| Model pack | `/mnt/models/dsv41-flash-exl3` |
+| Port | 8001 |
+| CUDA toolkit | the host's `/usr/local/cuda` |
+
+With the existing `model-cli` setup:
+
+- `model-cli switch white-whale` selects the configured image (`dsv41-flash-rust` is the deprecated alias); overrides go in `~/llm/models/.env`.
+- The vLLM profile remains available as `dsv41-flash-exl3`.
+
+By hand, with the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
 
 ```sh
 model-cli stop
@@ -137,16 +209,21 @@ docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/tp2-p
 curl -fsS http://127.0.0.1:8001/health
 ```
 
+- Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`).
+- `docker inspect -f '{{.Config.Image}}' dsv41-flash-rust` shows which image serves.
+
 ## Project guide
 
 | Topic | Documentation |
 |---|---|
 | API clients, context limits, KV offload | [Serving guide](docs/serving.md) |
 | Reproduce benchmarks | [Benchmark index](benchmarks/) |
+| Every variable, flag, route and profile | [CONFIGURATION.md](CONFIGURATION.md) |
+| Design and analysis notes, open items | [Notes index](docs/notes/README.md) · [Open items](benchmarks/experiment-ledger.md#open-items-2026-12-09) |
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) · CPU suite: `env -u SHELLOPTS bash tools/test_all.sh` |
 | Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
-| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/development-history.md) · [Benchmark history and fixed faults](docs/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
+| Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/notes/development-history.md) · [Benchmark history and fixed faults](docs/notes/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation
 
@@ -158,7 +235,9 @@ curl -fsS http://127.0.0.1:8001/health
 | Desktop GPU | NVIDIA GeForce RTX 5080, excluded from benchmarks |
 | Storage | Samsung 9100 PRO NVMe drives |
 
-The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock; some older results in [docs/benchmark-history.md](docs/benchmark-history.md) used 375 W per inference GPU. Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap). The 2026-12-08 comparison ran at stock GPU clocks, 600 W, with no offsets (`<run>.ambient` in its results; `/etc/lact/config.yaml` sets only the power cap and fans).
+- The current comparison ([BENCHMARKS.md](BENCHMARKS.md)) ran at the 600 W default with no clock lock: stock GPU clocks, 600 W, no offsets (`<run>.ambient` in its 2026-12-08 results; `/etc/lact/config.yaml` sets only the power cap and fans).
+- Some older results in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md) used 375 W per inference GPU.
+- Detailed CPU/GPU settings and their benchmark dates are in [workstation measurements](benchmarks/results/workstation/); that folder records the 2026-11-25 overclocked state (+450 MHz core / +4000 MHz VRAM offsets, 180 W CPU cap).
 
 ## Acknowledgements
 

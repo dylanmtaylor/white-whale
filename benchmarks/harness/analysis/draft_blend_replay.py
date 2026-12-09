@@ -6,7 +6,7 @@ Question: per round, the engine proposes EITHER the lookup continuation OR the l
 commit more tokens per verify row? This tool replays recorded token streams through an exact Python port of
 `PromptLookup::propose` (`src/prompt_lookup.rs`) and a learned-round model taken from a `WW_CONFIDENCE_TRACE=1`
 boot, under several proposal rules, and turns tokens and rows into tok/s with the speculation study's row-cost model
-(docs/speculation-acceptance-study-2026-12-07.md section 1.4).
+(docs/notes/speculation-acceptance-study-2026-12-07.md section 1.4).
 
 Corpus (`corpus` subcommands; token ids rendered by the serving template, `chat::tests::render_requests_for_replay`):
   * `25k`  : the r74 trace boot's 25k edit sessions (`edit_scaling.py --vary 7`, 12 sessions): prompts re-rendered,

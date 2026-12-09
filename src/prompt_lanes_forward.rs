@@ -1,4 +1,4 @@
-//! `WW_PROMPT_LANES=2`: one pair step (docs/prompt-lanes-2026-12-08.md).
+//! `WW_PROMPT_LANES=2`: one pair step (docs/notes/prompt-lanes-2026-12-08.md).
 //!
 //! Two sessions' prompt chunks run through layers 0–19 as lanes A and B: the
 //! engine thread issues them in `prompt_lanes::issue_plan` order (lane B half

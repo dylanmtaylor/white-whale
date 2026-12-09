@@ -1,5 +1,5 @@
 """CPU tests for the WW_* environment prefix and its legacy DS4_* alias in the tooling
-(tools/ww_env.py, tools/ww_env.sh, tools/env_rename.py; docs/rename-white-whale-2026-12-09.md, "Stage 1b").
+(tools/ww_env.py, tools/ww_env.sh, tools/env_rename.py; docs/notes/rename-white-whale-2026-12-09.md, "Stage 1b").
 The Rust and native helpers are tested by `cargo test env` (src/env.rs, src/env_registry/tests.rs)."""
 import io
 import os

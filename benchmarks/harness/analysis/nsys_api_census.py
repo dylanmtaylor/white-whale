@@ -5,7 +5,7 @@
   nsys_api_census.py shapes <sqlite> <name,...>    per-launch duration by (name, device, grid)
   nsys_api_census.py polls <sqlite>                hop_poll_kernel spans by (device, previous kernel, next kernel)
 Steps are device-0 gather_embed to gather_embed (as nsys_idle_ledger.py). Read-only.
-Used for docs/r4-6b-host-light-headsplit-2026-12-07.md section 1."""
+Used for docs/notes/r4-6b-host-light-headsplit-2026-12-07.md section 1."""
 import collections, sqlite3, sys
 
 

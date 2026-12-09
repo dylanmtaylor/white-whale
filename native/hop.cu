@@ -1,4 +1,4 @@
-// R4-9 hop fusion (docs/r4-9-hop-fusion-2026-12-06.md): cross-device hops as
+// R4-9 hop fusion (docs/notes/r4-9-hop-fusion-2026-12-06.md): cross-device hops as
 // P2P stores into persistent landing buffers on the consuming GPU plus a
 // 64-bit monotonic sequence number published with a system-scope release,
 // consumed by a one-CTA poller kernel at the stream position where the

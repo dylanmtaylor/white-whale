@@ -5,6 +5,9 @@
 # values (src/runtime_flags.rs FLAGS), production values (compose.yml + deploy/profiles/tp2-prefill.yml), the
 # files a setup variable appears in, the HTTP routes and their auth (src/api.rs fn router / fn admin_routes; the
 # wire details are in API.md).
+# deploy/.env.example is generated from the same file: every [setup.X] entry needs `example` (its one-line comment;
+# optional `example_value`, and `example_mode` = "set" for an uncommented line or "mention" for the closing list); an
+# engine flag gets an .env.example line by adding `example` (and optionally `example_value`) to its [flags.X] entry.
 # References in doc/note text are written `path@@<stripped source line>@@` (several lines joined by " ⏎ " when one
 # is not unique); the generator renders them as path:line and fails when the line no longer exists, so a note
 # can not silently point at moved code.
@@ -16,93 +19,119 @@
 
 [setup.WW_API_KEY]
 default = "(none: required)"
-effect = "Bearer token clients must send. Compose passes it into the container as LITELLM_MASTER_KEY; the engine reads WW_API_KEY, then DSV41_API_KEY, then LITELLM_MASTER_KEY (src/main.rs)."
-notes = "Compose refuses to start when neither WW_API_KEY nor LITELLM_MASTER_KEY is set. Any non-empty string."
+effect = "Bearer token clients must send. Compose passes it into the container as LITELLM_MASTER_KEY, the name every image reads (so images built before the portability change work unchanged); the engine itself reads WW_API_KEY, then DSV41_API_KEY, then LITELLM_MASTER_KEY (src/main.rs)."
+notes = "Compose refuses to start when neither WW_API_KEY nor LITELLM_MASTER_KEY is set. Any non-empty string; no LiteLLM is needed. Also read by the harness (load_key)."
+example = "Bearer token clients must send (Authorization: Bearer / x-api-key); any string, no LiteLLM needed. Required."
+example_mode = "set"
+example_value = ""
 
 [setup.LITELLM_MASTER_KEY]
 default = "(none)"
 effect = "Fallback for WW_API_KEY (the ~/llm LiteLLM stack's key)."
 notes = "Inside the container this is the name the key arrives under."
+example = "accepted instead of WW_API_KEY (the ~/llm LiteLLM stack's key)."
+example_mode = "mention"
 
 [setup.WW_GPUS]
 default = "1,2"
 effect = "Host GPUs given to the container (NVIDIA_VISIBLE_DEVICES); inside they are always devices 0 and 1."
 notes = "Host indices or UUIDs (nvidia-smi -L); exactly two; the engine refuses to start unless both are RTX PRO 6000 Blackwell (sm_120), checked before any CUDA context (src/main.rs check_inference_devices). The harness VRAM samplers query the same GPUs."
+example = "The two inference GPUs: host indices or UUIDs (nvidia-smi -L), exactly two RTX PRO 6000 Blackwell."
 
 [setup.WW_MODEL_DIR]
 default = "/mnt/models/dsv41-flash-exl3"
 effect = "Host path of the model pack, mounted read-only at the fixed container path /mnt/models/dsv41-flash-exl3."
 notes = "Also the base of the WW_CPUEXP_DIR default and of WW_RECIPE_DIR in deploy/build-image.sh."
+example = "Model pack directory (~328 GiB, NVMe)."
 
 [setup.WW_PLANS_DIR]
 default = "./plans"
 effect = "Static expert placement plans, mounted read-only at /plans (WW_COLD_PLAN points into it)."
-notes = "Relative paths are relative to the repo root (the compose file's directory)."
+notes = "Relative paths are relative to the repo root (the compose file's directory); the model-cli template uses an absolute default. plans/cold-local.json depends on the model and the 2 x 96 GiB split, not on the host (tools/make_plan.py rebuilds it for another workload mix)."
+example = "Static expert placement plans (relative to the repo root)."
 
 [setup.WW_HOST_PREFIX_DIR]
 default = "${HOME}/.cache/ds4-flash-rs/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
-notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID."
+notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (README, Operate). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it)."
+example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
+example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 
 [setup.WW_CUDA_DIR]
 default = "/usr/local/cuda"
 effect = "Host CUDA 13 toolkit, bind-mounted read-only at WW_HOST_CUDA_TARGET (images built with the root Dockerfile link against it)."
-notes = "deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image. deploy/build-image.sh host builds use it as CUDA_HOME."
+notes = "deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image: the bind is moved to an empty directory, never removed, because Compose has no remove-one-volume primitive and an !override of the volume list would also drop mounts other files add (the harness /cpuexp). Without bundled-cuda.env the host toolkit shadows the bundled libraries, which also works. deploy/build-image.sh host builds use it as CUDA_HOME."
+example = "Host CUDA 13 toolkit for host-built images; the self-contained image takes --env-file deploy/bundled-cuda.env after this file."
 
 [setup.WW_HOST_CUDA_TARGET]
 default = "/usr/local/cuda"
 effect = "Container path of the WW_CUDA_DIR bind."
 notes = "deploy/bundled-cuda.env sets /opt/no-host-cuda so the image's bundled /usr/local/cuda/lib64 is not shadowed."
+example = "Container path of the WW_CUDA_DIR bind (bundled-cuda.env moves it to /opt/no-host-cuda)."
 
 [setup.WW_PORT]
 default = "8001"
 effect = "HTTP port: passed as serve --port and used by the healthcheck (host networking)."
 notes = "The harness derives WW_BASE=http://127.0.0.1:$WW_PORT from it."
+example = "HTTP port (host networking)."
 
 [setup.WW_TP2_IMAGE]
 default = "ds4-flash-rs:ww-env-latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
 notes = "compose.yml alone uses image ds4-flash-rs:local (build: .). deploy/build-image.sh tags this name by default; the harness sets it from WW_IMAGE."
+example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_RUN_UID]
 default = "1000"
 effect = "Container user id (user: UID:GID)."
 notes = "Must own WW_HOST_PREFIX_DIR (id -u)."
+example = "Container user; must own WW_HOST_PREFIX_DIR (id -u)."
 
 [setup.WW_RUN_GID]
 default = "1000"
 effect = "Container group id."
 notes = "id -g."
+example = "Container group (id -g)."
 
 [setup.RAYON_NUM_THREADS]
 default = "24"
 effect = "Size of the rayon thread pool in the engine process (host CPU work)."
-notes = "Read by the rayon library, not by engine code; compose.yml sets the default."
+notes = "Read by the rayon library, not by engine code; compose.yml sets the default (24 = the Threadripper PRO 9965WX's physical cores). Set it to the physical core count; it is not derived."
+example = "Host CPU threads; set to the physical core count."
 
 [setup.WW_PREFILL_CHUNK]
 default = "12288"
 effect = "deploy/profiles/tp2-prefill.yml passes it as serve --chunk-size (prefill chunk tokens)."
 notes = "Compose interpolation only: the engine itself no longer reads WW_PREFILL_CHUNK (src/env_registry.rs UNREAD). compose.yml alone passes --chunk-size 8192."
+example = "Prefill chunk tokens of the TP2 profile (compose only; compose.yml alone uses 8192)."
 
 [setup.WW_EXTRA_COMPOSE]
 default = "(empty)"
 effect = "Extra Compose arguments (e.g. \"-f extra.yml\") the harness appends after override.yml."
 notes = "benchmarks/harness/lib.sh compose()."
+example = "read from the shell by benchmarks/harness/lib.sh (extra -f files), not from this file."
+example_mode = "mention"
 
 [setup.WW_CPUEXP_DIR]
 default = "${WW_MODEL_DIR}/recipe/cpuexp/build"
 effect = "Host directory mounted read-only at /cpuexp by benchmarks/harness/override.yml (CPU host-expert runtime for WW_CPU_EXPERTS=1 experiments)."
 notes = "Harness only; production compose does not mount it."
+example = "Harness only: CPU host-expert runtime mounted at /cpuexp."
+example_value = "/mnt/models/dsv41-flash-exl3/recipe/cpuexp/build"
 
 [setup.WW_RECIPE_DIR]
 default = "${WW_MODEL_DIR}/recipe"
-effect = "Build only: the pack's recipe/ directory for deploy/build-image.sh and build.rs (recipe-prefill feature)."
+effect = "Build only: the pack's recipe/ directory for deploy/build-image.sh and build.rs (recipe-prefill feature); the source build passes it as the named build context recipe."
 notes = "Also an engine build variable (see Build-time variables)."
+example = "Build only: the pack's recipe/ directory."
+example_value = "/mnt/models/dsv41-flash-exl3/recipe"
 
 [setup.WW_FLASHINFER_DIR]
 default = "(empty)"
-effect = "Build only: a FlashInfer checkout at the pinned commit (csrc/, include/) for the flashinfer-prefill feature."
+effect = "Build only: a FlashInfer checkout at the pinned commit 946200de (csrc/, include/) for the flashinfer-prefill feature; build.rs checks the files against tools/flashinfer-sm120.sha256."
 notes = "Host builds require it; source builds fetch FlashInfer when it is empty. Also an engine build variable."
+example = "Build only: FlashInfer checkout at 946200de1ae94fc93fdd0926f0a13afd1fa7f0f1 (host builds; source builds fetch it when empty)."
+example_value = ""
 
 # ---- Retired names: still set in some deploy files, read by nothing in the engine ----
 
@@ -292,7 +321,7 @@ meaning = "Output directory; its prefix-scratch/ is the private prefix tier."
 
 [harness.WW_ENV_FILE]
 default = "~/llm/models/.env when it exists, else deploy/.env"
-meaning = "Env file Compose reads (--env-file): API key and setup variables."
+meaning = "Env file Compose reads (--env-file): API key and setup variables. The error for a missing key names both files."
 
 [harness.WW_PROD_CONTAINER]
 default = "dsv41-flash-rust"
@@ -498,7 +527,7 @@ default = "unset (no cold plan)"
 status = "active"
 source = "src/runtime.rs"
 doc = "JSON cold-expert plan; listed experts are copied once into pinned host memory at startup, then the hot set and CPU experts are initialised."
-note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
+note = "Empty = off. Format {\"cold\": {\"<layer>\": [ids]}}; see src/moe.rs@@/// Static cold-expert plan (`docs/notes/static-expert-placement.md`): the experts@@ and src/runtime.rs@@if let Ok(path) = crate::env::var(\"WW_COLD_PLAN\") {@@. Profile sets /plans/cold-local.json."
 
 [flags.WW_COLD_PROMPT]
 group = "prefill"
@@ -543,7 +572,7 @@ default = "0.1"
 status = "active"
 source = "src/confidence.rs"
 doc = "Amount added to the confidence threshold (capped at 1) on steps with more than one concurrent session."
-note = "Must be in [0,1]. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_CONFIDENCE_BATCH_DELTA\", accepts: \"a number in [0, 1]\", valid: unit,@@); unused on steps a WW_CONFIDENCE_POLICY side covers."
+note = "Must be in [0,1]. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_CONFIDENCE_BATCH_DELTA\", accepts: \"a number in [0, 1]\", valid: unit,@@); unused on steps a WW_CONFIDENCE_POLICY side covers: there a runtime override is accepted and bumps the generation but changes nothing."
 
 [flags.WW_CONFIDENCE_POLICY]
 group = "draft"
@@ -552,7 +581,7 @@ default = "unset (legacy threshold rule)"
 status = "active"
 source = "src/confidence_policy.rs"
 doc = "Confidence gate policy SOLO/MULTI of rules (fixed, depth, ramp, survival, cap) that truncates drafted proposals, replacing the threshold plus batch-delta rule."
-note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST. Profile sets fixed:0.4+survival:0.2/fixed:0.5+survival:0.2."
+note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST. Boot-only (not switchable). Where a side applies it overrides WW_CONFIDENCE_THRESHOLD and WW_CONFIDENCE_BATCH_DELTA, including their runtime overrides; with only WW_CONFIDENCE_POLICY_SOLO, multi-session steps keep the legacy rule and its overrides. Profile sets fixed:0.4+survival:0.2/fixed:0.5+survival:0.2."
 
 [flags.WW_CONFIDENCE_POLICY_SOLO]
 group = "draft"
@@ -570,7 +599,7 @@ default = "0 (no gate)"
 status = "active"
 source = "src/confidence.rs"
 doc = "Truncates draft proposals at the first position whose confidence score is below this threshold."
-note = "Must be in [0,1]; raised by WW_CONFIDENCE_BATCH_DELTA on multi-session steps. Runtime-switchable via /admin/flags. compose.yml sets 0.4."
+note = "Must be in [0,1]; raised by WW_CONFIDENCE_BATCH_DELTA on multi-session steps. Runtime-switchable via /admin/flags, but on steps a WW_CONFIDENCE_POLICY side covers (every step in production) the policy replaces this rule: a runtime override is accepted and bumps the generation without changing what the gate keeps. compose.yml sets 0.4."
 
 [flags.WW_CONFIDENCE_TRACE]
 group = "observability"
@@ -597,7 +626,7 @@ default = "unset (derived: one CPU per physical core of the allowed set, every s
 status = "experimental"
 source = "src/moe.rs"
 doc = "CPU list (e.g. 0-4,6-10) for the CPU expert pool."
-note = "Only with WW_CPU_EXPERTS=1; derivation in src/moe.rs@@/// One logical CPU per physical core of `allowed` (a CPU is kept when it is the lowest ALLOWED CPU among@@."
+note = "Only with WW_CPU_EXPERTS=1 (off in production). Leaving every sixth core free mirrors the 9965WX's six-core CCDs (the old fixed default 0-4,6-10,12-16,18-22 there) and is only a heuristic on other CPUs; fewer than two resulting cores is refused. Derivation in src/moe.rs@@/// One logical CPU per physical core of `allowed` (a CPU is kept when it is the lowest ALLOWED CPU among@@."
 
 [flags.WW_CPU_EXPERTS_LIB]
 group = "decode"
@@ -708,7 +737,7 @@ default = "unset (off)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Decode-step scratch arena: 1 = size-classed arena not reclaimable by the expert cache, 2 = per-device bump arena reused without event fences."
-note = "v1 (src/decode_arena.rs@@pub(super) fn config(@@) rejects values other than 0/1/2; v2 (src/decode_arena_v2.rs@@pub(super) fn config(@@) is on only for exactly \"2\". Each may be refused at boot by incompatible flags (e.g. WW_ASYNC_TRANSIENTS). Profile sets 2."
+note = "v1 (src/decode_arena.rs@@pub(super) fn config(@@) rejects values other than 0/1/2; v2 (src/decode_arena_v2.rs@@pub(super) fn config(@@) is on only for exactly \"2\". Each may be refused at boot by incompatible flags (e.g. WW_ASYNC_TRANSIENTS). With 2, POST /admin/flags refuses (400) any change whose merged view (environment overlaid with the runtime values) would fail the v2 allow-list (src/decode_arena_v2.rs@@pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {@@); no value a switchable flag accepts today can trigger it. Profile sets 2."
 
 [flags.WW_DECODE_ARENA_IDLE_STEPS]
 group = "memory"
@@ -773,7 +802,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/decode_graph.rs"
 doc = "Captures decode CUDA graphs: 1 = FFN-entry prototype, 2 = attention + dense segments."
-note = "Any other value is off. Refused by hop fusion, upload stream and prompt release audits. Ledger: merged default-off, not promoted."
+note = "Any other value is off. Refused by hop fusion, upload stream and prompt release audits. While on (1 or 2), POST /admin/flags refuses every change with 400: captured graphs keep the kernel variants, grids and tile switches they were captured with. Ledger: merged default-off, not promoted."
 
 [flags.WW_DECODE_GRAPH_BUCKETS]
 group = "decode"
@@ -1891,7 +1920,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/moe.rs"
 doc = "Captures and replays each routed MoE FFN expert group as a CUDA graph (router reads and dispatch stay eager)."
-note = "moe::switch (0/1 only). Disables the fused resident/decode-graph paths (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@, src/moe.rs@@Ok(!cache.cuda_graph && cache.fused && (!cache.parallel || cache.staged))@@); turns hop fusion off (src/hop.rs@@(\"WW_MOE_CUDA_GRAPH\", &[\"\", \"0\"], \"MoE graph replays are not audited\"),@@), refuses the peer output ring, prompt lanes, prompt buffer release and decode arena v2. Ledger: within noise, opt-in only."
+note = "moe::switch (0/1 only). Disables the fused resident/decode-graph paths (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@, src/moe.rs@@Ok(!cache.cuda_graph && cache.fused && (!cache.parallel || cache.staged))@@); turns hop fusion off (src/hop.rs@@(\"WW_MOE_CUDA_GRAPH\", &[\"\", \"0\"], \"MoE graph replays are not audited\"),@@), refuses the peer output ring, prompt lanes, prompt buffer release and decode arena v2. With 1, POST /admin/flags refuses every change with 400 (graph replays keep their captured kernel variants). Ledger: within noise, opt-in only."
 
 [flags.WW_MOE_CUDA_GRAPH_TRACE]
 group = "observability"
@@ -3076,7 +3105,7 @@ default = "0"
 status = "experimental"
 source = "src/model.rs"
 doc = "Preload the rank shards of the first N encoder layers at startup (0..=20)."
-note = "Requires WW_TP2_PREFILL=1 when nonzero; parsed in src/moe.rs@@pub(crate) fn encoder_preload_layers(@@. Ledger: rejected."
+note = "Requires WW_TP2_PREFILL=1 when nonzero; parsed in src/moe.rs@@pub(crate) fn encoder_preload_layers(@@. Both GPUs load their routed expert shards for the first N encoder layers in checkpoint order before readiness; each complete layer uses about 2.39 GiB per GPU, and each rank stops at its expert cache budget or when its next allocation would leave less than 512 MiB free. Routed access counts stay at zero; the tp2_preload startup log reports per-device slots, bytes, preload time and total model-open time. Ledger: rejected."
 
 [flags.WW_TP2_SHARD_FROM_FULL]
 group = "prefill"

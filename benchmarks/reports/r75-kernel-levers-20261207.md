@@ -1,6 +1,6 @@
 # r75: seven kernel levers and the one-tile re-screen, all promoted (2026-12-07)
 
-GPUs 1 and 2, 04:20–15:55 PST. Production at the start: `ds4-flash-rs:tp2-r73-20261207`, r73 env + `DS4_DECODE_INDEX_MMA=3` (r74: C1 404k 22.23 ms per step, C6 404k `forward_ms` 51.68). Candidate `candidate/r75` (`ff764ea` = `main` + seven reviewed, default-off kernel branches from the [kernel roofline plan](../../docs/kernel-roofline-r73-2026-12-07.md)), plus one test-only commit from this round (`6acdb66`). Image `ds4-flash-rs:tp2-r75-cand-20261207` (`sha256:46601efa…`, flags unset = production behaviour), retagged `tp2-r75-20261207` = `latest`.
+GPUs 1 and 2, 04:20–15:55 PST. Production at the start: `ds4-flash-rs:tp2-r73-20261207`, r73 env + `DS4_DECODE_INDEX_MMA=3` (r74: C1 404k 22.23 ms per step, C6 404k `forward_ms` 51.68). Candidate `candidate/r75` (`ff764ea` = `main` + seven reviewed, default-off kernel branches from the [kernel roofline plan](../../docs/notes/kernel-roofline-r73-2026-12-07.md)), plus one test-only commit from this round (`6acdb66`). Image `ds4-flash-rs:tp2-r75-cand-20261207` (`sha256:46601efa…`, flags unset = production behaviour), retagged `tp2-r75-20261207` = `latest`.
 
 ## Summary
 

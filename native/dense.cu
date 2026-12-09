@@ -123,7 +123,7 @@ struct Context {
 extern "C" void ds_dense_set_lane(void *ctx, int lane) { if (ctx) static_cast<Context *>(ctx)->lane_tag = lane; }
 extern "C" void ds_dense_reuse_input_once(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = true; }
 extern "C" void ds_dense_reuse_input_clear(void *ctx) { if (ctx) static_cast<Context *>(ctx)->reuse_input = false; }
-// Startup check (docs/portability-2026-12-09.md): exactly two visible CUDA devices, both RTX PRO 6000
+// Startup check (docs/notes/portability-2026-12-09.md): exactly two visible CUDA devices, both RTX PRO 6000
 // Blackwell (sm_120), the same test ds_dense_create applies per device. Property queries only: no
 // context is created on any device, so a wrongly selected card (e.g. the desktop GPU) is only enumerated.
 extern "C" int ds_check_inference_devices() {
@@ -822,7 +822,7 @@ extern "C" int ds_copy_peer_f32_async(int dst_dev, float *dst, int src_dev,
   CUDA(cudaMemcpyPeerAsync(dst, dst_dev, src, src_dev, n * sizeof(float), ds_stream()));
   return 0;
 }
-// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// `WW_PREFILL_COPY_HIDE=1` (docs/notes/prefill-copy-hiding-2026-12-08.md): the
 // prompt layer-20 hand-off without the host wait of `ds_copy_peer_f32`. The
 // copy runs on a registered (`ds_create_stream`) non-blocking stream of the
 // destination device:
