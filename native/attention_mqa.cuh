@@ -1,4 +1,4 @@
-// Four-query, split-KV port of DeepGEMM sm120_fp8_mqa_logits for the
+/* SPDX-License-Identifier: MIT. Adapted from DeepGEMM (https://github.com/deepseek-ai/DeepGEMM) sm120_fp8_mqa_logits scheduling, original Copyright (c) 2025 DeepSeek, MIT; see THIRD_PARTY_NOTICES.md. */ // Four-query, split-KV port of DeepGEMM sm120_fp8_mqa_logits for the
 // engine's interleaved 132-byte index records. See THIRD_PARTY_NOTICES.md.
 // Each of eight warps owns sixteen keys. Keep their four K fragments in
 // registers throughout the query tile. Keep queries shared across KV tiles.

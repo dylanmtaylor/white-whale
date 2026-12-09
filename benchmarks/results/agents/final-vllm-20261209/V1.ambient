@@ -1,0 +1,35 @@
+timestamp, index, name, power.limit [W], power.draw [W], clocks.current.sm [MHz], clocks.current.memory [MHz], clocks.max.sm [MHz], temperature.gpu, memory.used [MiB], utilization.gpu [%], clocks_event_reasons.active
+2026/12/08 21:10:00.172, 1, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 92.38 W, 2610 MHz, 13365 MHz, 3090 MHz, 36, 20 MiB, 0 %, 0x0000000000000400
+2026/12/08 21:10:00.176, 2, NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 600.00 W, 107.84 W, 2887 MHz, 13365 MHz, 3090 MHz, 35, 20 MiB, 0 %, 0x0000000000000400
+    Applications Clocks
+        Graphics                                       : Requested functionality has been deprecated
+        Memory                                         : Requested functionality has been deprecated
+    Default Applications Clocks
+        Graphics                                       : Requested functionality has been deprecated
+        Memory                                         : Requested functionality has been deprecated
+    Deferred Clocks
+--
+    Applications Clocks
+        Graphics                                       : Requested functionality has been deprecated
+        Memory                                         : Requested functionality has been deprecated
+    Default Applications Clocks
+        Graphics                                       : Requested functionality has been deprecated
+        Memory                                         : Requested functionality has been deprecated
+    Deferred Clocks
+uptime:  21:10:00 up 6 days,  4:06,  1 user,  load average: 1.57, 1.66, 1.46
+               total        used        free      shared  buff/cache   available
+Mem:             246           9          81           0         157         237
+litellm_proxy ds4-litellm-context:1.109.0 Up 6 days
+litellm_db postgres:16-alpine Up 6 days (healthy)
+winnow winnow-inference:d4631fb Up 6 days (healthy)
+subshell-ssh-demo subshell-ssh-ux-test:local Up 6 days
+searxng-core searxng/searxng:latest Up 6 days
+hmn-caddy caddy:2-alpine Up 6 days
+hmn-pgadmin dpage/pgadmin4 Up 6 days
+hmn-smtp4dev rnwood/smtp4dev:v3 Up 6 days
+hmn-redis redis:7-alpine Up 6 days (healthy)
+hmn-postgres postgres:16-alpine Up 6 days (healthy)
+searxng-valkey valkey/valkey:9-alpine Up 6 days
+gpu_uuid, pid, process_name, used_gpu_memory [MiB]
+GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136, 7139, /app/.build/bin/winnow-server, 9956 MiB
+GPU-c61b85a3-3a28-c0c3-25b8-a211252e6136, 18584, /opt/1Password/1password --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/renderD128 --crashpad-handler-pid=18189 --enable-crash-reporter=5cc0e5c3-2cd8-4a76-b260-96a2918afa2b?no_channel --user-data-dir=/home/theo/.config/1Password --gpu-preferences=WAAAAAAAAAAgAQAEAAAAAAAAAAAAAGAAQAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAACAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAIAAAAAAAAAA== --shared-files --field-trial-handle=3?i?16901480936081551882?4783495588463672161?262144 --enable-features=GlobalShortcutsPortalPreferredTrigger?PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding?LocalNetworkAccessChecks?ScreenAIOCREnabled?SpareRendererForSitePerProcess?TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=7?i?6257218865943164135?14265513761803766847?4 --trace-process-track-uuid=3190708988185955192, 14 MiB

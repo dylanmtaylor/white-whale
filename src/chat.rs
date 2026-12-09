@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT. Prompt rendering follows DeepSeek-V4.1-Flash-1017 encoding/encoding.py (Copyright (c) 2023 DeepSeek, MIT); see THIRD_PARTY_NOTICES.md.
 //! DeepSeek V4.1 prompt rendering. Keep text and template control tokens
 //! separate: user text spelling a role marker must encode as ordinary BPE.
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -690,6 +691,27 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Offline helper for CPU replays (`benchmarks/harness/analysis/
+    /// draft_blend_replay.py corpus`): render every chat request of the JSON
+    /// array in `WW_RENDER_IN` with the serving template and encoder, and
+    /// write the prompt ids (one array per request) to `WW_RENDER_OUT`.
+    #[test]
+    #[ignore = "offline helper: needs WW_RENDER_IN, WW_RENDER_OUT and WW_TEST_PACK"]
+    fn render_requests_for_replay() -> Result<()> {
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let full = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
+        let mut plain = full.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let requests: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(crate::env::var("WW_RENDER_IN")?)?)?;
+        let ids = requests
+            .iter()
+            .map(|req| render(req)?.0.encode(&full, &plain, None))
+            .collect::<Result<Vec<_>>>()?;
+        std::fs::write(crate::env::var("WW_RENDER_OUT")?, serde_json::to_vec(&ids)?)?;
+        Ok(())
+    }
 
     #[test]
     fn split_markers_unicode_and_tool_json() {

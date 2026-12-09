@@ -255,7 +255,7 @@ Counted with `tools/env_rename.py --check` (tracked + untracked, not ignored; to
 | Engine repo, in scope (everything except the exclusions below) | 7,033 tokens in 216 files, 382 distinct names | **0** |
 | Historical, never edited: `benchmarks/reports/`, `benchmarks/results/`, `benchmarks/agent-followups/measurements/`, `benchmarks/micro/first-revision.patch` | 2,393 files | unchanged |
 | `README.md` (6 tokens; env names only, converted after review to limit the merge conflict with the benchmark write-up) | 6 | 0 |
-| Owned by the benchmark write-up (not touched here): `BENCHMARKS.md`, `docs/benchmark-history.md` | — | convert at merge: `tools/env_rename.py -i BENCHMARKS.md docs/benchmark-history.md` |
+| Owned by the benchmark write-up (not touched here): `BENCHMARKS.md`, `docs/benchmark-history.md` | — | done at merge: `BENCHMARKS.md` converted; `docs/benchmark-history.md` kept verbatim as a historical record (exempt in `tools/env_rename.py`) |
 | The alias itself (helpers, their tests, the pre-rename `tests/fixtures/production.ds4.env`, this document) | — | 202 tokens in 9 files, on purpose |
 | ~/llm: `model-cli/templates/models/dsv41-flash-rust.yml` | 164 lines | 0 |
 | ~/llm: generated `models/dsv41-flash-rust.yml` | 163 lines | unchanged until the GPU step runs `go run . sync` |

@@ -1,0 +1,3 @@
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209/V3-short-c1.jsonl: waves [250, 262, 247, 243, 254, 257] mean 252.1 tok/s; hashes ['8a197fe6', 'd03dbc21', '0191e5f8', '9837e1ba']
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209/V3-short-c4.jsonl: waves [456, 453, 427, 470, 448, 420] mean 445.5 tok/s; hashes ['68e92354', '63e1668e', '1c627ea8', '587bc0c8']
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209/V3-short-c6.jsonl: waves [486, 482, 473, 492, 468, 483] mean 480.7 tok/s; hashes ['9820f607', '92a3b15c', 'cbf17694', '0dbe0d62']

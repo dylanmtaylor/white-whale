@@ -1,0 +1,12 @@
+N1-400k prime=180.18890052696224s decode=292.2 318.0  request_errors=0 xids=0
+N1-400k2 prime=2.501733845099807s decode=324.7 328.3  request_errors=0 xids=0
+V1-400k prime=255.00244649592787s decode=105.8 159.3  request_errors=0 xids=0
+V1-400k2 prime=1.4263695180416107s decode=199.2 191.2  request_errors=0 xids=0
+N2-400k prime=180.57963551406283s decode=303.2 317.6  request_errors=0 xids=0
+N2-400k2 prime=3.0085623509949073s decode=324.1 326.5  request_errors=0 xids=0
+V2-400k prime=170.63522546400782s decode=106.4 166.1  request_errors=0 xids=0
+V2-400k2 prime=1.4553791580256075s decode=204.2 196.2  request_errors=0 xids=0
+N3-400k prime=180.72273831500206s decode=284.2 309.3  request_errors=0 xids=0
+N3-400k2 prime=2.627449032966979s decode=320.9 327.9  request_errors=0 xids=0
+V3-400k prime=252.71062016603537s decode=101.6 157.8  request_errors=0 xids=0
+V3-400k2 prime=1.4820397649891675s decode=186.0 188.6  request_errors=0 xids=0

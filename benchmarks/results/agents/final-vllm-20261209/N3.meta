@@ -1,0 +1,45 @@
+start 2026-12-08T22:42:04-08:00 label=N3 engine=native
+image=ds4-flash-rs:tp2-r82-20261208 image_id=sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa revision=19c0529aa5fe766975049945f867c338cc3ff911 args=DS4_MOE_STATS=0 DS4_STEP_TIMING=1 harness=627e0f7
+xid_before=519
+boot_start 2026-12-08T22:42:04-08:00
+serving 2026-12-08T22:43:38-08:00
+vram_after_boot 1, 11696, 85646 2, 6956, 90386 
+phase_boot 2026-12-08T22:43:38-08:00
+warmup 2026-12-08T22:43:39-08:00
+prime_rc=0 2026-12-08T22:46:46-08:00
+prime_wall_s=187.501387212
+phase_prime 2026-12-08T22:46:46-08:00
+coding_rc=0 2026-12-08T22:50:32-08:00
+phase_coding 2026-12-08T22:50:32-08:00
+c1_rc=0 2026-12-08T22:50:43-08:00
+phase_c1 2026-12-08T22:50:43-08:00
+25k_rc=0 2026-12-08T22:51:26-08:00
+phase_final25k 2026-12-08T22:51:26-08:00
+nhash_rc=0 2026-12-08T22:51:46-08:00
+phase_nhash 2026-12-08T22:51:46-08:00
+pwarm_rc=0 2026-12-08T22:51:48-08:00
+prompt_a_19000_rc=0 2026-12-08T22:51:53-08:00
+prompt_a_62000_rc=0 2026-12-08T22:52:08-08:00
+prompt_a_160000_rc=0 2026-12-08T22:52:51-08:00
+phase_prompts-a 2026-12-08T22:52:51-08:00
+prompt_w_19000_rc=0 2026-12-08T22:52:51-08:00
+prompt_w_62000_rc=0 2026-12-08T22:52:52-08:00
+prompt_w_160000_rc=0 2026-12-08T22:52:52-08:00
+phase_prompts-w 2026-12-08T22:52:52-08:00
+prompt_b_19000_rc=0 2026-12-08T22:52:57-08:00
+prompt_b_62000_rc=0 2026-12-08T22:53:13-08:00
+prompt_b_160000_rc=0 2026-12-08T22:53:55-08:00
+phase_prompts-b 2026-12-08T22:53:55-08:00
+short_rc=0 2026-12-08T22:56:37-08:00
+phase_short 2026-12-08T22:56:37-08:00
+essay_400k_rc=0 2026-12-08T23:00:20-08:00
+phase_essay-400k 2026-12-08T23:00:20-08:00
+essay_400k2_rc=0 2026-12-08T23:00:57-08:00
+phase_essay-400k2 2026-12-08T23:00:57-08:00
+needles_rc=0 2026-12-08T23:03:34-08:00
+phase_needles 2026-12-08T23:03:34-08:00
+phase_final 2026-12-08T23:03:34-08:00
+cores_copied=0
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=29 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=0 hang=0
+xid_after=519
+rc=0 end 2026-12-08T23:03:45-08:00

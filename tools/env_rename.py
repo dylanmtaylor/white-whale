@@ -25,17 +25,18 @@ LEGACY, PREFIX = "DS4_", "WW_"
 # Preprocessor macros that are not environment variables (never renamed).
 MACRO_ONLY = {"DS4_MXFP8_TILES_ONLY", "DS4_SELECTION_FIXTURE"}
 C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cu", ".cuh", ".hpp"}
-DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|define|undef|endif)\b")
+# A leading /* ... */ comment is allowed (the SPDX headers sit on line 1, before `#ifdef DS4_RECIPE_PREFILL`).
+DIRECTIVE = re.compile(r"^\s*(?:/\*.*?\*/\s*)*#\s*(if|ifdef|ifndef|elif|define|undef|endif)\b")
 
 # --check scope. Historical records keep the names they were run with; the alias helpers and their
-# tests name the legacy spelling on purpose; two files belong to the benchmark write-up and are
-# converted when that work merges (run this tool on them then).
+# tests name the legacy spelling on purpose. docs/benchmark-history.md is the pre-rename benchmark narrative
+# (historical); BENCHMARKS.md was converted when the comparison work merged.
 HISTORICAL = ("benchmarks/reports/", "benchmarks/results/", "benchmarks/agent-followups/measurements/",
-              "benchmarks/micro/first-revision.patch")
+              "benchmarks/micro/first-revision.patch", "docs/benchmark-history.md")
 ALIAS_IMPL = ("src/env.rs", "src/env_registry", "native/env_flag.cu", "native/env_flag.cuh", "tools/ww_env.py",
               "tools/ww_env.sh", "tools/env_rename.py", "tests/test_ww_env.py", "tests/fixtures/",
               "docs/rename-white-whale-2026-12-09.md")
-OWNED_ELSEWHERE = ("BENCHMARKS.md", "docs/benchmark-history.md")
+OWNED_ELSEWHERE = ()
 
 
 def token_re(src: str) -> re.Pattern:

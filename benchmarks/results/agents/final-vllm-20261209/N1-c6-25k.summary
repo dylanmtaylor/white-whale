@@ -1,0 +1,2 @@
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209/N1-c6-25k-c1.jsonl: waves [476] mean 476.4 tok/s; hashes ['52a3e960']
+/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209/N1-c6-25k-c6.jsonl: waves [746] mean 746.1 tok/s; hashes ['52a3e960', '14dd0c90', 'afbabb68', 'e84abfb1']

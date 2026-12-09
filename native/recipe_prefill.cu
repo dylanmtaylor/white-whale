@@ -1,4 +1,4 @@
-#ifdef DS4_RECIPE_PREFILL
+/* SPDX-License-Identifier: MIT. Includes the Diffbot recipe kernel recipe/kernels/xmoe_do_i8/dof_gemm.cu (Copyright (c) 2026 Diffbot, MIT) and ExLlamaV3 device headers (Copyright (c) 2025 Turboderp, MIT); see THIRD_PARTY_NOTICES.md. */ #ifdef DS4_RECIPE_PREFILL
 #include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include "stream.cuh"

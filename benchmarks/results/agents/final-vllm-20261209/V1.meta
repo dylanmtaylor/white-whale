@@ -1,0 +1,54 @@
+start 2026-12-08T21:10:00-08:00 label=V1 engine=vllm
+image=dsv41-flash-1017-exl3-3bpw-sm120-lmcache image_id=sha256:3689a42b8a151bf85d72d03b733ec6f353dba5936ff2558b577687c4f5908aa0 compose=/home/theo/llm/models/dsv41-flash-exl3.yml sha256=047bd9b4fa55b758 lmcache_dir=/root/.cache/lmcache-final-V1
+xid_before=519
+boot_start 2026-12-08T21:10:00-08:00
+ Container dsv41-flash-exl3 Creating 
+ Container dsv41-flash-exl3 Created 
+ Container dsv41-flash-exl3 Starting 
+ Container dsv41-flash-exl3 Started 
+serving 2026-12-08T21:15:23-08:00
+vram_after_boot 1, 4700, 92642 2, 4700, 92642 
+phase_boot 2026-12-08T21:15:23-08:00
+warmup 2026-12-08T21:15:24-08:00
+prime_rc=1 2026-12-08T21:20:00-08:00
+prime_wall_s=275.804524098
+phase_prime 2026-12-08T21:20:00-08:00
+coding_rc=0 2026-12-08T21:25:12-08:00
+phase_coding 2026-12-08T21:25:12-08:00
+c1_rc=0 2026-12-08T21:25:26-08:00
+phase_c1 2026-12-08T21:25:26-08:00
+25k_rc=0 2026-12-08T21:26:28-08:00
+phase_final25k 2026-12-08T21:26:28-08:00
+nhash_rc=0 2026-12-08T21:26:51-08:00
+phase_nhash 2026-12-08T21:26:51-08:00
+pwarm_rc=0 2026-12-08T21:26:53-08:00
+prompt_a_19000_rc=0 2026-12-08T21:26:59-08:00
+prompt_a_62000_rc=0 2026-12-08T21:27:20-08:00
+prompt_a_160000_rc=0 2026-12-08T21:28:14-08:00
+phase_prompts-a 2026-12-08T21:28:14-08:00
+prompt_w_19000_rc=0 2026-12-08T21:28:15-08:00
+prompt_w_62000_rc=0 2026-12-08T21:28:15-08:00
+prompt_w_160000_rc=0 2026-12-08T21:28:16-08:00
+phase_prompts-w 2026-12-08T21:28:16-08:00
+prompt_b_19000_rc=0 2026-12-08T21:28:23-08:00
+prompt_b_62000_rc=0 2026-12-08T21:28:43-08:00
+prompt_b_160000_rc=0 2026-12-08T21:29:37-08:00
+phase_prompts-b 2026-12-08T21:29:37-08:00
+short_rc=0 2026-12-08T21:34:06-08:00
+phase_short 2026-12-08T21:34:06-08:00
+essay_400k_rc=0 2026-12-08T21:39:41-08:00
+phase_essay-400k 2026-12-08T21:39:41-08:00
+essay_400k2_rc=0 2026-12-08T21:40:35-08:00
+phase_essay-400k2 2026-12-08T21:40:35-08:00
+needles_rc=0 2026-12-08T21:44:13-08:00
+phase_needles 2026-12-08T21:44:13-08:00
+phase_final 2026-12-08T21:44:13-08:00
+ Container dsv41-flash-exl3 Stopping 
+ Container dsv41-flash-exl3 Stopped 
+ Container dsv41-flash-exl3 Removing 
+ Container dsv41-flash-exl3 Removed 
+19G	/home/theo/.cache/dsv41-flash-exl3/lmcache-final-V1
+lmcache_dir_removed=yes shm_files=49
+fatal_lines=0 out_of_memory_lines=0 moe_oom_retry_lines=0 exhausted=0 request_error_lines=0 preempt_lines=0 client_failures=1 hang=0
+xid_after=519
+rc=0 end 2026-12-08T21:44:23-08:00

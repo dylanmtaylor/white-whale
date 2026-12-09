@@ -1,4 +1,4 @@
-// EXL3 MUL1 (backbone) and MCG (drafter). Each 16x16 checkpoint tile is a cyclic stream of 256 three-bit
+/* SPDX-License-Identifier: MIT. EXL3 codebook decode adapted from ExLlamaV3 (https://github.com/turboderp-org/exllamav3) commit 5be88657 quant/codebook.cuh, original Copyright (c) 2025 Turboderp, MIT; see THIRD_PARTY_NOTICES.md. */ // EXL3 MUL1 (backbone) and MCG (drafter). Each 16x16 checkpoint tile is a cyclic stream of 256 three-bit
 // transitions. Its eight consecutive states per lane are already arranged as
 // the B operands of two m16n8k16 tensor-core instructions.
 #include "env_flag.cuh"

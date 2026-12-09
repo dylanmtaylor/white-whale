@@ -646,7 +646,7 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 **r80: prefill round, three default-off levers measured, none promoted (2026-12-08 01:50–06:31 PST).** Candidate `candidate/r80` = `main` 2fc115c + copy hiding + arrival order + two prompt lanes (a1c36a1) + GPU-test fixes (0e3a006) + `long_decode.py` arrival waiver (aae8dda), image `tp2-r80-cand-20261208`. CPU suite 383 + 10, mock exit 0, 92 unit tests. 19 boots (CC, 2 lanes go-on + 2 lanes nsys, 8 bracket arms incl. 3 partial, poison, 2 copy-hide nsys, SLICES=16, 2 starvation-probe) + 13 GPU test runs (4 of them racecheck attempts). Xid 519 → 519, no core, fatal line, hang or `recovery=exhausted`.
 
 - **CC** (candidate image, flags unset): prime 205.6 s, C1 18.65 ms, C6 forward 40.01, 25k 732.4, all hashes incl. 100k needle r68c, single prompts 5.18 / 16.14 / 48.68 s: reproduces r79; `candidate/r80` merged into `perf/prefill-round3`.
-- **Identity:** copy hide (off / on / off tokens + target / DSpark snapshots), lanes (KV snapshots + first tokens bitwise, per-lane activation traces = serial, slot-table verify 0 mismatches with evictions and decode tokens) all identical; memcheck on a 2 × (256 + 77) pair clean; racecheck not feasible at model scale (> 20 min per arm, then 180–200 GB host RSS; only report: the vendored FlashMLA prefill kernel, serial path).
+- **Identity:** copy hide (off / on / off tokens + target / DSpark snapshots), lanes (KV snapshots + first tokens bitwise, per-lane activation traces = serial, slot-table verify 0 mismatches with evictions and decode tokens) all identical; memcheck on a 2 × (256 + 77) pair clean; racecheck not feasible at model scale (> 20 min per arm, then 180–200 GB host RSS; only report: the adapted FlashInfer sparse-MLA (FlashMLA layout) prefill kernel, serial path).
 - **`WW_PROMPT_LANES=2` go-on failed:** pair / serial wall 0.98 / 0.92 (2 × 60k), 0.89 / 0.92 (2 × 196k), per pair step 0.92 (same boot); 14 pairs vs 56 single fallbacks (checkpoint chunks do not pair); nsys: 0 legacy-stream kernels in lane windows, but lane A / B overlap only ~85 ms of ~1.3 s per window on GPU 0 (one host thread blocks per lane). Stopped before the A/B.
 - **`WW_PREFILL_COPY_HIDE=1` rejected:** prime 203.8 s vs controls 204.2 / 204.7 / 204.8 (−0.8; gate −10), `SLICES=16` 207.7; nsys: exposed P2P 0→1 69.7 → 37.2 ms per chunk but cold-expert H2D exposure +41 ms (both GPUs), both-busy −14 ms. Counters fully engaged, `handoff_sync` 0, hashes identical.
 - **`WW_PROMPT_ORDER=arrival` not promoted:** mean first token 203.5 → 121.5 s, first client 34.7 s, prime 208.6 s (+2.0 %), all hashes identical, poison boot clean (52 mixed chunks, 74,360 checks), C1 identical, 25k −1 %, C6 wave 2 flat / wave 1 −9 % (early finishers' checkpoints age out of the RAM prefix tier: 3–4 of 6 disk restores vs 1); essays TTFT 212.7 → 129.0 / 124.8 s, waves same wall. Starvation probe (cold 196k + cold 4.8k 4 s later): short TTFT 2.51 → 12.6 s. Fails the net-benefit rule for the steady-state agent mix.
@@ -673,6 +673,33 @@ All 364 probe items have the same pass/fail result and the same output-token cou
 - **Arrival v3 (`short=32768`) not promoted:** pins off: prime +1.2 %, mean TTFT −41 %, starvation 0.69 / 0.83 s vs 2.42–3.31, agents seed 730011 worst short turn 9.9 s (rr 9.9–10.2; r81's 29–37 s tail fixed), but the first C6 wave after the prime 483.8 vs rr 507.3–511.4 tok/s (3 disk restores vs 1) and the essays' last client 221.4 vs 205.5–212.7 s; pins on: wave 425.6 (6 disk restores).
 
 [Report](reports/r82-prefill-kernels-20261208.md) · [Raw](results/agents/r82-20261208/)
+
+**Final White Whale vs vLLM comparison on production r82 (2026-12-08 20:48–23:38 PST).** No candidate. Three fresh boots
+per engine, interleaved N1 V1 N2 V2 N3 V3, same scripts / prompts / seeds (`final.sh`). Native was booted by the harness
+with a fresh prefix tier; vLLM used the `dsv41-flash-exl3` compose with a fresh LMCache disk dir. Medians, native vs vLLM:
+- **Cold single prompts:** 60k / 196k / 505k 4.61 / 15.15 / 41.45 s against 6.07 / 19.60 / 53.47 s (1.29–1.32x).
+- **Cold six-client 404k prime:** 181.2 s against 269.1 s (vLLM 266.5–404.6). vLLM's mean / first TTFT are earlier:
+  159 / 49 s against 181 / 180 s.
+- **Warm repeats:** 0.05 / 0.08 / 0.10 s against 0.19 / 0.28 / 0.43 s.
+- **404k decode:** C1 331.2 against 278.5 tok/s (step 18.68 against 18.32 ms; 6.19 against 5.11 tokens per step);
+  C6 525.9 against 392.1.
+- **25k edits:** C6 733 against 447, C1 476 against 252. **Short decode** 1 / 4 / 6 clients: 431 / 764 / 778 against
+  252 / 450 / 495.
+- **400k essays:** 306 against 132 tok/s on the first pass, 326 against 194 on the second.
+- **Needles:** 400k 5/5 everywhere.
+
+vLLM wins:
+- burst mean and first TTFT;
+- six concurrent cold 25.6k prompts sharing a prefix: 2.7 s against 12.4 s (vLLM computes the shared prefix once);
+- the cached 6 × 400k restore: 1.5 s against 2.6 s;
+- its intermittent fast-prefill samples: up to 13.9k tok/s, against a median of 9.4–10.0k.
+
+Hashes: native prime, C6, C1, 25k and the 100k needle equal the references in 3/3 runs. The native essays show two
+classes across boots (N2 = r82 X6), not a gate fixture. vLLM's decode outputs differ from run to run.
+
+Xid 519 → 519, no fault. Production r82 restored. The optimisation loop has plateaued.
+
+[BENCHMARKS.md](../BENCHMARKS.md) · [Report](reports/final-native-vs-vllm-20261209.md) · [Raw](results/agents/final-vllm-20261209/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 
