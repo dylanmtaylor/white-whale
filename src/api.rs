@@ -336,7 +336,7 @@ struct Prepared {
     stops: Vec<String>,
     stream: bool,
     include_usage: bool,
-    /// Output limit applied when the request sets none (for the `x-ds4-*` headers).
+    /// Output limit applied when the request sets none (for the `x-ww-*` / deprecated `x-ds4-*` headers).
     default_max: u64,
     /// Tool types removed under `WW_DROP_UNSUPPORTED_TOOLS=1`.
     dropped: Vec<String>,
@@ -690,11 +690,17 @@ async fn post_request(state: Arc<ServerState>, body: Bytes, wire: Wire, count: b
     };
     if response.status().is_success() && requested.unwrap_or(default_max) > effective {
         let headers = response.headers_mut();
-        headers.insert("x-ds4-effective-max-tokens", effective.into());
+        // x-ww-* since the White Whale rename (stage 3); the pre-rename x-ds4-* names are sent too for one release
+        // cycle (deprecated, API.md "Response headers").
+        let mut both = |name: &'static str, legacy: &'static str, v: u64| {
+            headers.insert(name, v.into());
+            headers.insert(legacy, v.into());
+        };
+        both("x-ww-effective-max-tokens", "x-ds4-effective-max-tokens", effective);
         if let Some(n) = requested {
-            headers.insert("x-ds4-requested-max-tokens", n.into());
+            both("x-ww-requested-max-tokens", "x-ds4-requested-max-tokens", n);
         } else {
-            headers.insert("x-ds4-default-max-tokens", default_max.into());
+            both("x-ww-default-max-tokens", "x-ds4-default-max-tokens", default_max);
         }
     }
     with_dropped(response)

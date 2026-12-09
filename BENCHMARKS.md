@@ -5,8 +5,8 @@ vLLM recipe for the same checkpoint, measured 2026-12-08 20:48 – 23:38 PST. Bo
 client scripts, prompts and seeds. Each engine had three fresh boots, interleaved N1, V1, N2, V2, N3, V3. Unless a row
 says otherwise it is the **median of the three runs [min–max]**; the cold single-prompt rows pool 6 samples (2 seed sets
 × 3 runs), the 400k-essay decode rows pool 6 waves (2 per run) and the 400k needle row pools 15 requests (5 per run),
-with [min–max] over the pooled samples. Production has since moved to `ds4-flash-rs:ww-env-6c3a5e2`
-(`ww-env-latest`, 2026-12-09): r82's engine with the `WW_*` environment names, bit-identical outputs
+with [min–max] over the pooled samples. Production has since moved to `ds4-flash-rs:api-efaf4ca`
+(`ww-env-latest`, 2026-12-09): r82's engine with the `WW_*` environment names and the direct harness API, bit-identical outputs
 ([validation](benchmarks/reports/ww-env-validation-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
 [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
 [benchmarks/reports/final-native-vs-vllm-20261209.md](benchmarks/reports/final-native-vs-vllm-20261209.md), and the raw
@@ -264,12 +264,13 @@ The medians use every sample, so the fast mode does not move them.
 **White Whale:**
 
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
-  revision `19c0529`), the production image (`latest`) at the time. Production now runs `ds4-flash-rs:ww-env-6c3a5e2`
-  (`ww-env-latest`), bit-identical to it ([validation](benchmarks/reports/ww-env-validation-20261209.md)).
+  revision `19c0529`), the production image (`latest`) at the time. Production now runs `ds4-flash-rs:api-efaf4ca`
+  (`ww-env-latest`), bit-identical to it ([validation](benchmarks/reports/ww-env-validation-20261209.md),
+  [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md)).
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness
   checkout `627e0f7`. The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and
   the run) used them; the current image reads the `WW_*` equivalents, which are the names used below. The file holds
-  the same settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine defaults
+  the same settings as the live production container (then `dsv41-flash-rust`, now `white-whale`); the benchmark container adds the engine defaults
   `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
 - Two observability flags were added, as in every r77–r82 bracket, as run: `DS4_STEP_TIMING=1` (host clock only; now `WW_STEP_TIMING`) and `DS4_MOE_STATS=0` (now `WW_MOE_STATS`). <!-- ww-env: legacy -->
 - A fresh, empty prefix tier per boot.
@@ -371,5 +372,5 @@ measurements) and 276–303 tok/s (C6) to the numbers above in rounds r68c–r82
 
 The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
 items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
-[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The engine's binary, crate and image tags are
-still `ds4-flash-rs` pending a rename round.
+[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The images measured here carry their
+pre-rename `ds4-flash-rs:*` tags; since the rename's stages 2 and 3 the crate, binary and image are `white-whale`.

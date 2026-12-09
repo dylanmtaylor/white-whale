@@ -53,7 +53,7 @@ example = "Static expert placement plans (relative to the repo root)."
 [setup.WW_HOST_PREFIX_DIR]
 default = "${HOME}/.cache/ds4-flash-rs/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
-notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (README, Operate). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it)."
+notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (README, Operate). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default is still the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migrate with the server down: mv ~/.cache/ds4-flash-rs/prefix ~/.cache/white-whale/prefix (only the prefix subdirectory; benchmark and profile dirs stay beside it), then set WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix (docs/notes/rename-white-whale-2026-12-09.md, stage 3). The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
 example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
 example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 
@@ -76,9 +76,9 @@ notes = "The harness derives WW_BASE=http://127.0.0.1:$WW_PORT from it."
 example = "HTTP port (host networking)."
 
 [setup.WW_TP2_IMAGE]
-default = "ds4-flash-rs:ww-env-latest"
+default = "white-whale:latest"
 effect = "Image deploy/profiles/tp2-prefill.yml runs."
-notes = "compose.yml alone uses image ds4-flash-rs:local (build: .). deploy/build-image.sh tags this name by default; the harness sets it from WW_IMAGE."
+notes = "compose.yml alone uses image white-whale:local (build: .). deploy/build-image.sh builds white-whale:<short sha> and moves white-whale:latest (plus the deprecated alias ds4-flash-rs:ww-env-latest for one release cycle); when WW_TP2_IMAGE is set it tags that name instead. A published release can be selected with WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> (self-contained image: add --env-file deploy/bundled-cuda.env). The harness sets it from WW_IMAGE."
 example = "Engine image the TP2 profile runs; deploy/build-image.sh tags it."
 
 [setup.WW_RUN_UID]
@@ -162,7 +162,7 @@ effect = "When set it must name exactly two devices; compose.yml fixes it to 0,1
 [process.DSV41_API_KEY]
 source = "src/api.rs"
 default = "(none)"
-effect = "Second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY); empty values are skipped."
+effect = "Deprecated pre-rename name: second fallback for the server API key (after WW_API_KEY, before LITELLM_MASTER_KEY); empty values are skipped. Still read (engine and every client helper); use WW_API_KEY."
 
 [process.LITELLM_MASTER_KEY]
 source = "src/api.rs"
@@ -177,7 +177,7 @@ effect = "When WW_CUBLAS_WORKSPACE_MIB is set and this is unset, the engine sets
 [process.XDG_CACHE_HOME]
 source = "src/swap.rs"
 default = "unset"
-effect = "Live-swap directory fallback ($XDG_CACHE_HOME/ds4-flash-rs/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache."
+effect = "Live-swap directory fallback ($XDG_CACHE_HOME/white-whale/live) when neither WW_SWAP_DIR nor WW_PREFIX_DIR is set; then $HOME/.cache."
 
 [process.CUDA_HOME]
 source = "build.rs"
@@ -247,7 +247,7 @@ effect = "verify: compares greedy output ids with the fixture's saved ids; fails
 
 [compose."compose.yml"]
 purpose = "Base service definition: the recommended TP2 settings, setup-variable mounts, serve command (--max-context 524288 --chunk-size 8192), healthcheck."
-combine = "Always first. On its own it builds and runs image ds4-flash-rs:local."
+combine = "Always first. On its own it builds and runs image white-whale:local (service and container white-whale)."
 
 [compose."deploy/profiles/tp2-prefill.yml"]
 purpose = "Production profile: the image under WW_TP2_IMAGE plus the promoted decode/prefill settings; command --max-model-len 524288 --chunk-size ${WW_PREFILL_CHUNK:-12288}."
@@ -324,11 +324,11 @@ default = "~/llm/models/.env when it exists, else deploy/.env"
 meaning = "Env file Compose reads (--env-file): API key and setup variables. The error for a missing key names both files."
 
 [harness.WW_PROD_CONTAINER]
-default = "dsv41-flash-rust"
-meaning = "Production container stopped before a run."
+default = "white-whale"
+meaning = "Production container stopped before a run (model-cli's container). The pre-rename name dsv41-flash-rust is also stopped and counted as production for one release cycle. The harness's own container is white-whale-bench."
 
 [harness.WW_RESTORE_CMD]
-default = "model-cli switch dsv41-flash-rust (when model-cli is installed)"
+default = "model-cli switch white-whale (when model-cli is installed)"
 meaning = "Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it."
 
 [harness.WW_GPUS]
@@ -911,7 +911,7 @@ default = "unset (the remaining context window)"
 status = "active"
 source = "src/api.rs"
 doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
-note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ds4-default-max-tokens header."
+note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ww-default-max-tokens header (and its deprecated x-ds4- twin)."
 example = "Output cap for OpenAI chat / Responses requests that set none (unset: the remaining window); recommended behind shared clients, e.g. 65536 (the ~/llm stack's value)."
 example_value = "65536"
 
@@ -2976,7 +2976,7 @@ note = "Host timers runtime-switchable via POST /admin/flags; the hop-fusion dev
 [flags.WW_SWAP_DIR]
 group = "prefix"
 kind = "path"
-default = "unset ($WW_PREFIX_DIR/live, else $XDG_CACHE_HOME or $HOME/.cache + ds4-flash-rs/live)"
+default = "unset ($WW_PREFIX_DIR/live, else $XDG_CACHE_HOME or $HOME/.cache + white-whale/live)"
 status = "active"
 source = "src/swap.rs"
 doc = "Directory for the disk tier of suspended (live) request KV images."
