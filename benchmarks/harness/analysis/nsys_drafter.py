@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """usage: nsys_drafter.py <sqlite>
 Host-time attribution of the learned drafter (DSpark) inside decode steps, from an nsys capture
-taken with DS4_NVTX=1 (CUDA + NVTX is enough; see profile-coding-404k-20261205).
+taken with WW_NVTX=1 (CUDA + NVTX is enough; see profile-coding-404k-20261205).
 A drafter window runs on the engine thread from the drafter's `gather_embed` launch (device 1, the
 layer-39 device) to the end of its last device-to-host selection read-back, just before the target
 pass's `gather_embed` (device 0). It is split at the first `markov_parts` launch into

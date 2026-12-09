@@ -1,4 +1,4 @@
-//! `DS4_PREFIX_STORE_ASYNC=1` (docs/prompt-owner-rebalance-2026-12-08.md §3):
+//! `WW_PREFIX_STORE_ASYNC=1` (docs/prompt-owner-rebalance-2026-12-08.md §3):
 //! a prefix-checkpoint store becomes D2H copies on each device's store stream
 //! into a pinned image laid out exactly as `encode_snapshot` writes it, an
 //! assembly into the entry's `Vec` on a worker thread, and a publication into
@@ -144,7 +144,7 @@ fn host_free(ptr: *mut u8, _bytes: usize) {
 // (the GPU identity test runs the release build's pinned path).
 #[cfg(test)]
 fn host_alloc(bytes: usize) -> Result<*mut u8> {
-    if std::env::var_os("DS4_TEST_PACK").is_some() {
+    if crate::env::var_os("WW_TEST_PACK").is_some() {
         let mut ptr = std::ptr::null_mut();
         cuda(unsafe { ds4_store_pinned_alloc(&mut ptr, bytes) }, "pinning prefix store staging")?;
         return Ok(ptr.cast());
@@ -156,7 +156,7 @@ fn host_free(ptr: *mut u8, bytes: usize) {
     if ptr.is_null() {
         return;
     }
-    if std::env::var_os("DS4_TEST_PACK").is_some() {
+    if crate::env::var_os("WW_TEST_PACK").is_some() {
         unsafe { ds4_store_pinned_free(ptr.cast()) };
         return;
     }

@@ -42,7 +42,7 @@ layer L of GPU 1 while lane B runs layer L+20 on GPU 2) was rejected twice
    the final rows of the other home are copied over (rows × 5120 floats).
 3. **Per layer, both homes in parallel.** Attention + dense + residual for the
    rows homed on GPU 1 run on GPU 1 while GPU 2 does the same for its rows (two
-   host threads or two streams; the prompt path's `DS4_PROMPT_THREADS` already
+   host threads or two streams; the prompt path's `WW_PROMPT_THREADS` already
    runs one host thread per device).
 4. **Symmetric exchange, one expert pass.** Each GPU stages its rows' x to the
    other (decode: ~0.5 MB; prompt: half-precision 84 MB as today). Both GPUs run
@@ -72,7 +72,7 @@ similarly, C1 unchanged (one home). Prompts: flat except the removed move
    device when missing. No behaviour change under the layer-staged policy, so
    zero VRAM change and bit-identical. (Done 2026-11-30: fresh 60k/196k flat,
    identity, unit tests.)
-2. **Home plumbing with one home.** (Done 2026-11-30 as `DS4_HOME=<0|1>`,
+2. **Home plumbing with one home.** (Done 2026-11-30 as `WW_HOME=<0|1>`,
    default off.) `Runtime::layer` binds every layer to the home; `rt.layer()`
    was already the single policy point, so attention state, prefix restore,
    drafter layers and the head-parallel split followed without changes. The
@@ -140,8 +140,8 @@ expert pass and the two exchanges add nothing. Single home measured flat
 
 ## Step 3 result (2026-11-30 11:00–11:30)
 
-Implemented: per-session homes (`DS4_HOMES=2`), home-bound entry points, home-major
-decode lanes, per-home drafts, and the merged expert pass (`DS4_HOMES_MERGE=1`,
+Implemented: per-session homes (`WW_HOMES=2`), home-bound entry points, home-major
+decode lanes, per-home drafts, and the merged expert pass (`WW_HOMES_MERGE=1`,
 `native/homes.cu`). Correct: all 60 C4/C6 outputs identical to the layer-staged
 run. Slower: C4 / C6 497 / 484 vs 574 / 544.
 

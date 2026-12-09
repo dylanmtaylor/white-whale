@@ -30,43 +30,43 @@ impl Config {
 }
 
 pub(super) fn configured(tokenizer: &Tokenizer) -> Result<Config> {
-    match std::env::var("DS4_PROMPT_LOOKUP").as_deref() {
+    match crate::env::var("WW_PROMPT_LOOKUP").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("0") => return Ok(Config::default()),
         Ok("1") => (),
-        _ => bail!("DS4_PROMPT_LOOKUP must be 0 or 1"),
+        _ => bail!("WW_PROMPT_LOOKUP must be 0 or 1"),
     }
-    let width = match std::env::var("DS4_LOOKUP_K") {
-        Ok(v) => v.parse().context("invalid DS4_LOOKUP_K")?,
+    let width = match crate::env::var("WW_LOOKUP_K") {
+        Ok(v) => v.parse().context("invalid WW_LOOKUP_K")?,
         Err(std::env::VarError::NotPresent) => 32,
         Err(e) => return Err(e.into()),
     };
     ensure!(
         (1..=128).contains(&width),
-        "DS4_LOOKUP_K must be in 1..=128"
+        "WW_LOOKUP_K must be in 1..=128"
     );
-    let adaptive = match std::env::var("DS4_ADAPTIVE_LOOKUP").as_deref() {
+    let adaptive = match crate::env::var("WW_ADAPTIVE_LOOKUP").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("0") => false,
         Ok("1") => true,
-        _ => bail!("DS4_ADAPTIVE_LOOKUP must be 0 or 1"),
+        _ => bail!("WW_ADAPTIVE_LOOKUP must be 0 or 1"),
     };
-    let prior_output = match std::env::var("DS4_OUTPUT_LOOKUP").as_deref() {
+    let prior_output = match crate::env::var("WW_OUTPUT_LOOKUP").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("0") => OutputLookup::Disabled,
         Ok("single") => OutputLookup::SingleClient,
         Ok("1") => OutputLookup::Always,
         Ok("repeated") => OutputLookup::Repeated,
-        _ => bail!("DS4_OUTPUT_LOOKUP must be 0, single, 1 or repeated"),
+        _ => bail!("WW_OUTPUT_LOOKUP must be 0, single, 1 or repeated"),
     };
-    let single_consensus = match std::env::var("DS4_C1_OUTPUT_CONSENSUS").as_deref() {
+    let single_consensus = match crate::env::var("WW_C1_OUTPUT_CONSENSUS").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("0") => false,
         Ok("1") => true,
-        _ => bail!("DS4_C1_OUTPUT_CONSENSUS must be 0 or 1"),
+        _ => bail!("WW_C1_OUTPUT_CONSENSUS must be 0 or 1"),
     };
     let consensus = (single_consensus || matches!(prior_output, OutputLookup::Repeated))
         .then(|| Arc::new(DecimalTokens::new(|s| tokenizer.token_to_id(s))));
-    let extend_repetition = match std::env::var("DS4_EXTEND_REPETITION").as_deref() {
+    let extend_repetition = match crate::env::var("WW_EXTEND_REPETITION").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("0") => false,
         Ok("1") => true,
-        _ => bail!("DS4_EXTEND_REPETITION must be 0 or 1"),
+        _ => bail!("WW_EXTEND_REPETITION must be 0 or 1"),
     };
     Ok(Config {
         extend_repetition,

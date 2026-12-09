@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: nsys_families.py <sqlite> [step_kernel]
-Decode-step attribution from an nsys capture taken with DS4_NVTX=1 (profile.sh / nsys.yml):
+Decode-step attribution from an nsys capture taken with WW_NVTX=1 (profile.sh / nsys.yml):
   - window, per-GPU busy, one-GPU-alone / both / neither shares (kernels; copies listed apart)
   - GPU time per kernel family per device, as ms per decode step and share of the window
   - GPU time per NVTX phase at launch (attention / moe sub-ranges / outside), per device

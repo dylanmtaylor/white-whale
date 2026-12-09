@@ -28,7 +28,7 @@ unsafe extern "C" {
 
 pub(super) struct Gate {
     threshold: f32,
-    /// `DS4_CONFIDENCE_POLICY[_SOLO]`: the policy side for this step's
+    /// `WW_CONFIDENCE_POLICY[_SOLO]`: the policy side for this step's
     /// session count. `None` = the `threshold` rule (default, unchanged).
     side: Option<&'static policy::Side>,
     fallback_threshold: f32,
@@ -55,7 +55,7 @@ impl Gate {
     /// threshold and batch delta (environment or runtime override) do not
     /// affect what is kept: the side replaces that rule. They still apply on
     /// steps the policy leaves to the legacy rule (only
-    /// `DS4_CONFIDENCE_POLICY_SOLO` set, multi-session steps).
+    /// `WW_CONFIDENCE_POLICY_SOLO` set, multi-session steps).
     fn configured_with(
         concurrent_sessions: usize,
         draft_batch_size: usize,
@@ -68,35 +68,35 @@ impl Gate {
             if let Some(bits) = cell.get() {
                 return Ok(f32::from_bits(bits as u32));
             }
-            match std::env::var(name) {
+            match crate::env::var(name) {
                 Ok(v) => parse_unit(name, Some(&v), default),
                 Err(std::env::VarError::NotPresent) => parse_unit(name, None, default),
                 Err(e) => Err(e.into()),
             }
         };
-        let mut threshold = unit("DS4_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
-        let batch_delta = unit("DS4_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
-        let trace = std::env::var_os("DS4_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
-        let batch_budget_per_request = match std::env::var("DS4_BATCH_DRAFT_BUDGET_PER_REQUEST") {
+        let mut threshold = unit("WW_CONFIDENCE_THRESHOLD", threshold_cell, 0.)?;
+        let batch_delta = unit("WW_CONFIDENCE_BATCH_DELTA", delta_cell, 0.1)?;
+        let trace = crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1");
+        let batch_budget_per_request = match crate::env::var("WW_BATCH_DRAFT_BUDGET_PER_REQUEST") {
             Ok(v) if v.is_empty() => None,
             Ok(v) => {
                 let value = v
                     .parse::<usize>()
-                    .context("invalid DS4_BATCH_DRAFT_BUDGET_PER_REQUEST")?;
+                    .context("invalid WW_BATCH_DRAFT_BUDGET_PER_REQUEST")?;
                 ensure!(
                     value > 0,
-                    "DS4_BATCH_DRAFT_BUDGET_PER_REQUEST must be positive"
+                    "WW_BATCH_DRAFT_BUDGET_PER_REQUEST must be positive"
                 );
                 Some(value)
             }
             Err(std::env::VarError::NotPresent) => None,
             Err(e) => return Err(e.into()),
         };
-        let adaptive_budget = switch("DS4_ADAPTIVE_DRAFT_BUDGET", false)? && draft_batch_size > 1;
+        let adaptive_budget = switch("WW_ADAPTIVE_DRAFT_BUDGET", false)? && draft_batch_size > 1;
         let fixed_budget_active = batch_budget_active(batch_budget_per_request, draft_batch_size);
         ensure!(
             !(adaptive_budget && fixed_budget_active),
-            "DS4_ADAPTIVE_DRAFT_BUDGET and DS4_BATCH_DRAFT_BUDGET_PER_REQUEST cannot both be enabled"
+            "WW_ADAPTIVE_DRAFT_BUDGET and WW_BATCH_DRAFT_BUDGET_PER_REQUEST cannot both be enabled"
         );
         let fallback_threshold = threshold_for_batch(threshold, batch_delta, concurrent_sessions);
         if fixed_budget_active || adaptive_budget {
@@ -170,7 +170,7 @@ impl Gate {
 
     /// Host half of `evaluate` for already-read ids and confidence logits:
     /// the same token checks, gate and trace as `evaluate` applies after its
-    /// two read-backs (`DS4_DRAFT_BATCH_SELECT` reads every request's values
+    /// two read-backs (`WW_DRAFT_BATCH_SELECT` reads every request's values
     /// in one copy, then calls this per request).
     pub(super) fn finish_host(
         &self,
@@ -274,7 +274,7 @@ pub(crate) fn ids_from_host(values: &[f32]) -> Result<Vec<u32>> {
 }
 
 fn switch(name: &str, default: bool) -> Result<bool> {
-    match std::env::var(name) {
+    match crate::env::var(name) {
         Ok(value) if value == "0" => Ok(false),
         Ok(value) if value == "1" => Ok(true),
         Err(std::env::VarError::NotPresent) => Ok(default),
@@ -407,7 +407,7 @@ impl CostProfile {
     }
 }
 
-/// `DS4_CONFIDENCE_THRESHOLD` / `DS4_CONFIDENCE_BATCH_DELTA`: unset = `default`,
+/// `WW_CONFIDENCE_THRESHOLD` / `WW_CONFIDENCE_BATCH_DELTA`: unset = `default`,
 /// else an `f32` in [0, 1].
 pub(crate) fn parse_unit(name: &str, value: Option<&str>, default: f32) -> Result<f32> {
     let Some(v) = value else { return Ok(default) };
@@ -442,13 +442,13 @@ pub(crate) struct LegacyThresholds {
 }
 
 pub(crate) fn legacy_thresholds() -> Result<LegacyThresholds> {
-    let threshold = match std::env::var("DS4_CONFIDENCE_THRESHOLD") {
-        Ok(v) => v.parse::<f32>().context("invalid DS4_CONFIDENCE_THRESHOLD")?,
+    let threshold = match crate::env::var("WW_CONFIDENCE_THRESHOLD") {
+        Ok(v) => v.parse::<f32>().context("invalid WW_CONFIDENCE_THRESHOLD")?,
         Err(std::env::VarError::NotPresent) => 0.,
         Err(e) => return Err(e.into()),
     };
-    let delta = match std::env::var("DS4_CONFIDENCE_BATCH_DELTA") {
-        Ok(v) => v.parse::<f32>().context("invalid DS4_CONFIDENCE_BATCH_DELTA")?,
+    let delta = match crate::env::var("WW_CONFIDENCE_BATCH_DELTA") {
+        Ok(v) => v.parse::<f32>().context("invalid WW_CONFIDENCE_BATCH_DELTA")?,
         Err(std::env::VarError::NotPresent) => 0.1,
         Err(e) => return Err(e.into()),
     };
@@ -640,7 +640,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_CONFIDENCE_THRESHOLD` / `_BATCH_DELTA` runtime overrides under a
+    /// `WW_CONFIDENCE_THRESHOLD` / `_BATCH_DELTA` runtime overrides under a
     /// policy: on steps a policy side serves, any override keeps exactly what
     /// no override keeps; on multi-session steps of a solo-only policy (the
     /// legacy rule) the override still applies.
@@ -744,14 +744,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
     fn confidence_uses_raw_collapse_and_previous_markov_embedding() -> Result<()> {
         use std::path::PathBuf;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let mut rt = Runtime::open(&PathBuf::from(std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         rt.layer(39)?;
         let width = 3;
         let values: Vec<_> = (0..width * 4 * DIM)

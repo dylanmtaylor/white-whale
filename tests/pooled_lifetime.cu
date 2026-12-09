@@ -1,15 +1,16 @@
 // Run on two peer-accessible GPUs after a recipe build. From the engine root:
 // nvcc -std=c++17 -O2 -arch=sm_120 -I native tests/pooled_lifetime.cu <path-to-libds4.a> -lcublas -lcublasLt -o /tmp/ds4-pooled-lifetime
-// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_ASYNC_TRANSIENTS=0 DS4_FREE_ALL_DEVICES=1 DS4_SLOT_ASYNC_ALLOC=1 /tmp/ds4-pooled-lifetime
-// The slot cases also set DS4_SLOT_ASYNC_ALLOC=1 and check whether freeing an
+// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_ASYNC_TRANSIENTS=0 WW_FREE_ALL_DEVICES=1 WW_SLOT_ASYNC_ALLOC=1 /tmp/ds4-pooled-lifetime
+// The slot cases also set WW_SLOT_ASYNC_ALLOC=1 and check whether freeing an
 // expert slot waits for a blocked peer-side reader before pool address reuse.
-// The batched slot fence (DS4_FREE_ALL_DEVICES=1 routing slots through
-// ds_pool_free) was removed from this line. With DS4_ASYNC_TRANSIENTS=0 a slot
+// The batched slot fence (WW_FREE_ALL_DEVICES=1 routing slots through
+// ds_pool_free) was removed from this line. With WW_ASYNC_TRANSIENTS=0 a slot
 // free takes the legacy path (owner default stream, or with
-// DS4_SLOT_FREE_ALL=1 a side stream after both devices' default streams),
+// WW_SLOT_FREE_ALL=1 a side stream after both devices' default streams),
 // which does not join registered reader streams, so the slot cases are
-// expected to FAIL there. Run with DS4_ASYNC_TRANSIENTS=1 to exercise the
+// expected to FAIL there. Run with WW_ASYNC_TRANSIENTS=1 to exercise the
 // reader-joined ds_pool_free slot retirement.
+#include "env_flag.cuh"
 #include "stream.cuh"
 
 #include <algorithm>
@@ -308,9 +309,9 @@ Result slot_trial(const Stream &writer, const Stream &reader, unsigned char orig
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::puts("Starting CUDA allocation lifetime probe");
-    const char *async = std::getenv("DS4_ASYNC_TRANSIENTS");
-    const char *cross_device = std::getenv("DS4_FREE_ALL_DEVICES");
-    const char *async_slots = std::getenv("DS4_SLOT_ASYNC_ALLOC");
+    const char *async = ds_getenv_flag("WW_ASYNC_TRANSIENTS");
+    const char *cross_device = ds_getenv_flag("WW_FREE_ALL_DEVICES");
+    const char *async_slots = ds_getenv_flag("WW_SLOT_ASYNC_ALLOC");
     require((async && async[0] == '1') || (cross_device && cross_device[0] == '1'),
             "enable async transients or cross-device plain-allocation retirement");
     require(async_slots && async_slots[0] == '1', "enable stream-ordered expert-slot allocation");

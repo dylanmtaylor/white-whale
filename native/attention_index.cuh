@@ -1,3 +1,4 @@
+#include "env_flag.cuh"
 // Keys sort in descending Rust f32::total_cmp order, then earliest index.
 // Zero is reserved for suppressed or invisible positions.
 __device__ unsigned long long index_order(float score, int id) {
@@ -67,7 +68,7 @@ inline bool wide_index_sort(int stride, int rows) {
 constexpr int sort_tile = 4096;
 inline bool use_tiled_selection(int width, int rows, int keep) {
     static const bool enabled = [] {
-        const char *v = std::getenv("DS4_BATCH_TOPK");
+        const char *v = ds_getenv_flag("WW_BATCH_TOPK");
         return v && std::strcmp(v, "1") == 0;
     }();
     return enabled && rows > 1 && !wide_index_sort(width, rows) &&
@@ -272,7 +273,7 @@ inline cudaError_t sampled_selection(Ranks source, unsigned long long *input, un
 
 inline bool prompt_sampled_topk(int score_mode, int width, int rows) {
     static const bool enabled = [] {
-        const char *value = std::getenv("DS4_PREFILL_SAMPLED_TOPK");
+        const char *value = ds_getenv_flag("WW_PREFILL_SAMPLED_TOPK");
         return value && std::strcmp(value, "1") == 0;
     }();
     return enabled && score_mode >= 2 && rows > 1 && width >= 8192;

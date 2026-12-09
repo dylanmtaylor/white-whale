@@ -14,14 +14,14 @@ CPU-only desk design: no GPU runs. Inputs: [round 1–3 list](vllm-gap-experimen
   1. **Cheap probes of the latency hypothesis** (R4-1 to R4-5): env flags, one carry-over code flag, and one sudo step.
   2. **Lossless latency removal inside the layer:** hide expert fetches behind resident experts, fuse the hops.
   3. **One structural bet:** two session groups interleaved per layer on the resident path, context-gated. This is the only lever sized for the C6 one-GPU-alone time, and it keeps a single owner per layer, a single thread and a fixed issue order, so it is deterministic by construction.
-- **Recommended first new experiment: R4-1, `DS4_TP_DENSE=0`** (env-only, with an X48 companion arm). It removes 4 of the ~6 hops per layer.
+- **Recommended first new experiment: R4-1, `WW_TP_DENSE=0`** (env-only, with an X48 companion arm). It removes 4 of the ~6 hops per layer.
   - Expected: −1.1 ms per C1 step (+4 %) and −0.5 to −2.6 ms per C6 step.
   - Cost: one ~1.5 h GPU session.
   - Its result decides R4-6, R4-9 and part of R4-10.
 - **R4-1 measured 2026-12-06: not promoted; hop hypothesis confirmed** ([report](../benchmarks/reports/r4-1-tp-dense-20261206.md)). See "R4-1 result" below. In short:
-  - `DS4_TP_DENSE=0` forces `--chunk-size` ≤ 512, so the prime is +125 %.
+  - `WW_TP_DENSE=0` forces `--chunk-size` ≤ 512, so the prime is +125 %.
   - At equal chunk and memory the C1 step is −1.78 ms and C6 `forward_ms` −4.95 ms.
-  - The decode-only form (`DS4_DECODE_FULL_DENSE=1`) is bit-exact, but its 2.17 GiB per GPU of copies lose C6 through fills.
+  - The decode-only form (`WW_DECODE_FULL_DENSE=1`) is bit-exact, but its 2.17 GiB per GPU of copies lose C6 through fills.
   - R4-6 reopens, R4-9 is eligible, R4-10 stays parked. New items: R4-1b and R4-1c.
 
 ## 1. Plateau statement
@@ -107,7 +107,7 @@ Native is at ~50 % of its own kernel-overlap floor and ~20–30 % of the bandwid
 - **(b) Head-split attention on both GPUs (vLLM-style).**
   - Context-parallel is closed for decode. Stage 1a (index split) was exact and flat. Stage 2 (sharded attention plus merge) must move 9.5 MB per layer at 36 rows (~6.6 ms per step at the measured 54 GB/s) to save ≤ 3.3 ms of attention.
   - Session-parallel (two homes) is closed: E4 measured −37 %, fills ×5 (2.5 GiB of duplicated dense per GPU), the drafter tripled, and serial two-home was itself non-reproducible from boot to boot.
-  - Head-split TP attention (`DS4_DECODE_TP`, code kept) lost 20 % at 6 × 400k because the peer KV mirror takes expert-cache room. It was never measured at C1, where the mirror is one session (~0.72 GB). It also removes one hop per layer (no `wq_b` return wire; `wo_b` becomes one partial-sum exchange).
+  - Head-split TP attention (`WW_DECODE_TP`, code kept) lost 20 % at 6 × 400k because the peer KV mirror takes expert-cache room. It was never measured at C1, where the mirror is one session (~0.72 GB). It also removes one hop per layer (no `wq_b` return wire; `wo_b` becomes one partial-sum exchange).
   - **What would change:** a C1-only gate with an on-demand mirror. Screened as R4-6, after R4-1 says whether hops or compute dominate.
 - **(c) The route read-back off the critical path.** Little is left here:
   - The API cost is 0.14 ms per step (E6 dropped).
@@ -134,16 +134,16 @@ Scoring:
 
 | Rank | ID | Lever | C6 ms | C1 ms | Weighted | p | Days | Score |
 |---:|---|---|---:|---:|---:|---:|---:|---:|
-| 1 | R4-0 | Carry-over: `DS4_SPEC_K_SOLO=9` (drafter width 9 when one session decodes; branch `experiment/spec-k-by-sessions`) | 0 | −0.93 (+3.5 %) | 2.5 | 0.6 | 0.3 | 5.0 |
+| 1 | R4-0 | Carry-over: `WW_SPEC_K_SOLO=9` (drafter width 9 when one session decodes; branch `experiment/spec-k-by-sessions`) | 0 | −0.93 (+3.5 %) | 2.5 | 0.6 | 0.3 | 5.0 |
 | 2 | R4-2 | GPU clock lock (R3-3, sudo) | −2.1 | −0.8 | 4.2 | 0.35 | 0.4 | 3.7 |
-| 3 | **R4-1** | **`DS4_TP_DENSE=0` (F5), plus an X48 companion arm** | −1.0 | −1.1 | 3.9 | 0.4 | 0.6 | **2.6** |
-| 4 | R4-6 | C1 screen of head-split TP attention (`DS4_DECODE_TP=1`, arena v2 off in both arms) | ~+2 (mirror) | −1.5 | 4.0 (C1 only) | 0.25 | 0.7 | 1.4 (screen) |
-| 5 | R4-3 | Clear the multi-row scorer (`DS4_DECODE_INDEX_MMA=3`) through the fault rule | −0.95 | −0.21 | 1.5 | 0.75 | 1.0 | 1.1 |
-| 6 | R4-5 | F1 capped ring: `DS4_PEER_OUTPUT_RING=1 DS4_PEER_OUTPUT_RING_MAX_MIB=8` | −1.0 | 0 | 1.0 | 0.35 | 0.4 | 0.9 |
+| 3 | **R4-1** | **`WW_TP_DENSE=0` (F5), plus an X48 companion arm** | −1.0 | −1.1 | 3.9 | 0.4 | 0.6 | **2.6** |
+| 4 | R4-6 | C1 screen of head-split TP attention (`WW_DECODE_TP=1`, arena v2 off in both arms) | ~+2 (mirror) | −1.5 | 4.0 (C1 only) | 0.25 | 0.7 | 1.4 (screen) |
+| 5 | R4-3 | Clear the multi-row scorer (`WW_DECODE_INDEX_MMA=3`) through the fault rule | −0.95 | −0.21 | 1.5 | 0.75 | 1.0 | 1.1 |
+| 6 | R4-5 | F1 capped ring: `WW_PEER_OUTPUT_RING=1 WW_PEER_OUTPUT_RING_MAX_MIB=8` | −1.0 | 0 | 1.0 | 0.35 | 0.4 | 0.9 |
 | 7 | R4-7 | Fetch hiding: resident experts first, fetched experts in a late launch | −3.0 | −0.7 | 4.9 | 0.4 | 2.5 | 0.78 |
 | 8 | R4-8 | F6: GPU-routed drafter MoE | −1.25 | −0.4 | 2.3 | 0.5 | 2.0 | 0.58 |
 | 9 | R4-9 | Hop fusion: P2P-store staging and collect with flag waits instead of copy + cross-device event | −0.8 | −0.8 | 2.9 | 0.3 | 4.0 | 0.22 |
-| 10 | R4-10 | Two session groups per layer on the resident path (`DS4_DECODE_PIPELINE` revived), context-gated | −7 | 0 | 7 | 0.3 | 10 (+1.5 stage 0) | 0.20 |
+| 10 | R4-10 | Two session groups per layer on the resident path (`WW_DECODE_PIPELINE` revived), context-gated | −7 | 0 | 7 | 0.3 | 10 (+1.5 stage 0) | 0.20 |
 | 11 | R4-11 | Host-free resident MoE for C1 (F9 stage D with in-graph miss fallback) | −1 | −2 | 6.3 | 0.15 | 20 | 0.05 |
 
 **Rank-order notes.**
@@ -161,7 +161,7 @@ Scoring:
 
 **Common protocol (every GPU item).** The F8/F9/R3 `abx` boot:
 
-- production.env (r68c) plus `DS4_MOE_STATS=0 DS4_STEP_TIMING=1` and the arm's flags;
+- production.env (r68c) plus `WW_MOE_STATS=0 WW_STEP_TIMING=1` and the arm's flags;
 - 600 W on GPUs 1 and 2, a fresh prefix tier, GPU core dumps on, the hang watchdog, and an env check (`docker exec … env`);
 - the workload per boot:
   1. cold six-client 404k coding prime;
@@ -169,7 +169,7 @@ Scoring:
   3. C1 (`--clients 1 --rounds 2`, run after C6 so the six prompts prefill cold together);
   4. 25k C6 (`tools/edit_scaling.py --clients 6 --waves 2 --vary 7`).
 
-Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_ctx.sh WORDS=127000 WAVES=2`), 400k needles (5/5), and an arena poison boot (`DS4_DECODE_ARENA_POISON=1`) when the change touches buffer lifetimes.
+Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_ctx.sh WORDS=127000 WAVES=2`), 400k needles (5/5), and an arena poison boot (`WW_DECODE_ARENA_POISON=1`) when the change touches buffer lifetimes.
 
 **Common gates:**
 
@@ -180,10 +180,10 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 - no Xid (17 → 17), no core, no fatal line, watchdog silent;
 - C1 and C6 above both neighbouring controls and outside the known flag-off bands (C1 220.0–223.9; C6 `forward_ms` 65.9–67.6).
 
-### R4-1: `DS4_TP_DENSE=0` (F5)
+### R4-1: `WW_TP_DENSE=0` (F5)
 
 - **Mechanism.**
-  - `DS4_TP_DENSE=1` splits the large attention projections (`wq_b`, `wo_b`, and the index layers' TP-eligible ones) by output row across the owner and the peer (`parallel_dense.rs`, eligibility at ≥ 32 M elements).
+  - `WW_TP_DENSE=1` splits the large attention projections (`wq_b`, `wo_b`, and the index layers' TP-eligible ones) by output row across the owner and the peer (`parallel_dense.rs`, eligibility at ≥ 32 M elements).
   - Each split costs a round trip: the input crosses, the peer computes on its legacy stream behind whatever it is running (its expert tail, its P2P fetches), and the BF16 result crosses back before the owner can continue.
   - That is ~3.8 joins per layer (151 per C1 step).
   - With the flag off, the owner holds the full matrices for its 20 layers. VRAM is neutral per GPU: today each GPU holds half of its own 20 layers plus half of the other 20.
@@ -192,13 +192,13 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   | | C1 | C6 |
   |---|---|---|
   | Joins removed | 2.6 ms of owner-chain time (1.6 waiting, 1.0 both idle; owner-phase doc) | 5.0 ms of joins (4.0 waiting, 1.0 idle) |
-  | Owner compute added (the full projections) | `wq_b` 20 → ~39 µs and `wo_b` 19 → ~38 µs: +38 µs per layer, +1.5 ms | At four tiles +41 µs × 2 per layer, +3.3 ms; with `DS4_VERIFY_MX_TILES_UPTO=48` (exact, merged default-off) +21.5 × 2, +1.7 ms |
+  | Owner compute added (the full projections) | `wq_b` 20 → ~39 µs and `wo_b` 19 → ~38 µs: +38 µs per layer, +1.5 ms | At four tiles +41 µs × 2 per layer, +3.3 ms; with `WW_VERIFY_MX_TILES_UPTO=48` (exact, merged default-off) +21.5 × 2, +1.7 ms |
   | Net on the owner chain | −1.1 ms (range −0.3 to −1.6) | −1.7 ms (X48 arm −3.3 ms) |
   | At conversion 0.3–0.8 | | −0.5 to −2.6 ms |
 
   - The peer's legacy stream also loses 3.04 GPU-ms per C6 step of TP work, which today queues ahead of its expert pass.
 - **A/B.**
-  - Session 1: C / X (`DS4_TP_DENSE=0`) / XT (`DS4_TP_DENSE=0 DS4_VERIFY_MX_TILES_UPTO=48`) / C.
+  - Session 1: C / X (`WW_TP_DENSE=0`) / XT (`WW_TP_DENSE=0 WW_VERIFY_MX_TILES_UPTO=48`) / C.
   - Record prime seconds: the prompt path also loses its TP dense and head-parallel halves (`linear_dev_halves` returns `None` without peer weights).
   - Before the GPU arms, run a CPU check of whether the decode output-row split is bit-exact against a full matrix (`mx_splits(full_rows, cols)` fixes the split-K boundaries, so it should be). The prefix namespace includes the flag, so fresh tiers are mandatory anyway.
 - **Gates.**
@@ -209,8 +209,8 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 - **Days.** 0.6: 0.1 CPU check, one ~1.5 h GPU session, report.
 - **R4-1 result (2026-12-06, [report](../benchmarks/reports/r4-1-tp-dense-20261206.md)).**
   - **Two design assumptions were wrong.**
-    - The binary refuses `--chunk-size` > 512 without TP dense (`model.rs` `max_chunk`; ledger round 21). So the arm also needs `DS4_PREFILL_CHUNK=512`, and the prime takes 485 s against 214–217 (+125 %).
-    - The decode-only variant costs 4.34 GiB (2.17 per GPU), not 0.84 GB. `DS4_DECODE_FULL_DENSE=1` already implements it: owner copies used only when not prefilling.
+    - The binary refuses `--chunk-size` > 512 without TP dense (`model.rs` `max_chunk`; ledger round 21). So the arm also needs `WW_PREFILL_CHUNK=512`, and the prime takes 485 s against 214–217 (+125 %).
+    - The decode-only variant costs 4.34 GiB (2.17 per GPU), not 0.84 GB. `WW_DECODE_FULL_DENSE=1` already implements it: owner copies used only when not prefilling.
   - **Exactness.**
     - The CPU check holds. Packed MX halves use `mx_splits(full_rows, cols)`, and the ignored two-GPU test asserts bit equality for modes 3/4/7.
     - FD kept every hash on the GPU.
@@ -223,7 +223,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
     | P | TP on, chunk 512 | 27.51 | 65.20 | coding fills ×0.71 |
     | X | TP off, chunk 512 | **25.73** | **60.25** | C1 244.3, C6 396.2 tok/s |
     | XT | X + `VERIFY_MX_TILES_UPTO=48` | 25.73 | 59.82 | |
-    | FD | `DS4_DECODE_FULL_DENSE=1` | 27.07 | 66.41 | `draft_ms` +1.8; fills C1 ×1.98, coding ×1.59; C6 338.7, 25k 552.1 |
+    | FD | `WW_DECODE_FULL_DENSE=1` | 27.07 | 66.41 | `draft_ms` +1.8; fills C1 ×1.98, coding ×1.59; C6 338.7, 25k 552.1 |
 
   - **TP off at equal chunk (X against P): C1 −1.78 ms, C6 −4.95 ms.** That is ~11.8 µs per removed join at C1; owner compute for the full projections is cheaper than the joins.
   - **The head split pays.** `finish_ms` is +0.65 ms with it off.
@@ -271,12 +271,12 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - As built (2 slots, uncapped), the ring grew to 72–90 MiB for prefill-sized requests and failed fills (×1.13) and the 25k VRAM floor.
   - Decode collects are ≤ 6.5 MB (alloc trace), so a cap of 8 MiB with 1 slot keeps the ring at ≤ 16 MiB across both devices.
 - **Expected.** The measured −0.8 to −1.2 ms per C6 step should hold; 0 at C1 (allocator calls there are ~0.25 ms per step).
-- **A/B.** C / X (`DS4_PEER_OUTPUT_RING=1 DS4_PEER_OUTPUT_RING_MAX_MIB=8`) / C.
+- **A/B.** C / X (`WW_PEER_OUTPUT_RING=1 WW_PEER_OUTPUT_RING_MAX_MIB=8`) / C.
 - **Gates.** Common gates, and ring grows after warm-up = 0.
 - **Risk.** Low. The ordering test already passes 4/4.
 - **Days.** 0.4.
 
-### R4-6: C1 screen of head-split TP decode attention (`DS4_DECODE_TP=1`)
+### R4-6: C1 screen of head-split TP decode attention (`WW_DECODE_TP=1`)
 
 - **Mechanism.**
   - Heads 0–31 run on the owner and 32–63 on the peer, from mirrored window rings, compressed rows and picks.
@@ -286,7 +286,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - At C1 it halves the owner's attention core (1.46 ms critical) and `wo_a` (0.92 ms), and removes ~1–2 hops per layer.
   - The mirror cost scales with sessions, which is why it lost 20 % at 6 × 400k.
 - **Expected.** C1 −1.0 to −2.0 ms, if R4-1 shows hops matter. C6 negative (mirrors), so production would need a gate on decoding sessions (= 1) with an on-demand mirror (~0.72 GB per 404k session; ~13 ms to copy at 54 GB/s, or appended incrementally).
-- **A/B.** Screen only, because arena v2's allow-list refuses `DS4_DECODE_TP`: Ca (`DS4_DECODE_ARENA=0`) / X (`DS4_DECODE_ARENA=0 DS4_DECODE_TP=1`) / Ca, on C1 and C6.
+- **A/B.** Screen only, because arena v2's allow-list refuses `WW_DECODE_TP`: Ca (`WW_DECODE_ARENA=0`) / X (`WW_DECODE_ARENA=0 WW_DECODE_TP=1`) / Ca, on C1 and C6.
 - **Gates.**
   - For the screen: C1 gain > 1 ms against the arena-off controls.
   - Outputs differ (the `wo_b` split changes the sum order), so a later production arm needs the quality probe.
@@ -297,7 +297,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 
 ### R4-7: fetch hiding: resident experts first, fetched experts in a late launch
 
-**Status 2026-12-06: implemented as `DS4_FETCH_SPLIT=1` and promoted (r69, image `tp2-r69-20261206`), together with the idle-ledger lever N1 (`DS4_EARLY_STAGING=1`).** Alone, fetch split took C6 404k `forward_ms` 66.4 → 61.3 ms (estimate −3.0) and C1 +0.9 %; N1 alone C1 +4.7 % and C6 −1.4 ms; both C6 −6.1 ms, C1 +6.1 %, 25k +3.8 %, outputs identical. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
+**Status 2026-12-06: implemented as `WW_FETCH_SPLIT=1` and promoted (r69, image `tp2-r69-20261206`), together with the idle-ledger lever N1 (`WW_EARLY_STAGING=1`).** Alone, fetch split took C6 404k `forward_ms` 66.4 → 61.3 ms (estimate −3.0) and C1 +0.9 %; N1 alone C1 +4.7 % and C6 −1.4 ms; both C6 −6.1 ms, C1 +6.1 %, 25k +3.8 %, outputs identical. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
 
 - **Mechanism.**
   - Today `forward_resident` acquires all routed experts on the host (a miss uploads H2D or copies P2P from the other GPU's pinned copy), builds descriptors and launches one fused expert pass per device.
@@ -315,7 +315,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - C1 (~2.7 fetches per step): −0.5 to −0.9 ms.
 - **A/B.**
   - Model-free identity test first, on GPU 1 when free: a resident pass with forced misses, split versus fused, `assert_eq!` on the bits of `weighted`.
-  - Then a poison boot, then C / X (new flag `DS4_LATE_MISS_LAUNCH=1`) / C.
+  - Then a poison boot, then C / X (new flag `WW_LATE_MISS_LAUNCH=1`) / C.
   - nsys gate in X: both-idle "copy engine busy" should fall from 5.59 to ≤ 2 ms.
 - **Gates.** Common gates, identical hashes.
 - **Risk.** Medium.
@@ -330,7 +330,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - Its MoE is host-routed: `router_wait` 1.73 ms per window at C6 and 0.43 ms per C1 step (3 read-backs), plus `ep_groups`/`ep_hot`.
   - Route the drafter's MoE through the target's resident path: device top-k, device descriptors, one read-back for LFU touches, and no host top-k.
 - **Expected.** C6 −1 to −1.5 ms, C1 −0.3 to −0.5.
-- **A/B.** C / X (new flag `DS4_DRAFT_RESIDENT=1`) / C.
+- **A/B.** C / X (new flag `WW_DRAFT_RESIDENT=1`) / C.
   - The target-path GPU-routing outputs were "deterministic, not identical to the host path" in November (CUDA libm near-ties). If the drafter's routes flip, the drafts change but the outputs cannot: greedy verification is exact.
   - **Hashes must stay identical.** Acceptance per round may move; report it.
 - **Gates.** Common gates, plus learned acceptance within ±0.02 of the control.
@@ -369,7 +369,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - Both groups keep one owner per layer, so there is no dense duplication (E4's fills ×5) and no second drafter: the drafter stays batched across both groups.
   - Every queue is single-stream, as today. The peer runs experts(A, L) while the owner runs attn(B, L), which fills the peer's idle owner-phase time.
   - Per-row arithmetic does not depend on batch composition: the dense kernels pass the batch-invariance tests, attention is per row, and expert outputs go to rank slots. The 2026-11-29 two-lane prototype gave hashes identical to the single batch (6/6).
-  - **This is the revived `DS4_DECODE_PIPELINE`.** It lost at 25k in November, where host per-layer costs dominated and splitting re-read the ~150 shared experts. It was never ported to the resident path (CUDA 719 when combined).
+  - **This is the revived `WW_DECODE_PIPELINE`.** It lost at 25k in November, where host per-layer costs dominated and splitting re-read the ~150 shared experts. It was never ported to the resident path (CUDA 719 when combined).
 - **Expected (C6 404k).**
   - Owner work per layer after the split: attention for both groups ~0.48 ms + owner expert half ~0.56 ms (×1.15 for experts no longer shared across groups) + ~0.2 ms other ≈ 1.24 ms. The peer's is ~0.84 ms.
   - The owner-bound floor is ~50 ms per target pass, against 70.1 traced.
@@ -378,13 +378,13 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
   - Gate the split on ≥ 4 decoding sessions and mean context ≥ 128k.
 - **Stage 0 (1.5 days, go/no-go).**
   - From the existing NVTX captures (CPU only), model per-layer host issue time per group (launch counts per range ÷ 2 versus fixed per group) and the owner/peer busy split by layer.
-  - Measure the expert-byte inflation by re-grouping the recorded C6 routes (`DS4_EXPERT_STATS` from a later gate boot, or the E2 statistics) into two groups of three sessions: distinct experts per layer, A + B against A ∪ B.
+  - Measure the expert-byte inflation by re-grouping the recorded C6 routes (`WW_EXPERT_STATS` from a later gate boot, or the E2 statistics) into two groups of three sessions: distinct experts per layer, A + B against A ∪ B.
   - **Kill** if inflation > 30 % or if the modelled host time per step exceeds the modelled GPU floor without graphs.
 - **Stage 1 (8–10 days).**
   - Port `forward_layers_lanes` to `forward_resident`: per-lane `PeerWork` links, router mailboxes, descriptor regions and collect destinations, all persistent.
-  - Extend the arena v2 audit: lanes run on the same streams, so the same-stream reuse rule holds per lane order. Add `DS4_DECODE_PIPELINE` to the allow-list as `Either` after a poison boot.
+  - Extend the arena v2 audit: lanes run on the same streams, so the same-stream reuse rule holds per lane order. Add `WW_DECODE_PIPELINE` to the allow-list as `Either` after a poison boot.
   - Unit test: the lane-split resident pass is bitwise equal to the single pass on recorded routes.
-- **A/B.** Poison boot, then C / X (`DS4_DECODE_PIPELINE=1`) / C, plus an nsys gate (one-GPU-alone time should fall from 44.6 ms), then essays and needles.
+- **A/B.** Poison boot, then C / X (`WW_DECODE_PIPELINE=1`) / C, plus an nsys gate (one-GPU-alone time should fall from 44.6 ms), then essays and needles.
 - **Gates.** Common gates; identical hashes required, since this lever is meant to be exact. VRAM floor ≥ control − 100 MiB: the second set of lane transients is ~50–100 MiB.
 - **Risk.** High: the lane/peer buffer-lifetime history (error 719 in November), the host-issue ceiling, and expert inflation.
 - **Days.** 10, plus 1.5 for stage 0.
@@ -403,7 +403,7 @@ Brackets are C / X / C, 2 samples. Promotion candidates add 400k essays (`long_c
 
 - **F4: the pin budget and plan.** E2's trade is zero-sum between 404k coding and 25k. It returns only if R4-1, R4-5 or R4-7 frees VRAM.
 - **F7: radix select.** R3-4 already took the scorer; the selection chain is ~2.9 ms at C6 at conversion ≤ 0.3.
-- **F3: meminfo cache.** Blocked until the untracked ~450 MiB transient is located (CPU task, `DS4_ALLOC_TRACE` + verify).
+- **F3: meminfo cache.** Blocked until the untracked ~450 MiB transient is located (CPU task, `WW_ALLOC_TRACE` + verify).
 - **The stage-boundary move (layer 20 → 21) for balance.** In a serial chain, balance between the GPUs does not shorten the step. It matters only once R4-10 overlaps them.
 - **Already measured and closed:**
   - CT3 / K11 / adaptive budget;

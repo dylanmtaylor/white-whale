@@ -12,7 +12,7 @@
 #   hang_stacks.sh cores <dir> <binary|container|image> <out-prefix>
 #       cudacore for every core.* in <dir> (GPU cores from CUDA_COREDUMP_FILE=/prefix/core.%h.%p).
 #
-# Env: DS4_GDB_IMAGE (ds4-gdb:local; built from gdb-sidecar.Dockerfile if missing), SAMPLES (2), GAP (5 s),
+# Env: WW_GDB_IMAGE (ds4-gdb:local; built from gdb-sidecar.Dockerfile if missing), SAMPLES (2), GAP (5 s),
 # ENGINE_EXE (/usr/local/bin/ds4-flash-rs), ENGINE_CRATE (ds4_flash_rs; frames counted as engine frames), CUDA_GDB (/usr/local/cuda/bin/cuda-gdb), DRY_RUN=1 prints commands only.
 #
 # Root cause of the unsymbolised GX3 stacks (r3-kernels, 2026-12-06): the sidecar ran plain `gdb -p <pid>` with the
@@ -22,7 +22,9 @@
 # sidecar_dump.sh now sets sysroot and the executable to /proc/<pid>/root/..., which needs only SYS_PTRACE.
 set -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMG=${DS4_GDB_IMAGE:-ds4-gdb:local}
+# shellcheck source=../../../tools/ww_env.sh
+source "$HERE/../../../tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
+IMG=${WW_GDB_IMAGE:-ds4-gdb:local}
 SAMPLES=${SAMPLES:-2}; GAP=${GAP:-5}
 EXE=${ENGINE_EXE:-/usr/local/bin/ds4-flash-rs}
 CUDA_GDB=${CUDA_GDB:-/usr/local/cuda/bin/cuda-gdb}

@@ -138,7 +138,7 @@ extern "C" {
         src: *const f32,
         len: usize,
     ) -> i32;
-    /// `DS4_PREFILL_COPY_HIDE=1` layer-20 hand-off (native/dense.cu): 0 queued,
+    /// `WW_PREFILL_COPY_HIDE=1` layer-20 hand-off (native/dense.cu): 0 queued,
     /// 1 declined (stream tracking off), else a CUDA error.
     fn ds_copy_peer_f32_hidden(
         dst_dev: i32,
@@ -279,10 +279,10 @@ fn dev_free(device: c_int, ptr: *mut c_void) {
     }
     unsafe { ds_free(device, ptr) }
 }
-// `DS4_FREE_BATCH=1`: retire several plain buffers of one device behind one
+// `WW_FREE_BATCH=1`: retire several plain buffers of one device behind one
 // all-stream fence (`ds_free_batch`); otherwise one `ds_free` each. `wait`:
 // the caller re-measures free memory next, so give the fence a short poll
-// window (`DS4_FREE_BATCH_SPIN_US` per buffer) before deferring the frees.
+// window (`WW_FREE_BATCH_SPIN_US` per buffer) before deferring the frees.
 fn dev_free_batch(device: c_int, ptrs: &[*mut c_void], wait: bool) {
     #[cfg(test)]
     if fake_cuda::on() {
@@ -353,7 +353,7 @@ fn dev_hc_side_drain(device: i32) {
 /// the meminfo anchors of `device` stale (the creation allocated cuBLAS's
 /// default workspace outside the tracked wrappers; a no-op at boot, where no
 /// anchor exists yet), install the engine-owned workspace when
-/// `DS4_CUBLAS_WORKSPACE_MIB` is set, and log the untracked bytes.
+/// `WW_CUBLAS_WORKSPACE_MIB` is set, and log the untracked bytes.
 /// docs/eager-side-contexts-2026-12-07.md.
 fn create_dense_context(
     device: i32,
@@ -667,12 +667,12 @@ fn clear_malloc_error(device: i32) {
     }
 }
 pub fn packed_dense() -> bool {
-    std::env::var_os("DS4_PACKED_DENSE").is_some_and(|v| v == "1")
+    crate::env::var_os("WW_PACKED_DENSE").is_some_and(|v| v == "1")
 }
 pub fn tp_dense() -> bool {
-    std::env::var_os("DS4_TP_DENSE").is_some_and(|v| v == "1")
+    crate::env::var_os("WW_TP_DENSE").is_some_and(|v| v == "1")
 }
-/// Opt-in host wall-clock split of each prompt chunk (`DS4_PREFILL_TIMING=1`).
+/// Opt-in host wall-clock split of each prompt chunk (`WW_PREFILL_TIMING=1`).
 pub(crate) mod phase {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::OnceLock;
@@ -764,7 +764,7 @@ pub(crate) mod phase {
     }
     pub(crate) fn start() -> Option<Instant> {
         static ON: OnceLock<bool> = OnceLock::new();
-        ON.get_or_init(|| std::env::var("DS4_PREFILL_TIMING").as_deref() == Ok("1"))
+        ON.get_or_init(|| crate::env::var("WW_PREFILL_TIMING").as_deref() == Ok("1"))
             .then(Instant::now)
     }
     pub(crate) fn add(id: usize, started: Option<Instant>) {
@@ -776,10 +776,10 @@ pub(crate) mod phase {
         fn ds_nvtx_push(name: *const std::ffi::c_char);
         fn ds_nvtx_pop();
     }
-    /// `DS4_NVTX=1`: emit NVTX ranges for the prompt phases (Nsight only).
+    /// `WW_NVTX=1`: emit NVTX ranges for the prompt phases (Nsight only).
     fn nvtx_on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var("DS4_NVTX").as_deref() == Ok("1"))
+        *ON.get_or_init(|| crate::env::var("WW_NVTX").as_deref() == Ok("1"))
     }
     pub(crate) struct Range(bool);
     pub(crate) fn range(name: &'static std::ffi::CStr) -> Range {
@@ -820,14 +820,14 @@ pub(crate) mod phase {
             }
         }
     }
-    /// `DS4_DECODE_PHASE_WINDOW=<steps>` (with `DS4_PREFILL_TIMING=1`):
+    /// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):
     /// print the accumulated phase split every `<steps>` decode steps, so
     /// decode-only waves report too (the split is otherwise flushed only by
     /// the next prompt chunk). Unset: off.
     pub(crate) fn decode_step_done() {
         static WINDOW: OnceLock<usize> = OnceLock::new();
         let window = *WINDOW.get_or_init(|| {
-            std::env::var("DS4_DECODE_PHASE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+            crate::env::var("WW_DECODE_PHASE_WINDOW").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
         });
         if window == 0 {
             return;
@@ -913,7 +913,7 @@ impl Drop for Allocation {
 fn release_cached(allocations: &mut Vec<Allocation>) {
     release_cached_mode(allocations, async_transients(), free_batch(), false)
 }
-// `batch` (`DS4_FREE_BATCH=1`): plain buffers retire behind one shared
+// `batch` (`WW_FREE_BATCH=1`): plain buffers retire behind one shared
 // all-stream fence instead of one `ds_free` (and one fence) each. The same
 // buffers are freed either way; only the fence count changes.
 fn release_cached_mode(allocations: &mut Vec<Allocation>, async_mode: bool, batch: bool, wait: bool) {
@@ -934,24 +934,24 @@ fn release_cached_mode(allocations: &mut Vec<Allocation>, async_mode: bool, batc
 #[derive(Default)]
 pub(crate) struct Pool {
     pub(crate) peer_index: Option<crate::attention::peer_index::Cache>,
-    /// `DS4_CP_INDEX=1`: the context-parallel index link of this owner GPU.
+    /// `WW_CP_INDEX=1`: the context-parallel index link of this owner GPU.
     pub(crate) cp_index: Option<crate::attention::cp_index::Link>,
     limit: usize,
     idle: Vec<Allocation>,
     epoch: scratch_epoch::Epoch<ScratchFence>,
     elements: usize,
-    /// `DS4_DECODE_ARENA=1`: decode buffers owned outside `idle`, so neither
+    /// `WW_DECODE_ARENA=1`: decode buffers owned outside `idle`, so neither
     /// `reclaim` nor `trim` (the expert cache's and the post-prompt release)
     /// can free them. Shares this pool's mutex and reader epoch.
     arena: decode_arena::DecodeArena,
-    /// `DS4_DECODE_ARENA=2`: the per-step bump arena (no reader fence).
+    /// `WW_DECODE_ARENA=2`: the per-step bump arena (no reader fence).
     arena2: decode_arena_v2::Arena,
 }
 fn transient_pool_limit(value: Result<String, std::env::VarError>) -> Result<usize> {
     let mib = match value {
         Ok(v) => v
             .parse::<usize>()
-            .context("invalid DS4_TRANSIENT_POOL_MIB")?,
+            .context("invalid WW_TRANSIENT_POOL_MIB")?,
         Err(std::env::VarError::NotPresent) => 256,
         Err(e) => return Err(e.into()),
     };
@@ -963,11 +963,11 @@ fn transient_pool_limit(value: Result<String, std::env::VarError>) -> Result<usi
 pub(crate) fn scratch_recovery_margin(value: Result<String, std::env::VarError>) -> Result<usize> {
     match value {
         Ok(raw) => raw.parse::<usize>()
-            .context("DS4_SCRATCH_RECOVERY_MARGIN_MIB must be a nonnegative integer")?
+            .context("WW_SCRATCH_RECOVERY_MARGIN_MIB must be a nonnegative integer")?
             .checked_mul(1 << 20)
-            .context("DS4_SCRATCH_RECOVERY_MARGIN_MIB overflows bytes"),
+            .context("WW_SCRATCH_RECOVERY_MARGIN_MIB overflows bytes"),
         Err(std::env::VarError::NotPresent) => Ok(TRANSIENT_MARGIN),
-        Err(e) => Err(e).context("invalid DS4_SCRATCH_RECOVERY_MARGIN_MIB"),
+        Err(e) => Err(e).context("invalid WW_SCRATCH_RECOVERY_MARGIN_MIB"),
     }
 }
 
@@ -978,7 +978,7 @@ fn needs_scratch_preflight(enabled: bool, bytes: usize, pooled: bool) -> bool {
 }
 
 fn scratch_recovery_target(bytes: usize, margin: usize) -> Result<usize> {
-    bytes.checked_add(margin).context("scratch size plus DS4_SCRATCH_RECOVERY_MARGIN_MIB overflows bytes")
+    bytes.checked_add(margin).context("scratch size plus WW_SCRATCH_RECOVERY_MARGIN_MIB overflows bytes")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1026,7 +1026,7 @@ impl Pool {
         freed
     }
     /// Free idle buffers until `bytes` are reclaimed. The caller measures free
-    /// memory next (`capacity()`, `reserve_storage`): with `DS4_FREE_BATCH=1`
+    /// memory next (`capacity()`, `reserve_storage`): with `WW_FREE_BATCH=1`
     /// the batch polls its fence briefly so those frees are visible.
     pub(crate) fn reclaim(&mut self, bytes: usize) -> usize {
         self.reclaim_mode(bytes, async_transients(), free_batch(), true)
@@ -1041,13 +1041,13 @@ impl Pool {
     /// behind one fence after the loop instead of one `ds_free` per pop.
     fn reclaim_mode(&mut self, bytes: usize, async_mode: bool, batch: bool, wait: bool) -> usize {
         let mut reclaimed = 0;
-        // `DS4_RECLAIM_LARGE_FIRST=1`: free the largest idle buffers first
+        // `WW_RECLAIM_LARGE_FIRST=1`: free the largest idle buffers first
         // (prompt leftovers). The small per-layer decode transients stay
         // pooled, so the next layer does not cudaMalloc them again.
         if reclaim_large_first() || reclaim_min_elements() > 0 {
             self.idle.sort_unstable_by_key(|a| a.capacity);
         }
-        // `DS4_RECLAIM_MIN_MIB=n`: idle buffers below n MiB (the per-layer
+        // `WW_RECLAIM_MIN_MIB=n`: idle buffers below n MiB (the per-layer
         // decode transients) are never reclaimed; once the prompt leftovers
         // are gone the expert cache evicts its own slots instead of freeing
         // buffers the next layer re-allocates.
@@ -1204,7 +1204,7 @@ impl Pool {
                 || ((pool_classes() || pool_classes_decode()) && allocation == class_capacity(requested)))
     }
 }
-/// `DS4_POOL_CLASSES` (default 1): transient buffers are allocated with a
+/// `WW_POOL_CLASSES` (default 1): transient buffers are allocated with a
 /// size-class capacity (geometric steps of 2^(1/4), ≤ 19 % slack above 16k
 /// elements) so decode steps with varying row counts reuse idle buffers
 /// instead of pairing a cudaMalloc with a device-synchronising cudaFree per
@@ -1214,28 +1214,28 @@ impl Pool {
 /// keep the cache from reclaiming the pool slack.
 pub(crate) fn pool_classes() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_POOL_CLASSES").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_POOL_CLASSES").as_deref() == Ok("1"))
 }
 pub(crate) static FULL_DENSE_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub(crate) fn decode_full_dense() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_FULL_DENSE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_FULL_DENSE").as_deref() == Ok("1"))
 }
 pub(crate) fn decode_peer_move() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_PEER_MOVE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_PEER_MOVE").as_deref() == Ok("1"))
 }
-/// `DS4_FREE_BATCH=1`: the idle-pool reclaim and trim retire their plain
+/// `WW_FREE_BATCH=1`: the idle-pool reclaim and trim retire their plain
 /// buffers behind one all-stream fence per batch (`ds_free_batch`) instead of
 /// one per buffer. Same buffers, same cudaFree count; ~15 fewer CUDA API
 /// calls (event records/waits, event create/destroy) per freed buffer.
 pub(crate) fn free_batch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_FREE_BATCH").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_FREE_BATCH").as_deref() == Ok("1"))
 }
 pub(crate) fn async_transients() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_ASYNC_TRANSIENTS").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_ASYNC_TRANSIENTS").as_deref() == Ok("1"))
 }
 fn scratch_lifetime_fencing_enabled(async_alloc: bool, free_all_devices: bool) -> bool {
     async_alloc || free_all_devices
@@ -1248,47 +1248,47 @@ fn scratch_lifetime_fencing() -> bool {
     *ON.get_or_init(|| {
         scratch_lifetime_fencing_enabled(
             async_transients(),
-            std::env::var_os("DS4_FREE_ALL_DEVICES")
+            crate::env::var_os("WW_FREE_ALL_DEVICES")
                 .is_some_and(|value| free_all_devices_tracking(&value.to_string_lossy())),
         )
     })
 }
 pub(crate) fn reserve_on_fail() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RESERVE_ON_FAIL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RESERVE_ON_FAIL").as_deref() == Ok("1"))
 }
-/// `DS4_POOL_CLASSES=2`: size classes for decode allocations only (prompt
+/// `WW_POOL_CLASSES=2`: size classes for decode allocations only (prompt
 /// buffers keep exact sizes; classes everywhere cost fresh 196k prompts 6 %).
 pub(crate) fn pool_classes_decode() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_POOL_CLASSES").as_deref() == Ok("2"))
+    *ON.get_or_init(|| crate::env::var("WW_POOL_CLASSES").as_deref() == Ok("2"))
 }
 pub(crate) fn reclaim_min_elements() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_RECLAIM_MIN_MIB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) << 18
+        crate::env::var("WW_RECLAIM_MIN_MIB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) << 18
     })
 }
 pub(crate) fn reclaim_large_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_RECLAIM_LARGE_FIRST").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_RECLAIM_LARGE_FIRST").as_deref() == Ok("1"))
 }
-/// `DS4_POOL_EVICT=1`: a full pool evicts its largest idle allocations that are
+/// `WW_POOL_EVICT=1`: a full pool evicts its largest idle allocations that are
 /// bigger than the one being released, so the released one is kept. Without it,
 /// a pool filled by prompt-sized leftovers (any fresh multi-chunk prompt) freed
 /// and re-allocated every decode transient: varied decode C4 ~10 % slower after
 /// one fresh 24k prompt (2026-11-30).
 pub(crate) fn pool_evict() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_POOL_EVICT").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_POOL_EVICT").as_deref() == Ok("1"))
 }
-/// `DS4_ALLOC_TRACE=1` (diagnostic, slow): histogram of the call sites that
+/// `WW_ALLOC_TRACE=1` (diagnostic, slow): histogram of the call sites that
 /// miss the transient pool and allocate, logged every 20 s.
 fn alloc_trace(elements: usize, tag: &str) {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("DS4_ALLOC_TRACE").as_deref() == Ok("1")) {
+    if !*ON.get_or_init(|| crate::env::var("WW_ALLOC_TRACE").as_deref() == Ok("1")) {
         return;
     }
     static SITES: Mutex<Option<(std::time::Instant, HashMap<String, (usize, usize)>)>> = Mutex::new(None);
@@ -1345,7 +1345,7 @@ pub(crate) fn class_capacity(len: usize) -> usize {
 }
 fn buffer_fill() -> Option<c_int> {
     static FILL: std::sync::OnceLock<Option<c_int>> = std::sync::OnceLock::new();
-    *FILL.get_or_init(|| match std::env::var("DS4_BUFFER_FILL").as_deref() {
+    *FILL.get_or_init(|| match crate::env::var("WW_BUFFER_FILL").as_deref() {
         Ok("zero") => Some(0),
         Ok("nan") => Some(0xff),
         _ => None,
@@ -1368,7 +1368,7 @@ pub struct Dev {
     len: usize,
     /// Owned by the pool's decode arena: returns there when dropped.
     arena: bool,
-    /// A slice of the pool's v2 arena (`DS4_DECODE_ARENA=2`): the allocation
+    /// A slice of the pool's v2 arena (`WW_DECODE_ARENA=2`): the allocation
     /// points into an arena chunk and is never freed on its own.
     slice: Option<decode_arena_v2::Slice>,
     /// A view into storage owned elsewhere (a decode-graph arena or fixed
@@ -1463,7 +1463,7 @@ impl Drop for Dev {
         }
         if self.arena {
             // Always quarantined behind the reader epoch, whatever
-            // `DS4_FREE_ALL_DEVICES` says (see `decode_arena`).
+            // `WW_FREE_ALL_DEVICES` says (see `decode_arena`).
             let generation = pool.epoch.retire();
             pool.arena.give_back(a, generation);
             return;
@@ -1500,7 +1500,7 @@ impl Drop for Dev {
         }
     }
 }
-/// `DS4_DECODE_ARENA_POISON=1` at a slice's return: copy its tail (canary
+/// `WW_DECODE_ARENA_POISON=1` at a slice's return: copy its tail (canary
 /// bytes) to the pinned check slot, then NaN-fill the request bytes, both on
 /// the owner's legacy stream, so a late reader of the old contents sees NaN
 /// and an overrun shows at the next step start. Restores the current device.
@@ -1546,7 +1546,7 @@ fn scratch_pools(
 }
 struct Matrix {
     peer: Option<parallel_dense::PeerWeight>,
-    /// `DS4_DECODE_FULL_DENSE=1`: an owner-side copy of all rows of a
+    /// `WW_DECODE_FULL_DENSE=1`: an owner-side copy of all rows of a
     /// tensor-parallel weight, used by decode so a projection needs no
     /// cross-GPU handoff.
     full: *mut c_void,
@@ -1570,17 +1570,17 @@ pub struct Runtime {
     pub device: i32,
     pub moe_cache: MoeCache,
     pub(crate) attention_scratch: crate::attention::Workspace,
-    /// `DS4_PREFILL_COPY_HIDE=1`: the peer's persistent copy of the owner's
+    /// `WW_PREFILL_COPY_HIDE=1`: the peer's persistent copy of the owner's
     /// index picks (head-parallel prompt attention, `crate::copy_hide`).
     pub(crate) peer_picks: crate::copy_hide::PeerPicks,
     pub verification: bool,
     pub(crate) target_prefill: bool,
-    /// One-shot (`DS4_Y_BF16`): the next MoE forward returns its output as
+    /// One-shot (`WW_Y_BF16`): the next MoE forward returns its output as
     /// BF16 (half-length `Dev`) for the fused residual expand that consumes it.
     pub(crate) moe_y_b16: bool,
     pub(crate) tp_index: bool,
     peer_prefill_boundary: bool,
-    /// `DS4_HOME=<0|1>`: every layer runs on this device (the session home);
+    /// `WW_HOME=<0|1>`: every layer runs on this device (the session home);
     /// unset = the layer-staged policy (layers 0–19 on the first device,
     /// 20–39 on the second).
     home: Option<i32>,
@@ -1593,15 +1593,15 @@ pub struct Runtime {
     pub(crate) decode_tp_active: bool,
     prefill_tiles: i32,
     verification_tiles: i32,
-    /// `DS4_VERIFY_MX_TILES_UPTO`: verification projections of at most this
+    /// `WW_VERIFY_MX_TILES_UPTO`: verification projections of at most this
     /// many rows use one token tile per block (0 = off). See
     /// [`verification_mx_tiles`].
     verification_single_upto: usize,
     head_row_tiles: bool,
-    /// `DS4_HEAD_TOKEN_TILES` (unset: today's head tiling). See
+    /// `WW_HEAD_TOKEN_TILES` (unset: today's head tiling). See
     /// [`head_token_tiles`].
     head_token_tiles: Option<i32>,
-    /// `DS4_DENSE_GROUPED=1`: see [`Runtime::linear_dev_grouped`].
+    /// `WW_DENSE_GROUPED=1`: see [`Runtime::linear_dev_grouped`].
     dense_grouped: bool,
     packed: bool,
     parallel: Option<parallel_dense::ParallelDense>,
@@ -1610,14 +1610,14 @@ pub struct Runtime {
     scratch_margin: usize,
     scratch_trace: bool,
     scratch_preflight: bool,
-    /// `DS4_DECODE_ARENA=1` (and not disabled by async transients).
+    /// `WW_DECODE_ARENA=1` (and not disabled by async transients).
     arena_enabled: bool,
     /// Set by the model while the decode part of a scheduler step runs.
     arena_scope: bool,
     /// Set around allocations that must stay pooled (peer-written
     /// destinations, other-device buffers, cached vectors).
     arena_bypass: bool,
-    /// `DS4_DECODE_ARENA=2` (not refused at open).
+    /// `WW_DECODE_ARENA=2` (not refused at open).
     arena2_enabled: bool,
     /// v2 serves this decode step (in scope, one home).
     arena2_step: bool,
@@ -1628,7 +1628,7 @@ pub struct Runtime {
     arena2_bypass: bool,
     /// Site class of the allocations being issued (v2 sizing counters).
     arena2_class: decode_arena_v2::Class,
-    /// `DS4_DECODE_ARENA_POISON=1`: canary-fill slice tails at hand-out.
+    /// `WW_DECODE_ARENA_POISON=1`: canary-fill slice tails at hand-out.
     arena2_poison: bool,
     vectors: HashMap<String, Dev>,
     matrices: HashMap<String, Matrix>,
@@ -1638,18 +1638,18 @@ pub struct Runtime {
     /// a standalone matrix on the owner (pointer kept for the process).
     lower_rows: HashMap<String, usize>,
     contexts: HashMap<i32, *mut c_void>,
-    /// `DS4_HC_SIDE_STREAM=1`: a second dense context per device for the
+    /// `WW_HC_SIDE_STREAM=1`: a second dense context per device for the
     /// hyper-connection projection on the side stream (its split-sum scratch
     /// must not be shared with legacy-stream projections running meanwhile).
     hc_contexts: HashMap<i32, *mut c_void>,
-    /// `DS4_DECODE_GRAPH=1`: arena cursor of the segment being recorded or
+    /// `WW_DECODE_GRAPH=1`: arena cursor of the segment being recorded or
     /// warmed (see `decode_graph`).
     pub(crate) graph_cursor: Option<crate::decode_graph::Cursor>,
     pub(crate) decode_graphs: crate::decode_graph::DecodeGraphs,
-    /// `DS4_SPLIT_ARGMAX`: persistent candidate buffers and events per owner
+    /// `WW_SPLIT_ARGMAX`: persistent candidate buffers and events per owner
     /// device (created at the first split selection on that owner).
     split_select: HashMap<i32, SplitSelect>,
-    /// `DS4_PROMPT_LANES=2`: the second prompt lane's resources (`lanes`).
+    /// `WW_PROMPT_LANES=2`: the second prompt lane's resources (`lanes`).
     lanes: Option<Box<lanes::Lanes>>,
 }
 // All CUDA handles and mutable caches belong to the single locked inference worker.
@@ -1661,69 +1661,69 @@ impl Runtime {
             devices[0] != devices[1],
             "two distinct CUDA devices required"
         );
-        // `DS4_MEMINFO_CACHE`: decide (and arm the native allocation count)
+        // `WW_MEMINFO_CACHE`: decide (and arm the native allocation count)
         // before the first device allocation.
         crate::moe::init_meminfo();
         ensure!(
             !crate::attention::flash_prefill() || cfg!(feature = "flashinfer-prefill"),
-            "DS4_FLASHINFER_PREFILL requires the flashinfer-prefill build feature"
+            "WW_FLASHINFER_PREFILL requires the flashinfer-prefill build feature"
         );
         crate::moe::recipe_prefill_enabled()?;
         crate::moe::tp2_prefill_enabled()?;
         if let Some(line) = split_argmax::configured()? {
             eprintln!("{line}");
         }
-        let scratch_margin = scratch_recovery_margin(std::env::var("DS4_SCRATCH_RECOVERY_MARGIN_MIB"))?;
-        let scratch_trace = crate::moe::switch("DS4_SCRATCH_RECOVERY_TRACE", false)?;
-        let scratch_preflight = crate::moe::switch("DS4_SCRATCH_PREFLIGHT", false)?;
+        let scratch_margin = scratch_recovery_margin(crate::env::var("WW_SCRATCH_RECOVERY_MARGIN_MIB"))?;
+        let scratch_trace = crate::moe::switch("WW_SCRATCH_RECOVERY_TRACE", false)?;
+        let scratch_preflight = crate::moe::switch("WW_SCRATCH_PREFLIGHT", false)?;
         let mut weights = Weights::open(path)?;
-        match std::env::var("DS4_DRAFTER").as_deref() {
+        match crate::env::var("WW_DRAFTER").as_deref() {
             Ok("code") => weights.overlay_mtp(&path.join("drafter-code-k7"))?,
             Ok("released" | "none") | Err(_) => (),
-            Ok(name) => anyhow::bail!("unknown DS4_DRAFTER {name}"),
+            Ok(name) => anyhow::bail!("unknown WW_DRAFTER {name}"),
         }
         weights.lock_engram()?;
-        // `DS4_STABLE_DOT_WS_R` / `_TB`: process-wide weight-stationary tile
+        // `WW_STABLE_DOT_WS_R` / `_TB`: process-wide weight-stationary tile
         // sizes (native/dense.cu reads them at every launch).
         let (ws_r, ws_tb) =
-            stable_dot_ws_tiles(std::env::var("DS4_STABLE_DOT_WS_R"), std::env::var("DS4_STABLE_DOT_WS_TB"))?;
+            stable_dot_ws_tiles(crate::env::var("WW_STABLE_DOT_WS_R"), crate::env::var("WW_STABLE_DOT_WS_TB"))?;
         checked(unsafe { ds_stable_dot_ws_set_tiles(ws_r, ws_tb) })?;
         let _ = BOOT_WS_TILES.set((ws_r, ws_tb));
         let configured_tiles = |name: &str| -> Result<i32> {
-            let parsed = match std::env::var(name) {
+            let parsed = match crate::env::var(name) {
                 Ok(v) => configured_tiles_value(Some(&v)).ok(),
                 Err(std::env::VarError::NotPresent) => configured_tiles_value(None).ok(),
                 Err(_) => None,
             };
             parsed.ok_or_else(|| anyhow::anyhow!("{name} must be 1, 2 or 4"))
         };
-        let tp_index = match std::env::var("DS4_TP2_INDEX").as_deref() {
+        let tp_index = match crate::env::var("WW_TP2_INDEX").as_deref() {
             Ok("1") => true,
             Ok("0") | Err(std::env::VarError::NotPresent) => false,
-            _ => anyhow::bail!("DS4_TP2_INDEX must be 0 or 1"),
+            _ => anyhow::bail!("WW_TP2_INDEX must be 0 or 1"),
         };
-        let limit = transient_pool_limit(std::env::var("DS4_TRANSIENT_POOL_MIB"))?;
+        let limit = transient_pool_limit(crate::env::var("WW_TRANSIENT_POOL_MIB"))?;
         let requested = decode_arena::config(
-            std::env::var("DS4_DECODE_ARENA"),
-            std::env::var("DS4_DECODE_ARENA_MIB"),
-            std::env::var("DS4_DECODE_ARENA_IDLE_STEPS"),
+            crate::env::var("WW_DECODE_ARENA"),
+            crate::env::var("WW_DECODE_ARENA_MIB"),
+            crate::env::var("WW_DECODE_ARENA_IDLE_STEPS"),
         )?;
         let (arena, refused) = decode_arena::effective(requested, async_transients(), scratch_lifetime_fencing());
         if let Some(reason) = refused {
-            eprintln!("decode arena: DS4_DECODE_ARENA=1 refused, running without the arena: {reason}");
+            eprintln!("decode arena: WW_DECODE_ARENA=1 refused, running without the arena: {reason}");
         }
         if let Some(c) = arena {
             eprintln!("decode arena: on, limit_bytes={} per device, idle_steps={}", c.limit * size_of::<f32>(), c.idle_steps);
         }
         decode_arena::publish_enabled(arena.is_some());
         let requested2 = decode_arena_v2::config(
-            std::env::var("DS4_DECODE_ARENA"),
-            std::env::var("DS4_DECODE_ARENA_MIB"),
-            std::env::var("DS4_DECODE_ARENA_MAX_SLICE_MIB"),
+            crate::env::var("WW_DECODE_ARENA"),
+            crate::env::var("WW_DECODE_ARENA_MIB"),
+            crate::env::var("WW_DECODE_ARENA_MAX_SLICE_MIB"),
         )?;
-        let (arena2, refused2) = decode_arena_v2::effective(requested2, |flag| std::env::var(flag).ok());
+        let (arena2, refused2) = decode_arena_v2::effective(requested2, |flag| crate::env::var(flag).ok());
         if let Some(reason) = refused2 {
-            eprintln!("decode arena v2: DS4_DECODE_ARENA=2 refused, running without the arena: {reason}");
+            eprintln!("decode arena v2: WW_DECODE_ARENA=2 refused, running without the arena: {reason}");
         }
         if let Some(c) = arena2 {
             eprintln!("decode arena v2: on, limit_bytes={} per device, max_slice_bytes={}", c.limit, c.max_slice);
@@ -1732,7 +1732,7 @@ impl Runtime {
         crate::moe::log_decode_moe_path();
         let pools = scratch_pools(devices, limit, arena, arena2);
         let arena2_poison =
-            arena2.is_some() && decode_arena_v2::poison_requested(std::env::var("DS4_DECODE_ARENA_POISON"))?;
+            arena2.is_some() && decode_arena_v2::poison_requested(crate::env::var("WW_DECODE_ARENA_POISON"))?;
         if arena2_poison {
             for (&device, pool) in &pools {
                 let mut host = ptr::null_mut();
@@ -1760,36 +1760,36 @@ impl Runtime {
             verification: false,
             target_prefill: false,
             moe_y_b16: false,
-            home: match std::env::var("DS4_HOME").as_deref() {
+            home: match crate::env::var("WW_HOME").as_deref() {
                 Ok("0") => Some(devices[0]),
                 Ok("1") => Some(devices[1]),
                 Ok("") | Err(std::env::VarError::NotPresent) => None,
-                _ => anyhow::bail!("DS4_HOME must be 0 or 1"),
+                _ => anyhow::bail!("WW_HOME must be 0 or 1"),
             },
             session_home: None,
-            peer_prefill_boundary: match std::env::var("DS4_TP2_PEER_BOUNDARY").as_deref() {
+            peer_prefill_boundary: match crate::env::var("WW_TP2_PEER_BOUNDARY").as_deref() {
                 Ok("1") => true,
                 Ok("0") | Err(std::env::VarError::NotPresent) => false,
-                _ => anyhow::bail!("DS4_TP2_PEER_BOUNDARY must be 0 or 1"),
+                _ => anyhow::bail!("WW_TP2_PEER_BOUNDARY must be 0 or 1"),
             },
             gpu_pair_pool: crate::attention::prefill_gpu_pool_pairs(),
             decode_tp_active: false,
-            prefill_tiles: configured_tiles("DS4_PREFILL_MX_TILES")?,
-            verification_tiles: configured_tiles("DS4_VERIFY_MX_TILES")?,
+            prefill_tiles: configured_tiles("WW_PREFILL_MX_TILES")?,
+            verification_tiles: configured_tiles("WW_VERIFY_MX_TILES")?,
             verification_single_upto: {
-                let upto = verification_single_upto(std::env::var("DS4_VERIFY_MX_TILES_UPTO"))?;
+                let upto = verification_single_upto(crate::env::var("WW_VERIFY_MX_TILES_UPTO"))?;
                 if let Some(w) = verification_single_upto_warning(upto) {
                     eprintln!("{w}");
                 }
                 upto
             },
-            head_row_tiles: match std::env::var("DS4_HEAD_ROW_TILES").as_deref() {
+            head_row_tiles: match crate::env::var("WW_HEAD_ROW_TILES").as_deref() {
                 Ok("1") => true,
                 Ok("0") | Err(std::env::VarError::NotPresent) => false,
-                _ => anyhow::bail!("DS4_HEAD_ROW_TILES must be 0 or 1"),
+                _ => anyhow::bail!("WW_HEAD_ROW_TILES must be 0 or 1"),
             },
-            head_token_tiles: head_token_tiles(std::env::var("DS4_HEAD_TOKEN_TILES"))?,
-            dense_grouped: dense_grouped(std::env::var("DS4_DENSE_GROUPED"))?,
+            head_token_tiles: head_token_tiles(crate::env::var("WW_HEAD_TOKEN_TILES"))?,
+            dense_grouped: dense_grouped(crate::env::var("WW_DENSE_GROUPED"))?,
             packed: packed_dense(),
             parallel: None,
             pools,
@@ -1816,21 +1816,21 @@ impl Runtime {
             split_select: HashMap::new(),
             lanes: None,
         };
-        if let Ok(path) = std::env::var("DS4_COLD_PLAN") {
+        if let Ok(path) = crate::env::var("WW_COLD_PLAN") {
             if !path.is_empty() {
                 crate::moe::load_cold_plan(&rt.weights, &path)?;
                 crate::moe::load_hot_set(&mut rt)?;
                 crate::moe::init_cpu_experts()?;
             }
         }
-        // `DS4_CUBLAS_WORKSPACE_MIB`: before the first cublasCreate.
+        // `WW_CUBLAS_WORKSPACE_MIB`: before the first cublasCreate.
         dense_contexts::configure_cublas_pool()?;
         let workspace = dense_contexts::workspace()?;
         for dev in devices {
             let ctx = create_dense_context(dev, dense_contexts::Role::Legacy, workspace)?;
             rt.contexts.insert(dev, ctx);
         }
-        // `DS4_HC_SIDE_STREAM=1`: the side contexts now, before the warm-up
+        // `WW_HC_SIDE_STREAM=1`: the side contexts now, before the warm-up
         // and before any meminfo anchor (docs/eager-side-contexts-2026-12-07.md).
         rt.create_hc_contexts(
             crate::model::residual::hc_side_stream()?,
@@ -1841,10 +1841,10 @@ impl Runtime {
         if tp_dense() {
             rt.parallel = Some(parallel_dense::ParallelDense::new(devices)?);
         }
-        // `DS4_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
+        // `WW_HOP_FUSION` (R4-9): landings, flags and the boot canary, once,
         // before any decode (warm-up included). Off: nothing happens.
         crate::hop::init(devices, rt.parallel.is_some())?;
-        // `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the copy
+        // `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md): the copy
         // stream and the per-device upload ring, once. Off: nothing happens.
         crate::upload_stream::init(devices)?;
         Ok(rt)
@@ -1852,7 +1852,7 @@ impl Runtime {
     pub(crate) fn index_pool(&self, device: i32) -> Arc<Mutex<Pool>> {
         self.pools[&device].clone()
     }
-    /// `DS4_DEBUG_SYNC=1`: synchronize both inference GPUs and report the
+    /// `WW_DEBUG_SYNC=1`: synchronize both inference GPUs and report the
     /// first asynchronous fault against `stage`. Diagnostic only; very slow.
     /// Unconditional variant of `debug_sync` for targeted diagnostics.
     pub(crate) fn debug_sync_force(&self, stage: &str) -> Result<()> {
@@ -1873,10 +1873,10 @@ impl Runtime {
         Ok(())
     }
 
-    /// `DS4_ACT_TRACE=1` (diagnostic): print a checksum of a device tensor.
+    /// `WW_ACT_TRACE=1` (diagnostic): print a checksum of a device tensor.
     pub(crate) fn trace_act(&self, label: &str, t: &Dev) -> Result<()> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var("DS4_ACT_TRACE").as_deref() == Ok("1")) {
+        if !*ON.get_or_init(|| crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1")) {
             return Ok(());
         }
         let host = self.to_host(t)?;
@@ -1895,7 +1895,7 @@ impl Runtime {
 
     pub(crate) fn debug_sync(&self, stage: &str) -> Result<()> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var("DS4_DEBUG_SYNC").as_deref() == Ok("1")) {
+        if !*ON.get_or_init(|| crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1")) {
             return Ok(());
         }
         unsafe extern "C" {
@@ -1921,7 +1921,7 @@ impl Runtime {
     fn mkey(&self, name: &str) -> String {
         format!("{name}@{}", self.device)
     }
-    /// `DS4_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): the peer's TP-input
+    /// `WW_HOP_FUSION_TP_INPUT=direct` (R4-9 §10.13): the peer's TP-input
     /// landing when the next `linear_dev(name, x, batch, 1)` on this device
     /// takes the fused TP path: the weight is uploaded, tensor-parallel, not
     /// served from a full decode copy, in the fused shape class, and the row
@@ -1974,17 +1974,17 @@ impl Runtime {
             unsafe { ds_set_device(device) };
         }
     }
-    /// `DS4_HOME_TRACE=1`: log home bindings and window placements (diagnostic).
+    /// `WW_HOME_TRACE=1`: log home bindings and window placements (diagnostic).
     pub(crate) fn home_trace() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("DS4_HOME_TRACE").as_deref() == Ok("1"))
+        *ON.get_or_init(|| crate::env::var("WW_HOME_TRACE").as_deref() == Ok("1"))
     }
-    /// `DS4_HOMES=2`: sessions alternate between the two GPUs as their home
+    /// `WW_HOMES=2`: sessions alternate between the two GPUs as their home
     /// (attention state and owner-only work for all 40 layers); 1 = the
     /// layer-staged policy for everyone.
     pub(crate) fn homes() -> usize {
         static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        *N.get_or_init(|| match std::env::var("DS4_HOMES").as_deref() {
+        *N.get_or_init(|| match crate::env::var("WW_HOMES").as_deref() {
             Ok("2") => 2,
             _ => 1,
         })
@@ -2005,7 +2005,7 @@ impl Runtime {
     pub(crate) fn swapped_roles(&self, layer: usize) -> bool {
         self.device != self.stage_owner(layer)
     }
-    /// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the grow-only buffers a
+    /// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the grow-only buffers a
     /// prompt sized (see `prompt_release`) that hold more than `floor` bytes.
     /// Call only between scheduler steps with no prompt chunk in flight: no
     /// open MoE peer link, no TP projection and no prompt group is enqueued by
@@ -2021,7 +2021,7 @@ impl Runtime {
         for device in devices {
             released.dense += unsafe { ds_dense_release_prompt(self.contexts[&device], floor) };
         }
-        // `DS4_PREFILL_COPY_HIDE`: no prompt chunk is in flight here.
+        // `WW_PREFILL_COPY_HIDE`: no prompt chunk is in flight here.
         self.peer_picks.release();
         let moe = self.moe_cache.release_prompt_buffers(floor);
         checked(unsafe { ds_set_device(self.device) })?;
@@ -2030,12 +2030,12 @@ impl Runtime {
         released.kernel_scratch = moe.kernel_scratch;
         released.cold_scratch = moe.cold_scratch;
         released.peer_link = moe.peer_link;
-        // `DS4_PROMPT_LANES=2`: the second lane's buffers of the same classes
+        // `WW_PROMPT_LANES=2`: the second lane's buffers of the same classes
         // (no-op without lanes).
         released.lane_b = self.release_lane_b(floor)?;
         Ok(released)
     }
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: issue the deferred plain frees whose
     /// all-stream fences have completed (non-blocking) on every device.
     /// `true` once no deferred free is left on any device.
     pub(crate) fn collect_released_frees(&self) -> bool {
@@ -2122,7 +2122,7 @@ impl Runtime {
     }
 
     /// Enter or leave the decode part of a scheduler step (drafting and the
-    /// target verification pass). With `DS4_DECODE_ARENA=1` the transients
+    /// target verification pass). With `WW_DECODE_ARENA=1` the transients
     /// allocated meanwhile come from the device's decode arena.
     pub(crate) fn set_decode_arena_scope(&mut self, on: bool) {
         if self.arena2_enabled {
@@ -2133,7 +2133,7 @@ impl Runtime {
         decode_arena::set_scope(on);
         if self.arena_scope {
             // One step on the arena clock; buffers idle past
-            // `DS4_DECODE_ARENA_IDLE_STEPS` are freed (fenced `ds_free`).
+            // `WW_DECODE_ARENA_IDLE_STEPS` are freed (fenced `ds_free`).
             for (&device, pool) in &self.pools {
                 let aged = pool.lock().unwrap_or_else(|e| e.into_inner()).arena.tick();
                 if !aged.is_empty() {
@@ -2152,7 +2152,7 @@ impl Runtime {
         self.arena2_two_homes = two_homes;
     }
 
-    /// `DS4_DECODE_ARENA=2` step boundary. Entering the scope is the reset
+    /// `WW_DECODE_ARENA=2` step boundary. Entering the scope is the reset
     /// point: the calling thread becomes the owner of every device's arena for
     /// the step and chunks without live slices go back to empty. No fence is
     /// needed: every slice returned so far had all its uses enqueued on its
@@ -2201,7 +2201,7 @@ impl Runtime {
 
     /// A transient that outlives the decode step that allocated it (drafter
     /// state, pending compressor rows, captured features): with
-    /// `DS4_DECODE_ARENA=2` it takes the pooled path. v1 and the default path
+    /// `WW_DECODE_ARENA=2` it takes the pooled path. v1 and the default path
     /// treat it as `buffer`.
     pub(crate) fn step_outliving_buffer(&mut self, len: usize) -> Result<Dev> {
         let saved = std::mem::replace(&mut self.arena2_bypass, true);
@@ -2304,7 +2304,7 @@ impl Runtime {
     }
 
     // Allocate a new plain scratch buffer of `capacity` elements: reserve first
-    // unless `DS4_RESERVE_ON_FAIL` tries the allocation first, with the large
+    // unless `WW_RESERVE_ON_FAIL` tries the allocation first, with the large
     // scratch preflight and OOM recovery of `new_plain_scratch`.
     fn buffer_new_plain(&mut self, len: usize, capacity: usize) -> Result<*mut f32> {
         let mut raw = ptr::null_mut();
@@ -2319,7 +2319,7 @@ impl Runtime {
     }
 
     fn buffer_hand_out(&self, allocation: Allocation, len: usize, pool: Arc<Mutex<Pool>>, arena: bool) -> Result<Dev> {
-        // `DS4_BUFFER_FILL=zero|nan` (diagnostic): overwrite every handed-out
+        // `WW_BUFFER_FILL=zero|nan` (diagnostic): overwrite every handed-out
         // transient so results cannot depend on stale pool contents.
         if let Some(value) = buffer_fill() {
             let filled = checked(unsafe {
@@ -2490,12 +2490,12 @@ impl Runtime {
         Ok(out)
     }
     /// `move_activation` for BF16-exact data (the residual streams): crosses
-    /// the link as BF16 (`DS4_MOVE_BF16=1`), otherwise the plain move.
+    /// the link as BF16 (`WW_MOVE_BF16=1`), otherwise the plain move.
     pub(crate) fn move_activation_bf16(&mut self, input: Dev) -> Result<Dev> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let on = *ON.get_or_init(|| std::env::var("DS4_MOVE_BF16").as_deref() == Ok("1"));
-        // BF16-stored streams (`DS4_H_BF16`) are already half size: plain move.
-        let rows_bf16 = std::env::var("DS4_H_BF16").as_deref() == Ok("1") && self.target_prefill;
+        let on = *ON.get_or_init(|| crate::env::var("WW_MOVE_BF16").as_deref() == Ok("1"));
+        // BF16-stored streams (`WW_H_BF16`) are already half size: plain move.
+        let rows_bf16 = crate::env::var("WW_H_BF16").as_deref() == Ok("1") && self.target_prefill;
         if !(on && self.target_prefill && self.peer_prefill_boundary)
             || input.device() == self.device
             || rows_bf16
@@ -2526,7 +2526,7 @@ impl Runtime {
         }
         if self.target_prefill && self.peer_prefill_boundary {
             let mut out = self.buffer(input.len())?;
-            // `DS4_PREFILL_COPY_HIDE=1`: stream-ordered on the destination's
+            // `WW_PREFILL_COPY_HIDE=1`: stream-ordered on the destination's
             // copy stream, no host wait (1 = declined: no stream tracking, so
             // the source's reuse would not be fenced; take the sync copy).
             if crate::copy_hide::enabled() {
@@ -2560,7 +2560,7 @@ impl Runtime {
             })?;
             Ok(out)
         } else if decode_peer_move() && !self.target_prefill {
-            // `DS4_DECODE_PEER_MOVE=1`: the decode handoff was a synchronous
+            // `WW_DECODE_PEER_MOVE=1`: the decode handoff was a synchronous
             // D2H + H2D round trip through the host.
             let mut out = self.buffer(input.len())?;
             checked(unsafe {
@@ -2731,7 +2731,7 @@ impl Runtime {
         self.token_ids(&ids)
     }
     /// The target's vocabulary head over `batch` rows of `x`: today's
-    /// gathered logits, or with `DS4_SPLIT_ARGMAX` (resident decode on the
+    /// gathered logits, or with `WW_SPLIT_ARGMAX` (resident decode on the
     /// tensor-parallel head) the two halves left on the GPUs that computed
     /// them. The halves come from `ds_tp_project_split`, which runs the same
     /// input copy and the same `ds_project` calls (rows, tiles, prompt flag)
@@ -2814,7 +2814,7 @@ impl Runtime {
 
     /// `sample` over either form of logits. Split logits select from
     /// per-half candidates (`ds4_split_select`), except sampled rows under
-    /// `DS4_SPLIT_ARGMAX=greedy`, which gather the full rows first
+    /// `WW_SPLIT_ARGMAX=greedy`, which gather the full rows first
     /// (`ds4_split_gather`, the bytes `ds_tp_project` returns) and then run
     /// `sample` unchanged.
     pub(crate) fn sample_logits(
@@ -3042,7 +3042,7 @@ impl Runtime {
         ensure!(e == 0, "CUDA Markov selection failed ({e})");
         Ok(())
     }
-    /// `markov` plus the runner-up token at the first step (`DS4_TREE_PROBE`);
+    /// `markov` plus the runner-up token at the first step (`WW_TREE_PROBE`);
     /// the chain is identical to `markov`'s.
     pub(crate) fn markov_probe(&mut self, logits: &Dev, seed: u32, rows: usize) -> Result<(Dev, u32)> {
         const VOCAB: usize = 129280;
@@ -3090,7 +3090,7 @@ impl Runtime {
             self.arena_bypass = bypass;
             let data = data?;
             self.vectors.insert(key.clone(), data);
-            // `DS4_PROMPT_LANES=2`: the other lane may read it next.
+            // `WW_PROMPT_LANES=2`: the other lane may read it next.
             lanes::publish(self.device)?;
         }
         let v = &self.vectors[&key];
@@ -3115,11 +3115,11 @@ impl Runtime {
         self.to_host(&output)
     }
     /// `linear_dev` whose input is the unchanged input of the previous dense
-    /// projection on this device (`DS4_REUSE_QUANT=1`): the prefill MXFP8
+    /// projection on this device (`WW_REUSE_QUANT=1`): the prefill MXFP8
     /// path reuses that call's quantized copy instead of quantizing again.
     pub(crate) fn linear_dev_reuse(&mut self, name: &str, x: &Dev, batch: usize, groups: usize) -> Result<Dev> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var("DS4_REUSE_QUANT").as_deref() == Ok("1")) {
+        if !*ON.get_or_init(|| crate::env::var("WW_REUSE_QUANT").as_deref() == Ok("1")) {
             return self.linear_dev(name, x, batch, groups);
         }
         let ctx = self.contexts[&self.device];
@@ -3130,7 +3130,7 @@ impl Runtime {
     }
     pub(crate) fn reuse_quant() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("DS4_REUSE_QUANT").as_deref() == Ok("1"))
+        *ON.get_or_init(|| crate::env::var("WW_REUSE_QUANT").as_deref() == Ok("1"))
     }
     pub fn linear_dev(&mut self, name: &str, x: &Dev, batch: usize, groups: usize) -> Result<Dev> {
         ensure!(groups > 0, "invalid group count");
@@ -3155,7 +3155,7 @@ impl Runtime {
                 "BF16" if name == "head.weight" => {
                     ensure!(cols % 32 == 0, "unaligned vocabulary head");
                     if self.packed
-                        && !std::env::var_os("DS4_MMA_HEAD").is_some_and(|v| v == "0")
+                        && !crate::env::var_os("WW_MMA_HEAD").is_some_and(|v| v == "0")
                         && rows.is_multiple_of(64)
                     {
                         7
@@ -3356,7 +3356,7 @@ impl Runtime {
     }
 }
 impl Runtime {
-    /// `DS4_ENGRAM_RETURN_SLICED=1` (docs/prompt-owner-rebalance-2026-12-08.md
+    /// `WW_ENGRAM_RETURN_SLICED=1` (docs/prompt-owner-rebalance-2026-12-08.md
     /// §4): `linear_dev` of an already uploaded tensor-parallel matrix on a
     /// prompt chunk with the peer's half returned in token slices; after slice
     /// `k` (tokens `[t0, t1)`) of the output landed, `consume(out_ptr, t0, t1)`
@@ -3422,15 +3422,15 @@ impl Runtime {
         Ok(Some(out))
     }
 
-    /// `DS4_DENSE_GROUPED=1` on this runtime (a runtime override wins over
+    /// `WW_DENSE_GROUPED=1` on this runtime (a runtime override wins over
     /// the boot value).
     pub(crate) fn dense_grouped_on(&self) -> bool {
         crate::runtime_flags::DENSE_GROUPED.flag().unwrap_or(self.dense_grouped)
     }
 
     /// The token-tile settings, with the runtime overrides of
-    /// `DS4_HEAD_ROW_TILES`, `DS4_HEAD_TOKEN_TILES`, `DS4_VERIFY_MX_TILES` and
-    /// `DS4_VERIFY_MX_TILES_UPTO` (src/runtime_flags.rs) over the boot values.
+    /// `WW_HEAD_ROW_TILES`, `WW_HEAD_TOKEN_TILES`, `WW_VERIFY_MX_TILES` and
+    /// `WW_VERIFY_MX_TILES_UPTO` (src/runtime_flags.rs) over the boot values.
     fn tile_config(&self) -> TileConfig {
         use crate::runtime_flags as rf;
         TileConfig {
@@ -3446,7 +3446,7 @@ impl Runtime {
         }
     }
 
-    /// `DS4_DENSE_GROUPED=1`: independent decode / verification projections
+    /// `WW_DENSE_GROUPED=1`: independent decode / verification projections
     /// that read the same device input `x` (each its own rows,
     /// `GroupedProjection::row`) in one grouped launch sequence
     /// (`ds_project_grouped`, native/dense.cu). Packed MXFP8 matrices (mode 4)
@@ -3519,7 +3519,7 @@ impl Runtime {
         Ok(Some(outs))
     }
 
-    /// `DS4_HC_SIDE_STREAM=1` at boot: create each device's side dense
+    /// `WW_HC_SIDE_STREAM=1` at boot: create each device's side dense
     /// context in `Runtime::open` (`dense_contexts::eager_hc_devices`), so
     /// cuBLAS's untracked default workspace is allocated before the warm-up
     /// and before any meminfo anchor. Existing contexts are kept.
@@ -3546,7 +3546,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// This device's side dense context (`DS4_HC_SIDE_STREAM`), outside the
+    /// This device's side dense context (`WW_HC_SIDE_STREAM`), outside the
     /// side-stream section. Normally created at boot (`create_hc_contexts`);
     /// the lazy creation here is the fallback, and it drops the device's
     /// meminfo anchors (`create_dense_context`).
@@ -3560,7 +3560,7 @@ impl Runtime {
     }
 
     /// Run `f` with the side dense context as this device's context
-    /// (`DS4_HC_SIDE_STREAM`); the legacy context is restored on every exit.
+    /// (`WW_HC_SIDE_STREAM`); the legacy context is restored on every exit.
     pub(crate) fn with_hc_context<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let device = self.device;
         let side = *self
@@ -3577,10 +3577,10 @@ impl Runtime {
     }
 }
 
-/// `DS4_HEAD_PARALLEL_PREFILL=1`: split prompt attention heads across both GPUs.
+/// `WW_HEAD_PARALLEL_PREFILL=1`: split prompt attention heads across both GPUs.
 pub(crate) fn head_parallel_prefill() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_HEAD_PARALLEL_PREFILL").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_HEAD_PARALLEL_PREFILL").as_deref() == Ok("1"))
 }
 
 impl Runtime {
@@ -3622,7 +3622,7 @@ impl Runtime {
 
     /// Whether a prompt layer can run head-parallel end to end: the split
     /// and gathered projections are tensor-parallel MXFP8 matrices and the
-    /// wide prompt GEMM path (`DS4_PREFILL_LT=1`) provides per-group plans.
+    /// wide prompt GEMM path (`WW_PREFILL_LT=1`) provides per-group plans.
     /// Tensor-parallel decode attention needs `wq_b` / `wo_b` split and the
     /// grouped `wo_a` already resident (the first eager step loads them).
     pub(crate) fn tp_decode_ready(&self, prefix: &str) -> bool {
@@ -3636,7 +3636,7 @@ impl Runtime {
 
     pub(crate) fn head_parallel_ready(&self, prefix: &str) -> bool {
         static WIDE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let wide = *WIDE.get_or_init(|| std::env::var("DS4_PREFILL_LT").as_deref() == Ok("1"));
+        let wide = *WIDE.get_or_init(|| crate::env::var("WW_PREFILL_LT").as_deref() == Ok("1"));
         let split = |name: &str| {
             self.matrices
                 .get(&format!("{prefix}.{name}.weight@{}", self.device))
@@ -4079,8 +4079,8 @@ pub(crate) struct TileConfig {
     pub(crate) verification_single_upto: usize,
 }
 
-/// `DS4_HEAD_TOKEN_TILES` (unset or empty: today's head tiling, i.e.
-/// `DS4_HEAD_ROW_TILES` for verification and one tile otherwise): the most
+/// `WW_HEAD_TOKEN_TILES` (unset or empty: today's head tiling, i.e.
+/// `WW_HEAD_ROW_TILES` for verification and one tile otherwise): the most
 /// token tiles (8 rows each) one vocabulary-head CTA covers, 1, 2, 4 or 8.
 /// With 8 a 64-row step reads the 331 MB head half once per CTA wave instead
 /// of once per 8 or 32 rows. Applies to every `mode` 7 projection (target
@@ -4094,14 +4094,14 @@ pub(crate) fn head_token_tiles(var: std::result::Result<String, std::env::VarErr
             "2" => Ok(Some(2)),
             "4" => Ok(Some(4)),
             "8" => Ok(Some(8)),
-            _ => anyhow::bail!("DS4_HEAD_TOKEN_TILES must be 1, 2, 4 or 8, got {v:?}"),
+            _ => anyhow::bail!("WW_HEAD_TOKEN_TILES must be 1, 2, 4 or 8, got {v:?}"),
         },
-        Err(e) => anyhow::bail!("DS4_HEAD_TOKEN_TILES: {e}"),
+        Err(e) => anyhow::bail!("WW_HEAD_TOKEN_TILES: {e}"),
     }
 }
 
 /// Token tiles of a vocabulary-head projection of `batch` rows under
-/// `DS4_HEAD_TOKEN_TILES=limit`: the fewest tiles (a power of two) that cover
+/// `WW_HEAD_TOKEN_TILES=limit`: the fewest tiles (a power of two) that cover
 /// the rows in one CTA, capped at `limit`. Empty tiles would only add MMAs on
 /// zero rows. Exact at any count (`mx_project`: each token is one column of
 /// the same `m16n8k16` sequence over the same split-K ranges).
@@ -4110,7 +4110,7 @@ pub(crate) fn head_tiles_for(limit: i32, batch: usize) -> i32 {
     (need.min(limit.max(1) as usize)) as i32
 }
 
-/// `DS4_VERIFY_MX_TILES` / `DS4_PREFILL_MX_TILES`: unset or `1` = 1, `2`, `4`.
+/// `WW_VERIFY_MX_TILES` / `WW_PREFILL_MX_TILES`: unset or `1` = 1, `2`, `4`.
 pub(crate) fn configured_tiles_value(value: Option<&str>) -> Result<i32> {
     match value {
         Some("4") => Ok(4),
@@ -4120,29 +4120,29 @@ pub(crate) fn configured_tiles_value(value: Option<&str>) -> Result<i32> {
     }
 }
 
-/// The boot `DS4_STABLE_DOT_WS_R` / `_TB` pair (`Runtime::open`), which a
+/// The boot `WW_STABLE_DOT_WS_R` / `_TB` pair (`Runtime::open`), which a
 /// runtime reset restores.
 static BOOT_WS_TILES: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
 pub(crate) fn boot_ws_tiles() -> (i32, i32) {
     *BOOT_WS_TILES.get_or_init(|| {
-        stable_dot_ws_tiles(std::env::var("DS4_STABLE_DOT_WS_R"), std::env::var("DS4_STABLE_DOT_WS_TB"))
+        stable_dot_ws_tiles(crate::env::var("WW_STABLE_DOT_WS_R"), crate::env::var("WW_STABLE_DOT_WS_TB"))
             .unwrap_or((0, 8))
     })
 }
 
-/// `DS4_DENSE_GROUPED` (`1` on, unset/`0` off).
+/// `WW_DENSE_GROUPED` (`1` on, unset/`0` off).
 pub(crate) fn dense_grouped(var: std::result::Result<String, std::env::VarError>) -> Result<bool> {
     match var.as_deref() {
         Ok("1") => Ok(true),
         Ok("0") | Ok("") | Err(std::env::VarError::NotPresent) => Ok(false),
-        _ => anyhow::bail!("DS4_DENSE_GROUPED must be 0 or 1"),
+        _ => anyhow::bail!("WW_DENSE_GROUPED must be 0 or 1"),
     }
 }
 
-/// `DS4_STABLE_DOT_WS_R` (unset: 0 = the automatic 8/16 choice; else 4, 8 or
-/// 16 rows per CTA) and `DS4_STABLE_DOT_WS_TB` (unset: 8; else 4, 8 or 16
+/// `WW_STABLE_DOT_WS_R` (unset: 0 = the automatic 8/16 choice; else 4, 8 or
+/// 16 rows per CTA) and `WW_STABLE_DOT_WS_TB` (unset: 8; else 4, 8 or 16
 /// tokens per CTA) for the weight-stationary `stable_dot`
-/// (`DS4_STABLE_DOT_WS=1`). Any pair is exact (docs/dense-grouped-launches-2026-12-07.md §5).
+/// (`WW_STABLE_DOT_WS=1`). Any pair is exact (docs/dense-grouped-launches-2026-12-07.md §5).
 pub(crate) fn stable_dot_ws_tiles(
     r: std::result::Result<String, std::env::VarError>,
     tb: std::result::Result<String, std::env::VarError>,
@@ -4160,7 +4160,7 @@ pub(crate) fn stable_dot_ws_tiles(
             Err(e) => anyhow::bail!("{name}: {e}"),
         }
     };
-    Ok((parse("DS4_STABLE_DOT_WS_R", r, 0)?, parse("DS4_STABLE_DOT_WS_TB", tb, 8)?))
+    Ok((parse("WW_STABLE_DOT_WS_R", r, 0)?, parse("WW_STABLE_DOT_WS_TB", tb, 8)?))
 }
 
 /// One job of a grouped dense launch (`ds_project_grouped`, native/dense.cu;
@@ -4188,8 +4188,8 @@ pub(crate) struct GroupedProjection<'a> {
 }
 
 /// `mx_tiles` for one dense projection: the vocabulary head (`mode` 7) has its
-/// own row-tile rule (`DS4_HEAD_TOKEN_TILES` when set, else
-/// `DS4_HEAD_ROW_TILES`) and ignores both MX tile settings; prompt ingestion
+/// own row-tile rule (`WW_HEAD_TOKEN_TILES` when set, else
+/// `WW_HEAD_ROW_TILES`) and ignores both MX tile settings; prompt ingestion
 /// (`target_prefill`) takes precedence over verification; everything else
 /// (drafter, single-row decode) runs one tile.
 pub(crate) fn dense_mx_tiles(
@@ -4220,12 +4220,12 @@ pub(crate) fn dense_mx_tiles(
     }
 }
 
-/// Parses `DS4_VERIFY_MX_TILES_UPTO` (unset or `0`: off). Values 1..=31 are
+/// Parses `WW_VERIFY_MX_TILES_UPTO` (unset or `0`: off). Values 1..=31 are
 /// accepted but inert: below 32 rows `native/dense.cu` runs one tile anyway.
 pub(crate) fn verification_single_upto_warning(upto: usize) -> Option<String> {
     (1..32).contains(&upto).then(|| {
         format!(
-            "warning: DS4_VERIFY_MX_TILES_UPTO={upto} has no effect: verification projections \
+            "warning: WW_VERIFY_MX_TILES_UPTO={upto} has no effect: verification projections \
              below 32 rows already run one token tile (use 0 to disable, or >= 32)"
         )
     })
@@ -4241,8 +4241,8 @@ pub(crate) fn verification_single_upto(
             .parse::<usize>()
             .ok()
             .filter(|&n| n <= 4096)
-            .with_context(|| format!("DS4_VERIFY_MX_TILES_UPTO must be a row count 0..=4096, got {v:?}")),
-        Err(e) => anyhow::bail!("DS4_VERIFY_MX_TILES_UPTO: {e}"),
+            .with_context(|| format!("WW_VERIFY_MX_TILES_UPTO must be a row count 0..=4096, got {v:?}")),
+        Err(e) => anyhow::bail!("WW_VERIFY_MX_TILES_UPTO: {e}"),
     }
 }
 
@@ -4578,9 +4578,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and both inference GPUs"]
     fn peer_boundary_copies_residual_bits_before_source_pool_reuse() -> Result<()> {
-        let mut rt = Runtime::open(Path::new(&std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(Path::new(&crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         rt.peer_prefill_boundary = true;
         rt.target_prefill = true;
         let bits = [0x80000000, 0x7fc00123, 0xff800000, 0x3f800001, 0];
@@ -4663,7 +4663,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_ASYNC_TRANSIENTS=1 and two CUDA devices"]
+    #[ignore = "requires WW_ASYNC_TRANSIENTS=1 and two CUDA devices"]
     fn cuda_scratch_oom_waits_for_peer_before_reusing_retired_buffer() -> Result<()> {
         use std::sync::atomic::{AtomicBool, Ordering};
         unsafe extern "C" {
@@ -4675,8 +4675,8 @@ mod tests {
             finished.store(true, Ordering::SeqCst);
         }
         ensure!(async_transients(), "requires async scratch");
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
         let capacity = 4 << 20;
         let mut raw = ptr::null_mut();
@@ -4701,7 +4701,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices"]
+    #[ignore = "requires WW_FREE_ALL_DEVICES=1 and two CUDA devices"]
     fn cuda_plain_scratch_pool_does_not_reuse_while_peer_side_stream_reads() -> Result<()> {
         use std::sync::atomic::{AtomicBool, Ordering};
         unsafe extern "C" {
@@ -4766,11 +4766,11 @@ mod tests {
 
         ensure!(!async_transients(), "test requires plain scratch allocations");
         ensure!(
-            std::env::var("DS4_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
+            crate::env::var("WW_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
             "test requires cross-device lifetime tracking"
         );
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
 
         let mut stream = ptr::null_mut();
@@ -4895,12 +4895,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices"]
-    // `DS4_FREE_BATCH`: a batched reclaim must not free any buffer while a
+    #[ignore = "requires WW_FREE_ALL_DEVICES=1 and two CUDA devices"]
+    // `WW_FREE_BATCH`: a batched reclaim must not free any buffer while a
     // registered side stream of the peer GPU still reads one of them (the one
     // shared fence covers every buffer of the batch). Run (GPU agent, both
     // inference GPUs idle):
-    // DS4_FREE_ALL_DEVICES=1 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    // WW_FREE_ALL_DEVICES=1 WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     //   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     //   cuda_batched_reclaim_waits_for_peer_side_stream -- --ignored
     fn cuda_batched_reclaim_waits_for_peer_side_stream() -> Result<()> {
@@ -4968,11 +4968,11 @@ mod tests {
 
         ensure!(!async_transients(), "test requires plain scratch allocations");
         ensure!(
-            std::env::var("DS4_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
+            crate::env::var("WW_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
             "test requires cross-device lifetime tracking"
         );
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
 
         let mut stream = ptr::null_mut();
@@ -5076,11 +5076,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_FREE_ALL_DEVICES=1 and two CUDA devices"]
+    #[ignore = "requires WW_FREE_ALL_DEVICES=1 and two CUDA devices"]
     // The pooled-scratch regression above with the buffer owned by the decode
     // arena: a returned arena buffer must not be reissued while a peer side
     // stream still reads it. Run (GPU agent, both inference GPUs idle):
-    // DS4_FREE_ALL_DEVICES=1 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    // WW_FREE_ALL_DEVICES=1 WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     //   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     //   cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads -- --ignored
     fn cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads() -> Result<()> {
@@ -5147,11 +5147,11 @@ mod tests {
 
         ensure!(!async_transients(), "test requires plain scratch allocations");
         ensure!(
-            std::env::var("DS4_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
+            crate::env::var("WW_FREE_ALL_DEVICES").is_ok_and(|v| free_all_devices_tracking(&v)),
             "test requires cross-device lifetime tracking"
         );
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
 
         let mut stream = ptr::null_mut();
@@ -5282,7 +5282,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires two CUDA devices with peer access"]
-    // Model-free canary for `DS4_DECODE_ARENA=2`'s reuse rule. A peer copy
+    // Model-free canary for `WW_DECODE_ARENA=2`'s reuse rule. A peer copy
     // engine reads slice A on a non-blocking peer stream, held behind a
     // host-function gate. A is dropped and the same bytes are handed out
     // as B, which the owner NaN-fills on its main stream before the gate
@@ -5293,8 +5293,8 @@ mod tests {
     //     stream waits on an event recorded after the peer copy, before the
     //     drop): the peer read sees A's contents.
     // Run (GPU agent, both inference GPUs idle):
-    // DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-    //   nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+    // WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    //   nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
     //   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     //   cuda_decode_arena_v2_peer_read_needs_a_join_before_drop -- --ignored
     fn cuda_decode_arena_v2_peer_read_needs_a_join_before_drop() -> Result<()> {
@@ -5354,8 +5354,8 @@ mod tests {
         }
         const N: usize = 1 << 16;
         const FILL: u8 = 0x3f;
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
         checked(unsafe { ds_set_device(peer) })?;
         let mut capable = 0;
@@ -5494,10 +5494,10 @@ mod tests {
         Ok((dir, weights))
     }
 
-    /// `DS4_HC_SIDE_STREAM=1`: `Runtime::open` creates both side contexts
+    /// `WW_HC_SIDE_STREAM=1`: `Runtime::open` creates both side contexts
     /// (the same `create_hc_contexts` call), so the first decode step's
     /// `ensure_hc_context` finds them and creates nothing. Without the flag,
-    /// without `DS4_FUSE_RESIDUAL` or under a decode graph mode nothing is
+    /// without `WW_FUSE_RESIDUAL` or under a decode graph mode nothing is
     /// created at boot. The lazy fallback still works and marks the device's
     /// meminfo anchors stale.
     #[test]
@@ -5538,7 +5538,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_CUBLAS_WORKSPACE_MIB=<legacy>,<side>`: each context gets its
+    /// `WW_CUBLAS_WORKSPACE_MIB=<legacy>,<side>`: each context gets its
     /// role's tracked workspace right after creation; every creation (boot
     /// included) calls the meminfo hook.
     #[test]
@@ -5823,9 +5823,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE"]
+    #[ignore = "requires WW_TEST_DEVICE"]
     fn rank_headroom_reclaims_idle_device_allocations() -> Result<()> {
-        let dev = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let pool = Arc::new(Mutex::new(Pool {
             limit: 1024 << 18,
             ..Pool::default()
@@ -5862,13 +5862,13 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn failed_request_allocation_leaves_next_cuda_launch_clean() -> Result<()> {
         unsafe extern "C" {
             fn cudaMemGetInfo(free: *mut usize, total: *mut usize) -> i32;
             fn cudaPeekAtLastError() -> i32;
         }
-        let dev = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         checked(unsafe { ds_set_device(dev) })?;
         let (mut free, mut total) = (0, 0);
         assert_eq!(unsafe { cudaMemGetInfo(&mut free, &mut total) }, 0);
@@ -5882,9 +5882,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn scratch_growth_covers_grouped_inputs_and_large_batch_head() -> Result<()> {
-        let dev = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         let growth = |rows, cols, n, groups, mode| unsafe {
@@ -5902,13 +5902,13 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires DS4_PREFILL_BLAS=1 and DS4_TEST_DEVICE"]
+    #[ignore = "requires WW_PREFILL_BLAS=1 and WW_TEST_DEVICE"]
     fn wide_blas_controls_match_grouped_dyadic_reference() -> Result<()> {
         ensure!(
-            std::env::var("DS4_PREFILL_BLAS")? == "1",
+            crate::env::var("WW_PREFILL_BLAS")? == "1",
             "enable wide BLAS"
         );
-        let device = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let (rows, cols, tokens, groups) = (48, 160, 193, 2);
         let mut raw = ptr::null_mut();
         checked(unsafe { ds_dense_create(device, &mut raw) })?;
@@ -6012,13 +6012,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_PREFILL_LT=1 and DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_PREFILL_LT=1 and WW_TEST_DEVICE on an RTX PRO 6000"]
     fn wide_mxfp8_checks_groups_scales_and_workspace_reuse() -> Result<()> {
         ensure!(
-            std::env::var("DS4_PREFILL_LT")? == "1",
+            crate::env::var("WW_PREFILL_LT")? == "1",
             "enable the wide backend"
         );
-        let device = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         struct ContextGuard(*mut c_void);
         impl Drop for ContextGuard {
             fn drop(&mut self) {
@@ -6132,7 +6132,7 @@ mod tests {
                 },
                 0
             );
-            // R4-1c (`DS4_PROMPT_BUFFER_RELEASE`): a release above the floor
+            // R4-1c (`WW_PROMPT_BUFFER_RELEASE`): a release above the floor
             // frees the prompt workspace, the next call regrows it (the growth
             // estimate is the whole workspace again) and is bit-identical.
             assert_eq!(unsafe { ds_dense_release_prompt(ctx.0, usize::MAX) }, 0);
@@ -6148,9 +6148,9 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn packed_head_uses_independent_bf16_to_e4m3_group_scales() -> Result<()> {
-        let device: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let device: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(device, &mut ctx) })?;
         struct Handle(*mut c_void);
@@ -6221,9 +6221,9 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn markov_chain_and_greedy_reductions() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let cols = 517usize;
         let upload =
             |bytes: *const c_void, rows: usize, cols: usize, mode: i32| -> Result<Matrix> {
@@ -6376,25 +6376,25 @@ mod tests {
         assert!((1800..2300).contains(&hot));
         Ok(())
     }
-    /// `DS4_SPLIT_ARGMAX` identity on the hardware: per-half candidates
+    /// `WW_SPLIT_ARGMAX` identity on the hardware: per-half candidates
     /// merged on the owner (`ds4_split_select`) give exactly the ids of
     /// `ds4_argmax` / `ds4_sample` over the full rows at the vocabulary size,
     /// with forced ties across and inside the halves, bf16-rounded values,
     /// signed zeros and a NaN row; the fallback gather returns the full
     /// rows' bytes. Negative control: the merge with the larger id on ties
     /// (`wrong_tie`) must differ on the cross-half tie rows. Runs on
-    /// `DS4_TEST_DEVICE` (owner) and `DS4_TEST_PEER` (default: the owner
+    /// `WW_TEST_DEVICE` (owner) and `WW_TEST_PEER` (default: the owner
     /// again; set it to the second GPU for the P2P copy). The batched
     /// selection (`ds4_split_select_batch`) is checked at 1, 3 and 6
     /// sessions with mixed temperatures against per-session full calls.
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on an RTX PRO 6000"]
     fn cuda_split_argmax_matches_full() -> Result<()> {
         use split_argmax::model;
         const VOCAB: usize = 129280;
         const HALF: usize = VOCAB / 2;
-        let home: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = match std::env::var("DS4_TEST_PEER") {
+        let home: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = match crate::env::var("WW_TEST_PEER") {
             Ok(v) => v.parse()?,
             Err(_) => home,
         };
@@ -6638,9 +6638,9 @@ mod tests {
         checked(unsafe { ds_set_device(home) })
     }
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an RTX PRO 6000"]
+    #[ignore = "requires WW_TEST_DEVICE on an RTX PRO 6000"]
     fn packed_dense_matches_mxfp8_and_is_batch_invariant() -> Result<()> {
-        let dev = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let (rows, cols, batch, groups) = (128usize, 128usize, 9usize, 2usize);
         let w: Vec<u8> = (0..rows * cols)
             .map(|i| (((i * 37 + i / 13) % 125) as u8) | (((i % 3 == 0) as u8) << 7))
@@ -6855,17 +6855,17 @@ mod tests {
     }
 
     /// Decode verification shapes of the attention and shared-expert packed
-    /// projections, run with four token tiles (production `DS4_VERIFY_MX_TILES=4`)
-    /// and with the one-tile policy (`DS4_VERIFY_MX_TILES_UPTO`), compared bit for
+    /// projections, run with four token tiles (production `WW_VERIFY_MX_TILES=4`)
+    /// and with the one-tile policy (`WW_VERIFY_MX_TILES_UPTO`), compared bit for
     /// bit at every row count 1..=48 plus 64, with `round_output` 0 and 1
     /// (production attention projections round). Rows below 32 run the same kernel
     /// either way (a control); from 32 rows the grids differ. Also checks that a
     /// row's result does not depend on the other rows in the step (row 0 and the
     /// last row against a one-row launch).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn cuda_verification_tiles_are_bit_identical_on_decode_shapes() -> Result<()> {
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         struct Ctx(*mut c_void);
@@ -6976,7 +6976,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_STABLE_DOT_WS`: the weight-stationary `stable_dot` overload against
+    /// `WW_STABLE_DOT_WS`: the weight-stationary `stable_dot` overload against
     /// today's `stable_dot<W, false, 4>` (both followed by `mx_sum`), bit for
     /// bit, on the router (BF16 384 x 5,120, mode 6) and hyper-connection
     /// (FP32 24 x 20,480, mode 5) shapes, plus the other mode 5/6 matrices
@@ -6984,7 +6984,7 @@ mod tests {
     /// 1,024, at 1 / 6 / 8 / 36 / 48 / 128 rows with `round_output` 0 and 1.
     /// Selects the kernel per call through `ds_stable_dot_ws_force`.
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn cuda_stable_dot_ws_matches() -> Result<()> {
         unsafe extern "C" {
             fn ds_stable_dot_ws_force(v: c_int);
@@ -6997,7 +6997,7 @@ mod tests {
             }
         }
         let _restore = Restore;
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         struct Ctx(*mut c_void);
@@ -7152,7 +7152,7 @@ mod tests {
         Ok(raw)
     }
 
-    /// `DS4_DENSE_GROUPED`: `ds_project_grouped` against one `ds_project` per
+    /// `WW_DENSE_GROUPED`: `ds_project_grouped` against one `ds_project` per
     /// job, bit for bit, on every group the decode layer launches:
     /// `wq_a` + `wkv` (packed, all rows), `indexer.wq_b` per span (packed,
     /// input `qr`), `indexer.weights_proj` per span (BF16 dot) and the
@@ -7163,7 +7163,7 @@ mod tests {
     /// Outputs start as NaN bytes; the grouped-launch counter must advance by
     /// exactly one per grouped call (no silent fallback).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn cuda_dense_grouped_matches() -> Result<()> {
         unsafe extern "C" {
             fn ds_stable_dot_ws_force(v: c_int);
@@ -7180,7 +7180,7 @@ mod tests {
             }
         }
         let _restore = Restore;
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         struct Ctx(*mut c_void);
@@ -7336,21 +7336,21 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_HEAD_TOKEN_TILES`: the vocabulary head (`mode` 7, packed per-row
+    /// `WW_HEAD_TOKEN_TILES`: the vocabulary head (`mode` 7, packed per-row
     /// scales, always rounded) with 2, 4 and 8 token tiles against one tile and
-    /// against today's `DS4_HEAD_ROW_TILES` choice, bit for bit, at every row
+    /// against today's `WW_HEAD_ROW_TILES` choice, bit for bit, at every row
     /// count 1..=128, on the production head half (64,640 x 5,120: one split)
     /// and a 1,024-row slice (32 splits). The tile count comes from
     /// `dense_mx_tiles` with the knob set, so the wiring is covered too. The
     /// eight-tile kernel's launch counter must advance whenever eight tiles
     /// were requested.
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn cuda_head_token_tiles_matches() -> Result<()> {
         unsafe extern "C" {
             fn ds_head_tiles8_launches() -> u64;
         }
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         struct Ctx(*mut c_void);
@@ -7430,7 +7430,7 @@ mod tests {
         Ok(())
     }
 
-    /// `DS4_STABLE_DOT_WS_R` / `_TB`: every weight-stationary (R, TB) pair in
+    /// `WW_STABLE_DOT_WS_R` / `_TB`: every weight-stationary (R, TB) pair in
     /// {4, 8, 16} x {4, 8, 16} (plus the automatic R) against today's
     /// `stable_dot<W, false, 4>`, bit for bit, on the same mode 5/6 shapes as
     /// `cuda_stable_dot_ws_matches`, at 1 / 6 / 36 / 48 / 128 rows with
@@ -7438,7 +7438,7 @@ mod tests {
     /// one for the pair the dispatch picks (a configured R that does not divide
     /// the rows falls back to the automatic one).
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+    #[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
     fn cuda_stable_dot_ws_tiles_match() -> Result<()> {
         unsafe extern "C" {
             fn ds_stable_dot_ws_force(v: c_int);
@@ -7454,7 +7454,7 @@ mod tests {
             }
         }
         let _restore = Restore;
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let mut ctx = ptr::null_mut();
         checked(unsafe { ds_dense_create(dev, &mut ctx) })?;
         struct Ctx(*mut c_void);
@@ -7675,21 +7675,21 @@ mod tests {
     }
 
     /// Model-free identity test for decode tensor-parallel `wo_a`
-    /// (`DS4_DECODE_TP=1`, `Runtime::tp_grouped_halves`): the real 8,192 x
+    /// (`WW_DECODE_TP=1`, `Runtime::tp_grouped_halves`): the real 8,192 x
     /// 4,096 shape in 8 groups, random E4M3 weights with spread block
     /// scales, random FP32 inputs (not BF16-exact) and BF16-exact inputs.
-    /// The lower half (groups 0-3) runs on DS4_TEST_DEVICE and the upper half
-    /// (groups 4-7) on DS4_TEST_PEER (default: the same device), each launched
+    /// The lower half (groups 0-3) runs on WW_TEST_DEVICE and the upper half
+    /// (groups 4-7) on WW_TEST_PEER (default: the same device), each launched
     /// with `grouped_half_launch`; the concatenation must equal the full
     /// matrix bit for bit at decode row counts 1..=16 (plus 32 and 64) with
     /// `round_output` 0 and 1. Negative control: the as-built launch
     /// (`full_rows` = half) must differ somewhere, or the test could not see
     /// the bug it guards.
     #[test]
-    #[ignore = "requires DS4_TEST_DEVICE (and optionally DS4_TEST_PEER) on inference GPUs"]
+    #[ignore = "requires WW_TEST_DEVICE (and optionally WW_TEST_PEER) on inference GPUs"]
     fn cuda_tp_wo_a_halves_match_full_matrix() -> Result<()> {
-        let dev: c_int = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: c_int = match std::env::var("DS4_TEST_PEER") {
+        let dev: c_int = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: c_int = match crate::env::var("WW_TEST_PEER") {
             Ok(v) => v.parse()?,
             Err(_) => dev,
         };

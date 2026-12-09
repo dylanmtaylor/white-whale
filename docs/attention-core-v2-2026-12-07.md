@@ -1,9 +1,9 @@
-# Attention core stage A: `DS4_FAST_ATTN_V2` (2026-12-07)
+# Attention core stage A: `WW_FAST_ATTN_V2` (2026-12-07)
 
 CPU-only engineering. No GPU, container or harness was touched. Branch `experiment/attention-core-a` from `main` (`6f26940`, production r73) with `docs/kernel-roofline-r73` merged. This is item #3 of the ranked plan in [kernel-roofline-r73](kernel-roofline-r73-2026-12-07.md) §4.3 (rank 1 by headroom, §2).
 
 **Status.**
-- Built, default off: `DS4_FAST_ATTN_V2=1` enables it, and nothing else does.
+- Built, default off: `WW_FAST_ATTN_V2=1` enables it, and nothing else does.
 - New kernels in `native/attention_fast_v2.cuh`. The v1 kernels are unchanged: their SASS is byte-identical before and after this branch.
 - The bit-exactness argument is per kernel (§3). A CPU model of every MMA operand confirms the index math (`tools/check_attention_v2_fragments.py`).
 - The ignored GPU identity test `cuda_fast_attn_v2_matches_v1` is written but **not run** (no GPU here). It is the first thing the GPU owner runs.
@@ -28,10 +28,10 @@ CPU-only engineering. No GPU, container or harness was touched. Branch `experime
 
 ## 1. Where the core sits
 
-- **Callers.** Production decode (`DS4_GROUP_ATTN=1`, `DS4_FAST_ATTN=1` in `production.env`) runs the core once per owner layer through:
+- **Callers.** Production decode (`WW_GROUP_ATTN=1`, `WW_FAST_ATTN=1` in `production.env`) runs the core once per owner layer through:
   - `ds4_attn_sparse_fast_group` (`native/attention.cu:601`, called from `src/attention.rs:2771`, and `:3142` in decode-graph mode);
-  - the TP head-split twin `ds4_attn_sparse_fast_group_heads` (`:607`; `DS4_DECODE_TP`, not production).
-- **Both now go through `fast_group_launch`** (`native/attention.cu:560`). It launches v1 exactly as before, or v2 when `DS4_FAST_ATTN_V2=1` (read once, `:541`).
+  - the TP head-split twin `ds4_attn_sparse_fast_group_heads` (`:607`; `WW_DECODE_TP`, not production).
+- **Both now go through `fast_group_launch`** (`native/attention.cu:560`). It launches v1 exactly as before, or v2 when `WW_FAST_ATTN_V2=1` (read once, `:541`).
 - **Shapes** (`config.json` / `attention.cu:24`):
   - dim 512 = 448 FP8 "nope" + 64 BF16 rope; 64 heads; window 128; top-k 512.
   - `cols` = 128 + 512 = 640 (10 tiles of 64).
@@ -319,12 +319,12 @@ At 37 rows, per owner layer:
 **Command:**
 
 ```bash
-CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-DS4_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+WW_TEST_DEVICE=0 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_fast_attn_v2_matches_v1 -- --ignored --nocapture --test-threads=1
 ```
 
-(`DS4_TEST_DEVICE` is the container-local ordinal of an inference GPU.) Also re-run `cuda_grouped_sparse_fast_matches_per_session` and `cuda_tp_head_split_attention_matches_single_gpu` with `DS4_FAST_ATTN_V2=1`. They then exercise v2 through the production entry points against the per-session (v1) kernels.
+(`WW_TEST_DEVICE` is the container-local ordinal of an inference GPU.) Also re-run `cuda_grouped_sparse_fast_matches_per_session` and `cuda_tp_head_split_attention_matches_single_gpu` with `WW_FAST_ATTN_V2=1`. They then exercise v2 through the production entry points against the per-session (v1) kernels.
 
 ## 8. REVIEW-CHECKLIST (self-audit)
 
@@ -372,7 +372,7 @@ sm__inst_executed_pipe_lsu.avg.pct_of_peak_sustained_active \
   -o /tmp/ncu-attn-v2-<phase>
 ```
 
-Run one boot with the flag off and one with it on, each with a C1 and a C6 wave (or one boot per arm if replay stalls the peer; `DS4_HOP_FUSION_TIMEOUT_MS=600000`).
+Run one boot with the flag off and one with it on, each with a C1 and a C6 wave (or one boot per arm if replay stalls the peer; `WW_HOP_FUSION_TIMEOUT_MS=600000`).
 
 **Questions, in order:**
 1. **Per-kernel `gpu__time_duration` at 10 and 37 rows, v1 against v2.** This is the gate before any A/B.
@@ -387,8 +387,8 @@ Run one boot with the flag off and one with it on, each with a C1 and a C6 wave 
 
 1. **Identity first:** §7.1 on a GPU. Stop if any byte differs.
 2. **ncu** (§9). Proceed only if v2 cuts the per-launch sum by ≥ 40 % at 37 rows and ≥ 30 % at 10 rows.
-3. **Bracket C / X / C.** One boot per arm, one session at 600 W, a fresh prefix tier, `production.env` + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, core dumps and the watchdog on.
-   - **Arms:** C = an image built from this branch with the flag unset. X = C + `DS4_FAST_ATTN_V2=1` (override.yml passes the bare key; check the env in `docker inspect`).
+3. **Bracket C / X / C.** One boot per arm, one session at 600 W, a fresh prefix tier, `production.env` + `WW_STEP_TIMING=1 WW_MOE_STATS=0`, core dumps and the watchdog on.
+   - **Arms:** C = an image built from this branch with the flag unset. X = C + `WW_FAST_ATTN_V2=1` (override.yml passes the bare key; check the env in `docker inspect`).
    - **Per boot**, with **2 samples per measured phase**:
      - prime;
      - C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`;
@@ -401,7 +401,7 @@ Run one boot with the flag off and one with it on, each with a C1 and a C6 wave 
    - **C6:** `forward_ms` ≤ min(C, C′) − 2.0 (quote the ±8 % C6 tok/s band);
    - **25k:** within the C–C band;
    - **no collateral:** nothing else on the path worse by > 0.2 ms (C6) / 0.05 ms (C1).
-5. **nsys gate:** one light-trace boot of X (`DS4_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1).
+5. **nsys gate:** one light-trace boot of X (`WW_NVTX=1`, `nsys-light.yml`, 6 s C6 + 2.5 s C1).
 
    ```bash
    python3 benchmarks/harness/analysis/nsys_idle_ledger.py <x.sqlite> --layers --pairs --json > /tmp/x-ledger.json

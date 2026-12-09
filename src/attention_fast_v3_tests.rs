@@ -1,4 +1,4 @@
-// Tests for DS4_FAST_ATTN_V3 (native/attention_fast_v3.cuh), included in
+// Tests for WW_FAST_ATTN_V3 (native/attention_fast_v3.cuh), included in
 // `attention.rs`'s test module next to attention_fast_v2_tests.rs (whose
 // externs and identity helper they reuse).
 
@@ -31,7 +31,7 @@ fn fast_attn_version_resolution() {
     assert_eq!(v(1, 1), 3);
 }
 
-/// DS4_FAST_ATTN_V3_MIN_ROWS: with v3 selected, a launch below the
+/// WW_FAST_ATTN_V3_MIN_ROWS: with v3 selected, a launch below the
 /// threshold runs v2 (0 = no threshold, today's semantics); v1 and v2
 /// selections are never changed by it.
 #[test]
@@ -51,7 +51,7 @@ fn fast_attn_v3_row_threshold_dispatch() {
     }
 }
 
-/// The boot parse of DS4_FAST_ATTN_V3_MIN_ROWS (decimal 0..=4096, else 0)
+/// The boot parse of WW_FAST_ATTN_V3_MIN_ROWS (decimal 0..=4096, else 0)
 /// equals the runtime-flag encoding of every value.
 #[test]
 fn fast_attn_v3_min_rows_parse_matches_the_flag_encoding() {
@@ -114,7 +114,7 @@ fn fast_attn_v3_plan_shares_head_groups_and_fits_sm120() {
     }
 }
 
-/// DS4_FAST_ATTN_V3 identity: the head-group-sharing kernels (`fast_qk_g3`,
+/// WW_FAST_ATTN_V3 identity: the head-group-sharing kernels (`fast_qk_g3`,
 /// `fast_pv_g3`, with v2's `fast_keys_g2` and v1's `fast_softmax_g`) against
 /// the production v2 core on the v2 test's inputs: 1, 6, 36, 48 and 128 rows
 /// of 404k-like sessions at 64 heads (G = 4) and 32 heads (G = 2, the TP
@@ -124,7 +124,7 @@ fn fast_attn_v3_plan_shares_head_groups_and_fits_sm120() {
 /// BF16 rope rows, the -1 picks, the left-padded window and the unaligned
 /// current / q / cache sessions (v3's scalar q loads) are inherited.
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+#[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
 fn cuda_fast_attn_v3_matches_v2() -> Result<()> {
     fast_attn_versions_identical([2, 3])
 }
@@ -132,7 +132,7 @@ fn cuda_fast_attn_v3_matches_v2() -> Result<()> {
 /// The same against v1 directly (transitively implied by the two tests above
 /// when both pass; run it if v2's test is ever changed).
 #[test]
-#[ignore = "requires DS4_TEST_DEVICE on an inference GPU"]
+#[ignore = "requires WW_TEST_DEVICE on an inference GPU"]
 fn cuda_fast_attn_v3_matches_v1() -> Result<()> {
     fast_attn_versions_identical([1, 3])
 }

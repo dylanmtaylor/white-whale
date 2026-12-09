@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Prompt-chunk (prefill) breakdown of an nsys light capture (`-t cuda,nvtx`, `DS4_NVTX=1`).
+"""Prompt-chunk (prefill) breakdown of an nsys light capture (`-t cuda,nvtx`, `WW_NVTX=1`).
 
 usage: nsys_prefill.py <capture.sqlite> <server.log[.gz]> [--json out.json] [--top N]
 
-Chunk windows come from the engine's `DS4_PREFILL_TIMING=1` lines (`prefill-timing pos=P rows=R ... total_ms=T`,
+Chunk windows come from the engine's `WW_PREFILL_TIMING=1` lines (`prefill-timing pos=P rows=R ... total_ms=T`,
 printed at chunk end; the server log must carry `docker logs -t` timestamps). They are mapped onto the capture's clock
 with TARGET_INFO_SESSION_START_TIME. Per chunk fully inside the capture:
   - wall ms, GPU kernel busy per device, both busy, exactly one busy (which), neither (+ copy-only time);

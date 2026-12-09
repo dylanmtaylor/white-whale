@@ -1,4 +1,4 @@
-//! `DS4_PROMPT_LANES=2`: one pair step (docs/prompt-lanes-2026-12-08.md).
+//! `WW_PROMPT_LANES=2`: one pair step (docs/prompt-lanes-2026-12-08.md).
 //!
 //! Two sessions' prompt chunks run through layers 0–19 as lanes A and B: the
 //! engine thread issues them in `prompt_lanes::issue_plan` order (lane B half
@@ -448,11 +448,11 @@ impl Model {
         // from the prefetch worker, so layers 1 and 14 never fuse.
         let fuse_next = fuse && next < 40 && next != 20 && !matches!(next, 1 | 14);
         let defer = fuse_next && moe::defer_finish() && residual::h_bf16(&self.rt);
-        anyhow::ensure!(!defer, "DS4_DEFER_FINISH is refused with DS4_PROMPT_LANES=2");
+        anyhow::ensure!(!defer, "WW_DEFER_FINISH is refused with WW_PROMPT_LANES=2");
         let t = phase::start();
         self.rt.moe_y_b16 = fuse_next
             && residual::h_bf16(&self.rt)
-            && std::env::var("DS4_Y_BF16").as_deref() == Ok("1");
+            && crate::env::var("WW_Y_BF16").as_deref() == Ok("1");
         let result = {
             let _r = phase::range(c"moe");
             self.rt.with_arena_class(crate::runtime::decode_arena_v2::Class::Moe, |rt| {
@@ -462,7 +462,7 @@ impl Model {
         self.rt.moe_y_b16 = false;
         let y = result?;
         phase::add(phase::MOE, t);
-        if std::env::var_os("DS4_ACT_TRACE").is_some() || std::env::var_os("DS4_DEBUG_SYNC").is_some() {
+        if crate::env::var_os("WW_ACT_TRACE").is_some() || crate::env::var_os("WW_DEBUG_SYNC").is_some() {
             moe::flush_deferred_finish(&self.rt)?;
         }
         self.rt
@@ -545,34 +545,34 @@ mod tests {
     /// pairs. Every chunk's KV / checkpoint snapshot and the last chunk's
     /// greedy first token (from the logits) must be bit identical between the
     /// arms, the pair arm must have run pairs, and no lane-tag violation may
-    /// be counted. Run with the production flags, `DS4_PROMPT_LANES=2`, no
+    /// be counted. Run with the production flags, `WW_PROMPT_LANES=2`, no
     /// disk prefix (a later arm must not restore):
-    ///   set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
-    ///   DS4_PROMPT_LANES=2 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+    ///   set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+    ///   WW_PROMPT_LANES=2 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> \
     ///     cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///     cuda_prompt_lanes_matches_serial -- --ignored --nocapture
     #[test]
-    #[ignore = "requires DS4_TEST_PACK, DS4_PROMPT_LANES=2 and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK, WW_PROMPT_LANES=2 and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn cuda_prompt_lanes_matches_serial() -> Result<()> {
         use crate::prefix::PrefixCache;
         use std::path::PathBuf;
         use tokenizers::Tokenizer;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask both inference GPUs"
         );
-        ensure!(std::env::var("DS4_PROMPT_LANES").as_deref() == Ok("2"), "set DS4_PROMPT_LANES=2");
+        ensure!(crate::env::var("WW_PROMPT_LANES").as_deref() == Ok("2"), "set WW_PROMPT_LANES=2");
         ensure!(
-            std::env::var_os("DS4_PREFIX_DIR").is_none(),
-            "unset DS4_PREFIX_DIR: a disk prefix would let the later arm restore"
+            crate::env::var_os("WW_PREFIX_DIR").is_none(),
+            "unset WW_PREFIX_DIR: a disk prefix would let the later arm restore"
         );
-        let pack = PathBuf::from(std::env::var("DS4_TEST_PACK")?);
+        let pack = PathBuf::from(crate::env::var("WW_TEST_PACK")?);
         let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
-        // `DS4_LANES_TEST_CHUNK` / `DS4_LANES_TEST_CHUNKS` (r80, sanitizer
+        // `WW_LANES_TEST_CHUNK` / `WW_LANES_TEST_CHUNKS` (r80, sanitizer
         // runs): a smaller pair (default 4 x 12288 + 77).
-        let env_n = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let chunk = env_n("DS4_LANES_TEST_CHUNK", 12288);
-        let chunks = env_n("DS4_LANES_TEST_CHUNKS", 4);
+        let env_n = |k: &str, d: usize| crate::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let chunk = env_n("WW_LANES_TEST_CHUNK", 12288);
+        let chunks = env_n("WW_LANES_TEST_CHUNKS", 4);
         let mut model = Model::open(&pack, &tok, [0, 1], 65536, chunk)?;
         ensure!(model.rt.prompt_lanes_open(), "lane B was not created at boot");
         let prompt = |seed: u64| -> Result<Vec<u32>> {
@@ -589,10 +589,10 @@ mod tests {
             Ok(ids.get_ids()[..len].to_vec())
         };
         let prompts = [prompt(1)?, prompt(2)?];
-        // `DS4_LANES_TEST_DECODE=N` (r80, slot-table race check): also decode N
-        // tokens per session after the prompt, so `DS4_SLOT_TABLE_VERIFY=1`
+        // `WW_LANES_TEST_DECODE=N` (r80, slot-table race check): also decode N
+        // tokens per session after the prompt, so `WW_SLOT_TABLE_VERIFY=1`
         // (checked in decode steps) sees the table the pairs left behind.
-        let decode: usize = std::env::var("DS4_LANES_TEST_DECODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let decode: usize = crate::env::var("WW_LANES_TEST_DECODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         // One arm: both prompts admitted together, stepped to completion;
         // the KV snapshot of each session after each chunk, the first token.
         let mut arm = |pairs: bool| -> Result<Vec<(Vec<(usize, Vec<u8>)>, Vec<u32>)>> {
@@ -623,10 +623,10 @@ mod tests {
             model.force_lanes = None;
             Ok(snaps.into_iter().zip(tokens).collect())
         };
-        // `DS4_LANES_TEST_WARM=1` (r80): one discarded serial arm first, so a
+        // `WW_LANES_TEST_WARM=1` (r80): one discarded serial arm first, so a
         // small expert cache starts every compared arm warm (a cold cache
         // takes other prompt kernel families: not comparable).
-        if std::env::var("DS4_LANES_TEST_WARM").as_deref() == Ok("1") {
+        if crate::env::var("WW_LANES_TEST_WARM").as_deref() == Ok("1") {
             arm(false)?;
         }
         let before = prompt_lanes::stats::stats().map(|s| (s.prompt_lanes_steps_two, s.lane_tag_violations));

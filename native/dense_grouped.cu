@@ -1,4 +1,4 @@
-// `DS4_DENSE_GROUPED=1` kernels (see native/dense_grouped.cuh and the
+// `WW_DENSE_GROUPED=1` kernels (see native/dense_grouped.cuh and the
 // launch description in native/dense.cu, `ds_project_grouped`).
 #include "stream.cuh"
 #define DS4_MXFP8_TILES_ONLY

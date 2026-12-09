@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """usage: nsys_idle_ledger.py <sqlite> [--json out.json] [--csv out.csv] [--top N] [--layers] [--pairs]
 
-Per-step, per-layer idle ledger for both GPUs of a DS4_NVTX=1 decode capture (light trace:
+Per-step, per-layer idle ledger for both GPUs of a WW_NVTX=1 decode capture (light trace:
 `nsys launch -t cuda,nvtx`, exported with `nsys export --type sqlite`). Standard library only;
 opens the export read-only.
 
@@ -85,7 +85,7 @@ HEURISTICS (explicit)
     printed start-lag distribution is the evidence that the ones that bind are real;
   - expert fetches = copies > 4 MB (13.3 MB each); copy roles come from the NVTX path at launch;
   - the layer owner is fixed (layers 0-19 device 0, 20-39 device 1);
-  - DS4_UPLOAD_STREAM's per-device copy stream (inferred: an engine stream the context flags non-blocking
+  - WW_UPLOAD_STREAM's per-device copy stream (inferred: an engine stream the context flags non-blocking
     that carries only <= 32 KiB H2D/D2H cudaMemcpyAsync copies) has no implicit legacy dependency in
     either direction; its attention uploads and router read-back are joined by their events (legacy waits
     `copied`, the stream waits `topk_done`, the host waits `ready`), and its copies are labelled
@@ -191,7 +191,7 @@ for st, c, ev in db.execute("select streamId,correlationId,eventId from CUPTI_AC
         waits.append((api[c][0], st, ev, c))
 
 wait_by_corr = {w[3]: w for w in waits}
-# DS4_UPLOAD_STREAM (r73, docs/upload-stream-2026-12-07.md): the per-device copy stream `up` carries the
+# WW_UPLOAD_STREAM (r73, docs/upload-stream-2026-12-07.md): the per-device copy stream `up` carries the
 # attention uploads (small H2D, cudaMemcpyAsync) and, with `attn,route`, the router read-back D2H, each
 # followed by a cudaEventRecord on it (`copied` / `ready`); the legacy stream waits `copied`, `up` waits
 # `topk_done`, and the host waits `ready` (cudaEventSynchronize in res_wait). It is created non-blocking, so
@@ -405,7 +405,7 @@ HOP_PUSH = re.compile(r"hop_push_kernel|hop_signal_kernel")
 def kernel_class(o):
     """What a kernel is doing, from its launch context and name."""
     p, l, ph = op_ctx(o)
-    # R4-9 hop fusion (DS4_HOP_FUSION): the one-CTA poller's whole span is a
+    # R4-9 hop fusion (WW_HOP_FUSION): the one-CTA poller's whole span is a
     # cross-device wait ("flag wait", read it as hop latency), the push /
     # signal kernels are the wire (SM stores over P2P).
     if HOP_POLL.search(o.name):
@@ -435,7 +435,7 @@ def copy_class(o):
             return "P2P expert fetch"
         return {"attn": "TP-dense wire", "moe_entry": "route/x staging wire", "res_launch": "collect wire",
                 "res_finish": "collect wire", "res_acquire": "staging wire"}.get(ph, f"peer wire ({ph})")
-    if o.pstream in UPLOAD_STREAMS:  # DS4_UPLOAD_STREAM copy stream
+    if o.pstream in UPLOAD_STREAMS:  # WW_UPLOAD_STREAM copy stream
         if o.ckind == 1:
             return "small H2D (upload stream)"
         return "route read-back D2H (upload stream)" if ph in ("moe_entry", "res_wait") else "D2H (upload stream)"
@@ -660,7 +660,7 @@ print(f"full steps {NSTEPS} (per device {steps_dev}); step interval " + ", ".joi
       + f"; peer copies in the window with unmapped logical stream: {unmapped}")
 if UPLOAD_STREAMS:
     R["upload_streams"] = {str(st): dv for st, dv in sorted(UPLOAD_STREAMS.items())}
-    print("DS4_UPLOAD_STREAM copy streams (non-blocking: no legacy implicit sync; joined by their events): "
+    print("WW_UPLOAD_STREAM copy streams (non-blocking: no legacy implicit sync; joined by their events): "
           + ", ".join(f"dev{dv} s{st}" for st, dv in sorted(UPLOAD_STREAMS.items(), key=lambda x: (x[1], x[0]))))
 
 by_cat = {d: collections.Counter() for d in DEVS}; by_det = {d: collections.Counter() for d in DEVS}

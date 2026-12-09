@@ -1,4 +1,4 @@
-// DS4_FAST_ATTN_V3 (attention core "stage B-lite", head-group sharing): the
+// WW_FAST_ATTN_V3 (attention core "stage B-lite", head-group sharing): the
 // v2 kernels' MMAs regrouped so that one CTA covers every head group of the
 // launch (G = nheads / 16; 4 at 64 heads, 2 on the TP half). v2 ran one CTA
 // per (tile, 16-head group, row), and each of the G CTAs re-read the same K

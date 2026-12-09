@@ -1,4 +1,4 @@
-"""CPU checks for the DS4_PROMPT_ORDER policy model in prefill_pipeline_sim.py (`policies`, `fixture`)."""
+"""CPU checks for the WW_PROMPT_ORDER policy model in prefill_pipeline_sim.py (`policies`, `fixture`)."""
 import json
 from pathlib import Path
 import sys

@@ -216,10 +216,10 @@ The medians use every sample, so the fast mode does not move them.
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
   revision `19c0529`), the production image (`latest`).
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env`. That file
-  holds the same `DS4_*` settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine
-  defaults `DS4_ADAPTIVE_DRAFT_BUDGET=0`, `DS4_MOE_CUDA_GRAPH=0` and `DS4_PEER_REDUCE=1`.
-- Two observability flags were added, as in every r77–r82 bracket: `DS4_STEP_TIMING=1` (host clock only) and
-  `DS4_MOE_STATS=0`.
+  holds the same `WW_*` settings as the live `dsv41-flash-rust` container; the benchmark container adds the engine
+  defaults `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
+- Two observability flags were added, as in every r77–r82 bracket: `WW_STEP_TIMING=1` (host clock only) and
+  `WW_MOE_STATS=0`.
 - A fresh, empty prefix tier per boot.
 - GPU core dumps and the hang watchdog were armed.
 - Harness checkout `627e0f7`.

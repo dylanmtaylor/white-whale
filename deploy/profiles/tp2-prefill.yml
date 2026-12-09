@@ -1,194 +1,194 @@
 services:
   dsv41-flash-exl3:
-    image: ${DS4_TP2_IMAGE:-ds4-flash-rs:tp2-r77-20261207}
+    image: ${WW_TP2_IMAGE:-ds4-flash-rs:ww-env-latest}
     environment:
-      DS4_MIXED_PREFILL_TURNS: "${DS4_MIXED_PREFILL_TURNS:-1}"
+      WW_MIXED_PREFILL_TURNS: "${WW_MIXED_PREFILL_TURNS:-1}"
       # Budget expert slots up to 80 GiB per GPU with 1 GiB headroom.
       # Allocation pressure can reclaim idle storage and evict eligible slots.
-      DS4_MOE_CACHE_GIB: "${DS4_MOE_CACHE_GIB:-80}"
-      DS4_MOE_HEADROOM_MIB: "${DS4_MOE_HEADROOM_MIB:-1024}"
-      DS4_MOE_INLINE_WIDE: "${DS4_MOE_INLINE_WIDE:-1}"
-      DS4_EVICT_RANK_FIRST: "${DS4_EVICT_RANK_FIRST:-1}"
+      WW_MOE_CACHE_GIB: "${WW_MOE_CACHE_GIB:-80}"
+      WW_MOE_HEADROOM_MIB: "${WW_MOE_HEADROOM_MIB:-1024}"
+      WW_MOE_INLINE_WIDE: "${WW_MOE_INLINE_WIDE:-1}"
+      WW_EVICT_RANK_FIRST: "${WW_EVICT_RANK_FIRST:-1}"
       # Prompt shards may displace decode slots up to this share of the cache in
       # scheduler steps without decoding requests (warm-server cold prefill).
-      DS4_PREFILL_SHARD_SHARE: "${DS4_PREFILL_SHARD_SHARE:-0.7}"
-      DS4_PREFILL_GPU_POOL_PAIRS: "${DS4_PREFILL_GPU_POOL_PAIRS:-1}"
-      DS4_DECODE_DEVICE_PAIRS: "${DS4_DECODE_DEVICE_PAIRS:-1}"
-      DS4_ASYNC_TRANSIENTS: "${DS4_ASYNC_TRANSIENTS:-0}"
-      DS4_KERNEL_SCRATCH_PREFLIGHT: "${DS4_KERNEL_SCRATCH_PREFLIGHT:-1}"
-      DS4_SCRATCH_PREFLIGHT: "${DS4_SCRATCH_PREFLIGHT:-1}"
-      DS4_SCRATCH_PREFLIGHT_MIN_MIB: "${DS4_SCRATCH_PREFLIGHT_MIN_MIB:-64}"
-      DS4_SCRATCH_RECOVERY_MARGIN_MIB: "${DS4_SCRATCH_RECOVERY_MARGIN_MIB:-512}"
-      DS4_RESERVE_ON_FAIL: "${DS4_RESERVE_ON_FAIL:-1}"
-      DS4_FAST_BUILD: "${DS4_FAST_BUILD:-1}"
-      DS4_PREFILL_ROUTER_BOUNDS: "${DS4_PREFILL_ROUTER_BOUNDS:-0}"
-      DS4_ENGRAM_RANDOM_READ: "${DS4_ENGRAM_RANDOM_READ:-0}"
-      DS4_TP_DENSE: "1"
-      DS4_TP2_PREFILL: "1"
-      DS4_PREFILL_LT: "1"
-      DS4_PREFILL_BOUNDED_REPLAY: "1"
-      DS4_PREFILL_INDEX_MMA: "1"
-      DS4_TP2_PACKED_INPUT: "1"
-      DS4_TP2_PEER_BOUNDARY: "${DS4_TP2_PEER_BOUNDARY:-1}"
-      DS4_TP2_PEER_DMA: "${DS4_TP2_PEER_DMA:-1}"
-      DS4_TP2_PREFILL_EXPERT_GIB:
-      DS4_TP2_PRELOAD_LAYERS: "${DS4_TP2_PRELOAD_LAYERS:-0}"
-      DS4_TP2_STAGE_WEIGHTS: "${DS4_TP2_STAGE_WEIGHTS:-1}"
-      DS4_PREFILL_BLAS: "${DS4_PREFILL_BLAS:-1}"
+      WW_PREFILL_SHARD_SHARE: "${WW_PREFILL_SHARD_SHARE:-0.7}"
+      WW_PREFILL_GPU_POOL_PAIRS: "${WW_PREFILL_GPU_POOL_PAIRS:-1}"
+      WW_DECODE_DEVICE_PAIRS: "${WW_DECODE_DEVICE_PAIRS:-1}"
+      WW_ASYNC_TRANSIENTS: "${WW_ASYNC_TRANSIENTS:-0}"
+      WW_KERNEL_SCRATCH_PREFLIGHT: "${WW_KERNEL_SCRATCH_PREFLIGHT:-1}"
+      WW_SCRATCH_PREFLIGHT: "${WW_SCRATCH_PREFLIGHT:-1}"
+      WW_SCRATCH_PREFLIGHT_MIN_MIB: "${WW_SCRATCH_PREFLIGHT_MIN_MIB:-64}"
+      WW_SCRATCH_RECOVERY_MARGIN_MIB: "${WW_SCRATCH_RECOVERY_MARGIN_MIB:-512}"
+      WW_RESERVE_ON_FAIL: "${WW_RESERVE_ON_FAIL:-1}"
+      WW_FAST_BUILD: "${WW_FAST_BUILD:-1}"
+      WW_PREFILL_ROUTER_BOUNDS: "${WW_PREFILL_ROUTER_BOUNDS:-0}"
+      WW_ENGRAM_RANDOM_READ: "${WW_ENGRAM_RANDOM_READ:-0}"
+      WW_TP_DENSE: "1"
+      WW_TP2_PREFILL: "1"
+      WW_PREFILL_LT: "1"
+      WW_PREFILL_BOUNDED_REPLAY: "1"
+      WW_PREFILL_INDEX_MMA: "1"
+      WW_TP2_PACKED_INPUT: "1"
+      WW_TP2_PEER_BOUNDARY: "${WW_TP2_PEER_BOUNDARY:-1}"
+      WW_TP2_PEER_DMA: "${WW_TP2_PEER_DMA:-1}"
+      WW_TP2_PREFILL_EXPERT_GIB:
+      WW_TP2_PRELOAD_LAYERS: "${WW_TP2_PRELOAD_LAYERS:-0}"
+      WW_TP2_STAGE_WEIGHTS: "${WW_TP2_STAGE_WEIGHTS:-1}"
+      WW_PREFILL_BLAS: "${WW_PREFILL_BLAS:-1}"
       # Round 27: 12 GiB (4 GiB churned cudaMalloc/cudaFree on 12k prompt chunks; idle pooled buffers are reclaimable).
-      DS4_TRANSIENT_POOL_MIB: "${DS4_TRANSIENT_POOL_MIB:-12288}"
-      DS4_FLASHINFER_PREFILL: "${DS4_FLASHINFER_PREFILL:-1}"
-      DS4_TP_DENSE_BF16_WIRE: "${DS4_TP_DENSE_BF16_WIRE:-1}"
-      DS4_PREFILL_INDEX_FP8: "${DS4_PREFILL_INDEX_FP8:-1}"
-      DS4_PREFILL_DECODER_PRUNE: "${DS4_PREFILL_DECODER_PRUNE:-1}"
+      WW_TRANSIENT_POOL_MIB: "${WW_TRANSIENT_POOL_MIB:-12288}"
+      WW_FLASHINFER_PREFILL: "${WW_FLASHINFER_PREFILL:-1}"
+      WW_TP_DENSE_BF16_WIRE: "${WW_TP_DENSE_BF16_WIRE:-1}"
+      WW_PREFILL_INDEX_FP8: "${WW_PREFILL_INDEX_FP8:-1}"
+      WW_PREFILL_DECODER_PRUNE: "${WW_PREFILL_DECODER_PRUNE:-1}"
       # Decode/coding experiments with measured gains, promoted from overlays.
-      DS4_EXPERT_EVICTION: "${DS4_EXPERT_EVICTION:-lfu}"
-      DS4_BATCH_TOPK: "${DS4_BATCH_TOPK:-1}"
-      DS4_C1_OUTPUT_CONSENSUS: "${DS4_C1_OUTPUT_CONSENSUS:-1}"
-      DS4_EXTEND_REPETITION: "${DS4_EXTEND_REPETITION:-1}"
-      DS4_HEAD_ROW_TILES: "${DS4_HEAD_ROW_TILES:-1}"
-      DS4_OUTPUT_LOOKUP: "${DS4_OUTPUT_LOOKUP:-repeated}"
-      DS4_AGENT_TEXT_CACHE: "${DS4_AGENT_TEXT_CACHE:-1}"
-      DS4_IDLE_TOOL_PREFILL_MAX_TOKENS: "${DS4_IDLE_TOOL_PREFILL_MAX_TOKENS:-32768}"
+      WW_EXPERT_EVICTION: "${WW_EXPERT_EVICTION:-lfu}"
+      WW_BATCH_TOPK: "${WW_BATCH_TOPK:-1}"
+      WW_C1_OUTPUT_CONSENSUS: "${WW_C1_OUTPUT_CONSENSUS:-1}"
+      WW_EXTEND_REPETITION: "${WW_EXTEND_REPETITION:-1}"
+      WW_HEAD_ROW_TILES: "${WW_HEAD_ROW_TILES:-1}"
+      WW_OUTPUT_LOOKUP: "${WW_OUTPUT_LOOKUP:-repeated}"
+      WW_AGENT_TEXT_CACHE: "${WW_AGENT_TEXT_CACHE:-1}"
+      WW_IDLE_TOOL_PREFILL_MAX_TOKENS: "${WW_IDLE_TOOL_PREFILL_MAX_TOKENS:-32768}"
       # Peer-index improves the measured TP2 index stage; callers can disable it if needed.
-      DS4_TP2_INDEX: "${DS4_TP2_INDEX:-1}"
+      WW_TP2_INDEX: "${WW_TP2_INDEX:-1}"
       # Exact sampled top-512 prompt selection (bit-exact; 196k cold -12..-20%).
-      DS4_PREFILL_SAMPLED_TOPK: "${DS4_PREFILL_SAMPLED_TOPK:-1}"
+      WW_PREFILL_SAMPLED_TOPK: "${WW_PREFILL_SAMPLED_TOPK:-1}"
       # Read cold prompt experts with parallel pread before staging (mmap faults ran at ~2 GB/s after decode).
-      DS4_EXPERT_PREAD: "${DS4_EXPERT_PREAD:-1}"
+      WW_EXPERT_PREAD: "${WW_EXPERT_PREAD:-1}"
       # Cut prompt rank shards from resident full slots on either GPU (bit-exact; first chunk after decode 13 -> 6 s).
-      DS4_TP2_SHARD_FROM_FULL: "${DS4_TP2_SHARD_FROM_FULL:-1}"
-      DS4_HOST_PAGE_POLICY: "${DS4_HOST_PAGE_POLICY:-cold}"
-      # Event-ordered TP2 broadcast/collect (pushes from the source stream): no host drains per layer. Safe only with DS4_RANK_RECLAIM=0 (30/30 fresh 196k gate).
-      DS4_TP2_ASYNC_PEER: "${DS4_TP2_ASYNC_PEER:-0}"
-      DS4_TP2_GROUP_ROWS: "${DS4_TP2_GROUP_ROWS:-2048}"
+      WW_TP2_SHARD_FROM_FULL: "${WW_TP2_SHARD_FROM_FULL:-1}"
+      WW_HOST_PAGE_POLICY: "${WW_HOST_PAGE_POLICY:-cold}"
+      # Event-ordered TP2 broadcast/collect (pushes from the source stream): no host drains per layer. Safe only with WW_RANK_RECLAIM=0 (30/30 fresh 196k gate).
+      WW_TP2_ASYNC_PEER: "${WW_TP2_ASYNC_PEER:-0}"
+      WW_TP2_GROUP_ROWS: "${WW_TP2_GROUP_ROWS:-2048}"
       # Prompt rank shards do not reclaim pooled buffers (a per-layer device sync); shortfalls evict a shard.
-      DS4_RANK_RECLAIM: "${DS4_RANK_RECLAIM:-0}"
+      WW_RANK_RECLAIM: "${WW_RANK_RECLAIM:-0}"
       # Decode routing, grouping and descriptor build on the GPU (round 14: C4 +13%, C6 +4%); the host reads back only the compact routes. Needs the device slot table.
-      DS4_GPU_SLOT_TABLE: "${DS4_GPU_SLOT_TABLE:-1}"
-      DS4_GPU_DISPATCH: "${DS4_GPU_DISPATCH:-1}"
+      WW_GPU_SLOT_TABLE: "${WW_GPU_SLOT_TABLE:-1}"
+      WW_GPU_DISPATCH: "${WW_GPU_DISPATCH:-1}"
       # GPU router for TP2 prompt chunks (round 18c): 60k cold prompts -5%, 16k/196k flat; deterministic, rare near-tie picks differ from the CPU router.
-      DS4_GPU_ROUTER: "${DS4_GPU_ROUTER:-1}"
+      WW_GPU_ROUTER: "${WW_GPU_ROUTER:-1}"
       # Prompts shorter than three chunks (24,576 tokens) run their expert layers on the full-format (decode) slots instead of re-staging TP2 rank shards (round 15: 1k-4k tails after decode 2-3x faster). Wide backbone batches stage through the peer's compact buffers.
-      DS4_RECIPE_PREFILL: "${DS4_RECIPE_PREFILL:-1}"
-      DS4_GPU_ROUTER_FULL: "${DS4_GPU_ROUTER_FULL:-1}"
-      DS4_HALF_STAGE: "${DS4_HALF_STAGE:-1}"
-      DS4_PROMPT_GROUPS: "${DS4_PROMPT_GROUPS:-4}"
-      DS4_XFER_COLLECT: "${DS4_XFER_COLLECT:-1}"
-      DS4_OVERLAP_PREFILL_ENGRAM: "${DS4_OVERLAP_PREFILL_ENGRAM:-1}"
+      WW_RECIPE_PREFILL: "${WW_RECIPE_PREFILL:-1}"
+      WW_GPU_ROUTER_FULL: "${WW_GPU_ROUTER_FULL:-1}"
+      WW_HALF_STAGE: "${WW_HALF_STAGE:-1}"
+      WW_PROMPT_GROUPS: "${WW_PROMPT_GROUPS:-4}"
+      WW_XFER_COLLECT: "${WW_XFER_COLLECT:-1}"
+      WW_OVERLAP_PREFILL_ENGRAM: "${WW_OVERLAP_PREFILL_ENGRAM:-1}"
       # Token embeddings gathered on the GPU from a pinned copy of the table (round 21: the host conversion + upload was 37 ms of every 8k chunk).
-      DS4_GPU_EMBED: "${DS4_GPU_EMBED:-1}"
+      WW_GPU_EMBED: "${WW_GPU_EMBED:-1}"
       # One kernel expands a branch output into the streams and prepares the next branch input (round 22; same arithmetic, one pass over h instead of three).
-      DS4_FUSE_RESIDUAL: "${DS4_FUSE_RESIDUAL:-1}"
+      WW_FUSE_RESIDUAL: "${WW_FUSE_RESIDUAL:-1}"
       # Decode attention: one launch per kernel for all sessions of a step instead of four per session (round 23: C4/C6 +2.5 %, bit-identical).
-      DS4_GROUP_ATTN: "${DS4_GROUP_ATTN:-1}"
+      WW_GROUP_ATTN: "${WW_GROUP_ATTN:-1}"
       # Round 24: grouped query/output rotations, window packing and window-ring writes for all decode spans.
-      DS4_GROUP_ROT: "${DS4_GROUP_ROT:-1}"
-      DS4_GROUP_WIN: "${DS4_GROUP_WIN:-1}"
+      WW_GROUP_ROT: "${WW_GROUP_ROT:-1}"
+      WW_GROUP_WIN: "${WW_GROUP_WIN:-1}"
       # Size-class transient buffers cost fresh 196k prompts 6 % (decode flat): off.
-      DS4_POOL_CLASSES: "${DS4_POOL_CLASSES:-0}"
+      WW_POOL_CLASSES: "${WW_POOL_CLASSES:-0}"
       # Round 68: decode layers whose experts are all resident skip capacity() (cudaMemGetInfo + idle-transient reclaim); +7% six-stream 404k coding, +5% 25k C6, all gates passed 2026-12-05.
-      DS4_LAZY_CAPACITY: "${DS4_LAZY_CAPACITY:-1}"
+      WW_LAZY_CAPACITY: "${WW_LAZY_CAPACITY:-1}"
       # Round 25 prompt path: concurrent wo_b input-halves exchange, fused finish with the peer sums,
       # FP16 peer-sum collect (quality-probed), early x staging. Fresh 196k 20.6 -> 18.6 s.
-      DS4_HALVES_CONCURRENT: "${DS4_HALVES_CONCURRENT:-1}"
-      DS4_FUSED_FINISH: "${DS4_FUSED_FINISH:-1}"
-      DS4_HALF_COLLECT: "${DS4_HALF_COLLECT:-1}"
-      DS4_EARLY_STAGE: "${DS4_EARLY_STAGE:-1}"
+      WW_HALVES_CONCURRENT: "${WW_HALVES_CONCURRENT:-1}"
+      WW_FUSED_FINISH: "${WW_FUSED_FINISH:-1}"
+      WW_HALF_COLLECT: "${WW_HALF_COLLECT:-1}"
+      WW_EARLY_STAGE: "${WW_EARLY_STAGE:-1}"
       # Round 26: BF16 layer-20 hand-off of h, fused query/output rotation in the prompt flash path.
-      DS4_MOVE_BF16: "${DS4_MOVE_BF16:-1}"
-      DS4_FLASH_ROT: "${DS4_FLASH_ROT:-1}"
+      WW_MOVE_BF16: "${WW_MOVE_BF16:-1}"
+      WW_FLASH_ROT: "${WW_FLASH_ROT:-1}"
       # Round 28: BF16 residual streams on prompts (custom FP32-accumulating hc projection; new output class).
-      DS4_H_BF16: "${DS4_H_BF16:-1}"
+      WW_H_BF16: "${WW_H_BF16:-1}"
       # Round 29: BF16 query and attention-output halves on the head-parallel prompt path (exact).
-      DS4_Q_BF16: "${DS4_Q_BF16:-1}"
-      DS4_O_BF16: "${DS4_O_BF16:-1}"
+      WW_Q_BF16: "${WW_Q_BF16:-1}"
+      WW_O_BF16: "${WW_O_BF16:-1}"
       # Round 30: early x staging on its own peer stream (the legacy null stream held the owner); boot warm-up prompt;
       # persistent peer flash pages (only new rows cross); peer sums collected in 4 pipelined token slices;
       # wo_b halves exchange + GEMMs pipelined in 4 token slices.
-      DS4_STAGE_STREAM: "${DS4_STAGE_STREAM:-1}"
-      DS4_WARMUP: "${DS4_WARMUP:-1}"
+      WW_STAGE_STREAM: "${WW_STAGE_STREAM:-1}"
+      WW_WARMUP: "${WW_WARMUP:-1}"
       # Candidate r68 (2026-12-05): the boot warm-up also decodes (1 and 6 sessions, drafter on); boot +4.9 s, outputs identical.
-      DS4_WARMUP_DECODE: "${DS4_WARMUP_DECODE:-1}"
-      DS4_PEER_PAGES: "${DS4_PEER_PAGES:-1}"
-      DS4_COLLECT_SLICES: "${DS4_COLLECT_SLICES:-4}"
-      DS4_WOB_SLICES: "${DS4_WOB_SLICES:-4}"
+      WW_WARMUP_DECODE: "${WW_WARMUP_DECODE:-1}"
+      WW_PEER_PAGES: "${WW_PEER_PAGES:-1}"
+      WW_COLLECT_SLICES: "${WW_COLLECT_SLICES:-4}"
+      WW_WOB_SLICES: "${WW_WOB_SLICES:-4}"
       # Round 31: free the prompt rank shards once no prompt is in progress (post-prompt decode +8 %).
-      DS4_RANK_DROP: "${DS4_RANK_DROP:-1}"
+      WW_RANK_DROP: "${WW_RANK_DROP:-1}"
       # Round 32: reuse the quantized input across consecutive prompt projections; BF16 MoE output for the fused residual.
-      DS4_REUSE_QUANT: "${DS4_REUSE_QUANT:-1}"
-      DS4_Y_BF16: "${DS4_Y_BF16:-1}"
+      WW_REUSE_QUANT: "${WW_REUSE_QUANT:-1}"
+      WW_Y_BF16: "${WW_Y_BF16:-1}"
       # Round 33: tensor-core indexer scorer in decode (new output class; GSM8K 98.5 %, HumanEval 159/164, needles 10/10).
       # r74 (2026-12-07): 3 = the same scorer with multi-row launches (bit-exact with 1; hang cleared in 7 boots; C1 -0.28 ms, C6 forward -1.4 ms).
-      DS4_DECODE_INDEX_MMA: "${DS4_DECODE_INDEX_MMA:-3}"
+      WW_DECODE_INDEX_MMA: "${WW_DECODE_INDEX_MMA:-3}"
       # Round 34: deferred frees wait for both GPUs (hardening after the 2026-12-01 Xid 31).
-      DS4_FREE_ALL_DEVICES: "${DS4_FREE_ALL_DEVICES:-1}"
-      # Candidate r68 (2026-12-05): an idle-pool reclaim retires its buffers behind one all-stream fence (needs DS4_FREE_ALL_DEVICES=1);
+      WW_FREE_ALL_DEVICES: "${WW_FREE_ALL_DEVICES:-1}"
+      # Candidate r68 (2026-12-05): an idle-pool reclaim retires its buffers behind one all-stream fence (needs WW_FREE_ALL_DEVICES=1);
       # +4 to +5% six-stream 404k coding in 3/3 brackets, +1 to +2% 25k C6, +6% 400k essays, outputs identical.
-      DS4_FREE_BATCH: "${DS4_FREE_BATCH:-1}"
+      WW_FREE_BATCH: "${WW_FREE_BATCH:-1}"
       # E3 (2026-12-05): decode arena v2, a per-step bump arena with fence-free same-stream reuse, capped at 128 MiB per GPU;
       # six-stream 404k coding +11 % (2/2 brackets), 25k C6 +6 %, 400k essays +12 to +13 %, needles 5/5, outputs identical.
-      DS4_DECODE_ARENA: "${DS4_DECODE_ARENA:-2}"
-      DS4_DECODE_ARENA_MIB: "${DS4_DECODE_ARENA_MIB:-128}"
-      # R3-4a (2026-12-06): drafter width 9 in steps with one verifying session (DS4_SPEC_K=7 otherwise);
+      WW_DECODE_ARENA: "${WW_DECODE_ARENA:-2}"
+      WW_DECODE_ARENA_MIB: "${WW_DECODE_ARENA_MIB:-128}"
+      # R3-4a (2026-12-06): drafter width 9 in steps with one verifying session (WW_SPEC_K=7 otherwise);
       # C1 404k +3.2 %, C6 404k and 25k C6 at the controls, outputs identical.
-      DS4_SPEC_K_SOLO: "${DS4_SPEC_K_SOLO:-9}"
+      WW_SPEC_K_SOLO: "${WW_SPEC_K_SOLO:-9}"
       # r69 (2026-12-06): decode MoE entry stages routes/x on the peer link's own stream before the shared expert (N1),
       # and cold expert fetches copy on a per-device fetch stream while the resident experts run first (R4-7).
       # Both: C6 404k forward 66.4 -> 60.3 ms, C1 404k +6.1 %, 25k C6 +3.8 %, outputs identical, poison boots clean.
-      DS4_EARLY_STAGING: "${DS4_EARLY_STAGING:-1}"
-      DS4_FETCH_SPLIT: "${DS4_FETCH_SPLIT:-1}"
+      WW_EARLY_STAGING: "${WW_EARLY_STAGING:-1}"
+      WW_FETCH_SPLIT: "${WW_FETCH_SPLIT:-1}"
       # r70 (2026-12-06): hyper-connection tail on a side stream (N2 / C1 lever 2), prompt-sized buffers released once no
       # prompt is in flight (R4-1c), and hop fusion of the decode staging + TP-dense wires (R4-9 stages 1+3: P2P stores
       # + flag pollers, direct TP return cleared by stage 0). All three: C1 404k step 26.45/26.27 -> 23.74 ms (267 tok/s),
       # C6 404k forward 61.1 -> 55.0 ms, 25k C6 +4 %, coding fills x0.59, outputs identical, poison boots clean.
-      DS4_HC_SIDE_STREAM: "${DS4_HC_SIDE_STREAM:-1}"
-      DS4_PROMPT_BUFFER_RELEASE: "${DS4_PROMPT_BUFFER_RELEASE:-1}"
+      WW_HC_SIDE_STREAM: "${WW_HC_SIDE_STREAM:-1}"
+      WW_PROMPT_BUFFER_RELEASE: "${WW_PROMPT_BUFFER_RELEASE:-1}"
       # r71 (2026-12-06): + `collect` (R4-9 stage 2: the MoE peer collect becomes a P2P push into a persistent landing + flag
-      # poller, no done event pair, no pooled collect destination; push mode, DS4_HOP_FUSION_COLLECT unset). C1 404k step
+      # poller, no done event pair, no pooled collect destination; push mode, WW_HOP_FUSION_COLLECT unset). C1 404k step
       # 23.75/23.74 -> 23.03 ms (275 tok/s), C6 404k forward 54.97/54.89 -> 53.76 ms, 25k C6 +3 %, outputs identical, poison clean.
-      DS4_HOP_FUSION: "${DS4_HOP_FUSION:-staging,tp,collect}"
-      DS4_HOP_FUSION_MODE: "${DS4_HOP_FUSION_MODE:-flag}"
-      DS4_HOP_FUSION_TP_RETURN: "${DS4_HOP_FUSION_TP_RETURN:-direct}"
+      WW_HOP_FUSION: "${WW_HOP_FUSION:-staging,tp,collect}"
+      WW_HOP_FUSION_MODE: "${WW_HOP_FUSION_MODE:-flag}"
+      WW_HOP_FUSION_TP_RETURN: "${WW_HOP_FUSION_TP_RETURN:-direct}"
       # r73 (2026-12-07): C6 host path (anchored never-crediting free-memory estimate + route-wait pre-query instead of
       # ~17 cudaMemGetInfo per C6 step; cheaper res_acquire bookkeeping) and the attention uploads + router read-back on a
       # copy stream. Verify boot: in-step overestimate 62 MiB (gate 64), served share 0.97. Both: C1 404k step 23.02/23.09
       # -> 22.48 ms (282 tok/s), C6 404k forward 53.86/53.83 -> 52.16 ms, 25k flat, outputs identical, poison clean, fills x1.00.
-      DS4_MEMINFO_CACHE: "${DS4_MEMINFO_CACHE:-2}"
-      DS4_RES_ACQUIRE_LITE: "${DS4_RES_ACQUIRE_LITE:-1}"
-      DS4_UPLOAD_STREAM: "${DS4_UPLOAD_STREAM:-attn,route}"
+      WW_MEMINFO_CACHE: "${WW_MEMINFO_CACHE:-2}"
+      WW_RES_ACQUIRE_LITE: "${WW_RES_ACQUIRE_LITE:-1}"
+      WW_UPLOAD_STREAM: "${WW_UPLOAD_STREAM:-attn,route}"
       # r75 (2026-12-07): seven bit-exact kernel levers + the R3-2 one-tile verification policy (identity tests, poison,
       # hashes identical in every arm). All together (XALL): C1 404k step 22.31 -> 19.52 ms (324.6 tok/s), C6 404k
       # forward 51.24 -> 41.29 ms (510 tok/s), 25k 587 -> 727 tok/s. Per lever: benchmarks/reports/r75-kernel-levers-20261207.md.
-      DS4_EXPAND_PREPARE_V2: "${DS4_EXPAND_PREPARE_V2:-1}"
-      DS4_STABLE_DOT_WS: "${DS4_STABLE_DOT_WS:-1}"
-      DS4_ROUTE_TOPK_V2: "${DS4_ROUTE_TOPK_V2:-1}"
-      DS4_FAST_ATTN_V2: "${DS4_FAST_ATTN_V2:-1}"
-      DS4_INDEX_SELECT_BATCH: "${DS4_INDEX_SELECT_BATCH:-1}"
-      DS4_INDEX_SELECT_RADIX: "${DS4_INDEX_SELECT_RADIX:-1}"
-      DS4_EXPERT_GRID_FIT: "${DS4_EXPERT_GRID_FIT:-1}"
-      DS4_QKV_PREP_FUSE: "${DS4_QKV_PREP_FUSE:-1}"
-      DS4_SPLIT_ARGMAX: "${DS4_SPLIT_ARGMAX:-1}"
-      DS4_VERIFY_MX_TILES_UPTO: "${DS4_VERIFY_MX_TILES_UPTO:-48}"
+      WW_EXPAND_PREPARE_V2: "${WW_EXPAND_PREPARE_V2:-1}"
+      WW_STABLE_DOT_WS: "${WW_STABLE_DOT_WS:-1}"
+      WW_ROUTE_TOPK_V2: "${WW_ROUTE_TOPK_V2:-1}"
+      WW_FAST_ATTN_V2: "${WW_FAST_ATTN_V2:-1}"
+      WW_INDEX_SELECT_BATCH: "${WW_INDEX_SELECT_BATCH:-1}"
+      WW_INDEX_SELECT_RADIX: "${WW_INDEX_SELECT_RADIX:-1}"
+      WW_EXPERT_GRID_FIT: "${WW_EXPERT_GRID_FIT:-1}"
+      WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
+      WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
+      WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"
       # r76 (2026-12-07, image tp2-r76-20261207 also creates the HC side dense contexts at boot): the X2 confidence-gate
       # policy (replaces threshold 0.4 + batch delta 0.1; C1 404k 324.2/324.8 -> 328.0 tok/s, 6.19 tokens and 7.43 rows per
       # step, C6 and 25k at or above the controls, outputs identical) and engine-owned 8 MiB cuBLAS workspaces (cuBLAS's
       # untracked default pools 130 -> 2 MiB per GPU, prime and decode flat). benchmarks/reports/r76-gate-policy-contexts-20261207.md
-      DS4_CONFIDENCE_POLICY: "${DS4_CONFIDENCE_POLICY:-fixed:0.4+survival:0.2/fixed:0.5+survival:0.2}"
+      WW_CONFIDENCE_POLICY: "${WW_CONFIDENCE_POLICY:-fixed:0.4+survival:0.2/fixed:0.5+survival:0.2}"
       # r79 (2026-12-08): 32 MiB instead of r76's 8. The 8 MiB workspace made cuBLAS pick another prompt-path GEMM
       # algorithm (the 100k needle outputs changed, r78); 32 restores r68c's outputs exactly at +24 MiB tracked per
       # context (+48 MiB per GPU), untracked still 2 MiB. Cold bracket AC1/AX/AC2: all hashes identical, needle = r68c,
       # prime 204.6/205.8/206.0 s, C1 18.76/18.66/18.80 ms, C6 forward 39.37/38.38/38.48, 25k 713.9/736.6/737.8.
-      DS4_CUBLAS_WORKSPACE_MIB: "${DS4_CUBLAS_WORKSPACE_MIB:-32}"
+      WW_CUBLAS_WORKSPACE_MIB: "${WW_CUBLAS_WORKSPACE_MIB:-32}"
       # r82 (2026-12-08, image tp2-r82-20261208): prompt indexer v2 (mode 8) and the three owner-rebalance items, all
       # bit-identical (GPU identity tests passed; every cold arm's prime / C6 / C1 / 25k / 100k needle hashes = references).
       # Cold bracket, controls 205.6 / 205.0 / 204.7 s: INDEX_V2=2 alone 187.5, =1 alone 185.9 (indexer 147 / 157 ->
       # 48 / 55 ms per chunk per GPU at ~210k), PEER_WORK 203.7, STORE_ASYNC 203.4, ENGRAM_SLICED 203.5, all four 182.6 s;
       # single prompt 505k 46.1-48.1 -> 39.5 / 41.6 s; decode flat. benchmarks/reports/r82-prefill-kernels-20261208.md
-      DS4_PROMPT_INDEX_V2: "${DS4_PROMPT_INDEX_V2:-1}"
-      DS4_PROMPT_PEER_WORK: "${DS4_PROMPT_PEER_WORK:-1}"
-      DS4_PREFIX_STORE_ASYNC: "${DS4_PREFIX_STORE_ASYNC:-1}"
-      DS4_ENGRAM_RETURN_SLICED: "${DS4_ENGRAM_RETURN_SLICED:-1}"
+      WW_PROMPT_INDEX_V2: "${WW_PROMPT_INDEX_V2:-1}"
+      WW_PROMPT_PEER_WORK: "${WW_PROMPT_PEER_WORK:-1}"
+      WW_PREFIX_STORE_ASYNC: "${WW_PREFIX_STORE_ASYNC:-1}"
+      WW_ENGRAM_RETURN_SLICED: "${WW_ENGRAM_RETURN_SLICED:-1}"
       # r81 (2026-12-08, image tp2-r81-20261208, no env change): dense prefill scratch regrows get one evict-and-retry
       # (counted in /metrics scratch_recoveries, logged as `scratch recovery: <family> ...`) and every error response
       # logs one `request error id=.. phase=.. class=..` line (/metrics request_errors). Cold C/X/C flat, hashes identical.
@@ -196,22 +196,22 @@ services:
       # C1 (~10 rows) keeps v2 and C6 (~36 rows) gets v3; bit-identical either way. Warm bracket C/X1/X2/C: C1 18.69 /
       # 18.66 / 18.74 / 18.75 ms, C6 forward 37.71 / 37.28 / 37.48 / 37.69, 25k 738.6 / 747.1 / 745.2 / 737.7; v3 launches
       # 0 in C1, 77 % in C6; cold gate: C6 attention family 1.75 / 1.72 -> 1.46 ms, C6 forward 38.62 / 38.63 -> 38.14.
-      DS4_FAST_ATTN_V3: "${DS4_FAST_ATTN_V3:-1}"
-      DS4_FAST_ATTN_V3_MIN_ROWS: "${DS4_FAST_ATTN_V3_MIN_ROWS:-16}"
+      WW_FAST_ATTN_V3: "${WW_FAST_ATTN_V3:-1}"
+      WW_FAST_ATTN_V3_MIN_ROWS: "${WW_FAST_ATTN_V3_MIN_ROWS:-16}"
       # r77 (2026-12-07, image tp2-r77-20261207: runtime-flags admin endpoint + four default-off kernel branches): three
       # bit-exact dispatch levers from the warm bracket (one boot, flags flipped via /admin/flags, interleaved controls),
       # all three together (XA, 2 samples): C1 404k step 18.91/18.92 -> 18.69/18.70 ms, C6 404k forward 37.92/37.91 ->
       # 37.56/37.53 and draft+forward+finish 45.05 -> 44.36/44.32 ms, 25k +0.5 %, outputs identical.
       # benchmarks/reports/r77-warm-kernels-20261207.md
-      DS4_INDEX_SCORE_EPILOGUE: "${DS4_INDEX_SCORE_EPILOGUE:-2}"
-      DS4_HEAD_TOKEN_TILES: "${DS4_HEAD_TOKEN_TILES:-8}"
-      DS4_STABLE_DOT_WS_R: "${DS4_STABLE_DOT_WS_R:-8}"
-      DS4_STABLE_DOT_WS_TB: "${DS4_STABLE_DOT_WS_TB:-4}"
-      DS4_COLD_PLAN: "${DS4_COLD_PLAN:-/plans/cold-local.json}"
-      DS4_COLD_PROMPT: "${DS4_COLD_PROMPT:-1}"
-      DS4_HOT_PIN: "${DS4_HOT_PIN:-1}"
-      DS4_FULL_TAIL_ROWS: "${DS4_FULL_TAIL_ROWS:-524288}"
-      DS4_WIDE_STAGE: "${DS4_WIDE_STAGE:-1}"
+      WW_INDEX_SCORE_EPILOGUE: "${WW_INDEX_SCORE_EPILOGUE:-2}"
+      WW_HEAD_TOKEN_TILES: "${WW_HEAD_TOKEN_TILES:-8}"
+      WW_STABLE_DOT_WS_R: "${WW_STABLE_DOT_WS_R:-8}"
+      WW_STABLE_DOT_WS_TB: "${WW_STABLE_DOT_WS_TB:-4}"
+      WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-local.json}"
+      WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
+      WW_HOT_PIN: "${WW_HOT_PIN:-1}"
+      WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"
+      WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"
       # Each GPU stages its expert misses and launches its groups on its own host thread for full-slot prompts (round 17: tails after decode 5-22% faster).
-      DS4_PROMPT_THREADS: "${DS4_PROMPT_THREADS:-1}"
-    command: ["serve", "--host", "0.0.0.0", "--port", "8001", "--served-model-name", "DeepSeek V4.1 Flash", "--max-model-len", "524288", "--chunk-size", "${DS4_PREFILL_CHUNK:-12288}"]
+      WW_PROMPT_THREADS: "${WW_PROMPT_THREADS:-1}"
+    command: ["serve", "--host", "0.0.0.0", "--port", "8001", "--served-model-name", "DeepSeek V4.1 Flash", "--max-model-len", "524288", "--chunk-size", "${WW_PREFILL_CHUNK:-12288}"]

@@ -124,7 +124,7 @@ impl AttentionState {
         Ok(out)
     }
 
-    /// `DS4_PREFIX_STORE_ASYNC=1`: the parts of the `encode_snapshot(pos)`
+    /// `WW_PREFIX_STORE_ASYNC=1`: the parts of the `encode_snapshot(pos)`
     /// image (same checks, same order, same bytes): the header and any
     /// host-resident rows as host bytes, each live window ring as its
     /// chronological suffix, each device-resident compressed row range as a
@@ -393,7 +393,7 @@ mod tests {
     #[ignore = "requires both inference GPUs"]
     fn cuda_restore_profile_completes_once_after_the_last_successful_install() -> Result<()> {
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "mask to both inference GPUs"
         );
         let pos = 257;
@@ -477,9 +477,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible inference GPU"]
+    #[ignore = "set WW_TEST_DEVICE to a visible inference GPU"]
     fn cuda_prefix_then_live_rotation_round_trip_wrapped_rings_and_compressed_rows() -> Result<()> {
-        let dev: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let (pos, prompt, limit) = (275, 521, 612);
         let bytes = payload(pos)?;
         let image = Bytes::copy_from_slice(&bytes);

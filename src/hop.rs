@@ -1,29 +1,29 @@
-//! R4-9 hop fusion (`DS4_HOP_FUSION`, docs/r4-9-hop-fusion-2026-12-06.md):
+//! R4-9 hop fusion (`WW_HOP_FUSION`, docs/r4-9-hop-fusion-2026-12-06.md):
 //! cross-device decode hops as P2P stores into persistent landing buffers on
 //! the consuming GPU, published with a 64-bit monotonic sequence number and
 //! consumed by a one-CTA poller kernel (`native/hop.cu`).
 //!
-//! - `DS4_HOP_FUSION=<comma list>` of `staging` (stage 1: the decode MoE
+//! - `WW_HOP_FUSION=<comma list>` of `staging` (stage 1: the decode MoE
 //!   route/x staging), `tp` (stage 3: the TP-dense `wq_b`/`wo_b` input and
 //!   return wires) and `collect` (stage 2: the decode MoE peer collect; needs
 //!   `staging`, whose hop chain orders the collect landing's reuse).
 //!   Unset or empty: off, and every call path is the one before this change.
-//! - `DS4_HOP_FUSION_MODE=flag|event` (default `flag`): `event` keeps the P2P
+//! - `WW_HOP_FUSION_MODE=flag|event` (default `flag`): `event` keeps the P2P
 //!   stores but waits a cross-device event recorded after the producer
 //!   instead of polling (the stage-0 fallback, "R4-9-lite").
-//! - `DS4_HOP_FUSION_TIMEOUT_MS` (default 10000): the pollers' spin bound, a
+//! - `WW_HOP_FUSION_TIMEOUT_MS` (default 10000): the pollers' spin bound, a
 //!   deadlock detector. A timeout fails the step at its end through the CUDA
 //!   error path and turns fusion off for the process.
-//! - `DS4_HOP_FUSION_ROWS`: overrides the landing row bound (default: the
+//! - `WW_HOP_FUSION_ROWS`: overrides the landing row bound (default: the
 //!   widest verification batch the boot can schedule, see `row_bound`).
-//! - `DS4_HOP_FUSION_TP_RETURN=direct` (default `push`): the TP return of
+//! - `WW_HOP_FUSION_TP_RETURN=direct` (default `push`): the TP return of
 //!   modes 3/4/7 is stored straight into the owner's landing by the
 //!   projection's last kernel and published by a separate signal kernel,
 //!   instead of projected locally and pushed (read by
 //!   `native/parallel_dense.cu`; only `direct` changes anything). Opt-in
 //!   until stage 0's `store-signal-kernel` mode shows that a producing
 //!   kernel's peer stores are visible before a later kernel's release.
-//! - `DS4_HOP_FUSION_COLLECT=direct` (default `push`): the same rule for the
+//! - `WW_HOP_FUSION_COLLECT=direct` (default `push`): the same rule for the
 //!   collect. `push`: the peer's expert passes write their own persistent
 //!   output rows and a push kernel (which publishes itself) moves them into
 //!   the owner's collect landing. `direct`: the expert passes store their
@@ -31,7 +31,7 @@
 //!   publishes (review M1: not proven by the PTX model; opt-in until stage
 //!   0's `store-signal-kernel` mode passes).
 //!
-//! - `DS4_HOP_FUSION_STAGING=direct` (default `push`, §10.13 of the design
+//! - `WW_HOP_FUSION_STAGING=direct` (default `push`, §10.13 of the design
 //!   doc): in a fused staging layer the producers of the staged payload store
 //!   it into the peer's staging landing themselves: the router top-k kernel
 //!   the packed routes, and the FFN-input kernel (`expand_prepare` /
@@ -40,12 +40,12 @@
 //!   side stream, no `SideJoin`. When the layer's `x` did not come from a
 //!   producer that stored it (`direct_x` record missing or not matching) the
 //!   routes stay direct and `x` alone is pushed (counted).
-//!   `DS4_HOP_FUSION_STAGING_X_ROWS=<n>` (1..=128, default: no cap) keeps
+//!   `WW_HOP_FUSION_STAGING_X_ROWS=<n>` (1..=128, default: no cap) keeps
 //!   the direct `x` store to steps of at most `n` rows (wider steps push `x`
 //!   on the side stream, overlapped with the shared expert, routes still
 //!   direct): the knob for C6 if the owner-side store time of a ~1 MB `x`
 //!   inside `expand_prepare` costs more than the push it replaces.
-//! - `DS4_HOP_FUSION_TP_INPUT=direct` (default `push`): the same for the
+//! - `WW_HOP_FUSION_TP_INPUT=direct` (default `push`): the same for the
 //!   fused `wq_b` input (the q norm stores it into the peer's TP-input
 //!   landing; a signal replaces the input push). `wo_b`'s input (`wo_a`'s
 //!   grouped projection, mode-dependent last writers incl. cuBLAS) keeps the
@@ -121,7 +121,7 @@ impl Channels {
     }
 }
 
-/// `DS4_HOP_FUSION`: unset or empty is off; otherwise a comma list of
+/// `WW_HOP_FUSION`: unset or empty is off; otherwise a comma list of
 /// `staging`, `tp`, `collect` (whitespace around items ignored, repeats
 /// allowed). Anything else is a startup error.
 pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {
@@ -134,13 +134,13 @@ pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {
             "staging" => c.staging = true,
             "tp" => c.tp = true,
             "collect" => c.collect = true,
-            _ => bail!("DS4_HOP_FUSION must be a comma list of staging, tp, collect (got {item:?})"),
+            _ => bail!("WW_HOP_FUSION must be a comma list of staging, tp, collect (got {item:?})"),
         }
     }
     Ok(c)
 }
 
-/// `DS4_HOP_FUSION_COLLECT`: how the fused collect's payload reaches the
+/// `WW_HOP_FUSION_COLLECT`: how the fused collect's payload reaches the
 /// owner's landing (`push`, the default, or `direct`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CollectMode {
@@ -157,11 +157,11 @@ pub(crate) fn parse_collect_mode(value: Option<&str>) -> Result<CollectMode> {
     match value.map(str::trim) {
         None | Some("") | Some("push") => Ok(CollectMode::Push),
         Some("direct") => Ok(CollectMode::Direct),
-        Some(other) => bail!("DS4_HOP_FUSION_COLLECT must be push or direct (got {other:?})"),
+        Some(other) => bail!("WW_HOP_FUSION_COLLECT must be push or direct (got {other:?})"),
     }
 }
 
-/// `DS4_HOP_FUSION_STAGING` / `DS4_HOP_FUSION_TP_INPUT`: how a fused hop's
+/// `WW_HOP_FUSION_STAGING` / `WW_HOP_FUSION_TP_INPUT`: how a fused hop's
 /// payload reaches the consumer's landing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Producer {
@@ -192,7 +192,7 @@ pub(crate) fn parse_mode(value: Option<&str>) -> Result<Mode> {
     match value.map(str::trim) {
         None | Some("") | Some("flag") => Ok(Mode::Flag),
         Some("event") => Ok(Mode::Event),
-        Some(other) => bail!("DS4_HOP_FUSION_MODE must be flag or event (got {other:?})"),
+        Some(other) => bail!("WW_HOP_FUSION_MODE must be flag or event (got {other:?})"),
     }
 }
 
@@ -202,15 +202,15 @@ pub(crate) fn parse_timeout_ms(value: Option<&str>) -> Result<u64> {
     };
     let ms: u64 = text
         .parse()
-        .with_context(|| format!("DS4_HOP_FUSION_TIMEOUT_MS must be an integer (got {text:?})"))?;
+        .with_context(|| format!("WW_HOP_FUSION_TIMEOUT_MS must be an integer (got {text:?})"))?;
     if !(1..=3_600_000).contains(&ms) {
-        bail!("DS4_HOP_FUSION_TIMEOUT_MS must be in 1..=3600000");
+        bail!("WW_HOP_FUSION_TIMEOUT_MS must be in 1..=3600000");
     }
     Ok(ms)
 }
 
 pub(crate) fn parse_rows(value: Option<&str>) -> Result<Option<usize>> {
-    parse_rows_named("DS4_HOP_FUSION_ROWS", value)
+    parse_rows_named("WW_HOP_FUSION_ROWS", value)
 }
 
 fn parse_rows_named(name: &str, value: Option<&str>) -> Result<Option<usize>> {
@@ -226,14 +226,14 @@ fn parse_rows_named(name: &str, value: Option<&str>) -> Result<Option<usize>> {
     Ok(Some(rows))
 }
 
-/// `DS4_HOP_FUSION_STAGING_X_ROWS`: unset or empty is no cap; else 1..=128.
+/// `WW_HOP_FUSION_STAGING_X_ROWS`: unset or empty is no cap; else 1..=128.
 pub(crate) fn parse_staging_x_rows(value: Option<&str>) -> Result<Option<usize>> {
-    parse_rows_named("DS4_HOP_FUSION_STAGING_X_ROWS", value)
+    parse_rows_named("WW_HOP_FUSION_STAGING_X_ROWS", value)
 }
 
 /// Landing row bound: the widest verification batch, max over n = 1..=max_seqs
-/// of n x (width(n) + 1), width(1) = `DS4_SPEC_K_SOLO` when set, else
-/// `DS4_SPEC_K` (0 without a learned drafter). Production: max(1 x 10,
+/// of n x (width(n) + 1), width(1) = `WW_SPEC_K_SOLO` when set, else
+/// `WW_SPEC_K` (0 without a learned drafter). Production: max(1 x 10,
 /// 6 x 8) = 48. Lookup verification widths and the warm-up's forced shapes
 /// are wider and take the event path per call (counted).
 pub(crate) fn row_bound(max_seqs: usize, multi: usize, solo: Option<usize>) -> usize {
@@ -264,17 +264,17 @@ pub(crate) fn capacities(c: Channels, rows: usize) -> [u64; KINDS] {
 /// the values that keep them off. The first violation refuses fusion for the
 /// process (boot line), like the decode-arena allow-list.
 const REFUSED: &[(&str, &[&str], &str)] = &[
-    ("DS4_DECODE_TP", &["", "0"], "head-split TP decode has its own wires"),
-    ("DS4_DECODE_PIPELINE", &["", "0"], "pipelined decode is not audited"),
-    ("DS4_HOMES_THREADS", &["", "0"], "two issuing threads break the single-thread invariant"),
-    ("DS4_HOMES", &["", "1"], "two homes are not audited"),
-    ("DS4_HOME", &[""], "a fixed home is not audited"),
-    ("DS4_CPU_EXPERTS", &["", "0"], "host threads publish into GPU work"),
-    ("DS4_SYNC_FREE", &["", "0"], "host threads publish into GPU work"),
-    ("DS4_MOE_CUDA_GRAPH", &["", "0"], "MoE graph replays are not audited"),
-    ("DS4_DECODE_GRAPH", &["", "0"], "a captured poller would replay a stale sequence number"),
-    ("DS4_PEER_OUTPUT_RING", &["", "0"], "the peer output ring is not audited with fused hops"),
-    ("DS4_ASYNC_TRANSIENTS", &["", "0"], "unaudited pool retirement of the side-stream reader"),
+    ("WW_DECODE_TP", &["", "0"], "head-split TP decode has its own wires"),
+    ("WW_DECODE_PIPELINE", &["", "0"], "pipelined decode is not audited"),
+    ("WW_HOMES_THREADS", &["", "0"], "two issuing threads break the single-thread invariant"),
+    ("WW_HOMES", &["", "1"], "two homes are not audited"),
+    ("WW_HOME", &[""], "a fixed home is not audited"),
+    ("WW_CPU_EXPERTS", &["", "0"], "host threads publish into GPU work"),
+    ("WW_SYNC_FREE", &["", "0"], "host threads publish into GPU work"),
+    ("WW_MOE_CUDA_GRAPH", &["", "0"], "MoE graph replays are not audited"),
+    ("WW_DECODE_GRAPH", &["", "0"], "a captured poller would replay a stale sequence number"),
+    ("WW_PEER_OUTPUT_RING", &["", "0"], "the peer output ring is not audited with fused hops"),
+    ("WW_ASYNC_TRANSIENTS", &["", "0"], "unaudited pool retirement of the side-stream reader"),
 ];
 
 pub(crate) fn refusal(get: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -299,7 +299,7 @@ pub(crate) struct Config {
     pub collect_mode: CollectMode,
     pub staging_producer: Producer,
     pub tp_input_producer: Producer,
-    /// `DS4_HOP_FUSION_STAGING_X_ROWS`: direct `x` stores only up to this
+    /// `WW_HOP_FUSION_STAGING_X_ROWS`: direct `x` stores only up to this
     /// many rows (`None`: up to the landing bound).
     pub staging_x_rows: Option<usize>,
 }
@@ -314,12 +314,12 @@ static FUSED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static FALLBACK_ROWS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static FALLBACK_OTHER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static TP_OTHER_SHAPES: AtomicU64 = AtomicU64::new(0);
-/// `DS4_HOP_FUSION_STAGING=direct`: fused layers whose routes AND `x` were
+/// `WW_HOP_FUSION_STAGING=direct`: fused layers whose routes AND `x` were
 /// stored by their producers; layers whose routes were direct but whose `x`
 /// was pushed (no matching producer record).
 static STAGING_DIRECT: AtomicU64 = AtomicU64::new(0);
 static STAGING_DIRECT_X_PUSH: AtomicU64 = AtomicU64::new(0);
-/// `DS4_HOP_FUSION_TP_INPUT=direct`: fused TP calls whose input was stored by
+/// `WW_HOP_FUSION_TP_INPUT=direct`: fused TP calls whose input was stored by
 /// its producer (signal instead of push).
 static TP_INPUT_DIRECT: AtomicU64 = AtomicU64::new(0);
 
@@ -426,7 +426,7 @@ pub(crate) fn skip_done_pairs(staging_fused: bool, collect: Option<Decision>) ->
     staging_fused && collect == Some(Decision::Fuse)
 }
 
-/// `DS4_HOP_FUSION_COLLECT=direct` is booted.
+/// `WW_HOP_FUSION_COLLECT=direct` is booted.
 pub(crate) fn collect_direct() -> bool {
     config().is_some_and(|c| c.channels.collect && c.collect_mode == CollectMode::Direct)
 }
@@ -443,12 +443,12 @@ pub(crate) fn collect_landing(owner: i32, rows: usize) -> *mut f32 {
     }
 }
 
-/// `DS4_HOP_FUSION_STAGING=direct` is booted (with `staging`).
+/// `WW_HOP_FUSION_STAGING=direct` is booted (with `staging`).
 pub(crate) fn staging_direct() -> bool {
     config().is_some_and(|c| c.channels.staging && c.staging_producer == Producer::Direct)
 }
 
-/// `DS4_HOP_FUSION_TP_INPUT=direct` is booted (with `tp`).
+/// `WW_HOP_FUSION_TP_INPUT=direct` is booted (with `tp`).
 pub(crate) fn tp_input_direct() -> bool {
     config().is_some_and(|c| c.channels.tp && c.tp_input_producer == Producer::Direct)
 }
@@ -468,7 +468,7 @@ pub(crate) fn direct_target_ok(rows: usize, bound: usize, capturing: bool, disab
 }
 
 /// The peer's staging landing for a decode layer's routes (offset 0), when
-/// `DS4_HOP_FUSION_STAGING=direct` may store `rows` rows; null otherwise.
+/// `WW_HOP_FUSION_STAGING=direct` may store `rows` rows; null otherwise.
 /// Nothing counted (the layer's `plan` counts).
 pub(crate) fn staging_routes_target(peer: i32, rows: usize) -> *mut f32 {
     staging_target(peer, rows, 0)
@@ -476,7 +476,7 @@ pub(crate) fn staging_routes_target(peer: i32, rows: usize) -> *mut f32 {
 
 /// The x region of the peer's staging landing (`staging_x_offset(rows)`), for
 /// the FFN-input producer of a decode layer; null when not allowed now or
-/// above `DS4_HOP_FUSION_STAGING_X_ROWS` (that layer pushes `x`).
+/// above `WW_HOP_FUSION_STAGING_X_ROWS` (that layer pushes `x`).
 pub(crate) fn staging_x_target(peer: i32, rows: usize) -> *mut f32 {
     if config().and_then(|c| c.staging_x_rows).is_some_and(|cap| rows > cap) {
         return std::ptr::null_mut();
@@ -502,7 +502,7 @@ fn staging_target(peer: i32, rows: usize, offset: usize) -> *mut f32 {
 }
 
 /// The peer's TP-input landing for a fused `rows x cols` input, when
-/// `DS4_HOP_FUSION_TP_INPUT=direct` may store it now; null otherwise.
+/// `WW_HOP_FUSION_TP_INPUT=direct` may store it now; null otherwise.
 pub(crate) fn tp_input_target(peer: i32, rows: usize, cols: usize) -> *mut f32 {
     let Some(c) = config() else { return std::ptr::null_mut() };
     if !tp_input_direct() || cols > TP_MAX_COLS {
@@ -656,7 +656,7 @@ pub(crate) fn check_step() -> Result<()> {
 }
 
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+    crate::env::var(name).ok()
 }
 
 /// Boot: parse, refuse, size and allocate (once per process; later runtimes
@@ -665,14 +665,14 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
     if CONFIG.get().is_some() {
         return Ok(());
     }
-    let requested = parse_channels(env("DS4_HOP_FUSION").as_deref())?;
-    let mode = parse_mode(env("DS4_HOP_FUSION_MODE").as_deref())?;
-    let timeout_ms = parse_timeout_ms(env("DS4_HOP_FUSION_TIMEOUT_MS").as_deref())?;
-    let collect_mode = parse_collect_mode(env("DS4_HOP_FUSION_COLLECT").as_deref())?;
-    let staging_producer = parse_producer("DS4_HOP_FUSION_STAGING", env("DS4_HOP_FUSION_STAGING").as_deref())?;
-    let tp_input_producer = parse_producer("DS4_HOP_FUSION_TP_INPUT", env("DS4_HOP_FUSION_TP_INPUT").as_deref())?;
-    let staging_x_rows = parse_staging_x_rows(env("DS4_HOP_FUSION_STAGING_X_ROWS").as_deref())?;
-    let rows_override = parse_rows(env("DS4_HOP_FUSION_ROWS").as_deref())?;
+    let requested = parse_channels(env("WW_HOP_FUSION").as_deref())?;
+    let mode = parse_mode(env("WW_HOP_FUSION_MODE").as_deref())?;
+    let timeout_ms = parse_timeout_ms(env("WW_HOP_FUSION_TIMEOUT_MS").as_deref())?;
+    let collect_mode = parse_collect_mode(env("WW_HOP_FUSION_COLLECT").as_deref())?;
+    let staging_producer = parse_producer("WW_HOP_FUSION_STAGING", env("WW_HOP_FUSION_STAGING").as_deref())?;
+    let tp_input_producer = parse_producer("WW_HOP_FUSION_TP_INPUT", env("WW_HOP_FUSION_TP_INPUT").as_deref())?;
+    let staging_x_rows = parse_staging_x_rows(env("WW_HOP_FUSION_STAGING_X_ROWS").as_deref())?;
+    let rows_override = parse_rows(env("WW_HOP_FUSION_ROWS").as_deref())?;
     if !requested.any() {
         let _ = CONFIG.set(None);
         return Ok(());
@@ -683,10 +683,10 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
         return Ok(());
     }
     let mut channels = requested;
-    let expert_parallel = env("DS4_EXPERT_PARALLEL").as_deref() == Some("1")
-        && env("DS4_EXPERT_STAGED").as_deref() != Some("0");
+    let expert_parallel = env("WW_EXPERT_PARALLEL").as_deref() == Some("1")
+        && env("WW_EXPERT_STAGED").as_deref() != Some("0");
     if channels.staging && !expert_parallel {
-        eprintln!("hop fusion: staging inert (needs DS4_EXPERT_PARALLEL=1 with staged experts)");
+        eprintln!("hop fusion: staging inert (needs WW_EXPERT_PARALLEL=1 with staged experts)");
         channels.staging = false;
     }
     if channels.collect && !channels.staging {
@@ -694,7 +694,7 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
         channels.collect = false;
     }
     if channels.tp && !tp_dense {
-        eprintln!("hop fusion: tp inert (needs DS4_TP_DENSE=1)");
+        eprintln!("hop fusion: tp inert (needs WW_TP_DENSE=1)");
         channels.tp = false;
     }
     if !channels.any() || devices[0] == devices[1] {
@@ -706,15 +706,15 @@ pub(crate) fn init(devices: [i32; 2], tp_dense: bool) -> Result<()> {
         None => {
             let multi = crate::model::spec_k()?;
             let solo = crate::model::spec_width::SpecWidth::configured(multi)?.solo;
-            let max_seqs = match env("DS4_MAX_SEQS") {
-                Some(v) => v.trim().parse().context("DS4_MAX_SEQS must be an integer")?,
+            let max_seqs = match env("WW_MAX_SEQS") {
+                Some(v) => v.trim().parse().context("WW_MAX_SEQS must be an integer")?,
                 None => 6,
             };
             row_bound(max_seqs, multi, solo)
         }
     };
     let caps = capacities(channels, rows);
-    let timing = env("DS4_STEP_TIMING").as_deref() == Some("1");
+    let timing = env("WW_STEP_TIMING").as_deref() == Some("1");
     let rc = unsafe {
         ds_hop_init(
             devices[0],
@@ -791,16 +791,16 @@ pub(crate) struct Stats {
     pub hop_fusion_collect_fused: u64,
     pub hop_fusion_collect_fallback_rows: u64,
     pub hop_fusion_collect_fallback_other: u64,
-    /// `DS4_HOP_FUSION_STAGING=direct`: fused layers with routes and `x`
+    /// `WW_HOP_FUSION_STAGING=direct`: fused layers with routes and `x`
     /// stored by their producers / with direct routes and a pushed `x`.
     pub hop_fusion_staging_direct: u64,
     pub hop_fusion_staging_direct_x_push: u64,
-    /// `DS4_HOP_FUSION_TP_INPUT=direct`: fused TP calls with a direct input.
+    /// `WW_HOP_FUSION_TP_INPUT=direct`: fused TP calls with a direct input.
     pub hop_fusion_tp_input_direct: u64,
     pub hop_fusion_timeouts: u64,
     /// Waits refused because no producer was enqueued (must stay 0).
     pub hop_fusion_order_violations: u64,
-    /// `DS4_STEP_TIMING=1` and flag mode: poller wait totals (GPU-measured).
+    /// `WW_STEP_TIMING=1` and flag mode: poller wait totals (GPU-measured).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop_fusion_staging_wait_us: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -829,7 +829,7 @@ pub(crate) fn stats() -> Option<Stats> {
         }
         (ns as f64 / 1e3, n)
     };
-    let timing = c.mode == Mode::Flag && env("DS4_STEP_TIMING").as_deref() == Some("1");
+    let timing = c.mode == Mode::Flag && env("WW_STEP_TIMING").as_deref() == Some("1");
     let (staging_us, staging_n) = wait(&[KIND_STAGING]);
     let (tp_us, tp_n) = wait(&[KIND_TP_IN, KIND_TP_RET]);
     let (collect_us, collect_n) = wait(&[KIND_COLLECT]);
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn hop_fusion_direct_producer_modes_parse() {
-        for name in ["DS4_HOP_FUSION_STAGING", "DS4_HOP_FUSION_TP_INPUT"] {
+        for name in ["WW_HOP_FUSION_STAGING", "WW_HOP_FUSION_TP_INPUT"] {
             assert_eq!(parse_producer(name, None).unwrap(), Producer::Push);
             assert_eq!(parse_producer(name, Some("")).unwrap(), Producer::Push);
             assert_eq!(parse_producer(name, Some("push")).unwrap(), Producer::Push);
@@ -984,7 +984,7 @@ mod tests {
         assert_eq!(parse_staging_x_rows(Some("16")).unwrap(), Some(16));
         for bad in ["0", "129", "x", "-1"] {
             let e = parse_staging_x_rows(Some(bad)).unwrap_err().to_string();
-            assert!(e.starts_with("DS4_HOP_FUSION_STAGING_X_ROWS"), "{e}");
+            assert!(e.starts_with("WW_HOP_FUSION_STAGING_X_ROWS"), "{e}");
         }
     }
 
@@ -1136,7 +1136,7 @@ mod tests {
 
     #[test]
     fn hop_fusion_row_bound_matches_the_design() {
-        // Production: DS4_MAX_SEQS=6, DS4_SPEC_K=7, DS4_SPEC_K_SOLO=9.
+        // Production: WW_MAX_SEQS=6, WW_SPEC_K=7, WW_SPEC_K_SOLO=9.
         assert_eq!(row_bound(6, 7, Some(9)), 48);
         // Solo wider than six sessions' share would be: one session wins.
         assert_eq!(row_bound(1, 7, Some(9)), 10);
@@ -1206,24 +1206,24 @@ mod tests {
         assert_eq!(refusal(env(&[])), None);
         // Production-like values pass.
         let production = [
-            ("DS4_ASYNC_TRANSIENTS", "0"),
-            ("DS4_HOMES", "1"),
-            ("DS4_DECODE_TP", "0"),
-            ("DS4_PEER_OUTPUT_RING", "0"),
+            ("WW_ASYNC_TRANSIENTS", "0"),
+            ("WW_HOMES", "1"),
+            ("WW_DECODE_TP", "0"),
+            ("WW_PEER_OUTPUT_RING", "0"),
         ];
         assert_eq!(refusal(env(&production)), None);
         for (flag, bad) in [
-            ("DS4_DECODE_TP", "1"),
-            ("DS4_DECODE_PIPELINE", "1"),
-            ("DS4_HOMES_THREADS", "1"),
-            ("DS4_HOMES", "2"),
-            ("DS4_HOME", "0"),
-            ("DS4_CPU_EXPERTS", "1"),
-            ("DS4_SYNC_FREE", "1"),
-            ("DS4_MOE_CUDA_GRAPH", "1"),
-            ("DS4_DECODE_GRAPH", "1"),
-            ("DS4_PEER_OUTPUT_RING", "4"),
-            ("DS4_ASYNC_TRANSIENTS", "1"),
+            ("WW_DECODE_TP", "1"),
+            ("WW_DECODE_PIPELINE", "1"),
+            ("WW_HOMES_THREADS", "1"),
+            ("WW_HOMES", "2"),
+            ("WW_HOME", "0"),
+            ("WW_CPU_EXPERTS", "1"),
+            ("WW_SYNC_FREE", "1"),
+            ("WW_MOE_CUDA_GRAPH", "1"),
+            ("WW_DECODE_GRAPH", "1"),
+            ("WW_PEER_OUTPUT_RING", "4"),
+            ("WW_ASYNC_TRANSIENTS", "1"),
         ] {
             let why = refusal(env(&[(flag, bad)])).unwrap_or_default();
             assert!(why.starts_with(flag), "{flag}={bad}: {why:?}");

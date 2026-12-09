@@ -1,4 +1,4 @@
-//! `DS4_PROMPT_ORDER=rr|arrival|arrival:N`: which prefilling sessions run a
+//! `WW_PROMPT_ORDER=rr|arrival|arrival:N`: which prefilling sessions run a
 //! prompt chunk in a scheduler step (docs/prompt-arrival-order-2026-12-08.md).
 //!
 //! `rr` (default, also when unset): every prefilling session runs one chunk
@@ -13,7 +13,7 @@
 //! after `N` consecutive chunks of one session, the next session in arrival
 //! order runs one chunk.
 //!
-//! `DS4_HEAD_PARALLEL_MIXED=0|1` (unset = on with `arrival`, off with `rr`):
+//! `WW_HEAD_PARALLEL_MIXED=0|1` (unset = on with `arrival`, off with `rr`):
 //! keep head-parallel prompt attention on for a prompt chunk whose step also
 //! decodes (`attention.rs`, the head-parallel gate). Outputs are unchanged
 //! either way: head-parallel attention is bit-exact with the gathered path.
@@ -59,40 +59,40 @@ impl Order {
         let mut parts = text.split(':');
         ensure!(
             parts.next() == Some("arrival"),
-            "DS4_PROMPT_ORDER must be rr, arrival, arrival:N or arrival[:N]:short=T[:burst=K] (got {text:?})"
+            "WW_PROMPT_ORDER must be rr, arrival, arrival:N or arrival[:N]:short=T[:burst=K] (got {text:?})"
         );
         let (mut guard, mut tokens, mut burst) = (None, None, None);
         let positive = |what: &str, v: &str| -> Result<usize> {
             let n: usize = v
                 .parse()
-                .with_context(|| format!("invalid DS4_PROMPT_ORDER {what} {v:?} in {text:?}"))?;
-            ensure!(n >= 1, "DS4_PROMPT_ORDER {what} must be >= 1 (got {text:?})");
+                .with_context(|| format!("invalid WW_PROMPT_ORDER {what} {v:?} in {text:?}"))?;
+            ensure!(n >= 1, "WW_PROMPT_ORDER {what} must be >= 1 (got {text:?})");
             Ok(n)
         };
         for part in parts {
             if let Some(v) = part.strip_prefix("short=") {
-                ensure!(tokens.is_none(), "DS4_PROMPT_ORDER: short given twice in {text:?}");
+                ensure!(tokens.is_none(), "WW_PROMPT_ORDER: short given twice in {text:?}");
                 tokens = Some(positive("short", v)?);
             } else if part == "short" {
-                ensure!(tokens.is_none(), "DS4_PROMPT_ORDER: short given twice in {text:?}");
+                ensure!(tokens.is_none(), "WW_PROMPT_ORDER: short given twice in {text:?}");
                 tokens = Some(SHORT_TOKENS_DEFAULT);
             } else if let Some(v) = part.strip_prefix("burst=") {
-                ensure!(burst.is_none(), "DS4_PROMPT_ORDER: burst given twice in {text:?}");
+                ensure!(burst.is_none(), "WW_PROMPT_ORDER: burst given twice in {text:?}");
                 burst = Some(positive("burst", v)?);
             } else {
-                ensure!(guard.is_none(), "DS4_PROMPT_ORDER: guard given twice in {text:?}");
+                ensure!(guard.is_none(), "WW_PROMPT_ORDER: guard given twice in {text:?}");
                 ensure!(
                     !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
-                    "invalid DS4_PROMPT_ORDER component {part:?} in {text:?} (use N, short=T or burst=K)"
+                    "invalid WW_PROMPT_ORDER component {part:?} in {text:?} (use N, short=T or burst=K)"
                 );
                 let n = positive("guard", part)
-                    .context("DS4_PROMPT_ORDER=arrival:N needs N >= 1 (use arrival for no guard)")?;
+                    .context("WW_PROMPT_ORDER=arrival:N needs N >= 1 (use arrival for no guard)")?;
                 guard = Some(n);
             }
         }
         ensure!(
             burst.is_none() || tokens.is_some(),
-            "DS4_PROMPT_ORDER: burst=K needs short=T (got {text:?})"
+            "WW_PROMPT_ORDER: burst=K needs short=T (got {text:?})"
         );
         let short = tokens.map(|tokens| Short {
             tokens,
@@ -125,24 +125,24 @@ impl Order {
 }
 
 fn env(name: &str) -> Result<Option<String>> {
-    match std::env::var(name) {
+    match crate::env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(error) => Err(error).with_context(|| format!("invalid {name}")),
     }
 }
 
-/// `DS4_HEAD_PARALLEL_MIXED` against the resolved order.
+/// `WW_HEAD_PARALLEL_MIXED` against the resolved order.
 pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {
     match value.map(str::trim) {
         None | Some("") => Ok(matches!(order, Order::Arrival { .. })),
         Some("0") => Ok(false),
         Some("1") => Ok(true),
-        Some(other) => bail!("DS4_HEAD_PARALLEL_MIXED must be 0 or 1 (got {other:?})"),
+        Some(other) => bail!("WW_HEAD_PARALLEL_MIXED must be 0 or 1 (got {other:?})"),
     }
 }
 
-/// `DS4_PREFIX_PENDING_PIN` against the resolved order: unset = on with a
+/// `WW_PREFIX_PENDING_PIN` against the resolved order: unset = on with a
 /// short bypass (`arrival:short=...`), off otherwise (`rr`, and `arrival` /
 /// `arrival:N` stay as measured in r80).
 pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<bool> {
@@ -150,7 +150,7 @@ pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<boo
         None | Some("") => Ok(matches!(order, Order::Arrival { short: Some(_), .. })),
         Some("0") => Ok(false),
         Some("1") => Ok(true),
-        Some(other) => bail!("DS4_PREFIX_PENDING_PIN must be 0 or 1 (got {other:?})"),
+        Some(other) => bail!("WW_PREFIX_PENDING_PIN must be 0 or 1 (got {other:?})"),
     }
 }
 
@@ -159,11 +159,11 @@ pub(crate) fn parse_pending_pin(value: Option<&str>, order: Order) -> Result<boo
 pub(crate) struct Config {
     pub order: Order,
     pub head_parallel_mixed: bool,
-    /// `DS4_PREFIX_PENDING_PIN`: keep a finished prompt's last checkpoint in
+    /// `WW_PREFIX_PENDING_PIN`: keep a finished prompt's last checkpoint in
     /// the RAM prefix tier while other prompts are still prefilling
     /// (`PrefixCache::pin_pending`).
     pub pending_pin: bool,
-    /// `DS4_PROMPT_ORDER` was set (any value): `/metrics` reports `prompt_order`.
+    /// `WW_PROMPT_ORDER` was set (any value): `/metrics` reports `prompt_order`.
     pub reported: bool,
 }
 
@@ -174,12 +174,12 @@ pub(crate) fn configured() -> Result<Config> {
     CONFIG
         .get_or_init(|| {
             (|| {
-                let raw = env("DS4_PROMPT_ORDER")?;
+                let raw = env("WW_PROMPT_ORDER")?;
                 let order = Order::parse(raw.as_deref())?;
                 let head_parallel_mixed =
-                    parse_mixed(env("DS4_HEAD_PARALLEL_MIXED")?.as_deref(), order)?;
+                    parse_mixed(env("WW_HEAD_PARALLEL_MIXED")?.as_deref(), order)?;
                 let pending_pin =
-                    parse_pending_pin(env("DS4_PREFIX_PENDING_PIN")?.as_deref(), order)?;
+                    parse_pending_pin(env("WW_PREFIX_PENDING_PIN")?.as_deref(), order)?;
                 Ok::<_, anyhow::Error>(Config {
                     order,
                     head_parallel_mixed,
@@ -336,7 +336,7 @@ impl Scheduler {
         self.select_lanes_candidates(&long_candidates(prefilling), lanes)
     }
 
-    /// `DS4_PROMPT_LANES`: `select_candidates` for `lanes` prompt lanes. One
+    /// `WW_PROMPT_LANES`: `select_candidates` for `lanes` prompt lanes. One
     /// lane is exactly `select_candidates`. Two lanes under `arrival` run the
     /// two earliest arrivals (one session if only one is prefilling); the
     /// `arrival:N` guard has nothing to yield then (the second-earliest runs
@@ -376,14 +376,14 @@ impl Scheduler {
     }
 }
 
-/// `DS4_PROMPT_LANES=2` with a `short=` order is refused at boot: the
+/// `WW_PROMPT_LANES=2` with a `short=` order is refused at boot: the
 /// two-lane selection (`select_lanes_candidates`) has no burst bound, so a
 /// stream of short prompts could hold both lanes.
 pub(crate) fn check_lanes(order: Order, lanes: usize) -> Result<()> {
     if lanes >= 2 {
         if let Order::Arrival { short: Some(_), .. } = order {
             bail!(
-                "DS4_PROMPT_LANES={lanes} is not supported with DS4_PROMPT_ORDER={} (the two-lane selection has no \
+                "WW_PROMPT_LANES={lanes} is not supported with WW_PROMPT_ORDER={} (the two-lane selection has no \
                  burst bound)",
                 order.label()
             );
@@ -393,7 +393,7 @@ pub(crate) fn check_lanes(order: Order, lanes: usize) -> Result<()> {
 }
 
 /// One session's view at the end of a scheduler step, for
-/// `DS4_PREFIX_PENDING_PIN` (`pin_events`).
+/// `WW_PREFIX_PENDING_PIN` (`pin_events`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PinView {
     /// Prefilling when the step began.
@@ -407,7 +407,7 @@ pub(crate) struct PinView {
     pub ok: bool,
 }
 
-/// `DS4_PREFIX_PENDING_PIN` at the end of a step: the indices whose prompt
+/// `WW_PREFIX_PENDING_PIN` at the end of a step: the indices whose prompt
 /// ended in this step with an `Ok` result (pin their last checkpoint), and
 /// whether no prompt is left prefilling among the step's sessions (release
 /// every pin). A session that errored is not pinned; a session that left the
@@ -424,7 +424,7 @@ pub(crate) fn pin_events(views: &[PinView]) -> (Vec<usize>, bool) {
     (ended, !views.iter().any(|v| v.live_prefill))
 }
 
-/// `/metrics` `prompt_order` (present whenever `DS4_PROMPT_ORDER` is set).
+/// `/metrics` `prompt_order` (present whenever `WW_PROMPT_ORDER` is set).
 pub(crate) mod stats {
     use super::*;
 
@@ -458,7 +458,7 @@ pub(crate) mod stats {
         /// `short`: steps where the burst bound gave the chunk back to the
         /// arrival rule although a short prompt was waiting.
         pub burst_yields: u64,
-        /// `DS4_PREFIX_PENDING_PIN` in effect.
+        /// `WW_PREFIX_PENDING_PIN` in effect.
         pub prefix_pending_pin: bool,
         /// RAM prefix tier counters (`prefix::tier_stats`, whole boot).
         #[serde(flatten)]

@@ -44,6 +44,9 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
 pub const MODEL_NAME: &str = "DeepSeek V4.1 Flash";
+/// Engine name (branding only). The served model name above stays
+/// "DeepSeek V4.1 Flash" for client compatibility (LiteLLM routes, `/v1/models`).
+pub const ENGINE_NAME: &str = "White Whale";
 const QUEUE: usize = 8;
 const MAX_SEQS: usize = 6;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -464,6 +467,8 @@ async fn models() -> Json<Value> {
 }
 #[derive(Default, Clone, serde::Serialize)]
 struct Metrics {
+    /// Engine name (`ENGINE_NAME`); the served model name is unchanged.
+    engine: &'static str,
     max_seqs: usize,
     max_live_seqs: usize,
     swap_quantum_steps: usize,
@@ -499,59 +504,59 @@ struct Metrics {
     six_target_passes: u64,
     multi_target_passes: u64,
     peak_target_batch: usize,
-    /// Present only when `DS4_DECODE_ARENA` is set (either A/B arm).
+    /// Present only when `WW_DECODE_ARENA` is set (either A/B arm).
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_arena: Option<crate::runtime::decode_arena::Stats>,
-    /// `DS4_DECODE_ARENA=2` counters; present under the same condition.
+    /// `WW_DECODE_ARENA=2` counters; present under the same condition.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_arena_v2: Option<crate::runtime::decode_arena_v2::Stats>,
-    /// `DS4_PEER_OUTPUT_RING` counters; present whenever the variable is set.
+    /// `WW_PEER_OUTPUT_RING` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     peer_output_ring: Option<crate::moe::PeerRingStats>,
-    /// `DS4_MEMINFO_CACHE` counters; present whenever the variable is set.
+    /// `WW_MEMINFO_CACHE` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     meminfo_cache: Option<crate::moe::MeminfoStats>,
-    /// `DS4_PROMPT_BUFFER_RELEASE` counters; present whenever the variable is set.
+    /// `WW_PROMPT_BUFFER_RELEASE` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_buffer_release: Option<crate::runtime::prompt_release::Stats>,
-    /// `DS4_CP_INDEX` counters; present whenever the variable is set.
+    /// `WW_CP_INDEX` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     cp_index: Option<crate::attention::cp_index::Stats>,
-    /// `DS4_PROMPT_ORDER` counters; present whenever the variable is set.
+    /// `WW_PROMPT_ORDER` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_order: Option<crate::model::prompt_order::stats::Stats>,
-    /// `DS4_PROMPT_LANES` counters; present whenever the variable is set.
+    /// `WW_PROMPT_LANES` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_lanes: Option<crate::model::prompt_lanes::stats::Stats>,
-    /// `DS4_INDEX_SELECT_BATCH` counters; present when the flag is on.
+    /// `WW_INDEX_SELECT_BATCH` counters; present when the flag is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     index_select_batch: Option<crate::attention::index_batch::Stats>,
     /// Decode MoE path chosen at boot and resident layers per branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_moe: Option<crate::moe::DecodeMoeStats>,
-    /// Present only when `DS4_DECODE_GRAPH` is set.
+    /// Present only when `WW_DECODE_GRAPH` is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     decode_graph: Option<crate::decode_graph::Stats>,
     /// `spec_k`, `spec_k_solo`, `spec_k_solo_steps`, `spec_k_multi_steps`
-    /// (top level); present only when `DS4_SPEC_K_SOLO` is on.
+    /// (top level); present only when `WW_SPEC_K_SOLO` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     spec_width: Option<crate::model::spec_width::Stats>,
-    /// `hop_fusion_*` (top level); present only when `DS4_HOP_FUSION` is on.
+    /// `hop_fusion_*` (top level); present only when `WW_HOP_FUSION` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     hop_fusion: Option<crate::hop::Stats>,
-    /// `upload_stream_*` (top level); present only when `DS4_UPLOAD_STREAM` is on.
+    /// `upload_stream_*` (top level); present only when `WW_UPLOAD_STREAM` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     upload_stream: Option<crate::upload_stream::Stats>,
-    /// `split_argmax_*` (top level); present only when `DS4_SPLIT_ARGMAX` is on.
+    /// `split_argmax_*` (top level); present only when `WW_SPLIT_ARGMAX` is on.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     split_argmax: Option<crate::runtime::split_argmax::Stats>,
     /// `prefill_copy_hide_*` (top level); present only when
-    /// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md).
+    /// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     prefill_copy_hide: Option<crate::copy_hide::Stats>,
     /// `prompt_hc_side_tails`, `prefix_store_*`, `engram_return_*` (top
-    /// level); present only when `DS4_PROMPT_PEER_WORK`,
-    /// `DS4_PREFIX_STORE_ASYNC` or `DS4_ENGRAM_RETURN_SLICED` is on
+    /// level); present only when `WW_PROMPT_PEER_WORK`,
+    /// `WW_PREFIX_STORE_ASYNC` or `WW_ENGRAM_RETURN_SLICED` is on
     /// (docs/prompt-owner-rebalance-2026-12-08.md).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     prompt_rebalance: Option<crate::prompt_rebalance::Stats>,
@@ -564,22 +569,23 @@ struct Metrics {
     /// Runtime flag generation (0 = boot values; src/runtime_flags.rs): the
     /// harness splits counter deltas per arm on it.
     runtime_flags_generation: u64,
-    /// `DS4_ADMIN_FLAGS` (false = the endpoints are absent, the generation
+    /// `WW_ADMIN_FLAGS` (false = the endpoints are absent, the generation
     /// stays 0).
     runtime_flags_enabled: bool,
     /// Grouped decode attention launches per kernel version (host counters;
-    /// `DS4_FAST_ATTN_V3` / `DS4_FAST_ATTN_V3_MIN_ROWS` split them).
+    /// `WW_FAST_ATTN_V3` / `WW_FAST_ATTN_V3_MIN_ROWS` split them).
     fast_attn_v3_launches: u64,
     fast_attn_v2_launches: u64,
     /// `GET /admin/flags` as of this sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_flags: Option<Value>,
-    /// Cumulative `DS4_STEP_TIMING` sums (present while it is on).
+    /// Cumulative `WW_STEP_TIMING` sums (present while it is on).
     #[serde(skip_serializing_if = "Option::is_none")]
     step_timing: Option<crate::model::step_timing::Stats>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
+    sample.engine = ENGINE_NAME;
     (sample.multi_target_passes, sample.peak_target_batch) =
         crate::model::batch::target_batch_stats();
     sample.six_target_passes = crate::model::batch::six_target_passes();
@@ -660,7 +666,7 @@ fn fast_attn_launches() -> (u64, u64) {
     unsafe { ds4_attn_fast_launch_counts(&mut v2, &mut v3) };
     (v2, v3)
 }
-/// The runtime-flag routes, only when `enabled` (`DS4_ADMIN_FLAGS`): when
+/// The runtime-flag routes, only when `enabled` (`WW_ADMIN_FLAGS`): when
 /// disabled they are not routed at all, so every method answers 404.
 fn admin_routes<S: Clone + Send + Sync + 'static>(router: Router<S>, enabled: bool) -> Router<S> {
     if !enabled {
@@ -695,7 +701,7 @@ fn router(state: Arc<ServerState>) -> Router {
 pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) -> Result<()> {
     ensure!(!key.trim().is_empty(), "a nonempty API key is required");
     // Record the boot values of the runtime-switchable flags before serving.
-    let admin = crate::runtime_flags::parse_admin_flags(std::env::var("DS4_ADMIN_FLAGS").ok().as_deref())
+    let admin = crate::runtime_flags::parse_admin_flags(crate::env::var("WW_ADMIN_FLAGS").ok().as_deref())
         .map_err(|e| anyhow!(e))?;
     let flags = crate::runtime_flags::global();
     flags.boot();
@@ -703,9 +709,9 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
     eprintln!(
         "runtime flags: {}",
         if admin {
-            "admin endpoint enabled (DS4_ADMIN_FLAGS=1: GET/POST /admin/flags, POST /admin/flags/reset)"
+            "admin endpoint enabled (WW_ADMIN_FLAGS=1: GET/POST /admin/flags, POST /admin/flags/reset)"
         } else {
-            "admin endpoint disabled (DS4_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)"
+            "admin endpoint disabled (WW_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)"
         }
     );
     let limits = Limits::configured()?;
@@ -716,10 +722,10 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
     let (queue, jobs) = mpsc::channel(limits.live.max(QUEUE));
     let metrics = Arc::new(Mutex::new(Metrics {
         prefix_wait: scheduler::PrefixWait::configured()?,
-        prefix_overlap: match std::env::var("DS4_PREFIX_OVERLAP").as_deref() {
+        prefix_overlap: match crate::env::var("WW_PREFIX_OVERLAP").as_deref() {
             Ok("1") => Some(scheduler::PrefixOverlap::default()),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => anyhow::bail!("DS4_PREFIX_OVERLAP must be 0 or 1"),
+            _ => anyhow::bail!("WW_PREFIX_OVERLAP must be 0 or 1"),
         },
         max_seqs: limits.resident,
         max_live_seqs: limits.live,
@@ -730,10 +736,10 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
         key,
         tokenizer: Arc::new(tokenizer),
         plain,
-        text_cache: match std::env::var("DS4_AGENT_TEXT_CACHE").as_deref() {
+        text_cache: match crate::env::var("WW_AGENT_TEXT_CACHE").as_deref() {
             Ok("1") => Some(chat::TextCache::default()),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => anyhow::bail!("DS4_AGENT_TEXT_CACHE must be 0 or 1"),
+            _ => anyhow::bail!("WW_AGENT_TEXT_CACHE must be 0 or 1"),
         },
         queue,
         context: model.max_context(),
@@ -757,7 +763,7 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, key: String) ->
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
         let listener = tokio::net::TcpListener::bind(addr).await?;
-        eprintln!("serving {MODEL_NAME} on {}", listener.local_addr()?);
+        eprintln!("serving {MODEL_NAME} on {} (engine: {ENGINE_NAME})", listener.local_addr()?);
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 tokio::select! { _ = terminate.recv() => (), _ = interrupt.recv() => () }
@@ -1854,9 +1860,9 @@ mod tests {
         u64::from(v == Some("1"))
     }
     static RF_FLAGS: [crate::runtime_flags::Flag; 2] = [
-        crate::runtime_flags::Flag { name: "DS4_TEST_X", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
+        crate::runtime_flags::Flag { name: "WW_TEST_X", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
             target: crate::runtime_flags::Target::Cell(&RF_X), idle_only: false },
-        crate::runtime_flags::Flag { name: "DS4_TEST_IDLE", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
+        crate::runtime_flags::Flag { name: "WW_TEST_IDLE", accepts: "0 or 1", valid: rf_bool, encode: rf_one,
             target: crate::runtime_flags::Target::Cell(&RF_IDLE), idle_only: true },
     ];
     fn rf_store() -> &'static crate::runtime_flags::Store {
@@ -1884,7 +1890,7 @@ mod tests {
         engine.step_hook = Some(Box::new(move |n| {
             let before = RF_X.get();
             if n == 1 {
-                *reply2.lock().unwrap() = Some(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+                *reply2.lock().unwrap() = Some(store.submit(rf_set(store, "WW_TEST_X", "1")));
             }
             let after = RF_X.get();
             seen2.lock().unwrap().push((n, before, after));
@@ -1925,8 +1931,8 @@ mod tests {
         let client = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let ok = rt.block_on(flags_post(store, br#"{"set": {"DS4_TEST_IDLE": "1"}}"#));
-            let bad = rt.block_on(flags_post(store, br#"{"set": {"DS4_HOP_FUSION": "tp"}}"#));
+            let ok = rt.block_on(flags_post(store, br#"{"set": {"WW_TEST_IDLE": "1"}}"#));
+            let bad = rt.block_on(flags_post(store, br#"{"set": {"WW_HOP_FUSION": "tp"}}"#));
             let junk = rt.block_on(flags_post(store, b"{not json"));
             drop(tx);
             (ok, bad, junk)
@@ -1937,13 +1943,13 @@ mod tests {
         scheduler::schedule_with_flags(&mut engine, &tok, rx, limits, &metrics, runtime.handle(), store);
         let (ok, bad, junk) = client.join().unwrap();
         assert_eq!(ok.0, StatusCode::OK);
-        assert_eq!(ok.1, json!({"applied": {"DS4_TEST_IDLE": "1"}, "generation": 1, "quiesced": true}));
+        assert_eq!(ok.1, json!({"applied": {"WW_TEST_IDLE": "1"}, "generation": 1, "quiesced": true}));
         assert_eq!(RF_IDLE.get(), Some(1));
         assert_eq!(bad.0, StatusCode::BAD_REQUEST);
         assert!(bad.1["error"].as_str().unwrap().contains("boot-only"));
         assert_eq!(junk.0, StatusCode::BAD_REQUEST);
         // The worker has exited: later requests answer 503 instead of hanging.
-        let late = runtime.block_on(flags_post(store, br#"{"set": {"DS4_TEST_X": "1"}}"#));
+        let late = runtime.block_on(flags_post(store, br#"{"set": {"WW_TEST_X": "1"}}"#));
         assert_eq!(late.0, StatusCode::SERVICE_UNAVAILABLE);
 
         // Busy: a resident session makes the idle-only flag answer 409 and
@@ -1955,8 +1961,8 @@ mod tests {
         engine.step_hook = Some(Box::new(move |n| {
             if n == 1 {
                 answers2.lock().unwrap().push(store.submit(store.parse(
-                    &json!({"set": {"DS4_TEST_X": "1", "DS4_TEST_IDLE": "1"}})).unwrap()));
-                answers2.lock().unwrap().push(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+                    &json!({"set": {"WW_TEST_X": "1", "WW_TEST_IDLE": "1"}})).unwrap()));
+                answers2.lock().unwrap().push(store.submit(rf_set(store, "WW_TEST_X", "1")));
             }
         }));
         let (tx, rx) = mpsc::channel(1);
@@ -1967,7 +1973,7 @@ mod tests {
         assert!(done.blocking_recv().unwrap().is_ok());
         let mut answers = std::mem::take(&mut *answers.lock().unwrap()).into_iter();
         assert!(matches!(answers.next().unwrap().blocking_recv().unwrap(),
-                         crate::runtime_flags::Outcome::Busy(m) if m.contains("DS4_TEST_IDLE")));
+                         crate::runtime_flags::Outcome::Busy(m) if m.contains("WW_TEST_IDLE")));
         assert!(matches!(answers.next().unwrap().blocking_recv().unwrap(),
                          crate::runtime_flags::Outcome::Applied { generation: 1, .. }));
         assert_eq!((RF_X.get(), RF_IDLE.get()), (Some(1), None));
@@ -1986,7 +1992,7 @@ mod tests {
         let queued2 = queued.clone();
         let mut engine = TestEngine { output_token: token, ..Default::default() };
         engine.step_hook = Some(Box::new(move |_| {
-            *queued2.lock().unwrap() = Some(store.submit(rf_set(store, "DS4_TEST_X", "1")));
+            *queued2.lock().unwrap() = Some(store.submit(rf_set(store, "WW_TEST_X", "1")));
             panic!("engine fault (test)");
         }));
         let (tx, rx) = mpsc::channel(1);
@@ -2000,13 +2006,13 @@ mod tests {
         assert!(run.is_err());
         let answer = queued.lock().unwrap().take().unwrap().blocking_recv().unwrap();
         assert_eq!(answer, crate::runtime_flags::Outcome::Stopped);
-        let late = runtime.block_on(flags_post(store, br#"{"set": {"DS4_TEST_X": "1"}}"#));
+        let late = runtime.block_on(flags_post(store, br#"{"set": {"WW_TEST_X": "1"}}"#));
         assert_eq!(late.0, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(RF_X.get(), None);
         drop(tx);
     }
 
-    /// `DS4_ADMIN_FLAGS=0`: the runtime-flag routes are absent (404 for
+    /// `WW_ADMIN_FLAGS=0`: the runtime-flag routes are absent (404 for
     /// every method); enabled, they answer as before (GET 200 with the
     /// snapshot, a malformed POST 400). Served over a real socket.
     #[test]
@@ -2032,7 +2038,7 @@ mod tests {
         };
         for (method, path, body) in [
             ("GET", "/admin/flags", ""),
-            ("POST", "/admin/flags", r#"{"set": {"DS4_FAST_ATTN_V3": "1"}}"#),
+            ("POST", "/admin/flags", r#"{"set": {"WW_FAST_ATTN_V3": "1"}}"#),
             ("POST", "/admin/flags/reset", ""),
         ] {
             assert_eq!(status(false, method, path, body).0, 404, "{method} {path}");
@@ -2041,7 +2047,7 @@ mod tests {
         let (code, body) = status(true, "GET", "/admin/flags", "");
         assert_eq!(code, 200);
         let snap: Value = serde_json::from_str(&body).unwrap();
-        assert!(snap["switchable"].as_array().unwrap().iter().any(|n| n == "DS4_FAST_ATTN_V3_MIN_ROWS"));
+        assert!(snap["switchable"].as_array().unwrap().iter().any(|n| n == "WW_FAST_ATTN_V3_MIN_ROWS"));
         assert_eq!(status(true, "POST", "/admin/flags", "{not json").0, 400);
         assert_eq!(status(true, "GET", "/metrics", "").0, 200);
     }
@@ -2051,10 +2057,11 @@ mod tests {
         let mut m = Metrics::default();
         m.runtime_flags = Some(crate::runtime_flags::global().snapshot());
         let v = serde_json::to_value(&m).unwrap();
+        assert!(v["engine"].is_string());
         assert!(v["runtime_flags_generation"].is_u64());
         assert!(v["runtime_flags_enabled"].is_boolean());
         assert!(v["fast_attn_v3_launches"].is_u64() && v["fast_attn_v2_launches"].is_u64());
-        assert!(v["runtime_flags"]["switchable"].as_array().unwrap().iter().any(|n| n == "DS4_DECODE_INDEX_MMA"));
+        assert!(v["runtime_flags"]["switchable"].as_array().unwrap().iter().any(|n| n == "WW_DECODE_INDEX_MMA"));
         assert!(v["runtime_flags"]["generation"].is_u64());
     }
 }

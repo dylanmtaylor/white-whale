@@ -283,7 +283,7 @@ runpy.run_path(script, run_name="__main__")
                     pass
             self.assertEqual(conn.close.call_count, 2)
         req = Request(base.geturl(), data=payload)
-        with patch.dict(os.environ, {"DS4_PI_PRESSURE_CAPTURE_DIR": ""}), patch.object(capture, "urlopen") as forward:
+        with patch.dict(os.environ, {"WW_PI_PRESSURE_CAPTURE_DIR": ""}), patch.object(capture, "urlopen") as forward:
             self.assertIs(capture.open_request(req, None, 1), forward.return_value)
             forward.assert_called_once_with(req, timeout=180)
 
@@ -293,7 +293,7 @@ runpy.run_path(script, run_name="__main__")
             body = b'{"stream":true,"stream_options":{"include_usage":true}}'
             req = Request("http://localhost", data=body, headers={"Authorization": "private-key"})
             case = SimpleNamespace(reference="", implementation="flags.go")
-            with patch.dict(os.environ, {"DS4_PI_PRESSURE_CAPTURE_DIR": str(root)}):
+            with patch.dict(os.environ, {"WW_PI_PRESSURE_CAPTURE_DIR": str(root)}):
                 with patch.object(capture, "urlopen", return_value=io.BytesIO(sse())):
                     with capture.open_request(req, case, 1) as response:
                         self.assertEqual(b"".join(response), sse())

@@ -6,10 +6,10 @@ CPU-only work: no GPU, container or harness was used. Branch `experiment/scorer-
 
 | Flag | Internal mode | What | Default path |
 |---|---|---|---|
-| `DS4_INDEX_SCORE_EPILOGUE=2` | 6 | `score_mma_rows(QuadRelay<true>, …)`: B columns permuted, a 4-stage relay of the FP32 chain across each lane quad | mode 5 (`score_mma_rows(…)`): SASS **byte-identical** to `main` |
-| `DS4_INDEX_SCORE_EPILOGUE=3` | 7 | `score_mma_rows(QuadRelay<false>, …)`: same relay, mode 5's column layout, 16 stages | same |
+| `WW_INDEX_SCORE_EPILOGUE=2` | 6 | `score_mma_rows(QuadRelay<true>, …)`: B columns permuted, a 4-stage relay of the FP32 chain across each lane quad | mode 5 (`score_mma_rows(…)`): SASS **byte-identical** to `main` |
+| `WW_INDEX_SCORE_EPILOGUE=3` | 7 | `score_mma_rows(QuadRelay<false>, …)`: same relay, mode 5's column layout, 16 stages | same |
 
-Both flags act only where `DS4_DECODE_INDEX_MMA=3` already picks mode 5. That means dense decode scans with ≥ 2 rows, ≥ 16,384 keys, and at most `INDEX_CALL_POSITIONS` (`src/attention.rs:2189`, `decode_score_mode`). Everything else is unchanged:
+Both flags act only where `WW_DECODE_INDEX_MMA=3` already picks mode 5. That means dense decode scans with ≥ 2 rows, ≥ 16,384 keys, and at most `INDEX_CALL_POSITIONS` (`src/attention.rs:2189`, `decode_score_mode`). Everything else is unchanged:
 - single rows, gathered candidate rows (layers > 20) and short scans stay on mode 2;
 - context-parallel scans map 5/6/7 to mode 2 (`cp_score_mode`);
 - prompt modes 0–4 are untouched.
@@ -34,7 +34,7 @@ So the score is `Σ_h w'_h · relu(s_k · (q_h · k))`, with the key scale appli
 
 **Mode 5's epilogue (the cost).** Lane L < 16 owns key L. For each h it issues two `__shfl_sync` from lane `4(L % 8) + (h % 8)/2`: element `h % 2` for keys 0–7 and `2 + h % 2` for keys 8–15 (`:338–339`). A select keeps one of the two (`:340`). Then one `fmaf`. That is 64 SHFL + 32 SEL per row per 16-key tile, half of them discarded, while lanes 16–31 compute a chain whose result is never used.
 
-**Rank keys.** The scorer writes only FP32 scores. The 64-bit rank keys (score bits ‖ inverted position) are built by the selection kernels (`DS4_INDEX_SELECT_BATCH` / `_RADIX`) from those scores, so they are identical when the scores are.
+**Rank keys.** The scorer writes only FP32 scores. The 64-bit rank keys (score bits ‖ inverted position) are built by the selection kernels (`WW_INDEX_SELECT_BATCH` / `_RADIX`) from those scores, so they are identical when the scores are.
 
 ## 2. The new epilogue
 
@@ -102,7 +102,7 @@ Counts are for the row loop: one row × one 16-key tile per warp, from its back-
 | `multirow_index_mode_needs_a_shared_dense_scan` (CPU) | | ok, unchanged |
 | Full CPU suite `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` | | **303 + 10 passed, 0 failed** (88 + 1 ignored) |
 | `env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>` | | **pass** (rc 0) |
-| `cuda_index_score_epilogue_matches_mode3` (new, **ignored, GPU**) | `src/attention.rs` | pending. Random E4M3 keys (every 61st all zero), scales 2^-12..2^3 (half not powers of two), signed queries, signed weights with ~1/13 zeros. Widths: 25k (ratio 1 and 2), 202k, 404k. Rows 1..9, causal ids (masked tails) and none. Every score of mode 6 **and** mode 7 bit-compared with mode 5; NaN fills catch unwritten slots; the masked-tail count is checked, and ≥ 1/8 of scores must be positive. Runs on each device in `DS4_TEST_DEVICES` (e.g. `0,1`) |
+| `cuda_index_score_epilogue_matches_mode3` (new, **ignored, GPU**) | `src/attention.rs` | pending. Random E4M3 keys (every 61st all zero), scales 2^-12..2^3 (half not powers of two), signed queries, signed weights with ~1/13 zeros. Widths: 25k (ratio 1 and 2), 202k, 404k. Rows 1..9, causal ids (masked tails) and none. Every score of mode 6 **and** mode 7 bit-compared with mode 5; NaN fills catch unwritten slots; the masked-tail count is checked, and ≥ 1/8 of scores must be positive. Runs on each device in `WW_TEST_DEVICES` (e.g. `0,1`) |
 | `cuda_index_matches_cpu_ranking_across_causal_thresholds` (GPU, extended) | | pending; now also runs modes 6 and 7 through `ds4_attn_index_select` (picks against the CPU ranking) |
 | `cuda_index_select_batch_matches`, `cuda_index_select_radix_matches` (GPU, extended) | `src/attention_index_batch.rs` | pending; the batched selection now runs score modes 2, 5, 6, 7 |
 
@@ -112,26 +112,26 @@ Counts are for the row loop: one row × one 16-key tile per warp, from its back-
    ```bash
    cd /tmp/ds4-scorer-epi
    export CARGO_TARGET_DIR=/tmp/ds4-scorer-epi-target CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2
    B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
-   DS4_TEST_DEVICES=0,1 $B cuda_index_score_epilogue_matches_mode3 -- --ignored --nocapture
-   DS4_TEST_DEVICE=0 $B cuda_index_matches_cpu_ranking_across_causal_thresholds -- --ignored --nocapture
-   DS4_TEST_DEVICE=0 $B cuda_index_select_ -- --ignored --nocapture
+   WW_TEST_DEVICES=0,1 $B cuda_index_score_epilogue_matches_mode3 -- --ignored --nocapture
+   WW_TEST_DEVICE=0 $B cuda_index_matches_cpu_ranking_across_causal_thresholds -- --ignored --nocapture
+   WW_TEST_DEVICE=0 $B cuda_index_select_ -- --ignored --nocapture
    ```
    - **If mode 6 mismatches and mode 7 matches:** the column-position assumption is false. Use `=3` for the A/B and report it.
    - **If both mismatch:** stop. The proof has a hole.
 2. **Image:** `cargo build --release --locked --features recipe-prefill,flashinfer-prefill && docker build -t ds4-flash-rs:tp2-scorer-epi-20261207 .`. With the flag unset it runs production (mode 5, byte-identical SASS).
 3. **Bracket C / X / C2**, one boot each, in this order, with r75's drivers copied into a new results directory `$O` (`session.sh`, `arm.sh`, `check.py`, `analyze_gate.sh`, `cmp_gate.sh`; set `O` and the `/tmp/r75` paths inside them):
    ```bash
-   C="WT=/tmp/ds4-scorer-epi,DS4_IMAGE=ds4-flash-rs:tp2-scorer-epi-20261207,DS4_STEP_TIMING=1"
+   C="WT=/tmp/ds4-scorer-epi,WW_IMAGE=ds4-flash-rs:tp2-scorer-epi-20261207,WW_STEP_TIMING=1"
    K="CHECK=--off,CHECK=--arena2"
-   env -u SHELLOPTS bash $O/session.sh "EC1:abx,$C,$K" "EX:abx,$C,DS4_INDEX_SCORE_EPILOGUE=2,$K" "EC2:abx,$C,$K"
+   env -u SHELLOPTS bash $O/session.sh "EC1:abx,$C,$K" "EX:abx,$C,WW_INDEX_SCORE_EPILOGUE=2,$K" "EC2:abx,$C,$K"
    ```
    - `abx` = prime (cold six-client 404k), C6 404k × 2 waves, C1 404k × 2 waves, 25k C6 × 2 waves.
    - Two samples per measured phase, no more. Quote the ±8 % band for C6 tok/s.
 4. **nsys light gate**, one boot each:
    ```bash
-   env -u SHELLOPTS bash $O/session.sh "GEC:gate,$C,$K" "GEX:gate,$C,DS4_INDEX_SCORE_EPILOGUE=2,$K"
+   env -u SHELLOPTS bash $O/session.sh "GEC:gate,$C,$K" "GEX:gate,$C,WW_INDEX_SCORE_EPILOGUE=2,$K"
    env -u SHELLOPTS bash $O/analyze_gate.sh GEC GEX && env -u SHELLOPTS bash $O/cmp_gate.sh GEC GEX
    ```
    `analyze_gate.sh` runs `nsys_idle_ledger.py --layers --pairs --json` → `nsys_path_families.py`. Add `score_mma_rows` to its `K` list for `nsys_phase_shapes.py`. The kernel short name is still `score_mma_rows`, so the family `indexer score (score_mma_*)` compares across arms with no tooling change.

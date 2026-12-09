@@ -1,7 +1,7 @@
 # Design: decode-step CUDA graphs bucketed by row count (TODO item 1, step 3, 2026-12-05)
 
 Status: design plus a compile-clean prototype on branch `experiment/decode-step-graphs`, behind
-`DS4_DECODE_GRAPH=1` (default 0). No GPU run yet; nothing here is a performance claim. The prototype
+`WW_DECODE_GRAPH=1` (default 0). No GPU run yet; nothing here is a performance claim. The prototype
 captures the **routing-insensitive FFN-entry segment of every resident decode layer** (expand →
 FFN prepare → router GEMM → top-k → route read-back start → shared expert), one graph per
 (device, layer, row bucket). A full-step graph is not achievable without the changes listed in
@@ -13,7 +13,7 @@ Why: at six clients and ~400k tokens the decode step is latency-bound (`research
 §2): ~12 verification rows per step, ~120 launches per MoE layer pass, each GPU busy 35–42 %, about
 1.0 s of launch latency and 1.6 s of host code per 12 GPU-seconds (round 38). vLLM runs the
 step as one `FULL_DECODE_ONLY` graph (capture sizes 1 2 4 6 8 12 16 24 32 36). MoE-group graphs
-(`DS4_MOE_CUDA_GRAPH`, ledger) were flat at 25k because that regime is bandwidth-bound.
+(`WW_MOE_CUDA_GRAPH`, ledger) were flat at 25k because that regime is bandwidth-bound.
 
 All line numbers refer to this branch.
 
@@ -50,10 +50,10 @@ expectation the TODO item carried.
 ## 1. The resident decode step today
 
 Configuration: the harness production profile (`benchmarks/harness/production.env`). It differs
-from `compose.yml` in ways that matter here: `DS4_FUSE_RESIDUAL=1`, `DS4_GROUP_ATTN/ROT/WIN=1`,
-`DS4_DECODE_DEVICE_PAIRS=1`, `DS4_GPU_EMBED=1` and `DS4_REUSE_QUANT=1`. Both profiles set
-`DS4_GPU_DISPATCH=1`, `DS4_GPU_SLOT_TABLE=1`, expert-parallel staged decode, the fused MoE and packed
-decode, and leave `DS4_RESIDENT_NOWAIT`, `DS4_SYNC_FREE` and `DS4_LAZY_CAPACITY` unset. Every launch,
+from `compose.yml` in ways that matter here: `WW_FUSE_RESIDUAL=1`, `WW_GROUP_ATTN/ROT/WIN=1`,
+`WW_DECODE_DEVICE_PAIRS=1`, `WW_GPU_EMBED=1` and `WW_REUSE_QUANT=1`. Both profiles set
+`WW_GPU_DISPATCH=1`, `WW_GPU_SLOT_TABLE=1`, expert-parallel staged decode, the fused MoE and packed
+decode, and leave `WW_RESIDENT_NOWAIT`, `WW_SYNC_FREE` and `WW_LAZY_CAPACITY` unset. Every launch,
 async copy and event record goes through `ds_stream()` (`native/stream.cuh:8`). That is the legacy
 stream unless `ds_capture_streams[device]` is set, and before this branch nothing set it.
 
@@ -62,7 +62,7 @@ stream unless `ds_capture_streams[device]` is set, and before this branch nothin
 | Step | Where | Kind |
 |---|---|---|
 | Drafter proposals: a separate GPU forward with 3 MTP stages, each with draft attention and a host-router MoE (`Layer::Draft` misses the resident gate, so it does a blocking `scores`), then head and argmax, then `to_host` | `src/model.rs:1234`, `src/draft.rs:105` | host syncs per stage |
-| Embedding (`DS4_GPU_EMBED=1`: gather from a mapped pinned table, ids uploaded through the pinned ring) | `src/residual.rs:210` | H2D, `ds_pinned_h2d` may `cudaEventSynchronize` on slot reuse (`native/dense.cu:540`) |
+| Embedding (`WW_GPU_EMBED=1`: gather from a mapped pinned table, ids uploaded through the pinned ring) | `src/residual.rs:210` | H2D, `ds_pinned_h2d` may `cudaEventSynchronize` on slot reuse (`native/dense.cu:540`) |
 | `initial_mix`: host `Vec` → `to_device` | `src/residual.rs:339` | H2D through the pinned ring |
 | New `h`/`mix` buffers from the pool (addresses change every step) | `src/runtime.rs:1214` | allocation (pool hit, or `cudaMalloc` on a miss) |
 
@@ -70,14 +70,14 @@ stream unless `ds_capture_streams[device]` is set, and before this branch nothin
 
 | # | Operation | Where | Capturable as-is? |
 |---|---|---|---|
-| 1 | Layer 20 only: `move_activation` of `h` and `mix`, a **blocking D2H `cudaMemcpy` + H2D** (decode does not use the bf16 wire) | `src/batch.rs:770`, `src/runtime.rs:1374` | No (host round trip). `ds_copy_peer_f32_async` exists (`DS4_DECODE_PEER_MOVE`) |
+| 1 | Layer 20 only: `move_activation` of `h` and `mix`, a **blocking D2H `cudaMemcpy` + H2D** (decode does not use the bf16 wire) | `src/batch.rs:770`, `src/runtime.rs:1374` | No (host round trip). `ds_copy_peer_f32_async` exists (`WW_DECODE_PEER_MOVE`) |
 | 2 | Layers 1 and 14: Engram `apply`. `ds_engram_unpack` is a **synchronous pageable `cudaMemcpy`** (`native/engram.cu:73`), then `wkv` projection and apply | `src/batch.rs:793` | No (sync H2D of host-gathered rows) |
 | 3 | Layers 37–39: feature capture for the drafter (`ds_hc_capture`) | `src/batch.rs:802` | Yes |
 | 4 | Attention input: `prepared` from the previous layer's fused `expand_prepare(attn)`, else `prepare(attn)` | `src/batch.rs:807` | Yes (stable_dot + mx_sum + hc kernels) |
 | 5 | `wq_a` projection (3 kernels), q normalize; `wq_b` is **tensor-parallel** (`ds_tp_project`, owner/peer events and side transfer streams, `native/parallel_dense.cu:402`); `wkv` projection plus normalize | `src/attention.rs:2328–2415` | Kernels yes; `wq_b` needs the peer's capture stream joined via fork/join |
 | 6 | Per session (`apply_span`, `src/attention.rs:3157`): `device_freqs` **H2D whenever pos changes** (`:3193`, the pinned ring, i.e. per step), x/qr slices (pool + `ds_copy_f32` D2D on the legacy stream), q rotate, window-row pack, compressor `append_source` on owner layers 2/8/14/20, indexer `select` on index layers, `sparse_fast` attention (4 kernels), window copy (1–2 `cudaMemcpyAsync`, the count depends on ring wrap), output rotate | `src/attention.rs:3157–3675` | No. Scalars are passed by value (pos, width, window slot, tile), grids depend on the growing width, plus per-step H2D, pool allocations and grow-only buffers (`Buffer::grow`: `cudaMalloc` + sync copy) |
-| 6a | Grouped attention (`DS4_GROUP_ATTN=1`): one `ds4_attn_sparse_fast_group` launch and `ds4_attn_window_rows`, but three per-step `rt.to_device` uploads (freqs `:2446`, `FastTok` descriptors `:2550`, window pairs `:2584`) | `src/attention.rs:2446–2584` | Closer: the descriptors are already data. Uploads must become stream-ordered copies into fixed buffers |
-| 6b | Compressor (layers 2, 8, 14; ratio 2): with `DS4_DECODE_DEVICE_PAIRS=1` it pools pairs on the GPU (`ds4_attn_pool_pairs_split`). Without it, **36 synchronous D2H pulls per step** (`rt.to_host(&kv/&gates)`, `src/attention.rs:1547`). Pair completion and `append_resident` (`:1669`, H2D freqs, indexer `wk`, pack) **depend on pos parity** | `src/attention.rs:1494–1712` | Branchy: the kernel sequence varies by step |
+| 6a | Grouped attention (`WW_GROUP_ATTN=1`): one `ds4_attn_sparse_fast_group` launch and `ds4_attn_window_rows`, but three per-step `rt.to_device` uploads (freqs `:2446`, `FastTok` descriptors `:2550`, window pairs `:2584`) | `src/attention.rs:2446–2584` | Closer: the descriptors are already data. Uploads must become stream-ordered copies into fixed buffers |
+| 6b | Compressor (layers 2, 8, 14; ratio 2): with `WW_DECODE_DEVICE_PAIRS=1` it pools pairs on the GPU (`ds4_attn_pool_pairs_split`). Without it, **36 synchronous D2H pulls per step** (`rt.to_host(&kv/&gates)`, `src/attention.rs:1547`). Pair completion and `append_resident` (`:1669`, H2D freqs, indexer `wk`, pack) **depend on pos parity** | `src/attention.rs:1494–1712` | Branchy: the kernel sequence varies by step |
 | 6c | Indexer `select` (layers 2/8/14/20 and 24–36): `index_ids` → scores → rank → sort → `chronological_ids`. Width = (pos+rows)/ratio grows every token, and grid x depends on it. Wide sorts use **`cub::DeviceTopK::MaxKeys` with no stream, i.e. stream 0** (`native/attention_index.cuh:295`) | `src/attention.rs:1782`, `:2045` | No (shape changes per token; stream-0 CUB) |
 | 7 | `wo_a` (8 groups) and `wo_b` (tensor-parallel) | `src/attention.rs:2613–2615` | Kernels yes; `wo_b` multi-device |
 | 8 | Attention-branch expand and FFN prepare: `expand_prepare(ffn)` (fused: `ds_hc_expand_prepare` + hc projection (stable_dot + mx_sum) + `ds_hc_mix_update`) or `expand` + `prepare` | `src/batch.rs:841–871`, `src/residual.rs:412` | **Yes** (prototype segment) |
@@ -113,7 +113,7 @@ then per-session sampling (`rt.sample`: argmax on the device, D2H of `rows` ids,
   routing (16–17), `cudaMemGetInfo` capacity queries and acquire/upload/evict (17), every grow-only
   scratch (12, 15, 18, attention `Buffer::grow`, dense `Context` buffers), the pinned-ring uploads
   (`device_freqs`, grouped-attention descriptors, `initial_mix`), the layer-20 host move (1), the
-  Engram unpack (2), compressor pulls when `DS4_DECODE_DEVICE_PAIRS=0` (6b), the host-built collect
+  Engram unpack (2), compressor pulls when `WW_DECODE_DEVICE_PAIRS=0` (6b), the host-built collect
   destinations (19), the drafter's host-router MoE, and the LFU bookkeeping between kernels.
 - **Varies per step:** row count (sessions × (1 + proposals)); per-session verification length;
   routed experts and therefore misses; per-session pos, which drives RoPE tables, window slot and
@@ -125,9 +125,9 @@ then per-session sampling (`rt.sample`: argmax on the device, D2H of `rows` ids,
 
 ### 2.1 Target: one graph per (device pair, row bucket) for the whole backbone step
 
-1. **Buckets.** Pad the step to vLLM's sizes (1 2 4 6 8 12 16 24 32 36, `DS4_DECODE_GRAPH_BUCKETS`).
+1. **Buckets.** Pad the step to vLLM's sizes (1 2 4 6 8 12 16 24 32 36, `WW_DECODE_GRAPH_BUCKETS`).
    Never pad across a dense-kernel switch: MXFP8 projections reuse decoded weights over
-   `DS4_VERIFY_MX_TILES` fragments from 32 rows (`native/dense.cu:713`), and `DS4_DOT_TILE=1`
+   `WW_VERIFY_MX_TILES` fragments from 32 rows (`native/dense.cu:713`), and `WW_DOT_TILE=1`
    switches stable-dot tiles at 12 and 32. A step whose padding would cross a switch uses its exact
    row count as its own bucket (25–31 rows today). Padded rows compute on zeros and are never read
    back.
@@ -139,7 +139,7 @@ then per-session sampling (`rt.sample`: argmax on the device, D2H of `rows` ids,
    or width by value read them from that buffer instead, and launch with a grid bounded by the
    bucket's maximum width with early exit. That is a kernel change in attention, the indexer and
    the compressor.
-3. **Device-side routing.** `DS4_GPU_DISPATCH`/`DS4_GPU_SLOT_TABLE` already route and build
+3. **Device-side routing.** `WW_GPU_DISPATCH`/`WW_GPU_SLOT_TABLE` already route and build
    descriptors on the GPU from the slot table. Inside the graph, the builder runs with
    `skip_missing=1` and the expert kernels run at the padded `max_jobs`/`max_rows` (fixed grids,
    as the nowait path does), followed by `ds_moe_peer_collect_dev_n` (device destinations and
@@ -167,7 +167,7 @@ then per-session sampling (`rt.sample`: argmax on the device, D2H of `rows` ids,
    capture (fingerprint check), an allocation needed (growth happens on the eager path, which then
    invalidates by fingerprint), prefill/mixed steps, or a capture that failed. Fallbacks are counted
    by reason. Two-home steps (sessions on both homes) run `forward_layers_lanes` and are outside
-   this design until TODO item 1.4. The fused residual (`DS4_FUSE_RESIDUAL=1`, the harness
+   this design until TODO item 1.4. The fused residual (`WW_FUSE_RESIDUAL=1`, the harness
    production profile) is supported.
 6. **Two devices.** One multi-device graph per bucket. Recording starts on the layer-0 owner's
    capture stream. `ds_moe_peer_begin`/`ds_moe_peer_end` and `ds_tp_project` already express every
@@ -179,14 +179,14 @@ then per-session sampling (`rt.sample`: argmax on the device, D2H of `rows` ids,
    alternation is unchanged; what disappears is the host's issue time between the phases (two
    homes, item 4 in TODO, needs exactly this).
 
-### 2.2 What the prototype implements (`DS4_DECODE_GRAPH=1`)
+### 2.2 What the prototype implements (`WW_DECODE_GRAPH=1`)
 
 The largest segment that is capturable today without kernel changes and is **single-device**
 (none of its weights is tensor-parallel: `gate` 384×5120, `shared_experts.w1/w3` 2304×5120 and
 `hc_ffn_fn` 24×20480 are all below the 32M-element TP threshold):
 
 ```
-expand_prepare(ffn)            # or expand + prepare(ffn) without DS4_FUSE_RESIDUAL
+expand_prepare(ffn)            # or expand + prepare(ffn) without WW_FUSE_RESIDUAL
 router GEMM (gate.weight)
 ds_moe_route_topk              # into an arena buffer instead of the descriptor storage
 router read-back start         # pinned D2H + cudaEventRecordExternal node
@@ -204,7 +204,7 @@ Pieces:
   at a private stream and record with `cudaStreamCaptureModeThreadLocal`, so any synchronous or
   allocating call made inside the segment fails the capture instead of being baked in (the
   fallback then runs eagerly).
-  - Strict mode (`DS4_DECODE_GRAPH_STRICT`, default 1) makes the capture stream a *blocking*
+  - Strict mode (`WW_DECODE_GRAPH_STRICT`, default 1) makes the capture stream a *blocking*
     stream. A launch that bypasses `ds_stream()` and lands on the legacy stream then fails with
     `cudaErrorStreamCaptureImplicit` instead of running once at capture time and being missing from
     every replay. Node counts cannot detect that, because it is missing equally from every bucket.
@@ -246,11 +246,11 @@ Pieces:
     instead of failing the step.
   - An executable graph is never leaked on an error path: the fingerprint is taken before the slot
     leaves the map, and launch failures destroy the graph.
-  - `DS4_DECODE_GRAPH_MAX` counts executable graphs only.
+  - `WW_DECODE_GRAPH_MAX` counts executable graphs only.
 - `src/batch.rs` `forward_layers`: a step is eligible when it is not prefill, not a decoder skip,
   not bounded replay, has no Engram prefetch channel and no BF16 streams, is a verification step
   (or a single row), and the MoE takes the resident path (`moe::decode_graph_eligible`). The fused
-  residual is supported. A single home (`DS4_HOME`, or `DS4_HOMES=2` with every session on one home)
+  residual is supported. A single home (`WW_HOME`, or `WW_HOMES=2` with every session on one home)
   goes through `forward_layers` and is eligible (untested). Two-home steps never reach this code. For such
   a step `h` and `mix` are adopted into the arena at layer 0 and again after the layer-20 move, and
   the FFN entry runs through `decode_graph::ffn_entry`.
@@ -267,12 +267,12 @@ Pieces:
     `entry_unused`, `graph_limit`, `input_mismatch`, `node_mismatch`, `ineligible`, `rows_over_max`
 
   All counts are per layer segment (40 per step).
-- `DS4_DECODE_GRAPH_TRACE=1` logs each recording with its node count.
-- `DS4_DECODE_GRAPH_VERIFY=1` (debug) compares, on every replayed layer of the waiting resident
+- `WW_DECODE_GRAPH_TRACE=1` logs each recording with its node count.
+- `WW_DECODE_GRAPH_VERIFY=1` (debug) compares, on every replayed layer of the waiting resident
   path, the pinned route read-back released by the graph's external event with a synchronous copy
   of the routes. `routes_mismatched` must stay 0.
-- `DS4_DECODE_GRAPH_MAX` (default 2048) caps the executable graphs held.
-- `benchmarks/harness/gen_override.py`/`override.yml` pass the six `DS4_DECODE_GRAPH*` variables
+- `WW_DECODE_GRAPH_MAX` (default 2048) caps the executable graphs held.
+- `benchmarks/harness/gen_override.py`/`override.yml` pass the six `WW_DECODE_GRAPH*` variables
   through (unset by default).
 
 With the flag unset the binary behaves as before. Every new branch is gated on the flag, a
@@ -309,7 +309,7 @@ borrowed `Dev`, an active cursor or an active capture; `/metrics` omits the new 
 - **Bit identity is expected** for the prototype: the same kernels with the same arguments in the same
   order. The only differences are buffer addresses and, when padding, extra rows in the same launches.
   Every kernel in the segment computes rows independently for a fixed kernel shape: hc kernels per
-  row, stable_dot tile 4 (or the `DS4_DOT_TILE` tile, which the bucket rule keeps fixed), mx_project
+  row, stable_dot tile 4 (or the `WW_DOT_TILE` tile, which the bucket rule keeps fixed), mx_project
   tiles fixed by the bucket rule, split counts depending only on the weight shape (`mx_splits`),
   `mx_sum` element-wise, top-k one warp per token, SwiGLU element-wise. The route read-back copies the
   padded rows too, but the host reads only `batch` rows.
@@ -335,9 +335,9 @@ borrowed `Dev`, an active cursor or an active capture; `/metrics` omits the new 
 - **Strict mode and other threads:** a blocking capture stream turns *any* legacy-stream launch on
   that device during the recording into an error, including one from another host thread. Today
   all CUDA work runs on the inference worker. If that changes (prompt threads, CPU-expert
-  publishers), use `DS4_DECODE_GRAPH_STRICT=0`.
+  publishers), use `WW_DECODE_GRAPH_STRICT=0`.
 - **Allocator lifetime mutex:** this was a possible deadlock in `fec0925`. The recording held
-  `ds_lifetime_mutex` while Rust ran, and with `DS4_FREE_ALL_DEVICES=1` a tracked free, evict or
+  `ds_lifetime_mutex` while Rust ran, and with `WW_FREE_ALL_DEVICES=1` a tracked free, evict or
   stream creation on the same thread would re-lock it. It is fixed twice over: the capture stream
   is unregistered so no lock is held, and the Rust allocate/reserve/upload/acquire entry points fail
   before any native call while recording.
@@ -354,13 +354,13 @@ borrowed `Dev`, an active cursor or an active capture; `/metrics` omits the new 
 - **cuBLAS/cub inside capture:** decode projections never reach cuBLAS (modes 4–7). The cuBLAS path
   (`native/dense.cu:759`) rebinds to `ds_stream()`, but capture also needs a fixed workspace
   (`cublasSetWorkspace`); CUB's temp storage is a pool buffer and must come from the arena.
-- **Pinned-host reads:** `DS4_GPU_EMBED=1` gathers from a mapped pinned table, and that is
+- **Pinned-host reads:** `WW_GPU_EMBED=1` gathers from a mapped pinned table, and that is
   capturable (a kernel read). The pinned-ring H2D (`ds_pinned_h2d`) does a host `memcpy` into the
   ring at call time, so a replay would re-copy stale contents; it must never run inside a capture.
   Under ThreadLocal mode its `cudaEventSynchronize` fails the capture, which is the safety net.
   Graph memcpy nodes require pinned host memory; the router buffer is `cudaMallocHost`.
 - **Router event:** an event recorded in a capture is only usable by graph-internal waits. The
-  external-record flag makes the host wait valid after replay; `DS4_DECODE_GRAPH_VERIFY=1` checks
+  external-record flag makes the host wait valid after replay; `WW_DECODE_GRAPH_VERIFY=1` checks
   it. This is the one native behaviour change on the capture path. Graphs reference the event and
   the pinned buffer, so they are destroyed first at teardown (`Runtime::drop`).
 - **Address stability:** dense `Context` scratch (epoch), router pinned buffer (pointer) and arena
@@ -378,7 +378,7 @@ borrowed `Dev`, an active cursor or an active capture; `/metrics` omits the new 
   outside a capture; vector-cache misses inside a capture fail the capture and leave the cache
   unchanged.
 - **Graph count:** buckets × layers × devices; exact 25–31-row buckets add 7 per layer. Capped by
-  `DS4_DECODE_GRAPH_MAX`.
+  `WW_DECODE_GRAPH_MAX`.
 - **The Xid 31 investigation (TODO item 2)** is open. Graph replays change launch timing, and any
   new CUDA error or Xid during validation must stop the run (release-trace image rules apply).
 
@@ -386,20 +386,20 @@ borrowed `Dev`, an active cursor or an active capture; `/metrics` omits the new 
 
 GPUs 1 and 2, 600 W per GPU, fixed CPU cap, one session, arms alternated A1 (flag off) / B (flag on) / A2 (flag off),
 ≥3 measured waves per arm, fresh isolated prefix tier per arm (the harness wipes `prefix-scratch` on
-`server_up`), prime seconds reported separately from decode. No change to `DS4_MOE_HEADROOM_MIB` or
+`server_up`), prime seconds reported separately from decode. No change to `WW_MOE_HEADROOM_MIB` or
 the cache size: the arena is the only extra memory.
 
 **Primary metric: per-layer phase time and step time, not aggregate tok/s.** The expected effect
 is 0–3 % (§0), and aggregate tok/s varies ±8 % wave to wave at 400k × 6, so three waves cannot
 resolve it. Run every arm with
-`DS4_PREFILL_TIMING=1 DS4_DECODE_PHASE_WINDOW=200 DS4_STEP_TIMING=1`:
+`WW_PREFILL_TIMING=1 WW_DECODE_PHASE_WINDOW=200 WW_STEP_TIMING=1`:
 
-- `DS4_PREFILL_TIMING=1` turns on the `phase` split. Despite the name it accumulates decode layers
+- `WW_PREFILL_TIMING=1` turns on the `phase` split. Despite the name it accumulates decode layers
   too (`expand`, `residual`, `moe`, `router_wait`, `shared_expert`, `attention`, `acq_miss_sum`).
-- `DS4_DECODE_PHASE_WINDOW=200`, new on this branch and off by default, prints that split as a
+- `WW_DECODE_PHASE_WINDOW=200`, new on this branch and off by default, prints that split as a
   `prefill-timing decode-window steps=200 ...` log line every 200 decode steps. Without it,
   decode-only waves never flush the split.
-- `DS4_STEP_TIMING=1` gives draft / forward / finish per decode step.
+- `WW_STEP_TIMING=1` gives draft / forward / finish per decode step.
 
 Compare `expand` + `moe` + `router_wait` per window (divide by 40 × steps for per-layer) and step
 `forward` time between arms, plus nsys `res_wait` and kernel gaps from `profile.sh`. Aggregate
@@ -434,54 +434,54 @@ Build the image from this branch (CPU build is already verified):
 cd /tmp/ds4-decode-graphs            # or a fresh worktree of experiment/decode-step-graphs
 git log --oneline -1                 # record the commit
 nice -n 19 env CARGO_BUILD_JOBS=6 CUDA_HOME=/usr/local/cuda \
-  DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo build --release --locked --features recipe-prefill,flashinfer-prefill
 docker build --label "org.opencontainers.image.revision=$(git rev-parse --short HEAD)" \
   -t ds4-flash-rs:decode-graph-$(git rev-parse --short HEAD) .
-export DS4_IMAGE=ds4-flash-rs:decode-graph-$(git rev-parse --short HEAD)
+export WW_IMAGE=ds4-flash-rs:decode-graph-$(git rev-parse --short HEAD)
 cd benchmarks/harness
 ```
 
 1. **Smoke and correctness first** (short, stop on any error or Xid):
    ```sh
-   KEEP=1 CLIENTS="1 6" WAVES=3 VARY=7 env -u SHELLOPTS bash decode.sh dg-smoke DS4_DECODE_GRAPH=1 DS4_DECODE_GRAPH_TRACE=1
+   KEEP=1 CLIENTS="1 6" WAVES=3 VARY=7 env -u SHELLOPTS bash decode.sh dg-smoke WW_DECODE_GRAPH=1 WW_DECODE_GRAPH_TRACE=1
    curl -s -H "Authorization: Bearer $(grep -E '^(LITELLM_MASTER_KEY|DSV41_API_KEY)=' ~/llm/models/.env | head -1 | cut -d= -f2-)" \
      http://127.0.0.1:8001/metrics | python3 -m json.tool | sed -n '/decode_graph/,/}/p'
    docker logs dsv41-flash-exl3 2>&1 | grep -E 'decode-graph capture|decode graph capture failed' | sort | uniq -c | head -50
    ```
    Expect `graph_replays` ≫ `graph_captures`, `capture_failed` = 0, `node_mismatch` = 0,
    `input_mismatch` = 0, `stale` near 0 after warm-up, and every trace line showing `graph_nodes`.
-   Then a one-off router-event check: rerun C1/C6 with `DS4_DECODE_GRAPH_VERIFY=1` and confirm
+   Then a one-off router-event check: rerun C1/C6 with `WW_DECODE_GRAPH_VERIFY=1` and confirm
    `routes_verified` > 0 and `routes_mismatched` = 0. The verify run is slower by design; do not time
    it. Then the identity check: run the same
-   command with the flag off (`DS4_DECODE_GRAPH=0`) and compare the per-prompt hashes from
+   command with the flag off (`WW_DECODE_GRAPH=0`) and compare the per-prompt hashes from
    `edit_scaling.py` (`*_sha256` in `out/dg-smoke-c1.jsonl` versus the flag-off file). C1 must
    match exactly. C6 hash sets must match as well as A1 matches A2.
-   Also run `DS4_DECODE_GRAPH_BUCKETS=36` (maximum padding) at C1 and compare hashes; this checks the
+   Also run `WW_DECODE_GRAPH_BUCKETS=36` (maximum padding) at C1 and compare hashes; this checks the
    row-independence claim directly.
 2. **400k × 6 essays** (the target regime), A/B/A:
    ```sh
-   WORDS=127000 CLIENTS=6 WAVES=3 env -u SHELLOPTS bash long_ctx.sh dg-A1-400k DS4_DECODE_GRAPH=0
-   WORDS=127000 CLIENTS=6 WAVES=3 KEEP=1 env -u SHELLOPTS bash long_ctx.sh dg-B-400k DS4_DECODE_GRAPH=1
+   WORDS=127000 CLIENTS=6 WAVES=3 env -u SHELLOPTS bash long_ctx.sh dg-A1-400k WW_DECODE_GRAPH=0
+   WORDS=127000 CLIENTS=6 WAVES=3 KEEP=1 env -u SHELLOPTS bash long_ctx.sh dg-B-400k WW_DECODE_GRAPH=1
    # before stopping B: fetch /metrics as above and save it next to the jsonl
-   WORDS=127000 CLIENTS=6 WAVES=3 env -u SHELLOPTS bash long_ctx.sh dg-A2-400k DS4_DECODE_GRAPH=0
+   WORDS=127000 CLIENTS=6 WAVES=3 env -u SHELLOPTS bash long_ctx.sh dg-A2-400k WW_DECODE_GRAPH=0
    ```
-   Add `DS4_PREFILL_TIMING=1 DS4_DECODE_PHASE_WINDOW=200 DS4_STEP_TIMING=1` to all three arms and run the watchdog beside B.
+   Add `WW_PREFILL_TIMING=1 WW_DECODE_PHASE_WINDOW=200 WW_STEP_TIMING=1` to all three arms and run the watchdog beside B.
    Primary: per-layer phase and step `forward` times (B against the mean of A1 and A2, against the
    A1–A2 spread). Checks: aggregate tok/s, `content_sha256` per request across arms, `xids=0`,
    `request_errors=0`, and prime seconds (prefill must be unaffected: it is ineligible). Also
    record misses per step (`acq_miss_sum` per decode window), which feeds the stage D decision.
 3. **25k C6** (must hold 529–591 tok/s):
    ```sh
-   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-A1-25k DS4_DECODE_GRAPH=0
-   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-B-25k DS4_DECODE_GRAPH=1
-   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-A2-25k DS4_DECODE_GRAPH=0
+   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-A1-25k WW_DECODE_GRAPH=0
+   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-B-25k WW_DECODE_GRAPH=1
+   CLIENTS="6" WAVES=5 VARY=7 env -u SHELLOPTS bash decode.sh dg-A2-25k WW_DECODE_GRAPH=0
    ```
 4. **400k needle gate** with the flag on, plus the `.vram` samples of both arms (graph memory):
    ```sh
-   env -u SHELLOPTS bash quality.sh dg-B-quality DS4_DECODE_GRAPH=1   # needles at 100k/400k; GSM8K/HumanEval if the probe is configured
+   env -u SHELLOPTS bash quality.sh dg-B-quality WW_DECODE_GRAPH=1   # needles at 100k/400k; GSM8K/HumanEval if the probe is configured
    ```
-5. Optional: `profile.sh dg-B DS4_DECODE_GRAPH=1` to confirm launch gaps shrink in the FFN-entry
+5. Optional: `profile.sh dg-B WW_DECODE_GRAPH=1` to confirm launch gaps shrink in the FFN-entry
    region (`res_wait` should not grow).
 
 6. Repeat item 2 on the 404k **coding** fixture (`tools/long_decode.py --histories ... --clients 6

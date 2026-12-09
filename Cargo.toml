@@ -3,6 +3,7 @@ name = "ds4-flash-rs"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+description = "White Whale: native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash (EXL3 3-bit experts)"
 
 [features]
 recipe-prefill = []

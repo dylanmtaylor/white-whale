@@ -2,7 +2,7 @@
 depths) and prints one JSON line per depth with the content and reasoning hashes (first 12 hex digits of SHA-256) and
 the completion token count, so two images or settings can be compared beyond pass / fail.
 
-The reference (r68c = r71 = r74 = r75 = r77 with DS4_CUBLAS_WORKSPACE_MIB=32 or unset, r78 / r79), seed 3901,
+The reference (r68c = r71 = r74 = r75 = r77 with WW_CUBLAS_WORKSPACE_MIB=32 or unset, r78 / r79), seed 3901,
 32,000 words (~101k tokens), 400 tokens, greedy:
   depth 0.3   content e3b0c44298fc (empty, finish length)  reasoning 061524684184
   depth 0.95  content 4a6fdf5d7a52 (the passphrase)        reasoning c7a81ed537b4

@@ -1,5 +1,5 @@
 #pragma once
-// `DS4_DENSE_GROUPED=1`: several independent projections of one decode layer
+// `WW_DENSE_GROUPED=1`: several independent projections of one decode layer
 // in one launch (docs/dense-grouped-launches-2026-12-07.md). The grid is
 // one-dimensional: job k owns CTAs [first_k, first_{k+1}), and a CTA's local
 // index decomposes into the (x, y, z) tile its job's own launch would have

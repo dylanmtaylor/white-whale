@@ -2,6 +2,7 @@
 // after the owning Rust handle is released. Snapshot every previously issued
 // use, including peer-side DMA, without establishing dependencies between
 // the compute streams.
+#include "env_flag.cuh"
 #include <atomic>
 #include <vector>
 #include <cstdio>
@@ -9,14 +10,14 @@
 
 bool ds_async_transients() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_ASYNC_TRANSIENTS");
+        const char *v = ds_getenv_flag("WW_ASYNC_TRANSIENTS");
         return v && std::strcmp(v, "1") == 0;
     }();
     return on;
 }
 bool ds_track_streams() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_FREE_ALL_DEVICES");
+        const char *v = ds_getenv_flag("WW_FREE_ALL_DEVICES");
         return ds_async_transients() || (v && v[0] == '1');
     }();
     return on;

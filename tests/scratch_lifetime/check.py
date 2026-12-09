@@ -91,7 +91,7 @@ def run(executable):
     cases = []
     for scenario, owner in itertools.product(("normal", "cancel", "generations"), (0, 1)):
         data = subprocess.check_output([str(executable), scenario, str(owner)],
-                                      env=dict(os.environ, DS4_ASYNC_TRANSIENTS="1"), text=True)
+                                      env=dict(os.environ, WW_ASYNC_TRANSIENTS="1"), text=True)
         lines = data.splitlines()
         cases.append(dict(scenario=scenario, owner=owner, **validate(lines)))
         if scenario in {"normal", "generations"}:

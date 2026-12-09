@@ -356,14 +356,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires DS4_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to both inference GPUs"]
     fn draft_prefix_round_trips_packed_words_across_window_wrap() -> Result<()> {
         use std::path::PathBuf;
         ensure!(
-            std::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
             "select both inference GPUs"
         );
-        let mut rt = Runtime::open(&PathBuf::from(std::env::var("DS4_TEST_PACK")?), [0, 1])?;
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
         for pos in [7usize, 128, 241, 25_600] {
             let mut bytes = vec![0; 16 + pos.min(WINDOW) * DIM * 2 * STAGES];
             bytes[..8].copy_from_slice(b"DS4DRF01");
@@ -420,9 +420,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "set DS4_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
+    #[ignore = "set WW_TEST_DEVICE to a visible CUDA sm_120 inference GPU ordinal"]
     fn cuda_draft_attention_reads_wrapped_target_and_all_proposal_rows() -> Result<()> {
-        let d: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
+        let d: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
         let bf = |x: f32| half::bf16::from_f32(x).to_f32();
         let width = 3;
         let fresh = [[-1., 6.], [2., -3.], [8., 12.]];

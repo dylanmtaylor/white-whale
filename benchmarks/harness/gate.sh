@@ -6,7 +6,7 @@
 #   and C1 / C4 / C6 decode. Results: $OUT/summary.log; then restores production.
 H="$(dirname "$0")"; source "$H/lib.sh"
 label=$1; shift
-echo "=== gate $label $(date +%F' '%T) image=$DS4_IMAGE $*" | tee -a "$OUT/summary.log"
+echo "=== gate $label $(date +%F' '%T) image=$WW_IMAGE $*" | tee -a "$OUT/summary.log"
 before=$(xid_count)
 "$H/quality.sh" "$label" "$@"
 "$H/repro196.sh" "$label-196k" 5 "$@"

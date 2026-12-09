@@ -3,7 +3,7 @@
 trace's 25k rounds exactly).
 
 The corpus is not committed (it holds real Pi agent turns). The corpus test runs only when the file exists: set
-`DS4_DRAFT_BLEND_CORPUS` to its path (the author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`);
+`WW_DRAFT_BLEND_CORPUS` to its path (the author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`);
 otherwise the test skips."""
 import os
 import sys
@@ -13,9 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks" / "harness" / "analysis"))
 import draft_blend_replay as db  # noqa: E402
+sys.path.insert(0, str(ROOT / "tools"))
+import ww_env  # noqa: E402
 
-CORPUS_ENV = "DS4_DRAFT_BLEND_CORPUS"
-CORPUS = Path(os.environ[CORPUS_ENV]).expanduser() if os.environ.get(CORPUS_ENV) else \
+CORPUS_ENV = "WW_DRAFT_BLEND_CORPUS"
+CORPUS = Path(ww_env.get(CORPUS_ENV)).expanduser() if ww_env.get(CORPUS_ENV) else \
     ROOT / "benchmarks" / "results" / "agents" / "draft-blend-20261208" / "corpus.json.xz"
 TOKENIZER = Path("/mnt/models/dsv41-flash-exl3/tokenizer.json")
 

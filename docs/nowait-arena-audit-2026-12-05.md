@@ -1,4 +1,4 @@
-# `DS4_RESIDENT_NOWAIT=1` under decode arena v2: audit (2026-12-05)
+# `WW_RESIDENT_NOWAIT=1` under decode arena v2: audit (2026-12-05)
 
 Unblocks F2 ([report](../benchmarks/reports/f2-resident-nowait-20261205.md), TODO item 1). Branch
 `experiment/nowait-arena`, cut from `main` `6b7324b` (production code = r68c, `9163b2b`, plus docs). CPU-only: nothing
@@ -9,42 +9,42 @@ path does: an explicit `ds_moe_peer_end` before the collect, again when its `Pee
 `forward`. It allocates nothing from the arena that the waiting path does not also allocate, and it drops nothing
 inside the call. The only arena slice that another stream reads is the MoE input `x`, and that read is joined
 back into the owner's legacy stream before the call returns. The allow-list reason "the resident MoE skips its
-peer join" was wrong. No ordering change was needed. The allow-list now accepts `DS4_RESIDENT_NOWAIT` unset, `0`
-or `1`. `DS4_SYNC_FREE`, which shares the function, is refused explicitly. A boot log line and a `/metrics`
+peer join" was wrong. No ordering change was needed. The allow-list now accepts `WW_RESIDENT_NOWAIT` unset, `0`
+or `1`. `WW_SYNC_FREE`, which shares the function, is refused explicitly. A boot log line and a `/metrics`
 block now show which decode MoE path ran.
 
 Line numbers refer to this branch (`src/moe.rs` after the change; `native/moe.cu` is unchanged).
 
 ## 1. When the no-wait layer runs
 
-`forward` (`moe.rs:5899`) → `forward_resident` (`:3615`, called at `:6006`) when `DS4_GPU_DISPATCH=1`,
-`DS4_GPU_SLOT_TABLE=1`, the layer is a backbone decode layer, and not tp2/prefill. `forward_resident` returns
+`forward` (`moe.rs:5899`) → `forward_resident` (`:3615`, called at `:6006`) when `WW_GPU_DISPATCH=1`,
+`WW_GPU_SLOT_TABLE=1`, the layer is a backbone decode layer, and not tp2/prefill. `forward_resident` returns
 early (host dispatch) when the slot table is null, the cache is not fused, MoE CUDA graphs are on, the peer is
 unstaged, or on plain decode with batch > 1. The no-wait branch is then taken at `:3801` if:
 
 ```rust
 if (resident_nowait() || sync_free_layer(layer, batch))
-    && !gpu_dispatch_verify()                       // DS4_GPU_DISPATCH_VERIFY=1 vetoes
-    && expert_stats::path().is_none()               // DS4_EXPERT_STATS=<path> vetoes
-    && !rt.moe_cache.device(primary_id)?.metrics    // DS4_MOE_STATS=1 vetoes
+    && !gpu_dispatch_verify()                       // WW_GPU_DISPATCH_VERIFY=1 vetoes
+    && expert_stats::path().is_none()               // WW_EXPERT_STATS=<path> vetoes
+    && !rt.moe_cache.device(primary_id)?.metrics    // WW_MOE_STATS=1 vetoes
 ```
 
 **The three silent vetoes.** Each of these flags sends every layer down the waiting path with no log line:
 
-1. `DS4_GPU_DISPATCH_VERIFY=1`, which compares host-built descriptors with device-built ones and so needs the
+1. `WW_GPU_DISPATCH_VERIFY=1`, which compares host-built descriptors with device-built ones and so needs the
    host routes first;
-2. `DS4_EXPERT_STATS=<path>`, which records host routes per layer;
-3. `DS4_MOE_STATS=1`, the per-pass upload census (`report_pass`).
+2. `WW_EXPERT_STATS=<path>`, which records host routes per layer;
+3. `WW_MOE_STATS=1`, the per-pass upload census (`report_pass`).
 
-The E1 NOWAIT arm and the F2 X0 boot both had `DS4_MOE_STATS=1`. E1 therefore measured the waiting path twice.
+The E1 NOWAIT arm and the F2 X0 boot both had `WW_MOE_STATS=1`. E1 therefore measured the waiting path twice.
 
 **New boot log line** (`log_decode_moe_path`, printed by `Runtime::open` right after the arena lines). It is one of:
 
 ```
-decode MoE path: resident no-wait (DS4_RESIDENT_NOWAIT=1)
-decode MoE path: resident waiting; DS4_RESIDENT_NOWAIT=1 is disabled by DS4_MOE_STATS=1          (lists every veto that is set)
-decode MoE path: resident waiting (DS4_RESIDENT_NOWAIT unset)
-decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=1 for the resident path)[; DS4_RESIDENT_NOWAIT=1 has no effect]
+decode MoE path: resident no-wait (WW_RESIDENT_NOWAIT=1)
+decode MoE path: resident waiting; WW_RESIDENT_NOWAIT=1 is disabled by WW_MOE_STATS=1          (lists every veto that is set)
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+decode MoE path: host dispatch (needs WW_GPU_DISPATCH=1 and WW_GPU_SLOT_TABLE=1 for the resident path)[; WW_RESIDENT_NOWAIT=1 has no effect]
 ```
 
 **New `/metrics` block** `decode_moe`, always present:
@@ -54,7 +54,7 @@ decode MoE path: host dispatch (needs DS4_GPU_DISPATCH=1 and DS4_GPU_SLOT_TABLE=
 - `resident_nowait_fixup_layers`: no-wait layers with at least one slot-less route;
 - `resident_wait_layers`: resident layers that took the waiting path.
 
-The no-wait count also includes `DS4_SYNC_FREE` layers, which arena v2 refuses anyway. With NOWAIT active,
+The no-wait count also includes `WW_SYNC_FREE` layers, which arena v2 refuses anyway. With NOWAIT active,
 `resident_wait_layers` must stay 0.
 
 ## 2. Buffers the no-wait layer touches
@@ -158,8 +158,8 @@ way: the slots that this layer's in-flight kernels read were **not** stamped thi
 `:1700`) and in `upload_slot`'s eviction (`:2066`). Freeing or re-uploading such a slot is still ordered after the
 kernel that reads it:
 
-- **Free.** `ds_slot_free` (`moe.cu:753`): with `DS4_SLOT_ASYNC_ALLOC=1` (production), `cudaFreeAsync` on the
-  device's legacy stream, or on a side stream that waits on both legacy streams under `DS4_SLOT_FREE_ALL`. Without
+- **Free.** `ds_slot_free` (`moe.cu:753`): with `WW_SLOT_ASYNC_ALLOC=1` (production), `cudaFreeAsync` on the
+  device's legacy stream, or on a side stream that waits on both legacy streams under `WW_SLOT_FREE_ALL`. Without
   async slots, it is a fenced `ds_free`. The kernel reading the slot is on the same device's legacy stream and was
   enqueued earlier.
 - **Reuse of the evicted pointer** (`reuse = Some(old)`, `:2085`). The upload into it is the synchronous
@@ -203,20 +203,20 @@ v2, and the waiting path already depends on it.
 
 ### 3.5 Sync-free sub-path
 
-`DS4_SYNC_FREE=1` reaches the same function. It only takes effect when `batch <= cpu_experts_max_t()`, which is 0
-unless `DS4_CPU_EXPERTS=1` started the CPU runtime. v2 already refuses `DS4_CPU_EXPERTS`. The audit above covers
-only the GPU-only branch, so `DS4_SYNC_FREE` is now refused explicitly as well (`Audited::Off`). The sync-free branch
+`WW_SYNC_FREE=1` reaches the same function. It only takes effect when `batch <= cpu_experts_max_t()`, which is 0
+unless `WW_CPU_EXPERTS=1` started the CPU runtime. v2 already refuses `WW_CPU_EXPERTS`. The audit above covers
+only the GPU-only branch, so `WW_SYNC_FREE` is now refused explicitly as well (`Audited::Off`). The sync-free branch
 also allocates its pooled `compact` before the kernels and publishes `x` to CPU threads.
 
 ## 4. Changes
 
 - `src/decode_arena_v2.rs`:
   - new `Audited::Either` (unset, empty, `0` or `1`);
-  - `DS4_RESIDENT_NOWAIT` moved to `Either` (other values such as `yes` are still refused);
-  - new entry `DS4_SYNC_FREE` = `Off`;
-  - test `resident_nowait_runs_with_the_arena`: production flags plus `DS4_DECODE_ARENA_POISON=1` with NOWAIT `1`,
-    `0` and empty all enable v2; `yes` refuses; NOWAIT together with `DS4_SYNC_FREE=1` refuses on `DS4_SYNC_FREE`;
-  - the existing allow-list test covers `Either` and `DS4_SYNC_FREE`.
+  - `WW_RESIDENT_NOWAIT` moved to `Either` (other values such as `yes` are still refused);
+  - new entry `WW_SYNC_FREE` = `Off`;
+  - test `resident_nowait_runs_with_the_arena`: production flags plus `WW_DECODE_ARENA_POISON=1` with NOWAIT `1`,
+    `0` and empty all enable v2; `yes` refuses; NOWAIT together with `WW_SYNC_FREE=1` refuses on `WW_SYNC_FREE`;
+  - the existing allow-list test covers `Either` and `WW_SYNC_FREE`.
 - `src/moe.rs`:
   - per-branch counters (`RESIDENT_NOWAIT_LAYERS`, `RESIDENT_NOWAIT_FIXUPS`, `RESIDENT_WAIT_LAYERS`), each one
     relaxed atomic add per layer;
@@ -250,21 +250,21 @@ the C arms can use the same image.
 
 **Harness.**
 
-- Reuse `benchmarks/results/agents/e3-e4-20261205/arm.sh`/`check.py` with a fresh `DS4_BENCH_OUT`, a fresh prefix
+- Reuse `benchmarks/results/agents/e3-e4-20261205/arm.sh`/`check.py` with a fresh `WW_BENCH_OUT`, a fresh prefix
   tier, 600 W, core dumps on, and production restored afterwards.
-- `arm.sh` hard-codes `DS4_MOE_STATS=1`, which vetoes NOWAIT, so **every arm passes `DS4_MOE_STATS=0`** (or the
+- `arm.sh` hard-codes `WW_MOE_STATS=1`, which vetoes NOWAIT, so **every arm passes `WW_MOE_STATS=0`** (or the
   script drops it).
-- Do not set `DS4_EXPERT_STATS` or `DS4_GPU_DISPATCH_VERIFY`.
-- `gen_override.py` already forwards `DS4_RESIDENT_NOWAIT` and `DS4_DECODE_ARENA_POISON`.
+- Do not set `WW_EXPERT_STATS` or `WW_GPU_DISPATCH_VERIFY`.
+- `gen_override.py` already forwards `WW_RESIDENT_NOWAIT` and `WW_DECODE_ARENA_POISON`.
 
 **P1, lifetime boot (one boot).**
 
-- **Settings.** `production.env` (`DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_MIB=128` already) plus
-  `DS4_RESIDENT_NOWAIT=1 DS4_DECODE_ARENA_POISON=1 DS4_MOE_STATS=0`.
+- **Settings.** `production.env` (`WW_DECODE_ARENA=2 WW_DECODE_ARENA_MIB=128` already) plus
+  `WW_RESIDENT_NOWAIT=1 WW_DECODE_ARENA_POISON=1 WW_MOE_STATS=0`.
 - **Boot log must show:**
   - `decode arena v2: on`;
   - `decode arena v2: poison on` for both devices;
-  - `decode MoE path: resident no-wait (DS4_RESIDENT_NOWAIT=1)`;
+  - `decode MoE path: resident no-wait (WW_RESIDENT_NOWAIT=1)`;
   - no `refused`.
 - **Workload.**
   1. Cold coding prime (`six_streams.py --seed 26611502719397 --input 404000 --output 128`).
@@ -278,15 +278,15 @@ the C arms can use the same image.
   - `/metrics` `decode_moe.path` = `resident-nowait`, `resident_nowait_layers` > 0, `resident_wait_layers` = 0;
   - record `resident_nowait_fixup_layers` ÷ `resident_nowait_layers` (the miss-layer share);
   - no CUDA error, no `Could not retire`, Xid count unchanged.
-- **Stop** on any difference. If one occurs, rerun with `DS4_BUFFER_FILL=nan` and use the arena class counters.
+- **Stop** on any difference. If one occurs, rerun with `WW_BUFFER_FILL=nan` and use the arena class counters.
 
 **A/B/A on the coding fixture: C, X, C** (only after P1 passes).
 
 - **Arms:**
-  - C: `DS4_MOE_STATS=0 DS4_STEP_TIMING=1`;
-  - X: C plus `DS4_RESIDENT_NOWAIT=1`.
+  - C: `WW_MOE_STATS=0 WW_STEP_TIMING=1`;
+  - X: C plus `WW_RESIDENT_NOWAIT=1`.
 - **Per boot:** cold prime, `long_decode.py … --rounds 2` (2 measured waves, the sample cap), 25k C6 2 waves.
-- **Check each boot's log line:** C must log "resident waiting (DS4_RESIDENT_NOWAIT unset)" and X must log
+- **Check each boot's log line:** C must log "resident waiting (WW_RESIDENT_NOWAIT unset)" and X must log
   "resident no-wait".
 - **Gates** (net-benefit rule: coding, 25k, VRAM and fills, boot, stability):
   - coding: median upstream tok/s and `step-timing` forward ms; X beats both neighbouring Cs (report the C
@@ -294,7 +294,7 @@ the C arms can use the same image.
   - host `ROUTER_WAIT` and `res_acquire` per step should fall;
   - 25k C6 within 3 % of the Cs;
   - identical outputs;
-  - `decode_arena.decode_expert_fills` per token ≤ 1.05× (on the `/metrics` block with `DS4_DECODE_ARENA`);
+  - `decode_arena.decode_expert_fills` per token ≤ 1.05× (on the `/metrics` block with `WW_DECODE_ARENA`);
   - VRAM minimum ≥ the C minimum − 100 MiB;
   - no Xid, no OOM recovery failure.
 - **If X wins:** essays (`long_ctx.sh`, 3 waves) and 400k needles once before promoting.

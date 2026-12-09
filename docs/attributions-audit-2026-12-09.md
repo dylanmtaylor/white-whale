@@ -74,7 +74,7 @@ bundle of every crate's MIT copyright line (e.g. `cargo about`) would be the com
 ## Verification
 
 - `cargo check --locked --features recipe-prefill,flashinfer-prefill` (`CUDA_VISIBLE_DEVICES=`, `CUDA_HOME=/usr/local/cuda`,
-  `DS4_FLASHINFER_DIR=~/.cache/flashinfer-946200de-handoff`, `CARGO_TARGET_DIR=/tmp/ds4-attrib-target`) passes; build.rs
+  `WW_FLASHINFER_DIR=~/.cache/flashinfer-946200de-handoff`, `CARGO_TARGET_DIR=/tmp/ds4-attrib-target`) passes; build.rs
   compiled all 18 native objects before and after the edits. `cuobjdump -sass` of every object is identical before and after,
   and so is the host disassembly of the edited objects (the raw `.o` files differ in every object, edited or not, only by
   nvcc's per-compile module identifiers).

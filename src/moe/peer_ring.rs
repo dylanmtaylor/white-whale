@@ -1,4 +1,4 @@
-//! `DS4_PEER_OUTPUT_RING=<slots>` (lever F1, 2026-12-05): persistent per-device
+//! `WW_PEER_OUTPUT_RING=<slots>` (lever F1, 2026-12-05): persistent per-device
 //! destinations for the decode peer collect.
 //!
 //! Every expert-parallel decode layer copies the peer GPU's expert outputs into
@@ -35,10 +35,10 @@ pub(crate) struct Config {
 /// Flags whose non-default value takes the decode collect outside the audited
 /// path (another issuing thread, a captured stream, deferred readers).
 const REFUSE: &[(&str, &str)] = &[
-    ("DS4_MOE_CUDA_GRAPH", "graph decode replays raw buffer pointers on a non-blocking stream"),
-    ("DS4_HOMES_THREADS", "per-home issuing threads would share a device's ring"),
-    ("DS4_DECODE_PIPELINE", "pipelined decode is not audited"),
-    ("DS4_DEFER_FINISH", "deferred finish slices are enqueued after the collect call returns"),
+    ("WW_MOE_CUDA_GRAPH", "graph decode replays raw buffer pointers on a non-blocking stream"),
+    ("WW_HOMES_THREADS", "per-home issuing threads would share a device's ring"),
+    ("WW_DECODE_PIPELINE", "pipelined decode is not audited"),
+    ("WW_DEFER_FINISH", "deferred finish slices are enqueued after the collect call returns"),
 ];
 
 pub(crate) fn parse(slots: Option<&str>, max_mib: Option<&str>) -> Result<Option<Config>, String> {
@@ -48,7 +48,7 @@ pub(crate) fn parse(slots: Option<&str>, max_mib: Option<&str>) -> Result<Option
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=MAX_SLOTS).contains(n))
-            .ok_or_else(|| format!("DS4_PEER_OUTPUT_RING must be 0..={MAX_SLOTS}, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_PEER_OUTPUT_RING must be 0..={MAX_SLOTS}, got {v:?}"))?,
     };
     let mib = match max_mib.map(str::trim) {
         None | Some("") => 64,
@@ -56,7 +56,7 @@ pub(crate) fn parse(slots: Option<&str>, max_mib: Option<&str>) -> Result<Option
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=1024).contains(n))
-            .ok_or_else(|| format!("DS4_PEER_OUTPUT_RING_MAX_MIB must be 1..=1024, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_PEER_OUTPUT_RING_MAX_MIB must be 1..=1024, got {v:?}"))?,
     };
     Ok(Some(Config { slots, max_bytes: mib << 20 }))
 }
@@ -73,18 +73,18 @@ pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static 
 pub(crate) fn config() -> Option<Config> {
     static CONFIG: std::sync::OnceLock<Option<Config>> = std::sync::OnceLock::new();
     *CONFIG.get_or_init(|| {
-        let env = |k: &str| std::env::var(k).ok();
-        let config = match parse(env("DS4_PEER_OUTPUT_RING").as_deref(), env("DS4_PEER_OUTPUT_RING_MAX_MIB").as_deref()) {
+        let env = |k: &str| crate::env::var(k).ok();
+        let config = match parse(env("WW_PEER_OUTPUT_RING").as_deref(), env("WW_PEER_OUTPUT_RING_MAX_MIB").as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("peer output ring: {e}; running without it");
                 None
             }
         };
-        REPORTED.store(env("DS4_PEER_OUTPUT_RING").is_some(), Relaxed);
+        REPORTED.store(env("WW_PEER_OUTPUT_RING").is_some(), Relaxed);
         let config = config?;
         if let Some((flag, value, why)) = refused(env) {
-            eprintln!("peer output ring: DS4_PEER_OUTPUT_RING={} refused: {flag}={value} ({why})", config.slots);
+            eprintln!("peer output ring: WW_PEER_OUTPUT_RING={} refused: {flag}={value} ({why})", config.slots);
             return None;
         }
         eprintln!(
@@ -273,7 +273,7 @@ pub(crate) struct Stats {
     hits: u64,
     /// Slot (re)allocations: first use and grow-only growth.
     grows: u64,
-    /// Requests above `DS4_PEER_OUTPUT_RING_MAX_MIB`, served pooled.
+    /// Requests above `WW_PEER_OUTPUT_RING_MAX_MIB`, served pooled.
     fallbacks: u64,
     /// Explicit consumed-event joins (writer on another stream than the
     /// slot's last reader). Always 0 today: every collect writes and reads on
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn refusal_list() {
         assert!(refused(|_| None).is_none());
-        assert!(refused(|k| (k == "DS4_MOE_CUDA_GRAPH").then(|| "0".into())).is_none());
+        assert!(refused(|k| (k == "WW_MOE_CUDA_GRAPH").then(|| "0".into())).is_none());
         for &(flag, _) in REFUSE {
             let hit = refused(|k| (k == flag).then(|| "1".into())).expect(flag);
             assert_eq!(hit.0, flag);
@@ -489,12 +489,12 @@ mod tests {
     /// would block the test thread behind the gate.
     ///
     /// Run (GPU agent, both inference GPUs idle):
-    /// DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-    ///   nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+    /// WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_peer_output_ring_orders_reuse_after_the_combine -- --ignored
     #[test]
-    #[ignore = "requires two peer-capable GPUs (DS4_TEST_DEVICE, DS4_TEST_PEER)"]
+    #[ignore = "requires two peer-capable GPUs (WW_TEST_DEVICE, WW_TEST_PEER)"]
     fn cuda_peer_output_ring_orders_reuse_after_the_combine() -> anyhow::Result<()> {
         use anyhow::{ensure, Context};
         use std::ffi::c_void;
@@ -559,8 +559,8 @@ mod tests {
         const H: usize = 5120;
         const A: u8 = 0x3f;
         const B: u8 = 0x7f;
-        let owner: i32 = std::env::var("DS4_TEST_DEVICE")?.parse()?;
-        let peer: i32 = std::env::var("DS4_TEST_PEER")?.parse()?;
+        let owner: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: i32 = crate::env::var("WW_TEST_PEER")?.parse()?;
         ensure!(owner != peer, "test requires different devices");
         let alloc = |device: i32, fill: Option<u8>| -> anyhow::Result<Buffer> {
             let mut raw = ptr::null_mut();

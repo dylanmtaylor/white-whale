@@ -1,4 +1,4 @@
-# Blending the lookup drafter with the learned MTP head (`DS4_DRAFT_BLEND`): CPU replay, no-go (2026-12-08)
+# Blending the lookup drafter with the learned MTP head (`WW_DRAFT_BLEND`): CPU replay, no-go (2026-12-08)
 
 CPU-only. No GPU, container or harness was used. Branch `experiment/draft-blend` from `main` `79580a7` (production r79).
 This is lever 2 of the [speculation acceptance study](speculation-acceptance-study-2026-12-07.md) (section 3d): build each
@@ -6,7 +6,7 @@ round's proposal from both sources instead of choosing one.
 
 ## 0. Result
 
-**No blend variant meets the implementation bar, so `DS4_DRAFT_BLEND` was not built.** The bar was at least +2 % on the
+**No blend variant meets the implementation bar, so `WW_DRAFT_BLEND` was not built.** The bar was at least +2 % on the
 real agent transcripts, with 25k and C6 no worse than −0.5 %.
 
 | Rule (production gate `fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`) | Pi transcripts | 25k edits | C6 404k | C1 404k |
@@ -18,7 +18,7 @@ real agent transcripts, with 25k and C6 no worse than −0.5 %.
 | *oracle trim within the learned width* (bound for variants b and c) | +1.31 % | +5.28 % | +0.92 % | 0 |
 | *oracle trim* (bound for any rule that shortens lookup proposals) | +2.42 % | +10.05 % | +1.26 % | 0 |
 | *oracle tail + trim* (ceiling for any blend) | +5.80 % | +10.51 % | +1.23 % | 0 |
-| learned only (`DS4_PROMPT_LOOKUP=0`), for scale | −0.34 % | −16.98 % | +0.14 % | 0 |
+| learned only (`WW_PROMPT_LOOKUP=0`), for scale | −0.34 % | −16.98 % | +0.14 % | 0 |
 
 The numbers are predicted tok/s against today's rule on the same corpus. They use the study's row-cost model
 (section 1.4), with 5 seeds and common random numbers for the modelled learned rounds. Raw output is in
@@ -54,13 +54,13 @@ What the data says:
 
 The corpus (Pi and 25k, `corpus.json.xz`) is **not committed**: it was removed from the branch for privacy (the Pi
 turns are real agent transcripts). The author's copy is `~/.cache/ds4-pi-captures/draft-blend/corpus.json.xz`;
-`tests/test_draft_blend_replay.py` runs its corpus check when `DS4_DRAFT_BLEND_CORPUS` points at it and skips
+`tests/test_draft_blend_replay.py` runs its corpus check when `WW_DRAFT_BLEND_CORPUS` points at it and skips
 otherwise. The C6/C1 corpus is also local only (the 404k prompts are 2.4M ids; re-render them with section 6).
 
 | Fixture | Source | Prompts | Outputs | Learned rounds |
 |---|---|---|---|---|
 | **Pi** (real agent transcripts) | Eight round-45 Pi sessions (`/tmp/ds4-round45-observe/requests`: flags, selfupdate and variant tasks, long/short/cold; inspect, test, edit, test with `read`/`bash`/`edit`/`write` tool calls). 55 turns, 41,424 output tokens, prompts 1.6k–67k. | Every saved request rendered by the serving template and encoder | Turn N = request N+1's ids after request N's prompt, up to and including EOS. Prefix property checked on all 55 turns. | Not traced. Drawn from a trace fixture's learned rounds with the same lookup-match bucket (0, 4–7, 8–15, ≥ 16 tokens): `c1,25k` = fresh-code rounds from C1 (K = 9, solo like Pi), source-adjacent rounds from 25k. `25k` alone as a sensitivity. |
-| **25k** | r74 trace boot `T` (`DS4_CONFIDENCE_THRESHOLD=0 DS4_CONFIDENCE_TRACE=1`), 12 sessions | `edit_scaling.prompt(start)`, starts 50 + 60i + 7·wave, re-rendered: 25,625 ids = the traced `prompt=` | The traced `committed` ids | Traced: full-width curves and true accepted lengths |
+| **25k** | r74 trace boot `T` (`WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1`), 12 sessions | `edit_scaling.prompt(start)`, starts 50 + 60i + 7·wave, re-rendered: 25,625 ids = the traced `prompt=` | The traced `committed` ids | Traced: full-width curves and true accepted lengths |
 | **C6 / C1 404k** | Same trace, 18 + 3 sessions | `histories.json` + the six code asks (`long_decode.py` `prepare`), re-rendered: lengths equal the traced 404,151–404,170 | Traced | Traced |
 
 The prompts were rendered with the new ignored test `chat::tests::render_requests_for_replay` (`src/chat.rs`). It runs
@@ -70,7 +70,7 @@ The prompts were rendered with the new ignored test `chat::tests::render_request
 - the 4-gram chain and the 128-token backward match;
 - the adaptive widths;
 - `prior_output_proposal`, `repeating_output` with the decimal extrapolation, the `single`/`repeated` policies and
-  `DS4_EXTEND_REPETITION`.
+  `WW_EXTEND_REPETITION`.
 
 With production's lookup env and the trace's own threshold 0 (`--policy none`), the replay walks **every traced round
 of 25k, C6 and C1 exactly**: 0 boundary mismatches and 0 source/length mismatches over 2,104 + 2,476 + 357 rounds
@@ -148,8 +148,8 @@ This section is kept so the work does not have to be redone. Its preconditions f
   - Where: in `step_batch`, right after the learned proposals come back from `learned_proposals`
     (`src/model.rs:1562-1583`), for each `ProposalSource::Learned` plan with `tokens.len() == k > 0`.
   - Compute `lookup.propose(ids ++ tokens, remaining − k, learned_ready = true, single_client)`, truncate it to
-    `DS4_LOOKUP_K − k`, and append it. The source becomes `Blend`, with an origin mask (`k` learned, then lookup).
-  - `plan_decode` checks the learned part (`<= learned_width`) and the total (`<= DS4_LOOKUP_K`, `<= remaining`).
+    `WW_LOOKUP_K − k`, and append it. The source becomes `Blend`, with an origin mask (`k` learned, then lookup).
+  - `plan_decode` checks the learned part (`<= learned_width`) and the total (`<= WW_LOOKUP_K`, `<= remaining`).
 - **Exactness.**
   - Only the proposal changes. `verify_proposals` still walks front to back, and the target's token at row i depends
     only on the committed prefix plus proposals 0..i−1. Greedy outputs are therefore identical, as for every lookup or
@@ -190,14 +190,14 @@ cd <repo>
 A=benchmarks/harness/analysis/draft_blend_replay.py; T=benchmarks/results/agents/r74-20261207
 python3 $A corpus requests --pi-dir /tmp/ds4-round45-observe/requests \
     --histories benchmarks/results/agents/vllm-gap-coding-20261205/histories.json --out /tmp/blend
-CUDA_VISIBLE_DEVICES= DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_RENDER_IN=/tmp/blend/requests.json \
-    DS4_RENDER_OUT=/tmp/blend/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+CUDA_VISIBLE_DEVICES= WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_RENDER_IN=/tmp/blend/requests.json \
+    WW_RENDER_OUT=/tmp/blend/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     --bin ds4-flash-rs render_requests_for_replay -- --ignored
 python3 $A corpus assemble --dir /tmp/blend --trace $T/T.server.log.gz --phases $T/T.meta --include-404k \
     --out /tmp/blend/corpus-full.json.xz            # without --include-404k: the Pi + 25k corpus
 python3 $A replay /tmp/blend/corpus-full.json.xz --seeds 5 --pi-model c1,25k            # production gate
 python3 $A replay /tmp/blend/corpus-full.json.xz --policy none --fixtures 25k,c6,c1     # exact walk of the trace
-python3 $A replay "$DS4_DRAFT_BLEND_CORPUS" --fixtures pi,25k   # Pi + 25k corpus only
+python3 $A replay "$WW_DRAFT_BLEND_CORPUS" --fixtures pi,25k   # Pi + 25k corpus only
 python3 $A --self-test
 ```
 

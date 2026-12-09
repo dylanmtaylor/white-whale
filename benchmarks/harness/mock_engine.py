@@ -7,9 +7,9 @@ one harness step (prime, prime-coding, prime-25k, pre, c6, c1, 25k, needle) and 
 would print. Step-timing lines go to --log in `docker logs -t` format, accumulated over 256 multi-session steps
 across phases exactly as the engine does (so the arm-straddling window is reproduced).
 
-Mock flags (switchable): DS4_MOCK_SPEED (step-time multiplier, float > 0), DS4_MOCK_BREAK_HASH (1: row 0 of every
-coding wave differs), DS4_MOCK_FAULT (1: an 'error 700' line during the next step), plus a few real flag names.
-Not switchable: DS4_MOE_CACHE_GIB, DS4_DECODE_ARENA_MIB (400). --conflict-once: the first POST /admin/flags answers
+Mock flags (switchable): WW_MOCK_SPEED (step-time multiplier, float > 0), WW_MOCK_BREAK_HASH (1: row 0 of every
+coding wave differs), WW_MOCK_FAULT (1: an 'error 700' line during the next step), plus a few real flag names.
+Not switchable: WW_MOE_CACHE_GIB, WW_DECODE_ARENA_MIB (400). --conflict-once: the first POST /admin/flags answers
 409 once. --step-timing-metrics: also export cumulative step_timing counters in /metrics (the requested engine
 extension). The prime restores (fast, prefix_reused_tokens) when --prefix-dir already holds the marker of a
 previous session; otherwise it primes "cold" and writes the marker.
@@ -27,11 +27,11 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import warm_bracket as wb  # noqa: E402
 
-SWITCHABLE = {"DS4_MOCK_SPEED", "DS4_MOCK_BREAK_HASH", "DS4_MOCK_FAULT", "DS4_SPLIT_ARGMAX",
-              "DS4_INDEX_SELECT_RADIX", "DS4_FAST_ATTN_V2", "DS4_UPLOAD_STREAM"}
-BOOT_ONLY = {"DS4_MOE_CACHE_GIB", "DS4_DECODE_ARENA_MIB"}
-BOOT = {"DS4_MOCK_SPEED": "1.0", "DS4_SPLIT_ARGMAX": "1", "DS4_INDEX_SELECT_RADIX": "1", "DS4_FAST_ATTN_V2": "1",
-        "DS4_UPLOAD_STREAM": "attn,route", "DS4_MOE_CACHE_GIB": "80", "DS4_DECODE_ARENA_MIB": "128"}
+SWITCHABLE = {"WW_MOCK_SPEED", "WW_MOCK_BREAK_HASH", "WW_MOCK_FAULT", "WW_SPLIT_ARGMAX",
+              "WW_INDEX_SELECT_RADIX", "WW_FAST_ATTN_V2", "WW_UPLOAD_STREAM"}
+BOOT_ONLY = {"WW_MOE_CACHE_GIB", "WW_DECODE_ARENA_MIB"}
+BOOT = {"WW_MOCK_SPEED": "1.0", "WW_SPLIT_ARGMAX": "1", "WW_INDEX_SELECT_RADIX": "1", "WW_FAST_ATTN_V2": "1",
+        "WW_UPLOAD_STREAM": "attn,route", "WW_MOE_CACHE_GIB": "80", "WW_DECODE_ARENA_MIB": "128"}
 # steps per wave, forward ms at speed 1.0, sessions per step
 SHAPE = {"pre": (170, 41.3, 6), "c6": (170, 41.3, 6), "c1": (118, 19.5, 1), "25k": (235, 40.0, 6), "prime-coding": (170, 41.3, 6),
          "prime-25k": (235, 40.0, 6)}
@@ -74,12 +74,13 @@ class State:
     def set_flags(self, s):
         if not isinstance(s, dict):
             return 400, {"error": "body must be {\"set\": {...}}"}
+        s = wb.ww_env.normalize(s)  # legacy-prefix names are aliases, as in the engine
         for k, v in s.items():
             if k in BOOT_ONLY:
                 return 400, {"error": f"{k} is not switchable (boot-time)"}
             if k not in SWITCHABLE:
                 return 400, {"error": f"unknown flag {k}"}
-            if k == "DS4_MOCK_SPEED" and v != "":
+            if k == "WW_MOCK_SPEED" and v != "":
                 try:
                     assert float(v) > 0
                 except (ValueError, AssertionError):
@@ -138,8 +139,8 @@ class State:
 
     def run(self, body):
         step = body["step"]
-        speed = float(self.flags.get("DS4_MOCK_SPEED", "1") or 1)
-        if self.flags.get("DS4_MOCK_FAULT") == "1":
+        speed = float(self.flags.get("WW_MOCK_SPEED", "1") or 1)
+        if self.flags.get("WW_MOCK_FAULT") == "1":
             self.log.write(f"{now_ts()} CUDA error 700 (illegal memory access) in decode step; terminating worker\n")
         self.m["logical_active"] = self.m["active"] = self.m["decoding"] = body.get("clients", 6)
         try:
@@ -159,7 +160,7 @@ class State:
                 self.m["requests_started"] += len(wb.NEEDLE_REF)
                 recs = [dict(depth=d, ok=d == 0.95, content_sha=c, reasoning_sha=r, finish="length" if d == 0.3 else "stop")
                         for d, (c, r) in wb.NEEDLE_REF.items()]
-                if self.flags.get("DS4_MOCK_BREAK_HASH") == "1":
+                if self.flags.get("WW_MOCK_BREAK_HASH") == "1":
                     recs[0]["reasoning_sha"] = "bad6440fb197"
                 return recs
             spw, fwd, sessions = SHAPE[step]
@@ -179,7 +180,7 @@ class State:
                     span = spw * step_ms / 1000
                     rows = [dict(agent=i, sha256=wb.A1[i] + "0" * 56, output=wb.OUTPUT, finish="length", exact=True)
                             for i in range(n)]
-                    if self.flags.get("DS4_MOCK_BREAK_HASH") == "1":
+                    if self.flags.get("WW_MOCK_BREAK_HASH") == "1":
                         rows[0]["sha256"] = "deadbeef" + "0" * 56
                     recs.append(dict(wave=w, warmup=not w, aggregate_decode_tok_s=n * (wb.OUTPUT - 1) / span,
                                      wall_tok_s=n * wb.OUTPUT / (span + 0.3), seconds=span + 0.3, decode_span_s=span,

@@ -1,4 +1,4 @@
-# Prefill lever 1: hiding the exposed prompt copies (`DS4_PREFILL_COPY_HIDE`, 2026-12-08)
+# Prefill lever 1: hiding the exposed prompt copies (`WW_PREFILL_COPY_HIDE`, 2026-12-08)
 
 > **r80 GPU result (2026-12-08):** identity tests pass; prime −0.8 s against the controls (gate −10 s), `SLICES=16` +3 s. The x push now overlaps the cold-expert H2D ring uploads: exposed P2P −32 ms per chunk, exposed H2D +41 ms (doubt 1). Rejected; [r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §5.1.
 
@@ -31,10 +31,10 @@ issuing streams; the issuing stream below is from the code. File:line are on thi
 
 | Copy | Size × per chunk | Link / exposed ms | Issued from (file:line) | Stream | Consumer | Moved? |
 |---|---|---:|---|---|---|---|
-| MoE x staging (half x, owner → peer) | 125.8 MB × 20 | 46.4 / 38.8 | `moe.rs` `forward` (`DS4_EARLY_STAGE`, 7888) → `moe.cu` `ds_moe_peer_stage_early` (2891) | link `x_stream` (peer, non-blocking, `DS4_STAGE_STREAM=1`), after `x_free` (peer legacy) and `x_src_ready` (owner legacy, right after `f32_to_half`) | peer expert groups (`recipe_rows`/`dof_gemm`), every row | **yes (1)** |
+| MoE x staging (half x, owner → peer) | 125.8 MB × 20 | 46.4 / 38.8 | `moe.rs` `forward` (`WW_EARLY_STAGE`, 7888) → `moe.cu` `ds_moe_peer_stage_early` (2891) | link `x_stream` (peer, non-blocking, `WW_STAGE_STREAM=1`), after `x_free` (peer legacy) and `x_src_ready` (owner legacy, right after `f32_to_half`) | peer expert groups (`recipe_rows`/`dof_gemm`), every row | **yes (1)** |
 | Router read-back (packed routes, D2H) | 0.59 MB × 20 | — (blocked) | `moe.rs` `RouterRead::start` → `ds_moe_router_start(_up)` (prompt reads stay on the legacy stream) | owner legacy | host route wait (`read.scores`), then the shared expert queued behind it | ordering only |
 | Expert-output collect (peer → owner) | 31.5 MB × 80 (4 slices / layer) | 46.0 / 17.9 | `moe.cu` `peer_collect_copy` (2272) | link `xfer` (owner) | `finish_peer` per slice | no (already sliced) |
-| Attention-output halves (peer → owner) | 15.7 MB × 80 | 22.7 / 15.3 | `parallel_dense.cu` 276 (`DS4_WOB_SLICES`) | owner transfer | owner `interleave` | no |
+| Attention-output halves (peer → owner) | 15.7 MB × 80 | 22.7 / 15.3 | `parallel_dense.cu` 276 (`WW_WOB_SLICES`) | owner transfer | owner `interleave` | no |
 | `wo_b` input halves (both ways) | 25.2 MB × 80 each | 38.7 + 38.0 / 9.7 + 9.6 | `parallel_dense.cu` 234 / 248 | owner / peer transfer | per-slice GEMMs | no |
 | **Engram `wkv` TP return** (r78: "layer-20 hand-back") | 314.6 MB × 2 (layers 1, 14) | 11.6 / 11.6 | `engram.rs` 128 `linear_dev` → `parallel_dense.cu` `ds_tp_project` 502 | owner transfer | `interleave`, then `ds_engram_apply` | no (§7) |
 | Engram `wkv` TP input | 151.0 MB × 2 | 5.6 / 0 | `parallel_dense.cu` 484 | peer transfer | peer half GEMM | no (hidden) |
@@ -80,7 +80,7 @@ after `router.start(&logits)` in the overlap-router branch, after the synchronou
 and before `forward_prompt_device` (device descriptors, not production). A last call after the routing block makes
 sure the staging happens before `ds_moe_peer_stage_bytes` looks for the early copy on any future branch.
 
-The native call is `ds_moe_peer_stage_early` with `DS4_STAGE_STREAM=1`, plus slices:
+The native call is `ds_moe_peer_stage_early` with `WW_STAGE_STREAM=1`, plus slices:
 
 ```
 peer legacy:   ... record x_free
@@ -89,7 +89,7 @@ x_stream:      wait x_free, wait x_src_ready, copy slice 0..n-1 (row order), rec
 peer legacy:   wait x_staged, [expert groups, launched by the host after the routes]
 ```
 
-Slices: `DS4_PREFILL_COPY_HIDE_SLICES` (1–16, default 8): 8 × 1536 rows × 10,240 B = 15.7 MB each
+Slices: `WW_PREFILL_COPY_HIDE_SLICES` (1–16, default 8): 8 × 1536 rows × 10,240 B = 15.7 MB each
 (`ds_copy_hide_slice`: `[rows·i/n, rows·(i+1)/n)`, mirrored by `copy_hide::slice_plan`). They bound how long any
 copy that becomes ready on the same engine during the push (cold-expert uploads, which now start while the push
 runs) waits: one slice (~0.3 ms) instead of the whole push.
@@ -136,7 +136,7 @@ host:                   returns at once (no cudaMemcpyPeer, no cudaStreamSynchro
 ```
 
 Both `h` (503 MB) and `mix` take it. Without stream tracking (`ds_track_streams()` false: neither
-`DS4_FREE_ALL_DEVICES=1` nor async transients) it returns 1 and the caller takes the synchronous copy (counted
+`WW_FREE_ALL_DEVICES=1` nor async transients) it returns 1 and the caller takes the synchronous copy (counted
 `prefill_copy_hide_handoff_sync`): only the tracked fences order the dropped source's reuse after the copy.
 
 ## 4. Exactness
@@ -154,7 +154,7 @@ field (`flash_src_ready`), unused on the default path.
 
 - **New streams** (`x_stream` already existed; per-owner mirror stream; per-destination hand-off stream) are all
   created with `ds_create_stream`, so `join_readers` (deferred `ds_free`, pool reissue snapshots,
-  `ds_scratch_snapshot`) sees them under `DS4_FREE_ALL_DEVICES=1`. They live for the process (like the other side
+  `ds_scratch_snapshot`) sees them under `WW_FREE_ALL_DEVICES=1`. They live for the process (like the other side
   streams).
 - **Peer-written buffers**: x staging writes the link's persistent `x_early` (grow-only, freed only by
   `ds_moe_peer_release` after draining both devices); the mirror writes the peer's persistent attention scratch, the
@@ -191,7 +191,7 @@ device), into a freshly reserved ~0.7 GB `Vec` (404k). The reuse points that an 
    ≥ `pos`), but a growth reallocates them (`GpuBuffer::writable` → `Buffer::grow` → `cudaFree`). An async D2H of
    rows `[0, pos)` is safe until the next growth of that source; the growth must first wait for the store's event.
 3. **Pending compressor rows**: none at chunk-aligned checkpoints (multiples of 12288 and of the ratios).
-4. **Readers of the store**: the RAM tier insert and the prefix-wait donors (`PendingPrefix`, `DS4_PREFIX_WAIT_MS`)
+4. **Readers of the store**: the RAM tier insert and the prefix-wait donors (`PendingPrefix`, `WW_PREFIX_WAIT_MS`)
    expect the entry right after the store point; a delayed insert changes their timing (correct, but a scheduler-side
    change in `model.rs`).
 
@@ -207,9 +207,9 @@ stream instead of pageable `cudaMemcpy`, still synchronous) would cut the D2H pa
 ## 7. Not moved (next levers)
 
 - **Engram `wkv` TP return**, 314.6 MB at layers 1 and 14, 11.6 ms per chunk fully exposed (−2.4 s per prime if
-  hidden). Hiding it needs the peer's projection in row slices with per-slice returns (as `DS4_WOB_SLICES` does for
+  hidden). Hiding it needs the peer's projection in row slices with per-slice returns (as `WW_WOB_SLICES` does for
   `wo_b`); that is exact only if `ds_project` gives identical rows for a smaller M in this mode, which must be checked
-  on the GPUs (cuBLASLt may pick another algorithm per M, cf. the r78 `DS4_CUBLAS_WORKSPACE_MIB` finding).
+  on the GPUs (cuBLASLt may pick another algorithm per M, cf. the r78 `WW_CUBLAS_WORKSPACE_MIB` finding).
 - `x_full ← x_home` D2D in the `wo_b` TP path (201 MB per GPU per layer, ~8 ms per chunk exposed in total): the
   GEMM could read the owner half in place (kernel / layout change).
 - Owner tail after the last collect slice (r78 lever: start the tail on the first slices), Engram records upload
@@ -221,7 +221,7 @@ stream instead of pageable `cudaMemcpy`, still synchronous) would cut the D2H pa
   x_slice_plan_partitions_rows_in_order_and_matches_native, handoff_rows_use_256_byte_granules,
   picks_copy_needed_only_after_a_selection_or_a_key_change, stats_map_every_native_counter}`.
 - Mock harness (`env -u SHELLOPTS bash tests/run_moe_pressure.sh <libds4.a>`), case `prefill-copy-hide`, run with
-  `DS4_FREE_ALL_DEVICES=1` and `=0`:
+  `WW_FREE_ALL_DEVICES=1` and `=0`:
   - x staging: a read-back D2H is queued on the owner's legacy stream first; for 4 / 1 / 64 slices every slice runs on
     the one stage stream (not legacy), after the read-back and the peer's readers, in row order, tiling source and
     `x_early` exactly; the owner's legacy stream is not held; the peer waits past the last slice; the consumer gets
@@ -283,13 +283,13 @@ Identity first (GPUs 1, 2; production stopped):
 
 ```
 cd /tmp/ds4-prefill-copies
-CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_FREE_ALL_DEVICES=1 \
+CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_FREE_ALL_DEVICES=1 \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_prefill_copy_hide_copies_match -- --ignored --nocapture
-set -a; . benchmarks/harness/production.env; set +a; unset DS4_PREFIX_DIR DS4_SWAP_DIR
-CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_TEST_PACK=<pack> \
+set -a; . benchmarks/harness/production.env; set +a; unset WW_PREFIX_DIR WW_SWAP_DIR
+CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_TEST_PACK=<pack> \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_prefill_copy_hide_matches -- --ignored --nocapture
 ```
@@ -299,12 +299,12 @@ Cold arms (prefill path, so every arm is a fresh boot with an empty prefix tier;
 
 ```
 O=benchmarks/results/agents/copy-hide-20261208   # copy session.sh/arm2.sh/check.py/watchdog.sh/core-compose.yml from r78-20261208, set O
-I="WT=/tmp/ds4-prefill-copies,DS4_IMAGE=ds4-flash-rs:copy-hide-20261208"
+I="WT=/tmp/ds4-prefill-copies,WW_IMAGE=ds4-flash-rs:copy-hide-20261208"
 env -u SHELLOPTS bash $O/session2.sh \
-  "PC1:primet,$I,DS4_PREFILL_TIMING=1" "PX1:primet,$I,DS4_PREFILL_TIMING=1,DS4_PREFILL_COPY_HIDE=1" "PC2:primet,$I,DS4_PREFILL_TIMING=1" \
-  "QC1:prompts,$I" "QX1:prompts,$I,DS4_PREFILL_COPY_HIDE=1" "QC2:prompts,$I" \
-  "AC1:abx,$I" "AX1:abx,$I,DS4_PREFILL_COPY_HIDE=1" "AC2:abx,$I" \
-  "BX1:nhash,$I,DS4_PREFILL_COPY_HIDE=1"
+  "PC1:primet,$I,WW_PREFILL_TIMING=1" "PX1:primet,$I,WW_PREFILL_TIMING=1,WW_PREFILL_COPY_HIDE=1" "PC2:primet,$I,WW_PREFILL_TIMING=1" \
+  "QC1:prompts,$I" "QX1:prompts,$I,WW_PREFILL_COPY_HIDE=1" "QC2:prompts,$I" \
+  "AC1:abx,$I" "AX1:abx,$I,WW_PREFILL_COPY_HIDE=1" "AC2:abx,$I" \
+  "BX1:nhash,$I,WW_PREFILL_COPY_HIDE=1"
 ```
 
 - `primet`: six-client 404k cold prime wall time (`prime_wall_s`) and the per-chunk host split (`prefill_timing.py`):
@@ -319,7 +319,7 @@ env -u SHELLOPTS bash $O/session2.sh \
 Gates: prime −10 s or better against both controls; hashes identical (prime 6/6, C1, C6, 25k, 100k needle);
 `/metrics` `prefill_copy_hide_handoff_sync` 0, `x_stages` ≥ 20 × the 198 full chunks (the 128-row decoder replays of the checkpoint chunks stage too), `picks_skipped` = 15 × the head-parallel chunks (≈ 198; the 32-row tails are not head-parallel);
 Xid count unchanged (519); no `FAULT-*` / `HANG-*` / core. If the prime gains less than ~7 s, check the nsys arm for
-cold-upload waits behind the slices (try `DS4_PREFILL_COPY_HIDE_SLICES=16`) before rejecting.
+cold-upload waits behind the slices (try `WW_PREFILL_COPY_HIDE_SLICES=16`) before rejecting.
 
 ## 11. Doubts
 
@@ -345,11 +345,11 @@ only), `experiment/prefill-copy-hiding` (d6af37f, clean), `experiment/prompt-arr
 contains c71f106). All flags default off; CPU-only, nothing measured on the GPUs.
 
 - **Only conflict:** `benchmarks/harness/gen_override.py` `EXTRA` (both branches inserted keys). Resolved as the sorted
-  union: main's list + `DS4_HEAD_PARALLEL_MIXED`, `DS4_PREFILL_COPY_HIDE`, `DS4_PREFILL_COPY_HIDE_SLICES`,
-  `DS4_PROMPT_ORDER`; no key that main removed as a production default reappears, none of the four is in
+  union: main's list + `WW_HEAD_PARALLEL_MIXED`, `WW_PREFILL_COPY_HIDE`, `WW_PREFILL_COPY_HIDE_SLICES`,
+  `WW_PROMPT_ORDER`; no key that main removed as a production default reappears, none of the four is in
   `production.env`. `override.yml` regenerated (159 production, 113 experimental; byte-identical on rerun).
-- **Auto-merged, read end to end:** `docs/engine.md` (one row each for `DS4_PREFILL_COPY_HIDE`, `DS4_PROMPT_ORDER`,
-  `DS4_HEAD_PARALLEL_MIXED`; the `DS4_HEAD_PARALLEL_PREFILL` row carries the mixed-step note), `src/attention.rs`
+- **Auto-merged, read end to end:** `docs/engine.md` (one row each for `WW_PREFILL_COPY_HIDE`, `WW_PROMPT_ORDER`,
+  `WW_HEAD_PARALLEL_MIXED`; the `WW_HEAD_PARALLEL_PREFILL` row carries the mixed-step note), `src/attention.rs`
   (the head-parallel gate in `forward_group` has the `head_parallel_mixed()` clause; `apply_span` has the hidden
   mirror, persistent peer picks and join; `select` bumps the picks epoch), `src/api.rs` (`prompt_order` metrics
   field + sample beside the copy-hide counters), `src/model.rs` `step_batch` (arrival mask, deferred/chunk stats,
@@ -358,7 +358,7 @@ contains c71f106). All flags default off; CPU-only, nothing measured on the GPUs
 - **Follow-up fix (own commit):** the copy-hide branch's test-only `extern` declared `ds_moe_peer_prepare` with
   `kind: i32`, a new `clashing_extern_declarations` warning against `moe.rs`. It now uses `moe::PeerStorage`
   (made `pub(crate)`); the call values are unchanged (`EarlyInput` = 1, `Staging` = 2).
-- **Interaction to watch in the A/B:** with `DS4_PROMPT_ORDER=arrival` (implies `DS4_HEAD_PARALLEL_MIXED=1`) most
+- **Interaction to watch in the A/B:** with `WW_PROMPT_ORDER=arrival` (implies `WW_HEAD_PARALLEL_MIXED=1`) most
   head-parallel prompt chunks share a step with decode, and decode index selections go through `select`, which
   bumps the picks epoch. The persistent peer picks then get recopied more often: correct (the epoch is the
   guarantee), but the `picks_skipped` = 15 x head-parallel-chunks gate in section 10 only holds for the

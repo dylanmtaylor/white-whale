@@ -1,7 +1,7 @@
 # Prompt order v2: short-prompt bypass with a burst bound, and pending prefix pins (2026-12-08)
 
-Branch `experiment/prompt-order-v2` (from `main` 79580a7, which has r80's `DS4_PROMPT_ORDER=rr|arrival|arrival:N` and
-`DS4_HEAD_PARALLEL_MIXED`). Built, unit-tested and simulated on the CPU; **measured on the GPUs in r81 and not
+Branch `experiment/prompt-order-v2` (from `main` 79580a7, which has r80's `WW_PROMPT_ORDER=rr|arrival|arrival:N` and
+`WW_HEAD_PARALLEL_MIXED`). Built, unit-tested and simulated on the CPU; **measured on the GPUs in r81 and not
 promoted** (section 7a). Follows the r80
 verdict on arrival order ([r80 report](../benchmarks/reports/r80-prefill-round-20261208.md) §5.2,
 [v1 design](prompt-arrival-order-2026-12-08.md)): mean first token −40 % on the six-client prime, but (a) a short
@@ -10,14 +10,14 @@ out of the RAM prefix tier, so the first measured C6 wave restored 3–4 of 6 se
 
 ## Summary
 
-- `DS4_PROMPT_ORDER=arrival[:N]:short=T[:burst=K]` (components in any order; bare `short` = 16384; `burst` defaults
+- `WW_PROMPT_ORDER=arrival[:N]:short=T[:burst=K]` (components in any order; bare `short` = 16384; `burst` defaults
   to 2; `burst` without `short` is an error). A prompt whose **remaining** tokens (`prompt_len − pos`, re-read every
   step) are ≤ `T` runs before longer ones: shortest remaining first, then earlier arrival. Long prompts keep arrival
   order (and the `:N` guard). **Burst bound:** a short pick that passes over an earlier arrival counts; after `K` of
   them in a row the next chunk follows the plain arrival rule over all candidates, which resets the count. So the
   oldest waiting prompt runs at least one chunk in every `K + 1` picks (every `K + 2` with a `:N` guard, §1) —
-  including a long prompt whose own tail has dropped under `T`. `DS4_PROMPT_LANES=2` with `short=` is refused at boot.
-- `DS4_PREFIX_PENDING_PIN=0|1` (unset = on with a `short=` order, off otherwise, so `rr` and r80's `arrival` /
+  including a long prompt whose own tail has dropped under `T`. `WW_PROMPT_LANES=2` with `short=` is refused at boot.
+- `WW_PREFIX_PENDING_PIN=0|1` (unset = on with a `short=` order, off otherwise, so `rr` and r80's `arrival` /
   `arrival:N` are unchanged). When a prompt finishes, two of its prefix checkpoints (target + DSpark sidecar each)
   are pinned in the RAM tier: `last_compute` (the last full-chunk checkpoint, what an agent's next, longer turn
   restores) and the final one (what an identical re-send restores). A pin ends when a later admission restores the
@@ -61,8 +61,8 @@ Notes:
   finishes within `T` / chunk picks).
 - **Bound with a `:N` guard: one chunk of the oldest prompt in every `K + 2` picks** (not `K + 1`): a guard yield is an
   arrival-rule pick that resets the burst count without running the oldest prompt.
-- **Two prompt lanes** (`DS4_PROMPT_LANES=2`, default off, r80 go-on failed): the two-lane selection takes the first
-  two candidates in short-first order and has no burst bound, so `DS4_PROMPT_LANES=2` together with a `short=` order
+- **Two prompt lanes** (`WW_PROMPT_LANES=2`, default off, r80 go-on failed): the two-lane selection takes the first
+  two candidates in short-first order and has no burst bound, so `WW_PROMPT_LANES=2` together with a `short=` order
   is **refused at boot** (`prompt_order::check_lanes`, test `two_lanes_are_refused_with_a_short_order`). `arrival` /
   `arrival:N` with two lanes stay allowed as in r80.
 - **Warm-up** keeps round robin (`self.warming`), as in v1.
@@ -180,7 +180,7 @@ must stay bounded. Lifecycle (`src/prefix.rs`, `src/model.rs`):
   2. *burst over* — a step ends in which no session of the step is prefilling (finished, errored, cancelled or
      swapped-out sessions do not count): all pins end and the pinned entries move to the newest end of the LRU in pin
      order, so plain LRU continues from the moment the last prompt finished;
-  3. *cap* — pins hold at most 3/4 of `DS4_PREFIX_RAM_MIB` (4.5 GiB at 6 GiB). Over the cap the oldest `Final` pins
+  3. *cap* — pins hold at most 3/4 of `WW_PREFIX_RAM_MIB` (4.5 GiB at 6 GiB). Over the cap the oldest `Final` pins
      are dropped first; a `Compute` pin may then drop the oldest `Compute` pins, a `Final` pin that would need that is
      refused. Six 404k sessions pin 6 × 2 × ~0.7 GB = 8.6 GB: the six `last_compute` pins (4.0 GiB) fit, most final
      pins are dropped, so identical re-sends of early finishers may again restore from disk while agent-style next
@@ -191,8 +191,8 @@ must stay bounded. Lifecycle (`src/prefix.rs`, `src/model.rs`):
   pins held (all clients gone mid-burst), they stay until the next step — bounded by the cap, and harmless.
 - Counters (`/metrics` `prompt_order`, whole boot): `prefix_restored_from_ram`, `prefix_restored_from_disk`,
   `prefix_pins`, `prefix_pins_consumed`, `prefix_pins_released`, `prefix_pins_capped`, `prefix_pinned`,
-  `prefix_pinned_bytes`, plus `prefix_pending_pin`. The block appears whenever `DS4_PROMPT_ORDER` is set (or pins are
-  on), so the control arm should set `DS4_PROMPT_ORDER=rr` to get the same counters.
+  `prefix_pinned_bytes`, plus `prefix_pending_pin`. The block appears whenever `WW_PROMPT_ORDER` is set (or pins are
+  on), so the control arm should set `WW_PROMPT_ORDER=rr` to get the same counters.
 
 ## 4. Exactness
 
@@ -214,8 +214,8 @@ computing the prefix); the benchmark arms start with an empty tier and the hashe
 | `src/prompt_lanes.rs` | tests: `Order::arrival(..)` constructor |
 | `benchmarks/harness/analysis/prefill_pipeline_sim.py` | `policies` and `fixture` subcommands (§2) |
 | `tests/prompt_order_fixture.json`, `tests/test_prompt_order_sim.py` | shared pick fixture; simulator tests (calibration, policy results, pins, determinism, fixture freshness) |
-| `benchmarks/harness/gen_override.py`, `override.yml` | `DS4_PREFIX_PENDING_PIN` (bare key) |
-| `docs/engine.md` | `DS4_PROMPT_ORDER` row (v2 syntax), new `DS4_PREFIX_PENDING_PIN` row |
+| `benchmarks/harness/gen_override.py`, `override.yml` | `WW_PREFIX_PENDING_PIN` (bare key) |
+| `docs/engine.md` | `WW_PROMPT_ORDER` row (v2 syntax), new `WW_PREFIX_PENDING_PIN` row |
 
 Not touched: `native/dense.cu`, `src/moe.rs`, `src/api.rs` (the `/metrics` block grows through the serialized
 `prompt_order::stats::Stats`), TODO, ledger, reports, deploy, `production.env`.
@@ -244,22 +244,22 @@ Not touched: `native/dense.cu`, `src/moe.rs`, `src/api.rs` (the `/metrics` block
 
 Image: build this branch (`cargo build --release --locked --features recipe-prefill,flashinfer-prefill`, then
 `docker build`, e.g. `ds4-flash-rs:prompt-order-v2-<sha>`). Drivers: copy r80's `arm.sh` / `arm8.sh` / `session*.sh` /
-`mixed_short.py` into a new results dir and point `DS4_BENCH_OUT` there. Cold arms (fresh boot, empty prefix tier),
-order **C / X / C**, production.env + `DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1`:
+`mixed_short.py` into a new results dir and point `WW_BENCH_OUT` there. Cold arms (fresh boot, empty prefix tier),
+order **C / X / C**, production.env + `WW_STEP_TIMING=1 WW_PREFILL_TIMING=1`:
 
 ```sh
 R=benchmarks/results/agents/r81-<date>      # copy of r80-20261208's drivers
-W="WT=/tmp/ds4-arrival2 DS4_IMAGE=ds4-flash-rs:prompt-order-v2-<sha>"
-env -u SHELLOPTS bash $R/arm.sh  C1 full  $W DS4_PROMPT_ORDER=rr DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1
-env -u SHELLOPTS bash $R/arm8.sh C1M mixed $W DS4_PROMPT_ORDER=rr
-env -u SHELLOPTS bash $R/arm.sh  X1 full  $W DS4_PROMPT_ORDER=arrival:short=16384 DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1
-env -u SHELLOPTS bash $R/arm8.sh X1M mixed $W DS4_PROMPT_ORDER=arrival:short=16384
-env -u SHELLOPTS bash $R/arm.sh  C2 full  $W DS4_PROMPT_ORDER=rr DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1
-env -u SHELLOPTS bash $R/arm8.sh C2M mixed $W DS4_PROMPT_ORDER=rr
+W="WT=/tmp/ds4-arrival2 WW_IMAGE=ds4-flash-rs:prompt-order-v2-<sha>"
+env -u SHELLOPTS bash $R/arm.sh  C1 full  $W WW_PROMPT_ORDER=rr WW_STEP_TIMING=1 WW_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm8.sh C1M mixed $W WW_PROMPT_ORDER=rr
+env -u SHELLOPTS bash $R/arm.sh  X1 full  $W WW_PROMPT_ORDER=arrival:short=16384 WW_STEP_TIMING=1 WW_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm8.sh X1M mixed $W WW_PROMPT_ORDER=arrival:short=16384
+env -u SHELLOPTS bash $R/arm.sh  C2 full  $W WW_PROMPT_ORDER=rr WW_STEP_TIMING=1 WW_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm8.sh C2M mixed $W WW_PROMPT_ORDER=rr
 # optional: isolate the pins (X without them reproduces r80's wave-1 disk restores)
-env -u SHELLOPTS bash $R/arm.sh  XNP abxn  $W DS4_PROMPT_ORDER=arrival:short=16384 DS4_PREFIX_PENDING_PIN=0
+env -u SHELLOPTS bash $R/arm.sh  XNP abxn  $W WW_PROMPT_ORDER=arrival:short=16384 WW_PREFIX_PENDING_PIN=0
 # optional: poison boot (the non-last head-parallel chunk -> decode transition now also follows short chunks)
-env -u SHELLOPTS bash $R/arm.sh  XP primet $W DS4_PROMPT_ORDER=arrival:short=16384 DS4_DECODE_ARENA_POISON=1
+env -u SHELLOPTS bash $R/arm.sh  XP primet $W WW_PROMPT_ORDER=arrival:short=16384 WW_DECODE_ARENA_POISON=1
 ```
 
 Gates (X against the mean of C1 / C2):
@@ -354,6 +354,6 @@ one cold ~401k prompt after 20 s).
   faster under the arrival family.
 - **`T = 16384` with 12,288-row chunks** makes prompts of up to ~1.3 chunks short. A turn whose suffix is 12k–16k runs
   two chunks ahead of a cold prompt (bounded by `K`).
-- **Admission order vs. arrival:** with more requests than `DS4_MAX_SEQS`, waiting requests are admitted by the API
+- **Admission order vs. arrival:** with more requests than `WW_MAX_SEQS`, waiting requests are admitted by the API
   scheduler, not by remaining length; a short request can still wait for a slot.
-- **`DS4_PROMPT_LANES=2` + `short`**: no burst bound in the two-lane selection (lanes stay default-off).
+- **`WW_PROMPT_LANES=2` + `short`**: no burst bound in the two-lane selection (lanes stay default-off).

@@ -107,7 +107,7 @@ enqueued right after chunk A's layer l; B's attention attends to A's rows throug
 A's layer l appended on the same stream), fill those gaps: while the peer runs A's experts the
 owner runs B's attention. Fixed costs per chunk are negligible against 8,192 rows, unlike the
 two-lane decode. Prerequisite: the host must not block per layer, or B's enqueue waits behind
-A's router read-back — exactly what the device-built descriptors (`DS4_GPU_PROMPT_DESC`, bit-
+A's router read-back — exactly what the device-built descriptors (`WW_GPU_PROMPT_DESC`, bit-
 identical, in the tree) remove when combined with the count wait moved to the end of the layer
 pair. Costs: a second set of transients (~5 GiB; fall back to one chunk above ~400k tokens),
 cold-expert staging shared between the two chunks of a layer (the ring must serve both before
@@ -116,7 +116,7 @@ untouched. This is the next item; estimated a few days with the gate suite.
 
 ### Two-chunk pipelining: tried (2026-11-30, 01:10)
 
-Implemented as `forward_layers_two_chunks` (`DS4_PIPELINE_PREFILL=1`) with a router prelaunch so
+Implemented as `forward_layers_two_chunks` (`WW_PIPELINE_PREFILL=1`) with a router prelaunch so
 chunk B's attention is queued between chunk A's router and A's experts. Result: no gain (8,700 vs
 8,855 tok/s on the same seed); the host's router waits halved but the owner GPU's own stream is the
 critical path and its work is unchanged. Per-lane activation traces also show chunk A's layer-3

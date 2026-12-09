@@ -71,7 +71,7 @@ impl Host {
     pub(crate) fn start(kind: &'static str) -> Option<Self> {
         static ENABLED: OnceLock<bool> = OnceLock::new();
         ENABLED
-            .get_or_init(|| std::env::var_os("DS4_TIMING_RESTORES").is_some_and(|v| v == "1"))
+            .get_or_init(|| crate::env::var_os("WW_TIMING_RESTORES").is_some_and(|v| v == "1"))
             .then(|| Self::new(kind))
     }
 

@@ -55,7 +55,7 @@ The ledger also corrects one published label. The "P2P expert fetch 1.15 ms" in 
 
 | Rank | Lever | Ledger: on-path idle removable, C1 / C6 (ms) | Expected net, C1 / C6 (ms) | p | Days | Score |
 |---:|---|---|---|---:|---:|---:|
-| 1 | **R4-1** `DS4_TP_DENSE=0`, with the XT (`UPTO=48`) arm | 2.61 / 4.96 (+0.29 / 1.16 in the tail if the drafter is split) | −0.9 / −2.5 | 0.35 | 0.6 | **2.9** |
+| 1 | **R4-1** `WW_TP_DENSE=0`, with the XT (`UPTO=48`) arm | 2.61 / 4.96 (+0.29 / 1.16 in the tail if the drafter is split) | −0.9 / −2.5 | 0.35 | 0.6 | **2.9** |
 | 2 | **N1 (new)** issue the route/x staging before the shared expert | ≤ 0.91 / ≤ 1.24 | −0.6 / −0.8 | 0.55 | 0.8 | **1.6** |
 | 3 | R4-6 head-split attention, C1 screen | 0.67 of hops, plus ~1.1 of kernels halved | −1.2 / gated off | 0.25 | 0.7 | 1.1 |
 | 4 | R4-7 fetch hiding (+ fetch on a copy stream) | 0.63 / 6.43 | −0.3 / −3.0 | 0.45 | 2.5 | 0.7 |
@@ -80,7 +80,7 @@ The ledger also corrects one published label. The "P2P expert fetch 1.15 ms" in 
 - the E0 r68c captures `NS-coding404k` (wave 2) and `-w4` (wave 4);
 - the R3 arms `GX64-c{1,6}` (R3-2) and `GX3b-c{1,6}` (R3-4), used to test whether the ledger predicts conversion.
 
-All are `nsys launch -t cuda,nvtx` with `DS4_NVTX=1`. They were read from the SQLite exports already on the workstation (gitignored, as before). The tool opens them read-only; nothing was exported into the repository.
+All are `nsys launch -t cuda,nvtx` with `WW_NVTX=1`. They were read from the SQLite exports already on the workstation (gitignored, as before). The tool opens them read-only; nothing was exported into the repository.
 
 **Per-GPU ledger.**
 
@@ -439,14 +439,14 @@ Next, at 8.2, comes **hop latency** (4.22 + 3.97; on the path 3.80).
 
 All values are ms per step from GB (C1 / C6): on-path idle the lever removes, then the expected net after any work it adds.
 
-**R4-1, `DS4_TP_DENSE=0`.**
+**R4-1, `WW_TP_DENSE=0`.**
 
 - **Removes from the path:**
   - TP wires 0.67 / 3.01;
   - TP hops 1.94 / 1.95 (156 joins per step at ~8.0 µs start + ~4.5 µs consume);
   - the peer TP half kernels 1.65 / 3.26;
   - total 4.26 / 8.22, of which **idle 2.61 / 4.96**.
-- **Adds:** the full projection runs serially on the owner. Today the owner's own half runs beside the peer's half and is off the path (GX64 confirmed it), so the new path cost is 2 × half ≈ 3.30 / 6.52 at four tiles. With the XT arm (`DS4_VERIFY_MX_TILES_UPTO=48`, one tile) it is ≈ 3.4 at C6.
+- **Adds:** the full projection runs serially on the owner. Today the owner's own half runs beside the peer's half and is off the path (GX64 confirmed it), so the new path cost is 2 × half ≈ 3.30 / 6.52 at four tiles. With the XT arm (`WW_VERIFY_MX_TILES_UPTO=48`, one tile) it is ≈ 3.4 at C6.
 - **Net:** C1 **−0.96**; C6 **−1.7** (four tiles) or **−4.8** (XT).
 - **Tail upside, unverified:** the tail carries 73 peer-wire hops per C6 step (15 at C1). If those are the drafter's TP-split projections (TP eligibility is by matrix size in `runtime.rs` at upload, not by caller), R4-1 also removes up to 0.29 / 1.16 of tail wires and hops. Check this with the XT arm's nsys gate.
 - **Conversion risk:** R3-2 moved 1.43 ms of peer-TP time off the traced path without an untraced gain. Expected −0.9 / −2.5, p 0.35.

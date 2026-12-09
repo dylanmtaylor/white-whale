@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a cold-expert plan from DS4_EXPERT_STATS counts.
+"""Build a cold-expert plan from WW_EXPERT_STATS counts.
 
 usage: make_plan.py <expert-stats.json> <cold experts> [--decode-weight W] [--out plan.json]
 

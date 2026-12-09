@@ -401,7 +401,7 @@ def main():
                 row.pop("reply", None)
         six_passes = 0 if args.baseline else after["six_target_passes"] - before["six_target_passes"]
         running_together = overlap > 0 and six_passes > 0
-        # DS4_PROMPT_ORDER=arrival prefills one prompt after another: with short
+        # WW_PROMPT_ORDER=arrival prefills one prompt after another: with short
         # outputs the first streams finish before the last one starts, so the
         # six never decode together. Only the joint-decode requirement is
         # waived; residency is recorded (observed_six_processed_tokens) but,

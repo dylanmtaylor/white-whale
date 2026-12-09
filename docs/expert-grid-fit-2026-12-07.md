@@ -1,4 +1,4 @@
-# Expert grid fit (`DS4_EXPERT_GRID_FIT`, 2026-12-07)
+# Expert grid fit (`WW_EXPERT_GRID_FIT`, 2026-12-07)
 
 Kernel-roofline item "expert grid padding" ([kernel-roofline-r73 §1 row 1, §3, §4 rank 6](kernel-roofline-r73-2026-12-07.md)). CPU-only work: no GPU, container or harness was touched. Branch `experiment/expert-grid-fit` from `candidate/r75` (`1118885`). Default off. Built, **not measured**.
 
@@ -15,7 +15,7 @@ So grid.y = `batch × 6`: 222 at C6 (37 rows) for ~46 real jobs, 60 at C1 for ~1
 
 ## 2. What the host knows, and the exact count
 
-On the waiting path (production: `DS4_RESIDENT_NOWAIT` and `DS4_SYNC_FREE` unset) the host reads every layer's routes back **before** the builds (`res_wait` → `routes_from_gpu`), partitions them into `local` / `remote` by `primary_has`, and acquires each device's distinct experts. The builders run after the acquires and the expert passes after the builders. So when the host enqueues a pass it already holds exactly the route set that pass's builder consumes:
+On the waiting path (production: `WW_RESIDENT_NOWAIT` and `WW_SYNC_FREE` unset) the host reads every layer's routes back **before** the builds (`res_wait` → `routes_from_gpu`), partitions them into `local` / `remote` by `primary_has`, and acquires each device's distinct experts. The builders run after the acquires and the expert passes after the builders. So when the host enqueues a pass it already holds exactly the route set that pass's builder consumes:
 
 | Pass | Builder input | Host route set (`pass_jobs`) |
 |---|---|---|
@@ -38,10 +38,10 @@ If the host ever counted *more* than the device, the extra blocks would read cou
 | Pass | Mechanism | Covered |
 |---|---|---|
 | Waiting path, single pass (primary + peer) | (c) exact host count, zero device cost | yes |
-| `DS4_FETCH_SPLIT=1` first pass (primary + peer, production) | (c) | yes |
-| `DS4_FETCH_SPLIT=1` late pass (primary + peer) | (c); bound was already `late_rows` | yes |
+| `WW_FETCH_SPLIT=1` first pass (primary + peer, production) | (c) | yes |
+| `WW_FETCH_SPLIT=1` late pass (primary + peer) | (c); bound was already `late_rows` | yes |
 | No-wait / sync-free (`resident_nowait_layer`, off) | the host has no routes before the launch; the counts mirror arrives after it. Keeps the bound (option (a), today's early exit). Counted against `counts[1]` in the metrics | no |
-| Two-home FFN (`DS4_HOMES`, off) | keeps the bound (not in scope) | no |
+| Two-home FFN (`WW_HOMES`, off) | keeps the bound (not in scope) | no |
 | TP-dense passes | not this launch helper (`mx_project` in `dense.cu`) | n/a |
 | Prompt/host-descriptor paths (`launch_ffn`, graph path) | pass `n_jobs` explicitly: host-built descriptors are already exact | unchanged |
 
@@ -57,7 +57,7 @@ Native change: `launch_fused` takes `grid_jobs` (default = `n_jobs`) and uses it
 
 ## 5. Counters
 
-`/metrics` `decode_moe` (with `DS4_STEP_TIMING=1`; 0 otherwise): `expert_grid_fit` (flag), `expert_grid_passes`, `expert_grid_blocks_launched`, `expert_grid_blocks_needed` (`project` CTAs = jobs × 1,216 at 8 splits). Cumulative: divide deltas by the decode steps for a per-step figure. Flag off: launched/needed ≈ 4.3–4.8 on waiting passes; flag on: launched == needed. No-wait passes count launched = bound against the builder's `counts[1]`. Without `DS4_STEP_TIMING` and without the flag, `pass_jobs` is not evaluated (no host cost).
+`/metrics` `decode_moe` (with `WW_STEP_TIMING=1`; 0 otherwise): `expert_grid_fit` (flag), `expert_grid_passes`, `expert_grid_blocks_launched`, `expert_grid_blocks_needed` (`project` CTAs = jobs × 1,216 at 8 splits). Cumulative: divide deltas by the decode steps for a per-step figure. Flag off: launched/needed ≈ 4.3–4.8 on waiting passes; flag on: launched == needed. No-wait passes count launched = bound against the builder's `counts[1]`. Without `WW_STEP_TIMING` and without the flag, `pass_jobs` is not evaluated (no host cost).
 
 ## 6. Tests (run here)
 
@@ -73,19 +73,19 @@ Native change: `launch_fused` takes `grid_jobs` (default = `n_jobs`) and uses it
    ```bash
    cd /tmp/ds4-expert-grid
    export CARGO_TARGET_DIR=/tmp/ds4-expert-grid-target CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
-   DS4_FAST_BUILD=1 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
+   WW_FAST_BUILD=1 cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
      cuda_expert_grid_fit_matches -- --ignored --nocapture
    ```
 2. **Image:** `cargo build --release --locked --features recipe-prefill,flashinfer-prefill && docker build -t ds4-flash-rs:tp2-egfit-20261207 .` With the flag unset the image runs today's launches, so C is production on the candidate image.
-3. **Bracket C / X / C2**, one boot each, in this order, at 600 W. Each boot: fresh prefix tier, `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, then prime; C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `--clients 1 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`. With r73's `session.sh` / `check.py` copied into a new results directory `$O`:
+3. **Bracket C / X / C2**, one boot each, in this order, at 600 W. Each boot: fresh prefix tier, `WW_STEP_TIMING=1 WW_MOE_STATS=0`, then prime; C6 404k `tools/long_decode.py --clients 6 --output 768 --rounds 2`; C1 404k `--clients 1 --rounds 2`; 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`. With r73's `session.sh` / `check.py` copied into a new results directory `$O`:
    ```bash
    W=/tmp/ds4-expert-grid; IMG=ds4-flash-rs:tp2-egfit-20261207
-   C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
-   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X:abx,$C,DS4_EXPERT_GRID_FIT=1,$K" "C2:abx,$C,$K"
+   C="WT=$W,WW_IMAGE=$IMG,WW_STEP_TIMING=1"
+   env -u SHELLOPTS bash $O/session.sh "C:abx,$C,$K" "X:abx,$C,WW_EXPERT_GRID_FIT=1,$K" "C2:abx,$C,$K"
    ```
    `$K` is r73's check-token list. Two samples per measured phase, no more. Quote the ±8 % band.
-4. **nsys light gate:** one boot of X with `DS4_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1 capture); `nsys_idle_ledger.py --layers --pairs --json`, then `nsys_path_families.py` on the JSON, and `nsys_phase_shapes.py` for the `project` grid.y distribution. The kernel name is unchanged (`project`), so the family `expert pass project (target)` compares directly with GXB2.
+4. **nsys light gate:** one boot of X with `WW_NVTX=1` and `nsys-light.yml` (6 s C6 + 2.5 s C1 capture); `nsys_idle_ledger.py --layers --pairs --json`, then `nsys_path_families.py` on the JSON, and `nsys_phase_shapes.py` for the `project` grid.y distribution. The kernel name is unchanged (`project`), so the family `expert pass project (target)` compares directly with GXB2.
 
 **Gates:**
 - **sha256 identity:** `rows[*].sha256` identical in C, X and C2 for prime, C6, C1 and 25k.
@@ -102,7 +102,7 @@ Native change: `launch_fused` takes `grid_jobs` (default = `n_jobs`) and uses it
 - [x] `ds_moe_run_resident_grid` rejects `grid_jobs ∉ [1, max_jobs]` before any launch.
 - [x] Host count is over the same pairs the builder reads (§2), incl. parity, CPU routes, fetch-split views; CPU model test vs a transcription of the builder; GPU test checks `counts[1]` on the device.
 - [x] Over-count is safe (reads padding); under-count is the only failure mode and is what the tests target.
-- [x] No new device memory, syncs or kernels; no host cost unless the flag or `DS4_STEP_TIMING` is on (one sort of ≤ `batch × 6` experts per pass).
+- [x] No new device memory, syncs or kernels; no host cost unless the flag or `WW_STEP_TIMING` is on (one sort of ≤ `batch × 6` experts per pass).
 - [x] Flag read once (`OnceLock`). Bare key in `gen_override.py` EXTRA; `override.yml` regenerated by the script; `docs/engine.md` row.
 - [x] `git diff --cached | grep -n 'sk-'`: no secrets.
 - [ ] GPU identity test, A/B and nsys gate: pending (GPU owner).
@@ -110,5 +110,5 @@ Native change: `launch_fused` takes `grid_jobs` (default = `n_jobs`) and uses it
 ## 9. Doubts
 
 1. **Size of the gain.** An empty CTA exits after one global load of `jobs[blockIdx.y]`, so the whole gain is the block scheduler's cost for ~214k empty CTAs per C6 pass. Blocks are dispatched x fastest, then y, then z (the split), so within each split slice the padded rows (high y) follow the real jobs: the empty CTAs sit between the slices (16 times in gate+up, 8 in down), not only at the end. Round 31 measured +2–6 % and the roofline estimates −0.5 / −0.2 ms, but neither isolated this tail. The gain may land at the low end.
-2. **No-wait path not covered.** If `DS4_RESIDENT_NOWAIT` / `DS4_SYNC_FREE` ever return to production, the padding returns with them; fixing that needs a device-side count (option (a) is today's behaviour; a persistent-CTA `project` that loops over `counts[1]` would change the job → CTA mapping but still be exact).
+2. **No-wait path not covered.** If `WW_RESIDENT_NOWAIT` / `WW_SYNC_FREE` ever return to production, the padding returns with them; fixing that needs a device-side count (option (a) is today's behaviour; a persistent-CTA `project` that loops over `counts[1]` would change the job → CTA mapping but still be exact).
 3. **Late pass bound is already tighter** (`late_rows`), so the late passes gain less than the first passes.

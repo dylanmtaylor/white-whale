@@ -1,6 +1,6 @@
 // Batched decode index selection (docs/index-select-batch-2026-12-07.md).
 //
-// `DS4_INDEX_SELECT_BATCH=1`: the top-512 selections of every session of one
+// `WW_INDEX_SELECT_BATCH=1`: the top-512 selections of every session of one
 // index layer run as one launch sequence. Each job (one session's scan tile,
 // exactly what `device_select` passes to `ds4_attn_index_select`) keeps its
 // own ids and scores, written by the unchanged per-job scorer; every selection
@@ -9,7 +9,7 @@
 //
 // Stage 1 runs the sampled selection of `sampled_selection` per row (sample,
 // merge, collect, finish, hierarchical tile rescue, chronological order).
-// `DS4_INDEX_SELECT_RADIX=1` (stage 2) replaces sample .. rescue with a radix
+// `WW_INDEX_SELECT_RADIX=1` (stage 2) replaces sample .. rescue with a radix
 // select over the same 64-bit rank keys: a 12-bit histogram, one collect pass
 // (rows' sure winners and the boundary bin), and one CTA per row that resolves
 // the boundary digit by digit and writes the chronological ids.

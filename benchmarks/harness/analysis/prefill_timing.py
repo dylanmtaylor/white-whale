@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarise a prime's `DS4_PREFILL_TIMING=1` server log (+ optionally the six_streams prime JSONL).
+"""Summarise a prime's `WW_PREFILL_TIMING=1` server log (+ optionally the six_streams prime JSONL).
 
 usage: prefill_timing.py <server.log[.gz]> [prime.jsonl] [--min-rows 4096]
 

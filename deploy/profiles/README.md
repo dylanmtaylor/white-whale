@@ -1,5 +1,7 @@
 # Compose profiles
 
+Compose profiles for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine. Images are still tagged `ds4-flash-rs:*`; `deploy/tag-alias.sh` adds `white-whale:*` alias tags (see `docs/rename-white-whale-2026-12-09.md`).
+
 The root [compose.yml](../../compose.yml) now enables the measured recommended TP2 coding defaults directly. Use it on its own for a local build, or add one of the overlays below with `-f` to reproduce an earlier or experimental image/configuration. The recommended profile overlay selects the pinned checkpoint image used for published benchmark results.
 
 | Profile | Overlays after the base | Build and measurements |

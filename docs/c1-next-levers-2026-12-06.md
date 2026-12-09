@@ -95,7 +95,7 @@ The host had issued both copies about 138 µs earlier. The host then sits in `re
 
 Production cannot run it now:
 
-- hop fusion refuses `DS4_DECODE_GRAPH` (sequence numbers are kernel arguments, [R4-9 §5.4](r4-9-hop-fusion-2026-12-06.md));
+- hop fusion refuses `WW_DECODE_GRAPH` (sequence numbers are kernel arguments, [R4-9 §5.4](r4-9-hop-fusion-2026-12-06.md));
 - the HC side stream is ineligible under graphs ([c1-levers §2.3](c1-levers-2026-12-06.md)).
 
 Reviving graphs needs device-side hop counters plus a graph branch for the HC tail, about 2 weeks. What a graph would add beyond L1 is the kernel → kernel launch latency (≤ 0.15 ms) and the layer-0 host issue (L7).
@@ -137,9 +137,9 @@ C6 (GX1-c6): tail 7,998 µs, both idle 1,424. The largest pieces are T2 (454, th
 |---|---|---|---|---|
 | Target logits P2P (2.3 MB; 10.9 MB at C6, 193 µs) + `interleave` | yes (T1 56 µs both-idle) | **L3**: each half runs `score_parts` on its own columns with global ids; ship 8 B × parts (~10 KB); `finish_parts` on device 1 over all parts | **yes**: `best()` (`native/sample.cu:9`) is a total order (value, then smaller id; −1 absorbing), so any partition gives the same winner. Gumbel sampling keys Philox on the global column, so it is identical too | **−0.04 / −0.19** |
 | Drafter head logits P2P (2.3 MB) before `markov_parts` | yes (52 µs) | the same split for the Markov select, if `markov_parts` reduces with the same `best` (it takes the embedding and the Markov head as inputs; needs the Markov table on device 0, 66 MB) | yes if it is an argmax over a per-column score (check `native/sample.cu:75`) | −0.05 / −0.1 |
-| Drafter expert misses (0.2 per step × 13.3 MB synchronous H2D) | yes (91 µs) | pinning the drafter's experts (`DS4_PIN_DRAFTS=owner`) was rejected (C6 target uploads 22 → 34 per pass) | yes (residency only) | −0.08 / – (rejected for C6) |
+| Drafter expert misses (0.2 per step × 13.3 MB synchronous H2D) | yes (91 µs) | pinning the drafter's experts (`WW_PIN_DRAFTS=owner`) was rejected (C6 target uploads 22 → 34 per pass) | yes (residency only) | −0.08 / – (rejected for C6) |
 | Drafter router gates (3 per step: read-back → host top-k → expert launch) | partly (28 µs) | the shared expert is already issued before `router_wait` and covers most of it; GPU routing for the drafter changes proposals on near-ties | output-identical, **not** proposal-identical | −0.03 |
-| Drafter expert pass on device 1 only (`project` 281) while device 0 idles | device 0 idle | `DS4_EXPERT_PARALLEL_DRAFT=1` splits it (exists, default 0); needs the drafter experts resident on device 0 | yes (same per-expert math, rank-order sum) | −0.1 / ? (VRAM) |
+| Drafter expert pass on device 1 only (`project` 281) while device 0 idles | device 0 idle | `WW_EXPERT_PARALLEL_DRAFT=1` splits it (exists, default 0); needs the drafter experts resident on device 0 | yes (same per-expert math, rank-order sum) | −0.1 / ? (VRAM) |
 | Commit read-backs per session (T2) | yes (61 µs; **454 at C6**) | batch the per-session sample read-backs in `finish_decode` (listed "not built" in drafter-host-time) | yes | −0.02 / −0.3 |
 | T2 `normalize_rows` 22 µs per call | no (one GPU) | find out why (8 blocks, 22 µs against 2.8 elsewhere: width or a cold gamma); exact only with the same reduction tree | – | −0.02 / −0.12 |
 | Start step N+1 (layer 0 or the committed row) before the proposals | – | the batch geometry (rows, ids, positions) depends on the proposals and their confidence truncation, and the row count enters split counts | **no** | – |
@@ -213,16 +213,16 @@ Score = expected C1 ms × likelihood / days. All are exact (bit-identical output
 
 | # | Lever (flag) | Mechanism | C1 ms (expected) | P | Days | Score | C6 |
 |---|---|---|---:|---:|---:|---:|---|
-| **1** | **L1 `DS4_UPLOAD_STREAM=attn`** | per-step device slab for the rotary table + per-layer `FastTok`/window pairs, written by a non-blocking copy stream; the legacy stream waits an already-completed event (§5) | **−0.30 to −0.40** (ceiling 0.49 = 0.418 pairs + 0.07 copies) | 0.7 | 3 | **0.08** | −0.4 to −0.6 |
-| 2 | L1b `DS4_UPLOAD_STREAM=attn,route` | the router read-back D2H on the same copy stream, after a `topk_done` event; the shared expert follows `route_topk` directly | −0.02 to −0.08 (7–8 µs on the owner chain, partly absorbed by host gating) | 0.5 | +0.5 | 0.05 | −0.05 to −0.15 |
+| **1** | **L1 `WW_UPLOAD_STREAM=attn`** | per-step device slab for the rotary table + per-layer `FastTok`/window pairs, written by a non-blocking copy stream; the legacy stream waits an already-completed event (§5) | **−0.30 to −0.40** (ceiling 0.49 = 0.418 pairs + 0.07 copies) | 0.7 | 3 | **0.08** | −0.4 to −0.6 |
+| 2 | L1b `WW_UPLOAD_STREAM=attn,route` | the router read-back D2H on the same copy stream, after a `topk_done` event; the shared expert follows `route_topk` directly | −0.02 to −0.08 (7–8 µs on the owner chain, partly absorbed by host gating) | 0.5 | +0.5 | 0.05 | −0.05 to −0.15 |
 | 3 | L6 collect push grid | 64 → 128 CTAs for pushes above 256 KB (`native/hop.cu:221` `grid_for`); at C1 a push moves ~400 KB in 11–14 µs (~30 GB/s), on the peer chain in 56 % of layers | −0.03 to −0.06 | 0.4 | 0.5 | 0.03 | ~0 (C6 pushes already ~55 GB/s) |
 | 4 | L2 `route_topk` latency | `route_topk_kernel` takes 10.6 µs with 1–2 blocks (one warp per token, 12 dependent global loads per lane inside a data-dependent insertion loop, `native/moe.cu:1376`); preload the 12 logits (and bias) into registers, then run the same insertion in the same order. Needs an ncu look first | −0 to −0.08 (C1 MoE entry host-paced) | 0.5 | 1 | 0.02 | **−0.2 to −0.35** (both chains, GPU-gated) |
-| 5 | L3 split argmax (`DS4_SPLIT_ARGMAX`) | target head: `score_parts` per TP half on global ids, ship parts instead of logits; then the drafter's Markov select if separable | −0.04 (−0.09 with the drafter) | 0.8 | 1.5 | 0.02 | **−0.19** (+drafter) |
+| 5 | L3 split argmax (`WW_SPLIT_ARGMAX`) | target head: `score_parts` per TP half on global ids, ship parts instead of logits; then the drafter's Markov select if separable | −0.04 (−0.09 with the drafter) | 0.8 | 1.5 | 0.02 | **−0.19** (+drafter) |
 | 6 | L4 MoE-entry host gate | issue the shared expert after the routed build/pass launches, on a side stream (or as one captured 10-node graph without hop kernels): the host reaches `res_wait` ~20 µs earlier, the peer build stops waiting 10.5 µs for the host | −0.1 to −0.2 (peer chain −10 µs: model −0.20) | 0.35 | 4 | 0.013 | ± (owner pass and shared expert contend for bandwidth) |
-| 7 | L8 drafter tail | drafter EP split (`DS4_EXPERT_PARALLEL_DRAFT=1` with drafter experts on device 0), the 22 µs `normalize_rows`, batched commit read-backs | −0.1 | 0.3 | 3 | 0.01 | −0.3 to −0.5 |
+| 7 | L8 drafter tail | drafter EP split (`WW_EXPERT_PARALLEL_DRAFT=1` with drafter experts on device 0), the 22 µs `normalize_rows`, batched commit read-backs | −0.1 | 0.3 | 3 | 0.01 | −0.3 to −0.5 |
 | 8 | L7 step-start host issue | the layer-0 issue after the proposal read-back (0.39 ms on the path) + the layer-20 handoff (0.13): graphs with device-side hop counters, or pre-issue | −0.2 to −0.4 | 0.25 | 10+ | 0.006 | −0.3 |
 
-Also seen, not ranked: one burst of synchronous attention-buffer growth uploads in the C1-only captures. It is 3 × 118 MB + 1 × 236 MB + 1 × 53 MB synchronous H2D and 40 × 130 KB synchronous uploads, all inside one 120 ms window. It amortizes to ~0.19 ms per step in a 100-step capture and is booked as "H2D expert fetch" on the path (the > 4 MB rule). Check whether steady-state production hits it (`DS4_LAZY_CAPACITY` growth) before treating it as a lever.
+Also seen, not ranked: one burst of synchronous attention-buffer growth uploads in the C1-only captures. It is 3 × 118 MB + 1 × 236 MB + 1 × 53 MB synchronous H2D and 40 × 130 KB synchronous uploads, all inside one 120 ms window. It amortizes to ~0.19 ms per step in a 100-step capture and is booked as "H2D expert fetch" on the path (the > 4 MB rule). Check whether steady-state production hits it (`WW_LAZY_CAPACITY` growth) before treating it as a lever.
 
 **Recommended order:**
 
@@ -233,7 +233,7 @@ Also seen, not ranked: one burst of synchronous attention-buffer growth uploads 
 
 **Expected r72 after L1 + L1b + L2 + L3:** C1 ≈ 22.5–22.7 ms (+1.5–2.5 %); C6 `forward_ms` −0.8 to −1.3 ms.
 
-## 5. Top lever: implementation plan for L1 (`DS4_UPLOAD_STREAM`)
+## 5. Top lever: implementation plan for L1 (`WW_UPLOAD_STREAM`)
 
 ### 5.1 Flag
 
@@ -288,12 +288,12 @@ Each region is 256-byte aligned. With ROWS_MAX = the hop row bound (48) this is 
 3. D2H on `up`.
 4. Record `ready` on `up`, the event the host already waits on (`ds_moe_router_wait`).
 
-The capacity-growth path keeps its `cudaEventSynchronize(ready)`. **Lifetime:** the logits slice is now read off the legacy stream. It must not return to the arena before `ready` completes. `RouterRead` holds the slice's `Dev` until `router_wait` has returned on the host, which every decode path does before `res_acquire`, i.e. before the slice could drop. Add an arena v2 allow-list entry `DS4_UPLOAD_STREAM` (`Audited::Either`) with that argument, and keep the poison run.
+The capacity-growth path keeps its `cudaEventSynchronize(ready)`. **Lifetime:** the logits slice is now read off the legacy stream. It must not return to the arena before `ready` completes. `RouterRead` holds the slice's `Dev` until `router_wait` has returned on the host, which every decode path does before `res_acquire`, i.e. before the slice could drop. Add an arena v2 allow-list entry `WW_UPLOAD_STREAM` (`Audited::Either`) with that argument, and keep the poison run.
 
 **Exclusions.** The flag applies only to resident decode. It is off for:
 
 - prompt chunks (`target_prefill`);
-- `DS4_DECODE_GRAPH` (startup refusal; its tables already do this);
+- `WW_DECODE_GRAPH` (startup refusal; its tables already do this);
 - the TP attention path (`forward_group_tp`, `:3135`, `:3171`, `:3335`, `:3370`);
 - the drafter's attention (`draft_attention.rs:57`, a later extension);
 - non-grouped spans;
@@ -338,10 +338,10 @@ The capacity-growth path keeps its `cudaEventSynchronize(ready)`. **Lifetime:** 
 
 ### 5.5 A/B (2-sample cap)
 
-The r71 protocol. One boot per arm, order **C / X1 / X2 / D** in one session at 600 W, fresh prefix tier, `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`:
+The r71 protocol. One boot per arm, order **C / X1 / X2 / D** in one session at 600 W, fresh prefix tier, `WW_STEP_TIMING=1 WW_MOE_STATS=0`:
 
 - C and D = production r71;
-- X1 = `DS4_UPLOAD_STREAM=attn`;
+- X1 = `WW_UPLOAD_STREAM=attn`;
 - X2 = `attn,route`.
 
 Workloads per boot:
@@ -351,7 +351,7 @@ Workloads per boot:
 - C1 404k `--clients 1 --rounds 2` (2 waves);
 - 25k `tools/edit_scaling.py --clients 6 --waves 2 --vary 7` (1 wave).
 
-Before the bracket, run one poison boot of X2 (`DS4_DECODE_ARENA_POISON=1`, cold prime + one C6 wave). Afterwards, one nsys light capture of X1 or X2 at C1 and C6.
+Before the bracket, run one poison boot of X2 (`WW_DECODE_ARENA_POISON=1`, cold prime + one C6 wave). Afterwards, one nsys light capture of X1 or X2 at C1 and C6.
 
 **Gates:**
 

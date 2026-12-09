@@ -1,8 +1,8 @@
-# Decode arena v2: per-step bump arena with same-stream reuse (`DS4_DECODE_ARENA=2`, 2026-12-05)
+# Decode arena v2: per-step bump arena with same-stream reuse (`WW_DECODE_ARENA=2`, 2026-12-05)
 
 Experiment E3 of [the vLLM-gap plan](vllm-gap-experiments-2026-12-05.md). Branch `experiment/decode-arena-v2`, cut
-from `candidate/r68` (`30112b9`). **Status (2026-12-05 22:40 PST): GPU-validated and deployed with `DS4_DECODE_ARENA_MIB=128`
-([E3 report](../benchmarks/reports/e3-e4-20261205.md)). The text below is the pre-GPU design note.** Off in the binary when unset; on in Compose (`DS4_DECODE_ARENA=2`). `DS4_DECODE_ARENA=1` (v1) and the unset/`0` path are
+from `candidate/r68` (`30112b9`). **Status (2026-12-05 22:40 PST): GPU-validated and deployed with `WW_DECODE_ARENA_MIB=128`
+([E3 report](../benchmarks/reports/e3-e4-20261205.md)). The text below is the pre-GPU design note.** Off in the binary when unset; on in Compose (`WW_DECODE_ARENA=2`). `WW_DECODE_ARENA=1` (v1) and the unset/`0` path are
 unchanged (see "Identity").
 
 ## Why v1 lost, and what v2 changes
@@ -74,7 +74,7 @@ high water, held permanently: about 5–10 slots of 13.3 MB per GPU at 404k, and
 ### Allocation and return (`src/decode_arena_v2.rs`, `Runtime::arena2_buffer`)
 
 - **Per device**: `Pool.arena2`, under the pool's mutex. Chunks are allocated with `buffer_new_plain`, the same
-  path as a pooled miss: `reserve_transient` (or try-first with `DS4_RESERVE_ON_FAIL=1`), `new_plain_scratch`,
+  path as a pooled miss: `reserve_transient` (or try-first with `WW_RESERVE_ON_FAIL=1`), `new_plain_scratch`,
   the large-scratch preflight, and the Reservation/Physical OOM recovery.
 - **Request path**:
   1. Best fit among the freed ranges of all chunks.
@@ -88,7 +88,7 @@ high water, held permanently: about 5–10 slots of 13.3 MB per GPU at 404k, and
   - `Dev.len` is exactly the request, and kernels address only `len`.
 - **Return**: `Dev::drop` gives the range back under the pool mutex. No event, no `cudaFree`, no snapshot.
   `Dev::release` on a slice is the same as a drop (it cannot free part of a chunk).
-- **Requests above `DS4_DECODE_ARENA_MAX_SLICE_MIB`** (default 64) take the pooled path (`arena_v2_oversize`).
+- **Requests above `WW_DECODE_ARENA_MAX_SLICE_MIB`** (default 64) take the pooled path (`arena_v2_oversize`).
   - The 404k `device_select` workspace (46–48 MiB, ~44 per step) stays in.
   - The 25k step logits (~150 MiB, one per step) and the warm-up's widest verifications go pooled. They save
     at most one or two allocator calls per step but would pin the arena at its cap.
@@ -98,7 +98,7 @@ high water, held permanently: about 5–10 slots of 13.3 MB per GPU at 404k, and
 - **New chunk size**: the request rounded up to 2 MiB, raised to at least 64 MiB and at least the bytes already
   owned, then clamped to what the cap leaves. The usual sequence is 64 → 64 → 128 MiB, so a 256 MiB cap is
   reached in at most three chunks.
-- **Hard cap** `DS4_DECODE_ARENA_MIB`, default 256 MiB per device. A request that fits no chunk and cannot grow
+- **Hard cap** `WW_DECODE_ARENA_MIB`, default 256 MiB per device. A request that fits no chunk and cannot grow
   takes the pooled path and is counted. The step never fails because of the arena. A failed chunk allocation
   also falls back to the pooled path for that request (logged), since the request is smaller than the chunk.
 - **Consolidation at the reset.** If the last step had a fallback because no chunk held a contiguous range for
@@ -142,32 +142,32 @@ high water, held permanently: about 5–10 slots of 13.3 MB per GPU at 404k, and
 - **Two homes.** If the step's sessions span two homes, v2 sits the whole step out (`arena_v2_disabled_steps`).
   Two-home steps interleave both lanes on both GPUs (TP peer halves, home exchanges, and on the threads branch
   two issuing threads per legacy stream), and the per-site proof below covers only single-home steps.
-  `DS4_HOMES=2` therefore runs exactly as today whenever its steps actually use both homes.
+  `WW_HOMES=2` therefore runs exactly as today whenever its steps actually use both homes.
 - **Eligibility is an allow-list** (`decode_arena_v2::ALLOW_LIST`). v2 turns on only when every flag that the
   per-site audit depends on has its audited value. Any other value, including one the engine itself would read
-  as off (`DS4_PREFETCH=yes`), makes `Runtime::open` log `decode arena v2: DS4_DECODE_ARENA=2 refused …
+  as off (`WW_PREFETCH=yes`), makes `Runtime::open` log `decode arena v2: WW_DECODE_ARENA=2 refused …
   <FLAG>=<value> is outside the audited decode path` and run without v2 (`/metrics` `enabled: false`). Audited
   values:
 
   | Flag | Audited value | Why the audit depends on it |
   |---|---|---|
-  | `DS4_ASYNC_TRANSIENTS` | unset/`0` | transients retire through their own CUDA pool |
-  | `DS4_DECODE_TP` | unset/`0` | the peer reads owner attention buffers on its own stream |
-  | `DS4_DECODE_PEER_MOVE` | unset/`0` | the layer-20 copy reads the source on the destination's stream; the source drops on return |
-  | `DS4_DECODE_PIPELINE` | unset/`0` | pipelined decode not audited |
-  | `DS4_MOE_CUDA_GRAPH` | unset/`0` | non-blocking graph stream (joined), graph cache keyed by raw `x`/`weighted` pointers |
-  | `DS4_CPU_EXPERTS` | unset/`0` | host threads and side streams read the MoE input |
-  | `DS4_DEFER_FINISH` | unset/`0` | finish slices enqueued after the call returns, with raw pointers |
-  | `DS4_PREFETCH` | unset/`0` | the prefetch keeps a decode buffer (`packed`, in `cache.look`) past its call |
-  | `DS4_LOOKAHEAD_PROBE` | unset/`0` | lookahead routing not audited |
-  | `DS4_RESIDENT_NOWAIT` | unset/`0`/`1` (since 2026-12-05) | audited in [nowait-arena-audit](nowait-arena-audit-2026-12-05.md): the no-wait layer joins the peer like the waiting path and adds no arena allocation; the earlier reason ("skips its peer join") was wrong |
-  | `DS4_SYNC_FREE` | unset/`0` | the sync-free MoE publishes its input to CPU expert threads (inert without `DS4_CPU_EXPERTS` anyway) |
-  | `DS4_EXPERT_PARALLEL_DRAFT` | unset/`0` | the drafter's peer expert path not audited |
-  | `DS4_EXPERT_STAGED` | unset/`1` | unstaged expert parallelism has the peer read owner buffers directly |
-  | `DS4_HOMES_THREADS` | unset/`0` | per-home issuing threads would take arena ownership from each other |
+  | `WW_ASYNC_TRANSIENTS` | unset/`0` | transients retire through their own CUDA pool |
+  | `WW_DECODE_TP` | unset/`0` | the peer reads owner attention buffers on its own stream |
+  | `WW_DECODE_PEER_MOVE` | unset/`0` | the layer-20 copy reads the source on the destination's stream; the source drops on return |
+  | `WW_DECODE_PIPELINE` | unset/`0` | pipelined decode not audited |
+  | `WW_MOE_CUDA_GRAPH` | unset/`0` | non-blocking graph stream (joined), graph cache keyed by raw `x`/`weighted` pointers |
+  | `WW_CPU_EXPERTS` | unset/`0` | host threads and side streams read the MoE input |
+  | `WW_DEFER_FINISH` | unset/`0` | finish slices enqueued after the call returns, with raw pointers |
+  | `WW_PREFETCH` | unset/`0` | the prefetch keeps a decode buffer (`packed`, in `cache.look`) past its call |
+  | `WW_LOOKAHEAD_PROBE` | unset/`0` | lookahead routing not audited |
+  | `WW_RESIDENT_NOWAIT` | unset/`0`/`1` (since 2026-12-05) | audited in [nowait-arena-audit](nowait-arena-audit-2026-12-05.md): the no-wait layer joins the peer like the waiting path and adds no arena allocation; the earlier reason ("skips its peer join") was wrong |
+  | `WW_SYNC_FREE` | unset/`0` | the sync-free MoE publishes its input to CPU expert threads (inert without `WW_CPU_EXPERTS` anyway) |
+  | `WW_EXPERT_PARALLEL_DRAFT` | unset/`0` | the drafter's peer expert path not audited |
+  | `WW_EXPERT_STAGED` | unset/`1` | unstaged expert parallelism has the peer read owner buffers directly |
+  | `WW_HOMES_THREADS` | unset/`0` | per-home issuing threads would take arena ownership from each other |
 
-  `production.env` satisfies all of them. v2 does **not** require `DS4_FREE_ALL_DEVICES=1`: it registers
-  nothing with the lifetime tracker and takes no fence. `DS4_HOMES=2` is handled per step (above), not refused.
+  `production.env` satisfies all of them. v2 does **not** require `WW_FREE_ALL_DEVICES=1`: it registers
+  nothing with the lifetime tracker and takes no fence. `WW_HOMES=2` is handled per step (above), not refused.
 - **Prelaunched router.** `set_decode_arena_v2_step` also drops every device's `Prelaunched` router
   (`moe.rs`). Its match key is a raw `x` pointer, which address reuse makes more likely to collide. It is
   prompt-only today, and a mismatch already drops it the same way.
@@ -178,7 +178,7 @@ The claim is that bytes handed out again are first touched by work that the owne
 orders after every earlier use. That holds because of the following.
 
 1. **The `Dev` invariant**: the engine enqueues no work on a buffer after dropping it. The pooled path relies on
-   the same invariant (without `DS4_FREE_ALL_DEVICES` the pool reuses immediately, with no fence at all). The
+   the same invariant (without `WW_FREE_ALL_DEVICES` the pool reuses immediately, with no fence at all). The
    audit found no decode path that keeps a raw pointer to a transient after its call (`tok_dev` descriptors
    hold pointers used only by kernels enqueued in the same call). The two pointer-keyed caches
    (`Prelaunched.x_ptr`, the prefill executor's `last_input`) are prompt-only.
@@ -234,7 +234,7 @@ production decode path (production flags, single home) produced the "Readers / p
 | `residual.rs:431–432` `expand_prepare` input, `h_inv`; `:192–193` hc projection parts; `embed` `:223–225`, `initial_mix` `:344`, `readout` `:536` | R·5120, R, ~R·24, n·2·5120 | Legacy (`residual.cu`); the token-embedding table is pinned host memory | layer / pass (`h`, `mix`) | **arena** |
 | `runtime.rs` `linear_dev` outputs (`wq_a`, `wq_b`, `wkv`, `wo_a`, `wo_b`, router gate, shared w1/w3/w2) | as v1 | Legacy (`ds_project`, `cublasSetStream(ds_stream())`). Split matrices (`wq_b`, `wo_b`, head): the peer half is joined back as for `prepare` | call / layer | **arena** |
 | `runtime.rs` `to_device`, `slice`, `copy_into`, sampling `tmp`/`ids`, `markov` | as used | Pinned-ring H2D (`cudaMemcpyAsync` on `ds_stream()`) or a blocking copy; D2D `cudaMemcpy`; kernels on legacy; read-backs host-sync | call | **arena** |
-| `runtime.rs` `move_activation` (layer-20 handoff, decode) | R·5120 | Default branch: a host-sync D2H of the source, then `to_device` on the destination. The source is read synchronously before the call returns. `DS4_DECODE_PEER_MOVE=1` (async peer copy) is refused | layer 20 | **arena** |
+| `runtime.rs` `move_activation` (layer-20 handoff, decode) | R·5120 | Default branch: a host-sync D2H of the source, then `to_device` on the destination. The source is read synchronously before the call returns. `WW_DECODE_PEER_MOVE=1` (async peer copy) is refused | layer 20 | **arena** |
 | `attention.rs:2418` `o`, `:2446` freqs, `:2463` packed, `:2550` `tok_dev`, `:2584` window table, `:2328` `qr`, `:2402` `q`, `:2408` `kv`, `:2613` `down`, `:2615` output | R·32768 … | Legacy. `tok_dev` holds raw pointers to q/out/ring/picks, used only by the grouped kernel enqueued in the same call; q/kv/qr drop after the last launch | call | **arena** |
 | `attention.rs:3206/3213/3280` `apply_span` slices, `current` | r·… | Legacy | `forward_group` | **arena** |
 | `attention.rs:1852/1861` index queries/weights, `:2108` `device_select` workspace | r·4096, r·32, `ds4_attn_scan_bytes(W, r)` | Legacy (`ds4_attn_index_select`; CUB top-k without a stream = stream 0, see above). The peer index scan (`peer_index::Scan`) needs `peer_id != 0`, which only prompts set (`attention.rs:1881–1886`), so it never runs in decode | call (per session) | **arena** |
@@ -265,11 +265,11 @@ v2-only bypass. v1 and the default path treat them as `buffer` (v1 behaviour is 
 **Survivor safety net.** If a site that outlives the step was missed, its slice is still never reissued while
 it is live. Its range stays occupied, it is counted (`arena_v2_survivors`) and logged, and its chunk cannot be
 consolidated. A missed **off-stream reader**, by contrast, would be a real race. The bit-identity gate and the
-`DS4_DECODE_ARENA_POISON=1` run below are what would catch it.
+`WW_DECODE_ARENA_POISON=1` run below are what would catch it.
 
-## Poison mode (`DS4_DECODE_ARENA_POISON=1`, the GPU-run lifetime check)
+## Poison mode (`WW_DECODE_ARENA_POISON=1`, the GPU-run lifetime check)
 
-Only with `DS4_DECODE_ARENA=2`. At boot each device gets a 4 MiB pinned host buffer (8,192 slots of 512 bytes).
+Only with `WW_DECODE_ARENA=2`. At boot each device gets a 4 MiB pinned host buffer (8,192 slots of 512 bytes).
 
 - **Hand-out:** the slice's tail past the request (rounding slack plus the 256-byte pad) is filled with the
   canary byte `0xA5` on the main stream.
@@ -287,7 +287,7 @@ The mode costs one canary memset per allocation, one D2H copy and one NaN memset
 synchronization per step.
 It is a diagnostic: never measure speed with it.
 
-## Counters (`/metrics` → `decode_arena_v2`, present whenever `DS4_DECODE_ARENA` is set)
+## Counters (`/metrics` → `decode_arena_v2`, present whenever `WW_DECODE_ARENA` is set)
 
 - `enabled`;
 - `arena_v2_bytes` (backing bytes) and `arena_v2_high_water` (largest per-step bump extent, summed over
@@ -314,7 +314,7 @@ high water crosses a 32 MiB step. The v1 block (`decode_arena`) is also present.
 
 These are estimates from the profiles, not measurements.
 
-- **Allocator calls per 404k step.** Today, with `DS4_LAZY_CAPACITY=1` (production): ~456 fresh `cudaMalloc`
+- **Allocator calls per 404k step.** Today, with `WW_LAZY_CAPACITY=1` (production): ~456 fresh `cudaMalloc`
   and a similar number of `ds_free`s, each free fenced with `join_readers`.
   - With v2 after warm-up: **~0 from the arena**, plus chunk growth only when the high water rises.
   - The excluded pooled sites remain, mostly pool hits: peer-collect `compact` (≤ 1 per layer), drafter
@@ -364,9 +364,9 @@ For the agent that owns GPUs 1 and 2. Nothing was run on a GPU for this change.
 **Setup.**
 
 - Build an image from `experiment/decode-arena-v2` with the production Dockerfile.
-- Harness: `production.env` (r68: `DS4_LAZY_CAPACITY=1`, `DS4_FREE_ALL_DEVICES=1`), `NO_RESTORE=1`, 600 W per
-  GPU, `DS4_STEP_TIMING=1`, GPU core dumps on (no `skip_abort`).
-- `gen_override.py` passes `DS4_DECODE_ARENA`, `DS4_DECODE_ARENA_MIB` and `DS4_DECODE_ARENA_MAX_SLICE_MIB`
+- Harness: `production.env` (r68: `WW_LAZY_CAPACITY=1`, `WW_FREE_ALL_DEVICES=1`), `NO_RESTORE=1`, 600 W per
+  GPU, `WW_STEP_TIMING=1`, GPU core dumps on (no `skip_abort`).
+- `gen_override.py` passes `WW_DECODE_ARENA`, `WW_DECODE_ARENA_MIB` and `WW_DECODE_ARENA_MAX_SLICE_MIB`
   through.
 - Snapshot `/metrics` after the prime, after the coding waves and at the end. Take per-phase deltas of
   `decode_arena_v2` and `decode_arena.decode_expert_fills`.
@@ -375,8 +375,8 @@ For the agent that owns GPUs 1 and 2. Nothing was run on a GPU for this change.
 
 ```bash
 cd /tmp/ds4-arena-v2
-DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-  nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+  nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_decode_arena_v2_peer_read_needs_a_join_before_drop -- --ignored
 ```
@@ -394,13 +394,13 @@ DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVI
    - **(b) Joined:** an event recorded after the peer copy is waited on by the owner's main stream before the
      drop, which is the join every arena-served off-stream use has. `dst` must be all `0x3f`.
 
-It needs no model and no `DS4_FREE_ALL_DEVICES`. The v1 test
-(`cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads`, with `DS4_FREE_ALL_DEVICES=1`) still applies to
+It needs no model and no `WW_FREE_ALL_DEVICES`. The v1 test
+(`cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads`, with `WW_FREE_ALL_DEVICES=1`) still applies to
 v1 only.
 
 **0b. Lifetime run (one boot, before the A/B).**
 
-- Settings: `DS4_DECODE_ARENA=2 DS4_DECODE_ARENA_POISON=1` (optionally plus `DS4_BUFFER_FILL=nan`, which also
+- Settings: `WW_DECODE_ARENA=2 WW_DECODE_ARENA_POISON=1` (optionally plus `WW_BUFFER_FILL=nan`, which also
   NaN-fills at hand-out).
 - Run the cold coding prime and two coding waves, then two 25k C6 waves.
 - Every row hash must equal the gap report's A1 hashes (coding) and the 25k hashes of earlier reports
@@ -413,13 +413,13 @@ v1 only.
 **1. A/B/A on the 404k coding fixture**, same image and session.
 
 - Arms:
-  - A1: `DS4_DECODE_ARENA=0`;
-  - B: `DS4_DECODE_ARENA=2`;
-  - A2: `DS4_DECODE_ARENA=0`.
+  - A1: `WW_DECODE_ARENA=0`;
+  - B: `WW_DECODE_ARENA=2`;
+  - A2: `WW_DECODE_ARENA=0`.
 
   `=0` is the off path but publishes `decode_expert_fills`.
-- Runner: `benchmarks/results/agents/vllm-gap-coding-20261205/arm.sh native-coding <label> DS4_DECODE_ARENA=…`
-  with a fresh `DS4_BENCH_OUT`.
+- Runner: `benchmarks/results/agents/vllm-gap-coding-20261205/arm.sh native-coding <label> WW_DECODE_ARENA=…`
+  with a fresh `WW_BENCH_OUT`.
 - Workload:
   1. Cold prime: `six_streams.py --seed 26611502719397 --input 404000 --output 128`.
   2. `long_decode.py --histories …/vllm-gap-coding-20261205/histories.json --clients 6 --output 768
@@ -430,12 +430,12 @@ v1 only.
 
 | Gate | Pass |
 |---|---|
-| Bit identity | Every `rows[*].sha256` in B equals A1 and A2, and the gap report's A1 hashes (coding 42/42); 25k rows identical. Any difference is a lifetime bug: stop, then rerun B with `DS4_DECODE_ARENA_POISON=1` and use the class counters to localise it |
+| Bit identity | Every `rows[*].sha256` in B equals A1 and A2, and the gap report's A1 hashes (coding 42/42); 25k rows identical. Any difference is a lifetime bug: stop, then rerun B with `WW_DECODE_ARENA_POISON=1` and use the class counters to localise it |
 | Speed (coding) | Median upstream tok/s of waves 1–6, and `step-timing` forward ms, for B against the mean of A1 and A2. Report it either way; reject on a regression beyond the control spread |
 | Expert fills | `decode_expert_fills` per committed token in B ≤ **1.05×** the controls, for coding and for 25k. The arena may take no cache room beyond its high water |
 | 25k C6 | B within **3 %** of the controls' mean (v1 lost 12–14 % here) |
 | Arena behaviour | `arena_v2_high_water` per device logged and **under the cap**; `arena_v2_fallbacks` ≈ 0 after the first wave; `arena_v2_hits` ≫ `arena_v2_grows`; `arena_v2_consolidations` ≤ 2 per device; `arena_v2_survivors` = 0; `arena_v2_foreign_thread` = 0; `arena_v2_disabled_steps` = 0 (single home) |
-| Allocator calls | From `DS4_ALLOC_TRACE=1` on one extra B boot (it costs ~2 %): fresh allocations per 404k step ≲ 40 (A: ~456), with `[arena2-grow]` only during warm-up or the first waves |
+| Allocator calls | From `WW_ALLOC_TRACE=1` on one extra B boot (it costs ~2 %): fresh allocations per 404k step ≲ 40 (A: ~456), with `[arena2-grow]` only during warm-up or the first waves |
 | VRAM minima | From the `.vram` sampler: B's minimum free per phase ≥ the controls' minimum − 100 MiB; no `MoE allocation OOM … recovery=exhausted` |
 | Faults | Xid count unchanged, no CUDA error, no `Could not retire` |
 
@@ -444,7 +444,7 @@ v1 only.
 
 **3. Tuning, only if a gate fails on room rather than correctness.**
 
-- If fills exceed 1.05× or 25k misses its 3 %, rerun B with `DS4_DECODE_ARENA_MIB=128`. Large steps then fall
+- If fills exceed 1.05× or 25k misses its 3 %, rerun B with `WW_DECODE_ARENA_MIB=128`. Large steps then fall
   back pooled, and the counters show which class.
 - If `classes[indexer].max_step_live_bytes` dominates, that is E5's case (indexer workspace diet).
 - Set the final cap at the measured `arena_v2_high_water` per device × 1.25, rounded up to 64 MiB, provided
@@ -491,6 +491,6 @@ v1 only.
 - `src/attention.rs` (compressor pending rows and rollback copies → `step_outliving`; indexer class),
   `src/draft_attention.rs` (rings, restored rings and `proposal_freqs` → step-outliving), `src/batch.rs`
   (attention and MoE classes), `src/model.rs` (two-home detection before the scope; drafter class),
-  `src/api.rs` (`/metrics`), `src/decode_arena.rs` (`DS4_DECODE_ARENA=2` is "not v1").
+  `src/api.rs` (`/metrics`), `src/decode_arena.rs` (`WW_DECODE_ARENA=2` is "not v1").
 - `docs/engine.md` flag rows; `benchmarks/harness/gen_override.py` / `override.yml` pass through
-  `DS4_DECODE_ARENA_MAX_SLICE_MIB`.
+  `WW_DECODE_ARENA_MAX_SLICE_MIB`.

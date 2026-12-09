@@ -1,4 +1,4 @@
-# `expand_prepare` / `prepare` load hoisting (`DS4_EXPAND_PREPARE_V2`, 2026-12-07)
+# `expand_prepare` / `prepare` load hoisting (`WW_EXPAND_PREPARE_V2`, 2026-12-07)
 
 CPU-only build and SASS analysis; no GPU, container or harness was touched. Branch `experiment/expand-prepare-hoist` from `main` with `docs/kernel-roofline-r73` merged. Item #4 of the [kernel roofline study](kernel-roofline-r73-2026-12-07.md) (§2 rank 4, §4.2).
 
@@ -12,16 +12,16 @@ The mix-updating `prepare<true, …>` (`native/residual.cu:103`; layers 0 and 20
 
 ## 2. Row reduction: no split across CTAs
 
-Both kernels reduce over the row: `h_inv` is the inverse RMS of the 4 × 5,120 new stream values and `collapsed_inv` the inverse RMS of the 5,120 collapsed values. With `DS4_FAST_RMS=1` (production) each is a per-thread sum in `j` order, a `__shfl_down` warp tree, and a serial sum of the 8 warp partials by thread 0; with `0` a serial `add_squares` over shared memory in feature order. Splitting a row over 2–4 CTAs would change that order (not bit-exact) unless a two-phase scheme reproduces it exactly. **One CTA per row is kept**; only the load schedule changes.
+Both kernels reduce over the row: `h_inv` is the inverse RMS of the 4 × 5,120 new stream values and `collapsed_inv` the inverse RMS of the 5,120 collapsed values. With `WW_FAST_RMS=1` (production) each is a per-thread sum in `j` order, a `__shfl_down` warp tree, and a serial sum of the 8 warp partials by thread 0; with `0` a serial `add_squares` over shared memory in feature order. Splitting a row over 2–4 CTAs would change that order (not bit-exact) unless a two-phase scheme reproduces it exactly. **One CTA per row is kept**; only the load schedule changes.
 
 ## 3. Mechanism
 
-`DS4_EXPAND_PREPARE_V2=1` selects two new kernels; with the flag unset the old kernels run, and their SASS is byte-identical to `main` (§6).
+`WW_EXPAND_PREPARE_V2=1` selects two new kernels; with the flag unset the old kernels run, and their SASS is byte-identical to `main` (§6).
 
 - **`expand_prepare_v2`** (`native/residual.cu:378`): every pointer parameter is `__restrict__`, and the body (`expand_prepare_body<…, V2 = true>`) loads the row's `x` (20 values), the four old streams (80) and the `norm` weights (20) into registers **before** the `mix` → shared-memory copy and its barrier, so all loads are in flight together. The expand loop then reads the registers, and the output loop multiplies by the preloaded weight. Each value, each `__fadd_rn` / `__fmul_rn`, and their order is unchanged; `fresh`, the energies and the output are computed exactly as in v1.
 - **`prepare_v2`** (`native/residual.cu:213`): `__restrict__` pointers, and the 20 `norm` weights are loaded at kernel entry, so the output loop does stores only.
 - The v1 kernels are now thin wrappers around the same bodies with `V2 = false` (`native/residual.cu:202`, `:367`); the `if constexpr (V2)` branches vanish and the generated code is identical to `main`.
-- **Dispatch** (`native/residual.cu:460`–`:557`): `ds_hc_v2_parse` (exactly `"1"` is on; unset, empty, `0`, `11`, `" 1"`, `true` are off), read once per process by `ds_hc_expand_prepare_v2_enabled`. `expand_prepare_kernel` / `prepare_kernel` pick the kernel; every launch goes through them, including the BF16 prompt entries and the `DS4_DEFER_FINISH` slice loop. `ds_hc_expand_prepare_variant` / `ds_hc_prepare_variant` take the variant explicitly; the production entries (`ds_hc_expand_prepare_to`, `ds_hc_prepare_to`, `ds_hc_prepare_b_to`, `ds_hc_expand_prepare_b_to`) pass the process flag. `ds_hc_final` (the readout `prepare<false, …>`, once per step) is unchanged.
+- **Dispatch** (`native/residual.cu:460`–`:557`): `ds_hc_v2_parse` (exactly `"1"` is on; unset, empty, `0`, `11`, `" 1"`, `true` are off), read once per process by `ds_hc_expand_prepare_v2_enabled`. `expand_prepare_kernel` / `prepare_kernel` pick the kernel; every launch goes through them, including the BF16 prompt entries and the `WW_DEFER_FINISH` slice loop. `ds_hc_expand_prepare_variant` / `ds_hc_prepare_variant` take the variant explicitly; the production entries (`ds_hc_expand_prepare_to`, `ds_hc_prepare_to`, `ds_hc_prepare_b_to`, `ds_hc_expand_prepare_b_to`) pass the process flag. `ds_hc_final` (the readout `prepare<false, …>`, once per step) is unchanged.
 - Launch shapes, streams, arguments and buffers are unchanged, so the decode graphs, the HC side stream, the arena v2 audit and the hop direct-staging `remote` store are unaffected (no allow-list entry needed: no buffer, stream or lifetime changes).
 
 ## 4. Aliasing argument per call site
@@ -41,7 +41,7 @@ None of these can overlap a live `Dev`.
 | `src/batch.rs:1012`, next layer's attention entry, through `expand_prepare` | same | `&y`, the MoE output | same | — | weight | fresh | null | No |
 | `src/decode_graph.rs:1108` (`eager_entry`) and `src/moe.rs:6488` (`graph_ffn_segment`) | `borrow_dev(ah)` | `borrow_dev(arena_y)` (`src/decode_graph.rs:1190`, `:1201`) or the `graph_tail` output (`:1321`) | `borrow_dev(am)` | — | weight | fresh (arena slice) | null | No. `ah`, `am` and `y` are disjoint regions of one arena (`arena_layout`, `src/decode_graph.rs:510`; offsets at `:657`) |
 | `prepare_to` callers: `src/batch.rs:331`, `:379`, `:412`, `:600`, `:611`, `:628`, `:684`, `:835`, `:971` (`remote` = staging landing), `src/draft.rs:134`, `:153`, `src/decode_graph.rs:1111`, `src/moe.rs:6491` | `&h` | — | `&mut mix`, a distinct `Dev` (e.g. `h_a` / `mix_a` are separate `Option`s at `src/batch.rs:599`) | fresh (`src/residual.rs:379`) | weight | fresh (`:390`) | landing or null | No |
-| `DS4_DEFER_FINISH` slices (`native/residual.cu:855`) | row offset `a` of the same `h` | same offset of `x` | same offset | — | weight | same offset of `out` / `h_inv` | `remote + a·width` or null | No: each slice is a row range of the same disjoint buffers |
+| `WW_DEFER_FINISH` slices (`native/residual.cu:855`) | row offset `a` of the same `h` | same offset of `x` | same offset | — | weight | same offset of `out` / `h_inv` | `remote + a·width` or null | No: each slice is a row range of the same disjoint buffers |
 | Tests: `src/residual.rs:928` (`ds_hc_prepare_to`), `:1155`, `src/moe.rs:9404`, `tests/moe_pressure.cu:906`, new `cuda_expand_prepare_v2_matches_v1` | separate `cudaMalloc`s / vectors | separate | separate | separate | separate | separate | landing + offset or a separate buffer | No |
 
 No call site passes the same buffer, or overlapping ranges, as an input and an output. Rust's borrow rules guarantee `&mut h` / `&y` and `&h` / `&mut mix` are different `Dev`s. Pool and arena allocations are disjoint while live, and the only borrowed views used here are the disjoint arena regions above. So `__restrict__` is valid on every call, and no unrestricted instantiation is needed.
@@ -70,13 +70,13 @@ Measured with `cuobjdump -sass` / `-res-usage`. Columns:
 
 | Kernel (production use) | Instr | Regs | LDG total | LDG before 1st STG | Load waves (approx.) | Output loop | Spills (stack / local / LDL+STL) |
 |---|---:|---:|---:|---:|---:|---|---|
-| `expand_prepare<true, f32, f32>` v1 (decode, `DS4_FAST_RMS=1`) | 2,213 | 96 | 141 | 10 | ~40 (20 expand iterations + 20 output) | `LDG → STG` × 20 | 0 / 0 / 0 |
+| `expand_prepare<true, f32, f32>` v1 (decode, `WW_FAST_RMS=1`) | 2,213 | 96 | 141 | 10 | ~40 (20 expand iterations + 20 output) | `LDG → STG` × 20 | 0 / 0 / 0 |
 | `expand_prepare_v2<true, f32, f32>` | **2,184** | **128** | 121 | **101** (the other 20 are independent `.CONSTANT` loads issued amid the first stores) | **2–3** | stores only (61) | **0 / 0 / 0** |
 | `expand_prepare<false, f32, f32>` v1 | 2,331 | 96 | 141 | 11 | ~40 | `LDG → STG` × 20 | 0 |
 | `expand_prepare_v2<false, f32, f32>` | 2,303 | 128 | 121 | **121** (all) | 1–2 | stores only | 0 |
 | `expand_prepare<true, bf16, f32>` v1 (prompt) | 2,441 | 96 | 141 | 10 | ~40 | `LDG → STG` × 20 | 0 |
 | `expand_prepare_v2<true, bf16, f32>` | 2,369 | 126 | 121 | 101 | 2–3 | stores only | 0 |
-| `expand_prepare<true, bf16, bf16>` v1 (prompt, `DS4_Y_BF16`) | 2,460 | 96 | 141 | 10 | ~40 | `LDG → STG` × 20 | 0 |
+| `expand_prepare<true, bf16, bf16>` v1 (prompt, `WW_Y_BF16`) | 2,460 | 96 | 141 | 10 | ~40 | `LDG → STG` × 20 | 0 |
 | `expand_prepare_v2<true, bf16, bf16>` | 2,394 | 127 | 121 | 101 | 2–3 | stores only | 0 |
 | `prepare<true, true, f32>` v1 (decode prepare) | 1,931 | 48 | 130 | 87 | ~21 (one batch + 20 output) | `LDG → STG` × 20 | 0 |
 | `prepare_v2<true, true, f32>` | **1,901** | **80** | 110 | **107** | **1–2** | stores only (61) | **0** |
@@ -98,13 +98,13 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
 
 ## 7. Tests (CPU only)
 
-- `CUDA_VISIBLE_DEVICES= cargo test --release --locked --features recipe-prefill,flashinfer-prefill`, run with `CARGO_TARGET_DIR=/tmp/ds4-expand-prepare-target`, `CUDA_HOME=/usr/local/cuda` and `DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`: **283 passed, 80 ignored** (main binary); 10 passed, 1 ignored (`hop_fusion_stage0`). New:
+- `CUDA_VISIBLE_DEVICES= cargo test --release --locked --features recipe-prefill,flashinfer-prefill`, run with `CARGO_TARGET_DIR=/tmp/ds4-expand-prepare-target`, `CUDA_HOME=/usr/local/cuda` and `WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`: **283 passed, 80 ignored** (main binary); 10 passed, 1 ignored (`hop_fusion_stage0`). New:
   - `expand_prepare_v2_flag_and_kernel_table` (`src/residual.rs`), which covers the host-side dispatch:
     - the parse accepts only an exact `"1"`;
     - each of the 2 × (6 `expand_prepare` + 4 `prepare`) (variant, ParallelRms, stream type, branch-output type) combinations maps to its own non-null kernel;
     - FP32 streams with a BF16 branch output map to null.
   - `cuda_expand_prepare_v2_matches_v1` (ignored, GPU): see §8.
-- `env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash-rs/<hash>/out/libds4.a`: all cases pass, including a new run of `hop-staging-direct` with `DS4_EXPAND_PREPARE_V2=1` (`tests/run_moe_pressure.sh:30`). In that run the FFN-input producer with `remote` = the peer landing goes through the v2 dispatch: still one launch on the owner's legacy stream, the same landing pointers, the same direct-staging protocol.
+- `env -u SHELLOPTS bash tests/run_moe_pressure.sh <target>/release/build/ds4-flash-rs/<hash>/out/libds4.a`: all cases pass, including a new run of `hop-staging-direct` with `WW_EXPAND_PREPARE_V2=1` (`tests/run_moe_pressure.sh:30`). In that run the FFN-input producer with `remote` = the peer landing goes through the v2 dispatch: still one launch on the owner's legacy stream, the same landing pointers, the same direct-staging protocol.
 - Secrets: `git diff main | grep -n 'sk-'` finds nothing.
 
 ## 8. GPU commands (GPU owner)
@@ -112,7 +112,7 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
 1. **Identity.** No server running, one inference GPU:
    ```sh
    CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 CUDA_HOME=/usr/local/cuda \
-     DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+     WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
      cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
      cuda_expand_prepare_v2_matches_v1 -- --ignored --nocapture
    ```
@@ -124,9 +124,9 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
      - the 3 spare rows past the batch keep their canary;
      - `out` and `h_inv` are refilled with the canary before every run (v1 and v2), every batch row is written and the rows past the batch keep the canary.
    - **Expected output:** `expand_prepare v2 identity: 100 cases bit-identical`. Stop if it fails.
-2. **A/B: C / X / C**, one boot per arm, in one session, at 600 W. Use a fresh prefix tier and production.env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`. Respect the 2-sample cap: two measured waves or rounds per workload, no more.
+2. **A/B: C / X / C**, one boot per arm, in one session, at 600 W. Use a fresh prefix tier and production.env + `WW_STEP_TIMING=1 WW_MOE_STATS=0`. Respect the 2-sample cap: two measured waves or rounds per workload, no more.
    - C = production r73, on an image built from this branch with the flag unset;
-   - X = C + `DS4_EXPAND_PREPARE_V2=1` (override.yml passes the bare key);
+   - X = C + `WW_EXPAND_PREPARE_V2=1` (override.yml passes the bare key);
    - C again.
 
    Per boot:
@@ -141,13 +141,13 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
    - C6 `forward_ms` −0.5 or better (quote the ±8 % band for C6 tok/s);
    - 25k within the C–C′ band;
    - nothing else on the path worse by > 0.2 ms (C6) / 0.05 ms (C1).
-4. **nsys gate.** One light capture of X (`DS4_NVTX=1`, the r73 `nsys-light.yml`, 6 s C6 + 2.5 s C1). Steps:
+4. **nsys gate.** One light capture of X (`WW_NVTX=1`, the r73 `nsys-light.yml`, 6 s C6 + 2.5 s C1). Steps:
    1. `nsys_phase_shapes.py <sqlite> expand_prepare,expand_prepare_v2,prepare,prepare_v2` (µs per launch at 10 and 37 rows);
    2. `nsys_idle_ledger.py <sqlite> --layers --pairs --json ledger.json` → `nsys_path_families.py ledger.json`. The families now count `expand_prepare_v2` / `prepare_v2` with their v1 kernels; `nsys_families.py` and `nsys_hc_tail.py` match the new names too.
 
    Gate: **`expand_prepare` µs per launch on the path 13–15.5 → ≤ 8** (the study's estimate is 3–5). The family drops 1.17 → ≤ 0.6 ms (C6) and 1.05 → ≤ 0.55 ms (C1); the study's stretch target is ≤ 0.35 / ≤ 0.3. Also expect the residual `prepare` (`owner attn` / `owner moe_entry` phases) to be down a few µs per launch.
 5. **Promotion** follows the keep-gains rule:
-   - production.env gets `DS4_EXPAND_PREPARE_V2=1`, `gen_override.py` (EXTRA → production key), override.yml, profile, `engine.md`, the `~/llm` template + `sync` ×2;
+   - production.env gets `WW_EXPAND_PREPARE_V2=1`, `gen_override.py` (EXTRA → production key), override.yml, profile, `engine.md`, the `~/llm` template + `sync` ×2;
    - then flip the default in `ds_hc_expand_prepare_v2_enabled`. The change is a pure codegen/load-schedule change, so it is identical by construction; the identity test and the sha256 gate are the evidence.
 
 ## 9. REVIEW-CHECKLIST (self-audit)
@@ -172,7 +172,7 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
 - [x] `ds_hc_final` (readout, `prepare<false, …>`) untouched.
 
 **Tooling**
-- [x] `gen_override.py` EXTRA has the bare `DS4_EXPAND_PREPARE_V2`; override.yml regenerated (one line).
+- [x] `gen_override.py` EXTRA has the bare `WW_EXPAND_PREPARE_V2`; override.yml regenerated (one line).
 - [x] The nsys family scripts map the `_v2` names.
 - [x] `docs/engine.md` row.
 
@@ -180,5 +180,5 @@ The v1 load counts include a duplicated output loop: the compiler versions the `
 
 1. **Registers.** 96 → 128 keeps occupancy at 2 CTAs per SM, irrelevant at these grid sizes. If the GPU shows a ptxas-scheduled stall I did not foresee, a 10 + 10 half preload is the fallback. It would need a re-check of the "stores only" output loop.
 2. **No GPU numbers yet.** The 3–5 µs estimate assumes the remaining time is ~3 load waves plus 3–4 barriers and the 8-term serial warp combine. If the kernel lands at 6–8 µs, the next bound is the serial `tid == 0` combine and the barriers, not loads.
-3. **The `ParallelRms = 0` path** (`DS4_FAST_RMS=0`) keeps its serial `add_squares` over 5,120 values per channel, executed by one thread, which dominates that variant whatever the loads do. Production uses `1`.
+3. **The `ParallelRms = 0` path** (`WW_FAST_RMS=0`) keeps its serial `add_squares` over 5,120 values per channel, executed by one thread, which dominates that variant whatever the loads do. Production uses `1`.
 4. **`.nc` on `x`.** If a future change lets another stream or the peer write the branch output while `expand_prepare` runs (e.g. a collect that lands into `y` without a stream join), `const __restrict__` on `x` would become wrong. Today every producer is stream-ordered or joined before the launch (§4).

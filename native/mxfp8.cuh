@@ -37,7 +37,7 @@ __device__ __forceinline__ unsigned mx_bf_pair(unsigned short q, __nv_bfloat162 
 // The body reads its tile coordinates through `TileCoord` (`x` = 64-row tile,
 // `y` = token tile, `z` = split, `gx` = row tiles of the launch; unsigned, as
 // the built-in coordinates are), so the grouped launch below
-// (`DS4_DENSE_GROUPED=1`) runs exactly this code for each job's tiles. The
+// (`WW_DENSE_GROUPED=1`) runs exactly this code for each job's tiles. The
 // plain kernel's `TileCoord<true>` reads the built-in registers where the
 // kernel always read them (its SASS is unchanged).
 template<bool Builtin> struct TileCoord {
@@ -213,7 +213,7 @@ __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows
     }
 }
 
-// `DS4_STABLE_DOT_WS=1`: weight-stationary form of `stable_dot` (an overload
+// `WW_STABLE_DOT_WS=1`: weight-stationary form of `stable_dot` (an overload
 // selected by the `WeightStationary` tag, so nsys/ncu short names and the
 // analysis families keep matching `stable_dot`; same
 // `parts` layout, same `mx_sum` afterwards). A CTA owns R consecutive rows of
@@ -286,7 +286,7 @@ __device__ __forceinline__ void stable_dot_ws_tile(const W *weights, const float
         parts[(size_t(z) * batch + first + t) * rows + row0 + r] = (p[0] + p[1]) + (p[2] + p[3]);
     }
 }
-// `DS4_STABLE_DOT_WS_R` / `DS4_STABLE_DOT_WS_TB` select R and TB from
+// `WW_STABLE_DOT_WS_R` / `WW_STABLE_DOT_WS_TB` select R and TB from
 // {4, 8, 16} x {4, 8, 16} (native/dense.cu). Every pair is exact: a thread's
 // columns (start + tid + 128 i), its `fmaf` chain, the warp tree and the
 // combine depend on neither R nor TB; R only sets how many rows share a

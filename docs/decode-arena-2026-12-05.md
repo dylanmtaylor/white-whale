@@ -1,4 +1,4 @@
-# Decode scratch arena (`DS4_DECODE_ARENA`, 2026-12-05)
+# Decode scratch arena (`WW_DECODE_ARENA`, 2026-12-05)
 
 TODO item 1, step 3: stop the per-layer reclaim/re-allocate churn on the decode step. Branch
 `experiment/decode-arena`. **Status: built and unit-tested on the CPU; not yet run on a GPU.**
@@ -15,10 +15,10 @@ identity" below).
 - ~12.7 ms of event record/wait/query/create/destroy in `res_acquire`,
 - 120 `cudaMemGetInfo` (3.6 ms).
 
-Mechanism: the expert cache runs at its headroom edge (`DS4_MOE_CACHE_GIB=80`, 1 GiB headroom).
+Mechanism: the expert cache runs at its headroom edge (`WW_MOE_CACHE_GIB=80`, 1 GiB headroom).
 Every layer's `capacity()` calls `reclaim_rank_headroom`, which frees idle pooled transients
 (about 21 per layer) to make room for expert slots. The next layer's attention allocates about 12
-of them again. In production (`DS4_FREE_ALL_DEVICES=1`) each plain free is also deferred behind a
+of them again. In production (`WW_FREE_ALL_DEVICES=1`) each plain free is also deferred behind a
 `join_readers` fence: one `cudaStreamWaitEvent` per registered stream on both GPUs, plus event
 create, record, query and destroy. That is where the event bookkeeping comes from.
 
@@ -26,13 +26,13 @@ What the history rules out (ledger, rounds 34–41):
 
 | Tried | What it did | Why it failed |
 |---|---|---|
-| `DS4_FULL_RECLAIM=0` | Decode full slots stop reclaiming pooled transients | The pool kept the 400k primes' prompt-sized buffers; the expert cache thrashed (59.8 vs 166 tok/s) |
-| `DS4_RECLAIM_MIN_MIB=32 / 128` | Never reclaim idle buffers below n MiB | 32: flat (404k indexer and score transients are larger than 32 MiB). 128: kept prompt leftovers, expert thrash (−20 %) |
-| `DS4_RECLAIM_LARGE_FIRST=1` | Reclaim the largest idle buffers first | Flat; the churn was absorbed by the host lead on essays |
-| `DS4_LAZY_CAPACITY=1` | Skip `capacity()` when a layer's experts are all resident | Flat (+1 %) on essays |
-| `DS4_POOL_CLASSES=1/2` | Size-class transients | Flat on decode; classes everywhere cost fresh 196k prompts 6 % |
-| `DS4_ASYNC_TRANSIENTS=1` | `cudaMallocAsync` transients, frees fenced only after the legacy streams | CUDA 700 / Xid 31: a side-stream reader could still use a reissued buffer. Rolled back (round 41) |
-| `DS4_RESERVE_ON_FAIL=1` | Try the allocation before reserving | Kept (production) |
+| `WW_FULL_RECLAIM=0` | Decode full slots stop reclaiming pooled transients | The pool kept the 400k primes' prompt-sized buffers; the expert cache thrashed (59.8 vs 166 tok/s) |
+| `WW_RECLAIM_MIN_MIB=32 / 128` | Never reclaim idle buffers below n MiB | 32: flat (404k indexer and score transients are larger than 32 MiB). 128: kept prompt leftovers, expert thrash (−20 %) |
+| `WW_RECLAIM_LARGE_FIRST=1` | Reclaim the largest idle buffers first | Flat; the churn was absorbed by the host lead on essays |
+| `WW_LAZY_CAPACITY=1` | Skip `capacity()` when a layer's experts are all resident | Flat (+1 %) on essays |
+| `WW_POOL_CLASSES=1/2` | Size-class transients | Flat on decode; classes everywhere cost fresh 196k prompts 6 % |
+| `WW_ASYNC_TRANSIENTS=1` | `cudaMallocAsync` transients, frees fenced only after the legacy streams | CUDA 700 / Xid 31: a side-stream reader could still use a reissued buffer. Rolled back (round 41) |
+| `WW_RESERVE_ON_FAIL=1` | Try the allocation before reserving | Kept (production) |
 
 Two lessons follow. Selecting buffers by *size* fails: it either keeps prompt leftovers or misses
 the large decode transients. Weakening the *reuse fence* is unsafe. The arena therefore selects by
@@ -43,10 +43,10 @@ fence the engine has.
 
 Production decode path:
 
-- `DS4_GROUP_ATTN/ROT/WIN=1`, fast sparse attention, `DS4_DECODE_INDEX_MMA=1`, `DS4_DECODE_TP=0`
-- `DS4_TP_DENSE=1` (tensor-parallel dense projections)
-- `DS4_GPU_DISPATCH=1` resident MoE with the staged peer path
-- `DS4_DECODE_DEVICE_PAIRS=1`
+- `WW_GROUP_ATTN/ROT/WIN=1`, fast sparse attention, `WW_DECODE_INDEX_MMA=1`, `WW_DECODE_TP=0`
+- `WW_TP_DENSE=1` (tensor-parallel dense projections)
+- `WW_GPU_DISPATCH=1` resident MoE with the staged peer path
+- `WW_DECODE_DEVICE_PAIRS=1`
 
 Notation for the table:
 
@@ -80,8 +80,8 @@ arena-eligible. "Readers" lists the streams that touch the buffer.
 | `moe.rs:5704` packed routes | R·12 | layer | owner main; host read-back through the pinned router mirror | yes |
 | `moe.rs:6083` `y16` | R·2560 | layer (fused, BF16 y) | owner main | yes |
 | `moe.rs:3839, 4058, 4343, 5813` **peer-collect `compact`** | rows·5120 | layer | **written by the peer's copy engine** (`peer_collect_copy`); `retired_collect` keeps it alive until the next router read | **no** (`pooled_buffer`) |
-| `moe.rs:5344, 5346, 5484` two-home exchange `w`, `x`, `recv` (`DS4_HOMES=2`) | rows·K·5120 | layer | both homes | **no** (`pooled_buffer`) |
-| `runtime.rs` `buffer_on(peer)`, `on_device(peer)` (head-parallel prefill, `DS4_DECODE_TP`) | — | — | other device / link | **no** (bypass when the device changes) |
+| `moe.rs:5344, 5346, 5484` two-home exchange `w`, `x`, `recv` (`WW_HOMES=2`) | rows·K·5120 | layer | both homes | **no** (`pooled_buffer`) |
+| `runtime.rs` `buffer_on(peer)`, `on_device(peer)` (head-parallel prefill, `WW_DECODE_TP`) | — | — | other device / link | **no** (bypass when the device changes) |
 | `runtime.rs` `vector_ptr` cached vectors | — | once | process lifetime | **no** (bypass) |
 | `batch.rs:774, 931` features R·15360, selected rows·5120; `runtime.rs` sampling temp/ids | as listed | step | owner main | yes |
 | `draft.rs:134`, `draft_attention.rs:239, 315`, drafter `linear_dev`, drafter MoE | drafter shapes | drafted positions | owner main | yes (the `ring` is per session and long-lived, see "Arena residents") |
@@ -114,15 +114,15 @@ once pool hits are subtracted.
   return-ordered queues), so a lookup scans only the fitting classes, not every idle buffer.
 - **Growth and cap.**
   - Hit: an idle buffer whose readers have retired (`arena_hits`).
-  - Miss: if `owned + class <= DS4_DECODE_ARENA_MIB` (default 512 MiB per device), allocate a new
+  - Miss: if `owned + class <= WW_DECODE_ARENA_MIB` (default 512 MiB per device), allocate a new
     arena buffer through the ordinary plain-scratch path (`arena_grows`).
   - At the cap: the arena frees the oldest idle buffers that *cannot* serve the request (never a
     fitting one that is only waiting for its fence) if together they cover the shortfall, and
     admits the new class (`arena_evicted_buffers`). Otherwise the request takes today's pooled
-    path, so it is served and never fails the step (`arena_fallbacks`; `DS4_ALLOC_TRACE` tags it
+    path, so it is served and never fails the step (`arena_fallbacks`; `WW_ALLOC_TRACE` tags it
     `[arena-fallback]`).
   - Aging: each decode step advances the arena clock, and every 16 steps idle buffers unused for
-    more than `DS4_DECODE_ARENA_IDLE_STEPS` steps (default 256, 0 = never) are freed
+    more than `WW_DECODE_ARENA_IDLE_STEPS` steps (default 256, 0 = never) are freed
     (`arena_aged_buffers`). Together with the cap eviction this stops a shape change from pinning
     the old classes. Example: a 63-row buffer cannot serve requests under ~40 rows, so a 25k C6 run
     after a 404k run would otherwise keep both families.
@@ -145,17 +145,17 @@ pool's scratch epoch has advanced past it. The epoch advances when a `ScratchFen
 (`ds_scratch_snapshot` → `join_readers`) completes. That snapshot makes a retire stream wait for:
 
 - the legacy stream of **both** GPUs,
-- every registered reader stream on both GPUs: prompt staging, `DS4_STAGE_STREAM`, peer transfer
+- every registered reader stream on both GPUs: prompt staging, `WW_STAGE_STREAM`, peer transfer
   (`ds_create_stream`), the upload and promote streams.
 
 Side streams are registered with the lifetime tracker only when tracking is on
-(`ds_track_streams()`: `DS4_FREE_ALL_DEVICES=1` or async transients; `native/pool_lifetime.cuh`).
+(`ds_track_streams()`: `WW_FREE_ALL_DEVICES=1` or async transients; `native/pool_lifetime.cuh`).
 Without tracking the snapshot would cover only the two legacy streams. The arena therefore
-**refuses to start without `DS4_FREE_ALL_DEVICES=1`**: `Runtime::open` logs
-`decode arena: DS4_DECODE_ARENA=1 refused, running without the arena: requires
-DS4_FREE_ALL_DEVICES=1 …` and runs without the arena. `/metrics` `decode_arena.enabled` is
+**refuses to start without `WW_FREE_ALL_DEVICES=1`**: `Runtime::open` logs
+`decode arena: WW_DECODE_ARENA=1 refused, running without the arena: requires
+WW_FREE_ALL_DEVICES=1 …` and runs without the arena. `/metrics` `decode_arena.enabled` is
 published from `Runtime::open`, so it reports `false` in that case and under
-`DS4_ASYNC_TRANSIENTS=1`. With tracking on, the arena's reuse is exactly as strong as the pool's
+`WW_ASYNC_TRANSIENTS=1`. With tracking on, the arena's reuse is exactly as strong as the pool's
 in the same mode, which is production.
 
 The safety argument:
@@ -187,7 +187,7 @@ Every remaining arena site is touched only by its device's main stream. The sing
 the TP-dense projection input, which the peer reads on its transfer stream and which is joined
 back into the owner main stream inside `ds_tp_project`. A fence-free variant (reuse ordered only by
 the main stream) would save the remaining snapshot calls and shrink the arena. It is left as a
-follow-up (`DS4_DECODE_ARENA=2`) for after this version is validated, because it depends on that
+follow-up (`WW_DECODE_ARENA=2`) for after this version is validated, because it depends on that
 per-site audit being complete.
 
 The fault history does not implicate scratch reuse. The release trace put the Xid 31 address
@@ -197,7 +197,7 @@ use-after-free. The arena is still kept to the strongest existing rule.
 ### Accounting with the expert cache
 
 - An arena buffer is allocated once, through the same path as a pooled miss: `buffer_new_plain` →
-  `reserve_transient` unless `DS4_RESERVE_ON_FAIL=1` tries the allocation first, then
+  `reserve_transient` unless `WW_RESERVE_ON_FAIL=1` tries the allocation first, then
   `new_plain_scratch`, with the large-scratch preflight and the Reservation/Physical OOM recovery.
   At that moment the bytes come out of free VRAM, by evicting expert slots or reclaiming idle
   *pooled* transients if needed. After that they are used VRAM: `capacity()` measures
@@ -205,10 +205,10 @@ use-after-free. The arena is still kept to the strongest existing rule.
   are never in `Pool::idle`, so `reclaim` (from `capacity()` and `reserve_storage`), `trim`
   (post-prompt, warm-up), `trim_scratch_checked` and the preflight's `reclaim_drained_plain`
   cannot free them.
-- The arena is excluded from the pool's `DS4_TRANSIENT_POOL_MIB` limit and has its own cap.
+- The arena is excluded from the pool's `WW_TRANSIENT_POOL_MIB` limit and has its own cap.
 - Once the prompt leftovers in the pool have been reclaimed (first decode layers after a prime),
   the arena's working set is fixed. `capacity()` then finds nothing idle to reclaim, and a
-  shortfall evicts an LFU expert slot instead, which is the intent of `DS4_FULL_RECLAIM=0` without
+  shortfall evicts an LFU expert slot instead, which is the intent of `WW_FULL_RECLAIM=0` without
   the prompt-leftover failure.
 - Last resort: `release_pressure` (malloc OOM recovery) frees the arena's *idle* buffers only after
   it runs out of evictable expert slots. Those frees go through `ds_free`, behind the same
@@ -220,15 +220,15 @@ use-after-free. The arena is still kept to the strongest existing rule.
 
 | Setting | Interaction |
 |---|---|
-| `DS4_RESERVE_ON_FAIL=1` (prod) | Arena growth tries the allocation first, as pooled misses do; OOM enters the same recovery |
-| `DS4_SCRATCH_PREFLIGHT=1` (prod) | Arena growth ≥ 256 MiB would be preflighted as plain scratch is; decode buffers are far smaller |
-| `DS4_FREE_ALL_DEVICES=1` (prod) | Required: without it the arena is refused (logged), because side streams are not registered for the reuse fence |
-| `DS4_ASYNC_TRANSIENTS=1` | Arena disabled (logged): stream-ordered transients retire through their own CUDA pool |
-| `DS4_POOL_CLASSES` | Applies to the pooled path only; the arena has its own classes |
-| `DS4_FULL_RECLAIM`, `DS4_RECLAIM_*`, `DS4_LAZY_CAPACITY`, `DS4_POOL_TRIM` | Unchanged; they act on `Pool::idle`, which no longer holds decode transients |
-| `DS4_ALLOC_TRACE=1` | Still a histogram of allocating call sites; arena growth is tagged `[arena-grow]`, over-cap pooled misses `[arena-fallback]` |
-| `DS4_BUFFER_FILL` | Applies to arena buffers too |
-| `DS4_HOMES=2` | Lanes are in scope; their exchange buffers are pooled |
+| `WW_RESERVE_ON_FAIL=1` (prod) | Arena growth tries the allocation first, as pooled misses do; OOM enters the same recovery |
+| `WW_SCRATCH_PREFLIGHT=1` (prod) | Arena growth ≥ 256 MiB would be preflighted as plain scratch is; decode buffers are far smaller |
+| `WW_FREE_ALL_DEVICES=1` (prod) | Required: without it the arena is refused (logged), because side streams are not registered for the reuse fence |
+| `WW_ASYNC_TRANSIENTS=1` | Arena disabled (logged): stream-ordered transients retire through their own CUDA pool |
+| `WW_POOL_CLASSES` | Applies to the pooled path only; the arena has its own classes |
+| `WW_FULL_RECLAIM`, `WW_RECLAIM_*`, `WW_LAZY_CAPACITY`, `WW_POOL_TRIM` | Unchanged; they act on `Pool::idle`, which no longer holds decode transients |
+| `WW_ALLOC_TRACE=1` | Still a histogram of allocating call sites; arena growth is tagged `[arena-grow]`, over-cap pooled misses `[arena-fallback]` |
+| `WW_BUFFER_FILL` | Applies to arena buffers too |
+| `WW_HOMES=2` | Lanes are in scope; their exchange buffers are pooled |
 
 ### Arena residents
 
@@ -247,7 +247,7 @@ the counters expose it if it grows.
 
 ### Default-off identity
 
-With `DS4_DECODE_ARENA` unset or 0:
+With `WW_DECODE_ARENA` unset or 0:
 
 - `arena_enabled` is false, so `set_decode_arena_scope` never sets `Runtime::arena_scope`; it only
   stores the process-wide flag that gates the `decode_expert_fills` counter (one relaxed atomic
@@ -268,14 +268,14 @@ With `DS4_DECODE_ARENA` unset or 0:
 
 No kernel, kernel argument or launch order changes. Arena buffers can be larger than requested:
 up to about 1.78 × `len`, against the pool's own fit rule of at most +25 % (or +16k elements),
-and up to one 2^(1/4) class with `DS4_POOL_CLASSES`. Kernels address only `len` elements, as they
+and up to one 2^(1/4) class with `WW_POOL_CLASSES`. Kernels address only `len` elements, as they
 already do on oversized pool hits. Outputs should
 therefore be bit-identical with the flag on as well. That claim is an expectation that the GPU
 validation below must confirm.
 
 ## Metrics
 
-`/metrics` → `decode_arena` (present when `DS4_DECODE_ARENA` is set, so both A/B arms report it):
+`/metrics` → `decode_arena` (present when `WW_DECODE_ARENA` is set, so both A/B arms report it):
 
 - `arena_bytes`, `arena_high_water`: sums over devices.
 - `enabled`: whether `Runtime::open` turned the arena on (false if refused).
@@ -318,15 +318,15 @@ Risks that could cancel the gain:
 Setup:
 
 1. Build an image from `experiment/decode-arena` (production Dockerfile). Use the harness with
-   `production.env`, `NO_RESTORE=1`, 600 W per GPU, `DS4_STEP_TIMING=1`. The harness passes
-   `DS4_DECODE_ARENA` and `DS4_DECODE_ARENA_MIB` through (`gen_override.py`).
+   `production.env`, `NO_RESTORE=1`, 600 W per GPU, `WW_STEP_TIMING=1`. The harness passes
+   `WW_DECODE_ARENA` and `WW_DECODE_ARENA_MIB` through (`gen_override.py`).
 2. Set the cap from the sizing run (next section); if it has not reported, use the default
    512 MiB.
 
 **A/B/A on the 404k coding fixture**, one session, fresh prefix tier per arm. Arms are
-A1 `DS4_DECODE_ARENA=0`, B `DS4_DECODE_ARENA=1`, A2 `DS4_DECODE_ARENA=0`, using
-`benchmarks/results/agents/vllm-gap-coding-20261205/arm.sh native-coding <label> DS4_DECODE_ARENA=…`
-with `DS4_BENCH_OUT` pointed at a new directory:
+A1 `WW_DECODE_ARENA=0`, B `WW_DECODE_ARENA=1`, A2 `WW_DECODE_ARENA=0`, using
+`benchmarks/results/agents/vllm-gap-coding-20261205/arm.sh native-coding <label> WW_DECODE_ARENA=…`
+with `WW_BENCH_OUT` pointed at a new directory:
 
 1. Prime with `six_streams.py --seed 26611502719397 --input 404000 --output 128`.
 2. Run `long_decode.py --histories benchmarks/results/agents/vllm-gap-coding-20261205/histories.json
@@ -336,11 +336,11 @@ Gates:
 
 - **Bit identity:** every wave's output hashes in B equal A1, and equal the gap report's
   `native-A1-coding.jsonl` hashes for the same histories. Any difference is a lifetime bug: stop,
-  then rerun B with `DS4_BUFFER_FILL=nan` to localise it.
+  then rerun B with `WW_BUFFER_FILL=nan` to localise it.
 - **Speed:** median upstream tok/s, and per-pass forward ms from `step-timing`, for B against the
   mean of A1 and A2. Expect +10 % or more; reject on a regression.
 - **Expert misses:** `decode_expert_fills` per committed token in B ≤ A × 1.1. Cross-check with
-  `DS4_MOE_STATS=1` `expert_uploads` on one wave if it is close.
+  `WW_MOE_STATS=1` `expert_uploads` on one wave if it is close.
 - **Arena behaviour:**
   - `arena_fallbacks` ≈ 0 after the first wave, and `arena_hits` ≫ `arena_grows`;
   - `arena_high_water` per device under the cap;
@@ -362,14 +362,14 @@ Further checks:
 
 ## What the sizing run should set
 
-The concurrent `DS4_ALLOC_TRACE=1` run on the coding fixture reports, per call site (top 15 every
+The concurrent `WW_ALLOC_TRACE=1` run on the coding fixture reports, per call site (top 15 every
 20 s), allocation counts and the largest element count. Use it to:
 
 1. **Confirm the site table.** The top sites should be the attention projections and `o`,
    `device_select` workspaces, the residual inputs and MoE `weighted`. A large site that is
    missing from the table needs classifying before B runs: owner-main only, or does it need
    `pooled_buffer`?
-2. **Set `DS4_DECODE_ARENA_MIB`.** The arena must hold the transients alive within the reuse
+2. **Set `WW_DECODE_ARENA_MIB`.** The arena must hold the transients alive within the reuse
    window. A returned buffer waits for a snapshot recorded after its return; with the host at most
    about one layer ahead (`res_wait`), that window is roughly two to three layers of transients.
    - Lower bound: sum, over one indexed layer, of the per-site max elements × 4 B (the six
@@ -401,7 +401,7 @@ The concurrent `DS4_ALLOC_TRACE=1` run on the coding fixture reports, per call s
 - `src/runtime.rs`:
   - `Pool.arena` and `Pool::arena_checkout` / `release_arena_idle`;
   - `Dev.arena`, with the arena return in `Dev::drop` and the accounting in `Dev::release` and on
-    a failed `DS4_BUFFER_FILL` hand-out;
+    a failed `WW_BUFFER_FILL` hand-out;
   - `Runtime::buffer` arena branch (admission with eviction), with the `buffer_new_plain` /
     `buffer_hand_out` helpers shared with the pooled path;
   - `set_decode_arena_scope` (also the aging tick), `pooled_buffer`, and the bypass in
@@ -422,8 +422,8 @@ The concurrent `DS4_ALLOC_TRACE=1` run on the coding fixture reports, per call s
     the two idle inference GPUs:
 
     ```bash
-    DS4_FREE_ALL_DEVICES=1 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-      nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+    WW_FREE_ALL_DEVICES=1 WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+      nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
       cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
       cuda_decode_arena_does_not_reuse_while_peer_side_stream_reads -- --ignored
     ```

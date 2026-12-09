@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """usage: nsys_launch_ledger.py <sqlite> [--layers]
 
-Host-side launch ledger of a DS4_NVTX=1 decode capture (light trace, `nsys launch -t cuda,nvtx`):
+Host-side launch ledger of a WW_NVTX=1 decode capture (light trace, `nsys launch -t cuda,nvtx`):
 per engine-thread phase, per step and per layer, the host wall time, the CUDA API calls issued
 (kernel launches, stream waits, event records, async copies, blocking calls) and, when the capture
 has a CUPTI kernel table, the GPU time of the kernels those launches issued (by device). Written

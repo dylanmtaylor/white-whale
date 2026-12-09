@@ -5,8 +5,8 @@ the six-client coding prime (`tools/six_streams.py --seed 26611502719397 --input
 tokens = 2,424,000) and, for the vLLM comparison, six concurrent cold random-code prompts of ~401k tokens
 (`results/agents/r78-20261208/six_cold.py --seed 880001`, 2,405,666 tokens, per-stream TTFT). Sources:
 
-- `T` (prime, `DS4_PREFILL_TIMING=1`): host split of all 204 prompt chunks;
-- `N` (prime under `nsys launch -t cuda,nvtx`, `DS4_NVTX=1`, `DS4_PREFILL_TIMING=1`): three capture windows, 8 s at
+- `T` (prime, `WW_PREFILL_TIMING=1`): host split of all 204 prompt chunks;
+- `N` (prime under `nsys launch -t cuda,nvtx`, `WW_NVTX=1`, `WW_PREFILL_TIMING=1`): three capture windows, 8 s at
   +20 s (8 full chunks, mean position 52k), 8 s at +100 s (7 chunks, 218k) and 14 s at +188 s (12 chunks incl. the
   tails, 381k). The prime under nsys took 211.1 s against 210.4 s untraced (T), so the capture does not distort it;
 - `S12` / `S16` / `S8` (six cold prompts, chunk 12288 / 12288 again / 8192) and `V` (the same client on vLLM).
@@ -21,7 +21,7 @@ the API key).
 `Model::step_batch` runs one prompt chunk per prefilling session per scheduler step, one after another on the engine
 thread (`prefill_step`). Six prompts therefore advance in strict round robin: the chunk order is
 `0, 12288, 0, 0, 0, 0, 0, 24576, 12288 × 5, 36864, 24576 × 5, ...` (169 of 203 transitions go back in position). Each
-chunk is a single-request chunk with no decoding session, so head-parallel attention (`DS4_HEAD_PARALLEL_PREFILL`) is
+chunk is a single-request chunk with no decoding session, so head-parallel attention (`WW_HEAD_PARALLEL_PREFILL`) is
 on for every chunk. Every prompt has 34 chunks: 32 × 12288 + 10752 + 32 (the last 32 rows split at the 403,968
 checkpoint). 204 chunks, 2,424,000 rows.
 
@@ -95,7 +95,7 @@ Copies per chunk (link time; "exposed" = no kernel ran on either GPU), at 218k:
 | `wo_b` halves exchange (P2P both ways, 4 slices) | 25.2 MB × 80 each way | 38.7 + 38.0 | 9.7 + 9.6 |
 | layer-20 hand-off of the four residual streams (P2P 0→1) | 503.3 MB × 1 | 9.3 | 9.3 |
 | 25.2 MB copies on GPU 0's legacy stream (P2P 0→1) | 25.2 MB × 18 | 8.2 | 8.2 |
-| cold experts, pinned host → each GPU (`DS4_COLD_PROMPT` ring; CUPTI labels GPU 1's as PtoP because the pinned pages belong to GPU 0's context) | 13.3 MB × ~350 per GPU | 81 + 84 | 9.9 + 9.7 |
+| cold experts, pinned host → each GPU (`WW_COLD_PROMPT` ring; CUPTI labels GPU 1's as PtoP because the pinned pages belong to GPU 0's context) | 13.3 MB × ~350 per GPU | 81 + 84 | 9.9 + 9.7 |
 | D2D 201 MB per layer per GPU | | 5 + 5 | 4 + 4 |
 
 Cold-expert uploads run on each GPU's own PCIe link at ~57 GB/s and are almost entirely hidden; P2P runs at 52–57 GB/s
@@ -131,12 +131,12 @@ update, router, dense and shared expert while the x rows go to the peer (`>>>`, 
 Device work over the prime: GPU 0 145 s, GPU 1 121 s. Routed experts 39 / 43 s, indexer 25 / 27 s, attention core
 24 / 24 s, dense 17 / 10 s, residual / HC 14 / 1 s, TP reduce 12 / 7 s, quantise 10 / 7 s.
 
-Host view (`DS4_PREFILL_TIMING`): the engine thread runs ahead of the GPUs inside `attention` (launches) and blocks in
+Host view (`WW_PREFILL_TIMING`): the engine thread runs ahead of the GPUs inside `attention` (launches) and blocks in
 `moe` (`ep_cold` ~240 ms, `ep_groups` ~215 ms, `ep_hot` ~120 ms per chunk: launches plus the waits that order the EP
 groups). `router_wait` is 0 (GPU router), capacity / eviction < 10 ms per chunk, upload mallocs 0.2 ms: the
 allocator and the expert cache are not on the prompt path. The prompt uses the full-slot expert-parallel path
-(`DS4_FULL_TAIL_ROWS=524288`): no TP2 rank shards, so the shard builder (`DS4_TP2_SHARD_FROM_FULL`,
-`DS4_STAGE_STREAM`) does no work in the prime (`tp2_ranks_ms` = 0).
+(`WW_FULL_TAIL_ROWS=524288`): no TP2 rank shards, so the shard builder (`WW_TP2_SHARD_FROM_FULL`,
+`WW_STAGE_STREAM`) does no work in the prime (`tp2_ranks_ms` = 0).
 
 ## 4. Chunk size (measured)
 

@@ -1,4 +1,4 @@
-// `DS4_PROMPT_LANES=2` (docs/prompt-lanes-2026-12-08.md): two sessions' prompt
+// `WW_PROMPT_LANES=2` (docs/prompt-lanes-2026-12-08.md): two sessions' prompt
 // chunks issued layer by layer on their own CUDA streams ("lanes").
 //
 // Each lane owns one *blocking* stream per device (cudaStreamDefault, created
@@ -60,7 +60,7 @@ bool lane_device(int device) {
 } // namespace
 
 // Boot: create both lanes' streams and marks on every device. Needs stream
-// tracking (`DS4_FREE_ALL_DEVICES=1` or async transients): the transient pool,
+// tracking (`WW_FREE_ALL_DEVICES=1` or async transients): the transient pool,
 // deferred frees and slot frees fence against registered streams only.
 // Returns cudaErrorNotSupported without it (the engine then runs one lane).
 extern "C" int ds_prompt_lanes_prepare(const int *devices, int count) {

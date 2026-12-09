@@ -1,6 +1,6 @@
 //! Runtime-switchable dispatch flags (docs/runtime-flags-2026-12-07.md).
 //!
-//! A small set of `DS4_*` flags only choose between kernel variants or host
+//! A small set of `WW_*` flags only choose between kernel variants or host
 //! policies that are re-decided at every launch and own no persistent state
 //! whose layout depends on the flag (class A in the design note). For those,
 //! `POST /admin/flags` publishes a new value at the next step boundary, so an
@@ -21,7 +21,7 @@
 //! of the step start); a change can not straddle a step. HTTP handlers only
 //! validate and enqueue; they never touch a cell.
 //!
-//! `DS4_ADMIN_FLAGS=0` (boot-only; default 1) removes the endpoints (404)
+//! `WW_ADMIN_FLAGS=0` (boot-only; default 1) removes the endpoints (404)
 //! and disarms the store: nothing is ever queued or adopted, every reader
 //! stays on its boot path and the generation stays 0.
 use serde_json::{json, Map, Value};
@@ -152,7 +152,7 @@ pub(crate) struct Store {
     pending: Mutex<VecDeque<Pending>>,
     closed: AtomicBool,
     wake: Notify,
-    /// `DS4_ADMIN_FLAGS` (true unless 0): false = never armed.
+    /// `WW_ADMIN_FLAGS` (true unless 0): false = never armed.
     enabled: bool,
 }
 
@@ -178,13 +178,13 @@ impl Store {
         }
     }
 
-    /// The store with the endpoints switched on or off (`DS4_ADMIN_FLAGS`).
+    /// The store with the endpoints switched on or off (`WW_ADMIN_FLAGS`).
     pub(crate) fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// Whether runtime changes are possible at all (`DS4_ADMIN_FLAGS` != 0).
+    /// Whether runtime changes are possible at all (`WW_ADMIN_FLAGS` != 0).
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
@@ -234,17 +234,29 @@ impl Store {
             .as_object()
             .and_then(|o| o.get("set"))
             .and_then(Value::as_object)
-            .ok_or("body must be {\"set\": {\"DS4_X\": \"value\", ...}}")?;
+            .ok_or("body must be {\"set\": {\"WW_X\": \"value\", ...}}")?;
         if let Some(extra) = body.as_object().unwrap().keys().find(|k| *k != "set") {
             return Err(format!("unknown field {extra:?} (only \"set\")"));
         }
         if set.is_empty() {
             return Err("\"set\" is empty".into());
         }
-        let mut out = Vec::with_capacity(set.len());
-        for (name, value) in set {
+        // Legacy-prefix keys are aliases of their `WW_X` names (src/env.rs); when a body names both
+        // spellings, the `WW_X` entry wins, as in the environment.
+        let mut keys: Vec<(String, &Value)> = Vec::with_capacity(set.len());
+        for (raw, value) in set {
+            let name = crate::env::canonical_name(raw);
+            match keys.iter().position(|(k, _)| *k == name) {
+                Some(j) if raw == &name => keys[j].1 = value,
+                Some(_) => {}
+                None => keys.push((name, value)),
+            }
+        }
+        let mut out = Vec::with_capacity(keys.len());
+        for (name, value) in &keys {
+            let (name, value) = (name.as_str(), *value);
             let Some(i) = self.index(name) else {
-                return Err(if name.starts_with("DS4_") {
+                return Err(if name.starts_with(crate::env::PREFIX) {
                     format!("{name} is not switchable at runtime (boot-only); switchable: {}", self.names())
                 } else {
                     format!("unknown flag {name:?}; switchable: {}", self.names())
@@ -385,24 +397,24 @@ impl Store {
 pub(crate) fn global() -> &'static Store {
     static STORE: OnceLock<Store> = OnceLock::new();
     STORE.get_or_init(|| {
-        Store::new(&FLAGS, |name| std::env::var(name).ok(), graph_guard, arena_audit).with_enabled(admin_enabled())
+        Store::new(&FLAGS, crate::env::flag, graph_guard, arena_audit).with_enabled(admin_enabled())
     })
 }
 
-/// `DS4_ADMIN_FLAGS`: unset or `1` = the `/admin/flags` endpoints are served
+/// `WW_ADMIN_FLAGS`: unset or `1` = the `/admin/flags` endpoints are served
 /// (default), `0` = absent (404) and the store is never armed. Boot-only.
 pub(crate) fn parse_admin_flags(v: Option<&str>) -> Result<bool, String> {
     match v {
         None | Some("1") => Ok(true),
         Some("0") => Ok(false),
-        Some(other) => Err(format!("DS4_ADMIN_FLAGS must be 0 or 1, got {other:?}")),
+        Some(other) => Err(format!("WW_ADMIN_FLAGS must be 0 or 1, got {other:?}")),
     }
 }
 
-/// The process value of `DS4_ADMIN_FLAGS` (`serve` validates it first; an
+/// The process value of `WW_ADMIN_FLAGS` (`serve` validates it first; an
 /// invalid value reads as disabled).
 pub(crate) fn admin_enabled() -> bool {
-    parse_admin_flags(std::env::var("DS4_ADMIN_FLAGS").ok().as_deref()).unwrap_or(false)
+    parse_admin_flags(crate::env::var("WW_ADMIN_FLAGS").ok().as_deref()).unwrap_or(false)
 }
 
 /// The current generation (0 until the first runtime change).
@@ -414,10 +426,10 @@ pub(crate) fn generation() -> u64 {
 /// switches) in at capture; a switch would not reach replays.
 fn graph_guard() -> Option<String> {
     if crate::decode_graph::enabled() {
-        return Some("DS4_DECODE_GRAPH is on (captured decode graphs keep the variants they were captured with)".into());
+        return Some("WW_DECODE_GRAPH is on (captured decode graphs keep the variants they were captured with)".into());
     }
-    if std::env::var("DS4_MOE_CUDA_GRAPH").as_deref() == Ok("1") {
-        return Some("DS4_MOE_CUDA_GRAPH=1 (MoE graphs keep the variants they were captured with)".into());
+    if crate::env::var("WW_MOE_CUDA_GRAPH").as_deref() == Ok("1") {
+        return Some("WW_MOE_CUDA_GRAPH=1 (MoE graphs keep the variants they were captured with)".into());
     }
     None
 }
@@ -438,12 +450,12 @@ pub(crate) static INDEX_SELECT_BATCH_MIB: Override = Override::new();
 pub(crate) static EXPERT_GRID_FIT: Override = Override::new();
 pub(crate) static QKV_PREP_FUSE: Override = Override::new();
 pub(crate) static DENSE_GROUPED: Override = Override::new();
-/// `DS4_HEAD_TOKEN_TILES`: 0 = unset (today's head tiling), else the limit.
+/// `WW_HEAD_TOKEN_TILES`: 0 = unset (today's head tiling), else the limit.
 pub(crate) static HEAD_TOKEN_TILES: Override = Override::new();
 pub(crate) static HEAD_ROW_TILES: Override = Override::new();
 pub(crate) static VERIFY_MX_TILES: Override = Override::new();
 pub(crate) static VERIFY_MX_TILES_UPTO: Override = Override::new();
-/// `DS4_SPLIT_ARGMAX`: 0 off, 1 all, 2 greedy.
+/// `WW_SPLIT_ARGMAX`: 0 off, 1 all, 2 greedy.
 pub(crate) static SPLIT_ARGMAX: Override = Override::new();
 /// `f32::to_bits` of the parsed value.
 pub(crate) static CONFIDENCE_THRESHOLD: Override = Override::new();
@@ -496,7 +508,7 @@ fn upto(v: &str) -> bool {
 fn ws_tile(v: &str) -> bool {
     matches!(v, "4" | "8" | "16")
 }
-/// `DS4_FAST_ATTN_V3_MIN_ROWS`: decimal 0..=4096 (0 = no threshold).
+/// `WW_FAST_ATTN_V3_MIN_ROWS`: decimal 0..=4096 (0 = no threshold).
 fn min_rows(v: &str) -> bool {
     !v.is_empty() && v.len() <= 4 && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u32>().is_ok_and(|n| n <= 4096)
 }
@@ -513,7 +525,7 @@ pub(crate) fn one(v: Option<&str>) -> bool {
 fn enc_one(v: Option<&str>) -> u64 {
     one(v).into()
 }
-/// The native boot reader's parse of `DS4_FAST_ATTN_V3_MIN_ROWS`
+/// The native boot reader's parse of `WW_FAST_ATTN_V3_MIN_ROWS`
 /// (`ds4_attn_fast_v3_min_rows_parse`): invalid or unset = 0.
 pub(crate) fn v3_min_rows(v: Option<&str>) -> u64 {
     v.filter(|s| min_rows(s)).and_then(|s| s.parse().ok()).unwrap_or(0)
@@ -540,70 +552,70 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 /// are in docs/runtime-flags-2026-12-07.md.
 pub(crate) static FLAGS: [Flag; 26] = [
     // Native kernel selection (force cells in the .cu files).
-    Flag { name: "DS4_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
-    Flag { name: "DS4_FAST_ATTN_V3", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_FAST_ATTN_V3", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v3), idle_only: false },
-    Flag { name: "DS4_FAST_ATTN_V3_MIN_ROWS", accepts: "0..=4096", valid: min_rows, encode: v3_min_rows,
+    Flag { name: "WW_FAST_ATTN_V3_MIN_ROWS", accepts: "0..=4096", valid: min_rows, encode: v3_min_rows,
            target: Target::Native(ds_set_flag_fast_attn_v3_min_rows), idle_only: false },
-    Flag { name: "DS4_EXPAND_PREPARE_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_EXPAND_PREPARE_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_expand_prepare_v2), idle_only: false },
-    Flag { name: "DS4_STABLE_DOT_WS", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_STABLE_DOT_WS", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_stable_dot_ws_force), idle_only: false },
-    Flag { name: "DS4_STABLE_DOT_WS_R", accepts: "4, 8 or 16", valid: ws_tile, encode: |v| ws_value(v, 0),
+    Flag { name: "WW_STABLE_DOT_WS_R", accepts: "4, 8 or 16", valid: ws_tile, encode: |v| ws_value(v, 0),
            target: Target::CellThen(&STABLE_DOT_WS_R, sync_ws_tiles), idle_only: false },
-    Flag { name: "DS4_STABLE_DOT_WS_TB", accepts: "4, 8 or 16", valid: ws_tile, encode: |v| ws_value(v, 8),
+    Flag { name: "WW_STABLE_DOT_WS_TB", accepts: "4, 8 or 16", valid: ws_tile, encode: |v| ws_value(v, 8),
            target: Target::CellThen(&STABLE_DOT_WS_TB, sync_ws_tiles), idle_only: false },
-    Flag { name: "DS4_ROUTE_TOPK_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_ROUTE_TOPK_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_route_topk_v2_force), idle_only: false },
-    Flag { name: "DS4_EXPERT_EPILOGUE_FUSE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_EXPERT_EPILOGUE_FUSE", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_expert_epilogue_force), idle_only: false },
-    Flag { name: "DS4_DRAFT_EXPERT_GROUP", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_DRAFT_EXPERT_GROUP", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_draft_expert_group_force), idle_only: false },
     // Rust kernel selection.
-    Flag { name: "DS4_DECODE_INDEX_MMA", accepts: "0, 1 or 3", valid: index_mma,
+    Flag { name: "WW_DECODE_INDEX_MMA", accepts: "0, 1 or 3", valid: index_mma,
            encode: |v| crate::attention::parse_decode_index_mma(os(v)).into(),
            target: Target::Cell(&DECODE_INDEX_MMA), idle_only: false },
-    Flag { name: "DS4_INDEX_SCORE_EPILOGUE", accepts: "0, 1, 2 or 3", valid: score_epilogue,
+    Flag { name: "WW_INDEX_SCORE_EPILOGUE", accepts: "0, 1, 2 or 3", valid: score_epilogue,
            encode: |v| crate::attention::parse_index_score_epilogue(os(v)).into(),
            target: Target::Cell(&INDEX_SCORE_EPILOGUE), idle_only: false },
-    Flag { name: "DS4_INDEX_SELECT_BATCH", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_INDEX_SELECT_BATCH", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&INDEX_SELECT_BATCH), idle_only: false },
-    Flag { name: "DS4_INDEX_SELECT_RADIX", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_INDEX_SELECT_RADIX", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&INDEX_SELECT_RADIX), idle_only: false },
-    Flag { name: "DS4_INDEX_SELECT_BATCH_MIB", accepts: "1..=512", valid: mib,
+    Flag { name: "WW_INDEX_SELECT_BATCH_MIB", accepts: "1..=512", valid: mib,
            encode: |v| crate::attention::index_batch::parse_budget(v) as u64,
            target: Target::Cell(&INDEX_SELECT_BATCH_MIB), idle_only: false },
-    Flag { name: "DS4_QKV_PREP_FUSE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_QKV_PREP_FUSE", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&QKV_PREP_FUSE), idle_only: false },
-    Flag { name: "DS4_EXPERT_GRID_FIT", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_EXPERT_GRID_FIT", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&EXPERT_GRID_FIT), idle_only: false },
-    Flag { name: "DS4_DENSE_GROUPED", accepts: "0 or 1", valid: bool01,
+    Flag { name: "WW_DENSE_GROUPED", accepts: "0 or 1", valid: bool01,
            encode: |v| crate::runtime::dense_grouped(var(v)).unwrap_or(false).into(),
            target: Target::Cell(&DENSE_GROUPED), idle_only: false },
-    Flag { name: "DS4_HEAD_TOKEN_TILES", accepts: "1, 2, 4 or 8", valid: head_token_tiles,
+    Flag { name: "WW_HEAD_TOKEN_TILES", accepts: "1, 2, 4 or 8", valid: head_token_tiles,
            encode: |v| crate::runtime::head_token_tiles(var(v)).ok().flatten().unwrap_or(0) as u64,
            target: Target::Cell(&HEAD_TOKEN_TILES), idle_only: false },
-    Flag { name: "DS4_HEAD_ROW_TILES", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_HEAD_ROW_TILES", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&HEAD_ROW_TILES), idle_only: false },
-    Flag { name: "DS4_VERIFY_MX_TILES", accepts: "1, 2 or 4", valid: mx_tiles,
+    Flag { name: "WW_VERIFY_MX_TILES", accepts: "1, 2 or 4", valid: mx_tiles,
            encode: |v| crate::runtime::configured_tiles_value(v).unwrap_or(1) as u64,
            target: Target::Cell(&VERIFY_MX_TILES), idle_only: false },
-    Flag { name: "DS4_VERIFY_MX_TILES_UPTO", accepts: "0..=4096", valid: upto,
+    Flag { name: "WW_VERIFY_MX_TILES_UPTO", accepts: "0..=4096", valid: upto,
            encode: |v| crate::runtime::verification_single_upto(var(v)).unwrap_or(0) as u64,
            target: Target::Cell(&VERIFY_MX_TILES_UPTO), idle_only: false },
-    Flag { name: "DS4_SPLIT_ARGMAX", accepts: "0, 1 or greedy", valid: split_argmax,
+    Flag { name: "WW_SPLIT_ARGMAX", accepts: "0, 1 or greedy", valid: split_argmax,
            encode: |v| crate::runtime::split_argmax::parse(v).map_or(0, crate::runtime::split_argmax::Mode::code),
            target: Target::Cell(&SPLIT_ARGMAX), idle_only: false },
     // Host policy.
-    Flag { name: "DS4_CONFIDENCE_THRESHOLD", accepts: "a number in [0, 1]", valid: unit,
-           encode: |v| u64::from(crate::draft::confidence::parse_unit("DS4_CONFIDENCE_THRESHOLD", v, 0.).unwrap_or(0.).to_bits()),
+    Flag { name: "WW_CONFIDENCE_THRESHOLD", accepts: "a number in [0, 1]", valid: unit,
+           encode: |v| u64::from(crate::draft::confidence::parse_unit("WW_CONFIDENCE_THRESHOLD", v, 0.).unwrap_or(0.).to_bits()),
            target: Target::Cell(&CONFIDENCE_THRESHOLD), idle_only: false },
-    Flag { name: "DS4_CONFIDENCE_BATCH_DELTA", accepts: "a number in [0, 1]", valid: unit,
-           encode: |v| u64::from(crate::draft::confidence::parse_unit("DS4_CONFIDENCE_BATCH_DELTA", v, 0.1).unwrap_or(0.1).to_bits()),
+    Flag { name: "WW_CONFIDENCE_BATCH_DELTA", accepts: "a number in [0, 1]", valid: unit,
+           encode: |v| u64::from(crate::draft::confidence::parse_unit("WW_CONFIDENCE_BATCH_DELTA", v, 0.1).unwrap_or(0.1).to_bits()),
            target: Target::Cell(&CONFIDENCE_BATCH_DELTA), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
-    Flag { name: "DS4_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },
 ];
 

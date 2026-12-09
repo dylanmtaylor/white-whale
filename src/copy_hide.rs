@@ -1,4 +1,4 @@
-//! `DS4_PREFILL_COPY_HIDE=1`: hide the exposed prompt-path copies (prefill
+//! `WW_PREFILL_COPY_HIDE=1`: hide the exposed prompt-path copies (prefill
 //! lever 1, docs/prefill-copy-hiding-2026-12-08.md). Boot-only, default off;
 //! with the flag unset every call site takes its previous path unchanged.
 //!
@@ -31,7 +31,7 @@ pub(crate) fn force(value: Option<bool>) {
     FORCED.store(value.map_or(0, |on| 1 + u8::from(on)), Relaxed);
 }
 
-/// `DS4_PREFILL_COPY_HIDE=1` (exactly `1`; anything else is off).
+/// `WW_PREFILL_COPY_HIDE=1` (exactly `1`; anything else is off).
 pub(crate) fn enabled() -> bool {
     #[cfg(test)]
     match FORCED.load(Relaxed) {
@@ -40,7 +40,7 @@ pub(crate) fn enabled() -> bool {
         _ => {}
     }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_enabled(std::env::var("DS4_PREFILL_COPY_HIDE").ok().as_deref()))
+    *ON.get_or_init(|| parse_enabled(crate::env::var("WW_PREFILL_COPY_HIDE").ok().as_deref()))
 }
 
 pub(crate) const DEFAULT_SLICES: i32 = 8;
@@ -53,11 +53,11 @@ fn parse_slices(value: Option<&str>) -> i32 {
     }
 }
 
-/// `DS4_PREFILL_COPY_HIDE_SLICES` (1–16, default 8): row slices of the x
+/// `WW_PREFILL_COPY_HIDE_SLICES` (1–16, default 8): row slices of the x
 /// staging and of the layer-20 hand-off.
 pub(crate) fn slices() -> i32 {
     static N: OnceLock<i32> = OnceLock::new();
-    *N.get_or_init(|| parse_slices(std::env::var("DS4_PREFILL_COPY_HIDE_SLICES").ok().as_deref()))
+    *N.get_or_init(|| parse_slices(crate::env::var("WW_PREFILL_COPY_HIDE_SLICES").ok().as_deref()))
 }
 
 /// The row ranges the native copies use (`ds_copy_hide_slice`): `n` clamped
@@ -517,7 +517,7 @@ mod tests {
         cu(unsafe { cudaMemcpyAsync(check, src, bytes, D2D, std::ptr::null_mut()) }, "consumer read")
     }
 
-    /// `DS4_PREFILL_COPY_HIDE` copy identity on the hardware (two peer-capable
+    /// `WW_PREFILL_COPY_HIDE` copy identity on the hardware (two peer-capable
     /// GPUs, no weights): for each moved copy the destination bytes equal the
     /// default path's, the producer is waited for (a late producer behind a
     /// 20 ms spin on the source's legacy stream), and a consumer on the
@@ -526,13 +526,13 @@ mod tests {
     ///   1 against `ds_moe_peer_stage_early`; negative control: the same with
     ///   the source wait skipped (fault 2) must miss the late producer.
     /// - layer-20 hand-off: the four residual streams of 12288 rows (503 MB)
-    ///   against `ds_copy_peer_f32` (needs `DS4_FREE_ALL_DEVICES=1`).
+    ///   against `ds_copy_peer_f32` (needs `WW_FREE_ALL_DEVICES=1`).
     /// - head-parallel mirror (flashinfer builds): window + compressed pages
     ///   (with and without the persistent page store) and picks of a chunk at
     ///   233,472 against `ds4_attn_flash_mirror`; `copy_picks` 0 leaves the
     ///   peer picks untouched.
     /// Run (GPU agent):
-    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 DS4_FREE_ALL_DEVICES=1 \
+    /// CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 WW_FREE_ALL_DEVICES=1 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_prefill_copy_hide_copies_match -- --ignored --nocapture
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         let status = unsafe {
             ds_copy_peer_f32_hidden(peer, h_dst.cast(), owner, h_src.cast(), n, super::handoff_rows(n), super::DEFAULT_SLICES)
         };
-        ensure!(status != 1, "the hidden hand-off declined: run with DS4_FREE_ALL_DEVICES=1");
+        ensure!(status != 1, "the hidden hand-off declined: run with WW_FREE_ALL_DEVICES=1");
         cu(status, "hidden hand-off")?;
         legacy_reader(peer, h_dst, h_check, hb)?;
         sync_both()?;

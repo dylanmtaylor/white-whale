@@ -1,6 +1,6 @@
 # Context-parallel decode attention and indexing (F8), design and stage 1 (2026-12-05)
 
-Status: design plus a stage-1a prototype behind `DS4_CP_INDEX=1` (default off), branch
+Status: design plus a stage-1a prototype behind `WW_CP_INDEX=1` (default off), branch
 `experiment/context-parallel-attention`. Revised 2026-12-06 after review: per-layer batching (stage 1a), score mode 2
 only, shard sizing, back-off and counters, link handling, allow-list entry. **GPU-measured 2026-12-06: exact, not promoted** (C6 and C1 404k flat, fills ×1.02, −0.3 GiB on the GPU 1 coding floor; [report](../benchmarks/reports/f8-f2b-20261206.md)); merged into `main` default-off. This note supersedes
 [`context-parallel-attention.md`](context-parallel-attention.md) (November) for decode.
@@ -31,9 +31,9 @@ only, shard sizing, back-off and counters, link handling, allow-list entry. **GP
 
 ## (a) Decode attention and indexer today, per layer
 
-Production decode flags: `DS4_GPU_INDEX=1`, `DS4_DECODE_INDEX_MMA=1` (score mode 2), `DS4_PACKED_INDEX=1`,
-`DS4_BATCH_TOPK=1`, `DS4_PREFILL_SAMPLED_TOPK=1`, `DS4_FAST_ATTN=1`, `DS4_GROUP_ATTN/ROT/WIN=1`,
-`DS4_DECODE_DEVICE_PAIRS=1`, `DS4_GPU_COMPRESS=1`.
+Production decode flags: `WW_GPU_INDEX=1`, `WW_DECODE_INDEX_MMA=1` (score mode 2), `WW_PACKED_INDEX=1`,
+`WW_BATCH_TOPK=1`, `WW_PREFILL_SAMPLED_TOPK=1`, `WW_FAST_ATTN=1`, `WW_GROUP_ATTN/ROT/WIN=1`,
+`WW_DECODE_DEVICE_PAIRS=1`, `WW_GPU_COMPRESS=1`.
 
 Line numbers below are on this branch, `src/attention.rs` unless another file is named.
 
@@ -49,7 +49,7 @@ Line numbers below are on this branch, `src/attention.rs` unless another file is
 
 **Per layer, all sessions of the step** (`forward_group`, `:2354`; host range `attn_q` `:2366`):
 
-1. `wq_a` (`:2367`) and q-norm. Then `wq_b` (`:2441`, the TP-dense split under `DS4_TP_DENSE=1`), and `wkv` (`:2447`)
+1. `wq_a` (`:2367`) and q-norm. Then `wq_b` (`:2441`, the TP-dense split under `WW_TP_DENSE=1`), and `wkv` (`:2447`)
    with kv-norm.
 2. Grouped rotation of the queries (`:2500`) and packing of the window rows (`:2517`).
 3. Per span (session), `apply_span` (`:3196`):
@@ -107,7 +107,7 @@ The 25k step spends 0.6 ms on scoring, so ~6 GPU-ms of the indexer is the contex
 
 ## (b) Sharding
 
-- **Block size: 8,192 token positions** (`DS4_CP_INDEX_BLOCK`, a multiple of 16), i.e. 4,096 rows of a ratio-2
+- **Block size: 8,192 token positions** (`WW_CP_INDEX_BLOCK`, a multiple of 16), i.e. 4,096 rows of a ratio-2
   source and 8,192 rows of source 20. The same token block maps to the same GPU in every source.
 - **Constraints.**
   - Compressor pairs (2k, 2k+1) never straddle a block.
@@ -143,12 +143,12 @@ Native code: `native/attention_cp_index.cuh` (included in `attention.cu`); the M
 (`score_mma_keys(..., row_keys)`, null everywhere else). Rust: `src/attention_cp_index.rs`
 (tests in `attention_cp_index_tests.rs`).
 
-**Queueing.** Grouped decode (`DS4_GROUP_ATTN=1`, production) builds a `cp_index::Batch` per layer in `forward_group`
+**Queueing.** Grouped decode (`WW_GROUP_ATTN=1`, production) builds a `cp_index::Batch` per layer in `forward_group`
 (layers 2, 8, 14, 20). Each span's `select` projects its index queries/weights exactly as today (per-span GEMMs, so no
 arithmetic changes), then `cp_index::queue` instead of scanning:
 
 - refuses (owner scan for that span) when the score mode is not 2, during the span's back-off, when the link cannot
-  be opened, or when the shard cannot be allocated (then it drops the shard and backs off `DS4_CP_INDEX_BACKOFF`
+  be opened, or when the shard cannot be allocated (then it drops the shard and backs off `WW_CP_INDEX_BACKOFF`
   selections, default 64 ≈ 64 steps; this stops a failing allocation from evicting experts every indexed layer);
 - takes the link out of the peer's pool **before** growing the shard, so the shard's `reserve(peer)` cannot reclaim
   the link it is about to use;
@@ -157,7 +157,7 @@ arithmetic changes), then `cp_index::queue` instead of scanning:
 
 A span that fails later in `apply_span` is removed from the batch before its state is reset. After the span loop and
 before the grouped attention launch, `cp_index::run_layer` runs the batch (inside `Class::Indexer`). Non-grouped
-decode and the `DS4_DECODE_TP` path use a batch of one, run at once.
+decode and the `WW_DECODE_TP` path use a batch of one, run at once.
 
 **The exchange (one per layer):**
 
@@ -177,7 +177,7 @@ Link handling: one link per owner GPU, stored in the peer's `Pool`. It goes back
 drained) only after a CUDA error. Reclaim under pressure (`Pool::reclaim`, `trim_index`) drops an idle link and counts
 only its peer-side bytes for that device (`Link::peer_bytes`; the small owner candidate buffer is freed as well).
 
-**Arena v2.** `DS4_CP_INDEX` is on the allow-list as `Audited::Either` (`0`/`1`; test
+**Arena v2.** `WW_CP_INDEX` is on the allow-list as `Audited::Either` (`0`/`1`; test
 `cp_index_runs_with_the_arena`), on this argument:
 
 - owner arena buffers read by the peer (q, w, the descriptors) are read only between begin and end, and the owner's
@@ -187,7 +187,7 @@ only its peer-side bytes for that device (`Link::peer_bytes`; the small owner ca
 - peer buffers (shards, staging, workspace) are persistent and used on the peer's legacy stream only; shard growth
   (`cudaMemcpy` + `cudaFree` on the peer) is host-synchronous.
 
-**This must be confirmed on the GPU with `DS4_DECODE_ARENA_POISON=1` (validation step 5) before any A/B is read.**
+**This must be confirmed on the GPU with `WW_DECODE_ARENA_POISON=1` (validation step 5) before any A/B is read.**
 The CPU ordering model (`protocol_*` tests: vector clocks for both streams, events, host drains, a hazard check per
 buffer) covers repeated exchanges, a shard reallocation and a link reclaim between exchanges, an injected failure at
 sync / stage / peer tile / owner tile / end (the peer is always joined or drained before return), and two negative
@@ -210,7 +210,7 @@ extra path (P2P staging, ~15–25 µs, plus the push), not for the halves themse
 **Stage 1 is exact.** The merge returns the unsharded selection bit for bit, for three reasons:
 
 - **Scores are bit-identical in score mode 2** (the BF16 MMA scorer, production decode with
-  `DS4_DECODE_INDEX_MMA=1`). One score per key depends only on that key's 132 bytes, the row's query and the
+  `WW_DECODE_INDEX_MMA=1`). One score per key depends only on that key's 132 bytes, the row's query and the
   weights, not on the key's column, the scanned width, the tile's row count or its MMA neighbours. The masked-lane
   rule reads row 0, which exists in both layouts. **Other modes are refused** (the split falls back to the owner
   scan, counted as `unsupported_mode`): the packed scorer (mode 1) picks its `<8>`/`<16>` variant from
@@ -241,7 +241,7 @@ sums. Acceptance for such a stage would be:
 ## (e) Memory
 
 **Today (six × 404k).** GPU 1 holds 2.64 GB of compressed rows (sources 2/8/14 + windows 0–19), GPU 2 1.77 GB; the
-expert cache fills the rest (E0 minimum free 160–520 MiB). For scale: `DS4_DECODE_TP` mirrored ~2.6 GB of rows to the
+expert cache fills the rest (E0 minimum free 160–520 MiB). For scale: `WW_DECODE_TP` mirrored ~2.6 GB of rows to the
 peer and lost 20 % at six × 400k by displacing ~200 expert slots.
 
 **Stage 1a adds:**
@@ -256,7 +256,7 @@ peer and lost 20 % at six × 400k by displacing ~200 expert slots.
   2.6 MB.
 - **Owner arena**: the per-tile workspace stays ≤ ~50 MB (one tile at a time), as today.
 - **Net: ≈ +0.26 GB on GPU 1 and ≈ +0.36 GB on GPU 2** at six × 404k (~20–27 slots of 13.3 MB). A tenth of what sank
-  `DS4_DECODE_TP`, but the fills gate decides; stage 1c (the owner drops its copy of the peer's blocks) makes the keys
+  `WW_DECODE_TP`, but the fills gate decides; stage 1c (the owner drops its copy of the peer's blocks) makes the keys
   net neutral (GPU 1 400 MB instead of 480 MB, GPU 2 400 MB instead of 320 MB).
 
 **Shard rebuilds.** A session restored from the prefix tier (or new to the flag) has no shard; its first long
@@ -295,7 +295,7 @@ clients and +0.15 ms at C1; the host waits ~34 ms per step in the route read-bac
   the coding fixture, where all six are ~404k).
 
 **C1 404k:** ~0.4–0.6 ms of indexer halved, ~0.25–0.35 ms of handshakes and merges: **+0.1 to +0.3 ms (≤ 1 %)**.
-**25k:** off (`DS4_CP_INDEX_MIN_ROWS`, default 65,536 rows).
+**25k:** off (`WW_CP_INDEX_MIN_ROWS`, default 65,536 rows).
 
 **Stage 2 (attention sharding)** saves at most ~3.3 ms (half of 5.6 + 0.9 attention GPU-ms) at six clients and costs
 q to the peer (all 64 heads: 131 KB per row fp32, 65.5 KB BF16) plus partials back (64 × 514 floats: 131.6 KB per row)
@@ -311,7 +311,7 @@ F7 (one-pass radix select / fused threshold) attacks the same ~6 GPU-ms and comp
 |---|---|---|---|
 | 1 | Split the unfiltered decode scans of layers 2/8/14/20 by block, owner keeps its full history, persistent delta-synced peer shards, exact merge | done | below |
 | **1a (this branch)** | One exchange per layer for all sessions: row descriptors, one sync and one staging launch per side, row tiles across sessions, one merge for the layer | done | below |
-| 1b | Peer work on a dedicated non-blocking peer stream (the `DS4_STAGE_STREAM` pattern), so it never queues behind the peer's legacy-stream copies | 0.5 day | identity; nsys: no owner wait on unrelated peer work |
+| 1b | Peer work on a dedicated non-blocking peer stream (the `WW_STAGE_STREAM` pattern), so it never queues behind the peer's legacy-stream copies | 0.5 day | identity; nsys: no owner wait on unrelated peer work |
 | 1c | The owner drops the peer's blocks: split the filtered layers 24–36 by candidate owner, prompt writes and restore uploads per block (no lazy rebuild), snapshot gather from both devices | 2–3 days | identity, prefix store/restore round trip, needles, fills |
 | 2 | Values sharded, per-shard partial attention (`ds4_attn_sparse_fast_partial`, `ds4_attn_merge`), q broadcast, partials back | 1–1.5 weeks | new output class gates. **Not recommended** (f) |
 | 3 | Prefix tier: block-strided restore upload and per-device snapshot gather; format unchanged, no namespace bump | 1–2 days (with 1c/2) | store on one layout, restore on the other, byte-equal payloads |
@@ -319,8 +319,8 @@ F7 (one-pass radix select / fused threshold) attacks the same ~6 GPU-ms and comp
 
 ## What stage 1a implements, and what it does not
 
-**Implemented.** `DS4_CP_INDEX=1` (default 0), `DS4_CP_INDEX_BLOCK` (8,192 tokens), `DS4_CP_INDEX_MIN_ROWS` (65,536,
-at least 32,768), `DS4_CP_INDEX_BACKOFF` (64). Decode (`!target_prefill`) selections at layers ≤ 20 with a visible
+**Implemented.** `WW_CP_INDEX=1` (default 0), `WW_CP_INDEX_BLOCK` (8,192 tokens), `WW_CP_INDEX_MIN_ROWS` (65,536,
+at least 32,768), `WW_CP_INDEX_BACKOFF` (64). Decode (`!target_prefill`) selections at layers ≤ 20 with a visible
 history of at least the minimum, score mode 2, two-GPU runtime, no prompt-time peer scan; one exchange per layer in
 grouped decode, a batch of one otherwise. Persistent peer shards per source and session (1.5× first allocation,
 capped; delta sync; rollback lowers the synced count; allocation failure drops it and backs off). Exact merge for picks
@@ -350,18 +350,18 @@ GPUs 1 and 2 are production; every step needs an operator window with production
 
 1. **Model-free two-GPU test**: `cargo test --release --locked --features recipe-prefill,flashinfer-prefill
    cuda_cp_index_matches_the_unsharded_scan -- --ignored --nocapture --test-threads=1`, once with
-   `DS4_PREFILL_SAMPLED_TOPK=1 DS4_BATCH_TOPK=1` and once without. Cases: (2, 200,000 tokens, 7 rows, 8192) alone; six
+   `WW_PREFILL_SAMPLED_TOPK=1 WW_BATCH_TOPK=1` and once without. Cases: (2, 200,000 tokens, 7 rows, 8192) alone; six
    ratio-2 sessions of different lengths (150k–404k) in one batch; ratio 1 with layer-20 blocks for 404k/131k/70k
    sessions in one batch; 4,096- and 16,384-token blocks; 14 rows. Each case: partial shard sync, full exchange,
    then a rollback into the last peer block with rewritten keys and a resync. Pass: picks and blocks equal to the
    unsharded `ds4_attn_index_select` for every session, shard rows equal to the owner's.
-2. **Identity**: production vs production + `DS4_CP_INDEX=1` on the coding fixture (C6 404k, cold prime): all hashes
+2. **Identity**: production vs production + `WW_CP_INDEX=1` on the coding fixture (C6 404k, cold prime): all hashes
    equal; boot log shows `context-parallel decode index active`; `/metrics` `cp_index.exchanges` ≈ 4 per step,
    `unavailable` and `unsupported_mode` 0.
-3. **A/B/A with `DS4_STEP_TIMING=1`**, C6 404k coding (2 waves per arm), plus a C1 404k pair: forward ms per step,
+3. **A/B/A with `WW_STEP_TIMING=1`**, C6 404k coding (2 waves per arm), plus a C1 404k pair: forward ms per step,
    tok/s, fills per token, `shard_rebuild_bytes` in the measured waves (should be 0 after wave 0). Read against (f).
 4. 400k needles 5/5; the 25k C6 phase unchanged (inactive by design).
-5. **Arena poison run** (`DS4_DECODE_ARENA_POISON=1`) with the flag on, one coding wave: no canary mismatch (this
+5. **Arena poison run** (`WW_DECODE_ARENA_POISON=1`) with the flag on, one coding wave: no canary mismatch (this
    confirms the allow-list entry).
 6. Faults: Xid before/after, no core, no `recovery=exhausted`; VRAM minimum free in the coding phase no lower than the
    control by more than the ~0.3 GB in (e); `shard_alloc_failures` 0.

@@ -1,6 +1,7 @@
 // Coordinate two output-row shards without synchronizing the inference thread.
 // Dense kernels run on each device's legacy default stream. A nonblocking copy
 // stream on the destination of each transfer keeps the other shard runnable.
+#include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include "stream.cuh"
 #include <cuda_bf16.h>
@@ -42,7 +43,7 @@ struct Link {
   // Concurrent halves exchange: per-direction packed/sent events, created on
   // the device whose streams record them (home: h_*, peer: p_*).
   cudaEvent_t h_packed = nullptr, h_sent = nullptr, p_packed = nullptr, p_sent = nullptr;
-  // `DS4_WOB_SLICES`: per token slice, input halves sent (h/p), peer result
+  // `WW_WOB_SLICES`: per token slice, input halves sent (h/p), peer result
   // packed (pd) and landed on the owner (od).
   cudaEvent_t hs[8] = {}, ps[8] = {}, pd[8] = {}, od[8] = {};
   ~Link() {
@@ -183,22 +184,22 @@ extern "C" int ds_tp_project_split(Link *l, Context *home_ctx, Context *peer_ctx
   return result;
 }
 
-// `DS4_HALVES_CONCURRENT` (default 0): the two packed input halves cross the
+// `WW_HALVES_CONCURRENT` (default 0): the two packed input halves cross the
 // link at the same time on each side's transfer stream. On the null streams
 // the second push started only after the first finished (legacy-stream
 // ordering of peer copies), costing one 67 MB transfer per layer.
 static bool halves_concurrent() {
   static const bool on = [] {
-    const char *v = std::getenv("DS4_HALVES_CONCURRENT");
+    const char *v = ds_getenv_flag("WW_HALVES_CONCURRENT");
     return v && v[0] == '1';
   }();
   return on;
 }
-// `DS4_WOB_SLICES` (1..8): token slices of a concurrent halves call of at
+// `WW_WOB_SLICES` (1..8): token slices of a concurrent halves call of at
 // least 2048 tokens.
 static int halves_slices(int batch) {
   static const int slices_env = [] {
-    const char *v = std::getenv("DS4_WOB_SLICES");
+    const char *v = ds_getenv_flag("WW_WOB_SLICES");
     int n = v ? std::atoi(v) : 1;
     return n < 1 ? 1 : (n > 8 ? 8 : n);
   }();
@@ -548,7 +549,7 @@ extern "C" int ds_tp_project(Link *l, Context *home_ctx, Context *peer_ctx,
   return result;
 }
 
-// ---- `DS4_ENGRAM_RETURN_SLICED=1`: the TP return in token slices ----
+// ---- `WW_ENGRAM_RETURN_SLICED=1`: the TP return in token slices ----
 // docs/prompt-owner-rebalance-2026-12-08.md §4. `ds_tp_project` with the
 // peer's result returned in token slices `bounds[k]..bounds[k+1]` (k <
 // slices <= 8). Identical to `ds_tp_project` up to and including the peer's
@@ -677,12 +678,12 @@ extern "C" void *ds_hop_landing(int consumer, int kind);
 extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
 extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements);
 
-// R4-9 stage 3 (`DS4_HOP_FUSION=tp`): the decode form of `ds_tp_project`
+// R4-9 stage 3 (`WW_HOP_FUSION=tp`): the decode form of `ds_tp_project`
 // with both wires fused (docs/r4-9-hop-fusion-2026-12-06.md §2.1).
 //   owner legacy: push x (fp32, raw) into the peer's TP-input landing, publish;
 //   peer legacy:  poll; project its half reading the landing into its local
 //                 `out_peer` and push it into the owner's TP-return landing
-//                 (default, every mode); with `DS4_HOP_FUSION_TP_RETURN=direct`
+//                 (default, every mode); with `WW_HOP_FUSION_TP_RETURN=direct`
 //                 modes 3/4/7 store the result straight into the owner's
 //                 landing (the last writer, `mx_sum` / fused `mx_project` /
 //                 `head_gemv`, is a plain store of the same value; `out_peer`
@@ -691,7 +692,7 @@ extern "C" int ds_hop_interleave_split(const float *home, const float *peer, flo
 //                 projects locally and pushes;
 //   owner legacy: its own half into `parts_home`; poll; `interleave` with the
 //                 peer half read from the landing.
-// `x_direct` (`DS4_HOP_FUSION_TP_INPUT=direct`, docs/r4-9 §10.13): the input's
+// `x_direct` (`WW_HOP_FUSION_TP_INPUT=direct`, docs/r4-9 §10.13): the input's
 // producer (the `wq_b` q norm, `ds4_attn_normalize_to`) already stored `x`
 // into the peer's TP-input landing earlier on the owner's legacy stream; the
 // input push is replaced by a one-thread signal kernel at the same position
@@ -715,7 +716,7 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
     return int(cudaErrorInvalidValue);
   auto *x_landing = static_cast<float *>(ds_hop_landing(peer, TP_IN));
   auto *ret_landing = static_cast<float *>(ds_hop_landing(home, TP_RET));
-  // `DS4_HOP_FUSION_TP_RETURN` (default `push`): every mode projects into
+  // `WW_HOP_FUSION_TP_RETURN` (default `push`): every mode projects into
   // `out_peer` and pushes it; the push's own CTAs fence and publish, so the
   // payload-before-flag order follows from the PTX memory model alone.
   // `direct` (modes 3/4/7 only) stores the projection straight into the
@@ -725,7 +726,7 @@ extern "C" int ds_tp_project_fused(Link *l, Context *home_ctx, Context *peer_ctx
   // Opt-in until stage 0's `store-signal-kernel` mode has shown it on this
   // platform (review 2026-12-06).
   static const bool direct_on = [] {
-    const char *v = std::getenv("DS4_HOP_FUSION_TP_RETURN");
+    const char *v = ds_getenv_flag("WW_HOP_FUSION_TP_RETURN");
     return v && std::string(v) == "direct";
   }();
   const bool direct = direct_on && (mode == 3 || mode == 4 || mode == 7);

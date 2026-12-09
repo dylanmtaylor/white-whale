@@ -1,4 +1,4 @@
-//! `DS4_PROMPT_LANES=2`: the runtime side of the two prompt lanes
+//! `WW_PROMPT_LANES=2`: the runtime side of the two prompt lanes
 //! (docs/prompt-lanes-2026-12-08.md, `native/lanes.cu`).
 //!
 //! Lane A is the runtime's own resources (today's contexts, TP links, MoE
@@ -35,7 +35,7 @@ unsafe extern "C" {
     fn cudaSetDevice(device: i32) -> i32;
 }
 
-/// Lane B exists (set once at boot when `DS4_PROMPT_LANES=2` could create it).
+/// Lane B exists (set once at boot when `WW_PROMPT_LANES=2` could create it).
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the second prompt lane was created at boot.
@@ -136,7 +136,7 @@ fn free_bytes(device: i32) -> Option<usize> {
 }
 
 impl Runtime {
-    /// Boot (`DS4_PROMPT_LANES=2`): create both lanes' streams and lane B's
+    /// Boot (`WW_PROMPT_LANES=2`): create both lanes' streams and lane B's
     /// objects (dense contexts with the legacy workspace size, a second TP
     /// link set). Lane B's grow-only buffers (TP staging, LT / kernel / cold
     /// scratch, peer link, attention workspace) grow on its first chunks, like
@@ -277,7 +277,7 @@ impl Runtime {
         out
     }
 
-    /// `DS4_PROMPT_BUFFER_RELEASE=1`: free lane B's grow-only buffers above
+    /// `WW_PROMPT_BUFFER_RELEASE=1`: free lane B's grow-only buffers above
     /// `floor` (the same classes and rules as lane A's) plus its attention
     /// workspace and peer picks. Between scheduler steps only (no pair in
     /// flight): lane A is installed and no lane is entered.
@@ -332,13 +332,13 @@ mod tests {
     /// implicit ordering between the lane streams); a legacy-stream kernel
     /// issued after both waits for both (the lane streams are blocking: a
     /// missed legacy call is a barrier, not a race). Run:
-    ///   DS4_FREE_ALL_DEVICES=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   WW_FREE_ALL_DEVICES=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
     ///     cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///     cuda_prompt_lanes_streams_ordering -- --ignored --nocapture
     #[test]
-    #[ignore = "requires two GPUs (CUDA_VISIBLE_DEVICES) and DS4_FREE_ALL_DEVICES=1"]
+    #[ignore = "requires two GPUs (CUDA_VISIBLE_DEVICES) and WW_FREE_ALL_DEVICES=1"]
     fn cuda_prompt_lanes_streams_ordering() {
-        assert_eq!(std::env::var("DS4_FREE_ALL_DEVICES").as_deref(), Ok("1"), "lanes need stream tracking");
+        assert_eq!(crate::env::var("WW_FREE_ALL_DEVICES").as_deref(), Ok("1"), "lanes need stream tracking");
         let devices = [0i32, 1];
         assert_eq!(unsafe { ds_prompt_lanes_prepare(devices.as_ptr(), 2) }, 0);
         let run = |mode: i32, ns: u64| {

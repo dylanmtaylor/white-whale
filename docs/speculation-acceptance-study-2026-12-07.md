@@ -5,7 +5,7 @@ CPU-only design study. No GPU, container or harness was used. Everything below c
 `docs/speculation-acceptance-study` from `main` `0e0e82a` (production r71: `ds4-flash-rs:tp2-r71-20261206`).
 
 Production today: C1 404k **23.03 ms/step at 6.35 committed tokens per step = 275 tok/s**; C6 404k forward 53.6 ms with
-~5.45 sessions; drafter `DS4_DRAFTER=code`, `DS4_SPEC_K=7`, `DS4_SPEC_K_SOLO=9`, confidence gate 0.4 (+0.1 when batched).
+~5.45 sessions; drafter `WW_DRAFTER=code`, `WW_SPEC_K=7`, `WW_SPEC_K_SOLO=9`, confidence gate 0.4 (+0.1 when batched).
 At C1, +0.5 tokens/step is worth +7.9 %.
 
 ## 0. Summary
@@ -19,7 +19,7 @@ At C1, +0.5 tokens/step is worth +7.9 %.
   (`dspark_block_size 5`, `dspark_markov_rank 256`, `dspark_n_routed_experts 128`, `dspark_num_experts_per_tok 3`,
   `dspark_target_layer_ids [37, 38, 39]`, `dspark_noise_token_id 128799`; `/mnt/models/dsv41-flash-exl3/config.json`,
   `text_config`). Its 4,705 `mtp.*` tensors (shards 44–46: `mtp.{0,1,2}` layers, `mtp.2.markov_head`,
-  `mtp.2.confidence_head`) are the engine's learned drafter. `DS4_DRAFTER=code` overlays `drafter-code-k7/`, a fine-tune of
+  `mtp.2.confidence_head`) are the engine's learned drafter. `WW_DRAFTER=code` overlays `drafter-code-k7/`, a fine-tune of
   the same three layers (`src/runtime.rs:1351-1355`, `Weights::overlay_mtp` `src/weights.rs:132`). The production
   "code drafter" is not a lookup/Markov table. It is the checkpoint's neural MTP head: three MTP layers on noise-seeded
   rows (`src/draft.rs:1-2, 120-154`), a rank-256 Markov head that conditions each token on the previous one, and a
@@ -39,8 +39,8 @@ At C1, +0.5 tokens/step is worth +7.9 %.
      7–12 days plus training GPU time; high risk.
   4. **Adaptive K per session from history** (3c alone): 0 to +1 %; 1–1.5 days.
   5. **Tree speculation** (3a): **−3 % C1, −6 % C6** at depth 1. Do not build.
-- **Recommended first step: one "wide trace" GPU boot** (production image, `DS4_CONFIDENCE_THRESHOLD=0`,
-  `DS4_CONFIDENCE_TRACE=1`, timing ignored). It records each round's full confidence curve and its true accepted length.
+- **Recommended first step: one "wide trace" GPU boot** (production image, `WW_CONFIDENCE_THRESHOLD=0`,
+  `WW_CONFIDENCE_TRACE=1`, timing ignored). It records each round's full confidence curve and its true accepted length.
   Every gate, threshold and truncation policy at the same K can then be replayed exactly on the CPU, and the cost model in
   §1.4 predicts its tok/s before any A/B. This one boot is the go/no-go for levers 1, 3 and 4.
 
@@ -65,7 +65,7 @@ Notes:
 - **C1 is purely learned.** The 404k coding prompt is ~400k tokens of random register words plus a fresh "write Tetris"
   ask (`tools/long_decode.py:208-224`, `tools/code_speed.py:12-16`). The reply shares nothing with the prompt, so lookup
   never fires (`R3-1:72`).
-- **The C6 width is the multi-session width (7) at threshold 0.5** (`DS4_CONFIDENCE_BATCH_DELTA`, `src/confidence.rs:34-99`),
+- **The C6 width is the multi-session width (7) at threshold 0.5** (`WW_CONFIDENCE_BATCH_DELTA`, `src/confidence.rs:34-99`),
   so C6 proposes 5.12 against 7.35 at C1. In the coding phase 16 % of steps are solo (95 of 593) and draft at 9.
 - **vLLM at k=5 lands ~4.0 accepted per draft on coding** (5.0 tokens per step) against our 5.39 learned accepted at C1. On
   coding the native engine already leads on acceptance (`vllm-gap-coding-20261205.md:86`).
@@ -88,10 +88,10 @@ optimum. More K does not add tokens.**
 ### 1.3 Accepted-length distribution
 
 The repo has no per-round record. The per-request `speculative source=… rounds proposed accepted` lines
-(`src/model.rs` `DraftStats::line`) aggregate whole requests, and no `DS4_CONFIDENCE_TRACE` log was kept. What can be
+(`src/model.rs` `DraftStats::line`) aggregate whole requests, and no `WW_CONFIDENCE_TRACE` log was kept. What can be
 pinned down:
 
-- **P(accepted = 0) ≈ 18 %.** The `DS4_TREE_PROBE=1` run (ledger row 858, 2026-11-30, K=7) rejected the first draft in
+- **P(accepted = 0) ≈ 18 %.** The `WW_TREE_PROBE=1` run (ledger row 858, 2026-11-30, K=7) rejected the first draft in
   17.9 % of 3,500 code-edit rounds and 18.8 % of 1,000 essay rounds.
 - **E[accepted | accepted ≥ 1] ≈ 5.39 / 0.82 ≈ 6.6** of 7.35 proposed at C1. Rounds whose first token lands mostly run
   close to the end of the gated proposal.
@@ -136,7 +136,7 @@ Calibrations, all measured:
 The break-even rose when r69–r71 cut ~3.6 ms of fixed step time: a row used to cost 3.8 % of a 26.6 ms step and now costs
 4.3 % of 23.0. **Every fixed-cost win raises the acceptance bar for extra rows.**
 
-**The C6 drafter window now.** `draft_ms` (untraced `DS4_STEP_TIMING`, one 256-step coding window per boot) is
+**The C6 drafter window now.** `draft_ms` (untraced `WW_STEP_TIMING`, one 256-step coding window per boot) is
 6.79–7.32 ms in r71 (C 6.82, X1 7.32, X4 6.79, D 7.31) and 7.18 / 7.21 in r72's controls. It was 8.1–8.4 ms in R3-1 (r68c)
 and 7.65 ms traced after arena v2 (`e0-r68c-c1-20261205.md:116`). At 25k it is 5.5–5.7 ms. At C1 the drafter is ~1.9 ms of
 kernels plus ~0.63 ms of host tail per 23 ms step (`r71-collect-rows-20261206.md:147-149`), about 11 % of the step at both
@@ -156,7 +156,7 @@ C1 and C6.
 - **By text type** (only fixture-level data exists; no per-region counters):
   - **Code, fresh:** 0.73–0.81 acceptance at 5–7 proposals per round. This is the head's strength, since it was
     fine-tuned on code and agentic tool use (`drafter-code-k7/README.md`).
-  - **Structured repetition** (receipts in the prime): 0.96 acceptance. The output lookup (`DS4_OUTPUT_LOOKUP=repeated`,
+  - **Structured repetition** (receipts in the prime): 0.96 acceptance. The output lookup (`WW_OUTPUT_LOOKUP=repeated`,
     numeric extrapolation) also lands 25 per round there.
   - **Code edits against a source in the prompt (25k):** lookup carries them, at 48 proposed / 39 accepted per round
     (`src/prompt_lookup.rs:107-176`, adaptive length `:143-148`). The learned rounds in between are short (3.39 / 2.39):
@@ -187,7 +187,7 @@ is exact: greedy verification commits the target's argmax whatever was proposed 
   - A decode sparse-attention kernel with node-indexed tentative rows and ancestor bitmasks
     (`ds4_attn_sparse_fast_tree`, tested against the host oracle).
   - A two-chain Markov kernel (`ds4_markov_tree`: chain A plus chain B from the runner-up).
-  - The `DS4_TREE_PROBE` counter (`src/model.rs:247-271, 1723-1727`; `Runtime::markov_probe` `src/runtime.rs:2399`).
+  - The `WW_TREE_PROBE` counter (`src/model.rs:247-271, 1723-1727`; `Runtime::markov_probe` `src/runtime.rs:2399`).
 - **What remains** (design §"Found while reading the rest of the path"):
   - CSA2 pair compression must become per path: tentative rows are paired by position, so tree nodes at the same depth
     break the pairing.
@@ -252,7 +252,7 @@ is exact: greedy verification commits the target's argmax whatever was proposed 
 - **The downward direction** (shorter drafts after misses) competes with the confidence head, which already sees the
   hidden state. It pays only if history predicts misses better than the head does, for example if P(a = 0 | previous
   a = 0) ≫ 18 %. Only the trace can answer that.
-- **Estimate.** C1 0 to +1 %, C6 −1 to +1 %. The cost-aware `DS4_ADAPTIVE_DRAFT_BUDGET` was −3.2 % at C6, a warning
+- **Estimate.** C1 0 to +1 %, C6 −1 to +1 %. The cost-aware `WW_ADAPTIVE_DRAFT_BUDGET` was −3.2 % at C6, a warning
   against complex batch allocators. 1–1.5 days. Low risk.
 
 ### 3d. Drafter quality: lookup and n-gram
@@ -303,7 +303,7 @@ So lower thresholds were tested at C1 and lose. What remains untested:
 `src/confidence.rs:111-139`). So at a fixed K, any threshold policy's proposals are prefixes of the trace's full-width
 proposal. With threshold 0 the trace sees the true accepted length `a`, and the policy accepts `min(a, keep(policy))`.
 
-Effort: 0.5 day of code (`DS4_CONFIDENCE_THRESHOLD_SOLO`, or a cumulative-survival rule beside the existing threshold),
+Effort: 0.5 day of code (`WW_CONFIDENCE_THRESHOLD_SOLO`, or a cumulative-survival rule beside the existing threshold),
 1 day of replay, then the A/B. Low risk.
 
 ## 4. Recommendation and stage plan
@@ -322,9 +322,9 @@ around 50 %, the head is leaving that much on the table.
 ### Stage 0: CPU and trace (one GPU boot, scheduled by whoever owns the GPUs)
 
 1. **Trace boot** (not a timing run; ledger 1201 warns that trace logging distorts throughput):
-   - production image and `production.env`, plus `DS4_CONFIDENCE_THRESHOLD=0 DS4_CONFIDENCE_TRACE=1`;
+   - production image and `production.env`, plus `WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1`;
    - prime, C6 404k, C1 404k, 25k: the R3-1 harness phases;
-   - optionally a second boot with `DS4_SPEC_K_SOLO=11` for the width question.
+   - optionally a second boot with `WW_SPEC_K_SOLO=11` for the width question.
 
    Each learned round prints `draft-confidence kept=… accepted=… scores=[…]`. The line used to have no session id; since
    `experiment/confidence-trace-replay` it carries session, step, round, source, width, sessions and the committed ids
@@ -349,15 +349,15 @@ around 50 %, the head is leaving that much on the table.
 
 ### Stage 1: code (default-off flags)
 
-- **Lever 1:** `DS4_CONFIDENCE_THRESHOLD_SOLO=<τ>` and/or `DS4_CONFIDENCE_SURVIVAL=<c>`, read in `Gate::configured`.
+- **Lever 1:** `WW_CONFIDENCE_THRESHOLD_SOLO=<τ>` and/or `WW_CONFIDENCE_SURVIVAL=<c>`, read in `Gate::configured`.
   When unset, behaviour is byte-for-byte the same. Add CPU unit tests against the `legacy` reference in
   `src/draft.rs:452-485`.
 - **Lever 2:** a hybrid branch in `PromptLookup::propose`, or in `step_batch` after the learned proposal, behind
-  `DS4_LOOKUP_HYBRID=1`. Unit tests cover the proposal content and cases that must produce no proposal.
+  `WW_LOOKUP_HYBRID=1`. Unit tests cover the proposal content and cases that must produce no proposal.
 
 ### Stage 2: A/B (2-sample cap, `abx` R3-4a kind)
 
-- C / X / C on one image with the flag. The production env plus `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, a fresh prefix tier,
+- C / X / C on one image with the flag. The production env plus `WW_STEP_TIMING=1 WW_MOE_STATS=0`, a fresh prefix tier,
   core dumps on, the watchdog, and an env check.
 - Phases: prime, C6 404k (2 rounds), C1 404k (2 rounds), 25k C6 (2 waves). For lever 1, add essays, because the gate
   touches prose.
@@ -394,7 +394,7 @@ Stage-0 tooling for §4, default-off. Code: `src/round_trace.rs`, emission in `M
 
 ### A.1 Line format
 
-With `DS4_CONFIDENCE_TRACE=1`, every verified decode round (learned, lookup or target-only) prints one line:
+With `WW_CONFIDENCE_TRACE=1`, every verified decode round (learned, lookup or target-only) prints one line:
 
 ```
 draft-confidence kept=<K> accepted=<A> scores=[s1, ..., sW] session=<S> step=<N> round=<R> source=learned|lookup|target width=<W> sessions=<V> solo=<0|1> pos=<P> prompt=<L> committed=[t0, ..., tA]
@@ -409,8 +409,8 @@ draft-confidence kept=<K> accepted=<A> scores=[s1, ..., sW] session=<S> step=<N>
 | `step` | decode-step index, shared by every round verified in that step: rows per step = sum of `kept + 1` |
 | `round` | the session's round index (0, 1, ...) |
 | `width` | learned width in force for the session in that step, `min(K, remaining)`: the drafted width of learned rounds |
-| `sessions` | sessions verifying in the step (1 = solo width `DS4_SPEC_K_SOLO` and solo threshold) |
-| `solo` | 1 when the step drafted at `DS4_SPEC_K_SOLO` |
+| `sessions` | sessions verifying in the step (1 = solo width `WW_SPEC_K_SOLO` and solo threshold) |
+| `solo` | 1 when the step drafted at `WW_SPEC_K_SOLO` |
 | `pos`, `prompt` | committed position before the round; prompt length (tells 404k from 25k sessions) |
 | `committed` | the accepted proposals plus the target's own token (A + 1 ids): the session's output stream, for the lookup replay of §3d |
 
@@ -495,11 +495,11 @@ Other modes:
 # image from this branch (the production image prints the legacy line: C1 usable, C6 per phase only)
 cd /tmp/ds4-conf-trace && cargo build --release --locked --features recipe-prefill,flashinfer-prefill \
   && docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t ds4-flash-rs:tp2-r71-conftrace-$(git rev-parse --short HEAD) .
-env -u SHELLOPTS bash benchmarks/harness/confidence_trace_boot.sh DS4_IMAGE=ds4-flash-rs:tp2-r71-conftrace-<sha> [ESSAY=1]
+env -u SHELLOPTS bash benchmarks/harness/confidence_trace_boot.sh WW_IMAGE=ds4-flash-rs:tp2-r71-conftrace-<sha> [ESSAY=1]
 ```
 
 The script:
-- uses `production.env` with `DS4_CONFIDENCE_THRESHOLD=0 DS4_CONFIDENCE_TRACE=1 DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, a
+- uses `production.env` with `WW_CONFIDENCE_THRESHOLD=0 WW_CONFIDENCE_TRACE=1 WW_STEP_TIMING=1 WW_MOE_STATS=0`, a
   fresh prefix tier, core dumps and the hang watchdog;
 - runs the prime, C6 404k (`long_decode.py --clients 6 --output 768 --rounds 2`), C1 (`--clients 1 --rounds 2`) and
   25k (`edit_scaling.py --clients 6 --waves 2 --vary 7`) phases, plus the 6 × 400k essays with `ESSAY=1`;
@@ -518,7 +518,7 @@ The script:
 - `docs/r4-10-stage0-2026-12-06.md` (distinct-expert curve, owner per-row fit),
   `benchmarks/reports/r71-collect-rows-20261206.md` (C1 / C6 critical-path profile),
   `docs/drafter-host-time-2026-12-05.md`, `benchmarks/reports/e0-r68c-c1-20261205.md:116`.
-- `benchmarks/experiment-ledger.md` rows 118–120 (`DS4_DRAFT_BATCH_SELECT` flat; `DS4_PIN_DRAFTS=owner` −3.6 %),
+- `benchmarks/experiment-ledger.md` rows 118–120 (`WW_DRAFT_BATCH_SELECT` flat; `WW_PIN_DRAFTS=owner` −3.6 %),
   854–858 (essay gate sweep, tree probe), 1289 / 1409–1441 (lookup history); `TODO.md:87-98`.
 - `docs/tree-speculation-design.md`; `/mnt/models/dsv41-flash-exl3/{config.json, docs/DRAFTER.md,
   drafter-code-k7/README.md, drafter-code-fp8/README.md}`.

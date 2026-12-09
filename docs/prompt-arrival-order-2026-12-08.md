@@ -1,4 +1,4 @@
-# Prompt arrival order (`DS4_PROMPT_ORDER`) and head-parallel attention in mixed steps (2026-12-08)
+# Prompt arrival order (`WW_PROMPT_ORDER`) and head-parallel attention in mixed steps (2026-12-08)
 
 > **v2 (CPU only):** `arrival:short=T[:burst=K]` and pending prefix pins address both r80 findings: [prompt-order-v2-2026-12-08.md](prompt-order-v2-2026-12-08.md).
 >
@@ -10,18 +10,18 @@ on a GPU.** Prompt-path copies and stream placement (`experiment/prefill-copy-hi
 
 ## Summary
 
-- New boot flag `DS4_PROMPT_ORDER=rr|arrival|arrival:N` (default `rr` = today's behaviour; with `rr` none of the
+- New boot flag `WW_PROMPT_ORDER=rr|arrival|arrival:N` (default `rr` = today's behaviour; with `rr` none of the
   new code makes a scheduling decision). `arrival` runs, in each scheduler step, one prompt chunk of the
   earliest-admitted session that still has prompt tokens. Sessions whose prompt is done decode in every step, as
   before, so they decode while later arrivals prefill. `arrival:N` adds a fairness guard.
-- New boot flag `DS4_HEAD_PARALLEL_MIXED=0|1`. When unset it is on with `arrival` and off with `rr`. It keeps
+- New boot flag `WW_HEAD_PARALLEL_MIXED=0|1`. When unset it is on with `arrival` and off with `rr`. It keeps
   head-parallel prompt attention on for a prompt chunk whose step also decodes. Round 7 turned it off in such steps
   for performance, on one mixed-traffic run. It was never turned off for correctness, and the split is bit-exact
   with the gathered path.
 - Outputs per session do not depend on the order (section 4). Expected effect on the six-client 404k prime
   (simulator, lever 6 with head-parallel kept on): wall 203 → 206–208 s, **mean first token 201.8 → 120–121 s**,
   first stream at ~34 s. Not measured yet; section 6 has the A/B.
-- `/metrics` `prompt_order` block (present whenever `DS4_PROMPT_ORDER` is set, `rr` included). `six_streams.py`
+- `/metrics` `prompt_order` block (present whenever `WW_PROMPT_ORDER` is set, `rr` included). `six_streams.py`
   no longer fails an `arrival` prime for not decoding all six together, and it prints `ttft_mean/min/max_s`. The
   essays prime (`long_ctx_decode.py`) now prints per-client `ttft_s` and `end_s`.
 
@@ -30,7 +30,7 @@ on a GPU.** Prompt-path copies and stream placement (`experiment/prefill-copy-hi
 `Model::step_batch` (`src/model.rs:1261` on `main`) is called once per API scheduler turn with every ready
 resident session (`src/api/scheduler.rs`, `engine.step(&mut states)`). For each session in slot order it either:
 
-- calls `prefill_step` (`main` `src/model.rs:1353`): **one chunk** (`DS4_PREFILL_CHUNK`, 12,288 rows in production),
+- calls `prefill_step` (`main` `src/model.rs:1353`): **one chunk** (`WW_PREFILL_CHUNK`, 12,288 rows in production),
   for **every** prefilling session, one after another on the engine thread; or
 - queues the session for decoding. All decoders then run together in `decode_group` after the prompt chunks of the
   step (groups of ≤ 512 rows).
@@ -57,8 +57,8 @@ gathered path. Under arrival order almost every chunk after the first prompt is 
 | `src/api.rs` | `/metrics` `prompt_order` |
 | `tools/six_streams.py` | reads `prompt_order.mode` from `/metrics` before the round. With `arrival*` it waives only the joint-decode requirement (`concurrent`; residency is still polled); prints `prompt_order`, `ttft_mean_s`, `ttft_min_s`, `ttft_max_s` |
 | `tools/long_ctx_decode.py` | prime record: per-client `ttft_s`, `end_s` |
-| `benchmarks/harness/gen_override.py` / `override.yml` | `DS4_PROMPT_ORDER`, `DS4_HEAD_PARALLEL_MIXED` in `EXTRA` (bare keys), regenerated |
-| `docs/engine.md` | rows for both flags; the `DS4_HEAD_PARALLEL_PREFILL` row mentions the mixed gate |
+| `benchmarks/harness/gen_override.py` / `override.yml` | `WW_PROMPT_ORDER`, `WW_HEAD_PARALLEL_MIXED` in `EXTRA` (bare keys), regenerated |
+| `docs/engine.md` | rows for both flags; the `WW_HEAD_PARALLEL_PREFILL` row mentions the mixed gate |
 
 Semantics of `arrival`:
 
@@ -69,7 +69,7 @@ Semantics of `arrival`:
   mid-prompt. A session whose stream reader is backed up (`a.ready == false`) is not in the step at all, so the
   next arrival runs. That is the same eligibility as round robin.
 - **One chunk per step**, the chunk round robin would have run for that session: the same `prefill_rows`, prefix
-  stores at the same checkpoints, the same bounded replay and decoder pruning, the same `DS4_PIPELINE_PREFILL`
+  stores at the same checkpoints, the same bounded replay and decoder pruning, the same `WW_PIPELINE_PREFILL`
   pairing. Only the step it runs in changes.
 - **Decode** is untouched. Every decoding session decodes in every step, after the step's one prompt chunk.
 - **`arrival:N`**: if the session picked now has already run `N` consecutive chunks and another session is
@@ -96,7 +96,7 @@ interleave with the chunk's head-parallel work. Whatever round 7 saw (other timi
 the same entry also reports) does not make the gate necessary.
 
 **Why it matters for arrival order.** Disabling the split costs 17–23 % per chunk (ledger round 21:
-`DS4_HEAD_PARALLEL_PREFILL=0` → 60k / 196k 7.49 / 20.95 → 8.73 / 25.85 s). Under arrival order every chunk after
+`WW_HEAD_PARALLEL_PREFILL=0` → 60k / 196k 7.49 / 20.95 → 8.73 / 25.85 s). Under arrival order every chunk after
 the first prompt's last chunk is mixed as long as any earlier session is still decoding. The simulator puts the
 prime at **220–223 s** with 128-token outputs or **242 s** with long outputs if the gate stays, against
 **206–208 s** with the split kept on (+2.7 to +5.1 s over round robin's 203 s, for the ~30 ms of decode per step).
@@ -112,12 +112,12 @@ instead of 1.54 GiB ([prompt-buffer-release](prompt-buffer-release-2026-12-06.md
 - The peer workspace is the peer device's ordinary attention scratch (`attention_scratch`, `scratch()` in
   `src/attention.rs`), shared with any attention that runs on that device; the persistent per-session peer pages
   (`AttentionState::peer_pages`) and the `flash_dst_ready` / `flash_copied` events are head-parallel only. In
-  production no decode attention runs on the peer (one home, `DS4_DECODE_TP` off, which arena v2's allow-list
+  production no decode attention runs on the peer (one home, `WW_DECODE_TP` off, which arena v2's allow-list
   requires). Every access is ordered anyway: the owner-stream page/index copies wait on `flash_dst_ready` (recorded
   on the peer's stream), the peer heads wait on `flash_copied`, and later peer work follows on the peer's stream.
 - **Drained before decode is issued (review 2026-12-08).** Each head-parallel layer ends in `wo_b`
   (`ds_tp_project_halves`), whose owner stream waits for the peer's last attention work of the layer (`peer.done` →
-  `output_ready`, or `pd`/`ps`/`od` with `DS4_HALVES_CONCURRENT=1`). The MoE of the same layer then reads the
+  `output_ready`, or `pd`/`ps`/`od` with `WW_HALVES_CONCURRENT=1`). The MoE of the same layer then reads the
   routes back on the host (`router.scores`, `ROUTER_WAIT`), which waits on the owner stream. So by the time the
   host issues the step's decode, all head-parallel attention work of the chunk, on both GPUs, has completed; what
   is still in flight is the last layer's MoE tail and the final norm, the same tail a gathered chunk leaves in
@@ -134,12 +134,12 @@ instead of 1.54 GiB ([prompt-buffer-release](prompt-buffer-release-2026-12-06.md
   Today a decode group only follows a head-parallel chunk when that chunk was a prompt's last. Its sampled first
   token makes the host wait on the owner first, and with two or more prefilling sessions round robin never mixes.
   Stream order covers this, but it has not run on a GPU. The GPU gate (section 6) checks hashes and Xid. An extra
-  `DS4_DECODE_ARENA_POISON=1` arm is cheap insurance.
+  `WW_DECODE_ARENA_POISON=1` arm is cheap insurance.
 
-**Decision:** enabled (`DS4_HEAD_PARALLEL_MIXED` defaults to on with `arrival`), behind its own flag so that the A/B
+**Decision:** enabled (`WW_HEAD_PARALLEL_MIXED` defaults to on with `arrival`), behind its own flag so that the A/B
 can isolate it (arm XM below). The cache displacement policy keeps reading the real `decoders_active`. It is
 unchanged: with decoders active a prompt may not evict decode-hot full slots for rank shards, so prompt chunks in
-mixed steps may upload more (watch `uploads_x1000` in `DS4_PREFILL_TIMING`).
+mixed steps may upload more (watch `uploads_x1000` in `WW_PREFILL_TIMING`).
 
 ## 4. Exactness: outputs do not depend on the order
 
@@ -199,26 +199,26 @@ band):
 
 ```sh
 R=benchmarks/results/agents/r78-20261208
-W="WT=/tmp/ds4-arrival-order DS4_IMAGE=ds4-flash-rs:prompt-order-<sha>"
-env -u SHELLOPTS bash $R/arm.sh C1 abx  $W DS4_PROMPT_ORDER=rr DS4_PREFILL_TIMING=1
-env -u SHELLOPTS bash $R/arm.sh X1 abx  $W DS4_PROMPT_ORDER=arrival DS4_PREFILL_TIMING=1
-env -u SHELLOPTS bash $R/arm.sh C2 abx  $W DS4_PROMPT_ORDER=rr DS4_PREFILL_TIMING=1
+W="WT=/tmp/ds4-arrival-order WW_IMAGE=ds4-flash-rs:prompt-order-<sha>"
+env -u SHELLOPTS bash $R/arm.sh C1 abx  $W WW_PROMPT_ORDER=rr WW_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm.sh X1 abx  $W WW_PROMPT_ORDER=arrival WW_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm.sh C2 abx  $W WW_PROMPT_ORDER=rr WW_PREFILL_TIMING=1
 # essays fixture (6 x ~400k, per-client prime TTFT now in the prime record)
-env -u SHELLOPTS bash $R/arm.sh CE essay $W DS4_PROMPT_ORDER=rr
-env -u SHELLOPTS bash $R/arm.sh XE essay $W DS4_PROMPT_ORDER=arrival
+env -u SHELLOPTS bash $R/arm.sh CE essay $W WW_PROMPT_ORDER=rr
+env -u SHELLOPTS bash $R/arm.sh XE essay $W WW_PROMPT_ORDER=arrival
 # optional diagnostics
-env -u SHELLOPTS bash $R/arm.sh XM primet $W DS4_PROMPT_ORDER=arrival DS4_HEAD_PARALLEL_MIXED=0 DS4_PREFILL_TIMING=1
+env -u SHELLOPTS bash $R/arm.sh XM primet $W WW_PROMPT_ORDER=arrival WW_HEAD_PARALLEL_MIXED=0 WW_PREFILL_TIMING=1
 env -u SHELLOPTS bash $R/arm.sh C0 primet $W          # flags unset: must equal C (off path untouched)
 ```
 
 Coverage of the new interleaving: the essays prime (`long_ctx_decode.py`) asks for one token, so its sessions finish
 at their last chunk and never decode: it has **no** mixed steps. The non-last head-parallel chunk → decode case is
 exercised by the six-stream prime (prompts 2–6 while earlier sessions decode their outputs) and by the staggered
-starts of the C6 / 25k waves. The poison boot (`DS4_DECODE_ARENA_POISON=1`, `--arena2` in `check.py`) must
+starts of the C6 / 25k waves. The poison boot (`WW_DECODE_ARENA_POISON=1`, `--arena2` in `check.py`) must
 therefore run the six-stream prime, and `prompt_order.mixed_chunks` must be > 0 in it.
 
-`DS4_PROMPT_ORDER=rr` in C turns on the `/metrics` block (server-side first-token sums) and schedules exactly like
-unset. `C0` without the variable proves the unset path. `DS4_PREFILL_TIMING=1` logs each chunk's head-parallel layer
+`WW_PROMPT_ORDER=rr` in C turns on the `/metrics` block (server-side first-token sums) and schedules exactly like
+unset. `C0` without the variable proves the unset path. `WW_PREFILL_TIMING=1` logs each chunk's head-parallel layer
 count (`HEAD_PARALLEL_LAYERS`) and uploads, which show directly that mixed chunks stay head-parallel in X.
 
 Gates:
@@ -242,7 +242,7 @@ Gates:
 - [ ] With the variable unset, `step_batch` makes the same calls in the same order as `main`. `prompt_mask` is
       `None`; `stats::chunk` / `first_token_watch` do nothing when disabled; the attention gate's extra term is
       `false` (`head_parallel_mixed()` = `parse_mixed(None, RoundRobin)` = false).
-- [ ] An invalid `DS4_PROMPT_ORDER` / `DS4_HEAD_PARALLEL_MIXED` fails the boot (`Model::open` → `configured()?`).
+- [ ] An invalid `WW_PROMPT_ORDER` / `WW_HEAD_PARALLEL_MIXED` fails the boot (`Model::open` → `configured()?`).
       `head_parallel_mixed()` treats an invalid configuration as off; it never serves.
 - [ ] A deferred session returns `Ok(Step::default())`: `Active::consume` returns `Ok(None)`, and the API counts
       a slice step (see doubts).
@@ -258,10 +258,10 @@ Gates:
 ## 8. Doubts and open points
 
 - **Slice quantum / rotation.** `src/api/scheduler.rs` charges `slice_steps` to every ready session per step,
-  deferred ones included. With more live requests than `DS4_MAX_SEQS`, `Rotation` may suspend a waiting prompt (cheap)
+  deferred ones included. With more live requests than `WW_MAX_SEQS`, `Rotation` may suspend a waiting prompt (cheap)
   or the one being prefilled (it keeps its arrival key and resumes in place). Under round robin every prompt was
   charged per chunk too. Not changed. An "idle" flag on `Step` could exempt deferred sessions if this shows up.
-- **Prefix wait (`DS4_PREFIX_WAIT_MS`)** releases holds once a non-donor slot decodes. Under arrival, sessions
+- **Prefix wait (`WW_PREFIX_WAIT_MS`)** releases holds once a non-donor slot decodes. Under arrival, sessions
   start decoding earlier, so holds end earlier. Off in production.
 - **Starvation.** A short request arriving behind six 400k prompts waits for all of them (up to ~200 s); round robin
   served it in a few steps. That is the reason for `arrival:N`. A prompt-length-aware rule (shortest remaining

@@ -1,4 +1,4 @@
-//! `DS4_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md; levers L1 and L1b of
+//! `WW_UPLOAD_STREAM` (docs/upload-stream-2026-12-07.md; levers L1 and L1b of
 //! docs/c1-next-levers-2026-12-06.md): the grouped decode attention's three
 //! small per-layer H2D uploads (rotary angles, `FastTok` descriptors, window
 //! pairs) go through a per-device ring of pinned host + persistent device
@@ -54,7 +54,7 @@ impl Mode {
     }
 }
 
-/// `DS4_UPLOAD_STREAM`: unset, empty or `0` is off; `attn`; `attn,route`
+/// `WW_UPLOAD_STREAM`: unset, empty or `0` is off; `attn`; `attn,route`
 /// (items trimmed, any order, no repeats). `route` needs `attn` (it shares
 /// the copy stream, and the A/B arms are `attn` and `attn,route`).
 pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
@@ -66,11 +66,11 @@ pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
         match item {
             "attn" if !m.attn => m.attn = true,
             "route" if !m.route => m.route = true,
-            _ => bail!("DS4_UPLOAD_STREAM must be attn or attn,route (got {text:?})"),
+            _ => bail!("WW_UPLOAD_STREAM must be attn or attn,route (got {text:?})"),
         }
     }
     if !m.attn {
-        bail!("DS4_UPLOAD_STREAM must be attn or attn,route (got {text:?})");
+        bail!("WW_UPLOAD_STREAM must be attn or attn,route (got {text:?})");
     }
     Ok(m)
 }
@@ -78,12 +78,12 @@ pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
 /// Flags whose paths are not audited with the copy stream, and the values
 /// that keep them off. The first violation leaves the flag off (boot line).
 const REFUSED: &[(&str, &[&str], &str)] = &[
-    ("DS4_DECODE_GRAPH", &["", "0"], "decode graphs keep their own fixed descriptor tables"),
-    ("DS4_HOMES", &["", "1"], "two-home steps are not audited"),
-    ("DS4_HOMES_THREADS", &["", "0"], "two issuing threads would share the ring"),
-    ("DS4_CPU_EXPERTS", &["", "0"], "host threads publish into GPU work"),
-    ("DS4_SYNC_FREE", &["", "0"], "host threads publish into GPU work"),
-    ("DS4_ASYNC_TRANSIENTS", &["", "0"], "unaudited pool retirement of the copy-stream reader"),
+    ("WW_DECODE_GRAPH", &["", "0"], "decode graphs keep their own fixed descriptor tables"),
+    ("WW_HOMES", &["", "1"], "two-home steps are not audited"),
+    ("WW_HOMES_THREADS", &["", "0"], "two issuing threads would share the ring"),
+    ("WW_CPU_EXPERTS", &["", "0"], "host threads publish into GPU work"),
+    ("WW_SYNC_FREE", &["", "0"], "host threads publish into GPU work"),
+    ("WW_ASYNC_TRANSIENTS", &["", "0"], "unaudited pool retirement of the copy-stream reader"),
 ];
 
 pub(crate) fn refusal(get: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -113,7 +113,7 @@ pub(crate) fn route() -> bool {
 
 /// Boot: parse, refuse, allocate both devices' rings (once per process).
 pub(crate) fn init(devices: [i32; 2]) -> Result<()> {
-    let requested = parse(std::env::var("DS4_UPLOAD_STREAM").ok().as_deref())?;
+    let requested = parse(crate::env::var("WW_UPLOAD_STREAM").ok().as_deref())?;
     let mut result = Ok(());
     BOOTED.call_once(|| result = boot(devices, requested));
     result
@@ -123,7 +123,7 @@ fn boot(devices: [i32; 2], requested: Mode) -> Result<()> {
     if requested == Mode::default() {
         return Ok(());
     }
-    if let Some(why) = refusal(|k| std::env::var(k).ok()) {
+    if let Some(why) = refusal(|k| crate::env::var(k).ok()) {
         eprintln!("upload stream: off ({why})");
         return Ok(());
     }
@@ -293,15 +293,15 @@ mod tests {
         };
         assert_eq!(refusal(env(&[])), None);
         let production: &[(&str, &str)] =
-            &[("DS4_DECODE_GRAPH", "0"), ("DS4_CPU_EXPERTS", "0"), ("DS4_HOMES", "1"), ("DS4_ASYNC_TRANSIENTS", "0")];
+            &[("WW_DECODE_GRAPH", "0"), ("WW_CPU_EXPERTS", "0"), ("WW_HOMES", "1"), ("WW_ASYNC_TRANSIENTS", "0")];
         assert_eq!(refusal(env(production)), None);
         for (flag, value) in [
-            ("DS4_DECODE_GRAPH", "2"),
-            ("DS4_HOMES", "2"),
-            ("DS4_HOMES_THREADS", "1"),
-            ("DS4_CPU_EXPERTS", "1"),
-            ("DS4_SYNC_FREE", "1"),
-            ("DS4_ASYNC_TRANSIENTS", "1"),
+            ("WW_DECODE_GRAPH", "2"),
+            ("WW_HOMES", "2"),
+            ("WW_HOMES_THREADS", "1"),
+            ("WW_CPU_EXPERTS", "1"),
+            ("WW_SYNC_FREE", "1"),
+            ("WW_ASYNC_TRANSIENTS", "1"),
         ] {
             let pairs: &'static [(&'static str, &'static str)] = Box::leak(Box::new([(flag, value)]));
             assert!(refusal(env(pairs)).is_some_and(|r| r.starts_with(flag)), "{flag}={value}");

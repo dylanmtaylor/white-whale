@@ -18,7 +18,7 @@ def cohort(setup, label, attached):
     base = "http://127.0.0.1:8001"
     before = counters(base, key)
     if "target_rows" not in before:
-        raise ValueError("the live cohort requires DS4_PREFIX_OVERLAP=1")
+        raise ValueError("the live cohort requires WW_PREFIX_OVERLAP=1")
     names = ("flags", "selfupdate", "variant")
     barrier = Barrier(len(names))
     context = reference(setup) if attached else ""

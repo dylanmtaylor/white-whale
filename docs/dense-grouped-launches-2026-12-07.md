@@ -6,15 +6,15 @@ Three default-off flags, each bit-exact by construction:
 
 | Flag | What | Default path |
 |---|---|---|
-| `DS4_DENSE_GROUPED=1` | Independent decode projections that read one input run as one grouped launch sequence (`ds_project_grouped`): `wq_a` + `wkv`, every span's `indexer.wq_b`, every span's `indexer.weights_proj`, each span's compressor `wkv` + `wgate` | per-projection `ds_project`; dense.cu SASS byte-identical |
-| `DS4_HEAD_TOKEN_TILES=<1\|2\|4\|8>` | Vocabulary head (`mode` 7): up to that many 8-row token tiles per CTA, so a ≤ 64-row C6 head reads its weight half once per CTA wave | `DS4_HEAD_ROW_TILES` rule (1/2/4 for verification, 1 for the drafter) |
-| `DS4_STABLE_DOT_WS_R=<4\|8\|16>`, `DS4_STABLE_DOT_WS_TB=<4\|8\|16>` | Rows and tokens per CTA of the weight-stationary `stable_dot` (`DS4_STABLE_DOT_WS=1`) | R automatic (8 / 16), TB 8 |
+| `WW_DENSE_GROUPED=1` | Independent decode projections that read one input run as one grouped launch sequence (`ds_project_grouped`): `wq_a` + `wkv`, every span's `indexer.wq_b`, every span's `indexer.weights_proj`, each span's compressor `wkv` + `wgate` | per-projection `ds_project`; dense.cu SASS byte-identical |
+| `WW_HEAD_TOKEN_TILES=<1\|2\|4\|8>` | Vocabulary head (`mode` 7): up to that many 8-row token tiles per CTA, so a ≤ 64-row C6 head reads its weight half once per CTA wave | `WW_HEAD_ROW_TILES` rule (1/2/4 for verification, 1 for the drafter) |
+| `WW_STABLE_DOT_WS_R=<4\|8\|16>`, `WW_STABLE_DOT_WS_TB=<4\|8\|16>` | Rows and tokens per CTA of the weight-stationary `stable_dot` (`WW_STABLE_DOT_WS=1`) | R automatic (8 / 16), TB 8 |
 
 Nothing was measured: identity tests, bracket and gates are for the GPU owner (§9).
 
 ## 1. Per-layer dense launch inventory (decode, production flags)
 
-Production decode takes `forward_group` → `forward_group_tp` (`DS4_TP_DENSE=1`, grouped attention, grouped rotations, `DS4_QKV_PREP_FUSE=1`). In issue order for one layer; a packed projection is 3 launches (`prepare`, `mx_project`, `mx_sum`), a dot is 2 (`stable_dot`, `mx_sum`). Line numbers are this branch's.
+Production decode takes `forward_group` → `forward_group_tp` (`WW_TP_DENSE=1`, grouped attention, grouped rotations, `WW_QKV_PREP_FUSE=1`). In issue order for one layer; a packed projection is 3 launches (`prepare`, `mx_project`, `mx_sum`), a dot is 2 (`stable_dot`, `mx_sum`). Line numbers are this branch's.
 
 | # | Projection | Input | Kind | Scope | Layers | Call site |
 |---|---|---|---|---|---|---|
@@ -57,7 +57,7 @@ Negative controls (`dense_groups_reject_dependent_projections`): a writer of `x`
 |---|---|---|---|---|
 | G1 `wq_a` + `wkv` | every layer, decode (`!target_prefill`) with window keys | 6 → 3 | −120 | −120 |
 | G2 `indexer.wq_b` × spans | 8 indexed layers, ≥ 2 spans that project | 3 × spans → 3, plus spans × `qr` row copies → 0 | −120 launches, −48 copies | — |
-| G3 `indexer.weights_proj` × spans | same, needs `DS4_STABLE_DOT_WS=1` | 2 × spans → 2, plus spans × `x` row copies → 0 on layers 24–36 | −80 launches, −24 copies | — |
+| G3 `indexer.weights_proj` × spans | same, needs `WW_STABLE_DOT_WS=1` | 2 × spans → 2, plus spans × `x` row copies → 0 on layers 24–36 | −80 launches, −24 copies | — |
 | G4 compressor `wkv` + `wgate` | layers 2, 8, 14 (ratio 2), per span, needs WS | 4 → 2 per span | −36 | −6 |
 | **Sum** | | | **−356 launches, −72 D2D copies** | **−126** |
 
@@ -82,7 +82,7 @@ C6 = 6 spans at 404k (all 8 indexed layers project).
   - A CTA finds its job (the last `first ≤ blockIdx.x`) and decomposes its local index into its job's (x, y, z), x fastest. It then runs the unchanged body.
   - These kernels are in their own translation unit. Adding them to `dense.cu` changed NVVM's code for 12 untouched kernels there: plain `stable_dot` (FMA-free index arithmetic scheduled differently) and the fused `mx_project` variants. The arithmetic was the same, but the default path's SASS was no longer identical, so they moved out.
 - `native/dense.cu` `ds_project_grouped(ctx, x, x_elems, jobs, n, mode, growth)` (`:1095`):
-  - `growth` non-null means plan only. It returns −2 (nothing launched) unless 1 ≤ n ≤ 16, `DS4_FUSED_GEMV` is off, all jobs have the same `cols`, every job has 1–128 rows inside `x`, and:
+  - `growth` non-null means plan only. It returns −2 (nothing launched) unless 1 ≤ n ≤ 16, `WW_FUSED_GEMV` is off, all jobs have the same `cols`, every job has 1–128 rows inside `x`, and:
     - mode 4: rows a multiple of 64, and the effective token tiles (`batch ≥ 32 ? mx_tiles : 1`, `ds_project`'s rule) are the same for all jobs;
     - modes 5/6: WS on, and the same WS row tile for all jobs.
   - Mode 4: one `prepare` over all of `x` (elementwise, so each job's rows get `ds_project`'s BF16 bytes), then the grouped `mx_project` and the grouped `mx_sum`.
@@ -117,7 +117,7 @@ Because each output's bits do not depend on the launch shape, mixing grouped and
 
 ## 5. Weight-stationary R and TB (item 3)
 
-`DS4_STABLE_DOT_WS_R` ∈ {4, 8, 16} (unset = today's automatic choice; a value that does not divide the rows falls back to it) and `DS4_STABLE_DOT_WS_TB` ∈ {4, 8, 16} (unset = 8). They are parsed in Rust (`stable_dot_ws_tiles`) and set once per process through `ds_stable_dot_ws_set_tiles`. All 9 pairs × 2 weight types are instantiated, plain and grouped. Per-pair launch counters: `ds_stable_dot_ws_tile_launches(R, TB)`.
+`WW_STABLE_DOT_WS_R` ∈ {4, 8, 16} (unset = today's automatic choice; a value that does not divide the rows falls back to it) and `WW_STABLE_DOT_WS_TB` ∈ {4, 8, 16} (unset = 8). They are parsed in Rust (`stable_dot_ws_tiles`) and set once per process through `ds_stable_dot_ws_set_tiles`. All 9 pairs × 2 weight types are instantiated, plain and grouped. Per-pair launch counters: `ds_stable_dot_ws_tile_launches(R, TB)`.
 
 **The WS proof** ([stable-dot-ws §4](stable-dot-ws-2026-12-07.md)), re-checked for TB ≠ 8 and R = 4:
 - **Per-thread columns** are `j_i = start + tid + 128 i`. They depend on the split and `tid` only (`blockDim = 128` for every pair). R selects which weight rows a CTA holds, `row0 = R · bx`. TB selects which tokens it loops over, `first = TB · bz`.
@@ -140,7 +140,7 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 **Today:**
 - The head (`head.weight` BF16 → `mode` 7, TP halves of 64,640 × 5,120) runs `mx_project<true, T>`. `mx_splits(64,640, 5,120) = 1`, so there is one split.
 - `T` = `dense_mx_tiles(mode 7)`:
-  - target verification with `DS4_HEAD_ROW_TILES=1` (production): 1 / 2 / 4 at ≤ 8 / ≤ 16 / > 16 rows;
+  - target verification with `WW_HEAD_ROW_TILES=1` (production): 1 / 2 / 4 at ≤ 8 / ≤ 16 / > 16 rows;
   - the drafter (not verification), and anything without the flag: 1.
 - The grid is `1,010 × ceil(rows / 8T) × 1`. CTAs launch x fastest, so every token-tile column of CTAs streams the 331 MB FP8 weight (plus 10 MB of scales) through L2 again. L2 is far smaller than the weight.
   - At C6 the drafter head (48 rows, 1 tile, `1010×6`) read 1.22 GB from DRAM in 860 µs. That is 3.6× its 341 MB (r75 ncu; some CTA waves overlap in L2).
@@ -148,9 +148,9 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 - `dense_mx_tiles` already returned 4 for every head batch above 16 rows. There was no 32-row threshold for the head (`tiles = (mode == 7 || batch >= 32) ? mx_tiles : 1`).
 
 **Change:**
-- `DS4_HEAD_TOKEN_TILES=n` makes every mode-7 projection use `head_tiles_for(n, rows)`: the fewest power-of-two tiles that cover the rows, capped at n. With 8, all heads up to 64 rows (C6: 36–48) run one CTA column, `1010 × 1`, and read the weight once.
-- Unset keeps today's rule. Set, it overrides `DS4_HEAD_ROW_TILES` and also covers the drafter head (verification flag off).
-- Native side: `mx_project<true, 8>` and `<true, 8, true>` (fused, `DS4_FUSED_GEMV`). `ds_project` now rejects any tile count other than 1, 2, 4, or 8 on mode 7. Before, an unsupported count silently launched a grid the kernel did not cover. Counter: `ds_head_tiles8_launches`.
+- `WW_HEAD_TOKEN_TILES=n` makes every mode-7 projection use `head_tiles_for(n, rows)`: the fewest power-of-two tiles that cover the rows, capped at n. With 8, all heads up to 64 rows (C6: 36–48) run one CTA column, `1010 × 1`, and read the weight once.
+- Unset keeps today's rule. Set, it overrides `WW_HEAD_ROW_TILES` and also covers the drafter head (verification flag off).
+- Native side: `mx_project<true, 8>` and `<true, 8, true>` (fused, `WW_FUSED_GEMV`). `ds_project` now rejects any tile count other than 1, 2, 4, or 8 on mode 7. Before, an unsupported count silently launched a grid the kernel did not cover. Counter: `ds_head_tiles8_launches`.
 
 **Exactness:** tiles partition tokens, not K.
 - For token τ the CTA is (x, ⌊τ / 8T⌋, z), the tile is t = (τ mod 8T) / 8, and the MMA column is τ mod 8. That is the same column position as with one tile.
@@ -161,7 +161,7 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 - No reduction order changes, so the setting is exact, as R3-2's 1/2/4-tile tests already showed (`cuda_verification_tiles_are_bit_identical_on_decode_shapes`).
 - Register cost: `mx_project<true, 8>` uses 78 registers (4 tiles: 56). 0 stack and 0 local memory.
 
-**Decode graphs:** the tile choice changes with rows but no output bit does, so `tile_switches` needs no new switch (as for `DS4_VERIFY_MX_TILES_UPTO`).
+**Decode graphs:** the tile choice changes with rows but no output bit does, so `tile_switches` needs no new switch (as for `WW_VERIFY_MX_TILES_UPTO`).
 
 **Expected:**
 - The C6 drafter head goes from 860 µs toward the ~240 µs DRAM floor (341 MB at 1.4 TB/s) and the target head from ~520 µs toward the same floor. That is ~0.75 ms per C6 step in the roofline estimate.
@@ -192,13 +192,13 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 - `attention::dense_group_tests::decode_dense_groups_follow_the_data_dependencies`: the dependency table → allowed groups; TP excluded; every implemented group is allowed.
 - `dense_groups_reject_dependent_projections`: the negative controls of §1.
 - `grouped_call_sites_match_the_analysis`: the grouped calls come after `q_norm` and the `wq_b` launch, and before the span loop.
-- `runtime::tests::dense_group_knobs_are_parsed_strictly`: `DS4_HEAD_TOKEN_TILES`, `DS4_DENSE_GROUPED`, `DS4_STABLE_DOT_WS_R` / `_TB`.
+- `runtime::tests::dense_group_knobs_are_parsed_strictly`: `WW_HEAD_TOKEN_TILES`, `WW_DENSE_GROUPED`, `WW_STABLE_DOT_WS_R` / `_TB`.
 - `head_token_tiles_cover_the_rows_up_to_the_limit`: `head_tiles_for` and the `dense_mx_tiles` wiring (unset = today's rule; other modes ignore the knob).
 - `dense_job_mirrors_the_native_layout_and_split_rules`: `DenseJob` ↔ `DsDenseJob` layout (48 bytes), and the native split and tile rules.
 
 **GPU (ignored; not run here).** Every check compares bits. Outputs start as NaN bytes. Launch counters prove that the new kernel ran.
 - `cuda_dense_grouped_matches`: groups G1–G4 on the model shapes at 1 / 6 / 36 / 48 / 128 rows. The per-span groups split into up to six spans (1×1 … 6×21–22). Checked with `round` 0/1, packed tiles 1, 2 and 4, and every WS (R, TB) plus automatic R, against one `ds_project` per job. For the dots the reference is the plain `stable_dot<W, false, 4>`. `ds_dense_grouped_launches` must advance by 1 per grouped call, and the (R, TB) counter by 1.
-- `cuda_head_token_tiles_matches`: the production head half (64,640 × 5,120, 1 split) and a 1,024-row slice (32 splits), rows 1..=128. Tile counts come from `dense_mx_tiles` for today's rule and for `DS4_HEAD_TOKEN_TILES` = 2 / 4 / 8, each compared with one tile. The eight-tile counter must advance exactly when 8 tiles were requested.
+- `cuda_head_token_tiles_matches`: the production head half (64,640 × 5,120, 1 split) and a 1,024-row slice (32 splits), rows 1..=128. Tile counts come from `dense_mx_tiles` for today's rule and for `WW_HEAD_TOKEN_TILES` = 2 / 4 / 8, each compared with one tile. The eight-tile counter must advance exactly when 8 tiles were requested.
 - `cuda_stable_dot_ws_tiles_match`: the seven mode-5/6 shapes of `cuda_stable_dot_ws_matches` × rows 1 / 6 / 36 / 48 / 128 × round 0/1 × all 10 (R, TB) settings, against the plain `stable_dot`, with the pair's counter asserted.
 
 ## 9. A/B plan (GPU owner; r75 protocol, two samples per measured phase)
@@ -207,12 +207,12 @@ Doubt 1 of the WS doc (C1 latency at 8 rows: 240 CTAs, ~1.3 per SM) is what R = 
 ```bash
 cd /tmp/ds4-dense-group
 export CARGO_TARGET_DIR=/tmp/ds4-dense-group-target CUDA_HOME=/usr/local/cuda \
-  DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
+  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1
 B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
 for t in cuda_dense_grouped_matches cuda_head_token_tiles_matches cuda_stable_dot_ws_tiles_match \
          cuda_stable_dot_ws_matches cuda_verification_tiles_are_bit_identical_on_decode_shapes \
          packed_dense_matches_mxfp8_and_is_batch_invariant; do
-  DS4_TEST_DEVICE=0 $B $t -- --ignored --nocapture --test-threads=1
+  WW_TEST_DEVICE=0 $B $t -- --ignored --nocapture --test-threads=1
 done
 ```
 
@@ -222,23 +222,23 @@ cargo build --release --locked --features recipe-prefill,flashinfer-prefill && d
 ```
 With the flags unset this is production r75.
 
-**3. Bracket C / X1 / X2 / X3 / C**, kind `abx` (prime, C6 404k ×2, C1 404k ×2, 25k ×2), production env + `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, fresh prefix tier, 600 W. Use r75's `session.sh` / `check.py` / `arm.sh`, copied into a new results directory `$O`:
+**3. Bracket C / X1 / X2 / X3 / C**, kind `abx` (prime, C6 404k ×2, C1 404k ×2, 25k ×2), production env + `WW_STEP_TIMING=1 WW_MOE_STATS=0`, fresh prefix tier, 600 W. Use r75's `session.sh` / `check.py` / `arm.sh`, copied into a new results directory `$O`:
 ```bash
-C="WT=/tmp/ds4-dense-group,DS4_IMAGE=ds4-flash-rs:tp2-dgrp-cand-20261207,DS4_STEP_TIMING=1"
+C="WT=/tmp/ds4-dense-group,WW_IMAGE=ds4-flash-rs:tp2-dgrp-cand-20261207,WW_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 env -u SHELLOPTS bash $O/session.sh \
   "BC1:abx,$C,$K" \
-  "BX1:abx,$C,DS4_DENSE_GROUPED=1,$K" \
-  "BX2:abx,$C,DS4_HEAD_TOKEN_TILES=8,$K" \
-  "BX3:abx,$C,DS4_STABLE_DOT_WS_R=<r>,DS4_STABLE_DOT_WS_TB=<tb>,$K" \
+  "BX1:abx,$C,WW_DENSE_GROUPED=1,$K" \
+  "BX2:abx,$C,WW_HEAD_TOKEN_TILES=8,$K" \
+  "BX3:abx,$C,WW_STABLE_DOT_WS_R=<r>,WW_STABLE_DOT_WS_TB=<tb>,$K" \
   "BC2:abx,$C,$K"
 ```
-- **X3's pair** comes from a sweep first. In one boot, with `DS4_NVTX=1` and the light nsys gate, run C1 and C6 and read the per-launch `stable_dot` µs (router `g…×5×…`, HC) for R ∈ {4, 8, 16} × TB ∈ {4, 8, 16}.
+- **X3's pair** comes from a sweep first. In one boot, with `WW_NVTX=1` and the light nsys gate, run C1 and C6 and read the per-launch `stable_dot` µs (router `g…×5×…`, HC) for R ∈ {4, 8, 16} × TB ∈ {4, 8, 16}.
   - That is 9 boots of kind `gate` at one wave each. This is a kernel-time screen, not a speed sample, so the 2-sample cap applies to the bracket only.
   - Bracket the best pair. If C1 and C6 prefer different R, use automatic R (0) with the C6 TB.
-- **X2 alternative:** if the 8-tile head shows a tail in the gate, add `BX2b: DS4_HEAD_TOKEN_TILES=4`.
+- **X2 alternative:** if the 8-tile head shows a tail in the gate, add `BX2b: WW_HEAD_TOKEN_TILES=4`.
 
-**4. nsys light gates** (kind `gate`, `DS4_NVTX=1`), one boot each of GC, GX1, GX2, GX3. Analyse with r75's `analyze_gate.sh` (`nsys_idle_ledger.py --layers --pairs --json` → `nsys_path_families.py`, plus `nsys_phase_shapes.py` with `mx_project,mx_sum,prepare,stable_dot`), then `cmp_gate.sh`.
+**4. nsys light gates** (kind `gate`, `WW_NVTX=1`), one boot each of GC, GX1, GX2, GX3. Analyse with r75's `analyze_gate.sh` (`nsys_idle_ledger.py --layers --pairs --json` → `nsys_path_families.py`, plus `nsys_phase_shapes.py` with `mx_project,mx_sum,prepare,stable_dot`), then `cmp_gate.sh`.
 
 **5. ncu one-pass** on the head (r75 `ncu_session.sh`, one C6 wave): `dram__bytes_read.sum` of the head `mx_project`.
 
@@ -246,8 +246,8 @@ env -u SHELLOPTS bash $O/session.sh \
 
 | Arm | Speed | nsys (C6 traced, per step) | Other |
 |---|---|---|---|
-| X1 `DS4_DENSE_GROUPED=1` | C6 `forward_ms` ≤ min(C) − 0.5; C1 flat or better | `attn dense mx_project (+mx_sum/prepare)`: launches per step ≥ 350 fewer (`nsys_phase_shapes.py` counts), family ms ≤ control − 0.5 (4.66 → ≤ 4.2); HC/dot family not worse by > 0.1 (G3/G4 move into it); TP `wq_b` start (owner attn first `hop_*` after `wq_a`) not later by > 10 µs per layer | per-layer `wkv` moved earlier: check the `attn_q` NVTX range |
-| X2 `DS4_HEAD_TOKEN_TILES=8` | C6 `forward_ms` + `finish_ms` ≤ min(C) − 0.4; C1 flat | `tail: head+drafter mx_project` 1.97 → ≤ 1.4 ms | ncu: head DRAM read per launch ≤ 1.3× the weight (≤ 450 MB, from 1.22 GB) |
+| X1 `WW_DENSE_GROUPED=1` | C6 `forward_ms` ≤ min(C) − 0.5; C1 flat or better | `attn dense mx_project (+mx_sum/prepare)`: launches per step ≥ 350 fewer (`nsys_phase_shapes.py` counts), family ms ≤ control − 0.5 (4.66 → ≤ 4.2); HC/dot family not worse by > 0.1 (G3/G4 move into it); TP `wq_b` start (owner attn first `hop_*` after `wq_a`) not later by > 10 µs per layer | per-layer `wkv` moved earlier: check the `attn_q` NVTX range |
+| X2 `WW_HEAD_TOKEN_TILES=8` | C6 `forward_ms` + `finish_ms` ≤ min(C) − 0.4; C1 flat | `tail: head+drafter mx_project` 1.97 → ≤ 1.4 ms | ncu: head DRAM read per launch ≤ 1.3× the weight (≤ 450 MB, from 1.22 GB) |
 | X3 R/TB | C1 step ≤ min(C) − 0.1 or C6 `forward_ms` ≤ min(C) − 0.2 | router `stable_dot` ≤ 12 µs per launch at C6 (r75: 15.4); router + HC on path ≤ 0.9 ms (r75: 1.07) | |
 
 **For every arm:**
@@ -261,7 +261,7 @@ env -u SHELLOPTS bash $O/session.sh \
 - [x] **New validity check on the default path:** `ds_project` returns an error for token-tile counts outside {1, 2, 4} (plus 8 on mode 7). Production passes 1/2/4 only. The old code launched a wrong grid for such values.
 - [x] **Data dependencies** encoded and tested (§1). Grouped inputs are final at the grouped launch (`x` at layer entry; `qr` after `q_norm`). Outputs are fresh buffers. No member reads another member's output.
 - [x] **Fallbacks are the old calls,** and every eligibility mismatch falls back:
-  - mixed modes or tiles, WS off for dots, `DS4_FUSED_GEMV`, more than 16 jobs or more than 128 rows;
+  - mixed modes or tiles, WS off for dots, `WW_FUSED_GEMV`, more than 16 jobs or more than 128 rows;
   - TP, full-decode, not-yet-uploaded or foreign matrices;
   - prompt ingestion.
 
@@ -280,7 +280,7 @@ env -u SHELLOPTS bash $O/session.sh \
 1. **G1 delays the TP `wq_b` start** by `wkv`'s GPU time (≈ 3–5 µs per layer at C6, ≈ 2 µs at C1). If the peer's `wq_b` half is on the critical path, that can cancel G1's launch savings. Then the fallback is to keep G2 + G3 + G4 and drop G1: `wkv` cannot join a launch after `wq_b`, because the only later projections on `x` are dots. The gate reads the `attn_q` range.
 2. **Launch savings ≠ time** unless those launches are on the critical path and launch-bound. The r75 ledger has the owner dense family at 4.66 ms (C6), and the ~1 ms estimate assumed ~3 µs per removed launch. The per-CTA job lookup (≤ 16 compares) and index decomposition add ~150 instructions per CTA. That is negligible against the MMA loop but not zero for `mx_sum`.
 3. **The WS grouped kernels unroll the final combine loop differently** (FADD −12 per kernel). Settled in SASS (§4 item 5): 5 vs 1 copies of the same 3-FADD combine body; per-output arithmetic is the same single expression. The GPU test confirms it on data.
-4. **The fused 8-tile head kernel** (`DS4_FUSED_GEMV=1`) is argued, not tested: the fused flag is a static environment read, as in r75's WS doubt 4. Production does not set it.
-5. **`DS4_HEAD_TOKEN_TILES=8` reduces the head grid to 1,010 CTAs** with 8× the work each. The DRAM model says ~0.24 ms per head, but a 5.4-wave tail could eat part of it. The 4-tile setting is the fallback arm.
+4. **The fused 8-tile head kernel** (`WW_FUSED_GEMV=1`) is argued, not tested: the fused flag is a static environment read, as in r75's WS doubt 4. Production does not set it.
+5. **`WW_HEAD_TOKEN_TILES=8` reduces the head grid to 1,010 CTAs** with 8× the work each. The DRAM model says ~0.24 ms per head, but a 5.4-wave tail could eat part of it. The 4-tile setting is the fallback arm.
 6. **Mixed span sizes across the 16-row WS boundary** (e.g. one 20-row span among 8-row spans) make G3 fall back for that layer: the plan needs one R for all jobs. C6 at speculative width ≤ 9 never hits this.
-7. **The decode-graph path (`DS4_DECODE_GRAPH=2`, not production):** `graph_head` keeps its per-projection calls (no G1), and `graph_body` passes no pre-computed index projections (no G2/G3). G4 does apply there: `graph_body` → `apply_span` → `append_source` on the compressor layers. The graph body runs eagerly (outside capture), and G4's outputs are bit-identical, so this is exact; it is untested in that mode.
+7. **The decode-graph path (`WW_DECODE_GRAPH=2`, not production):** `graph_head` keeps its per-projection calls (no G1), and `graph_body` passes no pre-computed index projections (no G2/G3). G4 does apply there: `graph_body` → `apply_span` → `append_source` on the compressor layers. The graph body runs eagerly (outside capture), and G4's outputs are bit-identical, so this is exact; it is untested in that mode.

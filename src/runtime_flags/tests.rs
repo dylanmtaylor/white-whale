@@ -15,17 +15,17 @@ fn num(v: &str) -> bool {
     v.parse::<u64>().is_ok_and(|n| (1..=4096).contains(&n))
 }
 static TEST_FLAGS: [Flag; 3] = [
-    Flag { name: "DS4_TEST_A", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_TEST_A", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&TA), idle_only: false },
-    Flag { name: "DS4_TEST_N", accepts: "1..=4096", valid: num,
+    Flag { name: "WW_TEST_N", accepts: "1..=4096", valid: num,
            encode: |v| v.map_or(64, |s| s.parse().unwrap()), target: Target::Cell(&TN), idle_only: false },
-    Flag { name: "DS4_TEST_IDLE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+    Flag { name: "WW_TEST_IDLE", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&TI), idle_only: true },
 ];
 fn test_env(name: &str) -> Option<String> {
     match name {
-        "DS4_TEST_A" => Some("1".into()),
-        "DS4_AUDITED" => Some("0".into()),
+        "WW_TEST_A" => Some("1".into()),
+        "WW_AUDITED" => Some("0".into()),
         _ => None,
     }
 }
@@ -35,9 +35,9 @@ fn no_guard() -> Option<String> {
 fn no_audit(_: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     None
 }
-/// Refuses DS4_TEST_N=13 (stands in for the decode arena v2 audit).
+/// Refuses WW_TEST_N=13 (stands in for the decode arena v2 audit).
 fn audit_13(view: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    (view("DS4_TEST_N").as_deref() == Some("13")).then(|| "DS4_TEST_N=13 is outside the audit".into())
+    (view("WW_TEST_N").as_deref() == Some("13")).then(|| "WW_TEST_N=13 is outside the audit".into())
 }
 fn store() -> (Store, std::sync::MutexGuard<'static, ()>) {
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -59,8 +59,8 @@ fn get_lists_every_flag_at_its_boot_value_and_generation_zero() {
     let (s, _g) = store();
     let snap = s.snapshot();
     assert_eq!(snap["generation"], 0);
-    assert_eq!(snap["switchable"], json!(["DS4_TEST_A", "DS4_TEST_N", "DS4_TEST_IDLE"]));
-    assert_eq!(snap["flags"], json!({"DS4_TEST_A": "1", "DS4_TEST_N": "", "DS4_TEST_IDLE": ""}));
+    assert_eq!(snap["switchable"], json!(["WW_TEST_A", "WW_TEST_N", "WW_TEST_IDLE"]));
+    assert_eq!(snap["flags"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
 }
 
 #[test]
@@ -68,17 +68,17 @@ fn unknown_boot_only_and_invalid_values_are_refused_with_nothing_queued() {
     let (s, _g) = store();
     let err = |body: Value| s.parse(&body).unwrap_err();
     assert!(err(set(&[("NOT_A_FLAG", "1")])).contains("unknown flag"));
-    assert!(err(set(&[("DS4_HOP_FUSION", "staging")])).contains("boot-only"));
-    assert!(err(set(&[("DS4_TEST_A", "2")])).contains("invalid"));
-    assert!(err(set(&[("DS4_TEST_A", " 1")])).contains("invalid"));
-    assert!(err(set(&[("DS4_TEST_N", "0")])).contains("invalid"));
-    assert!(err(json!({"set": {"DS4_TEST_A": 1}})).contains("must be a string"));
+    assert!(err(set(&[("WW_HOP_FUSION", "staging")])).contains("boot-only"));
+    assert!(err(set(&[("WW_TEST_A", "2")])).contains("invalid"));
+    assert!(err(set(&[("WW_TEST_A", " 1")])).contains("invalid"));
+    assert!(err(set(&[("WW_TEST_N", "0")])).contains("invalid"));
+    assert!(err(json!({"set": {"WW_TEST_A": 1}})).contains("must be a string"));
     assert!(err(json!({"set": {}})).contains("empty"));
-    assert!(err(json!({"flags": {"DS4_TEST_A": "1"}})).contains("body must be"));
-    assert!(err(json!({"set": {"DS4_TEST_A": "1"}, "extra": 1})).contains("unknown field"));
+    assert!(err(json!({"flags": {"WW_TEST_A": "1"}})).contains("body must be"));
+    assert!(err(json!({"set": {"WW_TEST_A": "1"}, "extra": 1})).contains("unknown field"));
     assert!(err(json!([1])).contains("body must be"));
     // Audit refusal (the decode arena v2 allow-list stand-in).
-    assert!(err(set(&[("DS4_TEST_N", "13")])).contains("audit"));
+    assert!(err(set(&[("WW_TEST_N", "13")])).contains("audit"));
     assert!(!s.has_pending());
     assert_eq!(s.generation(), 0);
     assert_eq!((TA.get(), TN.get(), TI.get()), (None, None, None));
@@ -87,17 +87,17 @@ fn unknown_boot_only_and_invalid_values_are_refused_with_nothing_queued() {
 #[test]
 fn a_request_with_one_bad_flag_applies_nothing() {
     let (s, _g) = store();
-    assert!(s.parse(&set(&[("DS4_TEST_A", "0"), ("DS4_TEST_N", "bogus")])).is_err());
-    assert!(s.parse(&set(&[("DS4_TEST_N", "128"), ("DS4_TEST_B", "1")])).is_err());
+    assert!(s.parse(&set(&[("WW_TEST_A", "0"), ("WW_TEST_N", "bogus")])).is_err());
+    assert!(s.parse(&set(&[("WW_TEST_N", "128"), ("WW_TEST_B", "1")])).is_err());
     assert_eq!(s.service(false), 0);
     assert_eq!((TA.get(), TN.get()), (None, None));
-    assert_eq!(s.snapshot()["flags"]["DS4_TEST_A"], "1");
+    assert_eq!(s.snapshot()["flags"]["WW_TEST_A"], "1");
 }
 
 #[test]
 fn values_publish_only_at_the_boundary_and_all_together() {
     let (s, _g) = store();
-    let change = s.parse(&set(&[("DS4_TEST_A", "0"), ("DS4_TEST_N", "128")])).unwrap();
+    let change = s.parse(&set(&[("WW_TEST_A", "0"), ("WW_TEST_N", "128")])).unwrap();
     let rx = s.submit(change);
     // Mid-step: the request is queued, the cells (what every launch of the
     // running step reads) and the reported values are unchanged.
@@ -112,27 +112,27 @@ fn values_publish_only_at_the_boundary_and_all_together() {
             assert_eq!(generation, 1);
             assert_eq!(
                 s.applied_json(&applied, generation),
-                json!({"applied": {"DS4_TEST_A": "0", "DS4_TEST_N": "128"}, "generation": 1, "quiesced": true})
+                json!({"applied": {"WW_TEST_A": "0", "WW_TEST_N": "128"}, "generation": 1, "quiesced": true})
             );
         }
         other => panic!("{other:?}"),
     }
     let snap = s.snapshot();
     assert_eq!(snap["generation"], 1);
-    assert_eq!(snap["flags"], json!({"DS4_TEST_A": "0", "DS4_TEST_N": "128", "DS4_TEST_IDLE": ""}));
+    assert_eq!(snap["flags"], json!({"WW_TEST_A": "0", "WW_TEST_N": "128", "WW_TEST_IDLE": ""}));
     // "" = unset: the reader's own parse of no value, not the boot value.
-    let rx = s.submit(s.parse(&set(&[("DS4_TEST_N", "")])).unwrap());
+    let rx = s.submit(s.parse(&set(&[("WW_TEST_N", "")])).unwrap());
     s.service(false);
     assert!(matches!(applied(rx), Outcome::Applied { generation: 2, .. }));
     assert_eq!(TN.get(), Some(64));
-    assert_eq!(s.snapshot()["flags"]["DS4_TEST_N"], "");
+    assert_eq!(s.snapshot()["flags"]["WW_TEST_N"], "");
 }
 
 #[test]
 fn queued_changes_adopt_in_order_with_one_generation_each() {
     let (s, _g) = store();
-    let a = s.submit(s.parse(&set(&[("DS4_TEST_N", "8")])).unwrap());
-    let b = s.submit(s.parse(&set(&[("DS4_TEST_N", "16")])).unwrap());
+    let a = s.submit(s.parse(&set(&[("WW_TEST_N", "8")])).unwrap());
+    let b = s.submit(s.parse(&set(&[("WW_TEST_N", "16")])).unwrap());
     assert_eq!(s.service(false), 2);
     assert!(matches!(applied(a), Outcome::Applied { generation: 1, .. }));
     assert!(matches!(applied(b), Outcome::Applied { generation: 2, .. }));
@@ -142,7 +142,7 @@ fn queued_changes_adopt_in_order_with_one_generation_each() {
 #[test]
 fn reset_restores_the_boot_values_and_clears_every_override() {
     let (s, _g) = store();
-    let rx = s.submit(s.parse(&set(&[("DS4_TEST_A", "0"), ("DS4_TEST_IDLE", "1")])).unwrap());
+    let rx = s.submit(s.parse(&set(&[("WW_TEST_A", "0"), ("WW_TEST_IDLE", "1")])).unwrap());
     s.service(false);
     applied(rx);
     let rx = s.submit(Change::Reset);
@@ -155,23 +155,23 @@ fn reset_restores_the_boot_values_and_clears_every_override() {
         other => panic!("{other:?}"),
     }
     assert_eq!((TA.get(), TN.get(), TI.get()), (None, None, None));
-    assert_eq!(s.snapshot()["flags"], json!({"DS4_TEST_A": "1", "DS4_TEST_N": "", "DS4_TEST_IDLE": ""}));
+    assert_eq!(s.snapshot()["flags"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
 }
 
 #[test]
 fn idle_only_flags_answer_busy_on_a_busy_engine_and_apply_nothing() {
     let (s, _g) = store();
-    let rx = s.submit(s.parse(&set(&[("DS4_TEST_A", "0"), ("DS4_TEST_IDLE", "1")])).unwrap());
+    let rx = s.submit(s.parse(&set(&[("WW_TEST_A", "0"), ("WW_TEST_IDLE", "1")])).unwrap());
     s.service(true);
-    assert!(matches!(applied(rx), Outcome::Busy(m) if m.contains("DS4_TEST_IDLE")));
+    assert!(matches!(applied(rx), Outcome::Busy(m) if m.contains("WW_TEST_IDLE")));
     assert_eq!((TA.get(), TI.get()), (None, None));
     assert_eq!(s.generation(), 0);
     // Setting an idle-only flag to its current value is not a change.
-    let rx = s.submit(s.parse(&set(&[("DS4_TEST_A", "0"), ("DS4_TEST_IDLE", "")])).unwrap());
+    let rx = s.submit(s.parse(&set(&[("WW_TEST_A", "0"), ("WW_TEST_IDLE", "")])).unwrap());
     s.service(true);
     assert!(matches!(applied(rx), Outcome::Applied { generation: 1, .. }));
     // Idle: applied.
-    let rx = s.submit(s.parse(&set(&[("DS4_TEST_IDLE", "1")])).unwrap());
+    let rx = s.submit(s.parse(&set(&[("WW_TEST_IDLE", "1")])).unwrap());
     s.service(false);
     assert!(matches!(applied(rx), Outcome::Applied { generation: 2, .. }));
     assert_eq!(TI.flag(), Some(true));
@@ -180,14 +180,14 @@ fn idle_only_flags_answer_busy_on_a_busy_engine_and_apply_nothing() {
 #[test]
 fn a_guard_refuses_every_change() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let s = Store::new(&TEST_FLAGS, test_env, || Some("DS4_DECODE_GRAPH is on".into()), no_audit);
-    assert!(s.parse(&set(&[("DS4_TEST_A", "0")])).unwrap_err().contains("DS4_DECODE_GRAPH"));
+    let s = Store::new(&TEST_FLAGS, test_env, || Some("WW_DECODE_GRAPH is on".into()), no_audit);
+    assert!(s.parse(&set(&[("WW_TEST_A", "0")])).unwrap_err().contains("WW_DECODE_GRAPH"));
 }
 
 #[test]
 fn a_stopped_worker_answers_stopped() {
     let (s, _g) = store();
-    let queued = s.submit(s.parse(&set(&[("DS4_TEST_A", "0")])).unwrap());
+    let queued = s.submit(s.parse(&set(&[("WW_TEST_A", "0")])).unwrap());
     s.close();
     assert_eq!(applied(queued), Outcome::Stopped);
     let later = s.submit(Change::Reset);
@@ -226,13 +226,13 @@ fn registry_names_are_unique_and_read_somewhere_in_the_engine() {
 /// Class B (docs/runtime-flags-2026-12-07.md): allocation, sizing, stream or
 /// path decisions made once at boot. None of them is accepted.
 const BOOT_ONLY: &[&str] = &[
-    "DS4_HOP_FUSION", "DS4_HOP_FUSION_STAGING", "DS4_HOP_FUSION_TP_INPUT", "DS4_HOP_FUSION_TP_RETURN",
-    "DS4_HOP_FUSION_COLLECT", "DS4_HOP_FUSION_MODE", "DS4_UPLOAD_STREAM", "DS4_HC_SIDE_STREAM",
-    "DS4_DECODE_ARENA", "DS4_DECODE_ARENA_MIB", "DS4_PROMPT_BUFFER_RELEASE", "DS4_MEMINFO_CACHE",
-    "DS4_FETCH_SPLIT", "DS4_EARLY_STAGING", "DS4_LAZY_CAPACITY", "DS4_MOE_CACHE_GIB", "DS4_DRAFTER",
-    "DS4_SPEC_K", "DS4_SPEC_K_SOLO", "DS4_MOE_STATS", "DS4_RES_ACQUIRE_LITE", "DS4_DECODE_GRAPH",
-    "DS4_MOE_CUDA_GRAPH", "DS4_RESIDENT_NOWAIT", "DS4_MAX_SEQS", "DS4_TRANSIENT_POOL_MIB",
-    "DS4_PREFILL_MX_TILES", "DS4_FAST_ATTN", "DS4_CP_INDEX", "DS4_PEER_OUTPUT_RING",
+    "WW_HOP_FUSION", "WW_HOP_FUSION_STAGING", "WW_HOP_FUSION_TP_INPUT", "WW_HOP_FUSION_TP_RETURN",
+    "WW_HOP_FUSION_COLLECT", "WW_HOP_FUSION_MODE", "WW_UPLOAD_STREAM", "WW_HC_SIDE_STREAM",
+    "WW_DECODE_ARENA", "WW_DECODE_ARENA_MIB", "WW_PROMPT_BUFFER_RELEASE", "WW_MEMINFO_CACHE",
+    "WW_FETCH_SPLIT", "WW_EARLY_STAGING", "WW_LAZY_CAPACITY", "WW_MOE_CACHE_GIB", "WW_DRAFTER",
+    "WW_SPEC_K", "WW_SPEC_K_SOLO", "WW_MOE_STATS", "WW_RES_ACQUIRE_LITE", "WW_DECODE_GRAPH",
+    "WW_MOE_CUDA_GRAPH", "WW_RESIDENT_NOWAIT", "WW_MAX_SEQS", "WW_TRANSIENT_POOL_MIB",
+    "WW_PREFILL_MX_TILES", "WW_FAST_ATTN", "WW_CP_INDEX", "WW_PEER_OUTPUT_RING",
 ];
 
 #[test]
@@ -249,18 +249,18 @@ fn class_b_flags_are_refused() {
 fn every_flag_accepts_unset_and_its_documented_values_only() {
     let s = real(|_| None);
     let good: &[(&str, &[&str])] = &[
-        ("DS4_DECODE_INDEX_MMA", &["0", "1", "3"]),
-        ("DS4_INDEX_SCORE_EPILOGUE", &["0", "1", "2", "3"]),
-        ("DS4_SPLIT_ARGMAX", &["0", "1", "greedy"]),
-        ("DS4_HEAD_TOKEN_TILES", &["1", "2", "4", "8"]),
-        ("DS4_VERIFY_MX_TILES", &["1", "2", "4"]),
-        ("DS4_VERIFY_MX_TILES_UPTO", &["0", "48", "4096"]),
-        ("DS4_STABLE_DOT_WS_R", &["4", "8", "16"]),
-        ("DS4_STABLE_DOT_WS_TB", &["4", "8", "16"]),
-        ("DS4_INDEX_SELECT_BATCH_MIB", &["1", "64", "512"]),
-        ("DS4_FAST_ATTN_V3_MIN_ROWS", &["0", "1", "16", "32", "4096"]),
-        ("DS4_CONFIDENCE_THRESHOLD", &["0", "0.4", "1"]),
-        ("DS4_CONFIDENCE_BATCH_DELTA", &["0", "0.1", "1"]),
+        ("WW_DECODE_INDEX_MMA", &["0", "1", "3"]),
+        ("WW_INDEX_SCORE_EPILOGUE", &["0", "1", "2", "3"]),
+        ("WW_SPLIT_ARGMAX", &["0", "1", "greedy"]),
+        ("WW_HEAD_TOKEN_TILES", &["1", "2", "4", "8"]),
+        ("WW_VERIFY_MX_TILES", &["1", "2", "4"]),
+        ("WW_VERIFY_MX_TILES_UPTO", &["0", "48", "4096"]),
+        ("WW_STABLE_DOT_WS_R", &["4", "8", "16"]),
+        ("WW_STABLE_DOT_WS_TB", &["4", "8", "16"]),
+        ("WW_INDEX_SELECT_BATCH_MIB", &["1", "64", "512"]),
+        ("WW_FAST_ATTN_V3_MIN_ROWS", &["0", "1", "16", "32", "4096"]),
+        ("WW_CONFIDENCE_THRESHOLD", &["0", "0.4", "1"]),
+        ("WW_CONFIDENCE_BATCH_DELTA", &["0", "0.1", "1"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -274,46 +274,46 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
             assert!(s.parse(&set(&[(flag.name, v)])).is_err(), "{}={v:?} accepted", flag.name);
         }
     }
-    assert!(s.parse(&set(&[("DS4_INDEX_SELECT_BATCH_MIB", "513")])).is_err());
-    assert!(s.parse(&set(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "0x10")])).is_err());
-    assert!(s.parse(&set(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "99999")])).is_err());
-    assert!(s.parse(&set(&[("DS4_CONFIDENCE_THRESHOLD", "NaN")])).is_err());
+    assert!(s.parse(&set(&[("WW_INDEX_SELECT_BATCH_MIB", "513")])).is_err());
+    assert!(s.parse(&set(&[("WW_FAST_ATTN_V3_MIN_ROWS", "0x10")])).is_err());
+    assert!(s.parse(&set(&[("WW_FAST_ATTN_V3_MIN_ROWS", "99999")])).is_err());
+    assert!(s.parse(&set(&[("WW_CONFIDENCE_THRESHOLD", "NaN")])).is_err());
 }
 
 #[test]
 fn encodings_match_the_boot_readers() {
     let code = |name: &str, v: Option<&str>| (FLAGS.iter().find(|f| f.name == name).unwrap().encode)(v);
-    assert_eq!(code("DS4_FAST_ATTN_V2", Some("1")), 1);
-    assert_eq!(code("DS4_FAST_ATTN_V2", Some("0")), 0);
-    assert_eq!(code("DS4_FAST_ATTN_V2", None), 0);
-    assert_eq!(code("DS4_FAST_ATTN_V3", Some("1")), 1);
-    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", None), 0);
-    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", Some("16")), 16);
-    assert_eq!(code("DS4_FAST_ATTN_V3_MIN_ROWS", Some("4096")), 4096);
-    assert_eq!(code("DS4_DECODE_INDEX_MMA", Some("3")), 3);
-    assert_eq!(code("DS4_DECODE_INDEX_MMA", Some("0")), 0);
-    assert_eq!(code("DS4_DECODE_INDEX_MMA", None), 0);
-    assert_eq!(code("DS4_INDEX_SCORE_EPILOGUE", None), 1);
-    assert_eq!(code("DS4_INDEX_SCORE_EPILOGUE", Some("0")), 1);
-    assert_eq!(code("DS4_INDEX_SCORE_EPILOGUE", Some("2")), 2);
-    assert_eq!(code("DS4_INDEX_SELECT_BATCH_MIB", None), 64 << 20);
-    assert_eq!(code("DS4_INDEX_SELECT_BATCH_MIB", Some("8")), 8 << 20);
-    assert_eq!(code("DS4_HEAD_TOKEN_TILES", None), 0);
-    assert_eq!(code("DS4_HEAD_TOKEN_TILES", Some("8")), 8);
-    assert_eq!(code("DS4_VERIFY_MX_TILES", None), 1);
-    assert_eq!(code("DS4_VERIFY_MX_TILES", Some("4")), 4);
-    assert_eq!(code("DS4_VERIFY_MX_TILES_UPTO", None), 0);
-    assert_eq!(code("DS4_VERIFY_MX_TILES_UPTO", Some("48")), 48);
-    assert_eq!(code("DS4_STABLE_DOT_WS_R", None), 0);
-    assert_eq!(code("DS4_STABLE_DOT_WS_TB", None), 8);
-    assert_eq!(code("DS4_STABLE_DOT_WS_TB", Some("16")), 16);
-    assert_eq!(code("DS4_SPLIT_ARGMAX", Some("greedy")), 2);
-    assert_eq!(code("DS4_SPLIT_ARGMAX", Some("1")), 1);
-    assert_eq!(code("DS4_SPLIT_ARGMAX", None), 0);
-    assert_eq!(code("DS4_DENSE_GROUPED", Some("1")), 1);
-    assert_eq!(code("DS4_CONFIDENCE_THRESHOLD", None), u64::from(0f32.to_bits()));
-    assert_eq!(code("DS4_CONFIDENCE_THRESHOLD", Some("0.4")), u64::from(0.4f32.to_bits()));
-    assert_eq!(code("DS4_CONFIDENCE_BATCH_DELTA", None), u64::from(0.1f32.to_bits()));
+    assert_eq!(code("WW_FAST_ATTN_V2", Some("1")), 1);
+    assert_eq!(code("WW_FAST_ATTN_V2", Some("0")), 0);
+    assert_eq!(code("WW_FAST_ATTN_V2", None), 0);
+    assert_eq!(code("WW_FAST_ATTN_V3", Some("1")), 1);
+    assert_eq!(code("WW_FAST_ATTN_V3_MIN_ROWS", None), 0);
+    assert_eq!(code("WW_FAST_ATTN_V3_MIN_ROWS", Some("16")), 16);
+    assert_eq!(code("WW_FAST_ATTN_V3_MIN_ROWS", Some("4096")), 4096);
+    assert_eq!(code("WW_DECODE_INDEX_MMA", Some("3")), 3);
+    assert_eq!(code("WW_DECODE_INDEX_MMA", Some("0")), 0);
+    assert_eq!(code("WW_DECODE_INDEX_MMA", None), 0);
+    assert_eq!(code("WW_INDEX_SCORE_EPILOGUE", None), 1);
+    assert_eq!(code("WW_INDEX_SCORE_EPILOGUE", Some("0")), 1);
+    assert_eq!(code("WW_INDEX_SCORE_EPILOGUE", Some("2")), 2);
+    assert_eq!(code("WW_INDEX_SELECT_BATCH_MIB", None), 64 << 20);
+    assert_eq!(code("WW_INDEX_SELECT_BATCH_MIB", Some("8")), 8 << 20);
+    assert_eq!(code("WW_HEAD_TOKEN_TILES", None), 0);
+    assert_eq!(code("WW_HEAD_TOKEN_TILES", Some("8")), 8);
+    assert_eq!(code("WW_VERIFY_MX_TILES", None), 1);
+    assert_eq!(code("WW_VERIFY_MX_TILES", Some("4")), 4);
+    assert_eq!(code("WW_VERIFY_MX_TILES_UPTO", None), 0);
+    assert_eq!(code("WW_VERIFY_MX_TILES_UPTO", Some("48")), 48);
+    assert_eq!(code("WW_STABLE_DOT_WS_R", None), 0);
+    assert_eq!(code("WW_STABLE_DOT_WS_TB", None), 8);
+    assert_eq!(code("WW_STABLE_DOT_WS_TB", Some("16")), 16);
+    assert_eq!(code("WW_SPLIT_ARGMAX", Some("greedy")), 2);
+    assert_eq!(code("WW_SPLIT_ARGMAX", Some("1")), 1);
+    assert_eq!(code("WW_SPLIT_ARGMAX", None), 0);
+    assert_eq!(code("WW_DENSE_GROUPED", Some("1")), 1);
+    assert_eq!(code("WW_CONFIDENCE_THRESHOLD", None), u64::from(0f32.to_bits()));
+    assert_eq!(code("WW_CONFIDENCE_THRESHOLD", Some("0.4")), u64::from(0.4f32.to_bits()));
+    assert_eq!(code("WW_CONFIDENCE_BATCH_DELTA", None), u64::from(0.1f32.to_bits()));
     for mode in [
         crate::runtime::split_argmax::Mode::Off,
         crate::runtime::split_argmax::Mode::All,
@@ -329,10 +329,10 @@ fn encodings_match_the_boot_readers() {
 fn without_changes_the_effective_values_are_the_environment() {
     fn env(name: &str) -> Option<String> {
         match name {
-            "DS4_FAST_ATTN_V2" => Some("1".into()),
-            "DS4_VERIFY_MX_TILES_UPTO" => Some("48".into()),
-            "DS4_SPLIT_ARGMAX" => Some("greedy".into()),
-            "DS4_INDEX_SCORE_EPILOGUE" => Some("".into()),
+            "WW_FAST_ATTN_V2" => Some("1".into()),
+            "WW_VERIFY_MX_TILES_UPTO" => Some("48".into()),
+            "WW_SPLIT_ARGMAX" => Some("greedy".into()),
+            "WW_INDEX_SCORE_EPILOGUE" => Some("".into()),
             _ => None,
         }
     }
@@ -347,7 +347,7 @@ fn without_changes_the_effective_values_are_the_environment() {
     // The process store (no test changes it) reports the real environment.
     let global = global().snapshot();
     for flag in &FLAGS {
-        assert_eq!(global["flags"][flag.name], std::env::var(flag.name).unwrap_or_default());
+        assert_eq!(global["flags"][flag.name], crate::env::var(flag.name).unwrap_or_default());
     }
     for cell in [
         &INDEX_SCORE_EPILOGUE, &DECODE_INDEX_MMA, &INDEX_SELECT_BATCH, &INDEX_SELECT_RADIX,
@@ -383,7 +383,7 @@ fn native_setters_override_and_restore() {
         ds_set_flag_fast_attn_v2(-1);
         ds_set_flag_fast_attn_v3(-1);
         assert_eq!(ds4_attn_fast_version_now(), boot_version);
-        // DS4_FAST_ATTN_V3_MIN_ROWS: v3 per launch only at >= n rows.
+        // WW_FAST_ATTN_V3_MIN_ROWS: v3 per launch only at >= n rows.
         ds_set_flag_fast_attn_v3(1);
         let rows = |min: i32| {
             ds_set_flag_fast_attn_v3_min_rows(min);
@@ -421,7 +421,7 @@ fn process_store_reaches_the_readers_and_resets() {
     let boot_batch = crate::attention::index_batch::enabled();
     let boot_radix = crate::attention::index_batch::radix();
     let Change::Set(set_) = s
-        .parse(&set(&[("DS4_SPLIT_ARGMAX", "greedy"), ("DS4_INDEX_SELECT_BATCH", "1"), ("DS4_INDEX_SELECT_RADIX", "1")]))
+        .parse(&set(&[("WW_SPLIT_ARGMAX", "greedy"), ("WW_INDEX_SELECT_BATCH", "1"), ("WW_INDEX_SELECT_RADIX", "1")]))
         .unwrap()
     else {
         unreachable!()
@@ -446,17 +446,17 @@ fn the_arena_audit_refuses_values_outside_its_allow_list() {
     let view = |pairs: &'static [(&'static str, &'static str)]| {
         move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
     };
-    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_SPLIT_ARGMAX", "greedy")])).is_none());
-    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_INDEX_SELECT_BATCH", "1")])).is_none());
-    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_EXPERT_EPILOGUE_FUSE", "2")])).is_some());
-    // DS4_FAST_ATTN_V3 and its row threshold are not on the allow-list: the
+    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("WW_SPLIT_ARGMAX", "greedy")])).is_none());
+    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("WW_INDEX_SELECT_BATCH", "1")])).is_none());
+    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("WW_EXPERT_EPILOGUE_FUSE", "2")])).is_some());
+    // WW_FAST_ATTN_V3 and its row threshold are not on the allow-list: the
     // attention core's scratch is the per-device `Buffer`, not an arena
     // slice, so no value of either is audited or refused.
     for v in ["0", "1", "2", "garbage"] {
-        let get = |name: &str| (name == "DS4_FAST_ATTN_V3").then(|| v.to_string());
-        assert!(crate::runtime::decode_arena_v2::refusal(get).is_none(), "DS4_FAST_ATTN_V3={v}");
+        let get = |name: &str| (name == "WW_FAST_ATTN_V3").then(|| v.to_string());
+        assert!(crate::runtime::decode_arena_v2::refusal(get).is_none(), "WW_FAST_ATTN_V3={v}");
     }
-    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("DS4_FAST_ATTN_V3_MIN_ROWS", "garbage")])).is_none());
+    assert!(crate::runtime::decode_arena_v2::refusal(view(&[("WW_FAST_ATTN_V3_MIN_ROWS", "garbage")])).is_none());
     // Every value a class-A flag accepts keeps the audit true (so with the
     // arena on, no accepted runtime change ever turns it off).
     for flag in &FLAGS {
@@ -494,7 +494,7 @@ fn step_timing_block_accumulates_multi_session_steps() {
     }
 }
 
-// ---- DS4_ADMIN_FLAGS ------------------------------------------------------
+// ---- WW_ADMIN_FLAGS ------------------------------------------------------
 
 #[test]
 fn admin_flags_parse() {
@@ -502,12 +502,12 @@ fn admin_flags_parse() {
     assert_eq!(parse_admin_flags(Some("1")), Ok(true));
     assert_eq!(parse_admin_flags(Some("0")), Ok(false));
     for bad in ["", "2", "true", "off", " 0", "0 ", "01"] {
-        assert!(parse_admin_flags(Some(bad)).unwrap_err().contains("DS4_ADMIN_FLAGS"), "{bad:?}");
+        assert!(parse_admin_flags(Some(bad)).unwrap_err().contains("WW_ADMIN_FLAGS"), "{bad:?}");
     }
     // The flag itself is boot-only: never in the switchable registry.
     let s = real(|_| None);
-    assert!(s.index("DS4_ADMIN_FLAGS").is_none());
-    assert!(s.parse(&set(&[("DS4_ADMIN_FLAGS", "0")])).unwrap_err().contains("boot-only"));
+    assert!(s.index("WW_ADMIN_FLAGS").is_none());
+    assert!(s.parse(&set(&[("WW_ADMIN_FLAGS", "0")])).unwrap_err().contains("boot-only"));
     // The process store follows the environment (unset in the test runs = on).
     assert_eq!(global().enabled(), admin_enabled());
 }
@@ -520,7 +520,7 @@ fn a_disabled_store_never_arms() {
     let (s, _g) = store();
     let s = s.with_enabled(false);
     assert!(!s.enabled());
-    let change = s.parse(&set(&[("DS4_TEST_A", "0")])).unwrap();
+    let change = s.parse(&set(&[("WW_TEST_A", "0")])).unwrap();
     let rx = s.submit(change);
     assert!(!s.has_pending());
     assert_eq!(s.service(false), 0);
@@ -531,4 +531,24 @@ fn a_disabled_store_never_arms() {
     assert_eq!((TA.get(), TN.get(), TI.get()), (None, None, None));
     // Enabled (the default) is today's behaviour.
     assert!(Store::new(&TEST_FLAGS, test_env, no_guard, no_audit).enabled());
+}
+
+#[test]
+fn legacy_names_in_a_post_are_normalised_aliases() {
+    let (s, _g) = store();
+    let legacy = crate::env::legacy_name("WW_TEST_N").unwrap();
+    let want = Change::Set(vec![(1, Some("128".into()))]);
+    assert_eq!(s.parse(&set(&[(legacy.as_str(), "128")])).unwrap(), want);
+    // Both spellings in one body: the WW_ entry wins, in either order.
+    assert_eq!(s.parse(&set(&[(legacy.as_str(), "7"), ("WW_TEST_N", "128")])).unwrap(), want);
+    assert_eq!(s.parse(&set(&[("WW_TEST_N", "128"), (legacy.as_str(), "7")])).unwrap(), want);
+    // A legacy boot-only name is reported under its WW_ name.
+    let boot_only = crate::env::legacy_name("WW_MOE_CACHE_GIB").unwrap();
+    let e = s.parse(&set(&[(boot_only.as_str(), "70")])).unwrap_err();
+    assert!(e.starts_with("WW_MOE_CACHE_GIB is not switchable"), "{e}");
+    // The answer names the canonical flag.
+    let rx = s.submit(s.parse(&set(&[(legacy.as_str(), "128")])).unwrap());
+    s.service(false);
+    let Outcome::Applied { applied: a, generation } = applied(rx) else { panic!("not applied") };
+    assert_eq!(s.applied_json(&a, generation)["applied"], json!({"WW_TEST_N": "128"}));
 }

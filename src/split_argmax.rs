@@ -1,4 +1,4 @@
-//! `DS4_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): keep the
+//! `WW_SPLIT_ARGMAX` (docs/split-argmax-2026-12-07.md): keep the
 //! tensor-parallel vocabulary head's two output halves on the GPUs that
 //! computed them and select the target token from per-half candidates.
 //!
@@ -55,16 +55,16 @@ pub(crate) fn parse(value: Option<&str>) -> Result<Mode> {
         None | Some("" | "0") => Mode::Off,
         Some("1") => Mode::All,
         Some("greedy") => Mode::Greedy,
-        Some(other) => bail!("DS4_SPLIT_ARGMAX must be 0, 1 or greedy (got {other:?})"),
+        Some(other) => bail!("WW_SPLIT_ARGMAX must be 0, 1 or greedy (got {other:?})"),
     })
 }
 
 static MODE: OnceLock<Mode> = OnceLock::new();
 
-/// Validate `DS4_SPLIT_ARGMAX` at boot (an invalid value is a startup
+/// Validate `WW_SPLIT_ARGMAX` at boot (an invalid value is a startup
 /// error) and return the boot line when it is on.
 pub(crate) fn configured() -> Result<Option<String>> {
-    let mode = parse(std::env::var("DS4_SPLIT_ARGMAX").ok().as_deref())?;
+    let mode = parse(crate::env::var("WW_SPLIT_ARGMAX").ok().as_deref())?;
     let mode = *MODE.get_or_init(|| mode);
     Ok(boot_line(mode))
 }
@@ -83,7 +83,7 @@ pub(crate) fn mode() -> Mode {
     if let Some(code) = crate::runtime_flags::SPLIT_ARGMAX.get() {
         return Mode::from_code(code);
     }
-    *MODE.get_or_init(|| parse(std::env::var("DS4_SPLIT_ARGMAX").ok().as_deref()).unwrap_or(Mode::Off))
+    *MODE.get_or_init(|| parse(crate::env::var("WW_SPLIT_ARGMAX").ok().as_deref()).unwrap_or(Mode::Off))
 }
 
 /// How one session's selection over split logits runs.

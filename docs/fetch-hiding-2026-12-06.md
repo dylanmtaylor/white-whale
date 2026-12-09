@@ -1,8 +1,8 @@
-# R4-7: lossless fetch hiding (`DS4_FETCH_SPLIT=1`, design and implementation, 2026-12-06)
+# R4-7: lossless fetch hiding (`WW_FETCH_SPLIT=1`, design and implementation, 2026-12-06)
 
-> **Result 2026-12-06 (r69): passed every gate and promoted** (`DS4_FETCH_SPLIT=1` live on `tp2-r69-20261206`, with `DS4_EARLY_STAGING=1`). GPU identity test bit-identical with `DS4_FAST_BUILD=1` and `0`; the no-join control differs on every fetched case. Alone: C6 404k `forward_ms` 66.4 → 61.3 ms, C1 +0.9 %, 25k +1.0 %, outputs identical, `joins == late_launches`, poison boot clean. nsys: copy-engine-only idle on GPU 2 6.0 → 0.9 ms per C6 step, fetches on the critical path 6.4 → 1.5 ms. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
+> **Result 2026-12-06 (r69): passed every gate and promoted** (`WW_FETCH_SPLIT=1` live on `tp2-r69-20261206`, with `WW_EARLY_STAGING=1`). GPU identity test bit-identical with `WW_FAST_BUILD=1` and `0`; the no-join control differs on every fetched case. Alone: C6 404k `forward_ms` 66.4 → 61.3 ms, C1 +0.9 %, 25k +1.0 %, outputs identical, `joins == late_launches`, poison boot clean. nsys: copy-engine-only idle on GPU 2 6.0 → 0.9 ms per C6 step, fetches on the critical path 6.4 → 1.5 ms. [Report](../benchmarks/reports/r69-early-staging-fetch-split-20261206.md)
 
-This is item R4-7 of the [round-4 design](vllm-gap-round4-2026-12-06.md). The round-4 doc called the flag `DS4_LATE_MISS_LAUNCH`; the implemented flag is `DS4_FETCH_SPLIT`.
+This is item R4-7 of the [round-4 design](vllm-gap-round4-2026-12-06.md). The round-4 doc called the flag `WW_LATE_MISS_LAUNCH`; the implemented flag is `WW_FETCH_SPLIT`.
 
 The work was done on the CPU only. The code builds and the CPU suite passes (224 passed, 0 failed, 67 ignored). Nothing has run on a GPU yet. Branch: `experiment/fetch-hiding`, based on `main` plus `docs/round4-design`.
 
@@ -20,7 +20,7 @@ Because the copies sit on the same stream, the pass cannot start until every fet
 
 ## 2. Mechanism
 
-The flag only acts on the waiting resident path. It is off when `DS4_PREFETCH` is on, and off on any layer that has CPU-expert routes.
+The flag only acts on the waiting resident path. It is off when `WW_PREFETCH` is on, and off on any layer that has CPU-expert routes.
 
 For each device, the acquire loop runs exactly as before, with two additions:
 
@@ -113,7 +113,7 @@ Pass 1 never reads a slot that a copy of this layer writes. A hit is touched wit
 The join is enqueued before the late pass, and before every later operation on L that could free, reuse or overwrite a fetched slot:
 
 - later layers' acquires, `ds_slot_free` with `cudaFreeAsync(slot, ds_stream())` (`native/moe.cu:805`), and slot reuse;
-- the side-stream free of `DS4_SLOT_FREE_ALL`, which waits on both legacy streams.
+- the side-stream free of `WW_SLOT_FREE_ALL`, which waits on both legacy streams.
 
 On error paths, `FetchJoinGuard` (`src/moe.rs:4777`) joins both devices on drop. If `ds_fetch_join` cannot enqueue the wait, it drains the fetch stream on the host, and a failed drain is fatal, like `ds_moe_peer_end`.
 
@@ -135,19 +135,19 @@ The round-4 doc asked for separate descriptor regions for the two passes. That i
 
 ### Arena v2
 
-`DS4_FETCH_SPLIT` is on the allow-list as `Either`: 0 and 1 are audited, and any other value refuses the arena.
+`WW_FETCH_SPLIT` is on the allow-list as `Either`: 0 and 1 are audited, and any other value refuses the arena.
 
 - The split layer allocates no arena slice.
 - Every reader of an arena buffer (`x`, `weighted`, `packed`, the graph entry's buffers) is still the owner's legacy stream; the peer reads only link-owned staging.
 - The fetch stream reads pinned cold copies and writes expert slots, neither of which is arena memory.
 
-This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
+This still needs the poison boot (`WW_DECODE_ARENA_POISON=1`).
 
 ### Other constraints
 
 - **No host syncs.** The new path adds none. `ds_fetch_join` enqueues a stream wait; the only host wait is on its failure path.
-- **`DS4_MOE_STATS`.** The flag is independent of `DS4_MOE_STATS`. The new counters are relaxed atomics, like `resident_wait_layers`. Host timers run only with `DS4_STEP_TIMING=1`.
-- **Thread safety.** The fetch state is one static entry per device. Only the engine thread's resident decode path uses it. The prompt threads (`DS4_PROMPT_THREADS`) never set `fetch_split`.
+- **`WW_MOE_STATS`.** The flag is independent of `WW_MOE_STATS`. The new counters are relaxed atomics, like `resident_wait_layers`. Host timers run only with `WW_STEP_TIMING=1`.
+- **Thread safety.** The fetch state is one static entry per device. Only the engine thread's resident decode path uses it. The prompt threads (`WW_PROMPT_THREADS`) never set `fetch_split`.
 
 ## 5. Counters (`/metrics` → `decode_moe`)
 
@@ -159,8 +159,8 @@ This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
 | `fetch_split_first_launches` / `fetch_split_late_launches` | Passes launched on split devices |
 | `fetch_split_joins` | Late passes whose device had fetch-stream copies to join. Invariant: equals `fetch_split_late_launches` (a device splits only when it forked) |
 | `fetch_split_skipped_no_fork` | Devices that fetched but issued no fetch-stream copy (synchronous uploads or the stream fallback), run as the single pass |
-| `fetch_split_first_launch_ms` | `DS4_STEP_TIMING=1` only: host ms on split layers from the start of the acquires to the last first-pass enqueue |
-| `fetch_split_late_launch_ms` | `DS4_STEP_TIMING=1` only: host ms from there to the end of the launch phase (late passes plus the peer collect enqueue) |
+| `fetch_split_first_launch_ms` | `WW_STEP_TIMING=1` only: host ms on split layers from the start of the acquires to the last first-pass enqueue |
+| `fetch_split_late_launch_ms` | `WW_STEP_TIMING=1` only: host ms from there to the end of the launch phase (late passes plus the peer collect enqueue) |
 
 ## 6. Failure modes and limits
 
@@ -171,7 +171,7 @@ This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
 - **Copy-engine contention.** The H2D copies now run concurrently with kernels and may share copy engines with P2P staging and collect copies. Check the gate capture.
 - **nsys labels.** E0 labels ~21 fetches per step as "P2P GPU 1→2". The code has no device-to-device expert copy; every decode miss is an H2D from `cudaHostAllocPortable` memory. The gate capture should confirm that these copies now appear on the fetch stream.
 - **A wrong partition would not fail quietly.** If a route were dropped from both halves, the output would differ and the hash gate would catch it. If the join were missing, the late pass would read a half-copied slot; the GPU identity test has a negative control for this (`FETCH_SPLIT_NO_JOIN=1`).
-- **Not combined with** `DS4_RESIDENT_NOWAIT` (a different branch), CPU experts, or `DS4_PREFETCH`.
+- **Not combined with** `WW_RESIDENT_NOWAIT` (a different branch), CPU experts, or `WW_PREFETCH`.
 
 ## 7. Tests
 
@@ -192,16 +192,16 @@ This still needs the poison boot (`DS4_DECODE_ARENA_POISON=1`).
 
 ```bash
 cd /tmp/ds4-fetch-hiding
-DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
-  nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+  nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_fetch_split_matches_single_pass -- --ignored --nocapture
 # Negative control (expect "DIFFERENT" lines for the fetched cases, not a failure):
-FETCH_SPLIT_NO_JOIN=1 DS4_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+FETCH_SPLIT_NO_JOIN=1 WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
   ... cuda_fetch_split_matches_single_pass -- --ignored --nocapture
 ```
 
-Run it again with `DS4_FAST_BUILD=0` to cover the serial builder.
+Run it again with `WW_FAST_BUILD=0` to cover the serial builder.
 
 ## 8. A/B plan (round-4 common protocol, 2-sample cap)
 
@@ -210,7 +210,7 @@ Run it again with `DS4_FAST_BUILD=0` to cover the serial builder.
 ```bash
 cd /tmp/ds4-fetch-hiding
 nice -n 19 env CARGO_BUILD_JOBS=6 CUDA_HOME=/usr/local/cuda \
-  DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+  WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
   cargo build --release --locked --features recipe-prefill,flashinfer-prefill
 docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t ds4-flash-rs:fetch-split-20261206 .
 ```
@@ -220,8 +220,8 @@ With the flag unset, the image runs the same code paths as r68c: control arms on
 **Order:**
 
 1. The GPU identity test (§7).
-2. One poison boot: `DS4_FETCH_SPLIT=1 DS4_DECODE_ARENA_POISON=1`, C6 `--rounds 1` and C1 `--rounds 1`. Pass condition: no `POISON CHECK FAILED`, no Xid.
-3. The C / X / C bracket, 2 samples per workload, every boot on `production.env` (r68c) plus `DS4_MOE_STATS=0 DS4_STEP_TIMING=1`, 600 W, a fresh prefix tier, GPU core dumps on, the hang watchdog, and the env check.
+2. One poison boot: `WW_FETCH_SPLIT=1 WW_DECODE_ARENA_POISON=1`, C6 `--rounds 1` and C1 `--rounds 1`. Pass condition: no `POISON CHECK FAILED`, no Xid.
+3. The C / X / C bracket, 2 samples per workload, every boot on `production.env` (r68c) plus `WW_MOE_STATS=0 WW_STEP_TIMING=1`, 600 W, a fresh prefix tier, GPU core dumps on, the hang watchdog, and the env check.
 
    Per boot: cold six-client 404k coding prime, then the following workloads in order (HIST = `benchmarks/results/agents/vllm-gap-coding-20261205/histories.json`):
 
@@ -231,17 +231,17 @@ With the flag unset, the image runs the same code paths as r68c: control arms on
    | C1 | `tools/long_decode.py --histories $HIST --clients 1 --output 768 --rounds 2` |
    | 25k C6 | `tools/edit_scaling.py --clients 6 --waves 2 --vary 7` |
 
-   With the R3 drivers (copy `arm.sh`, `session.sh`, `check.py`, `summarize.py`, `watchdog.sh` and `core-compose.yml` from `benchmarks/results/agents/r3-kernels-20261206/` into a new `benchmarks/results/agents/r4-7-fetch-split-<date>/` and point `DS4_BENCH_OUT` there):
+   With the R3 drivers (copy `arm.sh`, `session.sh`, `check.py`, `summarize.py`, `watchdog.sh` and `core-compose.yml` from `benchmarks/results/agents/r3-kernels-20261206/` into a new `benchmarks/results/agents/r4-7-fetch-split-<date>/` and point `WW_BENCH_OUT` there):
 
    ```bash
-   CF="WT=/tmp/ds4-fetch-hiding,DS4_IMAGE=ds4-flash-rs:fetch-split-20261206,DS4_STEP_TIMING=1"
+   CF="WT=/tmp/ds4-fetch-hiding,WW_IMAGE=ds4-flash-rs:fetch-split-20261206,WW_STEP_TIMING=1"
    K="CHECK=--off,CHECK=--arena2"
    env -u SHELLOPTS bash $O/session.sh \
-     "PF:poison,$CF,DS4_FETCH_SPLIT=1,DS4_DECODE_ARENA_POISON=1,$K" \
-     "C1:abx,$CF,$K" "X1:abx,$CF,DS4_FETCH_SPLIT=1,$K" "C2:abx,$CF,$K"
+     "PF:poison,$CF,WW_FETCH_SPLIT=1,WW_DECODE_ARENA_POISON=1,$K" \
+     "C1:abx,$CF,$K" "X1:abx,$CF,WW_FETCH_SPLIT=1,$K" "C2:abx,$CF,$K"
    ```
 
-4. An nsys gate in X (`gate` kind, `DS4_NVTX=1`). Expected:
+4. An nsys gate in X (`gate` kind, `WW_NVTX=1`). Expected:
    - both-idle "copy engine busy" falls from 5.59 to ≤ 2 ms per C6 step;
    - the expert H2D copies appear on a non-default stream;
    - owner idle behind peer fetches falls from 1.15 ms.
@@ -276,7 +276,7 @@ A reviewer must check each item below. Items 14 and 15 were added after the firs
 | 10 | **View allocation cannot evict a touched slot.** It is allocated before the acquires, once per device, and freed in `Drop`. | `src/moe.rs:1614–1626`, call `:4122–4133`, `Drop` `:2359`. |
 | 11 | **Arena v2 audit.** No arena slices; readers stay single-stream; allow-list entry `Either`; test. Poison boot pending. | `src/decode_arena_v2.rs:134`; test `fetch_split_runs_with_the_arena`. |
 | 12 | **No host sync in the step.** Only enqueues, except the join's failure path (drain, else fatal). | `native/moe.cu:960–984`. |
-| 13 | **`DS4_MOE_STATS=0` semantics.** The flag is not tied to `metrics`; `report_pass` is unchanged; counters are relaxed atomics; timers run only with `DS4_STEP_TIMING=1`. | `src/moe.rs:4933–4953`, `decode_moe_stats` `:4975`. |
+| 13 | **`WW_MOE_STATS=0` semantics.** The flag is not tied to `metrics`; `report_pass` is unchanged; counters are relaxed atomics; timers run only with `WW_STEP_TIMING=1`. | `src/moe.rs:4933–4953`, `decode_moe_stats` `:4975`. |
 | 14 | **Split only with a fork.** A device splits only when `ds_fetch_pending(device)` is set after its acquires. Pending is per-device host state, set by a forked copy and cleared by every join (late pass or guard), so it reflects this layer's copies on this device only. Otherwise the original `build` and single pass run, and `fetch_split_skipped_no_fork` is counted. Every split device therefore joins: `joins == late_launches`. | `src/moe.rs:4352` and `fn fetch_split_mode` `:4798`; `native/moe.cu:968`; test `fetch_split_hits_keep_their_slots_through_the_group` (fork model, truth table, invariant). |
 | 15 | **Stream-creation fallback.** On a creation failure: one log line, the error is cleared (not sticky), and the copy goes through `ds_moe_copy_h2d_async` on the legacy stream, now and later on that device. No pending flag is set, so the layer keeps the single pass. | `native/moe.cu:950–958`. |
 | 16 | **GPU identity test passes, and its negative control shows a difference.** | Not run (CPU-only task). Command in §7. |

@@ -1,16 +1,16 @@
 //! Decode-step CUDA graphs for the resident decode path, bucketed by the
-//! step's row count (default off; `DS4_DECODE_GRAPH`).
+//! step's row count (default off; `WW_DECODE_GRAPH`).
 //!
-//! `DS4_DECODE_GRAPH=1` (prototype, docs/decode-step-graphs-2026-12-05.md):
+//! `WW_DECODE_GRAPH=1` (prototype, docs/decode-step-graphs-2026-12-05.md):
 //! per (device, layer, bucket) one graph records the segment between the
 //! attention output and the expert dispatch:
 //!
 //! `expand(h, y_attn)` → `prepare(ffn)` (hyper-connection projection and
-//! norm; one `expand_prepare` with `DS4_FUSE_RESIDUAL=1`) → router GEMM → GPU
+//! norm; one `expand_prepare` with `WW_FUSE_RESIDUAL=1`) → router GEMM → GPU
 //! top-k → router read-back start (pinned D2H and an external event record) →
 //! shared expert (w1, w3, SwiGLU, w2).
 //!
-//! `DS4_DECODE_GRAPH=2` (stage B/C, docs/decode-graph-stage-bc-2026-12-06.md):
+//! `WW_DECODE_GRAPH=2` (stage B/C, docs/decode-graph-stage-bc-2026-12-06.md):
 //! the routing-free attention + dense part of every layer, as two graphs per
 //! (device, layer, bucket):
 //!
@@ -92,11 +92,11 @@ const ALIGN: usize = 64;
 /// Capture attempts per key before the key stays eager for the process.
 const CAPTURE_ATTEMPTS: u32 = 3;
 
-/// `DS4_DECODE_GRAPH`: 0 (off, default), 1 (FFN-entry prototype) or 2 (stage
+/// `WW_DECODE_GRAPH`: 0 (off, default), 1 (FFN-entry prototype) or 2 (stage
 /// B/C attention + dense segments). Anything else is off.
 pub(crate) fn mode() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| parse_mode(std::env::var("DS4_DECODE_GRAPH").ok().as_deref()))
+    *MODE.get_or_init(|| parse_mode(crate::env::var("WW_DECODE_GRAPH").ok().as_deref()))
 }
 
 fn parse_mode(v: Option<&str>) -> u8 {
@@ -111,14 +111,14 @@ pub(crate) fn enabled() -> bool {
     mode() != 0
 }
 
-/// `DS4_DECODE_GRAPH_BUCKETS` (comma-separated row counts, default vLLM's
+/// `WW_DECODE_GRAPH_BUCKETS` (comma-separated row counts, default vLLM's
 /// `1,2,4,6,8,12,16,24,32,36`).
 fn buckets() -> &'static [usize] {
     static B: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
     B.get_or_init(|| {
-        parse_buckets(std::env::var("DS4_DECODE_GRAPH_BUCKETS").ok().as_deref())
+        parse_buckets(crate::env::var("WW_DECODE_GRAPH_BUCKETS").ok().as_deref())
             .unwrap_or_else(|e| {
-                eprintln!("DS4_DECODE_GRAPH_BUCKETS ignored: {e:#}");
+                eprintln!("WW_DECODE_GRAPH_BUCKETS ignored: {e:#}");
                 parse_buckets(None).unwrap()
             })
     })
@@ -141,19 +141,19 @@ fn parse_buckets(spec: Option<&str>) -> Result<Vec<usize>> {
 
 /// Row counts at which a dense projection changes kernel shape for the same
 /// weights (`native/dense.cu` `ds_project`): MXFP8 projections reuse decoded
-/// weights across `DS4_VERIFY_MX_TILES` fragments from 32 rows, and with
-/// `DS4_DOT_TILE=1` the stable dot switches tiles at 12 and 32. Padding
+/// weights across `WW_VERIFY_MX_TILES` fragments from 32 rows, and with
+/// `WW_DOT_TILE=1` the stable dot switches tiles at 12 and 32. Padding
 /// across a switch would change the kernel the real rows run through.
-/// `DS4_VERIFY_MX_TILES_UPTO=n` adds a switch at `n + 1` (one tile up to `n`
+/// `WW_VERIFY_MX_TILES_UPTO=n` adds a switch at `n + 1` (one tile up to `n`
 /// rows); the 32-row switch is kept, which only forgoes some padding.
 fn tile_switches() -> &'static [usize] {
     static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        let upto = crate::runtime::verification_single_upto(std::env::var(
-            "DS4_VERIFY_MX_TILES_UPTO",
+        let upto = crate::runtime::verification_single_upto(crate::env::var(
+            "WW_VERIFY_MX_TILES_UPTO",
         ))
         .unwrap_or(0);
-        tile_switches_for(std::env::var("DS4_DOT_TILE").as_deref() == Ok("1"), upto)
+        tile_switches_for(crate::env::var("WW_DOT_TILE").as_deref() == Ok("1"), upto)
     })
 }
 
@@ -181,11 +181,11 @@ pub(crate) enum Reason {
     /// `forward_layers` step that is not a resident decode step: prefill or a
     /// mixed batch, a decoder skip, bounded replay, BF16 streams, a plain
     /// multi-row decode, or an MoE configuration without the resident path
-    /// (`DS4_MOE_CUDA_GRAPH=1`, no GPU dispatch/slot table, unfused or
+    /// (`WW_MOE_CUDA_GRAPH=1`, no GPU dispatch/slot table, unfused or
     /// unstaged experts); with `=2` also attention outside the grouped
     /// tensor-core decode path (a session below position 64, a replay
-    /// window, `DS4_DECODE_TP=1`, host index selection or ungrouped
-    /// attention). Two-home steps (`DS4_HOMES=2` with sessions on both homes)
+    /// window, `WW_DECODE_TP=1`, host index selection or ungrouped
+    /// attention). Two-home steps (`WW_HOMES=2` with sessions on both homes)
     /// run `forward_layers_lanes` and are never planned or counted.
     Ineligible,
     /// The key's first sighting: ran eagerly to warm caches and scratch.
@@ -204,7 +204,7 @@ pub(crate) enum Reason {
     /// The MoE layer did not take the resident path and recomputed the
     /// router and shared expert itself.
     EntryUnused,
-    /// `DS4_DECODE_GRAPH_MAX` executable graphs are held; ran eagerly.
+    /// `WW_DECODE_GRAPH_MAX` executable graphs are held; ran eagerly.
     GraphLimit,
     /// The step's inputs are not where a graph expects them (the arena could
     /// not be allocated or adopted, or the bucket does not fit it); the
@@ -303,7 +303,7 @@ fn disabled() -> bool {
     DISABLED.load(Relaxed)
 }
 
-/// `DS4_DECODE_GRAPH_INJECT_FAIL=1` (GPU smoke test of the fallback): the first
+/// `WW_DECODE_GRAPH_INJECT_FAIL=1` (GPU smoke test of the fallback): the first
 /// head recording of the process launches an empty kernel on the legacy stream
 /// after `wq_b` (the tensor-parallel fork has joined the peer). With strict
 /// recording that invalidates the capture; the head runs eagerly
@@ -312,11 +312,11 @@ fn disabled() -> bool {
 pub(crate) fn inject_fail_point() -> Result<()> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let on = *ON.get_or_init(|| std::env::var("DS4_DECODE_GRAPH_INJECT_FAIL").as_deref() == Ok("1"));
+    let on = *ON.get_or_init(|| crate::env::var("WW_DECODE_GRAPH_INJECT_FAIL").as_deref() == Ok("1"));
     if !on || !capturing() || DONE.swap(true, Relaxed) {
         return Ok(());
     }
-    eprintln!("decode graph: DS4_DECODE_GRAPH_INJECT_FAIL launching on the legacy stream inside a recording");
+    eprintln!("decode graph: WW_DECODE_GRAPH_INJECT_FAIL launching on the legacy stream inside a recording");
     cuda(unsafe { ds_dg_inject_legacy_noop() }, "injected legacy-stream launch")
 }
 
@@ -328,7 +328,7 @@ pub(crate) fn fallback(reason: Reason) {
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct Stats {
-    /// `DS4_DECODE_GRAPH` mode (1 or 2).
+    /// `WW_DECODE_GRAPH` mode (1 or 2).
     mode: u8,
     /// A stream was left capturing after a recording: graphs are off for the
     /// rest of the process.
@@ -351,7 +351,7 @@ pub(crate) struct Stats {
     padded_rows: u64,
     /// `=2`: descriptor-table uploads (one per layer).
     table_uploads: u64,
-    /// `DS4_DECODE_GRAPH_VERIFY=1`: route read-backs compared against a
+    /// `WW_DECODE_GRAPH_VERIFY=1`: route read-backs compared against a
     /// synchronous copy, and how many differed.
     routes_verified: u64,
     routes_mismatched: u64,
@@ -359,7 +359,7 @@ pub(crate) struct Stats {
     graph_fallbacks: BTreeMap<&'static str, u64>,
 }
 
-/// `/metrics` section; `None` (omitted) unless `DS4_DECODE_GRAPH` is 1 or 2.
+/// `/metrics` section; `None` (omitted) unless `WW_DECODE_GRAPH` is 1 or 2.
 pub(crate) fn stats() -> Option<Stats> {
     if !enabled() {
         return None;
@@ -411,12 +411,12 @@ pub(crate) fn set_capturing_for_test(on: bool) {
     CAPTURING.with(|c| c.set(on));
 }
 
-/// `DS4_DECODE_GRAPH_VERIFY=1` (debug): after each replayed layer's router
+/// `WW_DECODE_GRAPH_VERIFY=1` (debug): after each replayed layer's router
 /// wait, compare the pinned read-back the graph's external event released
 /// with a synchronous copy of the routes.
 pub(crate) fn verify() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_GRAPH_VERIFY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_GRAPH_VERIFY").as_deref() == Ok("1"))
 }
 
 pub(crate) fn verify_routes(layer: usize, released: &[f32], synchronous: &[f32]) {
@@ -830,7 +830,7 @@ fn record(
         && !DISABLED.swap(true, Relaxed)
     {
         eprintln!(
-            "decode graph: a stream is still capturing after the recording of layer {layer} bucket {bucket} segment {kind:?} (status {ended}); DS4_DECODE_GRAPH disabled for this process"
+            "decode graph: a stream is still capturing after the recording of layer {layer} bucket {bucket} segment {kind:?} (status {ended}); WW_DECODE_GRAPH disabled for this process"
         );
     }
     // Pool returns deferred while recording (none are expected: the segment
@@ -854,19 +854,19 @@ fn record(
     }
 }
 
-/// `DS4_DECODE_GRAPH_TRACE=1`: log every capture with its node count. With
-/// `DS4_DECODE_GRAPH_STRICT=1` (default) a launch that bypasses
+/// `WW_DECODE_GRAPH_TRACE=1`: log every capture with its node count. With
+/// `WW_DECODE_GRAPH_STRICT=1` (default) a launch that bypasses
 /// `ds_stream()` fails the recording instead of going missing.
 fn trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS4_DECODE_GRAPH_TRACE").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::env::var("WW_DECODE_GRAPH_TRACE").as_deref() == Ok("1"))
 }
 
-/// `DS4_DECODE_GRAPH_MAX` (default 2048): executable graphs held at once.
+/// `WW_DECODE_GRAPH_MAX` (default 2048): executable graphs held at once.
 fn graph_limit() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("DS4_DECODE_GRAPH_MAX")
+        crate::env::var("WW_DECODE_GRAPH_MAX")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(2048)
@@ -1062,7 +1062,7 @@ enum Action {
     Replay,
     /// Ready but an address moved: destroy, run eagerly, record again later.
     Stale,
-    /// Warm, but `DS4_DECODE_GRAPH_MAX` graphs are held: run eagerly.
+    /// Warm, but `WW_DECODE_GRAPH_MAX` graphs are held: run eagerly.
     Limit,
     /// Warm: record, check, launch.
     Record,
@@ -1434,10 +1434,10 @@ mod tests {
         assert_eq!(bucket_for(32, &b, &s), Some(32));
         assert_eq!(bucket_for(33, &b, &s), Some(36));
         assert_eq!(bucket_for(37, &b, &s), None);
-        // DS4_DOT_TILE=1 adds the 12-row switch.
+        // WW_DOT_TILE=1 adds the 12-row switch.
         assert_eq!(bucket_for(9, &b, &[12, 32]), Some(9));
         assert_eq!(bucket_for(12, &b, &[12, 32]), Some(12));
-        // The maximum-padding check bucket (`DS4_DECODE_GRAPH_BUCKETS=36`).
+        // The maximum-padding check bucket (`WW_DECODE_GRAPH_BUCKETS=36`).
         let one = parse_buckets(Some("36")).unwrap();
         assert_eq!(bucket_for(7, &one, &s), Some(7));
         assert_eq!(bucket_for(33, &one, &s), Some(36));

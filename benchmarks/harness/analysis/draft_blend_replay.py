@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""CPU replay of blended draft proposals (learned DSpark head + prompt/output lookup), `DS4_DRAFT_BLEND`.
+"""CPU replay of blended draft proposals (learned DSpark head + prompt/output lookup), `WW_DRAFT_BLEND`.
 
 Question: per round, the engine proposes EITHER the lookup continuation OR the learned (MTP/DSpark) draft
 (`src/model.rs` `step_batch`: lookup if it proposes anything, else learned). Would a proposal built from both sources
 commit more tokens per verify row? This tool replays recorded token streams through an exact Python port of
-`PromptLookup::propose` (`src/prompt_lookup.rs`) and a learned-round model taken from a `DS4_CONFIDENCE_TRACE=1`
+`PromptLookup::propose` (`src/prompt_lookup.rs`) and a learned-round model taken from a `WW_CONFIDENCE_TRACE=1`
 boot, under several proposal rules, and turns tokens and rows into tok/s with the speculation study's row-cost model
 (docs/speculation-acceptance-study-2026-12-07.md section 1.4).
 
@@ -22,11 +22,11 @@ Corpus (`corpus` subcommands; token ids rendered by the serving template, `chat:
 Rules (`--variants`; default all; every rule commits the same recorded stream, so a rule gains by needing fewer
 rounds and loses by verifying more rows):
   today          production: lookup if it proposes, else learned (gated), else target only
-  learned_only   no lookup (DS4_PROMPT_LOOKUP=0)
+  learned_only   no lookup (WW_PROMPT_LOOKUP=0)
   lookup_only    no learned drafter (learned_ready = false: lookup also proposes on short matches)
   tailM{o,p}     blend (a): the learned round's gated draft, appended to the history, re-enters a prompt source with a
                  suffix match >= M; that source's continuation is appended after the learned tokens (lookup widths:
-                 16 below a 32-token match, 64 below 64, else up to DS4_LOOKUP_K in total). `o` (optimistic): no tail
+                 16 below a 32-token match, 64 below 64, else up to WW_LOOKUP_K in total). `o` (optimistic): no tail
                  when the learned draft holds a wrong token; `p` (pessimistic): the wrong token copied the source, the
                  tail fired anyway and all its rows were wasted. M = 16 is the engine's adaptive threshold.
   oracle_tail    bound for any tail rule: after a fully accepted learned draft, the best prompt source's correct
@@ -69,8 +69,8 @@ import confidence_replay as cr  # noqa: E402
 
 EOS = 1
 VOCAB = 129280
-PRODUCTION_POLICY = "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"  # production.env DS4_CONFIDENCE_POLICY (r76)
-SPEC_K, SPEC_K_SOLO, LOOKUP_K = 7, 9, 128  # production.env: DS4_SPEC_K default 7, DS4_SPEC_K_SOLO=9, DS4_LOOKUP_K=128
+PRODUCTION_POLICY = "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"  # production.env WW_CONFIDENCE_POLICY (r76)
+SPEC_K, SPEC_K_SOLO, LOOKUP_K = 7, 9, 128  # production.env: WW_SPEC_K default 7, WW_SPEC_K_SOLO=9, WW_LOOKUP_K=128
 # Fixture -> (S_ref ms per step, ms per verify row, ms per learned round (drafter), sessions per step).
 DEFAULT_COSTS = {
     "c1": (23.03, 1.0, 2.5, 1.0),  # r71 X1: 23.03 ms at 8.29 rows; drafter ~1.9 ms kernels + ~0.6 ms host tail
@@ -428,7 +428,7 @@ def simulate(s: Session, variant: str, lookup: PromptLookup, model: LearnedModel
         proposal: list[int] = []
         if kind != "learned_only":
             proposal = lookup.propose(ids, n, remaining, learned_ready, single)
-            if kind == "cap":  # not a blend: a shorter lookup budget (DS4_LOOKUP_K = M), for comparison
+            if kind == "cap":  # not a blend: a shorter lookup budget (WW_LOOKUP_K = M), for comparison
                 proposal = proposal[:min_match]
         if proposal:
             acc = agree(proposal, out, j + 1)
@@ -640,8 +640,8 @@ def corpus_requests(a) -> int:
     (out / "requests.json").write_text(json.dumps(reqs))
     (out / "index.json").write_text(json.dumps(index))
     print(f"{len(reqs)} requests -> {out}/requests.json; render with:\n"
-          f"  CUDA_VISIBLE_DEVICES= DS4_TEST_PACK=/mnt/models/dsv41-flash-exl3 DS4_RENDER_IN={out}/requests.json "
-          f"DS4_RENDER_OUT={out}/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill "
+          f"  CUDA_VISIBLE_DEVICES= WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 WW_RENDER_IN={out}/requests.json "
+          f"WW_RENDER_OUT={out}/ids.json cargo test --release --locked --features recipe-prefill,flashinfer-prefill "
           f"--bin ds4-flash-rs render_requests_for_replay -- --ignored")
     return 0
 
@@ -742,7 +742,7 @@ def main(argv=None) -> int:
     rq.add_argument("--out", required=True)
     asm = csub.add_parser("assemble")
     asm.add_argument("--dir", required=True, help="directory with requests.json, index.json and rendered ids.json")
-    asm.add_argument("--trace", help="DS4_CONFIDENCE_TRACE=1 server log (.gz)")
+    asm.add_argument("--trace", help="WW_CONFIDENCE_TRACE=1 server log (.gz)")
     asm.add_argument("--phases", help="the trace boot's .meta")
     asm.add_argument("--tokenizer", default="/mnt/models/dsv41-flash-exl3/tokenizer.json")
     asm.add_argument("--include-404k", action="store_true", help="keep the C6/C1 sessions (large; not committed)")

@@ -2,10 +2,11 @@
 // and pool trim is recorded in a ring buffer with a wall-clock timestamp and
 // its call site. build.rs pre-includes this header into every native TU, so the
 // macros below redirect the call sites; the wrappers call the real functions.
-// Enabled with DS4_RELEASE_TRACE=1; the ring is printed to stderr once, when a
+// Enabled with WW_RELEASE_TRACE=1; the ring is printed to stderr once, when a
 // traced call returns error 700 or a fatal path calls ds_release_trace_exit().
 // Match the kernel log's Xid address against it with tools/match_release_trace.py.
 #pragma once
+#include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -38,7 +39,7 @@ struct State {
 inline State &state() { static State *s = new State; return *s; }
 inline bool enabled() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_RELEASE_TRACE");
+        const char *v = ds_getenv_flag("WW_RELEASE_TRACE");
         return v && v[0] == '1';
     }();
     return on;
@@ -117,11 +118,11 @@ inline void record(Kind kind, void *ptr, size_t bytes, const void *stream, int r
 }
 }  // namespace ds_trace
 
-// `DS4_MEMINFO_CACHE=1` (lever F3): per-device net bytes of plain device
+// `WW_MEMINFO_CACHE=1` (lever F3): per-device net bytes of plain device
 // allocations, so the expert cache can estimate free VRAM between real
 // cudaMemGetInfo queries. Off (one relaxed atomic load per call) until the
 // Rust side accepts the setting and calls `ds_meminfo_enable(1)`; a refused
-// setting (DS4_ASYNC_TRANSIENTS=1, DS4_POOL_SLACK_FREE=1) never turns it on.
+// setting (WW_ASYNC_TRANSIENTS=1, WW_POOL_SLACK_FREE=1) never turns it on.
 // Each allocation is counted at the driver's 2 MiB page granularity.
 namespace ds_meminfo {
 constexpr int Devices = 16;
@@ -129,7 +130,7 @@ constexpr size_t Granule = size_t(2) << 20;
 inline std::atomic<bool> &flag() { static std::atomic<bool> on{false}; return on; }
 inline bool enabled() { return flag().load(std::memory_order_relaxed); }
 inline size_t charged(size_t bytes) { return (bytes + Granule - 1) / Granule * Granule; }
-// `DS4_MEMINFO_CACHE=2` also reads the monotone halves of `net` (charged bytes
+// `WW_MEMINFO_CACHE=2` also reads the monotone halves of `net` (charged bytes
 // allocated and freed since the flag was armed) and a count of failed device
 // allocations (plain or stream-ordered): any failure drops the anchor.
 struct State {

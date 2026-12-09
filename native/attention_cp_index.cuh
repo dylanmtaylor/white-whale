@@ -1,4 +1,4 @@
-// Context-parallel decode indexer (`DS4_CP_INDEX=1`), stage 1a: one exchange
+// Context-parallel decode indexer (`WW_CP_INDEX=1`), stage 1a: one exchange
 // per layer for every session of the step.
 //
 // The compressed index keys of a source are split into alternating blocks of

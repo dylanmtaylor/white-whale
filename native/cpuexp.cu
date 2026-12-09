@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT. Mailbox layout and protocol adapted from the Diffbot recipe (https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000, recipe/cpuexp/cpuexp_mbox.h, revision 6110453b), original Copyright (c) 2026 Diffbot, MIT; see THIRD_PARTY_NOTICES.md. */ // CPU execution of decode routes whose expert has no VRAM slot
-// (`DS4_CPU_EXPERTS=1`). The CPU side is the recipe's expert runtime
+// (`WW_CPU_EXPERTS=1`). The CPU side is the recipe's expert runtime
 // (`cpuexp/build/libcpuexp_rt.so`, MIT, built for this host's CPU), loaded with
 // dlopen. It computes EXL3 MUL1 experts from the pinned cold-plan copies with
 // AVX-512, next to the weights, so only activations and results cross PCIe.
@@ -318,7 +318,7 @@ extern "C" int ds_promote_done(void *done) {
 }
 
 // ---------------------------------------------------------------------------
-// Sync-free decode (`DS4_SYNC_FREE=1`): the GPU decides which routes go to the
+// Sync-free decode (`WW_SYNC_FREE=1`): the GPU decides which routes go to the
 // CPU (no slot on the device that owns the expert), writes the job into the
 // mailbox and keeps the combine list on the device. The host never reads the
 // routes.
@@ -617,7 +617,7 @@ extern "C" int ds_cpuexp_misses(int device, unsigned *out, int max) {
     return n;
 }
 
-// Expert prefetch during attention (`DS4_PREFETCH`). The predicted routes are
+// Expert prefetch during attention (`WW_PREFETCH`). The predicted routes are
 // copied to pinned memory after the lookahead router; `ready` marks that point
 // on the device's stream and also orders prefetch copies (a reused evicted
 // slot is read only by work queued before it, not by the attention after it).

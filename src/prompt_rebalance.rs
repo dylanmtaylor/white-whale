@@ -2,19 +2,19 @@
 //! Three boot-only, default-off flags; with a flag unset every call site takes
 //! its previous path unchanged (same calls, same arguments).
 //!
-//! - `DS4_PROMPT_PEER_WORK=1`: on prompt chunks the hyper-connection
+//! - `WW_PROMPT_PEER_WORK=1`: on prompt chunks the hyper-connection
 //!   projection and mix update of every fused residual boundary run on the
 //!   owner's side stream (`residual::expand_prepare_to`), so the next
 //!   branch's input, the router and the x push to the peer no longer queue
 //!   behind them. The shared expert and the residual stay on the owner
 //!   (rejected with numbers in the doc).
-//! - `DS4_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores copy the KV state
+//! - `WW_PREFIX_STORE_ASYNC=1`: prefix-checkpoint stores copy the KV state
 //!   to pinned memory on a per-device store stream (`prefix_store`;
 //!   deliberately not registered with the allocator's stream tracking: it
 //!   reads only session-owned attention buffers, freed by `cudaFree`),
 //!   assemble it off the engine thread and publish the entry when the bytes
 //!   landed.
-//! - `DS4_ENGRAM_RETURN_SLICED=1`: the Engram `wkv` tensor-parallel return
+//! - `WW_ENGRAM_RETURN_SLICED=1`: the Engram `wkv` tensor-parallel return
 //!   (layers 1 and 14) is copied back in token slices and the owner's
 //!   interleave and Engram apply run per landed slice. The GEMMs are not
 //!   sliced.
@@ -39,9 +39,9 @@ impl Flag {
     pub(crate) const ALL: [Flag; 3] = [Flag::PeerWork, Flag::StoreAsync, Flag::EngramSliced];
     pub(crate) fn env(self) -> &'static str {
         match self {
-            Flag::PeerWork => "DS4_PROMPT_PEER_WORK",
-            Flag::StoreAsync => "DS4_PREFIX_STORE_ASYNC",
-            Flag::EngramSliced => "DS4_ENGRAM_RETURN_SLICED",
+            Flag::PeerWork => "WW_PROMPT_PEER_WORK",
+            Flag::StoreAsync => "WW_PREFIX_STORE_ASYNC",
+            Flag::EngramSliced => "WW_ENGRAM_RETURN_SLICED",
         }
     }
 }
@@ -61,7 +61,7 @@ pub(crate) fn enabled(flag: Flag) -> bool {
     }
     static ON: [OnceLock<bool>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
     *ON[flag as usize].get_or_init(|| {
-        let on = parse_enabled(std::env::var(flag.env()).ok().as_deref());
+        let on = parse_enabled(crate::env::var(flag.env()).ok().as_deref());
         if on {
             eprintln!("prompt rebalance: {}=1", flag.env());
         }
@@ -86,14 +86,14 @@ pub(crate) fn engram_sliced() -> bool {
 pub(crate) enum HcTail {
     /// Legacy stream, between the fused kernel and the next branch.
     Legacy,
-    /// The device's side stream (`DS4_HC_SIDE_STREAM=1`, decode boundaries).
+    /// The device's side stream (`WW_HC_SIDE_STREAM=1`, decode boundaries).
     DecodeSide,
-    /// The device's side stream on a prompt chunk (`DS4_PROMPT_PEER_WORK=1`).
+    /// The device's side stream on a prompt chunk (`WW_PROMPT_PEER_WORK=1`).
     PromptSide,
 }
 
-/// The dispatch rule (pure, CPU-tested). `decode_side`: `DS4_HC_SIDE_STREAM=1`;
-/// `prompt_side`: `DS4_PROMPT_PEER_WORK=1`. Decode boundaries keep the c1
+/// The dispatch rule (pure, CPU-tested). `decode_side`: `WW_HC_SIDE_STREAM=1`;
+/// `prompt_side`: `WW_PROMPT_PEER_WORK=1`. Decode boundaries keep the c1
 /// rule (FP32 streams, no decode graph, not recording or warming a segment).
 /// Prompt boundaries never record a graph and never adopt `h`/`mix` into the
 /// graph arena, so the graph mode does not matter there; recording or a
@@ -133,10 +133,10 @@ fn parse_slices(value: Option<&str>) -> usize {
     }
 }
 
-/// `DS4_ENGRAM_RETURN_SLICES` (1–8, default 4).
+/// `WW_ENGRAM_RETURN_SLICES` (1–8, default 4).
 pub(crate) fn engram_slices() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| parse_slices(std::env::var("DS4_ENGRAM_RETURN_SLICES").ok().as_deref()))
+    *N.get_or_init(|| parse_slices(crate::env::var("WW_ENGRAM_RETURN_SLICES").ok().as_deref()))
 }
 
 /// Token boundaries of the return slices: `n` = `slices` clamped to [1, 8]
@@ -225,11 +225,11 @@ mod tests {
             assert_eq!(parse_slices(Some(bad)), DEFAULT_ENGRAM_SLICES, "{bad}");
         }
         let names: Vec<_> = Flag::ALL.iter().map(|f| f.env()).collect();
-        assert_eq!(names, ["DS4_PROMPT_PEER_WORK", "DS4_PREFIX_STORE_ASYNC", "DS4_ENGRAM_RETURN_SLICED"]);
+        assert_eq!(names, ["WW_PROMPT_PEER_WORK", "WW_PREFIX_STORE_ASYNC", "WW_ENGRAM_RETURN_SLICED"]);
     }
 
     /// The HC tail dispatch: prompt chunks take the side stream only under
-    /// `DS4_PROMPT_PEER_WORK` (BF16 streams included, any graph mode);
+    /// `WW_PROMPT_PEER_WORK` (BF16 streams included, any graph mode);
     /// decode keeps the c1 rule; recording / warm-up always refuse.
     #[test]
     fn hc_tail_dispatch() {
@@ -247,7 +247,7 @@ mod tests {
                 assert_eq!(hc_tail(true, true, true, b16, mode, false, false), PromptSide);
             }
         }
-        assert_eq!(hc_tail(false, true, false, false, 0, false, false), Legacy, "decode needs DS4_HC_SIDE_STREAM");
+        assert_eq!(hc_tail(false, true, false, false, 0, false, false), Legacy, "decode needs WW_HC_SIDE_STREAM");
         // Decode side: unchanged c1 rule, never on a prompt chunk by itself.
         assert_eq!(hc_tail(true, false, false, false, 0, false, false), DecodeSide);
         assert_eq!(hc_tail(true, false, true, false, 0, false, false), Legacy, "prompt chunks keep the legacy order");

@@ -56,7 +56,7 @@ after startup and can leave the page cache (today's `cold` policy already does t
 0. **Plan and feasibility** (now). Reuse vLLM's expert ids as the initial cold set (same model,
    same agentic workload; the ids are model-level). Retest the S8B kernels on full slots now
    that the free races are fixed (their one fault was intermittent and sync-sensitive). Add
-   `DS4_EXPERT_STATS=<file>`: per (layer, expert) routing counts split decode / prefill, to
+   `WW_EXPERT_STATS=<file>`: per (layer, expert) routing counts split decode / prefill, to
    build our own plan later (`tools/make_plan.py`).
 1. **Pinned cold experts for prompts.** At startup, copy the cold set into `cudaHostAlloc`
    buffers (full layout, 70 GB; ~1–2 min from NVMe, restarts are rare). In the full-slot prompt
@@ -67,10 +67,10 @@ after startup and can leave the page cache (today's `cold` policy already does t
    evicted). Replace the LFU for hot experts with a fixed table; keep a small LFU cache for cold
    experts hot in decode (vLLM's 512-slot idea). Remove `capacity()` evictions for transients
    (headroom is now real).
-3. **Prefill on full slots for every prompt** (`DS4_FULL_TAIL_ROWS` → unlimited) with the S8B
+3. **Prefill on full slots for every prompt** (`WW_FULL_TAIL_ROWS` → unlimited) with the S8B
    kernels; the TP2 rank path and shard-from-full become a flag, then go away. Warm == fresh.
 4. **Tune**: side-stream SM budget, cold cache size, plan from our own routing counts
-   (`DS4_EXPERT_STATS`), decode use of pinned cold experts vs the small cache.
+   (`WW_EXPERT_STATS`), decode use of pinned cold experts vs the small cache.
 
 ## Expected outcome
 
@@ -90,7 +90,7 @@ or better (no reloads after prompts).
   the side stream, batch-pipelined (copies of batch k+1 overlap the kernels of batch k).
 - vLLM's cold set is a poor fit for our traffic: 17.3% of our decode routings land on it (4.4%
   on the sessions it was built from), while the 10,064 most-routed experts of our own counts cover
-  99.8% of decode routings. `DS4_EXPERT_STATS` + `tools/make_plan.py` build a local plan; with
+  99.8% of decode routings. `WW_EXPERT_STATS` + `tools/make_plan.py` build a local plan; with
   the 82 GiB cache limit the hot set can be ~12,600 experts (18% cold) instead of 66%.
 - Pinning 70 GB shrinks the page cache the LFU churn still depends on, so phase 1 alone looks
   worse than the baseline; only the combination (pinned hot set + ring) is meaningful.
@@ -119,13 +119,13 @@ or better (no reloads after prompts).
   per GPU streams 35 GB ≈ 0.7 s — must overlap with the hot-expert work on the main stream, as
   vLLM does with its SM budget; otherwise fall back to uploading cold experts with >N rows.
 - Plan mismatch: a cold set tuned on other sessions can put a hot expert on the host; the
-  cold-expert cache and `DS4_EXPERT_STATS` are the mitigations.
+  cold-expert cache and `WW_EXPERT_STATS` are the mitigations.
 - Pinned 70 GB reduces the page cache for Engram and the prefix RAM tier; measure Engram
   residency after a day of traffic.
 
 ## Device-built descriptors (2026-11-29, late)
 
-`DS4_GPU_PROMPT_DESC=1` moves the per-layer descriptor construction to the GPUs: `pd_block_count`
+`WW_GPU_PROMPT_DESC=1` moves the per-layer descriptor construction to the GPUs: `pd_block_count`
 (per 128-token block, per-expert counts and per-token peer-route counts), `pd_scan` (one block:
 expert prefixes, hot/cold classification by slot presence, job layout, token offsets, a dummy slot
 for padding) and `pd_scatter` (rows in expert-major, token-ascending order with rank-ordered

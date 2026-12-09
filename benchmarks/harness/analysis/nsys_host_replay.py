@@ -2,7 +2,7 @@
 """usage: nsys_host_replay.py <sqlite> [--scenario NAME ...] [PARAM=value ...]
 
 Trace-driven host-time model for docs/c1-launch-removal-2026-12-08.md (CPU go/no-go for launch
-removal at C1). Replays a DS4_NVTX=1 light capture (`nsys launch -t cuda,nvtx`, one engine thread)
+removal at C1). Replays a WW_NVTX=1 light capture (`nsys launch -t cuda,nvtx`, one engine thread)
 with the engine thread's host timeline changed, and reports the resulting step time. Standard
 library only; opens the export read-only.
 

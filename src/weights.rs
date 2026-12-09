@@ -49,10 +49,10 @@ impl Weights {
         }
         let index: Index =
             serde_json::from_reader(File::open(root.join("model.safetensors.index.json"))?)?;
-        let random_engram = match std::env::var("DS4_ENGRAM_RANDOM_READ").as_deref() {
+        let random_engram = match crate::env::var("WW_ENGRAM_RANDOM_READ").as_deref() {
             Ok("1") => true,
             Ok("0") | Err(std::env::VarError::NotPresent) => false,
-            _ => bail!("DS4_ENGRAM_RANDOM_READ must be 0 or 1"),
+            _ => bail!("WW_ENGRAM_RANDOM_READ must be 0 or 1"),
         };
         let shards: BTreeSet<_> = index.weight_map.values().collect();
         let mut w = Self {
@@ -171,10 +171,10 @@ impl Weights {
     /// are unevictable; experts compete for the rest of the page cache, and
     /// their misses are sequential reads. Re-locking cached pages is cheap.
     pub fn lock_engram(&self) -> Result<()> {
-        match std::env::var("DS4_ENGRAM_MLOCK").as_deref() {
+        match crate::env::var("WW_ENGRAM_MLOCK").as_deref() {
             Ok("1") => (),
             Ok("0") | Err(std::env::VarError::NotPresent) => return Ok(()),
-            _ => bail!("DS4_ENGRAM_MLOCK must be 0 or 1"),
+            _ => bail!("WW_ENGRAM_MLOCK must be 0 or 1"),
         }
         unsafe extern "C" {
             fn mlock(addr: *const std::ffi::c_void, len: usize) -> i32;

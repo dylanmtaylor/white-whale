@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: nsys_route_readback.py <sqlite> [range=res_wait]
-Splits the route read-back block (NVTX range `res_wait` on the engine thread, DS4_NVTX=1) into GPU wait and API
+Splits the route read-back block (NVTX range `res_wait` on the engine thread, WW_NVTX=1) into GPU wait and API
 overhead. For every blocking call inside the range (cudaEventSynchronize, cudaStreamSynchronize, cudaMemcpy):
   - event syncs: the awaited event's latest record before the call (CUPTI CUDA_EVENT rows, linked by eventId)
     gives the stream; the last kernel/copy/memset launched on that stream before the record is the awaited work;

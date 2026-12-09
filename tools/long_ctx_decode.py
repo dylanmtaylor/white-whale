@@ -88,7 +88,7 @@ def main():
     t = time.perf_counter()
     primed = wave(args.base, key, [c + "Reply with OK." for c in contexts], 1)
     # Per-client first-token times: round robin finishes the six prompts
-    # together, DS4_PROMPT_ORDER=arrival one after another.
+    # together, WW_PROMPT_ORDER=arrival one after another.
     print(json.dumps(dict(kind="prime", seconds=time.perf_counter() - t,
                           ttft_s=[None if r["first"] is None else round(r["first"] - r["start"], 2) for r in primed],
                           end_s=[round(r["end"] - t, 2) for r in primed],

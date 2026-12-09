@@ -31,7 +31,7 @@ validation in section 5 is designed to separate the two.
 
 ## 2. First-use costs a real request paid after the prompt-only warm-up
 
-The prompt-only warm-up (`DS4_WARMUP=1`, prompt-only mode) runs one 24,776-token prompt with
+The prompt-only warm-up (`WW_WARMUP=1`, prompt-only mode) runs one 24,776-token prompt with
 `limit = 2`. That limit disables the drafter: `start_request` creates a `DraftState` only when
 `limit > 2` (`src/model.rs:882`), and `needs_draft` uses the same rule (`src/model.rs:838`). It does
 run one 1-row target decode step at 24.8k, because the second token comes from a plain step with
@@ -62,15 +62,15 @@ are already warm. It never runs any of the following.
    Markov head's two 129,280 × 256 BF16 tables (`runtime.rs:1543–1544`, about 63 MiB each) and
    `mtp.2.confidence_head.proj` (`src/confidence.rs:116–117`). It also launches the first
    `ds_draft_attend`, `markov` and confidence-gate kernels (`draft.rs:155`, `confidence.rs:103`;
-   the gate is active at `DS4_CONFIDENCE_THRESHOLD=0.4`).
+   the gate is active at `WW_CONFIDENCE_THRESHOLD=0.4`).
 5. **Drafter routed experts.** `moe::draft_forward` (`src/draft.rs:150`) touches the drafter's 384
-   experts, which production does not pin: only `DS4_PIN_DRAFTS=1` pins them
+   experts, which production does not pin: only `WW_PIN_DRAFTS=1` pins them
    (`src/moe.rs:2513–2515`), and the production profile does not set it. Every expert the first
    proposals route to is a cache miss, uploaded from host into the LFU cache.
-6. **Verification shapes.** These are `rows = 1 + k` with k ≤ 7 for `DS4_DRAFTER=code`.
+6. **Verification shapes.** These are `rows = 1 + k` with k ≤ 7 for `WW_DRAFTER=code`.
    `begin_verify` (`src/model.rs:1482`, `src/attention.rs:1020`) is called, and
    `rt.verification = true` (`src/model.rs:1510`) selects the verification projection and MoE
-   paths (`DS4_VERIFY_MX_TILES`). The forward produces multi-row logits from the `head.weight`
+   paths (`WW_VERIFY_MX_TILES`). The forward produces multi-row logits from the `head.weight`
    GEMM with `rows` outputs (`src/batch.rs:960`) and multi-row sampling, then runs
    `finish_verify` and a multi-row DSpark observe. Each new row count is a new GEMM/MoE shape.
    With lazy CUDA module loading (`CUDA_MODULE_LOADING` is not set, so CUDA 12+ defaults to lazy),
@@ -78,7 +78,7 @@ are already warm. It never runs any of the following.
    on its first launch. New transient sizes are also first `cudaMalloc`s in the transient pool.
 7. **Lookup-width verifications.** The first coding request verifies long prompt-lookup spans: the
    slot-batched log shows `speculative source=lookup rounds=18 proposed=988` for the first C1
-   request. Adaptive lookup caps are 16, 64 and `DS4_LOOKUP_K`, all capped at `DS4_LOOKUP_K`
+   request. Adaptive lookup caps are 16, 64 and `WW_LOOKUP_K`, all capped at `WW_LOOKUP_K`
    (default 32, `src/prompt_lookup.rs`; the deployed compose sets 128). At the deployed setting
    the blocks reach 17, 65 and up to 129 rows (`begin_verify` allows at most `WINDOW + 1 = 129`). Random warm-up text
    never proposes these, so these shapes were first seen on a real request.
@@ -87,16 +87,16 @@ are already warm. It never runs any of the following.
 
 8. **Grouped drafting.** `propose_many` with several requests (`src/model.rs:1453`) adds per-request
    slices, `copy_into` and the batch confidence budget (`src/draft.rs:205`, `allocate_batch_budget`
-   when `DS4_CONFIDENCE_BATCH_DELTA` applies). The noise block has `Σ width` rows: up to 28 rows at
+   when `WW_CONFIDENCE_BATCH_DELTA` applies). The noise block has `Σ width` rows: up to 28 rows at
    4 clients and 42 at 6.
 9. **Multi-item target forward.** `forward_batch` takes the multi-item path (`src/batch.rs:97–170`).
    Grouped decode attention runs with 4–6 spans in one launch (`attention::forward_group`,
-   `src/attention.rs:2315`; `DS4_GROUP_ATTN/ROT/WIN`). The row-gathered logits input is a new
+   `src/attention.rs:2315`; `WW_GROUP_ATTN/ROT/WIN`). The row-gathered logits input is a new
    `selected` buffer (`src/batch.rs:938`), and the vocabulary projection has `Σ rows` outputs.
    Dense and MoE shapes use 4–48 rows for learned rounds and about 100 rows when lookups mix in.
    The 64-row boundary changes the MoE graph eligibility, but MoE graphs are off
-   (`DS4_MOE_CUDA_GRAPH=0`), and wide descriptor groups are passed inline
-   (`native/moe.cu`, `DS4_MOE_INLINE_WIDE`).
+   (`WW_MOE_CUDA_GRAPH=0`), and wide descriptor groups are passed inline
+   (`native/moe.cu`, `WW_MOE_INLINE_WIDE`).
 10. **Transient pool growth** for each new row count (the same mechanism as item 6).
 
 ### Not first-shape costs (per request, so a warm-up cannot help)
@@ -110,7 +110,7 @@ are already warm. It never runs any of the following.
 
 ## 3. What was implemented
 
-`DS4_WARMUP_DECODE` (default `1`, read only when `DS4_WARMUP=1`; `0` restores the prompt-only
+`WW_WARMUP_DECODE` (default `1`, read only when `WW_WARMUP=1`; `0` restores the prompt-only
 warm-up exactly). The code is in `src/model.rs`, `Model::warm_up(max_seqs)` and its helpers:
 
 1. **Boot prompt with the drafter on.** The same 24,776-token synthetic prompt (identical tokens,
@@ -118,15 +118,15 @@ warm-up exactly). The code is in `src/model.rs`, `Model::warm_up(max_seqs)` and 
    capture features and run DSpark observe (items 1–3). Prompt failures stay fatal, as before.
 2. **Single-client decode.** Drafter or lookup rounds continue until about 16 tokens are emitted
    (at most 64 steps; items 4–6). Then three steps run with a forced lookup proposal of 16, 64 and
-   `DS4_LOOKUP_K` tokens, each capped at `DS4_LOOKUP_K` and skipped without prompt lookup. That is
-   16 and 32 tokens at the default `DS4_LOOKUP_K=32`, and 16/64/128 tokens (17/65/129-row blocks)
+   `WW_LOOKUP_K` tokens, each capped at `WW_LOOKUP_K` and skipped without prompt lookup. That is
+   16 and 32 tokens at the default `WW_LOOKUP_K=32`, and 16/64/128 tokens (17/65/129-row blocks)
    at the deployed 128 (item 7). The forced proposal is a new
    `Session::warm_proposal` field, which `step_batch` consumes in place of `PromptLookup::propose`
    (`src/model.rs:1165`). It is always empty outside the warm-up, so the cost is one empty-`Vec`
    take per decoding session per step.
 3. **One concurrent wave of 6 sessions with staggered limits** (review fix; it replaced separate
    waves of 4 and 6, which needed 10 sequential prompts instead of 6). The size is clamped to
-   `DS4_MAX_SEQS`: `serve` reads `Limits` before the warm-up and passes `limits.resident`.
+   `WW_MAX_SEQS`: `serve` reads `Limits` before the warm-up and passes `limits.resident`.
    `warm_up_wave` returns `(sessions, long)` = (6, 4) at 6, (5, 4) at 5, (n, n) at 2–4 and nothing
    at 1 (unit test `decode_warm_up_wave_respects_the_resident_limit`). Each session gets a
    distinct 2,304-token random prompt (with margin above the indexer top-512 thresholds; see the
@@ -139,17 +139,17 @@ warm-up exactly). The code is in `src/model.rs`, `Model::warm_up(max_seqs)` and 
 4. **No sessions left behind.** Every session is a local value, dropped on success and on any
    error. This is the same path as a cancelled request (KV, DSpark rings and per-session buffers are
    freed).
-5. **Then the existing trim** (`DS4_WARMUP_TRIM`, default on) frees the idle transient buffers.
+5. **Then the existing trim** (`WW_WARMUP_TRIM`, default on) frees the idle transient buffers.
 6. **Failures.** A decode warm-up error is logged as `warm-up ... decode failed (continuing without
    it): ...`, and boot continues. A single-client decode failure also skips the concurrent wave
    (logged), so the wave never runs on a possibly faulted context. A device synchronisation on both
    GPUs (`Runtime::debug_sync_force`) then checks the CUDA context, and the engine's `gpu_fault`
    state is checked as well. If either reports a fault, boot fails, because the engine could not
    serve anyway and the container restart policy takes over. The error message names
-   `DS4_WARMUP_DECODE=0` as the escape hatch (boot with the prompt-only warm-up).
+   `WW_WARMUP_DECODE=0` as the escape hatch (boot with the prompt-only warm-up).
 7. **Log lines:** `warm-up decode: 1 session at 24776 tokens, N tokens in S steps, T s`,
    `warm-up decode: 6 sessions (4 long) at 2304 tokens, up to 6 per step, N tokens in S steps, T s`
-   (or `warm-up decode: no concurrent wave (DS4_MAX_SEQS=1)`), and the existing
+   (or `warm-up decode: no concurrent wave (WW_MAX_SEQS=1)`), and the existing
    `warm-up: 24776 tokens in T s, X GiB of idle transients released`. The last line's total now
    includes the decode warm-up.
 
@@ -164,13 +164,13 @@ scheduler's text cache.
 
 ### State a later request can see
 
-- **Reset after the warm-up (also with `DS4_WARMUP_DECODE=0`, which otherwise matches the old
+- **Reset after the warm-up (also with `WW_WARMUP_DECODE=0`, which otherwise matches the old
   prompt-only warm-up; these are counters and a cost model, so arithmetic is unaffected):** the
   adaptive draft cost profile (`adaptive_costs`, read only with
-  `DS4_ADAPTIVE_DRAFT_BUDGET=1`), the target-batch metrics (`multi_target_passes`,
+  `WW_ADAPTIVE_DRAFT_BUDGET=1`), the target-batch metrics (`multi_target_passes`,
   `six_target_passes`, `peak_target_batch` via `batch::reset_target_batch_stats`) and the
-  `DS4_STEP_TIMING` window. The home round-robin counter is restored around the concurrent waves,
-  so under `DS4_HOMES=2` the first real request lands on the same home as with the prompt-only
+  `WW_STEP_TIMING` window. The home round-robin counter is restored around the concurrent waves,
+  so under `WW_HOMES=2` the first real request lands on the same home as with the prompt-only
   warm-up.
 - **Changed and not reset (documented):**
   - The expert cache contents, LFU counters and clock. Drafter experts and the experts the
@@ -181,10 +181,10 @@ scheduler's text cache.
   - The lazily uploaded dense weights. This is the intended effect, and the bytes are identical to
     a lazy upload.
   - The transient pool. It is trimmed afterwards, as before.
-  - Rank shards. With `DS4_RANK_DROP=1` they are dropped at the first step without a prompt, which
+  - Rank shards. With `WW_RANK_DROP=1` they are dropped at the first step without a prompt, which
     the prompt-only warm-up's decode step already did.
   - Host page cache (checkpoint, Engram).
-  - Diagnostic counters for `DS4_TREE_PROBE` only.
+  - Diagnostic counters for `WW_TREE_PROBE` only.
   - About 11 `speculative source=...` log lines from the warm-up sessions.
 - **Expected boot cost (estimate, not measured): more likely ~4–9 s** (reviewer's estimate,
   accepted). About 14k extra prompt tokens (6 × 2,304) take ~1.5–2 s, and roughly 40 decode steps
@@ -201,7 +201,7 @@ scheduler's text cache.
   A 2,048-token prompt (the first version) crossed it only barely, so the wave now uses 2,304
   tokens. The candidate-block path (over 16,384 compressed rows) runs only in the single-client
   steps at 24.8k, not in the concurrent wave.
-- **Output-lookup shapes.** `DS4_OUTPUT_LOOKUP=repeated` proposals of 12, 24 or 48 tokens (blocks
+- **Output-lookup shapes.** `WW_OUTPUT_LOOKUP=repeated` proposals of 12, 24 or 48 tokens (blocks
   of 13/25/49 rows) are not forced; only the prompt-lookup widths are.
 - **The >512-row split** in `step_batch` (a step whose blocks exceed 512 rows runs as several
   forward groups) is not reached: the widest warm-up step is about 84 rows at six sessions and
@@ -213,7 +213,7 @@ scheduler's text cache.
 - Decode at contexts beyond 25k: the concurrent wave runs at about 2.3k context, and the
   single-client steps run at 24.8k.
 - Swap suspend and resume, and prefix restore.
-- `DS4_DECODE_PIPELINE` lanes (off in production).
+- `WW_DECODE_PIPELINE` lanes (off in production).
 
 ## 4. Build and test evidence (CPU only)
 
@@ -243,22 +243,22 @@ carries an unpromoted fence, so `latest` is not the same source):
 cd /tmp/ds4-decode-warmup && docker build -t ds4-flash-rs:decode-warmup-20261205 .
 git -C /home/theo/llm/custom-deepseek-4.1-flash-inference-engine worktree add /tmp/ds4-decode-warmup-base 9a3ff68
 cd /tmp/ds4-decode-warmup-base && docker build -t ds4-flash-rs:decode-warmup-base-20261205 .
-# Same-binary off switch (the harness override does not pass DS4_WARMUP_DECODE through):
+# Same-binary off switch (the harness override does not pass WW_WARMUP_DECODE through):
 cat > /tmp/warmup-decode-off.yml <<'EOF'
 services:
   dsv41-flash-exl3:
     environment:
-      DS4_WARMUP_DECODE: "0"
+      WW_WARMUP_DECODE: "0"
 EOF
 ```
 
 Arms, each a **fresh boot** with a fresh, isolated prefix tier (`server_up` wipes
 `$OUT/prefix-scratch`), alternated A1, B1, C1, A2, B2, C2, A3, B3, C3 at 600 W per GPU:
 
-- **A (off):** `DS4_IMAGE=ds4-flash-rs:decode-warmup-20261205`,
-  `DS4_EXTRA_COMPOSE="-f /tmp/warmup-decode-off.yml"`
-- **B (candidate):** `DS4_IMAGE=ds4-flash-rs:decode-warmup-20261205`
-- **C (reference):** `DS4_IMAGE=ds4-flash-rs:latest`, as requested. Add the base image as well if
+- **A (off):** `WW_IMAGE=ds4-flash-rs:decode-warmup-20261205`,
+  `WW_EXTRA_COMPOSE="-f /tmp/warmup-decode-off.yml"`
+- **B (candidate):** `WW_IMAGE=ds4-flash-rs:decode-warmup-20261205`
+- **C (reference):** `WW_IMAGE=ds4-flash-rs:latest`, as requested. Add the base image as well if
   B and A differ unexpectedly.
 
 ```bash
@@ -270,7 +270,7 @@ for run in 1 2 3; do
       B) img=ds4-flash-rs:decode-warmup-20261205; extra="";;
       C) img=ds4-flash-rs:latest; extra="";;
     esac
-    DS4_BENCH_OUT=$PWD/benchmarks/harness/out/decode-warmup DS4_IMAGE=$img DS4_EXTRA_COMPOSE="$extra" \
+    WW_BENCH_OUT=$PWD/benchmarks/harness/out/decode-warmup WW_IMAGE=$img WW_EXTRA_COMPOSE="$extra" \
       CLIENTS="1 4 6" WAVES=7 VARY=7 KEEP=1 \
       env -u SHELLOPTS bash benchmarks/harness/decode.sh warm-$arm$run
     docker logs -t dsv41-flash-exl3 > benchmarks/harness/out/decode-warmup/warm-$arm$run.ts.log 2>&1
@@ -309,7 +309,7 @@ Metrics, per arm and boot:
    line, and the `warm-up decode:` and `warm-up:` lines. Report the B − A delta (target < 10 s)
    and the boot VRAM: the free-VRAM samples just after `serving`, from `$OUT/*.vram`.
 5. **Safety.** Check `xid_count` before and after each arm, and confirm the absence of any
-   `warm-up ... failed` line. One B boot should also run with `DS4_MAX_SEQS=4` to confirm the log
+   `warm-up ... failed` line. One B boot should also run with `WW_MAX_SEQS=4` to confirm the log
    shows `4 sessions (4 long)`.
 
 Gate for promotion: hashes identical A versus B for all waves; B's first-wave `first_s` and wave-0

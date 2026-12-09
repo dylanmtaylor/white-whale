@@ -682,8 +682,8 @@ fn test_exchange(
 /// batch, the unsharded scan on GPU 0 against the context-parallel exchange
 /// with GPU 1 as the peer. Picks and layer-20 candidate blocks must be equal,
 /// including after a rollback that rewrites keys inside a peer block. Run with
-/// the production selector flags (`DS4_PREFILL_SAMPLED_TOPK=1
-/// DS4_BATCH_TOPK=1`) and without them.
+/// the production selector flags (`WW_PREFILL_SAMPLED_TOPK=1
+/// WW_BATCH_TOPK=1`) and without them.
 #[test]
 #[ignore = "needs two peer-accessible GPUs (CUDA devices 0 and 1)"]
 fn cuda_cp_index_matches_the_unsharded_scan() -> Result<()> {

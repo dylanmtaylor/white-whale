@@ -1,4 +1,4 @@
-//! `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c, `docs/prompt-buffer-release-2026-12-06.md`):
+//! `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c, `docs/prompt-buffer-release-2026-12-06.md`):
 //! once no prompt is in progress, free the grow-only buffers that a prompt
 //! chunk sized and that nothing else ever shrinks, so the expert cache can use
 //! that memory during decode.
@@ -18,7 +18,7 @@
 //! | `cold_scratch` | `recipe_prefill.cu` `ColdStream::scratch` | cold rows of one prompt group |
 //! | `peer_link` | `moe.cu` `PeerEvents` (staging, routes, metadata, early input) | full-slot prompt rows × 5120 × 4 B |
 //!
-//! Only buffers above the floor (`DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB`,
+//! Only buffers above the floor (`WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB`,
 //! default 128) are freed, so decode-sized buffers stay put and are not
 //! re-allocated after every short agent turn. A freed buffer regrows on its
 //! next use exactly as it grows today (the first use after boot). Every free
@@ -29,9 +29,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// this change has not audited (captured graphs) or weakens the free fence.
 const REFUSE: &[(&str, &str, &str)] = &[
     // (flag, required value, reason). "0" also accepts unset/empty.
-    ("DS4_FREE_ALL_DEVICES", "1", "deferred frees must fence both GPUs' streams"),
-    ("DS4_DECODE_GRAPH", "0", "decode graphs capture scratch addresses not tracked by every epoch"),
-    ("DS4_MOE_CUDA_GRAPH", "0", "MoE graphs capture the kernel scratch"),
+    ("WW_FREE_ALL_DEVICES", "1", "deferred frees must fence both GPUs' streams"),
+    ("WW_DECODE_GRAPH", "0", "decode graphs capture scratch addresses not tracked by every epoch"),
+    ("WW_MOE_CUDA_GRAPH", "0", "MoE graphs capture the kernel scratch"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub(crate) struct Config {
     /// Buffers holding at most this many bytes stay allocated.
     pub floor: usize,
     /// Consecutive scheduler steps without a prompt in flight before a pass
-    /// (`DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`, default 1 = the first such step).
+    /// (`WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS`, default 1 = the first such step).
     /// Larger values skip the free/regrow cycle when agent turns follow each
     /// other closely (each pass may drain both GPUs for the peer link).
     pub idle_steps: usize,
@@ -54,8 +54,8 @@ pub(crate) const DEFAULT_IDLE_STEPS: usize = 1;
 /// make for a long time, so the expert cache would not see the bytes.
 pub(crate) const COLLECT_STEPS: usize = 64;
 
-/// Parse `DS4_PROMPT_BUFFER_RELEASE`, `DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB`
-/// and `DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS`.
+/// Parse `WW_PROMPT_BUFFER_RELEASE`, `WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB`
+/// and `WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS`.
 pub(crate) fn parse(
     flag: Option<&str>,
     floor_mib: Option<&str>,
@@ -64,7 +64,7 @@ pub(crate) fn parse(
     match flag.map(str::trim) {
         None | Some("") | Some("0") => return Ok(None),
         Some("1") => (),
-        Some(v) => return Err(format!("DS4_PROMPT_BUFFER_RELEASE must be 0 or 1, got {v:?}")),
+        Some(v) => return Err(format!("WW_PROMPT_BUFFER_RELEASE must be 0 or 1, got {v:?}")),
     }
     let mib = match floor_mib.map(str::trim) {
         None | Some("") => DEFAULT_FLOOR_MIB,
@@ -72,7 +72,7 @@ pub(crate) fn parse(
             .parse::<usize>()
             .ok()
             .filter(|n| *n <= 65536)
-            .ok_or_else(|| format!("DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB must be 0..=65536, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB must be 0..=65536, got {v:?}"))?,
     };
     let idle_steps = match idle_steps.map(str::trim) {
         None | Some("") => DEFAULT_IDLE_STEPS,
@@ -80,7 +80,7 @@ pub(crate) fn parse(
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=1_000_000).contains(n))
-            .ok_or_else(|| format!("DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS must be 1..=1000000, got {v:?}"))?,
+            .ok_or_else(|| format!("WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS must be 1..=1000000, got {v:?}"))?,
     };
     Ok(Some(Config { floor: mib << 20, idle_steps }))
 }
@@ -98,11 +98,11 @@ pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static 
 pub(crate) fn config() -> Option<Config> {
     static CONFIG: std::sync::OnceLock<Option<Config>> = std::sync::OnceLock::new();
     *CONFIG.get_or_init(|| {
-        let env = |k: &str| std::env::var(k).ok();
+        let env = |k: &str| crate::env::var(k).ok();
         let config = match parse(
-            env("DS4_PROMPT_BUFFER_RELEASE").as_deref(),
-            env("DS4_PROMPT_BUFFER_RELEASE_FLOOR_MIB").as_deref(),
-            env("DS4_PROMPT_BUFFER_RELEASE_IDLE_STEPS").as_deref(),
+            env("WW_PROMPT_BUFFER_RELEASE").as_deref(),
+            env("WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB").as_deref(),
+            env("WW_PROMPT_BUFFER_RELEASE_IDLE_STEPS").as_deref(),
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -111,7 +111,7 @@ pub(crate) fn config() -> Option<Config> {
             }
         }?;
         if let Some((flag, value, why)) = refused(env) {
-            eprintln!("prompt buffer release: DS4_PROMPT_BUFFER_RELEASE=1 refused: {flag}={value:?} ({why})");
+            eprintln!("prompt buffer release: WW_PROMPT_BUFFER_RELEASE=1 refused: {flag}={value:?} ({why})");
             return None;
         }
         eprintln!(
@@ -150,7 +150,7 @@ pub(crate) struct Released {
     pub kernel_scratch: usize,
     pub cold_scratch: usize,
     pub peer_link: usize,
-    /// `DS4_PROMPT_LANES=2`: the second prompt lane's buffers of every class
+    /// `WW_PROMPT_LANES=2`: the second prompt lane's buffers of every class
     /// above (plus its attention workspace and peer picks). Omitted from
     /// `/metrics` and the log line while zero, so one lane reads as before.
     #[serde(skip_serializing_if = "is_zero")]
@@ -225,9 +225,9 @@ pub(crate) struct Stats {
     released_bytes: Released,
 }
 
-/// `/metrics` block; present whenever `DS4_PROMPT_BUFFER_RELEASE` is set (either arm).
+/// `/metrics` block; present whenever `WW_PROMPT_BUFFER_RELEASE` is set (either arm).
 pub(crate) fn stats() -> Option<Stats> {
-    std::env::var_os("DS4_PROMPT_BUFFER_RELEASE")?;
+    crate::env::var_os("WW_PROMPT_BUFFER_RELEASE")?;
     let b = |i: usize| BYTES[i].load(Relaxed) as usize;
     Some(Stats {
         enabled: ENABLED.load(Relaxed) != 0,
@@ -269,21 +269,21 @@ mod tests {
 
     #[test]
     fn refuses_outside_the_audited_flags() {
-        let prod = |k: &str| (k == "DS4_FREE_ALL_DEVICES").then(|| "1".to_owned());
+        let prod = |k: &str| (k == "WW_FREE_ALL_DEVICES").then(|| "1".to_owned());
         assert_eq!(refused(prod), None);
         // The free fence must cover both GPUs.
-        assert_eq!(refused(|_| None).map(|r| r.0), Some("DS4_FREE_ALL_DEVICES"));
+        assert_eq!(refused(|_| None).map(|r| r.0), Some("WW_FREE_ALL_DEVICES"));
         let with = |flag: &'static str, value: &'static str| {
             move |k: &str| match k {
-                "DS4_FREE_ALL_DEVICES" => Some("1".to_owned()),
+                "WW_FREE_ALL_DEVICES" => Some("1".to_owned()),
                 k if k == flag => Some(value.to_owned()),
                 _ => None,
             }
         };
-        assert_eq!(refused(with("DS4_DECODE_GRAPH", "0")), None);
-        assert_eq!(refused(with("DS4_DECODE_GRAPH", "")), None);
-        assert_eq!(refused(with("DS4_DECODE_GRAPH", "2")).map(|r| r.0), Some("DS4_DECODE_GRAPH"));
-        assert_eq!(refused(with("DS4_MOE_CUDA_GRAPH", "1")).map(|r| r.0), Some("DS4_MOE_CUDA_GRAPH"));
+        assert_eq!(refused(with("WW_DECODE_GRAPH", "0")), None);
+        assert_eq!(refused(with("WW_DECODE_GRAPH", "")), None);
+        assert_eq!(refused(with("WW_DECODE_GRAPH", "2")).map(|r| r.0), Some("WW_DECODE_GRAPH"));
+        assert_eq!(refused(with("WW_MOE_CUDA_GRAPH", "1")).map(|r| r.0), Some("WW_MOE_CUDA_GRAPH"));
     }
 
     #[test]

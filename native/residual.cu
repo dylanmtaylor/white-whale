@@ -1,5 +1,6 @@
 // Four-stream manifold hyper-connections. Each token keeps its previous
 // pre-weights until its branch input has been collapsed.
+#include "env_flag.cuh"
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -8,7 +9,7 @@
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
-// Deferred MoE finish slices (native/moe.cu, `DS4_DEFER_FINISH`).
+// Deferred MoE finish slices (native/moe.cu, `WW_DEFER_FINISH`).
 extern "C" int ds_moe_deferred_take(int dev, const float *out, int *ns, int *per);
 extern "C" int ds_moe_deferred_slice(int dev, int k);
 extern "C" int ds_moe_deferred_flush(int dev);
@@ -95,7 +96,7 @@ __device__ __forceinline__ float ldh(const __nv_bfloat16 *p) { return __bfloat16
 __device__ __forceinline__ void sth(float *p, float v) { *p = v; }
 __device__ __forceinline__ void sth(__nv_bfloat16 *p, float v) { *p = __float2bfloat16_rn(v); }
 
-// `V2` (`DS4_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
 // the norm weights of the final loop are loaded into registers up front, so
 // the 20 load -> store iterations of the output loop no longer wait one full
 // load latency each (a store to `out`/`remote` may alias the next `norm`
@@ -192,7 +193,7 @@ __device__ __forceinline__ void prepare_body(const H *h, float *mix, const float
     int d = tid + j * threads;
     const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), V2 ? weight[j] : norm[d]));
     out[d] = v;
-    // `DS4_HOP_FUSION_STAGING=direct`: the same value, once, with a plain
+    // `WW_HOP_FUSION_STAGING=direct`: the same value, once, with a plain
     // store into the peer's staging landing (row t); null: no remote store.
     if (remote)
       remote[size_t(t) * width + d] = v;
@@ -224,7 +225,7 @@ prepare_v2(const H *__restrict__ h, float *__restrict__ mix, const float *__rest
 // The next branch's mix update needs the hyper-connection projection of the
 // new streams (a GEMM between the two kernels), so it runs in mix_update.
 //
-// `V2` (`DS4_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
+// `V2` (`WW_EXPAND_PREPARE_V2=1`, docs/expand-prepare-v2-2026-12-07.md):
 // every global input of the row (x, the four old streams, the norm weights)
 // is loaded into registers before the first store. In v1 each iteration's
 // stores to `h` may alias the next iteration's `x` load (no restrict), so
@@ -357,7 +358,7 @@ __device__ __forceinline__ void expand_prepare_body(H *h, const Y *x, const floa
     const int d = tid + j * threads;
     const float v = bf(__fmul_rn(__fmul_rn(values[j], collapsed_inv), V2 ? weight[j] : norm[d]));
     out[d] = v;
-    // `DS4_HOP_FUSION_STAGING=direct`: the final FFN input, also stored once
+    // `WW_HOP_FUSION_STAGING=direct`: the final FFN input, also stored once
     // (plain store) into the peer's staging landing; null: no remote store.
     if (remote)
       remote[size_t(t) * width + d] = v;
@@ -459,7 +460,7 @@ __global__ void broadcast(const float *embedding, H *h) {
 }
 } // namespace
 
-// ---- `DS4_EXPAND_PREPARE_V2` (default off): kernel selection ----
+// ---- `WW_EXPAND_PREPARE_V2` (default off): kernel selection ----
 // "1" selects the load-hoisted kernels (expand_prepare_v2, prepare_v2) for
 // every fused expand/prepare and every branch prepare; unset or anything else
 // keeps v1. Read once per process. The selection functions below are the only
@@ -477,7 +478,7 @@ extern "C" void ds_set_flag_expand_prepare_v2(int v) { hc_v2_forced.store(v, std
 extern "C" int ds_hc_expand_prepare_v2_enabled() {
   const int f = hc_v2_forced.load(std::memory_order_relaxed);
   if (f >= 0) return f != 0;
-  static const int on = ds_hc_v2_parse(std::getenv("DS4_EXPAND_PREPARE_V2"));
+  static const int on = ds_hc_v2_parse(ds_getenv_flag("WW_EXPAND_PREPARE_V2"));
   return on;
 }
 
@@ -566,7 +567,7 @@ extern "C" int ds_hc_prepare_variant(int device, const void *h, float *mix, cons
 }
 
 // `remote` (null: none): the peer staging landing's x region; the kernel
-// stores each output element there too (`DS4_HOP_FUSION_STAGING=direct`).
+// stores each output element there too (`WW_HOP_FUSION_STAGING=direct`).
 extern "C" int ds_hc_prepare_to(int device, const float *h, float *mix, const float *projection,
                                 const float *scale, const float *base,
                                 const float *norm, float *out, int batch, int parallel_rms,
@@ -662,7 +663,7 @@ extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
   return cudaGetLastError();
 }
 
-// ---- `DS4_HC_SIDE_STREAM=1` (decode): hyper-connection tail on a side stream ----
+// ---- `WW_HC_SIDE_STREAM=1` (decode): hyper-connection tail on a side stream ----
 // At a fused residual boundary the next branch input comes out of
 // expand_prepare; the hyper-connection projection of the new streams (GEMM +
 // split sum) and the deferred mix update are only read by the next residual
@@ -689,7 +690,7 @@ struct DeviceRestore {
 };
 } // namespace
 
-// Boot (`DS4_HC_SIDE_STREAM=1`, Runtime::open): create the side stream and
+// Boot (`WW_HC_SIDE_STREAM=1`, Runtime::open): create the side stream and
 // its two events now instead of at the first ds_hc_side_begin of the first
 // decode step. Same objects, same flags; begin creates any that are missing.
 extern "C" int ds_hc_side_prepare(int device) {
@@ -778,7 +779,7 @@ extern "C" int ds_hc_side_drain(int device) {
   return rc;
 }
 
-// ---- BF16 residual-stream entry points (`DS4_H_BF16`, prompt path) ----
+// ---- BF16 residual-stream entry points (`WW_H_BF16`, prompt path) ----
 namespace {
 // Hyper-connection projection of BF16 streams: out[t][n] = sum_k h[t][k] W[n][k]
 // with K = 4 * width. 32 tokens per block (lane = token), warp w owns outputs

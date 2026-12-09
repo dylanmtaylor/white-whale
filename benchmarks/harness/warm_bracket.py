@@ -12,7 +12,7 @@ Driven by warm_bracket.sh (container lifecycle, safety, watchdog, production res
 Arm grammar (one argv token per arm, in run order):
   C | C<n>                        control: POST /admin/flags/reset only (boot-time values). Bare C's are numbered.
   NAME:FLAG=VAL[,FLAG2=VAL2...]   reset, then POST /admin/flags {"set": {...}}; VAL "" unsets the flag. A token
-                                  without '=' continues the previous value (DS4_UPLOAD_STREAM=attn,route).
+                                  without '=' continues the previous value (WW_UPLOAD_STREAM=attn,route).
   GATE:NAME:FLAG=VAL[,...]        not run warm: emitted into the cold nsys gate script (a profiled boot per arm).
 
 Endpoint contract (engine side, feature/runtime-flags):
@@ -40,6 +40,8 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "tools"))  # runs under python3 -I
+import ww_env  # noqa: E402  (WW_* names, legacy-prefix alias)
 AGENTS = REPO / "benchmarks" / "results" / "agents"
 HIST = AGENTS / "vllm-gap-coding-20261205" / "histories.json"
 REF25 = AGENTS / "e0-e2-20261205" / "C2-c6-25k-c6.jsonl"
@@ -63,7 +65,7 @@ RECOVERY = re.compile(r"MoE allocation OOM|recovery=exhausted|scratch recovery|s
 FLAG_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 CONTROL_RE = re.compile(r"^C\d*$")
-SESSION_WIDE = {"DS4_STEP_TIMING", "DS4_MOE_STATS"}
+SESSION_WIDE = {"WW_STEP_TIMING", "WW_MOE_STATS"}
 
 # Phases (selectable with PHASES=): long_decode 404k coding C6 / C1, edit_scaling 25k C6.
 PHASES = {
@@ -123,6 +125,9 @@ def parse_arm(spec):
             k, v = tok.split("=", 1)
             if not FLAG_RE.match(k):
                 raise PlanError(f"{spec!r}: bad flag name {k!r}")
+            if (ww := ww_env.canonical_name(k)) != k:  # legacy prefix: the engine reports WW_* names
+                ww_env.report(ww, "legacy")
+                k = ww
             if k in flags:
                 raise PlanError(f"{spec!r}: {k} given twice")
             flags[k], last = v, k
@@ -235,7 +240,7 @@ class Engine:
     def flags(self) -> dict[str, Any]:
         st, f = self.req("GET", "/admin/flags")
         if st != 200 or "flags" not in f:
-            raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint, and DS4_ADMIN_FLAGS must not be 0)")
+            raise ArmError(f"GET /admin/flags returned {st}: {f} (the image needs the feature/runtime-flags endpoint, and WW_ADMIN_FLAGS must not be 0)")
         return f
 
 
@@ -578,7 +583,7 @@ class DockerBackend:
 
     def vram(self):
         r = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.free", "--format=csv,noheader,nounits",
-                            "-i", os.environ.get("DS4_GPUS", "1,2")], capture_output=True, text=True)
+                            "-i", ww_env.get("WW_GPUS", "1,2")], capture_output=True, text=True)
         return {a.strip(): int(b) for a, b in (l.split(",") for l in r.stdout.splitlines() if "," in l)}
 
 
@@ -817,7 +822,7 @@ class Session:
         sw = set(f.get("switchable") or [])
         warm = [a for a in self.plan["arms"] if not a["gate"]]
         bad = {a["name"]: sorted(set(a["set"]) - sw) for a in warm if set(a["set"]) - sw}
-        meta = dict(start=datetime.now().astimezone().isoformat(timespec="seconds"), image=os.environ.get("DS4_IMAGE"),
+        meta = dict(start=datetime.now().astimezone().isoformat(timespec="seconds"), image=ww_env.get("WW_IMAGE"),
                     image_id=os.environ.get("IMAGE_ID"), boot_s=os.environ.get("BOOT_S"), prime=self.a.prime,
                     prefix_dir=self.a.prefix_dir, prefix_kv_before=os.environ.get("PREFIX_KV_BEFORE"),
                     phases=self.plan["phases"], boot_flags=boot, switchable=sorted(sw),
@@ -852,14 +857,14 @@ class Session:
 def key_from_env():
     k = os.environ.get("API_KEY") or os.environ.get("DSV41_API_KEY") or os.environ.get("LITELLM_MASTER_KEY")
     if not k:
-        p = Path(os.environ.get("DS4_ENV_FILE", Path.home() / "llm/models/.env"))
+        p = Path(ww_env.get("WW_ENV_FILE", Path.home() / "llm/models/.env"))
         if p.exists():
             for line in p.read_text().splitlines():
                 if line.startswith(("LITELLM_MASTER_KEY=", "DSV41_API_KEY=")):
                     k = line.split("=", 1)[1].strip()
                     break
     if not k:
-        sys.exit("no API key: set DS4_ENV_FILE (LITELLM_MASTER_KEY / DSV41_API_KEY) or API_KEY")
+        sys.exit("no API key: set WW_ENV_FILE (LITELLM_MASTER_KEY / DSV41_API_KEY) or API_KEY")
     return k
 
 
@@ -955,7 +960,7 @@ def report(out, gate=True, wt=None, image=None):
         gl = [(n, st) for n, st in gl if n not in unsettable]
     if gate and gl:
         script = out / "gate_cmds.sh"
-        script.write_text(gate_script(out, gl, image or meta.get("image") or "<DS4_IMAGE>", wt or str(REPO)))
+        script.write_text(gate_script(out, gl, image or meta.get("image") or "<WW_IMAGE>", wt or str(REPO)))
         script.chmod(0o755)
         lines.append(f"cold nsys gate for {', '.join(n for n, _ in gl)}: run `env -u SHELLOPTS bash {script}` "
                      "(not started; one profiled boot per arm, production restored at the end)")
@@ -968,12 +973,12 @@ def report(out, gate=True, wt=None, image=None):
 
 def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
     """Cold nsys gate session for the given (label, flags) arms, bracketed by controls, reusing the r75 gate flow
-    (arm.sh kind gate: DS4_NVTX=1, nsys-light.yml, cold 404k prime, 6 s C6 / 2.5 s C1 / 3 s 25k captures)."""
+    (arm.sh kind gate: WW_NVTX=1, nsys-light.yml, cold 404k prime, 6 s C6 / 2.5 s C1 / 3 s 25k captures)."""
     out = Path(out).resolve()
     # under <wt>/benchmarks/results/agents: check.py reads its 25k reference from ../e0-e2-20261205
     g = Path(wt) / "benchmarks" / "results" / "agents" / f"{out.name}-gate"
     tmp = f"/tmp/{out.name}-gate"
-    c = f"WT={wt},DS4_IMAGE={image},DS4_STEP_TIMING=1"
+    c = f"WT={wt},WW_IMAGE={image},WW_STEP_TIMING=1"
     k = "CHECK=--off,CHECK=--arena2"
     specs = [f"GC:gate,{c},{k}"] + [f"{n}:gate,{c},{','.join(f'{a}={b}' for a, b in s.items())},{k}" for n, s in arms] \
         + [f"GCC:gate,{c},{k}"]
@@ -981,18 +986,23 @@ def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
     files = "session.sh arm.sh watchdog.sh check.py nsys-light.yml core-compose.yml analyze_gate.sh cmp_gate.sh"
     return f"""#!/bin/bash
 # Cold nsys gate for warm-bracket session {out.name} (generated {datetime.now().astimezone().isoformat(timespec='seconds')}).
+# The r75 template files are historical (legacy flag prefix): the copies are converted with tools/env_rename.py.
 # Tracing needs a profiled boot per arm, so these do NOT run warm. Reuses the r75 gate flow ({template.name}:
-# arm.sh kind gate, DS4_NVTX=1, nsys-light.yml, fresh prefix tier, cold 404k prime, C6/C1/25k light captures).
+# arm.sh kind gate, WW_NVTX=1, nsys-light.yml, fresh prefix tier, cold 404k prime, C6/C1/25k light captures).
 # One GPU job at a time; session.sh stops production first and restores it at the end.
 # Run: env -u SHELLOPTS bash {out}/gate_cmds.sh
 T={shlex.quote(str(template))}
 G={shlex.quote(str(g))}
 N={shlex.quote(tmp)}
+R={shlex.quote(str(Path(wt) / "tools" / "env_rename.py"))}
+set -o pipefail
+[ -f "$R" ] || {{ echo "missing $R: WT={wt} predates the WW_* env prefix (run that checkout's own gate flow)" >&2; exit 1; }}
 mkdir -p "$G" "$N/nsys" "$N/cores" || exit 1
 for f in {files}; do
     [ -e "$T/$f" ] || {{ echo "missing $T/$f" >&2; exit 1; }}
     sed -e "s#/[^ \\"=]*/benchmarks/results/agents/{template.name}#$G#g" -e "s#/tmp/r75#$N#g" \\
-        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" > "$G/$f"
+        -e "s#/tmp/ds4-r75#{wt}#g" "$T/$f" | python3 -I "$R" - > "$G/$f" && [ -s "$G/$f" ] \\
+        || {{ echo "converting $T/$f failed" >&2; exit 1; }}
 done
 echo "$(date -Is) gate session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> "$G/runner.log"
 env -u SHELLOPTS bash "$G/session.sh" \\
@@ -1017,7 +1027,7 @@ def dry_run(plan, a):
     warm = [x for x in plan["arms"] if not x["gate"]]
     gates = [x for x in plan["arms"] if x["gate"]]
     P("== warm bracket dry run (nothing is started, stopped or sent)")
-    P(f"image        {a.image or '<DS4_IMAGE unset>'}")
+    P(f"image        {a.image or '<WW_IMAGE unset>'}")
     P(f"output       {a.out}")
     P(f"phases       {','.join(plan['phases'])}")
     P(f"prime        {a.prime}: prefix tier {a.prefix_dir}"

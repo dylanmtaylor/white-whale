@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. EXL3 codebook decode adapted from ExLlamaV3 (https://github.com/turboderp-org/exllamav3) commit 5be88657 quant/codebook.cuh, original Copyright (c) 2025 Turboderp, MIT; see THIRD_PARTY_NOTICES.md. */ // EXL3 MUL1 (backbone) and MCG (drafter). Each 16x16 checkpoint tile is a cyclic stream of 256 three-bit
 // transitions. Its eight consecutive states per lane are already arranged as
 // the B operands of two m16n8k16 tensor-core instructions.
+#include "env_flag.cuh"
 #include <nvtx3/nvToolsExt.h>
 #include "stream.cuh"
 #include <cuda_runtime.h>
@@ -329,8 +330,8 @@ __global__ void prepare_down(const RoutedRow *routes, const float *partial, half
 }
 
 // ---------------------------------------------------------------------------
-// Fused expert epilogues (`DS4_EXPERT_EPILOGUE_FUSE=1` for the target's
-// experts, `DS4_DRAFT_EXPERT_GROUP=1` for the drafter's): the split-K reduce
+// Fused expert epilogues (`WW_EXPERT_EPILOGUE_FUSE=1` for the target's
+// experts, `WW_DRAFT_EXPERT_GROUP=1` for the drafter's): the split-K reduce
 // + epilogue row kernels (`prepare_down` after gate+up, `rotate_output`
 // after down) run inside the projection kernel, by the CTA that completes a
 // (job, 128-feature block). Each such group is 2 column CTAs (64 features
@@ -428,7 +429,7 @@ __global__ void finish(const float *routed, float *shared_out, size_t count) {
     }
 }
 
-// `DS4_EXPERT_EPILOGUE_FUSE=1`, decode collect: `scatter_peer` + `finish` in
+// `WW_EXPERT_EPILOGUE_FUSE=1`, decode collect: `scatter_peer` + `finish` in
 // one kernel. src[t*top_k + r] < 0: rank slot r of token t holds this
 // device's row in `routed`; otherwise it is compact row src[..] (the peer's
 // collected row that `scatter_peer` would have copied into the slot). The
@@ -495,7 +496,7 @@ void stage_descriptors(const Job *jobs, int njobs, const RoutedRow *routes, int 
     std::memcpy(plan.routes, routes, rows * sizeof(RoutedRow));
     write_descriptors<<<1, capacity, 0, stream>>>(plan, njobs, rows, dst_jobs, dst_routes);
 }
-// `DS4_DRAFT_EXPERT_GROUP=1`: `write_descriptors` folded into the paired
+// `WW_DRAFT_EXPERT_GROUP=1`: `write_descriptors` folded into the paired
 // input rotation of the same (inline-descriptor) group. Block (0,0,0) stores
 // the descriptors exactly as `write_descriptors` does (the later kernels read
 // them after the launch boundary); every block rotates its row from the
@@ -567,20 +568,20 @@ static std::atomic<int> epilogue_forced{-1}, draft_group_forced{-1};
 static bool epilogue_fuse_on() {
     const int f = epilogue_forced.load(std::memory_order_relaxed);
     if (f >= 0) return f != 0;
-    static const bool on = [] { const char *v = std::getenv("DS4_EXPERT_EPILOGUE_FUSE"); return v && v[0] == '1' && !v[1]; }();
+    static const bool on = [] { const char *v = ds_getenv_flag("WW_EXPERT_EPILOGUE_FUSE"); return v && v[0] == '1' && !v[1]; }();
     return on;
 }
 static bool draft_group_on() {
     const int f = draft_group_forced.load(std::memory_order_relaxed);
     if (f >= 0) return f != 0;
-    static const bool on = [] { const char *v = std::getenv("DS4_DRAFT_EXPERT_GROUP"); return v && v[0] == '1' && !v[1]; }();
+    static const bool on = [] { const char *v = ds_getenv_flag("WW_DRAFT_EXPERT_GROUP"); return v && v[0] == '1' && !v[1]; }();
     return on;
 }
 // The epilogue flag that governs a pass: the target's experts (MUL1 codebook)
-// follow DS4_EXPERT_EPILOGUE_FUSE, the drafter's (MCG) DS4_DRAFT_EXPERT_GROUP.
+// follow WW_EXPERT_EPILOGUE_FUSE, the drafter's (MCG) WW_DRAFT_EXPERT_GROUP.
 static bool family_fuse_on(int mcg) { return mcg ? draft_group_on() : epilogue_fuse_on(); }
 
-// Passes per kernel sequence, for the tests and DS4_STEP_TIMING-style reports:
+// Passes per kernel sequence, for the tests and WW_STEP_TIMING-style reports:
 // [0] fused passes, [1] standalone-epilogue passes, [2] staged rotations,
 // [3] fused passes refused for lack of counters (capture or grid > EPI_JOBS).
 static std::atomic<unsigned long long> pass_counts[4];
@@ -661,7 +662,7 @@ void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, 
 // `grid_jobs` (<= n_jobs): grid.y of the two `project` launches. `n_jobs` is
 // the descriptor bound; the builder writes its real jobs at 0..count-1 and
 // count-0 padding after them, which `project` exits on. A caller that knows
-// the real count (`DS4_EXPERT_GRID_FIT=1`) launches only those blocks; each
+// the real count (`WW_EXPERT_GRID_FIT=1`) launches only those blocks; each
 // block reads jobs[blockIdx.y] and nothing depends on gridDim, so the
 // launched jobs compute exactly what they compute under the padded grid.
 // The row kernels keep `rows` (rotate_input strides its paired output by
@@ -771,7 +772,7 @@ struct GraphContext {
 static std::mutex graph_mutex;
 static std::unordered_map<void *, std::unique_ptr<GraphContext>> graph_contexts;
 static bool graph_trace_enabled() {
-    const char *value = std::getenv("DS4_MOE_CUDA_GRAPH_TRACE");
+    const char *value = ds_getenv_flag("WW_MOE_CUDA_GRAPH_TRACE");
     return value && value[0] == '1' && value[1] == '\0';
 }
 static int graph_error(const char *stage, cudaError_t error) {
@@ -919,7 +920,7 @@ static int available_bytes(int device, size_t *free_bytes, bool cache_budget, bo
     size_t total;
     status = cudaMemGetInfo(free_bytes, &total);
     if (status != cudaSuccess) return int(status);
-    static const PoolSlack count_slack = pool_slack_setting(std::getenv("DS4_POOL_SLACK_FREE"));
+    static const PoolSlack count_slack = pool_slack_setting(ds_getenv_flag("WW_POOL_SLACK_FREE"));
     if (count_slot_slack(ds_async_transients(), slot_async(), cache_budget, count_slack, transient)) {
         cudaMemPool_t pool;
         unsigned long long reserved = 0, used = 0;
@@ -942,7 +943,7 @@ extern "C" int ds_moe_transient_bytes(int device, size_t *free_bytes) {
 extern "C" int ds_moe_cache_bytes(int device, size_t *free_bytes) {
     return available_bytes(device, free_bytes, true);
 }
-// `DS4_MEMINFO_CACHE=1`: what the free-memory estimate is built from, read
+// `WW_MEMINFO_CACHE=1`: what the free-memory estimate is built from, read
 // without a device sync or a device switch: the net bytes of plain
 // cudaMalloc/cudaFree this process made on `device` (release_trace.cuh
 // wrappers), and the bytes the default (slot) mempool holds from the driver.
@@ -961,7 +962,7 @@ extern "C" int ds_meminfo_sample(int device, long long *plain_net, unsigned long
     *pool_reserved = reserved;
     return 0;
 }
-// `DS4_MEMINFO_CACHE=2`: the same reading plus the monotone allocated/freed
+// `WW_MEMINFO_CACHE=2`: the same reading plus the monotone allocated/freed
 // halves of the plain count and the failed-allocation count.
 extern "C" int ds_meminfo_sample2(int device, long long *plain_net, unsigned long long *allocated,
                                   unsigned long long *freed, unsigned long long *failures,
@@ -994,19 +995,19 @@ extern "C" void ds_moe_free(int device, void *allocation) {
     ds_free(device, allocation);
 }
 
-// Expert slots can use the stream-ordered allocator (DS4_SLOT_ASYNC_ALLOC=1):
+// Expert slots can use the stream-ordered allocator (WW_SLOT_ASYNC_ALLOC=1):
 // a free is ordered after every queued use on the device's default stream
 // instead of synchronizing the device, and a following allocation reuses the
 // freed bytes from the pool. The pool keeps at most 256 MiB across syncs.
 static bool slot_async() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_SLOT_ASYNC_ALLOC");
+        const char *v = ds_getenv_flag("WW_SLOT_ASYNC_ALLOC");
         return v && v[0] == '1';
     }();
     return on;
 }
 // Diagnostic for reader-joined retirement through ds_pool_free (on this line
-// only with DS4_ASYNC_TRANSIENTS=1; the DS4_FREE_ALL_DEVICES=1 batched slot
+// only with WW_ASYNC_TRANSIENTS=1; the WW_FREE_ALL_DEVICES=1 batched slot
 // fence was removed, see benchmarks/reports/slot-pool-internal-deps-20261204.md):
 // an evicted slot's cudaFreeAsync is queued on a retire stream behind events
 // recorded on every registered stream of both GPUs, including each device's
@@ -1015,12 +1016,12 @@ static bool slot_async() {
 // compute stream by making the compute stream wait for the free, so every
 // expert slot replacement couples this GPU's decode to the peer's queued work
 // (six-client 400k decode fell from ~270 to ~116 tok/s). With
-// DS4_SLOT_POOL_INTERNAL_DEPS=0 the pool adds no such waits: a retired block
+// WW_SLOT_POOL_INTERNAL_DEPS=0 the pool adds no such waits: a retired block
 // is reused only once its retirement has completed; until then an allocation
 // grows the pool.
 static bool slot_pool_internal_deps() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_SLOT_POOL_INTERNAL_DEPS");
+        const char *v = ds_getenv_flag("WW_SLOT_POOL_INTERNAL_DEPS");
         return !v || v[0] != '0';
     }();
     return on;
@@ -1122,14 +1123,14 @@ extern "C" int ds_slot_alloc(int device, void **slot, size_t bytes) {
     bool malloc_oom;
     return ds_slot_try_alloc(device, slot, bytes, &malloc_oom);
 }
-// `DS4_SLOT_FREE_ALL=1`: an evicted slot may still be read by the other GPU
+// `WW_SLOT_FREE_ALL=1`: an evicted slot may still be read by the other GPU
 // (peer copies, shard building) or a side stream joined only to its own
 // legacy stream. Free it on a side stream ordered after both devices' queued
 // work; under memory pressure the pool returns freed memory to the driver
 // and a late reader faulted (Xid 31 FAULT_PDE during 6 x 400k prompts).
 static bool slot_free_all() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_SLOT_FREE_ALL");
+        const char *v = ds_getenv_flag("WW_SLOT_FREE_ALL");
         return v && v[0] == '1';
     }();
     return on;
@@ -1139,7 +1140,7 @@ extern "C" void ds_slot_free(int device, void *slot) {
     if (!slot) return;
     if (!slot_async()) return ds_moe_free(device, slot);
     if (ds_async_transients()) return ds_pool_free(device, slot);
-    // `DS4_PROMPT_LANES=2`: an expert slot is shared by both lanes, and the
+    // `WW_PROMPT_LANES=2`: an expert slot is shared by both lanes, and the
     // other lane's issued expert groups may still read it on the other lane's
     // stream. Retire it behind every registered stream of every device (both
     // lanes' streams, the legacy streams, side streams): the all-stream fence
@@ -1289,7 +1290,7 @@ extern "C" int ds_moe_copy_h2d_async(void *dst, const void *src, size_t bytes) {
     return int(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, ds_stream()));
 }
 
-// `DS4_FETCH_SPLIT=1` (R4-7, docs/fetch-hiding-2026-12-06.md): resident
+// `WW_FETCH_SPLIT=1` (R4-7, docs/fetch-hiding-2026-12-06.md): resident
 // decode misses copy their cold expert on a per-device non-blocking fetch
 // stream instead of the legacy stream, so the layer's already-resident
 // experts can run while the copies land. Each copy first waits on an event
@@ -1431,7 +1432,7 @@ extern "C" int ds_slot_table_set(void *table, int index, unsigned long long valu
     return int(cudaGetLastError());
 }
 
-// `DS4_SLOT_TABLE_BATCH=1`: a decode layer's slot-table updates (evictions
+// `WW_SLOT_TABLE_BATCH=1`: a decode layer's slot-table updates (evictions
 // to 0, uploads to the new slot) in one launch instead of one each. Applied
 // in order by one thread, so the final table equals the per-update launches.
 struct SlotTableUpdates {
@@ -1473,7 +1474,7 @@ extern "C" int ds_slot_table_read(int device, const void *table, int entries, un
 // number of the token's experts with a lower index, jobs of `job_size` rows
 // per expert, weights rounded through f16). One block; thread e owns expert e.
 // Owner share rule: div > 0: the owner keeps e % div == 0; div < 0: the owner
-// keeps e % -div != 0 (an owner-heavier split, `DS4_OWNER_INVERT`).
+// keeps e % -div != 0 (an owner-heavier split, `WW_OWNER_INVERT`).
 __device__ __forceinline__ bool owner_expert(int e, int div) {
     return div > 0 ? (e % div == 0) : (e % (-div) != 0);
 }
@@ -1680,7 +1681,7 @@ __global__ void __launch_bounds__(E) build_decode_descriptors_fast(const float *
 
 static bool fast_build() {
     static const bool on = [] {
-        const char *v = std::getenv("DS4_FAST_BUILD");
+        const char *v = ds_getenv_flag("WW_FAST_BUILD");
         return v && v[0] == '1';
     }();
     return on;
@@ -1709,7 +1710,7 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
 // scratch holds partials/intermediates for max_rows rows; descriptor storage
 // is the caller's. Padded jobs do no row work; padded rows do not write.
 // `grid_jobs`: the `project` grid.y, 1..max_jobs (the host's exact job count
-// under `DS4_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
+// under `WW_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
 extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, const void *device_jobs,
                                         int max_jobs, const void *device_rows, int max_rows,
                                         const float *x, float *weighted, int mcg, int splits, int fused,
@@ -1812,7 +1813,7 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
             const float e = __int_as_float(we[k]), w = 1.5f * ws[k] / norm;
             dst[2 * k] = e;
             dst[2 * k + 1] = w;
-            // `DS4_HOP_FUSION_STAGING=direct`: the same two words, once each,
+            // `WW_HOP_FUSION_STAGING=direct`: the same two words, once each,
             // plain stores into the peer's staging landing (null: none).
             if (remote) {
                 remote[size_t(token) * K * 2 + 2 * k] = e;
@@ -1822,7 +1823,7 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
     }
 }
 
-// `DS4_ROUTE_TOPK_V2=1`: `route_topk_kernel` with the per-lane top-K state
+// `WW_ROUTE_TOPK_V2=1`: `route_topk_kernel` with the per-lane top-K state
 // in registers (an overload selected by the `RegisterState` tag, so the nsys
 // short name the ledgers key on, `route_topk_kernel`, is unchanged). The baseline's data-dependent `while` insertion indexes
 // tc/ts/te dynamically, so ptxas keeps them in a 72-byte local frame (186
@@ -1907,14 +1908,14 @@ __global__ void route_topk_kernel(RegisterState, const float *logits, const floa
     }
 }
 static std::atomic<int> route_topk_v2_forced{-1};
-// Tests: -1 = follow `DS4_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
+// Tests: -1 = follow `WW_ROUTE_TOPK_V2`, 0 = baseline kernel, 1 = v2.
 extern "C" void ds_route_topk_v2_force(int v) { route_topk_v2_forced.store(v); }
 // Launches of the register-state kernel (tests assert it actually ran).
 static std::atomic<unsigned long long> route_topk_v2_launches{0};
 extern "C" unsigned long long ds_route_topk_v2_launches() { return route_topk_v2_launches.load(); }
 static bool route_topk_v2_on() {
     static const bool env = [] {
-        const char *v = std::getenv("DS4_ROUTE_TOPK_V2");
+        const char *v = ds_getenv_flag("WW_ROUTE_TOPK_V2");
         return v && v[0] == '1';
     }();
     const int f = route_topk_v2_forced.load(std::memory_order_relaxed);
@@ -2099,7 +2100,7 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
     // Wide groups (concurrent verification) pass up to 256 descriptors as a
     // 10 KiB kernel parameter instead of a synchronous copy that drains the stream.
     static const bool wide_inline = [] {
-        const char *v = std::getenv("DS4_MOE_INLINE_WIDE");
+        const char *v = ds_getenv_flag("WW_MOE_INLINE_WIDE");
         return !v || v[0] != '0';
     }();
     const bool inline_desc = inline_metadata && (rows <= 64 || (wide_inline && rows <= 256));
@@ -2182,23 +2183,23 @@ struct PeerEvents {
     cudaStream_t xfer = nullptr;
     cudaEvent_t compact_ready = nullptr, copied = nullptr;
     bool compact_marked = false;
-    // Early x staging (`DS4_EARLY_STAGE`): the half-precision activation goes
+    // Early x staging (`WW_EARLY_STAGE`): the half-precision activation goes
     // to the peer right after the link opens, into its own buffer; the next
     // `ds_moe_peer_stage_bytes` of the same bytes only sizes the output.
     void *x_early = nullptr;
     size_t x_early_capacity = 0, x_early_bytes = 0;
     const void *x_early_src = nullptr;
-    // `DS4_STAGE_STREAM=1`: the early copy runs on its own non-blocking peer
+    // `WW_STAGE_STREAM=1`: the early copy runs on its own non-blocking peer
     // stream, ordered by events. A peer copy on the peer's legacy null stream
     // also held back the primary's null stream until it finished.
     cudaStream_t x_stream = nullptr;
     cudaEvent_t x_src_ready = nullptr, x_free = nullptr, x_staged = nullptr;
-    // `DS4_COLLECT_SLICES=n`: the peer reduces its sums in n token slices
+    // `WW_COLLECT_SLICES=n`: the peer reduces its sums in n token slices
     // (event per slice), the transfer stream copies each slice as soon as it
     // is reduced, and the primary finishes each slice as soon as it lands.
     int slices = 0, slice_tokens = 0;
     cudaEvent_t reduced[8] = {}, landed[8] = {};
-    // `DS4_EARLY_STAGING=1` (decode, `ds_moe_peer_stage_decode`): the route and
+    // `WW_EARLY_STAGING=1` (decode, `ds_moe_peer_stage_decode`): the route and
     // x staging copies run on their own non-blocking peer stream, ordered by
     // events: `stage_src` (primary null stream: the router and the FFN input
     // are final), `stage_free` (peer null stream: the previous layer's readers
@@ -2208,7 +2209,7 @@ struct PeerEvents {
     // once-per-layer implicit dependency the idle ledger found).
     cudaStream_t stage_stream = nullptr;
     cudaEvent_t stage_src = nullptr, stage_free = nullptr, stage_done = nullptr;
-    // `DS4_PROMPT_LANES=2`: the lane this link belongs to (-1 untagged: the
+    // `WW_PROMPT_LANES=2`: the lane this link belongs to (-1 untagged: the
     // peer index cache's own link, host-synchronised per scan).
     int lane_tag = -1;
 };
@@ -2218,7 +2219,7 @@ struct PeerEvents {
 // at this point covers every earlier use of that memory.
 extern "C" int ds_moe_peer_mark_compact(PeerEvents *p) {
     if (!p) return int(cudaErrorInvalidValue);
-    static const bool on = [] { const char *v = std::getenv("DS4_XFER_COLLECT"); return !v || v[0] != '0'; }();
+    static const bool on = [] { const char *v = ds_getenv_flag("WW_XFER_COLLECT"); return !v || v[0] != '0'; }();
     if (!on) return 0;
     CHECK(cudaSetDevice(p->primary));
     if (!p->xfer) CHECK(ds_create_stream(&p->xfer, cudaStreamNonBlocking));
@@ -2229,7 +2230,7 @@ extern "C" int ds_moe_peer_mark_compact(PeerEvents *p) {
     return 0;
 }
 
-// `DS4_PEER_OUTPUT_RING`: a ring-slot collect must run on the primary's
+// `WW_PEER_OUTPUT_RING`: a ring-slot collect must run on the primary's
 // legacy stream, where every earlier reader of the slot (the previous
 // collects' scatter kernels) is already queued. Clear any mark a failed prompt
 // layer may have left on the link so `peer_collect_copy` cannot take the
@@ -2335,16 +2336,16 @@ __global__ void reduce_rows(const float *rows, const int *offsets, const int *id
     sum[size_t(t) * H + h] = acc;
 }
 // weighted[slot[t]] = sum[t] for tokens with a peer slot (slot >= 0).
-// `DS4_HALF_COLLECT=1`: the peer's per-token sums cross the link as FP16
+// `WW_HALF_COLLECT=1`: the peer's per-token sums cross the link as FP16
 // (saturated to the FP16 range) and widen back on the primary. The primary's
 // `finish` rounds the K-slot total to BF16, so the 11-bit sum rounding is far
 // below the output rounding; a separate output class (quality-probed).
 static int collect_slices() {
-    static const int n = [] { const char *v = std::getenv("DS4_COLLECT_SLICES"); int x = v ? std::atoi(v) : 1; return x < 1 ? 1 : (x > 8 ? 8 : x); }();
+    static const int n = [] { const char *v = ds_getenv_flag("WW_COLLECT_SLICES"); int x = v ? std::atoi(v) : 1; return x < 1 ? 1 : (x > 8 ? 8 : x); }();
     return n;
 }
 static bool half_collect() {
-    static const bool on = [] { const char *v = std::getenv("DS4_HALF_COLLECT"); return v && v[0] == '1'; }();
+    static const bool on = [] { const char *v = ds_getenv_flag("WW_HALF_COLLECT"); return v && v[0] == '1'; }();
     return on;
 }
 __global__ void reduce_rows_h(const float *rows, const int *offsets, const int *ids, __half *sum, int tokens,
@@ -2426,7 +2427,7 @@ extern "C" int ds_moe_peer_collect_reduced(PeerEvents *p, const float *peer_sum,
     return int(cudaGetLastError());
 }
 
-// `DS4_FUSED_FINISH=1`: the peer's per-token sums go straight into `finish`.
+// `WW_FUSED_FINISH=1`: the peer's per-token sums go straight into `finish`.
 // code[t*K+r]: 0 = this device's slot, 1 = the slot that holds the peer sum,
 // 2 = another peer slot (zero). Same values in the same order as zero_slots +
 // scatter_sum + finish, without writing the slots.
@@ -2450,11 +2451,11 @@ __global__ void finish_peer(const float *routed, const void *peer, const unsigne
         sum = __fadd_rn(sum, v);
     }
     const __nv_bfloat16 y = __float2bfloat16_rn(__fadd_rn(sum, shared_out[i]));
-    // `y16` (DS4_Y_BF16): the BF16-exact result goes to its own BF16 buffer.
+    // `y16` (WW_Y_BF16): the BF16-exact result goes to its own BF16 buffer.
     if (y16) y16[i] = y;
     else shared_out[i] = __bfloat162float(y);
 }
-// `DS4_DEFER_FINISH`: armed once per call by the caller; a sliced collect then
+// `WW_DEFER_FINISH`: armed once per call by the caller; a sliced collect then
 // leaves its finish slices pending and the fused residual expand that reads
 // `out` runs them interleaved with its own slices (ds_moe_deferred_*).
 struct DeferredFinish {
@@ -2621,7 +2622,7 @@ extern "C" void ds_moe_peer_free(PeerEvents *p) {
     delete p;
 }
 
-// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the link's grow-only buffers
+// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free the link's grow-only buffers
 // that hold more than `floor` bytes (a full-slot prompt chunk sizes the peer
 // staging at its routed rows x 5120 floats). Same rule as their growth
 // (`grow_peer_buffer`): earlier layers may still read them on either GPU's
@@ -2701,7 +2702,7 @@ extern "C" int ds_moe_peer_routes(PeerEvents *p, const float *packed, size_t cou
     return 0;
 }
 
-// `DS4_EARLY_STAGING=1`: the decode staging of `ds_moe_peer_routes` followed
+// `WW_EARLY_STAGING=1`: the decode staging of `ds_moe_peer_routes` followed
 // by `ds_moe_peer_stage` (same sources, destinations, sizes and capacity
 // checks), but both copies run on the link's non-blocking stage stream:
 //   stage stream waits stage_free (peer null stream: earlier readers of the
@@ -2757,7 +2758,7 @@ extern "C" int ds_hop_wait(int consumer, int kind);
 extern "C" int ds_hop_signal(int consumer, int kind);
 extern "C" void *ds_hop_landing(int consumer, int kind);
 extern "C" unsigned long long ds_hop_capacity(int consumer, int kind);
-// R4-9 stage 1 (`DS4_HOP_FUSION=staging`): the decode route/x staging as one
+// R4-9 stage 1 (`WW_HOP_FUSION=staging`): the decode route/x staging as one
 // fused hop. The primary's hop side stream (forked from its legacy stream
 // here, i.e. right after the router top-k) pushes the packed routes and x
 // into the peer's persistent staging landing with SM stores and publishes the
@@ -2790,7 +2791,7 @@ extern "C" int ds_moe_peer_stage_fused(PeerEvents *p, const float *packed, size_
     return 0;
 }
 
-// `DS4_HOP_FUSION_STAGING=direct` (R4-9 direct staging, docs/r4-9-hop-fusion
+// `WW_HOP_FUSION_STAGING=direct` (R4-9 direct staging, docs/r4-9-hop-fusion
 // §10.13): the producers already stored the payload into the peer's staging
 // landing earlier on the primary's LEGACY stream: the router top-k kernel the
 // `count` packed routes at offset 0 (always, the caller passed the landing to
@@ -2867,7 +2868,7 @@ extern "C" int ds_moe_peer_begin(PeerEvents **link, int primary, int peer) {
     return 0;
 }
 
-// R4-9 hop fusion (`DS4_HOP_FUSION=staging`): open the link like
+// R4-9 hop fusion (`WW_HOP_FUSION=staging`): open the link like
 // `ds_moe_peer_begin` but record and wait nothing. A fused layer's peer reads
 // only its own landing buffer (ordered by the staging flag), so the `ready`
 // pair has nothing left to order. `ds_moe_peer_end` (the `done` join) is
@@ -2879,7 +2880,7 @@ extern "C" int ds_moe_peer_open(PeerEvents **link, int primary, int peer) {
     return ds_prompt_lane_check((*link)->lane_tag);
 }
 
-// `DS4_PROMPT_LANES=2`: tag a link with its lane (set once by the owner of the
+// `WW_PROMPT_LANES=2`: tag a link with its lane (set once by the owner of the
 // link, `DeviceCache::peer_link`), and the device bytes it holds.
 extern "C" void ds_moe_peer_tag(PeerEvents *p, int lane) { if (p) p->lane_tag = lane; }
 extern "C" size_t ds_moe_peer_bytes(const PeerEvents *p) {
@@ -2916,7 +2917,7 @@ extern "C" int ds_moe_peer_stage_early(PeerEvents *p, const void *input, size_t 
     struct Restore { int dev; ~Restore() { cudaSetDevice(dev); } } restore{p->primary};
     CHECK(cudaSetDevice(p->peer));
     if (p->x_early_capacity < bytes) return int(cudaErrorInvalidValue);
-    static const bool own_stream = [] { const char *v = std::getenv("DS4_STAGE_STREAM"); return v && v[0] == '1'; }();
+    static const bool own_stream = [] { const char *v = ds_getenv_flag("WW_STAGE_STREAM"); return v && v[0] == '1'; }();
     if (own_stream) {
         if (!p->x_stream) CHECK(ds_create_stream(&p->x_stream, cudaStreamNonBlocking));
         if (!p->x_free) CHECK(cudaEventCreateWithFlags(&p->x_free, cudaEventDisableTiming));
@@ -2949,7 +2950,7 @@ extern "C" int ds_moe_peer_stage_early(PeerEvents *p, const void *input, size_t 
     return 0;
 }
 
-// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): shared
+// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): shared
 // counters of the three hidden prompt-path copies, read by `/metrics`:
 //   0 x stagings issued sliced (`ds_moe_peer_stage_sliced`), 1 their slice
 //   copies, 2 hidden head-parallel mirrors, 3 their picks copies, 4 picks
@@ -2984,14 +2985,14 @@ extern "C" void ds_copy_hide_slice(size_t rows, int n, int i, size_t *begin, siz
     *end = rows * size_t(i + 1) / size_t(n);
 }
 
-// `DS4_PREFILL_COPY_HIDE=1`: the early x staging of a prompt layer. The caller
+// `WW_PREFILL_COPY_HIDE=1`: the early x staging of a prompt layer. The caller
 // issues it after the router read-back was queued on the owner's legacy
 // stream (r78 capture: that 0.59 MB D2H waited ~2.1 ms for the copy engine
 // behind the 125.8 MB push, and the host's route wait and the shared expert,
 // queued behind the D2H, waited with it). The copy is cut into `slices` row
 // ranges so a copy that becomes ready on the same engine meanwhile (cold
 // expert uploads) waits for at most one slice. Same buffer, stream and events
-// as `ds_moe_peer_stage_early` under DS4_STAGE_STREAM=1:
+// as `ds_moe_peer_stage_early` under WW_STAGE_STREAM=1:
 //   x_stream waits x_free (peer legacy stream: earlier readers of x_early)
 //     and x_src_ready (owner legacy stream, now after the read-back);
 //   the slice copies, in row order, on x_stream;
@@ -3089,7 +3090,7 @@ __global__ void scatter_peer(const __grid_constant__ Destinations rows, const fl
     if (c < H) weighted[size_t(rows.index[blockIdx.y]) * H + c] = compact[size_t(blockIdx.y) * H + c];
 }
 
-// `DS4_EXPERT_EPILOGUE_FUSE=1`: the collect copy alone; `ds_moe_finish_gather`
+// `WW_EXPERT_EPILOGUE_FUSE=1`: the collect copy alone; `ds_moe_finish_gather`
 // reads the compact rows in place of the scattered rank slots.
 extern "C" int ds_moe_peer_collect_copy(PeerEvents *p, const float *peer_output, float *compact, int rows) {
     if (!p || !peer_output || !compact || rows <= 0) return int(cudaErrorInvalidValue);
@@ -3112,18 +3113,18 @@ extern "C" int ds_moe_peer_collect(PeerEvents *p, const float *peer_output, floa
     return 0;
 }
 
-// R4-9 stage 2 (`DS4_HOP_FUSION=staging,collect`): the decode peer collect as
+// R4-9 stage 2 (`WW_HOP_FUSION=staging,collect`): the decode peer collect as
 // one fused hop, at the host position (and on the stream) where the event
 // path records the link's `done` (`ds_moe_peer_end`). The producer runs on the
 // PEER's legacy stream right here, so it is ordered after everything `done`
 // orders today: the peer's staging poller, its builds, its first pass, its
-// fetch-stream join and late pass (DS4_FETCH_SPLIT) and every other peer
+// fetch-stream join and late pass (WW_FETCH_SPLIT) and every other peer
 // legacy-stream op enqueued before this call. Then:
 //   push (default): `hop_push_kernel` copies the `rows` fp32 expert-output
 //     rows from `peer_output` (the peer's persistent `p->staging + nx` tail)
 //     into the owner's collect landing and its last CTA publishes (fence +
 //     st.release.sys): the kernel that stores remotely publishes itself;
-//   direct (`DS4_HOP_FUSION_COLLECT=direct`, opt-in): the peer's expert passes
+//   direct (`WW_HOP_FUSION_COLLECT=direct`, opt-in): the peer's expert passes
 //     already stored their rows into the landing (`peer_output` must BE the
 //     landing); a one-thread signal kernel publishes (relies on kernel-
 //     boundary visibility of remote stores, not stated by the PTX model).
@@ -3248,7 +3249,7 @@ struct PromptDesc {
     ColdRow *host_cold = nullptr;          // pinned mirror of `cold`, copied with the counts
     cudaEvent_t counts_ready = nullptr;
 };
-// Indexed [ds_lane_slot()][device] (`DS4_PROMPT_LANES=2`: lane B builds its
+// Indexed [ds_lane_slot()][device] (`WW_PROMPT_LANES=2`: lane B builds its
 // own descriptors; the counts read-back of one lane is never overwritten by
 // the other lane's build).
 PromptDesc prompt_descs[2][16];

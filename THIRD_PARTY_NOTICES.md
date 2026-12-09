@@ -55,7 +55,7 @@ Hugging Face `diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000` (`license: 
 3-bit routed experts, Engram tables and the optional `drafter-code-k7` DSpark head (Diffbot's fine-tune of DeepSeek's
 released head) at run time; none of them are distributed here. Builds with the Cargo feature `recipe-prefill` compile the
 pack's `recipe/kernels/xmoe_do_i8/dof_gemm.cu` (SHA-256 pinned in `tools/prepare_recipe_kernel.py`), which includes
-ExLlamaV3 device headers. `DS4_CPU_EXPERTS=1` dlopens the recipe's `cpuexp` runtime (built by the user from the pack), and
+ExLlamaV3 device headers. `WW_CPU_EXPERTS=1` dlopens the recipe's `cpuexp` runtime (built by the user from the pack), and
 `native/cpuexp.cu` reproduces its mailbox layout (`recipe/cpuexp/cpuexp_mbox.h`) and publish/combine protocol. The pack's
 `recipe/patches/vllm-exl3/` (AGPL-3.0-only) is not used by the engine.
 

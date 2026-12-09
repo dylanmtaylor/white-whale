@@ -1,4 +1,22 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, ffi::OsString, fs, path::PathBuf, process::Command};
+// The engine's `WW_*` env helper with the legacy-prefix alias (std-only), shared with the binary.
+#[path = "src/env.rs"]
+mod ww_env;
+
+/// A build-time `WW_*` variable with the legacy fallback; both spellings trigger a rebuild, and a
+/// legacy hit or a conflict is shown as a cargo warning.
+fn build_var(name: &str) -> Option<OsString> {
+    println!("cargo:rerun-if-env-changed={name}");
+    if let Some(legacy) = ww_env::legacy_name(name) {
+        println!("cargo:rerun-if-env-changed={legacy}");
+    }
+    let r = ww_env::resolve(name, |n| env::var_os(n));
+    if let Some(line) = ww_env::message(name, r.source) {
+        println!("cargo:warning={line}");
+    }
+    r.value
+}
+
 fn main() {
     let cuda = PathBuf::from(env::var_os("CUDA_HOME").unwrap_or("/usr/local/cuda".into()));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -6,17 +24,18 @@ fn main() {
     println!("cargo:rerun-if-changed=native");
     // The workstation is fixed to Blackwell. The family ISA includes native
     // packed FP8-to-BF16 conversion for the W8A16 tensor-core kernels.
-    println!("cargo:rerun-if-env-changed=DS4_CUDA_ARCH");
-    let arch = env::var("DS4_CUDA_ARCH").unwrap_or_else(|_| "sm_120f".into());
+    let arch = build_var("WW_CUDA_ARCH")
+        .map(|v| v.into_string().expect("WW_CUDA_ARCH is not unicode"))
+        .unwrap_or_else(|| "sm_120f".into());
     assert!(
         matches!(arch.as_str(), "sm_120" | "sm_120f" | "sm_120a"),
         "unsupported Blackwell ISA"
     );
-    println!("cargo:rerun-if-env-changed=DS4_RECIPE_DIR");
+    let recipe_dir = build_var("WW_RECIPE_DIR");
     let mut recipe_flags = Vec::new();
     if env::var_os("CARGO_FEATURE_RECIPE_PREFILL").is_some() {
         let root = PathBuf::from(
-            env::var_os("DS4_RECIPE_DIR").unwrap_or("/mnt/models/dsv41-flash-exl3/recipe".into()),
+            recipe_dir.unwrap_or("/mnt/models/dsv41-flash-exl3/recipe".into()),
         );
         let kernel = root.join("kernels/xmoe_do_i8/dof_gemm.cu");
         let includes = root.join("kernels/xmoe");
@@ -42,9 +61,8 @@ fn main() {
     let flash = env::var_os("CARGO_FEATURE_FLASHINFER_PREFILL").is_some();
     let mut flash_flags = Vec::new();
     if flash {
-        println!("cargo:rerun-if-env-changed=DS4_FLASHINFER_DIR");
-        let root = PathBuf::from(env::var_os("DS4_FLASHINFER_DIR").expect(
-            "flashinfer-prefill needs DS4_FLASHINFER_DIR pointing to FlashInfer's csrc and include",
+        let root = PathBuf::from(build_var("WW_FLASHINFER_DIR").expect(
+            "flashinfer-prefill needs WW_FLASHINFER_DIR pointing to FlashInfer's csrc and include",
         ));
         let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("tools/flashinfer-sm120.sha256");

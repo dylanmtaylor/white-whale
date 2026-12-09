@@ -1,3 +1,4 @@
+#include "env_flag.cuh"
 #include <cstring>
 #include "stream.cuh"
 thread_local cudaStream_t ds_capture_streams[16] = {};
@@ -92,7 +93,7 @@ struct Context {
   int device;
   cublasHandle_t blas = nullptr;
   Buffer input, short_input, output, partial, counters;
-  // `DS4_CUBLAS_WORKSPACE_MIB` (ds_dense_set_workspace): an engine-owned
+  // `WW_CUBLAS_WORKSPACE_MIB` (ds_dense_set_workspace): an engine-owned
   // cuBLAS workspace, allocated through the tracked cudaMalloc wrapper so the
   // meminfo accounting sees it. Empty: cuBLAS uses its own default pool.
   Buffer workspace;
@@ -100,7 +101,7 @@ struct Context {
   // after, 2 MiB pages; another process allocating meanwhile adds to it).
   // -1: not measured.
   long long create_bytes = -1;
-  // `DS4_PROMPT_LANES=2`: the prompt lane this context belongs to (-1 =
+  // `WW_PROMPT_LANES=2`: the prompt lane this context belongs to (-1 =
   // untagged). A context used by the other lane is a cross-lane alias of its
   // scratch and fails the projection (ds_prompt_lane_check).
   int lane_tag = -1;
@@ -137,9 +138,9 @@ extern "C" int ds_dense_create(int device, void **out) {
   if (!c)
     return -1;
   c->device = device;
-  const char *wide = std::getenv("DS4_PREFILL_LT");
+  const char *wide = ds_getenv_flag("WW_PREFILL_LT");
   c->wide_mx = wide && std::strcmp(wide, "1") == 0;
-  const char *wide_blas = std::getenv("DS4_PREFILL_BLAS");
+  const char *wide_blas = ds_getenv_flag("WW_PREFILL_BLAS");
   c->wide_blas = wide_blas && std::strcmp(wide_blas, "1") == 0;
   // cuBLAS allocates its default workspace pool inside cublasCreate (64 MiB
   // per handle with cuBLAS 13.1 on this GPU), outside the tracked wrappers.
@@ -163,7 +164,7 @@ extern "C" int ds_dense_create(int device, void **out) {
 extern "C" long long ds_dense_create_bytes(const Context *c) {
   return c ? c->create_bytes : -1;
 }
-// `DS4_CUBLAS_WORKSPACE_MIB`: give the handle an engine-owned workspace of
+// `WW_CUBLAS_WORKSPACE_MIB`: give the handle an engine-owned workspace of
 // `bytes` (tracked cudaMalloc). cublasSetStream resets a handle to the
 // default pool, so ds_project re-applies it after every cublasSetStream.
 // Only once per context, before its first GEMM.
@@ -196,15 +197,15 @@ extern "C" void ds_dense_destroy(Context *c) {
 #include <mutex>
 #include <vector>
 namespace {
-// `peer` (DS4_FREE_ALL_DEVICES=1): an event on the other GPU's null stream,
+// `peer` (WW_FREE_ALL_DEVICES=1): an event on the other GPU's null stream,
 // so a buffer the peer still reads over P2P (peer kernels, peer-side pulls)
 // is not freed under it. Without it a freed pool buffer could still be read by
 // the other GPU (Xid 31 GPC FAULT_PDE when transient pools were trimmed).
-// `more` (DS4_FREE_BATCH=1, `ds_free_batch`): further buffers retired behind
+// `more` (WW_FREE_BATCH=1, `ds_free_batch`): further buffers retired behind
 // the same all-stream fence; freed together with `ptr`.
 struct DeferredFree { void *ptr; cudaEvent_t done; cudaEvent_t peer = nullptr; std::vector<void *> more{}; };
 bool free_all_devices() {
-  static const bool on = [] { const char *v = std::getenv("DS4_FREE_ALL_DEVICES"); return v && v[0] == '1'; }();
+  static const bool on = [] { const char *v = ds_getenv_flag("WW_FREE_ALL_DEVICES"); return v && v[0] == '1'; }();
   return on;
 }
 // A destructor cannot report an unknown device or an undrained reader.
@@ -364,7 +365,7 @@ extern "C" void ds_free(int device, void *ptr) {
     require_retirement(cudaErrorInvalidDevice, "visible owner");
   // In cross-device mode, fence every registered compute/copy stream before
   // deferring the plain cudaFree. Recording only on the two default streams
-  // misses DS4_STAGE_STREAM, peer-transfer, prompt-staging and upload readers.
+  // misses WW_STAGE_STREAM, peer-transfer, prompt-staging and upload readers.
   if (free_all_devices() && readers <= 2) {
     cudaEvent_t done = nullptr;
     {
@@ -424,13 +425,13 @@ extern "C" void ds_free(int device, void *ptr) {
   if (current != device)
     require_retirement(cudaSetDevice(current), "restore caller");
 }
-// `DS4_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this context's grow-only
+// `WW_PROMPT_BUFFER_RELEASE=1` (R4-1c): free this context's grow-only
 // scratch buffers that hold more than `floor` bytes once no prompt is in
 // progress: the cuBLASLt prompt workspace (a 12288-row `wq_b` half alone is
 // 12288 x 16384 x 4 B in its result slice), the BF16 input copy and the split-K
 // partials. Growth frees the old buffer with a plain cudaFree; this takes the
 // stricter deferred `ds_free` (every registered stream of both GPUs under
-// DS4_FREE_ALL_DEVICES=1). The next projection reallocates what it needs.
+// WW_FREE_ALL_DEVICES=1). The next projection reallocates what it needs.
 // Bumps the scratch epoch (captured decode graphs) and drops the executor's
 // quantized-input reuse. Returns the bytes released.
 // Device bytes a context's grow-only buffers hold (lane accounting).
@@ -457,7 +458,7 @@ extern "C" size_t ds_dense_release_prompt(Context *c, size_t floor) {
   }
   return released;
 }
-// `DS4_FREE_BATCH=1`: retire several plain allocations of one device (an
+// `WW_FREE_BATCH=1`: retire several plain allocations of one device (an
 // idle transient pool's reclaim) behind ONE all-stream fence instead of one
 // per pointer. Per pointer, ds_free joins every registered stream of both
 // GPUs (14 event records + 14 stream waits + an event create/record/destroy
@@ -474,14 +475,14 @@ extern "C" size_t ds_dense_release_prompt(Context *c, size_t floor) {
 // usually checked while buffer i+1 was retired, so most buffers were freed
 // before the re-measure. To keep that, the batch polls its fence (every
 // ~4 us, so at most ~80 cudaEventQuery calls for a 21-buffer reclaim at the
-// default) for up to DS4_FREE_BATCH_SPIN_US (default 15) us per waited
+// default) for up to WW_FREE_BATCH_SPIN_US (default 15) us per waited
 // buffer before leaving it to the deferred collector. If the fenced streams
 // stay busy past that window the re-measure sees fewer frees than the
 // per-pointer path would have, and capacity() may evict more: a residency
 // difference, never an output difference.
 static int free_batch_spin_us() {
   static const int us = [] {
-    const char *v = std::getenv("DS4_FREE_BATCH_SPIN_US");
+    const char *v = ds_getenv_flag("WW_FREE_BATCH_SPIN_US");
     int n = v ? std::atoi(v) : 15;
     return n < 0 ? 0 : n;
   }();
@@ -656,7 +657,7 @@ extern "C" int ds_fill_bytes(int device, void *ptr, size_t bytes, int value) {
   CUDA(cudaMemsetAsync(ptr, value, bytes, ds_stream()));
   return 0;
 }
-// `DS4_DECODE_ARENA_POISON=1` (diagnostic): copy a returned slice's tail
+// `WW_DECODE_ARENA_POISON=1` (diagnostic): copy a returned slice's tail
 // (canary bytes) into pinned host memory on the null stream, ordered after
 // every earlier use and before any reuse; and wait for those copies.
 extern "C" int ds_arena_snapshot_async(int device, void *host, const void *src, size_t bytes) {
@@ -722,7 +723,7 @@ extern "C" int ds_alloc_f32(int device, float **out, size_t n) {
   }
   return 0;
 }
-// `DS4_PINNED_H2D` (default 1): small host-to-device uploads go through a
+// `WW_PINNED_H2D` (default 1): small host-to-device uploads go through a
 // per-device pinned ring and a stream-ordered copy instead of a synchronous
 // cudaMemcpy that drains the stream (the C6 profile had ~30 such copies per
 // decode step). The host copies into a free ring slot and may drop its source
@@ -738,7 +739,7 @@ struct PinnedRing {
 PinnedRing pinned_rings[16];
 bool pinned_h2d_on() {
   static const bool on = [] {
-    const char *v = std::getenv("DS4_PINNED_H2D");
+    const char *v = ds_getenv_flag("WW_PINNED_H2D");
     return !v || v[0] != '0';
   }();
   return on;
@@ -797,7 +798,7 @@ extern "C" int ds_copy_peer_f32_async(int dst_dev, float *dst, int src_dev,
   CUDA(cudaMemcpyPeerAsync(dst, dst_dev, src, src_dev, n * sizeof(float), ds_stream()));
   return 0;
 }
-// `DS4_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
+// `WW_PREFILL_COPY_HIDE=1` (docs/prefill-copy-hiding-2026-12-08.md): the
 // prompt layer-20 hand-off without the host wait of `ds_copy_peer_f32`. The
 // copy runs on a registered (`ds_create_stream`) non-blocking stream of the
 // destination device:
@@ -876,19 +877,19 @@ __global__ void round_bf16(float *data, size_t n) {
 static int mx_splits(int rows, int cols) {
   return std::max(1, std::min(cols / 32, (512 * 64 + rows - 1) / rows));
 }
-// `DS4_FUSED_GEMV` (default 0): the stable split dot and the packed MXFP8
+// `WW_FUSED_GEMV` (default 0): the stable split dot and the packed MXFP8
 // projections sum their split partials in the same launch (ordered, by the
 // last CTA of each tile) instead of a separate `mx_sum`. Measured 4–5 % slower
 // at C4/C6 (2026-11-30): the last CTA's serial sum over ~26 splits is a longer
 // tail than the parallel `mx_sum`, and the FP32 B operand doubles its L2 reads.
 static bool fused_gemv_on() {
   static const bool on = [] {
-    const char *v = std::getenv("DS4_FUSED_GEMV");
+    const char *v = ds_getenv_flag("WW_FUSED_GEMV");
     return v && v[0] == '1';
   }();
   return on;
 }
-// `DS4_STABLE_DOT_WS=1` (default off): mode 5/6 projections run the
+// `WW_STABLE_DOT_WS=1` (default off): mode 5/6 projections run the
 // weight-stationary `stable_dot(WeightStationary, ...)` overload
 // (native/mxfp8.cuh) followed by the same
 // `mx_sum`; bit-identical to `stable_dot` (and to its fused form, whose last
@@ -901,13 +902,13 @@ static std::atomic<unsigned long long> stable_dot_ws_launches{0};
 extern "C" unsigned long long ds_stable_dot_ws_launches() { return stable_dot_ws_launches.load(); }
 static bool stable_dot_ws_on() {
   static const bool env = [] {
-    const char *v = std::getenv("DS4_STABLE_DOT_WS");
+    const char *v = ds_getenv_flag("WW_STABLE_DOT_WS");
     return v && v[0] == '1';
   }();
   const int f = stable_dot_ws_forced.load(std::memory_order_relaxed);
   return f < 0 ? env : f != 0;
 }
-// `DS4_STABLE_DOT_WS_R` / `DS4_STABLE_DOT_WS_TB` (parsed in Rust,
+// `WW_STABLE_DOT_WS_R` / `WW_STABLE_DOT_WS_TB` (parsed in Rust,
 // `runtime::stable_dot_ws_tiles`, and set once per process through
 // `ds_stable_dot_ws_set_tiles`): R in {4, 8, 16} rows per CTA (0 = today's
 // automatic choice) and TB in {4, 8, 16} tokens per CTA (default 8). Every
@@ -944,7 +945,7 @@ static int stable_dot_ws_rows(int rows, int groups, int batch) {
   return per_group % 8 == 0 ? 8 : 0;
 }
 static int stable_dot_ws_tokens() { return stable_dot_ws_tb.load(std::memory_order_relaxed); }
-// `DS4_HEAD_TOKEN_TILES=8` asks for eight token tiles (64 rows per weight
+// `WW_HEAD_TOKEN_TILES=8` asks for eight token tiles (64 rows per weight
 // pass) on the vocabulary head; launches of those kernels (tests).
 static std::atomic<unsigned long long> head_tiles8_launches{0};
 extern "C" unsigned long long ds_head_tiles8_launches() { return head_tiles8_launches.load(); }
@@ -975,7 +976,7 @@ DenseNeed dense_need(Context *c, int rows, int cols, int batch, int groups,
   if (lt_only || mode == 3) return need;
   const bool stable = mode == 5 || mode == 6;
   const bool packed = mode == 4 || mode == 7;
-  // `ds_project`'s fused MXFP8 launch (`DS4_FUSED_GEMV=1`) reads FP32 input.
+  // `ds_project`'s fused MXFP8 launch (`WW_FUSED_GEMV=1`) reads FP32 input.
   const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;
   const bool fused = fused_gemv_on() && packed && !quant_input && cols % 16 == 0;
   if (mode != 0 && !stable && !fused)
@@ -1058,9 +1059,9 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   if(mode==5 || mode==6){
     int splits=(cols+1023)/1024;
     if(c->partial.resize(size_t(splits)*ny*sizeof(float)))return -1;
-    // `DS4_DOT_TILE=1`: more tokens per block for larger batches (fewer
+    // `WW_DOT_TILE=1`: more tokens per block for larger batches (fewer
     // weight re-reads; identical sums).
-    static const bool adaptive = [] { const char *v = std::getenv("DS4_DOT_TILE"); return v && v[0] == '1'; }();
+    static const bool adaptive = [] { const char *v = ds_getenv_flag("WW_DOT_TILE"); return v && v[0] == '1'; }();
     const int tile = !adaptive ? 4 : batch >= 32 ? 16 : batch >= 12 ? 8 : 4;
     dim3 grid(rows,(batch+tile-1)/tile,splits);
     auto parts=static_cast<float*>(c->partial.ptr);
@@ -1110,7 +1111,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   }
   const void *a = x;
   auto kind = CUDA_R_32F;
-  // `DS4_FUSED_GEMV` (default 0, see `fused_gemv_on`): packed MXFP8 projections without the
+  // `WW_FUSED_GEMV` (default 0, see `fused_gemv_on`): packed MXFP8 projections without the
   // prefill-only MX input quantisation run as one fused launch.
   const bool fused_on = fused_gemv_on();
   const bool quant_input = prefill && (mode == 2 || mode == 4) && batch > 128;
@@ -1135,7 +1136,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     // Head verification and large backbone batches can each reuse a decoded
     // weight across independent eight-token fragments.
     const int tiles = (mode == 7 || batch >= 32) ? mx_tiles : 1;
-    // Eight tiles exist for the vocabulary head only (`DS4_HEAD_TOKEN_TILES`);
+    // Eight tiles exist for the vocabulary head only (`WW_HEAD_TOKEN_TILES`);
     // any other count would launch a grid the kernels do not cover.
     if (tiles != 1 && tiles != 2 && tiles != 4 && !(mode == 7 && tiles == 8)) {
       snprintf(error_message, sizeof(error_message), "unsupported MXFP8 token tiles %d (mode %d)", tiles, mode);
@@ -1211,13 +1212,13 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   return 0;
 }
 
-// `DS4_DENSE_GROUPED=1`: independent decode projections that read one FP32
+// `WW_DENSE_GROUPED=1`: independent decode projections that read one FP32
 // input buffer (each job its own rows of it) in one launch sequence
 // (native/mxfp8.cuh, `DenseGrouped`). Rust mirror: `runtime::DenseJob`.
 //   mode 4 (packed MXFP8): one `prepare` over the whole input (elementwise,
 //     so each job's rows hold `ds_project`'s BF16 values), one grouped
 //     `mx_project`, one grouped `mx_sum` — instead of three launches per job.
-//   modes 5/6 (FP32/BF16 stable dots, `DS4_STABLE_DOT_WS=1` only): one
+//   modes 5/6 (FP32/BF16 stable dots, `WW_STABLE_DOT_WS=1` only): one
 //     grouped weight-stationary `stable_dot`, one grouped `mx_sum`.
 // Every job keeps its standalone launch's split count (`mx_splits(rows, cols)`
 // or ceil(cols / 1024)), token tiling, partial layout and rounding, so its

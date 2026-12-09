@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: nsys_wait_split.py <sqlite> [range=res_wait]
-What the owner GPU executes while the engine thread blocks in the route read-back (NVTX `res_wait`, DS4_NVTX=1).
+What the owner GPU executes while the engine thread blocks in the route read-back (NVTX `res_wait`, WW_NVTX=1).
 For every range instance the owner is the device whose route_topk_kernel ends last inside (or right after) the
 range; its time inside the range is split by the NVTX range path at the launch of the kernel or copy running
 (moe/res_launch = previous layer's expert pass, attention/attn_q = this layer's attention + indexer, moe = router,

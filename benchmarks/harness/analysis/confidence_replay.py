@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Replay draft-confidence gate policies on a DS4_CONFIDENCE_TRACE=1 server log (CPU only).
+"""Replay draft-confidence gate policies on a WW_CONFIDENCE_TRACE=1 server log (CPU only).
 
 Input: the server log of a trace boot (`docker logs -t`, plain or .gz) holding one `draft-confidence` line per verified
-decode round. Ideally the boot ran `DS4_CONFIDENCE_THRESHOLD=0`, so every learned round shows its full-width proposal,
+decode round. Ideally the boot ran `WW_CONFIDENCE_THRESHOLD=0`, so every learned round shows its full-width proposal,
 its full confidence curve and its true accepted length (benchmarks/harness/confidence_trace_boot.sh).
 
-Line format (docs/engine.md, `DS4_CONFIDENCE_TRACE`; since 2026-12-07):
+Line format (docs/engine.md, `WW_CONFIDENCE_TRACE`; since 2026-12-07):
   draft-confidence kept=K accepted=A scores=[s1, ..., sW] session=S step=N round=R source=learned|lookup|target
                    width=W sessions=V solo=0|1 pos=P prompt=L committed=[t0, ..., tA]
-With DS4_CONFIDENCE_POLICY[_SOLO] set the engine appends ` policy=SOLO/MULTI` (the policy it gated with, in this
+With WW_CONFIDENCE_POLICY[_SOLO] set the engine appends ` policy=SOLO/MULTI` (the policy it gated with, in this
 tool's notation); `kept` then equals `Policy.parse(policy).keep(scores, sessions == 1)` on every learned round, which
 the report checks (`policy check`). The legacy line (`kept accepted scores` only, learned rounds only) is also read: each line is then its own step of an
 unknown session (`--legacy-sessions` says whether to treat it as solo or multi).

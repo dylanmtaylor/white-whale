@@ -335,7 +335,7 @@ def main():
         delta = {k: after[k] - before[k] for k in ("requests_started", "prefix_reused_tokens",
                  "multi_target_passes", "six_target_passes", "rotations")}
         overlap = min(r["last"] for r in rows) - max(r["first"] for r in rows)
-        # DS4_PROMPT_ORDER=arrival* (r80): a cold warm-up wave prefills the six histories one after another (each
+        # WW_PROMPT_ORDER=arrival* (r80): a cold warm-up wave prefills the six histories one after another (each
         # decodes as soon as its own prompt is done), so the first client can finish before the last one starts, as
         # on vLLM (ext_wave). The joint-decode checks are waived on that wave only; measured waves keep them all.
         staggered = (not wave and str((before.get("prompt_order") or {}).get("mode", "rr")).startswith("arrival"))

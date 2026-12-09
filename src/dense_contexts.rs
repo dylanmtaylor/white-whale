@@ -1,20 +1,20 @@
 //! Dense (cuBLAS) context creation policy (docs/eager-side-contexts-2026-12-07.md).
 //!
-//! - **Eager side contexts.** With `DS4_HC_SIDE_STREAM=1` (with
-//!   `DS4_FUSE_RESIDUAL=1` and no decode graph mode: the static conditions
+//! - **Eager side contexts.** With `WW_HC_SIDE_STREAM=1` (with
+//!   `WW_FUSE_RESIDUAL=1` and no decode graph mode: the static conditions
 //!   under which the lazy path can fire) the
 //!   per-device side dense contexts are created in `Runtime::open`, next to
 //!   the legacy contexts, instead of in the first decode step. `cublasCreate`
 //!   allocates cuBLAS's default workspace (64 MiB per handle with cuBLAS 13.1
 //!   on the RTX PRO 6000) outside the tracked wrappers; at boot that happens
 //!   before any meminfo anchor exists. The lazy path stays as a fallback.
-//! - **`DS4_CUBLAS_WORKSPACE_MIB`** (default unset: cuBLAS's own default pool,
+//! - **`WW_CUBLAS_WORKSPACE_MIB`** (default unset: cuBLAS's own default pool,
 //!   today's behaviour): every dense context gets an engine-owned workspace
 //!   from the tracked `cudaMalloc` wrapper (`ds_dense_set_workspace`), and the
 //!   cuBLAS default pool is shrunk to `POOL_CONFIG` through
 //!   `CUBLAS_WORKSPACE_CONFIG` (only when that variable is unset). `<n>` gives
 //!   every context n MiB; `<legacy>,<side>` sizes the legacy contexts (which
-//!   run the prompt-path `cublasGemmEx` under `DS4_PREFILL_BLAS=1`) and the
+//!   run the prompt-path `cublasGemmEx` under `WW_PREFILL_BLAS=1`) and the
 //!   side contexts (which never run a cuBLAS GEMM) separately.
 //! - Every creation calls `meminfo::note_untracked` after `cublasCreate`
 //!   returns, so a context created at serving time drops the stale anchors.
@@ -25,11 +25,11 @@ use anyhow::{bail, Result};
 pub(crate) enum Role {
     /// The per-device primary context (boot).
     Legacy,
-    /// The `DS4_HC_SIDE_STREAM` side context, created at boot.
+    /// The `WW_HC_SIDE_STREAM` side context, created at boot.
     HcSide,
     /// The side context created lazily in a decode step (fallback).
     HcSideLazy,
-    /// `DS4_PROMPT_LANES=2`: the second prompt lane's context (boot). It runs
+    /// `WW_PROMPT_LANES=2`: the second prompt lane's context (boot). It runs
     /// the same prompt projections as the legacy context, so it gets the
     /// legacy workspace size (r78: the workspace size changes cuBLAS's
     /// algorithm choice, so both lanes must use the same one).
@@ -47,7 +47,7 @@ impl Role {
     }
 }
 
-/// `DS4_CUBLAS_WORKSPACE_MIB`, per role.
+/// `WW_CUBLAS_WORKSPACE_MIB`, per role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Workspace {
     pub legacy_mib: usize,
@@ -84,7 +84,7 @@ pub(crate) fn parse_workspace(value: Option<&str>) -> Result<Option<Workspace>> 
     let mib = |part: &str| -> Result<usize> {
         match part.trim().parse::<usize>() {
             Ok(n) if (1..=MAX_MIB).contains(&n) => Ok(n),
-            _ => bail!("DS4_CUBLAS_WORKSPACE_MIB: each size must be 1..={MAX_MIB} MiB, got {value:?}"),
+            _ => bail!("WW_CUBLAS_WORKSPACE_MIB: each size must be 1..={MAX_MIB} MiB, got {value:?}"),
         }
     };
     let parts: Vec<&str> = value.split(',').collect();
@@ -94,7 +94,7 @@ pub(crate) fn parse_workspace(value: Option<&str>) -> Result<Option<Workspace>> 
             Workspace { legacy_mib: n, side_mib: n }
         }
         [legacy, side] => Workspace { legacy_mib: mib(legacy)?, side_mib: mib(side)? },
-        _ => bail!("DS4_CUBLAS_WORKSPACE_MIB must be <mib> or <legacy_mib>,<side_mib>, got {value:?}"),
+        _ => bail!("WW_CUBLAS_WORKSPACE_MIB must be <mib> or <legacy_mib>,<side_mib>, got {value:?}"),
     }))
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn workspace() -> Result<Option<Workspace>> {
         std::sync::OnceLock::new();
     VALUE
         .get_or_init(|| {
-            parse_workspace(std::env::var("DS4_CUBLAS_WORKSPACE_MIB").ok().as_deref()).map_err(|e| format!("{e:#}"))
+            parse_workspace(crate::env::var("WW_CUBLAS_WORKSPACE_MIB").ok().as_deref()).map_err(|e| format!("{e:#}"))
         })
         .clone()
         .map_err(anyhow::Error::msg)
@@ -117,7 +117,7 @@ pub(crate) fn pool_override(ws: Option<Workspace>, current: Option<&str>) -> Opt
 }
 
 /// Before the first `cublasCreate` of the process (`main`, and again in
-/// `Runtime::open`; only the first call acts): with `DS4_CUBLAS_WORKSPACE_MIB`
+/// `Runtime::open`; only the first call acts): with `WW_CUBLAS_WORKSPACE_MIB`
 /// set, shrink cuBLAS's default pool unless `CUBLAS_WORKSPACE_CONFIG` is
 /// already set (an explicit value wins and is logged). cuBLAS reads the
 /// variable when a handle is created, not when the library is loaded.
@@ -126,19 +126,19 @@ pub(crate) fn configure_cublas_pool() -> Result<()> {
     DONE.get_or_init(|| {
         let ws = workspace().map_err(|e| format!("{e:#}"))?;
         let Some(w) = ws else { return Ok(()) };
-        let current = std::env::var("CUBLAS_WORKSPACE_CONFIG").ok();
+        let current = crate::env::var("CUBLAS_WORKSPACE_CONFIG").ok();
         match pool_override(ws, current.as_deref()) {
             Some(value) => {
                 std::env::set_var("CUBLAS_WORKSPACE_CONFIG", value);
                 eprintln!(
                     "cuBLAS workspace: engine-owned, tracked, legacy {} MiB / side {} MiB per context; \
-                     cuBLAS default pool CUBLAS_WORKSPACE_CONFIG={value} (DS4_CUBLAS_WORKSPACE_MIB)",
+                     cuBLAS default pool CUBLAS_WORKSPACE_CONFIG={value} (WW_CUBLAS_WORKSPACE_MIB)",
                     w.legacy_mib, w.side_mib
                 );
             }
             None => eprintln!(
                 "cuBLAS workspace: engine-owned, tracked, legacy {} MiB / side {} MiB per context; \
-                 CUBLAS_WORKSPACE_CONFIG={} kept as set (DS4_CUBLAS_WORKSPACE_MIB)",
+                 CUBLAS_WORKSPACE_CONFIG={} kept as set (WW_CUBLAS_WORKSPACE_MIB)",
                 w.legacy_mib,
                 w.side_mib,
                 current.unwrap_or_default()
@@ -151,7 +151,7 @@ pub(crate) fn configure_cublas_pool() -> Result<()> {
 }
 
 /// Devices whose side context `Runtime::open` creates: both with
-/// `DS4_HC_SIDE_STREAM=1`, `DS4_FUSE_RESIDUAL=1` and no decode graph mode.
+/// `WW_HC_SIDE_STREAM=1`, `WW_FUSE_RESIDUAL=1` and no decode graph mode.
 /// These are the static conditions of the lazy path: the side tail runs only
 /// from `expand_prepare` (fused residual boundaries), and under a graph mode
 /// the side stream is never eligible.
@@ -216,8 +216,8 @@ mod tests {
     #[test]
     fn side_contexts_are_created_eagerly_exactly_when_the_lazy_path_could_fire() {
         assert_eq!(eager_hc_devices(true, true, 0, [1, 2]), vec![1, 2]);
-        assert!(eager_hc_devices(false, true, 0, [1, 2]).is_empty(), "DS4_HC_SIDE_STREAM off");
-        assert!(eager_hc_devices(true, false, 0, [1, 2]).is_empty(), "DS4_FUSE_RESIDUAL off: no fused boundary");
+        assert!(eager_hc_devices(false, true, 0, [1, 2]).is_empty(), "WW_HC_SIDE_STREAM off");
+        assert!(eager_hc_devices(true, false, 0, [1, 2]).is_empty(), "WW_FUSE_RESIDUAL off: no fused boundary");
         for mode in [1, 2] {
             assert!(eager_hc_devices(true, true, mode, [1, 2]).is_empty(), "decode graph mode {mode}");
         }

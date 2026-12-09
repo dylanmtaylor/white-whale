@@ -31,24 +31,27 @@
 //! GPU run (GPU owner, both inference GPUs idle, production stopped):
 //!
 //! ```sh
-//! DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
-//!   nice -n 19 env CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
+//! WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+//!   nice -n 19 env CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
 //!   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
 //!   --test hop_fusion_stage0 -- --ignored --nocapture
 //! ```
 //!
-//! Optional: `DS4_HOP_STAGE0_SIZES` (bytes, comma-separated, multiples of
-//! 16), `DS4_HOP_STAGE0_ROUNDS` (round trips per timed batch, default 64),
-//! `DS4_HOP_STAGE0_BATCHES` (timed batches, default 5, plus one warm-up),
-//! `DS4_HOP_STAGE0_STRESS_HOPS` (hops per chain in the ordering stress,
-//! default 512), `DS4_HOP_STAGE0_TIMEOUT_MS` (bounded spin, default 2000),
-//! `DS4_HOP_STAGE0_CHECK_STRIDE` (words between checked words in timed runs,
-//! default 32 = one word per 128-byte line), `DS4_HOP_STAGE0_JSON` (write the
+//! Optional: `WW_HOP_STAGE0_SIZES` (bytes, comma-separated, multiples of
+//! 16), `WW_HOP_STAGE0_ROUNDS` (round trips per timed batch, default 64),
+//! `WW_HOP_STAGE0_BATCHES` (timed batches, default 5, plus one warm-up),
+//! `WW_HOP_STAGE0_STRESS_HOPS` (hops per chain in the ordering stress,
+//! default 512), `WW_HOP_STAGE0_TIMEOUT_MS` (bounded spin, default 2000),
+//! `WW_HOP_STAGE0_CHECK_STRIDE` (words between checked words in timed runs,
+//! default 32 = one word per 128-byte line), `WW_HOP_STAGE0_JSON` (write the
 //! results as JSON lines to this path).
 
 use anyhow::{bail, ensure, Context, Result};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr;
+// The engine's `WW_*` env helper with the legacy-prefix alias.
+#[path = "../src/env.rs"]
+mod ww_env;
 
 // ---------------------------------------------------------------------------
 // Kernels (compiled with NVRTC at run time; no headers).
@@ -312,9 +315,9 @@ enum StreamId {
     Compute(usize),
     /// The device's non-blocking side stream (transfer stream / push stream).
     Side(usize),
-    /// Engine model only: the device's expert fetch stream (`DS4_FETCH_SPLIT`).
+    /// Engine model only: the device's expert fetch stream (`WW_FETCH_SPLIT`).
     Fetch(usize),
-    /// Engine model only: the link's peer stage stream (`DS4_EARLY_STAGING`).
+    /// Engine model only: the link's peer stage stream (`WW_EARLY_STAGING`).
     Stage(usize),
 }
 
@@ -567,7 +570,7 @@ fn plan(
 enum Buf {
     Landing(usize),
     Outbox(usize),
-    /// Engine model: the expert slots a device fetches into (`DS4_FETCH_SPLIT`).
+    /// Engine model: the expert slots a device fetches into (`WW_FETCH_SPLIT`).
     Slot(usize),
 }
 
@@ -776,7 +779,7 @@ fn parse_sizes(text: Option<&str>) -> Result<Vec<usize>> {
 }
 
 fn env_usize(name: &str, default: usize) -> Result<usize> {
-    match std::env::var(name) {
+    match ww_env::var(name) {
         Ok(v) => v
             .trim()
             .parse()
@@ -1992,7 +1995,7 @@ enum EngineDefect {
     SignalBeforeRouter,
 }
 
-/// `DS4_HOP_FUSION_STAGING` (§10.13): `Push` (stage 1: side-stream push of
+/// `WW_HOP_FUSION_STAGING` (§10.13): `Push` (stage 1: side-stream push of
 /// routes + x) or `Direct` (the top-k and FFN-input kernels store into the
 /// landing on the owner's legacy stream; a one-thread signal publishes; a
 /// layer whose `x` producer did not store pushes `x` alone on the side).
@@ -2002,7 +2005,7 @@ enum StagingPath {
     Direct,
 }
 
-/// `DS4_HOP_FUSION_TP_INPUT` (§10.13): `Push` (stage 3) or `Direct` (the q
+/// `WW_HOP_FUSION_TP_INPUT` (§10.13): `Push` (stage 3) or `Direct` (the q
 /// norm stores `wq_b`'s input into the landing, a signal replaces the push;
 /// `wo_b`'s input keeps the push).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2011,7 +2014,7 @@ enum TpInput {
     Direct,
 }
 
-/// The fused TP return (`DS4_HOP_FUSION_TP_RETURN`): `Push` (default, every
+/// The fused TP return (`WW_HOP_FUSION_TP_RETURN`): `Push` (default, every
 /// mode: the peer projects into its own buffer and pushes it) or `Direct`
 /// (modes 3/4/7 opt-in: the projection stores into the owner's landing, a
 /// one-thread signal kernel publishes; the model takes the kernel boundary
@@ -2022,7 +2025,7 @@ enum TpReturn {
     Direct,
 }
 
-/// The fused collect (`DS4_HOP_FUSION_COLLECT`): `Push` (default: the peer's
+/// The fused collect (`WW_HOP_FUSION_COLLECT`): `Push` (default: the peer's
 /// passes write its own output, a push at the `done` position moves it and
 /// publishes) or `Direct` (opt-in: the passes store into the owner's
 /// landing, a signal kernel publishes).
@@ -2039,10 +2042,10 @@ struct LayerHops {
     fused: bool,
     /// The collect fused (only behind a fused staging; else `done` + copy).
     collect: bool,
-    /// The peer and the owner fetched experts (`DS4_FETCH_SPLIT`: fetch
+    /// The peer and the owner fetched experts (`WW_FETCH_SPLIT`: fetch
     /// stream, join, late pass).
     fetch: bool,
-    /// A staging fallback uses `DS4_EARLY_STAGING`'s stage stream (else the
+    /// A staging fallback uses `WW_EARLY_STAGING`'s stage stream (else the
     /// legacy copies on the peer's legacy stream).
     early: bool,
     /// Direct producers stored this layer's payload (`x` / `wq_b`'s input)
@@ -2096,7 +2099,7 @@ fn engine_plan(
         for call in 0..2 {
             // The producer kernel (q norm / wo_a) writes the input on the owner.
             ops.push(Op::Kernel { dev: o, input: None, output: out(tin, 0, Target::Local), delay_ns: 0 });
-            // `DS4_HOP_FUSION_TP_INPUT=direct`: the q norm (wq_b only) also
+            // `WW_HOP_FUSION_TP_INPUT=direct`: the q norm (wq_b only) also
             // stores into the peer's TP-input landing, in its own kernel on the
             // owner's legacy stream (fallback layers: a speculative store).
             let tin_direct = tp_input == TpInput::Direct && call == 0 && (fuse || h.direct_x);
@@ -2221,7 +2224,7 @@ fn engine_plan(
             record(&mut ops, StreamId::Compute(o), eid(l, READY));
             wait(&mut ops, StreamId::Compute(p), eid(l, READY));
             if h.early {
-                // DS4_EARLY_STAGING: the copies on the link's peer stage stream.
+                // WW_EARLY_STAGING: the copies on the link's peer stage stream.
                 record(&mut ops, StreamId::Compute(p), eid(l, STAGE_FREE));
                 wait(&mut ops, StreamId::Stage(p), eid(l, STAGE_FREE));
                 record(&mut ops, StreamId::Compute(o), eid(l, STAGE_SRC));
@@ -2560,22 +2563,22 @@ struct Row {
 }
 
 #[test]
-#[ignore = "requires two peer-capable GPUs (DS4_TEST_DEVICE, DS4_TEST_PEER); see the file header"]
+#[ignore = "requires two peer-capable GPUs (WW_TEST_DEVICE, WW_TEST_PEER); see the file header"]
 fn cuda_hop_fusion_stage0_latency_and_ordering() -> Result<()> {
     let ordinals: [c_int; 2] = [
-        env_usize("DS4_TEST_DEVICE", 0)? as c_int,
-        env_usize("DS4_TEST_PEER", 1)? as c_int,
+        env_usize("WW_TEST_DEVICE", 0)? as c_int,
+        env_usize("WW_TEST_PEER", 1)? as c_int,
     ];
     ensure!(
         ordinals[0] != ordinals[1],
         "test requires different devices"
     );
-    let sizes = parse_sizes(std::env::var("DS4_HOP_STAGE0_SIZES").ok().as_deref())?;
-    let rounds = env_usize("DS4_HOP_STAGE0_ROUNDS", 64)?.max(1);
-    let batches = env_usize("DS4_HOP_STAGE0_BATCHES", 5)?.max(1);
-    let stress_hops = env_usize("DS4_HOP_STAGE0_STRESS_HOPS", 512)?.max(2) & !1;
-    let timeout_ns = env_usize("DS4_HOP_STAGE0_TIMEOUT_MS", 2000)? as u64 * 1_000_000;
-    let check_stride = env_usize("DS4_HOP_STAGE0_CHECK_STRIDE", 32)?.max(1) as u32;
+    let sizes = parse_sizes(ww_env::var("WW_HOP_STAGE0_SIZES").ok().as_deref())?;
+    let rounds = env_usize("WW_HOP_STAGE0_ROUNDS", 64)?.max(1);
+    let batches = env_usize("WW_HOP_STAGE0_BATCHES", 5)?.max(1);
+    let stress_hops = env_usize("WW_HOP_STAGE0_STRESS_HOPS", 512)?.max(2) & !1;
+    let timeout_ns = env_usize("WW_HOP_STAGE0_TIMEOUT_MS", 2000)? as u64 * 1_000_000;
+    let check_stride = env_usize("WW_HOP_STAGE0_CHECK_STRIDE", 32)?.max(1) as u32;
     let max_bytes = *sizes.iter().max().unwrap();
     let gpu = Gpu::open(ordinals, max_bytes, timeout_ns)?;
     eprintln!(
@@ -2606,7 +2609,7 @@ fn cuda_hop_fusion_stage0_latency_and_ordering() -> Result<()> {
                 errors = gpu.take_errors()?;
                 if errors != [0; 4] {
                     // A gate timeout means the host blocked while queueing:
-                    // lower DS4_HOP_STAGE0_ROUNDS.
+                    // lower WW_HOP_STAGE0_ROUNDS.
                     failures.push(format!(
                         "{} at {bytes} B, batch {batch}: mismatches {}, violations {}, timeouts {}, gate timeouts {}",
                         mode.name(),
@@ -2741,7 +2744,7 @@ fn cuda_hop_fusion_stage0_latency_and_ordering() -> Result<()> {
         );
     }
     eprintln!("{table}");
-    if let Ok(path) = std::env::var("DS4_HOP_STAGE0_JSON") {
+    if let Ok(path) = ww_env::var("WW_HOP_STAGE0_JSON") {
         let mut out = String::new();
         for r in &rows {
             out += &format!(

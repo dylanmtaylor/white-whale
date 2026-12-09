@@ -12,11 +12,11 @@ The profile's "host code 12.0 ms" in `res_acquire` is not mainly LFU, hash or ro
 That Rust work measures about 1 ms per step on the CPU (below). Almost all of the range's cost,
 including most of its "host code", follows the number of CUDA API calls. 26,000 of the range's
 28,500 calls per step come from one place: each pooled transient that `capacity()` reclaims is
-freed through `ds_free`, and in production (`DS4_FREE_ALL_DEVICES=1`) every `ds_free` builds its
+freed through `ds_free`, and in production (`WW_FREE_ALL_DEVICES=1`) every `ds_free` builds its
 own all-stream fence. That costs 14 event records, 14 stream waits, an event create/record/destroy,
 a query and ~29 `cudaSetDevice` calls for each of ~21 buffers per layer. One fence per reclaim
 covers the same buffers equally well, because they left the pool under its mutex before the
-fence was taken. That is the main implementation here (`DS4_FREE_BATCH=1`).
+fence was taken. That is the main implementation here (`WW_FREE_BATCH=1`).
 
 The host code in `res_acquire` per API call is the same at both contexts: 11.95 ms / 28,522 calls
 = 0.42 µs at 404k and 6.78 ms / 16,435 = 0.41 µs at 25k. The profile measured ~0.35–0.43 µs of
@@ -33,14 +33,14 @@ not in the range's API table), not engine logic.
 | Cost | Where (file:line) | 404k ms / calls per step | 25k ms / calls | Per layer at 404k | Lossless reduction? |
 |---|---|---:|---:|---|---|
 | **`cudaFree`** | `collect_deferred` `native/dense.cu:173`, reached from `ds_free` (`:251`, path `:298`) ← `Allocation::drop` `src/runtime.rs:550` ← `Pool::reclaim` (`:668`) ← `reclaim_rank_headroom` `src/moe.rs:697` ← `DeviceCache::capacity` (`:1677`) | **14.24 / 852** | 7.81 / 485 | 21.3 buffers, 357 µs | No. Same buffers must go back to the driver (that is the decode arena, lever 1). Evicted slots use `cudaFreeAsync` via `ds_slot_free_batch` (`native/moe.cu:787`), already one fence per eviction batch, ~9 per step |
-| **Event records** | `join_reader` `native/pool_lifetime.cuh:55` (14 reader tails per free) + the `done` event in `ds_free` | **5.07 / 12,799** | 2.69 / 7,335 | 320 (= 15.0 per free) | **Yes, `DS4_FREE_BATCH`**: 15 per reclaim instead of per buffer |
-| **Stream waits** | `join_reader` (retire stream waits each tail) | **5.50 / 11,946** | 2.95 / 6,846 | 299 (= 14.0 per free) | **Yes, `DS4_FREE_BATCH`** |
-| Event query | `collect_deferred` (every queued fence, on every free) | 1.61 / 920 | 0.93 / 586 | 23 | Yes, `DS4_FREE_BATCH` (one entry per reclaim) |
-| Event create / destroy | `ds_free` `done` event; destroyed in `collect_deferred` | 0.49 / 853 + 852 | 0.28 / 489 + 485 | 21 + 21 | Yes, `DS4_FREE_BATCH`. Pooling the `done` events would save the same 2 calls per free but leave the other ~30 |
-| `cudaSetDevice` ×2 per reader | `join_reader` | not traced; ~25,000 calls | ~14,000 | ~600 | Yes, `DS4_FREE_BATCH` (a join per reclaim). Grouping readers per device would also halve them; not done (allocator lifetime code, small gain once batched) |
-| **`cudaMemGetInfo`** (+ 2 pool attribute reads) | `available_bytes` `native/moe.cu:576` via `ds_moe_cache_bytes`: `capacity()` on primary and peer, plus the re-measure after a reclaim in `reclaim_rank_headroom` | **3.60 / 120** (30 µs each) | 3.12 / 115 | 3 | **No.** The re-measure sees the deferred frees that have completed and the slot pool's stream-ordered frees, which arithmetic cannot predict. Skipping it changes `capacity` and therefore evictions. `DS4_LAZY_CAPACITY=1` already skips the whole call on miss-free layers |
-| Kernel launches | `ds_moe_build_decode` ×2 per layer (80 per step) + `ds_slot_table_set` (`native/moe.cu:940`) from `mirror_slot` `src/moe.rs:1894`, ~2 per expert fetch (one for the victim, one for the new slot) | 0.50 / 136 (80 + 56) | 0.34 / 87 (80 + 7) | 3.4 | Slot-table part: **`DS4_SLOT_TABLE_BATCH`** (one launch per device per layer with a miss) |
-| `cudaMemcpyAsync` / `cudaMallocAsync` | miss uploads (`upload_slot` `src/moe.rs:2057`), slot allocation (`DS4_SLOT_ASYNC_ALLOC=1`) | 0.15 / 29, 0.11 / 15 | 0.03 / 4, 0.11 / 3 | <1 | No (the fetches themselves) |
+| **Event records** | `join_reader` `native/pool_lifetime.cuh:55` (14 reader tails per free) + the `done` event in `ds_free` | **5.07 / 12,799** | 2.69 / 7,335 | 320 (= 15.0 per free) | **Yes, `WW_FREE_BATCH`**: 15 per reclaim instead of per buffer |
+| **Stream waits** | `join_reader` (retire stream waits each tail) | **5.50 / 11,946** | 2.95 / 6,846 | 299 (= 14.0 per free) | **Yes, `WW_FREE_BATCH`** |
+| Event query | `collect_deferred` (every queued fence, on every free) | 1.61 / 920 | 0.93 / 586 | 23 | Yes, `WW_FREE_BATCH` (one entry per reclaim) |
+| Event create / destroy | `ds_free` `done` event; destroyed in `collect_deferred` | 0.49 / 853 + 852 | 0.28 / 489 + 485 | 21 + 21 | Yes, `WW_FREE_BATCH`. Pooling the `done` events would save the same 2 calls per free but leave the other ~30 |
+| `cudaSetDevice` ×2 per reader | `join_reader` | not traced; ~25,000 calls | ~14,000 | ~600 | Yes, `WW_FREE_BATCH` (a join per reclaim). Grouping readers per device would also halve them; not done (allocator lifetime code, small gain once batched) |
+| **`cudaMemGetInfo`** (+ 2 pool attribute reads) | `available_bytes` `native/moe.cu:576` via `ds_moe_cache_bytes`: `capacity()` on primary and peer, plus the re-measure after a reclaim in `reclaim_rank_headroom` | **3.60 / 120** (30 µs each) | 3.12 / 115 | 3 | **No.** The re-measure sees the deferred frees that have completed and the slot pool's stream-ordered frees, which arithmetic cannot predict. Skipping it changes `capacity` and therefore evictions. `WW_LAZY_CAPACITY=1` already skips the whole call on miss-free layers |
+| Kernel launches | `ds_moe_build_decode` ×2 per layer (80 per step) + `ds_slot_table_set` (`native/moe.cu:940`) from `mirror_slot` `src/moe.rs:1894`, ~2 per expert fetch (one for the victim, one for the new slot) | 0.50 / 136 (80 + 56) | 0.34 / 87 (80 + 7) | 3.4 | Slot-table part: **`WW_SLOT_TABLE_BATCH`** (one launch per device per layer with a miss) |
+| `cudaMemcpyAsync` / `cudaMallocAsync` | miss uploads (`upload_slot` `src/moe.rs:2057`), slot allocation (`WW_SLOT_ASYNC_ALLOC=1`) | 0.15 / 29, 0.11 / 15 | 0.03 / 4, 0.11 / 3 | <1 | No (the fetches themselves) |
 | **Host code** (no CUDA call) | all of the range | **11.95** | 6.78 | 300 µs | Mostly per-call overhead (above). Rust parts below |
 | ↳ LFU touch per routed expert (hit path: `touch` `:1972` → `record_access` `:1979`: slot lookup, frequency bump, `BTreeSet` remove/insert, pinned check, two sibling formats, slot insert) | | ~4–7k hits × 157 ns = **0.6–1.1** | similar | 100–170 hits, 16–27 µs | **Yes, `KeyHasher`** (default on, pure refactor): 157 → 38–52 ns per hit |
 | ↳ Eviction candidate search (`eviction_candidate_matching` `:1605`, pinned keys already out of the order since round 36) | | 15–18 ns per search × ~30 | | <1 µs | Not needed: the first entry almost always qualifies. With the faster hasher 6–8 ns |
@@ -57,14 +57,14 @@ caches. Hits per step assume ~100–170 distinct experts per layer over both dev
 ### Where the 852 frees per step come from
 
 At 404k the expert cache sits at its 1 GiB headroom. `capacity()` runs for each device that routes
-experts in a layer (two per layer unless `DS4_LAZY_CAPACITY=1` skips miss-free layers). It measures
+experts in a layer (two per layer unless `WW_LAZY_CAPACITY=1` skips miss-free layers). It measures
 free memory, and when free < headroom + one slot, `Pool::reclaim` pops idle transients from the
 pool's LIFO end until the shortfall is covered (~21 buffers). Each pop drops the `Allocation`, so
 `ds_free` runs once per buffer. Then `reclaim_rank_headroom` measures again. 120 `cudaMemGetInfo`
 per step = 80 `capacity()` calls + ~40 re-measures, so about one reclaim of ~21 buffers per layer
 at 404k and ~35 reclaims of ~14 buffers at 25k.
 
-Each `ds_free` (`DS4_FREE_ALL_DEVICES=1`, two GPUs) runs `join_readers`: for each of the 14
+Each `ds_free` (`WW_FREE_ALL_DEVICES=1`, two GPUs) runs `join_readers`: for each of the 14
 registered streams on both GPUs (2 legacy + 12 side, copy and stage streams) it sets the source
 device, records the stream's tail event, sets the owner device and makes the retire stream wait on
 it. Then it creates and records a `done` event, queues `{ptr, done}` and queries every queued
@@ -75,9 +75,9 @@ fence, issuing `cudaFree` for those that completed. That is ~32 traced calls plu
 
 | Change | Flag (default) | Files | Behaviour |
 |---|---|---|---|
-| **Batched reclaim retirement**: `Pool::reclaim` (and `trim`) collect their victims and retire them through `ds_free_batch`, one `join_readers` fence and one `done` event per batch. `DeferredFree` gains `more` (further pointers freed with `ptr` when the fence completes). Fallback to per-pointer `ds_free` for a single buffer, `DS4_ASYNC_TRANSIENTS=1`, `DS4_FREE_ALL_DEVICES` unset or more than two GPUs. Fence-failure recovery is the same as `ds_free`'s (drain every device, then free) | `DS4_FREE_BATCH=1` (off); `DS4_FREE_BATCH_SPIN_US` (15) | `native/dense.cu` (`ds_free_batch`, collector), `src/runtime.rs` (`free_batch`, `release_cached_mode`, `reclaim_mode`, `dev_free_batch`) | Same victims in the same order (unit test). Same `cudaFree` count. ~30 fewer API calls per freed buffer. See "Timing of the frees" |
+| **Batched reclaim retirement**: `Pool::reclaim` (and `trim`) collect their victims and retire them through `ds_free_batch`, one `join_readers` fence and one `done` event per batch. `DeferredFree` gains `more` (further pointers freed with `ptr` when the fence completes). Fallback to per-pointer `ds_free` for a single buffer, `WW_ASYNC_TRANSIENTS=1`, `WW_FREE_ALL_DEVICES` unset or more than two GPUs. Fence-failure recovery is the same as `ds_free`'s (drain every device, then free) | `WW_FREE_BATCH=1` (off); `WW_FREE_BATCH_SPIN_US` (15) | `native/dense.cu` (`ds_free_batch`, collector), `src/runtime.rs` (`free_batch`, `release_cached_mode`, `reclaim_mode`, `dev_free_batch`) | Same victims in the same order (unit test). Same `cudaFree` count. ~30 fewer API calls per freed buffer. See "Timing of the frees" |
 | **`KeyHasher`** for the expert cache's `slots` map and `pinned` set (rustc `FxHasher` step, not SipHash) | none (pure refactor) | `src/moe.rs` (`KeyMap`, `KeySet`) | Only the iteration order of these two collections changes (std's was randomized per process). Every iteration site counts, frees all, or compares with a table (`verify_slot_table`, `Drop`, `report_pass`, a tp2 test). Eviction follows `eviction_order`, a `BTreeSet`, which is unchanged |
-| **Batched slot-table updates**: inside the per-device acquire block of `forward_resident`, `mirror_slot` queues `(index, value)` and `end_table_batch` launches `slot_table_set_many` (≤30 updates per launch, applied in order by one thread) before the build reads the table. The block is wrapped so the queue is flushed on every exit, including errors. A failed launch is retried once with every update. A second failure terminates the worker (`ds_fatal_exit`, release trace dumped, like a failed allocator retirement): the queued updates belong to host-map changes and slot frees that already happened, so carrying on would leave the device table pointing at freed slots | `DS4_SLOT_TABLE_BATCH=1` (off) | `native/moe.cu`, `native/dense.cu` (`ds_fatal_exit`), `src/moe.rs` (`begin/end_table_batch`, `table_update`, `table_set_many`) | Identical table contents at build time. Deferring the `slot := 0` write past the evicted slot's free is safe: nothing reads the table between the acquires and the flush (uploads only), and the slot's memory is fenced by its own retirement, not by the table write |
+| **Batched slot-table updates**: inside the per-device acquire block of `forward_resident`, `mirror_slot` queues `(index, value)` and `end_table_batch` launches `slot_table_set_many` (≤30 updates per launch, applied in order by one thread) before the build reads the table. The block is wrapped so the queue is flushed on every exit, including errors. A failed launch is retried once with every update. A second failure terminates the worker (`ds_fatal_exit`, release trace dumped, like a failed allocator retirement): the queued updates belong to host-map changes and slot frees that already happened, so carrying on would leave the device table pointing at freed slots | `WW_SLOT_TABLE_BATCH=1` (off) | `native/moe.cu`, `native/dense.cu` (`ds_fatal_exit`), `src/moe.rs` (`begin/end_table_batch`, `table_update`, `table_set_many`) | Identical table contents at build time. Deferring the `slot := 0` write past the evicted slot's free is safe: nothing reads the table between the acquires and the flush (uploads only), and the slot's memory is fenced by its own retirement, not by the table write |
 | `rt.weights.clone()` hoisted out of the per-expert acquire loop | none (pure refactor) | `src/moe.rs` | One `Arc` clone per device per layer |
 
 Two differences on the default (flags off) path, both harmless: (1) when `capacity()` or an
@@ -106,7 +106,7 @@ Not implemented, and why:
   after a reclaim would see less free memory and evict slots. That is a residency change, and the
   decode arena (lever 1) removes the frees instead.
 
-### Timing of the frees (`DS4_FREE_BATCH`, the only residency-relevant detail)
+### Timing of the frees (`WW_FREE_BATCH`, the only residency-relevant detail)
 
 The per-buffer path checks fence *i* while retiring buffer *i+1*, a few microseconds later. Once
 the fenced streams are idle, most of a reclaim's buffers are freed before `reclaim_rank_headroom`
@@ -114,14 +114,14 @@ re-measures. A batch has a single fence, recorded after all pops. Queried at onc
 never be complete, all ~21 frees would slip to a later collect, and the re-measure would report
 less free memory. `capacity` would then evict slots that the per-buffer path keeps. To avoid that,
 `ds_free_batch` polls its fence (`cudaEventQuery` every ~4 µs) for up to
-`DS4_FREE_BATCH_SPIN_US` × N µs, which is about the host time the per-buffer path spent, before
+`WW_FREE_BATCH_SPIN_US` × N µs, which is about the host time the per-buffer path spent, before
 queueing the batch. If the fenced work finishes within that window, all N buffers are freed before
 the re-measure: at least as many as on the per-buffer path.
 
 The poll runs only when the caller re-measures free memory next: `Pool::reclaim`, which serves
 `reclaim_rank_headroom` (`capacity()`) and `reserve_storage`. The allocation-pressure pass uses
 `reclaim_no_wait`, because it drains every device and force-collects every deferred free before it
-measures. The trim never polls. The window is `DS4_FREE_BATCH_SPIN_US` (default 15) µs per
+measures. The trim never polls. The window is `WW_FREE_BATCH_SPIN_US` (default 15) µs per
 reclaimed buffer, with a query every ~4 µs: at most ~80 `cudaEventQuery` calls for a 21-buffer
 reclaim. That is still far fewer than the ~650 calls it replaces, but it adds up to ~3k calls per
 step in the worst case, where every reclaim times out.
@@ -169,20 +169,20 @@ poll takes no lock. The Rust pool mutex is held during it, as during the per-buf
 
 ```bash
 cd /tmp/ds4-acquire-host
-export CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff
+export CUDA_HOME=/usr/local/cuda WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff
 # ds_free_batch: no buffer of a batched reclaim is freed while a registered side
 # stream of the peer GPU still reads one of them; all are freed after it finishes.
-DS4_FREE_ALL_DEVICES=1 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+WW_FREE_ALL_DEVICES=1 WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_batched_reclaim_waits_for_peer_side_stream -- --ignored --nocapture
-# DS4_SLOT_TABLE_BATCH: after a batched layer with three evictions and three
+# WW_SLOT_TABLE_BATCH: after a batched layer with three evictions and three
 # uploads (one into an evicted address) the device table matches the host map
 # (0 mismatches), and before the flush it did not.
-DS4_GPU_SLOT_TABLE=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+WW_GPU_SLOT_TABLE=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   cuda_slot_table_batch_matches_host_map -- --ignored --nocapture
 # Regression: the existing peer-side-stream scratch and arena tests still pass.
-DS4_FREE_ALL_DEVICES=1 DS4_TEST_DEVICE=0 DS4_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+WW_FREE_ALL_DEVICES=1 WW_TEST_DEVICE=0 WW_TEST_PEER=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
   peer_side_stream_reads -- --ignored --nocapture
 ```
@@ -194,7 +194,7 @@ of the read buffer to be intact.
 
 **Server A/B:**
 
-Image from this branch, harness `production.env`, `NO_RESTORE=1`, `DS4_STEP_TIMING=1` in every arm,
+Image from this branch, harness `production.env`, `NO_RESTORE=1`, `WW_STEP_TIMING=1` in every arm,
 GPUs at 600 W, core dumps on as in the alloc-flags session. Same fixture and order as
 [alloc-flags-coding](../benchmarks/reports/alloc-flags-coding-20261205.md): cold coding prime
 (`six_streams.py --seed 26611502719397 --input 404000 --output 128`), then `long_decode.py --histories
@@ -205,21 +205,21 @@ results/agents/vllm-gap-coding-20261205/histories.json --clients 6 --output 768 
    match the arena branch's control (coding rows `330a1176 61e41661 206acbcb c9d782ad 5030dfb0
    185f7089`, 25k rows `ef32e79f …`). The `KeyHasher` change is the only default-on difference
    (plus the error-path device restore and the hoisted clone, see above).
-2. **A/B/A, coding 404k**: C (flags off) / X (`DS4_FREE_BATCH=1 DS4_SLOT_TABLE_BATCH=1`) / C, twice,
-   then X again with `DS4_LAZY_CAPACITY=1` against a lazy-only control, because lazy capacity is
+2. **A/B/A, coding 404k**: C (flags off) / X (`WW_FREE_BATCH=1 WW_SLOT_TABLE_BATCH=1`) / C, twice,
+   then X again with `WW_LAZY_CAPACITY=1` against a lazy-only control, because lazy capacity is
    the pending promotion and removes ~35 % of the reclaims this targets.
    - **Bit-identical outputs**: every wave's `rows[*].sha256` equals the control's (42/42), and the
      prime histories are byte-identical.
-   - **Same fetch counts**: `decode_expert_fills` (`/metrics` `decode_arena`, reported whenever `DS4_DECODE_ARENA`
-     is set, so set `DS4_DECODE_ARENA=0` in every arm; or `DS4_MOE_STATS=1` uploads per pass on a
+   - **Same fetch counts**: `decode_expert_fills` (`/metrics` `decode_arena`, reported whenever `WW_DECODE_ARENA`
+     is set, so set `WW_DECODE_ARENA=0` in every arm; or `WW_MOE_STATS=1` uploads per pass on a
      separate short run) and the server log's `MoE allocation OOM … recovery=retry` count within the
-     controls' run-to-run range. A rise in uploads under `DS4_FREE_BATCH` means the spin window was
-     too short: retry with `DS4_FREE_BATCH_SPIN_US=30`.
+     controls' run-to-run range. A rise in uploads under `WW_FREE_BATCH` means the spin window was
+     too short: retry with `WW_FREE_BATCH_SPIN_US=30`.
    - **Timer**: `step-timing` host forward ms per step. Expected drop ~5–8 ms at 404k
      (80.5 → ~73–75 without lazy capacity; ~3–5 ms on top of lazy's 74.2). Draft ms is unchanged.
    - Free-VRAM minima per phase (`vram_phases.py`) not lower than the controls.
 3. **25k C6**: the same arms; expected host-forward drop ~2–5 ms (fewer, smaller reclaims).
-4. **Attribution check** (one light-trace boot per arm, `nsys-light.yml` with `DS4_NVTX=1`):
+4. **Attribution check** (one light-trace boot per arm, `nsys-light.yml` with `WW_NVTX=1`):
    `range_api.py` on `res_acquire`. Expected per step at 404k: event records 12,799 → ~600,
    stream waits 11,946 → ~560, create/destroy 853/852 → ~40, queries 920 → ~80 plus fence polls
    (≤80 per reclaim, typically a few);
@@ -235,9 +235,9 @@ results/agents/vllm-gap-coding-20261205/histories.json --clients 6 --output 768 
 
 | Change | 404k coding | 25k C6 | Notes |
 |---|---:|---:|---|
-| `DS4_FREE_BATCH` | 4–7 ms | 2–4 ms | ~26k fewer traced calls + ~23k `cudaSetDevice` per step at 404k. At an untraced ~0.25 µs per record/wait that is ~6–7 ms, minus the fence polls (~40 × 5–20 µs). With `DS4_LAZY_CAPACITY=1` about two thirds of that. With a working decode arena (lever 1) most reclaims, and with them most of this saving, disappear. **Not additive with lever 1** |
+| `WW_FREE_BATCH` | 4–7 ms | 2–4 ms | ~26k fewer traced calls + ~23k `cudaSetDevice` per step at 404k. At an untraced ~0.25 µs per record/wait that is ~6–7 ms, minus the fence polls (~40 × 5–20 µs). With `WW_LAZY_CAPACITY=1` about two thirds of that. With a working decode arena (lever 1) most reclaims, and with them most of this saving, disappear. **Not additive with lever 1** |
 | `KeyHasher` | 0.4–0.8 ms | 0.5–1 ms | 4–7k hits per step × ~110 ns, more with cold caches |
-| `DS4_SLOT_TABLE_BATCH` | ~0.1 ms | <0.05 ms | ~30 fewer launches per step at 404k |
+| `WW_SLOT_TABLE_BATCH` | ~0.1 ms | <0.05 ms | ~30 fewer launches per step at 404k |
 | **Total** | **~5–8 ms** | **~3–5 ms** | Against ~101 ms per step. Removing host time can expose GPU dependency waits (4.5 ms per step today) |
 
 The traced `cudaFree` (14.2 ms) and `cudaMemGetInfo` (3.6 ms) inside `res_acquire` remain. They

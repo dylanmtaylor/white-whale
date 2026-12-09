@@ -9,8 +9,8 @@ CPU-only work: the flags are default-off and nothing here has been measured on t
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `DS4_CONFIDENCE_POLICY` | unset | A policy in `confidence_replay.py` notation. `SOLO/MULTI` gives both sides; one side alone serves both. |
-| `DS4_CONFIDENCE_POLICY_SOLO` | unset | One side (no `/`), used on solo steps. It overrides the solo side of `DS4_CONFIDENCE_POLICY`. |
+| `WW_CONFIDENCE_POLICY` | unset | A policy in `confidence_replay.py` notation. `SOLO/MULTI` gives both sides; one side alone serves both. |
+| `WW_CONFIDENCE_POLICY_SOLO` | unset | One side (no `/`), used on solo steps. It overrides the solo side of `WW_CONFIDENCE_POLICY`. |
 
 With both unset (the default), the gate is today's code path. `Gate::side` is `None`, `Gate::select` returns the old
 `select(logits, threshold)` result, and the CUDA calls and read-backs are unchanged. The only addition is one
@@ -33,7 +33,7 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
 - **Solo or multi.** The solo side applies when exactly one session verifies in the step
   (`concurrent_sessions <= 1` in `Gate::configured`, which is the trace's `sessions` field and the replay's
   `is_solo`). Two or more verifying sessions use the multi side. This is the same session count the legacy batch
-  delta uses. The solo side does not depend on `DS4_SPEC_K_SOLO`, but in production a solo step is also a K=9 step.
+  delta uses. The solo side does not depend on `WW_SPEC_K_SOLO`, but in production a solo step is also a K=9 step.
 - **Stricter than Python.** The engine refuses `nan`/`inf` numbers and a negative `cap`, which Python would accept.
   An invalid value fails the boot: `Model::open` calls `policy::configured()` and prints the boot line.
 
@@ -43,18 +43,18 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
 
 | Set | Solo steps | Multi-session steps | Trace / boot name |
 |---|---|---|---|
-| neither | `DS4_CONFIDENCE_THRESHOLD` (legacy) | threshold + `DS4_CONFIDENCE_BATCH_DELTA` (legacy) | no `policy=` field, no boot line |
-| `DS4_CONFIDENCE_POLICY=A/B` | A | B | `A/B` |
-| `DS4_CONFIDENCE_POLICY=A` | A | A | `A/A` |
-| `DS4_CONFIDENCE_POLICY_SOLO=S` only | S | **legacy** threshold + delta | `S/fixed:<threshold+delta>` (or `S/none` at threshold 0) |
-| both | `_SOLO` | `DS4_CONFIDENCE_POLICY`'s multi side | `S/B` |
+| neither | `WW_CONFIDENCE_THRESHOLD` (legacy) | threshold + `WW_CONFIDENCE_BATCH_DELTA` (legacy) | no `policy=` field, no boot line |
+| `WW_CONFIDENCE_POLICY=A/B` | A | B | `A/B` |
+| `WW_CONFIDENCE_POLICY=A` | A | A | `A/A` |
+| `WW_CONFIDENCE_POLICY_SOLO=S` only | S | **legacy** threshold + delta | `S/fixed:<threshold+delta>` (or `S/none` at threshold 0) |
+| both | `_SOLO` | `WW_CONFIDENCE_POLICY`'s multi side | `S/B` |
 
 - The batch delta is never added to a policy: `fixed:0.5` means 0.5 on every step it covers. To keep
   production's multi rule explicitly, write `fixed:0.5` on the multi side (`0.4 + 0.1`).
 - When only `_SOLO` is set, multi-session steps run the old f32 code unchanged. The trace names that side
   `fixed:{t:?}`, where `t` is the f32 threshold the legacy rule uses. The replay of that name is exact (section 3).
-- A policy cannot be combined with the budget allocators (`DS4_ADAPTIVE_DRAFT_BUDGET=1`,
-  `DS4_BATCH_DRAFT_BUDGET_PER_REQUEST`). Those set the per-request threshold to 0 and truncate across requests
+- A policy cannot be combined with the budget allocators (`WW_ADAPTIVE_DRAFT_BUDGET=1`,
+  `WW_BATCH_DRAFT_BUDGET_PER_REQUEST`). Those set the per-request threshold to 0 and truncate across requests
   afterwards, and a third rule on top has no defined meaning. The boot refuses the combination.
 - `none/none` with tracing off skips the gate altogether: no confidence head runs, as with threshold 0.
 
@@ -86,7 +86,7 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
     checks that the engine path (`as_traced` of the parsed f32) gives the same values and kept length.
   - Python `tests/test_confidence_policy_cases.py` asserts the fixture still matches the replay tool, so a change on
     either side fails a test.
-- **Self-check on a trace.** With `DS4_CONFIDENCE_TRACE=1` and a policy set, every line ends `policy=SOLO/MULTI`.
+- **Self-check on a trace.** With `WW_CONFIDENCE_TRACE=1` and a policy set, every line ends `policy=SOLO/MULTI`.
   `confidence_replay.py` reads the field and prints `policy check: N learned rounds, M where kept != ...` (JSON:
   `policy_check`). M must be 0. Older parsers ignore the extra field; it comes after `committed`.
 
@@ -99,7 +99,7 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
   hashes across K7/K9/gate arms). Greedy `rows[*].sha256` must therefore be identical in every arm.
 - **No new host sync.**
   - Per request, `Gate::evaluate` already does one `to_host` of all `width` confidence logits, and
-    `DS4_DRAFT_BATCH_SELECT` reads every request's logits in its single copy.
+    `WW_DRAFT_BATCH_SELECT` reads every request's logits in its single copy.
   - A policy reads the same vector: `Gate::select` gets the whole curve, and the trace's `scores` are every drafted
     position.
   - No policy needs a position that is not read back, so there is no new transfer and no new kernel.
@@ -133,32 +133,32 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
       -t ds4-flash-rs:tp2-r74-gatepolicy-$(git rev-parse --short HEAD) .
   ```
   The Dockerfile copies `target/release/ds4-flash-rs`: build without `CARGO_TARGET_DIR`, or copy the binary there.
-  `DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`.
+  `WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff`.
 - **Arms.** `abx` kind (prime, C6 404k ×2 rounds, C1 404k ×2 rounds, 25k C6 ×2 waves). Every arm runs production.env
-  (r74) plus `DS4_STEP_TIMING=1 DS4_MOE_STATS=0`, with core dumps, the watchdog, a fresh prefix tier and an env check.
+  (r74) plus `WW_STEP_TIMING=1 WW_MOE_STATS=0`, with core dumps, the watchdog, a fresh prefix tier and an env check.
   The cap is 2 samples, in the order C, X1, X2, X3, C:
 
   | Arm | Env on top of production | Boot line must read |
   |---|---|---|
   | C1 | none | no `confidence policy:` line |
-  | X1 | `DS4_CONFIDENCE_POLICY=survival:0.25/fixed:0.5` | `confidence policy: survival:0.25/fixed:0.5` |
-  | X2 | `DS4_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2` | `... fixed:0.4+survival:0.2/fixed:0.5+survival:0.2` |
-  | X3 | `DS4_CONFIDENCE_POLICY=fixed:0.55` | `... fixed:0.55/fixed:0.55` |
+  | X1 | `WW_CONFIDENCE_POLICY=survival:0.25/fixed:0.5` | `confidence policy: survival:0.25/fixed:0.5` |
+  | X2 | `WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2` | `... fixed:0.4+survival:0.2/fixed:0.5+survival:0.2` |
+  | X3 | `WW_CONFIDENCE_POLICY=fixed:0.55` | `... fixed:0.55/fixed:0.55` |
   | C2 | none | none |
 
   Using the r74 driver (copy `arm.sh`/`session.sh`/`check.py`/`watchdog.sh`/`core-compose.yml` from
-  `benchmarks/results/agents/r74-20261207/` into a new run directory and point `DS4_BENCH_OUT` at it):
+  `benchmarks/results/agents/r74-20261207/` into a new run directory and point `WW_BENCH_OUT` at it):
   ```bash
-  A="WT=/tmp/ds4-gate-policy DS4_IMAGE=ds4-flash-rs:tp2-r74-gatepolicy-<sha> DS4_STEP_TIMING=1"
+  A="WT=/tmp/ds4-gate-policy WW_IMAGE=ds4-flash-rs:tp2-r74-gatepolicy-<sha> WW_STEP_TIMING=1"
   env -u SHELLOPTS bash arm.sh GC1 abx $A
-  env -u SHELLOPTS bash arm.sh GX1 abx $A DS4_CONFIDENCE_POLICY=survival:0.25/fixed:0.5
-  env -u SHELLOPTS bash arm.sh GX2 abx $A DS4_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
-  env -u SHELLOPTS bash arm.sh GX3 abx $A DS4_CONFIDENCE_POLICY=fixed:0.55
+  env -u SHELLOPTS bash arm.sh GX1 abx $A WW_CONFIDENCE_POLICY=survival:0.25/fixed:0.5
+  env -u SHELLOPTS bash arm.sh GX2 abx $A WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+  env -u SHELLOPTS bash arm.sh GX3 abx $A WW_CONFIDENCE_POLICY=fixed:0.55
   env -u SHELLOPTS bash arm.sh GC2 abx $A
   ```
   - `session.sh` splits arguments at `,`. None of these three policies contains a comma; `depth:`/`ramp:` arms
     would need quoting changes.
-  - `X1` could also be written `DS4_CONFIDENCE_POLICY_SOLO=survival:0.25` (multi stays legacy 0.4 + 0.1, traced
+  - `X1` could also be written `WW_CONFIDENCE_POLICY_SOLO=survival:0.25` (multi stays legacy 0.4 + 0.1, traced
     `fixed:0.5`). The single-variable form is used so that the env check shows the whole policy.
 - **Replay predictions to compare against.** Calibrated as in r74: costs `c1=22.48:1.24 c6=61.27:1.51
   25k=61.97:1.33`, trace `r74-20261207/T.server.log.gz`. Step-ms deltas are rows × row cost, so they carry over to the
@@ -190,9 +190,9 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
   | Fills | C1 expert fills per committed token ≤ 1.05× the bracket mean (fewer tokens per step shifts reads per token) |
   | Faults | no Xid change, core, fatal line or `recovery=exhausted`; arena v2 counters clean |
 
-- **Optional.** A short trace boot of the winner with `DS4_CONFIDENCE_TRACE=1`. The replay's `policy check` must
+- **Optional.** A short trace boot of the winner with `WW_CONFIDENCE_TRACE=1`. The replay's `policy check` must
   report 0 mismatches. This is not a timing run.
-- **Promotion** (not on this branch). Set the winning `DS4_CONFIDENCE_POLICY` in `production.env`,
+- **Promotion** (not on this branch). Set the winning `WW_CONFIDENCE_POLICY` in `production.env`,
   `deploy/profiles/tp2-prefill.yml` and the model-cli template, and update `docs/engine.md`. No image change is
   needed beyond the merge.
 
@@ -208,7 +208,7 @@ With both unset (the default), the gate is today's code path. `Gate::side` is `N
 - [ ] The policy replaces threshold + delta (section 2); legacy multi is used only when `_SOLO` is set alone.
 - [ ] A policy combined with the budget allocators is refused at boot.
 - [ ] No new `to_host`, kernel or allocation on the policy path. The curve is the existing read-back.
-- [ ] `DS4_CONFIDENCE_TRACE` line: `policy=` comes after `committed`, only when a policy is set; the replay reads it
+- [ ] `WW_CONFIDENCE_TRACE` line: `policy=` comes after `committed`, only when a policy is set; the replay reads it
       and checks it.
 - [ ] `gen_override.py` EXTRA has both keys (sorted), and `override.yml` was regenerated, not hand-edited.
 - [ ] Fixture regenerates byte-identically: `python3 tests/gen_confidence_policy_cases.py && git diff --exit-code tests/`.

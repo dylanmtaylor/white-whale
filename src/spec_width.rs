@@ -1,8 +1,8 @@
-//! `DS4_SPEC_K_SOLO`: a learned-drafter width that depends on how many
+//! `WW_SPEC_K_SOLO`: a learned-drafter width that depends on how many
 //! sessions verify in a decode step (docs/spec-k-by-sessions-2026-12-06.md).
 //!
-//! `DS4_SPEC_K` (the configured width `K`) applies whenever two or more
-//! sessions verify in the step. With `DS4_SPEC_K_SOLO=<k>` set, a step whose
+//! `WW_SPEC_K` (the configured width `K`) applies whenever two or more
+//! sessions verify in the step. With `WW_SPEC_K_SOLO=<k>` set, a step whose
 //! batch holds exactly one verifying session drafts up to `k` positions
 //! instead. Unset or `0` keeps `K` for every step, and nothing here prints,
 //! counts or reports anything. Greedy verification is exact, so the width
@@ -16,14 +16,14 @@ pub(crate) const MAX_WIDTH: usize = crate::draft::MAX_DRAFT_WIDTH;
 /// The learned drafter's width rule for one boot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SpecWidth {
-    /// `DS4_SPEC_K` (0 = no learned drafter).
+    /// `WW_SPEC_K` (0 = no learned drafter).
     pub multi: usize,
-    /// `DS4_SPEC_K_SOLO`; `None` when unset, `0`, or without a learned drafter.
+    /// `WW_SPEC_K_SOLO`; `None` when unset, `0`, or without a learned drafter.
     pub solo: Option<usize>,
 }
 
 impl SpecWidth {
-    /// Parse `DS4_SPEC_K_SOLO` against the resolved `DS4_SPEC_K`.
+    /// Parse `WW_SPEC_K_SOLO` against the resolved `WW_SPEC_K`.
     pub(crate) fn parse(multi: usize, solo: Option<&str>) -> Result<Self> {
         let solo = match solo {
             None => None,
@@ -31,11 +31,11 @@ impl SpecWidth {
                 let value = text
                     .trim()
                     .parse::<usize>()
-                    .with_context(|| format!("invalid DS4_SPEC_K_SOLO {text:?}"))?;
+                    .with_context(|| format!("invalid WW_SPEC_K_SOLO {text:?}"))?;
                 if value > MAX_WIDTH {
-                    bail!("DS4_SPEC_K_SOLO must be 0 (off) or in 1..={MAX_WIDTH}");
+                    bail!("WW_SPEC_K_SOLO must be 0 (off) or in 1..={MAX_WIDTH}");
                 }
-                // `DS4_DRAFTER=none`: no learned proposals to widen.
+                // `WW_DRAFTER=none`: no learned proposals to widen.
                 (value > 0 && multi > 0).then_some(value)
             }
         };
@@ -43,10 +43,10 @@ impl SpecWidth {
     }
 
     pub(crate) fn configured(multi: usize) -> Result<Self> {
-        match std::env::var("DS4_SPEC_K_SOLO") {
+        match crate::env::var("WW_SPEC_K_SOLO") {
             Ok(text) => Self::parse(multi, Some(&text)),
             Err(std::env::VarError::NotPresent) => Self::parse(multi, None),
-            Err(e) => Err(e).context("invalid DS4_SPEC_K_SOLO"),
+            Err(e) => Err(e).context("invalid WW_SPEC_K_SOLO"),
         }
     }
 
@@ -75,13 +75,13 @@ impl SpecWidth {
     pub(crate) fn boot_line(&self, requested: Option<&str>) -> Option<String> {
         match (self.solo, requested) {
             (Some(solo), _) => Some(format!(
-                "speculation width: DS4_SPEC_K_SOLO={solo} when one session verifies in a step, \
-                 DS4_SPEC_K={} when two or more do (drafter width up to {})",
+                "speculation width: WW_SPEC_K_SOLO={solo} when one session verifies in a step, \
+                 WW_SPEC_K={} when two or more do (drafter width up to {})",
                 self.multi,
                 self.max()
             )),
             (None, Some(text)) if text.trim() != "0" && self.multi == 0 => Some(format!(
-                "speculation width: DS4_SPEC_K_SOLO={} ignored, no learned drafter",
+                "speculation width: WW_SPEC_K_SOLO={} ignored, no learned drafter",
                 text.trim()
             )),
             _ => None,
@@ -124,7 +124,7 @@ pub(crate) fn reset() {
     MULTI_STEPS.store(0, Relaxed);
 }
 
-/// `/metrics` fields (flattened); present only with `DS4_SPEC_K_SOLO` on.
+/// `/metrics` fields (flattened); present only with `WW_SPEC_K_SOLO` on.
 #[derive(Clone, Default, Debug, serde::Serialize)]
 pub(crate) struct Stats {
     pub(crate) spec_k: usize,
@@ -235,7 +235,7 @@ mod tests {
             .boot_line(Some("9"))
             .unwrap();
         assert!(
-            line.contains("DS4_SPEC_K_SOLO=9") && line.contains("DS4_SPEC_K=7"),
+            line.contains("WW_SPEC_K_SOLO=9") && line.contains("WW_SPEC_K=7"),
             "{line}"
         );
     }
