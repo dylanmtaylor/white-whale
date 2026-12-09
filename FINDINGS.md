@@ -469,6 +469,15 @@ Remaining levers, from the ledger's [open items](benchmarks/experiment-ledger.md
 
 All estimates in this table are the ledger's or the notes' estimates, not measurements.
 
+**Speculation gain depends on the text.** The published C1/C6 figures decode code, where the learned drafter lands
+5.4 drafts per round at C1; on 400k essays it lands 0.81 (and vLLM's DSpark 1.32 of 5), and live probes on 2026-12-09
+put planning and thinking text at ~1.1–1.7 accepted per step against 5.7 on a code file, with a normal step time
+([BENCHMARKS.md, throughput by content class](BENCHMARKS.md#throughput-by-content-class)). On reasoning text the
+drafter, not the step, is the limiter, and gate loosening does not help (essays −8 % / −33 %). The next round targets
+it with an [app-building fixture](benchmarks/harness/README.md#app-phase-app-building-agent-fixture) as the baseline,
+a [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) and a
+[low-confidence tree speculation plan](docs/notes/tree-speculation-lowconf-2026-12-09.md).
+
 ## 7. Lessons
 
 - **Only critical-path idle converts to speed.** Each GPU idled ~40 ms of an 80 ms C6 step, but only 29.9 ms of it

@@ -1,0 +1,382 @@
+"""App-building fixture (tools/app_build.py) against an in-process fake OpenAI server, and its `app` phase in
+benchmarks/harness/warm_bracket.py (phase summary, report columns, mock session). CPU only."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "benchmarks" / "harness"))
+import app_build as ab  # noqa: E402
+import warm_bracket as wb  # noqa: E402
+
+KEY = "fake-key-not-a-secret"
+
+
+def stamp(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "123Z"
+
+
+class FakeServer:
+    """Scripted chat completions: after a user turn the model thinks and calls write_file and run; after tool
+    results it answers in text. /metrics counts batch steps (2 tokens per step) like the engine's JSON."""
+
+    def __init__(self, log_path=None, require_key=True):
+        self.bodies, self.m, self.lock, self.log = [], dict(batch_steps=0, requests_started=0,
+                                                              prefix_reused_tokens=0), threading.Lock(), log_path
+        srv = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def authed(self):
+                return not require_key or self.headers.get("Authorization") == f"Bearer {KEY}"
+
+            def do_GET(self):
+                if not self.authed():
+                    return self.send_error(401)
+                if self.path == "/metrics":
+                    body = json.dumps(srv.m).encode()
+                elif self.path == "/v1/models":
+                    body = b'{"data": []}'
+                else:
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                if not self.authed():
+                    return self.send_error(401)
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with srv.lock:
+                    srv.bodies.append(body)
+                n = len(body["messages"])
+                last = body["messages"][-1]["role"]
+                if last == "user":
+                    thinking = ["Let", " me", " plan", f" step {n}."]
+                    content = []
+                    calls = [{"index": 0, "id": f"srv-{time.time_ns()}", "type": "function",
+                              "function": {"name": "write_file", "arguments": '{"path": "a.txt", '}},
+                             {"index": 0, "function": {"arguments": '"content": "hi"}'}},
+                             {"index": 1, "id": f"srv-{time.time_ns()}", "type": "function",
+                              "function": {"name": "run", "arguments": {"command": "pytest -q"}}}]
+                    finish = "tool_calls"
+                else:
+                    thinking, content, calls, finish = ["Ok."], ["Done", " with", f" {n}."], [], "stop"
+                tokens = len(thinking) + len(content) + 2 * bool(calls)
+                frames = [{"role": "assistant", "content": ""}] + [{"reasoning_content": t} for t in thinking] \
+                    + [{"content": c} for c in content] + ([{"tool_calls": calls}] if calls else [])
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for d in frames:
+                    chunk = {"id": "chatcmpl-x", "choices": [{"index": 0, "delta": d, "finish_reason": None}]}
+                    self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                    self.wfile.flush()
+                    time.sleep(0.002)
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"index": 0, "delta": {},
+                                                                       "finish_reason": finish}]}).encode() + b"\n\n")
+                usage = {"prompt_tokens": 100 * n, "completion_tokens": tokens,
+                         "completion_tokens_details": {"reasoning_tokens": len(thinking)},
+                         "prompt_tokens_details": {"cached_tokens": 90 * n}}
+                self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
+                with srv.lock:
+                    srv.m["batch_steps"] += (tokens + 1) // 2
+                    srv.m["requests_started"] += 1
+                    if srv.log:
+                        with open(srv.log, "a") as f:
+                            f.write(f"{stamp(time.time())} speculative source=learned rounds={tokens // 2} "
+                                    f"proposed={tokens} accepted={tokens // 2}\n")
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def sse(*events, done=True):
+    lines = [(b"data: " + json.dumps(e).encode(), float(i)) for i, e in enumerate(events)]
+    return lines + ([(b"data: [DONE]", float(len(events)))] if done else [])
+
+
+class StreamTests(unittest.TestCase):
+    def test_parse_reasoning_content_split_tool_calls_and_usage(self):
+        out = ab.read_stream(sse(
+            {"choices": [{"delta": {"role": "assistant", "content": ""}}]},
+            {"choices": [{"delta": {"reasoning_content": "Think"}}]},
+            {"choices": [{"delta": {"reasoning": " more"}}]},
+            {"choices": [{"delta": {"content": "Hello"}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "s1", "function": {"name": "run",
+                                                                                         "arguments": '{"comm'}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'and": "ls"}'}}]},
+                          "finish_reason": "tool_calls"}]},
+            {"choices": [], "usage": {"completion_tokens": 7, "completion_tokens_details": {"reasoning_tokens": 3}}}))
+        self.assertEqual(out["reasoning"], "Think more")
+        self.assertEqual(out["content"], "Hello")
+        self.assertEqual(out["calls"], [{"name": "run", "arguments": '{"command": "ls"}', "id": "s1"}])
+        self.assertEqual((out["finish"], out["done"], out["reasoning_deltas"], out["content_deltas"]),
+                         ("tool_calls", True, 2, 1))
+        self.assertEqual((out["first"], out["last"], out["reasoning_end"]), (1.0, 5.0, 2.0))
+        r = ab.row(dict(out, began=0.5, end=6.0))
+        self.assertEqual((r["output_tokens"], r["reasoning_tokens"], r["reasoning_source"]), (7, 3, "usage"))
+        self.assertEqual((r["ttft_s"], r["decode_s"], r["decode_tok_s"]), (0.5, 4.0, 1.5))
+
+    def test_errors_and_tokenizer_fallback(self):
+        with self.assertRaisesRegex(RuntimeError, "stream error"):
+            ab.read_stream(sse({"error": {"message": "boom"}}))
+        self.assertFalse(ab.read_stream(sse({"choices": []}, done=False))["done"])
+        out = ab.read_stream(sse({"choices": [{"delta": {"reasoning_content": "a b c"}}]},
+                                 {"choices": [], "usage": {"completion_tokens": 4}}))
+        with patch.object(ab, "COUNT_TOKENS", lambda text: len(text.split())):
+            r = ab.row(dict(out, began=0.0, end=1.0))
+        self.assertEqual((r["reasoning_tokens"], r["reasoning_source"]), (3, "tokenizer"))
+        self.assertIsNone(ab.row(dict(out, began=0.0, end=1.0))["reasoning_tokens"])
+
+    def test_digest_ignores_server_ids_and_timing(self):
+        a = dict(reasoning="r", content="c", calls=[{"name": "run", "arguments": "{}", "id": "x1"}], first=1.0)
+        b = dict(a, calls=[{"name": "run", "arguments": "{}", "id": "x2"}], first=9.0)
+        self.assertEqual(ab.output_digest([a]), ab.output_digest([b]))
+        self.assertNotEqual(ab.output_digest([a]), ab.output_digest([dict(a, content="c ")]))
+        self.assertNotEqual(ab.output_digest([a]), ab.output_digest([dict(a, reasoning="", content="rc")]))
+        self.assertEqual(len(ab.output_digest([])), 64)
+
+
+class CannedToolTests(unittest.TestCase):
+    def test_results(self):
+        t = ab.TASK_BY_ID["fastapi-todo"]
+        self.assertEqual(ab.tool_result(t, 0, "write_file", {"path": "a.py", "content": "xyz"}, 0),
+                         "ok: wrote 3 bytes to a.py")
+        self.assertEqual(ab.tool_result(t, 0, "write_file", None, 0), "error: missing path")
+        self.assertIn("Successfully installed", ab.tool_result(t, 0, "run", {"command": "pip install -r r.txt"}, 0))
+        self.assertIn("1 failed", ab.tool_result(t, 1, "run", {"command": "pytest -q"}, 0))
+        self.assertIn("16 passed", ab.tool_result(t, 1, "run", {"command": "pytest -q"}, 1))
+        self.assertIn("16 passed", ab.tool_result(t, 3, "run", {"command": "pytest -q"}, 0))
+        self.assertEqual(ab.tool_result(t, 0, "run", {"command": "ls"}, 0), "")
+        self.assertIn("no such file", ab.tool_result(t, 0, "read_file", {"path": "x"}, 0))
+        self.assertIn("unknown tool", ab.tool_result(t, 0, "web", {}, 0))
+
+    def test_task_set(self):
+        self.assertEqual(len(ab.TASKS), 5)
+        self.assertEqual(len(set(ab.TASK_IDS)), 5)
+        for t in ab.TASKS:
+            self.assertTrue(3 <= len(t["turns"]) <= 4, t["id"])
+            self.assertTrue(t["tests"] and t["install"])
+        v = ab.variant(ab.TASKS[0], 1)
+        self.assertEqual(ab.job_name(dict(task=v["id"], project=v["project"])), "threejs-configurator@configurator-2")
+        self.assertEqual(ab.job_name(dict(task="rust-cli", project="ledger-cli")), "rust-cli")
+
+
+class LogTests(unittest.TestCase):
+    def test_spec_lines_and_attribution(self):
+        log = "\n".join([f"{stamp(10.0)} speculative source=learned rounds=10 proposed=14 accepted=12",
+                         f"{stamp(11.0)} speculative source=lookup rounds=2 proposed=40 accepted=30",
+                         f"{stamp(20.5)} speculative source=learned rounds=5 proposed=5 accepted=1",
+                         f"{stamp(99.0)} speculative source=learned rounds=7 proposed=7 accepted=7",
+                         "speculative source=learned rounds=1 proposed=1 accepted=1",
+                         f"{stamp(12.0)} step-timing steps=256 sessions=2.00"])
+        lines = ab.spec_lines(log)
+        self.assertEqual(len(lines), 5)
+        self.assertAlmostEqual(lines[0][0], 10.0, places=3)
+        self.assertIsNone(lines[4][0])
+        recs = [dict(t0=9.0, t1=12.0), dict(t0=20.0, t1=21.0)]
+        tot = ab.attribute(recs, log)
+        self.assertEqual(recs[0]["spec"]["learned"], dict(rounds=10, proposed=14, accepted=12, requests=1))
+        self.assertEqual(recs[0]["spec"]["lookup"]["accepted"], 30)
+        self.assertEqual((recs[0]["accepted_per_step"], recs[0]["proposed_per_step"]), (3.5, 4.5))
+        self.assertEqual((recs[1]["accepted_per_step"], recs[1]["proposed_per_step"]), (0.2, 1.0))
+        # session: both windows plus the untimestamped line; the line at 99 s is after the last window
+        self.assertEqual(tot["learned"]["rounds"], 16)
+        self.assertEqual(ab.per_step({"learned": dict(rounds=0, proposed=0, accepted=0)}), (None, None))
+
+    def test_metrics_delta(self):
+        self.assertEqual(ab.metrics_delta(dict(batch_steps=5, requests_started=1, prefix_reused_tokens=7, x=1),
+                                          dict(batch_steps=9, requests_started=3, prefix_reused_tokens=7, x=9)),
+                         dict(batch_steps=4, requests_started=2, prefix_reused_tokens=0))
+        self.assertIsNone(ab.metrics_delta(None, {"batch_steps": 1}))
+        self.assertIsNone(ab.metrics_delta({"batch_steps": 1}, {}))   # no /metrics sample counts as unavailable
+        self.assertEqual(ab.metrics_delta({"batch_steps": 1}, {"other": 2}), {})
+
+
+class DriverTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="app-build-test-"))
+        self.log = self.d / "engine.log"
+        self.srv = FakeServer(self.log)
+        self.env = patch.dict(os.environ, {"WW_API_KEY": KEY, "WW_MODEL_ID": "test-model"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.srv.close()
+
+    def run_main(self, *extra):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = ab.main(["--base", self.srv.base, "--model", "test-model", "--tasks", "fastapi-todo,rust-cli",
+                          "--log-file", str(self.log), "--tokenizer", str(self.d / "none.json"), *extra])
+        self.assertEqual(rc, 0)
+        return [json.loads(l) for l in buf.getvalue().splitlines()]
+
+    def test_end_to_end_records_summary_and_replay(self):
+        recs = self.run_main("--transcripts", str(self.d / "tr"))
+        tasks, summary = recs[:-1], recs[-1]
+        self.assertEqual([r["task"] for r in tasks], ["fastapi-todo", "rust-cli"])
+        fa = tasks[0]
+        # 4 turns x (tool call round + answer) = 8 requests; 3 turns for rust-cli
+        self.assertEqual((fa["requests"], fa["turns"], tasks[1]["requests"]), (8, 4, 6))
+        self.assertEqual(fa["output_tokens"], 4 * (4 + 2) + 4 * (1 + 3))
+        self.assertEqual(fa["reasoning_tokens"], 4 * 4 + 4 * 1)
+        self.assertAlmostEqual(fa["thinking_share"], 20 / 40)
+        self.assertEqual(fa["tool_calls"], 8)
+        self.assertEqual(fa["metrics_delta"]["requests_started"], 8)
+        self.assertEqual(fa["tokens_per_step"], round(40 / fa["metrics_delta"]["batch_steps"], 3))
+        self.assertEqual(fa["spec"]["learned"]["requests"], 8)
+        self.assertIsNotNone(fa["accepted_per_step"])
+        self.assertTrue(fa["t0"] < fa["t1"] <= tasks[1]["t0"])
+        self.assertTrue(all(len(r["sha256"]) == 64 for r in tasks))
+        self.assertEqual(summary["summary"], True)
+        self.assertEqual(summary["tasks"], ["fastapi-todo", "rust-cli"])
+        self.assertEqual(summary["hashes"], {"fastapi-todo": fa["sha256"], "rust-cli": tasks[1]["sha256"]})
+        self.assertEqual(summary["output_tokens"], fa["output_tokens"] + tasks[1]["output_tokens"])
+        self.assertEqual(summary["spec"]["learned"]["requests"], 14)
+        for k in ("decode_tok_s", "thinking_share", "tokens_per_step", "accepted_per_step", "proposed_per_step",
+                  "wall_tok_s", "sha256", "version"):
+            self.assertIsNotNone(summary[k], k)
+        # requests: greedy, tools sent, history replayed with the driver's own call ids and reasoning
+        b = self.srv.bodies
+        self.assertTrue(all(x["temperature"] == 0 and x["stream"] and len(x["tools"]) == 3 for x in b))
+        self.assertEqual(b[0]["model"], "test-model")
+        second = b[1]["messages"]
+        self.assertEqual(second[2]["tool_calls"][0]["id"], "call_fastapi-todo_0_0_0")
+        self.assertEqual(second[2]["tool_calls"][0]["function"]["arguments"], '{"path": "a.txt", "content": "hi"}')
+        self.assertEqual(second[2]["reasoning_content"], "Let me plan step 2.")
+        self.assertEqual([m["role"] for m in second], ["system", "user", "assistant", "tool", "tool"])
+        self.assertEqual(second[3]["content"], "ok: wrote 2 bytes to a.txt")
+        self.assertIn("1 failed", second[4]["content"])
+        self.assertIn("/work/todo-api", second[0]["content"])
+        tr = json.loads((self.d / "tr" / "todo-api.json").read_text())
+        self.assertEqual(tr["task"], "fastapi-todo")
+        # a rerun reproduces every hash and every prompt byte (server ids differ)
+        first_prompts = [json.dumps(x["messages"]) for x in b]
+        again = self.run_main()
+        self.assertEqual([r["sha256"] for r in again[:-1]], [r["sha256"] for r in tasks])
+        self.assertEqual([json.dumps(x["messages"]) for x in self.srv.bodies[len(first_prompts):]], first_prompts)
+
+    def test_requests_per_turn_cap_and_c6_variants(self):
+        recs = self.run_main("--requests-per-turn", "1", "--clients", "3")
+        tasks, summary = recs[:-1], recs[-1]
+        self.assertEqual([ab.job_name(r) for r in tasks], ["fastapi-todo", "rust-cli", "fastapi-todo@todo-api-2"])
+        self.assertEqual(tasks[0]["requests"], 4)
+        self.assertNotIn("spec", tasks[0])          # concurrent sessions: session totals only
+        self.assertNotIn("metrics_delta", tasks[0])
+        self.assertIsNone(summary["decode_tok_s"])
+        self.assertEqual(summary["clients"], 3)
+        self.assertIn("fastapi-todo@todo-api-2", summary["hashes"])
+        self.assertNotEqual(summary["hashes"]["fastapi-todo"], "")
+
+    def test_argument_errors(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ab.main(["--base", self.srv.base, "--tasks", "nope"])
+
+
+class WarmBracketAppTests(unittest.TestCase):
+    def records(self, shas, t0=100.0):
+        out = []
+        for i, (name, sha) in enumerate(shas.items()):
+            rows = [dict(output_tokens=101, decode_s=1.0)]
+            out.append(dict(task=name, project=ab.TASK_BY_ID[name]["project"], requests=1, output_tokens=101,
+                            reasoning_tokens=50, decode_s=1.0, sha256=sha, t0=t0 + 10 * i, t1=t0 + 10 * i + 5,
+                            metrics_delta=dict(batch_steps=50), rows=rows))
+        return out
+
+    def test_phase_summary_identity_and_metrics(self):
+        ref = {"rust-cli": "a" * 64, "fastapi-todo": "b" * 64}
+        recs = self.records(ref)
+        log = f"{stamp(101.0)} speculative source=learned rounds=40 proposed=60 accepted=52\n" \
+              f"{stamp(111.0)} speculative source=learned rounds=60 proposed=40 accepted=28\n"
+        s = wb.phase_summary("app", recs + [ab.summary(recs, 1)], {"batch_steps": 100}, log, 100.0, 120.0, ref=ref)
+        self.assertTrue(s["hashes"]["ok"])
+        self.assertEqual((s["hashes"]["good"], s["hashes"]["total"], s["hashes"]["reference"]), (2, 2, "prime-app"))
+        self.assertEqual(s["tok_s"], 100.0)
+        self.assertEqual(s["accepted_per_step"], 0.8)
+        self.assertEqual(s["proposed_per_step"], 1.0)
+        self.assertAlmostEqual(s["thinking_share"], 100 / 202, places=4)
+        self.assertEqual(s["tokens_per_step"], 2.02)
+        self.assertEqual(s["tasks"]["rust-cli"]["accepted_per_step"], 1.3)
+        bad = wb.phase_summary("app", self.records({"rust-cli": "c" * 64}), {}, "", 0, 1, ref=ref)
+        self.assertFalse(bad["hashes"]["ok"])
+        self.assertEqual(bad["hashes"]["first_diff"], "rust-cli")
+        missing = wb.phase_summary("app", self.records({"rust-cli": "a" * 64}), {}, "", 0, 1, ref=ref)
+        self.assertEqual(missing["hashes"]["first_diff"], "fastapi-todo")
+        self.assertFalse(wb.phase_summary("app", [], {}, "", 0, 1, ref=None)["hashes"]["ok"])
+        m = wb.arm_metrics({"phases": {"app": s}})
+        self.assertEqual((m["app_tok_s"], m["app_accepted_per_step"]), (100.0, 0.8))
+
+    def test_plan_tool_cmd_and_dry_run(self):
+        plan = wb.parse_plan(["C", "X:WW_A=1", "C"], "c1,app")
+        self.assertEqual(plan["phases"], ["c1", "app"])
+        self.assertEqual(wb.tool_cmd("app", "http://h:1", "tools"),
+                         ["python3", "app_build.py", "--clients", "1", "--base", "http://h:1"])
+        a = type("A", (), dict(base="http://h:1", image="img", out="/tmp/o", prime="warm", prefix_dir="/p",
+                               session_env="", compose=""))()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wb.dry_run(plan, a)
+        self.assertIn("prime-app", buf.getvalue())
+        self.assertIn("app_build.py", buf.getvalue())
+        self.assertIn("app phase: per-task output hashes", buf.getvalue())
+
+    def test_mock_session_with_app_phase(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_warm_bracket import MockEngine
+        d = Path(tempfile.mkdtemp(prefix="app-wb-"))
+        eng = MockEngine(d)
+        try:
+            o = d / "s"
+            o.mkdir()
+            (o / "plan.json").write_text(json.dumps(wb.parse_plan(
+                ["C", "X1:WW_MOCK_SPEED=0.9", "X2:WW_MOCK_BREAK_HASH=1", "C"], "c1,app")))
+            with patch.object(wb, "drain", lambda e, **k: None), contextlib.redirect_stdout(io.StringIO()), \
+                    patch.dict(os.environ, {"API_KEY": "mock-key-not-a-secret"}):
+                rc = wb.main(["run", "--backend", "mock", "--plan", str(o / "plan.json"), "--out", str(o),
+                              "--base", eng.base, "--log-file", eng.log, "--prefix-dir", str(d / "prefix")])
+        finally:
+            eng.close()
+        self.assertEqual(rc, 0, (o / "runner.log").read_text())
+        meta = json.loads((o / "session.json").read_text())
+        self.assertEqual(len(meta["prime_result"]["prime-app"]["hashes"]), 5)
+        arms = wb.jsonl(o / "arms.jsonl")
+        app = [a["phases"]["app"] for a in arms]
+        self.assertTrue(app[0]["hashes"]["ok"] and app[1]["hashes"]["ok"] and app[3]["hashes"]["ok"])
+        self.assertFalse(app[2]["hashes"]["ok"])
+        self.assertEqual(app[2]["hashes"]["first_diff"], "threejs-configurator")
+        self.assertEqual(app[0]["accepted_per_step"], 1.3)
+        self.assertEqual(app[0]["proposed_per_step"], 1.4)
+        self.assertGreater(app[1]["tok_s"], app[0]["tok_s"])
+        text, summary = wb.report(o, gate=False)
+        self.assertIn("app t/s", text)
+        self.assertIn("app a/st", text)
+        self.assertEqual(summary["verdicts"]["X1"]["metrics"]["app_tok_s"]["beats_both"], True)
+        self.assertEqual(summary["verdicts"]["X2"]["verdict"], "invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()

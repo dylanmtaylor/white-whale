@@ -292,6 +292,44 @@ JSONL records the real tools print and writes step-timing lines with the engine'
   step-timing source.
 - Unit tests: `python3 -m unittest tests.test_warm_bracket`.
 
+### App phase (app-building agent fixture)
+
+`tools/app_build.py` drives five deterministic app-building agent sessions: a Vite + Three.js product configurator, a
+FastAPI + SQLite todo API with tests, a Rust CLI with clap + serde, a Next.js dashboard page with charts and a pandas
+data pipeline. Each is a 3–4 turn conversation on the OpenAI chat route with three function tools (`write_file`,
+`read_file`, `run`): the model plans (thinking on, the engine default) and writes files, and the driver answers every
+tool call with a canned result (file written, canned install/build/test output), so the transcript grows like a real
+agent session. Greedy (temperature 0); history is replayed with the driver's own tool-call ids, so reruns send
+byte-identical prompts. Why: the headline C1/C6 fixtures decode code, while agent sessions spend much of their decode
+on planning and thinking text ([BENCHMARKS.md, throughput by content class](../../BENCHMARKS.md#throughput-by-content-class)).
+
+Recorded per task (one JSONL record each, then a `"summary": true` record): wall time, output tokens, decode tok/s,
+thinking share (`usage.completion_tokens_details.reasoning_tokens` ÷ output tokens; `reasoning_content` delta counts
+beside it), `/metrics` deltas (`batch_steps`, `requests_started`, `prefix_reused_tokens`) and output tokens per batch
+step (a lower bound: batch steps include each request's short prefill), accepted and proposed drafts per drafted step
+from the engine's per-request `speculative source=… rounds proposed accepted` log lines (when a log is given), and the
+sha256 of the task's generated text (reasoning, content, tool names and arguments) for the identity gate.
+
+```bash
+# standalone, C1 (production or a harness engine; the key and URL resolve as for the other tools)
+python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench' > app.jsonl
+python3 tools/app_build.py --tasks fastapi-todo,rust-cli --max-tokens 768 --transcripts /tmp/app-transcripts
+python3 tools/app_build.py --clients 6          # C6: six concurrent sessions (the tasks, then distinct variants)
+
+# warm bracket: the `app` phase (prime adds a prime-app pass whose hashes are the session's reference)
+PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:... C
+```
+
+- In a bracket the phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`, `app a/st`
+  (accepted per drafted step), `think%` and `app id` (hash identity against the prime-app pass) columns.
+- The fixture has no frozen reference hashes yet: identity is checked within a session. Freeze them (as `A1` and
+  `NEEDLE_REF`) after the first GPU session.
+- Defaults: 1,024 tokens per request, at most 2 requests per user turn; ~120 s per pass is a budget, not a
+  measurement. `--transcripts DIR` saves the full conversations for CPU replays (lookup screens).
+- Plans built on it: [lookup A/B](plans/app-lookup-ab.md),
+  [low-confidence tree speculation](../../docs/notes/tree-speculation-lowconf-2026-12-09.md).
+- Unit tests (fake OpenAI server in-process, mock bracket session): `python3 -m unittest tests.test_app_build`.
+
 ## Comparing with vLLM
 
 - Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.

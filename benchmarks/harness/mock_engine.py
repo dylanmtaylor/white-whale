@@ -3,7 +3,7 @@
 
 Implements the runtime-flags endpoint spec (GET/POST /admin/flags, POST /admin/flags/reset, /metrics with
 runtime_flags_generation and a runtime_flags block, bearer / x-api-key auth) plus POST /mock/run, which simulates
-one harness step (prime, prime-coding, prime-25k, pre, c6, c1, 25k, needle) and returns the JSONL records the real client tool
+one harness step (prime, prime-coding, prime-25k, prime-app, pre, c6, c1, 25k, needle, app) and returns the JSONL records the real client tool
 would print. Step-timing lines go to --log in `docker logs -t` format, accumulated over 256 multi-session steps
 across phases exactly as the engine does (so the arm-straddling window is reproduced).
 
@@ -26,6 +26,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import warm_bracket as wb  # noqa: E402
+app_build = wb.app_build
 
 SWITCHABLE = {"WW_MOCK_SPEED", "WW_MOCK_BREAK_HASH", "WW_MOCK_FAULT", "WW_SPLIT_ARGMAX",
               "WW_INDEX_SELECT_RADIX", "WW_FAST_ATTN_V2", "WW_UPLOAD_STREAM"}
@@ -137,6 +138,32 @@ class State:
                                f"finish_ms={a['fin'] / 256:.2f}\n")
                 self.acc = dict.fromkeys(a, 0.0)
 
+    def app(self, speed):
+        """tools/app_build.py records for the app phase: per task 3 requests, 600 decode steps at 15 ms x speed,
+        learned rounds with 1.3 accepted per step, one speculative log line per request (as the engine prints them)."""
+        recs = []
+        for i, tid in enumerate(app_build.TASK_IDS):
+            task = app_build.TASK_BY_ID[tid]
+            t0 = time.time()
+            before = self.m["batch_steps"]
+            rows = []
+            for r in range(3):
+                self.m["requests_started"] += 1
+                self.steps(200, 1, 15.0 * speed)
+                self.log.write(f"{now_ts()} speculative source=learned rounds=200 proposed=280 accepted=260\n")
+                rows.append(dict(turn=r, request=0, output_tokens=460, reasoning_tokens=300, decode_s=3.0 * speed,
+                                 finish="stop", tool_calls=[], reasoning_deltas=300, content_deltas=160))
+            time.sleep(0.01)
+            sha = app_build.hashlib.sha256(tid.encode()).hexdigest()
+            if self.flags.get("WW_MOCK_BREAK_HASH") == "1" and i == 0:
+                sha = "deadbeef" + sha[8:]
+            tokens = sum(x["output_tokens"] for x in rows)
+            recs.append(dict(task=tid, project=task["project"], requests=3, output_tokens=tokens, reasoning_tokens=900,
+                             thinking_share=round(900 / tokens, 4), decode_s=9.0 * speed,
+                             decode_tok_s=round((tokens - 3) / (9.0 * speed), 2), t0=t0, t1=time.time(), sha256=sha,
+                             metrics_delta=dict(batch_steps=self.m["batch_steps"] - before), rows=rows))
+        return recs + [app_build.summary(recs, 1)]
+
     def run(self, body):
         step = body["step"]
         speed = float(self.flags.get("WW_MOCK_SPEED", "1") or 1)
@@ -163,6 +190,8 @@ class State:
                 if self.flags.get("WW_MOCK_BREAK_HASH") == "1":
                     recs[0]["reasoning_sha"] = "bad6440fb197"
                 return recs
+            if step in ("app", "prime-app"):
+                return self.app(speed)
             spw, fwd, sessions = SHAPE[step]
             fwd *= speed
             recs = []
