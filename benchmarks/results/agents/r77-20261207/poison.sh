@@ -8,7 +8,7 @@
 # flipped, so every row must stay identical to A1. Files follow check.py's naming (label PZ); then
 # check.py PZ --off --arena2 (poison_checked > 0, no POISON CHECK FAILED, hashes).
 # Usage: poison.sh <image> <prefix tier dir>
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r77-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r77-20261207
 IMG=$1; TIER=$2; L=PZ; FLIP_S=${FLIP_S:-4}
 H=/tmp/ds4-r77/benchmarks/harness
 export DS4_BENCH_OUT=$O DS4_IMAGE=$IMG

@@ -1,5 +1,5 @@
 # sourced by boot scripts
-E=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+E=/home/theo/llm/white-whale
 SVC=${SVC:-dsv41-flash-exl3}
 gpu_check() {  # prints engine compute apps per GPU index; fails if any engine pid is on GPU 0
     local pids uu0 apps bad=0

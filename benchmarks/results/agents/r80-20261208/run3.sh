@@ -1,7 +1,7 @@
 #!/bin/bash
 # r80 session 3 = session 2 continued after X2a (its cold C6 warm-up wave was rejected by long_decode.py under arrival:
 # fixed in tools/long_decode.py, waiver on the warm-up wave only): X2 / C2 / X4 / C3, then the poison boot XP.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r80-20261208
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r80-20261208
 I="WT=/tmp/ds4-r80,DS4_IMAGE=ds4-flash-rs:tp2-r80-cand-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) session 3 start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log

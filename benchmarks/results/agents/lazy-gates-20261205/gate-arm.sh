@@ -9,7 +9,7 @@
 # (no skip_abort), fresh prefix tier per boot (server_up). Free VRAM every 2 s; native /metrics every 30 s.
 # After the run: Xid count, OOM / recovery / error lines from the server log, any core.* copied to
 # release-trace-core-20261205/<label>/ and FAULT-<label> written.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 H=$REPO/benchmarks/harness
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/lazy-gates-20261205 NO_RESTORE=1
 export DS4_EXTRA_COMPOSE="-f /tmp/ds4-arena-ab-core.yml"

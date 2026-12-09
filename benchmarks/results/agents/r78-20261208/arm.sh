@@ -30,8 +30,8 @@
 #       primens  nsys light (DS4_NVTX=1) prime with capture windows: CAPS="<delay_s>:<dur_s> ..." measured from the
 #                moment /metrics shows 6 prefilling sessions (default "20:8 100:8 188:14")
 # XCOMPOSE=<file> adds one more compose file (e.g. a DS4_PEER_PAGES_MIB env override).
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
-export DS4_BENCH_OUT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r78-20261208
+REPO=/home/theo/llm/white-whale
+export DS4_BENCH_OUT=/home/theo/llm/white-whale/benchmarks/results/agents/r78-20261208
 label=$1; kind=$2; shift 2
 if [ "$kind" = gate ] || [ "$kind" = gatec1 ] || [ "$kind" = primens ]; then export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/nsys-light.yml"
 elif [ "$kind" = trace ]; then export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/trace-compose.yml"

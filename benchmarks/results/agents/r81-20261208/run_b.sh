@@ -4,7 +4,7 @@
 # kind full (prime, C6 404k x2, C1 x2, 25k x2, 100k needle, single cold prompts 60k / 196k / 505k x2, essays WAVES=2), then a
 # probe boot (kind mixed + AGENTS=1: r80 starvation probe x2, agents-pattern probe x2). Then XP: poison prime under X1's
 # order. DS4_STEP_TIMING=1 DS4_PREFILL_TIMING=1. Production restored at the end unless NO_RESTORE=1.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r81-20261208
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r81-20261208
 I="WT=/tmp/ds4-r81,DS4_IMAGE=ds4-flash-rs:tp2-r81-cand-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1"
 K="CHECK=--off,CHECK=--arena2,CHECK=--scratch"
 R="DS4_PROMPT_ORDER=rr"; A="DS4_PROMPT_ORDER=arrival:short=16384"

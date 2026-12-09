@@ -11,7 +11,7 @@
 # Harness production.env (+ ENV=VAL), NO_RESTORE=1, GPU core dumps on (no skip_abort), fresh prefix tier per
 # boot. Free VRAM every 2 s, /metrics every 30 s, Xid count before/after, cores copied to <label>.core.*,
 # FAULT-<label> written on any new Xid, core, fatal CUDA line or client failure.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 H=$REPO/benchmarks/harness
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/lse-fix-validation-20261205 NO_RESTORE=1
 export DS4_EXTRA_COMPOSE="-f /tmp/ds4-lse-core.yml"

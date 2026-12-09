@@ -14,7 +14,7 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 | 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); alias tags `white-whale:latest` and `white-whale:ww-env-6c3a5e2` set |
 | 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Merged and GPU-validated 2026-12-09 ([validation](../../benchmarks/reports/ww-env-validation-20261209.md)); production runs `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) |
 | 2 | `white-whale:` image tags as the primary name; compose service/container `white-whale` (harness `white-whale-bench`); model-cli template/container | Merged; switched to production 2026-12-09 ([report](../../benchmarks/reports/rename-switch-20261209.md)): container `white-whale` on `white-whale:013676d` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), hashes = r82 ([Stage 2](#stage-2-image-name-service-and-container-names-implemented)) |
-| 3 | Crate/binary/library `white-whale` / `libwhitewhale.a`, `x-ww-*` headers, warm-tier root, name checker | Merged; switched to production 2026-12-09 ([report](../../benchmarks/reports/rename-switch-20261209.md)): rebuilt, identity = r82, `x-ww-*` + `x-ds4-*` headers seen, prefix tier moved to `~/.cache/white-whale/prefix` (503 snapshots kept, `WW_HOST_PREFIX_DIR` in `~/llm/models/.env`). Checkout directory rename (5b) pending ([Stage 3](#stage-3-crate-binary-library-implemented)) |
+| 3 | Crate/binary/library `white-whale` / `libwhitewhale.a`, `x-ww-*` headers, warm-tier root, name checker | Merged; switched to production 2026-12-09 ([report](../../benchmarks/reports/rename-switch-20261209.md)): rebuilt, identity = r82, `x-ww-*` + `x-ds4-*` headers seen, prefix tier moved to `~/.cache/white-whale/prefix` (503 snapshots kept, `WW_HOST_PREFIX_DIR` in `~/llm/models/.env`). Checkout directory renamed to `~/llm/white-whale` 2026-12-10 (5b done) ([Stage 3](#stage-3-crate-binary-library-implemented)) |
 
 ## Never renamed (all stages)
 
@@ -552,19 +552,19 @@ The GPU session (with the prefix-tier migration and the optional checkout rename
 ## GPU session, stages 2 and 3 (one production-down window)
 
 **Run 2026-12-09 03:16-04:05 PST ([report](../../benchmarks/reports/rename-switch-20261209.md)): steps 1-5a, 5c and a
-fast step-6 subset passed; switched to production. Step 5b (checkout directory rename) is pending: deferred while agent
+fast step-6 subset passed; switched to production. Step 5b (checkout directory rename) was done on 2026-12-10 once no agent worktree was active (production stopped, `mv`, `git worktree repair`, ~/llm path mentions updated, re-sync, switch; `/plans` mount now `/home/theo/llm/white-whale/plans`). It had been deferred while agent
 worktrees under /tmp hang off this checkout.** Non-interactive `codex exec` / `pi -p` need `< /dev/null` when stdin is
 an open pipe (both waited 600 s otherwise).
 
 Order matters: nothing moves a production tag or touches production's container until the new image has passed the
 identity check, and production is down exactly once (step 5). Run each block in one `env -u SHELLOPTS bash` session.
-The main checkout `~/llm/custom-deepseek-4.1-flash-inference-engine` is on another branch (`perf/prefill-round3` on
+The main checkout `~/llm/white-whale` is on another branch (`perf/prefill-round3` on
 2026-12-09), so build from a CLEAN worktree of merged `main`.
 
 ```bash
 # 1. Build with an explicit tag from a clean worktree of merged main. Production stays up; no tag it uses moves.
-git -C ~/llm/custom-deepseek-4.1-flash-inference-engine fetch -q origin
-git -C ~/llm/custom-deepseek-4.1-flash-inference-engine worktree add --detach /tmp/ww-release origin/main
+git -C ~/llm/white-whale fetch -q origin
+git -C ~/llm/white-whale worktree add --detach /tmp/ww-release origin/main
 E=/tmp/ww-release; cd $E; git status --short | wc -l                          # 0 (clean)
 SHA=$(git rev-parse --short=7 HEAD); TAG=white-whale:$SHA
 nice -n 19 env -u SHELLOPTS CARGO_BUILD_JOBS=6 WW_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff \
@@ -602,7 +602,7 @@ install -d -m 700 ~/.cache/white-whale
 mv ~/.cache/ds4-flash-rs/prefix ~/.cache/white-whale/prefix                   # same filesystem: a rename
 grep -q '^WW_HOST_PREFIX_DIR=' ~/llm/models/.env || echo "WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix" >> ~/llm/models/.env
 #    5b. optional: rename the checkout (production bind-mounts <checkout>/plans; it is down now)
-mv ~/llm/custom-deepseek-4.1-flash-inference-engine ~/llm/white-whale
+mv ~/llm/white-whale ~/llm/white-whale
 git -C ~/llm/white-whale worktree repair                                      # /tmp/ds4-*, /tmp/ww-* worktrees point at the old .git
 grep -rIl --exclude-dir=white-whale --exclude-dir=.git custom-deepseek-4.1-flash-inference-engine ~/llm
 #        2026-12-09: AGENTS.md (4), README.md (6), BENCHMARKS.md (2), model-cli/README.md (1),

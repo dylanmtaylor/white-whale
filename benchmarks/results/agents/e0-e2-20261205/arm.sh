@@ -12,7 +12,7 @@
 #       stats   E2: DS4_EXPERT_STATS=/prefix/expert-stats.json, prime + coding decode, then wait 65 s and one tiny
 #               request to trigger the final dump; copied to <label>.expert-stats.json
 #       essay   long_ctx.sh WORDS=127000 WAVES=3 SERVER=external (6 x 400k essays)
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 H=$REPO/benchmarks/harness
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/e0-e2-20261205
 label=$1; kind=$2; shift 2

@@ -2,7 +2,7 @@
 # session.sh <label:kind[,WT=..][,DS4_IMAGE=img][,ENV=VAL...][,CHECK=opt[:arg]...]>...  runs arms in order; after each arm
 # runs check.py (identity gates; CHECK= tokens become its options, ':' -> ' '); stops on any fault, failure or check
 # failure; restores production (model-cli switch dsv41-flash-rust) at the end either way.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/f2-nowait-20261205
+O=/home/theo/llm/white-whale/benchmarks/results/agents/f2-nowait-20261205
 source /tmp/ds4-nowait/benchmarks/harness/lib.sh
 rm -f $O/SESSION-DONE $O/SESSION-STOPPED
 for spec in "$@"; do

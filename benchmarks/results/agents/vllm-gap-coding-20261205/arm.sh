@@ -6,7 +6,7 @@
 #         vllm-essay    (SERVER=external long_ctx.sh, WAVES=3)
 # Native arms add GPU core dumps (DS4_EXTRA_COMPOSE), poll native /metrics every 30 s, sample free
 # VRAM every 2 s, and copy any core.* out of the prefix tier into release-trace-core-20261205/<label>/.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/vllm-gap-coding-20261205 NO_RESTORE=1 DS4_IMAGE=${DS4_IMAGE:-ds4-flash-rs:latest}
 export DS4_EXTRA_COMPOSE="-f /tmp/ds4-vllm-gap-core.yml"
 kind=$1; label=$2; shift 2

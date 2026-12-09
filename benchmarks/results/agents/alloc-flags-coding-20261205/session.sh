@@ -1,6 +1,6 @@
 #!/bin/bash
 # session.sh <label:ENV=VAL,ENV=VAL|label:->...  runs arms in order; stops on a fault or failure.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/alloc-flags-coding-20261205
+O=/home/theo/llm/white-whale/benchmarks/results/agents/alloc-flags-coding-20261205
 for spec in "$@"; do
     label=${spec%%:*}; envs=${spec#*:}; [ "$envs" = "-" ] && envs=""
     echo "$(date -Is) begin $label $envs" >> $O/runner.log

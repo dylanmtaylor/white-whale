@@ -6,7 +6,7 @@
 # Bracket (abx: cold 404k prime, C6 404k 2 rounds, C1 404k 2 rounds, 25k C6 2 waves), DS4_STEP_TIMING=1:
 #   C control / X1 collect push / X2 collect direct / X3 DS4_HOP_FUSION_ROWS=128 (no collect) / X4 best of X1,X2 + ROWS=128
 #   (pick-x4.py, chosen when X4 is reached) / D control.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r71-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r71-20261206
 W=/tmp/ds4-hop-collect; IMG=ds4-flash-rs:tp2-r71-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr"
 HC="DS4_HOP_FUSION=staging,tp,collect"

@@ -18,7 +18,7 @@ Apply the patch to a worktree at the exact base commit; do not apply it directly
 
 ```bash
 git worktree add /tmp/ds4-slot-fence-handoff dc750872efd65f54cf4f053e1300d87c3f47b125
-git -C /tmp/ds4-slot-fence-handoff apply /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/minimal-slot-fence-vs-latest-20261204/candidate-source-v8.patch
+git -C /tmp/ds4-slot-fence-handoff apply /home/theo/llm/white-whale/benchmarks/results/agents/minimal-slot-fence-vs-latest-20261204/candidate-source-v8.patch
 cd /tmp/ds4-slot-fence-handoff
 DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff cargo build --release --locked --features recipe-prefill,flashinfer-prefill
 docker build -t ds4-flash-rs:target-scratch-preflight-v8-20261204 .

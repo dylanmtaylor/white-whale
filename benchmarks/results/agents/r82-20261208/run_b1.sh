@@ -6,7 +6,7 @@
 #   V3a DS4_PROMPT_ORDER=arrival:short=32768 DS4_PREFIX_PENDING_PIN=0, + essays, + V3aM probe boot (starvation x2, agents x2)
 #   V3b DS4_PROMPT_ORDER=arrival:short=32768 (pins on, the default under short=), + essays, + V3bM probe boot
 # Not restored (session B2 follows).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r82-20261208
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r82-20261208
 I="WT=/tmp/ds4-r82,DS4_IMAGE=ds4-flash-rs:tp2-r82-cand-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1"
 B="$I,DS4_PROMPT_ORDER=rr"
 K="CHECK=--off,CHECK=--arena2,CHECK=--scratch"

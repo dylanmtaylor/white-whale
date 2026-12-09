@@ -15,7 +15,7 @@
 #       abx     prime, [C6 --rounds 2 unless NOC6=1], C1 --rounds 2, 25k C6 WAVES=2
 #       essay   long_ctx.sh WORDS=127000 WAVES=2 SERVER=external (6 x 400k essays)
 #       needle  cold 400k needles (tools/needles.py --seed 4102 --words 127000)
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/f8-f2b-20261206
 label=$1; kind=$2; shift 2
 if [ "$kind" = gate ]; then export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/nsys-light.yml"

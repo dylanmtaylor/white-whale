@@ -1,6 +1,6 @@
 #!/bin/bash
 # bootcheck.sh: F2 arm X boot only (production.env + DS4_RESIDENT_NOWAIT=1 on tp2-r68c), record whether arena v2 is refused, restore production.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/f2-20261205
 export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/core-compose.yml"
 export DS4_IMAGE=ds4-flash-rs:tp2-r68c-20261205

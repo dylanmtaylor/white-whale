@@ -7,7 +7,7 @@
 # Free VRAM every 2 s, native /metrics every 30 s, timestamped server log. On a fault (error 700,
 # terminating worker, or a new Xid) any core.* is copied to release-trace-core-20261205/<label>/ and
 # the runner writes FAULT-<label>.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/alloc-flags-coding-20261205 NO_RESTORE=1 DS4_IMAGE=${DS4_IMAGE:-ds4-flash-rs:latest}
 export DS4_EXTRA_COMPOSE="-f /tmp/ds4-alloc-flags-core.yml"
 label=$1; shift

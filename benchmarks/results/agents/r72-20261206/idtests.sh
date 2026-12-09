@@ -1,7 +1,7 @@
 #!/bin/bash
 # r72 GPU identity tests (no server; GPUs 1,2 only). Each test runs alone; output in id-<name>.log, summary in idtests.out.
 # Both direct tests run copy / direct / x-push(or push) / no-wait negative control in one pass, flag and event mode.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r72-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r72-20261206
 cd /tmp/ds4-direct-staging
 B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
 export CARGO_TARGET_DIR=/tmp/ds4-direct-staging-target CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID

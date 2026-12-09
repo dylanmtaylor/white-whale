@@ -2,7 +2,7 @@
 # partB.sh: F2b GPU validation on ds4-flash-rs:nowait-lfu-20261206 (harness /tmp/ds4-nowait-lfu). Poison boot P2
 # (DS4_RESIDENT_NOWAIT=1 DS4_DECODE_ARENA_POISON=1, id workload), then the A/B/A B1 / X2 / B2. Every arm runs
 # DS4_MOE_STATS=0 (arm.sh adds it; =1 would veto the no-wait path). Restores production at the end.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/f8-f2b-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/f8-f2b-20261206
 W=/tmp/ds4-nowait-lfu; IMG=ds4-flash-rs:nowait-lfu-20261206
 rm -f $O/PARTB-DONE
 echo "$(date -Is) partB start xid=$(journalctl -k -b | grep -ci xid)" >> $O/runner.log

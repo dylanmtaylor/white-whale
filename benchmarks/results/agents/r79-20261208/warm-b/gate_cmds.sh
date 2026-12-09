@@ -4,7 +4,7 @@
 # arm.sh kind gate, DS4_NVTX=1, nsys-light.yml, fresh prefix tier, cold 404k prime, C6/C1/25k light captures).
 # One GPU job at a time; session.sh stops production first and restores it at the end.
 # r79: GX2 (MIN_ROWS=32) removed: X1 (16) is the warm winner (C6 -0.41 vs -0.21 ms).
-# Run: env -u SHELLOPTS bash /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r79-20261208/warm-b/gate_cmds.sh
+# Run: env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/r79-20261208/warm-b/gate_cmds.sh
 T=/tmp/ds4-r79/benchmarks/results/agents/r75-20261207
 G=/tmp/ds4-r79/benchmarks/results/agents/warm-b-gate
 N=/tmp/warm-b-gate

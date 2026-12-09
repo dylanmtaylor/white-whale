@@ -1,7 +1,7 @@
 #!/bin/bash
 # Isolated cold 6x400k + decode-after protocol per arm (same as the 2026-12-04 v8/latest runs).
 set -o pipefail
-R=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+R=/home/theo/llm/white-whale
 OUT=$R/benchmarks/results/agents/slot-pool-internal-deps-20261204
 ENV_FILE=$HOME/llm/models/.env
 k=$(grep -E '^LITELLM_MASTER_KEY=' $ENV_FILE | head -1 | cut -d= -f2-)

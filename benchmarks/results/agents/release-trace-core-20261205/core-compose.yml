@@ -154,7 +154,7 @@ services:
           create_host_path: false
       - /usr/local/cuda:/usr/local/cuda:ro
       - /mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3:ro
-      - /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/plans:/plans:ro
+      - /home/theo/llm/white-whale/plans:/plans:ro
     deploy:
       resources:
         reservations:

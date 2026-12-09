@@ -2,7 +2,7 @@
 # Repeated cold six-client 404k coding primes on a trace image until a GPU fault.
 # args: <arm:label>... (arm -> /tmp/ds4-trace-<arm>-compose.yml; override with COMPOSE=/path)
 set -o pipefail
-R=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+R=/home/theo/llm/white-whale
 OUT=${OUT:-$R/benchmarks/results/agents/release-trace-core-20261205}
 mkdir -p $OUT
 ENV_FILE=$HOME/llm/models/.env

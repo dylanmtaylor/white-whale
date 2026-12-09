@@ -1,6 +1,6 @@
 #!/bin/bash
 # r75 identity tests (GPU 1, or GPUs 1+2 for the two-device tests); no server running. One test run at a time.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r75-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r75-20261207
 cd /tmp/ds4-r75
 export CARGO_TARGET_DIR=/tmp/ds4-r75-target CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID
 B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"

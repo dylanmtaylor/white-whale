@@ -6,7 +6,7 @@
 #      capture with CPU sampling 3 s into wave 4
 #   3. edit_scaling.py --clients 6 (25k), 6 waves, the same two captures in waves 2 and 4
 #   4. long_ctx_decode.py --words 127000 (404k essay), 3 waves, capture 8 s into wave 1
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 H=$REPO/benchmarks/harness
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/profile-coding-404k-20261205 NO_RESTORE=1 DS4_IMAGE=${DS4_IMAGE:-ds4-flash-rs:latest}
 export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/nsys-light.yml -f $DS4_BENCH_OUT/core-compose.yml"

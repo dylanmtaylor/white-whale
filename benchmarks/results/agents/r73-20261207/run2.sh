@@ -5,7 +5,7 @@
 #   C control / XA DS4_MEMINFO_CACHE=2 DS4_RES_ACQUIRE_LITE=1 (only when XA=1: the V verify gate passed) /
 #   XB1 DS4_UPLOAD_STREAM=attn / XB2 DS4_UPLOAD_STREAM=attn,route / XC DS4_SPLIT_ARGMAX=1 /
 #   XALL winners so far combined (pick-xall.py; SKIP when fewer than two flags beat C) / D control.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r73-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r73-20261207
 W=/tmp/ds4-r73; IMG=ds4-flash-rs:tp2-r73-cand-20261207
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48,CHECK=--nosd,CHECK=--notpi"

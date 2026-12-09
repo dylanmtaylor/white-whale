@@ -245,7 +245,7 @@ carries an unpromoted fence, so `latest` is not the same source):
 
 ```bash
 cd /tmp/ds4-decode-warmup && docker build -t ds4-flash-rs:decode-warmup-20261205 .
-git -C /home/theo/llm/custom-deepseek-4.1-flash-inference-engine worktree add /tmp/ds4-decode-warmup-base 9a3ff68
+git -C /home/theo/llm/white-whale worktree add /tmp/ds4-decode-warmup-base 9a3ff68
 cd /tmp/ds4-decode-warmup-base && docker build -t ds4-flash-rs:decode-warmup-base-20261205 .
 # Same-binary off switch (the harness override does not pass WW_WARMUP_DECODE through):
 cat > /tmp/warmup-decode-off.yml <<'EOF'

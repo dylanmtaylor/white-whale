@@ -17,7 +17,7 @@
 #   fresh prefix tier, GPU core dumps, hang watchdog). vLLM: ~/llm/models/dsv41-flash-exl3.yml (model-cli's generated
 #   production file) + a fresh, empty LMCache disk dir for this run only (deleted after the run).
 # Clients for vLLM add --external (long_decode), --baseline (six_streams), --no-metrics (cold_prefill).
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 O=$REPO/benchmarks/results/agents/final-vllm-20261209
 export DS4_BENCH_OUT=$O
 export DS4_IMAGE=ds4-flash-rs:tp2-r82-20261208

@@ -2,7 +2,7 @@
 # partA.sh: F8 stage 1a GPU validation. Stops production, runs the model-free two-GPU exactness test twice (with and
 # without the production selector flags) on host GPUs 1 and 2, then (only if both pass) session.sh: poison boot P8
 # (DS4_CP_INDEX=1 DS4_DECODE_ARENA_POISON=1, id workload) and the A/B/A A1 / X8 / A2 on the cp-index image.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/f8-f2b-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/f8-f2b-20261206
 W=/tmp/ds4-cp-attn; IMG=ds4-flash-rs:cp-index-20261206
 rm -f $O/PARTA-DONE
 echo "$(date -Is) partA start xid=$(journalctl -k -b | grep -ci xid)" >> $O/runner.log
@@ -30,7 +30,7 @@ if [ $ok = 1 ]; then
     "A2:abx,WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1,CHECK=--off,CHECK=--arena2"
 else
   echo "$(date -Is) gputest failed; restoring production" >> $O/runner.log
-  source /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/harness/lib.sh; restore_production
+  source /home/theo/llm/white-whale/benchmarks/harness/lib.sh; restore_production
 fi
 echo "$(date -Is) partA done; $(docker ps --format '{{.Names}} {{.Image}}' | grep dsv41)" >> $O/runner.log
 touch $O/PARTA-DONE

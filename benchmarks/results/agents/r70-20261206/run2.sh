@@ -1,7 +1,7 @@
 #!/bin/bash
 # run2.sh: r70 nsys light-trace gates (GC control, G1 HC side stream, G2 prompt buffer release, G3 hop fusion, G4 all three,
 # GS = DS4_DECODE_TP=1 with arena off for the R4-6 ledger), then the R4-6 screen (run-screen.sh: SA / XS / SB).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r70-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r70-20261206
 W=/tmp/ds4-r70; IMG=ds4-flash-rs:tp2-r70-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--fs"
 HF="DS4_HOP_FUSION=staging,tp,DS4_HOP_FUSION_MODE=flag,DS4_HOP_FUSION_TP_RETURN=direct"

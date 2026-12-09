@@ -3,7 +3,7 @@
 #   kind: native-coding-prime | native-coding | vllm-coding | native-essay | vllm-essay
 # native-* start a fresh harness server (production.env + args, empty prefix tier) and stop it after.
 # vllm-* use whatever serves on :8001 (SERVER=external). Writes <label>.* and DONE-<label> sentinel.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/vllm-gap-coding-20261205 NO_RESTORE=1 DS4_IMAGE=${DS4_IMAGE:-ds4-flash-rs:latest}
 kind=$1; label=$2; shift 2
 source $REPO/benchmarks/harness/lib.sh

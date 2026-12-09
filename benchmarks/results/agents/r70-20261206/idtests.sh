@@ -1,6 +1,6 @@
 #!/bin/bash
 # r70 GPU identity tests (no server; GPUs 1,2 only). Each test runs alone; output in id-<name>.log, summary in idtests.out.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r70-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r70-20261206
 cd /tmp/ds4-r70
 B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
 export CARGO_TARGET_DIR=/tmp/ds4-r70-target CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID

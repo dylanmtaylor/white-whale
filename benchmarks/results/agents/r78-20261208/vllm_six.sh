@@ -2,8 +2,8 @@
 # r78: the vLLM recipe (dsv41-flash-exl3) on the same six-cold client: model-cli stop, switch to vLLM, wait, warm up
 # (one 5k cold prompt + one 60k cold prompt, kernels compile on first use), six_cold.py seed 880001 (cold for vLLM, the
 # native S12/S16 seed) and seed 880101, Xid before/after, then model-cli stop + switch back to dsv41-flash-rust.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r78-20261208
-R=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r78-20261208
+R=/home/theo/llm/white-whale
 L=$O/V.meta
 export API_KEY=$(grep -E '^LITELLM_MASTER_KEY=' ~/llm/models/.env | head -1 | cut -d= -f2-)
 xb=$(journalctl -k -b | grep -ci xid)

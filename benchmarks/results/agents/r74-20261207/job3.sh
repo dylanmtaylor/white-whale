@@ -4,7 +4,7 @@
 # meminfo overestimate line; boot (incl. its warm-up decode) + one 25k C6 wave. Extra ENV=VAL args are passed through
 # (e.g. label=J3b CUBLAS_WORKSPACE_CONFIG=:4096:2 for the workspace-size control). Restores production at the end.
 set -u
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 O=$REPO/benchmarks/results/agents/r74-20261207
 export DS4_BENCH_OUT=$O DS4_IMAGE=ds4-flash-rs:tp2-r73-20261207
 label=J3; ws=; args=()

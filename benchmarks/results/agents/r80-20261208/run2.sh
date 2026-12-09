@@ -3,7 +3,7 @@
 # / C2 / X4 (X1 + X2; lanes dropped: go-on failed) / C3, kind full (prime, C6 x2, C1 x2, 25k x2, 100k needle, single prompts
 # 60k/196k/505k x2; essays for the controls, X2 and X4), DS4_PREFILL_TIMING=1 + DS4_STEP_TIMING=1 in every arm; then the
 # X2 poison boot XP (six-stream prime, DS4_DECODE_ARENA_POISON=1). No restore (nsys captures follow).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r80-20261208
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r80-20261208
 I="WT=/tmp/ds4-r80,DS4_IMAGE=ds4-flash-rs:tp2-r80-cand-20261208,DS4_STEP_TIMING=1,DS4_PREFILL_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) session 2 start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log

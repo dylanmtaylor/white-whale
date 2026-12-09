@@ -1,7 +1,7 @@
 #!/bin/bash
 # r75 step 5: four short poison boots (kind poison: C6 404k 1 round (cold six-client prefill in its warm-up wave), C1 1 round),
 # DS4_DECODE_ARENA_POISON=1 on the candidate image. check.py --arena2 requires poison_checked > 0 and no POISON CHECK FAILED.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r75-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r75-20261207
 C="WT=/tmp/ds4-r75,DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207,DS4_STEP_TIMING=1,DS4_DECODE_ARENA_POISON=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) poison session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log

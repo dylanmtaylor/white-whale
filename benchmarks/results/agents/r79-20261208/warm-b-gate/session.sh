@@ -4,7 +4,7 @@
 # failure; restores production (model-cli switch dsv41-flash-rust) at the end either way.
 O=/tmp/ds4-r79/benchmarks/results/agents/warm-b-gate
 export DS4_BENCH_OUT=$O
-source /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/harness/lib.sh
+source /home/theo/llm/white-whale/benchmarks/harness/lib.sh
 rm -f $O/SESSION-DONE $O/SESSION-STOPPED
 for spec in "$@"; do
     label=${spec%%:*}; rest=${spec#*:}

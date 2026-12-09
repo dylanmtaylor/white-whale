@@ -2,7 +2,7 @@
 # run4.sh: r73 follow-ups. XAB = the promotion candidate without split argmax (XC failed its C6 nsys gate: step-tail host
 # +0.30 ms, cudaEventSynchronize +0.11 ms on the traced path), one abx boot against the C / D controls. Then the C1-only
 # recapture for GXB1 (its C1 capture held no kernel records): GXB1C (XB1 config) and GCC (same-state control), kind gatec1.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r73-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r73-20261207
 W=/tmp/ds4-r73; IMG=ds4-flash-rs:tp2-r73-cand-20261207
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48,CHECK=--nosd,CHECK=--notpi"

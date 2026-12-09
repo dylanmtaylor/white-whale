@@ -2,7 +2,7 @@
 # r73 GPU identity tests (no server; GPUs 1,2 only). Each test runs alone; output in id-<name>.log, summary in idtests.out.
 # upload-stream: layers 0/2/20 x (1x1, 6x4 rows), off/on x4, built-in negative control (poisoned ring + skipped wait -> NaN).
 # split-argmax: owner = container device 1 (host GPU 2), peer = 0 (host GPU 1); built-in negative control (wrong_tie merge).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r73-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r73-20261207
 cd /tmp/ds4-r73
 B="cargo test --release --locked --features recipe-prefill,flashinfer-prefill"
 export CARGO_TARGET_DIR=/tmp/ds4-r73-target CUDA_HOME=/usr/local/cuda DS4_FLASHINFER_DIR=/home/theo/.cache/flashinfer-946200de-handoff CUDA_DEVICE_ORDER=PCI_BUS_ID

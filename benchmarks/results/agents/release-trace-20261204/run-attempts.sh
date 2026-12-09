@@ -1,7 +1,7 @@
 #!/bin/bash
 # Repeated cold six-client 400k primes on the release-trace image until a GPU fault; args: <arm:label>... (arm = prod|hr512)
 set -o pipefail
-R=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+R=/home/theo/llm/white-whale
 OUT=$R/benchmarks/results/agents/release-trace-20261204
 ENV_FILE=$HOME/llm/models/.env
 k=$(grep -E '^LITELLM_MASTER_KEY=' $ENV_FILE | head -1 | cut -d= -f2-)

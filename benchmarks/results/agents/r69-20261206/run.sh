@@ -3,7 +3,7 @@
 # Poison boots (prime + one C6 wave, DS4_DECODE_ARENA_POISON=1): PE = DS4_EARLY_STAGING=1, PF = DS4_FETCH_SPLIT=1.
 # Bracket (abx: cold 404k prime, C6 404k 2 rounds, C1 404k 2 rounds, 25k C6 2 waves), DS4_STEP_TIMING=1:
 #   CA control / X1 DS4_EARLY_STAGING=1 / X2 DS4_FETCH_SPLIT=1 / X3 both / CB control.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r69-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r69-20261206
 W=/tmp/ds4-r69; IMG=ds4-flash-rs:tp2-r69-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
 rm -f $O/RUN-DONE

@@ -5,7 +5,7 @@
 # Bracket (abx: cold 404k prime, C6 404k 2 rounds, C1 404k 2 rounds, 25k C6 2 waves), DS4_STEP_TIMING=1:
 #   C control / X1 DS4_HOP_FUSION_STAGING=direct / X2 X1 + DS4_HOP_FUSION_TP_INPUT=direct /
 #   X3 X2 + DS4_HOP_FUSION_STAGING_X_ROWS=16 (only if X1/X2 regress C6 forward; pick-x3.py) / D control.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r72-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r72-20261206
 W=/tmp/ds4-direct-staging; IMG=ds4-flash-rs:tp2-r72-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48"

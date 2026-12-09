@@ -14,7 +14,7 @@
 # Free VRAM every 2 s with timestamps, /metrics every 30 s, timestamped server log, Xid before/after,
 # cores copied to <label>.core.*, FAULT-<label> on any new Xid, core, fatal CUDA line or client failure.
 H=/tmp/ds4-candidate-r68/benchmarks/harness
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/candidate-r68-flags-20261205 NO_RESTORE=1
 export DS4_EXTRA_COMPOSE="-f /tmp/ds4-r68flags-core.yml"
 label=$1; kind=$2; shift 2

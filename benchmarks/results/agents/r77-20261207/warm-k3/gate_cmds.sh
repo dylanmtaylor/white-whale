@@ -3,7 +3,7 @@
 # Tracing needs a profiled boot per arm, so these do NOT run warm. Reuses the r75 gate flow (r75-20261207:
 # arm.sh kind gate, DS4_NVTX=1, nsys-light.yml, fresh prefix tier, cold 404k prime, C6/C1/25k light captures).
 # One GPU job at a time; session.sh stops production first and restores it at the end.
-# Run: env -u SHELLOPTS bash /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r77-20261207/warm-k3/gate_cmds.sh
+# Run: env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/r77-20261207/warm-k3/gate_cmds.sh
 T=/tmp/ds4-r77/benchmarks/results/agents/r75-20261207
 G=/tmp/ds4-r77/benchmarks/results/agents/warm-k3-gate
 N=/tmp/warm-k3-gate

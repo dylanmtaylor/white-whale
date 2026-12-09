@@ -2,7 +2,7 @@
 # r79 (B): one short boot of the r79 candidate with DS4_ADMIN_FLAGS=0 (production.env of /tmp/ds4-r79 otherwise):
 # boot line, GET/POST /admin/flags and /admin/flags/reset must answer 404, /metrics runtime_flags_enabled false and
 # generation 0, one chat request served (17*23), Xid unchanged. No bracket. Production is restored by the caller.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r79-20261208
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r79-20261208
 export DS4_BENCH_OUT=$O DS4_IMAGE=ds4-flash-rs:tp2-r79-cand-20261208
 source /tmp/ds4-r79/benchmarks/harness/lib.sh
 L=$O/AOFF.txt; xb=$(xid_count)

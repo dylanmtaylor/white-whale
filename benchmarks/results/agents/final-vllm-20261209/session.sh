@@ -1,7 +1,7 @@
 #!/bin/bash
 # session.sh <label:engine>...  runs final.sh per spec in order (interleaved N1 V1 N2 V2 N3 V3), stops on a fault
 # (Xid change, fatal log line, hang, dead container), then restores production: model-cli stop + switch dsv41-flash-rust.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/final-vllm-20261209
+O=/home/theo/llm/white-whale/benchmarks/results/agents/final-vllm-20261209
 rm -f $O/SESSION-DONE $O/SESSION-STOPPED
 echo "$(date -Is) session start: $*; xid=$(journalctl -k -b | grep -ci xid)" >> $O/runner.log
 env -u SHELLOPTS model-cli stop >> $O/runner.log 2>&1

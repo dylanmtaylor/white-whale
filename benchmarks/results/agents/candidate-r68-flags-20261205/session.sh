@@ -1,6 +1,6 @@
 #!/bin/bash
 # session.sh <label:kind[,DS4_IMAGE=img][,ENV=VAL...]>...  runs arms in order; stops on any fault or failure.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/candidate-r68-flags-20261205
+O=/home/theo/llm/white-whale/benchmarks/results/agents/candidate-r68-flags-20261205
 for spec in "$@"; do
     label=${spec%%:*}; rest=${spec#*:}
     echo "$(date -Is) begin $label $rest" >> $O/runner.log

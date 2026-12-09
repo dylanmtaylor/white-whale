@@ -4,8 +4,8 @@
 # when tp2 && tp_dense), so the X arms also pass DS4_PREFILL_CHUNK=512 (production 12288); decode is unaffected by the
 # chunk, the prompt path (prime, cold C6 warm-up wave) is.
 # Every arm: abx workload (cold 404k prime, C6 404k 2 rounds, C1 404k 2 rounds, 25k C6 2 waves), DS4_STEP_TIMING=1.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r4-1-tp-dense-20261206
-W=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine; IMG=ds4-flash-rs:tp2-r68d-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r4-1-tp-dense-20261206
+W=/home/theo/llm/white-whale; IMG=ds4-flash-rs:tp2-r68d-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2"
 rm -f $O/RUN-DONE
 echo "$(date -Is) run start xid=$(journalctl -k -b | grep -ci xid) arms=${ARMS:-all}" >> $O/runner.log

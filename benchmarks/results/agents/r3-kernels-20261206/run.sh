@@ -3,7 +3,7 @@
 #   R3-2 on ds4-flash-rs:verify-tiles-20261206 (WT /tmp/ds4-owner-kernels): A1, X64 (DS4_VERIFY_MX_TILES_UPTO=64), X48 (=48), A2
 #   R3-4 on ds4-flash-rs:multirow-scorer-20261206 (WT /tmp/ds4-multirow-scorer): B1, X3 (DS4_DECODE_INDEX_MMA=3), B2
 # runA.sh / runB.sh run either half alone. ARMS= overrides.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r3-kernels-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r3-kernels-20261206
 CA="WT=/tmp/ds4-owner-kernels,DS4_IMAGE=ds4-flash-rs:verify-tiles-20261206,DS4_STEP_TIMING=1"
 CB="WT=/tmp/ds4-multirow-scorer,DS4_IMAGE=ds4-flash-rs:multirow-scorer-20261206,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"

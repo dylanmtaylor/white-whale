@@ -3,7 +3,7 @@
 # on a candidate control and X2 (the only arm that beat both controls at C1 and C6), plus X5b (informational: select family
 # with one group per layer served from the arena), then the optional X2 trace boot (kind trace, DS4_CONFIDENCE_TRACE=1) for
 # confidence_replay.py's policy check.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r76-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r76-20261207
 C="WT=/tmp/ds4-r76,DS4_IMAGE=ds4-flash-rs:tp2-r76-cand-20261207,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) gate session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log

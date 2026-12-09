@@ -10,7 +10,7 @@
 #              (N1's C1-first order restored client 1 in C6 wave 0 while clients 2-6 prefilled, a second output class)
 #              (N1 started before the 2-sample budget and ran 6 rounds / 7 waves)
 #       trace  DS4_ALLOC_TRACE=1: no prime (wave 0 re-prefills anyway), long_decode --clients 6 --rounds 1 (pool-miss call sites; slow, not timed)
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/e0-r68c-c1-20261205
 label=$1; kind=$2; shift 2
 if [ "$kind" = nsys ]; then export DS4_EXTRA_COMPOSE="-f $DS4_BENCH_OUT/nsys-light.yml"

@@ -3,7 +3,7 @@
 # capture 3 s into wave 1, C1 --rounds 2 with a 2.5 s capture 0.4 s into wave 1). Then exports each capture to /tmp/r71-nsys
 # (SQLite, never committed: captures embed the container env), moves the .nsys-rep there too, and runs nsys_idle_ledger.py.
 # Example: gate.sh "GC:gate,$C" "GE:gate,$C,DS4_EARLY_STAGING=1"
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r71-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r71-20261206
 N=/tmp/r71-nsys; mkdir -p $N
 NS=/opt/nvidia/nsight-systems/2026.5.2/bin/nsys
 L=/tmp/ds4-hop-collect/benchmarks/harness/analysis/nsys_idle_ledger.py

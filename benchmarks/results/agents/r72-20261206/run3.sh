@@ -1,7 +1,7 @@
 #!/bin/bash
 # run3.sh: r72 C1-only recapture (kind gatec1): GX2's C1 capture held no kernel records (known artefact). GX2C = X2 config,
 # GCC = same-state C1-only control (production r71 env).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r72-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r72-20261206
 W=/tmp/ds4-direct-staging; IMG=ds4-flash-rs:tp2-r72-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2,CHECK=--fs,CHECK=--hc,CHECK=--hf,CHECK=--pbr,CHECK=--hfc,CHECK=--hfcmode:push,CHECK=--rows:48"

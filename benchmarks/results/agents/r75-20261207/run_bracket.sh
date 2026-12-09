@@ -2,7 +2,7 @@
 # r75 step 6: bracket on the candidate image, production env + DS4_STEP_TIMING=1 DS4_MOE_STATS=0, fresh prefix tier,
 # GPU core dumps + user core pipe, hang watchdog; kind abx = prime, C6 404k x2, C1 404k x2, 25k x2.
 # Arms: C / X1 / X2 / X3 / C / X4a / X4b / X5 / C / X6 / X7 / XT40 / XT48 / C  (XALL / C in a second session).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r75-20261207
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r75-20261207
 C="WT=/tmp/ds4-r75,DS4_IMAGE=ds4-flash-rs:tp2-r75-cand-20261207,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) bracket session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log

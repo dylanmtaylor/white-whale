@@ -2,7 +2,7 @@
 # run2.sh: r71 nsys light-trace gates (kind gate: cold 404k prime, one captured C6 wave, one captured C1 wave), image
 # ds4-flash-rs:tp2-r71-cand-20261206: GC = control (production r70 env: the new baseline profile), plus the winning arms
 # given in GATE_ARMS (default GX1 = collect push). Captures and SQLite exports in /tmp/r71-nsys (never committed).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r71-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r71-20261206
 W=/tmp/ds4-hop-collect; IMG=ds4-flash-rs:tp2-r71-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--fs,CHECK=--arena2,CHECK=--hc,CHECK=--hf,CHECK=--pbr"
 HC="DS4_HOP_FUSION=staging,tp,collect"

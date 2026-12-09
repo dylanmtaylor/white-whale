@@ -8,7 +8,7 @@
 #   25k    edit_scaling --clients 1 --waves 2 --vary 7 (25k C1 reference: warm-up + 1 measured wave)
 # Sample counts follow the 2-sample time budget set 2026-12-05 23:00.
 # Prometheus spec-decode / prefix counters before and after each phase. Stops vLLM with model-cli stop.
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/e0-r68c-c1-20261205
 label=$1
 source $REPO/benchmarks/harness/lib.sh

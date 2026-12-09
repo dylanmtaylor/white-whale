@@ -11,7 +11,7 @@
 #       nsys    prime, coding decode with a 6 s light capture 3 s into wave 2 (no 25k)
 #       essay   long_ctx.sh WORDS=127000 WAVES=3 SERVER=external (6 x 400k essays)
 #       needle  cold 400k needles (tools/needles.py --seed 4102 --words 127000)
-REPO=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine
+REPO=/home/theo/llm/white-whale
 export DS4_BENCH_OUT=$REPO/benchmarks/results/agents/e3-e4-20261205
 label=$1; kind=$2; shift 2
 WT=main

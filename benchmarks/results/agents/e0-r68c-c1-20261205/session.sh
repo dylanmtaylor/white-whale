@@ -1,8 +1,8 @@
 #!/bin/bash
 # session.sh <label:kind[,ENV=VAL...]>...  runs arms in order (kind vllm -> vllm.sh); stops on any fault or failure;
 # restores production (model-cli switch dsv41-flash-rust) at the end either way.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/e0-r68c-c1-20261205
-source /home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/harness/lib.sh
+O=/home/theo/llm/white-whale/benchmarks/results/agents/e0-r68c-c1-20261205
+source /home/theo/llm/white-whale/benchmarks/harness/lib.sh
 rm -f $O/SESSION-DONE $O/SESSION-STOPPED
 for spec in "$@"; do
     label=${spec%%:*}; rest=${spec#*:}; kind=${rest%%,*}

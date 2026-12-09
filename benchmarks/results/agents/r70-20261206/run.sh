@@ -4,7 +4,7 @@
 # Poison boots (prime + one C6 wave, DS4_DECODE_ARENA_POISON=1): PH = DS4_HC_SIDE_STREAM=1, PF = hop fusion staging,tp direct.
 # Bracket (abx: cold 404k prime, C6 404k 2 rounds, C1 404k 2 rounds, 25k C6 2 waves), DS4_STEP_TIMING=1:
 #   CA control / X1 HC side stream / X2 prompt buffer release / X3 hop fusion / X4 all three / CB control.
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r70-20261206
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r70-20261206
 W=/tmp/ds4-r70; IMG=ds4-flash-rs:tp2-r70-cand-20261206
 C="WT=$W,DS4_IMAGE=$IMG,DS4_STEP_TIMING=1"; K="CHECK=--off,CHECK=--arena2,CHECK=--fs"
 HF="DS4_HOP_FUSION=staging,tp,DS4_HOP_FUSION_MODE=flag,DS4_HOP_FUSION_TP_RETURN=direct"

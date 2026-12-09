@@ -3,8 +3,8 @@
 # 100k needle hash probe on the same boot (kind abxn). Production image tp2-r77-20261207, production.env of the main
 # checkout (66b49bd) + DS4_STEP_TIMING=1 DS4_MOE_STATS=0, fresh prefix tier, cores, watchdog. check.py gates every arm
 # (prime / C6 / C1 / 25k / needle hashes, --off, --arena2). Production restored at the end (model-cli switch).
-O=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine/benchmarks/results/agents/r79-20261208
-C="WT=/home/theo/llm/custom-deepseek-4.1-flash-inference-engine,DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207,DS4_STEP_TIMING=1"
+O=/home/theo/llm/white-whale/benchmarks/results/agents/r79-20261208
+C="WT=/home/theo/llm/white-whale,DS4_IMAGE=ds4-flash-rs:tp2-r77-20261207,DS4_STEP_TIMING=1"
 K="CHECK=--off,CHECK=--arena2"
 echo "$(date -Is) A session start xid=$(journalctl -k -b 2>/dev/null | grep -ci xid)" >> $O/runner.log
 # AC1 ran first in a session of its own (00:05-00:16; the session stopped on its needle check, which expects the r68c
