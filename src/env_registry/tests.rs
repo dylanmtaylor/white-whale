@@ -216,3 +216,116 @@ fn runtime_flags_and_arena_audit_agree_on_both_files() {
         crate::runtime::decode_arena_v2::refusal(new_env)
     );
 }
+
+// ---- CONFIGURATION.md metadata (tools/configuration.toml, rendered by tools/gen_configuration.py) ----
+
+fn configuration_toml() -> String {
+    std::fs::read_to_string(root().join("tools/configuration.toml")).unwrap()
+}
+
+/// Table keys `[<section>.<key>]` (bare or quoted keys), in file order.
+fn table_keys(text: &str, section: &str) -> Vec<String> {
+    let open = format!("[{section}.");
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix(open.as_str())?.strip_suffix(']').map(|k| k.trim_matches('"').to_string()))
+        .collect()
+}
+
+/// `field = "value"` of table `[<section>.<key>]` (basic strings, `\"` and `\\` escapes only).
+fn table_field(text: &str, section: &str, key: &str, field: &str) -> Option<String> {
+    let header = if key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        format!("[{section}.{key}]")
+    } else {
+        format!("[{section}.\"{key}\"]")
+    };
+    let mut lines = text.lines().skip_while(|l| l.trim() != header).skip(1);
+    lines.by_ref().take_while(|l| !l.starts_with('[')).find_map(|l| {
+        let (k, v) = l.split_once(" = ")?;
+        (k.trim() == field).then(|| v.trim().trim_matches('"').replace("\\\"", "\"").replace("\\\\", "\\"))
+    })
+}
+
+/// Every registered flag has CONFIGURATION.md metadata and every metadata entry is a registered flag;
+/// every UNREAD name is a documented setup variable or retired name.
+#[test]
+fn configuration_metadata_covers_every_flag() {
+    let text = configuration_toml();
+    let documented: BTreeSet<String> = table_keys(&text, "flags").into_iter().collect();
+    let registered: BTreeSet<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+    let missing: Vec<_> = registered.difference(&documented).collect();
+    let stale: Vec<_> = documented.difference(&registered).collect();
+    assert!(missing.is_empty(), "flags without [flags.*] metadata in tools/configuration.toml: {missing:?}");
+    assert!(stale.is_empty(), "tools/configuration.toml documents unregistered flags: {stale:?}");
+    for name in &registered {
+        for field in ["group", "kind", "default", "status", "source", "doc"] {
+            assert!(table_field(&text, "flags", name, field).is_some(), "{name}: no {field} in tools/configuration.toml");
+        }
+    }
+    let setup: BTreeSet<String> = table_keys(&text, "setup").into_iter().collect();
+    let retired: BTreeSet<String> = table_keys(&text, "retired").into_iter().collect();
+    for n in UNREAD {
+        assert!(setup.contains(*n) || retired.contains(*n), "UNREAD {n}: no [setup] or [retired] entry");
+    }
+    for n in &retired {
+        assert!(UNREAD.contains(&n.as_str()), "[retired.{n}] is not in UNREAD");
+    }
+}
+
+/// Every CLI argument of the binary (clap) is documented with clap's default.
+#[test]
+fn configuration_metadata_matches_the_cli() {
+    use clap::CommandFactory;
+    let text = configuration_toml();
+    let cmd = crate::Args::command();
+    let mut want = BTreeMap::new();
+    let mut add = |scope: &str, c: &clap::Command| {
+        for a in c.get_arguments() {
+            let id = a.get_id().as_str();
+            if matches!(id, "help" | "version") {
+                continue;
+            }
+            let flag = match a.get_long() {
+                Some(l) => format!("--{l}"),
+                None => format!("<{}>", id.to_uppercase()),
+            };
+            let default: Vec<_> = a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
+            want.insert(format!("{scope} {flag}"), default.join(","));
+        }
+    };
+    add("global", &cmd);
+    for sub in cmd.get_subcommands() {
+        add(sub.get_name(), sub);
+    }
+    let have: BTreeSet<String> = table_keys(&text, "cli").into_iter().collect();
+    let keys: BTreeSet<String> = want.keys().cloned().collect();
+    assert_eq!(have, keys, "tools/configuration.toml [cli.*] differs from the clap arguments of src/main.rs");
+    for (key, default) in &want {
+        assert_eq!(table_field(&text, "cli", key, "default").as_deref(), Some(default.as_str()), "{key}: clap default");
+    }
+}
+
+/// Every route path of src/api.rs is in CONFIGURATION.md and, once it exists, in API.md.
+#[test]
+fn every_route_is_documented() {
+    let api = std::fs::read_to_string(root().join("src/api.rs")).unwrap();
+    let mut paths = BTreeSet::new();
+    for piece in api.split(".route(").skip(1) {
+        let piece = piece.trim_start();
+        if let Some(rest) = piece.strip_prefix('"') {
+            paths.insert(rest[..rest.find('"').unwrap()].to_string());
+        }
+    }
+    assert!(paths.contains("/v1/messages") && paths.contains("/admin/flags"), "route scan broke: {paths:?}");
+    let config = std::fs::read_to_string(root().join("CONFIGURATION.md")).unwrap();
+    for p in &paths {
+        assert!(config.contains(&format!("`{p}`")), "route {p} missing from CONFIGURATION.md (python3 tools/gen_configuration.py)");
+    }
+    match std::fs::read_to_string(root().join("API.md")) {
+        Ok(doc) => {
+            for p in &paths {
+                assert!(doc.contains(p.as_str()), "route {p} missing from API.md");
+            }
+        }
+        Err(_) => eprintln!("every_route_is_documented: API.md absent, skipping its route check (CONFIGURATION.md checked)"),
+    }
+}
