@@ -7,6 +7,7 @@ Long-lived references (kept current):
 | [engine.md](engine.md) | Engine internals: generation, drafters, memory, recovery |
 | [serving.md](serving.md) | API pointer, prefix and live-KV tiers, context limits |
 | [testing.md](testing.md) | Test suites and how to run them |
+| [dashboard.md](dashboard.md) | The `ww-top` live terminal dashboard and the `/metrics` extension spec |
 
 Root documents:
 
