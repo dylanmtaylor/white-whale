@@ -35,9 +35,65 @@ Prefill (six-client cold prime):
 - [prompt-owner-rebalance-2026-12-08.md](prompt-owner-rebalance-2026-12-08.md): owner-only work, async prefix stores, sliced Engram return (all live since r82); §4.4 is the open Engram early-issue design.
 - [prefill-scratch-recovery-2026-12-08.md](prefill-scratch-recovery-2026-12-08.md): dense prefill scratch evict-and-retry (live since r81).
 
-Other dated notes of the round (attention core v2/v3, expand-prepare v2, expert grid fit, scorer epilogue, split argmax,
-decode arena, NOWAIT, graph stages, context-parallel attention, and so on) are linked from the TODO status section and
-the ledger entry that measured them.
+Other dated notes (attention core v2/v3, expand-prepare v2, expert grid fit, scorer epilogue, split argmax, decode arena,
+NOWAIT, graph stages, context-parallel attention, and so on) are listed under [Dated notes](#dated-notes) below.
+
+## Setup, naming and records (2026-12-09)
+
+- [portability-2026-12-09.md](portability-2026-12-09.md): machine setup as configuration (`WW_GPUS`, `WW_MODEL_DIR`, bundled CUDA image, ...); GPU-validated 2026-12-09.
+- [rename-white-whale-2026-12-09.md](rename-white-whale-2026-12-09.md): staged White Whale rename; stages 1/1b (branding, the `DS4_` → `WW_` environment prefix) merged and validated, image/crate renames still planned.
+- [attributions-audit-2026-12-09.md](attributions-audit-2026-12-09.md): third-party code and license audit behind `THIRD_PARTY_NOTICES.md`.
+- [benchmark-history.md](benchmark-history.md): earlier benchmark tables (pre-r82 images, Dec 4 comparison) and fixed faults.
+
+## Dated notes
+
+Each note's top lines give its status when written; the [experiment ledger](../benchmarks/experiment-ledger.md) has the
+measured outcome. "Live" = set in the current `benchmarks/harness/production.env`.
+
+- [acquire-host-time-2026-12-05.md](acquire-host-time-2026-12-05.md): host time inside `res_acquire` (lever 3 of the 404k coding profile); the lite acquire went live in r73 (see c6-host-path).
+- [attention-core-v2-2026-12-07.md](attention-core-v2-2026-12-07.md): attention core stage A, `WW_FAST_ATTN_V2` (live).
+- [attention-core-v3-2026-12-07.md](attention-core-v3-2026-12-07.md): attention core stage B-lite, head-group sharing, `WW_FAST_ATTN_V3` (live since r79, min rows 16).
+- [c6-host-path-2026-12-06.md](c6-host-path-2026-12-06.md): `cudaMemGetInfo` and `res_acquire` on the C6 critical path; `WW_MEMINFO_CACHE=2` + `WW_RES_ACQUIRE_LITE=1` promoted in r73.
+- [candidate-r68-2026-12-05.md](candidate-r68-2026-12-05.md): the r68 production candidate (four feature branches + the LSE-stride fix).
+- [confidence-gate-policy-2026-12-07.md](confidence-gate-policy-2026-12-07.md): confidence-gate policies as engine flags (`WW_CONFIDENCE_POLICY`; the r76 policy is live).
+- [context-parallel-attention-2026-12-05.md](context-parallel-attention-2026-12-05.md): context-parallel decode indexing (F8, `WW_CP_INDEX`); exact, not promoted.
+- [context-parallel-attention.md](context-parallel-attention.md): 2026-11-30 design for context-parallel attention and TP dense; superseded for decode by the note above.
+- [decode-arena-2026-12-05.md](decode-arena-2026-12-05.md): decode scratch arena v1 (`WW_DECODE_ARENA=1`); superseded by v2.
+- [decode-arena-v2-2026-12-05.md](decode-arena-v2-2026-12-05.md): per-step bump arena (`WW_DECODE_ARENA=2`, E3); live.
+- [decode-gpu-routing.md](decode-gpu-routing.md): GPU-resident routing and expert dispatch for decode; default since round 14.
+- [decode-graph-stage-bc-2026-12-06.md](decode-graph-stage-bc-2026-12-06.md): decode graphs stage B/C (`WW_DECODE_GRAPH=2`, lever F9); not live.
+- [decode-pipelining.md](decode-pipelining.md): two-micro-batch decode pipelining (`WW_DECODE_PIPELINE`); rejected 2026-11-29.
+- [decode-step-graphs-2026-12-05.md](decode-step-graphs-2026-12-05.md): decode-step CUDA graphs bucketed by row count (`WW_DECODE_GRAPH=1`); prototype, not live.
+- [decode-warmup-2026-12-05.md](decode-warmup-2026-12-05.md): decode warm-up at boot (`WW_WARMUP_DECODE`); live.
+- [dense-grouped-launches-2026-12-07.md](dense-grouped-launches-2026-12-07.md): grouped owner dense launches, C6 head token tiles, WS tile knobs (`WW_HEAD_TOKEN_TILES=8` live; `WW_DENSE_GROUPED` not).
+- [drafter-host-time-2026-12-05.md](drafter-host-time-2026-12-05.md): drafter host time per decode step; batch select flat, `WW_PIN_DRAFTS=owner` rejected.
+- [eager-side-contexts-2026-12-07.md](eager-side-contexts-2026-12-07.md): side contexts created at boot and a tracked cuBLAS workspace (live since r76).
+- [early-staging-2026-12-06.md](early-staging-2026-12-06.md): early route/x staging (`WW_EARLY_STAGING`, N1); promoted in r69.
+- [expand-prepare-v2-2026-12-07.md](expand-prepare-v2-2026-12-07.md): `expand_prepare` load hoisting (`WW_EXPAND_PREPARE_V2`); live.
+- [expert-epilogue-2026-12-07.md](expert-epilogue-2026-12-07.md): expert epilogue fusion and drafter expert grouping (`WW_EXPERT_EPILOGUE_FUSE`, `WW_DRAFT_EXPERT_GROUP`); not live.
+- [expert-grid-fit-2026-12-07.md](expert-grid-fit-2026-12-07.md): expert grid fit (`WW_EXPERT_GRID_FIT`); live.
+- [fetch-hiding-2026-12-06.md](fetch-hiding-2026-12-06.md): lossless fetch hiding (`WW_FETCH_SPLIT`, R4-7); promoted in r69.
+- [flash-mla-lse-stride-fix-2026-12-05.md](flash-mla-lse-stride-fix-2026-12-05.md): root cause and fix of the prompt-path Xid 31 (FlashInfer LSE stride); applied.
+- [index-select-batch-2026-12-07.md](index-select-batch-2026-12-07.md): batched decode index top-k selection (`WW_INDEX_SELECT_BATCH`, `WW_INDEX_SELECT_RADIX`); live.
+- [multirow-index-scorer-2026-12-06.md](multirow-index-scorer-2026-12-06.md): multi-row decode indexer scorer (`WW_DECODE_INDEX_MMA=3`, R3-4); live.
+- [nowait-arena-audit-2026-12-05.md](nowait-arena-audit-2026-12-05.md): audit of `WW_RESIDENT_NOWAIT=1` under arena v2 (F2); not live.
+- [nowait-lfu-touch-2026-12-06.md](nowait-lfu-touch-2026-12-06.md): LFU touches on the no-wait path (F2b); rejected.
+- [owner-phase-kernels-2026-12-06.md](owner-phase-kernels-2026-12-06.md): owner-phase attention/indexer kernel profile and candidates (R3-2); candidate B became the multi-row scorer.
+- [peer-output-buffers-2026-12-05.md](peer-output-buffers-2026-12-05.md): persistent peer-collect buffers (F1) and cached free-memory accounting (F3); neither promoted then (meminfo caching later live via c6-host-path).
+- [prompt-buffer-release-2026-12-06.md](prompt-buffer-release-2026-12-06.md): prompt buffer release (`WW_PROMPT_BUFFER_RELEASE`, R4-1c); live since r70.
+- [qkv-prep-fuse-2026-12-07.md](qkv-prep-fuse-2026-12-07.md): q/kv preparation fusion (`WW_QKV_PREP_FUSE`); live.
+- [r4-10-stage0-2026-12-06.md](r4-10-stage0-2026-12-06.md): two session groups per layer, CPU go/no-go; NO-GO, parked with a re-open trigger.
+- [research-next-levers-2026-11-30.md](research-next-levers-2026-11-30.md): desk research on what to try after round 20d.
+- [research-vllm-gap-2026-12-05.md](research-vllm-gap-2026-12-05.md): desk research on closing the remaining vLLM gaps.
+- [scorer-epilogue-2026-12-07.md](scorer-epilogue-2026-12-07.md): quad-relay epilogue for the multi-row scorer (`WW_INDEX_SCORE_EPILOGUE=2`); live since r77.
+- [session-parallel-attention.md](session-parallel-attention.md): 2026-11-30 design, session-homed attention with one merged expert pass.
+- [spec-k-by-sessions-2026-12-06.md](spec-k-by-sessions-2026-12-06.md): session-count-dependent drafter width (`WW_SPEC_K_SOLO`, R3-4a); live (9).
+- [split-argmax-2026-12-07.md](split-argmax-2026-12-07.md): split argmax over per-half candidates (`WW_SPLIT_ARGMAX`); not promoted in r73; live since r75 (with the batched follow-up, part of the r75 set).
+- [stable-dot-ws-2026-12-07.md](stable-dot-ws-2026-12-07.md): weight-stationary `stable_dot` and register-state `route_topk` (`WW_STABLE_DOT_WS`); live since r77.
+- [static-expert-placement.md](static-expert-placement.md): static expert placement with pinned host experts; deployed in round 19.
+- [tree-speculation-design.md](tree-speculation-design.md): tree speculation for the DSpark drafter; not started, not recommended by the speculation study.
+- [upload-stream-2026-12-07.md](upload-stream-2026-12-07.md): attention uploads and the router read-back on a copy stream (`WW_UPLOAD_STREAM=attn,route`); promoted in r73.
+- [vllm-gap-experiments-2026-12-05.md](vllm-gap-experiments-2026-12-05.md): the E0–E4 experiment plan for the six-stream 404k gap.
 
 ## Harness
 

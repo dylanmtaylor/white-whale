@@ -1,8 +1,9 @@
 # Portability: set up White Whale on another machine by configuration only (2026-12-09)
 
 Branch `chore/portability` (engine, from `chore/rename-white-whale` 91d6838) and `chore/portability` in
-`~/llm` (from `chore/ww-env-prefix` d2d8793, model-cli template). CPU-only work; the GPU validation plan is
-at the end and has not been run.
+`~/llm` (from `chore/ww-env-prefix` d2d8793, model-cli template). CPU-only work; the GPU validation plan at
+the end was run on 2026-12-09 after the merge ([validation report](../benchmarks/reports/ww-env-validation-20261209.md));
+what it skipped is listed there.
 
 **Goal.** Everything machine-specific (which GPUs, where the model pack lives, the API key, the port, the
 directories, the CUDA toolkit, how the image is built) is a variable with this workstation's value as the
@@ -84,7 +85,8 @@ and `docker inspect` still show the configured value, e.g. `0,1`).
 - `deploy/build-image.sh source`: `docker build -f deploy/Dockerfile.source --build-context
   recipe=$WW_RECIPE_DIR --build-arg REVISION=$(git rev-parse HEAD) -t $WW_TP2_IMAGE .`. `DRY_RUN=1` prints it.
 - Checked: `docker build --check` (no warnings) for both Dockerfiles, with and without the named contexts.
-  Not built yet (no `docker build` during the benchmark session).
+  Both images were built on 2026-12-09 (`ww-env-6c3a5e2` host, `ww-env-src-6c3a5e2` source;
+  [validation report](../benchmarks/reports/ww-env-validation-20261209.md)).
 
 The README's old build recipe checked out `runtime=dc75087`, which predates the `WW_*` rename and reads
 the legacy-prefix build variables (`WW_FLASHINFER_DIR` was ignored, so the build panicked); it now builds HEAD.
@@ -95,8 +97,7 @@ passes `--host 0.0.0.0 --port ${WW_PORT:-8001}`.
 
 - **Hardware class.** Two RTX PRO 6000 Blackwell 96 GB cards (enforced), sm_120 kernels (`WW_CUDA_ARCH`
   sm_120 / sm_120f / sm_120a only).
-- **Sizing, not re-derived:** `WW_MOE_CACHE_GIB` 80 (TP2 profile; 88 in the base compose, 78 in older
-  profiles), `WW_MOE_HEADROOM_MIB` 1024, `WW_TRANSIENT_POOL_MIB` 12288, 524,288-token context, six resident
+- **Sizing, not re-derived:** `WW_MOE_CACHE_GIB` 80 (TP2 profile; 88 in the base compose), `WW_MOE_HEADROOM_MIB` 1024, `WW_TRANSIENT_POOL_MIB` 12288, 524,288-token context, six resident
   sessions, live tiers 48 GiB RAM / 128 GiB disk, prefix tiers 6 GiB RAM / 64 GiB disk. They assume the
   96 GiB cards, which the card check guarantees.
 - **`plans/cold-local.json`** (static expert placement: which experts live in pinned host RAM) was built
@@ -131,6 +132,10 @@ set and a dummy key file, from the main checkout's directory (`--project-directo
 
 **Run 2026-12-09 on `main` 6c3a5e2** ([report](../benchmarks/reports/ww-env-validation-20261209.md)): steps 1-4 (source image with `bundled-cuda.env`;
 the host-toolkit-over-bundled variant of step 4 not run) and 6 passed; step 5 (`WW_PORT=8002`) not run.
+Not run, explicitly: the second half of step 4 (the source image with the host toolkit mounted over the bundled
+libraries); step 5; the README's Setup flow as written (`deploy/.env` + the `ww` function + `ww up`). Boot 4 went
+through the harness with the two `bundled-cuda.env` names exported, from a `git worktree` checkout rather than a
+`git clone`; boot 2 was the only hand-run Compose boot.
 
 Run after the `final-vllm-20261209` session; each boot through the harness (`lib.sh server_up`, production
 stopped and restored by an EXIT trap), cold prime on an empty prefix tier so hashes compare with r82.

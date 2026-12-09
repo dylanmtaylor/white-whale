@@ -43,8 +43,8 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 
 | What | Needed | Notes |
 |---|---|---|
-| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced: the engine refuses to start unless exactly two such cards are visible. The VRAM budgets (80 GiB expert cache per GPU, 12 GiB transient pool) and `plans/cold-local.json` assume them. Other GPUs on the host are fine; `WW_GPUS` picks the two |
-| Driver / container stack | NVIDIA driver for CUDA 13.5 (tested 615.71.09), Docker with Compose ≥ 2.24.4 (tested Docker 29.10.1, Compose v5.8.0), NVIDIA Container Toolkit with the `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`; tested 1.20.2) | Compose selects the GPUs through `runtime: nvidia` + `NVIDIA_VISIBLE_DEVICES` |
+| GPUs | **2 × NVIDIA RTX PRO 6000 Blackwell (96 GB, sm_120)** | Enforced: the engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked). The VRAM budgets (80 GiB expert cache per GPU, 12 GiB transient pool) and `plans/cold-local.json` assume them. Other GPUs on the host are fine; `WW_GPUS` picks the two |
+| Driver / container stack | NVIDIA driver 615.71.09 tested: it reports CUDA 13.4, and the CUDA 13.5 runtime runs on it through minor-version compatibility. Docker 29.10.1 with Compose v5.8.0 tested (no lower bound is claimed; Compose must support nested `${A:-${B:?}}` defaults and `runtime:`), NVIDIA Container Toolkit with the `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`; tested 1.20.2) | Compose selects the GPUs through `runtime: nvidia` + `NVIDIA_VISIBLE_DEVICES` |
 | Host RAM | 256 GB tested | ~70 GB pinned cold experts, ~100 GB page cache for the Engram tables, ~12 GB process, 48 GiB live-KV RAM tier + 6 GiB prefix RAM tier. Less was not tested |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB for the prefix (64 GiB) and live-swap (128 GiB) tiers | The Engram tables are read randomly from the pack |
 | CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count |
@@ -55,7 +55,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
 
 | Name | Where | Why |
 |---|---|---|
-| `dsv41-flash-exl3` | Compose service and container (`docker logs dsv41-flash-exl3`) | Historical: the vLLM recipe's name, kept so model-cli and the harness address one name |
+| `dsv41-flash-exl3` / `dsv41-flash-rust` | Compose service and container: `dsv41-flash-exl3` from this repo's `compose.yml` and the benchmark harness (`docker logs dsv41-flash-exl3`); `dsv41-flash-rust` when model-cli runs the engine (`docker logs dsv41-flash-rust`) | Historical: `dsv41-flash-exl3` is the vLLM recipe's name; model-cli keeps the engine's old container name so the `white-whale` rename does not recreate it |
 | `DeepSeek V4.1 Flash` | The `model` field clients send (`--served-model-name` in `compose.yml` and `deploy/profiles/tp2-prefill.yml`) | |
 | `ds4-flash-rs:*` | Image tags | The crate and binary name; the `white-whale:` rename is staged ([plan](docs/rename-white-whale-2026-12-09.md)) |
 | `WW_*` | Environment variables | The old `DS4_` prefix still works as a deprecated alias; each legacy name used logs one boot line (`env: <legacy name> is deprecated, use <WW_ name>`) |
@@ -73,7 +73,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
    ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
    ww up --no-build -d --wait
    ```
-   The first boot pins ~70 GiB of experts per GPU and takes several minutes.
+   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](docs/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
 6. Smoke test:
    ```sh
    set -a; . deploy/.env; set +a
@@ -82,7 +82,7 @@ This workstation's production image: **`ds4-flash-rs:ww-env-6c3a5e2`** (alias `d
      -H 'Content-Type: application/json' \
      -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
    ```
-   With wrong cards in `WW_GPUS` the container exits at startup with `inference GPUs: ... Set WW_GPUS ...` (`docker logs dsv41-flash-exl3`).
+   With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `docker logs dsv41-flash-exl3` shows the refusal.
 
 ### Operate
 
@@ -97,11 +97,11 @@ Run these from the checkout, with `ww` defined as in step 5 (host-built image: d
 
 The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 
-- `<sha256>.kv`: prefix snapshots (64 GiB disk tier, oldest written evicted first), restored across boots.
+- `<sha256>.kv`: prefix snapshots (64 GiB disk tier, least recently written or restored evicted first: a restore refreshes the file's mtime), restored across boots.
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
 
-The directory is not split per image. A snapshot key covers the prefill flags, chunk size, tokenizer, config and checkpoint files, but not the engine binary, so a new image restores the old snapshots as-is. When you switch images, stop the server and wipe the tier (the next boot starts cold):
+The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespace`) covers only: four base switches (`WW_FAST_RMS`, `WW_PACKED_DENSE`, `WW_FAST_ATTN`, `WW_TP_DENSE`); the prefill-path switches `WW_PREFILL_LT`, `WW_PREFILL_BLAS`, `WW_PREFILL_BOUNDED_REPLAY`, `WW_PREFILL_GPU_POOL_PAIRS`, `WW_FLASHINFER_PREFILL`, `WW_PREFILL_BATCHED_MQA` / `WW_PREFILL_INDEX_FP8` / `WW_PREFILL_INDEX_MMA`, `WW_RECIPE_PREFILL` and `WW_TP2_PREFILL`; the chunk size; the contents of `tokenizer.json`, `config.json` and the safetensors index; and each checkpoint shard's size, inode, mtime and ctime (not its contents). It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
 
 ```sh
 set -a; . deploy/.env; set +a
@@ -127,9 +127,10 @@ WW_FLASHINFER_DIR=/tmp/flashinfer env -u SHELLOPTS bash deploy/build-image.sh ho
 
 ### This workstation
 
-The root Compose file enables the recommended measured TP2 coding defaults: the 8k prefill chunk, LFU expert eviction, peer-index split, batch-aware speculative confidence, batched top-k, output consensus, repeated-output lookup, and text caching. It serves six resident sessions with a 512k context and RAM/disk KV rotation. With no setup variables set every default is this workstation's: GPUs 1 and 2, the pack at `/mnt/models/dsv41-flash-exl3`, port 8001, the host toolkit at `/usr/local/cuda`. For the existing `model-cli` setup, select the configured image with `model-cli switch dsv41-flash-rust` (overrides go in `~/llm/models/.env`); the vLLM profile remains available as `dsv41-flash-exl3`. By hand, with the LiteLLM key from that file:
+The TP2 profile (`deploy/profiles/tp2-prefill.yml`; required for the production settings, the root Compose file alone is not the recommended configuration) enables the measured TP2 coding defaults: the 12,288-token prefill chunk (`WW_PREFILL_CHUNK`), LFU expert eviction, peer-index split, batch-aware speculative confidence, batched top-k, output consensus, repeated-output lookup, and text caching. It serves six resident sessions with a 512k context and RAM/disk KV rotation. With no setup variables set every default is this workstation's: GPUs 1 and 2, the pack at `/mnt/models/dsv41-flash-exl3`, port 8001, the host toolkit at `/usr/local/cuda`. For the existing `model-cli` setup, select the configured image with `model-cli switch white-whale` (`dsv41-flash-rust` is the deprecated alias; overrides go in `~/llm/models/.env`); the vLLM profile remains available as `dsv41-flash-exl3`. By hand, with the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
 
 ```sh
+model-cli stop
 export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
 install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
 docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait

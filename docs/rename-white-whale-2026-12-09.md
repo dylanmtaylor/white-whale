@@ -7,10 +7,10 @@ and the flags are renamed with an alias (`WW_*`, legacy `DS4_*` still read; stag
 
 | Stage | Scope | Status |
 |---|---|---|
-| 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Implemented on `chore/rename-white-whale` (not merged) |
-| 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Implemented on `chore/rename-white-whale` (engine) and `chore/ww-env-prefix` (~/llm); needs one new image and two GPU boots (below) |
-| 2 | `white-whale:` image tags as the primary name; model-cli entry `white-whale` next to `dsv41-flash-rust` | Plan below; needs a model-cli code change and a GPU boot |
-| 3 | Crate/binary `ds4-flash-rs` → `white-whale` | Plan below; needs a rebuild, identity run and tooling checks |
+| 1 | Branding in code-adjacent text, `engine` field in `/metrics` and the boot line, image label, alias-tag script | Merged and GPU-validated 2026-12-09 ([validation](../benchmarks/reports/ww-env-validation-20261209.md)); alias tags `white-whale:latest` and `white-whale:ww-env-6c3a5e2` set |
+| 1b | Environment prefix `DS4_*` → `WW_*` for every flag, legacy names kept as a deprecated alias | Merged and GPU-validated 2026-12-09 ([validation](../benchmarks/reports/ww-env-validation-20261209.md)); production runs `ds4-flash-rs:ww-env-6c3a5e2` (`ww-env-latest`) |
+| 2 | `white-whale:` image tags as the primary name; model-cli entry `white-whale` next to `dsv41-flash-rust` | Partly done: the model-cli alias shipped the other way round from the plan below (`white-whale` is the canonical entry with compose file `models/white-whale.yml`, and `dsv41-flash-rust` is `alias_of: white-whale`, deprecated; container name unchanged). `white-whale:` as the primary image tag is still planned |
+| 3 | Crate/binary `ds4-flash-rs` → `white-whale` | Still planned; needs a rebuild, identity run and tooling checks |
 
 ## Never renamed (all stages)
 
@@ -211,7 +211,7 @@ Reports under `benchmarks/reports/` (80 files, 188 matches; historical, stay as 
 
 The generated `lite-llm/litellm_config.yaml` has no match: LiteLLM only sees model names.
 
-## Stage 1: branding only (implemented)
+## Stage 1: branding only (merged and validated 2026-12-09, [validation](../benchmarks/reports/ww-env-validation-20261209.md))
 
 Branch `chore/rename-white-whale`. Zero behaviour change, no boot needed; nothing a tool parses
 was renamed.
@@ -462,7 +462,13 @@ names in boot 2, which keeps the same defaults, and the key still comes from `LI
 If a run instead goes through `warm_bracket.sh`, its exit trap gzips the server log to
 `<out>/session.server.log.gz`: check it with `zgrep -c 'is deprecated' <out>/session.server.log.gz`.
 
-## Stage 2: image tag prefix and model-cli alias entry (plan, not implemented)
+## Stage 2: image tag prefix and model-cli alias entry (partly done)
+
+Status 2026-12-09: the model-cli part shipped, but inverted relative to the checklist below: `white-whale` is the
+canonical `models.yaml` entry (compose file `models/white-whale.yml`, container still `dsv41-flash-rust`) and
+`dsv41-flash-rust` is a deprecated `alias_of: white-whale`. The alias tags `white-whale:latest` and
+`white-whale:ww-env-6c3a5e2` exist. Making `white-whale:` the primary image tag, and the stage 3 crate/binary rename,
+are still planned. The checklist is kept as written.
 
 Goal: `white-whale:` becomes the primary image name and `model-cli switch white-whale` works,
 while every old name keeps working for at least one round.
