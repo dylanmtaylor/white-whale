@@ -55,8 +55,8 @@ class Helper(unittest.TestCase):
 class Harness(unittest.TestCase):
     def test_arm_specs_and_mock_posts_take_legacy_names(self):
         sys.path.insert(0, str(REPO / "benchmarks" / "harness"))
-        import mock_engine  # noqa: F401  (imports warm_bracket)
-        import warm_bracket as wb
+        import mock_engine  # pyright: ignore[reportMissingImports]  # noqa: F401 (imports warm_bracket)
+        import warm_bracket as wb  # pyright: ignore[reportMissingImports]
         with redirect_stderr(io.StringIO()):
             self.assertEqual(wb.parse_arm(f"X:{L}A=1,{L}U=attn,route")["set"], {"WW_A": "1", "WW_U": "attn,route"})
             with self.assertRaisesRegex(wb.PlanError, "twice"):
@@ -69,7 +69,7 @@ class GateScript(unittest.TestCase):
     def run_gate(self, with_tool):
         import tempfile
         sys.path.insert(0, str(REPO / "benchmarks" / "harness"))
-        import warm_bracket as wb
+        import warm_bracket as wb  # pyright: ignore[reportMissingImports]
         d = Path(tempfile.mkdtemp())
         tpl, wt, out = d / "r75-20261207", d / "wt", d / "sess"
         tpl.mkdir(); (wt / "tools").mkdir(parents=True); out.mkdir()
