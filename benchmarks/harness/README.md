@@ -337,6 +337,8 @@ Recorded per request (`rows`), per turn (`turns_summary`), per task (`segments`)
 | `prompt_tokens`, `restored` | Prompt tokens; restored prefix (`cached_tokens`, else `prompt_cache_hit_tokens` / `cache_read_input_tokens`) |
 | `prefix_line` | The engine's `prefix tier=ram\|disk tokens=N` line in the request's admission window (C1, with a log) |
 | `grid`, `pow2_point`, `last_compute`, `predicted_restore` | `prompt_tokens // 12288`; the largest chunk × 2^k checkpoint; the last full chunk; the point the engine should restore at from the session's earlier prompts (Python copy of `src/model.rs` `checkpoints()`, no eviction) |
+| `predicted_restore_grid`, `grid_line`, `prefix_grid` | The same prediction with `WW_PREFIX_GRID=1` restore candidates (`src/model.rs` `restore_points()`); on a grid boot the engine's `prefix grid restore=<kind> tokens= prompt= rows_saved=` line and the request's `/metrics` `prefix_grid` delta |
+| `sha256` (per request) | The request's own output hash (reasoning, content, tool calls): per-request identity across boots |
 | `thinking_tokens`, `visible_tokens`, `thinking_tok_s`, `visible_tok_s` | Output split at the last reasoning delta (reasoning tokens include `</think>`) |
 | `prefill_steps`, `thinking_steps`, `visible_steps` | C1: batch steps per segment from `/metrics` samples before, at the first visible delta and after the request; prompt steps (chunk and checkpoint splits from the restored point) are taken out of the thinking segment |
 | `tool_s`, `idle_eligible`, `idle_prefill_tokens` | Tool delay after the request; whether idle prefill could start (tool call, delay > 0.2 s, prompt + output ≤ cap, ≥ 512 output tokens); `/metrics idle_tool_prefill_tokens` gained before the next request |
@@ -393,6 +395,38 @@ PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmark
 - Unit tests (fake OpenAI server in-process, mock bracket session, history determinism, grid rule):
   `python3 -m unittest tests.test_app_build` (the real-token ±2 % check runs under
   `uv run --with tokenizers==0.22.2`).
+
+### Prefix-grid bracket (`prefix_grid.sh`)
+
+`WW_PREFIX_GRID` is boot-only, so its bracket ([plan](plans/prefix-grid-bracket.md),
+[note](../../docs/notes/prefix-grid-2026-12-09.md)) is a sequence of cold boots, each with a fresh, empty private
+prefix tier (`server_up`), driven unattended by `prefix_grid.sh`:
+
+- Arms L1 G1 G2 L2 (`WW_PREFIX_GRID=0/1`), each one first pass of `tools/app_build.py` (v2 defaults, all five tasks,
+  C1, greedy) with transcripts and the engine log; `IDLE=1` (default) adds I1 (grid +
+  `WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072`), `SHORT=1` the same-block pair S0/S1 (`--tool-results short`, idle cap 0 /
+  131072).
+- Cold identity: `prefix_grid.py select` picks `COLD_TURNS` (3) crossing requests from G1 (predicted grid restore
+  beyond the legacy one, confirmed `restore=grid` first, one per task first). Each is re-sent verbatim from G1's
+  transcript as the first request of its own fresh boot K1..K3 (nothing stored yet, `restored` must be 0), alternating
+  grid / legacy boots (`COLD_MODES=alternate|grid|legacy|both`). There is no endpoint that empties the tier, and on one
+  boot every later request would restore the shared 40k history, so one boot per cold request is the only way.
+- Guard: `warm_bracket.sh C` with `PRIME=cold PHASES=c1,25k` on a grid boot (`GUARD=both` adds a legacy boot and the
+  ±8 % tok/s check).
+- `prefix_grid.py report` writes `report.md` / `summary.json`: per-request table (prompt, predicted and measured legacy
+  and grid restore, rows saved, TTFT L vs G, Δ), totals per arm (Σ TTFT, mean TTFT of crossing and other requests,
+  `/metrics` `prefix_grid` deltas), the identity tables, guards, boots (Xid before/after, boot and app seconds).
+  Verdict: `stop` (Xid or fatal line; the driver stops at once), `reject` (any per-request hash difference across
+  the arms, or a cold re-send differing), `incomplete`, `promote` (crossing TTFT lower on both G samples than on both
+  L samples, other requests within +8 %, guards ok) or `no-gain`.
+
+```bash
+WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/prefix_grid.sh
+env -u SHELLOPTS bash benchmarks/harness/prefix_grid.sh --dry-run      # arms, commands, estimate (~102 min default)
+python3 -I benchmarks/harness/prefix_grid.py report --out <session dir>  # re-render the report
+```
+
+Unit tests: `python3 -m unittest tests.test_prefix_grid`.
 
 ## Comparing with vLLM
 

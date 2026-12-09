@@ -496,6 +496,9 @@ pub(crate) static GATE_MIN_CHAIN: Override = Override::new();
 pub(crate) static DRAFT_SKIP: Override = Override::new();
 pub(crate) static DRAFT_SKIP_AFTER: Override = Override::new();
 pub(crate) static DRAFT_SKIP_PROBE_EVERY: Override = Override::new();
+/// `WW_SPEC_SAMPLING` / `WW_SPEC_SAMPLING_DRAFT_TEMP` (src/spec_sampling.rs).
+pub(crate) static SPEC_SAMPLING: Override = Override::new();
+pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -591,7 +594,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 34] = [
+pub(crate) static FLAGS: [Flag; 36] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -684,10 +687,25 @@ pub(crate) static FLAGS: [Flag; 34] = [
            encode: |v| u64::from(crate::model::gate_levers::parse_count("WW_DRAFT_SKIP_PROBE_EVERY", v,
                crate::model::gate_levers::DEFAULT_PROBE_EVERY).unwrap_or(crate::model::gate_levers::DEFAULT_PROBE_EVERY)),
            target: Target::Cell(&DRAFT_SKIP_PROBE_EVERY), idle_only: false },
+    // Speculative sampling (src/spec_sampling.rs): decided per proposal; a
+    // round verifies with the rule its stored chain was drawn for.
+    Flag { name: "WW_SPEC_SAMPLING", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&SPEC_SAMPLING), idle_only: false },
+    Flag { name: "WW_SPEC_SAMPLING_DRAFT_TEMP", accepts: "a number in (0, 4]",
+           valid: |v| crate::model::spec_sampling::parse_draft_temp(Some(v)).is_ok(),
+           encode: |v| u64::from(crate::model::spec_sampling::parse_draft_temp(v).unwrap_or(1.).to_bits()),
+           target: Target::Cell(&SPEC_SAMPLING_DRAFT_TEMP), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },
 ];
+
+/// Serializes the tests that set the process-wide cells (the registry test
+/// asserts every cell is unset under the same lock).
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    tests::global_lock()
+}
 
 #[cfg(test)]
 mod tests;

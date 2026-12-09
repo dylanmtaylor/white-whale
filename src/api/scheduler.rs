@@ -105,7 +105,7 @@ impl Limits {
 
 pub(super) trait BatchEngine {
     type Session;
-    fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32) -> Result<Self::Session>;
+    fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, seed: Option<u64>) -> Result<Self::Session>;
     fn finished_tool(&mut self, _session: Self::Session) {}
     fn idle_tool_delay(&self) -> Option<std::time::Duration> {
         None
@@ -133,9 +133,9 @@ pub(super) struct ServingModel {
 }
 impl BatchEngine for ServingModel {
     type Session = Session;
-    fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32) -> Result<Session> {
+    fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, seed: Option<u64>) -> Result<Session> {
         self.model.interrupt_tool_prefill();
-        self.model.start_request(ids, limit, temperature)
+        self.model.start_request_seeded(ids, limit, temperature, seed)
     }
     fn finished_tool(&mut self, session: Session) {
         self.model.finished_tool(session)
@@ -186,7 +186,7 @@ fn admit<'t, E: BatchEngine>(
     // Start the session first: the first event (Anthropic `message_start`)
     // reports the prefix tokens restored at admission.
     let session = engine
-        .start(input.ids, input.max_tokens, input.temperature)
+        .start(input.ids, input.max_tokens, input.temperature, input.seed)
         .and_then(|session| {
             output.cached = E::processed(&session);
             output.start(reply.stream()).map(|_| session)

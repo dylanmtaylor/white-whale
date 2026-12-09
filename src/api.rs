@@ -378,6 +378,8 @@ struct Prepared {
     max_tokens: usize,
     requested: Option<u64>,
     temperature: f32,
+    /// `seed`: the sampled session's random stream (`Model::start_request_seeded`).
+    seed: Option<u64>,
     stops: Vec<String>,
     stream: bool,
     include_usage: bool,
@@ -479,6 +481,10 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             .filter(|t| (0.0..=2.0).contains(t))
             .context("temperature must be between 0 and 2")? as f32,
     };
+    let seed = match req.get("seed") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().context("seed must be a non-negative integer")?),
+    };
     ensure!(
         req["n"].is_null() || req["n"].as_u64() == Some(1),
         "only n=1 is supported"
@@ -513,6 +519,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         max_tokens,
         requested,
         temperature,
+        seed,
         stops,
         stream,
         include_usage: req["stream_options"]["include_usage"] == true,
@@ -1013,6 +1020,11 @@ struct Metrics {
     /// tokens and rows, skipped gated rounds; present once the tree was on).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_tree: Option<crate::model::spec_tree::Counts>,
+    /// `WW_SPEC_SAMPLING` counters (`steps`, `proposed`, `accepted`,
+    /// `residual_resamples`, `fallback_resamples`; present while it is on or
+    /// once a sampled round was verified).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_sampling: Option<crate::model::spec_sampling::Counts>,
     /// `WW_GATE_MIN_CHAIN` counters (`steps`, `verified`, `accepted`;
     /// present while it is on or has counted).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1140,6 +1152,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.step_timing = crate::model::step_timing::stats();
     sample.spec_probe = crate::model::spec_probe::stats();
     sample.spec_tree = crate::model::spec_tree::stats();
+    sample.spec_sampling = crate::model::spec_sampling::stats();
     (sample.gate_min_chain, sample.draft_skip) = crate::model::gate_levers::stats();
     sample.errors = live::Errors {
         http_4xx: HTTP_4XX.load(Ordering::Relaxed),
@@ -1890,7 +1903,7 @@ mod tests {
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
-        fn start(&mut self, ids: Vec<u32>, limit: usize, _: f32) -> Result<TestSession> {
+        fn start(&mut self, ids: Vec<u32>, limit: usize, _: f32, _: Option<u64>) -> Result<TestSession> {
             self.idle_calls_at_start = Some(self.idle_calls);
             Ok(TestSession {
                 id: *ids.last().unwrap(),
@@ -2014,6 +2027,7 @@ mod tests {
             max_tokens,
             requested: Some(max_tokens as u64),
             temperature: 0.,
+            seed: None,
             stops: vec![],
             stream: false,
             include_usage: false,

@@ -204,6 +204,9 @@ are unchanged.
   be screened on CPU first with `confidence_replay.py` on this trace (greedy only).
 - T = 1 costs a further 18 % against T = 0 on the same prompts. Sampled verification accepts fewer drafts (p 0.22
   against 0.31). The live probes show the same gap (1.43 → 1.10).
+- `WW_SPEC_SAMPLING` (exact speculative sampling, default off, merged into main during this session; not in
+  `da0c298`) targets this T = 1 gap directly. Its bracket would use `--tasks planning --temperature 1` as the fixture,
+  with the prose bucket of `scripts/requests.py` as the regime check.
 
 ## Not done
 

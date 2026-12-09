@@ -10,6 +10,9 @@ static TI: Override = Override::new();
 static SERIAL: StdMutex<()> = StdMutex::new(());
 /// Tests that read or change the process store and its cells.
 static GLOBAL: StdMutex<()> = StdMutex::new(());
+pub(super) fn global_lock() -> std::sync::MutexGuard<'static, ()> {
+    GLOBAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn num(v: &str) -> bool {
     v.parse::<u64>().is_ok_and(|n| (1..=4096).contains(&n))
@@ -267,6 +270,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_GATE_MIN_CHAIN", &["0", "1", "2"]),
         ("WW_DRAFT_SKIP_AFTER", &["1", "4", "64"]),
         ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
+        ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -385,7 +389,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &TREE_LOWCONF,
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
-        &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY,
+        &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
     ] {
         assert_eq!(cell.get(), None);
     }
