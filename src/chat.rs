@@ -459,6 +459,33 @@ pub fn screen_tools(req: &mut Value, wire: ToolWire, drop: bool) -> Result<Vec<S
     Ok(unsupported)
 }
 
+/// Responses `namespace` tools (Codex 0.173 sends `multi_agent_v1`) group
+/// plain tools. Replace each by its nested tools under their own names and
+/// return (tool name, namespace) so calls can name the namespace back.
+pub fn flatten_namespaces(req: &mut Value) -> Vec<(String, String)> {
+    let mut map = Vec::new();
+    let Some(tools) = req.get_mut("tools").and_then(Value::as_array_mut) else {
+        return map;
+    };
+    let mut flat = Vec::with_capacity(tools.len());
+    for tool in tools.drain(..) {
+        match (tool["type"].as_str(), tool["tools"].as_array()) {
+            (Some("namespace"), Some(nested)) => {
+                let namespace = tool["name"].as_str().unwrap_or_default();
+                for inner in nested {
+                    if let Some(name) = inner["name"].as_str() {
+                        map.push((name.to_owned(), namespace.to_owned()));
+                    }
+                    flat.push(inner.clone());
+                }
+            }
+            _ => flat.push(tool),
+        }
+    }
+    *tools = flat;
+    map
+}
+
 /// Text of a Responses content list (or string); images and files become placeholders.
 fn responses_text(v: &Value, field: &str) -> Result<String> {
     if let Some(s) = v.as_str() {
@@ -1095,6 +1122,35 @@ mod tests {
         assert_eq!(req["tools"].as_array().unwrap().len(), 2);
         let mut req = json!({"tools":[{"type":"function","name":"f"},{"type":"mcp","server_label":"x"}]});
         assert_eq!(screen_tools(&mut req, ToolWire::Responses, true).unwrap(), ["mcp"]);
+    }
+
+    fn prompt_text(req: &Value) -> String {
+        render(req).unwrap().0 .0.iter().map(|(s, _)| s.as_str()).collect()
+    }
+
+    #[test]
+    fn codex_0_173_request_flattens_namespace_tools_into_the_prompt() {
+        let mut req: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/codex/responses-request-0.173.json")).unwrap();
+        let map = flatten_namespaces(&mut req);
+        assert!(map.iter().any(|(name, ns)| name == "close_agent" && ns == "multi_agent_v1"), "{map:?}");
+        assert!(screen_tools(&mut req, ToolWire::Responses, false).unwrap().is_empty());
+        let text = prompt_text(&responses_request(&req).unwrap());
+        for tool in ["exec_command", "close_agent", "spawn_agent", "view_image"] {
+            assert!(text.contains(&format!("\"name\": \"{tool}\"")), "{tool} not rendered");
+        }
+    }
+
+    #[test]
+    fn media_placeholders_reach_the_rendered_prompt() {
+        let req = json!({"messages":[{"role":"user","content":[{"type":"text","text":"look"},
+            {"type":"image","source":{}},{"type":"document","source":{}}]},
+            {"role":"assistant","content":[{"type":"tool_use","id":"t","name":"f","input":{}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{}}]}]}]});
+        let text = prompt_text(&req);
+        assert_eq!(text.matches(IMAGE_PLACEHOLDER).count(), 2, "{text}");
+        assert!(text.contains(DOCUMENT_PLACEHOLDER));
+        assert!(text.contains(&format!("<tool_result>{IMAGE_PLACEHOLDER}</tool_result>")));
     }
 
     #[test]

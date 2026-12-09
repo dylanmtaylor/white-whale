@@ -340,6 +340,8 @@ struct Prepared {
     default_max: u64,
     /// Tool types removed under `WW_DROP_UNSUPPORTED_TOOLS=1`.
     dropped: Vec<String>,
+    /// Responses: (tool name, namespace) of tools flattened out of `namespace` tools.
+    namespaces: Vec<(String, String)>,
 }
 fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Result<Prepared> {
     let config = &state.config;
@@ -350,6 +352,11 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     if !config.accepts(&model) {
         return Err(ModelNotFound::new(&model, config).into());
     }
+    let namespaces = if wire == Wire::Responses {
+        chat::flatten_namespaces(&mut req)
+    } else {
+        vec![]
+    };
     let dropped = chat::screen_tools(&mut req, wire.tools(), config.drop_unsupported_tools)?;
     if wire == Wire::Responses {
         req = chat::responses_request(&req)?;
@@ -463,6 +470,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         include_usage: req["stream_options"]["include_usage"] == true,
         default_max,
         dropped,
+        namespaces,
     })
 }
 
@@ -1029,19 +1037,29 @@ fn router(state: Arc<ServerState>) -> Router {
 }
 pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConfig) -> Result<()> {
     // Record the boot values of the runtime-switchable flags before serving.
-    let admin = crate::runtime_flags::parse_admin_flags(crate::env::var("WW_ADMIN_FLAGS").ok().as_deref())
-        .map_err(|e| anyhow!(e))?;
+    let open = config.key.is_none();
+    let raw_admin = crate::env::var("WW_ADMIN_FLAGS").ok();
+    let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;
     let flags = crate::runtime_flags::global();
     flags.boot();
-    debug_assert_eq!(flags.enabled(), admin);
+    ensure!(
+        flags.enabled() == admin,
+        "runtime flag store armed before the open-server decision (call runtime_flags::set_open_server first)"
+    );
     eprintln!(
-        "runtime flags: {}",
-        if admin {
-            "admin endpoint enabled (WW_ADMIN_FLAGS=1: GET/POST /admin/flags, POST /admin/flags/reset)"
-        } else {
-            "admin endpoint disabled (WW_ADMIN_FLAGS=0: /admin/flags absent, every flag fixed at its boot value)"
+        "admin flags: {}",
+        match (admin, open) {
+            (true, false) => "enabled (key required): GET/POST /admin/flags, POST /admin/flags/reset",
+            (true, true) => "enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1): anyone who can reach the port can change flags",
+            (false, _) => "disabled (/admin/flags absent, every flag fixed at its boot value)",
         }
     );
+    if open && (addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
+        eprintln!(
+            "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
+             answer anyone who can reach this port; set WW_API_KEY or bind --host 127.0.0.1"
+        );
+    }
     let limits = Limits::configured()?;
     model.warm_up(limits.resident)?;
     let mut plain = tokenizer.clone();
@@ -1136,6 +1154,8 @@ struct Output {
     include_usage: bool,
     /// Responses `sequence_number` of the next event.
     seq: Cell<u64>,
+    /// (tool name, namespace) for Responses calls (`function_call.namespace`).
+    namespaces: Vec<(String, String)>,
 }
 impl Output {
     fn new(wire: Wire, input: &Prepared) -> Self {
@@ -1162,6 +1182,7 @@ impl Output {
             n_calls: 0,
             include_usage: input.include_usage,
             seq: Cell::new(0),
+            namespaces: input.namespaces.clone(),
         }
     }
     fn chunk(&self, delta: Value, finish: Option<&str>) -> Value {
@@ -1209,8 +1230,14 @@ impl Output {
         match b["type"].as_str() {
             Some("thinking") => json!({"id":id,"type":"reasoning","summary":[],
                 "content":[{"type":"reasoning_text","text":b["thinking"]}]}),
-            Some("tool_use") => json!({"id":id,"type":"function_call","status":"completed",
-                "call_id":b["id"],"name":b["name"],"arguments":b["input"].to_string()}),
+            Some("tool_use") => {
+                let mut item = json!({"id":id,"type":"function_call","status":"completed",
+                    "call_id":b["id"],"name":b["name"],"arguments":b["input"].to_string()});
+                if let Some((_, ns)) = self.namespaces.iter().find(|(name, _)| b["name"] == name.as_str()) {
+                    item["namespace"] = json!(ns);
+                }
+                item
+            }
             _ => json!({"id":id,"type":"message","role":"assistant","status":"completed",
                 "content":[{"type":"output_text","text":b["text"],"annotations":[],"logprobs":[]}]}),
         }
@@ -1758,6 +1785,7 @@ mod tests {
             include_usage: false,
             default_max: DEFAULT_MAX_TOKENS,
             dropped: vec![],
+            namespaces: vec![],
         };
         (
             Job {

@@ -70,10 +70,12 @@ pub(super) struct Engine {
     pub script: Script,
     /// Restored prefix tokens reported at admission.
     pub reused: usize,
+    /// Context window of the server under test.
+    pub window: usize,
 }
 impl Default for Engine {
     fn default() -> Self {
-        Self { script: Script::Tool, reused: 0 }
+        Self { script: Script::Tool, reused: 0, window: WINDOW }
     }
 }
 
@@ -153,7 +155,7 @@ pub(super) async fn call_with(
     body: Option<Value>,
 ) -> Reply {
     let tok = tokenizer();
-    let (state, jobs) = state_with(&tok, config, WINDOW);
+    let (state, jobs) = state_with(&tok, config, engine.window);
     let script = match engine.script {
         Script::Tool => PIECES.iter().map(|p| piece(&tok, p)).collect(),
         Script::Text => PIECES[..6].iter().map(|p| piece(&tok, p)).collect(),
@@ -861,4 +863,63 @@ async fn oversized_bodies_get_413() {
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.headers["content-type"], "application/json");
     assert_eq!(reply.json()["error"]["type"], "request_too_large");
+}
+
+const CODEX_REQUEST: &str = include_str!("../../tests/fixtures/codex/responses-request-0.173.json");
+
+/// Codex 0.173's real first request (namespace tool `multi_agent_v1` included)
+/// is served, in both tool modes, and nothing is dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_0_173_request_is_accepted_with_namespace_tools() {
+    let body: Value = serde_json::from_str(CODEX_REQUEST).unwrap();
+    assert!(body["tools"].as_array().unwrap().iter().any(|t| t["type"] == "namespace"));
+    for drop in [false, true] {
+        let config = ApiConfig { key: Some(KEY.into()), drop_unsupported_tools: drop, ..ApiConfig::default() };
+        let engine = Engine { window: 1 << 20, ..Engine::default() };
+        let reply = call_with(engine, config, post_body("/v1/responses"), Some(body.clone())).await;
+        assert_eq!(reply.status, StatusCode::OK, "drop={drop}: {}", reply.body);
+        assert!(!reply.headers.contains_key("x-ww-dropped-tools"), "drop={drop}");
+        assert_eq!(reply.events().last().unwrap().0.as_deref(), Some("response.completed"));
+    }
+}
+
+/// A call to a tool that came out of a namespace names that namespace back.
+#[tokio::test(flavor = "multi_thread")]
+async fn namespaced_calls_carry_their_namespace() {
+    let mut body = responses_body(DEFAULT_MODEL_ID, false);
+    let inner = body["tools"][0].clone();
+    body["tools"] = json!([{"type":"namespace","name":"weather_ns","description":"d","tools":[inner]}]);
+    let v = call(Engine::default(), "POST", "/v1/responses", Some(body), true).await.json();
+    let item = &v["output"][2];
+    assert_eq!((item["name"].as_str(), item["namespace"].as_str()), (Some("get_weather"), Some("weather_ns")));
+    // Plain function tools get no namespace field.
+    let v = call(Engine::default(), "POST", "/v1/responses", Some(responses_body(DEFAULT_MODEL_ID, false)), true).await.json();
+    assert!(v["output"][2].get("namespace").is_none());
+}
+
+/// Anthropic `input_tokens` is the uncached part: with a restored prefix,
+/// input_tokens + cache_read_input_tokens equals the full prompt count.
+#[tokio::test(flavor = "multi_thread")]
+async fn anthropic_input_plus_cache_read_is_the_whole_prompt() {
+    let body = anthropic_body(DEFAULT_MODEL_ID, false);
+    let total = call(Engine::default(), "POST", "/v1/messages/count_tokens", Some(body.clone()), true).await.json()
+        ["input_tokens"].as_u64().unwrap();
+    for reused in [0, 1, 40] {
+        let u = call(Engine { reused, ..Engine::default() }, "POST", "/v1/messages", Some(body.clone()), true).await.json()
+            ["usage"].clone();
+        assert_eq!(u["cache_read_input_tokens"], reused as u64);
+        assert_eq!(u["input_tokens"].as_u64().unwrap() + reused as u64, total, "{u}");
+    }
+}
+
+/// `x-ww-dropped-tools` appears only when something was dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_tools_header_is_absent_when_nothing_was_dropped() {
+    let drop = ApiConfig { key: Some(KEY.into()), drop_unsupported_tools: true, ..ApiConfig::default() };
+    for (path, body) in [("/v1/messages", anthropic_body(DEFAULT_MODEL_ID, false)),
+        ("/v1/chat/completions", openai_body(DEFAULT_MODEL_ID, false)), ("/v1/responses", responses_body(DEFAULT_MODEL_ID, false))] {
+        let reply = call_with(Engine::default(), drop.clone(), post_body(path), Some(body)).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(!reply.headers.contains_key("x-ww-dropped-tools"), "{path}");
+    }
 }

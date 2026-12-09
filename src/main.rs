@@ -165,6 +165,11 @@ fn main() -> Result<()> {
         Action::Serve { served_model_name, .. } => Some(api::ApiConfig::from_env(served_model_name.clone())?),
         _ => None,
     };
+    // Before anything arms the runtime flag store: an open server keeps /admin/flags off
+    // unless WW_ADMIN_FLAGS=1 is explicit.
+    if let Some(config) = &api_config {
+        runtime_flags::set_open_server(config.key.is_none());
+    }
     select_cards()?;
     let tok =
         Tokenizer::from_file(args.model_dir.join("tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
