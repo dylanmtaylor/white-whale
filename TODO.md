@@ -2,6 +2,100 @@
 
 These investigations are ordered by priority. The [experiment ledger](benchmarks/experiment-ledger.md) records past runs and checkpoint decisions.
 
+## Status 2026-12-09 (index; the detailed sections below are unchanged)
+
+R = `benchmarks/reports/`, D = `docs/`. Full per-run detail: the [experiment ledger](benchmarks/experiment-ledger.md).
+
+### a. Live in production: `ds4-flash-rs:tp2-r82-20261208`
+
+**Since r68c (2026-12-05):** C1 404k **220 → 331 tok/s** (26.6 → 18.6–18.7 ms per step; vLLM 272), C6 404k
+`forward_ms` **66.4 → ~39.8**, 25k C6 **526 → ~744**, cold six-client prime **214 → 182.6 s**. Every promoted change
+was hash-identical to r68c, with one documented exception: r76's 8 MiB cuBLAS workspace changed the 100k needle, and
+r79's 32 MiB workspace **restored** r68c's outputs (the 100k needle hash is now an identity gate). Quality on r77:
+GSM8K 197/200, HumanEval 159/164, all 364 probe rows identical to r68c ([r78](benchmarks/reports/r78-quality-prefill-20261208.md)).
+
+Promoted, in order (numbers are the round's own bracket):
+
+| Round | Change (env unless noted) | Measured gain | Report |
+|---|---|---|---|
+| r68d | `DS4_SPEC_K_SOLO=9` (drafter width 9 in solo steps) | C1 220.2 → 227.5 (+3.2 %), C6 / 25k at controls | [R](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| r69 | `DS4_EARLY_STAGING=1`, `DS4_FETCH_SPLIT=1` | C6 forward −6.1 ms (66.4 → ~60.3), C1 241.6 (+6.1 %), 25k 548 | [R](benchmarks/reports/r69-early-staging-fetch-split-20261206.md) |
+| r70 | `DS4_HOP_FUSION=staging,tp` (+ `_MODE=flag`, `_TP_RETURN=direct`), `DS4_HC_SIDE_STREAM=1`, `DS4_PROMPT_BUFFER_RELEASE=1` | C1 267.1 (23.74 ms), C6 forward 54.96, 25k 571.5, coding fills ×0.59 | [R](benchmarks/reports/r70-c1-levers-20261206.md) |
+| r71 | `DS4_HOP_FUSION=staging,tp,collect` | C1 275.2 (23.03 ms, first time ahead of vLLM), C6 forward 53.76, 25k 581.9 | [R](benchmarks/reports/r71-collect-rows-20261206.md) |
+| r73 | `DS4_MEMINFO_CACHE=2 DS4_RES_ACQUIRE_LITE=1`, `DS4_UPLOAD_STREAM=attn,route` | C1 282.0 (22.48 ms), C6 forward 52.16 | [R](benchmarks/reports/r73-host-upload-argmax-20261207.md) |
+| r74 | `DS4_DECODE_INDEX_MMA=3` (multi-row indexer scorer; hang gate cleared) | C1 22.23 ms (285.1), C6 forward 51.68 | [R](benchmarks/reports/r74-trace-scorer-alloc-20261207.md) |
+| r75 | seven kernel levers: `DS4_EXPAND_PREPARE_V2`, `DS4_STABLE_DOT_WS` + `DS4_ROUTE_TOPK_V2`, `DS4_FAST_ATTN_V2`, `DS4_INDEX_SELECT_BATCH` + `_RADIX`, `DS4_EXPERT_GRID_FIT`, `DS4_QKV_PREP_FUSE`, `DS4_SPLIT_ARGMAX` (batched); plus `DS4_VERIFY_MX_TILES_UPTO=48` | C1 324.6 (19.52 ms), C6 forward 41.29, 25k 727 | [R](benchmarks/reports/r75-kernel-levers-20261207.md) |
+| r76 | `DS4_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`; eager HC side contexts (image); tracked cuBLAS workspace | C1 328.0 (18.86 ms), C6 forward 40.7, 25k 732; untracked cuBLAS 130 → 2 MiB per GPU | [R](benchmarks/reports/r76-gate-policy-contexts-20261207.md) |
+| r77 | `DS4_INDEX_SCORE_EPILOGUE=2`, `DS4_HEAD_TOKEN_TILES=8`, `DS4_STABLE_DOT_WS_R=8 _TB=4` | C1 331.4 (18.66 ms), C6 forward 40.2–40.4, 25k 734 | [R](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| r79 | `DS4_CUBLAS_WORKSPACE_MIB=32` (restores exactness), `DS4_FAST_ATTN_V3=1 DS4_FAST_ATTN_V3_MIN_ROWS=16`; `/admin/flags` default on | C6 forward −0.41 warm / −0.49 cold, 25k +1.2 %, C1 unchanged | [R](benchmarks/reports/r79-exactness-v3-20261208.md) |
+| r81 | dense prefill scratch evict-and-retry + `request error` logging (image, fix) | speed-neutral; closes the r80 HTTP 500 OOM | [R](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) |
+| r82 | `DS4_PROMPT_INDEX_V2=1` (mode 8), `DS4_PROMPT_PEER_WORK=1`, `DS4_PREFIX_STORE_ASYNC=1`, `DS4_ENGRAM_RETURN_SLICED=1` | prime 204–205 → 182.6 s, 505k single prompt 46–48 → 39.5–41.6 s; decode flat (C1 18.62–18.71, C6 39.62–40.08) | [R](benchmarks/reports/r82-prefill-kernels-20261208.md) |
+
+- **Decode plateau:** the plateau rule (next exact item < 0.3 ms C1 and < 1 ms C6) is met for exact kernel levers
+  ([r77 §8](benchmarks/reports/r77-warm-kernels-20261207.md)); what is left at C1 is launch / host cost, sized at
+  −0.35 to −0.75 ms in total ([C1 launch removal](docs/c1-launch-removal-2026-12-08.md)).
+- **Prefill list closed** in r82 ([r82 report](benchmarks/reports/r82-prefill-kernels-20261208.md), §1a below).
+
+### b. Rejected (records kept; do not re-run without a stated change)
+
+| Experiment | Reason | Record |
+|---|---|---|
+| Lifetime / slot fences (stream-wide, minimal, batched, fenced async retire) | did not fix the prompt-path Xid (the cause was the LSE stride) and cost throughput (fenced build ~116 tok/s); stream-wide fence dropped from `main` | [R](benchmarks/reports/minimal-slot-fence-vs-latest-20261204.md), [R](benchmarks/reports/release-trace-core-20261205.md), §2 |
+| Decode arena v1 (`DS4_DECODE_ARENA=1`) | always at cap, churns ~45 buffers per step; 25k −12 to −14 %, fills ×3.2 (v2 promoted instead) | [R](benchmarks/reports/arena-ab-20261205.md) |
+| `DS4_RESIDENT_NOWAIT=1` (F2 and F2b with LFU touch) | F2 −7.5 % (hot experts evicted); F2b fills fixed but C1 −7 %, C6 −4.2 %; merged default-off | [R](benchmarks/reports/f2-nowait-arena-20261205.md), [R](benchmarks/reports/f8-f2b-20261206.md) |
+| Decode graph stages B/C (`DS4_DECODE_GRAPH=2`) | exact; C1 −0.33 ms inside cross-boot range, fills ×1.16; C1 not host-bound there | [R](benchmarks/reports/f9-graph-stage-bc-20261206.md) |
+| Two-home threads (`DS4_HOMES=2 DS4_HOMES_THREADS=1`) | coding −37 %, fills ×5; serial two-home not reproducible | [R](benchmarks/reports/e3-e4-20261205.md) |
+| Head-split TP attention, as built (`DS4_DECODE_TP=1`) | C1 −0.15 / −0.20 ms (gate 0.7), host on path 1.9 → 9.9 ms, C6 +8.4 ms | [R](benchmarks/reports/r70-c1-levers-20261206.md) |
+| Head split, host-light design (R4-6b) | paper GO on host, but −0.45 to −0.70 ms for ~8.5 days; not started | [D](docs/r4-6b-host-light-headsplit-2026-12-07.md) |
+| Context-parallel decode attention / index (`DS4_CP_INDEX=1`, F8 1a) | exact, flat (C6 forward unchanged); merged default-off | [R](benchmarks/reports/f8-f2b-20261206.md) |
+| Hot-set plans (coding 404k / merged) | coding +4–5 % but 25k −3.4 to −5 %, fills ×2.4 at 25k | [R](benchmarks/reports/e0-e2-20261205.md) |
+| `DS4_SPEC_K=9` globally (and K=11, adaptive budget) | C1 +3.2 % but 25k −3.3 %, fills ×1.08 (solo-only K=9 promoted) | [R](benchmarks/reports/r3-speculation-c1-20261206.md) |
+| `DS4_CONFIDENCE_THRESHOLD=0.3` (CT3) | one-sample C6 lead did not repeat: C6 flat, forward +6.1 ms, 25k −1.1 % | [R](benchmarks/reports/r3-kernels-20261206.md) |
+| Two session groups per layer (R4-10, stage 0) | CPU NO-GO; re-opens only if a TP-off decode form promotes | [D](docs/r4-10-stage0-2026-12-06.md) |
+| Shared expert on the peer | off the critical path after early staging; always-on-peer modelled +1.2 / +1.6 ms worse | [D](docs/c1-levers-2026-12-06.md) |
+| Direct collect (`DS4_HOP_FUSION_COLLECT=direct`) | stalls expert passes on remote stores: C1 +8.7 ms, C6 forward +36.6 ms | [R](benchmarks/reports/r71-collect-rows-20261206.md) |
+| Direct staging / TP input stores (R4-9 1b / 3c) | exact, C1 flat, C6 forward +0.35 to +0.9 ms | [R](benchmarks/reports/r72-direct-staging-20261206.md) |
+| Split argmax, unbatched (r73) | exact but flat; step-tail host +0.30 ms (batched form promoted in r75) | [R](benchmarks/reports/r73-host-upload-argmax-20261207.md) |
+| Expert epilogue fusion (`DS4_EXPERT_EPILOGUE_FUSE=1`) | C6 forward +1.4 ms, C1 +0.3 ms, 25k −3 % | [R](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| Dense grouped launches (`DS4_DENSE_GROUPED=1`) | flat | [R](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| Drafter expert grouping (`DS4_DRAFT_EXPERT_GROUP=1`) | draft +0.18 ms, rest flat | [R](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| Attention v3 below 16 rows (all rows / 32-row threshold) | C1 +0.1 ms with v3 everywhere; 32 rows only −0.21 ms vs 16 rows' −0.41 | [R](benchmarks/reports/r77-warm-kernels-20261207.md), [R](benchmarks/reports/r79-exactness-v3-20261208.md) |
+| Combined gate policy XP (`…/fixed:0.55+survival:0.2`) and X1 / X3 | XP 25k −0.7 % (gate −0.5); X1 C1 −2.3 %, X3 C1 −3.1 % | [R](benchmarks/reports/r77-warm-kernels-20261207.md), [R](benchmarks/reports/r76-gate-policy-contexts-20261207.md) |
+| Prefill copy hiding (`DS4_PREFILL_COPY_HIDE=1`) | prime −0.8 s (gate −10); x push collides with cold-expert H2D uploads | [R](benchmarks/reports/r80-prefill-round-20261208.md) |
+| Two prompt lanes (`DS4_PROMPT_LANES=2`) | pair / serial 0.89–0.98 (gate 0.85); one host thread blocks per lane; default-off code | [R](benchmarks/reports/r80-prefill-round-20261208.md) |
+| Arrival order v1 / v2 / v3 (`DS4_PROMPT_ORDER=arrival…`) | TTFT −40 % but: v1 short request behind cold prompt 12.6 s; v2 first C6 wave −19 %, agent turns >16k wait; v3 first C6 wave −5 % / −16 %, essays +9 s. Opt-in for TTFT-sensitive use | [R](benchmarks/reports/r80-prefill-round-20261208.md), [R](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md), [R](benchmarks/reports/r82-prefill-kernels-20261208.md) |
+| `DS4_PREFILL_CHUNK=16384` | prime +3 to +4 s, outputs change, kernel-scratch OOM at 25k | [R](benchmarks/reports/r82-prefill-kernels-20261208.md) |
+| Draft blend (lookup + learned, CPU replay) | best variant Pi +0.86 %, 25k −1.1 % (bar Pi ≥ +2 %); `DS4_DRAFT_BLEND` not built | [D](docs/draft-blend-2026-12-08.md) |
+| C1 launch removal via CUDA graphs (study) | −0.14 to −0.40 ms for 2–5 weeks; PDL kept as the open item | [D](docs/c1-launch-removal-2026-12-08.md) |
+| Tree speculation (study) | modelled −3 % C1, −6 % C6 at depth 1; do not build | [D](docs/speculation-acceptance-study-2026-12-07.md), [D](docs/tree-speculation-design.md) |
+| GPU clock locking (R3-3 / R4-2) | **untested**: needs the user's sudo step | [D](docs/vllm-gap-round4-2026-12-06.md) |
+
+Branches kept for the record (on origin; do not merge): `experiment/prompt-lanes` (4cf3f98, the r80 prototype;
+its default-off code already reached `main` through `candidate/r80`, nothing more to merge), `experiment/two-home-threads`
+(E4, rejected), `experiment/decode-step-graphs` (superseded by the merged `decode-graph-stage-bc`),
+`experiment/indexer-workspace-diet` (E5, parked) and 24 pre-r68 experiment branches (2026-11-25 to 2026-12-05, each
+recorded in the ledger).
+
+### c. Open, optional (none needed before the final vLLM comparison)
+
+- Arrival v3a (`arrival:short=32768`, pins off) re-tested on the r82 env (async stores lifted rr's first C6 wave 6 %) or with a larger `DS4_PREFIX_RAM_MIB` ([r82](benchmarks/reports/r82-prefill-kernels-20261208.md)).
+- Engram `wkv` return issued a layer early, ~−1 s on the prime ([rebalance note §4.4](docs/prompt-owner-rebalance-2026-12-08.md)).
+- EP expert balance across GPUs, ~−1 to −2 s on the prime ([r82](benchmarks/reports/r82-prefill-kernels-20261208.md), [prefill profile](docs/prefill-profile-2026-12-08.md)).
+- Drafter retrain: 7–12 days plus training GPU time, high risk ([speculation study](docs/speculation-acceptance-study-2026-12-07.md)).
+- PDL on the hot same-stream C1 kernel chains: −0.16 to −0.52 ms modelled, 5–9 days, bit-exact, dispatch-only flag ([C1 launch removal](docs/c1-launch-removal-2026-12-08.md)).
+- Prompt indexer mode 8 vs 9: a second sample (one run each: 185.9 vs 187.5 s) ([r82](benchmarks/reports/r82-prefill-kernels-20261208.md)).
+- Sample the pinned host memory of the async prefix-store slots (not sampled in r82).
+- Racecheck on a real workload: not feasible on the full model here (> 20 min per arm, 180–200 GB RSS); needs a model-free harness ([r80](benchmarks/reports/r80-prefill-round-20261208.md)).
+
+### d. Standing rules (from the user)
+
+- Production is the most performant qualified config: every successful experiment becomes the default at once (env, profile, template, live image).
+- Net-benefit rule: keep a change that gains somewhere and is flat (inside the control spread) elsewhere; reject only on a clear regression.
+- Samples: at most 2 per arm for experiments (keep the A/B/A brackets, quote the ±8 % band); 3 runs for the final comparison.
+- Bracket mode: warm (`benchmarks/harness/warm_bracket.sh`, neighbouring warm controls only) for dispatch-only flags; cold (`abxn` with the 100k needle) for boot-only settings and prompt-path / prefill changes.
+- CUDA errors are fixed, never parked (root-cause every Xid / fault before promoting).
+- `/admin/flags` is on by default; `DS4_ADMIN_FLAGS=0` removes the endpoint.
+
 ## 1. Close the remaining vLLM gap: six-client ~400k decode
 
 **Promoted 2026-12-05 (round 68a):** `DS4_LAZY_CAPACITY=1` is now the production default on the unchanged image (+7 % six-stream 404k coding, +5 % 25k C6, outputs identical, all memory gates passed; see [gates](benchmarks/reports/lazy-capacity-gates-20261205.md)). The decode arena was rejected ([A/B](benchmarks/reports/arena-ab-20261205.md)). **Qualified 2026-12-05 (14:33 PST), steps 2–6:** `candidate/r68` is merged into `main`, and production runs `ds4-flash-rs:tp2-r68b-20261205`. The image is now a default with `DS4_FREE_BATCH=1` (batched reclaim fence) and `DS4_WARMUP_DECODE=1` (decode warm-up).
