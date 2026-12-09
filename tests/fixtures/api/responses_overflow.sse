@@ -1,0 +1,6 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_6b191f99_7","object":"response","created_at":1796808601,"status":"in_progress","model":"DeepSeek V4.1 Flash","output":[],"usage":null,"error":null,"incomplete_details":null}}
+
+event: response.failed
+data: {"type":"response.failed","sequence_number":1,"response":{"id":"resp_6b191f99_7","object":"response","created_at":1796808601,"status":"failed","model":"DeepSeek V4.1 Flash","output":[],"usage":null,"error":{"code":"context_length_exceeded","message":"prompt is too long: 4280 tokens > 4095 maximum for generation. This model's maximum context length is 4096 tokens (DeepSeek V4.1 Flash). Shorten the input to leave room for at least one output token."},"incomplete_details":null}}
+

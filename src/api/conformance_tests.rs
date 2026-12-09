@@ -754,3 +754,100 @@ async fn every_listed_route_is_served() {
         assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
     }
 }
+
+/// Requests behind `tests/fixtures/api/` (also the examples in API.md):
+/// (fixture name, method, path, body, engine prefix tokens restored).
+fn fixture_requests() -> Vec<(&'static str, &'static str, &'static str, Option<Value>, usize)> {
+    let mut overflow = responses_body(DEFAULT_MODEL_ID, true);
+    overflow["input"] = json!("x ".repeat(WINDOW + 10));
+    let mut unknown_openai = openai_body("gpt-4o", false);
+    unknown_openai["stream"] = json!(false);
+    vec![
+        ("openai_chat.json", "POST", "/v1/chat/completions", Some(openai_body(DEFAULT_MODEL_ID, false)), 5),
+        ("openai_chat.sse", "POST", "/v1/chat/completions", Some(openai_body(DEFAULT_MODEL_ID, true)), 5),
+        ("responses.json", "POST", "/v1/responses", Some(responses_body(DEFAULT_MODEL_ID, false)), 3),
+        ("responses.sse", "POST", "/v1/responses", Some(responses_body(DEFAULT_MODEL_ID, true)), 3),
+        ("anthropic.json", "POST", "/v1/messages", Some(anthropic_body(DEFAULT_MODEL_ID, false)), 7),
+        ("anthropic.sse", "POST", "/v1/messages", Some(anthropic_body(DEFAULT_MODEL_ID, true)), 7),
+        ("count_tokens.json", "POST", "/v1/messages/count_tokens", Some(anthropic_body(DEFAULT_MODEL_ID, false)), 0),
+        ("models.json", "GET", "/v1/models", None, 0),
+        ("openai_model_not_found.json", "POST", "/v1/chat/completions", Some(unknown_openai), 0),
+        ("anthropic_model_not_found.json", "POST", "/v1/messages", Some(anthropic_body("gpt-4o", false)), 0),
+        ("responses_overflow.sse", "POST", "/v1/responses", Some(overflow), 0),
+        ("fallback_404.json", "GET", "/v1/nope", None, 0),
+    ]
+}
+
+async fn capture_fixtures() -> Vec<(&'static str, Value, String)> {
+    let mut out = vec![];
+    for (name, method, path, body, reused) in fixture_requests() {
+        let reply = call(Engine { reused, ..Engine::default() }, method, path, body.clone(), true).await;
+        let request = json!({"method":method,"path":path,"status":reply.status.as_u16(),"body":body});
+        out.push((name, request, reply.body));
+    }
+    out
+}
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api");
+
+/// Writes `tests/fixtures/api/` (the Python SDK check `tools/api_conformance.py`
+/// and API.md's examples read them). Rerun after an intended shape change.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "fixture capture: writes tests/fixtures/api"]
+async fn capture_api_fixtures() {
+    std::fs::create_dir_all(FIXTURES).unwrap();
+    let mut index = serde_json::Map::new();
+    for (name, request, body) in capture_fixtures().await {
+        std::fs::write(format!("{FIXTURES}/{name}"), body).unwrap();
+        index.insert(name.into(), request);
+    }
+    std::fs::write(format!("{FIXTURES}/requests.json"), serde_json::to_string_pretty(&index).unwrap() + "\n").unwrap();
+}
+
+/// The committed fixtures still match what the server emits (ids and timestamps aside).
+#[tokio::test(flavor = "multi_thread")]
+async fn committed_api_fixtures_match_fresh_captures() {
+    let index: Value = serde_json::from_str(&std::fs::read_to_string(format!("{FIXTURES}/requests.json")).unwrap()).unwrap();
+    let shape = |name: &str, body: &str| -> Value {
+        let mut v = if name.ends_with(".sse") {
+            let reply = Reply { status: StatusCode::OK, headers: HeaderMap::new(), body: body.into() };
+            json!(reply.events().into_iter().map(|(e, d)| json!([e, d])).collect::<Vec<_>>())
+        } else {
+            serde_json::from_str(body).unwrap()
+        };
+        normalize(&mut v);
+        // Ids embedded in other strings (call ids, error text).
+        let text = v.to_string();
+        let ids = regex_lite_ids(&text);
+        serde_json::from_str(&ids).unwrap()
+    };
+    for (name, request, body) in capture_fixtures().await {
+        assert_eq!(index[name], request, "{name}: request/status changed; rerun capture_api_fixtures");
+        let committed = std::fs::read_to_string(format!("{FIXTURES}/{name}")).unwrap();
+        assert_eq!(shape(name, &committed), shape(name, &body), "{name} changed; rerun capture_api_fixtures");
+    }
+}
+
+/// Replace generated id fragments (`<prefix>-<hex>-<hex>`, `<prefix>_<hex>_<hex>`) in JSON text.
+fn regex_lite_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &text[i..];
+        let prefix = ["chatcmpl-", "msg-", "resp_", "req_"].into_iter().find(|p| rest.starts_with(p));
+        if let Some(p) = prefix {
+            out.push_str(p);
+            out.push_str("<n>");
+            i += p.len();
+            while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b'-' || bytes[i] == b'_') {
+                i += 1;
+            }
+        } else {
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}

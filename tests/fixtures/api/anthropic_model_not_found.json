@@ -1,0 +1,1 @@
+{"type":"error","error":{"type":"not_found_error","message":"The model `gpt-4o` does not exist on this server. It serves \"DeepSeek V4.1 Flash\" (aliases: deepseek-flash, deepseek-v4-flash, deepseek-chat, deepseek-reasoner); GET /v1/models lists the accepted ids."}}
