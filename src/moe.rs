@@ -11172,9 +11172,9 @@ mod tests {
     /// CPU cost of the resident decode hit path (`acquire` on a resident
     /// key: LFU touch, sibling updates, eviction-order maintenance) and of an
     /// eviction-candidate search, at production-like cache sizes. Run with
-    /// `cargo test --release ... acquire_host_bench -- --ignored --nocapture`.
+    /// `cargo test --release ... acquire_host_bench -- --nocapture` (CPU only,
+    /// ~0.05 s; the default suite runs it as a smoke test, timings unchecked).
     #[test]
-    #[ignore]
     fn acquire_host_bench() {
         let pinned_n: usize = crate::env::var("BENCH_PINNED").ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
         let evictable_n: usize = crate::env::var("BENCH_EVICTABLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
