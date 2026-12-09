@@ -28,6 +28,8 @@ pub(crate) mod residual;
 pub(crate) mod spec_width;
 #[path = "round_trace.rs"]
 mod round_trace;
+#[path = "spec_probe.rs"]
+pub(crate) mod spec_probe;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -340,6 +342,21 @@ fn tree_probe(accepted: usize, proposed: usize, next: u32, runner: u32) {
     }
 }
 
+/// `verify_proposals`, then (with `probe`) the `WW_SPEC_PROBE` class of the
+/// round. The probe only reads the verified result: the accepted length and
+/// the next token are `verify_proposals`'s whatever `probe` is.
+fn verify_and_probe(
+    proposals: &[u32],
+    draw: impl FnMut(usize) -> Result<u32>,
+    learned: bool,
+    candidates: Option<&spec_probe::Candidates>,
+    probe: bool,
+) -> Result<(usize, u32, Option<spec_probe::Step>)> {
+    let (accepted, next) = verify_proposals(proposals, draw)?;
+    let step = probe.then(|| spec_probe::classify(learned, proposals.len(), accepted, next, candidates));
+    Ok((accepted, next, step))
+}
+
 fn verify_proposals(
     proposals: &[u32],
     mut draw: impl FnMut(usize) -> Result<u32>,
@@ -366,6 +383,8 @@ struct DraftStats {
     lookup: Counts,
     /// Learned rounds drafted at `WW_SPEC_K_SOLO` (logged only with it set).
     learned_solo: Counts,
+    /// `WW_SPEC_PROBE=1`: this request's solo steps by class.
+    probe: spec_probe::Counts,
 }
 
 #[derive(Default)]
@@ -413,11 +432,19 @@ impl DraftStats {
 impl Drop for DraftStats {
     fn drop(&mut self) {
         let solo = spec_width::solo_width();
+        let probe = spec_probe::enabled();
         for (name, count) in [("learned", &self.learned), ("lookup", &self.lookup)] {
             if count.rounds != 0 {
                 let solo = solo.filter(|_| name == "learned").map(|w| (w, &self.learned_solo));
-                eprintln!("{}", Self::line(name, count, solo));
+                let mut line = Self::line(name, count, solo);
+                if probe && name == "learned" {
+                    line.push_str(&self.probe.suffix());
+                }
+                eprintln!("{line}");
             }
+        }
+        if probe && self.probe.steps() != 0 {
+            eprintln!("{}", self.probe.summary());
         }
     }
 }
@@ -465,6 +492,9 @@ pub(crate) struct Session {
     /// verified decode rounds so far.
     trace_id: u64,
     trace_rounds: u64,
+    /// `WW_SPEC_PROBE=1`: the last verified round's class, waiting for the
+    /// step's wall time (`step_batch` counts it on solo steps).
+    probe_step: Option<spec_probe::Step>,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -912,6 +942,7 @@ impl Model {
         self.adaptive_costs = draft::confidence::CostProfile::default();
         batch::reset_target_batch_stats();
         step_timing::reset();
+        spec_probe::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
         let freed = if crate::env::var("WW_WARMUP_TRIM").as_deref() != Ok("0") {
@@ -1219,6 +1250,7 @@ impl Model {
             warm_proposal: Vec::new(),
             trace_id: round_trace::next_session(),
             trace_rounds: 0,
+            probe_step: None,
         })
     }
 
@@ -1563,6 +1595,9 @@ impl Model {
                 ));
             }
         }
+        // `WW_SPEC_PROBE`: the decode part of the step (draft, verification,
+        // commit), attributed to the solo session's round class below.
+        let decode_started = std::time::Instant::now();
         let mut inputs = Vec::new();
         let mut slots = Vec::new();
         let concurrent_sessions = decoding.len();
@@ -1668,6 +1703,16 @@ impl Model {
         }
         if !work.is_empty() {
             self.decode_group(&mut work, &mut results);
+        }
+        if spec_probe::enabled() {
+            let ns = decode_started.elapsed().as_nanos() as u64;
+            for session in sessions.iter_mut() {
+                // Multi-session steps are not counted (the pending class is dropped).
+                if let Some(step) = session.probe_step.take().filter(|_| concurrent_sessions == 1) {
+                    session.stats.probe.add(&step, ns);
+                    spec_probe::record(&step, ns);
+                }
+            }
         }
         self.rt.set_decode_arena_scope(false);
         if concurrent_sessions > 0 {
@@ -2255,7 +2300,20 @@ impl Model {
         let pos = session.pos;
         let scores = session.scores(&mut self.rt, &target, plan.rows)?;
         let proposed = &session.ids[pos + 1..];
-        let (accepted, next) = verify_proposals(proposed, |row| scores.sample(row))?;
+        let probe = spec_probe::enabled();
+        let candidates = if probe {
+            session.draft.as_mut().and_then(|d| d.spec_probe.take())
+        } else {
+            None
+        };
+        let (accepted, next, probe_step) = verify_and_probe(
+            proposed,
+            |row| scores.sample(row),
+            plan.source == ProposalSource::Learned,
+            candidates.as_ref(),
+            probe,
+        )?;
+        session.probe_step = probe_step;
         if plan.source == ProposalSource::Learned {
             if let Some(runner) = session.draft.as_mut().and_then(|d| d.runner_up.take()) {
                 tree_probe(accepted, proposed.len(), next, runner);
@@ -2696,6 +2754,7 @@ mod tests {
                 warm_proposal: vec![],
                 trace_id: 0,
                 trace_rounds: 0,
+                probe_step: None,
                 ids,
             }
         }
@@ -2851,6 +2910,91 @@ mod tests {
                 assert!(observed[h.saturating_sub(128)..h].iter().all(|&v| v));
             }
         }
+    }
+
+    /// `WW_SPEC_PROBE`: a scripted decode (fake drafter: gated rounds with a
+    /// candidate row, drafted rounds with a right prefix then a wrong token,
+    /// target-only rounds; fake target: a fixed token sequence) commits the
+    /// same tokens with the probe on and off, and the probe's counters match
+    /// an independent count of the script.
+    #[test]
+    fn spec_probe_keeps_committed_tokens_and_counts_the_script() -> Result<()> {
+        let mut x = 0x2545f4914f6cdd1du64;
+        let mut next = move |m: u64| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) % m
+        };
+        // Tokens 2..34 (1 ends verification early).
+        let target: Vec<u32> = (0..2000).map(|_| 2 + next(32) as u32).collect();
+        let mut script = Vec::new();
+        for _ in 0..400 {
+            let kind = next(3);
+            let k = 1 + next(7) as usize;
+            let good = next(k as u64 + 1) as usize;
+            let rank = next(6) as usize; // 0..3 = candidate rank of the target, 4..5 = absent
+            let score = next(1000) as f32 / 1000. * 0.4;
+            script.push((kind, k, good, rank, score));
+        }
+        let run = |probe: bool| -> Result<(Vec<u32>, spec_probe::Counts, [u64; 4])> {
+            let mut pos = 0;
+            let mut committed = Vec::new();
+            let mut counts = spec_probe::Counts::default();
+            let mut expect = [0u64; 4]; // gated, top1, top2, top4
+            for &(kind, k, good, rank, score) in &script {
+                let t = target[pos + 1];
+                let (proposed, learned, candidates) = match kind {
+                    0 => {
+                        // Gated: an empty proposal and a row placing `t` at `rank`.
+                        let mut row = vec![f32::NEG_INFINITY; 40];
+                        let others: Vec<usize> = (2..40).filter(|&i| i != t as usize).take(5).collect();
+                        for (j, &id) in others.iter().enumerate() {
+                            row[id] = 10. - j as f32;
+                        }
+                        if rank < 4 {
+                            // Between the candidates around `rank` (distinct values).
+                            row[t as usize] = 10.5 - rank as f32;
+                        }
+                        expect[0] += 1;
+                        expect[1] += (rank == 0) as u64;
+                        expect[2] += (rank == 1) as u64;
+                        expect[3] += (rank < 4) as u64;
+                        (vec![], true, spec_probe::Candidates::from_row(row, score, 0))
+                    }
+                    1 => {
+                        let mut p: Vec<u32> = target[pos + 1..pos + 1 + k].to_vec();
+                        if good < k {
+                            p[good] = if p[good] == 2 { 3 } else { 2 };
+                        }
+                        (p, true, None)
+                    }
+                    _ => (vec![], false, None),
+                };
+                let (accepted, tok, step) =
+                    verify_and_probe(&proposed, |row| Ok(target[pos + 1 + row]), learned, candidates.as_ref(), probe)?;
+                ensure!(step.is_some() == probe);
+                if let Some(step) = step {
+                    counts.add(&step, 1_000_000);
+                }
+                committed.extend_from_slice(&proposed[..accepted]);
+                committed.push(tok);
+                pos += accepted + 1;
+            }
+            Ok((committed, counts, expect))
+        };
+        let (off, none, _) = run(false)?;
+        let (on, counts, expect) = run(true)?;
+        assert_eq!(off, on, "the probe changed the committed tokens");
+        assert_eq!(on, target[1..=on.len()].to_vec(), "greedy verification commits the target");
+        assert_eq!(none, spec_probe::Counts::default());
+        assert_eq!(
+            [counts.steps_gated, counts.gated_top1_hit, counts.gated_top2_hit, counts.gated_top4_hit],
+            expect
+        );
+        assert_eq!(counts.steps(), script.len() as u64);
+        assert!(counts.steps_drafted > 100 && counts.steps_other > 100 && counts.steps_gated > 100);
+        assert_eq!(counts.confidence_hist.iter().sum::<u64>(), counts.steps_gated);
+        assert_eq!(counts.confidence_hist[4..].iter().sum::<u64>(), 0, "scores are below 0.4");
+        Ok(())
     }
 
     #[test]

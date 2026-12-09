@@ -2861,6 +2861,15 @@ source = "src/spec_width.rs"
 doc = "Drafter width used in decode steps with exactly one verifying session; WW_SPEC_K applies when two or more verify."
 note = "0 = off; must be <= 16; inert without a learned drafter. Boot-only. Production profile sets 9."
 
+[flags.WW_SPEC_PROBE]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/spec_probe.rs"
+doc = "Measurement only: on solo decode steps the confidence gate empties, the drafter's first-position top-4 and probabilities are compared with the committed token; steps and decode time are counted per class (gated/drafted/other). /metrics spec_probe, a probe suffix on the speculative line and a per-request spec-probe line."
+note = "Boot-only. Outputs are unchanged, but each gated step pays one extra Markov-head kernel, a 517 KB read-back and a host top-4 (~0.1-0.3 ms, reported as probe_ms): not for production. docs/notes/tree-speculation-lowconf-2026-12-09.md."
+
 [flags.WW_SPLIT_ARGMAX]
 group = "decode"
 kind = "enum"

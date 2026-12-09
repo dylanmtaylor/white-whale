@@ -87,6 +87,15 @@ extern "C" {
         branch_at: i32,
         branch_rows: i32,
     ) -> i32;
+    fn ds4_markov_row(
+        device: i32,
+        emb: *const c_void,
+        head: *const c_void,
+        base: *const f32,
+        out: *mut f32,
+        seed: i32,
+        vocab: i32,
+    ) -> i32;
     fn ds4_markov(
         device: i32,
         emb: *const c_void,
@@ -3043,6 +3052,36 @@ impl Runtime {
         };
         ensure!(e == 0, "CUDA Markov selection failed ({e})");
         Ok(())
+    }
+    /// `WW_SPEC_PROBE` (measurement only): the first position's Markov-biased
+    /// logits over the vocabulary (the values `markov` takes the argmax of
+    /// at position 0), read back to the host. `logits` holds at least one
+    /// vocabulary row (the first is used). One extra kernel (one pass over
+    /// the 129,280 x 256 Markov head, as one `markov` position) and a
+    /// synchronous 517 KB copy; the buffer stays out of the decode arenas.
+    pub(crate) fn markov_row(&mut self, logits: &Dev, seed: u32) -> Result<Vec<f32>> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            seed < VOCAB as u32 && logits.len() >= VOCAB && logits.len() % VOCAB == 0
+                && logits.device() == self.device,
+            "invalid Markov row input"
+        );
+        let emb = self.raw_bf16("mtp.2.markov_head.embed.weight", VOCAB, 256)?;
+        let head = self.raw_bf16("mtp.2.markov_head.head.weight", VOCAB, 256)?;
+        let mut out = self.pooled_buffer(VOCAB)?;
+        let e = unsafe {
+            ds4_markov_row(
+                self.device,
+                emb,
+                head,
+                logits.as_ptr(),
+                out.as_mut_ptr(),
+                seed as i32,
+                VOCAB as i32,
+            )
+        };
+        ensure!(e == 0, "CUDA Markov row failed ({e})");
+        self.to_host(&out)
     }
     /// `markov` plus the runner-up token at the first step (`WW_TREE_PROBE`);
     /// the chain is identical to `markov`'s.

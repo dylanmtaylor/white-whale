@@ -99,6 +99,44 @@ Rates are aggregate tokens/s. "Native" means White Whale.
   run vLLM's long-context fixture twice and compare the later pass, so the second-pass row is the fair decode
   comparison. White Whale's two passes differ by 6 %.
 
+### Throughput by content class
+
+Speculative decoding makes tokens per step, and so tok/s, depend on what the model writes. The headline C1 and C6
+rows above decode **code**: a fresh coding ask on top of frozen 404k histories (`tools/long_decode.py`; the C1 prompt
+shares nothing with the reply, so the learned drafter does all the drafting). Reasoning and prose draft far worse.
+
+| Content | Proposed / accepted drafts per step | Source |
+|---|---|---|
+| C1 404k coding | 7.35 / 5.39 per round (learned), 6.35 tokens per batch step | [speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md) §1.1, r71 |
+| C6 404k coding | 5.12 / 4.13 (learned) | same |
+| 25k C6 code edits | learned 3.39 / 2.39; lookup 48.2 / 39.1 per lookup round | same |
+| 400k C6 essays (prose) | 1.14 / 0.81 (learned); vLLM's DSpark k=5 lands 1.32 of 5 per draft on the same fixture | same; [vLLM gap report](benchmarks/reports/vllm-gap-coding-20261205.md) |
+
+- In the decode table, six-client essays run at 306.2–325.6 tok/s against 525.9 for six-client coding (the essay
+  fixture differs in prompts, context and output length, so the ratio is not the drafter alone).
+- Loosening the gate does not fix prose: at ~400k ×6 essays, gate 0.2/0.1 and 0.1/0 lost 8 % and 33 % against 0.4/0.1
+  ([ledger](benchmarks/experiment-ledger.md), "Draft confidence gate at ~400k ×6 essays"). The released drafter head is
+  no better on prose (+0.01–0.02 tokens). The drafter attends to a 128-position window of target features (study §2).
+
+**Live probes, 2026-12-09 (observations, not a benchmark).** Engine-log `speculative source=learned rounds proposed
+accepted` lines from production during a live omp session (LiteLLM deepseek route, thinking auto), plus 400-token
+probe requests sent concurrently with that session. One sample each; the log lines were not archived:
+
+| Probe | Accepted drafts per step |
+|---|---:|
+| Tight code file | 5.7 |
+| Planning text, thinking on | 1.33 |
+| Planning text, thinking off | 1.71 |
+| Prose essay | 0.57 |
+| Long thinking request in the omp session (~50k context) | ~1.07, at ~130 tok/s C1 with a ~15 ms step |
+
+- The step time was normal at ~50k context; the low rate came from the drafts.
+- Temperature is not the cause: the same code request at T=0 and T=1 accepted 169 of 189 and 170 of 181 proposed drafts.
+- The next optimisation round targets app-building agent sessions (planning, thinking and code): the
+  [app-building fixture](benchmarks/harness/README.md#app-phase-app-building-agent-fixture) as the baseline, a
+  [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) and a
+  [low-confidence tree speculation plan](docs/notes/tree-speculation-lowconf-2026-12-09.md).
+
 ### Per-run values
 
 | Metric | N1 | N2 | N3 | V1 | V2 | V3 |

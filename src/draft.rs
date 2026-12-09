@@ -20,6 +20,9 @@ pub struct DraftState {
     trace: Option<Vec<f32>>,
     /// `WW_TREE_PROBE=1`: the drafter's runner-up at the first position.
     pub(crate) runner_up: Option<u32>,
+    /// `WW_SPEC_PROBE=1`: the first position's candidates of a solo round
+    /// the confidence gate emptied (taken when the round is verified).
+    pub(crate) spec_probe: Option<crate::model::spec_probe::Candidates>,
 }
 impl DraftState {
     pub fn new() -> Self {
@@ -27,6 +30,7 @@ impl DraftState {
             attention: DraftAttention::default(),
             trace: None,
             runner_up: None,
+            spec_probe: None,
         }
     }
     pub fn ready(&self, pos: usize) -> bool {
@@ -40,6 +44,7 @@ impl DraftState {
             attention: DraftAttention::restore(rt, pos, bytes)?,
             trace: None,
             runner_up: None,
+            spec_probe: None,
         })
     }
     pub(crate) fn rotation_snapshot(&self, rt: &mut Runtime, pos: usize) -> Result<Vec<u8>> {
@@ -48,7 +53,7 @@ impl DraftState {
     }
     pub(crate) fn restore_rotation(rt: &mut Runtime, pos: usize, bytes: &[u8]) -> Result<Self> {
         let (attention, trace) = DraftAttention::decode_rotation(rt, pos, bytes)?;
-        Ok(Self { attention, trace, runner_up: None })
+        Ok(Self { attention, trace, runner_up: None, spec_probe: None })
     }
     pub(crate) fn release_device(self) {
         self.attention.release_device();
@@ -137,6 +142,9 @@ pub(crate) fn propose_many(
     let probe = crate::env::var("WW_TREE_PROBE").as_deref() == Ok("1");
     if !probe && batch_select() {
         let proposals = select_batched(rt, requests, gate.as_ref(), &logits, &h, &mix, rows)?;
+        if let ([r], [proposal]) = (&mut *requests, proposals.as_slice()) {
+            spec_probe(rt, r, &logits, proposal, concurrent_sessions);
+        }
         if requests.len() == 1 {
             return Ok(proposals);
         }
@@ -150,7 +158,9 @@ pub(crate) fn propose_many(
         } else {
             rt.markov(&logits, r.seed, r.width)?
         };
-        return Ok(vec![finish_proposal(rt, r, gate.as_ref(), &h, &mix, &ids)?]);
+        let proposal = finish_proposal(rt, r, gate.as_ref(), &h, &mix, &ids)?;
+        spec_probe(rt, r, &logits, &proposal, concurrent_sessions);
+        return Ok(vec![proposal]);
     }
     let mut proposals = Vec::with_capacity(requests.len());
     let mut offset = 0;
@@ -176,6 +186,46 @@ pub(crate) fn propose_many(
         offset += r.width;
     }
     allocate_budgets(requests, proposals, gate.as_ref(), batch_budget, adaptive_cost)
+}
+
+/// `WW_SPEC_PROBE=1`: on a solo round the confidence gate emptied, keep the
+/// drafter's first-position candidates (top-4 with probabilities, the gate's
+/// first score) for the verification to classify. Reads `logits` only; the
+/// proposal is already final. A probe failure is reported and skipped.
+fn spec_probe(
+    rt: &mut Runtime,
+    r: &mut DraftInput<'_>,
+    logits: &Dev,
+    proposal: &[u32],
+    concurrent_sessions: usize,
+) {
+    use crate::model::spec_probe;
+    r.state.spec_probe = None;
+    if !spec_probe::enabled() || concurrent_sessions != 1 || !proposal.is_empty() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    match rt.markov_row(logits, r.seed) {
+        Ok(row) => {
+            let score = r
+                .state
+                .trace
+                .as_ref()
+                .and_then(|t| t.first().copied())
+                .unwrap_or(f32::NAN);
+            // The cost covers the kernel, the read-back and the host scan
+            // (top-4 + log-sum-exp over 129,280 entries) in `from_row`.
+            let mut c = spec_probe::Candidates::from_row(row, score, 0);
+            if let Some(c) = c.as_mut() {
+                c.cost_ns = started.elapsed().as_nanos() as u64;
+            }
+            r.state.spec_probe = c;
+        }
+        Err(e) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("spec-probe: first-position row failed: {e:#}"));
+        }
+    }
 }
 
 /// The drafter's forward for one proposal batch: noise embedding, the three
@@ -746,6 +796,39 @@ mod tests {
         })();
         unsafe { ds_draft_expert_group_force(-1) };
         result
+    }
+
+    /// `WW_SPEC_PROBE`: the probe's first-position row ranks the chain's
+    /// first token first (same arithmetic as the Markov selection), so
+    /// `top1_hit` means "the drafter's first draft was right". Run (GPU agent):
+    /// WW_TEST_PACK=/mnt/models/dsv41-flash-exl3 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_markov_row_top1_is_the_chain_head -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires WW_TEST_PACK and CUDA_VISIBLE_DEVICES set to two inference GPUs"]
+    fn cuda_markov_row_top1_is_the_chain_head() -> Result<()> {
+        use std::path::PathBuf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "select both inference GPUs"
+        );
+        let mut rt = Runtime::open(&PathBuf::from(crate::env::var("WW_TEST_PACK")?), [0, 1])?;
+        rt.layer(39)?;
+        let mut rng = Lcg(29);
+        for width in [1, 7, 16] {
+            for _ in 0..8 {
+                let logits: Vec<f32> = (0..width * VOCAB).map(|_| rng.logit()).collect();
+                let logits = rt.to_device(&logits)?;
+                let seed = rng.id() as u32;
+                let ids = rt.markov(&logits, seed, width)?;
+                let chain = rt.token_ids(&ids)?;
+                let row = rt.markov_row(&logits, seed)?;
+                let c = crate::model::spec_probe::Candidates::from_row(row, f32::NAN, 0)
+                    .context("no finite entry")?;
+                ensure!(c.top[0].0 == chain[0], "width {width}: row top-1 {} vs chain {}", c.top[0].0, chain[0]);
+            }
+        }
+        Ok(())
     }
 
     #[test]

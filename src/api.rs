@@ -897,6 +897,10 @@ struct Metrics {
     /// Cumulative `WW_STEP_TIMING` sums (present while it is on).
     #[serde(skip_serializing_if = "Option::is_none")]
     step_timing: Option<crate::model::step_timing::Stats>,
+    /// `WW_SPEC_PROBE=1` counters (solo steps by class, gated-step hits;
+    /// present while it is on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_probe: Option<crate::model::spec_probe::Counts>,
 }
 async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     let mut sample = s.metrics.lock().unwrap().clone();
@@ -931,6 +935,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.runtime_flags = Some(flags);
     (sample.fast_attn_v2_launches, sample.fast_attn_v3_launches) = fast_attn_launches();
     sample.step_timing = crate::model::step_timing::stats();
+    sample.spec_probe = crate::model::spec_probe::stats();
     Json(sample)
 }
 

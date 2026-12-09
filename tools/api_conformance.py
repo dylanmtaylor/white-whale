@@ -6,8 +6,11 @@ Two modes:
       `cargo test ... capture_api_fixtures -- --ignored`) through an httpx MockTransport, so the `openai`
       and `anthropic` clients parse exactly the bytes the server emits. Asserts the scripted content.
   live (GPU session): --base http://127.0.0.1:8001 [--model ID]; key from WW_API_KEY / API_KEY / the env
-      files (tools/ww_env.py; none for an open server). Sends tiny requests (max 64 output tokens) and
-      asserts shapes only.
+      files (tools/ww_env.py; none for an open server). Sends tiny requests (max 64 output tokens, a prompt
+      that asks for the single get_weather tool, thinking off on the chat / messages routes so the call fits)
+      and asserts shapes only. A tool call is optional live: when the model answers without one, the
+      tool-call checks print "skipped: model did not call a tool" instead of failing.
+  --shapes-only: live semantics (shapes, optional tool calls) on fixture replay, e.g. a saved live capture.
 
 Run with the SDKs, no install needed:
   uv run --no-project --with openai --with anthropic python tools/api_conformance.py
@@ -64,9 +67,12 @@ def fixture_transport(directory: Path) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
+OPTIONAL = (IndexError, KeyError, TypeError, AttributeError, StopIteration)  # an absent tool call
+
+
 class Check:
     def __init__(self, live: bool):
-        self.live, self.passed, self.failed = live, 0, 0
+        self.live, self.passed, self.failed, self.skipped = live, 0, 0, []
 
     def __call__(self, name, fn):
         try:
@@ -78,20 +84,46 @@ class Check:
             print(f"FAIL  {name}: {type(e).__name__}: {e}")
 
     def scripted(self, cond, what):
-        """Content assertion that only holds for the scripted fixtures."""
-        if not self.live:
-            assert cond, what
+        """Content assertion that only holds for the scripted fixtures. `cond` is a zero-arg callable: it is never
+        evaluated live (it may index structure a live answer does not have)."""
+        if self.live:
+            return
+        try:
+            ok = cond()
+        except OPTIONAL as e:
+            raise AssertionError(f"{what}: {type(e).__name__}: {e}") from e
+        assert ok, what
+
+    def tool(self, get, shape, what, exact=None):
+        """An optional tool call: `get()` returns it (or raises / returns None when the answer has none).
+        Fixtures: it must be there and pass `shape` and `exact`. Live: absent -> skipped (recorded, not a failure);
+        present -> `shape` must hold."""
+        try:
+            call = get()
+        except OPTIONAL:
+            call = None
+        if call is None:
+            if self.live:
+                self.skipped.append(what)
+                print(f"skip  {what}: skipped: model did not call a tool")
+                return
+            raise AssertionError(f"{what}: no tool call")
+        assert shape(call), f"{what}: shape"
+        if not self.live and exact is not None:
+            assert exact(call), what
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", help="live server root, e.g. http://127.0.0.1:8001 (default: replay fixtures)")
     ap.add_argument("--fixtures", type=Path, default=FIXTURES)
     ap.add_argument("--model", default=None, help="model id (default: WW_MODEL_ID or DeepSeek V4.1 Flash)")
-    a = ap.parse_args()
-    live = a.base is not None
+    ap.add_argument("--shapes-only", action="store_true", help="live semantics on fixture replay (shapes only, "
+                    "optional tool calls)")
+    a = ap.parse_args(argv)
+    live = a.base is not None or a.shapes_only
     model = a.model or ww_env.model_id()
-    if live:
+    if a.base is not None:
         key = ww_env.client_key(a.base) or "no-key"  # SDKs insist on a value; an open server ignores it
         http = httpx.Client(timeout=600)
         root = a.base.rstrip("/")
@@ -101,30 +133,43 @@ def main():
     oa = openai.OpenAI(base_url=root + "/v1", api_key=key, http_client=http, max_retries=0)
     an = anthropic.Anthropic(base_url=root, api_key=key, http_client=http, max_retries=0)
     check = Check(live)
-    user = [{"role": "user", "content": "x x" if not live else "Say hi in three words."}]
+    user = [{"role": "user", "content": "x x" if a.base is None else
+             "What is the weather in Paris right now? Call the get_weather tool with city Paris."}]
+    # live: thinking off so a tool call fits in 64 tokens (`tool_choice` naming a tool is not supported here)
+    off = {"thinking": {"type": "disabled"}} if a.base is not None else None
+
+    def weather(name, args):
+        """Shape of a get_weather call: the name, and arguments that parse to an object."""
+        parsed = json.loads(args) if isinstance(args, str) else args
+        return name == "get_weather" and isinstance(parsed, dict)
 
     def chat():
         r = oa.chat.completions.create(model=model, messages=user, tools=TOOL_OPENAI, max_tokens=64,
-                                       stream_options=None)
+                                       stream_options=None, extra_body=off)
         assert r.object == "chat.completion" and r.model == model
         assert r.usage.prompt_tokens_details is not None and r.usage.completion_tokens_details is not None
         assert r.usage.total_tokens == r.usage.prompt_tokens + r.usage.completion_tokens
-        check.scripted(r.choices[0].message.tool_calls[0].function.arguments == '{"city":"Paris"}', "tool call")
-        check.scripted(r.usage.prompt_tokens_details.cached_tokens == 5, "cached tokens")
-        check.scripted(r.usage.completion_tokens_details.reasoning_tokens == 4, "reasoning tokens")
-        check.scripted(r.choices[0].finish_reason == "tool_calls", "finish reason")
+        check.tool(lambda: r.choices[0].message.tool_calls[0].function,
+                   lambda f: weather(f.name, f.arguments), "chat tool call",
+                   exact=lambda f: f.arguments == '{"city":"Paris"}')
+        check.tool(lambda: r.choices[0].message.tool_calls[0], lambda c: r.choices[0].finish_reason == "tool_calls",
+                   "chat finish reason")
+        check.scripted(lambda: r.usage.prompt_tokens_details.cached_tokens == 5, "cached tokens")
+        check.scripted(lambda: r.usage.completion_tokens_details.reasoning_tokens == 4, "reasoning tokens")
 
     def chat_stream():
         text, calls, usage = "", [], None
         for chunk in oa.chat.completions.create(model=model, messages=user, tools=TOOL_OPENAI, max_tokens=64,
-                                                stream=True, stream_options={"include_usage": True}):
+                                                stream=True, stream_options={"include_usage": True},
+                                                extra_body=off):
             if chunk.usage:
                 usage = chunk.usage
             for c in chunk.choices:
                 text += c.delta.content or ""
                 calls += c.delta.tool_calls or []
         assert usage is not None and usage.prompt_tokens_details is not None
-        check.scripted(text == "Hello world." and calls[0].function.name == "get_weather", "stream content")
+        check.scripted(lambda: text == "Hello world.", "stream content")
+        check.tool(lambda: calls[0].function, lambda f: f.name == "get_weather", "chat stream tool call")
 
     def responses():
         r = oa.responses.create(model=model, input=user[0]["content"], instructions="Be brief.",
@@ -132,9 +177,9 @@ def main():
         assert r.object == "response" and r.status in ("completed", "incomplete") and r.model == model
         assert r.usage.input_tokens_details is not None and r.usage.output_tokens_details is not None
         types = [item.type for item in r.output]
-        check.scripted(types == ["reasoning", "message", "function_call"], f"output items {types}")
-        check.scripted(r.output_text == "Hello world.", "output_text")
-        check.scripted(r.usage.input_tokens_details.cached_tokens == 3, "cached tokens")
+        check.scripted(lambda: types == ["reasoning", "message", "function_call"], f"output items {types}")
+        check.scripted(lambda: r.output_text == "Hello world.", "output_text")
+        check.scripted(lambda: r.usage.input_tokens_details.cached_tokens == 3, "cached tokens")
 
     def responses_stream():
         seen = []
@@ -146,26 +191,31 @@ def main():
         assert seen[:2] == ["response.created", "response.in_progress"], seen[:2]
         assert seen[-1] in ("response.completed", "response.incomplete"), seen[-1]
         assert final.usage is not None
-        check.scripted([i.type for i in final.output] == ["reasoning", "message", "function_call"], "final items")
-        check.scripted(final.output_text == "Hello world.", "final output_text")
+        check.scripted(lambda: [i.type for i in final.output] == ["reasoning", "message", "function_call"],
+                       "final items")
+        check.scripted(lambda: final.output_text == "Hello world.", "final output_text")
 
     def messages():
-        m = an.messages.create(model=model, max_tokens=64, messages=user, tools=TOOL_ANTHROPIC)
+        m = an.messages.create(model=model, max_tokens=64, messages=user, tools=TOOL_ANTHROPIC, extra_body=off)
         assert m.type == "message" and m.model == model
         assert m.usage.cache_read_input_tokens is not None and m.usage.cache_creation_input_tokens == 0
-        check.scripted([b.type for b in m.content] == ["thinking", "text", "tool_use"], "content blocks")
-        check.scripted(m.stop_reason == "tool_use" and m.usage.cache_read_input_tokens == 7, "stop/usage")
+        check.scripted(lambda: [b.type for b in m.content] == ["thinking", "text", "tool_use"], "content blocks")
+        check.scripted(lambda: m.usage.cache_read_input_tokens == 7, "cache read")
+        check.tool(lambda: next(b for b in m.content if b.type == "tool_use"),
+                   lambda b: weather(b.name, b.input) and m.stop_reason == "tool_use", "messages tool_use")
 
     def messages_stream():
         events = []
-        with an.messages.stream(model=model, max_tokens=64, messages=user, tools=TOOL_ANTHROPIC) as s:
+        with an.messages.stream(model=model, max_tokens=64, messages=user, tools=TOOL_ANTHROPIC, extra_body=off) as s:
             for event in s:
                 events.append(event.type)
             final = s.get_final_message()
         assert events[0] == "message_start" and final.usage.output_tokens > 0
-        check.scripted([b.type for b in final.content] == ["thinking", "text", "tool_use"], "content blocks")
-        check.scripted(final.content[2].input == {"city": "Paris"}, "tool input")
-        check.scripted(final.usage.cache_read_input_tokens == 7, "cache read")
+        check.scripted(lambda: [b.type for b in final.content] == ["thinking", "text", "tool_use"], "content blocks")
+        check.tool(lambda: next(b for b in final.content if b.type == "tool_use"),
+                   lambda b: weather(b.name, b.input), "messages stream tool input",
+                   exact=lambda b: b.input == {"city": "Paris"})
+        check.scripted(lambda: final.usage.cache_read_input_tokens == 7, "cache read")
 
     def count_tokens():
         n = an.messages.count_tokens(model=model, messages=user, tools=TOOL_ANTHROPIC)
@@ -176,7 +226,7 @@ def main():
         assert model in ids or not live, ids
         page = an.models.list()
         assert all(m.type == "model" and m.display_name for m in page.data)
-        check.scripted(ids[0] == "DeepSeek V4.1 Flash" and "deepseek-reasoner" in ids, f"ids {ids}")
+        check.scripted(lambda: ids[0] == "DeepSeek V4.1 Flash" and "deepseek-reasoner" in ids, f"ids {ids}")
 
     def unknown_model():
         try:
@@ -201,10 +251,12 @@ def main():
                      ("anthropic messages stream", messages_stream), ("anthropic count_tokens", count_tokens),
                      ("models (both SDKs)", models), ("unknown model 404 (both SDKs)", unknown_model),
                      ("responses overflow -> response.failed", overflow)]:
-        if live and name.startswith("responses overflow"):
+        if a.base is not None and name.startswith("responses overflow"):
             continue  # a 600k-token prompt is not a tiny request; the fixture covers it
         check(name, fn)
-    print(f"{check.passed} passed, {check.failed} failed ({'live ' + a.base if live else 'fixtures'})")
+    skipped = f", {len(check.skipped)} tool check(s) skipped (no tool call)" if check.skipped else ""
+    mode = "live " + a.base if a.base is not None else "fixtures, shapes only" if live else "fixtures"
+    print(f"{check.passed} passed, {check.failed} failed{skipped} ({mode})")
     return 1 if check.failed else 0
 
 
