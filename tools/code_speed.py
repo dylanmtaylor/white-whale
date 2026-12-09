@@ -31,7 +31,7 @@ def request(args, prompt, limit, key, *, bypass_proxy_cache=False):
     if bypass_proxy_cache:
         payload["cache"] = {"no-cache": True, "no-store": True}
     req = Request(args.base.rstrip("/") + "/chat/completions", data=json.dumps(payload).encode(),
-                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+                  headers={"Content-Type": "application/json", **ww_env.auth_headers(key)})
     start = time.perf_counter()
     first = last = usage = finish = None
     chunks = []

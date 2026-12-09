@@ -11,7 +11,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 @unittest.skipUnless(importlib.util.find_spec("openai") and importlib.util.find_spec("anthropic"),
-                     "openai / anthropic SDKs not installed (use uv, see the module docstring)")
+                     "needs the openai and anthropic SDKs: uv run --no-project --with openai --with anthropic "
+                     "python tools/api_conformance.py")
 class SdkFixtures(unittest.TestCase):
     def test_fixtures_parse_with_the_official_sdks(self):
         r = subprocess.run([sys.executable, str(REPO / "tools" / "api_conformance.py")],

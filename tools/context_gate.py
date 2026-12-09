@@ -17,7 +17,7 @@ def post(base, endpoint, key, payload):
     request = Request(
         base.rstrip("/") + endpoint,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+        headers={"Content-Type": "application/json", **ww_env.auth_headers(key)},
     )
     with urlopen(request, timeout=7200) as response:
         return json.load(response)

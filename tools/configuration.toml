@@ -414,11 +414,11 @@ note = "Accepts only 0 or 1. Short matches propose none (once learned costs are 
 [flags.WW_ADMIN_FLAGS]
 group = "server"
 kind = "bool"
-default = "unset (on)"
+default = "unset (on with an API key; OFF on an open server)"
 status = "active"
 source = "src/api.rs"
-doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them."
-note = "Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::parse_admin_flags(crate::env::var(\"WW_ADMIN_FLAGS\").ok().as_deref())@@). Boot-only, not itself switchable. admin_enabled() reads an invalid value as off (src/runtime_flags.rs@@parse_admin_flags(crate::env::var(\"WW_ADMIN_FLAGS\").ok().as_deref()).unwrap_or(false)@@)."
+doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them. Without an API key (open server) they need an explicit 1."
+note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). Boot-only, not itself switchable. admin_enabled() reads an invalid value as off."
 
 [flags.WW_AGENT_TEXT_CACHE]
 group = "server"
@@ -444,7 +444,7 @@ kind = "string"
 default = "unset (falls back to DSV41_API_KEY, then LITELLM_MASTER_KEY; none set or all empty = open server)"
 status = "active"
 source = "src/api.rs"
-doc = "Optional bearer token (Authorization: Bearer or x-api-key) every route except /health requires when set; unset or empty leaves the server open and ignores credentials (API.md, Auth)."
+doc = "Optional bearer token (Authorization: Bearer or x-api-key) every route except /health requires when set; unset or empty leaves the server open and ignores credentials (API.md, Auth): then /admin/flags is off unless WW_ADMIN_FLAGS=1, /metrics stays readable, and the boot log warns when bound to 0.0.0.0."
 note = "compose.yml passes it to the container as LITELLM_MASTER_KEY, which the engine reads as the last fallback (src/api.rs@@let key = match env(\"WW_API_KEY\")? {@@). The boot line says api key: required or none (open server)."
 
 [flags.WW_ASYNC_TRANSIENTS]
@@ -912,7 +912,8 @@ status = "active"
 source = "src/api.rs"
 doc = "Output cap for OpenAI chat and Responses requests that set no max_tokens / max_completion_tokens / max_output_tokens; Anthropic requests keep their 4096 default."
 note = "Positive integer, else boot fails (src/api.rs@@let default_max_tokens = match env(\"WW_DEFAULT_MAX_TOKENS\")? {@@). A default larger than the room left adds the x-ds4-default-max-tokens header."
-example = "Output cap for OpenAI chat / Responses requests that set none (default: the remaining window)."
+example = "Output cap for OpenAI chat / Responses requests that set none (unset: the remaining window); recommended behind shared clients, e.g. 65536 (the ~/llm stack's value)."
+example_value = "65536"
 
 [flags.WW_DEFER_FINISH]
 group = "decode"

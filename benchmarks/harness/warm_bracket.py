@@ -221,7 +221,7 @@ class Engine:
     def req(self, method, path, body=None) -> tuple[int, dict[str, Any]]:
         data = None if body is None else json.dumps(body).encode()
         r = urllib.request.Request(self.base + path, data=data, method=method,
-                                   headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+                                   headers={**ww_env.auth_headers(self.key), "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(r, timeout=self.timeout) as resp:
                 raw = resp.read()
@@ -1008,7 +1008,7 @@ echo "      env -u SHELLOPTS bash $G/cmp_gate.sh GC <arm>   (per arm; GCC is the
 
 # ------------------------------------------------------------------------------------------ dry run
 def curl(method, base, path, body=None):
-    c = f"curl -s -m 30 -X {method} -H \"Authorization: Bearer $API_KEY\""
+    c = f"curl -s -m 30 -X {method} ${{API_KEY:+-H \"Authorization: Bearer $API_KEY\"}}"
     if body is not None:
         c += f" -H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))}"
     return c + f" {base}{path}"

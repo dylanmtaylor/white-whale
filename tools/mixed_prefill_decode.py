@@ -22,7 +22,7 @@ def cold(url, key, seed, words):
     text = " ".join(f"{rng.choice(('alpha', 'beta', 'gamma', 'delta'))}{rng.randint(0, 99999)}" for _ in range(words))
     body = {"model": ww_env.model_id(), "stream": True, "max_tokens": 16, "temperature": 0,
             "messages": [{"role": "user", "content": "Reply with the FIRST code only.\n" + text}]}
-    req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **ww_env.auth_headers(key)})
     started, first = time.monotonic(), None
     with urlopen(req, timeout=600) as response:
         for line in response:

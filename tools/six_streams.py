@@ -43,7 +43,7 @@ DEFAULT_SEED = 268815548685955
 def http(base, path, key, body=None):
     data = None if body is None else json.dumps(body).encode()
     return urlopen(Request(base.rstrip("/") + path, data=data,
-                           headers={"Authorization": "Bearer " + key,
+                           headers={**ww_env.auth_headers(key),
                                     "Content-Type": "application/json"}), timeout=21600)
 
 

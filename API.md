@@ -48,6 +48,20 @@ Two modes, chosen at boot:
 | Key required | The first non-empty of `WW_API_KEY`, `DSV41_API_KEY`, `LITELLM_MASTER_KEY` | Every route except `/health` needs `Authorization: Bearer <key>` or `x-api-key: <key>`; otherwise HTTP 401 |
 
 - The 401 body uses the path's wire shape with `type: "authentication_error"`.
+- An open server answers anyone who can reach the port: `serve` binds `0.0.0.0` by default (host networking in the compose files), and the boot log warns `OPEN SERVER on 0.0.0.0:...`. Set a key, or bind `--host 127.0.0.1`.
+- `/metrics` (read-only counters) stays reachable without a key on an open server.
+
+### Admin routes
+
+`/admin/flags` changes engine flags at runtime, so it follows the auth mode:
+
+| `WW_ADMIN_FLAGS` | Key required | Open server |
+|---|---|---|
+| unset | enabled | **disabled** (404) |
+| `1` | enabled | enabled (explicit opt-in) |
+| `0` | disabled (404) | disabled (404) |
+
+The boot log line is one of `admin flags: enabled (key required)`, `admin flags: enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1)` or `admin flags: disabled`.
 - The compose files pass `${WW_API_KEY:-${LITELLM_MASTER_KEY:-}}`, so an empty key in `deploy/.env` means an open server.
 - The `~/llm` model-cli template always passes the LiteLLM master key, so that stack stays key-protected.
 - The benchmark harness (`load_key`, `tools/ww_env.py client_key`) sends no key when none is configured, and fails only if the server answers an unauthenticated `GET /v1/models` with 401.
@@ -73,9 +87,9 @@ Two modes, chosen at boot:
 | GET | `/models/{id}` | `/v1/models/{id}` | both | key mode | no | |
 | GET | `/anthropic/v1/models/{id}` | `/v1/models/{id}` | both | key mode | no | 404 in the Anthropic shape |
 | GET | `/metrics` | | - | key mode | no | Scheduler, swap, prefix and error counters (JSON) |
-| GET | `/admin/flags` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` ([docs/runtime-flags-2026-12-07.md](docs/notes/runtime-flags-2026-12-07.md)) |
-| POST | `/admin/flags` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` |
-| POST | `/admin/flags/reset` | | - | key mode | no | Only with `WW_ADMIN_FLAGS=1` |
+| GET | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) ([runtime flags](docs/notes/runtime-flags-2026-12-07.md)) |
+| POST | `/admin/flags` | | - | key mode | no | See [Admin routes](#admin-routes) |
+| POST | `/admin/flags/reset` | | - | key mode | no | See [Admin routes](#admin-routes) |
 | GET | `/health` | | - | never | no | Empty 200 |
 
 - Unknown paths get a JSON 404 and wrong methods a JSON 405, both in the path's wire shape.
@@ -186,7 +200,9 @@ Input items:
 - The schemas go into the system prompt; the model answers in DSML, which the server parses into calls.
 - `tool_choice`: `auto` (default) and `none` (tools are then not rendered). `required`, `any` and named tools get HTTP 400: there is no constrained tool sampler, so a call cannot be forced.
 - Unsupported tool types get HTTP 400 naming the type: Anthropic server tools (`web_search_20250305`, `bash_*`, `text_editor_*`, `code_execution_*`, ...), OpenAI/Responses `web_search`, `custom`, `mcp`, `file_search` and other built-ins.
-- `WW_DROP_UNSUPPORTED_TOOLS=1` drops those tools instead; the response then carries `x-ww-dropped-tools: <types>`.
+- `WW_DROP_UNSUPPORTED_TOOLS=1` drops those tools instead; the response then carries `x-ww-dropped-tools: <types>` (absent when nothing was dropped).
+- Responses `namespace` tools (Codex 0.173 always sends `multi_agent_v1`) are supported: their nested function tools are rendered under their own names, and a call to one of them comes back as a `function_call` item with `namespace: "<namespace name>"`. They are never dropped.
+- Before this server rejected them, Anthropic server tools were rendered as plain functions. Through LiteLLM nothing changes: its web-search interception rewrites `web_search_20250305` into a function tool before the request reaches the engine.
 - Call ids: `call-<response id>-<n>` (`n` counts from 0 per response), e.g. `call-msg-6b191f99-6-0`, `call-chatcmpl-6b191f99-2-0`, `call-resp_6b191f99_4-0`.
 - Streaming: each call is sent whole once its DSML block closes (arguments in one delta, never split).
 - Tool results are rendered in the order of the assistant's calls, matched by id.
@@ -263,6 +279,7 @@ Each frame has `event: <type>`, and `data` carries `type` and a `sequence_number
 | OpenAI | `prompt_tokens` (all), `completion_tokens`, `total_tokens`, `prompt_tokens_details.cached_tokens`, `completion_tokens_details.reasoning_tokens`, `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` (DeepSeek names) |
 | Responses | `input_tokens` (all), `input_tokens_details.cached_tokens`, `output_tokens`, `output_tokens_details.reasoning_tokens`, `total_tokens` |
 
+- Anthropic `input_tokens` is the **uncached** part only: the whole prompt is `input_tokens + cache_read_input_tokens` (a test asserts this with a restored prefix). Through LiteLLM, spend logs therefore price the restored prefix at the cache-read rate.
 - Cached = the prefix the scheduler restored at admission (`/metrics` `prefix_reused_tokens` sums the same values).
 - Reasoning tokens = generated tokens consumed before thinking ended, including the closing `</think>`.
 - Output tokens count every generated token, including an end-of-sequence token.
@@ -324,7 +341,19 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
-- When the output budget is capped by the window (or by a default larger than the room), the response carries `x-ds4-effective-max-tokens` plus `x-ds4-requested-max-tokens` (explicit budget) or `x-ds4-default-max-tokens` (default).
+- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the `~/llm` model-cli stack uses 65536).
+
+### Response headers
+
+| Header | When | Value |
+|---|---|---|
+| `request-id`, `x-request-id` | Every response | `req_<hex>` |
+| `x-ds4-effective-max-tokens` | Output budget capped by the window or a default larger than the room | Tokens the request may generate |
+| `x-ds4-requested-max-tokens` | Same, explicit budget | The requested budget |
+| `x-ds4-default-max-tokens` | Same, no budget in the request | The default that applied |
+| `x-ww-dropped-tools` | `WW_DROP_UNSUPPORTED_TOOLS=1` dropped at least one tool | Comma-separated tool types |
+
+The `x-ds4-*` names predate the White Whale rename and are kept for existing clients; new headers use `x-ww-*`.
 
 ## Client recipes
 
@@ -427,9 +456,24 @@ Going direct skips the `~/llm` LiteLLM proxy (`lite-llm/litellm_config.yaml`, `l
 
 ## Conformance
 
+`tools/api_conformance.py` needs the `openai` and `anthropic` packages; run it through `uv run --no-project --with openai --with anthropic` (the unittest wrapper skips without them).
+
 | Check | Command |
 |---|---|
 | Router-level wire tests (CPU) | `cargo test --release --features recipe-prefill,flashinfer-prefill api::` |
 | Regenerate `tests/fixtures/api/` after an intended shape change | `cargo test ... capture_api_fixtures -- --ignored` |
 | Fixtures through the official SDK parsers (CPU) | `uv run --no-project --with openai --with anthropic python tools/api_conformance.py` |
 | Same against a live server (GPU session, tiny requests) | `uv run --no-project --with openai --with anthropic python tools/api_conformance.py --base http://127.0.0.1:8001` |
+
+### GPU validation plan (live server, tiny requests)
+
+| Check | How |
+|---|---|
+| SDK shapes on all wires | `tools/api_conformance.py --base http://127.0.0.1:8001` |
+| Claude Code direct | `ANTHROPIC_BASE_URL=http://127.0.0.1:8001`, model env vars set to `deepseek-flash`; one turn with a tool call |
+| Claude Code WebSearch through LiteLLM | One WebSearch turn via the proxy: its interception rewrites the server tool before the engine, so it must still work |
+| Codex direct | The provider block in [Codex](#codex); one `codex exec` turn with a shell call (namespace tools accepted) |
+| Pi, omp | `model-cli pi --direct`, `model-cli omp --direct` |
+| opencode, DeepSeek SDK | The recipes above |
+| LiteLLM unchanged | `anthropic/`, `openai/`, `deepseek/` routes answer as before (`openai/` capped by `WW_DEFAULT_MAX_TOKENS=65536`) |
+| Open-server boot | Without a key: boot log `api key: none (open server)`, the `OPEN SERVER` warning, `admin flags: disabled` |

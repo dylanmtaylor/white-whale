@@ -26,7 +26,7 @@ def prompt(start):
 def stream(url, key, start, text, barrier):
     body = {"model": ww_env.model_id(), "stream": True, "stream_options": {"include_usage": True},
             "max_tokens": 1500, "temperature": 0, "messages": [{"role": "user", "content": text}]}
-    req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **ww_env.auth_headers(key)})
     usage = finish = first = None
     done = False
     chunks = {"reasoning": [], "content": []}
