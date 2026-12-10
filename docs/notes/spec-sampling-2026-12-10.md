@@ -175,5 +175,9 @@ rule, on confident positions) stays exact. It keeps the greedy draft's acceptanc
   chained engine whose argmax/sample choice depends on the drawn prefix (df 24). GPU (ignored,
   `spec_sampling_kernels` part 4): decisions, rows and draws vs the reference on spiked rows, the one-hot row through
   `ds4_spec_verify` (20k, chi2 and acceptance ≈ P(x)).
+- **CPU results** (`cargo test --release`, 569 pass in the bin, 7 adaptive tests): committed vs p chi2 4.93 (peaked,
+  all argmax), 7.99 (flat, none), 5.88 / 8.42 (mixed τ 0.7 / 0.5), critical 29.88; chained engine chi2 24.43 at df 24
+  (328k argmax / 224k sampled positions); peaked acceptance 0.9450 (p(argmax) 0.9445) vs sampled 0.8148 (Σ min 0.8151).
+  The GPU test part 4 has not run.
 - **Bracket:** [adaptive-draft-bracket](../../benchmarks/harness/plans/adaptive-draft-bracket.md) (C / X0.9 / X0.7 / C
   on planning + default, T = 1, same seeds; distribution gate once for X0.7).
