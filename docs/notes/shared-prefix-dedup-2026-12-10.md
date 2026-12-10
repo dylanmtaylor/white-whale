@@ -1,0 +1,110 @@
+<!-- status: open
+conclusion: WW_PREFIX_SHARE=1 (boot-only, needs an active WW_PREFIX_GRID) makes concurrent prompts with a common prefix of at least one chunk compute it once: per step, a follower whose prompt matches a further-ahead prefilling session (the leader) on the tier's own chunk keys waits (an empty step) while the leader computes the shared chunks, the leader stores each shared chunk multiple right after its chunk (RAM tier, pinned while followers wait), and the follower restores the highest published chunk multiple and prefills only its tail. A follower whose leader makes no progress for WW_PREFIX_SHARE_WINDOW_MS (default 2000) falls back to prefilling itself. Identity rests on the grid argument (restores only at chunk multiples, every share point a store point of the leader). Expected on the six 25.6k edits: slowest first token ~2.6-3.5 s instead of 12.4 s, 30,870 instead of 153,750 prefilled rows. CPU-built and tested; GPU bracket pending.
+link: ../../benchmarks/harness/plans/shared-prefix-bracket.md
+-->
+# Shared-prefix dedup for concurrent prompts (2026-12-10)
+
+Branch `perf/shared-prefix-dedup` from `main` `bffeb47b`. CPU design, implementation and tests; the GPU bracket ([plan](../../benchmarks/harness/plans/shared-prefix-bracket.md)) is pending.
+
+## 1. The gap
+
+[BENCHMARKS.md, "Where vLLM still wins"](../../BENCHMARKS.md#where-vllm-still-wins), final comparison 2026-12-09:
+
+| Six concurrent cold 25.6k edits (`tools/edit_scaling.py`, wave 0) | White Whale | vLLM |
+|---|---:|---:|
+| Slowest first token | 12.36 s | 2.67 s |
+| Prompt tokens computed | ~153,750 (all six) | ~26,000 (332,800 of 358,750 phase tokens were prefix-cache hits) |
+
+The fixture: each prompt is the same 700-function module (~25.5k tokens) followed by a short instruction that names a different function range (`prompt()` in `tools/edit_scaling.py`). The prompts are 25,625 tokens; the common prefix covers both full chunks at chunk 12,288 (`last_compute` = 24,576). This is the shape of a Codex/omp sub-agent fan-out (several sub-agents with the same system prompt and context) and of parallel tool-use fan-out.
+
+## 2. Why White Whale prefills six copies today
+
+| Mechanism | What it does | Why it does not help here |
+|---|---|---|
+| Admission restore (`start_request`, `restore_at`) | Restores the furthest snapshot present in the tier **at admission** | All six are admitted in one scheduler pass, before any of them has computed a chunk. The tier is never consulted again for a resident session. |
+| Round-robin prompt order (`WW_PROMPT_ORDER` unset = `rr`, production) | Every prefilling session runs one chunk per step | Step 1 runs `[0, 12288)` six times, step 2 `[12288, 24576)` six times. All six finish together (~12.4 s). |
+| `WW_PREFIX_WAIT_MS` (round 47; off in production) | Holds a new **job** out of the slots until an earlier "donor" request **completes** | Waits for the donor's whole response, not its prefill (round 47: 8.26 s vs 16.19 s, but the first-output release variant changed outputs). The donor must be a tool/short-budget request (`prefix_donor`), exactly one donor must match, nothing may be decoding, and the probe (`pending_shared_rows`) checks legacy points only. The 25.6k edits ask for 1,500 tokens and arrive together: no donor qualifies. |
+| `WW_PREFIX_PENDING_PIN` | Pins a finished prompt's checkpoints | Only protects completed prompts' snapshots from eviction. |
+| Round 46 observer (`WW_PREFIX_OVERLAP`) | Counts shareable pending rows at admission | Measurement only. Ordinary concurrent edits had 0 shareable rows; shared-reference launches had 98,304. |
+
+So the answer to "wait window too short, match granularity, pinning, or completed snapshots only?": **all admission-time mechanisms see only completed snapshots, and nothing re-checks the tier between chunks.** Granularity is not the blocker (the tier keys every 64-token block; the six prompts match on both full chunks), and the wait is not too short (it is a whole-response wait at the scheduler, behind a donor filter the fixture does not pass).
+
+## 3. The lever
+
+`WW_PREFIX_SHARE=0|1` (default off, **boot-only**), `WW_PREFIX_SHARE_WINDOW_MS` (default 2000, 1..=60000), `WW_PREFIX_SHARE_MIN_TOKENS` (default: the prefill chunk; at least one chunk). Engine-side, in `Model::step_batch` (`src/model.rs`) with the pure planner in `src/prefix_share.rs`.
+
+1. **Keys.** At admission a session on a share boot computes the tier keys of its prompt at every chunk multiple up to its `last_compute` (`PrefixCache::chunk_keys`: the same SHA-256 chain over identity, span and tokens that `restore_at` and `store` use). Two sessions share `S` rows when their first `S / chunk` keys are equal; `S` is capped at both prompts' `last_compute`, so every share point is a chunk multiple strictly below each prompt's end.
+2. **Leader and follower (per step, `prefix_share::plan`).** For each prefilling session F at a chunk multiple, the leader is the matching session L with the largest shared extent `S ≥ max(MIN_TOKENS, F.pos + chunk)` that is ahead of F in the order (position, then earlier arrival). The order is strict, so the furthest session never waits and there is no cycle.
+3. **Leader publication.** For every leader with a waiting follower, the planner names the next chunk multiple `X = L.pos + chunk ≤ S`. `X` is inserted into the leader's store points before its chunk runs, so the chunk that ends at `X` is prepared exactly like a chunk ending at a checkpoint (decoder tail kept, DSpark observed). Right after that chunk the leader stores at `X` (`share_store` → `store_prefill`, RAM-only unless `X` is one of its legacy checkpoints) instead of at the start of its next chunk. The asynchronous copy overlaps the step's remaining chunks and decode and is finished before the step returns (no copy crosses a step boundary, where a rotation could suspend the leader), so the snapshot is published at the start of the next step.
+4. **Follower decision.** Let `P` = the highest chunk multiple in `(F.pos, S]` whose key is published (RAM or in flight) and that is a valid restore for F (section 4.3).
+   - The leader still has points to publish in `(P, S]` and has made progress within the window: **wait** (an empty step, like the arrival-order deferral). No intermediate restore: F restores once, at the end.
+   - The leader finished the shared extent (`P = S`), or stopped being a leader (cancelled, suspended, not ready, decoding): **restore** at `P` (if above `F.pos`) and prefill from there in the same step.
+   - No leader progress for `WINDOW_MS` (the timer restarts whenever the leader's position advances): **fallback**: restore at `P` if any, then prefill; F never follows again in this prompt (no ping-pong).
+5. **Pinning.** Each step the planner names, per leader with waiting followers, the highest published share point; the tier pins exactly those keys (`PrefixCache::set_share_pins`, a separate pin list that `remember` may not evict, capped at half the RAM tier) and unpins the rest. They are released when nobody waits.
+6. **Counters.** `/metrics` `prefix_share` whenever `WW_PREFIX_SHARE` is set: `active`, `leaders`, `followers` (sessions, once each), `restores`, `chunks_shared`, `rows_saved` (restored position minus the follower's position before it), `waits_ms` (follower time spent in waiting steps), `fallbacks` (window expiries), `pinned`. Per restore: `prefix share restore tokens=X prompt=P rows_saved=R waited_ms=W[ fallback]`, next to the existing `prefix tier=ram tokens=` line.
+
+### Why boot-only
+
+It requires an active prefix grid (boot-only: the `g1-` namespace) and adds per-session admission state (the chunk keys). A runtime flip would leave followers mid-wait and sessions without keys; the bracket uses cold boots anyway. The boot line prints `prefix share: on (...)` or `requested but inert: <reason>`.
+
+### Inert configurations
+
+Inert (boot line, `/metrics` `active=false`) when the grid is not active (`WW_PREFIX_GRID` off or inert: pipeline prefill, chunk ≤ 128, `WW_PROMPT_LANES=2`, decoder prune without bounded replay, `WW_FULL_TAIL_ROWS` below the max context with TP2 prefill), when the RAM tier is off (`WW_PREFIX_RAM_MIB=0`: the leader's share points are RAM-only), or when the chunk is not a multiple of 64.
+
+## 4. The identity argument
+
+Claim: on a share boot, every request's committed tokens equal those of the same request prefilled cold, given the grid argument ([prefix-grid note](prefix-grid-2026-12-09.md), section 4, GPU-validated in session D).
+
+### 4.1 The follower
+
+F restores at a chunk multiple `X ≤ F.last_compute`:
+
+- `X < F.last_compute`: a grid point. Cold F ends a step at `X` (4.1 of the grid note); its next step is a full chunk (> 128 rows) and runs its own fresh decoder tail (4.2). Shape-dependent kernels see the same row counts (4.3). The DSpark sidecar is not read; F's window is rewritten by its step ending at `last_compute` (4.5). The same filter as `grid_candidates` drops a non-legacy `X` that would change the expert path (`full_path(len − X) ≠ full_path(len)`).
+- `X = F.last_compute` (or another legacy checkpoint of F): a legacy restore, sidecar read as at admission. Cold F's step ending there keeps its decoder tail and observes 128 rows; so does the leader's, because `X` is one of the leader's store points (section 3, item 3).
+
+### 4.2 The snapshot was produced with cold shapes
+
+The leader's steps below `S` are `[k·c, (k+1)·c)`: it started at 0 or at a chunk-multiple restore, and adding a chunk multiple to its points does not change `prefill_rows` (all points up to `last_compute` are chunk multiples). Its prefix below `S` is token-identical to F's (equal keys). Any other snapshot F could restore at `X` is a grid-namespace snapshot (same argument as the grid note, 4.4).
+
+### 4.3 The leader's own output
+
+Adding `X < L.last_compute` to the leader's points changes two per-chunk decisions on the chunk ending at `X`: it keeps its decoder tail (`skip_replay_chunk` false) and it is DSpark-observed. Neither reaches the leader's output: its next step is a full chunk with a fresh decoder window (grid note 4.2), and the step ending at its `last_compute` rewrites the whole drafter window (4.5). Storing a snapshot reads the cache and changes nothing. Storing right after the chunk instead of before the next one stores the same state. An `X` equal to `L.last_compute` is already a checkpoint.
+
+### 4.4 What is not covered
+
+- Batch effects inside a step: unchanged in kind. A follower's tail runs in the same steps as other prompts' chunks and decoders, as cold prompts already do; round 47's first-output divergence was a wait that released the follower into a step with an active decoder and a different attention dispatch at later boundaries. Head-parallel attention is bit-exact with the gathered path (`WW_HEAD_PARALLEL_MIXED`, prompt-order note), and the GPU hash gate is still required.
+- `usage`: the API reports the rows restored at admission as cached (`cache_read_input_tokens`); rows a follower restores later are counted in `prefix_share.rows_saved`, not in the response usage.
+
+### 4.5 CPU model
+
+`prefix_share::tests` simulate the engine with the real `checkpoints`, `prefill_rows` and `skip_replay_chunk`, a step-split-sensitive target state (every step's start and row count enter the hash), a decoder window that a step of ≤ 128 rows reads and a step that keeps its tail rewrites, and a 128-row drafter window. Every simulated request's final state and first token equal its cold run.
+
+## 5. Expected effect
+
+| Six 25.6k edits, chunk 12,288 | Today | Share |
+|---|---:|---:|
+| Step 1 | six × `[0, 12288)` | leader `[0, 12288)`, five wait |
+| Step 2 | six × `[12288, 24576)` | leader `[12288, 24576)`, five wait |
+| Step 3 | six tails of 1,049 rows | leader tail; five restores at 24,576 (RAM, ~50 MiB each) + five tails |
+| Rows prefilled | 153,750 | 30,870 (−80 %) |
+| Slowest first token (estimate) | 12.4 s (measured) | ~2.6–3.5 s: ~2.0 s for two chunks at ~12k tok/s, then six ~1k-row tails (~0.1–0.15 s each) and five RAM restores (~0.05–0.1 s each) in one round-robin step |
+
+All six first tokens arrive at the end of step 3 (round robin finishes all tails in one step). vLLM's 2.7 s is in that range.
+
+App fixture (`tools/app_build.py --clients 3`): every client is a distinct project (`variant()`: "the sessions share no prompt"), so share should not trigger (`followers` = 0) and the arm is a regression guard. Sub-agent fan-outs in real omp/Codex sessions share the system prompt, the tool definitions and often a long context; a fan-out of N whose common prefix spans `k` chunks saves `(N − 1) · k · chunk` rows.
+
+## 6. Interactions
+
+| Setting | Interaction |
+|---|---|
+| `WW_MAX_SEQS=6` (resident) | A waiting follower holds its slot, as it would while prefilling. Requests beyond six queue; when admitted they restore at admission from the published (and pinned) share points or the leader's checkpoints (grid candidates). |
+| `WW_PROMPT_ORDER=arrival` | Works: the leader is the earliest arrival; deferred followers restore when their turn comes. |
+| `WW_PROMPT_LANES=2`, `WW_PIPELINE_PREFILL=1` | Inert (grid inert). |
+| `WW_PREFIX_WAIT_MS` | Independent (scheduler-level, job held out of the slots until the donor completes). Leave it off with share on. |
+| Prefill scratch / OOM recovery | Unchanged: the follower runs fewer and smaller chunks. A restore replaces the follower's (empty) cache; decoded rows upload lazily, so no second KV copy is held. |
+| Rotation (`WW_SWAP_QUANTUM_STEPS`) | A waiting follower can be suspended like any slot; on resume it re-plans. |
+| Not-ready leader (stream backpressure) | Not in the step's session list: followers stop waiting and restore what is published. |
+
+## 7. GPU plan
+
+[`benchmarks/harness/plans/shared-prefix-bracket.md`](../../benchmarks/harness/plans/shared-prefix-bracket.md): cold boots L S S L (L = share off, S = `WW_PREFIX_SHARE=1`), the six-prompt fixture (`tools/edit_scaling.py --clients 6 --waves 2 --vary 7`, the final comparison's `final25k` C6 phase), first token per request, wave totals and output hashes against the L boots; guards C1 404k, 25k C6/C1, the cold prime; the app fixture `--clients 3` for regression. Promotion per the net-benefit rule.

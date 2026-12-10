@@ -18,6 +18,8 @@ pub(crate) mod batch;
 mod prompt_lookup;
 #[path = "prompt_order.rs"]
 pub(crate) mod prompt_order;
+#[path = "prefix_share.rs"]
+pub(crate) mod prefix_share;
 #[path = "prompt_lanes.rs"]
 pub(crate) mod prompt_lanes;
 #[path = "prompt_lanes_forward.rs"]
@@ -205,6 +207,20 @@ fn grid_candidates(prompt: usize, chunk: usize, full_path: impl Fn(usize) -> boo
         .into_iter()
         .filter(|at| legacy.contains(at) || full_path(prompt - at) == cold)
         .collect()
+}
+
+/// `WW_PREFIX_SHARE=1`: a follower of `prompt` tokens may restore a
+/// leader's snapshot at `at`: a chunk multiple (multiple of 64, at least 256)
+/// at or below its last full chunk, where cold prefill ends a step, and,
+/// unless `at` is one of its own checkpoints, without changing the expert
+/// path (`grid_candidates`' filter).
+fn share_valid(prompt: usize, chunk: usize, at: usize, full_path: impl Fn(usize) -> bool) -> bool {
+    let last_compute = prompt.saturating_sub(1) / chunk * chunk;
+    at >= 256
+        && at.is_multiple_of(chunk)
+        && at.is_multiple_of(PREFIX_BLOCK_TOKENS)
+        && at <= last_compute
+        && (checkpoints(prompt, chunk).contains(&at) || full_path(prompt - at) == full_path(prompt))
 }
 
 /// `WW_PREFIX_GRID=1`: the idle tool prefill's store points, the chunk
@@ -720,6 +736,8 @@ pub(crate) struct Session {
     /// `WW_SPEC_PROBE=1`: the last verified round's class, waiting for the
     /// step's wall time (`step_batch` counts it on solo steps).
     probe_step: Option<spec_probe::Step>,
+    /// `WW_PREFIX_SHARE=1`: chunk keys and leader/follower state.
+    share: prefix_share::Member,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -966,6 +984,9 @@ pub struct Model {
     /// `WW_PROMPT_LANES`: 2 when the second prompt lane was created at boot,
     /// else 1 (today's path).
     prompt_lanes: usize,
+    /// `WW_PREFIX_SHARE=1` in effect (`prefix_share::boot`): concurrent
+    /// prompts compute a common prefix once.
+    share: Option<prefix_share::Config>,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
     force_lanes: Option<usize>,
     /// `WW_PREFIX_STORE_ASYNC=1`: pinned image slots and the stores whose
@@ -1071,12 +1092,16 @@ impl Model {
         if lanes.lanes == 2 {
             prompt_lanes::check_refusals()?;
         }
+        // `WW_PREFIX_SHARE`: a bad value fails the boot; in effect only on an
+        // active grid (decided once the prefix tier is open, below).
+        let share_requested = prefix_share::configured(chunk)?;
         prompt_order::check_lanes(order.order, lanes.lanes)?;
         if lanes.reported {
             prompt_lanes::stats::enable(lanes.lanes);
         }
         let model = Self {
             prompt_lanes: 1,
+            share: None,
             force_lanes: None,
             homes_assigned: 0,
             arrivals: 0,
@@ -1123,6 +1148,7 @@ impl Model {
         // `WW_PROMPT_LANES=2`: the second lane's streams and objects. Any
         // failure serves with one lane (logged, never a boot failure).
         let mut model = model;
+        model.share = prefix_share::boot(share_requested, model.prefix.grid(), model.prefix.ram_tier(), chunk);
         if lanes.lanes == 2 {
             let opened = match model.rt.open_prompt_lanes() {
                 Ok(bytes) => bytes,
@@ -1552,6 +1578,20 @@ impl Model {
             }
         }
         let next_point = points.partition_point(|&at| at <= pos);
+        // `WW_PREFIX_SHARE=1`: the tier keys at every chunk multiple up to the
+        // last full chunk, compared with the other prefilling prompts' keys
+        // each step (`share_pass`). Idle replays run outside `step_batch`.
+        let share = prefix_share::Member {
+            keys: match self.share {
+                Some(_) if !points.is_empty() && !self.idle_admission && pos < prompt_len => {
+                    let last_compute = (prompt_len - 1) / self.chunk * self.chunk;
+                    let at: Vec<usize> = (self.chunk..=last_compute).step_by(self.chunk).collect();
+                    cached(self.prefix.chunk_keys(&ids, &at, span), "share keys").unwrap_or_default()
+                }
+                _ => Vec::new(),
+            },
+            ..Default::default()
+        };
         let lookup = prompt_lookup::PromptLookup::new(&ids, self.lookup.clone());
         cache.begin_prefill_with_limit(prompt_len, prompt_len + limit);
         if let Some(profile) = timing {
@@ -1586,6 +1626,7 @@ impl Model {
             trace_id: round_trace::next_session(),
             trace_rounds: 0,
             probe_step: None,
+            share,
         })
     }
 
@@ -1836,6 +1877,13 @@ impl Model {
                 self.release_prompt_buffers();
             }
         }
+        // `WW_PREFIX_SHARE=1`: followers restore their leader's published
+        // prefix or wait for it; leaders get their next share point.
+        let (share_wait, share_lead) = self.share_pass(sessions);
+        if let Some(fault) = &self.gpu_fault {
+            let message = format!("CUDA runtime is unavailable after a cache snapshot/restore failure: {fault}");
+            return (0..sessions.len()).map(|_| Err(anyhow::anyhow!(message.clone()))).collect();
+        }
         // `WW_PROMPT_ORDER=arrival[:N]`: the one prefilling session that runs
         // a chunk this step (`None` = round robin: all of them, unchanged).
         // The boot warm-up keeps round robin: its concurrent wave relies on
@@ -1888,6 +1936,9 @@ impl Model {
                     finished: true,
                     ..Step::default()
                 }));
+            } else if session.is_prefill() && share_wait[index] {
+                // `WW_PREFIX_SHARE`: the leader computes the shared chunks.
+                results[index] = Some(Ok(Step::default()));
             } else if session.is_prefill()
                 && prompt_mask.as_ref().is_some_and(|mask| !mask[index])
             {
@@ -1899,6 +1950,9 @@ impl Model {
                     prompt_order::stats::chunk(decoders_active);
                 }
                 results[index] = Some(self.prefill_step(session, false));
+                if share_lead[index] && matches!(results[index], Some(Ok(_))) {
+                    self.share_store(session);
+                }
                 if self.gpu_fault.is_some() {
                     let fault = self.gpu_fault.as_deref().unwrap_or_default();
                     let message = format!(
@@ -2109,6 +2163,11 @@ impl Model {
         if concurrent_sessions > 0 {
             step_timing::step(concurrent_sessions, base_rows, draft_tokens);
         }
+        // `WW_PREFIX_SHARE=1`: no leader's store copy crosses the step
+        // boundary (a rotation may suspend the leader before the next step).
+        if share_lead.iter().any(|&lead| lead) && !self.store_pending.is_empty() {
+            self.finish_store_copies();
+        }
         // Server-side first-token time: admission to the end of the step that
         // returns the token (the API streams it right after this returns).
         if let Some(was_prefill) = first_token_watch {
@@ -2138,6 +2197,166 @@ impl Model {
             }
         }
         results.into_iter().map(Option::unwrap).collect()
+    }
+
+    /// `WW_PREFIX_SHARE=1`, at the start of a step: plan leaders and
+    /// followers among the live prefilling sessions (`prefix_share::plan`),
+    /// restore the followers whose leader is through (or stalled), insert
+    /// each leader's next share point into its store points, and pin the
+    /// points followers wait for. Returns (wait, lead) per session: `wait`
+    /// = an empty step for a follower, `lead` = store right after the chunk.
+    fn share_pass(&mut self, sessions: &mut [&mut Session]) -> (Vec<bool>, Vec<bool>) {
+        let n = sessions.len();
+        let (mut wait, mut lead) = (vec![false; n], vec![false; n]);
+        let Some(config) = self.share.filter(|_| !self.warming) else {
+            return (wait, lead);
+        };
+        let chunk = self.chunk;
+        let lens: Vec<usize> = sessions.iter().map(|s| s.prompt_len).collect();
+        let mut follows: Vec<prefix_share::Follow> = sessions.iter().map(|s| s.share.follow).collect();
+        let plan = {
+            let views: Vec<Option<prefix_share::View<'_>>> = sessions
+                .iter()
+                .map(|s| {
+                    (!s.is_suspended() && !s.finished && s.is_prefill() && !s.share.keys.is_empty()).then(|| {
+                        prefix_share::View { arrival: s.arrival, pos: s.pos, keys: &s.share.keys }
+                    })
+                })
+                .collect();
+            if views.iter().all(Option::is_none) && follows.iter().all(|f| f.idle()) {
+                self.prefix.set_share_pins(&[]);
+                return (wait, lead);
+            }
+            let prefix = &self.prefix;
+            prefix_share::plan(
+                &config,
+                chunk,
+                &views,
+                &mut follows,
+                std::time::Instant::now(),
+                |key| prefix.published(key),
+                |i, at| share_valid(lens[i], chunk, at, crate::moe::prompt_full_path),
+            )
+        };
+        for (session, follow) in sessions.iter_mut().zip(follows) {
+            session.share.follow = follow;
+        }
+        for (index, outcome) in plan.outcomes.iter().enumerate() {
+            let mut saved = 0;
+            match outcome.action {
+                prefix_share::Action::Run => {}
+                prefix_share::Action::Wait => wait[index] = true,
+                prefix_share::Action::Restore(at) => {
+                    let session = &mut *sessions[index];
+                    let before = session.pos;
+                    match self.share_restore(session, at) {
+                        Ok(true) => {
+                            saved = at - before;
+                            eprintln!(
+                                "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}",
+                                session.prompt_len,
+                                outcome.waited.as_millis(),
+                                if outcome.fallback { " fallback" } else { "" }
+                            );
+                        }
+                        Ok(false) => {}
+                        // A DSpark restore failure marks the engine unavailable
+                        // (`gpu_fault`); the step returns that error.
+                        Err(error) => eprintln!("prefix share restore failed: {error:#}"),
+                    }
+                }
+            }
+            if outcome.fallback {
+                eprintln!(
+                    "prefix share fallback prompt={} pos={} waited_ms={}",
+                    sessions[index].prompt_len,
+                    sessions[index].pos,
+                    outcome.waited.as_millis()
+                );
+            }
+            prefix_share::record(outcome, saved, chunk);
+        }
+        for (index, extent) in plan.publish.iter().enumerate() {
+            let session = &mut *sessions[index];
+            let Some(point) = extent.and_then(|extent| prefix_share::next_share_point(session.pos, extent, chunk)) else {
+                continue;
+            };
+            if session.finished || point >= session.prompt_len {
+                continue;
+            }
+            lead[index] = true;
+            if let Err(at) = session.points.binary_search(&point) {
+                debug_assert!(at >= session.next_point);
+                session.points.insert(at, point);
+                session.share.points.push(point);
+            }
+        }
+        self.prefix.set_share_pins(&plan.pins);
+        (wait, lead)
+    }
+
+    /// `WW_PREFIX_SHARE=1`: restore a resident prefilling session at the
+    /// share point `at` (a chunk multiple above its position; the follower's
+    /// computed rows below `at` are replaced by the leader's, which equal
+    /// them). As at admission, the DSpark sidecar is read only at one of the
+    /// prompt's own checkpoints; at a grid-only point the window starts
+    /// fresh and the step ending at `last_compute` rewrites it. `Ok(false)`:
+    /// the snapshot was gone (the session prefills on).
+    fn share_restore(&mut self, session: &mut Session, at: usize) -> Result<bool> {
+        self.rt.set_home(session.home);
+        let len = session.prompt_len;
+        let span = len.min(128);
+        let Some((pos, mut cache, _)) =
+            cached(self.prefix.restore_at(&session.ids[..len], &[at], span), "share restore").flatten()
+        else {
+            return Ok(false);
+        };
+        debug_assert_eq!(pos, at);
+        if let Some(old) = session.draft.take() {
+            old.release_device();
+            let mut draft = DraftState::new();
+            if checkpoints(len, self.chunk).contains(&pos) {
+                if let Some((_, bytes)) = cached(self.prefix.read_draft(&session.ids[..len], pos, span), "DSpark restore").flatten() {
+                    match DraftState::restore(&mut self.rt, pos, &bytes) {
+                        Ok(state) => {
+                            eprintln!("prefix DSpark tokens={pos}");
+                            draft = state;
+                        }
+                        Err(error) => {
+                            self.gpu_fault = Some(format!("{error:#}"));
+                            session.draft = Some(draft);
+                            return Err(error).context(format!(
+                                "restoring cached DSpark state at {pos} tokens; engine marked unavailable"
+                            ));
+                        }
+                    }
+                }
+            }
+            session.draft = Some(draft);
+        }
+        cache.begin_prefill_with_limit(len, len + session.limit);
+        session.cache = cache;
+        session.pos = pos;
+        session.reused = pos;
+        session.next_point = session.points.partition_point(|&p| p <= pos);
+        Ok(true)
+    }
+
+    /// `WW_PREFIX_SHARE=1`, right after a leader's chunk: if the chunk ended
+    /// at a store point, store it now (RAM-only for an inserted share point,
+    /// as its own checkpoint otherwise) and move past it: exactly the store
+    /// `prefill_prepare` would make before the next chunk, one step earlier,
+    /// so the snapshot is published at the start of the next step. The copy
+    /// overlaps the step's remaining chunks and decode.
+    fn share_store(&mut self, session: &mut Session) {
+        if session.finished || !session.is_prefill() || session.points.get(session.next_point) != Some(&session.pos) {
+            return;
+        }
+        let ram_only = session.share.points.contains(&session.pos);
+        if let Err(error) = self.store_prefill(session, ram_only) {
+            eprintln!("prefix share store at {} failed: {error:#}", session.pos);
+        }
+        session.next_point += 1;
     }
 
     /// `WW_PREFIX_PENDING_PIN`: the session's prompt ended in this step; pin
@@ -3661,6 +3880,7 @@ mod tests {
             trace_id: 0,
             trace_rounds: 0,
             probe_step: None,
+            share: Default::default(),
             ids,
         }
     }
