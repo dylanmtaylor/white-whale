@@ -1025,6 +1025,11 @@ struct Metrics {
     /// once a sampled round was verified).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_sampling: Option<crate::model::spec_sampling::Counts>,
+    /// `WW_SPEC_ACCEPT=typical` counters (`typical_steps`, `proposed`,
+    /// `accepted`, `typical_accepted`, `exact_fallbacks`; present while it is
+    /// on or once a round was counted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_accept: Option<crate::model::spec_accept::Counts>,
     /// `WW_GATE_MIN_CHAIN` counters (`steps`, `verified`, `accepted`;
     /// present while it is on or has counted).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1153,6 +1158,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.spec_probe = crate::model::spec_probe::stats();
     sample.spec_tree = crate::model::spec_tree::stats();
     sample.spec_sampling = crate::model::spec_sampling::stats();
+    sample.spec_accept = crate::model::spec_accept::stats();
     (sample.gate_min_chain, sample.draft_skip) = crate::model::gate_levers::stats();
     sample.errors = live::Errors {
         http_4xx: HTTP_4XX.load(Ordering::Relaxed),
@@ -2045,6 +2051,26 @@ mod tests {
             },
             recv,
         )
+    }
+    #[test]
+    fn spec_accept_metrics_are_absent_unless_counted() {
+        assert!(serde_json::to_value(Metrics::default()).unwrap().get("spec_accept").is_none());
+        let on = serde_json::to_value(Metrics {
+            spec_accept: Some(crate::model::spec_accept::Counts {
+                typical_steps: 3,
+                proposed: 12,
+                accepted: 7,
+                typical_accepted: 2,
+                exact_fallbacks: 1,
+            }),
+            ..Metrics::default()
+        })
+        .unwrap();
+        let a = &on["spec_accept"];
+        assert_eq!(
+            (&a["typical_steps"], &a["typical_accepted"], &a["exact_fallbacks"], &a["proposed"], &a["accepted"]),
+            (&3.into(), &2.into(), &1.into(), &12.into(), &7.into())
+        );
     }
     #[test]
     fn spec_width_metrics_are_absent_unless_the_solo_width_is_on() {

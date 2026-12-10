@@ -744,3 +744,84 @@ extern "C" int ds4_spec_verify(int device,const float *p,const float *q,const fl
     spec_verify_rows<<<rows,256,0,ds_stream()>>>(p,q,draft,rows_q,vocab,tp,tq,seed,out);
     return int(cudaGetLastError());
 }
+
+// `WW_SPEC_ACCEPT=typical` (src/spec_accept.rs): Medusa-style typical
+// acceptance, an opt-in lossy rule. One block per verify row. Row i <
+// rows_q tests draft token x_i = draft[i] against the target logits p_i:
+// with P = softmax(p_i / tt) (tt = tp for a sampled session, 1 for a greedy
+// one: tp == 0) and H = -sum P log P (nats, over the finite entries),
+//   accepted = (x_i == y_i) || P(x_i) > min(eps, delta * exp(-H)),
+// where y_i is the row's own token, computed with exactly `score_block`'s
+// formula and key (`ds4_argmax` for tp == 0, `ds4_sample` with `seed` and
+// row key i otherwise), so a draft the exact rule accepts is always
+// accepted and the committed token on a rejection is the exact path's. The
+// bonus row (i == rows_q) only returns y. out[2i] = accepted (0/1),
+// out[2i+1] = y (-1 = nonfinite target logits, as the other selections).
+// H = log S - E[z - m] with z = s / tt, m = max z, S = sum exp(z - m).
+__device__ float block_sum_f(float v) {
+    __shared__ float warps[8];
+    __shared__ float total;
+    for (int d=16;d;d/=2) v+=__shfl_down_sync(0xffffffff,v,d);
+    if ((threadIdx.x&31)==0) warps[threadIdx.x/32]=v;
+    __syncthreads();
+    if (threadIdx.x==0) {
+        float t=0.f;
+        for (int i=0;i<8;++i) t+=warps[i];
+        total=t;
+    }
+    __syncthreads();
+    return total;
+}
+__global__ void spec_typical_rows(const float *p, const float *draft, int rows_q, int vocab, float tp,
+                                  unsigned long long seed, float eps, float delta, float *out) {
+    const int row=blockIdx.x;
+    const float *pr=p+size_t(row)*vocab;
+    const bool sampled=tp>0.f;
+    const float tt=sampled ? tp : 1.f;
+    __shared__ Winner pick;
+    MaxSum a{-INFINITY,0.f};
+    for (int v=threadIdx.x; v<vocab; v+=blockDim.x) {
+        float s=pr[v];
+        if (isfinite(s)) a=max_sum(a,{s/tt,1.f});
+    }
+    a=block_max_sum(a);
+    Winner w{-INFINITY,INT_MAX};
+    float ez=0.f;
+    for (int v=threadIdx.x; v<vocab; v+=blockDim.x) {
+        float s=pr[v];
+        if (isfinite(s) && a.m!=-INFINITY) { float d=s/tt-a.m; ez+=expf(d)*d; }
+        float g=s;
+        if (sampled) {
+            float u=philox_uniform(make_uint4(v,row,0,0),seed);
+            float noise=logf(-logf(u));
+            g=tp>=1.f ? s/tp-noise : s-tp*noise;
+        }
+        w=best(w,{g,isfinite(g)?v:-1});
+    }
+    block_best(w,&pick,nullptr);
+    float e=block_sum_f(ez);
+    if (threadIdx.x==0) {
+        int token=pick.id;
+        if (token==INT_MAX) token=-1;
+        float accepted=0.f;
+        if (row<rows_q && token>=0 && a.m!=-INFINITY) {
+            int x=int(draft[row]);
+            if (x>=0 && x<vocab) {
+                float px=isfinite(pr[x]) ? expf(pr[x]/tt-a.m)/a.s : 0.f;
+                float h=fmaxf(logf(a.s)-e/a.s,0.f);
+                float tau=fminf(eps,delta*expf(-h));
+                accepted=(x==token || px>tau) ? 1.f : 0.f;
+            }
+        }
+        out[2*row]=accepted;
+        out[2*row+1]=float(token);
+    }
+}
+extern "C" int ds4_spec_typical(int device,const float *p,const float *draft,int rows_q,int rows,int vocab,
+                                float tp,unsigned long long seed,float eps,float delta,float *out) {
+    if (rows<=0 || rows_q<0 || rows_q>=rows || !(tp>=0.f) || !(eps>0.f) || !(delta>0.f) || vocab>=(1<<24))
+        return int(cudaErrorInvalidValue);
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    spec_typical_rows<<<rows,256,0,ds_stream()>>>(p,draft,rows_q,vocab,tp,seed,eps,delta,out);
+    return int(cudaGetLastError());
+}

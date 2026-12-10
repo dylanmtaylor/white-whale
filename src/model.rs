@@ -36,6 +36,8 @@ pub(crate) mod spec_tree;
 pub(crate) mod gate_levers;
 #[path = "spec_sampling.rs"]
 pub(crate) mod spec_sampling;
+#[path = "spec_accept.rs"]
+pub(crate) mod spec_accept;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -479,6 +481,44 @@ fn verify_proposals(
     Ok((proposals.len(), draw(proposals.len())?))
 }
 
+/// One chain round's verification on its `WW_SPEC_ACCEPT` route. `Exact`
+/// and `Fallback` run today's code unchanged (`own` = the target's own
+/// tokens, `verify_and_probe`); `Typical` runs the typical-acceptance kernel
+/// (`typical` = (accepted, own token) per row) and the host scan. The
+/// context goes to whichever closure runs, so both may use the same mutable
+/// engine state.
+#[allow(clippy::too_many_arguments)]
+fn verify_chain<C>(
+    route: spec_accept::Route,
+    proposals: &[u32],
+    learned: bool,
+    candidates: Option<&spec_probe::Candidates>,
+    probe: bool,
+    cx: &mut C,
+    own: impl FnOnce(&mut C) -> Result<Scores>,
+    typical: impl FnOnce(&mut C, f32, f32) -> Result<Vec<(bool, u32)>>,
+) -> Result<(usize, u32, Option<spec_probe::Step>, spec_accept::Counts)> {
+    match route {
+        spec_accept::Route::Exact | spec_accept::Route::Fallback => {
+            let scores = own(cx)?;
+            let (accepted, next, step) =
+                verify_and_probe(proposals, |row| scores.sample(row), learned, candidates, probe)?;
+            let counts = if route == spec_accept::Route::Fallback {
+                spec_accept::Counts::fallback()
+            } else {
+                spec_accept::Counts::default()
+            };
+            Ok((accepted, next, step, counts))
+        }
+        spec_accept::Route::Typical(eps, delta) => {
+            let rows = typical(cx, eps, delta)?;
+            let (accepted, next, lenient) = spec_accept::scan(proposals, &rows)?;
+            let step = probe.then(|| spec_probe::classify(learned, proposals.len(), accepted, next, candidates));
+            Ok((accepted, next, step, spec_accept::Counts::round(proposals.len(), accepted, lenient)))
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum ProposalSource {
     Target,
@@ -500,6 +540,8 @@ struct DraftStats {
     levers: gate_levers::SessionLevers,
     /// `WW_SPEC_SAMPLING`: this request's sampled rounds.
     spec_sampling: spec_sampling::Counts,
+    /// `WW_SPEC_ACCEPT=typical`: this request's typical / fallback rounds.
+    spec_accept: spec_accept::Counts,
 }
 
 #[derive(Default)]
@@ -548,6 +590,8 @@ impl Drop for DraftStats {
     fn drop(&mut self) {
         let solo = spec_width::solo_width();
         let probe = spec_probe::enabled();
+        // `WW_SPEC_ACCEPT`: on the request's first line, only once counted.
+        let mut accept = (!self.spec_accept.is_empty()).then(|| self.spec_accept.suffix());
         for (name, count) in [("learned", &self.learned), ("lookup", &self.lookup)] {
             if count.rounds != 0 {
                 let solo = solo.filter(|_| name == "learned").map(|w| (w, &self.learned_solo));
@@ -565,6 +609,9 @@ impl Drop for DraftStats {
                     if !self.spec_sampling.is_empty() {
                         line.push_str(&self.spec_sampling.suffix());
                     }
+                }
+                if let Some(suffix) = accept.take() {
+                    line.push_str(&suffix);
                 }
                 eprintln!("{line}");
             }
@@ -927,6 +974,11 @@ impl Model {
         if let Some(line) = spec_sampling::boot_line() {
             eprintln!("{line}");
         }
+        // `WW_SPEC_ACCEPT[_EPS|_DELTA]`: likewise; the line only when typical.
+        spec_accept::validate_env()?;
+        if let Some(line) = spec_accept::boot_line() {
+            eprintln!("{line}");
+        }
         if let Some(line) = gate_levers::boot_line() {
             eprintln!("{line}");
         }
@@ -1106,6 +1158,7 @@ impl Model {
         spec_probe::reset();
         spec_tree::reset();
         spec_sampling::reset();
+        spec_accept::reset();
         gate_levers::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
@@ -1846,7 +1899,9 @@ impl Model {
             decoding.iter().map(|(_, s, _)| s.pos).sum::<usize>() / decoding.len() / 8192
         };
         // `WW_SPEC_SAMPLING`: read once per step (flags change between steps).
-        let (spec_on, spec_draft_temp) = (spec_sampling::enabled(), spec_sampling::draft_temp());
+        // `WW_SPEC_ACCEPT=typical` verifies greedy drafts: no sampled chains.
+        let (spec_on, spec_draft_temp) =
+            (spec_sampling::enabled() && !spec_accept::typical_on(), spec_sampling::draft_temp());
         for (slot, (_, s, plan)) in decoding.iter_mut().enumerate() {
             if plan.source == ProposalSource::Learned {
                 slots.push(slot);
@@ -2510,8 +2565,11 @@ impl Model {
                 let (halves, _, rows) = target.as_ref().ok()?.logits.as_ref()?.split_rows()?;
                 // `WW_SPEC_SAMPLING` rounds verify on the full rows.
                 let sampled = one.session.draft.as_ref().is_some_and(|d| d.spec_sampling.is_some());
+                // So do `WW_SPEC_ACCEPT=typical` chain rounds (`spec_accept::route`).
+                let typical = one.plan.rows > 1 && one.plan.tree.is_none() && spec_accept::typical_on();
                 (rows == one.plan.rows
                     && !sampled
+                    && !typical
                     && split_argmax::path(mode, one.session.temperature) == split_argmax::Path::Split)
                     .then(|| (std::rc::Rc::as_ptr(halves) as usize, rows))
             })
@@ -2574,6 +2632,10 @@ impl Model {
             );
         }
         if let Some(tree) = &plan.tree {
+            if spec_accept::typical_on() {
+                session.stats.spec_accept.merge(&spec_accept::Counts::fallback());
+                spec_accept::record(&spec_accept::Counts::fallback());
+            }
             return self.finish_tree(session, plan, tree, target);
         }
         let pos = session.pos;
@@ -2593,18 +2655,35 @@ impl Model {
                 let (accepted, next, counts) = self.verify_sampled(session, &target, plan, &proposed, draft)?;
                 session.stats.spec_sampling.merge(&counts);
                 spec_sampling::record(&counts);
+                if spec_accept::typical_on() {
+                    session.stats.spec_accept.merge(&spec_accept::Counts::fallback());
+                    spec_accept::record(&spec_accept::Counts::fallback());
+                }
                 let step = probe.then(|| spec_probe::classify(true, proposed.len(), accepted, next, candidates.as_ref()));
                 (accepted, next, step)
             }
             None => {
-                let scores = session.scores(&mut self.rt, &target, plan.rows)?;
-                verify_and_probe(
+                // `WW_SPEC_ACCEPT`: exact mode is `Route::Exact`, today's path.
+                let selected = matches!(target.logits, Some(crate::runtime::Logits::Selected(_)));
+                let route = spec_accept::route(spec_accept::mode(), proposed.len(), selected);
+                let rows = plan.rows;
+                let (accepted, next, step, counts) = verify_chain(
+                    route,
                     &proposed,
-                    |row| scores.sample(row),
                     plan.source == ProposalSource::Learned,
                     candidates.as_ref(),
                     probe,
-                )?
+                    &mut (&mut self.rt, &mut *session),
+                    |(rt, s)| s.scores(rt, &target, rows),
+                    |(rt, s), eps, delta| {
+                        let logits = target.logits.as_ref().context("missing target scores")?;
+                        let seed = s.next_seed();
+                        rt.spec_typical(logits, rows, &proposed, s.temperature, seed, eps, delta)
+                    },
+                )?;
+                session.stats.spec_accept.merge(&counts);
+                spec_accept::record(&counts);
+                (accepted, next, step)
             }
         };
         let proposed = &proposed[..];
@@ -3738,6 +3817,83 @@ mod tests {
         assert!(counts.steps_drafted > 100 && counts.steps_other > 100 && counts.steps_gated > 100);
         assert_eq!(counts.confidence_hist.iter().sum::<u64>(), counts.steps_gated);
         assert_eq!(counts.confidence_hist[4..].iter().sum::<u64>(), 0, "scores are below 0.4");
+        Ok(())
+    }
+
+    /// `WW_SPEC_ACCEPT=exact` through `verify_chain` (the dispatch
+    /// `finish_decode` runs) commits exactly what `verify_and_probe` (the
+    /// pre-change path) commits on a scripted fake target, never calls the
+    /// typical kernel and counts nothing; a typical route whose kernel rows
+    /// accept only exact matches commits the same stream too (the scan
+    /// agrees with `verify_proposals`), counted as typical rounds.
+    #[test]
+    fn spec_accept_exact_mode_commits_the_same_tokens_as_before() -> Result<()> {
+        let target: Vec<u32> = (0..4000u32).map(|i| 2 + (i.wrapping_mul(2_654_435_761) >> 7) % 60).collect();
+        // 0 = before (verify_and_probe), 1 = exact via verify_chain, 2 = typical rows == exact matches
+        let run = |arm: u8| -> Result<(Vec<u32>, spec_accept::Counts)> {
+            let (mut pos, mut committed, mut round) = (0usize, Vec::new(), 0usize);
+            let mut total = spec_accept::Counts::default();
+            while pos + 10 < target.len() {
+                let k = 1 + round % 6;
+                let mut p: Vec<u32> = target[pos + 1..pos + 1 + k].to_vec();
+                let bad = round % 4;
+                if bad < k {
+                    p[bad] = if p[bad] == 2 { 3 } else { 2 };
+                }
+                if round % 7 == 0 {
+                    p.clear(); // a target-only round
+                }
+                let own: Vec<u32> = target[pos + 1..pos + 2 + p.len()].to_vec();
+                let (accepted, tok) = match arm {
+                    0 => {
+                        let (a, t, _) = verify_and_probe(&p, |row| Ok(own[row]), true, None, false)?;
+                        (a, t)
+                    }
+                    _ => {
+                        let mode = if arm == 1 {
+                            spec_accept::Mode::Exact
+                        } else {
+                            spec_accept::Mode::Typical(0.09, 0.3)
+                        };
+                        let route = spec_accept::route(mode, p.len(), false);
+                        let rows: Vec<(bool, u32)> =
+                            (0..=p.len()).map(|i| (i < p.len() && p[i] == own[i], own[i])).collect();
+                        let (a, t, step, counts) = verify_chain(
+                            route,
+                            &p,
+                            true,
+                            None,
+                            false,
+                            &mut (),
+                            |_| Ok(Scores(own.clone())),
+                            |_, _, _| {
+                                ensure!(arm == 2, "typical kernel in exact mode");
+                                Ok(rows)
+                            },
+                        )?;
+                        ensure!(step.is_none());
+                        if arm == 1 {
+                            ensure!(counts == spec_accept::Counts::default());
+                        }
+                        total.merge(&counts);
+                        (a, t)
+                    }
+                };
+                committed.extend_from_slice(&p[..accepted]);
+                committed.push(tok);
+                pos += accepted + 1;
+                round += 1;
+            }
+            Ok((committed, total))
+        };
+        let (before, _) = run(0)?;
+        let (exact, none) = run(1)?;
+        let (typical, counts) = run(2)?;
+        assert_eq!(before, exact, "exact mode changed the committed tokens");
+        assert_eq!(before, typical, "the typical scan disagrees with verify_proposals on exact rows");
+        assert_eq!(exact, target[1..=exact.len()].to_vec());
+        assert_eq!(none, spec_accept::Counts::default());
+        assert!(counts.typical_steps > 100 && counts.typical_accepted == 0 && counts.exact_fallbacks == 0);
         Ok(())
     }
 

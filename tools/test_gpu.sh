@@ -29,6 +29,10 @@
 # ds4_spec_verify vs the CPU reference on random rows (<= 1 % of rows may differ by float ULPs), the device
 # committed-token histogram (chi2), and ds4_markov_sample's rows and draws:
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_kernels -- --nocapture
+#
+# Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
+# reference (<= 1 % of rows may differ near the threshold), own tokens equal to ds4_argmax / ds4_sample:
+#   env -u SHELLOPTS bash tools/test_gpu.sh spec_accept_kernel -- --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh

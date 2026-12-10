@@ -977,6 +977,89 @@ class PlanningSetTests(unittest.TestCase):
             srv.close()
 
 
+# sha256 of the first request's messages of every task (ALL_TASKS order), history 0 then 40000, "\n"-joined: the plain
+# fixture's prompts as before --think-style existed (a change re-baselines every greedy hash)
+FROZEN_PLAIN_PROMPTS = "453fe4a05efa34ea10ac5d7b1f3401ab865518a9d297c11bd69beefa97307b99"
+
+
+class ThinkStyleTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {"WW_API_KEY": KEY, "WW_MODEL_ID": "test-model"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def first_prompts(self, **style):
+        seen = []
+
+        def stub(base, key, messages, max_tokens, model, extra=None, metrics_fn=None):
+            seen.append(json.dumps(messages, ensure_ascii=False))
+            raise StopIteration
+
+        args = ab.argparse.Namespace(requests_per_turn=4, max_tokens=8192, base="http://x", model="m",
+                                     tool_delay=0.5, effort=None, thinking="on", temperature=0.0, **style)
+        for history in (0, 40000):
+            for t in ab.ALL_TASKS:
+                with self.assertRaises(StopIteration):
+                    ab.run_task(t, args, KEY, do_request=stub, session=ab.new_session(ah.generate(history)))
+        return seen
+
+    def test_plain_prompts_are_byte_identical(self):
+        for style in ({}, {"think_style": "none"}):
+            got = self.first_prompts(**style)
+            self.assertEqual(len(got), 2 * len(ab.ALL_TASKS))
+            self.assertEqual(ab.hashlib.sha256("\n".join(got).encode()).hexdigest(), FROZEN_PLAIN_PROMPTS, style)
+        self.assertEqual(ab.think_styles.apply("S", "none"), "S")
+        self.assertEqual(ab.think_styles.tag("none"), "")
+
+    def test_terse_prepends_the_instruction_once(self):
+        text = ab.think_styles.text("terse")
+        self.assertTrue(text and "bullet" in text and "compact" in text)
+        plain, terse = self.first_prompts(), self.first_prompts(think_style="terse")
+        for p, t in zip(plain, terse):
+            pm, tm = json.loads(p), json.loads(t)
+            self.assertEqual(tm[0]["content"], text + "\n\n" + pm[0]["content"])
+            self.assertEqual(tm[1:], pm[1:])          # history and turns untouched
+            self.assertEqual(t.count(json.dumps(text, ensure_ascii=False)[1:-1]), 1)
+
+    def test_terse_run_meta_hash_keys_and_every_request(self):
+        srv = FakeServer(require_key=True)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                rc = ab.main(["--base", srv.base, "--model", "test-model", "--tasks", "plan-rust-async",
+                              "--think-style", "terse", "--tokenizer", "/nonexistent", *ab.SHORT_ARGS])
+            self.assertEqual(rc, 0)
+            lines = [json.loads(l) for l in out.getvalue().splitlines()]
+            s, rec = lines[-1], next(l for l in lines if l.get("task") == "plan-rust-async")
+            self.assertEqual(s["settings"]["think_style"], "terse")
+            self.assertEqual(s["think_style_text"], ab.think_styles.text("terse"))
+            self.assertEqual(rec["think_style"], "terse")
+            self.assertEqual(list(s["hashes"]), ["plan-rust-async~terse"])   # a new reference, not the plain key
+            self.assertEqual(ab.job_name(rec), "plan-rust-async~terse")
+            text = ab.think_styles.text("terse")
+            self.assertTrue(len(srv.bodies) > 1)
+            for b in srv.bodies:                       # every request of the conversation: once, in the system message
+                self.assertTrue(b["messages"][0]["content"].startswith(text))
+                self.assertEqual(sum(text in (m.get("content") or "") for m in b["messages"]), 1)
+            # the plain run: no style fields on the record, plain hash key, settings say none
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                ab.main(["--base", srv.base, "--model", "test-model", "--tasks", "plan-rust-async",
+                         "--tokenizer", "/nonexistent", *ab.SHORT_ARGS])
+            lines = [json.loads(l) for l in out.getvalue().splitlines()]
+            rec = next(l for l in lines if l.get("task") == "plan-rust-async")
+            self.assertNotIn("think_style", rec)
+            self.assertEqual(list(lines[-1]["hashes"]), ["plan-rust-async"])
+            self.assertEqual(lines[-1]["settings"]["think_style"], "none")
+            self.assertNotIn("think_style_text", lines[-1])
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                ab.main(["--base", srv.base, "--think-style", "verbose"])
+        finally:
+            srv.close()
+
+
 class ThinkingOnlySegmentTests(unittest.TestCase):
     def test_length_stop_inside_reasoning_is_all_thinking(self):
         probe = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}

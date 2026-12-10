@@ -149,6 +149,19 @@ extern "C" {
         seed: u64,
         out: *mut f32,
     ) -> i32;
+    fn ds4_spec_typical(
+        device: i32,
+        p: *const f32,
+        draft: *const f32,
+        rows_q: i32,
+        rows: i32,
+        vocab: i32,
+        tp: f32,
+        seed: u64,
+        eps: f32,
+        delta: f32,
+        out: *mut f32,
+    ) -> i32;
     fn ds_upload(
         dev: c_int,
         out: *mut *mut c_void,
@@ -3291,6 +3304,80 @@ impl Runtime {
                 ensure!(
                     token.is_finite() && token >= 0. && token < VOCAB as f32,
                     "nonfinite target logits in speculative sampling"
+                );
+                Ok((pair[0] != 0., token as u32))
+            })
+            .collect()
+    }
+
+    /// `WW_SPEC_ACCEPT=typical` verification of one chain round
+    /// (`ds4_spec_typical`, src/spec_accept.rs): row i < draft.len() accepts
+    /// draft[i] iff it equals the row's own token or P(draft[i]) >
+    /// min(eps, delta * exp(-H(P))), P = softmax(logits / T) (T = 1 for a
+    /// greedy session, `temperature` = 0); every row returns its own token
+    /// (`ds4_argmax` / `ds4_sample` of the row with `seed`, the last row's is
+    /// the bonus token). Split logits are gathered to full rows first
+    /// (`ds4_split_gather`); preselected ids cannot be verified (the caller
+    /// falls back to the exact path). One launch and one 2 x rows read-back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spec_typical(
+        &mut self,
+        logits: &Logits,
+        rows: usize,
+        draft: &[u32],
+        temperature: f32,
+        seed: u64,
+        eps: f32,
+        delta: f32,
+    ) -> Result<Vec<(bool, u32)>> {
+        const VOCAB: usize = 129280;
+        ensure!(
+            rows == draft.len() + 1
+                && rows <= SPLIT_MAX_ROWS
+                && temperature >= 0.
+                && eps > 0.
+                && delta > 0.,
+            "invalid typical acceptance input"
+        );
+        let gathered;
+        let full: &Dev = match logits {
+            Logits::Full(all) => all,
+            Logits::Split { .. } => {
+                gathered = self.gather_split(logits, rows)?;
+                &gathered
+            }
+            Logits::Selected(_) => anyhow::bail!("typical acceptance needs logits, not selected ids"),
+        };
+        ensure!(
+            full.device() == self.device && full.len() == rows * VOCAB,
+            "invalid typical acceptance logits"
+        );
+        let host_draft: Vec<f32> = if draft.is_empty() { vec![0.] } else { draft.iter().map(|&t| t as f32).collect() };
+        let draft_dev = self.to_device(&host_draft)?;
+        let mut out = self.buffer(2 * rows)?;
+        let e = unsafe {
+            ds4_spec_typical(
+                self.device,
+                full.as_ptr(),
+                draft_dev.as_ptr(),
+                draft.len() as i32,
+                rows as i32,
+                VOCAB as i32,
+                temperature,
+                seed,
+                eps,
+                delta,
+                out.as_mut_ptr(),
+            )
+        };
+        ensure!(e == 0, "CUDA typical acceptance verification failed ({e})");
+        let host = self.to_host(&out)?;
+        host.chunks(2)
+            .map(|pair| {
+                let token = pair[1];
+                ensure!(
+                    token.is_finite() && token >= 0. && token < VOCAB as f32,
+                    "nonfinite target logits in typical acceptance"
                 );
                 Ok((pair[0] != 0., token as u32))
             })
@@ -6535,6 +6622,111 @@ mod tests {
             let positive = half::bf16::from_f32(544. * (n + 1) as f32).to_f32();
             assert_eq!(*v, [positive, -positive, 0.]);
         }
+        Ok(())
+    }
+    /// `WW_SPEC_ACCEPT=typical`: `ds4_spec_typical` row by row against the
+    /// CPU reference (`spec_accept::reference::typical_row`) on random rows,
+    /// greedy and sampled, with drafts that are the own token, a plausible
+    /// token or a random one; and the own token equal to `ds4_argmax` /
+    /// `ds4_sample` of the same rows. Run with
+    /// `WW_TEST_DEVICE=1 cargo test --release spec_accept_kernel -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "requires WW_TEST_DEVICE"]
+    fn spec_accept_kernel_matches_the_cpu_reference() -> Result<()> {
+        use crate::model::spec_accept::reference::typical_row;
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        struct Buf(i32, *mut f32);
+        impl Drop for Buf {
+            fn drop(&mut self) {
+                unsafe { ds_free(self.0, self.1.cast()) };
+            }
+        }
+        let upload = |data: &[f32]| -> Result<Buf> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(dev, &mut p, data.len()) })?;
+            let b = Buf(dev, p);
+            checked(dev_upload_f32(dev, b.1, data.as_ptr(), data.len()))?;
+            Ok(b)
+        };
+        let read = |b: &Buf, len: usize| -> Result<Vec<f32>> {
+            let mut out = vec![0f32; len];
+            checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), b.1, len, 1) })?;
+            Ok(out)
+        };
+        let mut state = 0x51_7cc1_b727_220au64;
+        let mut uniform = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let (vocab, drafts) = (4096usize, 5usize);
+        let (mut rows_checked, mut mismatches, mut own_mismatches, mut lenient) = (0, 0, 0, 0);
+        for trial in 0..120u64 {
+            // Peaked and flat rows: scale 2..14.
+            let scale = 2. + 12. * (trial % 4) as f32 / 3.;
+            let p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * scale - scale / 2.).collect();
+            let tp = [0.0f32, 1.0, 0.7][trial as usize % 3];
+            let (eps, delta) = [(0.09f32, 0.3f32), (0.05, 0.2)][trial as usize % 2];
+            let seed = trial.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x33;
+            let draft: Vec<u32> = (0..drafts)
+                .map(|k| {
+                    let row = &p[k * vocab..(k + 1) * vocab];
+                    match (trial as usize + k) % 3 {
+                        0 => typical_row(row, tp, None, seed, k as u32, eps, delta).unwrap().1,
+                        // A plausible token: the best of 8 random ids.
+                        1 => (0..8)
+                            .map(|_| (uniform() * vocab as f32) as u32 % vocab as u32)
+                            .max_by(|&a, &b| row[a as usize].total_cmp(&row[b as usize]))
+                            .unwrap(),
+                        _ => (uniform() * vocab as f32) as u32 % vocab as u32,
+                    }
+                })
+                .collect();
+            let pd = upload(&p)?;
+            let dd = upload(&draft.iter().map(|&t| t as f32).collect::<Vec<_>>())?;
+            let out = upload(&vec![0.; 2 * (drafts + 1)])?;
+            let e = unsafe {
+                ds4_spec_typical(dev, pd.1, dd.1, drafts as i32, drafts as i32 + 1, vocab as i32, tp, seed, eps, delta, out.1)
+            };
+            assert_eq!(e, 0);
+            let got = read(&out, 2 * (drafts + 1))?;
+            // The own tokens equal the exact path's selection of the same rows.
+            let ids = upload(&vec![0.; drafts + 1])?;
+            let scratch = upload(&vec![0.; (drafts + 1) * vocab.div_ceil(256) * 2])?;
+            let e = unsafe {
+                if tp == 0. {
+                    ds4_argmax(dev, pd.1, scratch.1, ids.1, drafts as i32 + 1, vocab as i32)
+                } else {
+                    ds4_sample(dev, pd.1, scratch.1, ids.1, drafts as i32 + 1, vocab as i32, tp, seed)
+                }
+            };
+            assert_eq!(e, 0);
+            let exact = read(&ids, drafts + 1)?;
+            for k in 0..=drafts {
+                let d = (k < drafts).then(|| draft[k]);
+                let want = typical_row(&p[k * vocab..(k + 1) * vocab], tp, d, seed, k as u32, eps, delta).unwrap();
+                rows_checked += 1;
+                if (got[2 * k] != 0., got[2 * k + 1] as u32) != want {
+                    mismatches += 1;
+                }
+                own_mismatches += usize::from(got[2 * k + 1] != exact[k]);
+                lenient += usize::from(k < drafts && got[2 * k] != 0. && draft[k] != got[2 * k + 1] as u32);
+            }
+        }
+        eprintln!(
+            "spec_typical vs reference: {mismatches}/{rows_checked} rows differ, own token vs exact path: \
+             {own_mismatches} differ, lenient acceptances {lenient}"
+        );
+        assert_eq!(own_mismatches, 0, "the own token must be the exact path's selection");
+        assert!(mismatches * 100 <= rows_checked, "device and reference disagree on {mismatches} rows");
+        assert!(lenient > 0, "no lenient acceptance on flat rows");
+        // Invalid input is refused.
+        let pd = upload(&[0.; 8])?;
+        let dd = upload(&[0.])?;
+        let out = upload(&[0.; 4])?;
+        assert_ne!(unsafe { ds4_spec_typical(dev, pd.1, dd.1, 1, 2, 4, 1., 1, 0., 0.3, out.1) }, 0);
+        assert_ne!(unsafe { ds4_spec_typical(dev, pd.1, dd.1, 2, 2, 4, 1., 1, 0.09, 0.3, out.1) }, 0);
         Ok(())
     }
     /// `WW_SPEC_SAMPLING` kernels against the CPU reference
