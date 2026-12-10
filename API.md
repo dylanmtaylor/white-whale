@@ -336,13 +336,15 @@ A request that thinks can get a short instruction in front of its system prompt 
 - Identity: `none` is byte-identical to a server without this feature. `terse` changes the rendered prompt, so greedy outputs and their hashes differ from `none` by design (the benchmark harness pins `WW_THINK_STYLE=none` for its identity arms).
 - Prefix cache: the text is part of the prompt, so a terse request's prefix differs from the same request under `none`. The first requests after enabling (or switching) the style miss the stored prefixes for their system prompt once; later turns of the same conversation reuse their prefix as before.
 - Measured (session E, `benchmarks/reports/session-e-20261210.md`, the instruction prepended by the client): planning-set decode at temperature 1 160-163 to 182 tok/s, thinking tokens per task 22.8k to 10.8k, wall per task -24 %; GSM8K 96.5 % (-1), HumanEval 98.2 % (+1.9), needles 5/5.
-- Through LiteLLM (`~/llm` proxy; checked 2026-12-10 against LiteLLM's own request transformation in the `litellm_proxy` container with a recording upstream, **to be confirmed in the rollout smoke** against the engine's `/metrics` `requests[].think_style`):
+- Through LiteLLM (`~/llm` proxy; LiteLLM's request transformation checked 2026-12-10 with a recording upstream, then confirmed in the production rollout smoke the same day against the engine's `/metrics` `requests[].think_style`, image `white-whale:e7f7602`, server default `terse`):
 
-  | Route | Client sends | Reaches the engine |
-  |---|---|---|
-  | `openai/`, `deepseek/` (OpenAI-format client) | top-level `think_style` (or inside `extra_body`) | top-level `think_style` (forwarded as a provider-specific parameter) |
-  | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read, see above). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) |
-  | `anthropic/`, Anthropic-format client (`/v1/messages`) | `thinking: {"type": "enabled", "style": "none"}` | `thinking.style` (the `thinking` object is forwarded as is); a top-level `think_style` is dropped |
+  | Route | Client sends | Reaches the engine | `/metrics` think_style (rollout smoke): default / opt-out |
+  |---|---|---|---|
+  | `openai/`, `deepseek/` (OpenAI-format client) | top-level `think_style` (or inside `extra_body`) | top-level `think_style` (forwarded as a provider-specific parameter) | `terse` / `none` (both routes) |
+  | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read, see above). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) | `terse` / `none` |
+  | `anthropic/`, Anthropic-format client (`/v1/messages`) | `thinking: {"type": "enabled", "style": "none"}` | `thinking.style` (the `thinking` object is forwarded as is); a top-level `think_style` is dropped | `terse` / `none` |
+
+  Claude Code (`model-cli claude`) and omp (`model-cli omp`, `anthropic` alias) requests showed `terse` (no opt-out field sent).
 
   Claude Code exposes no field for this, so its users cannot opt out per request (only the server flag applies). Direct clients (no LiteLLM) send the field as in the table above.
 - A runtime flag change applies to requests rendered after it (a resident request keeps its prompt). `/metrics` `requests[].think_style` shows the style in effect; the per-request `speculative` log lines end with `think_style=terse` while it applies.
