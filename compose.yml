@@ -26,9 +26,9 @@ services:
       # 1 = drop server/built-in tools (web_search, custom, mcp) instead of answering 400.
       WW_DROP_UNSUPPORTED_TOOLS: ${WW_DROP_UNSUPPORTED_TOOLS:-0}
       # Reasoning style for thinking requests (API.md "Reasoning style"): terse prepends tools/think_styles/terse.txt
-      # to the system prompt (user decision 2026-12-10, session E); none = the engine default (prompts unchanged).
-      # Per-request opt-out: think_style "none" (OpenAI, Responses) / thinking.style "none" (Anthropic).
-      WW_THINK_STYLE: ${WW_THINK_STYLE:-terse}
+      # to the system prompt; none = the engine default (prompts unchanged). This installation: none since 2026-12-11
+      # (user decision: paired runs showed no effect). Per request: think_style / thinking.style "terse" opts in.
+      WW_THINK_STYLE: ${WW_THINK_STYLE:-none}
       WW_MAX_SEQS: ${WW_MAX_SEQS:-6}
       WW_MAX_LIVE_SEQS: ${WW_MAX_LIVE_SEQS:-32}
       WW_SWAP_QUANTUM_STEPS: ${WW_SWAP_QUANTUM_STEPS:-32}

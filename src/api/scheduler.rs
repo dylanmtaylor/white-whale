@@ -123,6 +123,11 @@ pub(super) trait BatchEngine {
         None
     }
     fn pending_shared_rows(&self, _ids: &[u32], _limit: usize, _donor: &Self::Session) -> usize { 0 }
+    /// `WW_PREFIX_SHARE`: prompt rows the session skipped by share restores
+    /// since admission (restored, not prefilled).
+    fn share_restored(_session: &Self::Session) -> usize {
+        0
+    }
     /// The sampling of the session's next step (`thinking_temperature`:
     /// temperature and boundary cut), set between steps.
     fn set_sampling(_session: &mut Self::Session, _step: crate::thinking_temperature::Step) {}
@@ -165,6 +170,9 @@ impl BatchEngine for ServingModel {
     }
     fn pending_shared_rows(&self, ids: &[u32], limit: usize, donor: &Session) -> usize {
         self.model.pending_shared_rows(ids, limit, donor)
+    }
+    fn share_restored(session: &Session) -> usize {
+        session.share_restored()
     }
     fn set_sampling(session: &mut Session, step: crate::thinking_temperature::Step) {
         session.set_sampling(step)
@@ -227,6 +235,7 @@ fn admit<'t, E: BatchEngine>(
                 suspend_retry: None,
                 track,
                 sampling,
+                share_restored: 0,
             }))
         }
         Err(err) => {
@@ -425,6 +434,7 @@ fn set_phase(m: &mut Metrics, metrics: &Mutex<Metrics>, track: &live::Track, pha
 /// Fold one resident request's progress into the totals and its row (`m` = `metrics` locked):
 /// a few integer deltas, one slab lookup and one EWMA update; no allocation.
 fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, now_s: f64) {
+    share_restores::<E>(m, a);
     let (proposed, accepted) = E::draft_counts(&a.session);
     let prompt = a.output.prompt as u64;
     let prefill = E::prefill(&a.session);
@@ -478,6 +488,23 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.restored_prefix_tokens = c.restored;
     row.thinking_temperature = a.sampling.resolved;
     row.rate.update(now_s, generated);
+}
+
+/// `WW_PREFIX_SHARE`: rows a follower restored from its leader after
+/// admission are restored rows, as at admission: move the reported prefill
+/// baseline past them (so `prompt_tokens`, the row's `prompt_tokens_done`
+/// and prefill tok/s count only computed rows) and add them to
+/// `prefix_reused_tokens` and the response's cached tokens.
+fn share_restores<E: BatchEngine>(m: &mut Metrics, a: &mut Active<'_, E::Session>) {
+    let shared = E::share_restored(&a.session);
+    if shared <= a.share_restored {
+        return;
+    }
+    let rows = shared - a.share_restored;
+    a.share_restored = shared;
+    a.track.reported.prompt_done += rows as u64;
+    m.prefix_reused_tokens += rows as u64;
+    a.output.cached = (a.output.cached + rows).min(a.output.prompt);
 }
 
 /// A request leaves the scheduler (answered or failed): last fold, the completion count, and its

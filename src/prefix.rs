@@ -130,6 +130,8 @@ pub(crate) mod tier_stats {
     pub(super) static PINS_CAPPED: AtomicU64 = AtomicU64::new(0);
     pub(super) static PINNED: AtomicU64 = AtomicU64::new(0);
     pub(super) static PINNED_BYTES: AtomicU64 = AtomicU64::new(0);
+    /// `WW_PREFIX_SHARE`: superseded share entries dropped from RAM.
+    pub(crate) static SHARE_DROPPED: AtomicU64 = AtomicU64::new(0);
 
     #[derive(Clone, Debug, Default, serde::Serialize)]
     pub(crate) struct Stats {
@@ -396,6 +398,11 @@ pub struct PrefixCache {
     /// order, with their sizes. Every pinned key is in `ram`.
     pins: Vec<(Key, usize, PinKind)>,
     pinned_bytes: usize,
+    /// `WW_PREFIX_SHARE`: the share points followers wait for (target and
+    /// DSpark entries), with their sizes; `remember` may not evict them.
+    /// Set as a whole every step (`set_share_pins`), at most half the tier.
+    share_pins: Vec<(Key, usize)>,
+    share_pinned_bytes: usize,
     /// Disk persists in flight (`save` hashes and writes off the serving
     /// thread; the GPUs idled ~0.6 s per store point while it ran inline).
     persists: Vec<std::thread::JoinHandle<()>>,
@@ -491,6 +498,8 @@ impl PrefixCache {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
         };
@@ -593,10 +602,80 @@ impl PrefixCache {
             "invalid drafter cache boundary"
         );
         let base = self.keys_at(tokens, &[pos], span)?[0].1;
+        Ok(self.draft_key_of(&base))
+    }
+    /// The DSpark sidecar key of the target checkpoint keyed `base`.
+    fn draft_key_of(&self, base: &Key) -> Key {
         let mut h = Sha256::new();
         h.update(self.draft_identity);
         h.update(base);
-        Ok(h.finalize().into())
+        h.finalize().into()
+    }
+    /// `WW_PREFIX_SHARE`: the target keys of `tokens` at `positions`
+    /// (ascending multiples of 64), exactly as `restore_at` and `store` key
+    /// them.
+    pub(crate) fn chunk_keys(&self, tokens: &[u32], positions: &[usize], span: usize) -> Result<Vec<Key>> {
+        Ok(self.keys_at(tokens, positions, span)?.into_iter().map(|(_, key)| key).collect())
+    }
+    /// `WW_PREFIX_SHARE`: a target snapshot under `key` is published: in the
+    /// RAM tier, or its asynchronous store is in flight (every lookup lands
+    /// it first).
+    pub(crate) fn published(&self, key: &Key) -> bool {
+        self.ram.iter().any(|(k, _)| k == key) || self.inflight.iter().any(|e| e.key == *key)
+    }
+    /// `WW_PREFIX_SHARE`: drop a superseded share point (target and DSpark
+    /// sidecar) from the RAM tier, unless a pin holds it. Share points are
+    /// RAM-only, so nothing is on disk. False while its store is still in
+    /// flight (the caller retries at a later step).
+    pub(crate) fn forget_share_point(&mut self, key: &Key) -> bool {
+        self.land(false);
+        if self.inflight.iter().any(|e| e.key == *key) {
+            return false;
+        }
+        for k in [*key, self.draft_key_of(key)] {
+            if self.pinned(&k) {
+                continue;
+            }
+            if let Some(i) = self.ram.iter().position(|(e, _)| e == &k) {
+                let (_, data) = self.ram.remove(i).unwrap();
+                self.ram_bytes -= data.len();
+                tier_stats::SHARE_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        self.publish_ram();
+        true
+    }
+    /// The RAM tier is on (`WW_PREFIX_RAM_MIB` > 0).
+    pub(crate) fn ram_tier(&self) -> bool {
+        self.ram_limit > 0
+    }
+    /// `WW_PREFIX_SHARE`: pin exactly the share points `keys` (and their
+    /// DSpark sidecars) that are in RAM, so that other stores cannot evict a
+    /// point a follower is waiting to restore; every other share pin ends.
+    /// Ready in-flight stores are published first. The share pins hold at
+    /// most half the RAM tier; a key that does not fit stays unpinned.
+    /// Returns the targets pinned.
+    pub(crate) fn set_share_pins(&mut self, keys: &[Key]) -> usize {
+        if keys.is_empty() && self.share_pins.is_empty() {
+            return 0;
+        }
+        self.land(false);
+        let wanted: Vec<Key> = keys.iter().flat_map(|k| [*k, self.draft_key_of(k)]).collect();
+        self.share_pins.retain(|(k, _)| wanted.contains(k));
+        for key in &wanted {
+            if self.share_pins.iter().any(|(k, _)| k == key) {
+                continue;
+            }
+            let Some(size) = self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.len()) else { continue };
+            let held: usize = self.share_pins.iter().map(|(_, n)| n).sum();
+            if held + size <= self.ram_limit / 2 {
+                self.share_pins.push((*key, size));
+            }
+        }
+        self.share_pinned_bytes = self.share_pins.iter().map(|(_, n)| n).sum();
+        let targets = keys.iter().filter(|k| self.share_pins.iter().any(|(p, _)| p == *k)).count();
+        crate::model::prefix_share::set_pinned(targets);
+        targets
     }
     pub fn read_draft(
         &mut self,
@@ -714,7 +793,7 @@ impl PrefixCache {
         if data.len() > self.ram_limit {
             return;
         }
-        if self.pins.is_empty() {
+        if self.pins.is_empty() && self.share_pins.is_empty() {
             while self.ram_bytes + data.len() > self.ram_limit {
                 if let Some((_, old)) = self.ram.pop_front() {
                     self.ram_bytes -= old.len();
@@ -741,7 +820,7 @@ impl PrefixCache {
     }
 
     fn pinned(&self, key: &Key) -> bool {
-        self.pins.iter().any(|(k, _, _)| k == key)
+        self.pins.iter().any(|(k, _, _)| k == key) || self.share_pins.iter().any(|(k, _)| k == key)
     }
 
     fn publish_pins(&self) {
@@ -999,6 +1078,9 @@ impl PrefixCache {
                     // The undecodable entry leaves RAM: keep `ram_bytes` exact.
                     self.ram_bytes -= entry.1.len();
                     self.publish_ram();
+                    if let Some(i) = self.share_pins.iter().position(|(k, _)| k == &key) {
+                        self.share_pinned_bytes -= self.share_pins.remove(i).1;
+                    }
                 }
                 let state = state?;
                 self.ram.push_back(entry);
@@ -1216,6 +1298,8 @@ impl PrefixCache {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
@@ -1256,6 +1340,11 @@ impl PrefixCache {
         assert!(self.pinned_bytes <= self.pin_cap());
         for (key, size, _) in &self.pins {
             assert_eq!(self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.len()), Some(*size), "pinned key left RAM");
+        }
+        assert_eq!(self.share_pinned_bytes, self.share_pins.iter().map(|(_, n)| n).sum::<usize>());
+        assert!(self.share_pinned_bytes <= self.ram_limit / 2);
+        for (key, size) in &self.share_pins {
+            assert_eq!(self.ram.iter().find(|(k, _)| k == key).map(|(_, d)| d.len()), Some(*size), "share-pinned key left RAM");
         }
     }
 }
@@ -1360,6 +1449,8 @@ mod tests {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: prefix,
@@ -1410,6 +1501,8 @@ mod tests {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
@@ -1499,6 +1592,8 @@ mod tests {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
@@ -1582,6 +1677,8 @@ mod tests {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
@@ -1614,6 +1711,8 @@ mod tests {
             ram_bytes: 0,
             pins: Vec::new(),
             pinned_bytes: 0,
+            share_pins: Vec::new(),
+            share_pinned_bytes: 0,
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
@@ -1646,6 +1745,52 @@ mod tests {
         for token in 4..9 {
             assert!(distinct.read_draft(&[token], 1, 128)?.is_none());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn share_pins_hold_the_named_points_until_unnamed_and_stay_within_half_the_tier() -> Result<()> {
+        const U: usize = 1000;
+        let mut c = PrefixCache::ram_only_for_tests(8 * U);
+        let a: Vec<u32> = vec![1, 2, 3];
+        let b: Vec<u32> = vec![4, 5, 6];
+        let ka = c.chunk_keys(&a, &[3], 3)?[0];
+        let kb = c.chunk_keys(&b, &[3], 3)?[0];
+        // Not in RAM (or only in flight elsewhere): nothing to pin.
+        assert!(!c.published(&ka));
+        assert_eq!(c.set_share_pins(&[ka]), 0);
+        c.insert_for_tests(&a, 3, 2 * U, 10)?;
+        assert!(c.published(&ka));
+        assert_eq!(c.set_share_pins(&[ka]), 1);
+        assert_eq!(c.share_pinned_bytes, 2 * U + 10, "target and DSpark sidecar");
+        assert_eq!(c.set_share_pins(&[ka]), 1, "naming it again keeps one pin");
+        // Other prompts' checkpoints stream through: the pinned pair stays.
+        for t in 10..30u32 {
+            c.insert_for_tests(&[t, t], 2, U, 0)?;
+            c.check_invariants();
+            assert!(c.in_ram_for_tests(&a, 3)?);
+        }
+        // A restore does not end a share pin (the other followers restore the
+        // same point in the same step); only the next plan does.
+        assert!(c.consume_for_tests(&a, 3)?);
+        assert_eq!(c.share_pinned_bytes, 2 * U + 10);
+        // At most half the tier (4 U): a second 1.5 U pair still fits, a
+        // third point does not.
+        c.insert_for_tests(&b, 3, U + U / 2, 10)?;
+        let d: Vec<u32> = vec![8, 8, 8];
+        let kd = c.chunk_keys(&d, &[3], 3)?[0];
+        c.insert_for_tests(&d, 3, U, 0)?;
+        assert_eq!(c.set_share_pins(&[ka, kb, kd]), 2);
+        c.check_invariants();
+        assert!(c.share_pinned_bytes <= 4 * U);
+        // Unnamed: plain LRU again, the old pair ages out.
+        assert_eq!(c.set_share_pins(&[]), 0);
+        assert_eq!(c.share_pinned_bytes, 0);
+        for t in 30..45u32 {
+            c.insert_for_tests(&[t, t], 2, U, 0)?;
+            c.check_invariants();
+        }
+        assert!(!c.in_ram_for_tests(&a, 3)? && !c.in_ram_for_tests(&b, 3)?);
         Ok(())
     }
 

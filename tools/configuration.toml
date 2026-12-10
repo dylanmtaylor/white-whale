@@ -2556,6 +2556,33 @@ source = "src/prefix.rs"
 doc = "Byte budget of the prefix cache RAM tier in MiB."
 note = "Parsed by mib_env (src/prefix.rs@@fn mib_env(name: &str, default: usize) -> Result<usize> {@@); a non-integer value fails. Production compose sets 6144."
 
+[flags.WW_PREFIX_SHARE]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix_share.rs"
+doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once: per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks, the leader stores each follower's shared extent (a chunk multiple) right after the chunk that reaches it (RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded), and the follower restores it and prefills only its tail."
+note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). Boot-only. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md."
+
+[flags.WW_PREFIX_SHARE_MIN_TOKENS]
+group = "prefix"
+kind = "int"
+default = "the prefill chunk (12288 in production)"
+status = "experimental"
+source = "src/prefix_share.rs"
+doc = "With WW_PREFIX_SHARE=1: the least number of shared prompt tokens a follower waits for; sharing happens at chunk multiples, so a value below one chunk acts as one chunk."
+note = "Range 1..=524288, else boot fails (src/prefix_share.rs@@ensure!((1..=524_288).contains(&n), \"WW_PREFIX_SHARE_MIN_TOKENS must be between 1 and 524288\");@@). Boot-only."
+
+[flags.WW_PREFIX_SHARE_WINDOW_MS]
+group = "prefix"
+kind = "int"
+default = "2000"
+status = "experimental"
+source = "src/prefix_share.rs"
+doc = "With WW_PREFIX_SHARE=1: how long a follower waits without its leader's position advancing before it stops waiting, restores what the leader published and prefills the rest itself (counted as a fallback; it does not wait again for that prompt)."
+note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@const WINDOW_MS_MAX: u64 = 60_000;@@). Boot-only. The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
+
 [flags.WW_PREFIX_STORE_ASYNC]
 group = "prefix"
 kind = "bool"
@@ -3206,7 +3233,7 @@ default = "unset (none: prompts unchanged)"
 status = "active"
 source = "src/think_style.rs"
 doc = "Reasoning-style instruction for requests that think: terse prepends the text of tools/think_styles/terse.txt (compiled in; the file tools/think_styles.py reads) and a blank line to the first system prompt, or makes it the system prompt when the request has none. Requests without thinking are never changed; a system prompt that already starts with the text is left alone (no double injection). A request's own think_style (OpenAI, Responses) or thinking.style (Anthropic; else a top-level think_style) wins. Empty or none = no instruction. Detection of a client copy is an exact prefix match on the first system prompt (after a leading BOM/whitespace)."
-note = "This installation's production default is terse (compose.yml, deploy/profiles/tp2-prefill.yml, the ~/llm model-cli template; user decision 2026-12-10). It asks for a reasoning format; it is not a speed setting: paired planning T = 1 runs showed no change in thinking tokens or tok/s beyond sampling noise (ledger, Think-style verification; session E's single draw, 22.8k -> 10.8k thinking tokens per task and 182 tok/s, did not reproduce). Session E single quality runs: GSM8K 96.5 %, HumanEval 98.2 %, needles 5/5. none is byte-identical to the flag not existing; terse changes the rendered prompt, so greedy hashes differ by design (the harness pins none: lib.sh HARNESS_PINS) and the first requests after enabling it miss the stored prefixes for their system prompt once. Runtime-switchable via /admin/flags (read when a request's prompt is rendered). /metrics requests[].think_style; the per-request speculative lines gain think_style=terse. API.md, Reasoning style."
+note = "Engine default none; this installation none since 2026-12-11 (user decision: terse was the production default 2026-12-10 to 2026-12-11 in compose.yml, deploy/profiles/tp2-prefill.yml and the ~/llm model-cli template; paired planning T = 1 runs showed no change in thinking tokens or tok/s beyond sampling noise, ledger Think-style verification; session E's single draw, 22.8k -> 10.8k thinking tokens per task and 182 tok/s, did not reproduce). terse asks for a reasoning format; it is not a speed setting. none is byte-identical to the flag not existing; terse changes the rendered prompt, so greedy hashes differ by design (the harness pins none: lib.sh HARNESS_PINS) and the first requests after enabling it miss the stored prefixes for their system prompt once. Runtime-switchable via /admin/flags (read when a request's prompt is rendered). /metrics requests[].think_style; the per-request speculative lines gain think_style=terse. API.md, Reasoning style."
 
 [flags.WW_TIMING_RESTORES]
 group = "observability"

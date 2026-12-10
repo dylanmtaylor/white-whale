@@ -6,7 +6,7 @@ client scripts, prompts and seeds. Each engine had three fresh boots, interleave
 says otherwise it is the **median of the three runs [min–max]**; the cold single-prompt rows pool 6 samples (2 seed sets
 × 3 runs), the 400k-essay decode rows pool 6 waves (2 per run) and the 400k needle row pools 15 requests (5 per run),
 with [min–max] over the pooled samples. Production has since moved to `white-whale:e7f7602`
-(= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`, 2026-12-10 think-style rollout on top of `28ff1bc` from [session F](benchmarks/reports/session-f-20261210.md); the [session E](benchmarks/reports/session-e-20261210.md) policy flags and the adaptive draft off by default; with `WW_SPEC_SAMPLING=1` since [session C](benchmarks/reports/session-c-20261210.md) `WW_PREFIX_GRID=1` since [session D](benchmarks/reports/session-d-20261210.md), prefix restores only: decode unchanged, and `WW_HEAD_PARALLEL_MIXED=1` since [2026-12-11](benchmarks/reports/head-parallel-mixed-20261211.md), prompt chunks beside decoders only: decode and these fixtures' outputs unchanged, and `WW_THINK_STYLE=terse` since the 2026-12-10 rollout, thinking requests only: the tables here are style-off): r82's engine with the `WW_*` environment names, the direct harness API and
+(= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`, 2026-12-10 think-style rollout on top of `28ff1bc` from [session F](benchmarks/reports/session-f-20261210.md); the [session E](benchmarks/reports/session-e-20261210.md) policy flags and the adaptive draft off by default; with `WW_SPEC_SAMPLING=1` since [session C](benchmarks/reports/session-c-20261210.md) `WW_PREFIX_GRID=1` since [session D](benchmarks/reports/session-d-20261210.md), prefix restores only: decode unchanged, and `WW_HEAD_PARALLEL_MIXED=1` since [2026-12-11](benchmarks/reports/head-parallel-mixed-20261211.md), prompt chunks beside decoders only: decode and these fixtures' outputs unchanged, and `WW_THINK_STYLE=none` since 2026-12-11 (terse from the 2026-12-10 rollout until then; the tables here are style-off)): r82's engine with the `WW_*` environment names, the direct harness API and
 the White Whale names, bit-identical outputs at temperature 0
 ([validation](benchmarks/reports/ww-env-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
 [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
@@ -118,7 +118,7 @@ shares nothing with the reply, so the learned drafter does all the drafting). Re
   ([ledger](benchmarks/experiment-ledger.md), "Draft confidence gate at ~400k ×6 essays"). The released drafter head is
   no better on prose (+0.01–0.02 tokens). The drafter attends to a 128-position window of target features (study §2).
 
-- Since 2026-12-10 production injects the terse reasoning style (`WW_THINK_STYLE=terse`, [API.md](API.md#reasoning-style)):
+- From 2026-12-10 to 2026-12-11 production injected the terse reasoning style (`WW_THINK_STYLE=terse`, [API.md](API.md#reasoning-style); `none` again since 2026-12-11, user decision):
   paired planning-set runs at T = 1 (two seed bases, P T P T) show no effect on thinking tokens or tok/s beyond
   draw-to-draw noise: thinking tokens per task plain 20.4k / 12.0k, terse 10.8k / 18.1k; tok/s 167.3 / 160.5 against
   189.7 / 166.1 ([ledger](benchmarks/experiment-ledger.md), "Think-style verification"). Session E's 22.8k → 10.8k and
@@ -273,7 +273,7 @@ The medians use every sample, so the fast mode does not move them.
 
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
   revision `19c0529`), the production image (`latest`) at the time. Production now runs `white-whale:e7f7602`
-  (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), bit-identical to it at temperature 0 with `WW_THINK_STYLE=none` (production runs `terse`) ([app baseline](benchmarks/reports/app-baseline-20261209.md), [validation](benchmarks/reports/ww-env-validation-20261209.md),
+  (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), bit-identical to it at temperature 0 with `WW_THINK_STYLE=none` (production runs `none` since 2026-12-11) ([app baseline](benchmarks/reports/app-baseline-20261209.md), [validation](benchmarks/reports/ww-env-validation-20261209.md),
   [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)).
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness
   checkout `627e0f7`. The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and

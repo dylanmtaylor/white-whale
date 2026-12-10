@@ -987,6 +987,9 @@ struct Metrics {
     /// `WW_PREFIX_GRID` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_grid: Option<crate::prefix::grid::Stats>,
+    /// `WW_PREFIX_SHARE` counters; present whenever the variable is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefix_share: Option<crate::model::prefix_share::Stats>,
     /// `WW_PROMPT_LANES` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_lanes: Option<crate::model::prompt_lanes::stats::Stats>,
@@ -1170,6 +1173,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prompt_order = crate::model::prompt_order::stats::stats();
     sample.prompt_lanes = crate::model::prompt_lanes::stats::stats();
     sample.prefix_grid = crate::prefix::grid::stats();
+    sample.prefix_share = crate::model::prefix_share::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();
@@ -1828,6 +1832,9 @@ struct Active<'t, S> {
     track: live::Track,
     /// The request and thinking temperatures; the scheduler picks one per step.
     sampling: crate::thinking_temperature::Sampling,
+    /// `WW_PREFIX_SHARE`: share-restored prompt rows already moved from
+    /// prefilled to restored (`scheduler::fold`).
+    share_restored: usize,
 }
 impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {

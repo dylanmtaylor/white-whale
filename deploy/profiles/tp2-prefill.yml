@@ -145,11 +145,14 @@ services:
       # prompts during a 6-client wave = solo 12/12); TTFT of fresh prompts during decode -18 %, decode and r82 digests
       # unchanged. benchmarks/reports/head-parallel-mixed-20261211.md
       WW_HEAD_PARALLEL_MIXED: "${WW_HEAD_PARALLEL_MIXED:-1}"
-      # Session E (2026-12-10, user decision): terse reasoning style for thinking requests (API.md "Reasoning style");
-      # planning T = 1 decode 160-163 -> 182 tok/s, thinking tokens per task 22.8k -> 10.8k, wall -24 %, GSM8K 96.5 %
-      # (-1), HumanEval 98.2 % (+1.9), needles 5/5. Changes greedy hashes by design: the harness pins none for identity.
-      # benchmarks/reports/session-e-20261210.md
-      WW_THINK_STYLE: "${WW_THINK_STYLE:-terse}"
+      # Reasoning style for thinking requests (API.md "Reasoning style"): none since 2026-12-11 (user decision; terse
+      # from 2026-12-10 had no effect in paired planning runs, ledger "Think-style verification"). terse opts in.
+      WW_THINK_STYLE: "${WW_THINK_STYLE:-none}"
+      # Pass-throughs, not production settings: shared-prefix dedup for concurrent prompts (boot-only, default off;
+      # needs the grid above). docs/notes/shared-prefix-dedup-2026-12-10.md
+      WW_PREFIX_SHARE:
+      WW_PREFIX_SHARE_WINDOW_MS:
+      WW_PREFIX_SHARE_MIN_TOKENS:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults
