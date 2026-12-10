@@ -50,6 +50,11 @@ fn apply_prepends_once() {
     assert_eq!(apply("", Style::None), None);
     assert_eq!(apply(&format!("{t}\n\nSYS"), Style::Terse), None);
     assert_eq!(apply(t, Style::Terse), None);
+    // A leading BOM or whitespace before the client's copy is tolerated.
+    assert_eq!(apply(&format!("\u{feff}{t}\n\nSYS"), Style::Terse), None);
+    assert_eq!(apply(&format!(" \n\t{t}"), Style::Terse), None);
+    // Only a prefix counts.
+    assert_eq!(apply(&format!("SYS\n\n{t}"), Style::Terse).unwrap(), format!("{t}\n\nSYS\n\n{t}"));
 }
 
 #[test]
@@ -61,37 +66,45 @@ fn request_fields_per_wire() {
     assert_eq!(r(json!({"think_style":"none"}), false).unwrap(), Some(Style::None));
     assert_eq!(r(json!({"thinking":{"type":"enabled","style":"none"}}), true).unwrap(), Some(Style::None));
     assert_eq!(r(json!({"thinking":{"style":"terse"}}), true).unwrap(), Some(Style::Terse));
-    // The other wire's spelling is ignored.
-    assert_eq!(r(json!({"think_style":"terse"}), true).unwrap(), None);
+    // Anthropic also reads a top-level think_style (LiteLLM's anthropic route forwards an OpenAI-format
+    // client's extra field there); thinking.style wins. The OpenAI wires ignore thinking.style.
+    assert_eq!(r(json!({"think_style":"terse"}), true).unwrap(), Some(Style::Terse));
+    assert_eq!(r(json!({"think_style":"terse","thinking":{"style":"none"}}), true).unwrap(), Some(Style::None));
     assert_eq!(r(json!({"thinking":{"style":"terse"}}), false).unwrap(), None);
     for bad in [json!("verbose"), json!(1), json!(true), json!({}), json!("")] {
         let e = r(json!({"think_style":bad.clone()}), false).unwrap_err();
+        assert_eq!(format!("{e:#}"), "think_style must be \"none\" or \"terse\"", "{bad}");
+        let e = r(json!({"think_style":bad.clone()}), true).unwrap_err();
         assert_eq!(format!("{e:#}"), "think_style must be \"none\" or \"terse\"", "{bad}");
         let e = r(json!({"thinking":{"style":bad.clone()}}), true).unwrap_err();
         assert_eq!(format!("{e:#}"), "thinking.style must be \"none\" or \"terse\"", "{bad}");
     }
 }
 
-/// The flag (boot: unset in the tests, so none) and a runtime override; the
-/// request field wins over both. The cell is set only for the reads below
-/// (prepare() elsewhere reads it too).
+/// The flag (boot: unset in the tests, so none) and a runtime override, on a
+/// test-local cell: the process-wide one is read by every thinking `prepare()`
+/// in other tests, so no test sets it. The request field wins over the flag.
 #[test]
 fn runtime_override_and_request_precedence() {
-    let _g = crate::runtime_flags::test_lock();
+    use crate::runtime_flags::Override;
     assert_eq!(configured(), Style::None);
     assert_eq!(boot_line(), None);
-    crate::runtime_flags::THINK_STYLE.set(Some(encode(Some("terse"))));
-    let flagged = (
-        configured(),
-        resolve(&json!({}), false).unwrap(),
-        resolve(&json!({"think_style":"none"}), false).unwrap(),
-        resolve(&json!({"thinking":{"style":"none"}}), true).unwrap(),
-    );
-    crate::runtime_flags::THINK_STYLE.set(Some(encode(Some(""))));
-    let emptied = configured();
-    crate::runtime_flags::THINK_STYLE.set(None);
-    assert_eq!(flagged, (Style::Terse, Style::Terse, Style::None, Style::None));
-    assert_eq!(emptied, Style::None);
+    let cell = Override::new();
+    assert_eq!(configured_in(&cell), Style::None);
+    cell.set(Some(encode(Some("terse"))));
+    assert_eq!(configured_in(&cell), Style::Terse);
+    let flag = configured_in(&cell);
+    let pick = |req: serde_json::Value, anthropic| requested(&req, anthropic).unwrap().unwrap_or(flag);
+    assert_eq!(pick(json!({}), false), Style::Terse);
+    assert_eq!(pick(json!({"think_style":"none"}), false), Style::None);
+    assert_eq!(pick(json!({"thinking":{"style":"none"}}), true), Style::None);
+    cell.set(Some(encode(Some(""))));
+    assert_eq!(configured_in(&cell), Style::None);
+    cell.set(None);
+    assert_eq!(configured_in(&cell), Style::None);
+    // The registry's entry targets the process cell with the same encoding.
+    let entry = crate::runtime_flags::FLAGS.iter().find(|f| f.name == "WW_THINK_STYLE").unwrap();
+    assert_eq!(((entry.encode)(Some("terse")), (entry.encode)(Some("none")), (entry.encode)(None)), (1, 0, 0));
+    assert!((entry.valid)("terse") && (entry.valid)("none") && !(entry.valid)("Terse"));
     assert_eq!(resolve(&json!({"think_style":"terse"}), false).unwrap(), Style::Terse);
-    assert_eq!(configured(), Style::None);
 }

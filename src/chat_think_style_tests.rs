@@ -142,3 +142,56 @@ fn responses_instructions_get_the_text() {
     assert_eq!(chat["think_style"], "terse");
     assert!(text(&chat, Style::Terse).contains(&format!("{EFFORT}{}\n\nBe brief.{USER}hi", terse())));
 }
+
+/// Where the first system prompt comes from on each spelling, and what happens
+/// when the conversation's first message is not a system prompt.
+#[test]
+fn system_prompt_spellings() {
+    // `developer` is a system prompt.
+    let developer = json!({"messages":[{"role":"developer","content":"D"},{"role":"user","content":"hi"}]});
+    assert_eq!(text(&developer, Style::Terse), text(&sys(&format!("{}\n\nD", terse())), Style::None));
+    // A system message after the first user turn: the text becomes the (new) first system prompt, the later
+    // system message is rendered unchanged.
+    let late = json!({"messages":[{"role":"user","content":"hi"},{"role":"system","content":"S"},
+        {"role":"user","content":"again"}]});
+    let t = text(&late, Style::Terse);
+    assert!(t.starts_with(&format!("{BOS}{SYSTEM}{EFFORT}{}{USER}hi", terse())), "{t}");
+    assert!(t.contains(&format!("{SYSTEM}S")), "{t}");
+    assert_eq!(t.matches(terse()).count(), 1);
+    // Responses: `instructions` is the first system prompt; an input system message stays a later one.
+    let req = json!({"model":"m","instructions":"I","input":[
+        {"type":"message","role":"system","content":[{"type":"input_text","text":"S2"}]},
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]});
+    let t = text(&responses_request(&req).unwrap(), Style::Terse);
+    assert!(t.contains(&format!("{EFFORT}{}\n\nI", terse())), "{t}");
+    assert_eq!(t.matches(terse()).count(), 1);
+    assert!(t.contains("S2"));
+    // Anthropic system blocks with cache_control: joined as before, the text in front of the first block.
+    let blocks = json!({"system":[{"type":"text","text":"A","cache_control":{"type":"ephemeral"}},
+        {"type":"text","text":"B"}],"messages":[{"role":"user","content":"hi"}]});
+    assert_eq!(text(&blocks, Style::Terse), text(&sys(&format!("{}\n\nA\n\nB", terse())), Style::None));
+    // A client copy after a leading BOM / whitespace is recognised (not doubled).
+    let bom = sys(&format!("\u{feff}{}\n\nS", terse()));
+    assert_eq!(chunks(&bom, ThinkingDefault::On, Style::Terse), chunks(&bom, ThinkingDefault::On, Style::None));
+}
+
+/// A multi-turn agent conversation with tools, calls and results: only the
+/// first system prompt changes; every later turn renders as without the style.
+#[test]
+fn multi_turn_with_tool_calls() {
+    let conv = |system: &str| {
+        json!({"tools":[{"type":"function","function":{"name":"read","description":"r",
+            "parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}],
+          "messages":[{"role":"system","content":system},{"role":"user","content":"open a.txt"},
+            {"role":"assistant","content":"","reasoning_content":"need the file",
+             "tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a.txt\"}"}}]},
+            {"role":"tool","tool_call_id":"c1","content":"hello"},
+            {"role":"user","content":"and now?"}]})
+    };
+    let engine = chunks(&conv("S"), ThinkingDefault::On, Style::Terse);
+    assert_eq!(engine, chunks(&conv(&format!("{}\n\nS", terse())), ThinkingDefault::On, Style::None));
+    let plain: String = chunks(&conv("S"), ThinkingDefault::On, Style::None).iter().map(|(s, _)| s.as_str()).collect();
+    let styled: String = engine.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(styled.replacen(&format!("{}\n\n", terse()), "", 1), plain);
+    assert!(styled.contains("<tool_result>hello</tool_result>"));
+}

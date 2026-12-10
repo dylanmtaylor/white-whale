@@ -938,7 +938,7 @@ class PlanningSetTests(unittest.TestCase):
         a, b = self.first_prompts(40000), self.first_prompts(40000)
         self.assertEqual(a, b)
         for (_, extra, max_tokens) in a:
-            self.assertEqual((extra, max_tokens), ({"thinking": {"type": "enabled"}}, 8192))
+            self.assertEqual((extra, max_tokens), ({"thinking": {"type": "enabled"}, "think_style": "none"}, 8192))
         # character-ratio estimates of the first user turn: the review task carries the ~1.8k-token module
         turn = {t["id"]: ab.user_tokens(t["turns"][0]) for t in ab.PLANNING_TASKS}
         self.assertTrue(1500 <= turn["plan-fastapi-review"] <= 2600, turn)
@@ -1012,6 +1012,22 @@ class ThinkStyleTests(unittest.TestCase):
             self.assertEqual(ab.hashlib.sha256("\n".join(got).encode()).hexdigest(), FROZEN_PLAIN_PROMPTS, style)
         self.assertEqual(ab.think_styles.apply("S", "none"), "S")
         self.assertEqual(ab.think_styles.tag("none"), "")
+
+    def test_requests_name_the_style_explicitly(self):
+        # explicit think_style: "none" stays plain on a terse-default engine (production), API.md "Reasoning style"
+        for style, want in (({}, "none"), ({"think_style": "none"}, "none"), ({"think_style": "terse"}, "terse")):
+            extras = []
+
+            def stub(base, key, messages, max_tokens, model, extra=None, metrics_fn=None):
+                extras.append(extra)
+                raise StopIteration
+
+            args = ab.argparse.Namespace(requests_per_turn=4, max_tokens=8192, base="http://x", model="m",
+                                         tool_delay=0.5, effort=None, thinking="on", temperature=0.0, **style)
+            with self.assertRaises(StopIteration):
+                ab.run_task(ab.ALL_TASKS[0], args, KEY, do_request=stub, session=ab.new_session())
+            self.assertEqual(extras[0]["think_style"], want, style)
+            self.assertEqual(extras[0]["thinking"], {"type": "enabled"})
 
     def test_terse_prepends_the_instruction_once(self):
         text = ab.think_styles.text("terse")

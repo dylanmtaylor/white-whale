@@ -600,8 +600,11 @@ async fn thinking_temperature_fields_are_read_per_wire_and_range_checked() {
 /// shape, also when the request does not think), reported only for a thinking request. The engine
 /// flag is unset in the tests (none). `count` mode: the fixture window is 10 tokens.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn think_style_fields_are_read_per_wire_and_validated() {
     use crate::think_style::Style;
+    // The flag tests' lock: the flag (unset here, none) is part of what these requests resolve.
+    let _flags = crate::runtime_flags::test_lock();
     let tok = super::conformance_tests::tokenizer();
     let (state, mut jobs) = super::conformance_tests::state_with(&tok, ApiConfig::default(), 4096);
     let body = |wire: Wire, value: Value, think: bool| {
@@ -647,9 +650,13 @@ async fn think_style_fields_are_read_per_wire_and_validated() {
             }
         }
     }
-    // The other wire's spelling is not read.
+    // Anthropic also reads a top-level think_style (LiteLLM's anthropic route forwards an OpenAI-format client's
+    // extra field there); thinking.style wins. The OpenAI wires do not read thinking.style.
     let anthropic = request(5, json!({"max_tokens":1,"reasoning_effort":null,"think_style":"terse"}));
-    assert_eq!(prepare(anthropic, &state, true, Wire::Anthropic).unwrap().think_style, Some(Style::None));
+    assert_eq!(prepare(anthropic, &state, true, Wire::Anthropic).unwrap().think_style, Some(Style::Terse));
+    let both = request(5, json!({"max_tokens":1,"reasoning_effort":null,"think_style":"terse",
+        "thinking":{"type":"enabled","style":"none"}}));
+    assert_eq!(prepare(both, &state, true, Wire::Anthropic).unwrap().think_style, Some(Style::None));
     let openai = request(5, json!({"max_tokens":1,"reasoning_effort":null,"thinking":{"type":"enabled","style":"terse"}}));
     assert_eq!(prepare(openai, &state, true, Wire::OpenAi).unwrap().think_style, Some(Style::None));
 }
@@ -658,6 +665,7 @@ async fn think_style_fields_are_read_per_wire_and_validated() {
 /// (no double injection), on every wire's system-prompt spelling.
 #[tokio::test]
 async fn think_style_matches_the_client_side_spelling() {
+    let _flags = crate::runtime_flags::test_lock();
     let tok = super::conformance_tests::tokenizer();
     let (state, _jobs) = super::conformance_tests::state_with(&tok, ApiConfig::default(), 4096);
     let text = crate::think_style::Style::Terse.text();

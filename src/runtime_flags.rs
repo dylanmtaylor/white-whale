@@ -735,7 +735,7 @@ pub(crate) static FLAGS: [Flag; 42] = [
            target: Target::Cell(&THINKING_TEMPERATURE), idle_only: false },
     // Reasoning style (src/think_style.rs): read once per request when its
     // prompt is rendered; a change applies to requests rendered after it.
-    Flag { name: "WW_THINK_STYLE", accepts: "none or terse",
+    Flag { name: "WW_THINK_STYLE", accepts: "none or terse (empty = none)",
            valid: |v| crate::think_style::parse(Some(v)).is_ok(),
            encode: crate::think_style::encode,
            target: Target::Cell(&THINK_STYLE), idle_only: false },

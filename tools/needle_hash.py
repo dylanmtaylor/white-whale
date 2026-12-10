@@ -37,7 +37,8 @@ def main():
         at = int(depth * len(codes))
         text = " ".join(codes[:at]) + f"\nThe secret passphrase is {secret}.\n" + " ".join(codes[at:])
         prompt = "Here is a list of codes with one hidden sentence.\n" + text + "\n\nWhat is the secret passphrase? Reply with the passphrase only."
-        body = {"model": MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": a.max_tokens, "temperature": 0}
+        body = {"model": MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": a.max_tokens, "temperature": 0,
+                "think_style": "none"}  # NEEDLE_REF is style-off: explicit on a terse-default engine (production)
         t = time.perf_counter()
         with urlopen(Request(a.base.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                              {"Authorization": "Bearer " + key, "Content-Type": "application/json"}), timeout=3600) as r:

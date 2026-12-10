@@ -1130,7 +1130,9 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
             {"role": "system", "content": think_styles.apply(SYSTEM.format(project="projects"), style)}, *history]
     else:
         messages = [{"role": "system", "content": think_styles.apply(SYSTEM.format(project=task["project"]), style)}]
-    extra = request_extra(args)
+    # the style is also named explicitly: on an engine whose WW_THINK_STYLE is terse (production), "none" keeps the
+    # plain prompts and their reference hashes; "terse" is applied above and not doubled by the engine
+    extra = {**request_extra(args), "think_style": style}
     delay = getattr(args, "tool_delay", 0.0) or 0.0
     cap = getattr(args, "idle_cap", IDLE_CAP_DEFAULT)
     outputs, rows = [], []

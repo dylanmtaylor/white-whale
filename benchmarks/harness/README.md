@@ -54,7 +54,10 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
   fixture) are valid only with the style off: `C` arms stay comparable to them. To measure the style, pass
   `WW_THINK_STYLE=terse` (a driver argument, `BOOT_ENV`, or an arm flag: `plan` warns that such an arm's hashes differ
   by design) or use the client side (`app_build.py --think-style terse`, hash key `task~terse`); the engine does not
-  inject twice.
+  inject twice. The tools also name the style in every request (`think_style`: `app_build.py` and `needles.py`
+  always, `needle_hash.py` always `none`, `quality_system.py` when `QUALITY_THINK_STYLE` is set; use
+  `QUALITY_THINK_STYLE=none` to pin it), so their plain runs stay plain against a terse-default engine such as
+  production.
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
 - Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.

@@ -24,9 +24,10 @@ def messages(prompt, system=""):
     return ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
 
 
-def ask(base, key, prompt, max_tokens=400, system=""):
+def ask(base, key, prompt, max_tokens=400, system="", style=think_styles.NONE):
+    # think_style named explicitly: "none" stays plain on an engine whose WW_THINK_STYLE is terse (production)
     body = {"model": MODEL, "messages": messages(prompt, system), "max_tokens": max_tokens,
-            "temperature": 0}
+            "temperature": 0, "think_style": style}
     req = Request(base.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                   {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     with urlopen(req, timeout=3600) as resp:
@@ -58,7 +59,7 @@ def main():
         prompt = ("Here is a list of codes with one hidden sentence.\n" + text +
                   "\n\nWhat is the secret passphrase? Reply with the passphrase only.")
         t = time.perf_counter()
-        answer = ask(args.base, key, prompt, args.max_tokens, system)
+        answer = ask(args.base, key, prompt, args.max_tokens, system, args.think_style)
         ok = secret in answer
         hits += ok
         print(json.dumps(dict(depth=depth, words=args.words, ok=ok, secret=secret, answer=answer.strip()[:80],

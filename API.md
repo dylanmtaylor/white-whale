@@ -199,7 +199,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
 | `seed` | honoured | none | Non-negative integer (else 400): seeds the request's sampling stream (temperature > 0), with or without `WW_SPEC_SAMPLING`; see [Sampling](#sampling) |
 | `thinking_temperature` (OpenAI, Responses) / `thinking.temperature` (Anthropic) | honoured | none | 0 to 2 (else 400); the thinking segment's temperature, see [Thinking temperature](#thinking-temperature). The other wire's spelling is ignored |
-| `think_style` (OpenAI, Responses) / `thinking.style` (Anthropic) | honoured | `WW_THINK_STYLE` | `"none"` or `"terse"` (else 400): the reasoning-style instruction, see [Reasoning style](#reasoning-style). The other wire's spelling is ignored |
+| `think_style` (all wires) / `thinking.style` (Anthropic) | honoured | `WW_THINK_STYLE` | `"none"` or `"terse"` (else 400): the reasoning-style instruction, see [Reasoning style](#reasoning-style). Anthropic: `thinking.style` wins over a top-level `think_style`; the OpenAI wires ignore `thinking.style` |
 | `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
@@ -323,7 +323,7 @@ A request that thinks can get a short instruction in front of its system prompt 
 |---|---|---|
 | `WW_THINK_STYLE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset / `none` = no instruction; `terse` |
 | `think_style` | OpenAI Chat Completions and Responses, top level | `"none"` or `"terse"` (else 400 `invalid_request_error`) |
-| `thinking.style` | Anthropic Messages | `"none"` or `"terse"` (else 400 `invalid_request_error`) |
+| `thinking.style` | Anthropic Messages (a top-level `think_style` is read too; `thinking.style` wins) | `"none"` or `"terse"` (else 400 `invalid_request_error`) |
 
 - Precedence: the request field, else the flag. Send `"none"` to opt one request out on a terse server (or `"terse"` to opt in on a plain one).
 - What is injected with `terse` (verbatim, `tools/think_styles/terse.txt`; the engine compiles this file in and `tools/think_styles.py` reads it, so there is one copy):
@@ -332,10 +332,19 @@ A request that thinks can get a short instruction in front of its system prompt 
 
 - Where: the text, a blank line, then the request's first system prompt (Anthropic `system` after the billing-header strip, the first `system`/`developer` message, Responses `instructions`). Without a system prompt the text becomes the system prompt (in front of the tool schemas when tools are sent). Later system messages are untouched.
 - Only when the request thinks: thinking disabled, `reasoning_effort: "none"`, or `deepseek-chat` without enabling thinking renders exactly as with `none`. The field is still validated then.
-- No double injection: when the first system prompt already starts with the text (a client that applied the style itself, e.g. `tools/app_build.py --think-style terse`, `QUALITY_THINK_STYLE=terse`, `needles.py --think-style terse`), nothing is added.
+- No double injection: when the first system prompt already starts with the text (a client that applied the style itself, e.g. `tools/app_build.py --think-style terse`, `QUALITY_THINK_STYLE=terse`, `needles.py --think-style terse`), nothing is added. The check is an exact prefix match on the first system prompt after a leading BOM and whitespace: the text placed anywhere else (later in that prompt, or in a later system message) is not recognised and appears twice. The repo's tools also send `think_style` explicitly (`"none"` for their plain runs), so their prompts do not depend on the server's default.
 - Identity: `none` is byte-identical to a server without this feature. `terse` changes the rendered prompt, so greedy outputs and their hashes differ from `none` by design (the benchmark harness pins `WW_THINK_STYLE=none` for its identity arms).
 - Prefix cache: the text is part of the prompt, so a terse request's prefix differs from the same request under `none`. The first requests after enabling (or switching) the style miss the stored prefixes for their system prompt once; later turns of the same conversation reuse their prefix as before.
 - Measured (session E, `benchmarks/reports/session-e-20261210.md`, the instruction prepended by the client): planning-set decode at temperature 1 160-163 to 182 tok/s, thinking tokens per task 22.8k to 10.8k, wall per task -24 %; GSM8K 96.5 % (-1), HumanEval 98.2 % (+1.9), needles 5/5.
+- Through LiteLLM (`~/llm` proxy; checked 2026-12-10 against LiteLLM's own request transformation in the `litellm_proxy` container with a recording upstream, **to be confirmed in the rollout smoke** against the engine's `/metrics` `requests[].think_style`):
+
+  | Route | Client sends | Reaches the engine |
+  |---|---|---|
+  | `openai/`, `deepseek/` (OpenAI-format client) | top-level `think_style` (or inside `extra_body`) | top-level `think_style` (forwarded as a provider-specific parameter) |
+  | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read, see above). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) |
+  | `anthropic/`, Anthropic-format client (`/v1/messages`) | `thinking: {"type": "enabled", "style": "none"}` | `thinking.style` (the `thinking` object is forwarded as is); a top-level `think_style` is dropped |
+
+  Claude Code exposes no field for this, so its users cannot opt out per request (only the server flag applies). Direct clients (no LiteLLM) send the field as in the table above.
 - A runtime flag change applies to requests rendered after it (a resident request keeps its prompt). `/metrics` `requests[].think_style` shows the style in effect; the per-request `speculative` log lines end with `think_style=terse` while it applies.
 
 ## Tools

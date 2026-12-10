@@ -1,10 +1,12 @@
 """Reasoning-style plumbing outside app_build: tools/think_styles.py, the quality-probe system wrapper
 (benchmarks/harness/quality_system.py) and needles.py's messages (think-style bracket plan)."""
+import io
 import json
 import sys
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -57,6 +59,15 @@ class QualitySystemTests(unittest.TestCase):
         once = qs.with_system(data, "S")
         self.assertEqual(qs.with_system(once, "S"), once)              # never twice
 
+    def test_explicit_style_field(self):
+        data = json.dumps(self.BODY).encode()
+        out = json.loads(qs.with_system(data, "", "none"))        # style none: plain messages, explicit field
+        self.assertEqual(out["messages"], self.BODY["messages"])
+        self.assertEqual(out["think_style"], "none")
+        once = qs.with_system(data, "S", "terse")
+        self.assertEqual(json.loads(once)["think_style"], "terse")
+        self.assertEqual(qs.with_system(once, "S", "terse"), once)     # idempotent
+
     def test_install_patches_request(self):
         orig = urllib.request.Request
         try:
@@ -69,6 +80,26 @@ class QualitySystemTests(unittest.TestCase):
 
 
 class NeedleMessagesTests(unittest.TestCase):
+    def test_ask_names_the_style(self):
+        import needles  # type: ignore[import-not-found]
+        sent = []
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(req, timeout=None):
+            sent.append(json.loads(req.data))
+            return Resp(json.dumps({"choices": [{"message": {"content": "x"}}]}).encode())
+
+        with patch.object(needles, "urlopen", fake):
+            needles.ask("http://x", "k", "P")
+            needles.ask("http://x", "k", "P", 10, "S", "terse")
+        self.assertEqual([b["think_style"] for b in sent], ["none", "terse"])
+
     def test_plain_unchanged_and_system(self):
         import needles  # type: ignore[import-not-found]
         self.assertEqual(needles.messages("P"), [{"role": "user", "content": "P"}])
