@@ -271,6 +271,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_DRAFT_SKIP_AFTER", &["1", "4", "64"]),
         ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
         ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
+        ("WW_THINKING_TEMPERATURE", &["0", "0.3", "1", "1.5", "2"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -390,6 +391,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
+        &THINKING_TEMPERATURE,
     ] {
         assert_eq!(cell.get(), None);
     }

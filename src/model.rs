@@ -606,8 +606,12 @@ pub(crate) struct Session {
     prompt_len: usize,
     pos: usize,
     limit: usize,
+    /// The temperature of the next step: the request's, or the thinking
+    /// temperature inside the thinking segment (`set_temperature`).
     temperature: f32,
     rng: Option<StdRng>,
+    /// The request `seed`: a stream created later (`set_temperature`) uses it too.
+    seed: Option<u64>,
     suspended: Option<SwapHandle>,
     cache: AttentionState,
     draft: Option<DraftState>,
@@ -707,6 +711,20 @@ impl Session {
     pub(crate) fn draft_counts(&self) -> (u64, u64) {
         let s = &self.stats;
         ((s.learned.proposed + s.lookup.proposed) as u64, (s.learned.accepted + s.lookup.accepted) as u64)
+    }
+
+    /// `WW_THINKING_TEMPERATURE` / `thinking_temperature`: the scheduler
+    /// sets the effective temperature between steps (src/thinking_temperature.rs);
+    /// every draw of the next step reads it. A session that started greedy
+    /// gets its random stream at its first sampled step, seeded as
+    /// `start_request_seeded` would have seeded it. Setting the request's own
+    /// temperature (the flag off) changes nothing.
+    pub(crate) fn set_temperature(&mut self, temperature: f32) {
+        debug_assert!(temperature.is_finite() && temperature >= 0., "invalid temperature");
+        self.temperature = temperature;
+        if temperature > 0. && self.rng.is_none() {
+            self.rng = Some(self.seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64));
+        }
     }
 
     pub(crate) fn is_suspended(&self) -> bool {
@@ -1442,6 +1460,7 @@ impl Model {
             limit,
             temperature,
             rng: (temperature > 0.).then(|| seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64)),
+            seed,
             suspended: None,
             cache,
             draft,
@@ -3472,36 +3491,39 @@ mod tests {
         assert!(warm_up_tokens(0, 64).iter().all(|&t| (1000..101_000).contains(&t)));
     }
 
+    /// A CPU-only decoding session (no cache, no drafter).
+    fn sequence(limit: usize) -> Session {
+        let ids = vec![5, 6, 7];
+        Session {
+            home: None,
+            prompt_len: ids.len(),
+            pos: ids.len(),
+            limit,
+            temperature: 0.,
+            rng: None,
+            seed: None,
+            suspended: None,
+            cache: AttentionState::default(),
+            draft: None,
+            lookup: prompt_lookup::PromptLookup::new(&ids, Default::default()),
+            stats: DraftStats::default(),
+            points: vec![],
+            next_point: 0,
+            reused: 0,
+            started: std::time::Instant::now(),
+            arrival: 0,
+            emitted: 0,
+            finished: false,
+            warm_proposal: vec![],
+            trace_id: 0,
+            trace_rounds: 0,
+            probe_step: None,
+            ids,
+        }
+    }
+
     #[test]
     fn independent_sessions_emit_verified_tokens_and_count_eos_once() {
-        fn sequence(limit: usize) -> Session {
-            let ids = vec![5, 6, 7];
-            Session {
-                home: None,
-                prompt_len: ids.len(),
-                pos: ids.len(),
-                limit,
-                temperature: 0.,
-                rng: None,
-                suspended: None,
-                cache: AttentionState::default(),
-                draft: None,
-                lookup: prompt_lookup::PromptLookup::new(&ids, Default::default()),
-                stats: DraftStats::default(),
-                points: vec![],
-                next_point: 0,
-                reused: 0,
-                started: std::time::Instant::now(),
-                arrival: 0,
-                emitted: 0,
-                finished: false,
-                warm_proposal: vec![],
-                trace_id: 0,
-                trace_rounds: 0,
-                probe_step: None,
-                ids,
-            }
-        }
         let mut length = sequence(3);
         let mut stop = sequence(12);
         let first = length.emit(vec![], 20);
@@ -3519,6 +3541,34 @@ mod tests {
         assert_eq!(last.tokens, [90, 91]);
         assert!(last.finished && last.eos);
         assert_eq!(stop.emitted, 4);
+    }
+
+    /// `thinking_temperature`: the scheduler's per-step value. The request's
+    /// own temperature (flag off) changes nothing; a greedy session stays
+    /// without a random stream at 0 and gets one, seeded from the request
+    /// `seed`, at its first sampled step; a sampled session keeps its stream.
+    #[test]
+    fn set_temperature_switches_the_step_value_and_creates_the_stream_lazily() {
+        let mut greedy = sequence(8);
+        greedy.set_temperature(0.);
+        assert!(greedy.rng.is_none() && greedy.temperature == 0.);
+        assert_eq!(greedy.next_seed(), 0, "a greedy session draws nothing");
+        let mut seeded = sequence(8);
+        seeded.seed = Some(194);
+        seeded.set_temperature(0.3);
+        assert_eq!(seeded.temperature, 0.3);
+        let mut reference = StdRng::seed_from_u64(194);
+        assert_eq!(seeded.next_seed(), reference.next_u64());
+        // Back to greedy for the visible segment: the stream stays (and continues).
+        seeded.set_temperature(0.);
+        assert_eq!((seeded.temperature, seeded.next_seed()), (0., reference.next_u64()));
+        // A sampled session at T = 1 switched to a cooler thinking value keeps its stream.
+        let mut sampled = sequence(8);
+        sampled.rng = Some(StdRng::seed_from_u64(7));
+        sampled.temperature = 1.;
+        sampled.set_temperature(0.6);
+        let mut reference = StdRng::seed_from_u64(7);
+        assert_eq!(sampled.next_seed(), reference.next_u64());
     }
 
     #[test]

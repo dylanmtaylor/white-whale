@@ -3152,6 +3152,15 @@ status = "test"
 source = "src/moe/tp2.rs"
 doc = "Make the TP2 test fail unless the GPU pair supports bidirectional peer DMA."
 
+[flags.WW_THINKING_TEMPERATURE]
+group = "server"
+kind = "float"
+default = "unset (off: the thinking segment samples at the request temperature)"
+status = "experimental"
+source = "src/thinking_temperature.rs"
+doc = "Sampling temperature of the thinking segment, in [0, 2]: while a request's output is still inside its reasoning (before </think>), each step samples the target (and WW_SPEC_SAMPLING's p and draft gate) at this value; the visible answer keeps the request's temperature. 0 = greedy reasoning. A request's own thinking_temperature (OpenAI, Responses) or thinking.temperature (Anthropic) wins. Empty = off."
+note = "Runtime-switchable via /admin/flags (read by the scheduler between steps; applies from the next step). Step granularity: the step that commits </think> samples all its tokens at the thinking value. Unset is byte-identical to the flag not existing. /metrics requests[].thinking_temperature. API.md, Thinking temperature; bracket plan benchmarks/harness/plans/thinking-temperature-bracket.md. Not in the production profile: a user-visible policy."
+
 [flags.WW_TIMING_RESTORES]
 group = "observability"
 kind = "bool"

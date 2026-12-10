@@ -123,6 +123,9 @@ pub(super) trait BatchEngine {
         None
     }
     fn pending_shared_rows(&self, _ids: &[u32], _limit: usize, _donor: &Self::Session) -> usize { 0 }
+    /// The temperature of the session's next step (`thinking_temperature`),
+    /// set between steps.
+    fn set_temperature(_session: &mut Self::Session, _temperature: f32) {}
     fn step(&mut self, sessions: &mut [&mut Self::Session]) -> Vec<Result<Step>>;
     fn suspend(&mut self, session: &mut Self::Session) -> Result<()>;
     fn resume(&mut self, session: &mut Self::Session) -> Result<()>;
@@ -161,6 +164,9 @@ impl BatchEngine for ServingModel {
     fn pending_shared_rows(&self, ids: &[u32], limit: usize, donor: &Session) -> usize {
         self.model.pending_shared_rows(ids, limit, donor)
     }
+    fn set_temperature(session: &mut Session, temperature: f32) {
+        session.set_temperature(temperature)
+    }
     fn step(&mut self, sessions: &mut [&mut Session]) -> Vec<Result<Step>> {
         self.model.step_batch(sessions)
     }
@@ -182,6 +188,12 @@ fn admit<'t, E: BatchEngine>(
         return None;
     }
     let mut output = Output::new(wire, &input);
+    let sampling = crate::thinking_temperature::Sampling::new(
+        input.temperature,
+        input.thinking_temperature,
+        input.thinking,
+        crate::thinking_temperature::configured(),
+    );
     let prefix_donor = input.tools || input.requested.unwrap_or(DEFAULT_MAX_TOKENS) <= 512;
     // Start the session first: the first event (Anthropic `message_start`)
     // reports the prefix tokens restored at admission.
@@ -204,6 +216,7 @@ fn admit<'t, E: BatchEngine>(
             slice_steps: 0,
             suspend_retry: None,
             track,
+            sampling,
         })),
         Err(err) => {
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
@@ -452,6 +465,7 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.proposed_draft_tokens = c.proposed;
     row.accepted_draft_tokens = c.accepted;
     row.restored_prefix_tokens = c.restored;
+    row.thinking_temperature = a.sampling.resolved;
     row.rate.update(now_s, generated);
 }
 
@@ -738,6 +752,15 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     refresh_holds::<E>(&mut waiting, &slots, bound, metrics);
                 }
             }
+        }
+        // `thinking_temperature`: each runnable session's temperature for this
+        // step, from its parser's state after the tokens committed so far
+        // (inside the thinking segment: the thinking value, else the
+        // request's). Flags were adopted above, so one value per step.
+        let thinking_flag = crate::thinking_temperature::configured();
+        for a in slots.iter_mut().flatten().filter(|a| a.ready) {
+            let temperature = a.sampling.step(a.parser.reasoning(), thinking_flag);
+            E::set_temperature(&mut a.session, temperature);
         }
         record::<E>(metrics, &mut slots, &waiting, true, None);
         // Each runnable slot's phase going into the step (for error lines).

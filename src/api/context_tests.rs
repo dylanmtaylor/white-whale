@@ -267,6 +267,14 @@ async fn streamed_metrics_samples() -> (Value, Value, String, String) {
     streamed_metrics_samples_with(true).await
 }
 async fn streamed_metrics_samples_with(client_tag: bool) -> (Value, Value, String, String) {
+    streamed_metrics_samples_body(client_tag, json!({})).await
+}
+/// As `streamed_metrics_samples_with`, with `extra` merged into the request body. Holds the
+/// runtime-flag test lock: a test that sets a process-wide cell (`WW_THINKING_TEMPERATURE`)
+/// would change the row's `thinking_temperature`.
+#[allow(clippy::await_holding_lock)]
+async fn streamed_metrics_samples_body(client_tag: bool, extra: Value) -> (Value, Value, String, String) {
+    let _flags = crate::runtime_flags::test_lock();
     use super::conformance_tests::{state_with, tokenizer, KEY};
     use tower::ServiceExt;
     let tok = tokenizer();
@@ -300,9 +308,10 @@ async fn streamed_metrics_samples_with(client_tag: bool) -> (Value, Value, Strin
         let limits = scheduler::Limits { resident: 2, live: 8, quantum: 32 };
         scheduler::schedule(&mut engine, &tok, jobs, limits, &metrics, &handle);
     });
-    let body = json!({"model":DEFAULT_MODEL_ID,"stream":true,"max_tokens":64,
+    let mut body = json!({"model":DEFAULT_MODEL_ID,"stream":true,"max_tokens":64,
         "metadata":{"user_id":"agent-7"},"thinking":{"type":"enabled"},
         "messages":[{"role":"user","content":"x x"}]});
+    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     let req = axum::http::Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -455,12 +464,12 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].ttft_ms", "f64"), ("requests[].tok_s_recent", "f64"), ("requests[].steps", "u64"),
         ("requests[].accepted_draft_tokens", "u64"), ("requests[].proposed_draft_tokens", "u64"),
         ("requests[].restored_prefix_tokens", "u64"), ("requests[].client_tag", "string"),
-        ("requests[].finished_at", "u64")]
+        ("requests[].thinking_temperature", "null|f64"), ("requests[].finished_at", "u64")]
     {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 68, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 69, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]
@@ -524,4 +533,58 @@ fn client_tag_default_follows_the_key() {
         assert_eq!(switch_value("WW_METRICS_CLIENT_TAG", raw, keyed).unwrap(), want, "{keyed} {raw:?}");
     }
     assert!(switch_value("WW_METRICS_CLIENT_TAG", Some("yes"), true).is_err());
+}
+
+/// `thinking_temperature`: the request row reports the thinking value in effect (null when off,
+/// as in the sample above); the request field shows up during and after the stream.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_row_reports_the_thinking_temperature() {
+    let extra = json!({"thinking":{"type":"enabled","temperature":0.25}});
+    let (during, after, _, stream) = streamed_metrics_samples_body(true, extra).await;
+    assert_eq!(during["requests"][0]["thinking_temperature"], 0.25, "{during:#}");
+    assert_eq!(after["requests"][0]["thinking_temperature"], 0.25);
+    assert!(stream.contains("Hello"), "{stream}");
+    let (_, off, _, _) = streamed_metrics_samples().await;
+    assert!(off["requests"][0]["thinking_temperature"].is_null());
+}
+
+/// Per wire: Anthropic reads `thinking.temperature`, the OpenAI wires the top-level
+/// `thinking_temperature` (the other spelling is ignored there, as any unknown field); a value
+/// outside [0, 2] or not a number is a 400 `invalid_request_error` in the wire's error shape,
+/// before admission.
+#[tokio::test]
+async fn thinking_temperature_fields_are_read_per_wire_and_range_checked() {
+    let (state, mut jobs) = fixture();
+    let body = |wire: Wire, value: Value| match wire {
+        Wire::Anthropic => request(5, json!({"max_tokens":1,"thinking":{"type":"enabled","temperature":value}})),
+        Wire::OpenAi => request(5, json!({"max_tokens":1,"thinking_temperature":value})),
+        Wire::Responses => json!({"model":DEFAULT_MODEL_ID,"input":"x","max_output_tokens":1,
+            "reasoning":{"effort":"none"},"thinking_temperature":value}),
+    };
+    for wire in [Wire::Anthropic, Wire::OpenAi, Wire::Responses] {
+        for (value, want) in [(json!(0), Some(0.)), (json!(0.3), Some(0.3)), (json!(2), Some(2.)), (Value::Null, None)] {
+            let prepared = prepare(body(wire, value.clone()), &state, false, wire).unwrap();
+            assert_eq!(prepared.thinking_temperature, want, "{wire:?} {value}");
+        }
+        for bad in [json!(-0.1), json!(2.5), json!("0.3"), json!(true), json!({})] {
+            let res = post(&state, wire, body(wire, bad.clone()), false).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{wire:?} {bad}");
+            assert_eq!(res.headers()["content-type"], "application/json");
+            let data = json_body(res).await;
+            assert_eq!(data["error"]["type"], "invalid_request_error", "{data}");
+            let field = if wire == Wire::Anthropic { "thinking.temperature" } else { "thinking_temperature" };
+            assert!(data["error"]["message"].as_str().unwrap().contains(&format!("{field} must be between 0 and 2")), "{data}");
+            if wire == Wire::Anthropic {
+                assert_eq!(data["type"], "error");
+            } else {
+                assert!(data["error"]["code"].is_null() && data["error"]["param"].is_null(), "{data}");
+            }
+            assert!(matches!(jobs.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        }
+    }
+    // The other wire's spelling is not read.
+    let anthropic = request(5, json!({"max_tokens":1,"thinking_temperature":0.3}));
+    assert_eq!(prepare(anthropic, &state, false, Wire::Anthropic).unwrap().thinking_temperature, None);
+    let openai = request(5, json!({"max_tokens":1,"thinking":{"type":"enabled","temperature":0.3}}));
+    assert_eq!(prepare(openai, &state, false, Wire::OpenAi).unwrap().thinking_temperature, None);
 }
