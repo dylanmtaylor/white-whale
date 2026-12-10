@@ -1,0 +1,316 @@
+2026-12-10T19:24:57.199269568Z prefix tier=ram tokens=37952
+2026-12-10T19:24:57.199300438Z prefix grid restore=last_prefix tokens=37952 prompt=38015 rows_saved=0
+2026-12-10T19:24:57.199478649Z prefix DSpark tokens=37952
+2026-12-10T19:24:57.331650174Z prefill tokens=38015 reused=37952 seconds=0.131
+2026-12-10T19:25:11.210942424Z speculative source=learned rounds=492 proposed=2411 accepted=1918 solo_width=9 solo_rounds=492 solo_proposed=2411 solo_accepted=1918 spec_sampling steps=466 proposed=2411 accepted=1918 residual_resamples=231 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:11.210976875Z speculative source=lookup rounds=120 proposed=2999 accepted=945 think_style=terse
+2026-12-10T19:25:13.225127998Z prefix tier=ram tokens=36864
+2026-12-10T19:25:13.225156698Z prefix grid restore=last_compute tokens=36864 prompt=41611 rows_saved=0
+2026-12-10T19:25:13.225340139Z prefix DSpark tokens=36864
+2026-12-10T19:25:13.254600178Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=395939840 physical_free=617742336 evicted_slots=0 recovery=retry
+2026-12-10T19:25:13.254782599Z scratch recovery: peer-staging device=1 needed 378 MiB, evicted 0 slots
+2026-12-10T19:25:14.036081968Z prefill tokens=41611 reused=36864 seconds=0.810
+2026-12-10T19:25:14.042042948Z prompt buffers released: tp_staging=990 dense=706 rank_io=0 kernel_scratch=483 cold_scratch=0 peer_link=431 MiB (total 2.55 GiB)
+2026-12-10T19:25:14.498670300Z speculative source=learned rounds=22 proposed=105 accepted=80 solo_width=9 solo_rounds=22 solo_proposed=105 solo_accepted=80 spec_sampling steps=22 proposed=105 accepted=80 residual_resamples=11 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:15.006506323Z prefix tier=ram tokens=36864
+2026-12-10T19:25:15.006534073Z prefix grid restore=last_compute tokens=36864 prompt=41737 rows_saved=0
+2026-12-10T19:25:15.006655344Z prefix DSpark tokens=36864
+2026-12-10T19:25:15.769643289Z prefill tokens=41737 reused=36864 seconds=0.762
+2026-12-10T19:25:15.775586109Z prompt buffers released: tp_staging=1016 dense=720 rank_io=0 kernel_scratch=499 cold_scratch=0 peer_link=444 MiB (total 2.62 GiB)
+2026-12-10T19:25:16.094394747Z speculative source=learned rounds=13 proposed=77 accepted=58 solo_width=9 solo_rounds=13 solo_proposed=77 solo_accepted=58 spec_sampling steps=13 proposed=77 accepted=58 residual_resamples=9 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:16.094422027Z speculative source=lookup rounds=1 proposed=16 accepted=3 think_style=terse
+2026-12-10T19:25:16.602058659Z prefix tier=ram tokens=36864
+2026-12-10T19:25:16.602082939Z prefix grid restore=last_compute tokens=36864 prompt=41840 rows_saved=0
+2026-12-10T19:25:16.602332410Z prefix DSpark tokens=36864
+2026-12-10T19:25:17.408864028Z prefill tokens=41840 reused=36864 seconds=0.806
+2026-12-10T19:25:17.415277121Z prompt buffers released: tp_staging=1030 dense=728 rank_io=0 kernel_scratch=502 cold_scratch=0 peer_link=448 MiB (total 2.64 GiB)
+2026-12-10T19:25:18.455191980Z speculative source=learned rounds=54 proposed=247 accepted=162 solo_width=9 solo_rounds=54 solo_proposed=247 solo_accepted=162 spec_sampling steps=54 proposed=247 accepted=162 residual_resamples=32 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:18.964368750Z prefix tier=ram tokens=36864
+2026-12-10T19:25:18.964399800Z prefix grid restore=last_compute tokens=36864 prompt=42147 rows_saved=0
+2026-12-10T19:25:18.964547660Z prefix DSpark tokens=36864
+2026-12-10T19:25:19.022011384Z scratch recovery: pooled-scratch device=0 needed 164 MiB, evicted 0 slots
+2026-12-10T19:25:19.812603310Z prefill tokens=42147 reused=36864 seconds=0.847
+2026-12-10T19:25:19.819278914Z prompt buffers released: tp_staging=1225 dense=763 rank_io=0 kernel_scratch=510 cold_scratch=0 peer_link=475 MiB (total 2.90 GiB)
+2026-12-10T19:25:23.709940218Z speculative source=learned rounds=222 proposed=776 accepted=486 solo_width=9 solo_rounds=222 solo_proposed=776 solo_accepted=486 spec_sampling steps=219 proposed=776 accepted=486 residual_resamples=139 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:23.709976488Z speculative source=lookup rounds=1 proposed=16 accepted=4 think_style=terse
+2026-12-10T19:25:24.220644865Z prefix tier=ram tokens=36864
+2026-12-10T19:25:24.220670365Z prefix grid restore=last_compute tokens=36864 prompt=42871 rows_saved=0
+2026-12-10T19:25:24.220817376Z prefix DSpark tokens=36864
+2026-12-10T19:25:24.295134336Z scratch recovery: pooled-scratch device=0 needed 186 MiB, evicted 0 slots
+2026-12-10T19:25:25.144730113Z prefill tokens=42871 reused=36864 seconds=0.923
+2026-12-10T19:25:25.152653824Z prompt buffers released: tp_staging=1389 dense=840 rank_io=0 kernel_scratch=544 cold_scratch=130 peer_link=528 MiB (total 3.35 GiB)
+2026-12-10T19:25:25.483518543Z speculative source=learned rounds=15 proposed=75 accepted=56 solo_width=9 solo_rounds=15 solo_proposed=75 solo_accepted=56 spec_sampling steps=15 proposed=75 accepted=56 residual_resamples=8 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:25.483538813Z speculative source=lookup rounds=1 proposed=16 accepted=7 think_style=terse
+2026-12-10T19:25:25.992282040Z prefix tier=ram tokens=36864
+2026-12-10T19:25:25.992314990Z prefix grid restore=last_compute tokens=36864 prompt=42961 rows_saved=0
+2026-12-10T19:25:25.992436921Z prefix DSpark tokens=36864
+2026-12-10T19:25:26.915318253Z prefill tokens=42961 reused=36864 seconds=0.922
+2026-12-10T19:25:26.923412724Z prompt buffers released: tp_staging=1419 dense=854 rank_io=0 kernel_scratch=554 cold_scratch=130 peer_link=538 MiB (total 3.41 GiB)
+2026-12-10T19:25:27.605662427Z speculative source=learned rounds=34 proposed=132 accepted=78 solo_width=9 solo_rounds=34 solo_proposed=132 solo_accepted=78 spec_sampling steps=33 proposed=132 accepted=78 residual_resamples=20 fallback_resamples=0 think_style=terse
+2026-12-10T19:25:27.605691928Z speculative source=lookup rounds=1 proposed=16 accepted=5 think_style=terse
+2026-12-10T19:25:28.115002498Z prefix tier=ram tokens=36864
+2026-12-10T19:25:28.115027378Z prefix grid restore=last_compute tokens=36864 prompt=43090 rows_saved=0
+2026-12-10T19:25:28.115280519Z prefix DSpark tokens=36864
+2026-12-10T19:25:29.000891701Z prefill tokens=43090 reused=36864 seconds=0.885
+2026-12-10T19:25:29.009206823Z prompt buffers released: tp_staging=1449 dense=868 rank_io=0 kernel_scratch=564 cold_scratch=130 peer_link=549 MiB (total 3.48 GiB)
+2026-12-10T19:26:20.676856642Z speculative source=learned rounds=3111 proposed=8375 accepted=5072 solo_width=9 solo_rounds=3111 solo_proposed=8375 solo_accepted=5072 spec_sampling steps=3002 proposed=8375 accepted=5072 residual_resamples=1814 fallback_resamples=0 think_style=terse
+2026-12-10T19:26:20.676884582Z speculative source=lookup rounds=2 proposed=32 accepted=5 think_style=terse
+2026-12-10T19:26:20.693786738Z prefix tier=ram tokens=36864
+2026-12-10T19:26:20.693825538Z prefix grid restore=grid tokens=36864 prompt=50991 rows_saved=12288
+2026-12-10T19:26:20.757672654Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=1016545280 physical_free=1783758848 evicted_slots=0 recovery=retry
+2026-12-10T19:26:20.759122402Z scratch recovery: peer-staging device=1 needed 970 MiB, evicted 0 slots
+2026-12-10T19:26:20.798984325Z MoE allocation OOM resource=tp-staging device=0 requested_bytes=1325400064 physical_free=1358036992 evicted_slots=293 recovery=retry
+2026-12-10T19:26:20.799382627Z scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 293 slots
+2026-12-10T19:26:20.825223199Z scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+2026-12-10T19:26:20.843959025Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:26:20.856748320Z MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=796000256 evicted_slots=29 recovery=retry
+2026-12-10T19:26:20.856934561Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 74 slots
+2026-12-10T19:26:20.913975642Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:26:21.484999468Z MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=573154304 physical_free=2840723456 evicted_slots=0 recovery=retry
+2026-12-10T19:26:21.487256899Z scratch recovery: kernel-scratch device=1 needed 547 MiB, evicted 0 slots
+2026-12-10T19:26:22.638506927Z prefill tokens=50991 reused=36864 seconds=1.944
+2026-12-10T19:26:22.653785845Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1098 cold_scratch=623 peer_link=1054 MiB (total 7.25 GiB)
+2026-12-10T19:26:38.545609830Z speculative source=learned rounds=881 proposed=3011 accepted=2034 solo_width=9 solo_rounds=881 solo_proposed=3011 solo_accepted=2034 spec_sampling steps=855 proposed=3011 accepted=2034 residual_resamples=513 fallback_resamples=0 think_style=terse
+2026-12-10T19:26:38.545638550Z speculative source=lookup rounds=11 proposed=280 accepted=83 think_style=terse
+2026-12-10T19:26:40.560741118Z prefix tier=ram tokens=49152
+2026-12-10T19:26:40.560762588Z prefix grid restore=last_compute tokens=49152 prompt=54093 rows_saved=0
+2026-12-10T19:26:40.560949809Z prefix DSpark tokens=49152
+2026-12-10T19:26:40.626587925Z scratch recovery: pooled-scratch device=0 needed 97 MiB, evicted 0 slots
+2026-12-10T19:26:41.381400338Z prefill tokens=54093 reused=49152 seconds=0.819
+2026-12-10T19:26:41.387897681Z prompt buffers released: tp_staging=1030 dense=728 rank_io=0 kernel_scratch=468 cold_scratch=134 peer_link=427 MiB (total 2.72 GiB)
+2026-12-10T19:26:42.861526015Z decode arena v2: device=0 step_high_water_bytes=110808832 step_live_peak_bytes=109274368 limit_bytes=134217728
+2026-12-10T19:26:57.310275793Z speculative source=learned rounds=758 proposed=4254 accepted=3315 solo_width=9 solo_rounds=758 solo_proposed=4254 solo_accepted=3315 spec_sampling steps=748 proposed=4254 accepted=3315 residual_resamples=397 fallback_resamples=0 think_style=terse
+2026-12-10T19:26:57.310302373Z speculative source=lookup rounds=19 proposed=528 accepted=166 think_style=terse
+2026-12-10T19:26:58.863459233Z prefix tier=ram tokens=49152
+2026-12-10T19:26:58.863487733Z prefix grid restore=last_compute tokens=49152 prompt=58429 rows_saved=0
+2026-12-10T19:26:58.863651014Z prefix DSpark tokens=49152
+2026-12-10T19:26:58.912803395Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=755056640 physical_free=1012006912 evicted_slots=0 recovery=retry
+2026-12-10T19:26:58.913049466Z scratch recovery: peer-staging device=1 needed 721 MiB, evicted 0 slots
+2026-12-10T19:26:58.991930339Z scratch recovery: pooled-scratch device=0 needed 180 MiB, evicted 0 slots
+2026-12-10T19:26:59.056119926Z scratch recovery: pooled-scratch device=0 needed 180 MiB, evicted 0 slots
+2026-12-10T19:27:00.155453459Z prefill tokens=58429 reused=49152 seconds=1.291
+2026-12-10T19:27:00.167290219Z prompt buffers released: tp_staging=2151 dense=1248 rank_io=0 kernel_scratch=891 cold_scratch=550 peer_link=806 MiB (total 5.51 GiB)
+2026-12-10T19:27:25.831752269Z speculative source=learned rounds=1260 proposed=6821 accepted=5181 solo_width=9 solo_rounds=1260 solo_proposed=6821 solo_accepted=5181 spec_sampling steps=1243 proposed=6821 accepted=5181 residual_resamples=736 fallback_resamples=0 think_style=terse
+2026-12-10T19:27:25.831780769Z speculative source=lookup rounds=20 proposed=399 accepted=88 think_style=terse
+2026-12-10T19:27:27.387934764Z prefix tier=ram tokens=49152
+2026-12-10T19:27:27.387970414Z prefix grid restore=pow2 tokens=49152 prompt=65057 rows_saved=0
+2026-12-10T19:27:27.388120185Z prefix DSpark tokens=49152
+2026-12-10T19:27:27.440136190Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:27:27.484575807Z MoE allocation OOM resource=tp-staging device=0 requested_bytes=1325400064 physical_free=1408368640 evicted_slots=290 recovery=retry
+2026-12-10T19:27:27.484956409Z scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 290 slots
+2026-12-10T19:27:27.538196361Z MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=791805952 evicted_slots=84 recovery=retry
+2026-12-10T19:27:27.539934130Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 130 slots
+2026-12-10T19:27:28.190712773Z MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=607990528 physical_free=2375155712 evicted_slots=0 recovery=retry
+2026-12-10T19:27:28.190943614Z scratch recovery: kernel-scratch device=1 needed 580 MiB, evicted 0 slots
+2026-12-10T19:27:29.434328022Z prefill tokens=65057 reused=49152 seconds=2.045
+2026-12-10T19:27:29.449343498Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1167 cold_scratch=744 peer_link=1075 MiB (total 7.46 GiB)
+2026-12-10T19:27:45.023075120Z speculative source=learned rounds=763 proposed=3589 accepted=2732 solo_width=9 solo_rounds=763 solo_proposed=3589 solo_accepted=2732 spec_sampling steps=757 proposed=3589 accepted=2732 residual_resamples=413 fallback_resamples=0 think_style=terse
+2026-12-10T19:27:45.023105220Z speculative source=lookup rounds=22 proposed=480 accepted=152 think_style=terse
+2026-12-10T19:27:47.062413912Z prefix tier=ram tokens=39680
+2026-12-10T19:27:47.062442592Z prefix grid restore=last_prefix tokens=39680 prompt=39690 rows_saved=0
+2026-12-10T19:27:47.062684923Z prefix DSpark tokens=39680
+2026-12-10T19:27:47.101770873Z prefill tokens=39690 reused=39680 seconds=0.038
+2026-12-10T19:28:25.276524973Z speculative source=learned rounds=2292 proposed=5944 accepted=3655 solo_width=9 solo_rounds=2292 solo_proposed=5944 solo_accepted=3655 spec_sampling steps=2239 proposed=5944 accepted=3655 residual_resamples=1333 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:25.276557603Z speculative source=lookup rounds=1 proposed=16 accepted=4 think_style=terse
+2026-12-10T19:28:25.292232424Z prefix tier=ram tokens=36864
+2026-12-10T19:28:25.292242384Z prefix grid restore=last_compute tokens=36864 prompt=45746 rows_saved=0
+2026-12-10T19:28:25.292381284Z prefix DSpark tokens=36864
+2026-12-10T19:28:25.335101182Z scratch recovery: pooled-scratch device=0 needed 173 MiB, evicted 0 slots
+2026-12-10T19:28:25.342372079Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=738590720 physical_free=1207042048 evicted_slots=0 recovery=retry
+2026-12-10T19:28:25.342694101Z scratch recovery: peer-staging device=1 needed 705 MiB, evicted 0 slots
+2026-12-10T19:28:25.936587683Z MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=449340160 physical_free=2318532608 evicted_slots=0 recovery=retry
+2026-12-10T19:28:25.937958610Z scratch recovery: kernel-scratch device=1 needed 429 MiB, evicted 0 slots
+2026-12-10T19:28:26.505946320Z prefill tokens=45746 reused=36864 seconds=1.213
+2026-12-10T19:28:26.517756490Z prompt buffers released: tp_staging=2061 dense=1199 rank_io=0 kernel_scratch=812 cold_scratch=482 peer_link=793 MiB (total 5.22 GiB)
+2026-12-10T19:28:27.505409243Z speculative source=learned rounds=43 proposed=256 accepted=165 solo_width=9 solo_rounds=43 solo_proposed=256 solo_accepted=165 spec_sampling steps=43 proposed=256 accepted=165 residual_resamples=27 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:27.505439953Z speculative source=lookup rounds=2 proposed=40 accepted=13 think_style=terse
+2026-12-10T19:28:28.516106843Z prefix tier=ram tokens=36864
+2026-12-10T19:28:28.516144933Z prefix grid restore=last_compute tokens=36864 prompt=45987 rows_saved=0
+2026-12-10T19:28:28.516373214Z prefix DSpark tokens=36864
+2026-12-10T19:28:29.660145454Z prefill tokens=45987 reused=36864 seconds=1.143
+2026-12-10T19:28:29.671941344Z prompt buffers released: tp_staging=2121 dense=1232 rank_io=0 kernel_scratch=830 cold_scratch=501 peer_link=814 MiB (total 5.37 GiB)
+2026-12-10T19:28:30.784054572Z speculative source=learned rounds=53 proposed=237 accepted=157 solo_width=9 solo_rounds=53 solo_proposed=237 solo_accepted=157 spec_sampling steps=53 proposed=237 accepted=157 residual_resamples=28 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:30.784083792Z speculative source=lookup rounds=2 proposed=32 accepted=7 think_style=terse
+2026-12-10T19:28:31.293618403Z prefix tier=ram tokens=36864
+2026-12-10T19:28:31.293653344Z prefix grid restore=last_compute tokens=36864 prompt=46252 rows_saved=0
+2026-12-10T19:28:31.293787084Z prefix DSpark tokens=36864
+2026-12-10T19:28:32.516333976Z prefill tokens=46252 reused=36864 seconds=1.221
+2026-12-10T19:28:32.528543008Z prompt buffers released: tp_staging=2181 dense=1265 rank_io=0 kernel_scratch=844 cold_scratch=504 peer_link=835 MiB (total 5.50 GiB)
+2026-12-10T19:28:33.242402863Z speculative source=learned rounds=30 proposed=144 accepted=93 solo_width=9 solo_rounds=30 solo_proposed=144 solo_accepted=93 spec_sampling steps=30 proposed=144 accepted=93 residual_resamples=16 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:33.242432923Z speculative source=lookup rounds=3 proposed=48 accepted=28 think_style=terse
+2026-12-10T19:28:33.752456787Z prefix tier=ram tokens=36864
+2026-12-10T19:28:33.752481677Z prefix grid restore=last_compute tokens=36864 prompt=46432 rows_saved=0
+2026-12-10T19:28:33.752531997Z prefix DSpark tokens=36864
+2026-12-10T19:28:34.384305933Z MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=474127360 physical_free=2524053504 evicted_slots=0 recovery=retry
+2026-12-10T19:28:34.385997662Z scratch recovery: kernel-scratch device=1 needed 453 MiB, evicted 0 slots
+2026-12-10T19:28:34.965754432Z prefill tokens=46432 reused=36864 seconds=1.212
+2026-12-10T19:28:34.977786193Z prompt buffers released: tp_staging=2226 dense=1289 rank_io=0 kernel_scratch=856 cold_scratch=509 peer_link=852 MiB (total 5.60 GiB)
+2026-12-10T19:28:35.601028605Z speculative source=learned rounds=22 proposed=110 accepted=85 solo_width=9 solo_rounds=22 solo_proposed=110 solo_accepted=85 spec_sampling steps=22 proposed=110 accepted=85 residual_resamples=8 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:35.601049225Z speculative source=lookup rounds=4 proposed=111 accepted=45 think_style=terse
+2026-12-10T19:28:36.110534326Z prefix tier=ram tokens=36864
+2026-12-10T19:28:36.110566666Z prefix grid restore=last_compute tokens=36864 prompt=46694 rows_saved=0
+2026-12-10T19:28:36.110696947Z prefix DSpark tokens=36864
+2026-12-10T19:28:36.769969373Z MoE allocation OOM resource=kernel-scratch device=1 requested_bytes=490753536 physical_free=2488401920 evicted_slots=0 recovery=retry
+2026-12-10T19:28:36.772140124Z scratch recovery: kernel-scratch device=1 needed 469 MiB, evicted 0 slots
+2026-12-10T19:28:37.386176089Z prefill tokens=46694 reused=36864 seconds=1.274
+2026-12-10T19:28:37.398762213Z prompt buffers released: tp_staging=2285 dense=1322 rank_io=0 kernel_scratch=897 cold_scratch=519 peer_link=874 MiB (total 5.76 GiB)
+2026-12-10T19:28:39.522459356Z speculative source=learned rounds=115 proposed=397 accepted=225 solo_width=9 solo_rounds=115 solo_proposed=397 solo_accepted=225 spec_sampling steps=115 proposed=397 accepted=225 residual_resamples=78 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:39.522485536Z speculative source=lookup rounds=1 proposed=16 accepted=7 think_style=terse
+2026-12-10T19:28:40.032726241Z prefix tier=ram tokens=36864
+2026-12-10T19:28:40.032768651Z prefix grid restore=last_compute tokens=36864 prompt=47053 rows_saved=0
+2026-12-10T19:28:40.032884172Z prefix DSpark tokens=36864
+2026-12-10T19:28:40.076825036Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=842444800 physical_free=1183973376 evicted_slots=0 recovery=retry
+2026-12-10T19:28:40.079314428Z scratch recovery: peer-staging device=1 needed 804 MiB, evicted 0 slots
+2026-12-10T19:28:40.157147296Z scratch recovery: pooled-scratch device=0 needed 199 MiB, evicted 0 slots
+2026-12-10T19:28:40.235822248Z MoE allocation OOM resource=cold-scratch device=0 requested_bytes=77652224 physical_free=1611792384 evicted_slots=0 recovery=retry
+2026-12-10T19:28:40.235991849Z scratch recovery: cold-scratch device=0 needed 75 MiB, evicted 0 slots
+2026-12-10T19:28:41.313544810Z prefill tokens=47053 reused=36864 seconds=1.280
+2026-12-10T19:28:41.327298310Z prompt buffers released: tp_staging=2375 dense=1371 rank_io=0 kernel_scratch=930 cold_scratch=532 peer_link=909 MiB (total 5.97 GiB)
+2026-12-10T19:28:41.925008022Z speculative source=learned rounds=22 proposed=150 accepted=102 solo_width=9 solo_rounds=22 solo_proposed=150 solo_accepted=102 spec_sampling steps=22 proposed=150 accepted=102 residual_resamples=12 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:41.925031842Z speculative source=lookup rounds=2 proposed=80 accepted=9 think_style=terse
+2026-12-10T19:28:42.934633506Z prefix tier=ram tokens=36864
+2026-12-10T19:28:42.934664657Z prefix grid restore=last_compute tokens=36864 prompt=47220 rows_saved=0
+2026-12-10T19:28:42.934831367Z prefix DSpark tokens=36864
+2026-12-10T19:28:44.208193378Z prefill tokens=47220 reused=36864 seconds=1.272
+2026-12-10T19:28:44.221425196Z prompt buffers released: tp_staging=2405 dense=1387 rank_io=0 kernel_scratch=939 cold_scratch=538 peer_link=920 MiB (total 6.04 GiB)
+2026-12-10T19:28:44.709937200Z speculative source=learned rounds=22 proposed=107 accepted=62 solo_width=9 solo_rounds=22 solo_proposed=107 solo_accepted=62 spec_sampling steps=22 proposed=107 accepted=62 residual_resamples=12 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:44.709955450Z speculative source=lookup rounds=1 proposed=16 accepted=8 think_style=terse
+2026-12-10T19:28:45.220310716Z prefix tier=ram tokens=36864
+2026-12-10T19:28:45.220346016Z prefix grid restore=last_compute tokens=36864 prompt=47324 rows_saved=0
+2026-12-10T19:28:45.220478067Z prefix DSpark tokens=36864
+2026-12-10T19:28:45.258073749Z scratch recovery: pooled-scratch device=0 needed 204 MiB, evicted 0 slots
+2026-12-10T19:28:46.466869530Z prefill tokens=47324 reused=36864 seconds=1.245
+2026-12-10T19:28:46.479519145Z prompt buffers released: tp_staging=2435 dense=1404 rank_io=0 kernel_scratch=919 cold_scratch=542 peer_link=929 MiB (total 6.08 GiB)
+2026-12-10T19:28:47.244584301Z speculative source=learned rounds=35 proposed=160 accepted=116 solo_width=9 solo_rounds=35 solo_proposed=160 solo_accepted=116 spec_sampling steps=35 proposed=160 accepted=116 residual_resamples=20 fallback_resamples=0 think_style=terse
+2026-12-10T19:28:47.244607461Z speculative source=lookup rounds=2 proposed=32 accepted=8 think_style=terse
+2026-12-10T19:28:48.256213066Z prefix tier=ram tokens=37952
+2026-12-10T19:28:48.256234606Z prefix grid restore=last_prefix tokens=37952 prompt=37987 rows_saved=0
+2026-12-10T19:28:48.256361427Z prefix DSpark tokens=37952
+2026-12-10T19:28:48.341152329Z prefill tokens=37987 reused=37952 seconds=0.084
+2026-12-10T19:29:37.833569062Z speculative source=learned rounds=2965 proposed=8526 accepted=5209 solo_width=9 solo_rounds=2965 solo_proposed=8526 solo_accepted=5209 spec_sampling steps=2866 proposed=8526 accepted=5209 residual_resamples=1765 fallback_resamples=0 think_style=terse
+2026-12-10T19:29:37.833598582Z speculative source=lookup rounds=4 proposed=96 accepted=12 think_style=terse
+2026-12-10T19:29:37.849220262Z prefix tier=ram tokens=36864
+2026-12-10T19:29:37.849247592Z prefix grid restore=last_compute tokens=36864 prompt=46254 rows_saved=0
+2026-12-10T19:29:37.849421483Z prefix DSpark tokens=36864
+2026-12-10T19:29:37.954119408Z scratch recovery: pooled-scratch device=0 needed 183 MiB, evicted 0 slots
+2026-12-10T19:29:39.088016177Z prefill tokens=46254 reused=36864 seconds=1.238
+2026-12-10T19:29:39.100703562Z prompt buffers released: tp_staging=2181 dense=1265 rank_io=0 kernel_scratch=884 cold_scratch=662 peer_link=830 MiB (total 5.69 GiB)
+2026-12-10T19:30:23.548618920Z speculative source=learned rounds=2549 proposed=8505 accepted=5525 solo_width=9 solo_rounds=2549 solo_proposed=8505 solo_accepted=5525 spec_sampling steps=2500 proposed=8505 accepted=5525 residual_resamples=1523 fallback_resamples=0 think_style=terse
+2026-12-10T19:30:23.548655580Z speculative source=lookup rounds=19 proposed=352 accepted=98 think_style=terse
+2026-12-10T19:30:23.567202334Z prefix tier=ram tokens=36864
+2026-12-10T19:30:23.567324185Z prefix grid restore=grid tokens=36864 prompt=54538 rows_saved=12288
+2026-12-10T19:30:23.605047608Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:30:23.623971774Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:30:23.629682493Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=1044377600 physical_free=2180120576 evicted_slots=0 recovery=retry
+2026-12-10T19:30:23.630043505Z scratch recovery: peer-staging device=1 needed 996 MiB, evicted 0 slots
+2026-12-10T19:30:23.667125555Z MoE allocation OOM resource=tp-staging device=0 requested_bytes=1325400064 physical_free=1343356928 evicted_slots=354 recovery=retry
+2026-12-10T19:30:23.667546607Z scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 354 slots
+2026-12-10T19:30:23.690018842Z scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+2026-12-10T19:30:23.722367487Z MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=810680320 evicted_slots=50 recovery=retry
+2026-12-10T19:30:23.722565218Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 97 slots
+2026-12-10T19:30:23.786054472Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:30:25.671390537Z prefill tokens=54538 reused=36864 seconds=2.103
+2026-12-10T19:30:25.687698641Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1148 cold_scratch=863 peer_link=1098 MiB (total 7.58 GiB)
+2026-12-10T19:30:27.056763781Z speculative source=learned rounds=60 proposed=284 accepted=200 solo_width=9 solo_rounds=60 solo_proposed=284 solo_accepted=200 spec_sampling steps=60 proposed=284 accepted=200 residual_resamples=36 fallback_resamples=0 think_style=terse
+2026-12-10T19:30:27.056794601Z speculative source=lookup rounds=2 proposed=40 accepted=21 think_style=terse
+2026-12-10T19:30:28.066783417Z prefix tier=ram tokens=49152
+2026-12-10T19:30:28.066812427Z prefix grid restore=last_compute tokens=49152 prompt=54839 rows_saved=0
+2026-12-10T19:30:28.066962408Z prefix DSpark tokens=49152
+2026-12-10T19:30:28.961901197Z prefill tokens=54839 reused=49152 seconds=0.894
+2026-12-10T19:30:28.970244300Z prompt buffers released: tp_staging=1314 dense=805 rank_io=0 kernel_scratch=574 cold_scratch=476 peer_link=522 MiB (total 3.61 GiB)
+2026-12-10T19:30:30.368625969Z speculative source=learned rounds=75 proposed=249 accepted=165 solo_width=9 solo_rounds=75 solo_proposed=249 solo_accepted=165 spec_sampling steps=75 proposed=249 accepted=165 residual_resamples=48 fallback_resamples=0 think_style=terse
+2026-12-10T19:30:30.368654689Z speculative source=lookup rounds=2 proposed=32 accepted=14 think_style=terse
+2026-12-10T19:30:30.878079630Z prefix tier=ram tokens=49152
+2026-12-10T19:30:30.878102320Z prefix grid restore=last_compute tokens=49152 prompt=55106 rows_saved=0
+2026-12-10T19:30:30.878308501Z prefix DSpark tokens=49152
+2026-12-10T19:30:31.710684531Z prefill tokens=55106 reused=49152 seconds=0.831
+2026-12-10T19:30:31.719372955Z prompt buffers released: tp_staging=1389 dense=840 rank_io=0 kernel_scratch=594 cold_scratch=488 peer_link=548 MiB (total 3.77 GiB)
+2026-12-10T19:30:32.315580359Z speculative source=learned rounds=29 proposed=139 accepted=79 solo_width=9 solo_rounds=29 solo_proposed=139 solo_accepted=79 spec_sampling steps=29 proposed=139 accepted=79 residual_resamples=16 fallback_resamples=0 think_style=terse
+2026-12-10T19:30:32.315608259Z speculative source=lookup rounds=1 proposed=16 accepted=1 think_style=terse
+2026-12-10T19:30:32.825030240Z prefix tier=ram tokens=49152
+2026-12-10T19:30:32.825067000Z prefix grid restore=last_compute tokens=49152 prompt=55227 rows_saved=0
+2026-12-10T19:30:32.825293071Z prefix DSpark tokens=49152
+2026-12-10T19:30:33.711922408Z prefill tokens=55227 reused=49152 seconds=0.885
+2026-12-10T19:30:33.720532552Z prompt buffers released: tp_staging=1404 dense=847 rank_io=0 kernel_scratch=599 cold_scratch=491 peer_link=553 MiB (total 3.80 GiB)
+2026-12-10T19:30:34.104044970Z speculative source=learned rounds=16 proposed=77 accepted=50 solo_width=9 solo_rounds=16 solo_proposed=77 solo_accepted=50 spec_sampling steps=15 proposed=77 accepted=50 residual_resamples=8 fallback_resamples=0 think_style=terse
+2026-12-10T19:30:34.104067650Z speculative source=lookup rounds=2 proposed=32 accepted=6 think_style=terse
+2026-12-10T19:30:34.615151590Z prefix tier=ram tokens=37952
+2026-12-10T19:30:34.615168910Z prefix grid restore=last_prefix tokens=37952 prompt=37955 rows_saved=0
+2026-12-10T19:30:34.615344881Z prefix DSpark tokens=37952
+2026-12-10T19:30:34.644483569Z prefill tokens=37955 reused=37952 seconds=0.028
+2026-12-10T19:31:28.648396206Z speculative source=learned rounds=3254 proposed=8183 accepted=4920 solo_width=9 solo_rounds=3254 solo_proposed=8183 solo_accepted=4920 spec_sampling steps=3028 proposed=8183 accepted=4920 residual_resamples=1764 fallback_resamples=0 think_style=terse
+2026-12-10T19:31:28.648427156Z speculative source=lookup rounds=3 proposed=64 accepted=13 think_style=terse
+2026-12-10T19:31:28.662410867Z prefix tier=ram tokens=36864
+2026-12-10T19:31:28.662424367Z prefix grid restore=last_compute tokens=36864 prompt=44361 rows_saved=0
+2026-12-10T19:31:28.662566238Z prefix DSpark tokens=36864
+2026-12-10T19:31:28.682893682Z scratch recovery: pooled-scratch device=0 needed 147 MiB, evicted 0 slots
+2026-12-10T19:31:28.702464222Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=621629440 physical_free=884080640 evicted_slots=0 recovery=retry
+2026-12-10T19:31:28.704028300Z scratch recovery: peer-staging device=1 needed 593 MiB, evicted 0 slots
+2026-12-10T19:31:28.747996004Z scratch recovery: pooled-scratch device=0 needed 234 MiB, evicted 0 slots
+2026-12-10T19:31:28.752975570Z scratch recovery: pooled-scratch device=1 needed 234 MiB, evicted 0 slots
+2026-12-10T19:31:29.686717427Z prefill tokens=44361 reused=36864 seconds=1.023
+2026-12-10T19:31:29.697006199Z prompt buffers released: tp_staging=1748 dense=1028 rank_io=0 kernel_scratch=712 cold_scratch=489 peer_link=656 MiB (total 4.52 GiB)
+2026-12-10T19:32:03.421208947Z speculative source=learned rounds=2027 proposed=6005 accepted=3695 solo_width=9 solo_rounds=2027 solo_proposed=6005 solo_accepted=3695 spec_sampling steps=1969 proposed=6005 accepted=3695 residual_resamples=1189 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:03.421234378Z speculative source=lookup rounds=2 proposed=32 accepted=3 think_style=terse
+2026-12-10T19:32:03.936011776Z prefix tier=ram tokens=36864
+2026-12-10T19:32:03.936052006Z prefix grid restore=grid tokens=36864 prompt=50099 rows_saved=12288
+2026-12-10T19:32:03.994995157Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:32:04.003033368Z MoE allocation OOM resource=peer-staging device=1 requested_bytes=1038458880 physical_free=2081554432 evicted_slots=0 recovery=retry
+2026-12-10T19:32:04.003406050Z scratch recovery: peer-staging device=1 needed 991 MiB, evicted 0 slots
+2026-12-10T19:32:04.039179463Z MoE allocation OOM resource=tp-staging device=0 requested_bytes=1325400064 physical_free=1362231296 evicted_slots=326 recovery=retry
+2026-12-10T19:32:04.039576585Z scratch recovery: tp-staging device=0 needed 1200 MiB, evicted 326 slots
+2026-12-10T19:32:04.061204625Z scratch recovery: pooled-scratch device=0 needed 60 MiB, evicted 0 slots
+2026-12-10T19:32:04.081213447Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:32:04.093736811Z MoE allocation OOM resource=pooled-scratch device=0 requested_bytes=788529152 physical_free=800194560 evicted_slots=50 recovery=retry
+2026-12-10T19:32:04.093887582Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 95 slots
+2026-12-10T19:32:04.157955249Z scratch recovery: pooled-scratch device=0 needed 240 MiB, evicted 0 slots
+2026-12-10T19:32:04.187246179Z MoE allocation OOM resource=cold-scratch device=0 requested_bytes=125461504 physical_free=2475819008 evicted_slots=0 recovery=retry
+2026-12-10T19:32:04.187391139Z scratch recovery: cold-scratch device=0 needed 120 MiB, evicted 0 slots
+2026-12-10T19:32:04.314267267Z MoE allocation OOM resource=kernel-scratch device=0 requested_bytes=572180480 physical_free=3866230784 evicted_slots=0 recovery=retry
+2026-12-10T19:32:04.314527828Z scratch recovery: kernel-scratch device=0 needed 546 MiB, evicted 0 slots
+2026-12-10T19:32:05.713147469Z prefill tokens=50099 reused=36864 seconds=1.776
+2026-12-10T19:32:05.729625553Z prompt buffers released: tp_staging=3012 dense=1640 rank_io=0 kernel_scratch=1164 cold_scratch=665 peer_link=1068 MiB (total 7.37 GiB)
+2026-12-10T19:32:06.081332419Z speculative source=learned rounds=13 proposed=80 accepted=51 solo_width=9 solo_rounds=13 solo_proposed=80 solo_accepted=51 spec_sampling steps=13 proposed=80 accepted=51 residual_resamples=8 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:06.081356979Z speculative source=lookup rounds=1 proposed=16 accepted=5 think_style=terse
+2026-12-10T19:32:06.591035641Z prefix tier=ram tokens=49152
+2026-12-10T19:32:06.591060831Z prefix grid restore=last_compute tokens=49152 prompt=50180 rows_saved=0
+2026-12-10T19:32:06.591266322Z prefix DSpark tokens=49152
+2026-12-10T19:32:06.972254087Z prefill tokens=50180 reused=49152 seconds=0.380
+2026-12-10T19:32:06.972816550Z prompt buffers released: tp_staging=0 dense=299 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=0 MiB (total 0.29 GiB)
+2026-12-10T19:32:07.223620271Z speculative source=learned rounds=10 proposed=71 accepted=42 solo_width=9 solo_rounds=10 solo_proposed=71 solo_accepted=42 spec_sampling steps=10 proposed=71 accepted=42 residual_resamples=4 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:07.223647441Z speculative source=lookup rounds=1 proposed=16 accepted=7 think_style=terse
+2026-12-10T19:32:07.732117317Z prefix tier=ram tokens=49152
+2026-12-10T19:32:07.732141787Z prefix grid restore=last_compute tokens=49152 prompt=50251 rows_saved=0
+2026-12-10T19:32:07.732325958Z prefix DSpark tokens=49152
+2026-12-10T19:32:08.127048923Z prefill tokens=50251 reused=49152 seconds=0.394
+2026-12-10T19:32:08.127619906Z prompt buffers released: tp_staging=0 dense=306 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=0 MiB (total 0.30 GiB)
+2026-12-10T19:32:08.552564316Z speculative source=learned rounds=19 proposed=91 accepted=70 solo_width=9 solo_rounds=19 solo_proposed=91 solo_accepted=70 spec_sampling steps=19 proposed=91 accepted=70 residual_resamples=9 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:08.552588206Z speculative source=lookup rounds=2 proposed=32 accepted=2 think_style=terse
+2026-12-10T19:32:09.060453939Z prefix tier=ram tokens=49152
+2026-12-10T19:32:09.060484109Z prefix grid restore=last_compute tokens=49152 prompt=50403 rows_saved=0
+2026-12-10T19:32:09.060639529Z prefix DSpark tokens=49152
+2026-12-10T19:32:09.552086619Z prefill tokens=50403 reused=49152 seconds=0.490
+2026-12-10T19:32:09.552800622Z prompt buffers released: tp_staging=0 dense=320 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=0 MiB (total 0.31 GiB)
+2026-12-10T19:32:16.114814455Z speculative source=learned rounds=402 proposed=960 accepted=554 solo_width=9 solo_rounds=402 solo_proposed=960 solo_accepted=554 spec_sampling steps=384 proposed=960 accepted=554 residual_resamples=235 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:16.114852105Z speculative source=lookup rounds=3 proposed=48 accepted=15 think_style=terse
+2026-12-10T19:32:17.125208773Z prefix tier=ram tokens=49152
+2026-12-10T19:32:17.125235483Z prefix grid restore=last_compute tokens=49152 prompt=51405 rows_saved=0
+2026-12-10T19:32:17.125418944Z prefix DSpark tokens=49152
+2026-12-10T19:32:17.687312713Z prefill tokens=51405 reused=49152 seconds=0.561
+2026-12-10T19:32:17.689121442Z prompt buffers released: tp_staging=219 dense=433 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=198 MiB (total 0.83 GiB)
+2026-12-10T19:32:17.823104786Z speculative source=learned rounds=4 proposed=36 accepted=33 solo_width=9 solo_rounds=4 solo_proposed=36 solo_accepted=33 spec_sampling steps=4 proposed=36 accepted=33 residual_resamples=1 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:17.823123956Z speculative source=lookup rounds=1 proposed=16 accepted=2 think_style=terse
+2026-12-10T19:32:18.332359286Z prefix tier=ram tokens=49152
+2026-12-10T19:32:18.332387186Z prefix grid restore=last_compute tokens=49152 prompt=51467 rows_saved=0
+2026-12-10T19:32:18.332532237Z prefix DSpark tokens=49152
+2026-12-10T19:32:18.910113856Z prefill tokens=51467 reused=49152 seconds=0.576
+2026-12-10T19:32:18.912000726Z prompt buffers released: tp_staging=225 dense=440 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=204 MiB (total 0.85 GiB)
+2026-12-10T19:32:19.998412702Z speculative source=learned rounds=57 proposed=237 accepted=156 solo_width=9 solo_rounds=57 solo_proposed=237 solo_accepted=156 spec_sampling steps=57 proposed=237 accepted=156 residual_resamples=33 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:19.998448302Z speculative source=lookup rounds=2 proposed=32 accepted=6 think_style=terse
+2026-12-10T19:32:21.007456834Z prefix tier=ram tokens=49152
+2026-12-10T19:32:21.007484864Z prefix grid restore=last_compute tokens=49152 prompt=51722 rows_saved=0
+2026-12-10T19:32:21.007639575Z prefix DSpark tokens=49152
+2026-12-10T19:32:21.593478416Z prefill tokens=51722 reused=49152 seconds=0.585
+2026-12-10T19:32:21.595379845Z prompt buffers released: tp_staging=250 dense=468 rank_io=0 kernel_scratch=0 cold_scratch=0 peer_link=225 MiB (total 0.92 GiB)
+2026-12-10T19:32:21.730672316Z speculative source=learned rounds=3 proposed=27 accepted=20 solo_width=9 solo_rounds=3 solo_proposed=27 solo_accepted=20 spec_sampling steps=3 proposed=27 accepted=20 residual_resamples=1 fallback_resamples=0 think_style=terse
+2026-12-10T19:32:21.730696356Z speculative source=lookup rounds=2 proposed=32 accepted=20 think_style=terse

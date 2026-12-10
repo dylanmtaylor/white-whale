@@ -119,9 +119,11 @@ shares nothing with the reply, so the learned drafter does all the drafting). Re
   no better on prose (+0.01–0.02 tokens). The drafter attends to a 128-position window of target features (study §2).
 
 - Since 2026-12-10 production injects the terse reasoning style (`WW_THINK_STYLE=terse`, [API.md](API.md#reasoning-style)):
-  session E measured planning-set decode at T = 1 160–163 → 182 tok/s, thinking tokens per task 22.8k → 10.8k, wall per
-  task −24 %, GSM8K 96.5 % (−1), HumanEval 98.2 % (+1.9), needles 5/5
-  ([session E](benchmarks/reports/session-e-20261210.md)). The tables here and the harness identity runs are style-off.
+  paired planning-set runs at T = 1 (two seed bases, P T P T) show no effect on thinking tokens or tok/s beyond
+  draw-to-draw noise: thinking tokens per task plain 20.4k / 12.0k, terse 10.8k / 18.1k; tok/s 167.3 / 160.5 against
+  189.7 / 166.1 ([ledger](benchmarks/experiment-ledger.md), "Think-style verification"). Session E's 22.8k → 10.8k and
+  182 tok/s were one seeded draw; its quality rows (GSM8K 96.5 % (−1), HumanEval 98.2 % (+1.9), needles 5/5) are single
+  runs ([session E](benchmarks/reports/session-e-20261210.md)). The tables here and the harness identity runs are style-off.
 
 **Live probes, 2026-12-09 (observations, not a benchmark).** Engine-log `speculative source=learned rounds proposed
 accepted` lines from production during a live omp session (LiteLLM deepseek route, thinking auto), plus 400-token
