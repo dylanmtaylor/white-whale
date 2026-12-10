@@ -6627,8 +6627,9 @@ mod tests {
     /// `WW_SPEC_ACCEPT=typical`: `ds4_spec_typical` row by row against the
     /// CPU reference (`spec_accept::reference::typical_row`) on random rows,
     /// greedy and sampled, with drafts that are the own token, a plausible
-    /// token or a random one; and the own token equal to `ds4_argmax` /
-    /// `ds4_sample` of the same rows. Run with
+    /// token or a random one, at vocabularies 4,096 and 129,280 (production);
+    /// and the own token equal to `ds4_argmax` / `ds4_sample` of the same
+    /// rows. Run with
     /// `WW_TEST_DEVICE=1 cargo test --release spec_accept_kernel -- --ignored --nocapture`.
     #[test]
     #[ignore = "requires WW_TEST_DEVICE"]
@@ -6660,9 +6661,12 @@ mod tests {
             state ^= state << 17;
             (state >> 11) as f32 / (1u64 << 53) as f32
         };
-        let (vocab, drafts) = (4096usize, 5usize);
+        let drafts = 5usize;
         let (mut rows_checked, mut mismatches, mut own_mismatches, mut lenient) = (0, 0, 0, 0);
-        for trial in 0..120u64 {
+        // A small vocabulary for many trials, then the production vocabulary (129,280: the launch's
+        // strided loops, the reductions over 505 columns per thread and the float sums at full size).
+        let cases = (0..120u64).map(|t| (4096usize, t)).chain((0..12u64).map(|t| (129_280usize, 1000 + t)));
+        for (vocab, trial) in cases {
             // Peaked and flat rows: scale 2..14.
             let scale = 2. + 12. * (trial % 4) as f32 / 3.;
             let p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * scale - scale / 2.).collect();
@@ -6715,7 +6719,7 @@ mod tests {
             }
         }
         eprintln!(
-            "spec_typical vs reference: {mismatches}/{rows_checked} rows differ, own token vs exact path: \
+            "spec_typical vs reference (4096 x 120, 129280 x 12): {mismatches}/{rows_checked} rows differ, own token vs exact path: \
              {own_mismatches} differ, lenient acceptances {lenient}"
         );
         assert_eq!(own_mismatches, 0, "the own token must be the exact path's selection");

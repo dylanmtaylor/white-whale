@@ -1,4 +1,4 @@
-"""Reasoning-style instructions (app_build.py --think-style, quality.sh QUALITY_THINK_STYLE, needles.py --system).
+"""Reasoning-style instructions (app_build.py --think-style, quality.sh QUALITY_THINK_STYLE, needles.py --think-style).
 
 The one place the instruction text lives. `none` adds nothing (prompts byte-identical to the plain fixture); `terse`
 asks the model to reason in short bullets, headings and code fragments instead of flowing prose and to keep the plan

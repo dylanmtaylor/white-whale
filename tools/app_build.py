@@ -583,6 +583,21 @@ def tool_result(task, turn, name, args, runs, short=False):
     return f"error: unknown tool {name}"
 
 
+def tool_call_error(call) -> str | None:
+    """Why one streamed tool call is invalid against TOOLS (unknown tool, arguments not a JSON object, a required
+    argument missing or not a string), else None: the tool-call validity gate (lenient-accept bracket plan)."""
+    spec = next((t["function"] for t in TOOLS if t["function"]["name"] == call.get("name")), None)
+    if spec is None:
+        return f"unknown tool {call.get('name')!r}"
+    args = parse_args(call.get("arguments"))
+    if not isinstance(args, dict):
+        return "arguments are not a JSON object"
+    for key in spec["parameters"].get("required", []):
+        if not isinstance(args.get(key), str):
+            return f"argument {key!r} missing or not a string"
+    return None
+
+
 def parse_args(raw):
     try:
         return json.loads(raw) if isinstance(raw, str) else raw
@@ -1014,6 +1029,7 @@ def row(out, prompt_tokens_expected=None):
              restored=restored, output_tokens=tokens, reasoning_tokens=reasoning,
              reasoning_source=source, reasoning_deltas=out["reasoning_deltas"], content_deltas=out["content_deltas"],
              tool_calls=[c["name"] for c in out["calls"]], finish=out["finish"],
+             tool_call_errors=[e for e in (tool_call_error(c) for c in out["calls"]) if e],
              ttft_s=round(out["first"] - out["began"], 4) if out["first"] else None,
              decode_s=round(span, 4), wall_s=round(out["end"] - out["began"], 4),
              decode_tok_s=round((tokens - 1) / span, 2) if span > 0 and tokens > 1 else None,
@@ -1195,6 +1211,7 @@ def task_record(task, rows, outputs) -> dict[str, Any]:
                 reasoning_deltas=sum(r["reasoning_deltas"] for r in rows),
                 content_deltas=sum(r["content_deltas"] for r in rows),
                 tool_calls=sum(len(r["tool_calls"]) for r in rows),
+                tool_call_errors=sum(len(r.get("tool_call_errors", [])) for r in rows),
                 length_stops=sum(r["finish"] == "length" for r in rows),
                 decode_s=round(decode_s, 3), decode_tok_s=round(decode_tokens / decode_s, 2) if decode_s else None,
                 wall_s=round(outputs[-1]["end"] - outputs[0]["began"], 3) if outputs else 0.0,
@@ -1394,6 +1411,8 @@ def summary(records, clients, spec=None, wall=None):
                wall_tok_s=round(tokens / wall, 2) if wall else None,
                sha256=hashlib.sha256("".join(r["sha256"] for r in records).encode()).hexdigest(),
                hashes={job_name(r): r["sha256"] for r in records},
+               tool_calls=sum(r.get("tool_calls", 0) for r in records),
+               tool_call_errors=sum(r.get("tool_call_errors", 0) for r in records),
                segments=segment_summary([x for r in records for x in r.get("rows", [])]))
     if clients > 1:
         per = client_summaries(records)

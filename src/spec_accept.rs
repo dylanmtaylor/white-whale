@@ -65,7 +65,8 @@ pub(crate) enum Mode {
 
 pub(crate) fn parse_mode(v: Option<&str>) -> Result<bool, String> {
     match v {
-        None | Some("exact") => Ok(false),
+        // "" = unset (a compose pass-through left empty).
+        None | Some("" | "exact") => Ok(false),
         Some("typical") => Ok(true),
         Some(other) => Err(format!("WW_SPEC_ACCEPT must be exact or typical, got {other:?}")),
     }
@@ -74,7 +75,7 @@ pub(crate) fn parse_mode(v: Option<&str>) -> Result<bool, String> {
 /// `WW_SPEC_ACCEPT_EPS` / `_DELTA`: a plain decimal in (0, 1].
 pub(crate) fn parse_unit(name: &str, v: Option<&str>, default: f32) -> Result<f32, String> {
     match v {
-        None => Ok(default),
+        None | Some("") => Ok(default),
         Some(s) => Some(s)
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
             .and_then(|s| s.parse::<f32>().ok())

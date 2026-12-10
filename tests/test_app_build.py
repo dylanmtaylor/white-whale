@@ -1060,6 +1060,35 @@ class ThinkStyleTests(unittest.TestCase):
             srv.close()
 
 
+class ToolCallValidityTests(unittest.TestCase):
+    def test_tool_call_error(self):
+        ok = ab.tool_call_error
+        self.assertIsNone(ok({"name": "write_file", "arguments": '{"path": "a", "content": "b"}'}))
+        self.assertIsNone(ok({"name": "run", "arguments": '{"command": "pytest -q"}'}))
+        self.assertIn("unknown tool", ok({"name": "rm", "arguments": "{}"}))
+        self.assertIn("not a JSON object", ok({"name": "run", "arguments": '{"command": '}))
+        self.assertIn("not a JSON object", ok({"name": "run", "arguments": '["ls"]'}))
+        self.assertIn("'content'", ok({"name": "write_file", "arguments": '{"path": "a"}'}))
+        self.assertIn("'path'", ok({"name": "read_file", "arguments": '{"path": 3}'}))
+
+    def test_counted_per_row_task_and_summary(self):
+        srv = FakeServer(require_key=True)
+        try:
+            out = io.StringIO()
+            with patch.dict(os.environ, {"WW_API_KEY": KEY, "WW_MODEL_ID": "test-model"}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ab.main(["--base", srv.base, "--model", "test-model", "--tasks", "rust-cli",
+                                          "--tokenizer", "/nonexistent", *ab.SHORT_ARGS]), 0)
+            lines = [json.loads(l) for l in out.getvalue().splitlines()]
+            rec, s = next(l for l in lines if l.get("task") == "rust-cli"), lines[-1]
+            self.assertTrue(rec["tool_calls"] > 0)
+            self.assertEqual((rec["tool_call_errors"], s["tool_call_errors"]), (0, 0))
+            self.assertEqual(s["tool_calls"], rec["tool_calls"])
+            self.assertTrue(all(r["tool_call_errors"] == [] for r in rec["rows"]))
+        finally:
+            srv.close()
+
+
 class ThinkingOnlySegmentTests(unittest.TestCase):
     def test_length_stop_inside_reasoning_is_all_thinking(self):
         probe = {k: 0 for k in ab.PROBE_KEYS} | {k: [0] * 10 for k in ab.PROBE_LISTS}

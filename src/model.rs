@@ -3820,14 +3820,17 @@ mod tests {
         Ok(())
     }
 
-    /// `WW_SPEC_ACCEPT=exact` through `verify_chain` (the dispatch
-    /// `finish_decode` runs) commits exactly what `verify_and_probe` (the
+    /// The `verify_chain` dispatch only (host code, fake target): with
+    /// `WW_SPEC_ACCEPT=exact` it commits exactly what `verify_and_probe` (the
     /// pre-change path) commits on a scripted fake target, never calls the
     /// typical kernel and counts nothing; a typical route whose kernel rows
     /// accept only exact matches commits the same stream too (the scan
-    /// agrees with `verify_proposals`), counted as typical rounds.
+    /// agrees with `verify_proposals`), counted as typical rounds. It does
+    /// not exercise the model, the logits or the kernels: the real exact
+    /// identity gate is the GPU exact bracket (all greedy hashes unchanged,
+    /// benchmarks/harness/plans/lenient-accept-bracket.md section 0).
     #[test]
-    fn spec_accept_exact_mode_commits_the_same_tokens_as_before() -> Result<()> {
+    fn spec_accept_verify_chain_dispatch_exact_matches_before() -> Result<()> {
         let target: Vec<u32> = (0..4000u32).map(|i| 2 + (i.wrapping_mul(2_654_435_761) >> 7) % 60).collect();
         // 0 = before (verify_and_probe), 1 = exact via verify_chain, 2 = typical rows == exact matches
         let run = |arm: u8| -> Result<(Vec<u32>, spec_accept::Counts)> {

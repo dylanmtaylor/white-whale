@@ -1,7 +1,9 @@
 //! `WW_SPEC_ACCEPT` (CPU): the threshold arithmetic, acceptance on synthetic
 //! rows, the host scan, exact-mode routes, the
 //! runtime switch, the counters and `/metrics` shape. The fake-engine
-//! identity test of the dispatch is `model::tests::spec_accept_exact_*`.
+//! identity test of the dispatch is
+//! `model::tests::spec_accept_verify_chain_dispatch_exact_matches_before`
+//! (host dispatch only; the GPU exact bracket is the real gate).
 use super::reference::{argmax, entropy, threshold, typical_row};
 use super::*;
 
@@ -186,7 +188,8 @@ fn counts_parse_and_metrics_shape() {
     assert_eq!(parse_delta(None), Ok(0.3));
     assert_eq!(parse_eps(Some("0.05")), Ok(0.05));
     assert_eq!(parse_delta(Some("1")), Ok(1.));
-    for bad in ["0", "1.5", "-0.1", "", "1e-2", " 0.1", "nan"] {
+    assert_eq!((parse_mode(Some("")), parse_eps(Some("")), parse_delta(Some(""))), (Ok(false), Ok(0.09), Ok(0.3)));
+    for bad in ["0", "1.5", "-0.1", "1e-2", " 0.1", "nan"] {
         assert!(parse_eps(Some(bad)).is_err(), "{bad:?}");
     }
 }

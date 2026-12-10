@@ -2942,7 +2942,7 @@ default = "exact"
 status = "experimental"
 source = "src/spec_accept.rs"
 doc = "Draft verification rule. exact = today's (a draft survives only if it equals the target's own token, or the WW_SPEC_SAMPLING min(1, p/q) rule for a sampled chain). typical = Medusa-style typical acceptance, LOSSY: a draft token x is also accepted where P(x) > min(WW_SPEC_ACCEPT_EPS, WW_SPEC_ACCEPT_DELTA * exp(-H(P))), P = softmax(target logits / T) (T = 1 for greedy), H its entropy, from the first draft position on; a rejection commits the target's own token and ends the round; an EOS draft is accepted only when the target's token is EOS. Outputs are then no longer the model's own distribution (API.md, Lenient acceptance). Learned and lookup chain rounds; WW_SPEC_SAMPLING drafting is suspended while typical is on; tree rounds and stored sampled chains stay exact (exact_fallbacks). /metrics spec_accept, a spec_accept suffix on the speculative line."
-note = "Runtime-switchable via /admin/flags (read per step; every round is verifiable by either rule). exact is byte-identical to the code before the flag. typical costs one kernel per verified round on full rows (split halves gathered; such sessions sit out the batched split selection). Opt-in by design: never a production default without the quality gates in benchmarks/harness/plans/lenient-accept-bracket.md."
+note = "Boot: passed through by deploy/profiles/tp2-prefill.yml (default exact) and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags (read per step; every round is verifiable by either rule). exact is byte-identical to the code before the flag. typical costs one kernel per verified round on full rows (split halves gathered; such sessions sit out the batched split selection). Opt-in by design: never a production default without the quality gates in benchmarks/harness/plans/lenient-accept-bracket.md."
 
 [flags.WW_SPEC_ACCEPT_DELTA]
 group = "draft"
@@ -2951,7 +2951,7 @@ default = "0.3"
 status = "experimental"
 source = "src/spec_accept.rs"
 doc = "WW_SPEC_ACCEPT=typical: the entropy-scaled threshold factor delta in min(eps, delta * exp(-H)), in (0, 1]. Lower accepts more on high-entropy rows."
-note = "Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
+note = "Boot: passed through (unset by default) by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
 
 [flags.WW_SPEC_ACCEPT_EPS]
 group = "draft"
@@ -2960,7 +2960,7 @@ default = "0.09"
 status = "experimental"
 source = "src/spec_accept.rs"
 doc = "WW_SPEC_ACCEPT=typical: the acceptance floor eps in min(eps, delta * exp(-H)), in (0, 1]: the highest probability a draft token ever needs. Lower accepts more on peaked rows."
-note = "Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
+note = "Boot: passed through (unset by default) by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
 
 [flags.WW_SPEC_K]
 group = "draft"

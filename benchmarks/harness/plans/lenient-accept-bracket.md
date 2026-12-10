@@ -12,6 +12,18 @@ acceptance accepts a draft the target finds plausible (P(x) > min(eps, delta · 
 own token, so high-entropy prose should keep more of each chain. The price: outputs are no longer the model's own
 distribution.
 
+## Image under test
+
+`white-whale:lenient-<sha>`, built from the head of `feature/lenient-accept` (the combined branch, with
+`feature/thinking-temperature` merged) with an explicit tag so production's `white-whale:latest` does not move:
+
+```bash
+env -u SHELLOPTS bash deploy/build-image.sh host white-whale:lenient-$(git rev-parse --short HEAD)
+export WW_IMAGE=white-whale:lenient-$(git rev-parse --short HEAD)
+```
+
+Every section below runs on this image (`WW_IMAGE=$WW_IMAGE` for the harness).
+
 ## 0. Before the bracket (GPU, ~10 min, same image)
 
 A failure stops here.
@@ -21,25 +33,31 @@ A failure stops here.
 env -u SHELLOPTS bash tools/test_gpu.sh spec_accept_kernel -- --nocapture
 ```
 
-Expected: `spec_typical vs reference: N/720 rows differ` with N ≤ 7, `own token vs exact path: 0 differ`, lenient
+Expected: `spec_typical vs reference (4096 x 120, 129280 x 12): N/792 rows differ` with N ≤ 7, `own token vs exact path: 0 differ`, lenient
 acceptances > 0.
 
 **Exact identity (hard gate):** the standard warm bracket at T = 0 with the flag explicitly `exact` must reproduce
 every reference hash (the `exact` path is today's code; any change is a defect):
 
 ```bash
-WW_IMAGE=<image built from feature/lenient-accept> STOP_PRODUCTION=1 PHASES=app,c1,25k,needle \
+WW_IMAGE=$WW_IMAGE STOP_PRODUCTION=1 PHASES=app,c1,25k,needle \
   env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X:WW_SPEC_ACCEPT=exact C
 ```
 
-## 1. Arms (one pass each, same seeds, A/B/B'/A)
+## 1. Arms (one pass each, same seeds, on `$WW_IMAGE`)
 
 | Arm | Flags (on top of `production.env`, `WW_SPEC_SAMPLING=1` as promoted) | What it tests |
 |---|---|---|
-| **E1** | `WW_SPEC_ACCEPT=exact` | control |
+| **E1** | `WW_SPEC_ACCEPT=exact` | control (production: sampled drafts at T = 1) |
+| **G** | `WW_SPEC_ACCEPT=exact`, `WW_SPEC_SAMPLING=0` | control with greedy drafts at T = 1 |
 | **T9** | `WW_SPEC_ACCEPT=typical`, `EPS=0.09`, `DELTA=0.3` | Medusa defaults |
 | **T5** | `WW_SPEC_ACCEPT=typical`, `EPS=0.05`, `DELTA=0.2` | more lenient |
 | **E2** | `WW_SPEC_ACCEPT=exact` | closing control |
+
+The typical arms pause `WW_SPEC_SAMPLING` drafting (they verify greedy drafts, as Medusa does), so at T = 1 they
+differ from E1 in two ways: the drafts and the rule. **G** isolates the rule: typical vs G is the effect of lenient
+acceptance on the same greedy drafts; typical vs E1/E2 is the effect against production. Report both comparisons
+explicitly. (At T = 0 G equals E1: greedy sessions never sample.)
 
 ```bash
 KEY=...   # LiteLLM master key from ~/llm/lite-llm/.env; never paste it into the plan or a commit
@@ -57,7 +75,8 @@ arm() {  # $1 = label, $2 = flags JSON
   run "$1" planning 1; run "$1" planning 0; run "$1" default 1
 }
 arm E1 '{"WW_SPEC_ACCEPT":"exact"}'
-arm T9 '{"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.09","WW_SPEC_ACCEPT_DELTA":"0.3"}'
+arm G  '{"WW_SPEC_ACCEPT":"exact","WW_SPEC_SAMPLING":"0"}'
+arm T9 '{"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.09","WW_SPEC_ACCEPT_DELTA":"0.3","WW_SPEC_SAMPLING":""}'
 arm T5 '{"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.05","WW_SPEC_ACCEPT_DELTA":"0.2"}'
 arm E2 '{"WW_SPEC_ACCEPT":"exact","WW_SPEC_ACCEPT_EPS":"","WW_SPEC_ACCEPT_DELTA":""}'
 ```
@@ -74,7 +93,13 @@ the typical arm itself.
   rejected (how lossy the arm actually is);
 - `spec_accept.exact_fallbacks` (expected 0 with `WW_TREE_LOWCONF` off; nonzero only from a sampled chain proposed
   right before the flip);
-- thinking tokens per task and wall per task (a lenient rule that makes the model think longer loses on wall time).
+- thinking tokens per task and wall per task (a lenient rule that makes the model think longer loses on wall time);
+- **tool-call validity** (gate, every arm and set): app_build's `tool_call_errors` (per row: unknown tool, arguments
+  not a JSON object, a required argument missing or not a string; summed per task and in the summary next to
+  `tool_calls`), plus DSML parse failures, which fail the request: the run's `errors` records, the `/metrics`
+  `request_errors` / `errors.http_5xx` deltas, and `grep -c DSML` in the engine log for the arm's window. Exact arms
+  are expected at 0; **typical is rejected if it introduces any** tool-call error or DSML failure the exact arms (E1,
+  G, E2) do not have.
 
 ## 3. Quality gates (same held engine, `SERVER=external`, flag set per arm with `flip`)
 
@@ -98,10 +123,10 @@ Run the typical gate at the arm the speed numbers favour (T9 by default; repeat 
 
 Report: tok/s and tokens/step per arm and set, the lenient share, the quality numbers and the readability read. No
 automatic promotion: the rule changes outputs, so whether to enable it (and for which harness) is the user's call. A
-regression of the default set at T = 1 beyond the controls' spread, a quality gate failure, or a readability defect
-is reported as a blocker for that arm.
+regression of the default set at T = 1 beyond the controls' spread, a quality gate failure, a readability defect, or
+any tool-call / DSML error introduced by typical (section 2) is reported as a blocker for that arm.
 
 ## 5. Estimated time
 
-Boot + prime ~6 min; section 0 ~15 min; per arm planning T1 ~5 min + greedy ~5 min + default T1 ~3 min ≈ 13 min, 4
-arms ≈ 55 min; quality per arm ≈ 25 min (GSM8K thinking + HumanEval + needles) × 2 ≈ 50 min. Total ≈ 2 h.
+Boot + prime ~6 min; section 0 ~15 min; per arm planning T1 ~5 min + greedy ~5 min + default T1 ~3 min ≈ 13 min, 5
+arms ≈ 65 min; quality per arm ≈ 25 min (GSM8K thinking + HumanEval + needles) × 2 ≈ 50 min. Total ≈ 2 h.
