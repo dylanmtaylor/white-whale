@@ -166,6 +166,8 @@ pub(super) struct Row {
     pub accepted_draft_tokens: u64,
     pub proposed_draft_tokens: u64,
     pub restored_prefix_tokens: u64,
+    /// The thinking temperature in effect (`thinking_temperature`), None when off.
+    pub thinking_temperature: Option<f32>,
     pub finished_at_ms: Option<u64>,
 }
 impl Row {
@@ -188,6 +190,7 @@ impl Row {
             accepted_draft_tokens: 0,
             proposed_draft_tokens: 0,
             restored_prefix_tokens: 0,
+            thinking_temperature: None,
             finished_at_ms: None,
         }
     }
@@ -211,6 +214,7 @@ impl Row {
             proposed_draft_tokens: self.proposed_draft_tokens,
             restored_prefix_tokens: self.restored_prefix_tokens,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
+            thinking_temperature: self.thinking_temperature,
             finished_at: self.finished_at_ms,
         }
     }
@@ -239,6 +243,10 @@ pub(super) struct RequestView {
     pub proposed_draft_tokens: u64,
     pub restored_prefix_tokens: u64,
     pub client_tag: Option<String>,
+    /// The thinking-segment temperature in effect for this request
+    /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
+    /// when the request does not think.
+    pub thinking_temperature: Option<f32>,
     /// Unix ms; null while in flight.
     pub finished_at: Option<u64>,
 }

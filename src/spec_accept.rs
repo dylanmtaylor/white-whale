@@ -26,6 +26,13 @@
 //! EOS, as today): a lenient EOS would end the answer on a token the target
 //! did not pick.
 //!
+//! Thinking temperature (src/thinking_temperature.rs): T is the step's
+//! effective temperature (`Session::temperature`), so a thinking step at 0
+//! is a greedy step and uses P at T = 1, as every greedy step does. The
+//! `</think>` boundary cut (`model::cut_at_boundary`) runs after this rule
+//! and also truncates a leniently accepted `</think>`; the counts are taken
+//! after it (`counts`).
+//!
 //! First position. The engine has no separate "root" to verify: the last
 //! committed token is already in the KV and row 0 scores the first draft
 //! token, so typical acceptance applies from the first draft position on,
@@ -169,12 +176,12 @@ pub(crate) fn route(mode: Mode, drafts: usize, selected: bool) -> Route {
 
 /// The host scan of one typical round: `rows[i]` = (accepted, own token y_i)
 /// of row i, `rows[drafts.len()]` the bonus row. Returns (accepted drafts,
-/// next token, drafts accepted only by the lenient rule). As
-/// `verify_proposals`, an accepted EOS ends the round with EOS as the next
-/// token; an EOS draft is accepted only when y_i is EOS.
-pub(crate) fn scan(drafts: &[u32], rows: &[(bool, u32)]) -> anyhow::Result<(usize, u32, usize)> {
+/// next token, per accepted draft whether only the lenient rule accepted it
+/// (x != y)). As `verify_proposals`, an accepted EOS ends the round with EOS
+/// as the next token; an EOS draft is accepted only when y_i is EOS.
+pub(crate) fn scan(drafts: &[u32], rows: &[(bool, u32)]) -> anyhow::Result<(usize, u32, Vec<bool>)> {
     anyhow::ensure!(rows.len() == drafts.len() + 1, "typical acceptance rows do not match the draft");
-    let mut lenient = 0;
+    let mut lenient = Vec::with_capacity(drafts.len());
     for (i, (&x, &(accepted, own))) in drafts.iter().zip(rows).enumerate() {
         if !accepted || (x == 1 && own != 1) {
             return Ok((i, own, lenient));
@@ -182,9 +189,24 @@ pub(crate) fn scan(drafts: &[u32], rows: &[(bool, u32)]) -> anyhow::Result<(usiz
         if x == 1 {
             return Ok((i, 1, lenient));
         }
-        lenient += usize::from(x != own);
+        lenient.push(x != own);
     }
     Ok((drafts.len(), rows[drafts.len()].1, lenient))
+}
+
+/// The round's counts once its commit is final (after the thinking-boundary
+/// cut, `model::cut_at_boundary`): `accepted` drafts are committed, plus the
+/// cut's boundary draft as the next token when `cut`. `lenient` = `scan`'s
+/// per-draft flags (empty for the exact routes).
+pub(crate) fn counts(route: Route, proposed: usize, accepted: usize, cut: bool, lenient: &[bool]) -> Counts {
+    match route {
+        Route::Exact => Counts::default(),
+        Route::Fallback => Counts::fallback(),
+        Route::Typical(..) => {
+            let committed = (accepted + usize::from(cut)).min(lenient.len());
+            Counts::round(proposed, accepted, lenient[..committed].iter().filter(|&&l| l).count())
+        }
+    }
 }
 
 /// `/metrics` `spec_accept` and the per-request suffix.
@@ -196,7 +218,9 @@ pub(crate) struct Counts {
     pub proposed: u64,
     /// Draft tokens accepted in those rounds (exact matches included).
     pub accepted: u64,
-    /// Of `accepted`: drafts the exact rule would have rejected (x != y).
+    /// Committed drafts the exact rule would have rejected (x != y): those of
+    /// `accepted`, plus a `</think>` draft the thinking-boundary cut commits
+    /// as the round's next token (so it can exceed `accepted` by one per cut).
     pub typical_accepted: u64,
     /// Rounds verified exactly while `typical` was on (preselected ids, a
     /// stored `WW_SPEC_SAMPLING` chain, a tree round).

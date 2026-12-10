@@ -11,6 +11,8 @@ mod context_tests;
 mod live;
 mod request_errors;
 mod scheduler;
+#[cfg(test)]
+mod thinking_temperature_tests;
 use request_errors::{Class as ErrorClass, Phase as ErrorPhase};
 use crate::swap::{SwapStats, SwapStore};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -161,6 +163,8 @@ impl ApiConfig {
                     .context("WW_DEFAULT_MAX_TOKENS must be a positive integer (unset = the remaining window)")?,
             ),
         };
+        // `WW_THINKING_TEMPERATURE`: a bad value fails the boot (runtime changes are validated by /admin/flags).
+        crate::thinking_temperature::validate_env()?;
         let switch = |name: &str, default: bool| -> Result<bool> { switch_value(name, env(name)?.as_deref(), default) };
         let metrics_requests = switch("WW_METRICS_REQUESTS", true)?;
         let metrics_gpu = switch("WW_METRICS_GPU", true)?;
@@ -378,6 +382,10 @@ struct Prepared {
     max_tokens: usize,
     requested: Option<u64>,
     temperature: f32,
+    /// `thinking_temperature` (OpenAI, Responses) / `thinking.temperature`
+    /// (Anthropic): the thinking segment's temperature; None = the
+    /// `WW_THINKING_TEMPERATURE` flag, else the request temperature.
+    thinking_temperature: Option<f32>,
     /// `seed`: the sampled session's random stream (`Model::start_request_seeded`).
     seed: Option<u64>,
     stops: Vec<String>,
@@ -481,6 +489,19 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
             .filter(|t| (0.0..=2.0).contains(t))
             .context("temperature must be between 0 and 2")? as f32,
     };
+    // Anthropic nests it under `thinking`; the OpenAI wires take it top-level.
+    let (field, raw) = match wire {
+        Wire::Anthropic => ("thinking.temperature", req["thinking"].get("temperature")),
+        Wire::OpenAi | Wire::Responses => ("thinking_temperature", req.get("thinking_temperature")),
+    };
+    let thinking_temperature = match raw {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|t| (0.0..=f64::from(crate::thinking_temperature::MAX)).contains(t))
+                .with_context(|| format!("{field} must be between 0 and 2"))? as f32,
+        ),
+    };
     let seed = match req.get("seed") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().context("seed must be a non-negative integer")?),
@@ -519,6 +540,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         max_tokens,
         requested,
         temperature,
+        thinking_temperature,
         seed,
         stops,
         stream,
@@ -1299,6 +1321,9 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
             (false, _) => "disabled (/admin/flags absent, every flag fixed at its boot value)",
         }
     );
+    if let Some(line) = crate::thinking_temperature::boot_line() {
+        eprintln!("{line}");
+    }
     if open && (addr.starts_with("0.0.0.0") || addr.starts_with("[::]") || addr.starts_with("::")) {
         eprintln!(
             "warning: OPEN SERVER on {addr}: no API key is set (WW_API_KEY), so every inference route and /metrics \
@@ -1787,6 +1812,8 @@ struct Active<'t, S> {
     suspend_retry: Option<(Instant, Duration)>,
     /// `/metrics` bookkeeping (arrival, first token, steps, the row).
     track: live::Track,
+    /// The request and thinking temperatures; the scheduler picks one per step.
+    sampling: crate::thinking_temperature::Sampling,
 }
 impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {
@@ -1878,6 +1905,8 @@ mod tests {
         prefill_ticks: usize,
         saved: Option<crate::swap::SwapHandle>,
         reused: usize,
+        /// The sampling of the next step (`BatchEngine::set_sampling`).
+        sampling: crate::thinking_temperature::Step,
     }
     #[derive(Default)]
     pub(super) struct TestEngine {
@@ -1906,10 +1935,13 @@ mod tests {
         /// When nonempty: emit these tokens one per step instead of
         /// `output_token`, ending with EOS after the last one.
         pub(super) script: Vec<u32>,
+        /// Per step, each stepped session's sampling (temperature, boundary
+        /// cut), as the model would read it in that step.
+        pub(super) samplings: Vec<Vec<crate::thinking_temperature::Step>>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
-        fn start(&mut self, ids: Vec<u32>, limit: usize, _: f32, _: Option<u64>) -> Result<TestSession> {
+        fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, _: Option<u64>) -> Result<TestSession> {
             self.idle_calls_at_start = Some(self.idle_calls);
             Ok(TestSession {
                 id: *ids.last().unwrap(),
@@ -1919,6 +1951,7 @@ mod tests {
                 prefill_ticks: self.prefill_ticks,
                 saved: None,
                 reused: self.reused,
+                sampling: crate::thinking_temperature::Step { temperature, ..Default::default() },
             })
         }
         fn idle_tool_delay(&self) -> Option<std::time::Duration> {
@@ -1973,8 +2006,12 @@ mod tests {
             s.rounds = usize::from_le_bytes(image.as_ref().try_into()?);
             Ok(())
         }
+        fn set_sampling(s: &mut TestSession, step: crate::thinking_temperature::Step) {
+            s.sampling = step;
+        }
         fn step(&mut self, sessions: &mut [&mut TestSession]) -> Vec<Result<Step>> {
             self.calls.push(sessions.iter().map(|s| s.id).collect());
+            self.samplings.push(sessions.iter().map(|s| s.sampling).collect());
             let n = self.calls.len();
             if let Some(hook) = self.step_hook.as_mut() {
                 hook(n);
@@ -2033,6 +2070,7 @@ mod tests {
             max_tokens,
             requested: Some(max_tokens as u64),
             temperature: 0.,
+            thinking_temperature: None,
             seed: None,
             stops: vec![],
             stream: false,

@@ -274,6 +274,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_SPEC_ACCEPT", &["exact", "typical"]),
         ("WW_SPEC_ACCEPT_EPS", &["0.09", "0.05", "1"]),
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
+        ("WW_THINKING_TEMPERATURE", &["0", "0.3", "1", "1.5", "2"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -394,6 +395,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
+        &THINKING_TEMPERATURE,
     ] {
         assert_eq!(cell.get(), None);
     }

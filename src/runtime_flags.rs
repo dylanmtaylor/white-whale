@@ -504,6 +504,8 @@ pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
 pub(crate) static SPEC_ACCEPT: Override = Override::new();
 pub(crate) static SPEC_ACCEPT_EPS: Override = Override::new();
 pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
+/// `WW_THINKING_TEMPERATURE` (src/thinking_temperature.rs).
+pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -599,7 +601,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 39] = [
+pub(crate) static FLAGS: [Flag; 40] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -716,6 +718,13 @@ pub(crate) static FLAGS: [Flag; 39] = [
            encode: |v| u64::from(crate::model::spec_accept::parse_delta(v)
                .unwrap_or(crate::model::spec_accept::DEFAULT_DELTA).to_bits()),
            target: Target::Cell(&SPEC_ACCEPT_DELTA), idle_only: false },
+    // Thinking-segment temperature (src/thinking_temperature.rs): read by the
+    // scheduler once per step, between steps; a session's temperature is
+    // plain per-step state (a change applies from the next step).
+    Flag { name: "WW_THINKING_TEMPERATURE", accepts: "empty or a number in [0, 2]",
+           valid: |v| crate::thinking_temperature::parse(Some(v)).is_ok(),
+           encode: crate::thinking_temperature::encode,
+           target: Target::Cell(&THINKING_TEMPERATURE), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },

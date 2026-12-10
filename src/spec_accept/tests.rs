@@ -119,13 +119,21 @@ fn typical_accepts_a_superset_of_exact() {
 #[test]
 fn scan_commits_the_accepted_prefix_and_the_own_token() {
     // rows = (accepted, own token)
-    assert_eq!(scan(&[5, 6, 7], &[(true, 5), (true, 9), (false, 8), (false, 4)]).unwrap(), (2, 8, 1));
-    assert_eq!(scan(&[5, 6], &[(true, 5), (true, 6), (false, 11)]).unwrap(), (2, 11, 0));
-    assert_eq!(scan(&[5], &[(false, 3), (false, 4)]).unwrap(), (0, 3, 0));
-    assert_eq!(scan(&[], &[(false, 3)]).unwrap(), (0, 3, 0));
+    assert_eq!(scan(&[5, 6, 7], &[(true, 5), (true, 9), (false, 8), (false, 4)]).unwrap(), (2, 8, vec![false, true]));
+    assert_eq!(scan(&[5, 6], &[(true, 5), (true, 6), (false, 11)]).unwrap(), (2, 11, vec![false, false]));
+    assert_eq!(scan(&[5], &[(false, 3), (false, 4)]).unwrap(), (0, 3, vec![]));
+    assert_eq!(scan(&[], &[(false, 3)]).unwrap(), (0, 3, vec![]));
     // EOS: accepted only when the target's own token is EOS; it ends the round.
-    assert_eq!(scan(&[5, 1, 7], &[(true, 5), (true, 1), (true, 7), (false, 2)]).unwrap(), (1, 1, 0));
-    assert_eq!(scan(&[5, 1, 7], &[(true, 5), (true, 9), (true, 7), (false, 2)]).unwrap(), (1, 9, 0));
+    assert_eq!(scan(&[5, 1, 7], &[(true, 5), (true, 1), (true, 7), (false, 2)]).unwrap(), (1, 1, vec![false]));
+    assert_eq!(scan(&[5, 1, 7], &[(true, 5), (true, 9), (true, 7), (false, 2)]).unwrap(), (1, 9, vec![false]));
+    // Counts after the commit is final: a cut at draft 1 (lenient) commits it as the next token.
+    let t = Route::Typical(EPS, DELTA);
+    let lenient = [false, true, true];
+    assert_eq!(counts(t, 4, 3, false, &lenient), Counts::round(4, 3, 2));
+    assert_eq!(counts(t, 4, 1, true, &lenient), Counts::round(4, 1, 1));
+    assert_eq!(counts(t, 4, 0, true, &lenient), Counts::round(4, 0, 0));
+    assert_eq!(counts(Route::Exact, 4, 3, true, &[]), Counts::default());
+    assert_eq!(counts(Route::Fallback, 4, 3, false, &[]), Counts::fallback());
     assert!(scan(&[5, 6], &[(true, 5)]).is_err());
 }
 

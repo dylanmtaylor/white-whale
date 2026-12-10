@@ -194,6 +194,7 @@
       "proposed_draft_tokens": 0,
       "restored_prefix_tokens": 0,
       "client_tag": "agent-7",
+      "thinking_temperature": null,
       "finished_at": null
     },
     {
@@ -215,6 +216,7 @@
       "proposed_draft_tokens": 0,
       "restored_prefix_tokens": 0,
       "client_tag": "agent-7",
+      "thinking_temperature": null,
       "finished_at": 1765295013000
     }
   ],

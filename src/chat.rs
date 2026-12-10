@@ -516,7 +516,7 @@ pub fn responses_request(req: &Value) -> Result<Value> {
          conversation in input (Codex: keep the default stateless mode)"
     );
     let mut out = serde_json::Map::new();
-    for key in ["model", "stream", "temperature", "max_output_tokens", "tools", "tool_choice"] {
+    for key in ["model", "stream", "temperature", "thinking_temperature", "max_output_tokens", "tools", "tool_choice"] {
         if let Some(v) = req.get(key) {
             out.insert(key.into(), v.clone());
         }
