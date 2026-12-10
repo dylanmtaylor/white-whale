@@ -1,0 +1,106 @@
+#!/bin/bash
+# vllm_reference.sh <out-dir>: vLLM reference run of the app-building fixture (tools/app_build.py) and the cold
+# six-edit fan-out (tools/edit_scaling.py) on the vLLM recipe (model-cli's dsv41-flash-exl3), for the White Whale
+# comparison (benchmarks/reports/vllm-planning-reference-20261211.md). Run with nohup; restores production on EXIT.
+#
+#   1. stop production (model-cli stop), boot ~/llm/models/dsv41-flash-exl3.yml (model-cli's generated vLLM file) with a
+#      fresh, empty LMCache disk dir for this run only (deleted at the end), wait for /v1/models
+#   2. warm-up: one short thinking request with the app tools (vLLM compiles kernels on first use)
+#   3. the arms in ARMS (default below), each `app_build.py <args>` with vLLM's /metrics (Prometheus, vllm:* lines)
+#      saved before and after (spec-decode counters: drafts, draft tokens, accepted tokens, accepted per position)
+#   4. EXIT: logs, compose down, LMCache dir removed, Xid count, `model-cli switch white-whale` (restore_production)
+#
+# vLLM's DeepSeek encoder reads thinking and effort from chat_template_kwargs (not `thinking`), so every app arm sends
+# CTK (default '{"thinking": true, "reasoning_effort": "high"}', model-cli pi's default for this model).
+# Arms: "name|app_build args" lines; the special arm "edits6" runs edit_scaling.py --clients 6 --waves 1.
+# Environment: ARMS, CTK, VLLM_COMPOSE (default ~/llm/models/dsv41-flash-exl3.yml), VLLM_PROJECT (default models),
+# RESTORE=0 to leave vLLM up.
+set -u
+O=$(mkdir -p "$1" && cd "$1" && pwd)
+export WW_BENCH_OUT=$O
+H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$H/lib.sh"
+REPO_T="$REPO/tools"
+VC=${VLLM_COMPOSE:-$HOME/llm/models/dsv41-flash-exl3.yml}
+VS=dsv41-flash-exl3
+# model-cli's project for ~/llm/models/*.yml (the directory name; the file sets no `name:`)
+VP=${VLLM_PROJECT:-models}
+LMC=lmcache-vref-$(date +%Y%m%d%H%M%S)
+VO=$O/vllm-lmcache.yml
+CTK=${CTK:-'{"thinking": true, "reasoning_effort": "high"}'}
+ARMS=${ARMS:-"plan-t0|--tasks planning
+plan-t1-s1000|--tasks planning --temperature 1 --seed-base 1000
+plan-t1-s20261210|--tasks planning --temperature 1 --seed-base 20261210
+code-t0|--tasks default
+code-t1-s20261210|--tasks default --temperature 1 --seed-base 20261210
+plan-c3-t1-s1000|--tasks planning --clients 3 --temperature 1 --seed-base 1000
+edits6|"}
+load_key || exit 2
+UV="uv run -q --with tokenizers==0.22.2 python"
+stamp() { echo "$1 $(date -Is)" | tee -a "$O/meta"; }
+prom() { curl -s -m 20 -H "Authorization: Bearer $API_KEY" "$BASE/metrics" | grep -E '^vllm:' | grep -v '_created' > "$O/prom-$1.txt"; }
+alive() { docker ps -q -f "name=^$VS\$" | grep -q .; }
+xb=$(xid_count)
+finish() {
+    stamp end_start
+    [ -n "${vs:-}" ] && kill "$vs" 2>/dev/null
+    docker logs -t $VS > "$O/server.log" 2>&1
+    docker cp $VS:/root/.cache/lmcache-server.log "$O/lmcache-server.log" >/dev/null 2>&1
+    docker compose -p "$VP" -f "$VC" -f "$VO" down --timeout 240 >> "$O/meta" 2>&1
+    du -sh "$HOME/.cache/dsv41-flash-exl3/$LMC" >> "$O/meta" 2>&1
+    docker run --rm -v "$HOME/.cache/dsv41-flash-exl3:/c" alpine:3 rm -rf "/c/$LMC"
+    echo "lmcache_dir_removed=$([ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && echo no || echo yes)" >> "$O/meta"
+    xa=$(xid_count); echo "xid_before=$xb xid_after=$xa" >> "$O/meta"
+    [ "${RESTORE:-1}" = 1 ] && { stamp restore_start; restore_production; stamp restore_done; }
+    for f in "$O"/*; do [ -f "$f" ] && [ -n "$API_KEY" ] && grep -qF "$API_KEY" "$f" 2>/dev/null && sed -i "s|$API_KEY|\$API_KEY|g" "$f"; done
+    gzip -f "$O/server.log"
+    stamp done; touch "$O/DONE"
+}
+trap finish EXIT
+{
+    echo "start $(date -Is) harness=$(git -C "$REPO" rev-parse --short HEAD) xid_before=$xb"
+    echo "image=$(docker compose -p "$VP" -f "$VC" config --images 2>/dev/null | head -1) image_id=$(docker image inspect dsv41-flash-1017-exl3-3bpw-sm120-lmcache --format '{{.Id}}') compose=$VC sha256=$(sha256sum "$VC" | cut -c1-16) lmcache_dir=/root/.cache/$LMC"
+    echo "ctk=$CTK"
+} > "$O/meta"
+[ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && { echo "lmcache dir exists" >> "$O/meta"; exit 2; }
+stamp stop_production; model-cli stop >> "$O/meta" 2>&1; stop_production
+printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
+stamp boot_start
+docker compose -p "$VP" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1
+vram_sampler "$O/vram" & vs=$!
+up=0
+for _ in $(seq 1 360); do
+    curl -sf -m 5 -H "Authorization: Bearer $API_KEY" "$BASE/v1/models" >/dev/null && { up=1; break; }
+    alive || break
+    sleep 5
+done
+[ $up = 1 ] || { stamp boot_failed; exit 1; }
+stamp serving
+docker exec $VS env | grep -E '^CUDA_|^DSV41_|^EXL3_|^DS41_|^VLLM_' | grep -v -i key | sort > "$O/env"
+prom boot
+python3 - "$CTK" > "$O/warmup-body.json" <<'EOF'
+import json, sys
+print(json.dumps({"model": "DeepSeek V4.1 Flash", "max_tokens": 256, "temperature": 0,
+                  "chat_template_kwargs": json.loads(sys.argv[1]),
+                  "tools": [{"type": "function", "function": {"name": "write_file", "description": "Write a file",
+                             "parameters": {"type": "object", "properties": {"path": {"type": "string"},
+                             "content": {"type": "string"}}, "required": ["path", "content"]}}}],
+                  "messages": [{"role": "user", "content": "Write a Python function that reverses a string to rev.py."}]}))
+EOF
+curl -s -m 900 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' "$BASE/v1/chat/completions" \
+    -d @"$O/warmup-body.json" > "$O/warmup.json"; stamp warmup
+prom warm
+while IFS='|' read -r name args; do
+    [ -n "$name" ] || continue
+    alive || { stamp "server_gone_before_$name"; exit 1; }
+    stamp "arm_${name}_start"; prom "$name-before"
+    if [ "$name" = edits6 ]; then
+        # shellcheck disable=SC2086
+        timeout 1800 python3 "$REPO_T/edit_scaling.py" --base "$BASE" --clients 6 --waves 1 --vary 0 > "$O/$name.jsonl" 2> "$O/$name.err"
+    else
+        # shellcheck disable=SC2086
+        timeout 5400 env -C "$REPO_T" $UV app_build.py --base "$BASE" $args --chat-template-kwargs "$CTK" > "$O/$name.jsonl" 2> "$O/$name.err"
+    fi
+    echo "arm_${name}_rc=$? $(date -Is)" >> "$O/meta"
+    prom "$name-after"
+done <<< "$ARMS"

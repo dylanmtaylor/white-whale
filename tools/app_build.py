@@ -1099,6 +1099,9 @@ def request_extra(args) -> dict[str, Any]:
     effort = getattr(args, "effort", None)
     if effort is not None:
         extra["reasoning_effort"] = int(effort) if str(effort).isdigit() else effort
+    kwargs = getattr(args, "chat_template_kwargs", None)
+    if kwargs:
+        extra["chat_template_kwargs"] = json.loads(kwargs)  # e.g. vLLM: {"thinking": true} (its encoder ignores `thinking`)
     temperature = getattr(args, "temperature", 0.0) or 0.0
     if temperature:
         extra["temperature"] = temperature  # overrides the body's 0 (greedy bodies stay byte-identical)
@@ -1574,6 +1577,11 @@ def main(argv=None):
                     help="reasoning_effort: none|minimal|low|medium|high|xhigh|max|ultra or 1-100 (default: not sent, "
                          "the engine's 75)")
     ap.add_argument("--thinking", choices=("on", "off"), default="on", help="thinking.type enabled|disabled")
+    ap.add_argument("--chat-template-kwargs", default=None, metavar="JSON",
+                    help="send this JSON object as chat_template_kwargs on every request (other servers: vLLM's DeepSeek "
+                         "encoder reads thinking and effort from here, not from `thinking`: '{\"thinking\": true, "
+                         "\"reasoning_effort\": \"high\"}'); "
+                         "default: not sent")
     ap.add_argument("--think-style", choices=tuple(think_styles.STYLES), default=think_styles.NONE,
                     help="reasoning-style instruction prepended to the system prompt (tools/think_styles.py): none = "
                          "the plain fixture; terse = short bullets/headings/code fragments, compact plan. Recorded in "
@@ -1696,7 +1704,8 @@ def main(argv=None):
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
                          tool_delay=args.tool_delay, idle_cap=args.idle_cap, tool_results=args.tool_results,
                          temperature=args.temperature, tasks=args.tasks, seed_base=args.seed_base,
-                         think_style=args.think_style, solo_client=args.solo_client)
+                         think_style=args.think_style, solo_client=args.solo_client,
+                         chat_template_kwargs=args.chat_template_kwargs)
     if args.think_style != think_styles.NONE:
         s["think_style_text"] = think_styles.text(args.think_style)
     # greedy only: at T > 0 the hashes differ run to run and are not an identity gate

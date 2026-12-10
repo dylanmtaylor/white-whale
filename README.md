@@ -32,6 +32,7 @@ Where vLLM still leads:
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
 - a slightly shorter C1 step (18.32 against 18.68 ms) and more tokens per C6 step (4.79 against 4.62);
 - the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
+- app-fixture decode at ~40–55k context, planning text above all: T = 1 188 against 161–167 tok/s, C3 aggregate 306 against 240 (2026-12-10, [planning set vs vLLM](BENCHMARKS.md#planning-set-white-whale-vs-vllm-same-drafter)).
 
 The full list is in [BENCHMARKS.md](BENCHMARKS.md#where-vllm-still-wins). Earlier benchmark tables and reports are collected in [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md).
 

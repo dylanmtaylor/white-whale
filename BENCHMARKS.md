@@ -13,7 +13,7 @@ the White Whale names, bit-identical outputs at temperature 0
 [benchmarks/reports/final-native-vs-vllm-20261209.md](benchmarks/reports/final-native-vs-vllm-20261209.md), and the raw
 data is in [benchmarks/results/agents/final-vllm-20261209/](benchmarks/results/agents/final-vllm-20261209/).
 
-**Summary.** White Whale is faster on every wall-clock measure of a cold or long-running agent workload:
+**Summary.** White Whale is faster on every wall-clock measure of this suite (cold or long-running agent workloads; the 2026-12-10 app-fixture reference at ~40–55k context is the exception, see the last vLLM-wins bullet):
 
 - single cold prompts: 1.29–1.32x;
 - the six-client 404k prime, to the last first token: 1.49x;
@@ -32,6 +32,8 @@ vLLM still wins on these:
 - a slightly shorter C1 step and more tokens per C6 step;
 - the slowest client's first token in the first decode wave of the 400k essays (4.0–4.5 s against 5.4–6.0 s);
 - the 100k needle at a 400-token budget (2/2 in two of three runs against 1/2).
+- app-fixture decode at ~40–55k context, planning text above all (T = 1 +12–17 %, C3 aggregate +27 %;
+  [planning set vs vLLM](#planning-set-white-whale-vs-vllm-same-drafter), measured 2026-12-10).
 
 Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs were bit-identical across
 runs and matched the A1/e0–e2/r68c reference classes. Neither engine faulted: Xid count 519 before and after, six boots.
@@ -143,6 +145,32 @@ probe requests sent concurrently with that session. One sample each; the log lin
   [app-building fixture](benchmarks/harness/README.md#app-phase-app-building-agent-fixture) as the baseline, a
   [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) and a
   [low-confidence tree speculation plan](docs/notes/tree-speculation-lowconf-2026-12-09.md).
+
+### Planning set: White Whale vs vLLM (same drafter)
+
+The app fixture (`tools/app_build.py`, v2 defaults: ~40k history, 8,192 tokens and 4 tool round trips per turn) on
+both engines, C1 unless noted ([report](benchmarks/reports/vllm-planning-reference-20261211.md), 2026-12-10, one vLLM
+boot via [`vllm_reference.sh`](benchmarks/harness/vllm_reference.sh); White Whale numbers from the
+[planning set](benchmarks/reports/app-planning-20261210.md), [session C](benchmarks/reports/session-c-20261210.md),
+[session G](benchmarks/reports/session-g-20261211.md) and the ledger's "Think-style verification"). vLLM runs DSpark
+k = 5 with the checkpoint's **released** head and always proposes 5; White Whale production runs the **code** head
+(Diffbot's fine-tune of the released head) behind its confidence gate (width 9 solo, 7 multi).
+
+| Arm | White Whale tok/s | vLLM tok/s | Accepted drafts per step: White Whale (proposed) / vLLM (of 5) |
+|---|---:|---:|---|
+| Planning, T = 0 | 197.2 | 203.5 | 2.23 (3.25) / 2.51 |
+| Planning, T = 1 (seed bases 1000, 20261210) | 160.7 / 167.3 | 188.2 / 187.7 | 1.70 (2.79), 1.82 (2.92) / 2.17, 2.19 |
+| Default (code) set, T = 0 | 217.8 | 238.5 | 2.98 (4.14) / 3.16 |
+| Default set, T = 1 (seed base 20261210) | 218.2 | 220.3 | 2.90 (4.22) / 2.82 |
+| Planning C3, T = 1, aggregate (per client) | 239.4–240.1 (88–94) | 305.5 (113–116) | 1.61 (2.43) / 2.19 |
+| Six cold 25.6k edits: slowest first token s | 3.4 | 3.1 | — |
+
+- vLLM's per-position acceptance on planning at T = 1 is 0.79 / 0.56 / 0.39 / 0.26 / 0.18. Cut at White Whale's
+  ~2.9 proposed, that is ~1.7 accepted, what White Whale gets: the drafters are equal per proposed position.
+- The gap is chain length at equal step time: vLLM verifies 6 rows in 16.9–17.4 ms, White Whale's solo step is
+  16.6–17.6 ms with ~4 rows, and longer chains cost it ~0.9 ms per extra row (B2 trace boot).
+- Texts, sampler, rng and thinking enablement differ (vLLM: `chat_template_kwargs` thinking + `high`); greedy texts
+  differ too, so this is a speed comparison, not same-text.
 
 ### Per-run values
 
@@ -268,6 +296,12 @@ The medians use every sample, so the fast mode does not move them.
    slowest client got its first token after 4.0–4.5 s on vLLM against 5.4–6.0 s on White Whale; wave 1 was closer
    (3.95–4.15 against 4.32–4.34 s).
 7. **100k needle at 400 tokens:** vLLM 2/2, 2/2, 1/2 against White Whale's 1/2 in every run; see Correctness.
+8. **App-fixture decode at ~40–55k (planning and default sets, 2026-12-10).** vLLM decodes planning text 3 % faster
+   at T = 0, 12–17 % faster at T = 1 and 27 % faster in aggregate at C3, and the default set 9.5 % faster at T = 0
+   (flat at T = 1). Same drafter quality per proposed position; vLLM verifies all 5 drafts per step at White Whale's
+   step time, while White Whale's gate cuts chains at ~3 because extra rows cost it ~0.9 ms each
+   ([planning set vs vLLM](#planning-set-white-whale-vs-vllm-same-drafter)). The six-edit cold wave is now
+   3.1 s on vLLM against 3.4 s (this run; 2.7 s in the final comparison).
 
 ## Method
 

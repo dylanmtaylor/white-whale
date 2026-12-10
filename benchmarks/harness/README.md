@@ -19,6 +19,7 @@ Everything used to produce the numbers in `../experiment-ledger.md` from round 3
 The final White Whale vs vLLM comparison ([BENCHMARKS.md](../../BENCHMARKS.md)) was driven by
 [`../results/agents/final-vllm-20261209/final.sh`](../results/agents/final-vllm-20261209/final.sh) (kept with its
 results): `SERVER=external` drivers plus `tools/long_decode.py --external` and `tools/six_streams.py --baseline` for vLLM.
+The app-fixture reference (planning / default sets) uses [`vllm_reference.sh`](vllm_reference.sh) (below).
 
 ## Requirements
 
@@ -490,6 +491,18 @@ SERVER=external CLIENTS="1 4 6" VARY=7 ./decode.sh vllm-decode
 SERVER=external WORDS=127000 ./long_ctx.sh vllm-400k      # run twice: vLLM compiles kernels for new shapes on first use
 SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics automatically
 ```
+
+The app fixture (planning and default sets, C1 and C3, T = 0 / 1) and the six-edit cold wave against vLLM have their
+own driver, [`vllm_reference.sh`](vllm_reference.sh): it stops production, boots model-cli's generated
+`dsv41-flash-exl3.yml` with a fresh LMCache disk dir, warms up, runs each arm of `ARMS` with vLLM's `/metrics`
+(`vllm:spec_decode_*` counters) saved before and after, and restores production on EXIT. vLLM reads thinking and
+effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the driver). Run it with nohup:
+
+```bash
+nohup env -u SHELLOPTS bash benchmarks/harness/vllm_reference.sh benchmarks/results/agents/<dir> > <dir>/driver.out 2>&1 &
+```
+
+First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211.md).
 
 ## Analysis (`analysis/`)
 
