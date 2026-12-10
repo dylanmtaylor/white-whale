@@ -1,0 +1,5 @@
+warning: Invalid entries in `SSL_CERT_DIR`. The following directory does not exist:: /home/theo/.aspnet/dev-certs/trust.
+token 2: chi2 5.80 df 10 p 0.8322 pass
+token 3: chi2 7.95 df 5 p 0.1593 pass
+token 4: chi2 31.21 df 19 p 0.0383 pass
+token 1 (prefill, no draft; reference): chi2 10.81 df 14 p 0.7012

@@ -1,0 +1,10 @@
+01:05:20 g-off start set={} tasks=planning temp=0 
+g-off rc 0 xid 519 {"decode_tok_s": 190.55, "wall_tok_s": 175.39, "tokens_per_step": 3.278, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "reasoning_tokens": 89445, "tool_calls": 13, "tool_call_errors": 0, "errors": [], "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 524.018}
+01:14:04 g-off end
+01:14:04 g-x07 start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.7"} tasks=planning temp=0 
+g-x07 rc 0 xid 519 {"decode_tok_s": 193.62, "wall_tok_s": 188.35, "tokens_per_step": 3.281, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "reasoning_tokens": 89445, "tool_calls": 13, "tool_call_errors": 0, "errors": [], "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 487.942}
+01:22:13 g-x07 end
+g-off 2bb91304ddcd
+g-x07 2bb91304ddcd
+IDENTITY OK
+DONE

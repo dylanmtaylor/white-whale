@@ -1,0 +1,10 @@
+02:40:37 C3-defa start set={} tasks=default temp=1 
+C3-defa rc 0 xid 519 {"decode_tok_s": 188.0, "wall_tok_s": 165.39, "tokens_per_step": 3.53, "accepted_per_step": 2.542, "proposed_per_step": 3.924, "thinking_share": 0.9343, "output_tokens": 76913, "reasoning_tokens": 71860, "tool_calls": 42, "tool_call_errors": 0, "errors": [], "sha256": "e4dcdfbfd91597ce3e348f879276dc421a99d56a9fc41838924501e65ffa40d9", "wall_s": 465.035}
+02:48:22 C3-defa end
+02:48:22 X09b-defa start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.9"} tasks=default temp=1 
+X09b-defa rc 0 xid 519 {"decode_tok_s": 198.88, "wall_tok_s": 178.47, "tokens_per_step": 3.795, "accepted_per_step": 2.806, "proposed_per_step": 4.198, "thinking_share": 0.9156, "output_tokens": 97046, "reasoning_tokens": 88859, "tool_calls": 43, "tool_call_errors": 0, "errors": [], "sha256": "af01c51df1accbd55d116295a67fb3373ad3c94afc3a0df9d89ba79d07ee572b", "wall_s": 543.758}
+02:57:26 X09b-defa end
+02:57:26 C4-defa start set={} tasks=default temp=1 
+C4-defa rc 0 xid 519 {"decode_tok_s": 191.4, "wall_tok_s": 179.86, "tokens_per_step": 3.537, "accepted_per_step": 2.542, "proposed_per_step": 3.924, "thinking_share": 0.9343, "output_tokens": 76913, "reasoning_tokens": 71860, "tool_calls": 42, "tool_call_errors": 0, "errors": [], "sha256": "e4dcdfbfd91597ce3e348f879276dc421a99d56a9fc41838924501e65ffa40d9", "wall_s": 427.638}
+03:04:34 C4-defa end
+DONE

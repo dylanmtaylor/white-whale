@@ -1,5 +1,5 @@
 <!-- status: promoted
-conclusion: WW_SPEC_SAMPLING (default off, runtime-switchable) implements the exact speculative-sampling rule for temperature > 0: the learned chain is drawn from the drafter's own q (full Markov-biased row at every position, so no lossy fallback is needed) at the length the gate chose on the greedy chain, and verified on device (accept min(1, p/q), else a residual draw). CPU distribution tests pass (chi2 7.6-11.8 at df 7, two-position chain 21.2 at df 24); the lossy p-resample variant is measurably biased (chi2 28,350, TV 0.17). Key caveat: the greedy draft under the plain rule is already exact and optimal for a deterministic draft, so the gain depends on sum min(p,q) > p(argmax q), i.e. on drafter calibration; GPU (session C): kernels pass (0/500 rows, chi2 6.42), greedy byte-identical, T = 1 planning +3.4/+6.7 %, default +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread, distribution and GSM8K gates pass, fallback_resamples 0: promoted.
+conclusion: WW_SPEC_SAMPLING (default off, runtime-switchable) implements the exact speculative-sampling rule for temperature > 0: the learned chain is drawn from the drafter's own q (full Markov-biased row at every position, so no lossy fallback is needed) at the length the gate chose on the greedy chain, and verified on device (accept min(1, p/q), else a residual draw). CPU distribution tests pass (chi2 7.6-11.8 at df 7, two-position chain 21.2 at df 24); the lossy p-resample variant is measurably biased (chi2 28,350, TV 0.17). Key caveat: the greedy draft under the plain rule is already exact and optimal for a deterministic draft, so the gain depends on sum min(p,q) > p(argmax q), i.e. on drafter calibration; GPU (session C): kernels pass (0/500 rows, chi2 6.42), greedy byte-identical, T = 1 planning +3.4/+6.7 %, default +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread, distribution and GSM8K gates pass, fallback_resamples 0: promoted. Adaptive draft (WW_SPEC_SAMPLING_ADAPTIVE_TAU, session F): kernels pass (full 129,280 vocabulary), greedy untouched, distribution gate passes; tau 0.9 gains on the default set (+1.4 to +5.8 %, two seeds) but planning is below both controls (-1.1/-1.5 %, thinking tokens/step 2.79 -> 2.69); tau 0.7 worse; not promoted, flag stays unset.
 -->
 # Speculative sampling for temperature > 0 (2026-12-10)
 
@@ -145,7 +145,14 @@ kernel's own rows), and a batch of three sessions (lengths 4/2/3) bit-identical 
 - `tools/app_build.py` sends no `seed` (it notes that the engine ignored it); with the field honoured, a seeded T = 1
   run can be repeated for paired arm comparisons.
 
-## Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, branch `perf/adaptive-draft`, GPU-unmeasured)
+## Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, branch `perf/adaptive-draft`, measured in session F: not promoted)
+
+**Session F (2026-12-10, [report](../../benchmarks/reports/session-f-20261210.md#a-adaptive-draft-ww_spec_sampling_adaptive_tau)):**
+GPU kernels pass (full vocabulary included), greedy hashes untouched, distribution gate passes, `fallback_resamples` 0.
+τ = 0.9 takes 41 % (planning) to 55–60 % (default) of positions: default set +1.4/+2.2 % and +3.9/+5.8 % tok/s on two
+seeds (tokens/step +6.5/+7.3 %), planning −1.1/−1.5 % (thinking tokens/step 2.79 → 2.69, per-position acceptance
+unchanged); τ = 0.7 default −5.9/−6.6 %. The plan's rule (other set inside the control spread) is not met: the flag
+stays unset.
 
 Draw the token by argmax when max_v q_i(v) ≥ τ, else sample from q_i. The choice depends only on q_i (drafter state and
 the drawn prefix), never on the target, so the effective proposal distribution is q'_i = δ_argmax when confident and

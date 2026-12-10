@@ -1,0 +1,5 @@
+c: 1000 requests in 103 s, flags {"WW_SPEC_SAMPLING": "1"}
+x09: 1000 requests in 92 s, flags {"WW_SPEC_SAMPLING": "1", "WW_SPEC_SAMPLING_ADAPTIVE_TAU": "0.9"}
+test rc=0
+x09i: 1000 requests in 90 s, flags {"WW_SPEC_SAMPLING": "1", "WW_SPEC_SAMPLING_ADAPTIVE_TAU": "0.9"}
+test2 rc=0

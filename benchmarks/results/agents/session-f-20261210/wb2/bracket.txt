@@ -1,0 +1,3 @@
+warm bracket wb2: image white-whale:ilv-916c417 prime cold (394.2 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.67        -        -        -     6.19        -        -      ok    0  control

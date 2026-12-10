@@ -5,8 +5,8 @@ vLLM recipe for the same checkpoint, measured 2026-12-08 20:48 – 23:38 PST. Bo
 client scripts, prompts and seeds. Each engine had three fresh boots, interleaved N1, V1, N2, V2, N3, V3. Unless a row
 says otherwise it is the **median of the three runs [min–max]**; the cold single-prompt rows pool 6 samples (2 seed sets
 × 3 runs), the 400k-essay decode rows pool 6 waves (2 per run) and the 400k needle row pools 15 requests (5 per run),
-with [min–max] over the pooled samples. Production has since moved to `white-whale:aa5341d`
-(= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`, 2026-12-10 [session E](benchmarks/reports/session-e-20261210.md), new policy flags off by default; with `WW_SPEC_SAMPLING=1` since [session C](benchmarks/reports/session-c-20261210.md) and `WW_PREFIX_GRID=1` since [session D](benchmarks/reports/session-d-20261210.md), prefix restores only: decode unchanged): r82's engine with the `WW_*` environment names, the direct harness API and
+with [min–max] over the pooled samples. Production has since moved to `white-whale:28ff1bc`
+(= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`, 2026-12-10 [session F](benchmarks/reports/session-f-20261210.md); the [session E](benchmarks/reports/session-e-20261210.md) policy flags and the adaptive draft off by default; with `WW_SPEC_SAMPLING=1` since [session C](benchmarks/reports/session-c-20261210.md) and `WW_PREFIX_GRID=1` since [session D](benchmarks/reports/session-d-20261210.md), prefix restores only: decode unchanged): r82's engine with the `WW_*` environment names, the direct harness API and
 the White Whale names, bit-identical outputs at temperature 0
 ([validation](benchmarks/reports/ww-env-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
 [docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
@@ -270,7 +270,7 @@ The medians use every sample, so the fast mode does not move them.
 **White Whale:**
 
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
-  revision `19c0529`), the production image (`latest`) at the time. Production now runs `white-whale:aa5341d`
+  revision `19c0529`), the production image (`latest`) at the time. Production now runs `white-whale:28ff1bc`
   (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), bit-identical to it at temperature 0 ([app baseline](benchmarks/reports/app-baseline-20261209.md), [validation](benchmarks/reports/ww-env-validation-20261209.md),
   [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)).
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness

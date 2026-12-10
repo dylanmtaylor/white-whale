@@ -1,0 +1,14 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "c1"
+ ],
+ "warnings": []
+}
