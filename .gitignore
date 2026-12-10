@@ -27,3 +27,6 @@ benchmarks/results/**/core.*
 
 # Temporary handoff notes (delete after reading)
 /TODO.md
+
+# per-request transcripts of app_build.py runs (large generated text; the summaries are tracked)
+benchmarks/results/agents/**/*-tr/
