@@ -23,6 +23,25 @@ class ThinkStyleTextTests(unittest.TestCase):
             think_styles.text("verbose")
 
 
+class SingleSourceTests(unittest.TestCase):
+    """One copy of each instruction: tools/think_styles/<style>.txt, read by the tool and compiled into the engine
+    (src/think_style.rs include_str!, WW_THINK_STYLE / think_style)."""
+
+    def test_text_is_the_shared_file(self):
+        file = (ROOT / "tools" / "think_styles" / "terse.txt").read_text(encoding="utf-8")
+        self.assertEqual(think_styles.text("terse"), file.rstrip("\n"))
+        self.assertTrue(think_styles.text("terse").startswith("Reasoning style: "))
+        engine = (ROOT / "src" / "think_style.rs").read_text(encoding="utf-8")
+        self.assertIn('include_str!("../tools/think_styles/terse.txt")', engine)
+        tool = (ROOT / "tools" / "think_styles.py").read_text(encoding="utf-8")
+        self.assertNotIn(think_styles.text("terse")[:40], tool, "no second copy in the tool")
+        self.assertNotIn(think_styles.text("terse")[:40], engine, "no second copy in the engine")
+
+    def test_api_md_quotes_the_text_verbatim(self):
+        api = (ROOT / "API.md").read_text(encoding="utf-8")
+        self.assertIn("> " + think_styles.text("terse") + "\n", api)
+
+
 class QualitySystemTests(unittest.TestCase):
     BODY = {"model": "m", "messages": [{"role": "user", "content": "2+2?"}], "temperature": 1, "seed": 7}
 

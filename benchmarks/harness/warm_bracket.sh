@@ -24,6 +24,7 @@
 #                     25k (edit_scaling 6 clients, --waves 2 --vary 7), needle, app (app_build.py v2 defaults:
 #                     40k history, 8,192 tokens, 0.5 s tool delay), app-short (pre-v2 quick settings)
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
+#                     WW_THINK_STYLE=none (identity pin)
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
 #   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, white-whale; or the pre-rename dsv41-flash-rust) is up: it is stopped for
 #                     the session and restored by the exit trap (restore_production; NO_RESTORE=1 skips)
@@ -65,7 +66,9 @@ done
 export PHASES=${PHASES:-c6,c1,25k}
 PRIME=${PRIME:-warm}
 case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
-export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0${BOOT_ENV:+ $BOOT_ENV}"
+# WW_THINK_STYLE=none: identity pin (lib.sh HARNESS_PINS; production injects the terse reasoning style, which changes
+# the reference hashes). BOOT_ENV comes last, so BOOT_ENV="WW_THINK_STYLE=terse" boots a terse session.
+export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none${BOOT_ENV:+ $BOOT_ENV}"
 PREFIX_ROOT_DEFAULT=0; [ -n "${PREFIX_ROOT:-}" ] || PREFIX_ROOT_DEFAULT=1
 PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/white-whale-bracket}
 WT=${WT:-$ROOT}

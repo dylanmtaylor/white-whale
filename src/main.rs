@@ -28,6 +28,7 @@ mod runtime;
 mod runtime_flags;
 mod scratch_recovery;
 mod swap;
+mod think_style;
 mod thinking_temperature;
 mod weights;
 

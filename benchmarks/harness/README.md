@@ -47,6 +47,14 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
+- Identity pin: every harness boot runs with `WW_THINK_STYLE=none` (`lib.sh` `HARNESS_PINS`, applied after
+  `production.env` and before the `ENV=VAL` arguments; `warm_bracket.sh` also lists it in `SESSION_ENV`, and the cold
+  gate arms carry it). Production injects the terse reasoning style (API.md "Reasoning style"), which changes every
+  thinking prompt, so the stored greedy references (r82, the planning hashes, `PRIME_REF`, `NEEDLE_REF`, the app
+  fixture) are valid only with the style off: `C` arms stay comparable to them. To measure the style, pass
+  `WW_THINK_STYLE=terse` (a driver argument, `BOOT_ENV`, or an arm flag: `plan` warns that such an arm's hashes differ
+  by design) or use the client side (`app_build.py --think-style terse`, hash key `task~terse`); the engine does not
+  inject twice.
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
 - Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.

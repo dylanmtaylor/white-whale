@@ -508,6 +508,8 @@ pub(crate) static SPEC_ACCEPT_EPS: Override = Override::new();
 pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
 /// `WW_THINKING_TEMPERATURE` (src/thinking_temperature.rs).
 pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
+/// `WW_THINK_STYLE` (src/think_style.rs): 0 none, 1 terse.
+pub(crate) static THINK_STYLE: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -603,7 +605,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 41] = [
+pub(crate) static FLAGS: [Flag; 42] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -731,6 +733,12 @@ pub(crate) static FLAGS: [Flag; 41] = [
            valid: |v| crate::thinking_temperature::parse(Some(v)).is_ok(),
            encode: crate::thinking_temperature::encode,
            target: Target::Cell(&THINKING_TEMPERATURE), idle_only: false },
+    // Reasoning style (src/think_style.rs): read once per request when its
+    // prompt is rendered; a change applies to requests rendered after it.
+    Flag { name: "WW_THINK_STYLE", accepts: "none or terse",
+           valid: |v| crate::think_style::parse(Some(v)).is_ok(),
+           encode: crate::think_style::encode,
+           target: Target::Cell(&THINK_STYLE), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },

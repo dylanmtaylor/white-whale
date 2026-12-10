@@ -1,0 +1,97 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn parse_accepts_unset_empty_none_and_terse_only() {
+    assert_eq!(parse(None), Ok(Style::None));
+    assert_eq!(parse(Some("")), Ok(Style::None));
+    assert_eq!(parse(Some("none")), Ok(Style::None));
+    assert_eq!(parse(Some("terse")), Ok(Style::Terse));
+    for bad in ["Terse", " terse", "terse ", "0", "1", "verbose"] {
+        assert!(parse(Some(bad)).is_err(), "{bad:?}");
+    }
+    assert_eq!((encode(None), encode(Some("none")), encode(Some("terse"))), (0, 0, 1));
+    for s in [Style::None, Style::Terse] {
+        assert_eq!(Style::from_code(s.code()), s);
+        assert_eq!(Style::parse(s.name()), Some(s));
+    }
+}
+
+/// One copy of the text: the engine compiles tools/think_styles/terse.txt in,
+/// tools/think_styles.py reads the same file at runtime and carries no copy.
+#[test]
+fn the_text_is_the_file_the_python_tool_reads() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = std::fs::read_to_string(root.join("tools/think_styles/terse.txt")).unwrap();
+    assert_eq!(Style::Terse.text(), file.trim_end_matches(['\n', '\r']));
+    assert_eq!(Style::None.text(), "");
+    let tool = std::fs::read_to_string(root.join("tools/think_styles.py")).unwrap();
+    assert!(tool.contains("_read(\"terse\")"), "think_styles.py must read the shared file");
+    assert!(!tool.contains("write short bullet points"), "think_styles.py must not carry a second copy");
+    // The Python spelling of `apply` (text, blank line, system), when python3 is available.
+    if let Ok(out) = std::process::Command::new("python3")
+        .args(["-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import think_styles as t; \
+               sys.stdout.write(t.apply('SYS', 'terse'))"])
+        .arg(root.join("tools"))
+        .output()
+    {
+        if out.status.success() {
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), apply("SYS", Style::Terse).unwrap());
+        }
+    }
+}
+
+#[test]
+fn apply_prepends_once() {
+    let t = Style::Terse.text();
+    assert_eq!(apply("SYS", Style::Terse).unwrap(), format!("{t}\n\nSYS"));
+    assert_eq!(apply("", Style::Terse).unwrap(), t);
+    assert_eq!(apply("SYS", Style::None), None);
+    assert_eq!(apply("", Style::None), None);
+    assert_eq!(apply(&format!("{t}\n\nSYS"), Style::Terse), None);
+    assert_eq!(apply(t, Style::Terse), None);
+}
+
+#[test]
+fn request_fields_per_wire() {
+    let r = |v: serde_json::Value, anthropic| requested(&v, anthropic);
+    assert_eq!(r(json!({}), false).unwrap(), None);
+    assert_eq!(r(json!({"think_style":null}), false).unwrap(), None);
+    assert_eq!(r(json!({"think_style":"terse"}), false).unwrap(), Some(Style::Terse));
+    assert_eq!(r(json!({"think_style":"none"}), false).unwrap(), Some(Style::None));
+    assert_eq!(r(json!({"thinking":{"type":"enabled","style":"none"}}), true).unwrap(), Some(Style::None));
+    assert_eq!(r(json!({"thinking":{"style":"terse"}}), true).unwrap(), Some(Style::Terse));
+    // The other wire's spelling is ignored.
+    assert_eq!(r(json!({"think_style":"terse"}), true).unwrap(), None);
+    assert_eq!(r(json!({"thinking":{"style":"terse"}}), false).unwrap(), None);
+    for bad in [json!("verbose"), json!(1), json!(true), json!({}), json!("")] {
+        let e = r(json!({"think_style":bad.clone()}), false).unwrap_err();
+        assert_eq!(format!("{e:#}"), "think_style must be \"none\" or \"terse\"", "{bad}");
+        let e = r(json!({"thinking":{"style":bad.clone()}}), true).unwrap_err();
+        assert_eq!(format!("{e:#}"), "thinking.style must be \"none\" or \"terse\"", "{bad}");
+    }
+}
+
+/// The flag (boot: unset in the tests, so none) and a runtime override; the
+/// request field wins over both. The cell is set only for the reads below
+/// (prepare() elsewhere reads it too).
+#[test]
+fn runtime_override_and_request_precedence() {
+    let _g = crate::runtime_flags::test_lock();
+    assert_eq!(configured(), Style::None);
+    assert_eq!(boot_line(), None);
+    crate::runtime_flags::THINK_STYLE.set(Some(encode(Some("terse"))));
+    let flagged = (
+        configured(),
+        resolve(&json!({}), false).unwrap(),
+        resolve(&json!({"think_style":"none"}), false).unwrap(),
+        resolve(&json!({"thinking":{"style":"none"}}), true).unwrap(),
+    );
+    crate::runtime_flags::THINK_STYLE.set(Some(encode(Some(""))));
+    let emptied = configured();
+    crate::runtime_flags::THINK_STYLE.set(None);
+    assert_eq!(flagged, (Style::Terse, Style::Terse, Style::None, Style::None));
+    assert_eq!(emptied, Style::None);
+    assert_eq!(resolve(&json!({"think_style":"terse"}), false).unwrap(), Style::Terse);
+    assert_eq!(configured(), Style::None);
+}

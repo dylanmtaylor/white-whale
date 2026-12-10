@@ -464,12 +464,13 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].ttft_ms", "f64"), ("requests[].tok_s_recent", "f64"), ("requests[].steps", "u64"),
         ("requests[].accepted_draft_tokens", "u64"), ("requests[].proposed_draft_tokens", "u64"),
         ("requests[].restored_prefix_tokens", "u64"), ("requests[].client_tag", "string"),
-        ("requests[].thinking_temperature", "null|f64"), ("requests[].finished_at", "u64")]
+        ("requests[].thinking_temperature", "null|f64"), ("requests[].think_style", "null|string"),
+        ("requests[].finished_at", "u64")]
     {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 69, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 70, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]
@@ -592,4 +593,101 @@ async fn thinking_temperature_fields_are_read_per_wire_and_range_checked() {
     assert_eq!(prepare(anthropic, &state, false, Wire::Anthropic).unwrap().thinking_temperature, None);
     let openai = request(5, json!({"max_tokens":1,"thinking":{"type":"enabled","temperature":0.3}}));
     assert_eq!(prepare(openai, &state, false, Wire::OpenAi).unwrap().thinking_temperature, None);
+}
+
+/// `think_style` (OpenAI chat, Responses) / `thinking.style` (Anthropic): read per wire (the other
+/// spelling is ignored), validated before admission (400 `invalid_request_error` in the wire's error
+/// shape, also when the request does not think), reported only for a thinking request. The engine
+/// flag is unset in the tests (none). `count` mode: the fixture window is 10 tokens.
+#[tokio::test]
+async fn think_style_fields_are_read_per_wire_and_validated() {
+    use crate::think_style::Style;
+    let tok = super::conformance_tests::tokenizer();
+    let (state, mut jobs) = super::conformance_tests::state_with(&tok, ApiConfig::default(), 4096);
+    let body = |wire: Wire, value: Value, think: bool| {
+        let kind = if think { "enabled" } else { "disabled" };
+        let effort = if think { Value::Null } else { json!("none") };
+        match wire {
+            Wire::Anthropic => request(5, json!({"max_tokens":1,"reasoning_effort":null,
+                "thinking":{"type":kind,"style":value}})),
+            Wire::OpenAi => request(5, json!({"max_tokens":1,"think_style":value,"reasoning_effort":effort})),
+            Wire::Responses => json!({"model":DEFAULT_MODEL_ID,"input":"x","max_output_tokens":1,
+                "reasoning":{"effort":effort},"think_style":value}),
+        }
+    };
+    let ids = |req: Value, wire: Wire| prepare(req, &state, true, wire).unwrap().ids;
+    for wire in [Wire::Anthropic, Wire::OpenAi, Wire::Responses] {
+        for (value, want) in [(json!("terse"), Style::Terse), (json!("none"), Style::None), (Value::Null, Style::None)] {
+            let prepared = prepare(body(wire, value.clone(), true), &state, true, wire).unwrap();
+            assert!(prepared.thinking, "{wire:?}");
+            assert_eq!(prepared.think_style, Some(want), "{wire:?} {value}");
+            let off = prepare(body(wire, value.clone(), false), &state, true, wire).unwrap();
+            assert!(!off.thinking);
+            assert_eq!(off.think_style, None, "{wire:?} {value}: not reported without thinking");
+        }
+        // Injected only when thinking: the prompt grows by the instruction's words.
+        let plain = ids(body(wire, json!("none"), true), wire);
+        let styled = ids(body(wire, json!("terse"), true), wire);
+        let words = Style::Terse.text().split_whitespace().count();
+        assert_eq!(styled.len(), plain.len() + words, "{wire:?}");
+        assert_eq!(ids(body(wire, json!("terse"), false), wire), ids(body(wire, json!("none"), false), wire));
+        for bad in [json!("verbose"), json!("Terse"), json!(1), json!(true), json!({})] {
+            for think in [true, false] {
+                let res = post(&state, wire, body(wire, bad.clone(), think), false).await;
+                assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{wire:?} {bad}");
+                let data = json_body(res).await;
+                assert_eq!(data["error"]["type"], "invalid_request_error", "{data}");
+                let field = if wire == Wire::Anthropic { "thinking.style" } else { "think_style" };
+                let msg = format!("{field} must be \"none\" or \"terse\"");
+                assert!(data["error"]["message"].as_str().unwrap().contains(&msg), "{data}");
+                if wire == Wire::Anthropic {
+                    assert_eq!(data["type"], "error");
+                }
+                assert!(matches!(jobs.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+            }
+        }
+    }
+    // The other wire's spelling is not read.
+    let anthropic = request(5, json!({"max_tokens":1,"reasoning_effort":null,"think_style":"terse"}));
+    assert_eq!(prepare(anthropic, &state, true, Wire::Anthropic).unwrap().think_style, Some(Style::None));
+    let openai = request(5, json!({"max_tokens":1,"reasoning_effort":null,"thinking":{"type":"enabled","style":"terse"}}));
+    assert_eq!(prepare(openai, &state, true, Wire::OpenAi).unwrap().think_style, Some(Style::None));
+}
+
+/// The engine's injection and a client that applied the style itself give the same prompt ids
+/// (no double injection), on every wire's system-prompt spelling.
+#[tokio::test]
+async fn think_style_matches_the_client_side_spelling() {
+    let tok = super::conformance_tests::tokenizer();
+    let (state, _jobs) = super::conformance_tests::state_with(&tok, ApiConfig::default(), 4096);
+    let text = crate::think_style::Style::Terse.text();
+    let styled = format!("{text}\n\nS");
+    let ids = |req: Value, wire: Wire| prepare(req, &state, true, wire).unwrap().ids;
+    let openai = |system: &str, style: &str| json!({"model":DEFAULT_MODEL_ID,"think_style":style,
+        "messages":[{"role":"system","content":system},{"role":"user","content":"x x"}]});
+    let anthropic = |system: &str, style: &str| json!({"model":DEFAULT_MODEL_ID,"max_tokens":1,
+        "thinking":{"type":"enabled","style":style},"system":system,"messages":[{"role":"user","content":"x x"}]});
+    let responses = |system: &str, style: &str| json!({"model":DEFAULT_MODEL_ID,"instructions":system,
+        "think_style":style,"input":"x x"});
+    let makers: [(Wire, &dyn Fn(&str, &str) -> Value); 3] =
+        [(Wire::OpenAi, &openai), (Wire::Anthropic, &anthropic), (Wire::Responses, &responses)];
+    for (wire, make) in makers {
+        let engine = ids(make("S", "terse"), wire);
+        assert_eq!(engine, ids(make(&styled, "none"), wire), "{wire:?}: engine == client spelling");
+        assert_eq!(ids(make(&styled, "terse"), wire), engine, "{wire:?}: not doubled");
+        assert_ne!(engine, ids(make("S", "none"), wire), "{wire:?}");
+    }
+}
+
+/// `/metrics` `requests[].think_style`: the style in effect, null without thinking.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_row_reports_the_think_style() {
+    let extra = json!({"thinking":{"type":"enabled","style":"terse"}});
+    let (during, after, _, _) = streamed_metrics_samples_body(true, extra).await;
+    assert_eq!(during["requests"][0]["think_style"], "terse", "{during:#}");
+    assert_eq!(after["requests"][0]["think_style"], "terse");
+    let (_, plain, _, _) = streamed_metrics_samples().await;
+    assert_eq!(plain["requests"][0]["think_style"], "none");
+    let (_, off, _, _) = streamed_metrics_samples_body(true, json!({"thinking":{"type":"disabled"}})).await;
+    assert!(off["requests"][0]["think_style"].is_null(), "{off:#}");
 }

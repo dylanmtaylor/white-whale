@@ -1,0 +1,1 @@
+Reasoning style: when you think, write short bullet points, headings and code fragments, not flowing prose. Keep the plan compact: name the decisions, the files and the steps; do not restate the task, do not narrate, and skip explanations that the code itself makes obvious. Use the same style for any plan you show the user.

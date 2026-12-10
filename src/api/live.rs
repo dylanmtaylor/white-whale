@@ -168,6 +168,8 @@ pub(super) struct Row {
     pub restored_prefix_tokens: u64,
     /// The thinking temperature in effect (`thinking_temperature`), None when off.
     pub thinking_temperature: Option<f32>,
+    /// The reasoning style in effect (`think_style`), set at arrival; None when the request does not think.
+    pub think_style: Option<&'static str>,
     pub finished_at_ms: Option<u64>,
 }
 impl Row {
@@ -191,6 +193,7 @@ impl Row {
             proposed_draft_tokens: 0,
             restored_prefix_tokens: 0,
             thinking_temperature: None,
+            think_style: None,
             finished_at_ms: None,
         }
     }
@@ -215,6 +218,7 @@ impl Row {
             restored_prefix_tokens: self.restored_prefix_tokens,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
             thinking_temperature: self.thinking_temperature,
+            think_style: self.think_style,
             finished_at: self.finished_at_ms,
         }
     }
@@ -247,6 +251,9 @@ pub(super) struct RequestView {
     /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
     /// when the request does not think.
     pub thinking_temperature: Option<f32>,
+    /// The reasoning style in effect for this request ("none" or "terse":
+    /// the request field, else `WW_THINK_STYLE`); null when the request does not think.
+    pub think_style: Option<&'static str>,
     /// Unix ms; null while in flight.
     pub finished_at: Option<u64>,
 }

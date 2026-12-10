@@ -46,6 +46,9 @@ class RestoreProduction(unittest.TestCase):
                     WW_API_KEY=test-token RAYON_NUM_THREADS=3 {L}LEGACY_FLAG=1
                 export WW_EXTRA_COMPOSE="-f extra.yml"
                 env | grep -c '^WW_' > {t}/exported
+                echo "$WW_THINK_STYLE" > {t}/style
+                apply_env WW_THINK_STYLE=terse; echo "$WW_THINK_STYLE" > {t}/style_arg
+                apply_env
                 restore_production
             """
             env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump))
@@ -53,6 +56,9 @@ class RestoreProduction(unittest.TestCase):
             self.assertTrue(dump.exists(), r.stderr)
             self.assertEqual((t / "model-cli.env.args").read_text().split(), ["switch", "white-whale"])
             self.assertGreater(int((t / "exported").read_text()), 100, "apply_env exported production.env")
+            # Identity pin over production.env's terse style; an ENV=VAL argument still wins.
+            self.assertEqual((t / "style").read_text().strip(), "none")
+            self.assertEqual((t / "style_arg").read_text().strip(), "terse")
             setup = (t / "setup_vars").read_text().split()
             for name in REVIEW_LIST:
                 self.assertIn(name, setup)

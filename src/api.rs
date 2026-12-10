@@ -165,6 +165,8 @@ impl ApiConfig {
         };
         // `WW_THINKING_TEMPERATURE`: a bad value fails the boot (runtime changes are validated by /admin/flags).
         crate::thinking_temperature::validate_env()?;
+        // `WW_THINK_STYLE`: likewise.
+        crate::think_style::validate_env()?;
         let switch = |name: &str, default: bool| -> Result<bool> { switch_value(name, env(name)?.as_deref(), default) };
         let metrics_requests = switch("WW_METRICS_REQUESTS", true)?;
         let metrics_gpu = switch("WW_METRICS_GPU", true)?;
@@ -386,6 +388,9 @@ struct Prepared {
     /// (Anthropic): the thinking segment's temperature; None = the
     /// `WW_THINKING_TEMPERATURE` flag, else the request temperature.
     thinking_temperature: Option<f32>,
+    /// The reasoning style in effect (`think_style` / `thinking.style`, else
+    /// `WW_THINK_STYLE`); `None` when the request does not think.
+    think_style: Option<crate::think_style::Style>,
     /// `seed`: the sampled session's random stream (`Model::start_request_seeded`).
     seed: Option<u64>,
     stops: Vec<String>,
@@ -419,8 +424,11 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
     if wire == Wire::Responses {
         req = chat::responses_request(&req)?;
     }
+    // Reasoning style (API.md "Reasoning style"): the request's field, else WW_THINK_STYLE;
+    // validated even when the request does not think, applied only when it does.
+    let style = crate::think_style::resolve(&req, wire == Wire::Anthropic)?;
     let (prompt, thinking, tools) =
-        chat::render_with(&req, chat::ThinkingDefault::for_model(&model))?;
+        chat::render_with(&req, chat::ThinkingDefault::for_model(&model), style)?;
     if !count {
         let last = req["messages"]
             .as_array()
@@ -541,6 +549,7 @@ fn prepare(mut req: Value, state: &ServerState, count: bool, wire: Wire) -> Resu
         requested,
         temperature,
         thinking_temperature,
+        think_style: thinking.then_some(style),
         seed,
         stops,
         stream,
@@ -767,6 +776,7 @@ async fn post_request_with_id(
         let mut row = live::Row::new(&arrival.id, wire.name(), &input.model, tag, input.ids.len());
         row.started_at_ms = arrival.unix_ms;
         row.prepare_ms = arrival.at.elapsed().as_secs_f64() * 1e3;
+        row.think_style = input.think_style.map(crate::think_style::Style::name);
         let index = state.metrics.lock().unwrap().live.table.insert(row);
         track.row = Some(live::RowGuard::new(state.metrics.clone(), index));
     }
@@ -1322,6 +1332,9 @@ pub fn serve(mut model: Model, tokenizer: Tokenizer, addr: &str, config: ApiConf
             (false, _) => "disabled (/admin/flags absent, every flag fixed at its boot value)",
         }
     );
+    if let Some(line) = crate::think_style::boot_line() {
+        eprintln!("{line}");
+    }
     if let Some(line) = crate::thinking_temperature::boot_line() {
         eprintln!("{line}");
     }
@@ -2072,6 +2085,7 @@ mod tests {
             requested: Some(max_tokens as u64),
             temperature: 0.,
             thinking_temperature: None,
+            think_style: None,
             seed: None,
             stops: vec![],
             stream: false,

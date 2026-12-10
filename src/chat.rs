@@ -516,7 +516,7 @@ pub fn responses_request(req: &Value) -> Result<Value> {
          conversation in input (Codex: keep the default stateless mode)"
     );
     let mut out = serde_json::Map::new();
-    for key in ["model", "stream", "temperature", "thinking_temperature", "max_output_tokens", "tools", "tool_choice"] {
+    for key in ["model", "stream", "temperature", "thinking_temperature", "think_style", "max_output_tokens", "tools", "tool_choice"] {
         if let Some(v) = req.get(key) {
             out.insert(key.into(), v.clone());
         }
@@ -649,13 +649,15 @@ impl ThinkingDefault {
     }
 }
 
-/// `render_with` for the default id (tests and offline replays).
+/// `render_with` for the default id and no reasoning style (tests and offline replays).
 #[cfg(test)]
 pub fn render(req: &Value) -> Result<(Prompt, bool, bool)> {
-    render_with(req, ThinkingDefault::On)
+    render_with(req, ThinkingDefault::On, crate::think_style::Style::None)
 }
 
-pub fn render_with(req: &Value, mode: ThinkingDefault) -> Result<(Prompt, bool, bool)> {
+/// `style`: the request's reasoning style (src/think_style.rs), applied only
+/// when the request thinks; `Style::None` renders exactly as before the style existed.
+pub fn render_with(req: &Value, mode: ThinkingDefault, style: crate::think_style::Style) -> Result<(Prompt, bool, bool)> {
     let args = &req["chat_template_kwargs"];
     let toggle = args
         .get("thinking")
@@ -704,6 +706,23 @@ pub fn render_with(req: &Value, mode: ThinkingDefault) -> Result<(Prompt, bool, 
         && !matches!(messages.first(), Some(Message::System(_)))
     {
         messages.insert(0, Message::System(String::new()));
+    }
+    // Reasoning style (API.md "Reasoning style"): in front of the first system
+    // message, or as the system prompt; skipped when that message already
+    // starts with the text (a client applied the same style).
+    if thinking {
+        match messages.first_mut() {
+            Some(Message::System(s)) => {
+                if let Some(styled) = crate::think_style::apply(s, style) {
+                    *s = styled
+                }
+            }
+            _ => {
+                if let Some(styled) = crate::think_style::apply("", style) {
+                    messages.insert(0, Message::System(styled))
+                }
+            }
+        }
     }
     let keep_all = !tools.is_empty() || args["drop_thinking"] == false;
     let last_user = messages
@@ -1102,7 +1121,7 @@ mod tests {
         let mode = |id, extra: Value| {
             let mut req = base.clone();
             req.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            render_with(&req, ThinkingDefault::for_model(id)).unwrap().1
+            render_with(&req, ThinkingDefault::for_model(id), crate::think_style::Style::None).unwrap().1
         };
         assert!(mode("DeepSeek V4.1 Flash", json!({})));
         assert!(!mode("deepseek-chat", json!({})));
@@ -1312,3 +1331,7 @@ mod text_cache_tests {
         assert_eq!(&*cache.hit("shared").unwrap(), &[4, 5]);
     }
 }
+
+#[cfg(test)]
+#[path = "chat_think_style_tests.rs"]
+mod think_style_tests;
