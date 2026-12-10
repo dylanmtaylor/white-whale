@@ -95,6 +95,9 @@ struct Engine {
     no_insert: bool,
     outcomes: Vec<(u64, Outcome)>,
     pins: Vec<Vec<Key>>,
+    /// (arrival, point) of every inserted share point / every dropped one.
+    inserted: HashSet<(u64, usize)>,
+    dropped: Vec<(u64, usize)>,
 }
 
 impl Engine {
@@ -111,6 +114,8 @@ impl Engine {
             no_insert: false,
             outcomes: Vec::new(),
             pins: Vec::new(),
+            inserted: HashSet::new(),
+            dropped: Vec::new(),
         }
     }
 
@@ -227,6 +232,7 @@ impl Engine {
                     Action::Wait => wait[i] = true,
                     Action::Restore(at) => {
                         let s = &mut sims[i];
+                        s.member.restored += at - s.pos;
                         let len = s.ids.len();
                         let k = key(&s.ids, at);
                         s.state = self.tier.target[&k];
@@ -236,17 +242,24 @@ impl Engine {
                     }
                 }
             }
-            for (i, extent) in plan.publish.iter().enumerate() {
+            for (i, extents) in plan.publish.iter().enumerate() {
                 let s = &mut sims[i];
-                let Some(point) = extent.and_then(|e| next_share_point(s.pos, e, self.chunk)) else { continue };
-                if self.no_insert || point >= s.ids.len() {
+                if extents.is_empty() || self.no_insert || s.pos >= s.ids.len() {
                     continue;
                 }
-                lead[i] = true;
-                if let Err(at) = s.points.binary_search(&point) {
-                    assert!(at >= s.next_point);
-                    s.points.insert(at, point);
-                    s.member.points.push(point);
+                lead[i] = insert_extents(&mut s.points, s.next_point, &mut s.member.points, s.pos, s.ids.len(), extents);
+                self.inserted.extend(s.member.points.iter().map(|&p| (s.arrival, p)));
+            }
+            // `Model::share_pass`: drop superseded share points not pinned.
+            for s in sims.iter_mut() {
+                for point in superseded(&s.points, s.next_point, &s.member.points) {
+                    let k = key(&s.ids, point);
+                    if !plan.pins.contains(&k) {
+                        self.tier.target.remove(&k);
+                        self.tier.draft.remove(&k);
+                        s.member.points.retain(|&p| p != point);
+                        self.dropped.push((s.arrival, point));
+                    }
                 }
             }
             self.pins.push(plan.pins);
@@ -377,7 +390,13 @@ fn many_share_points_on_a_small_chunk_match_cold_and_need_the_inserted_points() 
     assert_eq!(sims[1].rows, 7_268 - 7_168);
     // The branch shares 8 full chunks (8,192 rows; it diverges at 9,000).
     assert_eq!(sims[2].rows, 10_500 - 8_192);
-    assert!(sims[0].member.points.contains(&7_168), "{:?}", sims[0].member.points);
+    assert!(engine.inserted.contains(&(0, 7_168)), "the short follower's extent was a leader store point");
+    let restored: Vec<(u64, Action)> =
+        engine.outcomes.iter().filter(|(_, o)| matches!(o.action, Action::Restore(_))).map(|(a, o)| (*a, o.action)).collect();
+    assert_eq!(restored, [(1, Action::Restore(7_168)), (2, Action::Restore(8_192))]);
+    // Only the extents are extra snapshots: no other grid-only leader point.
+    let extra: Vec<usize> = engine.inserted.iter().filter(|(a, _)| *a == 0).map(|(_, p)| *p).collect();
+    assert_eq!(extra, [7_168]);
 
     // The fake engine is sensitive: a snapshot at 7,168 from a leader step
     // that skipped its decoder tail is not the cold state of `short`.
@@ -547,10 +566,7 @@ fn the_leader_order_is_strict_and_a_chain_resolves_to_its_head() {
     assert_eq!(actions, [Action::Wait, Action::Run, Action::Wait]);
     assert_eq!(p.outcomes[0].leader, Some(1));
     assert_eq!(p.outcomes[2].leader, Some(1));
-    assert_eq!(p.publish, [None, Some(36_864), None]);
-    assert_eq!(next_share_point(0, 36_864, CHUNK), Some(12_288));
-    assert_eq!(next_share_point(24_576, 24_576, CHUNK), None);
-    assert_eq!(next_share_point(100, 36_864, CHUNK), None);
+    assert_eq!(p.publish, [vec![], vec![36_864], vec![]]);
     assert!(p.outcomes[1].new_leader && !p.outcomes[1].new_follower);
     // A session further ahead leads even a later arrival's earlier peer.
     let views = [view(1, 12_288), view(2, 24_576), view(3, 0)];
@@ -598,4 +614,117 @@ fn parse_defaults_bounds_and_inert_reasons() {
     assert!(inert_reason(true, true, 12_300).is_some());
     assert_eq!(boot(None, true, true, CHUNK), None);
     assert_eq!(boot(Some(config(2000, CHUNK)), false, true, CHUNK), None);
+}
+
+#[test]
+fn a_chain_resolves_to_the_running_root_and_never_times_out() {
+    // M and L share two chunks, L and F three: before the fix F followed L,
+    // which waited for M without moving, and F's window expired.
+    let base = tokens(51, 40_000);
+    let mut m = base[..30_000].to_vec();
+    m.extend(tokens(52, 10_000));
+    let l = base.clone();
+    let mut f = base[..38_000].to_vec();
+    f.extend(tokens(53, 2_000));
+    let mut engine = Engine::new(CHUNK, Some(config(1500, CHUNK)));
+    let mut sims = vec![engine.admit(0, m), engine.admit(1, l), engine.admit(2, f)];
+    engine.step(&mut sims);
+    let first: Vec<(u64, Option<u64>, Action)> = engine.outcomes.iter().map(|(a, o)| (*a, o.leader, o.action)).collect();
+    assert_eq!(first, [(0, None, Action::Run), (1, Some(0), Action::Wait), (2, Some(0), Action::Wait)]);
+    engine.run(&mut sims);
+    assert_cold(CHUNK, &sims);
+    assert_eq!(counts(&engine).3, 0, "no window expiry");
+    // F rides M to 24,576, then L (same position, earlier arrival) to 36,864.
+    assert_eq!(sims[1].rows, 40_000 - 24_576);
+    assert_eq!(sims[2].rows, 40_000 - 36_864);
+    assert_eq!(sims[2].member.restored, 36_864);
+}
+
+#[test]
+fn superseded_share_points_leave_the_tier_and_at_most_four_are_held() {
+    // Followers sharing 3, 6 and 9 chunks of 1,024 with one leader: the
+    // leader stores the three extents (3,072 and 6,144 and 9,216 are not its
+    // own checkpoints except 9,216 = its last full chunk), and drops each
+    // from RAM once a higher point is stored and nobody is pinned to it.
+    let chunk = 1024;
+    let leader = tokens(61, 10_000);
+    let follower = |shared: usize, seed| {
+        let mut ids = leader[..shared + 500].to_vec();
+        ids.extend(tokens(seed, 3_000));
+        ids
+    };
+    let prompts = [leader.clone(), follower(3_072, 62), follower(6_144, 63), follower(9_216, 64)];
+    let mut engine = Engine::new(chunk, Some(config(2000, chunk)));
+    let mut sims: Vec<Sim> = prompts.iter().enumerate().map(|(i, p)| engine.admit(i as u64, p.clone())).collect();
+    engine.run(&mut sims);
+    assert_cold(chunk, &sims);
+    for (i, shared) in [(1, 3_072), (2, 6_144), (3, 9_216)] {
+        assert_eq!(sims[i].member.restored, shared, "follower {i}");
+    }
+    let mut dropped = engine.dropped.clone();
+    dropped.sort_unstable();
+    assert_eq!(dropped, [(0, 3_072), (0, 6_144)]);
+    assert!(!engine.tier.target.contains_key(&key(&leader, 3_072)));
+    assert!(!engine.tier.target.contains_key(&key(&leader, 6_144)));
+    assert!(engine.tier.target.contains_key(&key(&leader, 9_216)), "the leader's last full chunk stays (a checkpoint)");
+    // Its own checkpoints are never dropped.
+    assert!(engine.tier.target.contains_key(&key(&leader, 4_096)));
+
+    // The cap: six extents ahead, four inserted (largest first); one that is
+    // already a checkpoint costs nothing.
+    let mut points = checkpoints(100_000, chunk);
+    let mut share = Vec::new();
+    let lead = insert_extents(&mut points, 0, &mut share, 0, 100_000, &[3_072, 5_120, 6_144, 7_168, 9_216, 10_240, 8_192]);
+    assert!(lead);
+    share.sort_unstable();
+    assert_eq!(share, [6_144, 7_168, 9_216, 10_240]);
+    assert!(points.contains(&8_192) && !points.contains(&3_072));
+    // Extents at or below the position or at the prompt end are ignored.
+    let mut share = Vec::new();
+    assert!(!insert_extents(&mut points, 0, &mut share, 20_480, 100_000, &[9_216, 20_480]));
+    assert!(!insert_extents(&mut vec![], 0, &mut share, 0, 4_096, &[4_096]));
+    // superseded: only stored share points below the highest stored point.
+    let points = vec![1_024, 2_048, 3_072, 4_096, 6_144, 8_192];
+    assert_eq!(superseded(&points, 4, &[3_072, 6_144]), [3_072]);
+    assert_eq!(superseded(&points, 3, &[3_072, 6_144]), Vec::<usize>::new());
+    assert_eq!(superseded(&points, 6, &[3_072, 6_144]), [3_072, 6_144]);
+}
+
+#[test]
+fn a_cancelled_waiting_follower_closes_its_wait_and_leaves_no_state_behind() {
+    let ids = tokens(71, 30_000);
+    let keys = chunk_keys(&ids, CHUNK);
+    let c = config(2000, CHUNK);
+    let t0 = Instant::now();
+    let view = |arrival, pos| Some(View { arrival, pos, keys: &keys });
+    let mut follows = [Follow::default(); 2];
+    let p = plan(&c, CHUNK, &[view(0, 0), view(1, 0)], &mut follows, t0, |_| false, |_, _| true);
+    assert_eq!(p.outcomes[1].action, Action::Wait);
+    assert!(!follows[1].idle());
+    // The follower's stream closed (the scheduler drops its slot): not in
+    // the next step. Its wait is closed and counted; the leader runs alone.
+    let t1 = t0 + Duration::from_millis(700);
+    let p = plan(&c, CHUNK, &[view(0, 12_288), None], &mut follows, t1, |_| true, |_, _| true);
+    assert_eq!(p.outcomes[1], Outcome { waited: Duration::from_millis(700), ..Outcome::default() });
+    assert!(follows[1].idle());
+    assert!(p.publish[0].is_empty() && p.pins.is_empty(), "no follower left: no share point, no pin");
+}
+
+#[test]
+fn record_folds_outcomes_into_the_counters() {
+    let before: Vec<u64> = COUNTS.iter().map(|c| c.load(Relaxed)).collect();
+    let o = Outcome {
+        action: Action::Restore(24_576),
+        new_follower: true,
+        new_leader: false,
+        fallback: true,
+        waited: Duration::from_millis(1_500),
+        leader: Some(0),
+    };
+    record(&o, 24_576, CHUNK);
+    record(&Outcome { new_leader: true, ..Outcome::default() }, 0, CHUNK);
+    let after: Vec<u64> = COUNTS.iter().map(|c| c.load(Relaxed)).collect();
+    let delta: Vec<u64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
+    // leaders, followers, restores, chunks, rows, wait us, fallbacks
+    assert_eq!(delta, [1, 1, 1, 2, 24_576, 1_500_000, 1]);
 }

@@ -113,9 +113,68 @@ pub(crate) struct Member {
     /// prompt with no full chunk below its last token.
     pub keys: Vec<Key>,
     /// Points inserted into this session's store points as a leader (stored
-    /// RAM-only; its own checkpoints are stored as before).
+    /// RAM-only; its own checkpoints are stored as before). A point leaves
+    /// this list when it is dropped from the RAM tier (`superseded`).
     pub points: Vec<usize>,
     pub follow: Follow,
+    /// Prompt rows this session skipped by share restores (after admission):
+    /// the scheduler moves them from prefilled to restored (`/metrics`
+    /// `prompt_tokens`, `prefix_reused_tokens`, the API's cached tokens).
+    pub restored: usize,
+}
+
+/// At most this many inserted share points per leader at a time (the
+/// largest extents win); with `superseded` a leader holds at most this many
+/// RAM-only share snapshots.
+pub(crate) const POINTS_MAX: usize = 4;
+
+/// Executor side of `Plan::publish` for one leader at `pos` (after this
+/// step's restores): insert the followers' extents above `pos` (at most
+/// `POINTS_MAX` held, largest first) into its store `points` (sorted, from
+/// `next_point` on) and record them in `share_points`. Every extent is a
+/// chunk multiple at or below the leader's last full chunk, so the row split
+/// of its chunks does not change. Returns whether the leader has a share
+/// point ahead (store right after the chunk that reaches it).
+pub(crate) fn insert_extents(
+    points: &mut Vec<usize>,
+    next_point: usize,
+    share_points: &mut Vec<usize>,
+    pos: usize,
+    prompt_len: usize,
+    extents: &[usize],
+) -> bool {
+    let mut wanted: Vec<usize> = extents.iter().copied().filter(|&e| e > pos && e < prompt_len).collect();
+    wanted.sort_unstable_by(|a, b| b.cmp(a));
+    wanted.dedup();
+    let mut lead = false;
+    for e in wanted {
+        if !share_points.contains(&e) {
+            match points.binary_search(&e) {
+                // Already one of its own checkpoints: stored as before.
+                Ok(_) => {}
+                Err(at) => {
+                    if share_points.iter().filter(|&&p| p > pos).count() >= POINTS_MAX {
+                        continue;
+                    }
+                    debug_assert!(at >= next_point);
+                    points.insert(at, e);
+                    share_points.push(e);
+                }
+            }
+        }
+        lead = true;
+    }
+    lead
+}
+
+/// Inserted share points of a leader that are stored and superseded: a
+/// higher store point (its own checkpoint or another share point) is
+/// already stored. The caller keeps those a follower is pinned to and drops
+/// the rest from the RAM tier.
+pub(crate) fn superseded(points: &[usize], next_point: usize, share_points: &[usize]) -> Vec<usize> {
+    let stored = &points[..next_point.min(points.len())];
+    let Some(&top) = stored.last() else { return Vec::new() };
+    share_points.iter().copied().filter(|&p| p < top && stored.contains(&p)).collect()
 }
 
 /// A session's follower bookkeeping, carried across steps.
@@ -182,11 +241,11 @@ impl Default for Outcome {
 
 pub(crate) struct Plan {
     pub outcomes: Vec<Outcome>,
-    /// Per leader with a waiting follower: the largest extent a follower
-    /// waits for. The executor inserts the chunk multiple the leader's next
-    /// chunk ends at (`next_share_point`, from its position after this step's
-    /// restores) as a store point and stores it right after the chunk.
-    pub publish: Vec<Option<usize>>,
+    /// Per leader with waiting followers: their shared extents. The executor
+    /// inserts them as store points (`insert_extents`) and the leader stores
+    /// each right after the chunk that reaches it. Only the extents, not
+    /// every chunk multiple: followers restore once, at the extent.
+    pub publish: Vec<Vec<usize>>,
     /// The highest published share point per waiting follower: pin these.
     pub pins: Vec<Key>,
 }
@@ -216,8 +275,19 @@ pub(crate) fn plan(
 ) -> Plan {
     let n = views.len();
     debug_assert_eq!(follows.len(), n);
-    let mut out = Plan { outcomes: vec![Outcome::default(); n], publish: vec![None; n], pins: Vec::new() };
-    for i in 0..n {
+    let mut out = Plan { outcomes: vec![Outcome::default(); n], publish: vec![Vec::new(); n], pins: Vec::new() };
+    // Decide in (position, earlier arrival) order, furthest first: a
+    // session's leader is decided before it, and a waiting session is never
+    // a leader (its position would not move), so a chain F -> L -> M
+    // resolves to M, which F matches at least as far as L does with M.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| match (&views[a], &views[b]) {
+        (Some(x), Some(y)) => (y.pos, std::cmp::Reverse(y.arrival)).cmp(&(x.pos, std::cmp::Reverse(x.arrival))),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(&b),
+    });
+    for i in order {
         let Some(f) = &views[i] else {
             // Not prefilling this step (suspended, finished, not ready):
             // an open wait ends here; it re-plans when it comes back.
@@ -233,6 +303,9 @@ pub(crate) fn plan(
         let mut best: Option<(usize, usize)> = None;
         for (j, l) in views.iter().enumerate() {
             let Some(l) = l.as_ref().filter(|l| j != i && ahead(l, f)) else { continue };
+            if out.outcomes[j].action == Action::Wait {
+                continue;
+            }
             let shared = shared_rows(f.keys, l.keys, chunk);
             if shared < config.min_tokens || shared <= f.pos {
                 continue;
@@ -279,7 +352,9 @@ pub(crate) fn plan(
                 state.counted = true;
                 outcome.new_follower = true;
             }
-            out.publish[j] = Some(out.publish[j].unwrap_or(0).max(shared));
+            if !out.publish[j].contains(&shared) {
+                out.publish[j].push(shared);
+            }
             if let Some(x) = published_at {
                 out.pins.push(f.keys[x / chunk - 1]);
             }
@@ -302,7 +377,7 @@ pub(crate) fn plan(
     }
     // Leaders are counted once, when a follower first waits for them.
     for j in 0..n {
-        if out.publish[j].is_some() && !follows[j].led {
+        if !out.publish[j].is_empty() && !follows[j].led {
             follows[j].led = true;
             out.outcomes[j].new_leader = true;
         }
@@ -326,13 +401,6 @@ fn highest_published(
         .rev()
         .map(|k| k * chunk)
         .find(|&x| valid(i, x) && published(&f.keys[x / chunk - 1]))
-}
-
-/// A leader at `pos` (after this step's restores) with followers waiting up
-/// to `extent`: the share point its next chunk ends at, if any.
-pub(crate) fn next_share_point(pos: usize, extent: usize, chunk: usize) -> Option<usize> {
-    let next = pos + chunk;
-    (pos.is_multiple_of(chunk) && next <= extent).then_some(next)
 }
 
 fn close_wait(state: &mut Follow, now: Instant, outcome: &mut Outcome) {
@@ -386,6 +454,9 @@ pub(crate) struct Stats {
     pub fallbacks: u64,
     /// Share pins held in the RAM tier now.
     pub pinned: u64,
+    /// Superseded share entries (targets and DSpark sidecars) dropped from
+    /// the RAM tier (`superseded`).
+    pub dropped: u64,
 }
 
 /// `/metrics` `prefix_share`: present whenever `WW_PREFIX_SHARE` is set.
@@ -402,6 +473,7 @@ pub(crate) fn stats() -> Option<Stats> {
         waits_ms: c(5) / 1000,
         fallbacks: c(6),
         pinned: PINNED.load(Relaxed),
+        dropped: crate::prefix::tier_stats::SHARE_DROPPED.load(Relaxed),
     })
 }
 

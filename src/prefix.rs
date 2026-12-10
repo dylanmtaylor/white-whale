@@ -130,6 +130,8 @@ pub(crate) mod tier_stats {
     pub(super) static PINS_CAPPED: AtomicU64 = AtomicU64::new(0);
     pub(super) static PINNED: AtomicU64 = AtomicU64::new(0);
     pub(super) static PINNED_BYTES: AtomicU64 = AtomicU64::new(0);
+    /// `WW_PREFIX_SHARE`: superseded share entries dropped from RAM.
+    pub(crate) static SHARE_DROPPED: AtomicU64 = AtomicU64::new(0);
 
     #[derive(Clone, Debug, Default, serde::Serialize)]
     pub(crate) struct Stats {
@@ -620,6 +622,28 @@ impl PrefixCache {
     /// it first).
     pub(crate) fn published(&self, key: &Key) -> bool {
         self.ram.iter().any(|(k, _)| k == key) || self.inflight.iter().any(|e| e.key == *key)
+    }
+    /// `WW_PREFIX_SHARE`: drop a superseded share point (target and DSpark
+    /// sidecar) from the RAM tier, unless a pin holds it. Share points are
+    /// RAM-only, so nothing is on disk. False while its store is still in
+    /// flight (the caller retries at a later step).
+    pub(crate) fn forget_share_point(&mut self, key: &Key) -> bool {
+        self.land(false);
+        if self.inflight.iter().any(|e| e.key == *key) {
+            return false;
+        }
+        for k in [*key, self.draft_key_of(key)] {
+            if self.pinned(&k) {
+                continue;
+            }
+            if let Some(i) = self.ram.iter().position(|(e, _)| e == &k) {
+                let (_, data) = self.ram.remove(i).unwrap();
+                self.ram_bytes -= data.len();
+                tier_stats::SHARE_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        self.publish_ram();
+        true
     }
     /// The RAM tier is on (`WW_PREFIX_RAM_MIB` > 0).
     pub(crate) fn ram_tier(&self) -> bool {

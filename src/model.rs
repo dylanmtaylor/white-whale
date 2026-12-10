@@ -209,6 +209,23 @@ fn grid_candidates(prompt: usize, chunk: usize, full_path: impl Fn(usize) -> boo
         .collect()
 }
 
+/// `WW_PROMPT_ORDER`'s candidates for this step: the live prefilling
+/// sessions, except a `WW_PREFIX_SHARE` follower waiting for its leader (an
+/// arrival-order mask must give the step's chunk to the leader, not to a
+/// follower that runs nothing).
+fn prompt_candidates(sessions: &[&mut Session], share_wait: &[bool]) -> Vec<Option<prompt_order::Candidate>> {
+    sessions
+        .iter()
+        .zip(share_wait)
+        .map(|(s, &waiting)| {
+            (!s.is_suspended() && !s.finished && s.is_prefill() && !waiting).then_some(prompt_order::Candidate {
+                arrival: s.arrival,
+                remaining: s.prompt_len - s.pos,
+            })
+        })
+        .collect()
+}
+
 /// `WW_PREFIX_SHARE=1`: a follower of `prompt` tokens may restore a
 /// leader's snapshot at `at`: a chunk multiple (multiple of 64, at least 256)
 /// at or below its last full chunk, where cold prefill ends a step, and,
@@ -807,6 +824,42 @@ impl Session {
     /// Number of committed target input positions currently in this request's KV.
     pub(crate) fn processed_tokens(&self) -> usize {
         self.pos
+    }
+
+    /// `WW_PREFIX_SHARE`: prompt rows skipped by share restores so far
+    /// (the scheduler counts them as restored, not prefilled).
+    pub(crate) fn share_restored(&self) -> usize {
+        self.share.restored
+    }
+
+    /// `WW_PREFIX_SHARE`: a leader's followers wait up to `extents`; insert
+    /// them as store points (`prefix_share::insert_extents`). True when a
+    /// share point lies ahead (store right after the chunk reaching it).
+    fn share_insert(&mut self, extents: &[usize]) -> bool {
+        prefix_share::insert_extents(
+            &mut self.points,
+            self.next_point,
+            &mut self.share.points,
+            self.pos,
+            self.prompt_len,
+            extents,
+        )
+    }
+
+    /// `WW_PREFIX_SHARE`: the bookkeeping of a share restore at `pos` (the
+    /// cache is already replaced): position, reused rows (the expert-path
+    /// decision, `share_valid`) and the next store point after `pos`.
+    fn share_resumed(&mut self, pos: usize) {
+        debug_assert!(pos > self.pos && pos < self.prompt_len);
+        self.pos = pos;
+        self.reused = pos;
+        self.next_point = self.points.partition_point(|&p| p <= pos);
+    }
+
+    /// `WW_PREFIX_SHARE`: the chunk that just ran ended at the next store
+    /// point of a prompt still prefilling (`share_store` stores it now).
+    fn share_store_due(&self) -> bool {
+        !self.finished && self.is_prefill() && self.points.get(self.next_point) == Some(&self.pos)
     }
 
     /// Draft tokens (proposed, accepted) so far, learned and lookup proposals (`/metrics`).
@@ -1893,15 +1946,9 @@ impl Model {
         } else {
             // `remaining` is read every step: a prompt's class under
             // `arrival:short=T` follows its progress.
-            let prefilling: Vec<Option<prompt_order::Candidate>> = sessions
-                .iter()
-                .map(|s| {
-                    (!s.is_suspended() && !s.finished && s.is_prefill()).then_some(prompt_order::Candidate {
-                        arrival: s.arrival,
-                        remaining: s.prompt_len - s.pos,
-                    })
-                })
-                .collect();
+            // `WW_PREFIX_SHARE`: a waiting follower is not a candidate, so the
+            // step's one chunk goes to its leader (or another prompt).
+            let prefilling = prompt_candidates(sessions, &share_wait);
             self.prompt_order.select_lanes_candidates(&prefilling, self.lanes_now())
         };
         let decoders_active = self.rt.moe_cache.decoders_active();
@@ -2252,6 +2299,7 @@ impl Model {
                     match self.share_restore(session, at) {
                         Ok(true) => {
                             saved = at - before;
+                            session.share.restored += saved;
                             eprintln!(
                                 "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}",
                                 session.prompt_len,
@@ -2276,22 +2324,25 @@ impl Model {
             }
             prefix_share::record(outcome, saved, chunk);
         }
-        for (index, extent) in plan.publish.iter().enumerate() {
+        for (index, extents) in plan.publish.iter().enumerate() {
             let session = &mut *sessions[index];
-            let Some(point) = extent.and_then(|extent| prefix_share::next_share_point(session.pos, extent, chunk)) else {
-                continue;
-            };
-            if session.finished || point >= session.prompt_len {
+            if extents.is_empty() || session.finished || !session.is_prefill() {
                 continue;
             }
-            lead[index] = true;
-            if let Err(at) = session.points.binary_search(&point) {
-                debug_assert!(at >= session.next_point);
-                session.points.insert(at, point);
-                session.share.points.push(point);
-            }
+            lead[index] = session.share_insert(extents);
         }
         self.prefix.set_share_pins(&plan.pins);
+        // RAM-tier churn bound: a leader's stored share point is dropped once
+        // a higher point of its prompt is stored and no follower is pinned
+        // to it (`prefix_share::superseded`).
+        for session in sessions.iter_mut() {
+            for point in prefix_share::superseded(&session.points, session.next_point, &session.share.points) {
+                let key = session.share.keys[point / chunk - 1];
+                if !plan.pins.contains(&key) && self.prefix.forget_share_point(&key) {
+                    session.share.points.retain(|&p| p != point);
+                }
+            }
+        }
         (wait, lead)
     }
 
@@ -2336,9 +2387,7 @@ impl Model {
         }
         cache.begin_prefill_with_limit(len, len + session.limit);
         session.cache = cache;
-        session.pos = pos;
-        session.reused = pos;
-        session.next_point = session.points.partition_point(|&p| p <= pos);
+        session.share_resumed(pos);
         Ok(true)
     }
 
@@ -2349,7 +2398,7 @@ impl Model {
     /// so the snapshot is published at the start of the next step. The copy
     /// overlaps the step's remaining chunks and decode.
     fn share_store(&mut self, session: &mut Session) {
-        if session.finished || !session.is_prefill() || session.points.get(session.next_point) != Some(&session.pos) {
+        if !session.share_store_due() {
             return;
         }
         let ram_only = session.share.points.contains(&session.pos);
@@ -3850,6 +3899,63 @@ mod tests {
             .collect();
         assert_eq!(warm_up_tokens(0x9e37_79b9, 24776), inline);
         assert!(warm_up_tokens(0, 64).iter().all(|&t| (1000..101_000).contains(&t)));
+    }
+
+    /// A CPU-only session at the start of its prompt (`len` tokens, chunk
+    /// 12,288 checkpoints; no cache, no drafter).
+    fn prefilling(len: usize, arrival: u64) -> Session {
+        let mut s = sequence(8);
+        s.ids = (0..len as u32).collect();
+        s.prompt_len = len;
+        s.pos = 0;
+        s.points = checkpoints(len, 12_288);
+        s.arrival = arrival;
+        s
+    }
+
+    #[test]
+    fn prefix_share_session_bookkeeping_inserts_extents_stores_once_and_resumes_past_points() {
+        let mut leader = prefilling(50_000, 0);
+        assert_eq!(leader.points, [12_288, 24_576, 49_152, 49_984]);
+        // A follower waits up to 36,864 (grid-only for the leader).
+        assert!(leader.share_insert(&[36_864]));
+        assert_eq!(leader.points, [12_288, 24_576, 36_864, 49_152, 49_984]);
+        assert_eq!(leader.share.points, [36_864]);
+        assert!(leader.share_insert(&[36_864]), "naming it again inserts nothing new");
+        assert_eq!(leader.points.len(), 5);
+        // `share_store` fires exactly when a chunk ends at the next point.
+        assert!(!leader.share_store_due());
+        leader.pos = 12_288;
+        assert!(leader.share_store_due());
+        leader.next_point += 1;
+        assert!(!leader.share_store_due(), "stored once; prefill_prepare will not store it again");
+        leader.pos = 24_576;
+        leader.next_point = 2;
+        leader.finished = true;
+        assert!(!leader.share_store_due(), "a finished session stores nothing");
+        // A follower restored at 24,576 resumes before its next point and
+        // reuses the restored rows (expert path, `share_valid`).
+        let mut follower = prefilling(30_000, 1);
+        follower.share_resumed(24_576);
+        assert_eq!((follower.pos, follower.reused, follower.next_point), (24_576, 24_576, 2));
+        assert_eq!(follower.points[follower.next_point], 29_952);
+    }
+
+    #[test]
+    fn prefix_share_waiting_followers_are_not_prompt_order_candidates() {
+        let mut leader = prefilling(30_000, 1);
+        let mut follower = prefilling(30_000, 0);
+        let mut other = prefilling(20_000, 2);
+        let sessions = [&mut follower, &mut leader, &mut other];
+        let wait = [true, false, false];
+        let candidates = prompt_candidates(&sessions, &wait);
+        assert!(candidates[0].is_none() && candidates[1].is_some() && candidates[2].is_some());
+        // Arrival order: the earliest arrival (the follower, arrival 0)
+        // would win; while it waits the step's chunk goes to its leader.
+        let mut order = prompt_order::Scheduler::new(prompt_order::Order::arrival(None));
+        assert_eq!(order.select_candidates(&candidates), Some(vec![false, true, false]));
+        let all = prompt_candidates(&sessions, &[false; 3]);
+        assert_eq!(order.select_candidates(&all), Some(vec![true, false, false]));
     }
 
     /// A CPU-only decoding session (no cache, no drafter).

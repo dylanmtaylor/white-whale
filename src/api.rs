@@ -1818,6 +1818,9 @@ struct Active<'t, S> {
     track: live::Track,
     /// The request and thinking temperatures; the scheduler picks one per step.
     sampling: crate::thinking_temperature::Sampling,
+    /// `WW_PREFIX_SHARE`: share-restored prompt rows already moved from
+    /// prefilled to restored (`scheduler::fold`).
+    share_restored: usize,
 }
 impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {
