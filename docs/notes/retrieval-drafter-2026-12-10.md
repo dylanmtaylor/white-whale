@@ -1,4 +1,4 @@
-<!-- status: open
+<!-- status: rejected
 conclusion: NO-GO for a REST-style retrieval drafter (datastore of the model's own earlier output). CPU replay on 1.70M tokens of the app fixtures' own output: on planning thinking at T = 1 with a cross-prompt corpus (1.27–1.29M tokens) a >= 4-token suffix match fires on 10 % of positions and lands 0.84–0.90 tokens when it fires; even the oracle combination with DSpark (use retrieval only where it would land >= 2) gives +1.2 % tokens per step and -0.5 % tok/s after a 0.3 ms lookup, against the +15 % bar. Same-prompt corpora (optimistic) reach only +2.0 to +6.0 %. Reopen only with a datastore that holds the same task's earlier runs at >= 10x this size and a measured lookup cost well under 0.3 ms.
 link: ../../benchmarks/results/agents/retrieval-drafter-20261210/tables.md
 -->
