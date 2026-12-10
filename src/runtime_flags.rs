@@ -499,6 +499,13 @@ pub(crate) static DRAFT_SKIP_PROBE_EVERY: Override = Override::new();
 /// `WW_SPEC_SAMPLING` / `WW_SPEC_SAMPLING_DRAFT_TEMP` (src/spec_sampling.rs).
 pub(crate) static SPEC_SAMPLING: Override = Override::new();
 pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
+/// `WW_SPEC_ACCEPT` (0 exact, 1 typical) / `_EPS` / `_DELTA` (`f32::to_bits`)
+/// (src/spec_accept.rs).
+pub(crate) static SPEC_ACCEPT: Override = Override::new();
+pub(crate) static SPEC_ACCEPT_EPS: Override = Override::new();
+pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
+/// `WW_THINKING_TEMPERATURE` (src/thinking_temperature.rs).
+pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -594,7 +601,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 36] = [
+pub(crate) static FLAGS: [Flag; 40] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -695,6 +702,29 @@ pub(crate) static FLAGS: [Flag; 36] = [
            valid: |v| crate::model::spec_sampling::parse_draft_temp(Some(v)).is_ok(),
            encode: |v| u64::from(crate::model::spec_sampling::parse_draft_temp(v).unwrap_or(1.).to_bits()),
            target: Target::Cell(&SPEC_SAMPLING_DRAFT_TEMP), idle_only: false },
+    // Lenient acceptance (src/spec_accept.rs): read per step; every round is
+    // verifiable by either rule, a stored sampled chain keeps its own rule.
+    Flag { name: "WW_SPEC_ACCEPT", accepts: "exact or typical",
+           valid: |v| crate::model::spec_accept::parse_mode(Some(v)).is_ok(),
+           encode: |v| u64::from(crate::model::spec_accept::parse_mode(v).unwrap_or(false)),
+           target: Target::Cell(&SPEC_ACCEPT), idle_only: false },
+    Flag { name: "WW_SPEC_ACCEPT_EPS", accepts: "a number in (0, 1]",
+           valid: |v| crate::model::spec_accept::parse_eps(Some(v)).is_ok(),
+           encode: |v| u64::from(crate::model::spec_accept::parse_eps(v)
+               .unwrap_or(crate::model::spec_accept::DEFAULT_EPS).to_bits()),
+           target: Target::Cell(&SPEC_ACCEPT_EPS), idle_only: false },
+    Flag { name: "WW_SPEC_ACCEPT_DELTA", accepts: "a number in (0, 1]",
+           valid: |v| crate::model::spec_accept::parse_delta(Some(v)).is_ok(),
+           encode: |v| u64::from(crate::model::spec_accept::parse_delta(v)
+               .unwrap_or(crate::model::spec_accept::DEFAULT_DELTA).to_bits()),
+           target: Target::Cell(&SPEC_ACCEPT_DELTA), idle_only: false },
+    // Thinking-segment temperature (src/thinking_temperature.rs): read by the
+    // scheduler once per step, between steps; a session's temperature is
+    // plain per-step state (a change applies from the next step).
+    Flag { name: "WW_THINKING_TEMPERATURE", accepts: "empty or a number in [0, 2]",
+           valid: |v| crate::thinking_temperature::parse(Some(v)).is_ok(),
+           encode: crate::thinking_temperature::encode,
+           target: Target::Cell(&THINKING_TEMPERATURE), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },

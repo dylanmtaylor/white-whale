@@ -1,6 +1,6 @@
 # Prefix-grid bracket (2026-12-09T16:44:04-08:00)
 
-Image `white-whale:31c2377`, chunk 12288, arms L1 G1 G2 L2 I1. Plan: [prefix-grid-bracket.md](../../../harness/plans/prefix-grid-bracket.md).
+Image `white-whale:31c2377`, chunk 12288, arms L1 G1 G2 L2 I1. Plan: [prefix-grid-bracket.md](../../../../harness/plans/prefix-grid-bracket.md).
 
 **Verdict: incomplete**
 

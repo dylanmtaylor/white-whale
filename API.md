@@ -144,6 +144,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `accepted_draft_tokens`, `proposed_draft_tokens` | u64 | Speculative decoding, this request |
 | `restored_prefix_tokens` | u64 | Prompt tokens restored from the prefix tier at admission |
 | `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters). Null on an open server (no key: `/metrics` answers anyone) unless `WW_METRICS_CLIENT_TAG=1`; a keyed server publishes it unless `WW_METRICS_CLIENT_TAG=0` |
+| `thinking_temperature` | f64 or null | The thinking segment's temperature in effect (the request field, else `WW_THINKING_TEMPERATURE`; see [Thinking temperature](#thinking-temperature)); null when off or when the request does not think |
 | `finished_at` | u64 or null | Unix ms; null while in flight |
 
 **`step_time_ms`**: the wall clock of the last 256 scheduler steps (`engine.step`, prompt chunks included), host `Instant` only (no device sync, so no flag gates it).
@@ -196,6 +197,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `stream` | honoured | `false` | Must be a boolean |
 | `temperature` | honoured | `1` | 0 to 2; `0` is greedy |
 | `seed` | honoured | none | Non-negative integer (else 400): seeds the request's sampling stream (temperature > 0), with or without `WW_SPEC_SAMPLING`; see [Sampling](#sampling) |
+| `thinking_temperature` (OpenAI, Responses) / `thinking.temperature` (Anthropic) | honoured | none | 0 to 2 (else 400); the thinking segment's temperature, see [Thinking temperature](#thinking-temperature). The other wire's spelling is ignored |
 | `stop` / `stop_sequences` | honoured | none | String or array; up to 16, each 1-1024 bytes |
 | `n` | honoured | `1` | Only `1` |
 | `tools` | honoured | none | Function tools only, see [Tools](#tools) |
@@ -203,7 +205,7 @@ Fields not listed are ignored without error (for example `metadata`, `top_p`, `t
 | `response_format` | honoured | text | `json_object`, or `json_schema` (`json_schema.schema` added to the system prompt; not enforced by a grammar) |
 | `chat_template_kwargs` | honoured | none | `thinking` / `enable_thinking` (bool), `reasoning_effort`, `drop_thinking` |
 | `reasoning_effort`, `output_config.effort` | honoured | `75` budget | See [Thinking and effort](#thinking-and-effort) |
-| `thinking` | honoured | on | Only `type` is read: `disabled` turns thinking off; `budget_tokens` is ignored |
+| `thinking` | honoured | on | `type`: `disabled` turns thinking off; Anthropic also reads `temperature` (above); `budget_tokens` is ignored |
 
 ### Anthropic Messages
 
@@ -278,6 +280,38 @@ Input items:
 ### Sampling
 
 `temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target. By default a draft token x is accepted when the target's own draw equals it (probability p(x)). With `WW_SPEC_SAMPLING=1` (runtime-switchable, default off) the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023): tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose). Greedy requests are byte-identical with the flag on; sampled outputs differ from the flag-off path (both are valid samples). `seed` (a non-negative integer, else 400) makes a sampled request reproducible given the same logits, with the flag on or off (without it the stream is seeded from entropy, as before). Counters: `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`) and a `spec_sampling` suffix on the request's `speculative source=learned` log line. Design and measurements: `docs/notes/spec-sampling-2026-12-10.md`.
+
+#### Lenient acceptance (opt-in)
+
+`WW_SPEC_ACCEPT=typical` (default `exact`; set at boot through the environment, which the production profile `deploy/profiles/tp2-prefill.yml` and the harness `override.yml` pass through, or at runtime via `/admin/flags`) replaces the exact verification above with Medusa-style *typical acceptance*. **Outputs are then no longer the model's own distribution**: greedy requests no longer return the target's argmax sequence and sampled requests are no longer samples of p. It is a speed-for-quality trade, off by default, and must pass the quality gates below before any use.
+
+- Rule, per draft position (from the first draft token on; the last committed token is the root): with P = softmax(logits / T) of the target at that position (T = the request temperature, 1 for greedy) and H its entropy in nats, the draft token x is accepted iff x equals the target's own token for that position (its argmax, or its sample with the request's seed) **or** P(x) > min(`WW_SPEC_ACCEPT_EPS`, `WW_SPEC_ACCEPT_DELTA` · exp(−H)). Defaults: eps 0.09, delta 0.3. High-entropy positions (prose, planning) accept any token the target finds plausible; peaked positions (code) still need the target's token in practice.
+- The first rejected position commits the target's own token and ends the round, as today; when every draft is accepted the target's token after the last draft is committed. An EOS draft is accepted only when the target's own token is EOS.
+- Everything the exact rule accepts is still accepted (the target's own token is computed exactly as in `exact` mode), so `typical` commits at least as many drafts per round.
+- Scope: learned and lookup chain rounds. While `typical` is on, the learned drafter proposes greedy chains (`WW_SPEC_SAMPLING` drafting is suspended) and the sessions sit out the batched split selection (rows are gathered and verified by one kernel). Tree rounds (`WW_TREE_LOWCONF`) and a round proposed with a sampled chain before a flip stay exact (counted as `exact_fallbacks`).
+- With a thinking temperature ([Thinking temperature](#thinking-temperature)): T is the step's effective temperature, so a thinking step at 0 is a greedy step and computes P at T = 1 (the greedy rule), with the argmax as the own token. The `</think>` boundary cut applies to typically accepted chains too (a leniently accepted `</think>` is committed as the round's last token, nothing after it); the counters are taken after the cut.
+- `exact` (the default) is today's code path, byte-identical.
+- Counters: `/metrics` `spec_accept` (`typical_steps`, `proposed`, `accepted`, `typical_accepted` = drafts accepted only by the lenient rule, `exact_fallbacks`) and a `spec_accept` suffix on the request's first `speculative source=` log line. The boot log names the mode when `typical` is set at boot.
+- Gates before using it anywhere (`benchmarks/harness/plans/lenient-accept-bracket.md`): GSM8K-200 at T = 1 with thinking within ±5 points of `exact`, needles at 100k / 400k unchanged, HumanEval-164 not worse, and a readability read of planning outputs. The default stays `exact` whatever the speed result: enabling it is the operator's quality decision.
+### Thinking temperature
+
+The thinking segment can sample at its own temperature while the visible answer keeps the request's `temperature` (cooler reasoning keeps more draft tokens: measured 194 tok/s greedy vs ~160 at temperature 1 on planning text).
+
+| Source | Where | Values |
+|---|---|---|
+| `WW_THINKING_TEMPERATURE` | engine env, runtime-switchable (`POST /admin/flags`) | empty / unset = off; a number in [0, 2] |
+| `thinking_temperature` | OpenAI Chat Completions and Responses, top level | 0 to 2 (else 400 `invalid_request_error`) |
+| `thinking.temperature` | Anthropic Messages | 0 to 2 (else 400 `invalid_request_error`) |
+
+- Precedence: the request field, else the flag, else off (the request `temperature` everywhere).
+- Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature. Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate (a thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`). `0` makes the reasoning greedy; a greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.
+- Step granularity and the boundary cut: the value is chosen per engine step from this request's output committed so far. While the thinking value differs from the request's, a verified chain (learned or lookup drafts, up to `WW_LOOKUP_K` tokens) that accepts `</think>` is committed only up to and including `</think>`; the accepted drafts after it are dropped (the kept tokens are the same valid samples: a shorter acceptance, as a rejection there would be) and the next step samples the answer at the request temperature. So no visible token is sampled at the thinking value, except in `WW_TREE_LOWCONF` rounds (not cut; at most 2 drafted tokens). The per-request `speculative` log lines end with `thinking_temperature=<t> boundary_cuts=<n>` while a thinking value is in effect.
+- An output that never closes its thinking (`</think>` never committed, e.g. a length stop inside the reasoning) is sampled entirely at the thinking value.
+- Only this request's output counts: `</think>` in the conversation history (the prompt) does not end the segment.
+- `thinking.temperature` is range-checked even with `thinking.type: "disabled"` (and `thinking_temperature` even with thinking off): a bad value is a 400 either way; a valid one has no effect while thinking is off.
+- Identity: off (no flag, no field) is byte-identical to a server without this feature; the flag at `0` with a request `temperature` of `0` is the greedy path. Requests without thinking ignore both.
+- A runtime flag change applies from the next step of every resident request (never inside a step). `/metrics` `requests[].thinking_temperature` shows the value in effect.
+- Not set in the production profile: it changes answers (cooler reasoning can change conclusions), so the default is the user's choice; the bracket plan is `benchmarks/harness/plans/thinking-temperature-bracket.md`.
 
 ## Tools
 

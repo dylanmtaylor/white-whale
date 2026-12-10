@@ -28,6 +28,7 @@ mod runtime;
 mod runtime_flags;
 mod scratch_recovery;
 mod swap;
+mod thinking_temperature;
 mod weights;
 
 use anyhow::{anyhow, ensure, Result};

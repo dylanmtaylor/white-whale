@@ -36,6 +36,8 @@ pub(crate) mod spec_tree;
 pub(crate) mod gate_levers;
 #[path = "spec_sampling.rs"]
 pub(crate) mod spec_sampling;
+#[path = "spec_accept.rs"]
+pub(crate) mod spec_accept;
 
 pub const DIM: usize = 5120;
 #[cfg(test)]
@@ -479,6 +481,61 @@ fn verify_proposals(
     Ok((proposals.len(), draw(proposals.len())?))
 }
 
+/// One chain round's verification on its `WW_SPEC_ACCEPT` route. `Exact`
+/// and `Fallback` run today's code unchanged (`own` = the target's own
+/// tokens, `verify_and_probe`); `Typical` runs the typical-acceptance kernel
+/// (`typical` = (accepted, own token) per row) and the host scan. The
+/// context goes to whichever closure runs, so both may use the same mutable
+/// engine state. Returns (accepted, next, probe step, per accepted draft
+/// whether only the lenient rule accepted it: empty on the exact routes);
+/// the counts are taken once the commit is final (`spec_accept::counts`,
+/// after `cut_at_boundary`).
+#[allow(clippy::too_many_arguments)]
+fn verify_chain<C>(
+    route: spec_accept::Route,
+    proposals: &[u32],
+    learned: bool,
+    candidates: Option<&spec_probe::Candidates>,
+    probe: bool,
+    cx: &mut C,
+    own: impl FnOnce(&mut C) -> Result<Scores>,
+    typical: impl FnOnce(&mut C, f32, f32) -> Result<Vec<(bool, u32)>>,
+) -> Result<(usize, u32, Option<spec_probe::Step>, Vec<bool>)> {
+    match route {
+        spec_accept::Route::Exact | spec_accept::Route::Fallback => {
+            let scores = own(cx)?;
+            let (accepted, next, step) =
+                verify_and_probe(proposals, |row| scores.sample(row), learned, candidates, probe)?;
+            Ok((accepted, next, step, Vec::new()))
+        }
+        spec_accept::Route::Typical(eps, delta) => {
+            let rows = typical(cx, eps, delta)?;
+            let (accepted, next, lenient) = spec_accept::scan(proposals, &rows)?;
+            let step = probe.then(|| spec_probe::classify(learned, proposals.len(), accepted, next, candidates));
+            Ok((accepted, next, step, lenient))
+        }
+    }
+}
+
+/// `thinking_temperature`: when the step's verified chain accepted the
+/// `boundary` token (`</think>`, set only while the thinking value differs
+/// from the request's), commit the chain only up to and including it: the
+/// boundary becomes the step's last token (`next`) and the accepted drafts
+/// after it are dropped. Under the exact rule the kept tokens are the same
+/// valid samples (an accepted draft equals the target's draw at its row), so
+/// this is a shorter acceptance, as a rejection there would be. Under
+/// `WW_SPEC_ACCEPT=typical` an accepted draft need not equal the target's
+/// draw (it passed the lenient threshold), and the cut keeps exactly those
+/// typical-accepted tokens up to and including the boundary: still a prefix
+/// of what the round accepted, no new token is introduced. Any source
+/// (learned, lookup), any length. Returns (accepted, next, cut).
+fn cut_at_boundary(proposed: &[u32], accepted: usize, next: u32, boundary: Option<u32>) -> (usize, u32, bool) {
+    match boundary.and_then(|b| proposed[..accepted].iter().position(|&t| t == b)) {
+        Some(i) => (i, proposed[i], true),
+        None => (accepted, next, false),
+    }
+}
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum ProposalSource {
     Target,
@@ -500,6 +557,23 @@ struct DraftStats {
     levers: gate_levers::SessionLevers,
     /// `WW_SPEC_SAMPLING`: this request's sampled rounds.
     spec_sampling: spec_sampling::Counts,
+    /// `WW_SPEC_ACCEPT=typical`: this request's typical / fallback rounds.
+    spec_accept: spec_accept::Counts,
+    /// `thinking_temperature`: the value in effect and the boundary cuts.
+    thinking: ThinkingStats,
+}
+
+#[derive(Default)]
+struct ThinkingStats {
+    temperature: Option<f32>,
+    cuts: usize,
+}
+impl ThinkingStats {
+    /// Suffix of the per-request `speculative` lines: only with a thinking
+    /// temperature in effect (the lines are unchanged otherwise).
+    fn suffix(&self) -> String {
+        self.temperature.map_or(String::new(), |t| format!(" thinking_temperature={t} boundary_cuts={}", self.cuts))
+    }
 }
 
 #[derive(Default)]
@@ -548,6 +622,8 @@ impl Drop for DraftStats {
     fn drop(&mut self) {
         let solo = spec_width::solo_width();
         let probe = spec_probe::enabled();
+        // `WW_SPEC_ACCEPT`: on the request's first line, only once counted.
+        let mut accept = (!self.spec_accept.is_empty()).then(|| self.spec_accept.suffix());
         for (name, count) in [("learned", &self.learned), ("lookup", &self.lookup)] {
             if count.rounds != 0 {
                 let solo = solo.filter(|_| name == "learned").map(|w| (w, &self.learned_solo));
@@ -566,6 +642,10 @@ impl Drop for DraftStats {
                         line.push_str(&self.spec_sampling.suffix());
                     }
                 }
+                if let Some(suffix) = accept.take() {
+                    line.push_str(&suffix);
+                }
+                line.push_str(&self.thinking.suffix());
                 eprintln!("{line}");
             }
         }
@@ -606,8 +686,16 @@ pub(crate) struct Session {
     prompt_len: usize,
     pos: usize,
     limit: usize,
+    /// The temperature of the next step: the request's, or the thinking
+    /// temperature inside the thinking segment (`set_temperature`).
     temperature: f32,
     rng: Option<StdRng>,
+    /// The request `seed`: a stream created later (`set_temperature`) uses it too.
+    seed: Option<u64>,
+    /// `thinking_temperature`: the `</think>` id while the thinking value
+    /// differs from the request's; an accepted chain is cut right after it
+    /// (`cut_at_boundary`). None otherwise (nothing is ever cut).
+    boundary: Option<u32>,
     suspended: Option<SwapHandle>,
     cache: AttentionState,
     draft: Option<DraftState>,
@@ -709,6 +797,28 @@ impl Session {
         ((s.learned.proposed + s.lookup.proposed) as u64, (s.learned.accepted + s.lookup.accepted) as u64)
     }
 
+    /// `WW_THINKING_TEMPERATURE` / `thinking_temperature`: the scheduler
+    /// sets the effective temperature between steps (src/thinking_temperature.rs);
+    /// every draw of the next step reads it. A session that started greedy
+    /// gets its random stream at its first sampled step, seeded as
+    /// `start_request_seeded` would have seeded it. Setting the request's own
+    /// temperature (the flag off) changes nothing.
+    pub(crate) fn set_sampling(&mut self, step: crate::thinking_temperature::Step) {
+        self.set_temperature(step.temperature);
+        self.boundary = step.boundary;
+        if step.thinking.is_some() {
+            self.stats.thinking.temperature = step.thinking;
+        }
+    }
+
+    fn set_temperature(&mut self, temperature: f32) {
+        debug_assert!(temperature.is_finite() && temperature >= 0., "invalid temperature");
+        self.temperature = temperature;
+        if temperature > 0. && self.rng.is_none() {
+            self.rng = Some(self.seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64));
+        }
+    }
+
     pub(crate) fn is_suspended(&self) -> bool {
         self.suspended.is_some()
     }
@@ -722,6 +832,13 @@ impl Session {
             _ => self.next_seed(),
         };
         Ok(Scores(rt.sample_logits(logits, rows, self.temperature, seed)?))
+    }
+
+    /// `WW_SPEC_SAMPLING`'s request for this session's next learned round,
+    /// at the step's effective temperature (`set_sampling`): none for a
+    /// greedy step (a thinking step at 0), which then drafts the greedy chain.
+    fn draft_sampling(&mut self, on: bool, draft_temp: f32) -> Option<spec_sampling::Request> {
+        spec_sampling::request(on, draft_temp, self.temperature, || self.next_seed())
     }
 
     /// The per-step selection seed (0 for greedy sessions without an rng).
@@ -927,6 +1044,11 @@ impl Model {
         if let Some(line) = spec_sampling::boot_line() {
             eprintln!("{line}");
         }
+        // `WW_SPEC_ACCEPT[_EPS|_DELTA]`: likewise; the line only when typical.
+        spec_accept::validate_env()?;
+        if let Some(line) = spec_accept::boot_line() {
+            eprintln!("{line}");
+        }
         if let Some(line) = gate_levers::boot_line() {
             eprintln!("{line}");
         }
@@ -1106,6 +1228,7 @@ impl Model {
         spec_probe::reset();
         spec_tree::reset();
         spec_sampling::reset();
+        spec_accept::reset();
         gate_levers::reset();
         spec_width::reset();
         result.context("boot warm-up")?;
@@ -1442,6 +1565,8 @@ impl Model {
             limit,
             temperature,
             rng: (temperature > 0.).then(|| seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64)),
+            seed,
+            boundary: None,
             suspended: None,
             cache,
             draft,
@@ -1846,11 +1971,13 @@ impl Model {
             decoding.iter().map(|(_, s, _)| s.pos).sum::<usize>() / decoding.len() / 8192
         };
         // `WW_SPEC_SAMPLING`: read once per step (flags change between steps).
-        let (spec_on, spec_draft_temp) = (spec_sampling::enabled(), spec_sampling::draft_temp());
+        // `WW_SPEC_ACCEPT=typical` verifies greedy drafts: no sampled chains.
+        let (spec_on, spec_draft_temp) =
+            (spec_sampling::enabled() && !spec_accept::typical_on(), spec_sampling::draft_temp());
         for (slot, (_, s, plan)) in decoding.iter_mut().enumerate() {
             if plan.source == ProposalSource::Learned {
                 slots.push(slot);
-                let sampling = spec_sampling::request(spec_on, spec_draft_temp, s.temperature, || s.next_seed());
+                let sampling = s.draft_sampling(spec_on, spec_draft_temp);
                 inputs.push(DraftInput {
                     home: s.home,
                     tree_ready: s.cache.tree_ready(),
@@ -2510,8 +2637,11 @@ impl Model {
                 let (halves, _, rows) = target.as_ref().ok()?.logits.as_ref()?.split_rows()?;
                 // `WW_SPEC_SAMPLING` rounds verify on the full rows.
                 let sampled = one.session.draft.as_ref().is_some_and(|d| d.spec_sampling.is_some());
+                // So do `WW_SPEC_ACCEPT=typical` chain rounds (`spec_accept::route`).
+                let typical = one.plan.rows > 1 && one.plan.tree.is_none() && spec_accept::typical_on();
                 (rows == one.plan.rows
                     && !sampled
+                    && !typical
                     && split_argmax::path(mode, one.session.temperature) == split_argmax::Path::Split)
                     .then(|| (std::rc::Rc::as_ptr(halves) as usize, rows))
             })
@@ -2574,6 +2704,10 @@ impl Model {
             );
         }
         if let Some(tree) = &plan.tree {
+            if spec_accept::typical_on() {
+                session.stats.spec_accept.merge(&spec_accept::Counts::fallback());
+                spec_accept::record(&spec_accept::Counts::fallback());
+            }
             return self.finish_tree(session, plan, tree, target);
         }
         let pos = session.pos;
@@ -2588,26 +2722,53 @@ impl Model {
             None
         };
         let proposed = session.ids[pos + 1..].to_vec();
+        // `WW_SPEC_ACCEPT`: the chain route and its lenient flags, counted
+        // after the thinking-boundary cut below.
+        let mut accept_round = None;
         let (accepted, next, probe_step) = match sampled {
             Some(draft) => {
                 let (accepted, next, counts) = self.verify_sampled(session, &target, plan, &proposed, draft)?;
                 session.stats.spec_sampling.merge(&counts);
                 spec_sampling::record(&counts);
+                if spec_accept::typical_on() {
+                    session.stats.spec_accept.merge(&spec_accept::Counts::fallback());
+                    spec_accept::record(&spec_accept::Counts::fallback());
+                }
                 let step = probe.then(|| spec_probe::classify(true, proposed.len(), accepted, next, candidates.as_ref()));
                 (accepted, next, step)
             }
             None => {
-                let scores = session.scores(&mut self.rt, &target, plan.rows)?;
-                verify_and_probe(
+                // `WW_SPEC_ACCEPT`: exact mode is `Route::Exact`, today's path.
+                let selected = matches!(target.logits, Some(crate::runtime::Logits::Selected(_)));
+                let route = spec_accept::route(spec_accept::mode(), proposed.len(), selected);
+                let rows = plan.rows;
+                let (accepted, next, step, lenient) = verify_chain(
+                    route,
                     &proposed,
-                    |row| scores.sample(row),
                     plan.source == ProposalSource::Learned,
                     candidates.as_ref(),
                     probe,
-                )?
+                    &mut (&mut self.rt, &mut *session),
+                    |(rt, s)| s.scores(rt, &target, rows),
+                    |(rt, s), eps, delta| {
+                        let logits = target.logits.as_ref().context("missing target scores")?;
+                        let seed = s.next_seed();
+                        rt.spec_typical(logits, rows, &proposed, s.temperature, seed, eps, delta)
+                    },
+                )?;
+                accept_round = Some((route, lenient));
+                (accepted, next, step)
             }
         };
         let proposed = &proposed[..];
+        // `thinking_temperature`: no visible token at the thinking value.
+        let (accepted, next, cut) = cut_at_boundary(proposed, accepted, next, session.boundary);
+        session.stats.thinking.cuts += usize::from(cut);
+        if let Some((route, lenient)) = accept_round {
+            let counts = spec_accept::counts(route, proposed.len(), accepted, cut, &lenient);
+            session.stats.spec_accept.merge(&counts);
+            spec_accept::record(&counts);
+        }
         session.probe_step = probe_step;
         if plan.source == ProposalSource::Learned {
             if let Some(runner) = session.draft.as_mut().and_then(|d| d.runner_up.take()) {
@@ -3472,36 +3633,40 @@ mod tests {
         assert!(warm_up_tokens(0, 64).iter().all(|&t| (1000..101_000).contains(&t)));
     }
 
+    /// A CPU-only decoding session (no cache, no drafter).
+    fn sequence(limit: usize) -> Session {
+        let ids = vec![5, 6, 7];
+        Session {
+            home: None,
+            prompt_len: ids.len(),
+            pos: ids.len(),
+            limit,
+            temperature: 0.,
+            rng: None,
+            seed: None,
+            boundary: None,
+            suspended: None,
+            cache: AttentionState::default(),
+            draft: None,
+            lookup: prompt_lookup::PromptLookup::new(&ids, Default::default()),
+            stats: DraftStats::default(),
+            points: vec![],
+            next_point: 0,
+            reused: 0,
+            started: std::time::Instant::now(),
+            arrival: 0,
+            emitted: 0,
+            finished: false,
+            warm_proposal: vec![],
+            trace_id: 0,
+            trace_rounds: 0,
+            probe_step: None,
+            ids,
+        }
+    }
+
     #[test]
     fn independent_sessions_emit_verified_tokens_and_count_eos_once() {
-        fn sequence(limit: usize) -> Session {
-            let ids = vec![5, 6, 7];
-            Session {
-                home: None,
-                prompt_len: ids.len(),
-                pos: ids.len(),
-                limit,
-                temperature: 0.,
-                rng: None,
-                suspended: None,
-                cache: AttentionState::default(),
-                draft: None,
-                lookup: prompt_lookup::PromptLookup::new(&ids, Default::default()),
-                stats: DraftStats::default(),
-                points: vec![],
-                next_point: 0,
-                reused: 0,
-                started: std::time::Instant::now(),
-                arrival: 0,
-                emitted: 0,
-                finished: false,
-                warm_proposal: vec![],
-                trace_id: 0,
-                trace_rounds: 0,
-                probe_step: None,
-                ids,
-            }
-        }
         let mut length = sequence(3);
         let mut stop = sequence(12);
         let first = length.emit(vec![], 20);
@@ -3519,6 +3684,132 @@ mod tests {
         assert_eq!(last.tokens, [90, 91]);
         assert!(last.finished && last.eos);
         assert_eq!(stop.emitted, 4);
+    }
+
+    /// `thinking_temperature` x `WW_SPEC_ACCEPT=typical`. (1) A thinking
+    /// step at an effective temperature of 0 is a greedy step: typical
+    /// acceptance computes P at T = 1 there (the greedy rule) and the own
+    /// token is the argmax. (2) The boundary cut also truncates a chain whose
+    /// `</think>` was accepted leniently: the round commits up to and
+    /// including it, and the counts are taken after the cut.
+    #[test]
+    fn typical_acceptance_at_a_greedy_thinking_step_and_the_boundary_cut() -> Result<()> {
+        use crate::thinking_temperature::Step;
+        use spec_accept::reference::{entropy, threshold, typical_row};
+        const CLOSE: u32 = 9;
+        let (eps, delta) = (spec_accept::DEFAULT_EPS, spec_accept::DEFAULT_DELTA);
+        let mut s = sequence(8);
+        s.temperature = 1.;
+        s.set_sampling(Step { temperature: 0., boundary: Some(CLOSE), thinking: Some(0.) });
+        assert_eq!((s.temperature, s.boundary), (0., Some(CLOSE)));
+        // A row where the draft (id 3) passes at T = 1 (P ~ 0.24 > tau) and is not the argmax.
+        let mut row = vec![-30.0f32; 16];
+        row[2] = 1.0;
+        row[3] = 0.6;
+        row[4] = 0.55;
+        row[5] = 0.5;
+        let p1 = spec_sampling::reference::probabilities(&row, 1.);
+        let tau1 = threshold(entropy(&row, 1.), eps, delta);
+        assert!(p1[3] > tau1);
+        // The step's effective temperature (0) selects T = 1 for P and the argmax as the own token.
+        assert_eq!(typical_row(&row, s.temperature, Some(3), s.next_seed(), 0, eps, delta), Some((true, 2)));
+        // At a hypothetical sampled 0.05 the row is peaked and the same draft fails: T = 1 is what ran.
+        let p05 = spec_sampling::reference::probabilities(&row, 0.05);
+        assert!(p05[3] <= threshold(entropy(&row, 0.05), eps, delta));
+        // (2) Drafts [a, </think>, b]: `</think>` accepted leniently (own token 7), then b.
+        let proposed = [40u32, CLOSE, 41];
+        let rows = [(true, 40), (true, 7), (true, 41), (false, 42)];
+        let (accepted, next, lenient) = spec_accept::scan(&proposed, &rows)?;
+        assert_eq!((accepted, next, lenient.clone()), (3, 42, vec![false, true, false]));
+        let (accepted, next, cut) = cut_at_boundary(&proposed, accepted, next, s.boundary);
+        assert_eq!((accepted, next, cut), (1, CLOSE, true), "no token after the leniently accepted </think>");
+        let route = spec_accept::Route::Typical(eps, delta);
+        let counts = spec_accept::counts(route, proposed.len(), accepted, cut, &lenient);
+        assert_eq!(counts, spec_accept::Counts::round(3, 1, 1), "the committed lenient </think> is counted");
+        // Without the cut (equal values: no boundary), the whole chain and both flags stand.
+        assert_eq!(cut_at_boundary(&proposed, 3, 42, None), (3, 42, false));
+        Ok(())
+    }
+
+    /// `thinking_temperature`'s boundary cut: a chain crossing `</think>`
+    /// (id 9 here) commits only up to and including it, for a learned chain
+    /// (up to MAX_DRAFT_WIDTH = 16) and a lookup chain (up to WW_LOOKUP_K =
+    /// 128) alike; without a boundary (flag off, or equal values) nothing changes.
+    #[test]
+    fn an_accepted_chain_is_cut_right_after_the_thinking_boundary() {
+        const CLOSE: u32 = 9;
+        // Learned: 16 drafts, all accepted, `</think>` at index 5.
+        let learned: Vec<u32> = (100..116).map(|t| if t == 105 { CLOSE } else { t }).collect();
+        assert_eq!(cut_at_boundary(&learned, 16, 77, Some(CLOSE)), (5, CLOSE, true));
+        // The boundary first in the chain: only `</think>` is committed.
+        let first: Vec<u32> = std::iter::once(CLOSE).chain(200..215).collect();
+        assert_eq!(cut_at_boundary(&first, 16, 77, Some(CLOSE)), (0, CLOSE, true));
+        // Lookup: a 128-token chain copying code from the reasoning, `</think>` at 40.
+        let lookup: Vec<u32> = (0..128).map(|i| if i == 40 { CLOSE } else { 1000 + i }).collect();
+        assert_eq!(cut_at_boundary(&lookup, 128, 5, Some(CLOSE)), (40, CLOSE, true));
+        // Not accepted (beyond the acceptance): nothing to cut.
+        assert_eq!(cut_at_boundary(&lookup, 40, 5, Some(CLOSE)), (40, 5, false));
+        // `</think>` as the target's own token (`next`): already the last one.
+        assert_eq!(cut_at_boundary(&learned, 3, CLOSE, Some(CLOSE)), (3, CLOSE, false));
+        // No boundary (flag unset, or the thinking value equals the request's): identical.
+        for (chain, accepted, next) in [(&learned, 16, 77), (&lookup, 128, 5), (&first, 16, 77)] {
+            assert_eq!(cut_at_boundary(chain, accepted, next, None), (accepted, next, false));
+        }
+    }
+
+    /// The per-step value reaches `WW_SPEC_SAMPLING`'s gate through the
+    /// session (`draft_sampling`, what `step_batch` calls per learned round):
+    /// a thinking step at 0 asks for no sampled chain and draws no seed; the
+    /// visible step at the request temperature samples at T x draft temp.
+    #[test]
+    fn the_step_value_reaches_the_spec_sampling_gate() {
+        use crate::thinking_temperature::Step;
+        let mut s = sequence(8);
+        s.rng = Some(StdRng::seed_from_u64(11));
+        s.temperature = 1.;
+        s.set_sampling(Step { temperature: 0., boundary: Some(9), thinking: Some(0.) });
+        assert_eq!(s.draft_sampling(true, 0.5), None);
+        assert_eq!(s.boundary, Some(9));
+        let mut reference = StdRng::seed_from_u64(11);
+        s.set_sampling(Step { temperature: 1., boundary: None, thinking: Some(0.) });
+        let request = s.draft_sampling(true, 0.5).unwrap();
+        assert_eq!((request.temperature, request.rng), (0.5, reference.next_u64()), "no seed drawn while greedy");
+        assert_eq!(s.boundary, None);
+        s.set_sampling(Step { temperature: 0.3, boundary: Some(9), thinking: Some(0.3) });
+        assert_eq!(s.draft_sampling(true, 0.5).unwrap().temperature, 0.3 * 0.5);
+        assert_eq!(s.draft_sampling(false, 0.5), None, "flag off");
+        // The speculative line: suffix only with a thinking value in effect.
+        assert_eq!(ThinkingStats::default().suffix(), "");
+        s.stats.thinking.cuts = 2;
+        assert_eq!(s.stats.thinking.suffix(), " thinking_temperature=0.3 boundary_cuts=2");
+    }
+
+    /// `thinking_temperature`: the scheduler's per-step value. The request's
+    /// own temperature (flag off) changes nothing; a greedy session stays
+    /// without a random stream at 0 and gets one, seeded from the request
+    /// `seed`, at its first sampled step; a sampled session keeps its stream.
+    #[test]
+    fn set_temperature_switches_the_step_value_and_creates_the_stream_lazily() {
+        let mut greedy = sequence(8);
+        greedy.set_temperature(0.);
+        assert!(greedy.rng.is_none() && greedy.temperature == 0.);
+        assert_eq!(greedy.next_seed(), 0, "a greedy session draws nothing");
+        let mut seeded = sequence(8);
+        seeded.seed = Some(194);
+        seeded.set_temperature(0.3);
+        assert_eq!(seeded.temperature, 0.3);
+        let mut reference = StdRng::seed_from_u64(194);
+        assert_eq!(seeded.next_seed(), reference.next_u64());
+        // Back to greedy for the visible segment: the stream stays (and continues).
+        seeded.set_temperature(0.);
+        assert_eq!((seeded.temperature, seeded.next_seed()), (0., reference.next_u64()));
+        // A sampled session at T = 1 switched to a cooler thinking value keeps its stream.
+        let mut sampled = sequence(8);
+        sampled.rng = Some(StdRng::seed_from_u64(7));
+        sampled.temperature = 1.;
+        sampled.set_temperature(0.6);
+        let mut reference = StdRng::seed_from_u64(7);
+        assert_eq!(sampled.next_seed(), reference.next_u64());
     }
 
     #[test]
@@ -3738,6 +4029,87 @@ mod tests {
         assert!(counts.steps_drafted > 100 && counts.steps_other > 100 && counts.steps_gated > 100);
         assert_eq!(counts.confidence_hist.iter().sum::<u64>(), counts.steps_gated);
         assert_eq!(counts.confidence_hist[4..].iter().sum::<u64>(), 0, "scores are below 0.4");
+        Ok(())
+    }
+
+    /// The `verify_chain` dispatch only (host code, fake target): with
+    /// `WW_SPEC_ACCEPT=exact` it commits exactly what `verify_and_probe` (the
+    /// pre-change path) commits on a scripted fake target, never calls the
+    /// typical kernel and counts nothing; a typical route whose kernel rows
+    /// accept only exact matches commits the same stream too (the scan
+    /// agrees with `verify_proposals`), counted as typical rounds. It does
+    /// not exercise the model, the logits or the kernels: the real exact
+    /// identity gate is the GPU exact bracket (all greedy hashes unchanged,
+    /// benchmarks/harness/plans/lenient-accept-bracket.md section 0).
+    #[test]
+    fn spec_accept_verify_chain_dispatch_exact_matches_before() -> Result<()> {
+        let target: Vec<u32> = (0..4000u32).map(|i| 2 + (i.wrapping_mul(2_654_435_761) >> 7) % 60).collect();
+        // 0 = before (verify_and_probe), 1 = exact via verify_chain, 2 = typical rows == exact matches
+        let run = |arm: u8| -> Result<(Vec<u32>, spec_accept::Counts)> {
+            let (mut pos, mut committed, mut round) = (0usize, Vec::new(), 0usize);
+            let mut total = spec_accept::Counts::default();
+            while pos + 10 < target.len() {
+                let k = 1 + round % 6;
+                let mut p: Vec<u32> = target[pos + 1..pos + 1 + k].to_vec();
+                let bad = round % 4;
+                if bad < k {
+                    p[bad] = if p[bad] == 2 { 3 } else { 2 };
+                }
+                if round % 7 == 0 {
+                    p.clear(); // a target-only round
+                }
+                let own: Vec<u32> = target[pos + 1..pos + 2 + p.len()].to_vec();
+                let (accepted, tok) = match arm {
+                    0 => {
+                        let (a, t, _) = verify_and_probe(&p, |row| Ok(own[row]), true, None, false)?;
+                        (a, t)
+                    }
+                    _ => {
+                        let mode = if arm == 1 {
+                            spec_accept::Mode::Exact
+                        } else {
+                            spec_accept::Mode::Typical(0.09, 0.3)
+                        };
+                        let route = spec_accept::route(mode, p.len(), false);
+                        let rows: Vec<(bool, u32)> =
+                            (0..=p.len()).map(|i| (i < p.len() && p[i] == own[i], own[i])).collect();
+                        let (a, t, step, lenient) = verify_chain(
+                            route,
+                            &p,
+                            true,
+                            None,
+                            false,
+                            &mut (),
+                            |_| Ok(Scores(own.clone())),
+                            |_, _, _| {
+                                ensure!(arm == 2, "typical kernel in exact mode");
+                                Ok(rows)
+                            },
+                        )?;
+                        ensure!(step.is_none());
+                        let counts = spec_accept::counts(route, p.len(), a, false, &lenient);
+                        if arm == 1 {
+                            ensure!(counts == spec_accept::Counts::default());
+                        }
+                        total.merge(&counts);
+                        (a, t)
+                    }
+                };
+                committed.extend_from_slice(&p[..accepted]);
+                committed.push(tok);
+                pos += accepted + 1;
+                round += 1;
+            }
+            Ok((committed, total))
+        };
+        let (before, _) = run(0)?;
+        let (exact, none) = run(1)?;
+        let (typical, counts) = run(2)?;
+        assert_eq!(before, exact, "exact mode changed the committed tokens");
+        assert_eq!(before, typical, "the typical scan disagrees with verify_proposals on exact rows");
+        assert_eq!(exact, target[1..=exact.len()].to_vec());
+        assert_eq!(none, spec_accept::Counts::default());
+        assert!(counts.typical_steps > 100 && counts.typical_accepted == 0 && counts.exact_fallbacks == 0);
         Ok(())
     }
 

@@ -41,6 +41,7 @@ quick settings) and parses the log itself.
   python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale-bench'   # + accepted/proposed
   python3 tools/app_build.py --clients 3                  # three concurrent sessions, task order rotated per client
   python3 tools/app_build.py --tasks planning --temperature 1   # the planning set, sampled (no identity gate)
+  python3 tools/app_build.py --tasks planning --think-style terse   # terse reasoning instruction (tools/think_styles.py)
 
 At C1 a table goes to stderr (report_lines): per task and overall, accepted / proposed per drafted step in the
 thinking and the visible segment, the probe's gated share, p, q and the tree (2) model (parity-free / -limited).
@@ -64,6 +65,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.py, also under python3 -I
 import ww_env  # noqa: E402  (WW_BASE / WW_PORT / WW_MODEL_ID / key resolution)
 import app_history  # noqa: E402  (--history: the frozen agent history generator)
+import think_styles  # noqa: E402  (--think-style: the reasoning-style instruction)
 
 VERSION = 2
 SYSTEM = """You are a coding agent working inside a sandboxed workspace at /work/{project}. You build complete, \
@@ -546,8 +548,10 @@ GO_GAIN = 0.15
 
 # ------------------------------------------------------------------------------------------------- conversation
 def job_name(rec):
-    """Task id, plus @project for a C6 variant."""
-    return rec["task"] if rec["project"] == TASK_BY_ID[rec["task"]]["project"] else f"{rec['task']}@{rec['project']}"
+    """Task id, plus @project for a C6 variant, plus ~style for a --think-style other than none (its greedy hashes
+    are a separate reference, never compared with the plain run's)."""
+    name = rec["task"] if rec["project"] == TASK_BY_ID[rec["task"]]["project"] else f"{rec['task']}@{rec['project']}"
+    return name + think_styles.tag(rec.get("think_style", think_styles.NONE))
 
 
 def variant(task, v):
@@ -577,6 +581,21 @@ def tool_result(task, turn, name, args, runs, short=False):
             return tests[min(runs + max(turn - 1, 0), len(tests) - 1)]
         return ""
     return f"error: unknown tool {name}"
+
+
+def tool_call_error(call) -> str | None:
+    """Why one streamed tool call is invalid against TOOLS (unknown tool, arguments not a JSON object, a required
+    argument missing or not a string), else None: the tool-call validity gate (lenient-accept bracket plan)."""
+    spec = next((t["function"] for t in TOOLS if t["function"]["name"] == call.get("name")), None)
+    if spec is None:
+        return f"unknown tool {call.get('name')!r}"
+    args = parse_args(call.get("arguments"))
+    if not isinstance(args, dict):
+        return "arguments are not a JSON object"
+    for key in spec["parameters"].get("required", []):
+        if not isinstance(args.get(key), str):
+            return f"argument {key!r} missing or not a string"
+    return None
 
 
 def parse_args(raw):
@@ -1010,6 +1029,7 @@ def row(out, prompt_tokens_expected=None):
              restored=restored, output_tokens=tokens, reasoning_tokens=reasoning,
              reasoning_source=source, reasoning_deltas=out["reasoning_deltas"], content_deltas=out["content_deltas"],
              tool_calls=[c["name"] for c in out["calls"]], finish=out["finish"],
+             tool_call_errors=[e for e in (tool_call_error(c) for c in out["calls"]) if e],
              ttft_s=round(out["first"] - out["began"], 4) if out["first"] else None,
              decode_s=round(span, 4), wall_s=round(out["end"] - out["began"], 4),
              decode_tok_s=round((tokens - 1) / span, 2) if span > 0 and tokens > 1 else None,
@@ -1103,10 +1123,13 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
     system prompt names the shared workspace /work/projects and the first user turn names the task's project."""
     session = session if session is not None else new_session()
     history = session["history"]
+    style = getattr(args, "think_style", think_styles.NONE)
+    # the style instruction is prepended to the one system message: once per conversation, before the history
     if history:
-        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM.format(project="projects")}, *history]
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": think_styles.apply(SYSTEM.format(project="projects"), style)}, *history]
     else:
-        messages = [{"role": "system", "content": SYSTEM.format(project=task["project"])}]
+        messages = [{"role": "system", "content": think_styles.apply(SYSTEM.format(project=task["project"]), style)}]
     extra = request_extra(args)
     delay = getattr(args, "tool_delay", 0.0) or 0.0
     cap = getattr(args, "idle_cap", IDLE_CAP_DEFAULT)
@@ -1170,7 +1193,10 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
         os.makedirs(transcript_dir, exist_ok=True)
         with open(os.path.join(transcript_dir, f"{task['project']}.json"), "w") as f:
             json.dump(dict(task=task["id"], messages=messages), f, ensure_ascii=False, indent=1)
-    return task_record(task, rows, outputs)
+    rec = task_record(task, rows, outputs)
+    if style != think_styles.NONE:
+        rec["think_style"] = style  # plain records keep their exact fields
+    return rec
 
 
 def task_record(task, rows, outputs) -> dict[str, Any]:
@@ -1185,6 +1211,7 @@ def task_record(task, rows, outputs) -> dict[str, Any]:
                 reasoning_deltas=sum(r["reasoning_deltas"] for r in rows),
                 content_deltas=sum(r["content_deltas"] for r in rows),
                 tool_calls=sum(len(r["tool_calls"]) for r in rows),
+                tool_call_errors=sum(len(r.get("tool_call_errors", [])) for r in rows),
                 length_stops=sum(r["finish"] == "length" for r in rows),
                 decode_s=round(decode_s, 3), decode_tok_s=round(decode_tokens / decode_s, 2) if decode_s else None,
                 wall_s=round(outputs[-1]["end"] - outputs[0]["began"], 3) if outputs else 0.0,
@@ -1384,6 +1411,8 @@ def summary(records, clients, spec=None, wall=None):
                wall_tok_s=round(tokens / wall, 2) if wall else None,
                sha256=hashlib.sha256("".join(r["sha256"] for r in records).encode()).hexdigest(),
                hashes={job_name(r): r["sha256"] for r in records},
+               tool_calls=sum(r.get("tool_calls", 0) for r in records),
+               tool_call_errors=sum(r.get("tool_call_errors", 0) for r in records),
                segments=segment_summary([x for r in records for x in r.get("rows", [])]))
     if clients > 1:
         per = client_summaries(records)
@@ -1540,6 +1569,10 @@ def main(argv=None):
                     help="reasoning_effort: none|minimal|low|medium|high|xhigh|max|ultra or 1-100 (default: not sent, "
                          "the engine's 75)")
     ap.add_argument("--thinking", choices=("on", "off"), default="on", help="thinking.type enabled|disabled")
+    ap.add_argument("--think-style", choices=tuple(think_styles.STYLES), default=think_styles.NONE,
+                    help="reasoning-style instruction prepended to the system prompt (tools/think_styles.py): none = "
+                         "the plain fixture; terse = short bullets/headings/code fragments, compact plan. Recorded in "
+                         "settings and in the task hash keys (task~terse): a new greedy reference")
     ap.add_argument("--tool-delay", type=float, default=0.5,
                     help="seconds slept before each canned tool result (> 0.2 lets idle tool prefill start); 0 = the "
                          "pre-v2 instant results")
@@ -1654,7 +1687,10 @@ def main(argv=None):
     s["settings"] = dict(history=args.history, history_seed=args.history_seed, max_tokens=args.max_tokens,
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
                          tool_delay=args.tool_delay, idle_cap=args.idle_cap, tool_results=args.tool_results,
-                         temperature=args.temperature, tasks=args.tasks, seed_base=args.seed_base)
+                         temperature=args.temperature, tasks=args.tasks, seed_base=args.seed_base,
+                         think_style=args.think_style)
+    if args.think_style != think_styles.NONE:
+        s["think_style_text"] = think_styles.text(args.think_style)
     # greedy only: at T > 0 the hashes differ run to run and are not an identity gate
     s["identity_gate"] = args.temperature == 0
     s["regime"] = regime(records)
