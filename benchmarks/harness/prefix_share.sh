@@ -13,7 +13,7 @@
 #     HOLD=1; while held, SHARED404=1 (default) sends six_streams.py --shared (six 404k prompts with one common
 #     document, seed SHARED_SEED) for the share churn / RAM bound, /metrics before and after.
 # Faults: an Xid change or a fatal engine line on any boot stops the session (FAULT). Production is restored at exit.
-# Report: python3 tools/prefix_share_report.py --out <out> (run separately).
+# Report: python3 benchmarks/harness/prefix_share_report.py --out <out> (run separately).
 #
 # Environment: WW_IMAGE (required), WW_BENCH_OUT (default benchmarks/results/agents/prefix-share-<timestamp>),
 #   STOP_PRODUCTION=1 (required when production is up), WW_GPU_LOCK (default /tmp/ds4-gpu-job.lock). ENV=VAL arguments
