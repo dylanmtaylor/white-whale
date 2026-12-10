@@ -4,7 +4,7 @@ link: ../../benchmarks/reports/session-d-20261210.md
 -->
 # Prefix grid: restore at every chunk multiple (2026-12-09)
 
-CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. **Session D (2026-12-10) ran the GPU validation of section 6: identity passed, crossing turns −0.97 s, promoted to production ([report](../../benchmarks/reports/session-d-20261210.md#1-prefix-grid)).** The idle-cap 65,536 follow-up arm was measured in session F and rejected (TTFT worse, the other client's C2 p95 up; [report](../../benchmarks/reports/session-f-20261210.md#b-prefix-grid-idle-cap-arm-ww_idle_tool_prefill_max_tokens-boot-only)).
+CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. **Session D (2026-12-10) ran the GPU validation of section 6: identity passed, crossing turns −0.97 s, promoted to production ([report](../../benchmarks/reports/session-d-20261210.md#1-prefix-grid)).** The idle-cap 65,536 follow-up arm was measured in session F and rejected (TTFT worse, the other client's C2 p95 up; [report](../../benchmarks/reports/session-f-20261210.md#b-prefix-grid-idle-cap-arm-ww_idle_tool_prefill_max_tokens-boot-only)). **Concurrency identity check (2026-12-10): the grid is cleared.** At fresh planning C3, grid off and grid on give 12/12 identical hashes. The multi-client differences seen in sessions D/F come from the head-parallel prompt gate, not the grid ([identity report](../../benchmarks/reports/identity-concurrency-20261211.md)).
 
 ## 1. The gap
 

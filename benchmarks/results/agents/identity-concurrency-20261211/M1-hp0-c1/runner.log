@@ -1,0 +1,4 @@
+2026-12-10T07:30:41-08:00 start image=white-whale:28ff1bc grid=1 extra=WW_HEAD_PARALLEL_PREFILL=0 runs=c1 xid=519 disk=271G
+2026-12-10T07:39:53-08:00 c1 rc=0 s=462 xid=519
+2026-12-10T07:40:00-08:00 restoring production
+2026-12-10T07:40:01-08:00 end rc=0 xid=519 disk=271G
