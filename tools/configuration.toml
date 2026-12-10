@@ -1511,7 +1511,7 @@ default = "unset: on when WW_PROMPT_ORDER is arrival*, else off"
 status = "experimental"
 source = "src/prompt_order.rs"
 doc = "Keeps head-parallel prompt attention on in steps that also run decode sessions."
-note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1."
+note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1. Production since 2026-12-11 (benchmarks/reports/head-parallel-mixed-20261211.md): with it a request's greedy text no longer depends on concurrent decode (the gathered path is not bit-identical to the split); fresh-prompt TTFT during decode -18 %, decode unchanged."
 
 [flags.WW_HEAD_PARALLEL_PREFILL]
 group = "attention"

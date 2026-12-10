@@ -6,7 +6,7 @@ Early runs generally used two RTX PRO 6000 cards at 375 W, six measured code-edi
 
 Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and is flat (inside the control spread) on the rest; reject only if it is net-flat or something regresses beyond noise. Always bracket a candidate with controls from the same session: this host drifted ~3.5% within one evening.
 
-**Serving status (2026-12-10, session F [adaptive draft, idle cap, interleave](reports/session-f-20261210.md)): production runs container `white-whale` on `white-whale:28ff1bc` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; main `28ff1bce`: bit-identical to `aa5341d` with the adaptive draft `WW_SPEC_SAMPLING_ADAPTIVE_TAU` unset (measured, not promoted) and session E's policy flags at their defaults (`WW_SPEC_ACCEPT` exact, `WW_THINKING_TEMPERATURE` unset); rollbacks `white-whale:aa5341d`, `white-whale:31c2377`, `white-whale:da0c298`, `white-whale:013676d`, `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`) with `WW_SPEC_SAMPLING=1` (exact speculative sampling for temperature > 0 requests; greedy outputs unchanged, [session C](reports/session-c-20261210.md)) and `WW_PREFIX_GRID=1` (prefix restores at chunk multiples, `g1-` snapshot namespace beside the legacy one in one LRU; rollback: drop the variable and restart), greedy identity across concurrency qualified by the head-parallel prompt gate (C1 and fixed schedules reproduce; a request's text can differ at C2+ when its prefill overlaps a decoder, [identity](reports/identity-concurrency-20261211.md)), r82's engine code and settings with the `WW_*` environment names, the direct harness API, the White Whale names and the default-off spec probe / gate levers, bit-identical at temperature 0 to `tp2-r82-20261208` ([app baseline](reports/app-baseline-20261209.md)) ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
+**Serving status (2026-12-11, [head-parallel mixed](reports/head-parallel-mixed-20261211.md); image from session F [adaptive draft, idle cap, interleave](reports/session-f-20261210.md)): production runs container `white-whale` on `white-whale:28ff1bc` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; main `28ff1bce`: bit-identical to `aa5341d` with the adaptive draft `WW_SPEC_SAMPLING_ADAPTIVE_TAU` unset (measured, not promoted) and session E's policy flags at their defaults (`WW_SPEC_ACCEPT` exact, `WW_THINKING_TEMPERATURE` unset); rollbacks `white-whale:aa5341d`, `white-whale:31c2377`, `white-whale:da0c298`, `white-whale:013676d`, `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`) with `WW_SPEC_SAMPLING=1` (exact speculative sampling for temperature > 0 requests; greedy outputs unchanged, [session C](reports/session-c-20261210.md)) and `WW_PREFIX_GRID=1` (prefix restores at chunk multiples, `g1-` snapshot namespace beside the legacy one in one LRU; rollback: drop the variable and restart), and `WW_HEAD_PARALLEL_MIXED=1` since 2026-12-11 (head-parallel prompt attention also in steps with active decoders: a request's greedy text no longer depends on concurrent decode, fresh C3 = solo per client 12/12; rollback: drop the variable and restart, [head-parallel mixed](reports/head-parallel-mixed-20261211.md), [identity](reports/identity-concurrency-20261211.md)), r82's engine code and settings with the `WW_*` environment names, the direct harness API, the White Whale names and the default-off spec probe / gate levers, bit-identical at temperature 0 to `tp2-r82-20261208` ([app baseline](reports/app-baseline-20261209.md)) ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
 
 **Research history.** Rounds 44 and 45 retained the production expert placement and idle-prefill cap. Rounds 46–49 measured a cold shared-prefix gain and repaired CUDA lifetime gaps. Round 50 found a memory dip on initially successful scratch allocations. Round 51 protected large plain scratch allocations on both frozen Pi fixtures. Round 52 reproduced the cold-prefix benefit and captured pressure on smaller allocations during live edits. Rounds 53–54 found a substantial tool-return latency gain from earlier snapshots, but the live lookup changed greedy tool choices. Round 55 reproduced the change with an in-memory split and traced the tool decision to two shape-sensitive compressor projections on one exchange. Round 56 prevented the observed frozen-replay scratch OOMs and passed six live task grades, but the 2 GiB configuration missed one long-decode comparison. The 1.5 GiB follow-up passed both frozen memory workloads and missed reasoning parity on one response. Round 57 measured a reproducible streaming stall during simultaneous cold prefills on Round 43. Round 58 reduced this stall to about 1.31 seconds at both contention levels. Experiment queue: retired 2026-12-09 (`git show 57a1834:TODO.md`)
 
@@ -15,16 +15,15 @@ Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and 
 Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). None is required; one line each, with the source.
 
 - **Decode-priority prefill interleave (`WW_PREFILL_INTERLEAVE`, branch `perf/prefill-interleave` 916c417c, unmerged, parked; measured in session F):** layer-sliced prompt chunks interleaved with decode steps. Measured at ROWS 1024 on planning C3 (same text): per-client decode −0.5 %, the prefill-overlapped bin −0.5 %, TTFT of prefilling requests +12 %; 45–58 % of chunks fall back to whole-chunk. The GPU identity test passes (6 pauses, 4 checkpoints) but needs the production env and an unset `WW_PREFIX_DIR` (the plan's `test_gpu.sh` command fails as written); with the flag on 1 of 12 C3 task hashes differed from the flag-off arm (decode-side, unsliced request): fix the test runner and locate that difference before any reuse ([session F](reports/session-f-20261210.md#c-decode-priority-prefill-interleave-measurement-only)).
-- **Prompt-path identity across concurrency (replaces session F's multi-client identity item, answered 2026-12-10):** the
-  greedy text of a request depends on whether another session decodes during its prefill. Head-parallel prompt
-  attention runs only in decoder-free steps, and the gathered path is not bit-identical to it: C1 with the split off =
-  fresh C3 client 0, and fresh C3 with `WW_HEAD_PARALLEL_MIXED=1` = C1. Not the grid, not a code change: session D's
-  `6a67ed038993` was a repeat regime, and fresh C3 = `8fc8cd67219c` on both images, grid on or off. Next steps:
-  - a model-free GPU layer test of head-parallel vs gathered at production flags (`WW_O_BF16`, split `wq_b`, grouped
-    `wo_a`; `WW_Q_BF16` cleared);
-  - or a same-text A/B of `WW_HEAD_PARALLEL_MIXED=1` (one indicative run: prefilling TTFT 1.83 vs 2.22–2.48 s).
+- **Prompt-path identity across concurrency: closed by `WW_HEAD_PARALLEL_MIXED=1` (2026-12-11).** Prompt chunks
+  now take the head-parallel split whether or not another session decodes, so fresh planning C3 = solo per client
+  (12/12) and fresh prompts during a 6-client wave = solo (12/12). Left open: the gathered path (used only when the
+  split cannot run: one span over 128 rows, `head_parallel_ready`, no replay window) is still not bit-identical to the
+  split; it still serves the chunks the split does not take (≤ 128 rows, several spans, a replay window), the same
+  way solo and concurrent. A model-free GPU layer test at production flags (`WW_O_BF16`, split `wq_b`, grouped `wo_a`)
+  would locate the difference.
   Session F's interleave hash difference is probably the same gate (untested)
-  ([report](reports/identity-concurrency-20261211.md)).
+  ([report](reports/head-parallel-mixed-20261211.md)).
 - **In-flight shared-prefix dedup for concurrent prompts:** six concurrent cold 25.6k edits sharing a prefix take 12.4 s against vLLM's 2.7 s, the largest remaining vLLM gap ([BENCHMARKS.md](../BENCHMARKS.md#where-vllm-still-wins)).
 - **Arrival-order v3a re-test with the r82 settings** (`arrival:short=32768`, pins off; async stores lifted rr's own first C6 wave 6 %), or with a larger `WW_PREFIX_RAM_MIB` ([r82](reports/r82-prefill-kernels-20261208.md)).
 - **Prompt indexer mode 8 vs 9:** a second sample (one run each, 185.9 against 187.5 s) ([r82](reports/r82-prefill-kernels-20261208.md)).
@@ -928,6 +927,27 @@ unaffected (`2bb91304ddcd` on every boot with the split on). Fix options for the
 Production unchanged, healthy, LiteLLM `pong`. Xid 519 → 519.
 
 [Report](reports/identity-concurrency-20261211.md) · [Raw](results/agents/identity-concurrency-20261211/)
+
+**Head-parallel prompt attention in mixed steps, `WW_HEAD_PARALLEL_MIXED=1` (2026-12-10 08:01–10:29 PST host
+clock): promoted.** Round 7's gate was a performance choice on one mixed-traffic sample (TTFT +5–7 %, decode in the
+spread); no Xid, memory or correctness reason (Xid 31 was `WW_TP2_ASYNC_PEER`, which stays 0: verified in every boot
+env; r80 had run the mixed path under arrival order with a poison boot, clean). Cold boots C / X / X-light / C on
+`white-whale:28ff1bc`, fresh tiers:
+- **Identity:** X C1 = `2bb91304ddcd`; X fresh C3 = `6f0b8546ab3a` = solo per client 12/12 (new solo references
+  `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`); the controls' fresh C3 = `8fc8cd67219c` twice,
+  11/12 task hashes off solo. Fresh prompts during a 6-client wave: X = solo 12/12, C 11/12 (both boots). r82
+  digests (prime, C6 18/18, C1 3/3, 25k 2/2, needle 2/2), the decoders' 36 hashes and `agent_tail.sh` identical in all
+  arms.
+- **Speed:** fresh prompts arriving during a 6-client decode wave: Σ TTFT 12.97 s vs 15.81 / 16.13 (−18 %; 8k
+  1.00/1.00 vs 1.31–1.42 s, 12k 1.68/1.97 vs 2.20–2.43 s); the decoders' rate while a prompt prefills is not lower
+  (they stall either way; the step runs the chunk first), reference decode 779.0 vs 769.5 / 786.1 tok/s. Planning
+  TTFT of requests computing > 2k rows: C3 1.88 vs 2.30 s mean, C2 1.74 vs 2.39 / 2.37 s; per-client decode flat
+  (C2 135.9/134.2 vs 134.3/134.6 and 135.5/135.8). Guards flat: C1 404k 18.68/18.67 vs 18.70–18.74 ms, C6 forward
+  37.39/37.58 vs 37.23–37.77 ms, 25k 749.2/751.4 vs 749.3–751.3 tok/s, prime 186.9 vs 188.1 / 187.9 s.
+- Xid 519 → 519, no fatal lines. Production: `WW_HEAD_PARALLEL_MIXED=1` in `production.env`, `tp2-prefill.yml` and the
+  model-cli template; container `white-whale` restarted, healthy, LiteLLM `pong`.
+
+[Report](reports/head-parallel-mixed-20261211.md) · [Raw](results/agents/head-parallel-mixed-20261211/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 

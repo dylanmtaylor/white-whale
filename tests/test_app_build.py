@@ -475,6 +475,18 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(all(c["decode_tok_s"] for c in per))
         self.assertEqual(summary["segments"]["requests"], sum(r["requests"] for r in tasks))
 
+    def test_solo_client_is_that_clients_workload_alone(self):
+        multi = self.run_main("--requests-per-turn", "1", "--clients", "3")
+        want = {ab.job_name(r): r["sha256"] for r in multi[:-1] if r["client"] == 2}
+        solo = self.run_main("--requests-per-turn", "1", "--solo-client", "2")
+        tasks, summary = solo[:-1], solo[-1]
+        self.assertEqual([ab.job_name(r) for r in tasks], ["fastapi-todo@todo-api-3", "rust-cli@ledger-cli-3"])
+        self.assertEqual({r["client"] for r in tasks}, {2})
+        self.assertEqual(summary["hashes"], want)
+        self.assertEqual(summary["settings"]["solo_client"], 2)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ab.main(["--base", self.srv.base, "--clients", "2", "--solo-client", "1"])
+
     def test_argument_errors(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             ab.main(["--base", self.srv.base, "--tasks", "nope"])

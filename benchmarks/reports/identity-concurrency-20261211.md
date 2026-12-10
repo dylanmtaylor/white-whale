@@ -4,6 +4,9 @@ Closes session F's two identity open items ([session F](session-f-20261210.md#id
 `--clients 3` reference `6a67ed038993` not reproduced by production `28ff1bc` (`8fc8cd67219c`), and the default set's C2
 client 1 diverging between two boots.
 
+**Follow-up (2026-12-11):** fix option 1 measured and promoted: with `WW_HEAD_PARALLEL_MIXED=1` fresh C3 = solo per
+client 12/12, fresh-prompt TTFT during decode −18 %, decode flat ([head-parallel mixed](head-parallel-mixed-20261211.md)).
+
 **Verdict:**
 
 - **Not the prefix grid, not a code change, not the harness.** Session D's sequence on today's image reproduces

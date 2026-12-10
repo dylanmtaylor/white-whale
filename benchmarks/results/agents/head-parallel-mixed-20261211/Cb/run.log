@@ -1,0 +1,12 @@
+2026-12-10T09:47:54-08:00 start label=Cb boot_env='' xid=519 disk=271G
+2026-12-10T09:59:15-08:00 holding; xid=519
+2026-12-10T09:59:15-08:00 env: WW_HEAD_PARALLEL_PREFILL=1 WW_TP2_ASYNC_PEER=0 
+2026-12-10T10:14:13-08:00 c3 rc=0 s=898 xid=519 fatal_lines=0
+2026-12-10T10:15:14-08:00 td1 rc=0 s=61 xid=519 fatal_lines=0
+2026-12-10T10:16:14-08:00 td2 rc=0 s=60 xid=519 fatal_lines=0
+2026-12-10T10:16:54-08:00 at rc=0 s=40 xid=519 fatal_lines=0
+2026-12-10T10:28:16-08:00 c2 rc=0 s=682 xid=519 fatal_lines=0
+2026-12-10T10:28:30-08:00 warm_bracket exit
+2026-12-10T10:28:31-08:00 restoring production
+2026-12-10T10:28:31-08:00 production up
+2026-12-10T10:28:31-08:00 end rc=0 xid=519 disk=271G

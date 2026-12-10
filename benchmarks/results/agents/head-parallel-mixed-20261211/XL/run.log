@@ -1,0 +1,10 @@
+2026-12-10T09:22:51-08:00 start label=XL env='WW_HEAD_PARALLEL_MIXED=1' xid=519 disk=271G
+2026-12-10T09:24:14-08:00 env: WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_TP2_ASYNC_PEER=0 
+2026-12-10T09:32:41-08:00 c1 rc=0 s=507 xid=519 fatal_lines=0
+2026-12-10T09:40:04-08:00 s1 rc=0 s=443 xid=519 fatal_lines=0
+2026-12-10T09:46:51-08:00 s2 rc=0 s=407 xid=519 fatal_lines=0
+2026-12-10T09:47:03-08:00 ts1 rc=0 s=12 xid=519 fatal_lines=0
+2026-12-10T09:47:16-08:00 ts2 rc=0 s=13 xid=519 fatal_lines=0
+2026-12-10T09:47:24-08:00 restoring production
+2026-12-10T09:47:24-08:00 production up
+2026-12-10T09:47:24-08:00 end rc=0 xid=519 disk=271G

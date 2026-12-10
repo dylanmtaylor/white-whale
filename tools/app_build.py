@@ -1558,6 +1558,9 @@ def main(argv=None):
     ap.add_argument("--clients", type=int, default=1, choices=range(1, 7),
                     help="concurrent sessions: client c runs every task (order rotated by c, project names and "
                          "history seed + c), so the sessions share no prompt beyond the tool definitions")
+    ap.add_argument("--solo-client", type=int, default=None, choices=range(0, 6), metavar="K",
+                    help="with --clients 1: run client K's workload of a --clients K+1 run alone (its task rotation, "
+                         "project variant and history seed), the solo greedy reference for that client's hashes")
     ap.add_argument("--history", type=int, default=40000,
                     help="tokens of frozen agent history (tools/app_history.py, seeded) before each session's tasks; "
                          "0 = none (the pre-v2 fixture)")
@@ -1616,7 +1619,10 @@ def main(argv=None):
     global COUNT_TOKENS
     COUNT_TOKENS = load_counter(args.tokenizer)
     chosen = [t for t in ALL_TASKS if t["id"] in names]  # canonical order, whatever the argument order
-    jobs = client_jobs(chosen, args.clients)
+    if args.solo_client is not None and args.clients != 1:
+        ap.error("--solo-client needs --clients 1")
+    solo = args.solo_client or 0
+    jobs = client_jobs(chosen, max(args.clients, solo + 1))
     start = time.time()
     records: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
@@ -1661,7 +1667,7 @@ def main(argv=None):
                 return
 
     if c1:
-        client(0)
+        client(solo)
     else:
         with ThreadPoolExecutor(args.clients) as pool:
             list(pool.map(client, range(args.clients)))
@@ -1688,7 +1694,7 @@ def main(argv=None):
                          requests_per_turn=args.requests_per_turn, effort=args.effort, thinking=args.thinking,
                          tool_delay=args.tool_delay, idle_cap=args.idle_cap, tool_results=args.tool_results,
                          temperature=args.temperature, tasks=args.tasks, seed_base=args.seed_base,
-                         think_style=args.think_style)
+                         think_style=args.think_style, solo_client=args.solo_client)
     if args.think_style != think_styles.NONE:
         s["think_style_text"] = think_styles.text(args.think_style)
     # greedy only: at T > 0 the hashes differ run to run and are not an identity gate

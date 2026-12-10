@@ -1,0 +1,9 @@
+2026-12-10T08:01:02-08:00 begin /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh Ca 
+2026-12-10T08:41:55-08:00 end rc=0 /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh Ca 
+2026-12-10T08:42:25-08:00 begin /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh X WW_HEAD_PARALLEL_MIXED=1
+2026-12-10T09:22:21-08:00 end rc=0 /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh X WW_HEAD_PARALLEL_MIXED=1
+2026-12-10T09:22:51-08:00 begin /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/light.sh XL WW_HEAD_PARALLEL_MIXED=1
+2026-12-10T09:47:24-08:00 end rc=0 /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/light.sh XL WW_HEAD_PARALLEL_MIXED=1
+2026-12-10T09:47:54-08:00 begin /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh Cb 
+2026-12-10T10:28:31-08:00 end rc=0 /home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/scripts/full.sh Cb 
+2026-12-10T10:29:01-08:00 chain done

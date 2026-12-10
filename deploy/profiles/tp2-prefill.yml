@@ -140,6 +140,11 @@ services:
       # in a separate g1- namespace beside the legacy ones, one LRU). App fixture: crossing-turn TTFT 2.86 -> 1.88/1.90 s,
       # other turns flat, all 47 request hashes and the cold re-sends identical. benchmarks/reports/session-d-20261210.md
       WW_PREFIX_GRID: "${WW_PREFIX_GRID:-1}"
+      # 2026-12-11: head-parallel prompt attention also in steps where other sessions decode (round 7's gate off). Every
+      # request's greedy text is then independent of concurrent decode (planning C3 = solo per client 12/12, fresh
+      # prompts during a 6-client wave = solo 12/12); TTFT of fresh prompts during decode -18 %, decode and r82 digests
+      # unchanged. benchmarks/reports/head-parallel-mixed-20261211.md
+      WW_HEAD_PARALLEL_MIXED: "${WW_HEAD_PARALLEL_MIXED:-1}"
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults

@@ -1,0 +1,21 @@
+  C1         control      {}
+  C2         control      {}
+2026-12-10T08:43:48-08:00 session start: 2 warm arms, phases c6,c1,25k,needle, prime cold
+2026-12-10T08:46:55-08:00 prime prime: 186.9 s, hashes ok, prefix_reused_tokens=0
+2026-12-10T08:50:23-08:00 prime prime-coding: 207.4 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-10T08:50:58-08:00 prime prime-25k: 35.6 s, hashes ok, prefix_reused_tokens=153600
+2026-12-10T08:50:59-08:00 arm C1: generation 1, set {}
+2026-12-10T08:51:32-08:00   c6: 32.9 s, hashes 18/18, step_ms=42.71, forward_ms=37.39, tokens_per_step=23.04, fills=8437
+2026-12-10T08:51:44-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.68, tokens_per_step=6.19, fills=969
+2026-12-10T08:52:07-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.683, tok_s=749.2, tokens_per_step=38.46, fills=3631
+2026-12-10T08:52:26-08:00   needle: 19.4 s, hashes 2/2, fills=1481
+2026-12-10T08:52:28-08:00 arm C2: generation 2, set {}
+2026-12-10T08:53:01-08:00   c6: 33.1 s, hashes 18/18, step_ms=42.65, forward_ms=37.575, tokens_per_step=23.0, fills=8740
+2026-12-10T08:53:13-08:00   c1: 11.8 s, hashes 3/3, step_ms=18.67, tokens_per_step=6.19, fills=919
+2026-12-10T08:53:36-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.896, tok_s=751.4, tokens_per_step=38.54, fills=3497
+2026-12-10T08:53:39-08:00   needle: 3.1 s, hashes 2/2, fills=2454
+warm bracket wb: image white-whale:28ff1bc prime cold (429.9 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1    18.68    37.39    42.71    749.2     6.19      6.4     8437      ok    0  control
+C2            2    18.67    37.58    42.65    751.4     6.19      6.4     8740      ok    0  control
+control spread: c1_step_ms 0.05%, c6_ms 0.49%, k25_tok_s 0.29%

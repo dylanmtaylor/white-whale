@@ -1,0 +1,5 @@
+start 2026-12-10T08:42:25-08:00 image=white-whale:28ff1bc image_id=sha256:fe9db5654f36ef698b50d2ea0c8ed8e997949235987d0252ae9e6b7de3810502 prime=cold prefix_dir=/home/theo/llm/white-whale/benchmarks/results/agents/head-parallel-mixed-20261211/X/wb/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k,needle session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_HEAD_PARALLEL_MIXED=1 wt=/home/theo/llm/white-whale prod_up=1 xid_before=519
+boot_start 2026-12-10T08:42:29-08:00
+serving 2026-12-10T08:43:48-08:00 boot_s=79
+xid_after=519 cores=0 rc=0 end 2026-12-10T09:22:20-08:00

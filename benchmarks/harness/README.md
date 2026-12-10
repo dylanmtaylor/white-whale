@@ -318,6 +318,7 @@ answered tools instantly, so idle tool prefill never ran.
 | `--effort` | not sent (engine 75) | not sent | `reasoning_effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` or 1–100 ([API.md](../../API.md#thinking-and-effort)) |
 | `--thinking` | on | on | Sent as `thinking.type` `enabled` / `disabled` |
 | `--clients` | 1 | 1 | 2–6: concurrent sessions, each runs every task (order rotated per client, own project names and history seed) |
+| `--solo-client K` | unset | unset | With `--clients 1`: client K's workload of a `--clients K+1` run (its rotation, project variant and history seed) alone, the solo reference for that client's hashes |
 
 The history (`tools/app_history.py`) is generated, not committed: seeded `random.Random`, stdlib only, so the same
 (N, seed) gives the same bytes on every host (default 40k: 98 messages, 152 KB, 39,871 real tokens; sha256 pinned in the tests). It is
@@ -366,6 +367,7 @@ python3 tools/app_build.py --log-cmd 'docker logs -t --since {since} white-whale
 python3 tools/app_build.py --tasks fastapi-todo,rust-cli,pandas-pipeline --effort low      # 3 tasks, effort low
 python3 tools/app_build.py --history 0 --max-tokens 1024 --requests-per-turn 2 --tool-delay 0   # = app-short
 python3 tools/app_build.py --clients 3          # three concurrent sessions
+python3 tools/app_build.py --solo-client 2      # client 2 of a --clients 3 run, alone (its solo greedy reference)
 python3 tools/app_build.py --tasks planning --temperature 1   # the planning set (design reasoning), sampled
 python3 tools/app_history.py --tokens 40000 --count   # history size (real count under uv --with tokenizers)
 
@@ -373,6 +375,13 @@ python3 tools/app_history.py --tokens 40000 --count   # history size (real count
 PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:... C
 ```
 
+- **Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1`** (production since 2026-12-11). With it every
+  client of a fresh `--clients N` run writes its solo text (planning C3 `6f0b8546ab3a` = C1 `2bb91304ddcd` for client 0,
+  `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`, 12/12 task hashes). Without it a prompt chunk
+  that runs beside a decoder takes the gathered attention path, which is not bit-identical, so the text depends on
+  timing (fresh C3 `8fc8cd67219c`); references made that way (session F's C2/C3) are only valid with the flag off.
+  A C3 run after C1/C2 on the same boot restores most prompts and is a different (repeat) regime either way
+  ([head-parallel mixed](../reports/head-parallel-mixed-20261211.md), [identity](../reports/identity-concurrency-20261211.md)).
 - In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`,
   `app a/st` (accepted per drafted step), `think%` and `app ref` (hash identity against the session's own prime-app
   pass: `session ok`) columns. An app hash difference fails the app phase only: its tok/s leaves the verdict and the

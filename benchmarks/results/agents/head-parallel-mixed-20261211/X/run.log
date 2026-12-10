@@ -1,0 +1,12 @@
+2026-12-10T08:42:25-08:00 start label=X boot_env='WW_HEAD_PARALLEL_MIXED=1' xid=519 disk=271G
+2026-12-10T08:53:45-08:00 holding; xid=519
+2026-12-10T08:53:45-08:00 env: WW_HEAD_PARALLEL_MIXED=1 WW_HEAD_PARALLEL_PREFILL=1 WW_TP2_ASYNC_PEER=0 
+2026-12-10T09:07:51-08:00 c3 rc=0 s=846 xid=519 fatal_lines=0
+2026-12-10T09:08:50-08:00 td1 rc=0 s=59 xid=519 fatal_lines=0
+2026-12-10T09:09:49-08:00 td2 rc=0 s=59 xid=519 fatal_lines=0
+2026-12-10T09:10:30-08:00 at rc=0 s=41 xid=519 fatal_lines=0
+2026-12-10T09:22:06-08:00 c2 rc=0 s=696 xid=519 fatal_lines=0
+2026-12-10T09:22:20-08:00 warm_bracket exit
+2026-12-10T09:22:21-08:00 restoring production
+2026-12-10T09:22:21-08:00 production up
+2026-12-10T09:22:21-08:00 end rc=0 xid=519 disk=271G
