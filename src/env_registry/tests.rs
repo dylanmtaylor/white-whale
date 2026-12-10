@@ -155,8 +155,15 @@ static NEW: OnceLock<BTreeMap<String, OsString>> = OnceLock::new();
 fn old() -> &'static BTreeMap<String, OsString> {
     OLD.get_or_init(|| parse_env_file("tests/fixtures/production.ds4.env"))
 }
+/// production.env without the settings added after the rename (the comparable part).
 fn new() -> &'static BTreeMap<String, OsString> {
-    NEW.get_or_init(|| parse_env_file("benchmarks/harness/production.env"))
+    NEW.get_or_init(|| {
+        let mut m = parse_env_file("benchmarks/harness/production.env");
+        for name in ADDED_AFTER_RENAME {
+            m.remove(*name);
+        }
+        m
+    })
 }
 fn old_env(name: &str) -> Option<String> {
     resolve(name, |n| old().get(n).cloned()).value.map(|v| v.into_string().unwrap())
@@ -165,12 +172,20 @@ fn new_env(name: &str) -> Option<String> {
     resolve(name, |n| new().get(n).cloned()).value.map(|v| v.into_string().unwrap())
 }
 
+/// Production settings added after the rename: in production.env only (the fixture is a verbatim
+/// pre-rename copy and stays one).
+const ADDED_AFTER_RENAME: &[&str] = &["WW_THINK_STYLE"];
+
 /// The rewritten production env boots with the identical effective configuration.
 #[test]
 fn old_and_new_production_env_resolve_identically() {
     let (old, new) = (old(), new());
     assert!(old.keys().all(|k| !k.starts_with(PREFIX)), "the fixture is the pre-rename file");
     assert!(new.keys().all(|k| !k.starts_with(LEGACY_PREFIX)), "production.env still has legacy names");
+    let full = parse_env_file("benchmarks/harness/production.env");
+    for name in ADDED_AFTER_RENAME {
+        assert!(full.contains_key(*name) && is_known(name), "{name}: listed as added but not a production.env flag");
+    }
     // Same settings, key by key, once the old names are mapped.
     let mapped: BTreeMap<String, OsString> = old.iter().map(|(k, v)| (canonical_name(k), v.clone())).collect();
     assert_eq!(&mapped, new);

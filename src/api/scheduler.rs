@@ -126,6 +126,8 @@ pub(super) trait BatchEngine {
     /// The sampling of the session's next step (`thinking_temperature`:
     /// temperature and boundary cut), set between steps.
     fn set_sampling(_session: &mut Self::Session, _step: crate::thinking_temperature::Step) {}
+    /// The request's reasoning style (`think_style`, not none), for its log lines; set at admission.
+    fn set_think_style(_session: &mut Self::Session, _style: &'static str) {}
     fn step(&mut self, sessions: &mut [&mut Self::Session]) -> Vec<Result<Step>>;
     fn suspend(&mut self, session: &mut Self::Session) -> Result<()>;
     fn resume(&mut self, session: &mut Self::Session) -> Result<()>;
@@ -167,6 +169,9 @@ impl BatchEngine for ServingModel {
     fn set_sampling(session: &mut Session, step: crate::thinking_temperature::Step) {
         session.set_sampling(step)
     }
+    fn set_think_style(session: &mut Session, style: &'static str) {
+        session.set_think_style(style)
+    }
     fn step(&mut self, sessions: &mut [&mut Session]) -> Vec<Result<Step>> {
         self.model.step_batch(sessions)
     }
@@ -204,20 +209,26 @@ fn admit<'t, E: BatchEngine>(
             output.start(reply.stream()).map(|_| session)
         });
     match session {
-        Ok(session) => Some(Box::new(Active {
-            session,
-            decoder: tokenizer.decode_stream(false),
-            parser: Parser::new(input.thinking, input.tools, input.stops),
-            output,
-            reply,
-            count: 0,
-            ready: true,
-            prefix_donor,
-            slice_steps: 0,
-            suspend_retry: None,
-            track,
-            sampling,
-        })),
+        Ok(mut session) => {
+            // `think_style`: named on the request's `speculative` log lines (only a style other than none).
+            if let Some(style) = input.think_style.filter(|s| *s != crate::think_style::Style::None) {
+                E::set_think_style(&mut session, style.name());
+            }
+            Some(Box::new(Active {
+                session,
+                decoder: tokenizer.decode_stream(false),
+                parser: Parser::new(input.thinking, input.tools, input.stops),
+                output,
+                reply,
+                count: 0,
+                ready: true,
+                prefix_donor,
+                slice_steps: 0,
+                suspend_retry: None,
+                track,
+                sampling,
+            }))
+        }
         Err(err) => {
             request_errors::record_error(&output.id, ErrorPhase::Admit, &err);
             respond(reply, &output, Err(err), runtime);

@@ -53,6 +53,17 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(wb.PlanError, "PHASES"):
             wb.parse_plan(["C"], "c6,c9")
 
+    def test_think_style_arm_warns_and_the_gate_pins_none(self):
+        p = wb.parse_plan(["C", "T:WW_THINK_STYLE=terse", "C", "N:WW_THINK_STYLE=none", "C"])
+        w = " | ".join(p["warnings"])
+        self.assertIn("T: WW_THINK_STYLE=terse changes the rendered prompts", w)
+        self.assertNotIn("N:", w)
+        self.assertEqual(wb.IDENTITY_PINS, {"WW_THINK_STYLE": "none"})
+        with tempfile.TemporaryDirectory() as t:
+            text = wb.gate_script(Path(t) / "sess", [("GT", {"WW_THINK_STYLE": "terse"})], "img:x", str(wb.REPO))
+        self.assertIn("WW_STEP_TIMING=1,WW_THINK_STYLE=none", text)
+        self.assertIn("WW_THINK_STYLE=none,WW_THINK_STYLE=terse", text)  # the arm's own value comes after the pin
+
     def test_warnings_for_unbracketed_and_session_wide(self):
         p = wb.parse_plan(["X1:WW_A=1", "C", "X2:WW_STEP_TIMING=0"])
         w = " | ".join(p["warnings"])

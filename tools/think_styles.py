@@ -1,19 +1,30 @@
 """Reasoning-style instructions (app_build.py --think-style, quality.sh QUALITY_THINK_STYLE, needles.py --think-style).
 
-The one place the instruction text lives. `none` adds nothing (prompts byte-identical to the plain fixture); `terse`
-asks the model to reason in short bullets, headings and code fragments instead of flowing prose and to keep the plan
-compact: a prompt-side attempt to make planning text more predictable for the code-tuned drafter
-(benchmarks/harness/plans/think-style-bracket.md). A style instruction is user-visible: promoting one is a policy call.
+`none` adds nothing (prompts byte-identical to the plain fixture); `terse` asks the model to reason in short bullets,
+headings and code fragments instead of flowing prose and to keep the plan compact
+(benchmarks/harness/plans/think-style-bracket.md, session E: benchmarks/reports/session-e-20261210.md).
+
+The texts live in tools/think_styles/<style>.txt, read here and compiled into the engine (`WW_THINK_STYLE`, per-request
+`think_style` / `thinking.style`, API.md "Reasoning style"; terse is this installation's production default since
+2026-12-10). The engine skips its own injection when the system prompt already starts with the text, so a client-side
+style sent to a terse engine is not doubled.
 """
+from pathlib import Path
+
 NONE = "none"
+# The instruction texts live in tools/think_styles/<style>.txt: the engine compiles the same file in
+# (src/think_style.rs, include_str!) for its WW_THINK_STYLE / think_style injection, so there is one copy.
+# Trailing newlines are not part of the text (both readers strip them).
+DIR = Path(__file__).resolve().with_name("think_styles")
+
+
+def _read(style: str) -> str:
+    return (DIR / f"{style}.txt").read_text(encoding="utf-8").rstrip("\n")
+
 
 STYLES = {
     NONE: "",
-    "terse": (
-        "Reasoning style: when you think, write short bullet points, headings and code fragments, not flowing prose. "
-        "Keep the plan compact: name the decisions, the files and the steps; do not restate the task, do not narrate, "
-        "and skip explanations that the code itself makes obvious. Use the same style for any plan you show the user."
-    ),
+    "terse": _read("terse"),
 }
 
 

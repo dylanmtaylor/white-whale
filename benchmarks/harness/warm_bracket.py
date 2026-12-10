@@ -65,6 +65,10 @@ FATAL = re.compile(r"error 700|terminating worker|illegal memory|Could not retir
 # fallback path, so the bracket is no longer comparable.
 STICKY = re.compile(r"hop fusion: disabled for the process|disabled for this process")
 RECOVERY = re.compile(r"MoE allocation OOM|recovery=exhausted|scratch recovery|scratch OOM|out of memory", re.I)
+# Identity pins on top of production.env (lib.sh HARNESS_PINS, warm_bracket.sh SESSION_ENV, the cold gate's arm
+# settings): production injects the terse reasoning style (WW_THINK_STYLE=terse, API.md "Reasoning style"), which
+# changes every thinking prompt; pinned to none, controls stay comparable to the stored reference hashes.
+IDENTITY_PINS = {"WW_THINK_STYLE": "none"}
 FLAG_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 CONTROL_RE = re.compile(r"^C\d*$")
@@ -191,7 +195,11 @@ def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
         if not a["control"] and (p is None or nx is None):
             warnings.append(f"{a['name']}: no control on {'both sides' if p is None and nx is None else 'one side'}"
                             " -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)")
-        for k in a["set"]:
+        for k, v in a["set"].items():
+            if k in IDENTITY_PINS and v != IDENTITY_PINS[k]:
+                warnings.append(f"{a['name']}: {k}={v} changes the rendered prompts, so its greedy hashes differ from the"
+                                " references by design (identity marks the arm invalid; compare tok/s and the app's"
+                                " ~style hashes instead)")
             if k in SESSION_WIDE:
                 warnings.append(f"{a['name']}: {k} is session-wide (boot env); flipping it mid-session skews the windows")
     for a in arms:
@@ -1119,7 +1127,7 @@ def gate_script(out, arms, image, wt, template=GATE_TEMPLATE):
     # under <wt>/benchmarks/results/agents: check.py reads its 25k reference from ../e0-e2-20261205
     g = Path(wt) / "benchmarks" / "results" / "agents" / f"{out.name}-gate"
     tmp = f"/tmp/{out.name}-gate"
-    c = f"WT={wt},WW_IMAGE={image},WW_STEP_TIMING=1"
+    c = f"WT={wt},WW_IMAGE={image},WW_STEP_TIMING=1," + ",".join(f"{k}={v}" for k, v in IDENTITY_PINS.items())
     k = "CHECK=--off,CHECK=--arena2"
     specs = [f"GC:gate,{c},{k}"] + [f"{n}:gate,{c},{','.join(f'{a}={b}' for a, b in s.items())},{k}" for n, s in arms] \
         + [f"GCC:gate,{c},{k}"]

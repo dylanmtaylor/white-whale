@@ -567,12 +567,19 @@ struct DraftStats {
 struct ThinkingStats {
     temperature: Option<f32>,
     cuts: usize,
+    /// `think_style` other than none (src/think_style.rs), set at admission.
+    style: Option<&'static str>,
 }
 impl ThinkingStats {
     /// Suffix of the per-request `speculative` lines: only with a thinking
-    /// temperature in effect (the lines are unchanged otherwise).
+    /// temperature or a reasoning style in effect (the lines are unchanged otherwise).
     fn suffix(&self) -> String {
-        self.temperature.map_or(String::new(), |t| format!(" thinking_temperature={t} boundary_cuts={}", self.cuts))
+        let mut s =
+            self.temperature.map_or(String::new(), |t| format!(" thinking_temperature={t} boundary_cuts={}", self.cuts));
+        if let Some(style) = self.style {
+            s.push_str(&format!(" think_style={style}"));
+        }
+        s
     }
 }
 
@@ -809,6 +816,13 @@ impl Session {
         if step.thinking.is_some() {
             self.stats.thinking.temperature = step.thinking;
         }
+    }
+
+    /// `think_style` (src/think_style.rs): the request's reasoning style, for
+    /// its `speculative` log lines (the scheduler sets it at admission, only
+    /// for a style other than none).
+    pub(crate) fn set_think_style(&mut self, style: &'static str) {
+        self.stats.thinking.style = Some(style);
     }
 
     fn set_temperature(&mut self, temperature: f32) {
@@ -3782,6 +3796,8 @@ mod tests {
         assert_eq!(ThinkingStats::default().suffix(), "");
         s.stats.thinking.cuts = 2;
         assert_eq!(s.stats.thinking.suffix(), " thinking_temperature=0.3 boundary_cuts=2");
+        s.set_think_style("terse");
+        assert_eq!(s.stats.thinking.suffix(), " thinking_temperature=0.3 boundary_cuts=2 think_style=terse");
     }
 
     /// `thinking_temperature`: the scheduler's per-step value. The request's

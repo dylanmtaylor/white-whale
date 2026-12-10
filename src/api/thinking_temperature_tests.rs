@@ -27,6 +27,7 @@ fn prepared(thinking: bool, temperature: f32, thinking_temperature: Option<f32>)
         requested: Some(64),
         temperature,
         thinking_temperature,
+        think_style: None,
         seed: None,
         stops: vec![],
         stream: false,

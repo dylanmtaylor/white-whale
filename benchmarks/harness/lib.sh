@@ -73,9 +73,15 @@ compose() {
         -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }
 
-# apply_env ENV=VAL...: production settings first, then the caller's.
+# apply_env ENV=VAL...: production settings first, then the harness identity pins, then the caller's.
+# Identity pin: WW_THINK_STYLE=none. Production injects the terse reasoning instruction (production.env, API.md
+# "Reasoning style"), which changes every thinking prompt and so every greedy reference hash (r82, the planning
+# hashes, PRIME_REF, NEEDLE_REF, the app fixture); harness servers boot without it so controls stay comparable to
+# the stored references. Pass WW_THINK_STYLE=terse as an ENV=VAL argument (or BOOT_ENV / an arm flag) to measure it.
+HARNESS_PINS=(WW_THINK_STYLE=none)
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
+    local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done
     local kv; for kv in "$@"; do export "$(ww_env_kv "$kv")"; done
     export WW_TP2_IMAGE="${WW_IMAGE:?set WW_IMAGE to the engine image under test}"
     export WW_HOST_PREFIX_DIR="$OUT/prefix-scratch" WW_PLANS_DIR="$REPO/plans"

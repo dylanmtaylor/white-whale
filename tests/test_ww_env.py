@@ -96,8 +96,16 @@ class GateScript(unittest.TestCase):
 
 
 class Rename(unittest.TestCase):
+    # production settings added after the rename: in production.env only (the fixture is a verbatim pre-rename copy;
+    # src/env_registry/tests.rs ADDED_AFTER_RENAME)
+    ADDED_AFTER_RENAME = ("WW_THINK_STYLE",)
+
     def test_production_env_round_trip(self):
-        old, new = OLD_PROD.read_text(), NEW_PROD.read_text()
+        old, full = OLD_PROD.read_text(), NEW_PROD.read_text()
+        new = "".join(line for line in full.splitlines(keepends=True)
+                      if line.split("=", 1)[0] not in self.ADDED_AFTER_RENAME)
+        for name in self.ADDED_AFTER_RENAME:
+            self.assertIn(f"\n{name}=", full)
         self.assertEqual(env_rename.convert(old), new)
         self.assertEqual(env_rename.convert(new, reverse=True), old)
 

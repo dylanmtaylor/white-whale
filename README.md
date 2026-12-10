@@ -131,6 +131,7 @@ Run these from the checkout, with `ww` defined as in step 5 (host-built image: d
 - Logs: `docker logs -f white-whale`.
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token.
+- Reasoning style: this installation's `compose.yml` and profile set `WW_THINK_STYLE=terse` (a short bullet-style reasoning instruction in front of the system prompt of thinking requests; engine default `none`). Clients opt out per request with `think_style: "none"` / `thinking.style: "none"` ([API.md](API.md#reasoning-style)).
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
 - Upgrade:
   1. update the checkout;
