@@ -1,0 +1,14 @@
+20:23:54 g-off start set={} tasks=planning temp=0 
+g-off rc 0 xid 519 {"decode_tok_s": 190.51, "wall_tok_s": 175.31, "tokens_per_step": 3.278, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "reasoning_tokens": 89445, "tool_calls": 13, "tool_call_errors": 0, "errors": [], "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 524.232}
+20:32:39 g-off end
+20:32:39 g-exact start set={"WW_SPEC_ACCEPT":"exact"} tasks=planning temp=0 
+g-exact rc 0 xid 519 {"decode_tok_s": 193.47, "wall_tok_s": 188.2, "tokens_per_step": 3.281, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "reasoning_tokens": 89445, "tool_calls": 13, "tool_call_errors": 0, "errors": [], "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 488.349}
+20:40:48 g-exact end
+20:40:48 g-tt0 start set={"WW_THINKING_TEMPERATURE":"0"} tasks=planning temp=0 
+g-tt0 rc 0 xid 519 {"decode_tok_s": 193.73, "wall_tok_s": 188.47, "tokens_per_step": 3.281, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "reasoning_tokens": 89445, "tool_calls": 13, "tool_call_errors": 0, "errors": [], "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 487.647}
+20:48:56 g-tt0 end
+DONE
+g-off 2bb91304ddcd
+g-exact 2bb91304ddcd
+g-tt0 2bb91304ddcd
+IDENTITY OK

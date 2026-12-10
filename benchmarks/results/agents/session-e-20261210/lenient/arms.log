@@ -1,0 +1,28 @@
+21:51:29 G start set={"WW_SPEC_ACCEPT":"exact","WW_SPEC_SAMPLING":""} tasks=planning temp=1 
+G rc 0 xid 519 {"decode_tok_s": 152.51, "wall_tok_s": 138.85, "tokens_per_step": 2.501, "accepted_per_step": 1.505, "proposed_per_step": 2.761, "thinking_share": 0.979, "output_tokens": 77855, "reasoning_tokens": 76217, "tool_calls": 31, "tool_call_errors": 0, "errors": [], "sha256": "5aa3ce822bd30cd2d845ab388f40af542da8d5877c5753266586091588f7a4a3", "wall_s": 560.719}
+22:00:50 G end
+22:00:50 T9 start set={"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.09","WW_SPEC_ACCEPT_DELTA":"0.3"} tasks=planning temp=1 
+T9 rc 0 xid 519 {"decode_tok_s": 227.7, "wall_tok_s": 210.03, "tokens_per_step": 4.051, "accepted_per_step": 3.06, "proposed_per_step": 3.682, "thinking_share": 0.9876, "output_tokens": 93215, "reasoning_tokens": 92061, "tool_calls": 18, "tool_call_errors": 0, "errors": [], "sha256": "dbe6028708409b5819881ccee72076e62203ab01e170d201af7d404d6c749ef2", "wall_s": 443.821}
+22:08:14 T9 end
+22:08:14 T5 start set={"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.05","WW_SPEC_ACCEPT_DELTA":"0.2"} tasks=planning temp=1 
+T5 rc 0 xid 519 {"decode_tok_s": 245.3, "wall_tok_s": 222.02, "tokens_per_step": 4.422, "accepted_per_step": 3.433, "proposed_per_step": 4.016, "thinking_share": 0.9878, "output_tokens": 87586, "reasoning_tokens": 86518, "tool_calls": 19, "tool_call_errors": 0, "errors": [], "sha256": "c0587bb98475be6f46a3acfc4d3aab8871e4c14dc0857c725f5c572dfa358013", "wall_s": 394.494}
+22:14:49 T5 end
+22:14:49 E2 start set={"WW_SPEC_ACCEPT":"exact"} tasks=planning temp=1 
+E2 rc 0 xid 519 {"decode_tok_s": 163.15, "wall_tok_s": 159.14, "tokens_per_step": 2.808, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 595.128}
+22:24:44 E2 end
+22:24:44 T9-g start set={"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.09","WW_SPEC_ACCEPT_DELTA":"0.3"} tasks=planning temp=0 
+T9-g rc 0 xid 519 {"decode_tok_s": 225.45, "wall_tok_s": 185.66, "tokens_per_step": 3.836, "accepted_per_step": 2.849, "proposed_per_step": 3.441, "thinking_share": 0.9564, "output_tokens": 56844, "reasoning_tokens": 54367, "tool_calls": 27, "tool_call_errors": 0, "errors": [], "sha256": "22d7a917b4334a24f65a7cd026593208ec3f41752fcf6d713461be0ad2cb4c42", "wall_s": 306.172}
+22:29:51 T9-g end
+22:29:51 E-def1 start set={"WW_SPEC_ACCEPT":"exact"} tasks=default temp=1 
+E-def1 rc 0 xid 519 {"decode_tok_s": 217.61, "wall_tok_s": 176.57, "tokens_per_step": 4.281, "accepted_per_step": 3.3, "proposed_per_step": 4.923, "thinking_share": 0.513, "output_tokens": 102582, "reasoning_tokens": 52626, "tool_calls": 100, "tool_call_errors": 0, "errors": [], "sha256": "9ba9d2ea89ed26c9ada15d107ab8b48f5333944a18191080b6d20307e9e95c74", "wall_s": 580.96}
+22:39:32 E-def1 end
+22:39:32 T9-def start set={"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.09","WW_SPEC_ACCEPT_DELTA":"0.3"} tasks=default temp=1 
+T9-def rc 0 xid 519 {"decode_tok_s": 277.7, "wall_tok_s": 199.64, "tokens_per_step": 5.754, "accepted_per_step": 4.814, "proposed_per_step": 6.154, "thinking_share": 0.6779, "output_tokens": 56629, "reasoning_tokens": 38387, "tool_calls": 76, "tool_call_errors": 0, "errors": [], "sha256": "301e05287542315e7c622fc56e7a1374e559b2acc6144333a7aa5e90fc10ff84", "wall_s": 283.655}
+22:44:16 T9-def end
+22:44:16 T5-def start set={"WW_SPEC_ACCEPT":"typical","WW_SPEC_ACCEPT_EPS":"0.05","WW_SPEC_ACCEPT_DELTA":"0.2"} tasks=default temp=1 
+T5-def rc 0 xid 519 {"decode_tok_s": 291.97, "wall_tok_s": 201.64, "tokens_per_step": 5.622, "accepted_per_step": 4.692, "proposed_per_step": 5.379, "thinking_share": 0.8919, "output_tokens": 43670, "reasoning_tokens": 38951, "tool_calls": 59, "tool_call_errors": 0, "errors": [], "sha256": "9fc20a8b248d97bedb3dc5fb2969fd9a6de2c53646e73d5e4d11b19de444fbd0", "wall_s": 216.569}
+22:47:53 T5-def end
+22:47:53 E-def2 start set={"WW_SPEC_ACCEPT":"exact"} tasks=default temp=1 
+E-def2 rc 0 xid 519 {"decode_tok_s": 220.75, "wall_tok_s": 193.38, "tokens_per_step": 4.292, "accepted_per_step": 3.3, "proposed_per_step": 4.923, "thinking_share": 0.513, "output_tokens": 102582, "reasoning_tokens": 52626, "tool_calls": 100, "tool_call_errors": 0, "errors": [], "sha256": "9ba9d2ea89ed26c9ada15d107ab8b48f5333944a18191080b6d20307e9e95c74", "wall_s": 530.479}
+22:56:43 E-def2 end
+DONE

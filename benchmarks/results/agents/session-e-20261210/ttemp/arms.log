@@ -1,0 +1,22 @@
+20:49:13 U1 start set={} tasks=planning temp=1 
+U1 rc 0 xid 519 {"decode_tok_s": 160.11, "wall_tok_s": 150.33, "tokens_per_step": 2.806, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 629.992}
+20:59:43 U1 end
+20:59:44 T6 start set={"WW_THINKING_TEMPERATURE":"0.6"} tasks=planning temp=1 
+T6 rc 0 xid 519 {"decode_tok_s": 167.27, "wall_tok_s": 157.22, "tokens_per_step": 2.962, "accepted_per_step": 1.966, "proposed_per_step": 3.053, "thinking_share": 0.9872, "output_tokens": 83718, "reasoning_tokens": 82646, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "f8c1abda9050f001e9e2ebde1f590611899f8481dea6f3aded70a76c2e2031bb", "wall_s": 532.502}
+21:08:36 T6 end
+21:08:36 T3 start set={"WW_THINKING_TEMPERATURE":"0.3"} tasks=planning temp=1 
+T3 rc 0 xid 519 {"decode_tok_s": 175.25, "wall_tok_s": 152.34, "tokens_per_step": 3.035, "accepted_per_step": 2.041, "proposed_per_step": 3.132, "thinking_share": 0.9477, "output_tokens": 67082, "reasoning_tokens": 63574, "tool_calls": 27, "tool_call_errors": 0, "errors": [], "sha256": "36e4d494c8dffbc01b26f2c6d417685b05f0cee038dcfde7122d3102c1e5b716", "wall_s": 440.344}
+21:15:57 T3 end
+21:15:57 T0 start set={"WW_THINKING_TEMPERATURE":"0"} tasks=planning temp=1 
+T0 rc 0 xid 519 {"decode_tok_s": 187.09, "wall_tok_s": 177.07, "tokens_per_step": 3.146, "accepted_per_step": 2.15, "proposed_per_step": 3.241, "thinking_share": 0.9846, "output_tokens": 81066, "reasoning_tokens": 79820, "tool_calls": 18, "tool_call_errors": 0, "errors": [], "sha256": "e2ebf3bc9d1cde0177f25db8d520a47a350563740edc289edd0a02d1fa82321a", "wall_s": 457.819}
+21:23:35 T0 end
+21:23:35 U2 start set={} tasks=planning temp=1 
+U2 rc 0 xid 519 {"decode_tok_s": 163.23, "wall_tok_s": 159.21, "tokens_per_step": 2.808, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 594.868}
+21:33:30 U2 end
+DONE
+23:44:02 T0b start set={"WW_THINKING_TEMPERATURE":"0"} tasks=planning temp=1 
+T0b rc 0 xid 519 {"decode_tok_s": 184.29, "wall_tok_s": 179.04, "tokens_per_step": 3.148, "accepted_per_step": 2.15, "proposed_per_step": 3.241, "thinking_share": 0.9846, "output_tokens": 81066, "reasoning_tokens": 79820, "tool_calls": 18, "tool_call_errors": 0, "errors": [], "sha256": "e2ebf3bc9d1cde0177f25db8d520a47a350563740edc289edd0a02d1fa82321a", "wall_s": 452.772}
+23:51:35 T0b end
+23:51:35 U3 start set={} tasks=planning temp=1 
+U3 rc 0 xid 519 {"decode_tok_s": 161.83, "wall_tok_s": 157.78, "tokens_per_step": 2.808, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 600.256}
+00:01:36 U3 end

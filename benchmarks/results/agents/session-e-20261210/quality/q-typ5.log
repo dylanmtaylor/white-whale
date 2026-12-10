@@ -1,0 +1,4 @@
+deepseek-flash GSM8K first 200: 195/200 = 97.5%  (truncated 0, errors 0, 166s)
+deepseek-flash HumanEval 164: 156/164 = 95.1%  (truncated 6, errors 0, 257s)
+wrote /home/theo/llm/white-whale/benchmarks/results/agents/session-e-20261210/quality/q-typ5.jsonl | thinking True | effort None | temperature 1.0 | top_p None | seed 20261210
+rc=0

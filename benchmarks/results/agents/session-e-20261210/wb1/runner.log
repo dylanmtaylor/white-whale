@@ -1,0 +1,18 @@
+2026-12-09T20:13:07-08:00 session start: 2 warm arms, phases c6,c1,25k,needle, prime cold
+2026-12-09T20:16:14-08:00 prime prime: 186.8 s, hashes ok, prefix_reused_tokens=0
+2026-12-09T20:19:42-08:00 prime prime-coding: 207.9 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-09T20:20:17-08:00 prime prime-25k: 35.5 s, hashes ok, prefix_reused_tokens=153600
+2026-12-09T20:20:18-08:00 arm C1: generation 1, set {}
+2026-12-09T20:20:52-08:00   c6: 33.2 s, hashes 18/18, step_ms=42.77, forward_ms=37.373, tokens_per_step=23.04, fills=8418
+2026-12-09T20:21:03-08:00   c1: 11.6 s, hashes 3/3, step_ms=18.72, tokens_per_step=6.19, fills=975
+2026-12-09T20:21:26-08:00   25k: 23.1 s, hashes 2/2, forward_ms=42.713, tok_s=750.8, tokens_per_step=38.3, fills=3642
+2026-12-09T20:21:45-08:00   needle: 18.9 s, hashes 2/2, fills=1561
+2026-12-09T20:21:46-08:00 arm C2: generation 2, set {}
+2026-12-09T20:22:20-08:00   c6: 33.2 s, hashes 18/18, step_ms=42.54, forward_ms=37.595, tokens_per_step=23.0, fills=8827
+2026-12-09T20:22:32-08:00   c1: 12.0 s, hashes 3/3, step_ms=18.71, tokens_per_step=6.19, fills=918
+2026-12-09T20:22:55-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.843, tok_s=752.1, tokens_per_step=38.38, fills=3522
+2026-12-09T20:22:58-08:00   needle: 3.1 s, hashes 2/2, fills=2448
+2026-12-09T20:22:58-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-e-20261210/wb1/RELEASE to finish)
+2026-12-10T00:08:43-08:00 hold ended after 13520 s (released)
+2026-12-10T00:08:54-08:00 restoring production
+2026-12-10T00:08:54-08:00 restored: white-whale white-whale:latest

@@ -1,0 +1,23 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "needle"
+ ],
+ "warnings": []
+}

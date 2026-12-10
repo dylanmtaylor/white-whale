@@ -1,0 +1,135 @@
+2026-12-10T07:51:35.022418796Z speculative source=learned rounds=11 proposed=70 accepted=47 solo_width=9 solo_rounds=11 solo_proposed=70 solo_accepted=47 spec_sampling steps=5 proposed=39 accepted=29 residual_resamples=2 fallback_resamples=0 thinking_temperature=0 boundary_cuts=1
+2026-12-10T07:51:35.022441456Z speculative source=lookup rounds=1 proposed=16 accepted=12 thinking_temperature=0 boundary_cuts=1
+2026-12-10T07:51:35.722547164Z runtime flags: generation=57 reset to boot values: WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 WW_FAST_ATTN_V3_MIN_ROWS=16 WW_EXPAND_PREPARE_V2=1 WW_STABLE_DOT_WS=1 WW_STABLE_DOT_WS_R=8 WW_STABLE_DOT_WS_TB=4 WW_ROUTE_TOPK_V2=1 WW_EXPERT_EPILOGUE_FUSE=<unset> WW_DRAFT_EXPERT_GROUP=<unset> WW_DECODE_INDEX_MMA=3 WW_INDEX_SCORE_EPILOGUE=2 WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_INDEX_SELECT_BATCH_MIB=<unset> WW_QKV_PREP_FUSE=1 WW_EXPERT_GRID_FIT=1 WW_DENSE_GROUPED=<unset> WW_HEAD_TOKEN_TILES=8 WW_HEAD_ROW_TILES=1 WW_VERIFY_MX_TILES=4 WW_VERIFY_MX_TILES_UPTO=48 WW_SPLIT_ARGMAX=1 WW_CONFIDENCE_THRESHOLD=0.4 WW_CONFIDENCE_BATCH_DELTA=0.1 WW_TREE_LOWCONF=<unset> WW_TREE_LOWCONF_WIDTH=<unset> WW_TREE_LOWCONF_DEPTH=<unset> WW_TREE_LOWCONF_MAX_CONF=<unset> WW_GATE_MIN_CHAIN=<unset> WW_DRAFT_SKIP=<unset> WW_DRAFT_SKIP_AFTER=<unset> WW_DRAFT_SKIP_PROBE_EVERY=<unset> WW_SPEC_SAMPLING=1 WW_SPEC_SAMPLING_DRAFT_TEMP=<unset> WW_SPEC_ACCEPT=<unset> WW_SPEC_ACCEPT_EPS=<unset> WW_SPEC_ACCEPT_DELTA=<unset> WW_THINKING_TEMPERATURE=<unset> WW_STEP_TIMING=1
+2026-12-10T07:51:35.849603106Z prefix tier=ram tokens=37888
+2026-12-10T07:51:35.849623717Z prefix grid restore=last_prefix tokens=37888 prompt=37944 rows_saved=0
+2026-12-10T07:51:35.849901338Z prefix DSpark tokens=37888
+2026-12-10T07:51:35.941065579Z prefill tokens=37944 reused=37888 seconds=0.090
+2026-12-10T07:52:30.276336879Z speculative source=learned rounds=3119 proposed=8477 accepted=5061 solo_width=9 solo_rounds=3119 solo_proposed=8477 solo_accepted=5061 spec_sampling steps=3014 proposed=8477 accepted=5061 residual_resamples=1861 fallback_resamples=0
+2026-12-10T07:52:30.276373049Z speculative source=lookup rounds=3 proposed=55 accepted=8
+2026-12-10T07:52:30.359699480Z prefix tier=disk tokens=46208
+2026-12-10T07:52:30.359775500Z prefix grid restore=last_prefix tokens=46208 prompt=46221 rows_saved=0
+2026-12-10T07:52:30.360779205Z prefix DSpark tokens=46208
+2026-12-10T07:52:30.405999604Z prefill tokens=46221 reused=46208 seconds=0.044
+2026-12-10T07:53:25.365965951Z speculative source=learned rounds=3159 proposed=8170 accepted=4931 solo_width=9 solo_rounds=3159 solo_proposed=8170 solo_accepted=4931 spec_sampling steps=3087 proposed=8170 accepted=4931 residual_resamples=1821 fallback_resamples=0
+2026-12-10T07:53:25.365995951Z speculative source=lookup rounds=11 proposed=281 accepted=90
+2026-12-10T07:53:25.457778665Z prefix tier=disk tokens=54464
+2026-12-10T07:53:25.457811675Z prefix grid restore=last_prefix tokens=54464 prompt=54477 rows_saved=0
+2026-12-10T07:53:25.458839590Z prefix DSpark tokens=54464
+2026-12-10T07:53:25.504830143Z prefill tokens=54477 reused=54464 seconds=0.045
+2026-12-10T07:54:17.792331435Z speculative source=learned rounds=2966 proposed=8320 accepted=5116 solo_width=9 solo_rounds=2966 solo_proposed=8320 solo_accepted=5116 spec_sampling steps=2883 proposed=8320 accepted=5116 residual_resamples=1744 fallback_resamples=0
+2026-12-10T07:54:17.792369476Z speculative source=lookup rounds=9 proposed=282 accepted=100
+2026-12-10T07:54:17.805693853Z prefix tier=ram tokens=39616
+2026-12-10T07:54:17.805714313Z prefix grid restore=last_prefix tokens=39616 prompt=39619 rows_saved=0
+2026-12-10T07:54:17.805890854Z prefix DSpark tokens=39616
+2026-12-10T07:54:17.833919406Z prefill tokens=39619 reused=39616 seconds=0.027
+2026-12-10T07:54:50.108842031Z speculative source=learned rounds=1913 proposed=5039 accepted=2957 solo_width=9 solo_rounds=1913 solo_proposed=5039 solo_accepted=2957 spec_sampling steps=1876 proposed=5039 accepted=2957 residual_resamples=1191 fallback_resamples=0
+2026-12-10T07:54:50.108877081Z speculative source=lookup rounds=1 proposed=16 accepted=1
+2026-12-10T07:54:51.220735325Z prefix tier=disk tokens=44480
+2026-12-10T07:54:51.220759335Z prefix grid restore=last_prefix tokens=44480 prompt=44509 rows_saved=0
+2026-12-10T07:54:51.221854061Z prefix DSpark tokens=44480
+2026-12-10T07:54:51.290709259Z prefill tokens=44509 reused=44480 seconds=0.068
+2026-12-10T07:54:51.795140291Z speculative source=learned rounds=21 proposed=118 accepted=75 solo_width=9 solo_rounds=21 solo_proposed=118 solo_accepted=75 spec_sampling steps=21 proposed=118 accepted=75 residual_resamples=13 fallback_resamples=0
+2026-12-10T07:54:51.795173991Z speculative source=lookup rounds=1 proposed=16 accepted=8
+2026-12-10T07:54:52.373468356Z prefix tier=disk tokens=44608
+2026-12-10T07:54:52.373495216Z prefix grid restore=last_prefix tokens=44608 prompt=44625 rows_saved=0
+2026-12-10T07:54:52.374586532Z prefix DSpark tokens=44608
+2026-12-10T07:54:52.431093488Z prefill tokens=44625 reused=44608 seconds=0.055
+2026-12-10T07:55:49.917912379Z speculative source=learned rounds=3399 proposed=8231 accepted=4790 solo_width=9 solo_rounds=3399 solo_proposed=8231 solo_accepted=4790 spec_sampling steps=3285 proposed=8231 accepted=4790 residual_resamples=1985 fallback_resamples=0
+2026-12-10T07:55:49.917952139Z speculative source=lookup rounds=2 proposed=32 accepted=0
+2026-12-10T07:55:50.010198555Z prefix tier=disk tokens=52864
+2026-12-10T07:55:50.010224526Z prefix grid restore=last_prefix tokens=52864 prompt=52921 rows_saved=0
+2026-12-10T07:55:50.011284621Z prefix DSpark tokens=52864
+2026-12-10T07:55:50.105468157Z prefill tokens=52921 reused=52864 seconds=0.093
+2026-12-10T07:56:36.475829605Z speculative source=learned rounds=2631 proposed=8956 accepted=5543 solo_width=9 solo_rounds=2631 solo_proposed=8956 solo_accepted=5543 spec_sampling steps=2600 proposed=8956 accepted=5543 residual_resamples=1677 fallback_resamples=0
+2026-12-10T07:56:36.475857695Z speculative source=lookup rounds=6 proposed=120 accepted=10
+2026-12-10T07:56:36.589412499Z prefix tier=disk tokens=61184
+2026-12-10T07:56:36.589438200Z prefix grid restore=last_prefix tokens=61184 prompt=61198 rows_saved=0
+2026-12-10T07:56:36.590668026Z prefix DSpark tokens=61184
+2026-12-10T07:56:36.639950475Z prefill tokens=61198 reused=61184 seconds=0.047
+2026-12-10T07:57:25.310962240Z speculative source=learned rounds=2765 proposed=8519 accepted=5295 solo_width=9 solo_rounds=2765 solo_proposed=8519 solo_accepted=5295 spec_sampling steps=2735 proposed=8519 accepted=5295 residual_resamples=1675 fallback_resamples=0
+2026-12-10T07:57:25.311004381Z speculative source=lookup rounds=8 proposed=224 accepted=123
+2026-12-10T07:57:25.322291258Z prefix tier=ram tokens=37888
+2026-12-10T07:57:25.322306468Z prefix grid restore=last_prefix tokens=37888 prompt=37916 rows_saved=0
+2026-12-10T07:57:25.322565299Z prefix DSpark tokens=37888
+2026-12-10T07:57:25.380454782Z prefill tokens=37916 reused=37888 seconds=0.057
+2026-12-10T07:58:12.805465384Z speculative source=learned rounds=2652 proposed=8604 accepted=5525 solo_width=9 solo_rounds=2652 solo_proposed=8604 solo_accepted=5525 spec_sampling steps=2583 proposed=8604 accepted=5525 residual_resamples=1553 fallback_resamples=0
+2026-12-10T07:58:12.805512644Z speculative source=lookup rounds=3 proposed=72 accepted=11
+2026-12-10T07:58:12.888751586Z prefix tier=disk tokens=46144
+2026-12-10T07:58:12.888779166Z prefix grid restore=last_prefix tokens=46144 prompt=46183 rows_saved=0
+2026-12-10T07:58:12.889829851Z prefix DSpark tokens=46144
+2026-12-10T07:58:12.958090967Z prefill tokens=46183 reused=46144 seconds=0.067
+2026-12-10T07:58:15.170316867Z speculative source=learned rounds=110 proposed=458 accepted=305 solo_width=9 solo_rounds=110 solo_proposed=458 solo_accepted=305 spec_sampling steps=109 proposed=458 accepted=305 residual_resamples=64 fallback_resamples=0
+2026-12-10T07:58:15.170367147Z speculative source=lookup rounds=2 proposed=40 accepted=1
+2026-12-10T07:58:16.249287425Z prefix tier=disk tokens=46592
+2026-12-10T07:58:16.249315915Z prefix grid restore=last_prefix tokens=46592 prompt=46619 rows_saved=0
+2026-12-10T07:58:16.250435851Z prefix DSpark tokens=46592
+2026-12-10T07:58:16.314561645Z prefill tokens=46619 reused=46592 seconds=0.063
+2026-12-10T07:58:16.688884219Z speculative source=learned rounds=15 proposed=92 accepted=59 solo_width=9 solo_rounds=15 solo_proposed=92 solo_accepted=59 spec_sampling steps=15 proposed=92 accepted=59 residual_resamples=10 fallback_resamples=0
+2026-12-10T07:58:16.688908219Z speculative source=lookup rounds=1 proposed=16 accepted=1
+2026-12-10T07:58:17.265693067Z prefix tier=disk tokens=46656
+2026-12-10T07:58:17.265724017Z prefix grid restore=last_prefix tokens=46656 prompt=46706 rows_saved=0
+2026-12-10T07:58:17.266789282Z prefix DSpark tokens=46656
+2026-12-10T07:58:17.350982048Z prefill tokens=46706 reused=46656 seconds=0.083
+2026-12-10T07:58:17.665750660Z speculative source=learned rounds=13 proposed=75 accepted=45 solo_width=9 solo_rounds=13 solo_proposed=75 solo_accepted=45 spec_sampling steps=13 proposed=75 accepted=45 residual_resamples=9 fallback_resamples=0
+2026-12-10T07:58:17.665775470Z speculative source=lookup rounds=1 proposed=16 accepted=5
+2026-12-10T07:58:18.241210871Z prefix tier=disk tokens=46720
+2026-12-10T07:58:18.241237202Z prefix grid restore=last_prefix tokens=46720 prompt=46781 rows_saved=0
+2026-12-10T07:58:18.242298907Z prefix DSpark tokens=46720
+2026-12-10T07:58:18.333712709Z prefill tokens=46781 reused=46720 seconds=0.090
+2026-12-10T07:58:19.002029710Z speculative source=learned rounds=33 proposed=126 accepted=84 solo_width=9 solo_rounds=33 solo_proposed=126 solo_accepted=84 spec_sampling steps=33 proposed=126 accepted=84 residual_resamples=17 fallback_resamples=0
+2026-12-10T07:58:19.002066960Z speculative source=lookup rounds=1 proposed=16 accepted=2
+2026-12-10T07:58:19.609362582Z prefix tier=disk tokens=46976
+2026-12-10T07:58:19.609391363Z prefix grid restore=last_prefix tokens=46976 prompt=47018 rows_saved=0
+2026-12-10T07:58:19.610507028Z prefix DSpark tokens=46976
+2026-12-10T07:58:19.683017915Z prefill tokens=47018 reused=46976 seconds=0.071
+2026-12-10T07:58:20.709427757Z speculative source=learned rounds=47 proposed=200 accepted=133 solo_width=9 solo_rounds=47 solo_proposed=200 solo_accepted=133 spec_sampling steps=47 proposed=200 accepted=133 residual_resamples=28 fallback_resamples=0
+2026-12-10T07:58:20.709459637Z speculative source=lookup rounds=3 proposed=56 accepted=20
+2026-12-10T07:58:21.787492330Z prefix tier=disk tokens=47232
+2026-12-10T07:58:21.787520091Z prefix grid restore=last_prefix tokens=47232 prompt=47275 rows_saved=0
+2026-12-10T07:58:21.788650556Z prefix DSpark tokens=47232
+2026-12-10T07:58:21.863514345Z prefill tokens=47275 reused=47232 seconds=0.074
+2026-12-10T07:58:22.276517864Z speculative source=learned rounds=13 proposed=77 accepted=58 solo_width=9 solo_rounds=13 solo_proposed=77 solo_accepted=58 spec_sampling steps=13 proposed=77 accepted=58 residual_resamples=6 fallback_resamples=0
+2026-12-10T07:58:22.276547895Z speculative source=lookup rounds=3 proposed=96 accepted=20
+2026-12-10T07:58:23.354347726Z prefix tier=disk tokens=47360
+2026-12-10T07:58:23.354366767Z prefix grid restore=last_prefix tokens=47360 prompt=47424 rows_saved=0
+2026-12-10T07:58:23.355523793Z prefix DSpark tokens=47360
+2026-12-10T07:58:23.446325962Z prefill tokens=47424 reused=47360 seconds=0.090
+2026-12-10T07:59:08.586911758Z speculative source=learned rounds=2514 proposed=8734 accepted=5640 solo_width=9 solo_rounds=2514 solo_proposed=8734 solo_accepted=5640 spec_sampling steps=2485 proposed=8734 accepted=5640 residual_resamples=1553 fallback_resamples=0
+2026-12-10T07:59:08.586935919Z speculative source=lookup rounds=7 proposed=144 accepted=30
+2026-12-10T07:59:08.598212785Z prefix tier=ram tokens=37824
+2026-12-10T07:59:08.598230556Z prefix grid restore=last_prefix tokens=37824 prompt=37884 rows_saved=0
+2026-12-10T07:59:08.598496937Z prefix DSpark tokens=37824
+2026-12-10T07:59:08.692071830Z prefill tokens=37884 reused=37824 seconds=0.093
+2026-12-10T08:00:05.433896402Z speculative source=learned rounds=3266 proposed=8190 accepted=4919 solo_width=9 solo_rounds=3266 solo_proposed=8190 solo_accepted=4919 spec_sampling steps=3068 proposed=8190 accepted=4919 residual_resamples=1845 fallback_resamples=0
+2026-12-10T08:00:05.433934053Z speculative source=lookup rounds=2 proposed=40 accepted=3
+2026-12-10T08:00:05.515326464Z prefix tier=disk tokens=45504
+2026-12-10T08:00:05.515353324Z prefix grid restore=last_prefix tokens=45504 prompt=45562 rows_saved=0
+2026-12-10T08:00:05.516461590Z prefix DSpark tokens=45504
+2026-12-10T08:00:05.604105104Z prefill tokens=45562 reused=45504 seconds=0.087
+2026-12-10T08:00:52.468593120Z speculative source=learned rounds=2671 proposed=8416 accepted=5483 solo_width=9 solo_rounds=2671 solo_proposed=8416 solo_accepted=5483 spec_sampling steps=2583 proposed=8416 accepted=5483 residual_resamples=1505 fallback_resamples=0
+2026-12-10T08:00:52.468623931Z speculative source=lookup rounds=6 proposed=97 accepted=31
+2026-12-10T08:00:52.561015198Z prefix tier=disk tokens=53760
+2026-12-10T08:00:52.561035788Z prefix grid restore=last_prefix tokens=53760 prompt=53807 rows_saved=0
+2026-12-10T08:00:52.562134244Z prefix DSpark tokens=53760
+2026-12-10T08:00:52.646495070Z prefill tokens=53807 reused=53760 seconds=0.083
+2026-12-10T08:01:32.238412029Z speculative source=learned rounds=2255 proposed=6528 accepted=4168 solo_width=9 solo_rounds=2255 solo_proposed=6528 solo_accepted=4168 spec_sampling steps=2171 proposed=6528 accepted=4168 residual_resamples=1301 fallback_resamples=0
+2026-12-10T08:01:32.238441569Z speculative source=lookup rounds=17 proposed=387 accepted=135
+2026-12-10T08:01:32.838669695Z prefix tier=disk tokens=60352
+2026-12-10T08:01:32.838696115Z prefix grid restore=last_prefix tokens=60352 prompt=60393 rows_saved=0
+2026-12-10T08:01:32.839912581Z prefix DSpark tokens=60352
+2026-12-10T08:01:32.923011082Z prefill tokens=60393 reused=60352 seconds=0.082
+2026-12-10T08:01:33.374085413Z speculative source=learned rounds=18 proposed=117 accepted=75 solo_width=9 solo_rounds=18 solo_proposed=117 solo_accepted=75 spec_sampling steps=18 proposed=117 accepted=75 residual_resamples=10 fallback_resamples=0
+2026-12-10T08:01:33.374112714Z speculative source=lookup rounds=1 proposed=16 accepted=1
+2026-12-10T08:01:33.966001968Z prefix tier=disk tokens=60480
+2026-12-10T08:01:33.966027418Z prefix grid restore=last_prefix tokens=60480 prompt=60519 rows_saved=0
+2026-12-10T08:01:33.967100313Z prefix DSpark tokens=60480
+2026-12-10T08:01:34.055344050Z prefill tokens=60519 reused=60480 seconds=0.087
+2026-12-10T08:01:34.544913566Z speculative source=learned rounds=23 proposed=97 accepted=64 solo_width=9 solo_rounds=23 solo_proposed=97 solo_accepted=64 spec_sampling steps=23 proposed=97 accepted=64 residual_resamples=12 fallback_resamples=0
+2026-12-10T08:01:34.544948456Z speculative source=lookup rounds=1 proposed=16 accepted=2
+2026-12-10T08:01:35.164343099Z prefix tier=disk tokens=60608
+2026-12-10T08:01:35.164371830Z prefix grid restore=last_prefix tokens=60608 prompt=60620 rows_saved=0
+2026-12-10T08:01:35.165529116Z prefix DSpark tokens=60608
+2026-12-10T08:01:35.212454953Z prefill tokens=60620 reused=60608 seconds=0.045
+2026-12-10T08:01:35.588269714Z speculative source=learned rounds=15 proposed=76 accepted=40 solo_width=9 solo_rounds=15 solo_proposed=76 solo_accepted=40 spec_sampling steps=15 proposed=76 accepted=40 residual_resamples=9 fallback_resamples=0
+2026-12-10T08:01:35.588289724Z speculative source=lookup rounds=2 proposed=32 accepted=5

@@ -6,7 +6,7 @@ Early runs generally used two RTX PRO 6000 cards at 375 W, six measured code-edi
 
 Acceptance rule (from 2026-11-27): keep a change that gains on some metrics and is flat (inside the control spread) on the rest; reject only if it is net-flat or something regresses beyond noise. Always bracket a candidate with controls from the same session: this host drifted ~3.5% within one evening.
 
-**Serving status (2026-12-10, session D [prefix grid](reports/session-d-20261210.md)): production runs container `white-whale` on `white-whale:31c2377` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; rollbacks `white-whale:da0c298`, `white-whale:013676d`, `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`) with `WW_SPEC_SAMPLING=1` (exact speculative sampling for temperature > 0 requests; greedy outputs unchanged, [session C](reports/session-c-20261210.md)) and `WW_PREFIX_GRID=1` (prefix restores at chunk multiples, `g1-` snapshot namespace beside the legacy one in one LRU; rollback: drop the variable and restart), r82's engine code and settings with the `WW_*` environment names, the direct harness API, the White Whale names and the default-off spec probe / gate levers, bit-identical at temperature 0 to `tp2-r82-20261208` ([app baseline](reports/app-baseline-20261209.md)) ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
+**Serving status (2026-12-10, session E [policy levers](reports/session-e-20261210.md)): production runs container `white-whale` on `white-whale:aa5341d` (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`; main `aa5341da`: bit-identical to `31c2377` with the new policy flags at their defaults (`WW_SPEC_ACCEPT` exact, `WW_THINKING_TEMPERATURE` unset); rollbacks `white-whale:31c2377`, `white-whale:da0c298`, `white-whale:013676d`, `ds4-flash-rs:api-efaf4ca`, `ww-env-6c3a5e2`) with `WW_SPEC_SAMPLING=1` (exact speculative sampling for temperature > 0 requests; greedy outputs unchanged, [session C](reports/session-c-20261210.md)) and `WW_PREFIX_GRID=1` (prefix restores at chunk multiples, `g1-` snapshot namespace beside the legacy one in one LRU; rollback: drop the variable and restart), r82's engine code and settings with the `WW_*` environment names, the direct harness API, the White Whale names and the default-off spec probe / gate levers, bit-identical at temperature 0 to `tp2-r82-20261208` ([app baseline](reports/app-baseline-20261209.md)) ([env validation](reports/ww-env-validation-20261209.md), [direct-API validation](reports/direct-api-validation-20261209.md), [rename switch](reports/rename-switch-20261209.md)); prefix tier `~/.cache/white-whale/prefix`; `ds4-flash-rs:latest` still points at r82.** History in one sentence: production went from `tp2-peer-cache-fence-20261204` (Xid 31 not qualified) through `tp2-r68-lse-fix-20261205`, `tp2-r68b-20261205`, `tp2-r68c-20261205` and `tp2-r68d-20261206` to the `tp2-rNN-<date>` images of the promoted rounds up to `tp2-r82-20261208`; each round's entry below has its numbers and rollback image (the full former status paragraph is in `git show a390616:benchmarks/experiment-ledger.md`).
 
 **Research history.** Rounds 44 and 45 retained the production expert placement and idle-prefill cap. Rounds 46–49 measured a cold shared-prefix gain and repaired CUDA lifetime gaps. Round 50 found a memory dip on initially successful scratch allocations. Round 51 protected large plain scratch allocations on both frozen Pi fixtures. Round 52 reproduced the cold-prefix benefit and captured pressure on smaller allocations during live edits. Rounds 53–54 found a substantial tool-return latency gain from earlier snapshots, but the live lookup changed greedy tool choices. Round 55 reproduced the change with an in-memory split and traced the tool decision to two shape-sensitive compressor projections on one exchange. Round 56 prevented the observed frozen-replay scratch OOMs and passed six live task grades, but the 2 GiB configuration missed one long-decode comparison. The 1.5 GiB follow-up passed both frozen memory workloads and missed reasoning parity on one response. Round 57 measured a reproducible streaming stall during simultaneous cold prefills on Round 43. Round 58 reduced this stall to about 1.31 seconds at both contention levels. Experiment queue: retired 2026-12-09 (`git show 57a1834:TODO.md`)
 
@@ -27,6 +27,7 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
 - **Pinned-memory sampling for the async prefix-store slots:** not sampled in r82 ([r82](reports/r82-prefill-kernels-20261208.md)).
 - **GPU clock locking:** untested on the current engine, needs sudo (R4-2 in [round 4](../docs/notes/vllm-gap-round4-2026-12-06.md)).
 - **vLLM reference driver for third parties:** the comparison driver `final.sh` lives only in [results/agents/final-vllm-20261209/](results/agents/final-vllm-20261209/final.sh), not in the harness.
+- **Policy levers (measured, default is the user's choice):** `WW_THINKING_TEMPERATURE=0` (+14–17 % planning tok/s at T = 1, GSM8K unchanged; candidate), the terse thinking style for harness prompts (wall per planning task −24 %, GSM8K −1, HumanEval +1.9; candidate), `WW_SPEC_ACCEPT=typical` (+40–52 %, but T5 blocked by a needle copy loop and agents that stop writing code; T9 needs a second default-set sample before any opt-in) ([session E](reports/session-e-20261210.md)).
 - **`model-cli switch` ignores an image change** on a running container: `model-cli stop` first to roll a new image ([rename plan](../docs/notes/rename-white-whale-2026-12-09.md)).
 - **Prefix snapshot key excludes the engine binary and most prompt-path flags:** wipe the disk tier on an image or flag change ([README](../README.md#operate)).
 - **r4-6b host-light head split:** −0.45 to −0.70 ms estimated, not started ([note](../docs/notes/r4-6b-host-light-headsplit-2026-12-07.md)).
@@ -854,6 +855,28 @@ levers ranked 1 (prefill interleave), 2 (cross-home drafting), 3 (width/gate, �
 healthy, LiteLLM `pong`. Xid 519 → 519.
 
 [Report](reports/session-d-20261210.md) · [Raw](results/agents/session-d-20261210/), [prefix grid](results/agents/prefix-grid-20261209-164404/)
+
+**Policy levers: thinking temperature, terse thinking style, lenient acceptance (session E, 2026-12-09 20:07 – 2026-12-10 00:13 PST host clock).**
+`main` aa5341da as `white-whale:aa5341d`. Kernels: `spec_accept_kernel` 0/792 rows differ (both vocab sizes), own
+token vs exact 0 differ, 284 lenient acceptances; `spec_sampling_kernels` 0/500, χ² 6.42. Identity `warm_bracket.sh C
+C` (cold prime): all r82 digests (prime `50f2bb3e38a0`, C6 `998fc871fe10`, C1 `8dfdab7eb628`, 25k `83501200f849`,
+needle `bca8b3906203`); greedy planning `2bb91304ddcd` with the flags off, `WW_SPEC_ACCEPT=exact`, and
+`WW_THINKING_TEMPERATURE=0` at T = 0. Held boot, planning set C1 at T = 1 (`--seed-base 20261210`, controls
+deterministic): **thinking temperature** unset 160.1 / 163.2 / 161.8 tok/s, 0.6 167.3, 0.3 175.3, **0 187.1 / 184.3**
+(+14–17 %, wall per task 152 → 113 s), GSM8K-200 thinking T = 1 97.5 % both (0 flipped items), needles identical.
+**Terse style** 182.1 tok/s (+12–14 %), thinking tokens per task 22.8k → 10.8k, wall per task −24 %, length stops
+10 → 4; GSM8K 96.5 % (−1), HumanEval 98.2 % (+1.9), needles 5/5; terse greedy reference `869175e80347`. **Typical
+acceptance** T9 (0.09/0.3) 227.7 tok/s (+40 %), T5 (0.05/0.2) 245.3 (+50 %), G (exact, sampling off) 152.5, lenient
+share ~16 %; tool-call errors / request errors / 5xx / DSML 0 everywhere; GSM8K T9 96.5 %, T5 97.5 %; HumanEval 96.3 →
+95.7 / 95.1 %. But the default set (T = 1) wrote 146 KiB of files under exact, 47 KiB under T9 and 3 KiB under T5
+(the agent probes with `echo` / `ls` instead of writing), and a greedy T5 100k needle (depth 0.05) answers nothing
+even at 8,000 tokens: the reasoning finds the passphrase, then copies the prompt's code list to the cap. **No flag
+promoted** (policy levers, user's choice): thinking temperature 0 and the terse style are recommended candidates,
+typical stays off (T5 blocked, T9 warning). **Image promoted:** `white-whale:aa5341d` = `white-whale:latest` =
+`ds4-flash-rs:ww-env-latest` (rollback `white-whale:31c2377`), `model-cli stop && switch`, healthy, LiteLLM `pong`,
+`/admin/flags` shows the new flags at their defaults. Xid 519 → 519.
+
+[Report](reports/session-e-20261210.md) · [Raw](results/agents/session-e-20261210/)
 
 ## Round 66. Physical headroom before large plain scratch allocations (2026-12-04 UTC)
 

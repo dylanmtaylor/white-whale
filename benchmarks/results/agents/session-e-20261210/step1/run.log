@@ -1,0 +1,11 @@
+start 20:09:02 xid_before=519
+Stopping white-whale...
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+White Whale (DeepSeek V4.1 Flash, custom Rust TP2, 512k ctx, 6 sessions) stopped.
+accept test rc=0 20:10:36
+sampling test rc=0 20:10:37
+restore start 20:10:37
+restore rc=0 20:10:38 xid_after=519
