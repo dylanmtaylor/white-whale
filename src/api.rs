@@ -1899,8 +1899,8 @@ mod tests {
         prefill_ticks: usize,
         saved: Option<crate::swap::SwapHandle>,
         reused: usize,
-        /// The temperature of the next step (`BatchEngine::set_temperature`).
-        temperature: f32,
+        /// The sampling of the next step (`BatchEngine::set_sampling`).
+        sampling: crate::thinking_temperature::Step,
     }
     #[derive(Default)]
     pub(super) struct TestEngine {
@@ -1929,9 +1929,9 @@ mod tests {
         /// When nonempty: emit these tokens one per step instead of
         /// `output_token`, ending with EOS after the last one.
         pub(super) script: Vec<u32>,
-        /// Per step, each stepped session's temperature, as the sampler of
-        /// that step would read it.
-        pub(super) temperatures: Vec<Vec<f32>>,
+        /// Per step, each stepped session's sampling (temperature, boundary
+        /// cut), as the model would read it in that step.
+        pub(super) samplings: Vec<Vec<crate::thinking_temperature::Step>>,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -1945,7 +1945,7 @@ mod tests {
                 prefill_ticks: self.prefill_ticks,
                 saved: None,
                 reused: self.reused,
-                temperature,
+                sampling: crate::thinking_temperature::Step { temperature, ..Default::default() },
             })
         }
         fn idle_tool_delay(&self) -> Option<std::time::Duration> {
@@ -2000,12 +2000,12 @@ mod tests {
             s.rounds = usize::from_le_bytes(image.as_ref().try_into()?);
             Ok(())
         }
-        fn set_temperature(s: &mut TestSession, temperature: f32) {
-            s.temperature = temperature;
+        fn set_sampling(s: &mut TestSession, step: crate::thinking_temperature::Step) {
+            s.sampling = step;
         }
         fn step(&mut self, sessions: &mut [&mut TestSession]) -> Vec<Result<Step>> {
             self.calls.push(sessions.iter().map(|s| s.id).collect());
-            self.temperatures.push(sessions.iter().map(|s| s.temperature).collect());
+            self.samplings.push(sessions.iter().map(|s| s.sampling).collect());
             let n = self.calls.len();
             if let Some(hook) = self.step_hook.as_mut() {
                 hook(n);

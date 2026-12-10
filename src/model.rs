@@ -479,6 +479,21 @@ fn verify_proposals(
     Ok((proposals.len(), draw(proposals.len())?))
 }
 
+/// `thinking_temperature`: when the step's verified chain accepted the
+/// `boundary` token (`</think>`, set only while the thinking value differs
+/// from the request's), commit the chain only up to and including it: the
+/// boundary becomes the step's last token (`next`) and the accepted drafts
+/// after it are dropped. The kept tokens are the same valid samples (an
+/// accepted draft equals the target's draw at its row), so this is a shorter
+/// acceptance, as a rejection there would be. Any source (learned, lookup),
+/// any length. Returns (accepted, next, cut).
+fn cut_at_boundary(proposed: &[u32], accepted: usize, next: u32, boundary: Option<u32>) -> (usize, u32, bool) {
+    match boundary.and_then(|b| proposed[..accepted].iter().position(|&t| t == b)) {
+        Some(i) => (i, proposed[i], true),
+        None => (accepted, next, false),
+    }
+}
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum ProposalSource {
     Target,
@@ -500,6 +515,21 @@ struct DraftStats {
     levers: gate_levers::SessionLevers,
     /// `WW_SPEC_SAMPLING`: this request's sampled rounds.
     spec_sampling: spec_sampling::Counts,
+    /// `thinking_temperature`: the value in effect and the boundary cuts.
+    thinking: ThinkingStats,
+}
+
+#[derive(Default)]
+struct ThinkingStats {
+    temperature: Option<f32>,
+    cuts: usize,
+}
+impl ThinkingStats {
+    /// Suffix of the per-request `speculative` lines: only with a thinking
+    /// temperature in effect (the lines are unchanged otherwise).
+    fn suffix(&self) -> String {
+        self.temperature.map_or(String::new(), |t| format!(" thinking_temperature={t} boundary_cuts={}", self.cuts))
+    }
 }
 
 #[derive(Default)]
@@ -566,6 +596,7 @@ impl Drop for DraftStats {
                         line.push_str(&self.spec_sampling.suffix());
                     }
                 }
+                line.push_str(&self.thinking.suffix());
                 eprintln!("{line}");
             }
         }
@@ -612,6 +643,10 @@ pub(crate) struct Session {
     rng: Option<StdRng>,
     /// The request `seed`: a stream created later (`set_temperature`) uses it too.
     seed: Option<u64>,
+    /// `thinking_temperature`: the `</think>` id while the thinking value
+    /// differs from the request's; an accepted chain is cut right after it
+    /// (`cut_at_boundary`). None otherwise (nothing is ever cut).
+    boundary: Option<u32>,
     suspended: Option<SwapHandle>,
     cache: AttentionState,
     draft: Option<DraftState>,
@@ -719,7 +754,15 @@ impl Session {
     /// gets its random stream at its first sampled step, seeded as
     /// `start_request_seeded` would have seeded it. Setting the request's own
     /// temperature (the flag off) changes nothing.
-    pub(crate) fn set_temperature(&mut self, temperature: f32) {
+    pub(crate) fn set_sampling(&mut self, step: crate::thinking_temperature::Step) {
+        self.set_temperature(step.temperature);
+        self.boundary = step.boundary;
+        if step.thinking.is_some() {
+            self.stats.thinking.temperature = step.thinking;
+        }
+    }
+
+    fn set_temperature(&mut self, temperature: f32) {
         debug_assert!(temperature.is_finite() && temperature >= 0., "invalid temperature");
         self.temperature = temperature;
         if temperature > 0. && self.rng.is_none() {
@@ -740,6 +783,13 @@ impl Session {
             _ => self.next_seed(),
         };
         Ok(Scores(rt.sample_logits(logits, rows, self.temperature, seed)?))
+    }
+
+    /// `WW_SPEC_SAMPLING`'s request for this session's next learned round,
+    /// at the step's effective temperature (`set_sampling`): none for a
+    /// greedy step (a thinking step at 0), which then drafts the greedy chain.
+    fn draft_sampling(&mut self, on: bool, draft_temp: f32) -> Option<spec_sampling::Request> {
+        spec_sampling::request(on, draft_temp, self.temperature, || self.next_seed())
     }
 
     /// The per-step selection seed (0 for greedy sessions without an rng).
@@ -1461,6 +1511,7 @@ impl Model {
             temperature,
             rng: (temperature > 0.).then(|| seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64)),
             seed,
+            boundary: None,
             suspended: None,
             cache,
             draft,
@@ -1869,7 +1920,7 @@ impl Model {
         for (slot, (_, s, plan)) in decoding.iter_mut().enumerate() {
             if plan.source == ProposalSource::Learned {
                 slots.push(slot);
-                let sampling = spec_sampling::request(spec_on, spec_draft_temp, s.temperature, || s.next_seed());
+                let sampling = s.draft_sampling(spec_on, spec_draft_temp);
                 inputs.push(DraftInput {
                     home: s.home,
                     tree_ready: s.cache.tree_ready(),
@@ -2627,6 +2678,9 @@ impl Model {
             }
         };
         let proposed = &proposed[..];
+        // `thinking_temperature`: no visible token at the thinking value.
+        let (accepted, next, cut) = cut_at_boundary(proposed, accepted, next, session.boundary);
+        session.stats.thinking.cuts += usize::from(cut);
         session.probe_step = probe_step;
         if plan.source == ProposalSource::Learned {
             if let Some(runner) = session.draft.as_mut().and_then(|d| d.runner_up.take()) {
@@ -3502,6 +3556,7 @@ mod tests {
             temperature: 0.,
             rng: None,
             seed: None,
+            boundary: None,
             suspended: None,
             cache: AttentionState::default(),
             draft: None,
@@ -3541,6 +3596,59 @@ mod tests {
         assert_eq!(last.tokens, [90, 91]);
         assert!(last.finished && last.eos);
         assert_eq!(stop.emitted, 4);
+    }
+
+    /// `thinking_temperature`'s boundary cut: a chain crossing `</think>`
+    /// (id 9 here) commits only up to and including it, for a learned chain
+    /// (up to MAX_DRAFT_WIDTH = 16) and a lookup chain (up to WW_LOOKUP_K =
+    /// 128) alike; without a boundary (flag off, or equal values) nothing changes.
+    #[test]
+    fn an_accepted_chain_is_cut_right_after_the_thinking_boundary() {
+        const CLOSE: u32 = 9;
+        // Learned: 16 drafts, all accepted, `</think>` at index 5.
+        let learned: Vec<u32> = (100..116).map(|t| if t == 105 { CLOSE } else { t }).collect();
+        assert_eq!(cut_at_boundary(&learned, 16, 77, Some(CLOSE)), (5, CLOSE, true));
+        // The boundary first in the chain: only `</think>` is committed.
+        let first: Vec<u32> = std::iter::once(CLOSE).chain(200..215).collect();
+        assert_eq!(cut_at_boundary(&first, 16, 77, Some(CLOSE)), (0, CLOSE, true));
+        // Lookup: a 128-token chain copying code from the reasoning, `</think>` at 40.
+        let lookup: Vec<u32> = (0..128).map(|i| if i == 40 { CLOSE } else { 1000 + i }).collect();
+        assert_eq!(cut_at_boundary(&lookup, 128, 5, Some(CLOSE)), (40, CLOSE, true));
+        // Not accepted (beyond the acceptance): nothing to cut.
+        assert_eq!(cut_at_boundary(&lookup, 40, 5, Some(CLOSE)), (40, 5, false));
+        // `</think>` as the target's own token (`next`): already the last one.
+        assert_eq!(cut_at_boundary(&learned, 3, CLOSE, Some(CLOSE)), (3, CLOSE, false));
+        // No boundary (flag unset, or the thinking value equals the request's): identical.
+        for (chain, accepted, next) in [(&learned, 16, 77), (&lookup, 128, 5), (&first, 16, 77)] {
+            assert_eq!(cut_at_boundary(chain, accepted, next, None), (accepted, next, false));
+        }
+    }
+
+    /// The per-step value reaches `WW_SPEC_SAMPLING`'s gate through the
+    /// session (`draft_sampling`, what `step_batch` calls per learned round):
+    /// a thinking step at 0 asks for no sampled chain and draws no seed; the
+    /// visible step at the request temperature samples at T x draft temp.
+    #[test]
+    fn the_step_value_reaches_the_spec_sampling_gate() {
+        use crate::thinking_temperature::Step;
+        let mut s = sequence(8);
+        s.rng = Some(StdRng::seed_from_u64(11));
+        s.temperature = 1.;
+        s.set_sampling(Step { temperature: 0., boundary: Some(9), thinking: Some(0.) });
+        assert_eq!(s.draft_sampling(true, 0.5), None);
+        assert_eq!(s.boundary, Some(9));
+        let mut reference = StdRng::seed_from_u64(11);
+        s.set_sampling(Step { temperature: 1., boundary: None, thinking: Some(0.) });
+        let request = s.draft_sampling(true, 0.5).unwrap();
+        assert_eq!((request.temperature, request.rng), (0.5, reference.next_u64()), "no seed drawn while greedy");
+        assert_eq!(s.boundary, None);
+        s.set_sampling(Step { temperature: 0.3, boundary: Some(9), thinking: Some(0.3) });
+        assert_eq!(s.draft_sampling(true, 0.5).unwrap().temperature, 0.3 * 0.5);
+        assert_eq!(s.draft_sampling(false, 0.5), None, "flag off");
+        // The speculative line: suffix only with a thinking value in effect.
+        assert_eq!(ThinkingStats::default().suffix(), "");
+        s.stats.thinking.cuts = 2;
+        assert_eq!(s.stats.thinking.suffix(), " thinking_temperature=0.3 boundary_cuts=2");
     }
 
     /// `thinking_temperature`: the scheduler's per-step value. The request's

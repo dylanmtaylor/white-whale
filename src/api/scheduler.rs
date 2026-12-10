@@ -123,9 +123,9 @@ pub(super) trait BatchEngine {
         None
     }
     fn pending_shared_rows(&self, _ids: &[u32], _limit: usize, _donor: &Self::Session) -> usize { 0 }
-    /// The temperature of the session's next step (`thinking_temperature`),
-    /// set between steps.
-    fn set_temperature(_session: &mut Self::Session, _temperature: f32) {}
+    /// The sampling of the session's next step (`thinking_temperature`:
+    /// temperature and boundary cut), set between steps.
+    fn set_sampling(_session: &mut Self::Session, _step: crate::thinking_temperature::Step) {}
     fn step(&mut self, sessions: &mut [&mut Self::Session]) -> Vec<Result<Step>>;
     fn suspend(&mut self, session: &mut Self::Session) -> Result<()>;
     fn resume(&mut self, session: &mut Self::Session) -> Result<()>;
@@ -164,8 +164,8 @@ impl BatchEngine for ServingModel {
     fn pending_shared_rows(&self, ids: &[u32], limit: usize, donor: &Session) -> usize {
         self.model.pending_shared_rows(ids, limit, donor)
     }
-    fn set_temperature(session: &mut Session, temperature: f32) {
-        session.set_temperature(temperature)
+    fn set_sampling(session: &mut Session, step: crate::thinking_temperature::Step) {
+        session.set_sampling(step)
     }
     fn step(&mut self, sessions: &mut [&mut Session]) -> Vec<Result<Step>> {
         self.model.step_batch(sessions)
@@ -583,6 +583,8 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     let _close = CloseOnExit(flags);
     let mut slots: Vec<Option<Box<Active<'_, E::Session>>>> =
         (0..limits.resident).map(|_| None).collect();
+    // The token that ends the thinking segment (the boundary cut).
+    let think_close = tokenizer.token_to_id("</think>");
     let mut waiting = VecDeque::new();
     let (observe_prefixes, wait_bound) = {
         let m = metrics.lock().unwrap();
@@ -757,10 +759,12 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         // step, from its parser's state after the tokens committed so far
         // (inside the thinking segment: the thinking value, else the
         // request's). Flags were adopted above, so one value per step.
+        // While the thinking value differs from the request's, the step also
+        // cuts an accepted chain right after `</think>` (`Step::boundary`).
         let thinking_flag = crate::thinking_temperature::configured();
         for a in slots.iter_mut().flatten().filter(|a| a.ready) {
-            let temperature = a.sampling.step(a.parser.reasoning(), thinking_flag);
-            E::set_temperature(&mut a.session, temperature);
+            let step = a.sampling.step(a.parser.reasoning(), thinking_flag, think_close);
+            E::set_sampling(&mut a.session, step);
         }
         record::<E>(metrics, &mut slots, &waiting, true, None);
         // Each runnable slot's phase going into the step (for error lines).

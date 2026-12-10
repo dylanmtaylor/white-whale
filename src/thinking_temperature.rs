@@ -14,12 +14,25 @@
 //! chain; the drafter's q is the effective temperature times
 //! `WW_SPEC_SAMPLING_DRAFT_TEMP`).
 //!
-//! Granularity: one value per engine step. The step that commits `</think>`
-//! samples all its tokens (the accepted drafts after `</think>` and the
-//! bonus token included) at the thinking temperature; the next step samples
-//! at the request temperature. Without speculation that is exactly the
-//! first visible token; with an accepted chain crossing the boundary, up to
-//! the chain's tail of visible tokens are sampled cooler (or warmer).
+//! Granularity: one value per engine step, plus a cut at the boundary.
+//! While the thinking value differs from the request's, the step's sampling
+//! also carries the `</think>` token id (`Step::boundary`): if a verified
+//! chain (learned or lookup drafts, up to `WW_LOOKUP_K` tokens) accepts
+//! `</think>`, the model commits the chain only up to and including it
+//! (`Model::finish_decode`); the drafts after it are dropped although
+//! accepted (each kept token is still a valid sample: the cut is a shorter
+//! acceptance, as a rejection would be), and the next step samples the
+//! visible answer at the request temperature. So no visible token is ever
+//! sampled at the thinking value, except in `WW_TREE_LOWCONF` rounds (not
+//! cut; at most `WW_TREE_LOWCONF_DEPTH` <= 2 tokens). With equal values or
+//! the flag off nothing is cut (byte-identical).
+//!
+//! A request whose output never closes its thinking (`</think>` never
+//! committed, e.g. a length stop inside the reasoning) samples its whole
+//! output at the thinking value. The parser sees only this request's output,
+//! never the prompt: `</think>` in the history of a multi-turn conversation
+//! does not end the segment, and a request without thinking never uses the
+//! thinking value.
 use std::sync::OnceLock;
 
 /// The upper bound, as for the request `temperature`.
@@ -72,6 +85,18 @@ pub(crate) fn configured() -> Option<f32> {
     crate::runtime_flags::THINKING_TEMPERATURE.get().map_or_else(boot, decode)
 }
 
+/// One step's sampling, set on the session between steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Step {
+    /// The effective temperature of every draw of the step.
+    pub temperature: f32,
+    /// The `</think>` token id while the thinking value differs from the
+    /// request's: an accepted chain is cut right after it.
+    pub boundary: Option<u32>,
+    /// The request's thinking value in effect (`None` = off), for the log line.
+    pub thinking: Option<f32>,
+}
+
 /// One request's sampling temperatures (scheduler side).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Sampling {
@@ -95,14 +120,18 @@ impl Sampling {
     fn resolve(&mut self, flag: Option<f32>) {
         self.resolved = if self.thinking { self.requested.or(flag) } else { None };
     }
-    /// The effective temperature of the next step: `reasoning` is the
-    /// parser's state after the previous step's tokens, `flag` the
-    /// `configured()` value for this step.
-    pub(crate) fn step(&mut self, reasoning: bool, flag: Option<f32>) -> f32 {
+    /// The next step's sampling: `reasoning` is the parser's state after the
+    /// previous step's tokens, `flag` the `configured()` value for this step,
+    /// `close` the tokenizer's `</think>` id.
+    pub(crate) fn step(&mut self, reasoning: bool, flag: Option<f32>, close: Option<u32>) -> Step {
         self.resolve(flag);
         match self.resolved {
-            Some(t) if reasoning => t,
-            _ => self.temperature,
+            Some(t) if reasoning => Step {
+                temperature: t,
+                boundary: close.filter(|_| t != self.temperature),
+                thinking: Some(t),
+            },
+            thinking => Step { temperature: self.temperature, boundary: None, thinking },
         }
     }
 }
