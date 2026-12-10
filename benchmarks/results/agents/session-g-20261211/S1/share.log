@@ -1,0 +1,27 @@
+2026-12-10T20:02:58.897802252Z prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)
+2026-12-10T20:03:13.444277667Z prefix tier=ram tokens=24576
+2026-12-10T20:03:13.444378557Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=979
+2026-12-10T20:03:13.444979710Z prefix tier=ram tokens=24576
+2026-12-10T20:03:13.445221682Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=979
+2026-12-10T20:03:13.446144456Z prefix tier=ram tokens=24576
+2026-12-10T20:03:13.446368407Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=979
+2026-12-10T20:03:13.447285632Z prefix tier=ram tokens=24576
+2026-12-10T20:03:13.447563633Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=979
+2026-12-10T20:03:13.448407018Z prefix tier=ram tokens=24576
+2026-12-10T20:03:13.448623969Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=979
+2026-12-10T20:03:25.625364335Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.625377985Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:25.669064039Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.669076359Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:25.669979384Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.669981494Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:25.670903629Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.670904749Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:25.671831613Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.671832753Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:25.672766708Z prefix tier=ram tokens=25600
+2026-12-10T20:03:25.672771318Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:37.681378121Z prefix tier=ram tokens=25600
+2026-12-10T20:03:37.681408421Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0
+2026-12-10T20:03:41.164454892Z prefix tier=ram tokens=25600
+2026-12-10T20:03:41.164464252Z prefix grid restore=last_prefix tokens=25600 prompt=25625 rows_saved=0

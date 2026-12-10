@@ -3,7 +3,7 @@
 # The WW_PREFIX_SHARE bracket (plans/shared-prefix-bracket.md), unattended. WW_PREFIX_SHARE is boot-only, so every arm
 # is a COLD boot of WW_IMAGE with a fresh, empty private prefix tier (lib.sh server_up empties $OUT/prefix-scratch).
 #
-#   Fixture arms (ARMS="L1 S1 S2 L2"): L = WW_PREFIX_SHARE=0, S = WW_PREFIX_SHARE=1. Each: a 64-token warm-up request,
+#   Fixture arms (ARMS="L1 S1 S2 L2"; ARMS= runs none, likewise APP_ARMS=): L = WW_PREFIX_SHARE=0, S = WW_PREFIX_SHARE=1. Each: a 64-token warm-up request,
 #     then tools/edit_scaling.py --clients 6 --waves 2 --vary 7 (wave 0 = six cold 25.6k edits sharing the module),
 #     then --clients 1 --waves 2 --vary 7; /metrics before and after each client run.
 #   App arms (APP_ARMS="AS AL"): S / L boot, warm-up, tools/app_build.py --clients 3 (v2 defaults, greedy, all five
@@ -29,7 +29,7 @@ EXTRA=()
 for a in "$@"; do
     case $a in *=*) EXTRA+=("$(ww_env_kv "$a")") ;; *) die "unknown argument $a (ENV=VAL only)" ;; esac
 done
-ARMS=${ARMS:-L1 S1 S2 L2}; APP_ARMS=${APP_ARMS:-AS AL}; GUARD=${GUARD:-1}; PLANNING=${PLANNING:-1}
+ARMS=${ARMS-L1 S1 S2 L2}; APP_ARMS=${APP_ARMS-AS AL}; GUARD=${GUARD:-1}; PLANNING=${PLANNING:-1}
 GUARD_PHASES=${GUARD_PHASES:-c6,c1,25k,needle}; SHARED404=${SHARED404:-1}; SHARED_SEED=${SHARED_SEED:-20261211}
 share_of() { case $1 in S*|AS) echo 1 ;; *) echo 0 ;; esac; }
 ts=$(date +%Y%m%d-%H%M%S)

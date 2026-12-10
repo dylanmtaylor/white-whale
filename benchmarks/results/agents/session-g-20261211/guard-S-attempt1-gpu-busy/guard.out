@@ -1,0 +1,2 @@
+  C1         control      {}
+warm_bracket: inference GPUs 1,2 are in use by: 1942347, /usr/share/rustdesk/rustdesk

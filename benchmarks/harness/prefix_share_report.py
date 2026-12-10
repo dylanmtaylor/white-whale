@@ -36,7 +36,8 @@ def delta(d, tag):
     if not a or not b:
         return {}
     out = {k: b.get(k, 0) - a.get(k, 0) for k in ("prompt_tokens", "prefix_reused_tokens", "requests_started",
-                                                   "generated_tokens", "request_errors")}
+                                                   "generated_tokens")}
+    out["request_errors"] = (b.get("request_errors") or {}).get("total", 0) - (a.get("request_errors") or {}).get("total", 0)
     sa, sb = a.get("prefix_share") or {}, b.get("prefix_share") or {}
     out["share"] = {k: (sb.get(k, 0) or 0) - (sa.get(k, 0) or 0) for k in SHARE_KEYS} if sb else None
     out["share_pinned_end"] = sb.get("pinned")

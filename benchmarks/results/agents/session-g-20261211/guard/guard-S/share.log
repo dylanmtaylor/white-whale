@@ -1,0 +1,66 @@
+2026-12-10T21:12:55.545618365Z prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)
+2026-12-10T21:19:34.372510894Z prefix tier=ram tokens=404160
+2026-12-10T21:19:34.448025897Z prefix tier=ram tokens=404096
+2026-12-10T21:19:34.466275810Z prefix tier=ram tokens=404096
+2026-12-10T21:19:34.957157643Z prefix tier=disk tokens=404096
+2026-12-10T21:19:34.977077894Z prefix tier=ram tokens=404096
+2026-12-10T21:19:34.994063541Z prefix tier=ram tokens=404160
+2026-12-10T21:19:45.734377739Z prefix tier=ram tokens=24576
+2026-12-10T21:19:45.734480379Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=922
+2026-12-10T21:19:45.734671640Z prefix tier=ram tokens=24576
+2026-12-10T21:19:45.734799481Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=922
+2026-12-10T21:19:45.734988602Z prefix tier=ram tokens=24576
+2026-12-10T21:19:45.735104073Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=922
+2026-12-10T21:19:45.735301584Z prefix tier=ram tokens=24576
+2026-12-10T21:19:45.735423834Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=922
+2026-12-10T21:19:45.735628215Z prefix tier=ram tokens=24576
+2026-12-10T21:19:45.735767556Z prefix share restore tokens=24576 prompt=25625 rows_saved=24576 waited_ms=922
+2026-12-10T21:19:57.992730507Z prefix tier=ram tokens=25600
+2026-12-10T21:19:58.039957737Z prefix tier=ram tokens=25600
+2026-12-10T21:19:58.040948012Z prefix tier=ram tokens=25600
+2026-12-10T21:19:58.041918657Z prefix tier=ram tokens=25600
+2026-12-10T21:19:58.042887802Z prefix tier=ram tokens=25600
+2026-12-10T21:19:58.043859487Z prefix tier=ram tokens=25600
+2026-12-10T21:20:18.041462052Z prefix tier=ram tokens=404096
+2026-12-10T21:20:18.196243208Z prefix tier=ram tokens=404096
+2026-12-10T21:20:18.215844767Z prefix tier=ram tokens=404096
+2026-12-10T21:20:18.233385216Z prefix tier=ram tokens=404160
+2026-12-10T21:20:18.250250552Z prefix tier=ram tokens=404096
+2026-12-10T21:20:18.267066507Z prefix tier=ram tokens=404160
+2026-12-10T21:20:26.775040048Z prefix tier=ram tokens=404096
+2026-12-10T21:20:26.791718683Z prefix tier=ram tokens=404160
+2026-12-10T21:20:26.986000029Z prefix tier=ram tokens=404096
+2026-12-10T21:20:27.006331983Z prefix tier=ram tokens=404096
+2026-12-10T21:20:27.023904872Z prefix tier=ram tokens=404160
+2026-12-10T21:20:27.041013449Z prefix tier=ram tokens=404096
+2026-12-10T21:20:35.480488212Z prefix tier=ram tokens=404096
+2026-12-10T21:20:35.628674124Z prefix tier=ram tokens=404160
+2026-12-10T21:20:35.648105253Z prefix tier=ram tokens=404096
+2026-12-10T21:20:35.666635347Z prefix tier=ram tokens=404096
+2026-12-10T21:20:35.685412962Z prefix tier=ram tokens=404160
+2026-12-10T21:20:35.704403879Z prefix tier=ram tokens=404096
+2026-12-10T21:20:48.275824067Z prefix tier=ram tokens=404096
+2026-12-10T21:20:50.747897073Z prefix tier=ram tokens=404096
+2026-12-10T21:20:53.219869057Z prefix tier=ram tokens=404096
+2026-12-10T21:20:55.833084699Z prefix tier=ram tokens=25600
+2026-12-10T21:20:55.879851157Z prefix tier=ram tokens=25600
+2026-12-10T21:20:55.880867242Z prefix tier=ram tokens=25600
+2026-12-10T21:20:55.881830037Z prefix tier=ram tokens=25600
+2026-12-10T21:20:55.882777212Z prefix tier=ram tokens=25600
+2026-12-10T21:20:55.883728616Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.725278279Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.770971441Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.771946936Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.772907611Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.773852146Z prefix tier=ram tokens=25600
+2026-12-10T21:21:06.774798871Z prefix tier=ram tokens=25600
+2026-12-10T21:22:23.496485248Z prefix tier=ram tokens=393216
+2026-12-10T21:22:23.497545473Z prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28762
+2026-12-10T21:22:23.498703039Z prefix tier=ram tokens=393216
+2026-12-10T21:22:23.499760604Z prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28762
+2026-12-10T21:22:23.500996461Z prefix tier=ram tokens=393216
+2026-12-10T21:22:23.502036496Z prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28762
+2026-12-10T21:22:23.503201122Z prefix tier=ram tokens=393216
+2026-12-10T21:22:23.504257067Z prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28762
+2026-12-10T21:22:23.505423133Z prefix tier=ram tokens=393216
+2026-12-10T21:22:23.506502759Z prefix share restore tokens=393216 prompt=404000 rows_saved=393216 waited_ms=28762

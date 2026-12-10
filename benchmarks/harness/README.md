@@ -448,6 +448,32 @@ python3 -I benchmarks/harness/prefix_grid.py report --out <session dir>  # re-re
 
 Unit tests: `python3 -m unittest tests.test_prefix_grid`.
 
+### Shared-prefix bracket (`prefix_share.sh`)
+
+`WW_PREFIX_SHARE` is boot-only too ([plan](plans/shared-prefix-bracket.md),
+[note](../../docs/notes/shared-prefix-dedup-2026-12-10.md), first run: [session G](../reports/session-g-20261211.md)).
+`prefix_share.sh` drives it unattended: one cold boot with a fresh tier per arm, and a 64-token warm-up request after
+`serving` on every arm.
+
+- **Fixture arms `ARMS="L1 S1 S2 L2"`** (`WW_PREFIX_SHARE=0/1`): `tools/edit_scaling.py --clients 6 --waves 2 --vary 7`,
+  then `--clients 1`. `/metrics` is saved before and after each run, and `share.log` keeps the `prefix share` /
+  `prefix tier=` lines. An S boot must log `prefix share: on` with `prefix_share.active` true; an L boot must report it
+  false. Otherwise the arm fails its precondition.
+- **App arms `APP_ARMS="AS AL"`:** `tools/app_build.py --clients 3` (greedy, distinct projects: share must not
+  trigger), then the planning set C3 at T = 1 with `--seed-base 1000` (`PLANNING=0` skips it).
+- **Guard `GUARD=1`:** `warm_bracket.sh C` with `PRIME=cold PHASES=c6,c1,25k,needle` (`GUARD_PHASES`) on an S boot,
+  `HOLD=1`. While it is held, `SHARED404=1` sends one `six_streams.py --shared` fan-out (`SHARED_SEED`) for the RAM
+  and churn counters.
+- **Arm lists:** `ARMS=` / `APP_ARMS=` (empty) skip that group.
+- **Stops and exit:** an Xid change or a fatal line stops the session. Production is restored at exit, and the
+  scratch tiers are deleted.
+
+```bash
+WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/prefix_share.sh
+env -u SHELLOPTS bash benchmarks/harness/prefix_share.sh --dry-run
+python3 benchmarks/harness/prefix_share_report.py --out <session dir>   # first tokens, hashes vs L1, counters, app
+```
+
 ## Comparing with vLLM
 
 - Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.

@@ -148,9 +148,12 @@ services:
       # Reasoning style for thinking requests (API.md "Reasoning style"): none since 2026-12-11 (user decision; terse
       # from 2026-12-10 had no effect in paired planning runs, ledger "Think-style verification"). terse opts in.
       WW_THINK_STYLE: "${WW_THINK_STYLE:-none}"
-      # Pass-throughs, not production settings: shared-prefix dedup for concurrent prompts (boot-only, default off;
-      # needs the grid above). docs/notes/shared-prefix-dedup-2026-12-10.md
-      WW_PREFIX_SHARE:
+      # Session G (2026-12-11): shared-prefix dedup for concurrent prompts (boot-only; needs the grid above): followers
+      # wait for a leader's shared chunks and restore them. Six concurrent cold 25.6k edits: slowest first token
+      # 12.33/12.40 -> 3.47/3.42 s, rows computed 153,900 -> 31,020; every hash (fixture, app 145/145, r82 digests)
+      # unchanged; wave 1, C1, app, guards flat. benchmarks/reports/session-g-20261211.md
+      WW_PREFIX_SHARE: "${WW_PREFIX_SHARE:-1}"
+      # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk).
       WW_PREFIX_SHARE_WINDOW_MS:
       WW_PREFIX_SHARE_MIN_TOKENS:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft

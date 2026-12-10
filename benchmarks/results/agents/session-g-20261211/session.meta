@@ -1,0 +1,11 @@
+start=2026-12-10T11:59:34-08:00
+image=white-whale:79e7cbe
+image_id=sha256:66baac80cce0226a3d7b05e0d571385361e82455252833b49a2a6dbefbaa2614
+revision=79e7cbe8a3aa9c74345911889feea8c54e9c5e6a
+arms=L1 S1 S2 L2 AS AL guard=1
+extra=
+prod_up=1
+xid_before=519
+xid_after=519
+end=2026-12-10T13:08:15-08:00
+rc=1

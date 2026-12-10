@@ -1,0 +1,1320 @@
+{
+ "fixture": {
+  "L1": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=0 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T11:59:43-08:00",
+    "boot_s": "79",
+    "share_line": "",
+    "share_active": "False",
+    "c6_rc": "0",
+    "c1_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T12:01:51-08:00"
+   },
+   "c6": [
+    {
+     "wave": 0,
+     "slowest_first_s": 12.333556369994767,
+     "median_first_s": 12.333233153447509,
+     "total_s": 23.230657909996808,
+     "upstream_tok_s": 825.8899079271648,
+     "whole_wave_tok_s": 387.41907503734734,
+     "first_s": [
+      12.334,
+      12.333,
+      12.333,
+      12.102,
+      12.333,
+      12.333
+     ],
+     "cached": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ],
+      [
+       110,
+       "84a2d8c99a48",
+       "97e30a0a05ab"
+      ],
+      [
+       170,
+       "780e7eceaef9",
+       "8b16d4385358"
+      ],
+      [
+       230,
+       "8c521acc6f43",
+       "3ab082167ac8"
+      ],
+      [
+       290,
+       "807d203e03c7",
+       "4ad672c1c5b4"
+      ],
+      [
+       350,
+       "aeaae55a6bdc",
+       "a57b81378d77"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.3137172289425507,
+     "median_first_s": 0.3134822579449974,
+     "total_s": 11.99143584491685,
+     "upstream_tok_s": 770.6941978900979,
+     "whole_wave_tok_s": 750.5356419694381,
+     "first_s": [
+      0.314,
+      0.313,
+      0.075,
+      0.313,
+      0.314,
+      0.314
+     ],
+     "cached": [
+      25600,
+      25600,
+      25600,
+      25600,
+      25600,
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ],
+      [
+       117,
+       "14dd0c9007fb",
+       "e14052c8bed1"
+      ],
+      [
+       177,
+       "afbabb684551",
+       "45b392b388c5"
+      ],
+      [
+       237,
+       "e84abfb10258",
+       "3c29d0468f1e"
+      ],
+      [
+       297,
+       "e97106cb4026",
+       "e8bbadf1c7af"
+      ],
+      [
+       357,
+       "18b5835ec178",
+       "cd7881d3d04c"
+      ]
+     ]
+    }
+   ],
+   "c1": [
+    {
+     "wave": 0,
+     "slowest_first_s": 0.04553656303323805,
+     "median_first_s": 0.04553656303323805,
+     "total_s": 3.4940806169761345,
+     "upstream_tok_s": 434.96617022623604,
+     "whole_wave_tok_s": 429.2974789168253,
+     "first_s": [
+      0.046
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.04257109796162695,
+     "median_first_s": 0.04257109796162695,
+     "total_s": 3.1404478329932317,
+     "upstream_tok_s": 484.20260981904335,
+     "whole_wave_tok_s": 477.63888456963036,
+     "first_s": [
+      0.043
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ]
+     ]
+    }
+   ],
+   "c6_delta": {
+    "prompt_tokens": 153900,
+    "prefix_reused_tokens": 153600,
+    "requests_started": 12,
+    "generated_tokens": 18000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   },
+   "c1_delta": {
+    "prompt_tokens": 50,
+    "prefix_reused_tokens": 51200,
+    "requests_started": 2,
+    "generated_tokens": 3000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   }
+  },
+  "L2": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=0 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T12:05:50-08:00",
+    "boot_s": "79",
+    "share_line": "",
+    "share_active": "False",
+    "c6_rc": "0",
+    "c1_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T12:07:59-08:00"
+   },
+   "c6": [
+    {
+     "wave": 0,
+     "slowest_first_s": 12.401413519051857,
+     "median_first_s": 12.401262348052114,
+     "total_s": 23.262418944039382,
+     "upstream_tok_s": 812.1260387564904,
+     "whole_wave_tok_s": 386.89011756045704,
+     "first_s": [
+      12.401,
+      12.401,
+      12.18,
+      12.401,
+      12.401,
+      12.401
+     ],
+     "cached": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ],
+      [
+       110,
+       "84a2d8c99a48",
+       "97e30a0a05ab"
+      ],
+      [
+       170,
+       "780e7eceaef9",
+       "8b16d4385358"
+      ],
+      [
+       230,
+       "8c521acc6f43",
+       "3ab082167ac8"
+      ],
+      [
+       290,
+       "807d203e03c7",
+       "4ad672c1c5b4"
+      ],
+      [
+       350,
+       "aeaae55a6bdc",
+       "a57b81378d77"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.3063986620400101,
+     "median_first_s": 0.3061378605198115,
+     "total_s": 11.982351849088445,
+     "upstream_tok_s": 770.8150123437682,
+     "whole_wave_tok_s": 751.1046339942583,
+     "first_s": [
+      0.306,
+      0.306,
+      0.072,
+      0.306,
+      0.306,
+      0.306
+     ],
+     "cached": [
+      25600,
+      25600,
+      25600,
+      25600,
+      25600,
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ],
+      [
+       117,
+       "14dd0c9007fb",
+       "e14052c8bed1"
+      ],
+      [
+       177,
+       "afbabb684551",
+       "45b392b388c5"
+      ],
+      [
+       237,
+       "e84abfb10258",
+       "3c29d0468f1e"
+      ],
+      [
+       297,
+       "e97106cb4026",
+       "e8bbadf1c7af"
+      ],
+      [
+       357,
+       "18b5835ec178",
+       "cd7881d3d04c"
+      ]
+     ]
+    }
+   ],
+   "c1": [
+    {
+     "wave": 0,
+     "slowest_first_s": 0.04581149504519999,
+     "median_first_s": 0.04581149504519999,
+     "total_s": 3.4829555000178516,
+     "upstream_tok_s": 436.40883181789616,
+     "whole_wave_tok_s": 430.6687237296922,
+     "first_s": [
+      0.046
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.04240402695722878,
+     "median_first_s": 0.04240402695722878,
+     "total_s": 3.141644068993628,
+     "upstream_tok_s": 483.98961669790634,
+     "whole_wave_tok_s": 477.45701519921045,
+     "first_s": [
+      0.042
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ]
+     ]
+    }
+   ],
+   "c6_delta": {
+    "prompt_tokens": 153900,
+    "prefix_reused_tokens": 153600,
+    "requests_started": 12,
+    "generated_tokens": 18000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   },
+   "c1_delta": {
+    "prompt_tokens": 50,
+    "prefix_reused_tokens": 51200,
+    "requests_started": 2,
+    "generated_tokens": 3000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   }
+  },
+  "S1": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=1 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T12:01:51-08:00",
+    "boot_s": "79",
+    "share_line": "prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)",
+    "share_active": "True",
+    "c6_rc": "0",
+    "c1_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T12:03:51-08:00"
+   },
+   "c6": [
+    {
+     "wave": 0,
+     "slowest_first_s": 3.474559486960061,
+     "median_first_s": 3.4742314604809508,
+     "total_s": 14.257176629966125,
+     "upstream_tok_s": 834.657258640043,
+     "whole_wave_tok_s": 631.26102969669,
+     "first_s": [
+      3.474,
+      3.474,
+      3.474,
+      3.474,
+      3.474,
+      3.475
+     ],
+     "cached": [
+      24576,
+      0,
+      24576,
+      24576,
+      24576,
+      24576
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ],
+      [
+       110,
+       "84a2d8c99a48",
+       "97e30a0a05ab"
+      ],
+      [
+       170,
+       "780e7eceaef9",
+       "8b16d4385358"
+      ],
+      [
+       230,
+       "8c521acc6f43",
+       "3ab082167ac8"
+      ],
+      [
+       290,
+       "807d203e03c7",
+       "4ad672c1c5b4"
+      ],
+      [
+       350,
+       "aeaae55a6bdc",
+       "a57b81378d77"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.30911914608441293,
+     "median_first_s": 0.3089453350403346,
+     "total_s": 12.012996906065382,
+     "upstream_tok_s": 768.9714936652592,
+     "whole_wave_tok_s": 749.1885722084791,
+     "first_s": [
+      0.076,
+      0.309,
+      0.309,
+      0.309,
+      0.309,
+      0.309
+     ],
+     "cached": [
+      25600,
+      25600,
+      25600,
+      25600,
+      25600,
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ],
+      [
+       117,
+       "14dd0c9007fb",
+       "e14052c8bed1"
+      ],
+      [
+       177,
+       "afbabb684551",
+       "45b392b388c5"
+      ],
+      [
+       237,
+       "e84abfb10258",
+       "3c29d0468f1e"
+      ],
+      [
+       297,
+       "e97106cb4026",
+       "e8bbadf1c7af"
+      ],
+      [
+       357,
+       "18b5835ec178",
+       "cd7881d3d04c"
+      ]
+     ]
+    }
+   ],
+   "c1": [
+    {
+     "wave": 0,
+     "slowest_first_s": 0.0451615119818598,
+     "median_first_s": 0.0451615119818598,
+     "total_s": 3.483817904954776,
+     "upstream_tok_s": 436.2168907208445,
+     "whole_wave_tok_s": 430.5621134407344,
+     "first_s": [
+      0.045
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.042738319956697524,
+     "median_first_s": 0.042738319956697524,
+     "total_s": 3.1421593819977716,
+     "upstream_tok_s": 483.9613495470664,
+     "whole_wave_tok_s": 477.3787124211078,
+     "first_s": [
+      0.043
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ]
+     ]
+    }
+   ],
+   "c6_delta": {
+    "prompt_tokens": 31020,
+    "prefix_reused_tokens": 276480,
+    "requests_started": 12,
+    "generated_tokens": 18000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 1,
+     "followers": 5,
+     "restores": 5,
+     "chunks_shared": 10,
+     "rows_saved": 122880,
+     "waits_ms": 4897,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   },
+   "c1_delta": {
+    "prompt_tokens": 50,
+    "prefix_reused_tokens": 51200,
+    "requests_started": 2,
+    "generated_tokens": 3000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   }
+  },
+  "S2": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=1 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T12:03:51-08:00",
+    "boot_s": "79",
+    "share_line": "prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)",
+    "share_active": "True",
+    "c6_rc": "0",
+    "c1_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T12:05:50-08:00"
+   },
+   "c6": [
+    {
+     "wave": 0,
+     "slowest_first_s": 3.422010097070597,
+     "median_first_s": 3.4218002860434353,
+     "total_s": 14.20049987907987,
+     "upstream_tok_s": 834.9909425065426,
+     "whole_wave_tok_s": 633.7805060833647,
+     "first_s": [
+      3.422,
+      3.422,
+      3.422,
+      3.422,
+      3.422,
+      3.422
+     ],
+     "cached": [
+      0,
+      24576,
+      24576,
+      24576,
+      24576,
+      24576
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ],
+      [
+       110,
+       "84a2d8c99a48",
+       "97e30a0a05ab"
+      ],
+      [
+       170,
+       "780e7eceaef9",
+       "8b16d4385358"
+      ],
+      [
+       230,
+       "8c521acc6f43",
+       "3ab082167ac8"
+      ],
+      [
+       290,
+       "807d203e03c7",
+       "4ad672c1c5b4"
+      ],
+      [
+       350,
+       "aeaae55a6bdc",
+       "a57b81378d77"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.31520351802464575,
+     "median_first_s": 0.3149699265486561,
+     "total_s": 12.043978945002891,
+     "upstream_tok_s": 767.343535225205,
+     "whole_wave_tok_s": 747.2613528383945,
+     "first_s": [
+      0.315,
+      0.079,
+      0.315,
+      0.315,
+      0.315,
+      0.315
+     ],
+     "cached": [
+      25600,
+      25600,
+      25600,
+      25600,
+      25600,
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ],
+      [
+       117,
+       "14dd0c9007fb",
+       "e14052c8bed1"
+      ],
+      [
+       177,
+       "afbabb684551",
+       "45b392b388c5"
+      ],
+      [
+       237,
+       "e84abfb10258",
+       "3c29d0468f1e"
+      ],
+      [
+       297,
+       "e97106cb4026",
+       "e8bbadf1c7af"
+      ],
+      [
+       357,
+       "18b5835ec178",
+       "cd7881d3d04c"
+      ]
+     ]
+    }
+   ],
+   "c1": [
+    {
+     "wave": 0,
+     "slowest_first_s": 0.046305457944981754,
+     "median_first_s": 0.046305457944981754,
+     "total_s": 3.4901427780278027,
+     "upstream_tok_s": 435.56064371935156,
+     "whole_wave_tok_s": 429.78184429681545,
+     "first_s": [
+      0.046
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       50,
+       "ef32e79fe075",
+       "f6a63c3bffbe"
+      ]
+     ]
+    },
+    {
+     "wave": 1,
+     "slowest_first_s": 0.0425445280270651,
+     "median_first_s": 0.0425445280270651,
+     "total_s": 3.150592615013011,
+     "upstream_tok_s": 482.6180155580015,
+     "whole_wave_tok_s": 476.10090649368374,
+     "first_s": [
+      0.043
+     ],
+     "cached": [
+      25600
+     ],
+     "hashes": [
+      [
+       57,
+       "52a3e96023ee",
+       "e009479ebbd1"
+      ]
+     ]
+    }
+   ],
+   "c6_delta": {
+    "prompt_tokens": 31020,
+    "prefix_reused_tokens": 276480,
+    "requests_started": 12,
+    "generated_tokens": 18000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 1,
+     "followers": 5,
+     "restores": 5,
+     "chunks_shared": 10,
+     "rows_saved": 122880,
+     "waits_ms": 4689,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   },
+   "c1_delta": {
+    "prompt_tokens": 50,
+    "prefix_reused_tokens": 51200,
+    "requests_started": 2,
+    "generated_tokens": 3000,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 128596064,
+    "ram_capacity": 6442450944
+   }
+  }
+ },
+ "app": {
+  "AL": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=0 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T12:38:23-08:00",
+    "boot_s": "79",
+    "share_line": "",
+    "share_active": "False",
+    "app_rc": "0",
+    "planning_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T13:08:05-08:00"
+   },
+   "app": {
+    "sha": "8ef21c5427ad9d8d691701e300f960a1b5a5866d2e074a28375a51dfbab0fa99",
+    "aggregate_tok_s": 315.07,
+    "clients": {
+     "0": {
+      "tasks": [
+       [
+        "threejs-configurator",
+        "d7b793"
+       ],
+       [
+        "fastapi-todo",
+        "019314"
+       ],
+       [
+        "rust-cli",
+        "750260"
+       ],
+       [
+        "nextjs-dashboard",
+        "331230"
+       ],
+       [
+        "pandas-pipeline",
+        "fb9728"
+       ]
+      ],
+      "decode_tok_s": 119.3
+     },
+     "1": {
+      "tasks": [
+       [
+        "fastapi-todo",
+        "f33f09"
+       ],
+       [
+        "rust-cli",
+        "649597"
+       ],
+       [
+        "nextjs-dashboard",
+        "ce3667"
+       ],
+       [
+        "pandas-pipeline",
+        "126766"
+       ],
+       [
+        "threejs-configurator",
+        "40fe4c"
+       ]
+      ],
+      "decode_tok_s": 135.2
+     },
+     "2": {
+      "tasks": [
+       [
+        "rust-cli",
+        "db1458"
+       ],
+       [
+        "nextjs-dashboard",
+        "0a3f81"
+       ],
+       [
+        "pandas-pipeline",
+        "12f481"
+       ],
+       [
+        "threejs-configurator",
+        "d3c000"
+       ],
+       [
+        "fastapi-todo",
+        "debcd6"
+       ]
+      ],
+      "decode_tok_s": 118.5
+     }
+    },
+    "ttft_gt2k": {
+     "n": 122,
+     "mean": 1.436,
+     "median": 1.091,
+     "sum": 175.19
+    },
+    "errors": []
+   },
+   "app_delta": {
+    "prompt_tokens": 973881,
+    "prefix_reused_tokens": 5529600,
+    "requests_started": 145,
+    "generated_tokens": 260145,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 6359050352,
+    "ram_capacity": 6442450944
+   },
+   "planning": {
+    "sha": "d4ae71371f13745052b941a2888172209c924c99cb5f4446c9e99e50f91c4fd8",
+    "aggregate_tok_s": 240.14,
+    "clients": {
+     "0": {
+      "tasks": [
+       [
+        "plan-configurator-state",
+        "c3635e"
+       ],
+       [
+        "plan-fastapi-review",
+        "f683e2"
+       ],
+       [
+        "plan-rust-async",
+        "b0270d"
+       ],
+       [
+        "plan-dashboard-spec",
+        "34a0fe"
+       ]
+      ],
+      "decode_tok_s": 88.4
+     },
+     "1": {
+      "tasks": [
+       [
+        "plan-fastapi-review",
+        "6b6cc1"
+       ],
+       [
+        "plan-rust-async",
+        "8e8bb6"
+       ],
+       [
+        "plan-dashboard-spec",
+        "6830e9"
+       ],
+       [
+        "plan-configurator-state",
+        "975147"
+       ]
+      ],
+      "decode_tok_s": 93.0
+     },
+     "2": {
+      "tasks": [
+       [
+        "plan-rust-async",
+        "a43345"
+       ],
+       [
+        "plan-dashboard-spec",
+        "875936"
+       ],
+       [
+        "plan-configurator-state",
+        "0bfae8"
+       ],
+       [
+        "plan-fastapi-review",
+        "bead74"
+       ]
+      ],
+      "decode_tok_s": 89.0
+     }
+    },
+    "ttft_gt2k": {
+     "n": 67,
+     "mean": 1.461,
+     "median": 1.425,
+     "sum": 97.89
+    },
+    "errors": []
+   },
+   "planning_delta": {
+    "prompt_tokens": 628076,
+    "prefix_reused_tokens": 3551232,
+    "requests_started": 88,
+    "generated_tokens": 208671,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 6367655696,
+    "ram_capacity": 6442450944
+   }
+  },
+  "AS": {
+   "meta": {
+    "env": "WW_PREFIX_SHARE=1 ",
+    "xid_before": "519",
+    "boot_start": "2026-12-10T12:07:59-08:00",
+    "boot_s": "79",
+    "share_line": "prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)",
+    "share_active": "True",
+    "app_rc": "0",
+    "planning_rc": "0",
+    "xid_after": "519",
+    "fatal": "0",
+    "rc": "0",
+    "end": "2026-12-10T12:38:23-08:00"
+   },
+   "app": {
+    "sha": "8ef21c5427ad9d8d691701e300f960a1b5a5866d2e074a28375a51dfbab0fa99",
+    "aggregate_tok_s": 313.23,
+    "clients": {
+     "0": {
+      "tasks": [
+       [
+        "threejs-configurator",
+        "d7b793"
+       ],
+       [
+        "fastapi-todo",
+        "019314"
+       ],
+       [
+        "rust-cli",
+        "750260"
+       ],
+       [
+        "nextjs-dashboard",
+        "331230"
+       ],
+       [
+        "pandas-pipeline",
+        "fb9728"
+       ]
+      ],
+      "decode_tok_s": 118.7
+     },
+     "1": {
+      "tasks": [
+       [
+        "fastapi-todo",
+        "f33f09"
+       ],
+       [
+        "rust-cli",
+        "649597"
+       ],
+       [
+        "nextjs-dashboard",
+        "ce3667"
+       ],
+       [
+        "pandas-pipeline",
+        "126766"
+       ],
+       [
+        "threejs-configurator",
+        "40fe4c"
+       ]
+      ],
+      "decode_tok_s": 134.6
+     },
+     "2": {
+      "tasks": [
+       [
+        "rust-cli",
+        "db1458"
+       ],
+       [
+        "nextjs-dashboard",
+        "0a3f81"
+       ],
+       [
+        "pandas-pipeline",
+        "12f481"
+       ],
+       [
+        "threejs-configurator",
+        "d3c000"
+       ],
+       [
+        "fastapi-todo",
+        "debcd6"
+       ]
+      ],
+      "decode_tok_s": 118.0
+     }
+    },
+    "ttft_gt2k": {
+     "n": 122,
+     "mean": 1.467,
+     "median": 1.086,
+     "sum": 178.97
+    },
+    "errors": []
+   },
+   "app_delta": {
+    "prompt_tokens": 973881,
+    "prefix_reused_tokens": 5529600,
+    "requests_started": 145,
+    "generated_tokens": 260145,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 6359050352,
+    "ram_capacity": 6442450944
+   },
+   "planning": {
+    "sha": "3cf6a85373113ce9651e7d76a66cb2eee30fde11888bd09b3ab03ec396aec6db",
+    "aggregate_tok_s": 239.41,
+    "clients": {
+     "0": {
+      "tasks": [
+       [
+        "plan-configurator-state",
+        "b569d6"
+       ],
+       [
+        "plan-fastapi-review",
+        "40d986"
+       ],
+       [
+        "plan-rust-async",
+        "b0270d"
+       ],
+       [
+        "plan-dashboard-spec",
+        "de502c"
+       ]
+      ],
+      "decode_tok_s": 93.9
+     },
+     "1": {
+      "tasks": [
+       [
+        "plan-fastapi-review",
+        "6b6cc1"
+       ],
+       [
+        "plan-rust-async",
+        "277b1c"
+       ],
+       [
+        "plan-dashboard-spec",
+        "236659"
+       ],
+       [
+        "plan-configurator-state",
+        "e15352"
+       ]
+      ],
+      "decode_tok_s": 92.4
+     },
+     "2": {
+      "tasks": [
+       [
+        "plan-rust-async",
+        "83a33d"
+       ],
+       [
+        "plan-dashboard-spec",
+        "0a5b66"
+       ],
+       [
+        "plan-configurator-state",
+        "eeae11"
+       ],
+       [
+        "plan-fastapi-review",
+        "1f213c"
+       ]
+      ],
+      "decode_tok_s": 88.4
+     }
+    },
+    "ttft_gt2k": {
+     "n": 64,
+     "mean": 1.323,
+     "median": 1.382,
+     "sum": 84.64
+    },
+    "errors": []
+   },
+   "planning_delta": {
+    "prompt_tokens": 566305,
+    "prefix_reused_tokens": 3133440,
+    "requests_started": 77,
+    "generated_tokens": 216952,
+    "request_errors": 0,
+    "share": {
+     "leaders": 0,
+     "followers": 0,
+     "restores": 0,
+     "chunks_shared": 0,
+     "rows_saved": 0,
+     "waits_ms": 0,
+     "fallbacks": 0,
+     "pinned": 0,
+     "dropped": 0
+    },
+    "share_pinned_end": 0,
+    "ram_bytes_end": 6389270992,
+    "ram_capacity": 6442450944
+   }
+  }
+ },
+ "identity_vs_L1": {
+  "L1": "14/14",
+  "L2": "14/14",
+  "S1": "14/14",
+  "S2": "14/14"
+ }
+}

@@ -1,0 +1,12 @@
+env=WW_PREFIX_SHARE=1 
+xid_before=519
+boot_start=2026-12-10T12:03:51-08:00
+boot_s=79
+share_line=prefix share: on (followers wait up to 2000 ms per leader chunk; at least 12288 shared tokens; chunk 12288)
+share_active=True
+c6_rc=0
+c1_rc=0
+xid_after=519
+fatal=0
+rc=0
+end=2026-12-10T12:05:50-08:00

@@ -1,10 +1,10 @@
-<!-- status: open
-conclusion: WW_PREFIX_SHARE=1 (boot-only, needs an active WW_PREFIX_GRID) makes concurrent prompts with a common prefix of at least one chunk compute it once: per step, a follower whose prompt matches a further-ahead prefilling session (the leader) on the tier's own chunk keys waits (an empty step) while the leader computes the shared chunks, the leader gets each follower's extent as a store point and stores it right after the chunk that reaches it (RAM-only, pinned while followers wait, dropped once superseded), and the follower restores it and prefills only its tail. A follower whose leader's position does not move for WW_PREFIX_SHARE_WINDOW_MS (default 2000) falls back to prefilling itself. Review (2026-12-10, merge after fixes): extents-only stores with a churn bound, accounting of share-restored rows as restored, arrival-order candidates, chains resolved to the running root. Identity rests on the grid argument (restores only at chunk multiples, every share point a store point of the leader). Expected on the six 25.6k edits: slowest first token ~2.6-3.5 s instead of 12.4 s, 30,870 instead of 153,750 prefilled rows. CPU-built and tested; GPU bracket pending.
-link: ../../benchmarks/harness/plans/shared-prefix-bracket.md
+<!-- status: promoted
+conclusion: WW_PREFIX_SHARE=1 (boot-only, needs an active WW_PREFIX_GRID) makes concurrent prompts with a common prefix of at least one chunk compute it once: a follower waits while a further-ahead leader computes the shared chunks, the leader stores the follower's extent (RAM-only, pinned while followers wait), and the follower restores it and prefills only its tail; a stalled leader (no progress for WW_PREFIX_SHARE_WINDOW_MS) releases its followers. GPU session G (2026-12-11, white-whale:79e7cbe): six concurrent cold 25.6k edits reach their slowest first token in 3.47 / 3.42 s instead of 12.33 / 12.40 s, 31,020 instead of 153,900 rows computed, counters exactly as designed (1 leader, 5 followers, 10 chunks, 0 fallbacks); every output hash equal to share-off (fixture 14/14, app 145/145, r82 digests); wave 1, C1, app and guards flat; Xid unchanged. Promoted to production. Not yet exercised on the GPU: dropping a superseded extent (forget_share_point).
+link: ../../benchmarks/reports/session-g-20261211.md
 -->
 # Shared-prefix dedup for concurrent prompts (2026-12-10)
 
-Branch `perf/shared-prefix-dedup` from `main` `bffeb47b`. CPU design, implementation and tests; the GPU bracket ([plan](../../benchmarks/harness/plans/shared-prefix-bracket.md)) is pending.
+Branch `perf/shared-prefix-dedup` from `main` `bffeb47b`, merged into main as `c3a6c8e5`. CPU design, implementation and tests; GPU bracket ([plan](../../benchmarks/harness/plans/shared-prefix-bracket.md)) run as session G and promoted (section 8).
 
 ## 1. The gap
 
@@ -125,3 +125,36 @@ That branch (parked) slices a prompt chunk across decode steps (`InterleaveRun`)
 ## 7. GPU plan
 
 [`benchmarks/harness/plans/shared-prefix-bracket.md`](../../benchmarks/harness/plans/shared-prefix-bracket.md): seven cold boots (L S S L for the fixture, one S and one L for the app fixture, one S for the guards; ~65–75 min), each with a short unrelated warm-up request first, L1 against L2 as the determinism check, the six-prompt fixture (`tools/edit_scaling.py --clients 6 --waves 2 --vary 7`, the final comparison's `final25k` C6 phase), first token per request, wave totals and output hashes against the L boots; guards C1 404k, 25k C6/C1, the cold prime; the app fixture `--clients 3` for regression. Promotion per the net-benefit rule.
+
+## 8. Measured (session G, 2026-12-11)
+
+[Report](../../benchmarks/reports/session-g-20261211.md). Image `white-whale:79e7cbe`, seven cold boots, production
+settings plus `WW_PREFIX_SHARE=0|1`.
+
+| Six cold 25.6k edits, wave 0 | Share off (L1 / L2) | Share on (S1 / S2) | Section 5 estimate |
+|---|---:|---:|---:|
+| Slowest first token | 12.33 / 12.40 s | **3.47 / 3.42 s** | ~2.6–3.5 s |
+| Rows computed (`prompt_tokens` delta) | 153,900 | **31,020** | 30,870 |
+| Wave total | 23.2 s | 14.2 s | |
+| Output hashes vs L1 (C6 and C1, both waves) | 14/14 | 14/14 | identical |
+
+- **Counters** per S wave 0: `leaders` 1, `followers` 5, `restores` 5, `chunks_shared` 10, `rows_saved` 122,880,
+  `fallbacks` 0, `pinned` 0 at the end. There are five `prefix share restore tokens=24576 ... waited_ms=979` lines,
+  and none in wave 1 or C1. Each follower's final usage reports `cached_tokens` 24,576.
+- **Section 6.2's GPU-only items held:**
+  - `share_restore` (tier decode, lazy upload, sidecar);
+  - `share_store`'s copy and publication;
+  - `step_batch` ordering and the scheduler accounting;
+  - output identity.
+
+  They also held on the warm bracket's cold 25k prime: share fired there, and the r82 hashes were unchanged.
+- **The churn bound was not exercised:**
+  - In both fan-outs the follower extent was the leader's own `last_compute` checkpoint: 24,576 for the 25.6k edits,
+    393,216 for a `six_streams.py --shared` 404k run.
+  - So `insert_extents` added no snapshot, and `dropped` / `forget_share_point` stayed at 0.
+  - The 404k shared run still shows the RAM bound: tier 6.33 of 6.44 GB, TTFT 36.6 s for all six against 180.9 s
+    for the cold six-stream prime, 1,966,080 rows saved.
+  - A fan-out whose common prefix ends below the prompts' last chunk is still to be run.
+- **No regressions:** wave 1, C1, the app fixture (share inactive, 145/145 identical), planning at T = 1 and the
+  r82 guards are flat. Xid unchanged.
+

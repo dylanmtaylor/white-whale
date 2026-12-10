@@ -1,0 +1,11 @@
+2026-12-10T13:13:07-08:00 session start: 1 warm arms, phases c6,c1,25k,needle, prime cold
+2026-12-10T13:16:14-08:00 prime prime: 187.5 s, hashes ok, prefix_reused_tokens=0
+2026-12-10T13:19:43-08:00 prime prime-coding: 208.8 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-10T13:20:10-08:00 prime prime-25k: 26.5 s, hashes ok, prefix_reused_tokens=276480
+2026-12-10T13:20:11-08:00 arm C1: generation 1, set {}
+2026-12-10T13:20:44-08:00   c6: 33.0 s, hashes 18/18, step_ms=42.55, forward_ms=37.354, tokens_per_step=23.04, fills=8393
+2026-12-10T13:20:55-08:00   c1: 11.4 s, hashes 3/3, step_ms=18.71, tokens_per_step=6.19, fills=962
+2026-12-10T13:21:18-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.673, tok_s=748.4, tokens_per_step=38.46, fills=3625
+2026-12-10T13:21:38-08:00   needle: 19.2 s, hashes 2/2, fills=1492
+2026-12-10T13:21:38-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-g-20261211/guard/guard-S/RELEASE to finish)
+2026-12-10T13:22:38-08:00 hold ended after 60 s (released)
