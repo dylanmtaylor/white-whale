@@ -145,10 +145,12 @@ services:
       WW_PREFIX_SHARE:
       WW_PREFIX_SHARE_WINDOW_MS:
       WW_PREFIX_SHARE_MIN_TOKENS:
-      # Pass-throughs, not production settings: the sampling draft temperature (engine default 1) and the opt-in lossy
-      # typical acceptance (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset =
-      # engine defaults 0.09 / 0.3). All four are also runtime-switchable via /admin/flags.
+      # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
+      # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
+      # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults
+      # 0.09 / 0.3). All five are also runtime-switchable via /admin/flags.
       WW_SPEC_SAMPLING_DRAFT_TEMP:
+      WW_SPEC_SAMPLING_ADAPTIVE_TAU:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:
       WW_SPEC_ACCEPT_DELTA:

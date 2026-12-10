@@ -499,6 +499,8 @@ pub(crate) static DRAFT_SKIP_PROBE_EVERY: Override = Override::new();
 /// `WW_SPEC_SAMPLING` / `WW_SPEC_SAMPLING_DRAFT_TEMP` (src/spec_sampling.rs).
 pub(crate) static SPEC_SAMPLING: Override = Override::new();
 pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
+/// `WW_SPEC_SAMPLING_ADAPTIVE_TAU` (src/spec_sampling.rs).
+pub(crate) static SPEC_SAMPLING_ADAPTIVE_TAU: Override = Override::new();
 /// `WW_SPEC_ACCEPT` (0 exact, 1 typical) / `_EPS` / `_DELTA` (`f32::to_bits`)
 /// (src/spec_accept.rs).
 pub(crate) static SPEC_ACCEPT: Override = Override::new();
@@ -601,7 +603,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 40] = [
+pub(crate) static FLAGS: [Flag; 41] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -702,6 +704,10 @@ pub(crate) static FLAGS: [Flag; 40] = [
            valid: |v| crate::model::spec_sampling::parse_draft_temp(Some(v)).is_ok(),
            encode: |v| u64::from(crate::model::spec_sampling::parse_draft_temp(v).unwrap_or(1.).to_bits()),
            target: Target::Cell(&SPEC_SAMPLING_DRAFT_TEMP), idle_only: false },
+    Flag { name: "WW_SPEC_SAMPLING_ADAPTIVE_TAU", accepts: "empty or a number in (0, 1]",
+           valid: |v| crate::model::spec_sampling::parse_adaptive_tau(Some(v)).is_ok(),
+           encode: crate::model::spec_sampling::encode_adaptive_tau,
+           target: Target::Cell(&SPEC_SAMPLING_ADAPTIVE_TAU), idle_only: false },
     // Lenient acceptance (src/spec_accept.rs): read per step; every round is
     // verifiable by either rule, a stored sampled chain keeps its own rule.
     Flag { name: "WW_SPEC_ACCEPT", accepts: "exact or typical",

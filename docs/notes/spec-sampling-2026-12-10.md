@@ -145,11 +145,43 @@ kernel's own rows), and a batch of three sessions (lengths 4/2/3) bit-identical 
 - `tools/app_build.py` sends no `seed` (it notes that the engine ignored it); with the field honoured, a seeded T = 1
   run can be repeated for paired arm comparisons.
 
-## Follow-up (not implemented): adaptive draft
+## Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, branch `perf/adaptive-draft`, GPU-unmeasured)
 
 Draw the token by argmax when max_v q_i(v) ≥ τ, else sample from q_i. The choice depends only on q_i (drafter state and
 the drawn prefix), never on the target, so the effective proposal distribution is q'_i = δ_argmax when confident and
 q_i otherwise, and the exact rule with q'_i in place of q_i (residual norm(max(0, p − δ_x)) = p without x, i.e. the plain
 rule, on confident positions) stays exact. It keeps the greedy draft's acceptance p(argmax q) where the drafter is sure
-(code) and takes Σ min(p, q) where it is not (thinking, prose); τ would be swept in the bracket. Needs the kernel to
-compute max q per row (already the online max) and to store per position which q' was used.
+(code) and takes Σ min(p, q) where it is not (thinking, prose).
+
+- **Flag:** `WW_SPEC_SAMPLING_ADAPTIVE_TAU`, unset/empty = off, a value in (0, 1]; 1 = the pure sampled draft (the host
+  passes "off": a near-one-hot row's float normaliser rounds to 1, so τ = 1 in the kernel would not be pure sampling).
+  Runtime-switchable, read once per step in `draft::sample_chains` (not in the scheduler). τ compares max q at the
+  **draft** temperature tq = T × `WW_SPEC_SAMPLING_DRAFT_TEMP` (the q the verification uses).
+- **Where the decision is made:** `score_draft_rows` (the Gumbel pass over each q row) also reduces, with τ on, the
+  row's argmax (raw value desc, id asc) and its online (max, Σ exp) normaliser per 256-column block; `finish_draft_rows`
+  combines them and takes the argmax where 1/S ≥ τ. No extra vocabulary read and no extra launch: per entry one
+  division and the warp/block (max, sum) combines; scratch grows to 3 planes of winners.
+- **One-hot mechanism:** `finish_draft_rows` raises that one q entry to m + c, c = max(128 · tq, 1e-3 · |m| + 1e-3).
+  Every other finite entry is then ≥ 128 below the max after the division by tq, so `expf` underflows to exactly 0 and
+  `ds4_spec_verify` sees Q = δ_x exactly (Q(x) = 1/1). Unchanged verify path: accept iff u · 1 < P(x) (probability
+  P(x)); residual = log(P − Q) over r > 0, i.e. every v ≠ x with its P (P(x) − 1 ≤ 0 is skipped); P(x) = 1 leaves an
+  empty residual, and the kernel's existing "keep x" branch applies. One 4-byte store per argmax position instead of
+  rewriting the 517 KB row; a NaN row still fails the chain. Overflow guard: if m + c or (m + c)/tq is not finite
+  (|m| near FLT_MAX) the position samples instead (still q-only, still exact).
+- **Counters:** `/metrics` `spec_sampling.adaptive_argmax_positions` / `adaptive_sampled_positions` (server-wide, from
+  a per-position flag in the same id read-back; not on the per-request line, which the scheduler builds). Recorded at
+  proposal time: positions of rounds later verified with the plain rule or dropped still count.
+- **Tests (CPU, `src/spec_sampling/tests.rs`):** one-hot rows exactly one-hot in the verification arithmetic (5 rows ×
+  4 temperatures, -inf entries, maxima 3e4); committed vs p at 200k (always argmax, always sampled, two 50/50-style
+  mixes; df 7); acceptance on a peaked q (p(argmax) 0.944 vs Σ min 0.815) above the sampled rule, bit-identical
+  outcomes on a flat q; τ = 1 = pure sampling; greedy and failed rows untouched; runtime switch; a two-position
+  chained engine whose argmax/sample choice depends on the drawn prefix (df 24). GPU (ignored,
+  `spec_sampling_kernels` part 4): decisions, rows and draws vs the reference on spiked rows, the one-hot row through
+  `ds4_spec_verify` (20k, chi2 and acceptance ≈ P(x)); part 5: one session at the full 129,280 vocabulary (strided
+  loops, multi-warp (max, sum) merge), decisions vs the CPU, and the verify histogram on a row the device raised.
+- **CPU results** (`cargo test --release`, 569 pass in the bin, 7 adaptive tests): committed vs p chi2 4.93 (peaked,
+  all argmax), 7.99 (flat, none), 5.88 / 8.42 (mixed τ 0.7 / 0.5), critical 29.88; chained engine chi2 24.43 at df 24
+  (328k argmax / 224k sampled positions); peaked acceptance 0.9450 (p(argmax) 0.9445) vs sampled 0.8148 (Σ min 0.8151).
+  The GPU test part 4 has not run.
+- **Bracket:** [adaptive-draft-bracket](../../benchmarks/harness/plans/adaptive-draft-bracket.md) (C / X0.9 / X0.7 / C
+  on planning + default, T = 1, same seeds; distribution gate once for X0.7).

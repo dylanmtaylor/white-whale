@@ -135,6 +135,8 @@ extern "C" {
         scratch: *mut f32,
         ids: *mut f32,
         vocab: i32,
+        tau: f32,
+        chosen: *mut f32,
     ) -> i32;
     fn ds4_spec_verify(
         device: i32,
@@ -3175,15 +3177,21 @@ impl Runtime {
     /// request: (first row of its drafter logits in `logits`, anchor token,
     /// chain length, temperature, Philox key). Returns per request the drawn
     /// tokens and its q rows (`rows` x vocabulary, pooled outside the decode
-    /// arenas: they live until the round is verified).
+    /// arenas: they live until the round is verified) and how many of its
+    /// positions took the argmax under `WW_SPEC_SAMPLING_ADAPTIVE_TAU`
+    /// (`tau` in (0, 1), `None` = pure sampled draft; those positions' q rows
+    /// come back one-hot for the verification, decided in the same scoring
+    /// pass: no extra vocabulary read).
     pub(crate) fn markov_sample_batch(
         &mut self,
         logits: &Dev,
         requests: &[MarkovSample],
-    ) -> Result<Vec<(Vec<u32>, Dev)>> {
+        tau: Option<f32>,
+    ) -> Result<Vec<(Vec<u32>, Dev, usize)>> {
         const VOCAB: usize = 129280;
         const MAX: usize = 16;
         ensure!(logits.device() == self.device, "Markov sampling logits on another device");
+        ensure!(tau.is_none_or(|t| t > 0. && t < 1.), "invalid adaptive draft threshold");
         for r in requests {
             ensure!(
                 r.seed < VOCAB as u32
@@ -3202,8 +3210,13 @@ impl Runtime {
             for r in chunk {
                 qs.push(self.pooled_buffer(r.rows * VOCAB)?);
             }
-            let mut tmp = self.pooled_buffer(chunk.len() * VOCAB.div_ceil(256) * 2)?;
-            let mut ids = self.pooled_buffer(chunk.len() * 16)?;
+            // Winners (2 floats each): the draws, and with tau the argmaxes
+            // and the (max, sum) normalisers.
+            let planes = if tau.is_some() { 3 } else { 1 };
+            let mut tmp = self.pooled_buffer(planes * chunk.len() * VOCAB.div_ceil(256) * 2)?;
+            // ids[k * 16 + i], then chosen[k * 16 + i]: one read-back.
+            let mut ids = self.pooled_buffer(chunk.len() * 32)?;
+            let chosen = unsafe { ids.as_mut_ptr().add(chunk.len() * 16) };
             let base: Vec<*const f32> =
                 chunk.iter().map(|r| unsafe { logits.as_ptr().add(r.first_row * VOCAB) }).collect();
             let q: Vec<*mut f32> = qs.iter_mut().map(|d| d.as_mut_ptr()).collect();
@@ -3226,13 +3239,17 @@ impl Runtime {
                     tmp.as_mut_ptr(),
                     ids.as_mut_ptr(),
                     VOCAB as i32,
+                    tau.unwrap_or(0.),
+                    chosen,
                 )
             };
             ensure!(e == 0, "CUDA Markov sampling failed ({e})");
             let host = self.to_host(&ids)?;
+            let flags = &host[chunk.len() * 16..];
             for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
                 let tokens = crate::draft::confidence::ids_from_host(&host[k * 16..k * 16 + r.rows])?;
-                out.push((tokens, q));
+                let argmax = flags[k * 16..k * 16 + r.rows].iter().filter(|&&f| f != 0.).count();
+                out.push((tokens, q, argmax));
             }
         }
         Ok(out)
@@ -6881,7 +6898,7 @@ mod tests {
         let qptr: Vec<*mut f32> = qs.iter().map(|b| b.1).collect();
         let rc = unsafe {
             ds4_markov_sample_batch(dev, e, h, 3, bases.as_ptr(), qptr.as_ptr(), anchors.as_ptr(), lens.as_ptr(),
-                temps.as_ptr(), rngs.as_ptr(), scratch.1, ids.1, cols as i32)
+                temps.as_ptr(), rngs.as_ptr(), scratch.1, ids.1, cols as i32, 0., ptr::null_mut())
         };
         assert_eq!(rc, 0);
         let all_ids = read(&ids, 3 * 16)?;
@@ -6889,6 +6906,196 @@ mod tests {
             let n = lens[k] as usize;
             assert_eq!(read(&qs[k], n * cols)?, singles[k].0, "batched q rows of session {k}");
             assert_eq!(all_ids[k * 16..k * 16 + n], singles[k].1[..], "batched draws of session {k}");
+        }
+        // 4. The adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`): a spike of
+        //    +12 on every other position makes max q ~0.99 there (argmax,
+        //    one-hot row), ~0.01 elsewhere (sampled as before); tau >= 1 and
+        //    NaN are rejected.
+        let tau = 0.6f32;
+        let mut spiky = base.clone();
+        spiky[7] = 0.; // drop the -inf / +inf probes of part 3
+        spiky[cols + 11] = 0.;
+        for k in 0..3 {
+            for i in 0..rows {
+                if (i + k) % 2 == 0 {
+                    spiky[k * rows * cols + i * cols + (i * 37 + k * 11) % cols] += 12.;
+                }
+            }
+        }
+        let sd = upload(&spiky)?;
+        let qs: Vec<Buf> = (0..3).map(|_| upload(&vec![0.; rows * cols])).collect::<Result<_>>()?;
+        let scratch = upload(&vec![0.; 3 * 3 * cols.div_ceil(256) * 2])?;
+        let ids = upload(&vec![0.; 3 * 32])?;
+        let bases: Vec<*const f32> = (0..3).map(|k| unsafe { sd.1.add(k * rows * cols).cast_const() }).collect();
+        let qptr: Vec<*mut f32> = qs.iter().map(|b| b.1).collect();
+        let call = |tau: f32| unsafe {
+            ds4_markov_sample_batch(dev, e, h, 3, bases.as_ptr(), qptr.as_ptr(), anchors.as_ptr(), lens.as_ptr(),
+                temps.as_ptr(), rngs.as_ptr(), scratch.1, ids.1, cols as i32, tau, ids.1.add(3 * 16))
+        };
+        assert_ne!(call(1.), 0, "tau >= 1 is the host's off, never a kernel value");
+        assert_ne!(call(f32::NAN), 0);
+        assert_eq!(call(tau), 0);
+        let host = read(&ids, 3 * 32)?;
+        let (mut took, mut drew) = (0, 0);
+        for k in 0..3 {
+            let n = lens[k] as usize;
+            let got_q = read(&qs[k], n * cols)?;
+            let mut source = anchors[k] as usize;
+            for i in 0..n {
+                let x = host[k * 16 + i] as usize;
+                let chosen = host[3 * 16 + k * 16 + i] != 0.;
+                let cpu: Vec<f32> = (0..cols)
+                    .map(|v| {
+                        let bias: f32 = (0..256).map(|j| emb[source * 256 + j].to_f32() * head[v * 256 + j].to_f32()).sum();
+                        spiky[k * rows * cols + i * cols + v] + bias
+                    })
+                    .collect();
+                let row = &got_q[i * cols..(i + 1) * cols];
+                for v in 0..cols {
+                    if !(chosen && v == x) {
+                        assert!((row[v] - cpu[v]).abs() < 1e-3, "adaptive session {k} q row {i} id {v}");
+                    }
+                }
+                let max_q = reference::probabilities(&cpu, temps[k]).into_iter().fold(0f32, f32::max);
+                if chosen {
+                    took += 1;
+                    let argmax = (0..cols).fold(0, |b, v| if cpu[v] > cpu[b] { v } else { b });
+                    assert_eq!(x, argmax, "session {k} position {i}: the argmax");
+                    assert!(max_q >= tau - 1e-3);
+                    let q = reference::probabilities(row, temps[k]);
+                    assert!(q.iter().enumerate().all(|(v, &p)| p == if v == x { 1. } else { 0. }), "one-hot row");
+                } else {
+                    drew += 1;
+                    assert!(max_q < tau + 1e-3);
+                    assert_eq!(reference::sample_draft(row, temps[k], rngs[k], i as u32), Some(x as u32));
+                }
+                assert_eq!(chosen, (i + k) % 2 == 0, "session {k} position {i}: the spike decides");
+                source = x;
+            }
+        }
+        eprintln!("adaptive draft: {took} argmax positions, {drew} sampled, rows and draws match the reference");
+        // The verification on a one-hot row: the committed tokens still follow
+        // p and the position accepts with P(x) (20k device trials).
+        let (_, _, onehot) = reference::sample_draft_adaptive(&q, 1., 0.3, 1, 0).unwrap();
+        let x0 = (0..8).fold(0, |b, v| if q[v] > q[b] { v } else { b });
+        let qd = upload(&onehot)?;
+        let dd = upload(&[x0 as f32])?;
+        let mut counts = [0u64; 8];
+        let mut accepted = 0u64;
+        for trial in 0..n {
+            let seed = trial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xad;
+            assert_eq!(unsafe { ds4_spec_verify(dev, pd.1, qd.1, dd.1, 1, 2, 8, 1., 1., seed, out.1) }, 0);
+            let got = read(&out, 2)?;
+            accepted += u64::from(got[0] != 0.);
+            counts[if got[0] != 0. { x0 } else { got[1] as usize }] += 1;
+        }
+        let chi: f64 = counts
+            .iter()
+            .zip(&target)
+            .map(|(&c, &e)| (c as f64 - f64::from(e) * n as f64).powi(2) / (f64::from(e) * n as f64))
+            .sum();
+        let rate = accepted as f64 / n as f64;
+        eprintln!("device one-hot row: committed vs p chi2={chi:.2} (critical 29.88), acceptance {rate:.4} vs P(x) {:.4}",
+            target[x0]);
+        assert!(chi < 29.88);
+        assert!((rate - f64::from(target[x0])).abs() < 0.015);
+        // 5. One session at the full vocabulary (129,280: the strided loops and
+        //    the multi-warp (max, sum) merge of 505 blocks), spikes of +16 at
+        //    positions 0 and 2 (max q ~0.97; ~0.0001 elsewhere), the last spike
+        //    on the tail block's last id; then the verify histogram on the row
+        //    the DEVICE raised (p finite on 8 ids only, so df 7).
+        let big = 129_280usize;
+        let brows = 3usize;
+        let emb_b: Vec<half::bf16> = (0..big * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let head_b: Vec<half::bf16> = (0..big * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let mut base_b: Vec<f32> = (0..brows * big).map(|_| uniform() * 4. - 2.).collect();
+        let spikes = [(0usize, 70_001usize), (2, big - 1)];
+        for (i, v) in spikes {
+            base_b[i * big + v] += 16.;
+        }
+        let big_table = |data: &[half::bf16]| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_upload(dev, &mut p, data.as_ptr().cast(), ptr::null(), big as i32, 256, 1) })?;
+            Ok(p)
+        };
+        let (eb, hb) = (big_table(&emb_b)?, big_table(&head_b)?);
+        let (bdb, qb) = (upload(&base_b)?, upload(&vec![0.; brows * big])?);
+        let scratch_b = upload(&vec![0.; 3 * big.div_ceil(256) * 2])?;
+        let ids_b = upload(&[0.; 32])?;
+        let (anchor, len, temp, rng) = (12_345i32, brows as i32, 1.0f32, 0xbeef_u64);
+        let (basep, qp) = (bdb.1.cast_const(), qb.1);
+        let rc = unsafe {
+            ds4_markov_sample_batch(dev, eb, hb, 1, &basep, &qp, &anchor, &len, &temp, &rng, scratch_b.1, ids_b.1,
+                big as i32, tau, ids_b.1.add(16))
+        };
+        assert_eq!(rc, 0);
+        let host = read(&ids_b, 32)?;
+        let got_q = read(&qb, brows * big)?;
+        let mut source = anchor as usize;
+        for i in 0..brows {
+            let x = host[i] as usize;
+            let chosen = host[16 + i] != 0.;
+            let spike = spikes.iter().find(|s| s.0 == i).map(|s| s.1);
+            assert_eq!(chosen, spike.is_some(), "full vocabulary position {i}: the spike decides");
+            let cpu: Vec<f32> = (0..big)
+                .map(|v| {
+                    let bias: f32 = (0..256).map(|j| emb_b[source * 256 + j].to_f32() * head_b[v * 256 + j].to_f32()).sum();
+                    base_b[i * big + v] + bias
+                })
+                .collect();
+            let row = &got_q[i * big..(i + 1) * big];
+            for v in 0..big {
+                if !(chosen && v == x) {
+                    assert!((row[v] - cpu[v]).abs() < 1e-3, "full vocabulary q row {i} id {v}");
+                }
+            }
+            let max_q = reference::probabilities(&cpu, temp).into_iter().fold(0f32, f32::max);
+            if let Some(id) = spike {
+                assert_eq!(x, id);
+                assert!(max_q >= tau);
+                let q = reference::probabilities(row, temp);
+                assert!(q.iter().enumerate().all(|(v, &p)| p == if v == x { 1. } else { 0. }), "device one-hot row {i}");
+            } else {
+                assert!(max_q < tau);
+                assert_eq!(reference::sample_draft(row, temp, rng, i as u32), Some(x as u32));
+            }
+            source = x;
+        }
+        let keep = [70_001usize, 5, 17, 999, 50_000, 100_000, 120_000, big - 1];
+        let mut p_big = vec![f32::NEG_INFINITY; 2 * big];
+        for (j, &v) in keep.iter().enumerate() {
+            p_big[v] = p[j];
+            p_big[big + v] = p[j];
+        }
+        let pd_big = upload(&p_big)?;
+        let dd = upload(&[keep[0] as f32])?;
+        let mut counts = [0u64; 8];
+        let mut accepted = 0u64;
+        for trial in 0..n {
+            let seed = trial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xb16;
+            assert_eq!(
+                unsafe { ds4_spec_verify(dev, pd_big.1, qb.1, dd.1, 1, 2, big as i32, 1., temp, seed, out.1) },
+                0
+            );
+            let got = read(&out, 2)?;
+            accepted += u64::from(got[0] != 0.);
+            let token = if got[0] != 0. { keep[0] } else { got[1] as usize };
+            let j = keep.iter().position(|&v| v == token).expect("a committed token outside p's support");
+            counts[j] += 1;
+        }
+        let chi: f64 = counts
+            .iter()
+            .zip(&target)
+            .map(|(&c, &e)| (c as f64 - f64::from(e) * n as f64).powi(2) / (f64::from(e) * n as f64))
+            .sum();
+        let rate = accepted as f64 / n as f64;
+        eprintln!("full vocabulary: device-raised row, committed vs p chi2={chi:.2} (critical 29.88), \
+                   acceptance {rate:.4} vs P(x) {:.4}", target[0]);
+        assert!(chi < 29.88);
+        assert!((rate - f64::from(target[0])).abs() < 0.015);
+        unsafe {
+            ds_free(dev, eb);
+            ds_free(dev, hb);
         }
         unsafe {
             ds_free(dev, e);

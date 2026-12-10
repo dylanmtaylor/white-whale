@@ -44,6 +44,20 @@
 //!   whose tokens no longer match the proposal is verified with the plain
 //!   rule, which is exact for any draft (counted as `fallback_resamples`).
 //!
+//! Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, runtime-switchable,
+//! unset/empty = off): at each draft position whose max q >= tau the drafter
+//! (q = softmax(row / tq) at the DRAFT temperature tq = T x
+//! `WW_SPEC_SAMPLING_DRAFT_TEMP`, the q the verification uses)
+//! takes the argmax and the stored q row is made one-hot (one entry raised far
+//! above the rest, so the verification's softmax is exactly delta_argmax);
+//! elsewhere it samples from q as above. The choice reads only q, so the
+//! exact rule with q' = delta_argmax at those positions keeps every committed
+//! token distributed as p (the plain rule's acceptance p(argmax) there); the
+//! verification kernel is unchanged. tau = 1 is the pure sampled draft
+//! (`adaptive_tau` returns `None`: the float normaliser of a near-one-hot row
+//! rounds to 1, so the kernel never sees tau >= 1). Counted globally as
+//! `adaptive_argmax_positions` / `adaptive_sampled_positions` (`record_adaptive`).
+//!
 //! A flag change applies at the next proposal: the verification follows the
 //! sampled chain stored with the round (`DraftState::spec_sampling`), never
 //! the flag, so a flip between steps cannot mix the two rules in one round.
@@ -71,9 +85,30 @@ pub(crate) fn parse_draft_temp(v: Option<&str>) -> Result<f32, String> {
     }
 }
 
+/// `WW_SPEC_SAMPLING_ADAPTIVE_TAU`: `None` / empty = off; else a number in
+/// (0, 1] (digits and a dot only, as `WW_SPEC_SAMPLING_DRAFT_TEMP`).
+pub(crate) fn parse_adaptive_tau(v: Option<&str>) -> Result<Option<f32>, String> {
+    match v {
+        None | Some("") => Ok(None),
+        Some(s) => Some(s)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|x| x.is_finite() && *x > 0. && *x <= 1.)
+            .map(Some)
+            .ok_or_else(|| format!("WW_SPEC_SAMPLING_ADAPTIVE_TAU must be empty or a number in (0, 1], got {s:?}")),
+    }
+}
+/// The runtime cell's code for "off" (a set value is its f32 bits).
+const TAU_OFF: u64 = 1 << 32;
+/// The runtime-flag encoding (`runtime_flags::FLAGS`).
+pub(crate) fn encode_adaptive_tau(v: Option<&str>) -> u64 {
+    parse_adaptive_tau(v).ok().flatten().map_or(TAU_OFF, |t| u64::from(t.to_bits()))
+}
+
 struct Boot {
     on: bool,
     draft_temp: f32,
+    adaptive_tau: Option<f32>,
 }
 fn boot() -> &'static Boot {
     static BOOT: OnceLock<Boot> = OnceLock::new();
@@ -83,6 +118,7 @@ fn boot() -> &'static Boot {
         Boot {
             on: parse_on(var("WW_SPEC_SAMPLING").as_deref()).unwrap_or(false),
             draft_temp: parse_draft_temp(var("WW_SPEC_SAMPLING_DRAFT_TEMP").as_deref()).unwrap_or(1.),
+            adaptive_tau: parse_adaptive_tau(var("WW_SPEC_SAMPLING_ADAPTIVE_TAU").as_deref()).unwrap_or(None),
         }
     })
 }
@@ -92,14 +128,16 @@ pub(crate) fn validate_env() -> anyhow::Result<()> {
     let var = |name: &str| crate::env::var(name).ok();
     parse_on(var("WW_SPEC_SAMPLING").as_deref()).map_err(anyhow::Error::msg)?;
     parse_draft_temp(var("WW_SPEC_SAMPLING_DRAFT_TEMP").as_deref()).map_err(anyhow::Error::msg)?;
+    parse_adaptive_tau(var("WW_SPEC_SAMPLING_ADAPTIVE_TAU").as_deref()).map_err(anyhow::Error::msg)?;
     Ok(())
 }
 
 /// The boot line, only with the flag on at boot.
 pub(crate) fn boot_line() -> Option<String> {
     boot().on.then(|| {
+        let adaptive = boot().adaptive_tau.map_or(String::new(), |t| format!(", argmax where max q >= {t}"));
         format!(
-            "spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x{})",
+            "spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x{}{adaptive})",
             boot().draft_temp
         )
     })
@@ -113,6 +151,16 @@ pub(crate) fn draft_temp() -> f32 {
     crate::runtime_flags::SPEC_SAMPLING_DRAFT_TEMP
         .get()
         .map_or(boot().draft_temp, |bits| f32::from_bits(bits as u32))
+}
+
+/// The adaptive draft's threshold in effect, `None` = off (also for tau = 1,
+/// the pure sampled draft). Read once per step by `draft::sample_chains`; a
+/// runtime override wins over the boot environment.
+pub(crate) fn adaptive_tau() -> Option<f32> {
+    let tau = crate::runtime_flags::SPEC_SAMPLING_ADAPTIVE_TAU
+        .get()
+        .map_or(boot().adaptive_tau, |code| (code != TAU_OFF).then(|| f32::from_bits(code as u32)));
+    tau.filter(|t| *t > 0. && *t < 1.)
 }
 
 /// What a session asks of the drafter for one round.
@@ -191,6 +239,16 @@ pub(crate) struct Counts {
     pub residual_resamples: u64,
     /// Rounds ending on a rejection under the plain rule (`Mode::Plain`).
     pub fallback_resamples: u64,
+    /// `WW_SPEC_SAMPLING_ADAPTIVE_TAU`: drafted positions that took the
+    /// argmax (max q >= tau, q at the draft temperature) / that sampled from
+    /// q, while the threshold was on. Counted at proposal time
+    /// (`draft::sample_chains`), so positions of rounds later verified with
+    /// the plain rule or dropped (a chain no longer matching the proposal)
+    /// still count; they bound the threshold's reach, not its acceptance.
+    /// Server-wide only (`record_adaptive`); the per-request suffix leaves
+    /// them out.
+    pub adaptive_argmax_positions: u64,
+    pub adaptive_sampled_positions: u64,
 }
 impl Counts {
     pub(crate) fn round(mode: Mode, proposed: usize, accepted: usize, residual: bool) -> Self {
@@ -201,6 +259,7 @@ impl Counts {
             accepted: accepted as u64,
             residual_resamples: u64::from(mode == Mode::Exact && residual),
             fallback_resamples: u64::from(mode == Mode::Plain && rejected),
+            ..Self::default()
         }
     }
     pub(crate) fn merge(&mut self, o: &Self) {
@@ -209,6 +268,8 @@ impl Counts {
         self.accepted += o.accepted;
         self.residual_resamples += o.residual_resamples;
         self.fallback_resamples += o.fallback_resamples;
+        self.adaptive_argmax_positions += o.adaptive_argmax_positions;
+        self.adaptive_sampled_positions += o.adaptive_sampled_positions;
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.steps == 0
@@ -227,6 +288,12 @@ static TOTAL: Mutex<Option<Counts>> = Mutex::new(None);
 pub(crate) fn record(delta: &Counts) {
     let mut total = TOTAL.lock().unwrap_or_else(|e| e.into_inner());
     total.get_or_insert_with(Counts::default).merge(delta);
+}
+/// The adaptive draft's positions of one step (`draft::sample_chains`).
+pub(crate) fn record_adaptive(argmax: u64, sampled: u64) {
+    if argmax + sampled > 0 {
+        record(&Counts { adaptive_argmax_positions: argmax, adaptive_sampled_positions: sampled, ..Counts::default() });
+    }
 }
 /// Drop the boot warm-up's rounds.
 pub(crate) fn reset() {
@@ -309,6 +376,33 @@ pub(crate) mod reference {
             }
         }
         best.map(|(_, id)| id)
+    }
+    /// The adaptive draft (`score_draft_rows` + `finish_draft_rows` with
+    /// tau > 0): (token, took the argmax) and the row as stored for the
+    /// verification. max q = 1 / S, S = sum exp((v - m) / t) over the finite
+    /// entries (f32, as the kernel's reduction up to summation order); where
+    /// S <= 1 / tau the argmax (value desc, id asc) is taken and its entry
+    /// raised to m + max(128 t, 1e-3 |m| + 1e-3) (one-hot in `softmax`);
+    /// else the draw is `sample_draft`'s. A failed row stays failed.
+    pub(crate) fn sample_draft_adaptive(row: &[f32], t: f32, tau: f32, seed: u64, key_row: u32) -> Option<(u32, bool, Vec<f32>)> {
+        let drawn = sample_draft(row, t, seed, key_row)?;
+        let mut top: Option<(f32, u32)> = None;
+        for (id, &s) in row.iter().enumerate() {
+            if s.is_finite() && better(s, id as u32, top) {
+                top = Some((s, id as u32));
+            }
+        }
+        let (m, x) = top?;
+        let sum: f32 = row.iter().filter(|s| s.is_finite()).map(|s| (s / t - m / t).exp()).sum();
+        let mut stored = row.to_vec();
+        let raised = m + (128. * t).max(1e-3 * m.abs() + 1e-3);
+        // The kernel's overflow guard: a nonfinite raised value samples.
+        if sum > 0. && sum <= 1. / tau && raised.is_finite() && (raised / t).is_finite() {
+            stored[x as usize] = raised;
+            Some((x, true, stored))
+        } else {
+            Some((drawn, false, stored))
+        }
     }
     fn softmax(row: &[f32], t: f32) -> Vec<f32> {
         let m = row.iter().filter(|s| s.is_finite()).map(|s| s / t).fold(f32::NEG_INFINITY, f32::max);

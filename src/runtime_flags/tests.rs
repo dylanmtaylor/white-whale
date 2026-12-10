@@ -271,6 +271,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_DRAFT_SKIP_AFTER", &["1", "4", "64"]),
         ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
         ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
+        ("WW_SPEC_SAMPLING_ADAPTIVE_TAU", &["0.7", "0.9", "1"]),
         ("WW_SPEC_ACCEPT", &["exact", "typical"]),
         ("WW_SPEC_ACCEPT_EPS", &["0.09", "0.05", "1"]),
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),

@@ -1046,7 +1046,8 @@ struct Metrics {
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_tree: Option<crate::model::spec_tree::Counts>,
     /// `WW_SPEC_SAMPLING` counters (`steps`, `proposed`, `accepted`,
-    /// `residual_resamples`, `fallback_resamples`; present while it is on or
+    /// `residual_resamples`, `fallback_resamples`, `adaptive_argmax_positions`,
+    /// `adaptive_sampled_positions`; present while it is on or
     /// once a sampled round was verified).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_sampling: Option<crate::model::spec_sampling::Counts>,

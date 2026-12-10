@@ -185,8 +185,16 @@ fn sample_chains(
     if batch.is_empty() {
         return Ok(());
     }
-    let drawn = rt.markov_sample_batch(logits, &batch)?;
-    for ((index, (tokens, q)), b) in members.into_iter().zip(drawn).zip(&batch) {
+    // `WW_SPEC_SAMPLING_ADAPTIVE_TAU`: read once per step (runtime flag);
+    // decided per position on device from q alone (see `spec_sampling`).
+    let tau = crate::model::spec_sampling::adaptive_tau();
+    let drawn = rt.markov_sample_batch(logits, &batch, tau)?;
+    if tau.is_some() {
+        let positions: usize = batch.iter().map(|b| b.rows).sum();
+        let argmax: usize = drawn.iter().map(|d| d.2).sum();
+        crate::model::spec_sampling::record_adaptive(argmax as u64, (positions - argmax) as u64);
+    }
+    for ((index, (tokens, q, _)), b) in members.into_iter().zip(drawn).zip(&batch) {
         proposals[index] = tokens.clone();
         requests[index].state.spec_sampling = Some(crate::model::spec_sampling::Draft {
             q,
