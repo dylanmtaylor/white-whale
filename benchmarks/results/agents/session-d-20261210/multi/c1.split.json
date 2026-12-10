@@ -1,0 +1,82 @@
+{
+ "label": "c1",
+ "clients": {
+  "0:plan-configurator-state": {
+   "tok_s": 175.79,
+   "tok_step": 3.065,
+   "sha": "bd69ad3e1899"
+  },
+  "0:plan-fastapi-review": {
+   "tok_s": 173.95,
+   "tok_step": 2.909,
+   "sha": "f2c88bd52bba"
+  },
+  "0:plan-rust-async": {
+   "tok_s": 210.83,
+   "tok_step": 3.75,
+   "sha": "2c10e19dcca4"
+  },
+  "0:plan-dashboard-spec": {
+   "tok_s": 197.97,
+   "tok_step": 3.347,
+   "sha": "276dd8351570"
+  }
+ },
+ "per_client_tok_s": {
+  "0": 190.8
+ },
+ "summary": {
+  "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8",
+  "decode_tok_s": 190.72,
+  "aggregate_tok_s": null,
+  "tokens_per_step": 3.278,
+  "output_tokens": 91905,
+  "wall_s": 523.576
+ },
+ "multi_steps": {
+  "steps": 0,
+  "sessions": 0.0,
+  "base_rows": 0.0,
+  "draft_tokens": 0.0,
+  "draft_ms": 0.0,
+  "forward_ms": 0.0,
+  "finish_ms": 0.0
+ },
+ "metrics": {
+  "batch_steps": 28039,
+  "multi_decode_steps": 0,
+  "spec_k_solo_steps": 27990,
+  "spec_k_multi_steps": 0,
+  "generated": 91905,
+  "draft_proposed": 95629,
+  "draft_accepted": 63894,
+  "expert_hits": 20517644,
+  "expert_misses": 232108,
+  "expert_fetch_gib": 2878.4,
+  "fetch_mib_per_step": 105.12,
+  "lookups_per_step": 740.0
+ },
+ "bins": {
+  "all": {
+   "0.0": {
+    "requests": 13,
+    "decode_s": 475.8,
+    "tok_s": 190.6,
+    "tok_per_step": 3.274,
+    "ms_per_step": 17.18,
+    "prefill_overlap": 0.0
+   }
+  },
+  "client0": {
+   "0.0": {
+    "requests": 13,
+    "decode_s": 475.8,
+    "tok_s": 190.6,
+    "tok_per_step": 3.274,
+    "ms_per_step": 17.18,
+    "prefill_overlap": 0.0
+   }
+  }
+ },
+ "step_timing_windows": {}
+}

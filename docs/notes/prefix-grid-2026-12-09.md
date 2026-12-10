@@ -1,10 +1,10 @@
-<!-- status: open
-conclusion: WW_PREFIX_GRID (default off, boot-only): restore at the 8 chunk multiples below the last full chunk (cold row split and drafter window provably the same), idle tool prefill on the grid plus the last 64-token block; saves 12,288-36,864 re-prefilled rows on agent turns that cross a chunk boundary; GPU validation pending.
-link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
+<!-- status: promoted
+conclusion: WW_PREFIX_GRID=1 (boot-only) restores at the 8 chunk multiples below the last full chunk, with idle tool prefill on the grid plus the last 64-token block. GPU-validated in session D (2026-12-10): all 47 app-fixture request hashes and both crossing requests' cold re-sends (on a grid and on a legacy boot) were identical; crossing-turn TTFT 2.86 -> 1.88/1.90 s (12,288 rows saved each), other turns flat, guards ok. Promoted to production (g1- namespace). Open: the idle-cap 65,536 follow-up arm.
+link: ../../benchmarks/reports/session-d-20261210.md
 -->
 # Prefix grid: restore at every chunk multiple (2026-12-09)
 
-CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. No GPU, container or harness run. Status: **open** until the GPU validation below passes.
+CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. **Session D (2026-12-10) ran the GPU validation of section 6: identity passed, crossing turns −0.97 s, promoted to production ([report](../../benchmarks/reports/session-d-20261210.md#1-prefix-grid)).** The idle-cap 65,536 follow-up arm is still open.
 
 ## 1. The gap
 

@@ -1,0 +1,10 @@
+env=WW_PREFIX_GRID=1 WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072
+xid_before=519
+boot_start=2026-12-09T17:19:13-08:00
+boot_s=79
+grid_line=prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+app_s=437
+xid_after=519
+fatal=0
+rc=0
+end=2026-12-09T17:27:56-08:00

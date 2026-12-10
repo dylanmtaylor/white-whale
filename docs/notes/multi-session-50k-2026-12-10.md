@@ -1,10 +1,10 @@
-<!-- status: open
-conclusion: Why each client gets 53-62 % of C1 at C2/C3 on ~50k agent sessions, and what to try. Re-analysis of session B's per-request records: requests that decode next to two other decoders run at 134 tok/s (56 % of C1's 240) with little prefill overlap, so the core loss is the multi-session step itself, on the same curve as short decode (C4 44 %, C6 30 % per client); requests that overlap other clients' prompt processing drop further (119 tok/s at 18 % overlap). Cost model (estimates): the C3 step grows ~18 -> ~31 ms, ~45 % of it expert bytes (distinct experts 20 -> ~50 per layer, already deduplicated, 84-93 % of peak bandwidth), the rest drafter, attention, host/copies per session. Expert-bytes-only ceiling ~71-73 % at C3, so the 70 % bar is at the ceiling; realistic levers (prefill/decode interleave, cross-home batched drafting, session-count-aware width/gate, host per session) total +5-12 % *(est.)*. One ~3 h GPU session measures the split first.
-link: ../../benchmarks/experiment-ledger.md#open-items-2026-12-09
+<!-- status: measured
+conclusion: Session D measured the split on the planning set: per client C2 70 %, C3 58-60 % of C1 (190.8 tok/s), up to 64 % with less prefill overlap. On identical text the C3 loss is 90 % step time (17.2 -> 27.1 ms, ~12.9 ms fixed + ~4.7 ms per added session) and 10 % tokens per step (3.283 -> 3.112). The expert pass is ~44-50 % of the growth (distinct experts 19 -> 40 per layer), the drafter ~20 %, and host time on the C3 critical path is small (1.5 ms). Prefill overlap costs ~1.2x its time share. Bar re-baselined to C3 >= 60 %; build lever 1 (prefill interleave, +3-6 %) or lever 2 (cross-home batched drafting, +2-3.5 %); lever 4 killed, lever 3 -1 to +2 %.
+link: ../../benchmarks/reports/session-d-20261210.md
 -->
 # Multi-session decode at ~50k: why C2/C3 clients get 53–62 % of C1 (2026-12-10)
 
-CPU-only analysis and plan. No GPU, container or server was used. Branch `docs/next-levers` from `main` `31c23779`.
+CPU-only analysis and plan; **the §3 measurement ran in session D (2026-12-10): measured cost model and lever ranking in [the report](../../benchmarks/reports/session-d-20261210.md#36-the-cost-model-of-the-note-measured)**; the §2 table below is the pre-measurement estimate. Branch `docs/next-levers` from `main` `31c23779`.
 Evidence is limited to data already in the repo. Numbers marked *(est.)* are estimates; the rest are cited.
 
 ## 0. Summary

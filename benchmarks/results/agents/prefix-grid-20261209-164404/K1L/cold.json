@@ -1,0 +1,27 @@
+{
+ "arm": "K1L",
+ "mode": "legacy",
+ "key": "threejs-configurator/2.0",
+ "sha256": "931d1352fbf283b0376ba5974c4d444a8e5f53d10c364d3a2bb7d9b766530772",
+ "restored": 0,
+ "prompt": 52562,
+ "prompt_expected": 52562,
+ "ttft_s": 4.9078,
+ "output_tokens": 386,
+ "finish": "tool_calls",
+ "pred_legacy": 24576,
+ "pred_grid": 36864,
+ "source_sha256": "931d1352fbf283b0376ba5974c4d444a8e5f53d10c364d3a2bb7d9b766530772",
+ "prefix_grid": {
+  "restores_grid": 0,
+  "restores_pow2": 0,
+  "restores_last_compute": 0,
+  "restores_last_prefix": 0,
+  "rows_saved": 0,
+  "idle_restores_grid": 0,
+  "idle_restores_pow2": 0,
+  "idle_restores_last_compute": 0,
+  "idle_restores_last_prefix": 0,
+  "idle_rows_saved": 0
+ }
+}

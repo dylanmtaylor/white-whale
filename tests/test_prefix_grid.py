@@ -233,6 +233,17 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pg.request_messages(msgs, 3)
 
+    def test_request_messages_skips_the_session_history(self):
+        # session C/D bug: the v2 transcript starts with the frozen history, whose assistant messages were counted
+        hist = [{"role": "user", "content": "old"}, {"role": "assistant", "n": "h0"}, {"role": "tool"},
+                {"role": "assistant", "n": "h1"}]
+        first = {"role": "user", "content": "Next task, a new project in /work/projects/demo. Build it"}
+        msgs = [{"role": "system"}, *hist, first, {"role": "assistant", "n": 0}, {"role": "tool"},
+                {"role": "assistant", "n": 1}]
+        self.assertEqual(pg.request_messages(msgs, 0, "demo")[-1], first)
+        self.assertEqual(len(pg.request_messages(msgs, 1, "demo")), 8)
+        self.assertEqual(len(pg.request_messages(msgs, 0, "other")), 2)  # no mark: count from 0
+
 
 class VerdictTests(unittest.TestCase):
     def v(self, arms, cold=None, guards=None):

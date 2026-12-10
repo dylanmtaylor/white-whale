@@ -136,6 +136,10 @@ services:
       # Session C (2026-12-10): speculative sampling for temperature > 0 requests (exact rule, sampled learned drafts);
       # T = 1 planning +3.4/+6.7 %, default set +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread; greedy byte-identical.
       WW_SPEC_SAMPLING: "${WW_SPEC_SAMPLING:-1}"
+      # Session D (2026-12-10): prefix restores at the chunk multiples below the last full chunk (boot-only; snapshots
+      # in a separate g1- namespace beside the legacy ones, one LRU). App fixture: crossing-turn TTFT 2.86 -> 1.88/1.90 s,
+      # other turns flat, all 47 request hashes and the cold re-sends identical. benchmarks/reports/session-d-20261210.md
+      WW_PREFIX_GRID: "${WW_PREFIX_GRID:-1}"
       # r69 (2026-12-06): decode MoE entry stages routes/x on the peer link's own stream before the shared expert (N1),
       # and cold expert fetches copy on a per-device fetch stream while the resident experts run first (R4-7).
       # Both: C6 404k forward 66.4 -> 60.3 ms, C1 404k +6.1 %, 25k C6 +3.8 %, outputs identical, poison boots clean.

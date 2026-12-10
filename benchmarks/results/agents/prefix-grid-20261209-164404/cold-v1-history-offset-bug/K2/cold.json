@@ -1,0 +1,27 @@
+{
+ "arm": "K2",
+ "mode": "legacy",
+ "key": "fastapi-todo/2.3",
+ "sha256": "bc4cb36c4ae5f69ff4107965979442a08adb02d55ef501fce72622da59ebd928",
+ "restored": 0,
+ "prompt": 10566,
+ "prompt_expected": 49654,
+ "ttft_s": 1.036,
+ "output_tokens": 8192,
+ "finish": "length",
+ "pred_legacy": 24576,
+ "pred_grid": 36864,
+ "source_sha256": "a985413c3197c859abaedba39f7bf1415cfe3a901dac8bf761abad181b087999",
+ "prefix_grid": {
+  "restores_grid": 0,
+  "restores_pow2": 0,
+  "restores_last_compute": 0,
+  "restores_last_prefix": 0,
+  "rows_saved": 0,
+  "idle_restores_grid": 0,
+  "idle_restores_pow2": 0,
+  "idle_restores_last_compute": 0,
+  "idle_restores_last_prefix": 0,
+  "idle_rows_saved": 0
+ }
+}

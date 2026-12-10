@@ -1,0 +1,41 @@
+{
+ "source": "G1",
+ "settings": {
+  "history": 40000,
+  "history_seed": 20261209,
+  "max_tokens": 8192,
+  "requests_per_turn": 4,
+  "effort": null,
+  "thinking": "on",
+  "tool_delay": 0.5,
+  "idle_cap": 32768,
+  "tool_results": "canned",
+  "temperature": 0.0,
+  "tasks": "default",
+  "seed_base": null
+ },
+ "requests": [
+  {
+   "key": "threejs-configurator/2.0",
+   "task": "threejs-configurator",
+   "project": "configurator",
+   "index": 4,
+   "prompt": 52562,
+   "pred_legacy": 24576,
+   "pred_grid": 36864,
+   "kind": "grid",
+   "sha256": "931d1352fbf283b0376ba5974c4d444a8e5f53d10c364d3a2bb7d9b766530772"
+  },
+  {
+   "key": "fastapi-todo/2.3",
+   "task": "fastapi-todo",
+   "project": "todo-api",
+   "index": 10,
+   "prompt": 49654,
+   "pred_legacy": 24576,
+   "pred_grid": 36864,
+   "kind": "grid",
+   "sha256": "a985413c3197c859abaedba39f7bf1415cfe3a901dac8bf761abad181b087999"
+  }
+ ]
+}

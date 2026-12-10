@@ -155,10 +155,24 @@ def select_cold(rows: list[dict[str, Any]], n: int = 3) -> list[dict[str, Any]]:
             for r in picked]
 
 
-def request_messages(messages: list[dict[str, Any]], index: int) -> list[dict[str, Any]]:
-    """The messages the task's index-th request sent: the transcript up to its index-th assistant message."""
+def task_start(messages: list[dict[str, Any]], project: str | None) -> int:
+    """Index of the task's first user turn: with a session history (app_build v2) the transcript is system + the
+    frozen history (which has its own assistant messages) + the task, whose first user turn names the project."""
+    if project:
+        mark = f"Next task, a new project in /work/projects/{project}."
+        for i, m in enumerate(messages):
+            if m.get("role") == "user" and isinstance(m.get("content"), str) and m["content"].startswith(mark):
+                return i
+    return 0
+
+
+def request_messages(messages: list[dict[str, Any]], index: int, project: str | None = None) -> list[dict[str, Any]]:
+    """The messages the task's index-th request sent: the transcript up to the task's index-th assistant message
+    (history assistant messages before the task's first user turn are not counted)."""
     seen = 0
     for i, m in enumerate(messages):
+        if i < task_start(messages, project):
+            continue
         if m.get("role") == "assistant":
             if seen == index:
                 return messages[:i]
@@ -481,7 +495,7 @@ def cmd_cold(a) -> int:
     if not tr:
         print(f"cold: no transcript for {s['project']}", file=sys.stderr)
         return 2
-    messages = request_messages(tr["messages"], s["index"])
+    messages = request_messages(tr["messages"], s["index"], s.get("project"))
     key = ww_env.client_key(a.base)
     extra = app_build.request_extra(SimpleNamespace(thinking=st.get("thinking", "on"), effort=st.get("effort")))
     sampler = (lambda: app_build.metrics(a.base, key))

@@ -1,0 +1,29 @@
+Traceback (most recent call last):
+  File "/home/theo/llm/white-whale/benchmarks/harness/prefix_grid.py", line 538, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/theo/llm/white-whale/benchmarks/harness/prefix_grid.py", line 534, in main
+    return dict(select=cmd_select, cold=cmd_cold, report=cmd_report)[a.cmd](a)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/home/theo/llm/white-whale/benchmarks/harness/prefix_grid.py", line 488, in cmd_cold
+    o = app_build.request(a.base, key, messages, st.get("max_tokens", 8192), a.model or ww_env.model_id(), extra,
+                          sampler)
+  File "/home/theo/llm/white-whale/tools/app_build.py", line 979, in request
+    with urlopen(req, timeout=3600) as resp:
+         ~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 493, in open
+    response = meth(req, response)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 602, in http_response
+    response = self.parent.error(
+        'http', request, response, code, msg, hdrs)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 531, in error
+    return self._call_chain(*args)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 464, in _call_chain
+    result = func(*args)
+  File "/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/urllib/request.py", line 611, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
