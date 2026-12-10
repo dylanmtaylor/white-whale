@@ -1,0 +1,5 @@
+start 2026-12-10T03:58:22-08:00 image=white-whale:ilv-916c417 image_id=sha256:1b3d49525d59e69da57be597c516f79b8d2d4d0ac025ca93c442ec5375c73e68 prime=cold prefix_dir=/home/theo/llm/white-whale/benchmarks/results/agents/session-f-20261210/wb2/prefix-scratch (0 files, 0 bytes)
+phases=c1 session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 wt=/tmp/ww-ilv-f prod_up=0 xid_before=519
+boot_start 2026-12-10T03:58:22-08:00
+serving 2026-12-10T03:59:41-08:00 boot_s=79
+xid_after=519 cores=0 rc=0 end 2026-12-10T05:09:13-08:00

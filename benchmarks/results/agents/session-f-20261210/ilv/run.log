@@ -1,0 +1,11 @@
+start 03:56:39 xid_before=519 disk=270G
+Stopping white-whale...
+ Container white-whale Stopping 
+ Container white-whale Stopped 
+ Container white-whale Removing 
+ Container white-whale Removed 
+White Whale (DeepSeek V4.1 Flash, custom Rust TP2, 512k ctx, 6 sessions) stopped.
+interleave test rc=0 03:58:21 xid=519
+warm_bracket rc=0 05:09:13 xid=519
+restore start 05:09:14
+restore rc=0 05:09:14 xid_after=519 disk=270G

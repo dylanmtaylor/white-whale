@@ -1,10 +1,10 @@
 <!-- status: promoted
-conclusion: WW_PREFIX_GRID=1 (boot-only) restores at the 8 chunk multiples below the last full chunk, with idle tool prefill on the grid plus the last 64-token block. GPU-validated in session D (2026-12-10): all 47 app-fixture request hashes and both crossing requests' cold re-sends (on a grid and on a legacy boot) were identical; crossing-turn TTFT 2.86 -> 1.88/1.90 s (12,288 rows saved each), other turns flat, guards ok. Promoted to production (g1- namespace). Open: the idle-cap 65,536 follow-up arm.
+conclusion: WW_PREFIX_GRID=1 (boot-only) restores at the 8 chunk multiples below the last full chunk, with idle tool prefill on the grid plus the last 64-token block. GPU-validated in session D (2026-12-10): all 47 app-fixture request hashes and both crossing requests' cold re-sends (on a grid and on a legacy boot) were identical; crossing-turn TTFT 2.86 -> 1.88/1.90 s (12,288 rows saved each), other turns flat, guards ok. Promoted to production (g1- namespace). The idle-cap 65,536 follow-up arm was rejected in session F (hashes identical, Sigma TTFT 43.85 -> 44.87 s, the other client's C2 TTFT p95 0.31 -> 1.16 s).
 link: ../../benchmarks/reports/session-d-20261210.md
 -->
 # Prefix grid: restore at every chunk multiple (2026-12-09)
 
-CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. **Session D (2026-12-10) ran the GPU validation of section 6: identity passed, crossing turns −0.97 s, promoted to production ([report](../../benchmarks/reports/session-d-20261210.md#1-prefix-grid)).** The idle-cap 65,536 follow-up arm is still open.
+CPU-only design and implementation, branch `perf/prefix-grid` from `main` `7856b7b`. **Session D (2026-12-10) ran the GPU validation of section 6: identity passed, crossing turns −0.97 s, promoted to production ([report](../../benchmarks/reports/session-d-20261210.md#1-prefix-grid)).** The idle-cap 65,536 follow-up arm was measured in session F and rejected (TTFT worse, the other client's C2 p95 up; [report](../../benchmarks/reports/session-f-20261210.md#b-prefix-grid-idle-cap-arm-ww_idle_tool_prefill_max_tokens-boot-only)).
 
 ## 1. The gap
 

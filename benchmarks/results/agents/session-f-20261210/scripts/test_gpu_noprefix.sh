@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# White Whale GPU suite: the #[ignore]d CUDA/checkpoint tests (docs/testing.md, "GPU and checkpoint tests").
+#
+# Usage: env -u SHELLOPTS bash tools/test_gpu.sh [--no-features] [TEST_FILTER] [-- extra libtest args]
+#   --no-features   build without recipe-prefill,flashinfer-prefill (default: the production feature set,
+#                   which also compiles the feature-only GPU tests; needs WW_FLASHINFER_DIR)
+#   TEST_FILTER     optional libtest name filter (e.g. cuda_index)
+#
+# Needs exclusive use of both inference GPUs: stop the serving profile first (docs/testing.md has the
+# docker compose stop/up pair) and restart it afterwards. The script refuses to start while a compute
+# process holds one of the cards. GPUs: WW_GPUS (default physical cards 1,2) become CUDA_VISIBLE_DEVICES;
+# WW_TEST_DEVICE=0, WW_TEST_PEER=1; checkpoint tests read WW_TEST_PACK (default /mnt/models/dsv41-flash-exl3).
+# Tests that need extra opt-in flags (WW_PREFILL_LT=1, WW_GPU_SLOT_TABLE=1, WW_FREE_ALL_DEVICES=1, ...) are
+# listed by reason in docs/testing.md; export the flag and pass the test name as TEST_FILTER.
+#
+# Low-confidence tree speculation (WW_TREE_LOWCONF, docs/notes/tree-speculation-lowconf-2026-12-09.md section 8):
+#   kernels (one GPU, bit-identity with the per-path chain kernel + masked-mean oracle, copy/remap helpers) and the
+#   drafter candidates (checkpoint): env -u SHELLOPTS bash tools/test_gpu.sh cuda_tree_
+#   end-to-end identity (checkpoint; ~2k and ~34k prompts, control and tree arms on one model, tokens + attention
+#   and drafter snapshots; needs the production decode path, which this script does not export; its name does not
+#   match the filter above):
+#     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
+#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
+#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_tree_lowconf -- --nocapture
+#
+# Speculative sampling (WW_SPEC_SAMPLING, docs/notes/spec-sampling-2026-12-10.md): one GPU, no checkpoint;
+# ds4_spec_verify vs the CPU reference on random rows (<= 1 % of rows may differ by float ULPs), the device
+# committed-token histogram (chi2), and ds4_markov_sample's rows and draws:
+#   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_kernels -- --nocapture
+#
+# Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
+# reference (<= 1 % of rows may differ near the threshold), own tokens equal to ds4_argmax / ds4_sample:
+#   env -u SHELLOPTS bash tools/test_gpu.sh spec_accept_kernel -- --nocapture
+#
+# Decode-priority prefill interleave (WW_PREFILL_INTERLEAVE, docs/notes/prefill-interleave-decode-priority-2026-12-10.md):
+# checkpoint, both GPUs; a decoder beside a 3-chunk prompt, flag off / on / off through the runtime cell: prompt and
+# decoder tokens, KV and DSpark snapshots at every checkpoint identical, and the on arm paused:
+#   env -u SHELLOPTS bash tools/test_gpu.sh cuda_prefill_interleave_matches -- --nocapture
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=ww_env.sh
+source tools/ww_env.sh; ww_env_import  # legacy-prefix exports -> WW_*
+features=(--features recipe-prefill,flashinfer-prefill)
+if [[ ${1:-} == --no-features ]]; then features=(); shift; fi
+filter=()
+if [[ $# -gt 0 && $1 != -- ]]; then filter=("$1"); shift; fi
+[[ ${1:-} == -- ]] && shift
+gpus=${WW_GPUS:-1,2}
+uuids=$(nvidia-smi -i "$gpus" --query-gpu=uuid --format=csv,noheader | paste -sd,)
+[[ -n $uuids ]] || { echo "test_gpu: no GPUs for WW_GPUS=$gpus" >&2; exit 1; }
+busy=$(nvidia-smi -i "$gpus" --query-compute-apps=pid,process_name --format=csv,noheader || true)
+if [[ -n $busy ]]; then
+    echo "test_gpu: the inference GPUs are in use; stop the serving profile first:" >&2
+    echo "$busy" >&2
+    exit 1
+fi
+if [[ ${#features[@]} -gt 0 && -z ${WW_FLASHINFER_DIR:-} ]]; then
+    echo "test_gpu: set WW_FLASHINFER_DIR (FlashInfer 946200de) or pass --no-features" >&2
+    exit 1
+fi
+export CUDA_VISIBLE_DEVICES=$uuids WW_TEST_DEVICE=${WW_TEST_DEVICE:-0} WW_TEST_PEER=${WW_TEST_PEER:-1} \
+    WW_TEST_CUDA_DEVICE=${WW_TEST_CUDA_DEVICE:-0} WW_TEST_PACK=${WW_TEST_PACK:-/mnt/models/dsv41-flash-exl3}
+# The production engine flags the fixtures were validated with (same set as docs/testing.md).
+export WW_DRAFTER=code WW_PREFIX_RAM_MIB=1024 WW_PREFIX_DISK_MIB=0 WW_PROMPT_LOOKUP=1 \
+    WW_OUTPUT_LOOKUP=repeated WW_ADAPTIVE_LOOKUP=1 WW_LOOKUP_K=128 WW_C1_OUTPUT_CONSENSUS=1 WW_AGENT_TEXT_CACHE=1 \
+    WW_IDLE_TOOL_PREFILL_MAX_TOKENS=32768 WW_BATCH_TOPK=1 WW_EXTEND_REPETITION=1 WW_HEAD_ROW_TILES=1 \
+    WW_EXPERT_EVICTION=lfu
+unset WW_PREFIX_DIR
+exec cargo test --release --locked "${features[@]}" "${filter[@]}" -- --include-ignored --test-threads=1 "$@"

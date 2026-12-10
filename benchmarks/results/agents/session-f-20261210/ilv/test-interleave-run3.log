@@ -1,0 +1,49 @@
+warning: constant `MAX_MIN_CHAIN` is never used
+  --> src/gate_levers.rs:32:18
+   |
+32 | pub(crate) const MAX_MIN_CHAIN: usize = 2;
+   |                  ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `skipping` is never used
+   --> src/gate_levers.rs:233:19
+    |
+232 | impl SkipState {
+    | -------------- method in this implementation
+233 |     pub(crate) fn skipping(&self) -> bool {
+    |                   ^^^^^^^^
+
+warning: function `ds4_markov_sample` is never used
+   --> src/runtime.rs:110:8
+    |
+110 |     fn ds4_markov_sample(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: `white-whale` (bin "white-whale") generated 3 warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (target/release/build/white-whale/29983f77ea3e4894/out/white_whale-29983f77ea3e4894)
+
+running 1 test
+test model::batch::tests::cuda_prefill_interleave_matches ... speculation width: WW_SPEC_K_SOLO=9 when one session verifies in a step, WW_SPEC_K=7 when two or more do (drafter width up to 9)
+confidence policy: fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 (solo steps: fixed:0.4+survival:0.2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+spec sampling: on for temperature > 0 (exact rule on learned drafts, draft temperature x1)
+prefix grid: on (restore at chunk multiples; idle tool prefill on the grid)
+meminfo cache: mode 2 (anchored, frees never credited), up to 8 estimates per anchor, served only while nothing tracked moved, anchors taken in the route wait
+split argmax: on (greedy and sampled rows select from per-half candidates)
+decode arena v2: on, limit_bytes=134217728 per device, max_slice_bytes=67108864
+decode MoE path: resident waiting (WW_RESIDENT_NOWAIT unset)
+Error: reading /plans/cold-local.json
+
+Caused by:
+    No such file or directory (os error 2)
+FAILED
+
+failures:
+
+failures:
+    model::batch::tests::cuda_prefill_interleave_matches
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 685 filtered out; finished in 2.47s
+
+error: test failed, to rerun pass `--bin white-whale`

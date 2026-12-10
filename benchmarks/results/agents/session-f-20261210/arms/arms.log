@@ -1,0 +1,25 @@
+01:22:13 C1-plan start set={} tasks=planning temp=1 
+C1-plan rc 0 xid 519 {"decode_tok_s": 163.0, "wall_tok_s": 152.9, "tokens_per_step": 2.806, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 619.413}
+01:32:32 C1-plan end
+01:32:32 X09-plan start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.9"} tasks=planning temp=1 
+X09-plan rc 0 xid 519 {"decode_tok_s": 161.19, "wall_tok_s": 148.59, "tokens_per_step": 2.766, "accepted_per_step": 1.77, "proposed_per_step": 2.877, "thinking_share": 0.972, "output_tokens": 78213, "reasoning_tokens": 76022, "tool_calls": 18, "tool_call_errors": 0, "errors": [], "sha256": "b6ef739ad6e1e8508bc5812e7767a5419a10c6c23f5ef3a34364486f9ec6cbd4", "wall_s": 526.378}
+01:41:19 X09-plan end
+01:41:19 X07-plan start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.7"} tasks=planning temp=1 
+X07-plan rc 0 xid 519 {"decode_tok_s": 162.04, "wall_tok_s": 147.18, "tokens_per_step": 2.824, "accepted_per_step": 1.83, "proposed_per_step": 2.961, "thinking_share": 0.9728, "output_tokens": 78253, "reasoning_tokens": 76126, "tool_calls": 34, "tool_call_errors": 0, "errors": [], "sha256": "a737cb0c7fdae3f72d338fcc38c2b03b44424d2e98e71a8089ee0bdadf69f16c", "wall_s": 531.669}
+01:50:11 X07-plan end
+01:50:11 C2-plan start set={} tasks=planning temp=1 
+C2-plan rc 0 xid 519 {"decode_tok_s": 163.69, "wall_tok_s": 159.61, "tokens_per_step": 2.808, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "reasoning_tokens": 91106, "tool_calls": 16, "tool_call_errors": 0, "errors": [], "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 593.349}
+02:00:05 C2-plan end
+02:00:05 C1-defa start set={} tasks=default temp=1 
+C1-defa rc 0 xid 519 {"decode_tok_s": 222.08, "wall_tok_s": 179.44, "tokens_per_step": 4.281, "accepted_per_step": 3.3, "proposed_per_step": 4.923, "thinking_share": 0.513, "output_tokens": 102582, "reasoning_tokens": 52626, "tool_calls": 100, "tool_call_errors": 0, "errors": [], "sha256": "9ba9d2ea89ed26c9ada15d107ab8b48f5333944a18191080b6d20307e9e95c74", "wall_s": 571.686}
+02:09:37 C1-defa end
+02:09:37 X09-defa start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.9"} tasks=default temp=1 
+X09-defa rc 0 xid 519 {"decode_tok_s": 227.04, "wall_tok_s": 188.05, "tokens_per_step": 4.559, "accepted_per_step": 3.579, "proposed_per_step": 5.206, "thinking_share": 0.5772, "output_tokens": 111972, "reasoning_tokens": 64631, "tool_calls": 95, "tool_call_errors": 0, "errors": [], "sha256": "a98cd12f3fc505d8d77e3a4aed566501242678989231fb2f03118b8996595876", "wall_s": 595.431}
+02:19:32 X09-defa end
+02:19:32 X07-defa start set={"WW_SPEC_SAMPLING_ADAPTIVE_TAU":"0.7"} tasks=default temp=1 
+X07-defa rc 0 xid 519 {"decode_tok_s": 209.02, "wall_tok_s": 177.73, "tokens_per_step": 3.912, "accepted_per_step": 2.926, "proposed_per_step": 4.379, "thinking_share": 0.7788, "output_tokens": 96425, "reasoning_tokens": 75094, "tool_calls": 68, "tool_call_errors": 0, "errors": [], "sha256": "c2977fc93e7835c4468c61dfabc5801ce2a41e8c154b3b5855b3321d13ecea13", "wall_s": 542.528}
+02:28:35 X07-defa end
+02:28:35 C2-defa start set={} tasks=default temp=1 
+C2-defa rc 0 xid 519 {"decode_tok_s": 223.84, "wall_tok_s": 195.78, "tokens_per_step": 4.292, "accepted_per_step": 3.3, "proposed_per_step": 4.923, "thinking_share": 0.513, "output_tokens": 102582, "reasoning_tokens": 52626, "tool_calls": 100, "tool_call_errors": 0, "errors": [], "sha256": "9ba9d2ea89ed26c9ada15d107ab8b48f5333944a18191080b6d20307e9e95c74", "wall_s": 523.96}
+02:37:19 C2-defa end
+DONE
