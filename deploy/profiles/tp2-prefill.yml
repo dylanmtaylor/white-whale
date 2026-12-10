@@ -140,10 +140,12 @@ services:
       # in a separate g1- namespace beside the legacy ones, one LRU). App fixture: crossing-turn TTFT 2.86 -> 1.88/1.90 s,
       # other turns flat, all 47 request hashes and the cold re-sends identical. benchmarks/reports/session-d-20261210.md
       WW_PREFIX_GRID: "${WW_PREFIX_GRID:-1}"
-      # Pass-throughs, not production settings: the sampling draft temperature (engine default 1) and the opt-in lossy
-      # typical acceptance (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset =
-      # engine defaults 0.09 / 0.3). All four are also runtime-switchable via /admin/flags.
+      # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
+      # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
+      # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults
+      # 0.09 / 0.3). All five are also runtime-switchable via /admin/flags.
       WW_SPEC_SAMPLING_DRAFT_TEMP:
+      WW_SPEC_SAMPLING_ADAPTIVE_TAU:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:
       WW_SPEC_ACCEPT_DELTA:

@@ -504,6 +504,32 @@ extern "C" int ds4_markov(int device,const void *emb,const void *head,const floa
     return 0;
 }
 
+// Online (max, sum of exp) over a row: the softmax normaliser in one pass
+// (`spec_verify_rows`, and the adaptive draft's max q in `score_draft_rows`).
+struct MaxSum { float m, s; };
+__device__ __forceinline__ MaxSum max_sum(MaxSum a, MaxSum b) {
+    if (a.m==-INFINITY) return b;
+    if (b.m==-INFINITY) return a;
+    float m=fmaxf(a.m,b.m);
+    return {m, a.s*expf(a.m-m)+b.s*expf(b.m-m)};
+}
+__device__ MaxSum block_max_sum(MaxSum v) {
+    __shared__ MaxSum warps[8];
+    __shared__ MaxSum total;
+    for(int d=16;d;d/=2) {
+        MaxSum n{__shfl_down_sync(0xffffffff,v.m,d),__shfl_down_sync(0xffffffff,v.s,d)};
+        v=max_sum(v,n);
+    }
+    if ((threadIdx.x&31)==0) warps[threadIdx.x/32]=v;
+    __syncthreads();
+    if (threadIdx.x==0) {
+        MaxSum t=warps[0];
+        for (int i=1;i<8;++i) t=max_sum(t,warps[i]);
+        total=t;
+    }
+    __syncthreads();
+    return total;
+}
 // ---------------------------------------------------------------------------
 // WW_SPEC_SAMPLING (docs/notes/spec-sampling-2026-12-10.md): speculative
 // sampling for temperature > 0 (Leviathan et al. 2023, Chen et al. 2023).
@@ -523,6 +549,20 @@ extern "C" int ds4_markov(int device,const void *emb,const void *head,const floa
 // (Q = 0 in the verification) and can never be drawn (it scores
 // {-inf, INT_MAX}, so any finite entry wins); only NaN (an invalid Markov
 // source poisons the row) yields id -1, which the host rejects.
+//
+// Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, tau in (0, 1); tau <= 0 =
+// off): the same scoring pass also reduces the row's argmax (raw value
+// desc, id asc) and its softmax normaliser S = sum exp((v - m) / tq), so
+// max q = 1 / S comes with no extra vocabulary pass. Where 1 / S >= tau
+// (S <= 1 / tau) the reduction emits the argmax instead of the Gumbel draw
+// and makes the stored q row one-hot in the verification's arithmetic by
+// raising that ONE entry to m + c, c = max(128 tq, 1e-3 |m| + 1e-3): every
+// other finite entry is then >= 128 below the max after the division by tq,
+// so expf underflows to exactly 0 and Q = (1 at x, 0 elsewhere) exactly, the
+// residual is norm(max(0, P - delta_x)) (the plain rule) and the position
+// accepts with P(x). The choice reads only q (never the target), so the rule
+// with q' = delta_argmax there stays exact; `ds4_spec_verify` is unchanged.
+// chosen[slot * 16 + position] = 1 where the argmax was taken (else 0).
 #define MARKOV_SAMPLE_MAX 16
 #define MARKOV_SAMPLE_STRIDE 16
 struct MarkovSampleTable {
@@ -567,13 +607,22 @@ __global__ void markov_rows_batch(const __nv_bfloat16 *emb,const __nv_bfloat16 *
 }
 // Gumbel-max over one q row (as `score_block<true>`), except that -inf
 // entries score {-inf, INT_MAX} (never drawn) and only NaN invalidates.
-__global__ void score_draft_rows(MarkovSampleTable t,int pos,Winner *parts,int vocab) {
+// With `adaptive`, also the block's argmax (at parts[count * P + ...]) and
+// (max, sum) of row / tq (at parts[2 * count * P + ...], as MaxSum), P =
+// gridDim.x, count = gridDim.y.
+__global__ void score_draft_rows(MarkovSampleTable t,int pos,Winner *parts,int vocab,int adaptive) {
     const int k=blockIdx.y;
     const float *row=t.q[k]+size_t(pos)*vocab;
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     Winner v{-INFINITY,INT_MAX};
+    Winner top{-INFINITY,INT_MAX};
+    MaxSum norm{-INFINITY,0.f};
     if (i<vocab) {
         float s=row[i];
+        if (adaptive) {
+            if (isnan(s)) top={0.f,-1};
+            else if (s!=-INFINITY) { top={s,i}; norm={s/t.temperature[k],1.f}; }
+        }
         if (isnan(s)) v={0.f,-1};
         else if (s!=-INFINITY) {
             const unsigned long long seed=t.rng[k];
@@ -585,26 +634,61 @@ __global__ void score_draft_rows(MarkovSampleTable t,int pos,Winner *parts,int v
             v=isnan(g) ? Winner{0.f,-1} : Winner{g,i};
         }
     }
-    block_best(v,&parts[size_t(k)*gridDim.x+blockIdx.x],nullptr);
+    const size_t slot=size_t(k)*gridDim.x+blockIdx.x, plane=size_t(gridDim.y)*gridDim.x;
+    block_best(v,&parts[slot],nullptr);
+    if (adaptive) {
+        __syncthreads(); // block_best's shared warps are reused
+        block_best(top,&parts[plane+slot],nullptr);
+        norm=block_max_sum(norm);
+        if (threadIdx.x==0) reinterpret_cast<MaxSum*>(parts)[2*plane+slot]=norm;
+    }
 }
-__global__ void finish_draft_rows(const Winner *parts,int count,MarkovSampleTable t,int pos,float *ids) {
+__global__ void finish_draft_rows(const Winner *parts,int count,MarkovSampleTable t,int pos,float *ids,
+        int vocab,float tau,float *chosen) {
     Winner w{-INFINITY,INT_MAX};
     for (int i=threadIdx.x;i<count;i+=blockDim.x)
         w=best(w,parts[size_t(blockIdx.x)*count+i]);
     // An all -inf row (no drawable token) reports -1 like a NaN row.
-    __shared__ Winner r;
+    __shared__ Winner r, top;
     block_best(w,&r,nullptr);
     __syncthreads();
-    if (threadIdx.x==0)
-        ids[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=float(r.id==INT_MAX ? -1 : r.id);
+    const bool adaptive=tau>0.f;
+    MaxSum norm{-INFINITY,0.f};
+    if (adaptive) {
+        const size_t plane=size_t(gridDim.x)*count;
+        Winner a{-INFINITY,INT_MAX};
+        for (int i=threadIdx.x;i<count;i+=blockDim.x) {
+            a=best(a,parts[plane+size_t(blockIdx.x)*count+i]);
+            norm=max_sum(norm,reinterpret_cast<const MaxSum*>(parts)[2*plane+size_t(blockIdx.x)*count+i]);
+        }
+        block_best(a,&top,nullptr);
+        norm=block_max_sum(norm); // syncs: `top` is visible below
+    }
+    if (threadIdx.x==0) {
+        int id=r.id==INT_MAX ? -1 : r.id;
+        float argmax=0.f;
+        // max q = 1 / S >= tau. A NaN row (id -1) stays failed.
+        if (adaptive && id>=0 && top.id>=0 && top.id!=INT_MAX && norm.s>0.f && norm.s<=1.f/tau) {
+            id=top.id;
+            const float m=top.value, c=fmaxf(128.f*t.temperature[blockIdx.x],1e-3f*fabsf(m)+1e-3f);
+            t.q[blockIdx.x][size_t(pos)*vocab+id]=m+c;
+            argmax=1.f;
+        }
+        ids[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=float(id);
+        if (chosen) chosen[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=argmax;
+    }
 }
 // `count` sessions: session k draws rows[k] tokens. `scratch` holds
-// count x ceil(vocab / 256) winners; `ids` count x 16 floats (slot k at
-// k * 16). Every pointer of the table must be on `device`.
+// count x ceil(vocab / 256) winners (3 x that with tau > 0); `ids` count x 16
+// floats (slot k at k * 16), `chosen` (nullable) likewise. `tau` in (0, 1)
+// turns the adaptive draft on (<= 0 = off: pure sampled draft, `chosen`
+// all 0). Every pointer of the table must be on `device`.
 extern "C" int ds4_markov_sample_batch(int device,const void *emb,const void *head,int count,
         const float *const *base,float *const *q,const int *seed,const int *rows,
-        const float *temperature,const unsigned long long *rng,float *scratch,float *ids,int vocab) {
-    if (count<=0 || count>MARKOV_SAMPLE_MAX) return int(cudaErrorInvalidValue);
+        const float *temperature,const unsigned long long *rng,float *scratch,float *ids,int vocab,
+        float tau,float *chosen) {
+    if (count<=0 || count>MARKOV_SAMPLE_MAX || !(tau<1.f)) return int(cudaErrorInvalidValue); // NaN fails too
+    if (!(tau>0.f)) tau=0.f;
     int longest=0;
     for (int k=0;k<count;++k) {
         if (seed[k]<0 || seed[k]>=vocab || rows[k]<=0 || rows[k]>MARKOV_SAMPLE_STRIDE || !(temperature[k]>0.f))
@@ -625,9 +709,9 @@ extern "C" int ds4_markov_sample_batch(int device,const void *emb,const void *he
         markov_rows_batch<<<(vocab+63)/64, 256, 0, ds_stream()>>>((const __nv_bfloat16*)emb,(const __nv_bfloat16*)head,
             vocab,t,pos,ids);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
-        score_draft_rows<<<dim3(parts,t.count), 256, 0, ds_stream()>>>(t,pos,(Winner*)scratch,vocab);
+        score_draft_rows<<<dim3(parts,t.count), 256, 0, ds_stream()>>>(t,pos,(Winner*)scratch,vocab,tau>0.f);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
-        finish_draft_rows<<<t.count, 256, 0, ds_stream()>>>((const Winner*)scratch,parts,t,pos,ids);
+        finish_draft_rows<<<t.count, 256, 0, ds_stream()>>>((const Winner*)scratch,parts,t,pos,ids,vocab,tau,chosen);
         e=cudaGetLastError(); if (e!=cudaSuccess) return e;
     }
     return 0;
@@ -636,7 +720,8 @@ extern "C" int ds4_markov_sample_batch(int device,const void *emb,const void *he
 extern "C" int ds4_markov_sample(int device,const void *emb,const void *head,const float *base,
         float *q_out,float *scratch,float *ids,int seed,int rows,int vocab,
         float temperature,unsigned long long rng) {
-    return ds4_markov_sample_batch(device,emb,head,1,&base,&q_out,&seed,&rows,&temperature,&rng,scratch,ids,vocab);
+    return ds4_markov_sample_batch(device,emb,head,1,&base,&q_out,&seed,&rows,&temperature,&rng,scratch,ids,vocab,
+                                   0.f,nullptr);
 }
 
 // Verification: one block per verify row. Row i < rows_q carries the draft
@@ -652,30 +737,6 @@ extern "C" int ds4_markov_sample(int device,const void *emb,const void *head,con
 // (-1 = nonfinite target logits, as the other selections). Philox counters:
 // (id, row, 0, 0) bonus noise (as `ds4_sample`), (id, row, 1, 0) residual
 // noise, (row, 0, 2, 0) the acceptance uniform.
-struct MaxSum { float m, s; };
-__device__ __forceinline__ MaxSum max_sum(MaxSum a, MaxSum b) {
-    if (a.m==-INFINITY) return b;
-    if (b.m==-INFINITY) return a;
-    float m=fmaxf(a.m,b.m);
-    return {m, a.s*expf(a.m-m)+b.s*expf(b.m-m)};
-}
-__device__ MaxSum block_max_sum(MaxSum v) {
-    __shared__ MaxSum warps[8];
-    __shared__ MaxSum total;
-    for(int d=16;d;d/=2) {
-        MaxSum n{__shfl_down_sync(0xffffffff,v.m,d),__shfl_down_sync(0xffffffff,v.s,d)};
-        v=max_sum(v,n);
-    }
-    if ((threadIdx.x&31)==0) warps[threadIdx.x/32]=v;
-    __syncthreads();
-    if (threadIdx.x==0) {
-        MaxSum t=warps[0];
-        for (int i=1;i<8;++i) t=max_sum(t,warps[i]);
-        total=t;
-    }
-    __syncthreads();
-    return total;
-}
 __device__ __forceinline__ float philox_uniform(uint4 counter, unsigned long long seed) {
     uint4 bits=curand_Philox4x32_10(counter,make_uint2(unsigned(seed),unsigned(seed>>32)));
     return (float(bits.x>>9)+0.5f)*0x1p-23f;

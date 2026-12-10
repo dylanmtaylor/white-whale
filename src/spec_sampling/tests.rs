@@ -1,6 +1,6 @@
 //! `WW_SPEC_SAMPLING` (CPU): the rule's distribution and acceptance on the
 //! reference arithmetic, the host scan, greedy identity, seeds, runtime switch.
-use super::reference::{fallback_row, philox, probabilities, sample, sample_draft, verify_row};
+use super::reference::{fallback_row, philox, probabilities, sample, sample_draft, sample_draft_adaptive, verify_row};
 use super::*;
 use rand::{rngs::StdRng, RngCore, SeedableRng};
 
@@ -266,7 +266,13 @@ fn counts_and_parse() {
     let mut c = Counts::round(Mode::Exact, 4, 1, true);
     c.merge(&Counts::round(Mode::Plain, 3, 0, false));
     c.merge(&Counts::round(Mode::Exact, 2, 2, false));
-    assert_eq!(c, Counts { steps: 3, proposed: 9, accepted: 3, residual_resamples: 1, fallback_resamples: 1 });
+    assert_eq!(
+        c,
+        Counts { steps: 3, proposed: 9, accepted: 3, residual_resamples: 1, fallback_resamples: 1, ..Counts::default() }
+    );
+    let mut a = Counts { adaptive_argmax_positions: 4, adaptive_sampled_positions: 2, ..Counts::default() };
+    a.merge(&c);
+    assert_eq!((a.steps, a.adaptive_argmax_positions, a.adaptive_sampled_positions), (3, 4, 2));
     assert_eq!(
         c.suffix(),
         " spec_sampling steps=3 proposed=9 accepted=3 residual_resamples=1 fallback_resamples=1"
@@ -312,4 +318,255 @@ fn a_nonfinite_drafter_entry_is_never_drawn() {
     nan[3] = f32::NAN;
     assert_eq!(sample_draft(&nan, 1., 1, 0), None);
     assert_eq!(sample_draft(&[f32::NEG_INFINITY; 4], 1., 1, 0), None);
+}
+
+// ---------------------------------------------------------------------------
+// Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`).
+
+/// A drafter row confident enough for the argmax at tau 0.7 (max q 0.76)
+/// against a target that is more peaked still (p(0) 0.94): the case where
+/// the greedy draft beats the sampled one (sum min(p, q) 0.82).
+const P_PEAK: [f32; 8] = [5.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+const Q_PEAK: [f32; 8] = [3.5, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+/// The drafter rows as `'static` slices (picked per trial).
+static QS: &[f32] = &Q;
+static QS_PEAK: &[f32] = &Q_PEAK;
+
+struct AdaptiveRun {
+    counts: Vec<u64>,
+    accepted: u64,
+    argmax: u64,
+    outcomes: Vec<(u32, bool, u32)>,
+}
+/// One draft position per trial with the q row picked by `pick(i)` (never
+/// from the target, as the drafter's state): the adaptive draw (`tau`
+/// `None` = the pure sampled draft), then the verification on the row as
+/// stored.
+fn run_adaptive(p: &[f32], pick: impl Fn(usize) -> &'static [f32], tq: f32, tau: Option<f32>) -> AdaptiveRun {
+    let mut r = AdaptiveRun { counts: vec![0; p.len()], accepted: 0, argmax: 0, outcomes: Vec::new() };
+    for i in 0..TRIALS {
+        let (draw, verify) = seeds(i);
+        let q = pick(i);
+        let (x, took, stored) = match tau {
+            Some(t) => sample_draft_adaptive(q, tq, t, draw, 0).unwrap(),
+            None => (sample_draft(q, tq, draw, 0).unwrap(), false, q.to_vec()),
+        };
+        let (ok, residual) = verify_row(p, 1., Some((&stored, tq, x)), verify, 0).unwrap();
+        r.accepted += u64::from(ok);
+        r.argmax += u64::from(took);
+        let committed = if ok { x } else { residual };
+        r.counts[committed as usize] += 1;
+        if i < 4096 {
+            r.outcomes.push((x, ok, committed));
+        }
+    }
+    r
+}
+fn probs(row: &[f32], t: f32) -> Vec<f64> {
+    probabilities(row, t).into_iter().map(f64::from).collect()
+}
+
+#[test]
+fn adaptive_one_hot_row_is_exactly_one_hot_in_the_verification() {
+    // The raised entry makes softmax(row / tq) exactly delta_x in f32 for
+    // every temperature and logit scale (the verify kernel's arithmetic),
+    // with -inf entries and large or tiny maxima.
+    let mut rows: Vec<Vec<f32>> = vec![Q_PEAK.to_vec(), Q.to_vec(), Q.iter().map(|v| v * 100.).collect()];
+    rows.push(Q.iter().map(|v| v * 1e-4 + 3e4).collect());
+    let mut with_inf = Q_PEAK.to_vec();
+    with_inf[3] = f32::NEG_INFINITY;
+    rows.push(with_inf);
+    for row in &rows {
+        for tq in [0.01f32, 0.3, 1.0, 4.0] {
+            let (x, took, stored) = sample_draft_adaptive(row, tq, 1e-6, 1, 0).unwrap();
+            assert!(took, "tau 1e-6 always takes the argmax");
+            let argmax = (0..row.len()).filter(|&v| row[v].is_finite()).fold(0, |b, v| if row[v] > row[b] { v } else { b });
+            assert_eq!(x as usize, argmax);
+            let q = probabilities(&stored, tq);
+            for (v, &qv) in q.iter().enumerate() {
+                assert_eq!(qv, if v == argmax { 1. } else { 0. }, "row {row:?} tq {tq} id {v}");
+            }
+            // Only that entry changed.
+            assert!(stored.iter().zip(row).enumerate().all(|(v, (a, b))| v == argmax || a == b || (a.is_nan() && b.is_nan())));
+        }
+    }
+}
+
+#[test]
+fn adaptive_rule_commits_tokens_distributed_as_p() {
+    // Always argmax (peaked q, tau 0.7), always sampled (flat q), and a 50/50
+    // mix chosen by the drafter's state: the committed tokens follow p.
+    let cases: [(&str, &[f32], fn(usize) -> &'static [f32], f32); 4] = [
+        ("peaked, tau 0.7", &P_PEAK, |_| QS_PEAK, 0.7),
+        ("flat, tau 0.7", &P, |_| QS, 0.7),
+        ("mixed, tau 0.7", &P, |i| if i % 2 == 0 { QS_PEAK } else { QS }, 0.7),
+        ("mixed, tau 0.5", &P_PEAK, |i| if i % 3 == 0 { QS_PEAK } else { QS }, 0.5),
+    ];
+    for (label, p, pick, tau) in cases {
+        let r = run_adaptive(p, pick, 1., Some(tau));
+        let target = probs(p, 1.);
+        let chi = chi_square(&r.counts, &target);
+        eprintln!(
+            "adaptive {label}: chi2={chi:.2} tv={:.5} acceptance={:.4} argmax positions {:.3} (df 7, critical {CRIT_DF7})",
+            tv(&r.counts, &target),
+            r.accepted as f64 / TRIALS as f64,
+            r.argmax as f64 / TRIALS as f64
+        );
+        assert!(chi < CRIT_DF7, "adaptive rule deviates from p ({label}): chi2 {chi}");
+    }
+}
+
+#[test]
+fn adaptive_acceptance_beats_sampling_on_a_peaked_q_and_equals_it_on_a_flat_one() {
+    let sigma = |x: f64| (x * (1. - x) / TRIALS as f64).sqrt();
+    // Peaked: the argmax rule accepts with p(argmax) = 0.944, the sampled
+    // draft with sum min(p, q) = 0.815.
+    let adaptive = run_adaptive(&P_PEAK, |_| QS_PEAK, 1., Some(0.7));
+    let sampled = run_adaptive(&P_PEAK, |_| QS_PEAK, 1., None);
+    let (a, s) = (adaptive.accepted as f64 / TRIALS as f64, sampled.accepted as f64 / TRIALS as f64);
+    let (p, q) = (probabilities(&P_PEAK, 1.), probabilities(&Q_PEAK, 1.));
+    let overlap: f64 = p.iter().zip(&q).map(|(a, b)| f64::from(a.min(*b))).sum();
+    eprintln!("peaked q: adaptive {a:.4} (p(argmax) {:.4}), sampled {s:.4} (sum min {overlap:.4})", p[0]);
+    assert_eq!(adaptive.argmax, TRIALS as u64);
+    assert!((a - f64::from(p[0])).abs() < 4. * sigma(f64::from(p[0])));
+    assert!((s - overlap).abs() < 4. * sigma(overlap));
+    assert!(a > s);
+    // Flat (max q 0.49 < tau): no position takes the argmax, and with the
+    // same seeds every draw, decision and committed token is the sampled
+    // draft's.
+    let adaptive = run_adaptive(&P, |_| QS, 1., Some(0.7));
+    let sampled = run_adaptive(&P, |_| QS, 1., None);
+    assert_eq!(adaptive.argmax, 0);
+    assert_eq!(adaptive.accepted, sampled.accepted);
+    assert_eq!(adaptive.counts, sampled.counts);
+    assert_eq!(adaptive.outcomes, sampled.outcomes);
+}
+
+#[test]
+fn adaptive_tau_one_is_the_pure_sampled_draft() {
+    use crate::runtime_flags::SPEC_SAMPLING_ADAPTIVE_TAU;
+    let _guard = crate::runtime_flags::test_lock();
+    // The flag at 1 is off: nothing reaches the kernel.
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(Some(encode_adaptive_tau(Some("1"))));
+    assert_eq!(adaptive_tau(), None);
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(None);
+    // And the reference at tau 1 draws as the sampled draft on every
+    // non-degenerate row.
+    for i in 0..2000 {
+        for (row, tq) in [(&Q, 1.0f32), (&Q_PEAK, 0.7), (&P, 1.3)] {
+            let (x, took, stored) = sample_draft_adaptive(row, tq, 1., seeds(i).0, 1).unwrap();
+            assert!(!took);
+            assert_eq!(Some(x), sample_draft(row, tq, seeds(i).0, 1));
+            assert_eq!(stored, row.to_vec());
+        }
+    }
+}
+
+#[test]
+fn adaptive_greedy_sessions_and_failed_rows_are_untouched() {
+    use crate::runtime_flags::SPEC_SAMPLING_ADAPTIVE_TAU;
+    let _guard = crate::runtime_flags::test_lock();
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(Some(encode_adaptive_tau(Some("0.5"))));
+    // A greedy session (or the flag off) gets no sampling request, so it
+    // never reaches `sample_chains` and the threshold cannot touch it.
+    let mut called = false;
+    assert_eq!(request(true, 1., 0., || { called = true; 7 }), None);
+    assert_eq!(request(false, 1., 1., || { called = true; 7 }), None);
+    assert!(!called);
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(None);
+    // A NaN or all -inf row still fails the chain under the threshold.
+    let mut nan = Q_PEAK;
+    nan[3] = f32::NAN;
+    assert!(sample_draft_adaptive(&nan, 1., 0.5, 1, 0).is_none());
+    assert!(sample_draft_adaptive(&[f32::NEG_INFINITY; 4], 1., 0.5, 1, 0).is_none());
+}
+
+#[test]
+fn adaptive_threshold_switches_at_runtime() {
+    use crate::runtime_flags::SPEC_SAMPLING_ADAPTIVE_TAU;
+    let _guard = crate::runtime_flags::test_lock();
+    assert_eq!(adaptive_tau(), None, "unset at boot in the tests");
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(Some(encode_adaptive_tau(Some("0.7"))));
+    assert_eq!(adaptive_tau(), Some(0.7));
+    // Empty = off even over a boot value; clearing returns to the boot value.
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(Some(encode_adaptive_tau(Some(""))));
+    assert_eq!(adaptive_tau(), None);
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(Some(encode_adaptive_tau(Some("0.9"))));
+    assert_eq!(adaptive_tau(), Some(0.9));
+    SPEC_SAMPLING_ADAPTIVE_TAU.set(None);
+    assert_eq!(adaptive_tau(), None);
+    // The threshold is read at proposal time only: a stored round (its q rows
+    // already one-hot where the argmax was taken) verifies with the exact
+    // rule whatever the flag says at verification.
+    assert_eq!(mode(&[3, 4], &[3, 4], false, true), Mode::Exact);
+    assert_eq!(parse_adaptive_tau(None), Ok(None));
+    assert_eq!(parse_adaptive_tau(Some("")), Ok(None));
+    assert_eq!(parse_adaptive_tau(Some("0.7")), Ok(Some(0.7)));
+    assert_eq!(parse_adaptive_tau(Some("1")), Ok(Some(1.)));
+    for bad in ["0", "1.5", "-0.5", "x", "nan", "1e-1"] {
+        assert!(parse_adaptive_tau(Some(bad)).is_err(), "{bad}");
+    }
+}
+
+/// The two-position fake engine with the adaptive draft (tau 0.55): q1 takes
+/// the argmax (max q 0.556), q2(.|a) takes it for a in {2, 3, 4} and samples
+/// for a in {0, 1}, so the per-position choice depends on the drawn prefix.
+/// The first two committed tokens must still be distributed as p1(a) p2(b | a).
+#[test]
+fn adaptive_chained_rounds_commit_the_target_joint_distribution() {
+    const V: usize = 5;
+    const TAU: f32 = 0.55;
+    let p1: [f32; V] = [0.5, -0.2, 1.0, 0.3, -1.0];
+    let q1: [f32; V] = [1.5, 0.4, -0.5, 0.3, -2.0];
+    let p2 = |a: u32| -> Vec<f32> { (0..V).map(|v| ((v as f32 + 1.) * (a as f32 + 0.5)).sin()).collect() };
+    let q2 = |a: u32| -> Vec<f32> {
+        let amp = 1.5 + 2.5 * (a % 2) as f32;
+        (0..V).map(|v| ((v as f32 * 1.7 + a as f32) * 0.9).cos() * amp).collect()
+    };
+    let p3 = vec![0.; V];
+    let mut counts = vec![0u64; V * V];
+    let (mut argmax, mut sampled) = (0u64, 0u64);
+    for i in 0..TRIALS {
+        let mut rng = StdRng::seed_from_u64(0xada9_0000 + i as u64);
+        let mut out: Vec<u32> = Vec::new();
+        while out.len() < 2 {
+            let (draw, verify) = (rng.next_u64(), rng.next_u64());
+            let mut draft: Vec<u32> = Vec::new();
+            let mut q_rows: Vec<Vec<f32>> = Vec::new();
+            for k in out.len()..2 {
+                let q = if k == 0 { q1.to_vec() } else { q2(*out.first().or(draft.first()).unwrap()) };
+                let (x, took, stored) = sample_draft_adaptive(&q, 1., TAU, draw, (k - out.len()) as u32).unwrap();
+                argmax += u64::from(took);
+                sampled += u64::from(!took);
+                draft.push(x);
+                q_rows.push(stored);
+            }
+            let mut p_rows: Vec<Vec<f32>> = Vec::new();
+            for k in out.len()..2 {
+                p_rows.push(if k == 0 { p1.to_vec() } else { p2(*out.first().or(draft.first()).unwrap()) });
+            }
+            p_rows.push(p3.clone());
+            let rows: Vec<(bool, u32)> = (0..=draft.len())
+                .map(|k| {
+                    let d = (k < draft.len()).then(|| (q_rows[k].as_slice(), 1f32, draft[k]));
+                    verify_row(&p_rows[k], 1., d, verify, k as u32).unwrap()
+                })
+                .collect();
+            let (n, next, _) = scan(&draft, &rows).unwrap();
+            out.extend_from_slice(&draft[..n]);
+            out.push(next);
+        }
+        counts[out[0] as usize * V + out[1] as usize] += 1;
+    }
+    let a = probabilities(&p1, 1.);
+    let joint: Vec<f64> = (0..V * V)
+        .map(|c| f64::from(a[c / V]) * f64::from(probabilities(&p2(c as u32 / V as u32), 1.)[c % V]))
+        .collect();
+    let chi = chi_square(&counts, &joint);
+    eprintln!(
+        "adaptive two-position engine: chi2={chi:.2} tv={:.5} (df 24, critical {CRIT_DF24}); argmax {argmax} sampled {sampled}",
+        tv(&counts, &joint)
+    );
+    assert!(argmax > 10_000 && sampled > 10_000, "both draft kinds must occur");
+    assert!(chi < CRIT_DF24, "adaptive chained rounds deviate from the target joint: chi2 {chi}");
 }

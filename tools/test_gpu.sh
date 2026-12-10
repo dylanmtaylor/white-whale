@@ -27,7 +27,8 @@
 #
 # Speculative sampling (WW_SPEC_SAMPLING, docs/notes/spec-sampling-2026-12-10.md): one GPU, no checkpoint;
 # ds4_spec_verify vs the CPU reference on random rows (<= 1 % of rows may differ by float ULPs), the device
-# committed-token histogram (chi2), and ds4_markov_sample's rows and draws:
+# committed-token histogram (chi2), ds4_markov_sample's rows and draws, and the adaptive draft
+# (WW_SPEC_SAMPLING_ADAPTIVE_TAU: argmax decisions, one-hot rows, the verify histogram on a one-hot row):
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_kernels -- --nocapture
 #
 # Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
