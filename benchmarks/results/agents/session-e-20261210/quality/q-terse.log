@@ -1,0 +1,5 @@
+quality_system: style terse, system message 325 chars
+deepseek-flash GSM8K first 200: 193/200 = 96.5%  (truncated 0, errors 0, 228s)
+deepseek-flash HumanEval 164: 161/164 = 98.2%  (truncated 2, errors 0, 384s)
+wrote /home/theo/llm/white-whale/benchmarks/results/agents/session-e-20261210/quality/q-terse.jsonl | thinking True | effort None | temperature 1.0 | top_p None | seed 20261210
+rc=0

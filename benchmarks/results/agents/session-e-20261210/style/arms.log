@@ -1,0 +1,7 @@
+21:33:30 S-terse start set={} tasks=planning temp=1 --think-style terse
+S-terse rc 0 xid 519 {"decode_tok_s": 182.11, "wall_tok_s": 150.91, "tokens_per_step": 3.19, "accepted_per_step": 2.2, "proposed_per_step": 3.494, "thinking_share": 0.6157, "output_tokens": 70457, "reasoning_tokens": 43378, "tool_calls": 50, "tool_call_errors": 0, "errors": [], "sha256": "252531322278b46b102c85348ce1f987566d1f50cf565c6e1ef20e766823b8a6", "wall_s": 466.89}
+21:41:17 S-terse end
+21:41:17 S-terse-g start set={} tasks=planning temp=0 --think-style terse
+S-terse-g rc 0 xid 519 {"decode_tok_s": 219.12, "wall_tok_s": 181.65, "tokens_per_step": 3.462, "accepted_per_step": 2.468, "proposed_per_step": 3.609, "thinking_share": 0.7641, "output_tokens": 111029, "reasoning_tokens": 84836, "tool_calls": 33, "tool_call_errors": 0, "errors": [], "sha256": "869175e80347e32f9e5a113b6c5e1b9b8450dc5a2551943b803f49de43becb27", "wall_s": 611.217}
+21:51:29 S-terse-g end
+DONE

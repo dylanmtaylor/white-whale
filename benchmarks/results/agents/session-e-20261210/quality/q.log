@@ -1,0 +1,31 @@
+22:56:53 ctrl start
+23:08:48 ctrl end deepseek-flash GSM8K first 200: 195/200 = 97.5%  (truncated 0, errors 0, 279s) deepseek-flash HumanEval 164: 158/164 = 96.3%  (truncated 4, errors 0, 434s)  xid=519
+23:08:48 tt0 start
+23:11:33 tt0 end deepseek-flash GSM8K first 200: 195/200 = 97.5%  (truncated 0, errors 0, 164s)  xid=519
+23:11:33 terse start
+23:21:45 terse end deepseek-flash GSM8K first 200: 193/200 = 96.5%  (truncated 0, errors 0, 228s) deepseek-flash HumanEval 164: 161/164 = 98.2%  (truncated 2, errors 0, 384s)  xid=519
+23:21:45 typ9 start
+23:29:32 typ9 end deepseek-flash GSM8K first 200: 193/200 = 96.5%  (truncated 0, errors 0, 169s) deepseek-flash HumanEval 164: 157/164 = 95.7%  (truncated 5, errors 0, 297s)  xid=519
+typical pick: T9 227.7 T5 245.3
+23:29:32 typ5 start
+23:36:36 typ5 end deepseek-flash GSM8K first 200: 195/200 = 97.5%  (truncated 0, errors 0, 166s) deepseek-flash HumanEval 164: 156/164 = 95.1%  (truncated 6, errors 0, 257s)  xid=519
+23:39:45 ctrl needles 100k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+23:39:45 ctrl needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}
+23:39:45 ctrl needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "none"}
+23:39:59 tt0 needles 100k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+23:39:59 tt0 needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}
+23:39:59 tt0 needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "none"}
+23:40:14 tt3 needles 100k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+23:40:14 tt3 needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}
+23:40:14 tt3 needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "none"}
+23:43:31 terse needles 100k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "terse"}
+23:43:31 terse needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "terse"}
+23:43:31 terse needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "terse"}
+23:43:48 typ9 needles 100k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+23:43:48 typ9 needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}
+23:43:48 typ9 needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 5, "of": 5, "think_style": "none"}
+23:44:02 typ5 needles 100k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+23:44:02 typ5 needles 400k: {"kind": "summary", "words": 127000, "hits": 5, "of": 5, "think_style": "none"}
+23:44:02 typ5 needles 100k-2k: {"kind": "summary", "words": 32000, "hits": 4, "of": 5, "think_style": "none"}
+ttemp best T0
+DONE

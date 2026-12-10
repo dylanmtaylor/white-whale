@@ -1,0 +1,17 @@
+U1: writes 0, 0 KiB, other calls 16 | configurator-plan 0w/0K/0o, inventory-service 0w/0K/3o, ops-dashboard 0w/0K/4o, sync-cli-async 0w/0K/9o
+T6: writes 0, 0 KiB, other calls 16 | configurator-plan 0w/0K/0o, inventory-service 0w/0K/4o, ops-dashboard 0w/0K/6o, sync-cli-async 0w/0K/6o
+T3: writes 1, 0 KiB, other calls 26 | configurator-plan 0w/0K/4o, inventory-service 0w/0K/4o, ops-dashboard 1w/0K/14o, sync-cli-async 0w/0K/4o
+T0: writes 0, 0 KiB, other calls 18 | configurator-plan 0w/0K/4o, inventory-service 0w/0K/5o, ops-dashboard 0w/0K/4o, sync-cli-async 0w/0K/5o
+U2: writes 0, 0 KiB, other calls 16 | configurator-plan 0w/0K/0o, inventory-service 0w/0K/3o, ops-dashboard 0w/0K/4o, sync-cli-async 0w/0K/9o
+S-terse: writes 20, 57 KiB, other calls 30 | configurator-plan 17w/57K/7o, inventory-service 1w/0K/10o, ops-dashboard 2w/0K/8o, sync-cli-async 0w/0K/5o
+S-terse-g: writes 8, 43 KiB, other calls 25 | configurator-plan 7w/43K/2o, inventory-service 0w/0K/9o, ops-dashboard 0w/0K/4o, sync-cli-async 1w/0K/10o
+G: writes 0, 0 KiB, other calls 31 | configurator-plan 0w/0K/9o, inventory-service 0w/0K/7o, ops-dashboard 0w/0K/7o, sync-cli-async 0w/0K/8o
+T9: writes 1, 0 KiB, other calls 17 | configurator-plan 0w/0K/1o, inventory-service 0w/0K/5o, ops-dashboard 1w/0K/7o, sync-cli-async 0w/0K/4o
+T5: writes 0, 0 KiB, other calls 19 | configurator-plan 0w/0K/1o, inventory-service 0w/0K/4o, ops-dashboard 0w/0K/10o, sync-cli-async 0w/0K/4o
+E2: writes 0, 0 KiB, other calls 16 | configurator-plan 0w/0K/0o, inventory-service 0w/0K/3o, ops-dashboard 0w/0K/4o, sync-cli-async 0w/0K/9o
+T9-g: writes 4, 0 KiB, other calls 23 | configurator-plan 1w/0K/7o, inventory-service 1w/0K/3o, ops-dashboard 2w/0K/9o, sync-cli-async 0w/0K/4o
+E-def1: writes 45, 146 KiB, other calls 55 | configurator 0w/0K/9o, ledger-cli 17w/62K/10o, sales-dashboard 1w/0K/10o, taxi-pipeline 17w/34K/13o, todo-api 10w/50K/13o
+T9-def: writes 21, 47 KiB, other calls 55 | configurator 13w/34K/5o, ledger-cli 0w/0K/13o, sales-dashboard 2w/0K/14o, taxi-pipeline 1w/0K/13o, todo-api 5w/13K/10o
+T5-def: writes 4, 3 KiB, other calls 55 | configurator 0w/0K/8o, ledger-cli 2w/0K/10o, sales-dashboard 0w/0K/10o, taxi-pipeline 0w/0K/8o, todo-api 2w/3K/19o
+E-def2: writes 45, 146 KiB, other calls 55 | configurator 0w/0K/9o, ledger-cli 17w/62K/10o, sales-dashboard 1w/0K/10o, taxi-pipeline 17w/34K/13o, todo-api 10w/50K/13o
+g-off: writes 0, 0 KiB, other calls 13 | configurator-plan 0w/0K/4o, inventory-service 0w/0K/5o, ops-dashboard 0w/0K/1o, sync-cli-async 0w/0K/3o

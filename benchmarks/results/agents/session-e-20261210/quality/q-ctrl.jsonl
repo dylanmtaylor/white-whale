@@ -1,0 +1,364 @@
+{"task": "gsm8k", "ok": true, "pred": "18", "ref": "18", "finish": "stop", "out_tokens": 174}
+{"task": "gsm8k", "ok": true, "pred": "3", "ref": "3", "finish": "stop", "out_tokens": 128}
+{"task": "gsm8k", "ok": true, "pred": "70000", "ref": "70000", "finish": "stop", "out_tokens": 601}
+{"task": "gsm8k", "ok": true, "pred": "540", "ref": "540", "finish": "stop", "out_tokens": 134}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 221}
+{"task": "gsm8k", "ok": true, "pred": "64", "ref": "64", "finish": "stop", "out_tokens": 251}
+{"task": "gsm8k", "ok": true, "pred": "260", "ref": "260", "finish": "stop", "out_tokens": 132}
+{"task": "gsm8k", "ok": true, "pred": "160", "ref": "160", "finish": "stop", "out_tokens": 321}
+{"task": "gsm8k", "ok": true, "pred": "45", "ref": "45", "finish": "stop", "out_tokens": 355}
+{"task": "gsm8k", "ok": true, "pred": "460", "ref": "460", "finish": "stop", "out_tokens": 144}
+{"task": "gsm8k", "ok": true, "pred": "366", "ref": "366", "finish": "stop", "out_tokens": 161}
+{"task": "gsm8k", "ok": true, "pred": "694", "ref": "694", "finish": "stop", "out_tokens": 145}
+{"task": "gsm8k", "ok": false, "pred": "12", "ref": "13", "finish": "stop", "out_tokens": 1520}
+{"task": "gsm8k", "ok": true, "pred": "18", "ref": "18", "finish": "stop", "out_tokens": 1134}
+{"task": "gsm8k", "ok": true, "pred": "60", "ref": "60", "finish": "stop", "out_tokens": 193}
+{"task": "gsm8k", "ok": true, "pred": "125", "ref": "125", "finish": "stop", "out_tokens": 276}
+{"task": "gsm8k", "ok": true, "pred": "230", "ref": "230", "finish": "stop", "out_tokens": 348}
+{"task": "gsm8k", "ok": true, "pred": "57500", "ref": "57500", "finish": "stop", "out_tokens": 182}
+{"task": "gsm8k", "ok": true, "pred": "7", "ref": "7", "finish": "stop", "out_tokens": 166}
+{"task": "gsm8k", "ok": true, "pred": "6", "ref": "6", "finish": "stop", "out_tokens": 226}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 458}
+{"task": "gsm8k", "ok": true, "pred": "14", "ref": "14", "finish": "stop", "out_tokens": 192}
+{"task": "gsm8k", "ok": true, "pred": "7", "ref": "7", "finish": "stop", "out_tokens": 143}
+{"task": "gsm8k", "ok": true, "pred": "8", "ref": "8", "finish": "stop", "out_tokens": 94}
+{"task": "gsm8k", "ok": true, "pred": "26.00", "ref": "26", "finish": "stop", "out_tokens": 117}
+{"task": "gsm8k", "ok": true, "pred": "2", "ref": "2", "finish": "stop", "out_tokens": 158}
+{"task": "gsm8k", "ok": true, "pred": "243", "ref": "243", "finish": "stop", "out_tokens": 165}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 140}
+{"task": "gsm8k", "ok": true, "pred": "25", "ref": "25", "finish": "stop", "out_tokens": 115}
+{"task": "gsm8k", "ok": true, "pred": "104", "ref": "104", "finish": "stop", "out_tokens": 165}
+{"task": "gsm8k", "ok": true, "pred": "109", "ref": "109", "finish": "stop", "out_tokens": 178}
+{"task": "gsm8k", "ok": true, "pred": "80", "ref": "80", "finish": "stop", "out_tokens": 228}
+{"task": "gsm8k", "ok": true, "pred": "35", "ref": "35", "finish": "stop", "out_tokens": 98}
+{"task": "gsm8k", "ok": true, "pred": "70", "ref": "70", "finish": "stop", "out_tokens": 195}
+{"task": "gsm8k", "ok": true, "pred": "23", "ref": "23", "finish": "stop", "out_tokens": 129}
+{"task": "gsm8k", "ok": true, "pred": "9", "ref": "9", "finish": "stop", "out_tokens": 117}
+{"task": "gsm8k", "ok": true, "pred": "75", "ref": "75", "finish": "stop", "out_tokens": 178}
+{"task": "gsm8k", "ok": true, "pred": "2", "ref": "2", "finish": "stop", "out_tokens": 513}
+{"task": "gsm8k", "ok": true, "pred": "10", "ref": "10", "finish": "stop", "out_tokens": 353}
+{"task": "gsm8k", "ok": true, "pred": "18", "ref": "18", "finish": "stop", "out_tokens": 506}
+{"task": "gsm8k", "ok": true, "pred": "8", "ref": "8", "finish": "stop", "out_tokens": 1754}
+{"task": "gsm8k", "ok": true, "pred": "200", "ref": "200", "finish": "stop", "out_tokens": 432}
+{"task": "gsm8k", "ok": true, "pred": "26", "ref": "26", "finish": "stop", "out_tokens": 93}
+{"task": "gsm8k", "ok": true, "pred": "48", "ref": "48", "finish": "stop", "out_tokens": 200}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 420}
+{"task": "gsm8k", "ok": true, "pred": "104", "ref": "104", "finish": "stop", "out_tokens": 354}
+{"task": "gsm8k", "ok": true, "pred": "163", "ref": "163", "finish": "stop", "out_tokens": 200}
+{"task": "gsm8k", "ok": true, "pred": "800", "ref": "800", "finish": "stop", "out_tokens": 339}
+{"task": "gsm8k", "ok": true, "pred": "8", "ref": "8", "finish": "stop", "out_tokens": 119}
+{"task": "gsm8k", "ok": true, "pred": "30", "ref": "30", "finish": "stop", "out_tokens": 168}
+{"task": "gsm8k", "ok": true, "pred": "294", "ref": "294", "finish": "stop", "out_tokens": 150}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 198}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 229}
+{"task": "gsm8k", "ok": true, "pred": "40", "ref": "40", "finish": "stop", "out_tokens": 203}
+{"task": "gsm8k", "ok": true, "pred": "40", "ref": "40", "finish": "stop", "out_tokens": 371}
+{"task": "gsm8k", "ok": true, "pred": "14", "ref": "14", "finish": "stop", "out_tokens": 125}
+{"task": "gsm8k", "ok": true, "pred": "3", "ref": "3", "finish": "stop", "out_tokens": 113}
+{"task": "gsm8k", "ok": true, "pred": "83", "ref": "83", "finish": "stop", "out_tokens": 211}
+{"task": "gsm8k", "ok": true, "pred": "57.00", "ref": "57", "finish": "stop", "out_tokens": 594}
+{"task": "gsm8k", "ok": true, "pred": "187", "ref": "187", "finish": "stop", "out_tokens": 80}
+{"task": "gsm8k", "ok": true, "pred": "17", "ref": "17", "finish": "stop", "out_tokens": 221}
+{"task": "gsm8k", "ok": true, "pred": "1430", "ref": "1430", "finish": "stop", "out_tokens": 337}
+{"task": "gsm8k", "ok": true, "pred": "25000", "ref": "25000", "finish": "stop", "out_tokens": 1268}
+{"task": "gsm8k", "ok": true, "pred": "1596", "ref": "1596", "finish": "stop", "out_tokens": 302}
+{"task": "gsm8k", "ok": true, "pred": "300", "ref": "300", "finish": "stop", "out_tokens": 162}
+{"task": "gsm8k", "ok": true, "pred": "36", "ref": "36", "finish": "stop", "out_tokens": 218}
+{"task": "gsm8k", "ok": true, "pred": "48", "ref": "48", "finish": "stop", "out_tokens": 212}
+{"task": "gsm8k", "ok": true, "pred": "595", "ref": "595", "finish": "stop", "out_tokens": 120}
+{"task": "gsm8k", "ok": true, "pred": "36", "ref": "36", "finish": "stop", "out_tokens": 142}
+{"task": "gsm8k", "ok": true, "pred": "60", "ref": "60", "finish": "stop", "out_tokens": 104}
+{"task": "gsm8k", "ok": true, "pred": "7425", "ref": "7425", "finish": "stop", "out_tokens": 344}
+{"task": "gsm8k", "ok": true, "pred": "60", "ref": "60", "finish": "stop", "out_tokens": 93}
+{"task": "gsm8k", "ok": true, "pred": "221", "ref": "221", "finish": "stop", "out_tokens": 180}
+{"task": "gsm8k", "ok": true, "pred": "255", "ref": "255", "finish": "stop", "out_tokens": 486}
+{"task": "gsm8k", "ok": true, "pred": "88", "ref": "88", "finish": "stop", "out_tokens": 242}
+{"task": "gsm8k", "ok": true, "pred": "60", "ref": "60", "finish": "stop", "out_tokens": 332}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 183}
+{"task": "gsm8k", "ok": true, "pred": "100", "ref": "100", "finish": "stop", "out_tokens": 165}
+{"task": "gsm8k", "ok": true, "pred": "6", "ref": "6", "finish": "stop", "out_tokens": 299}
+{"task": "gsm8k", "ok": true, "pred": "70", "ref": "70", "finish": "stop", "out_tokens": 81}
+{"task": "gsm8k", "ok": true, "pred": "10", "ref": "10", "finish": "stop", "out_tokens": 258}
+{"task": "gsm8k", "ok": true, "pred": "17", "ref": "17", "finish": "stop", "out_tokens": 136}
+{"task": "gsm8k", "ok": true, "pred": "623", "ref": "623", "finish": "stop", "out_tokens": 107}
+{"task": "gsm8k", "ok": true, "pred": "600", "ref": "600", "finish": "stop", "out_tokens": 98}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 377}
+{"task": "gsm8k", "ok": true, "pred": "44", "ref": "44", "finish": "stop", "out_tokens": 567}
+{"task": "gsm8k", "ok": true, "pred": "22", "ref": "22", "finish": "stop", "out_tokens": 322}
+{"task": "gsm8k", "ok": true, "pred": "9360", "ref": "9360", "finish": "stop", "out_tokens": 2903}
+{"task": "gsm8k", "ok": true, "pred": "8000", "ref": "8000", "finish": "stop", "out_tokens": 125}
+{"task": "gsm8k", "ok": true, "pred": "24", "ref": "24", "finish": "stop", "out_tokens": 289}
+{"task": "gsm8k", "ok": true, "pred": "225", "ref": "225", "finish": "stop", "out_tokens": 162}
+{"task": "gsm8k", "ok": true, "pred": "28", "ref": "28", "finish": "stop", "out_tokens": 118}
+{"task": "gsm8k", "ok": true, "pred": "4", "ref": "4", "finish": "stop", "out_tokens": 245}
+{"task": "gsm8k", "ok": false, "pred": "11", "ref": "36", "finish": "stop", "out_tokens": 729}
+{"task": "gsm8k", "ok": true, "pred": "348", "ref": "348", "finish": "stop", "out_tokens": 217}
+{"task": "gsm8k", "ok": true, "pred": "40", "ref": "40", "finish": "stop", "out_tokens": 155}
+{"task": "gsm8k", "ok": true, "pred": "3", "ref": "3", "finish": "stop", "out_tokens": 106}
+{"task": "gsm8k", "ok": true, "pred": "12", "ref": "12", "finish": "stop", "out_tokens": 185}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 403}
+{"task": "gsm8k", "ok": true, "pred": "58", "ref": "58", "finish": "stop", "out_tokens": 364}
+{"task": "gsm8k", "ok": false, "pred": "685", "ref": "175", "finish": "stop", "out_tokens": 3361}
+{"task": "gsm8k", "ok": true, "pred": "6", "ref": "6", "finish": "stop", "out_tokens": 159}
+{"task": "gsm8k", "ok": true, "pred": "26", "ref": "26", "finish": "stop", "out_tokens": 421}
+{"task": "gsm8k", "ok": true, "pred": "140", "ref": "140", "finish": "stop", "out_tokens": 117}
+{"task": "gsm8k", "ok": true, "pred": "500", "ref": "500", "finish": "stop", "out_tokens": 168}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 80}
+{"task": "gsm8k", "ok": true, "pred": "72", "ref": "72", "finish": "stop", "out_tokens": 269}
+{"task": "gsm8k", "ok": true, "pred": "3", "ref": "3", "finish": "stop", "out_tokens": 255}
+{"task": "gsm8k", "ok": true, "pred": "50", "ref": "50", "finish": "stop", "out_tokens": 195}
+{"task": "gsm8k", "ok": true, "pred": "28", "ref": "28", "finish": "stop", "out_tokens": 194}
+{"task": "gsm8k", "ok": true, "pred": "45", "ref": "45", "finish": "stop", "out_tokens": 517}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 399}
+{"task": "gsm8k", "ok": true, "pred": "24", "ref": "24", "finish": "stop", "out_tokens": 130}
+{"task": "gsm8k", "ok": true, "pred": "25", "ref": "25", "finish": "stop", "out_tokens": 132}
+{"task": "gsm8k", "ok": true, "pred": "6", "ref": "6", "finish": "stop", "out_tokens": 336}
+{"task": "gsm8k", "ok": true, "pred": "90", "ref": "90", "finish": "stop", "out_tokens": 489}
+{"task": "gsm8k", "ok": true, "pred": "42", "ref": "42", "finish": "stop", "out_tokens": 161}
+{"task": "gsm8k", "ok": true, "pred": "360", "ref": "360", "finish": "stop", "out_tokens": 140}
+{"task": "gsm8k", "ok": true, "pred": "4", "ref": "4", "finish": "stop", "out_tokens": 226}
+{"task": "gsm8k", "ok": false, "pred": "99076.92", "ref": "95200", "finish": "stop", "out_tokens": 2871}
+{"task": "gsm8k", "ok": true, "pred": "240", "ref": "240", "finish": "stop", "out_tokens": 122}
+{"task": "gsm8k", "ok": true, "pred": "27", "ref": "27", "finish": "stop", "out_tokens": 192}
+{"task": "gsm8k", "ok": true, "pred": "48", "ref": "48", "finish": "stop", "out_tokens": 302}
+{"task": "gsm8k", "ok": true, "pred": "50", "ref": "50", "finish": "stop", "out_tokens": 152}
+{"task": "gsm8k", "ok": true, "pred": "10", "ref": "10", "finish": "stop", "out_tokens": 258}
+{"task": "gsm8k", "ok": true, "pred": "10", "ref": "10", "finish": "stop", "out_tokens": 333}
+{"task": "gsm8k", "ok": true, "pred": "82", "ref": "82", "finish": "stop", "out_tokens": 110}
+{"task": "gsm8k", "ok": true, "pred": "120", "ref": "120", "finish": "stop", "out_tokens": 101}
+{"task": "gsm8k", "ok": true, "pred": "880", "ref": "880", "finish": "stop", "out_tokens": 282}
+{"task": "gsm8k", "ok": true, "pred": "10000", "ref": "10000", "finish": "stop", "out_tokens": 324}
+{"task": "gsm8k", "ok": true, "pred": "30", "ref": "30", "finish": "stop", "out_tokens": 141}
+{"task": "gsm8k", "ok": true, "pred": "940", "ref": "940", "finish": "stop", "out_tokens": 83}
+{"task": "gsm8k", "ok": true, "pred": "60", "ref": "60", "finish": "stop", "out_tokens": 235}
+{"task": "gsm8k", "ok": true, "pred": "13", "ref": "13", "finish": "stop", "out_tokens": 96}
+{"task": "gsm8k", "ok": true, "pred": "720", "ref": "720", "finish": "stop", "out_tokens": 108}
+{"task": "gsm8k", "ok": true, "pred": "40", "ref": "40", "finish": "stop", "out_tokens": 148}
+{"task": "gsm8k", "ok": true, "pred": "6", "ref": "6", "finish": "stop", "out_tokens": 142}
+{"task": "gsm8k", "ok": true, "pred": "29.00", "ref": "29", "finish": "stop", "out_tokens": 284}
+{"task": "gsm8k", "ok": true, "pred": "105", "ref": "105", "finish": "stop", "out_tokens": 416}
+{"task": "gsm8k", "ok": true, "pred": "70", "ref": "70", "finish": "stop", "out_tokens": 139}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 152}
+{"task": "gsm8k", "ok": true, "pred": "400", "ref": "400", "finish": "stop", "out_tokens": 278}
+{"task": "gsm8k", "ok": true, "pred": "140", "ref": "140", "finish": "stop", "out_tokens": 136}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 231}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 316}
+{"task": "gsm8k", "ok": true, "pred": "4000", "ref": "4000", "finish": "stop", "out_tokens": 186}
+{"task": "gsm8k", "ok": true, "pred": "2125", "ref": "2125", "finish": "stop", "out_tokens": 3041}
+{"task": "gsm8k", "ok": true, "pred": "75", "ref": "75", "finish": "stop", "out_tokens": 549}
+{"task": "gsm8k", "ok": true, "pred": "30", "ref": "30", "finish": "stop", "out_tokens": 119}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 131}
+{"task": "gsm8k", "ok": true, "pred": "4", "ref": "4", "finish": "stop", "out_tokens": 281}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 199}
+{"task": "gsm8k", "ok": true, "pred": "4", "ref": "4", "finish": "stop", "out_tokens": 121}
+{"task": "gsm8k", "ok": true, "pred": "48", "ref": "48", "finish": "stop", "out_tokens": 508}
+{"task": "gsm8k", "ok": true, "pred": "272", "ref": "272", "finish": "stop", "out_tokens": 280}
+{"task": "gsm8k", "ok": true, "pred": "280", "ref": "280", "finish": "stop", "out_tokens": 259}
+{"task": "gsm8k", "ok": true, "pred": "1400", "ref": "1400", "finish": "stop", "out_tokens": 122}
+{"task": "gsm8k", "ok": true, "pred": "80", "ref": "80", "finish": "stop", "out_tokens": 1288}
+{"task": "gsm8k", "ok": true, "pred": "34", "ref": "34", "finish": "stop", "out_tokens": 135}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 360}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 148}
+{"task": "gsm8k", "ok": true, "pred": "32", "ref": "32", "finish": "stop", "out_tokens": 445}
+{"task": "gsm8k", "ok": true, "pred": "92", "ref": "92", "finish": "stop", "out_tokens": 323}
+{"task": "gsm8k", "ok": true, "pred": "50", "ref": "50", "finish": "stop", "out_tokens": 1198}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 221}
+{"task": "gsm8k", "ok": true, "pred": "77", "ref": "77", "finish": "stop", "out_tokens": 228}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 150}
+{"task": "gsm8k", "ok": true, "pred": "16", "ref": "16", "finish": "stop", "out_tokens": 235}
+{"task": "gsm8k", "ok": true, "pred": "18", "ref": "18", "finish": "stop", "out_tokens": 102}
+{"task": "gsm8k", "ok": true, "pred": "120", "ref": "120", "finish": "stop", "out_tokens": 131}
+{"task": "gsm8k", "ok": true, "pred": "150", "ref": "150", "finish": "stop", "out_tokens": 125}
+{"task": "gsm8k", "ok": true, "pred": "1210", "ref": "1210", "finish": "stop", "out_tokens": 139}
+{"task": "gsm8k", "ok": true, "pred": "51", "ref": "51", "finish": "stop", "out_tokens": 249}
+{"task": "gsm8k", "ok": true, "pred": "18000", "ref": "18000", "finish": "stop", "out_tokens": 189}
+{"task": "gsm8k", "ok": true, "pred": "95", "ref": "95", "finish": "stop", "out_tokens": 313}
+{"task": "gsm8k", "ok": true, "pred": "15", "ref": "15", "finish": "stop", "out_tokens": 311}
+{"task": "gsm8k", "ok": true, "pred": "100", "ref": "100", "finish": "stop", "out_tokens": 198}
+{"task": "gsm8k", "ok": true, "pred": "350", "ref": "350", "finish": "stop", "out_tokens": 792}
+{"task": "gsm8k", "ok": true, "pred": "122", "ref": "122", "finish": "stop", "out_tokens": 147}
+{"task": "gsm8k", "ok": true, "pred": "130", "ref": "130", "finish": "stop", "out_tokens": 113}
+{"task": "gsm8k", "ok": true, "pred": "20", "ref": "20", "finish": "stop", "out_tokens": 129}
+{"task": "gsm8k", "ok": true, "pred": "160", "ref": "160", "finish": "stop", "out_tokens": 294}
+{"task": "gsm8k", "ok": true, "pred": "23", "ref": "23", "finish": "stop", "out_tokens": 1307}
+{"task": "gsm8k", "ok": true, "pred": "2", "ref": "2", "finish": "stop", "out_tokens": 427}
+{"task": "gsm8k", "ok": false, "pred": "100", "ref": "25", "finish": "stop", "out_tokens": 1349}
+{"task": "gsm8k", "ok": true, "pred": "30", "ref": "30", "finish": "stop", "out_tokens": 98}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 405}
+{"task": "gsm8k", "ok": true, "pred": "106", "ref": "106", "finish": "stop", "out_tokens": 380}
+{"task": "gsm8k", "ok": true, "pred": "50", "ref": "50", "finish": "stop", "out_tokens": 128}
+{"task": "gsm8k", "ok": true, "pred": "34", "ref": "34", "finish": "stop", "out_tokens": 368}
+{"task": "gsm8k", "ok": true, "pred": "360", "ref": "360", "finish": "stop", "out_tokens": 84}
+{"task": "gsm8k", "ok": true, "pred": "5", "ref": "5", "finish": "stop", "out_tokens": 141}
+{"task": "gsm8k", "ok": true, "pred": "91", "ref": "91", "finish": "stop", "out_tokens": 328}
+{"task": "gsm8k", "ok": true, "pred": "24", "ref": "24", "finish": "stop", "out_tokens": 222}
+{"task": "gsm8k", "ok": true, "pred": "10", "ref": "10", "finish": "stop", "out_tokens": 115}
+{"task": "gsm8k", "ok": true, "pred": "12.00", "ref": "12", "finish": "stop", "out_tokens": 127}
+{"task": "gsm8k", "ok": true, "pred": "120", "ref": "120", "finish": "stop", "out_tokens": 82}
+{"task": "gsm8k", "ok": true, "pred": "6277", "ref": "6277", "finish": "stop", "out_tokens": 177}
+{"task": "gsm8k", "ok": true, "pred": "320", "ref": "320", "finish": "stop", "out_tokens": 335}
+{"task": "gsm8k", "ok": true, "pred": "7500", "ref": "7500", "finish": "stop", "out_tokens": 211}
+{"task": "humaneval", "id": "HumanEval/0", "ok": true, "finish": "stop", "out_tokens": 243}
+{"task": "humaneval", "id": "HumanEval/1", "ok": true, "finish": "stop", "out_tokens": 473}
+{"task": "humaneval", "id": "HumanEval/2", "ok": true, "finish": "stop", "out_tokens": 280}
+{"task": "humaneval", "id": "HumanEval/3", "ok": true, "finish": "stop", "out_tokens": 196}
+{"task": "humaneval", "id": "HumanEval/4", "ok": true, "finish": "stop", "out_tokens": 275}
+{"task": "humaneval", "id": "HumanEval/5", "ok": true, "finish": "stop", "out_tokens": 302}
+{"task": "humaneval", "id": "HumanEval/6", "ok": true, "finish": "stop", "out_tokens": 433}
+{"task": "humaneval", "id": "HumanEval/7", "ok": true, "finish": "stop", "out_tokens": 140}
+{"task": "humaneval", "id": "HumanEval/8", "ok": true, "finish": "stop", "out_tokens": 293}
+{"task": "humaneval", "id": "HumanEval/9", "ok": true, "finish": "stop", "out_tokens": 175}
+{"task": "humaneval", "id": "HumanEval/10", "ok": true, "finish": "stop", "out_tokens": 923}
+{"task": "humaneval", "id": "HumanEval/11", "ok": true, "finish": "stop", "out_tokens": 210}
+{"task": "humaneval", "id": "HumanEval/12", "ok": true, "finish": "stop", "out_tokens": 202}
+{"task": "humaneval", "id": "HumanEval/13", "ok": true, "finish": "stop", "out_tokens": 190}
+{"task": "humaneval", "id": "HumanEval/14", "ok": true, "finish": "stop", "out_tokens": 147}
+{"task": "humaneval", "id": "HumanEval/15", "ok": true, "finish": "stop", "out_tokens": 233}
+{"task": "humaneval", "id": "HumanEval/16", "ok": true, "finish": "stop", "out_tokens": 149}
+{"task": "humaneval", "id": "HumanEval/17", "ok": true, "finish": "stop", "out_tokens": 278}
+{"task": "humaneval", "id": "HumanEval/18", "ok": true, "finish": "stop", "out_tokens": 768}
+{"task": "humaneval", "id": "HumanEval/19", "ok": true, "finish": "stop", "out_tokens": 376}
+{"task": "humaneval", "id": "HumanEval/20", "ok": true, "finish": "stop", "out_tokens": 641}
+{"task": "humaneval", "id": "HumanEval/21", "ok": true, "finish": "stop", "out_tokens": 901}
+{"task": "humaneval", "id": "HumanEval/22", "ok": true, "finish": "stop", "out_tokens": 223}
+{"task": "humaneval", "id": "HumanEval/23", "ok": true, "finish": "stop", "out_tokens": 123}
+{"task": "humaneval", "id": "HumanEval/24", "ok": true, "finish": "stop", "out_tokens": 609}
+{"task": "humaneval", "id": "HumanEval/25", "ok": true, "finish": "stop", "out_tokens": 476}
+{"task": "humaneval", "id": "HumanEval/26", "ok": true, "finish": "stop", "out_tokens": 192}
+{"task": "humaneval", "id": "HumanEval/27", "ok": true, "finish": "stop", "out_tokens": 152}
+{"task": "humaneval", "id": "HumanEval/28", "ok": true, "finish": "stop", "out_tokens": 112}
+{"task": "humaneval", "id": "HumanEval/29", "ok": true, "finish": "stop", "out_tokens": 146}
+{"task": "humaneval", "id": "HumanEval/30", "ok": true, "finish": "stop", "out_tokens": 208}
+{"task": "humaneval", "id": "HumanEval/31", "ok": true, "finish": "stop", "out_tokens": 309}
+{"task": "humaneval", "id": "HumanEval/32", "ok": false, "finish": "length", "out_tokens": 8192}
+{"task": "humaneval", "id": "HumanEval/33", "ok": true, "finish": "stop", "out_tokens": 552}
+{"task": "humaneval", "id": "HumanEval/34", "ok": true, "finish": "stop", "out_tokens": 236}
+{"task": "humaneval", "id": "HumanEval/35", "ok": true, "finish": "stop", "out_tokens": 189}
+{"task": "humaneval", "id": "HumanEval/36", "ok": false, "finish": "length", "out_tokens": 8192}
+{"task": "humaneval", "id": "HumanEval/37", "ok": true, "finish": "stop", "out_tokens": 285}
+{"task": "humaneval", "id": "HumanEval/38", "ok": false, "finish": "stop", "out_tokens": 965}
+{"task": "humaneval", "id": "HumanEval/39", "ok": true, "finish": "stop", "out_tokens": 5509}
+{"task": "humaneval", "id": "HumanEval/40", "ok": true, "finish": "stop", "out_tokens": 942}
+{"task": "humaneval", "id": "HumanEval/41", "ok": true, "finish": "stop", "out_tokens": 737}
+{"task": "humaneval", "id": "HumanEval/42", "ok": true, "finish": "stop", "out_tokens": 195}
+{"task": "humaneval", "id": "HumanEval/43", "ok": true, "finish": "stop", "out_tokens": 383}
+{"task": "humaneval", "id": "HumanEval/44", "ok": true, "finish": "stop", "out_tokens": 382}
+{"task": "humaneval", "id": "HumanEval/45", "ok": true, "finish": "stop", "out_tokens": 117}
+{"task": "humaneval", "id": "HumanEval/46", "ok": true, "finish": "stop", "out_tokens": 660}
+{"task": "humaneval", "id": "HumanEval/47", "ok": true, "finish": "stop", "out_tokens": 355}
+{"task": "humaneval", "id": "HumanEval/48", "ok": true, "finish": "stop", "out_tokens": 335}
+{"task": "humaneval", "id": "HumanEval/49", "ok": true, "finish": "stop", "out_tokens": 422}
+{"task": "humaneval", "id": "HumanEval/50", "ok": false, "finish": "stop", "out_tokens": 557}
+{"task": "humaneval", "id": "HumanEval/51", "ok": true, "finish": "stop", "out_tokens": 320}
+{"task": "humaneval", "id": "HumanEval/52", "ok": true, "finish": "stop", "out_tokens": 213}
+{"task": "humaneval", "id": "HumanEval/53", "ok": true, "finish": "stop", "out_tokens": 113}
+{"task": "humaneval", "id": "HumanEval/54", "ok": true, "finish": "stop", "out_tokens": 391}
+{"task": "humaneval", "id": "HumanEval/55", "ok": true, "finish": "stop", "out_tokens": 513}
+{"task": "humaneval", "id": "HumanEval/56", "ok": true, "finish": "stop", "out_tokens": 320}
+{"task": "humaneval", "id": "HumanEval/57", "ok": true, "finish": "stop", "out_tokens": 441}
+{"task": "humaneval", "id": "HumanEval/58", "ok": true, "finish": "stop", "out_tokens": 244}
+{"task": "humaneval", "id": "HumanEval/59", "ok": true, "finish": "stop", "out_tokens": 741}
+{"task": "humaneval", "id": "HumanEval/60", "ok": true, "finish": "stop", "out_tokens": 219}
+{"task": "humaneval", "id": "HumanEval/61", "ok": true, "finish": "stop", "out_tokens": 401}
+{"task": "humaneval", "id": "HumanEval/62", "ok": true, "finish": "stop", "out_tokens": 278}
+{"task": "humaneval", "id": "HumanEval/63", "ok": true, "finish": "stop", "out_tokens": 767}
+{"task": "humaneval", "id": "HumanEval/64", "ok": true, "finish": "stop", "out_tokens": 481}
+{"task": "humaneval", "id": "HumanEval/65", "ok": true, "finish": "stop", "out_tokens": 572}
+{"task": "humaneval", "id": "HumanEval/66", "ok": true, "finish": "stop", "out_tokens": 233}
+{"task": "humaneval", "id": "HumanEval/67", "ok": true, "finish": "stop", "out_tokens": 183}
+{"task": "humaneval", "id": "HumanEval/68", "ok": true, "finish": "stop", "out_tokens": 326}
+{"task": "humaneval", "id": "HumanEval/69", "ok": true, "finish": "stop", "out_tokens": 450}
+{"task": "humaneval", "id": "HumanEval/70", "ok": true, "finish": "stop", "out_tokens": 418}
+{"task": "humaneval", "id": "HumanEval/71", "ok": true, "finish": "stop", "out_tokens": 411}
+{"task": "humaneval", "id": "HumanEval/72", "ok": true, "finish": "stop", "out_tokens": 116}
+{"task": "humaneval", "id": "HumanEval/73", "ok": true, "finish": "stop", "out_tokens": 476}
+{"task": "humaneval", "id": "HumanEval/74", "ok": true, "finish": "stop", "out_tokens": 377}
+{"task": "humaneval", "id": "HumanEval/75", "ok": true, "finish": "stop", "out_tokens": 2064}
+{"task": "humaneval", "id": "HumanEval/76", "ok": false, "finish": "length", "out_tokens": 8192}
+{"task": "humaneval", "id": "HumanEval/77", "ok": true, "finish": "stop", "out_tokens": 1037}
+{"task": "humaneval", "id": "HumanEval/78", "ok": true, "finish": "stop", "out_tokens": 123}
+{"task": "humaneval", "id": "HumanEval/79", "ok": true, "finish": "stop", "out_tokens": 96}
+{"task": "humaneval", "id": "HumanEval/80", "ok": true, "finish": "stop", "out_tokens": 369}
+{"task": "humaneval", "id": "HumanEval/81", "ok": true, "finish": "stop", "out_tokens": 1488}
+{"task": "humaneval", "id": "HumanEval/82", "ok": true, "finish": "stop", "out_tokens": 204}
+{"task": "humaneval", "id": "HumanEval/83", "ok": true, "finish": "stop", "out_tokens": 1739}
+{"task": "humaneval", "id": "HumanEval/84", "ok": true, "finish": "stop", "out_tokens": 242}
+{"task": "humaneval", "id": "HumanEval/85", "ok": true, "finish": "stop", "out_tokens": 234}
+{"task": "humaneval", "id": "HumanEval/86", "ok": true, "finish": "stop", "out_tokens": 744}
+{"task": "humaneval", "id": "HumanEval/87", "ok": true, "finish": "stop", "out_tokens": 257}
+{"task": "humaneval", "id": "HumanEval/88", "ok": true, "finish": "stop", "out_tokens": 387}
+{"task": "humaneval", "id": "HumanEval/89", "ok": true, "finish": "stop", "out_tokens": 328}
+{"task": "humaneval", "id": "HumanEval/90", "ok": true, "finish": "stop", "out_tokens": 356}
+{"task": "humaneval", "id": "HumanEval/91", "ok": true, "finish": "stop", "out_tokens": 1555}
+{"task": "humaneval", "id": "HumanEval/92", "ok": true, "finish": "stop", "out_tokens": 388}
+{"task": "humaneval", "id": "HumanEval/93", "ok": true, "finish": "stop", "out_tokens": 825}
+{"task": "humaneval", "id": "HumanEval/94", "ok": true, "finish": "stop", "out_tokens": 714}
+{"task": "humaneval", "id": "HumanEval/95", "ok": true, "finish": "stop", "out_tokens": 1069}
+{"task": "humaneval", "id": "HumanEval/96", "ok": true, "finish": "stop", "out_tokens": 364}
+{"task": "humaneval", "id": "HumanEval/97", "ok": true, "finish": "stop", "out_tokens": 220}
+{"task": "humaneval", "id": "HumanEval/98", "ok": true, "finish": "stop", "out_tokens": 322}
+{"task": "humaneval", "id": "HumanEval/99", "ok": true, "finish": "stop", "out_tokens": 847}
+{"task": "humaneval", "id": "HumanEval/100", "ok": true, "finish": "stop", "out_tokens": 357}
+{"task": "humaneval", "id": "HumanEval/101", "ok": true, "finish": "stop", "out_tokens": 317}
+{"task": "humaneval", "id": "HumanEval/102", "ok": true, "finish": "stop", "out_tokens": 582}
+{"task": "humaneval", "id": "HumanEval/103", "ok": true, "finish": "stop", "out_tokens": 931}
+{"task": "humaneval", "id": "HumanEval/104", "ok": true, "finish": "stop", "out_tokens": 642}
+{"task": "humaneval", "id": "HumanEval/105", "ok": true, "finish": "stop", "out_tokens": 280}
+{"task": "humaneval", "id": "HumanEval/106", "ok": true, "finish": "stop", "out_tokens": 452}
+{"task": "humaneval", "id": "HumanEval/107", "ok": true, "finish": "stop", "out_tokens": 316}
+{"task": "humaneval", "id": "HumanEval/108", "ok": true, "finish": "stop", "out_tokens": 648}
+{"task": "humaneval", "id": "HumanEval/109", "ok": true, "finish": "stop", "out_tokens": 1433}
+{"task": "humaneval", "id": "HumanEval/110", "ok": true, "finish": "stop", "out_tokens": 380}
+{"task": "humaneval", "id": "HumanEval/111", "ok": true, "finish": "stop", "out_tokens": 536}
+{"task": "humaneval", "id": "HumanEval/112", "ok": true, "finish": "stop", "out_tokens": 183}
+{"task": "humaneval", "id": "HumanEval/113", "ok": true, "finish": "stop", "out_tokens": 392}
+{"task": "humaneval", "id": "HumanEval/114", "ok": true, "finish": "stop", "out_tokens": 310}
+{"task": "humaneval", "id": "HumanEval/115", "ok": true, "finish": "stop", "out_tokens": 611}
+{"task": "humaneval", "id": "HumanEval/116", "ok": false, "finish": "length", "out_tokens": 8192}
+{"task": "humaneval", "id": "HumanEval/117", "ok": true, "finish": "stop", "out_tokens": 302}
+{"task": "humaneval", "id": "HumanEval/118", "ok": true, "finish": "stop", "out_tokens": 886}
+{"task": "humaneval", "id": "HumanEval/119", "ok": true, "finish": "stop", "out_tokens": 443}
+{"task": "humaneval", "id": "HumanEval/120", "ok": true, "finish": "stop", "out_tokens": 542}
+{"task": "humaneval", "id": "HumanEval/121", "ok": true, "finish": "stop", "out_tokens": 380}
+{"task": "humaneval", "id": "HumanEval/122", "ok": true, "finish": "stop", "out_tokens": 592}
+{"task": "humaneval", "id": "HumanEval/123", "ok": true, "finish": "stop", "out_tokens": 789}
+{"task": "humaneval", "id": "HumanEval/124", "ok": true, "finish": "stop", "out_tokens": 1214}
+{"task": "humaneval", "id": "HumanEval/125", "ok": true, "finish": "stop", "out_tokens": 457}
+{"task": "humaneval", "id": "HumanEval/126", "ok": true, "finish": "stop", "out_tokens": 720}
+{"task": "humaneval", "id": "HumanEval/127", "ok": true, "finish": "stop", "out_tokens": 506}
+{"task": "humaneval", "id": "HumanEval/128", "ok": true, "finish": "stop", "out_tokens": 648}
+{"task": "humaneval", "id": "HumanEval/129", "ok": true, "finish": "stop", "out_tokens": 3247}
+{"task": "humaneval", "id": "HumanEval/130", "ok": true, "finish": "stop", "out_tokens": 1239}
+{"task": "humaneval", "id": "HumanEval/131", "ok": true, "finish": "stop", "out_tokens": 359}
+{"task": "humaneval", "id": "HumanEval/132", "ok": true, "finish": "stop", "out_tokens": 7575}
+{"task": "humaneval", "id": "HumanEval/133", "ok": true, "finish": "stop", "out_tokens": 369}
+{"task": "humaneval", "id": "HumanEval/134", "ok": true, "finish": "stop", "out_tokens": 3237}
+{"task": "humaneval", "id": "HumanEval/135", "ok": true, "finish": "stop", "out_tokens": 239}
+{"task": "humaneval", "id": "HumanEval/136", "ok": true, "finish": "stop", "out_tokens": 445}
+{"task": "humaneval", "id": "HumanEval/137", "ok": true, "finish": "stop", "out_tokens": 476}
+{"task": "humaneval", "id": "HumanEval/138", "ok": true, "finish": "stop", "out_tokens": 328}
+{"task": "humaneval", "id": "HumanEval/139", "ok": true, "finish": "stop", "out_tokens": 396}
+{"task": "humaneval", "id": "HumanEval/140", "ok": true, "finish": "stop", "out_tokens": 393}
+{"task": "humaneval", "id": "HumanEval/141", "ok": true, "finish": "stop", "out_tokens": 662}
+{"task": "humaneval", "id": "HumanEval/142", "ok": true, "finish": "stop", "out_tokens": 496}
+{"task": "humaneval", "id": "HumanEval/143", "ok": true, "finish": "stop", "out_tokens": 262}
+{"task": "humaneval", "id": "HumanEval/144", "ok": true, "finish": "stop", "out_tokens": 296}
+{"task": "humaneval", "id": "HumanEval/145", "ok": true, "finish": "stop", "out_tokens": 6076}
+{"task": "humaneval", "id": "HumanEval/146", "ok": true, "finish": "stop", "out_tokens": 601}
+{"task": "humaneval", "id": "HumanEval/147", "ok": true, "finish": "stop", "out_tokens": 1237}
+{"task": "humaneval", "id": "HumanEval/148", "ok": true, "finish": "stop", "out_tokens": 407}
+{"task": "humaneval", "id": "HumanEval/149", "ok": true, "finish": "stop", "out_tokens": 272}
+{"task": "humaneval", "id": "HumanEval/150", "ok": true, "finish": "stop", "out_tokens": 228}
+{"task": "humaneval", "id": "HumanEval/151", "ok": true, "finish": "stop", "out_tokens": 1650}
+{"task": "humaneval", "id": "HumanEval/152", "ok": true, "finish": "stop", "out_tokens": 213}
+{"task": "humaneval", "id": "HumanEval/153", "ok": true, "finish": "stop", "out_tokens": 303}
+{"task": "humaneval", "id": "HumanEval/154", "ok": true, "finish": "stop", "out_tokens": 860}
+{"task": "humaneval", "id": "HumanEval/155", "ok": true, "finish": "stop", "out_tokens": 261}
+{"task": "humaneval", "id": "HumanEval/156", "ok": true, "finish": "stop", "out_tokens": 364}
+{"task": "humaneval", "id": "HumanEval/157", "ok": true, "finish": "stop", "out_tokens": 792}
+{"task": "humaneval", "id": "HumanEval/158", "ok": true, "finish": "stop", "out_tokens": 566}
+{"task": "humaneval", "id": "HumanEval/159", "ok": true, "finish": "stop", "out_tokens": 489}
+{"task": "humaneval", "id": "HumanEval/160", "ok": true, "finish": "stop", "out_tokens": 442}
+{"task": "humaneval", "id": "HumanEval/161", "ok": true, "finish": "stop", "out_tokens": 190}
+{"task": "humaneval", "id": "HumanEval/162", "ok": true, "finish": "stop", "out_tokens": 148}
+{"task": "humaneval", "id": "HumanEval/163", "ok": true, "finish": "stop", "out_tokens": 1155}
