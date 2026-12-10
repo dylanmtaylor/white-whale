@@ -1,0 +1,11 @@
+11:11:00 g-X start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=1 temp=0 
+g-X rc 0 xid 519 {"decode_tok_s": 191.98, "aggregate_tok_s": null, "wall_tok_s": 186.28, "tokens_per_step": 3.281, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 493.368}
+11:19:13 g-X end
+11:19:13 p1-C1-plan start set={} tasks=planning clients=1 temp=1 
+p1-C1-plan rc 0 xid 519 {"decode_tok_s": 164.58, "aggregate_tok_s": null, "wall_tok_s": 144.92, "tokens_per_step": 2.69, "accepted_per_step": 1.695, "proposed_per_step": 2.962, "thinking_share": 0.9287, "output_tokens": 83765, "sha256": "d1b3caa325940ff47025d1c7acd99c074bc598374bc3b9e6741134a9a328c709", "wall_s": 578.028}
+11:28:52 p1-C1-plan end
+11:28:52 p1-C1-def start set={} tasks=default clients=1 temp=1 
+p1-C1-def rc 1 xid 519 {"decode_tok_s": 237.62, "aggregate_tok_s": null, "wall_tok_s": 167.27, "tokens_per_step": 3.861, "accepted_per_step": 2.876, "proposed_per_step": 4.633, "thinking_share": 0.7184, "output_tokens": 61288, "sha256": "03ef40fdefda15ea01ee6ab257ec02c96dcbd70ff3377f393931366b89b8a098", "wall_s": 366.407}
+11:34:58 p1-C1-def end
+11:34:58 p1-X-plan start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=1 temp=1 
+p1-X-plan FLAG ERROR

@@ -1,0 +1,39 @@
+12:16:40 p-C1 start set={} tasks=planning clients=1 temp=1 
+p-C1 rc 0 xid 519 {"decode_tok_s": 149.4, "aggregate_tok_s": null, "wall_tok_s": 134.6, "tokens_per_step": 2.5, "accepted_per_step": 1.505, "proposed_per_step": 2.761, "thinking_share": 0.979, "output_tokens": 77855, "sha256": "5aa3ce822bd30cd2d845ab388f40af542da8d5877c5753266586091588f7a4a3", "wall_s": 578.413}
+12:26:19 p-C1 end
+12:27:07 p-X start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=1 temp=1 
+p-X rc 0 xid 519 {"decode_tok_s": 159.46, "aggregate_tok_s": null, "wall_tok_s": 149.35, "tokens_per_step": 2.806, "accepted_per_step": 1.809, "proposed_per_step": 2.957, "thinking_share": 0.962, "output_tokens": 94706, "sha256": "fc91510422d0e3d460073a0ca1b105e915e34eecbd46ceaf2bbd3c698e229336", "wall_s": 634.107}
+12:37:41 p-X end
+12:38:20 p-C2 start set={} tasks=planning clients=1 temp=1 
+p-C2 rc 0 xid 519 {"decode_tok_s": 154.16, "aggregate_tok_s": null, "wall_tok_s": 148.86, "tokens_per_step": 2.504, "accepted_per_step": 1.505, "proposed_per_step": 2.761, "thinking_share": 0.979, "output_tokens": 77855, "sha256": "5aa3ce822bd30cd2d845ab388f40af542da8d5877c5753266586091588f7a4a3", "wall_s": 523.015}
+12:47:04 p-C2 end
+12:48:13 d-C1 start set={} tasks=default clients=1 temp=1 
+d-C1 rc 0 xid 519 {"decode_tok_s": 196.55, "aggregate_tok_s": null, "wall_tok_s": 158.21, "tokens_per_step": 3.363, "accepted_per_step": 2.375, "proposed_per_step": 3.938, "thinking_share": 0.7261, "output_tokens": 73042, "sha256": "b46ed19a4592e71773bbefe372a0b37ab3fc29a5d6fffdb2a1e426bcece6888d", "wall_s": 461.665}
+12:55:55 d-C1 end
+12:57:29 d-X start set={"WW_SPEC_SAMPLING":"1"} tasks=default clients=1 temp=1 
+d-X rc 0 xid 519 {"decode_tok_s": 217.86, "aggregate_tok_s": null, "wall_tok_s": 176.46, "tokens_per_step": 4.281, "accepted_per_step": 3.3, "proposed_per_step": 4.923, "thinking_share": 0.513, "output_tokens": 102582, "sha256": "9ba9d2ea89ed26c9ada15d107ab8b48f5333944a18191080b6d20307e9e95c74", "wall_s": 581.327}
+13:07:11 d-X end
+13:07:29 d-C2 start set={} tasks=default clients=1 temp=1 
+d-C2 rc 0 xid 519 {"decode_tok_s": 203.45, "aggregate_tok_s": null, "wall_tok_s": 175.63, "tokens_per_step": 3.37, "accepted_per_step": 2.375, "proposed_per_step": 3.938, "thinking_share": 0.7261, "output_tokens": 73042, "sha256": "b46ed19a4592e71773bbefe372a0b37ab3fc29a5d6fffdb2a1e426bcece6888d", "wall_s": 415.877}
+13:14:25 d-C2 end
+13:15:38 p-G start set={} tasks=planning clients=1 temp=0 
+p-G rc 0 xid 519 {"decode_tok_s": 194.35, "aggregate_tok_s": null, "wall_tok_s": 179.13, "tokens_per_step": 3.278, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 513.073}
+13:24:12 p-G end
+13:24:47 d-G start set={} tasks=default clients=1 temp=0 
+d-G rc 0 xid 519 {"decode_tok_s": 217.6, "aggregate_tok_s": null, "wall_tok_s": 184.0, "tokens_per_step": 4.082, "accepted_per_step": 3.099, "proposed_per_step": 4.44, "thinking_share": 0.9309, "output_tokens": 83479, "sha256": "d26fd5f2e0db6832f45e91859d90ac66b6cf781b810546fe66cb3c6396a76b1c", "wall_s": 453.678}
+13:32:21 d-G end
+15:15:12 p2-C start set={} tasks=planning clients=2 temp=1 
+p2-C rc 0 xid 519 {"decode_tok_s": null, "aggregate_tok_s": 186.35, "wall_tok_s": 186.35, "tokens_per_step": null, "accepted_per_step": 1.479, "proposed_per_step": 2.467, "thinking_share": 0.9523, "output_tokens": 147484, "sha256": "42fac0599c7fddfba56e961bf87fb5df957c943aaf428175f1b60fcf4a8c8528", "wall_s": 791.421}
+15:28:24 p2-C end
+15:30:19 p2-X start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=2 temp=1 
+p2-X rc 0 xid 519 {"decode_tok_s": null, "aggregate_tok_s": 189.35, "wall_tok_s": 189.35, "tokens_per_step": null, "accepted_per_step": 1.667, "proposed_per_step": 2.58, "thinking_share": 0.9744, "output_tokens": 134098, "sha256": "caf2c677f626d6eda54fa0282b495ccacc999179dd5041ca1f00da7299223df4", "wall_s": 708.194}
+15:42:08 p2-X end
+15:44:04 p3-C start set={} tasks=planning clients=3 temp=1 
+p3-C rc 0 xid 519 {"decode_tok_s": null, "aggregate_tok_s": 235.97, "wall_tok_s": 235.97, "tokens_per_step": null, "accepted_per_step": 1.443, "proposed_per_step": 2.42, "thinking_share": 0.9315, "output_tokens": 224806, "sha256": "0d07385aca7973e926fb9777a03a866ba5700c0afcfc17887715dc027997999e", "wall_s": 952.673}
+15:59:57 p3-C end
+16:02:50 p3-X start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=3 temp=1 
+p3-X rc 0 xid 519 {"decode_tok_s": null, "aggregate_tok_s": 229.12, "wall_tok_s": 229.12, "tokens_per_step": null, "accepted_per_step": 1.615, "proposed_per_step": 2.49, "thinking_share": 0.972, "output_tokens": 198156, "sha256": "16975f9e647850abae015bc90bb4e15bd859e5ec2094b0630904976bcaac57ce", "wall_s": 864.861}
+16:17:15 p3-X end
+16:17:54 p3-C2 start set={} tasks=planning clients=3 temp=1 
+p3-C2 rc 0 xid 519 {"decode_tok_s": null, "aggregate_tok_s": 261.83, "wall_tok_s": 261.83, "tokens_per_step": null, "accepted_per_step": 1.564, "proposed_per_step": 2.564, "thinking_share": 0.9181, "output_tokens": 241366, "sha256": "6aa9b8cabca328d5a9be7d4d69b215eef1691e2b6187e0a84c9cca066af9ba52", "wall_s": 921.825}
+16:33:16 p3-C2 end

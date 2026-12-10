@@ -1,0 +1,31 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_SPEC_SAMPLING": "1"
+   }
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {}
+  }
+ ],
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "needle"
+ ],
+ "warnings": []
+}

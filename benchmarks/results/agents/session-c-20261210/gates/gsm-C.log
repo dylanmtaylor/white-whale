@@ -1,0 +1,3 @@
+deepseek-flash GSM8K first 200: 195/200 = 97.5%  (truncated 0, errors 0, 111s)
+wrote /home/theo/llm/white-whale/benchmarks/results/agents/session-c-20261210/gates/gsm-C.jsonl | thinking False | effort None | temperature 1.0 | top_p None | seed 20261210
+rc=0

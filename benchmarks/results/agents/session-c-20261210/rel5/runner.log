@@ -1,0 +1,9 @@
+2026-12-09T13:36:27-08:00 session start: 1 warm arms, phases c1, prime cold
+2026-12-09T13:39:35-08:00 prime prime: 187.2 s, hashes ok, prefix_reused_tokens=0
+2026-12-09T13:43:03-08:00 prime prime-coding: 208.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-09T13:43:04-08:00 arm C1: generation 1, set {}
+2026-12-09T13:43:16-08:00   c1: 12.4 s, hashes 3/3, step_ms=17.15, tokens_per_step=4.92, fills=732
+2026-12-09T13:43:17-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-c-20261210/rel5/RELEASE to finish)
+2026-12-09T14:16:10-08:00 hold ended after 1970 s (released)
+2026-12-09T14:16:19-08:00 restoring production
+2026-12-09T14:16:20-08:00 restored: white-whale white-whale:latest

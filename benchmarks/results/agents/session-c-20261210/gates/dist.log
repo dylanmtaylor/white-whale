@@ -1,0 +1,3 @@
+off: 1000 requests in 54 s, flags {}
+on: 1000 requests in 58 s, flags {"WW_SPEC_SAMPLING": "1"}
+rc=0

@@ -1,0 +1,10 @@
+note: prompts start above the idle tool prefill cap (40000 >= 32768 tokens): idle prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to exercise it
+repeat regime: 1 of 47 requests restored beyond the in-process prediction (prompts stored by an earlier pass); prefill share and TTFT are not the real-session regime
+temperature 0.0
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+threejs-configurator         196.1    3.722  0.775          ~2.42        ~4.05    2.74/3.78               -      -      -      -  -
+fastapi-todo                 219.0    3.772  0.960          ~2.64            -    2.79/3.91               -      -      -      -  -
+rust-cli                     238.9    4.377  0.982          ~3.32            -    3.39/4.52               -      -      -      -  -
+nextjs-dashboard             189.6    3.386  0.942          ~2.22        ~4.79    2.40/3.50               -      -      -      -  -
+pandas-pipeline              214.2    3.763  0.970          ~2.66            -    2.77/3.87               -      -      -      -  -
+all                          212.2    3.804  0.931          ~2.66        ~4.07    2.82/3.92               -      -      -      -  -

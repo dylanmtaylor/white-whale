@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: WW_SPEC_SAMPLING (default off, runtime-switchable) implements the exact speculative-sampling rule for temperature > 0: the learned chain is drawn from the drafter's own q (full Markov-biased row at every position, so no lossy fallback is needed) at the length the gate chose on the greedy chain, and verified on device (accept min(1, p/q), else a residual draw). CPU distribution tests pass (chi2 7.6-11.8 at df 7, two-position chain 21.2 at df 24); the lossy p-resample variant is measurably biased (chi2 28,350, TV 0.17). Key caveat: the greedy draft under the plain rule is already exact and optimal for a deterministic draft, so the gain depends on sum min(p,q) > p(argmax q), i.e. on drafter calibration; GPU bracket pending.
+<!-- status: promoted
+conclusion: WW_SPEC_SAMPLING (default off, runtime-switchable) implements the exact speculative-sampling rule for temperature > 0: the learned chain is drawn from the drafter's own q (full Markov-biased row at every position, so no lossy fallback is needed) at the length the gate chose on the greedy chain, and verified on device (accept min(1, p/q), else a residual draw). CPU distribution tests pass (chi2 7.6-11.8 at df 7, two-position chain 21.2 at df 24); the lossy p-resample variant is measurably biased (chi2 28,350, TV 0.17). Key caveat: the greedy draft under the plain rule is already exact and optimal for a deterministic draft, so the gain depends on sum min(p,q) > p(argmax q), i.e. on drafter calibration; GPU (session C): kernels pass (0/500 rows, chi2 6.42), greedy byte-identical, T = 1 planning +3.4/+6.7 %, default +7.1/+10.8 %, C2 +1.6 %, C3 flat in the control spread, distribution and GSM8K gates pass, fallback_resamples 0: promoted.
 -->
 # Speculative sampling for temperature > 0 (2026-12-10)
 
@@ -119,10 +119,27 @@ GPU (ignored, `tools/test_gpu.sh spec_sampling_kernels`): `ds4_spec_verify` vs t
 `ds4_markov_sample`'s rows (vs a CPU Markov bias, 1e-3; a −inf and a +inf base entry) and draws (the reference on the
 kernel's own rows), and a batch of three sessions (lengths 4/2/3) bit-identical to three single-session calls.
 
-## 7. Open
+## 7. GPU result (session C, 2026-12-10): promoted
 
-- GPU: the kernel test above, then the bracket (plan) with the greedy identity arm, T = 1 app sets, code guard.
-- If code regresses at draft temperature 1: try `WW_SPEC_SAMPLING_DRAFT_TEMP=0.5`, or a per-content choice.
+[Report](../../benchmarks/reports/session-c-20261210.md).
+
+- **Kernels and identity:** `spec_sampling_kernels` 0/500 verify rows differ, χ² 6.42. Every greedy hash is unchanged
+  with the flag on.
+- **T = 1, C1, seeded, C/X/C:**
+  - planning 149.4 / 159.5 / 154.2 tok/s; thinking 1.45 → 1.79 accepted per step; +0.9 ms implied step;
+  - default 196.6 / 217.9 / 203.5;
+  - sampled acceptance 0.62 / 0.69 per proposed against the controls' 0.55 / 0.60 (Σ min(p, q) is above the greedy
+    rate: the drafter is not mis-calibrated at T = 1).
+- **Concurrency:** C2 +1.6 %. C3 flat inside an 11 % control spread. Multi-session draft ms is flat or lower, so the
+  batched draws cost nothing measurable.
+- **Gates:** distribution χ² pass (high-entropy prompt, independent seeds: p 0.058 / 0.070 / 0.133); GSM8K-200 T = 1
+  97.5 vs 98.5 %; `fallback_resamples` 0.
+- **Draft temperature:** the 0.7 / 0.5 arms were not needed (no code-side loss).
+
+## 8. Open
+
+- The planning gain is about half the tokens-per-step gain: the +0.9 ms per C1 step (sampled draws, q-row writes, verify) is the cost to cut.
+- C3 with a fresh prefix tier per pass, to firm up the flat reading.
 - The confidence gate was tuned on greedy acceptance; under sampling the per-position acceptance is Σ min(p,q), so the
   gate's threshold may deserve a separate tuning once the bracket shows the new accepted/step.
 - `tools/app_build.py` sends no `seed` (it notes that the engine ignored it); with the field honoured, a seeded T = 1

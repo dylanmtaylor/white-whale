@@ -1,0 +1,4 @@
+07:15:12 g-C start set={} tasks=planning clients=1 temp=0 
+g-C rc 0 xid 519 {"decode_tok_s": 187.09, "aggregate_tok_s": null, "wall_tok_s": 171.17, "tokens_per_step": 3.277, "accepted_per_step": 2.283, "proposed_per_step": 3.417, "thinking_share": 0.9732, "output_tokens": 91905, "sha256": "2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8", "wall_s": 536.921}
+07:24:09 g-C end
+07:24:09 g-X start set={"WW_SPEC_SAMPLING":"1"} tasks=planning clients=1 temp=0 

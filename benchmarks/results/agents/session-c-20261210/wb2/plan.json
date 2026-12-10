@@ -1,0 +1,24 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {}
+  },
+  {
+   "name": "X",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_SPEC_SAMPLING": "1"
+   }
+  }
+ ],
+ "phases": [
+  "c1"
+ ],
+ "warnings": [
+  "X: no control on one side -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)"
+ ]
+}
