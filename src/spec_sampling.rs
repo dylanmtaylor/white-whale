@@ -46,6 +46,8 @@
 //!
 //! Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, runtime-switchable,
 //! unset/empty = off): at each draft position whose max q >= tau the drafter
+//! (q = softmax(row / tq) at the DRAFT temperature tq = T x
+//! `WW_SPEC_SAMPLING_DRAFT_TEMP`, the q the verification uses)
 //! takes the argmax and the stored q row is made one-hot (one entry raised far
 //! above the rest, so the verification's softmax is exactly delta_argmax);
 //! elsewhere it samples from q as above. The choice reads only q, so the
@@ -238,9 +240,13 @@ pub(crate) struct Counts {
     /// Rounds ending on a rejection under the plain rule (`Mode::Plain`).
     pub fallback_resamples: u64,
     /// `WW_SPEC_SAMPLING_ADAPTIVE_TAU`: drafted positions that took the
-    /// argmax (max q >= tau) / that sampled from q, while the threshold was
-    /// on. Server-wide only (`record_adaptive`); the per-request suffix
-    /// leaves them out.
+    /// argmax (max q >= tau, q at the draft temperature) / that sampled from
+    /// q, while the threshold was on. Counted at proposal time
+    /// (`draft::sample_chains`), so positions of rounds later verified with
+    /// the plain rule or dropped (a chain no longer matching the proposal)
+    /// still count; they bound the threshold's reach, not its acceptance.
+    /// Server-wide only (`record_adaptive`); the per-request suffix leaves
+    /// them out.
     pub adaptive_argmax_positions: u64,
     pub adaptive_sampled_positions: u64,
 }
@@ -389,8 +395,10 @@ pub(crate) mod reference {
         let (m, x) = top?;
         let sum: f32 = row.iter().filter(|s| s.is_finite()).map(|s| (s / t - m / t).exp()).sum();
         let mut stored = row.to_vec();
-        if sum > 0. && sum <= 1. / tau {
-            stored[x as usize] = m + (128. * t).max(1e-3 * m.abs() + 1e-3);
+        let raised = m + (128. * t).max(1e-3 * m.abs() + 1e-3);
+        // The kernel's overflow guard: a nonfinite raised value samples.
+        if sum > 0. && sum <= 1. / tau && raised.is_finite() && (raised / t).is_finite() {
+            stored[x as usize] = raised;
             Some((x, true, stored))
         } else {
             Some((drawn, false, stored))

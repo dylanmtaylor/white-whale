@@ -155,7 +155,8 @@ rule, on confident positions) stays exact. It keeps the greedy draft's acceptanc
 
 - **Flag:** `WW_SPEC_SAMPLING_ADAPTIVE_TAU`, unset/empty = off, a value in (0, 1]; 1 = the pure sampled draft (the host
   passes "off": a near-one-hot row's float normaliser rounds to 1, so τ = 1 in the kernel would not be pure sampling).
-  Runtime-switchable, read once per step in `draft::sample_chains` (not in the scheduler).
+  Runtime-switchable, read once per step in `draft::sample_chains` (not in the scheduler). τ compares max q at the
+  **draft** temperature tq = T × `WW_SPEC_SAMPLING_DRAFT_TEMP` (the q the verification uses).
 - **Where the decision is made:** `score_draft_rows` (the Gumbel pass over each q row) also reduces, with τ on, the
   row's argmax (raw value desc, id asc) and its online (max, Σ exp) normaliser per 256-column block; `finish_draft_rows`
   combines them and takes the argmax where 1/S ≥ τ. No extra vocabulary read and no extra launch: per entry one
@@ -165,16 +166,19 @@ rule, on confident positions) stays exact. It keeps the greedy draft's acceptanc
   `ds4_spec_verify` sees Q = δ_x exactly (Q(x) = 1/1). Unchanged verify path: accept iff u · 1 < P(x) (probability
   P(x)); residual = log(P − Q) over r > 0, i.e. every v ≠ x with its P (P(x) − 1 ≤ 0 is skipped); P(x) = 1 leaves an
   empty residual, and the kernel's existing "keep x" branch applies. One 4-byte store per argmax position instead of
-  rewriting the 517 KB row; a NaN row still fails the chain.
+  rewriting the 517 KB row; a NaN row still fails the chain. Overflow guard: if m + c or (m + c)/tq is not finite
+  (|m| near FLT_MAX) the position samples instead (still q-only, still exact).
 - **Counters:** `/metrics` `spec_sampling.adaptive_argmax_positions` / `adaptive_sampled_positions` (server-wide, from
-  a per-position flag in the same id read-back; not on the per-request line, which the scheduler builds).
+  a per-position flag in the same id read-back; not on the per-request line, which the scheduler builds). Recorded at
+  proposal time: positions of rounds later verified with the plain rule or dropped still count.
 - **Tests (CPU, `src/spec_sampling/tests.rs`):** one-hot rows exactly one-hot in the verification arithmetic (5 rows ×
   4 temperatures, -inf entries, maxima 3e4); committed vs p at 200k (always argmax, always sampled, two 50/50-style
   mixes; df 7); acceptance on a peaked q (p(argmax) 0.944 vs Σ min 0.815) above the sampled rule, bit-identical
   outcomes on a flat q; τ = 1 = pure sampling; greedy and failed rows untouched; runtime switch; a two-position
   chained engine whose argmax/sample choice depends on the drawn prefix (df 24). GPU (ignored,
   `spec_sampling_kernels` part 4): decisions, rows and draws vs the reference on spiked rows, the one-hot row through
-  `ds4_spec_verify` (20k, chi2 and acceptance ≈ P(x)).
+  `ds4_spec_verify` (20k, chi2 and acceptance ≈ P(x)); part 5: one session at the full 129,280 vocabulary (strided
+  loops, multi-warp (max, sum) merge), decisions vs the CPU, and the verify histogram on a row the device raised.
 - **CPU results** (`cargo test --release`, 569 pass in the bin, 7 adaptive tests): committed vs p chi2 4.93 (peaked,
   all argmax), 7.99 (flat, none), 5.88 / 8.42 (mixed τ 0.7 / 0.5), critical 29.88; chained engine chi2 24.43 at df 24
   (328k argmax / 224k sampled positions); peaked acceptance 0.9450 (p(argmax) 0.9445) vs sampled 0.8148 (Σ min 0.8151).

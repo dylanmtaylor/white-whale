@@ -550,9 +550,12 @@ __device__ MaxSum block_max_sum(MaxSum v) {
 // {-inf, INT_MAX}, so any finite entry wins); only NaN (an invalid Markov
 // source poisons the row) yields id -1, which the host rejects.
 //
-// Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`, tau in (0, 1); tau <= 0 =
-// off): the same scoring pass also reduces the row's argmax (raw value
-// desc, id asc) and its softmax normaliser S = sum exp((v - m) / tq), so
+// Adaptive draft (`WW_SPEC_SAMPLING_ADAPTIVE_TAU`; the flag takes (0, 1],
+// the host passes 1 (= the pure sampled draft) and unset as tau = 0, so the
+// kernel sees tau in (0, 1) or 0 = off; tau >= 1 / NaN are rejected): the
+// same scoring pass also reduces the row's argmax (raw value desc, id asc)
+// and its softmax normaliser S = sum exp((v - m) / tq), tq = the DRAFT
+// temperature (request T x WW_SPEC_SAMPLING_DRAFT_TEMP), so
 // max q = 1 / S comes with no extra vocabulary pass. Where 1 / S >= tau
 // (S <= 1 / tau) the reduction emits the argmax instead of the Gumbel draw
 // and makes the stored q row one-hot in the verification's arithmetic by
@@ -562,6 +565,9 @@ __device__ MaxSum block_max_sum(MaxSum v) {
 // residual is norm(max(0, P - delta_x)) (the plain rule) and the position
 // accepts with P(x). The choice reads only q (never the target), so the rule
 // with q' = delta_argmax there stays exact; `ds4_spec_verify` is unchanged.
+// Overflow guard: if m + c or (m + c) / tq is not finite (|m| near FLT_MAX,
+// never for real logits) the position samples instead (still a function of
+// q alone, so still exact).
 // chosen[slot * 16 + position] = 1 where the argmax was taken (else 0).
 #define MARKOV_SAMPLE_MAX 16
 #define MARKOV_SAMPLE_STRIDE 16
@@ -669,10 +675,13 @@ __global__ void finish_draft_rows(const Winner *parts,int count,MarkovSampleTabl
         float argmax=0.f;
         // max q = 1 / S >= tau. A NaN row (id -1) stays failed.
         if (adaptive && id>=0 && top.id>=0 && top.id!=INT_MAX && norm.s>0.f && norm.s<=1.f/tau) {
-            id=top.id;
-            const float m=top.value, c=fmaxf(128.f*t.temperature[blockIdx.x],1e-3f*fabsf(m)+1e-3f);
-            t.q[blockIdx.x][size_t(pos)*vocab+id]=m+c;
-            argmax=1.f;
+            const float tq=t.temperature[blockIdx.x];
+            const float m=top.value, c=fmaxf(128.f*tq,1e-3f*fabsf(m)+1e-3f), raised=m+c;
+            if (isfinite(raised) && isfinite(raised/tq)) {
+                id=top.id;
+                t.q[blockIdx.x][size_t(pos)*vocab+id]=raised;
+                argmax=1.f;
+            }
         }
         ids[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=float(id);
         if (chosen) chosen[t.slot[blockIdx.x]*MARKOV_SAMPLE_STRIDE+pos]=argmax;

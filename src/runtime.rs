@@ -6999,6 +6999,104 @@ mod tests {
             target[x0]);
         assert!(chi < 29.88);
         assert!((rate - f64::from(target[x0])).abs() < 0.015);
+        // 5. One session at the full vocabulary (129,280: the strided loops and
+        //    the multi-warp (max, sum) merge of 505 blocks), spikes of +16 at
+        //    positions 0 and 2 (max q ~0.97; ~0.0001 elsewhere), the last spike
+        //    on the tail block's last id; then the verify histogram on the row
+        //    the DEVICE raised (p finite on 8 ids only, so df 7).
+        let big = 129_280usize;
+        let brows = 3usize;
+        let emb_b: Vec<half::bf16> = (0..big * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let head_b: Vec<half::bf16> = (0..big * 256).map(|_| bf(uniform() * 0.5 - 0.25)).collect();
+        let mut base_b: Vec<f32> = (0..brows * big).map(|_| uniform() * 4. - 2.).collect();
+        let spikes = [(0usize, 70_001usize), (2, big - 1)];
+        for (i, v) in spikes {
+            base_b[i * big + v] += 16.;
+        }
+        let big_table = |data: &[half::bf16]| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_upload(dev, &mut p, data.as_ptr().cast(), ptr::null(), big as i32, 256, 1) })?;
+            Ok(p)
+        };
+        let (eb, hb) = (big_table(&emb_b)?, big_table(&head_b)?);
+        let (bdb, qb) = (upload(&base_b)?, upload(&vec![0.; brows * big])?);
+        let scratch_b = upload(&vec![0.; 3 * big.div_ceil(256) * 2])?;
+        let ids_b = upload(&[0.; 32])?;
+        let (anchor, len, temp, rng) = (12_345i32, brows as i32, 1.0f32, 0xbeef_u64);
+        let (basep, qp) = (bdb.1.cast_const(), qb.1);
+        let rc = unsafe {
+            ds4_markov_sample_batch(dev, eb, hb, 1, &basep, &qp, &anchor, &len, &temp, &rng, scratch_b.1, ids_b.1,
+                big as i32, tau, ids_b.1.add(16))
+        };
+        assert_eq!(rc, 0);
+        let host = read(&ids_b, 32)?;
+        let got_q = read(&qb, brows * big)?;
+        let mut source = anchor as usize;
+        for i in 0..brows {
+            let x = host[i] as usize;
+            let chosen = host[16 + i] != 0.;
+            let spike = spikes.iter().find(|s| s.0 == i).map(|s| s.1);
+            assert_eq!(chosen, spike.is_some(), "full vocabulary position {i}: the spike decides");
+            let cpu: Vec<f32> = (0..big)
+                .map(|v| {
+                    let bias: f32 = (0..256).map(|j| emb_b[source * 256 + j].to_f32() * head_b[v * 256 + j].to_f32()).sum();
+                    base_b[i * big + v] + bias
+                })
+                .collect();
+            let row = &got_q[i * big..(i + 1) * big];
+            for v in 0..big {
+                if !(chosen && v == x) {
+                    assert!((row[v] - cpu[v]).abs() < 1e-3, "full vocabulary q row {i} id {v}");
+                }
+            }
+            let max_q = reference::probabilities(&cpu, temp).into_iter().fold(0f32, f32::max);
+            if let Some(id) = spike {
+                assert_eq!(x, id);
+                assert!(max_q >= tau);
+                let q = reference::probabilities(row, temp);
+                assert!(q.iter().enumerate().all(|(v, &p)| p == if v == x { 1. } else { 0. }), "device one-hot row {i}");
+            } else {
+                assert!(max_q < tau);
+                assert_eq!(reference::sample_draft(row, temp, rng, i as u32), Some(x as u32));
+            }
+            source = x;
+        }
+        let keep = [70_001usize, 5, 17, 999, 50_000, 100_000, 120_000, big - 1];
+        let mut p_big = vec![f32::NEG_INFINITY; 2 * big];
+        for (j, &v) in keep.iter().enumerate() {
+            p_big[v] = p[j];
+            p_big[big + v] = p[j];
+        }
+        let pd_big = upload(&p_big)?;
+        let dd = upload(&[keep[0] as f32])?;
+        let mut counts = [0u64; 8];
+        let mut accepted = 0u64;
+        for trial in 0..n {
+            let seed = trial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xb16;
+            assert_eq!(
+                unsafe { ds4_spec_verify(dev, pd_big.1, qb.1, dd.1, 1, 2, big as i32, 1., temp, seed, out.1) },
+                0
+            );
+            let got = read(&out, 2)?;
+            accepted += u64::from(got[0] != 0.);
+            let token = if got[0] != 0. { keep[0] } else { got[1] as usize };
+            let j = keep.iter().position(|&v| v == token).expect("a committed token outside p's support");
+            counts[j] += 1;
+        }
+        let chi: f64 = counts
+            .iter()
+            .zip(&target)
+            .map(|(&c, &e)| (c as f64 - f64::from(e) * n as f64).powi(2) / (f64::from(e) * n as f64))
+            .sum();
+        let rate = accepted as f64 / n as f64;
+        eprintln!("full vocabulary: device-raised row, committed vs p chi2={chi:.2} (critical 29.88), \
+                   acceptance {rate:.4} vs P(x) {:.4}", target[0]);
+        assert!(chi < 29.88);
+        assert!((rate - f64::from(target[0])).abs() < 0.015);
+        unsafe {
+            ds_free(dev, eb);
+            ds_free(dev, hb);
+        }
         unsafe {
             ds_free(dev, e);
             ds_free(dev, h);
