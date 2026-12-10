@@ -483,7 +483,9 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
     let mut have = dashboard_shape(&fixture);
     // forward_ms_* is null or f64 depending on whether another test fed the process-global LAST_FORWARD
     // counter first (see metrics_show_a_request_row_during_a_streamed_response); compare the rest.
-    for k in ["step_time_ms.forward_ms_p50", "step_time_ms.forward_ms_p95"] { want.remove(k); have.remove(k); }
+    let volatile = |e: &(String, &str)| !e.0.starts_with("step_time_ms.forward_ms_");
+    want.retain(volatile);
+    have.retain(volatile);
     want.sort();
     have.sort();
     assert_eq!(have, want, "ww-top/tests/fixtures/metrics-engine.json is stale: run write_ww_top_engine_fixture");
