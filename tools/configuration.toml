@@ -2299,7 +2299,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/batch.rs"
 doc = "A prompt step carries two consecutive chunks run interleaved per layer, overlapping one chunk's peer expert work with the other's attention."
-note = "Only for plain bounded-replay pairs (src/model.rs@@if batch::pipeline_prefill() && replay && !interruptible && n == self.chunk {@@). Refused by prompt lanes (src/prompt_lanes.rs@@(\"WW_PIPELINE_PREFILL\", \"1\", \"WW_PIPELINE_PREFILL=1 (same-prompt two-chunk pipeline)\"),@@). Ledger: rejected, numerics question open."
+note = "Only for plain bounded-replay pairs (src/model.rs@@if rule.pipeline && rule.replay && !rule.interruptible && n == rule.chunk {@@). Refused by prompt lanes (src/prompt_lanes.rs@@(\"WW_PIPELINE_PREFILL\", \"1\", \"WW_PIPELINE_PREFILL=1 (same-prompt two-chunk pipeline)\"),@@). Ledger: rejected, numerics question open."
 
 [flags.WW_POOL_CLASSES]
 group = "memory"
@@ -2382,7 +2382,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Prompt chunks well before the next snapshot/output skip decoder layers 21-39, replaying only a bounded tail while keeping full source KV."
-note = "Only \"0\"/\"1\" accepted. Needs chunk > 128; see skip_replay_chunk (src/model.rs@@fn skip_replay_chunk(pos: usize, rows: usize, horizon: usize) -> bool {@@) and src/model.rs@@let replay = self.bounded_replay && self.chunk > 128;@@. Hashed into the prefix namespace (src/prefix.rs@@if crate::model::bounded_replay()? {@@). Production sets 1."
+note = "Only \"0\"/\"1\" accepted. Needs chunk > 128; see skip_replay_chunk (src/model.rs@@fn skip_replay_chunk(pos: usize, rows: usize, horizon: usize) -> bool {@@) and src/model.rs@@replay: self.bounded_replay && self.chunk > 128,@@. Hashed into the prefix namespace (src/prefix.rs@@if crate::model::bounded_replay()? {@@). Production sets 1."
 
 [flags.WW_PREFILL_COPY_HIDE]
 group = "transfer"
@@ -2500,7 +2500,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/runtime.rs"
 doc = "Logs a host wall-clock split of each prompt chunk by phase as prefill-timing lines."
-note = "Also gates the WW_DECODE_PHASE_WINDOW decode reports (src/runtime.rs@@/// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):@@)."
+note = "Also gates the WW_DECODE_PHASE_WINDOW decode reports (src/runtime.rs@@/// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):@@). Each line carries the step's pos, rows, skip_decoder, prompt (length), reused (restored rows) and clip (1 = a WW_PREFIX_TURN_STEPS step end), then total_ms, gap_ms and the phases; counts are the *_x1000_ms fields divided by 1000: uploads_x1000 (expert uploads), slot_mallocs_x1000 (slot allocations not refilled in place), slot_evictions_x1000 (slots evicted), cap_reclaimed_x1000. benchmarks/harness/analysis/prefill_timing.py summarises a log."
 
 [flags.WW_PREFIX_DIR]
 group = "prefix"
@@ -2591,6 +2591,24 @@ status = "active"
 source = "src/prompt_rebalance.rs"
 doc = "Prefix-checkpoint stores copy KV state to pinned memory on a per-device store stream and publish the entry once the bytes land, off the engine thread."
 note = "Read via prompt_rebalance::enabled (src/prompt_rebalance.rs@@match FORCED[flag as usize].load(Relaxed) {@@), boot-time; tests can force it. Set to 1 in deploy/profiles/tp2-prefill.yml."
+
+[flags.WW_PREFIX_TURN_STEPS]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/prefix_turn.rs"
+doc = "Turn-boundary tail steps: cold prefill also ends a prompt step at assistant starts inside the last chunk (the 64-token block of the token after <｜Assistant｜>, strictly between the last full chunk and the last 64-token block, greedy from the last full chunk with at least WW_PREFIX_TURN_MIN_GAP rows between step ends). The snapshot every request already stores at its last 64-token block (its generation prompt) is then a step end of the agent's next, longer prompt, which restores it and recomputes only the previous output plus the new message instead of everything since the last chunk multiple. Clips are step ends, not store points: no extra snapshots, share extents and pins unchanged. Single-turn prompts (no assistant start in their last chunk) run unchanged steps."
+note = "0, 1 or unset; other values fail boot (parse_on, src/prefix_turn.rs@@pub(crate) fn parse_on(v: Option<&str>) -> Result<bool> {@@). In effect only on an active WW_PREFIX_GRID (else a boot line says it is inert). Multi-turn prompts get new cold numerics (more, smaller steps in the last chunk), so their greedy hashes differ from a flag-off boot by design; snapshots made with it on live in their own key namespace (a key component with the gap; disk files stay g1-*.kv in the same LRU), so neither value ever restores the other's. Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting): the model adopts the value at its next admission (src/model.rs@@fn sync_turn_steps(&mut self) {@@) and drops an idle tool replay already running under the old schedule. The idle tool replay (WW_IDLE_TOOL_PREFILL_MAX_TOKENS) runs the same clips and may start at one, so it keeps working for short sessions. The DSpark sidecar is read at a clip restore. Adds to /metrics prefix_grid: turn_min_gap, restores_turn, turn_rows_saved, idle_restores_turn, idle_turn_rows_saved, turn_clips; logs 'prefix grid restore=turn' and 'prefix turn clips=N prompt=P from=X'. Design, review and GPU plan: docs/notes/turn-ttft-sub-grid-2026-12-11.md, benchmarks/harness/plans/turn-ttft-bracket.md."
+
+[flags.WW_PREFIX_TURN_MIN_GAP]
+group = "prefix"
+kind = "int"
+default = "1024"
+status = "experimental"
+source = "src/prefix_turn.rs"
+doc = "WW_PREFIX_TURN_STEPS: the least rows between consecutive turn-boundary step ends (and from the last full chunk to the first). Smaller values make more previous-request snapshots restorable at the cost of more, smaller cold steps in a multi-turn last chunk (at most chunk / gap extra steps)."
+note = "128..=16384, else boot fails (parse_gap, src/prefix_turn.rs@@pub(crate) fn parse_gap(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Part of the snapshot namespace (a different gap never restores another gap's snapshots). Runtime-switchable via /admin/flags on an idle engine only, as WW_PREFIX_TURN_STEPS."
 
 [flags.WW_PREFIX_WAIT_MS]
 group = "server"

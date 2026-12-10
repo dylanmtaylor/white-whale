@@ -20,6 +20,8 @@ mod prompt_lookup;
 pub(crate) mod prompt_order;
 #[path = "prefix_share.rs"]
 pub(crate) mod prefix_share;
+#[path = "prefix_turn.rs"]
+pub(crate) mod prefix_turn;
 #[path = "prompt_lanes.rs"]
 pub(crate) mod prompt_lanes;
 #[path = "prompt_lanes_forward.rs"]
@@ -209,6 +211,16 @@ fn grid_candidates(prompt: usize, chunk: usize, full_path: impl Fn(usize) -> boo
         .collect()
 }
 
+/// `WW_PREFIX_TURN_STEPS`: the turn clips usable as restore candidates, those
+/// at which a resume keeps cold prefill's expert path (`grid_candidates`'
+/// filter; inert in production, where `WW_FULL_TAIL_ROWS` is the max context).
+/// A clip is the `last_prefix` an earlier request of the same conversation
+/// stored; nothing is ever stored at a clip itself.
+fn turn_candidates(prompt: usize, clips: &[usize], full_path: impl Fn(usize) -> bool) -> Vec<usize> {
+    let cold = full_path(prompt);
+    clips.iter().copied().filter(|&at| at < prompt && full_path(prompt - at) == cold).collect()
+}
+
 /// `WW_PROMPT_ORDER`'s candidates for this step: the live prefilling
 /// sessions, except a `WW_PREFIX_SHARE` follower waiting for its leader (an
 /// arrival-order mask must give the step's chunk to the leader, not to a
@@ -249,8 +261,16 @@ fn share_valid(prompt: usize, chunk: usize, at: usize, full_path: impl Fn(usize)
 /// (its `last_compute` is that same multiple), with the decoder tail kept on
 /// both sides, so a short tool result restores `last` as before. Empty (no
 /// idle work) when `start` is off the grid or not below `last`.
-fn idle_grid_checkpoints(start: usize, last: usize, chunk: usize) -> Vec<usize> {
-    if chunk == 0 || !start.is_multiple_of(chunk) || start >= last {
+///
+/// `WW_PREFIX_TURN_STEPS`: `clips` are the replayed prompt's turn clips
+/// (`prefix_turn::clips`, horizons of the replay as of cold prefill, not
+/// stores). A start at a clip (the replay restored the previous request's
+/// `last_prefix`) is on the turn-step schedule too: the replay then runs the
+/// cold steps `[clip, next clip) ... [last clip, last)` of the next prompt
+/// ending in the same 64-token block, and stores at `last` only (no chunk
+/// multiple lies between a clip and `last`). Empty `clips`: as before.
+fn idle_grid_checkpoints(start: usize, last: usize, chunk: usize, clips: &[usize]) -> Vec<usize> {
+    if chunk == 0 || !(start.is_multiple_of(chunk) || clips.contains(&start)) || start >= last {
         return Vec::new();
     }
     let mut points: Vec<usize> = (start + chunk..=last)
@@ -264,12 +284,15 @@ fn idle_grid_checkpoints(start: usize, last: usize, chunk: usize) -> Vec<usize> 
 }
 
 /// `WW_PREFIX_GRID=1` accounting: which kind of point a restore at `pos`
-/// landed on, for a prompt of `prompt` tokens with legacy `points`.
-fn restore_kind(pos: usize, prompt: usize, chunk: usize, points: &[usize]) -> crate::prefix::grid::Kind {
+/// landed on, for a prompt of `prompt` tokens with legacy `points` and turn
+/// `clips` (`WW_PREFIX_TURN_STEPS`; empty when off).
+fn restore_kind(pos: usize, prompt: usize, chunk: usize, points: &[usize], clips: &[usize]) -> crate::prefix::grid::Kind {
     use crate::prefix::grid::Kind;
     let last_compute = (prompt - 1) / chunk * chunk;
     let last_prefix = (prompt - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
-    if !points.contains(&pos) {
+    if clips.contains(&pos) {
+        Kind::Turn
+    } else if !points.contains(&pos) {
         Kind::Grid
     } else if pos == last_compute {
         Kind::LastCompute
@@ -294,7 +317,11 @@ fn grid_rows_saved(pos: usize, legacy_present: usize) -> usize {
 /// `checkpoints()` list contains it), and the final checkpoint, which only an
 /// identical re-send restores. `Compute` first; at the pin cap `Final` pins
 /// are dropped first.
-fn pin_targets(passed: &[usize], prompt: usize, chunk: usize) -> Vec<(usize, crate::prefix::PinKind)> {
+///
+/// `turn` (`WW_PREFIX_TURN_STEPS` in effect): the final checkpoint is a
+/// turn clip of the agent's next, longer prompt (the restore that saves the
+/// most rows), so it takes the kept rank and `last_compute` the dropped one.
+fn pin_targets(passed: &[usize], prompt: usize, chunk: usize, turn: bool) -> Vec<(usize, crate::prefix::PinKind)> {
     use crate::prefix::PinKind;
     let mut out = Vec::new();
     let last_compute = prompt.saturating_sub(1) / chunk * chunk;
@@ -303,6 +330,9 @@ fn pin_targets(passed: &[usize], prompt: usize, chunk: usize) -> Vec<(usize, cra
     }
     if let Some(&last) = passed.last().filter(|&&last| last != last_compute) {
         out.push((last, PinKind::Final));
+    }
+    if turn && out.len() == 2 {
+        out = vec![(out[1].0, PinKind::Compute), (out[0].0, PinKind::Final)];
     }
     out
 }
@@ -320,6 +350,75 @@ fn idle_checkpoints(start: usize, last: usize) -> Vec<usize> {
     ((start + stride..last).step_by(stride))
         .chain(std::iter::once(last))
         .collect()
+}
+
+/// The next step end a prompt at `pos` must stop at: its next store point
+/// (`Session::points`) or, with `WW_PREFIX_TURN_STEPS`, its next turn clip
+/// (`Session::clips`), whichever comes first. No clips: the store point, as
+/// before the flag existed.
+fn next_stop(point: Option<usize>, clips: &[usize], pos: usize) -> Option<usize> {
+    match (point, clips.iter().copied().find(|&clip| clip > pos)) {
+        (Some(point), Some(clip)) => Some(point.min(clip)),
+        (point, clip) => point.or(clip),
+    }
+}
+
+/// The settings a prompt step's plan depends on besides the session's
+/// position and next stop (`plan_step`).
+#[derive(Clone, Copy, Debug)]
+struct StepRule {
+    chunk: usize,
+    /// `WW_PREFILL_BOUNDED_REPLAY=1` with a chunk above 128 rows.
+    replay: bool,
+    /// `WW_PIPELINE_PREFILL=1`.
+    pipeline: bool,
+    /// `WW_PREFILL_DECODER_PRUNE=1`.
+    prune: bool,
+    /// The session runs the DSpark drafter.
+    draft: bool,
+    /// An idle tool replay (`idle_tool_step`).
+    interruptible: bool,
+}
+
+/// One prompt step's shape and replay decisions at `pos` of a `prompt`-row
+/// prompt whose next step end is `stop` (`next_stop`; `None` = the prompt's
+/// end). `prefill_prepare` and the tests share it: a restore is identical
+/// to cold prefill only where the whole sequence of these plans is.
+fn plan_step(pos: usize, prompt: usize, stop: Option<usize>, rule: StepRule, decoder_restore_pending: bool) -> ChunkPlan {
+    let horizon = stop.unwrap_or(prompt);
+    let mut n = prefill_rows(pos, prompt, rule.chunk, stop);
+    // Two chunks per step (`WW_PIPELINE_PREFILL`) when the pair is a plain
+    // bounded-replay pair: not the final rows the drafter observes and not
+    // an interruptible agent turn.
+    if rule.pipeline && rule.replay && !rule.interruptible && n == rule.chunk {
+        let n2 = prefill_rows(pos, prompt, 2 * rule.chunk, stop);
+        let skip2 = skip_replay_chunk(pos, n2, horizon);
+        let observe2 = rule.draft && !skip2 && pos + n2 > horizon.saturating_sub(128);
+        if n2 == 2 * rule.chunk && !observe2 {
+            n = n2;
+        }
+    }
+    let last = pos + n == prompt;
+    let skip_replay = rule.replay && skip_replay_chunk(pos, n, horizon);
+    let observe = rule.draft && !skip_replay && (rule.interruptible || pos + n > horizon.saturating_sub(128));
+    let skip_decoder = skip_replay
+        || (!rule.replay
+            && rule.prune
+            && !rule.interruptible
+            && !observe
+            && !last
+            && !decoder_restore_pending
+            && crate::attention::can_defer_decoder(pos + n, horizon, rule.chunk));
+    ChunkPlan {
+        pos,
+        n,
+        last,
+        replay: rule.replay,
+        observe,
+        skip_decoder,
+        interruptible: rule.interruptible,
+        clip: false,
+    }
 }
 
 fn prefill_rows(pos: usize, prompt: usize, chunk: usize, next_checkpoint: Option<usize>) -> usize {
@@ -743,6 +842,9 @@ pub(crate) struct Session {
     stats: DraftStats,
     points: Vec<usize>,
     next_point: usize,
+    /// `WW_PREFIX_TURN_STEPS`: the prompt's turn clips (`prefix_turn::clips`),
+    /// step ends that are not store points. Empty when the flag is off.
+    clips: Vec<usize>,
     reused: usize,
     started: std::time::Instant,
     /// Admission number (`Model::arrivals`): `WW_PROMPT_ORDER=arrival` runs
@@ -765,7 +867,7 @@ pub(crate) struct Session {
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChunkPlan {
     pos: usize,
     n: usize,
@@ -774,6 +876,8 @@ pub(crate) struct ChunkPlan {
     observe: bool,
     skip_decoder: bool,
     interruptible: bool,
+    /// `WW_PREFIX_TURN_STEPS`: the step ends at a turn clip (timing label).
+    clip: bool,
 }
 
 #[derive(Default)]
@@ -861,6 +965,11 @@ impl Session {
         self.pos = pos;
         self.reused = pos;
         self.next_point = self.points.partition_point(|&p| p <= pos);
+    }
+
+    /// The next step end: store point or turn clip (`next_stop`).
+    fn next_stop(&self) -> Option<usize> {
+        next_stop(self.points.get(self.next_point).copied(), &self.clips, self.pos)
     }
 
     /// `WW_PREFIX_SHARE`: the chunk that just ran ended at the next store
@@ -1054,6 +1163,12 @@ pub struct Model {
     /// `WW_PREFIX_SHARE=1` in effect (`prefix_share::boot`): concurrent
     /// prompts compute a common prefix once.
     share: Option<prefix_share::Config>,
+    /// `WW_PREFIX_TURN_STEPS` in effect: the minimum gap (`None` = off). The
+    /// prefix tier keys in the same namespace (`PrefixCache::set_turn`);
+    /// both change together, between admissions (`sync_turn_steps`).
+    turn: Option<usize>,
+    /// The `<｜Assistant｜>` token id (`prefix_turn::clips`).
+    assistant: Option<u32>,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
     force_lanes: Option<usize>,
     /// `WW_PREFIX_STORE_ASYNC=1`: pinned image slots and the stores whose
@@ -1166,9 +1281,12 @@ impl Model {
         if lanes.reported {
             prompt_lanes::stats::enable(lanes.lanes);
         }
+        prefix_turn::validate_env()?;
         let model = Self {
             prompt_lanes: 1,
             share: None,
+            turn: None,
+            assistant: tok.token_to_id(prefix_turn::ASSISTANT),
             force_lanes: None,
             homes_assigned: 0,
             arrivals: 0,
@@ -1216,6 +1334,16 @@ impl Model {
         // failure serves with one lane (logged, never a boot failure).
         let mut model = model;
         model.share = prefix_share::boot(share_requested, model.prefix.grid(), model.prefix.ram_tier(), chunk);
+        // `WW_PREFIX_TURN_STEPS`: in effect only on an active grid.
+        if let Some(gap) = prefix_turn::requested() {
+            if !model.prefix.grid() || model.assistant.is_none() {
+                eprintln!(
+                    "prefix turn steps: requested (min gap {gap}) but inert: {}",
+                    if model.prefix.grid() { "no <｜Assistant｜> token" } else { "needs an active WW_PREFIX_GRID" }
+                );
+            }
+        }
+        model.sync_turn_steps();
         if lanes.lanes == 2 {
             let opened = match model.rt.open_prompt_lanes() {
                 Ok(bytes) => bytes,
@@ -1575,13 +1703,25 @@ impl Model {
             "invalid temperature"
         );
         let limit = limit.min(self.max_ctx - prompt_len);
+        // `WW_PREFIX_TURN_STEPS`: adopt a runtime change before anything is
+        // keyed (no session is resident: the flag is idle-only).
+        self.sync_turn_steps();
         let points = self.foreground_points(prompt_len, limit);
+        // Turn clips: step ends, not store points (`Session::clips`).
+        let clips = match (self.turn, self.assistant) {
+            (Some(gap), Some(assistant)) if !points.is_empty() => prefix_turn::clips(&ids, self.chunk, gap, assistant),
+            _ => Vec::new(),
+        };
         let span = prompt_len.min(128);
         let home = self.rt.home_for(self.homes_assigned);
         self.homes_assigned += 1;
         self.rt.set_home(home);
         let candidates = if self.prefix.grid() && !points.is_empty() {
-            grid_candidates(prompt_len, self.chunk, crate::moe::prompt_full_path)
+            let mut candidates = grid_candidates(prompt_len, self.chunk, crate::moe::prompt_full_path);
+            candidates.extend(turn_candidates(prompt_len, &clips, crate::moe::prompt_full_path));
+            candidates.sort_unstable();
+            candidates.dedup();
+            candidates
         } else {
             points.clone()
         };
@@ -1590,19 +1730,21 @@ impl Model {
             .flatten()
             .unwrap_or_default();
         if self.prefix.grid() && pos > 0 {
-            let grid_only = !points.contains(&pos);
-            let saved = if grid_only {
-                let below: Vec<usize> = points.iter().copied().filter(|&at| at < pos).collect();
-                let present = if below.is_empty() {
-                    0
-                } else {
-                    cached(self.prefix.best_present(&ids, &below, span), "grid probe").unwrap_or(0)
-                };
-                grid_rows_saved(pos, present)
-            } else {
-                0
+            use crate::prefix::grid::Kind;
+            let kind = restore_kind(pos, prompt_len, self.chunk, &points, &clips);
+            // Rows saved beyond the best point present below `pos` without
+            // this kind of point: legacy checkpoints for a grid restore,
+            // every grid candidate for a turn restore.
+            let below: Vec<usize> = match kind {
+                Kind::Grid => points.iter().copied().filter(|&at| at < pos).collect(),
+                Kind::Turn => candidates.iter().copied().filter(|&at| at < pos && !clips.contains(&at)).collect(),
+                _ => Vec::new(),
             };
-            let kind = restore_kind(pos, prompt_len, self.chunk, &points);
+            let saved = if below.is_empty() {
+                if matches!(kind, Kind::Grid | Kind::Turn) { pos } else { 0 }
+            } else {
+                grid_rows_saved(pos, cached(self.prefix.best_present(&ids, &below, span), "grid probe").unwrap_or(0))
+            };
             crate::prefix::grid::record(kind, saved, self.idle_admission);
             eprintln!(
                 "prefix grid restore={} tokens={pos} prompt={prompt_len} rows_saved={saved}{}",
@@ -1610,12 +1752,24 @@ impl Model {
                 if self.idle_admission { " idle" } else { "" }
             );
         }
+        let clip_steps = clips.iter().filter(|&&clip| clip > pos).count();
+        if clip_steps > 0 {
+            prefix_turn::record_clips(clip_steps);
+            eprintln!(
+                "prefix turn clips={clip_steps} prompt={prompt_len} from={pos}{}",
+                if self.idle_admission { " idle" } else { "" }
+            );
+        }
         let mut draft = (self.spec_k > 0 && limit > 2).then(DraftState::new);
         // A grid-only restore point lies below `last_compute`: the step that
         // ends there observes >= 128 rows and rewrites the whole DSpark window
         // (`draft_attention::observe_window`), so a restored sidecar would be
-        // overwritten before the first proposal. Skip the read.
-        let grid_only = pos > 0 && !points.contains(&pos);
+        // overwritten before the first proposal. Skip the read. A turn clip
+        // lies above `last_compute`: a short tail after it observes fewer
+        // than 128 rows before the first proposal, so the window rows before
+        // the clip come only from the sidecar (stored with the previous
+        // request's `last_prefix`): read it, as at a legacy point.
+        let grid_only = pos > 0 && !points.contains(&pos) && !clips.contains(&pos);
         if pos > 0 && draft.is_some() && !grid_only {
             let (sidecar, read_time) =
                 timed(timing.is_some(), || self.prefix.read_draft(&ids, pos, span));
@@ -1681,6 +1835,7 @@ impl Model {
             stats: DraftStats::default(),
             points,
             next_point,
+            clips,
             reused: pos,
             started: std::time::Instant::now(),
             arrival: {
@@ -1695,6 +1850,42 @@ impl Model {
             probe_step: None,
             share,
         })
+    }
+
+    /// `WW_PREFIX_TURN_STEPS` / `WW_PREFIX_TURN_MIN_GAP`: adopt the value in
+    /// effect (environment, or a runtime change through `/admin/flags`) when
+    /// it differs from the one this model runs. Called at every admission and
+    /// idle replay step. The flags are idle-only (no resident or waiting
+    /// session when a change is adopted), so the schedule and the snapshot
+    /// namespace change together for every later admission, and no session
+    /// stores or restores under a mix of the two. An idle replay already
+    /// running was admitted under the old schedule: it is dropped (a pending
+    /// one holds only token ids and is admitted under the new value).
+    /// Snapshot copies already queued keep the keys they were made with.
+    fn sync_turn_steps(&mut self) {
+        let want = match (self.prefix.grid(), self.assistant) {
+            (true, Some(_)) => prefix_turn::requested(),
+            _ => None,
+        };
+        if want == self.turn {
+            return;
+        }
+        if matches!(self.idle_tool_prefill, Some(IdleToolPrefill::Running(_))) {
+            self.idle_tool_prefill = None;
+        }
+        self.turn = want;
+        self.prefix.set_turn(want);
+        prefix_turn::publish(want);
+        eprintln!(
+            "prefix turn steps: {}",
+            match want {
+                Some(gap) => format!(
+                    "on (cold prefill also ends a step at assistant starts in the last chunk, min gap {gap} rows; \
+                     snapshots in the turn-step namespace)"
+                ),
+                None => "off (snapshots in the grid namespace)".to_string(),
+            }
+        );
     }
 
     pub(crate) fn finished_tool(&mut self, mut session: Session) {
@@ -1733,6 +1924,9 @@ impl Model {
             "CUDA runtime is unavailable after a prior cache snapshot/restore failure: {}",
             self.gpu_fault.as_deref().unwrap_or_default()
         );
+        // A runtime `WW_PREFIX_TURN_STEPS` change drops a replay admitted
+        // under the old schedule (`sync_turn_steps`).
+        self.sync_turn_steps();
         let Some(work) = self.idle_tool_prefill.take() else {
             return Ok(0);
         };
@@ -1748,8 +1942,11 @@ impl Model {
                     return Ok(0);
                 }
                 let last = (w.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+                // `WW_PREFIX_TURN_STEPS`: the replay keeps the clips of its
+                // admission (`w.clips`, the cold schedule of a next prompt
+                // ending in `last`'s block), and may start at one.
                 w.points = if self.prefix.grid() {
-                    idle_grid_checkpoints(w.pos, last, self.chunk)
+                    idle_grid_checkpoints(w.pos, last, self.chunk, &w.clips)
                 } else {
                     idle_checkpoints(w.pos, last)
                 };
@@ -2427,7 +2624,7 @@ impl Model {
     /// restored) in the RAM prefix tier (`pin_targets`).
     fn pin_finished_prompt(&mut self, session: &Session) {
         let prompt = &session.ids[..session.prompt_len];
-        for (point, kind) in pin_targets(&session.points[..session.next_point], prompt.len(), self.chunk) {
+        for (point, kind) in pin_targets(&session.points[..session.next_point], prompt.len(), self.chunk, self.turn.is_some()) {
             cached(self.prefix.pin_pending(prompt, point, prompt.len().min(128), kind), "pin");
         }
     }
@@ -2619,49 +2816,20 @@ impl Model {
             self.rt.debug_sync(&format!("prefix store at {pos}"))?;
             session.next_point += 1;
         }
-        let prompt = &session.ids[..session.prompt_len];
-        let horizon = session
-            .points
-            .get(session.next_point)
-            .copied()
-            .unwrap_or(prompt.len());
-        let point = session.points.get(session.next_point).copied();
-        let mut n = prefill_rows(pos, prompt.len(), self.chunk, point);
-        let replay = self.bounded_replay && self.chunk > 128;
-        // Two chunks per step (`WW_PIPELINE_PREFILL`) when the pair is a plain
-        // bounded-replay pair: not the final rows the drafter observes and not
-        // an interruptible agent turn.
-        if batch::pipeline_prefill() && replay && !interruptible && n == self.chunk {
-            let n2 = prefill_rows(pos, prompt.len(), 2 * self.chunk, point);
-            let skip2 = skip_replay_chunk(pos, n2, horizon);
-            let observe2 =
-                session.draft.is_some() && !skip2 && pos + n2 > horizon.saturating_sub(128);
-            if n2 == 2 * self.chunk && !observe2 {
-                n = n2;
-            }
-        }
-        let last = pos + n == prompt.len();
-        let skip_replay = replay && skip_replay_chunk(pos, n, horizon);
-        let observe = session.draft.is_some()
-            && !skip_replay
-            && (interruptible || pos + n > horizon.saturating_sub(128));
-        let skip_decoder = skip_replay
-            || (!replay
-                && self.prune_prefill_decoder
-                && !interruptible
-                && !observe
-                && !last
-                && !session.cache.decoder_restore_pending()
-                && crate::attention::can_defer_decoder(pos + n, horizon, self.chunk));
-        Ok(ChunkPlan {
-            pos,
-            n,
-            last,
-            replay,
-            observe,
-            skip_decoder,
+        // The next step end: a store point or (`WW_PREFIX_TURN_STEPS`) a
+        // turn clip, a horizon that is not stored.
+        let stop = session.next_stop();
+        let rule = StepRule {
+            chunk: self.chunk,
+            replay: self.bounded_replay && self.chunk > 128,
+            pipeline: batch::pipeline_prefill(),
+            prune: self.prune_prefill_decoder,
+            draft: session.draft.is_some(),
             interruptible,
-        })
+        };
+        let mut plan = plan_step(pos, session.prompt_len, stop, rule, session.cache.decoder_restore_pending());
+        plan.clip = !session.clips.is_empty() && session.clips.contains(&(pos + plan.n));
+        Ok(plan)
     }
 
     /// The expert cache's view of the coming chunk and the release flags
@@ -2739,9 +2907,16 @@ impl Model {
         if !self.store_pending.is_empty() {
             self.finish_store_copies();
         }
+        // `prompt` / `reused` / `clip` (turn-clip step end) let a bracket
+        // attribute each step to its request (`WW_PREFILL_TIMING=1`).
         crate::runtime::phase::report(
             chunk_timer,
-            &format!("pos={pos} rows={n} skip_decoder={skip_decoder}"),
+            &format!(
+                "pos={pos} rows={n} skip_decoder={skip_decoder} prompt={} reused={} clip={}",
+                session.prompt_len,
+                session.reused,
+                u8::from(plan.clip)
+            ),
         );
         crate::runtime::phase::mark_chunk_end();
         self.prefill_finish(session, &plan, target)
@@ -3582,18 +3757,18 @@ mod tests {
     #[test]
     fn prefix_grid_restricts_idle_checkpoints_to_chunk_multiples() {
         let chunk = 12288;
-        assert_eq!(idle_grid_checkpoints(0, 30_016, chunk), [12288, 24576, 30_016]);
-        assert_eq!(idle_grid_checkpoints(12288, 30_016, chunk), [24576, 30_016]);
-        assert_eq!(idle_grid_checkpoints(24576, 30_016, chunk), [30_016]);
-        assert_eq!(idle_grid_checkpoints(30_016, 30_016, chunk), Vec::<usize>::new());
-        assert_eq!(idle_grid_checkpoints(0, 24576, chunk), [12288, 24576]);
+        assert_eq!(idle_grid_checkpoints(0, 30_016, chunk, &[]), [12288, 24576, 30_016]);
+        assert_eq!(idle_grid_checkpoints(12288, 30_016, chunk, &[]), [24576, 30_016]);
+        assert_eq!(idle_grid_checkpoints(24576, 30_016, chunk, &[]), [30_016]);
+        assert_eq!(idle_grid_checkpoints(30_016, 30_016, chunk, &[]), Vec::<usize>::new());
+        assert_eq!(idle_grid_checkpoints(0, 24576, chunk, &[]), [12288, 24576]);
         // A turn under one chunk replays to its last 64-token block.
-        assert_eq!(idle_grid_checkpoints(0, 12_224, chunk), [12_224]);
+        assert_eq!(idle_grid_checkpoints(0, 12_224, chunk, &[]), [12_224]);
         // A start off the grid (a legacy point) gets no idle work.
-        assert_eq!(idle_grid_checkpoints(9984, 30_016, chunk), Vec::<usize>::new());
-        assert_eq!(idle_grid_checkpoints(0, 32_704, 8192), [8192, 16384, 24576, 32_704]);
+        assert_eq!(idle_grid_checkpoints(9984, 30_016, chunk, &[]), Vec::<usize>::new());
+        assert_eq!(idle_grid_checkpoints(0, 32_704, 8192, &[]), [8192, 16384, 24576, 32_704]);
         for (start, last) in [(0, 32_704), (8192, 65_472), (0, 524_224), (0, 5_056)] {
-            let points = idle_grid_checkpoints(start, last, 8192);
+            let points = idle_grid_checkpoints(start, last, 8192, &[]);
             assert_eq!(points.last(), Some(&last));
             let mut pos = start;
             let mut next = 0;
@@ -3639,7 +3814,7 @@ mod tests {
             // Same 64-token block: `last` is the next prompt's `last_prefix`.
             assert_eq!((next_prompt - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS, last);
             let legacy_idle = idle_checkpoints(0, last);
-            let grid_idle = idle_grid_checkpoints(0, last, chunk);
+            let grid_idle = idle_grid_checkpoints(0, last, chunk, &[]);
             for (grid, stored) in [(false, &legacy_idle), (true, &grid_idle)] {
                 let restored = restore_points(next_prompt, chunk, grid)
                     .into_iter()
@@ -3655,7 +3830,7 @@ mod tests {
             assert_eq!(grid_idle, [12288, 20_544]);
         }
         // A turn under one chunk now gets idle work (legacy did too).
-        assert_eq!(idle_grid_checkpoints(0, 9_984, chunk), [9_984]);
+        assert_eq!(idle_grid_checkpoints(0, 9_984, chunk, &[]), [9_984]);
         assert!(cold_step_ends(10_000, chunk).starts_with(&[9_984]));
     }
 
@@ -3721,13 +3896,13 @@ mod tests {
         use crate::prefix::grid::Kind;
         let (prompt, chunk) = (98_000, 12288);
         let points = checkpoints(prompt, chunk);
-        assert_eq!(restore_kind(61_440, prompt, chunk, &points), Kind::Grid);
-        assert_eq!(restore_kind(49_152, prompt, chunk, &points), Kind::Pow2);
-        assert_eq!(restore_kind(86_016, prompt, chunk, &points), Kind::LastCompute);
-        assert_eq!(restore_kind(97_984, prompt, chunk, &points), Kind::LastPrefix);
+        assert_eq!(restore_kind(61_440, prompt, chunk, &points, &[]), Kind::Grid);
+        assert_eq!(restore_kind(49_152, prompt, chunk, &points, &[]), Kind::Pow2);
+        assert_eq!(restore_kind(86_016, prompt, chunk, &points, &[]), Kind::LastCompute);
+        assert_eq!(restore_kind(97_984, prompt, chunk, &points, &[]), Kind::LastPrefix);
         // A last_compute that is also a power of two counts as last_compute.
         let points = checkpoints(100_000, chunk);
-        assert_eq!(restore_kind(98_304, 100_000, chunk, &points), Kind::LastCompute);
+        assert_eq!(restore_kind(98_304, 100_000, chunk, &points, &[]), Kind::LastCompute);
     }
 
     /// `WW_PREFIX_GRID` rows saved for an agent's next turn whose prompt
@@ -4000,6 +4175,7 @@ mod tests {
             trace_id: 0,
             trace_rounds: 0,
             probe_step: None,
+            clips: vec![],
             share: Default::default(),
             ids,
         }
@@ -4159,15 +4335,15 @@ mod tests {
         use crate::prefix::PinKind::{Compute, Final};
         let points = checkpoints(404_000, 12288);
         assert_eq!(&points[points.len() - 2..], [393_216, 403_968]);
-        assert_eq!(pin_targets(&points, 404_000, 12288), [(393_216, Compute), (403_968, Final)]);
+        assert_eq!(pin_targets(&points, 404_000, 12288, false), [(393_216, Compute), (403_968, Final)]);
         // A prompt ending on a chunk + 1: last_compute is the final checkpoint.
         let points = checkpoints(24_577, 12288);
-        assert_eq!(pin_targets(&points, 24_577, 12288), [(24_576, Compute)]);
+        assert_eq!(pin_targets(&points, 24_577, 12288, false), [(24_576, Compute)]);
         // Restored past last_compute (not in the passed list): final only.
-        assert_eq!(pin_targets(&[403_968], 404_000, 12288), [(403_968, Final)]);
+        assert_eq!(pin_targets(&[403_968], 404_000, 12288, false), [(403_968, Final)]);
         // A short prompt with no full chunk.
-        assert_eq!(pin_targets(&checkpoints(4793, 12288), 4793, 12288), [(4736, Final)]);
-        assert!(pin_targets(&[], 100, 12288).is_empty());
+        assert_eq!(pin_targets(&checkpoints(4793, 12288), 4793, 12288, false), [(4736, Final)]);
+        assert!(pin_targets(&[], 100, 12288, false).is_empty());
     }
 
     /// Review 2026-12-08: an agent's next turn (history + 1.8k-10k tokens)
@@ -4213,7 +4389,7 @@ mod tests {
                     store(&mut tier, &prompt)?;
                     let points = checkpoints(history, CHUNK);
                     let targets = if pin_compute {
-                        pin_targets(&points, history, CHUNK)
+                        pin_targets(&points, history, CHUNK, false)
                     } else {
                         vec![(*points.last().unwrap(), PinKind::Final)]
                     };

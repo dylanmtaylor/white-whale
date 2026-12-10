@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Agent-turn TTFT on the ~40k planning set (WW T = 1: 0.90-1.19 s mean per run, 1.03 s over 125 requests; vLLM 0.21-0.22 s) is 70 % recomputed tail (mean 7,518 rows at 10.35k rows/s = 0.73 s) and ~0.2 s of a per-request "wide step" floor; restore itself is <= 25 ms. The tail exists because a restore is identical to cold only at a cold step end, and cold prefill runs [last_compute, last_prefix) as one step, so the previous request's last_prefix snapshot (already stored every request, ~87 MB) is never usable by the next, longer prompt. Recommended: turn-boundary tail steps (cold prefill also ends a step at earlier assistant starts in the last chunk, greedy minimum gap m = 1024; prefix-stable, no new stores, single-turn prompts unchanged): modelled 1.03 -> 0.57 s mean, tool continuations 1.07 -> 0.46 s; then a turn-end replay of the generated output (modelled 0.14 s). Finer fixed grid ranks third; end-of-request stores without a schedule change and partial-block restore are not identity-safe. Bracket plan: benchmarks/harness/plans/turn-ttft-bracket.md.
+conclusion: Agent-turn TTFT on the ~40k planning set (WW T = 1: 0.90-1.19 s mean per run, 1.03 s over 125 requests; vLLM 0.21-0.22 s) is 70 % recomputed tail (mean 7,518 rows at 10.35k rows/s = 0.73 s) and ~0.2 s of a per-request "wide step" floor; restore itself is <= 25 ms. The tail exists because a restore is identical to cold only at a cold step end, and cold prefill runs [last_compute, last_prefix) as one step, so the previous request's last_prefix snapshot (already stored every request, ~87 MB) is never usable by the next, longer prompt. Recommended: turn-boundary tail steps (cold prefill also ends a step at earlier assistant starts in the last chunk, greedy minimum gap m = 1024; prefix-stable, no new stores, single-turn prompts unchanged): modelled 1.03 -> 0.57 s mean, tool continuations 1.07 -> 0.46 s; then a turn-end replay of the generated output (modelled 0.14 s). Finer fixed grid ranks third; end-of-request stores without a schedule change and partial-block restore are not identity-safe. Bracket plan: benchmarks/harness/plans/turn-ttft-bracket.md. Option 1 built 2026-12-11 on feature/turn-steps (section 7: separate clip list, DSpark sidecar read at clip restores, idle replay on the same clips, turn-step key namespace, runtime-switchable on an idle engine); GPU bracket pending.
 link: ../../benchmarks/harness/plans/turn-ttft-bracket.md
 -->
 # Agent-turn TTFT below the grid: where the 0.9-1.35 s go and how to restore past the last chunk (2026-12-11)
@@ -244,3 +244,59 @@ requests' `last_prefix` (B_j = floor64(prompt_j − 1)) greedy from `last_comput
 request stored it; rank 2 with E_k = floor64(prompt_k + output_k); rank 3 with floor_g(prompt_k − 1) when ≥ the new
 `last_compute`. The history's own assistant starts (more clips on first requests) are not modelled; they only affect
 cold tails.
+
+## 7. Built (2026-12-11, branch `feature/turn-steps`; GPU bracket pending)
+
+Option 1 with the review's required corrections
+([review](turn-ttft-sub-grid-2026-12-11-review.md), GO-with-changes). CPU-built and unit-tested; nothing has run on a
+GPU. Code: `src/prefix_turn.rs` (flags, clips, namespace, counters), `src/model.rs` (`next_stop`, `plan_step`,
+`turn_candidates`, `sync_turn_steps`, admission, idle replay), `src/prefix.rs` (key component, `prefix_grid`
+fields), tests in `src/prefix_turn_tests.rs`.
+
+### 7.1 What the engine does
+
+| Piece | Behaviour |
+|---|---|
+| Flags | `WW_PREFIX_TURN_STEPS` (0/1, default off) and `WW_PREFIX_TURN_MIN_GAP` (128..=16,384, default 1,024; the review's name `MIN_ROWS` became `MIN_GAP`). In effect only on an active `WW_PREFIX_GRID` and when the tokenizer has `<｜Assistant｜>`; a requested but inert value logs why at boot |
+| Clips | `prefix_turn::clips`: B = floor64(j + 1) for every `ids[j] == <｜Assistant｜>`, strictly between `last_compute` and `last_prefix`, greedy from `last_compute` with gap m. A function of the prompt's tokens only (prefix-stable) |
+| Step planner | `prefill_prepare` now calls one pure function, `plan_step(pos, prompt, stop, rule, decoder_restore_pending)`; `stop = next_stop(next store point, clips, pos)`, the nearer of the two. Without clips `stop` is the next store point, so every plan is the pre-flag plan (tested for all 32 combinations of replay, pipeline, prune, drafter and idle) |
+| Separate list (review H2) | Clips live in `Session::clips`, never in `Session::points`: stores, share extents (`insert_extents`, `superseded`, `share_store_due`), pins and the prefix-wait boundary still read `points` only. +0 stores |
+| Restore boundary (review Q4) | Restore candidates gain the clips (`turn_candidates`, with `grid_candidates`' `full_path` filter, review L4). Nothing is stored at a clip, so the only snapshot a clip can hit is an earlier request's `last_prefix` (its own generation prompt): the restore boundary is the previous request's last snapshot, not "assistant start" in general. Earlier clips serve as fallbacks when the newest `last_prefix` is gone or closer than m to the clip before it |
+| DSpark sidecar (review H2) | Read at a clip restore (`grid_only` excludes clips). A short tail after a clip observes < 128 rows before the first proposal; the window rows before the clip come only from the sidecar stored with the previous `last_prefix` |
+| Idle tool replay (review H1) | The replay keeps the clips of its admission and `idle_grid_checkpoints` accepts a clip start (`start` a chunk multiple **or** a clip; empty clips: as before). Restored at the previous request's `last_prefix` it runs `[clip, next clip) … [last clip, last)` and stores at `last` only, the cold steps of the next prompt ending in `last`'s block. Sessions ≤ 32,768 tokens keep their idle replay; it is not disabled by the flag |
+| Namespace (review gate, task item 5) | `PrefixCache::keys_at` mixes `turn-boundary tail steps v1, min gap m` into every key while the flag is on (DSpark sidecar keys follow their target). Flag off: the keys are byte-identical to before. Files stay `g1-*.kv` in the same directory, LRU and `WW_PREFIX_DISK_MIB` (no `g2-` prefix: the trim and the class gauges recognise `g1-` only, and a key component already separates the classes). A boot or flip with either value never restores the other's snapshots, nor another gap's |
+| Runtime switching | Both flags are in `/admin/flags` with `idle_only`: a change is refused (409) while a session is resident or waiting. The model adopts the effective value at its next admission or idle replay step (`sync_turn_steps`): it re-keys the tier (`set_turn`) and drops an idle replay already **running** under the old schedule (a pending one holds only ids and is admitted under the new value). Snapshot copies already queued keep their keys. So every session runs, stores and restores under one schedule and one namespace. A flip to on while the grid is inactive changes nothing |
+| Pending pins (review L4) | With `WW_PREFIX_PENDING_PIN` (not in production) and turn steps on, `pin_targets` ranks the final checkpoint (`last_prefix`, the next turn's clip) as the kept pin and `last_compute` as the first dropped. Flag off: unchanged |
+| Observability | `/metrics` `prefix_grid`: `turn_min_gap` (0 = off), `restores_turn`, `turn_rows_saved` (rows beyond the best grid candidate present), `idle_restores_turn`, `idle_turn_rows_saved`, `turn_clips` (clip steps admitted to run). Logs `prefix grid restore=turn tokens=X prompt=P rows_saved=R` and `prefix turn clips=N prompt=P from=X [idle]`. `WW_PREFILL_TIMING=1` lines gain `prompt=`, `reused=`, `clip=` and the per-step counts `slot_mallocs_x1000` / `slot_evictions_x1000` (beside the existing `uploads_x1000`, `upload_malloc_sum`, `upload_evict_sum`, `cap_*`): the bracket reads uploads, mallocs and evictions per step from it (review M2, replaces arm D) |
+
+### 7.2 What did not change
+
+- `WW_PREFIX_GRID`: grid candidates, the `g1-` file class, the grid inert reasons and the grid counters are unchanged;
+  the turn fields are additions to the same `prefix_grid` block.
+- `WW_PREFIX_SHARE`: share points are chunk multiples ≤ `last_compute`, clips lie above it, and share extents are
+  inserted into `points` only, so leaders still store at chunk multiples and followers restore as before; a
+  follower's tail then follows its own clips. Share keys come from the same `keys_at` (one namespace per admission).
+- RAM: no new stores (the `last_prefix` stores already exist); which snapshot matters changes (note §4 rank 1).
+- Session F p95 guard: no idle or background GPU work is added; the other client's p95 can move only through longer
+  cold multi-turn tails (review L4, M5: +0.13-0.15 s typical per cold multi-turn prompt, ≤ ~1.2 s).
+- Single-turn prompts (the r82 guard prompts, prime, 25k) have no clips and run the pre-flag steps.
+
+### 7.3 Tests (CPU)
+
+- `prefix_turn::tests`: flag and gap parsing, the namespace bytes, clip selection, prefix stability under appended
+  turns, P_k's `last_prefix` is a clip of P_k+1.
+- `prefix_turn::planner_tests`: flag off = pre-flag plans (32 rule combinations, cold and restored); restore at a
+  clip = cold plans, all `ChunkPlan` fields (rows, `skip_decoder`, `observe`, `replay`, `last`); producer P_k's plans
+  up to B_k = consumer P_k+1's cold plans, the sidecar window = the cold window, a restore with it ends with the
+  cold window and one without it does not (short tails); the idle replay from a clip or `last_compute` runs the next
+  prompt's cold steps to `last` with the decoder tail kept at every clip and at `last`; pin ranking; runtime switch
+  idle-only (busy → 409) and reset.
+- `prefix::tests::turn_steps_key_snapshots_in_their_own_namespace`: flag-off key = the pre-flag key; on / off /
+  other gap never see each other's snapshots; sidecar keys follow.
+- `runtime_flags` registry tests extended for the two flags.
+
+### 7.4 Not done here
+
+- The harness tooling of the bracket (`app_build.py` request classes, `prefix_grid.py select --kind turn` and
+  `chain`, `turn_ttft.sh`): bracket plan section 0.4.
+- Rank 2 (turn-end replay): after a promotion of rank 1, with the review's re-model (M4).

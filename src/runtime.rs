@@ -790,7 +790,11 @@ pub(crate) mod phase {
     pub(crate) const HC_ATTN: usize = 35;
     pub(crate) const EXPAND: usize = 36;
     pub(crate) const TAIL: usize = 37;
-    const NAMES: [&str; 38] = [
+    /// Expert slots allocated (not refilled in place) and evicted, per chunk:
+    /// the uploads, mallocs and evictions a bracket reads per step.
+    pub(crate) const SLOT_MALLOCS: usize = 38;
+    pub(crate) const SLOT_EVICTIONS: usize = 39;
+    const NAMES: [&str; 40] = [
         "attention",
         "moe",
         "router_wait",
@@ -829,8 +833,10 @@ pub(crate) mod phase {
         "hc_attn",
         "expand",
         "tail",
+        "slot_mallocs_x1000",
+        "slot_evictions_x1000",
     ];
-    static NS: [AtomicU64; 38] = [const { AtomicU64::new(0) }; 38];
+    static NS: [AtomicU64; 40] = [const { AtomicU64::new(0) }; 40];
     /// Counts appear in the report divided by 1000 (`uploads_x1000_ms` = count).
     pub(crate) fn count(id: usize) {
         if start().is_some() {

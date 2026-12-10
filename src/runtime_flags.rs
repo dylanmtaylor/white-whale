@@ -510,6 +510,9 @@ pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
 pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 /// `WW_THINK_STYLE` (src/think_style.rs): 0 none, 1 terse.
 pub(crate) static THINK_STYLE: Override = Override::new();
+/// `WW_PREFIX_TURN_STEPS` / `WW_PREFIX_TURN_MIN_GAP` (src/prefix_turn.rs).
+pub(crate) static PREFIX_TURN_STEPS: Override = Override::new();
+pub(crate) static PREFIX_TURN_MIN_GAP: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -605,7 +608,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 42] = [
+pub(crate) static FLAGS: [Flag; 44] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -739,6 +742,15 @@ pub(crate) static FLAGS: [Flag; 42] = [
            valid: |v| crate::think_style::parse(Some(v)).is_ok(),
            encode: crate::think_style::encode,
            target: Target::Cell(&THINK_STYLE), idle_only: false },
+    // Turn-boundary tail steps (src/prefix_turn.rs): the cold step schedule
+    // and the snapshot namespace of newly admitted prompts. Idle engine only,
+    // so no session runs, stores or restores under a mix of two schedules;
+    // the model adopts the value at its next admission.
+    Flag { name: "WW_PREFIX_TURN_STEPS", accepts: "0 or 1", valid: crate::model::prefix_turn::valid_on,
+           encode: enc_one, target: Target::Cell(&PREFIX_TURN_STEPS), idle_only: true },
+    Flag { name: "WW_PREFIX_TURN_MIN_GAP", accepts: "128..=16384",
+           valid: crate::model::prefix_turn::valid_gap, encode: crate::model::prefix_turn::encode_gap,
+           target: Target::Cell(&PREFIX_TURN_MIN_GAP), idle_only: true },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },
