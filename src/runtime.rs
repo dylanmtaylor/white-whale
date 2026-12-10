@@ -3998,7 +3998,12 @@ impl Runtime {
 }
 
 /// `WW_HEAD_PARALLEL_PREFILL=1`: split prompt attention heads across both GPUs.
+/// A runtime override (`POST /admin/flags`) wins; it is read per prompt layer
+/// and changes only between engine calls, so one prompt chunk sees one value.
 pub(crate) fn head_parallel_prefill() -> bool {
+    if let Some(on) = crate::runtime_flags::HEAD_PARALLEL_PREFILL.flag() {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::env::var("WW_HEAD_PARALLEL_PREFILL").as_deref() == Ok("1"))
 }
