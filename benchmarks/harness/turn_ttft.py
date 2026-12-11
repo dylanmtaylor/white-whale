@@ -25,6 +25,14 @@ decomposition: docs/notes/turn-ttft-sub-grid-2026-12-11.md). Python only: no eng
                                                 --prime-prev sends the previous request first with max_tokens 1 so
                                                 the pick restores at its clip); --expect-cold: `restored` must be 0
   pair A.jsonl B.jsonl                          paired per-request TTFT difference of two chain re-sends (B - A)
+  closed-loop [--tasks h1|h2] [--user-delay 2] [--resend exact|drop-reasoning|space-reasoning] [--temperature T
+              --seed-base S] [--dry-run]        session N's closed-loop protocol: tools/app_build.py with a user think
+                                                time before every user turn after a session's first and the client's
+                                                re-send mode (Codex drops the reasoning; omp's deepseek route sends an
+                                                empty one as " "); records on stdout (plans/turn-ttft-round2.md phase 3)
+  closed-pair A.jsonl B.jsonl [--max-session-delta S]
+                                                two closed-loop runs: per-class TTFT of each, per-session ΔS = B - A,
+                                                B's own-output waits; with the gate, exit 5 when a session's ΔS > S
 
 A request is keyed `<task>/<turn>.<request>` (prefix_grid.py request_key). The engine `prefill tokens=N reused=R
 seconds=S` line (from Session::started, i.e. after the restore) is attached from the run's engine log (a sibling
@@ -166,7 +174,7 @@ def classify(records: list[dict[str, Any]], log: str | None = None, chunk: int =
                 source_sha256=r.get("source_sha256"),
                 batch_steps=r.get("batch_steps"), prefill_steps=r.get("prefill_steps"),
                 began=r.get("began"), end=r.get("end"), tool_s=r.get("tool_s"),
-                decode_tok_s=r.get("decode_tok_s")))
+                decode_tok_s=r.get("decode_tok_s"), own_wait_ms=r.get("own_output_wait_ms")))
             prev = r
     return out
 
@@ -510,6 +518,81 @@ def pair(a_rows, b_rows) -> dict[str, Any]:
     return res
 
 
+# ----------------------------------------------------------------------------------------- closed loop
+# Session N's closed-loop protocol (p2/ud.sh + ud_app_build.py), promoted: tools/app_build.py with a user think time
+# before every user turn after a session's first (--user-delay) and a client re-send mode (--resend). Plan:
+# plans/turn-ttft-round2.md phase 3.
+CLOSED_TASKS = {"h1": "plan-configurator-state,plan-fastapi-review", "h2": "plan-rust-async,plan-dashboard-spec"}
+MISMATCH_LIMIT_S = 0.05  # phase 3: a client whose re-sends never match pays at most +0.05 s per session
+
+
+def closed_loop_argv(a) -> list[str]:
+    """tools/app_build.py arguments of one closed-loop run (`closed-loop`)."""
+    argv = ["--base", a.base, "--tasks", CLOSED_TASKS.get(a.tasks, a.tasks), "--history", str(a.history),
+            "--user-delay", str(a.user_delay), "--resend", a.resend, "--clients", str(a.clients)]
+    if a.model:
+        argv += ["--model", a.model]
+    if a.temperature:
+        argv += ["--temperature", str(a.temperature)]
+    if a.seed_base is not None:
+        argv += ["--seed-base", str(a.seed_base)]
+    if a.transcripts:
+        argv += ["--transcripts", a.transcripts]
+    if a.log_cmd:
+        argv += ["--log-cmd", a.log_cmd]
+    return argv
+
+
+def closed_compare(a_rows, b_rows) -> dict[str, Any]:
+    """Two closed-loop runs, A (reference arm) and B: per class TTFT mean / median of each arm, per session (task) the
+    TTFT sums and ΔS = B - A (sessions are paired, not requests: at temperature 1 the prompts differ), the largest ΔS
+    (`max_session_delta`, the mismatching-client gate), and B's own-output waits (`requests[].own_output_wait_ms`:
+    count, sum, max, per session)."""
+    def per_class(rows):
+        out = {}
+        for c in ("tool", "user", "all"):
+            t = [r["ttft_s"] for r in rows if (c == "all" or r["cls"] == c) and r["ttft_s"] is not None]
+            if t:
+                out[c] = dict(n=len(t), mean=_r(mean(t)), median=_r(median(t)))
+        return out
+    sa, sb = _by_task(a_rows), _by_task(b_rows)
+    sessions = {}
+    for task in sorted(set(sa) & set(sb)):
+        ta = sum(r["ttft_s"] or 0 for r in sa[task])
+        tb = sum(r["ttft_s"] or 0 for r in sb[task])
+        waits = [r["own_wait_ms"] for r in sb[task] if r.get("own_wait_ms") is not None]
+        sessions[task] = dict(n_a=len(sa[task]), n_b=len(sb[task]), ttft_sum_a=_r(ta, 4), ttft_sum_b=_r(tb, 4),
+                              delta_s=_r(tb - ta, 4), wait_ms_sum_b=_r(sum(waits), 1))
+    waits = [r["own_wait_ms"] for r in b_rows if r.get("own_wait_ms") is not None]
+    deltas = [s["delta_s"] for s in sessions.values()]
+    # A session missing from an arm, with another request count or a request without a TTFT (an error counts 0 in
+    # the sums above) cannot pass the gate: its ΔS would understate the cost.
+    incomplete = sorted(t for t in set(sa) | set(sb) if t not in sa or t not in sb or len(sa[t]) != len(sb[t])
+                        or any(r["ttft_s"] is None for r in sa[t] + sb[t]))
+    return dict(a=per_class(a_rows), b=per_class(b_rows), sessions=sessions, incomplete=incomplete,
+                max_session_delta=max(deltas) if deltas else None,
+                mean_session_delta=_r(mean(deltas), 4) if deltas else None,
+                waits_b=dict(n=len(waits), sum_ms=_r(sum(waits), 1), max_ms=max(waits) if waits else None))
+
+
+def cmd_closed_loop(a) -> int:
+    argv = closed_loop_argv(a)
+    if a.dry_run:
+        print(" ".join(["tools/app_build.py", *argv]))
+        return 0
+    return app_build.main(argv)
+
+
+def cmd_closed_pair(a) -> int:
+    res = closed_compare(chain_rows(Path(a.a)), chain_rows(Path(a.b)))
+    if a.max_session_delta is not None:
+        worst = res["max_session_delta"]
+        res["gate"] = dict(max_session_delta=a.max_session_delta,
+                           passed=worst is not None and worst <= a.max_session_delta and not res["incomplete"])
+    print(json.dumps(res))
+    return 5 if a.max_session_delta is not None and not res["gate"]["passed"] else 0
+
+
 # -------------------------------------------------------------------------------------------------- main
 def _sampler(base, key):
     return lambda: app_build.metrics(base, key)
@@ -680,8 +763,27 @@ def main(argv=None) -> int:
     p = sub.add_parser("pair")
     p.add_argument("a")
     p.add_argument("b")
+    p = sub.add_parser("closed-loop")
+    p.add_argument("--base", default=ww_env.base_url())
+    p.add_argument("--model", default="")
+    p.add_argument("--tasks", default="h1", help="h1, h2 (the planning halves) or an app_build task list")
+    p.add_argument("--history", type=int, default=40000)
+    p.add_argument("--user-delay", type=float, default=2.0)
+    p.add_argument("--resend", choices=app_build.RESEND, default="exact")
+    p.add_argument("--clients", type=int, default=1)
+    p.add_argument("--temperature", type=float, default=0.0)
+    p.add_argument("--seed-base", type=int, default=None)
+    p.add_argument("--transcripts", default="")
+    p.add_argument("--log-cmd", default="")
+    p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("closed-pair")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.add_argument("--max-session-delta", type=float, default=None,
+                   help=f"gate: every session's ΔS <= this many seconds (mismatching-client arm: {MISMATCH_LIMIT_S})")
     a = ap.parse_args(argv)
-    return dict(classes=cmd_classes, select=cmd_select, chain=cmd_chain, resend=cmd_resend, pair=cmd_pair)[a.cmd](a)
+    return dict(classes=cmd_classes, select=cmd_select, chain=cmd_chain, resend=cmd_resend, pair=cmd_pair,
+                **{"closed-loop": cmd_closed_loop, "closed-pair": cmd_closed_pair})[a.cmd](a)
 
 
 if __name__ == "__main__":

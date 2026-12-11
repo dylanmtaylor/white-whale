@@ -1,6 +1,7 @@
 # Bracket plan: turn-TTFT round 2 — resident-first cold experts, turn steps re-bracket, own-output reuse (2026-12-11)
 
-**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 is open: its build is on branch `feature/own-output-prefix` (§0.2), the session is §4.
+**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 ran as [session N](../../reports/session-n-20261212.md) (not promoted). Phase 3 is open:
+its build (round 3) is on branch `feature/own-output-r3`, the session is §6.
 
 Design, decomposition and models:
 [docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md).
@@ -283,3 +284,62 @@ engine log saved per probe).
 - `/home` free space is recorded before and after.
 - Production stays on `white-whale:a56ac98` unless a promotion above is decided. A promotion follows the
   leave-service-on-best-config rule: compose + profile + template + live.
+
+## 6. Phase 3: round 3 (separate session, after its build)
+
+Phase 2 ran as [session N](../../reports/session-n-20261212.md): (b) exact, effective for clients that re-send
+exactly, not promoted because non-matching re-sends paid for it. Round 3 (note
+[§10](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#10-round-3-built-branch-featureown-output-r3-2026-12-11-cpu-only))
+is built on branch `feature/own-output-r3` (CPU only): proof per conversation, the step bound, the RAM watermark,
+whitespace reasoning as empty, the closed-loop protocol in the harness. Image: `deploy/build-image.sh host` on that
+branch → `white-whale:<sha>` (`WW_IMAGE`). Budget ~3.3 h (~180 min of steps, 7 boots). (a) stays out (review H1).
+
+**Arms** (`turn_ttft.sh`; boots as §4: production + timers + the arm; round 3 defaults: `FIRST=0`, step rows 1,024,
+watermark 50 %):
+
+| Arm | Env on top | Purpose |
+|---|---|---|
+| **W** | – (production's schedule) | control |
+| **E** | `WW_IDLE_OWN_OUTPUT=1` | round 3 at its defaults |
+| **Ef** | E, flipped `SET=WW_IDLE_OWN_OUTPUT_FIRST=1` (runtime, any time) | first-turn replay before proof |
+| **KE** | E, cold pick | identity re-check on the round 3 image |
+
+**Commands.** Each line is one `nohup env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh <args>` (< 10 min),
+polled by one background waiter at ≤ 60 s; `xid_count` after each. Closed-loop steps: user think time 2 s
+(`USER_DELAY`), `RESEND=` the client's re-send mode. Two samples = H1 / H2 and the two seeds (20261210, 1000).
+
+| # | Arguments | ~min | Gate / reads |
+|---:|---|---:|---|
+| 1 | `STEP=boot ARM=W` | 1.5 | `/metrics` `own_output` absent or all 0 |
+| 2–3 | `STEP=ud1 ARM=W`, `STEP=ud2 ARM=W` | 2 × 7 | closed-loop greedy control (planning digests = session N's W) |
+| 4–7 | `STEP=udt1a\|udt1b\|udt2a\|udt2b ARM=W` | 4 × 7 | closed-loop T 1 control, both seeds |
+| 8–9 | `STEP=ud1 ARM=W RESEND=drop-reasoning RUN=udx1`, the same with `ud2` / `udx2` | 2 × 7 | Codex-like control |
+| 10 | `STEP=udc6 ARM=W` | 9 | G-b3 control: six sessions at 100k, `/home` writes (`free`, prefix-dir size before / after) |
+| 11 | `STEP=boot ARM=E` | 1.5 | boot line `own-output reuse: idle replay 1 (max rows 16384)` |
+| 12–17 | steps 2–7 on E | 6 × 7 | **speed**: `turn_ttft.py closed-pair W/<run>.jsonl E/<run>.jsonl`; user TTFT median ≤ 0.30 s on both halves and seeds, every session ΔS ≤ 0 + noise (± 8 %) |
+| 18–19 | steps 8–9 on E | 2 × 7 | **mismatching-client cost**: `closed-pair ... --max-session-delta 0.05` passes on both halves (every session ≤ +0.05 s); `skipped_by_reason.mismatch + unproven` = the finished responses, `replays_started` = 0, `waits` = 0 |
+| 20 | `STEP=ud1 ARM=E RESEND=space-reasoning RUN=uds1` | 7 | omp-deepseek-like client: `resends_matched` / (`resends_matched` + `resends_mismatched`) ≥ that of `ud1` on E |
+| 21 | `STEP=ud1 ARM=E SET=WW_IDLE_OWN_OUTPUT_FIRST=1 RUN=udf1` | 7 | Ef: first-turn replays started; user TTFT of turn 1 vs step 12 |
+| 22 | `STEP=ud1 ARM=E SET=WW_IDLE_OWN_OUTPUT_FIRST=1 RESEND=drop-reasoning RUN=udxf1` | 7 | Ef cost on a mismatching client: ≤ one replay per session, ΔS ≤ +0.05 s per session vs step 8 |
+| 23 | `STEP=udc6 ARM=E` | 9 | **G-b3**: replays started / queued and `skipped_by_reason` (busy, watermark, step_rows) reported; sessions' Σ TTFT within ± 8 % of step 10 or better; `/home` writes vs step 10 reported; no `requests[].own_output_wait_ms` above 250 ms for a step under the bound |
+| 24 | queue `QMT E`, `QMT2 E` | 10 | multi-turn GSM8K 169 and chained 190 (session N), ± 2 points |
+| 25 | `STEP=select KIND=own-exact SRC=E` (from steps 12–13), `STEP=cold ARM=KE PICK=1 KIND=own-exact` | 3.5 | **identity: restored = cold** (a mismatch stops the session) |
+| 26–27 | `STEP=guard ARM=E PHASE=c1\|c6` | 2 × 8 | C1 / C6 404k within ± 8 % of session L; digests unchanged |
+| 28 | `STEP=end` | 5 | production restored, smoke, tiers deleted |
+
+Cuts if over budget: steps 6–7 and 16–17 (the seed-1000 halves) first, then step 22.
+
+**Gates and verdict:**
+
+| Gate | Pass |
+|---|---|
+| Identity | restored = cold on the KE pick; guard digests unchanged; GSM8K within ± 2 points |
+| Speed (exact clients) | steps 12–17: every session ΔS ≤ 0 within noise on both seeds and halves; user TTFT median ≤ 0.30 s |
+| Cost (mismatching clients) | steps 18–19: every session ΔS ≤ +0.05 s, no replay started, no wait recorded |
+| Load (G-b3) | step 23: sessions within ± 8 % of W or better; skip reasons observable; RAM watermark skips > 0 or held bytes ≤ 50 % of the tier |
+| Guards | C1 / C6 ± 8 % |
+
+Promote `WW_IDLE_OWN_OUTPUT=1` (with the round 3 defaults) when every gate passes: production env, profile, template
+and live, per the leave-service-on-best-config rule. `Ef` (`FIRST=1`) is promoted instead of `FIRST=0` only if step
+21 gains on turn 1 and step 22 passes the cost gate. A failed cost gate keeps the flag off and reopens the
+admission-overlap option (note §10.2, "Overlap on a second stream").

@@ -1,6 +1,6 @@
 # Planning-gap round: trace, lookup arms, then the ranked levers (plan, 2026-12-12)
 
-**Status: not run.** GPU plan for the [planning-gap ledger](../../../docs/notes/planning-gap-ledger-2026-12-12.md):
+**Status: steps 1 and 2 run in [session O](../../reports/session-o-20261212.md) (2026-12-12): the T = 1 trace re-targets step 3 to a split `spec_verify_rows`; no lookup arm promoted. Steps 3–9 not run.** GPU plan for the [planning-gap ledger](../../../docs/notes/planning-gap-ledger-2026-12-12.md):
 planning C1 T = 1, vLLM 188.0 against White Whale 161.8 tok/s (session H P). Nothing here has used a GPU.
 
 **Order.**

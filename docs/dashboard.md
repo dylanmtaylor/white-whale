@@ -1,15 +1,17 @@
 # Live engine dashboard (`white-whale top`)
 
 `white-whale top` is a terminal dashboard for a running White Whale engine. It polls `GET /metrics` (plus `nvidia-smi`)
-once per interval and shows capacity, throughput, GPU state, every counter with its rate, and the runtime flags.
+once per interval and shows capacity, throughput, GPU state, every counter with its rate, and the runtime flags
+on eight pages: an overview and seven detail pages ([Pages](#pages)).
 
 - Part of the engine binary, so every image has it. It touches no GPU, CUDA context or model: it runs beside a
   serving engine, from the image without one, or on another machine. The binary still loads the CUDA runtime
   libraries it links (bundled in the `source` image; the host-built image needs the host toolkit mounted, as compose does).
 - `ww-top` is the same program as a standalone, CUDA-free binary (`ww-top/`, a library plus a thin `ww-top` bin):
   `ww-top [flags]` = `white-whale top [flags]`, same flags, defaults and output.
-- Read-only: it sends `GET /metrics`, `GET /v1/models` (once per connection) and, only when `/metrics` has no
-  `runtime_flags` block, `GET /admin/flags`. It never generates load.
+- Read-only: it sends `GET /metrics`, `GET /health` (no key; skipped while the engine is unreachable),
+  `GET /v1/models` (once per connection) and, only when `/metrics` has no `runtime_flags` block, `GET /admin/flags`.
+  It never generates load.
 
 ## Run
 
@@ -21,7 +23,7 @@ once per interval and shows capacity, throughput, GPU state, every counter with 
 | From the host with a host build | `white-whale top --base http://127.0.0.1:8001` (`target/release/white-whale`) |
 | Standalone, no CUDA on the machine | `cargo install --path ww-top`, then `ww-top` (or `cargo run -p ww-top -- --base URL` from the checkout) |
 | One JSON snapshot (scripts, no terminal needed) | `white-whale top --json` (`docker exec white-whale white-whale top --json`) |
-| One frame as plain text | `white-whale top --screen 150x50` |
+| One frame as plain text | `white-whale top --screen 150x50` (any page: add `--page N`) |
 | Record a CSV time series | `white-whale top --log /tmp/ww-top.csv` (TUI) or `white-whale top --json --log f.csv` (one row) |
 | Tests (CPU only) | `cargo test -p ww-top`; the engine side: `tests/engine_top.rs` in the root `cargo test` |
 
@@ -51,35 +53,94 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--gpus LIST` | every visible GPU inside a container with an NVIDIA device subset, else `$WW_GPUS`, else `1,2` | Passed to `nvidia-smi -i`: indices or UUIDs. |
 | `--no-gpu` | off; on when `nvidia-smi` is not on `PATH` | Skips `nvidia-smi` (other machines, containers without the tool). |
 | `--json` | off | Two samples one interval apart, prints the snapshot document, exits 0 (1 when the engine was not reachable). |
-| `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame as text, exits. |
+| `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame of the `--page` page as text (no colour codes), exits. |
+| `--page N` | `1` | Page shown first in the live view, or printed by `--screen`: 1–8 as in [Pages](#pages). |
+| `--no-color` | off; on when `$NO_COLOR` is set and not empty | No colours; bold and reverse video stay, the text is the same ([Colours](#colours)). |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
 ## Keys
 
+The `?` overlay lists the same keys.
+
 | Key | Action |
 |---|---|
-| `q`, `Esc`, `Ctrl-C` | Quit |
+| `1`–`8`, `Tab`, `Shift-Tab` | Switch page ([Pages](#pages)) |
+| `?` | Help overlay; `Esc` or `?` closes it |
+| `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
 | `+` / `-` | Double / halve the interval |
-| `j` / `k`, arrows, PgUp/PgDn, Home | Scroll the counters table |
-| `g` | Show / hide the GPU panel |
 | `r` | Reset rate baselines: `avg/s` and the time series restart from the current sample |
-| `s` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory |
+| `s` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory. On the requests page `s` cycles the sort instead |
+| `S` | Save the snapshot document on every page |
+| `j` / `k`, arrows | Scroll; on the requests page, move the selected row |
+| `PgDn` / `PgUp` | Scroll one screen |
+| `g` / `G`, `Home` / `End` | Top / bottom |
+| `h` / `l`, left / right | Requests page: scroll the columns sideways (the `id` column stays) |
+| `/` | Counters and flags pages: filter by substring (case-insensitive); `Enter` keeps it, `Esc` clears it |
 
-## Panels
+## Pages
 
-| Panel | Shows | Source and computation |
-|---|---|---|
-| Header | Engine name, image label @ revision, model id, uptime, status, base URL, key source, interval; in flight, waiting, req/s, steps/s | `engine`, `image.*`, `uptime_s` (until it exists: time since the first good sample, "watched"); model from `/v1/models` `data[0].id` |
-| Status | `CONNECTED`, `DISCONNECTED (reason)` (keeps retrying), `unauthorized: set WW_API_KEY` (401/403), `ERROR (...)` (other status, bad JSON) | HTTP result of `/metrics`; errors also go to the footer |
-| Capacity | Bars of used / limit, green < 80 % < yellow < 95 % < red | `resident`/`max_seqs`, `logical_active`/`max_live_seqs`, `swapped`/`max_live_seqs`, `swap.ram_bytes`/`swap.ram_limit_bytes`, `swap.disk_bytes`/`swap.disk_limit_bytes`, `decode_arena_v2.arena_v2_high_water`/`arena_v2_bytes`; proposed rows appear when published: `queue.depth`, `prefix_tier.*`, `expert_cache.resident_experts`/`capacity` |
-| GPUs | Per GPU: utilisation, power / limit, SM clock, temperature (yellow ≥ 75 C, red ≥ 85 C), VRAM bar (red > 95 %) | `nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,power.draw,power.limit,clocks.sm,temperature.gpu --format=csv,noheader,nounits -i <gpus>`; `[N/A]` fields show `n/a`; a missing tool shows the error in the panel |
-| Time series | Eight sparklines over the last samples (up to 600), scaled to the window maximum; title = current and max | See "Derived series"; a series not in `/metrics` shows "not in /metrics" |
-| Requests | One row per request: id, wire, phase, context (done/total while prefilling), generated, TTFT, recent tok/s, draft acceptance, restored prefix, age, client tag | Proposed `requests[]`; hidden until `/metrics` has the key |
-| Step-time histogram | Bars per bucket for steps finished in the last interval (idle: since boot), title p50/p95/max, forward p50/p95 below | Proposed `step_time_ms`; hidden until published |
-| Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs`, `meminfo_cache.real_by_reason[3]`; `*_bytes` values in binary units; rows that moved are cyan |
-| Runtime flags | Flag generation, switchable count, every flag value (`(unset)` dimmed) | `/metrics` `runtime_flags`, else `GET /admin/flags`; hidden when neither exists (`WW_ADMIN_FLAGS=0`) |
-| Footer | Keys; the last error or action for 10 s | |
+The footer shows the page tabs (active one highlighted) and the keys of the current page. Pages 2–8 have a
+one-line status bar on top: engine, connection status, uptime, page name and a "more below" hint when the page
+scrolls.
+
+| # | Page | Shows | Source |
+|---|---|---|---|
+| 1 | Overview (default) | Header (engine, image label @ short revision, model, uptime, status, base URL, key source, interval), capacity bars, one line per GPU, four throughput sparklines, the "now" row (in flight, waiting, rates, step ms, TTFT, acceptance), the top 5 requests, the last error | [Derived series](#derived-series) |
+| 2 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
+| 3 | Steps & speculation | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
+| 4 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
+| 5 | Memory & prefix | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
+| 6 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
+| 7 | Flags | Every runtime flag: first-seen value, live value, switchable, `changed` when they differ; generation in the title; `/` filter | `/metrics` `runtime_flags`, else `GET /admin/flags` |
+| 8 | Errors & events | Connection status, last `GET /health` (status, latency), every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters | Consecutive samples |
+
+Notes on the data:
+
+- Prefix kind: `/metrics` `requests[]` has no restore kind yet. The column shows `restore_kind` (or `prefix_kind`,
+  `restore_label`) once the engine publishes one, `n/a` for a restored row without it, `-` without a restore.
+- Flags: `/metrics` publishes no boot values, so the reference column is the value ww-top saw first on this engine
+  boot (reset when the engine restarts). An engine that adds `runtime_flags.boot` gets a `boot` column instead.
+- Learned vs lookup proposals: not split in `/metrics`. The speculation block lists every counter whose path
+  contains `lookup` or `learned` once the engine adds them.
+- Events are derived by ww-top from two consecutive samples; they cover only the time ww-top has been running.
+- GPUs: `nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,power.draw,power.limit,clocks.sm,temperature.gpu,clocks.mem,pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits -i <gpus>`; `[N/A]` fields show `n/a`.
+- Status values: `CONNECTED`, `DISCONNECTED (reason)` (keeps retrying), `unauthorized: set WW_API_KEY` (401/403),
+  `ERROR (...)` (other status, bad JSON).
+
+## Layout
+
+Nothing is cut at any size from 120 columns up:
+
+| Element | Rule |
+|---|---|
+| Tables | Column widths come from the content (header and every value), values right-aligned with units. Only whole columns are drawn; a table wider than the terminal scrolls sideways with `h`/`l` (requests page), the title says how many columns are hidden on each side |
+| Titles | Each panel picks the longest title variant that fits its width |
+| Label/value rows | The header and "now" rows wrap between items, never inside one |
+| Section pages (3, 4, 5, 8) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
+| Overview, small terminals | Panels are dropped whole in this order: sparklines, top requests, GPUs, capacity (the top requests first shrink to 3 rows). The header, "now" row, last error and footer stay; the last-error line names the hidden panels |
+| Sparklines | Four in a row when every title fits a quarter of the width, else two by two |
+
+The tests render every page at 120x40 and 200x60 and check that every header and title drawn appears whole
+(`ww-top/tests/pages.rs`).
+
+## Colours
+
+The base 16-colour palette only (no truecolor needed). `--no-color` or `NO_COLOR` turns colours off; bold and
+reverse video stay and the text is identical. `--screen` prints text only.
+
+| Colour | Meaning |
+|---|---|
+| Cyan (bold) | Panel titles, section headings, table headers, the active tab |
+| Green | Healthy or within budget: `CONNECTED`, `/health` 200, bars below their threshold, the decode phase |
+| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its first-seen value, queued or draining requests |
+| Red (bold) | Error: disconnected or unauthorized, `/health` down, a non-zero error or failure counter, swap tier above 98 % |
+| Dark grey | Idle, done requests, zero rates, unset flags, labels |
+| Light cyan | Counters that moved in the last interval |
+| Per series | Sparklines: decode green, prompt light blue, context magenta, prefix reuse light yellow; GPU utilisation cyan, VRAM light magenta, power light red |
+| Magenta / yellow | Histogram bars / the p50 and p95 bucket marks |
+
+Selected rows are in reverse video. The help overlay dims the page behind it.
 
 ## Derived series
 
@@ -315,5 +376,6 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 | `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas), the engine-serializer fixture (`metrics-engine.json`: rates from the new totals, rows, histogram, unix ms) and the live fixture |
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
-| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) , `metrics-proposed.json` and `metrics-engine.json` (the engine's serializer: request rows, histogram, image label); 401 and connection-refused handling; the key never appears in the output; the no-terminal fallback to one frame |
+| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for every page, `--page` range, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
+| `tests/pages.rs` | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; panel dropping on a small overview; colour on and off give the same text |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |

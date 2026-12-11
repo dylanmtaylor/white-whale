@@ -120,6 +120,11 @@ pub(super) trait BatchEngine {
     fn idle_tool_step(&mut self) -> Result<usize> {
         Ok(0)
     }
+    /// The last `idle_tool_step` ran an own-output replay step (`WW_IDLE_OWN_OUTPUT`):
+    /// a request that arrived during it waited for it (`requests[].own_output_wait_ms`).
+    fn idle_step_own(&self) -> bool {
+        false
+    }
     fn prefill(session: &Self::Session) -> bool;
     fn processed(session: &Self::Session) -> usize;
     /// Draft tokens (proposed, accepted) of this session so far (`/metrics` `requests[]`).
@@ -151,7 +156,7 @@ pub(super) struct ServingModel {
 impl BatchEngine for ServingModel {
     type Session = Session;
     fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, seed: Option<u64>) -> Result<Session> {
-        self.model.interrupt_tool_prefill();
+        self.model.interrupt_tool_prefill(&ids);
         self.model.start_request_seeded(ids, limit, temperature, seed)
     }
     fn finished_tool(&mut self, session: Session) {
@@ -165,6 +170,9 @@ impl BatchEngine for ServingModel {
     }
     fn idle_tool_step(&mut self) -> Result<usize> {
         self.model.idle_tool_step()
+    }
+    fn idle_step_own(&self) -> bool {
+        self.model.last_idle_step_own()
     }
     fn prefill(session: &Session) -> bool {
         session.is_prefill()
@@ -496,6 +504,7 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.proposed_draft_tokens = c.proposed;
     row.accepted_draft_tokens = c.accepted;
     row.restored_prefix_tokens = c.restored;
+    row.own_output_wait_ms = t.own_output_wait.map(|d| d.as_secs_f64() * 1e3);
     row.thinking_temperature = a.sampling.resolved;
     row.rate.update(now_s, generated);
 }
@@ -644,6 +653,9 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         cursor: 0,
         cooldown: 0,
     };
+    // `WW_IDLE_OWN_OUTPUT`: the last own-output replay step (start, end); a
+    // request that arrived before its end waited for it.
+    let mut own_step: Option<(Instant, Instant)> = None;
     loop {
         for slot in &mut slots {
             if slot.as_mut().is_some_and(|a| !refresh(a)) {
@@ -689,9 +701,13 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     if flags.has_pending() {
                         continue;
                     }
+                    let step_started = Instant::now();
                     match engine.idle_tool_step() {
                         Ok(0) => (),
                         Ok(rows) => {
+                            if engine.idle_step_own() {
+                                own_step = Some((step_started, Instant::now()));
+                            }
                             metrics.lock().unwrap().idle_tool_prefill_tokens += rows as u64;
                             continue;
                         }
@@ -739,7 +755,12 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 break;
             };
             slots[index] = match waiting.remove(i).unwrap() {
-                Waiting::New(job, _) => {
+                Waiting::New(mut job, _) => {
+                    job.track.own_output_wait =
+                        own_step.and_then(|step| crate::model::own_output::replay_wait(job.track.arrival, step));
+                    if let Some(wait) = job.track.own_output_wait {
+                        crate::model::own_output::record_wait(wait);
+                    }
                     let mut admitted = admit(engine, tokenizer, job, runtime);
                     if let Some(a) = &mut admitted {
                         // At admission the committed position is exactly the prefix

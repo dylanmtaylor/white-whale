@@ -169,8 +169,13 @@ services:
       # Pass-throughs, not production settings (engine defaults: off, 16384 rows, off): own-output reuse for the next
       # agent turn, the exact idle re-prefill with end clips (needs the turn steps above) and the decode-KV snapshot (a
       # new output class). Runtime-switchable via /admin/flags. docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md
+      # Round 3 replay policy (defaults 0 / 1024 rows / 50 %): first-turn replay before proof, the step bound for
+      # replays of a conversation that is not alone, the RAM-tier share of unconsumed replay snapshots (section 10).
       WW_IDLE_OWN_OUTPUT:
       WW_IDLE_OWN_OUTPUT_MAX_ROWS:
+      WW_IDLE_OWN_OUTPUT_FIRST:
+      WW_IDLE_OWN_OUTPUT_STEP_ROWS:
+      WW_IDLE_OWN_OUTPUT_RAM_WATERMARK:
       WW_PREFIX_OWN_OUTPUT_KV:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
