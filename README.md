@@ -21,7 +21,7 @@ White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (202
 | 25.6k coding edits, C1 / C6 | 476 / 733 tok/s | 252 / 447 tok/s | 1.89x / 1.64x |
 | Warm short coding decode, 1 / 4 / 6 clients | 431 / 764 / 778 tok/s | 252 / 450 / 495 tok/s | 1.71x / 1.70x / 1.57x |
 
-Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
+Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5. Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number. Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
 
 Where vLLM still leads:
 
