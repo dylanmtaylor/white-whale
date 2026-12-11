@@ -258,7 +258,10 @@
     "misses": 0,
     "evictions": 0,
     "resident_experts": 0,
-    "capacity": 0
+    "capacity": 0,
+    "cold_from_cache": 0,
+    "cold_from_host": 0,
+    "cold_host_resident": 0
   },
   "prefix_tier": {
     "ram_bytes": 0,

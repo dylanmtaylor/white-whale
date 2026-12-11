@@ -57,6 +57,8 @@ ALLOW = {
     "BENCHMARKS.md": ({"dsv41-flash-rust"}, "names the container the comparison ran against"),
     "docs/engine.md": ({"ds4-flash-rs"}, "names the deprecated aliases"),
     "src/prefix.rs": ({"ds4-flash-rs"}, "comment on the prefix-tier migration"),
+    "src/main.rs": ({"ds4-flash-rs"}, "deprecated binary symlink name, dropped as the image entrypoint's own name"),
+    "ww-top/src/config.rs": ({"ds4-flash-rs"}, "deprecated binary symlink name of a serving engine process"),
 }
 
 

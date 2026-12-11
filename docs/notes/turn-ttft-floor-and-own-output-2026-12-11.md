@@ -115,12 +115,88 @@ not change it.
 - `WW_COLD_RESIDENT_FIRST` = `0` (today) | `1` (resident-first, peek without stamping) | `probe` (count only: today's
   dispatch, plus a count of how many ring reads had a resident slot copy). Runtime-switchable with `idle_only` like
   `WW_PREFIX_TURN_STEPS`.
-- `prefill-timing` gains `cold_resident_x1000` (cold-plan experts served from a slot) beside `cold_hits_x1000` (ring
-  reads). `/metrics` `expert_cache` gains `cold_resident_hits` and `cold_ring_reads`.
-- Applies to `run_group` (host descriptors, production) and `launch_cold_rows` (device descriptors are already
-  resident-first). The ≤ 127-row slot path is unchanged.
+- Counters: see 1.4 (built as `cold_from_cache` / `cold_from_host` / `cold_host_resident`, not the names first
+  proposed here).
+- Applies to `run_group` (host descriptors, production). `launch_cold_rows` (device descriptors) is already
+  resident-first. The ≤ 127-row slot path is unchanged.
 - CPU tests: with a resident cold expert, the hot group gets exactly the job and row lists the ring group would
   have had (slot pointer aside), in the same expert order. The GPU arithmetic identity is the bracket's first gate.
+
+### 1.4 Built (branch `feature/cold-resident-first`, CPU only, not yet on a GPU)
+
+**The claim, checked against the code.** It holds as stated.
+- Steps of ≥ 128 rows (`recipe_eligible`: target prefill, `batch >= 128`, backbone layer) run `run_group` with
+  `recipe` on. Before this branch, `acquire_for_group` returned a cold-plan expert's pinned host pointer before it
+  looked at the slot map. `run_group` then sent every such expert through the ring, resident or not.
+- Steps under 128 rows run with `recipe` off: no split, so `acquire_for_group` touches the LFU (a hit uses the slot)
+  or uploads the expert into a slot from its pinned copy.
+
+**Why the wide path went to the host first.** No layout or kernel constraint: the order was never reconsidered.
+- **Same bytes, same layout.**
+  - `load_cold_plan` packs each cold expert into `SLOT_BYTES` of pinned memory with `ds_moe_stage_full_fill`, the
+    full-slot packer.
+  - A cold expert's LFU slot is a straight copy of that buffer (`upload_slot`, `WW_COLD_UPLOAD_PINNED` default 1;
+    with 0, the same packer from the checkpoint).
+  - A ring slot is a straight copy as well (`ds_cold_stage`).
+  - So a resident slot holds byte for byte what the ring would hold.
+- **Same kernel.** `ds_recipe_group_cold` (ring, side stream) and `ds_recipe_group` (`ds_moe_run_dev` mode 3, hot
+  group) both run `recipe_group<intermediate>`. Only the stream differs, plus a CTA cap that production leaves off
+  (`WW_COLD_CTAS=0`).
+- **History.** The cold check dates from static placement phase 1 (`9d4b25da`, 2026-11-29). It was written to
+  replace the uploads of a wide group's misses with reads of the pinned copy, before phase 2 (`WW_HOT_PIN`, the
+  static hot set) left the LFU as a ~2.4k-slot cache that holds mostly cold experts used in decode. Nobody revisited
+  the order after that. The device-descriptor path written later (`3f2d942c`, `pd_scan`) classifies by slot
+  presence, i.e. it is already resident-first.
+
+**What `WW_COLD_RESIDENT_FIRST` does** (`0` / unset = today, `1`, `probe`; other values fail the boot).
+- `run_group` builds its lists with `group_lists`:
+  - **Pass 1** acquires every non-cold expert in route order, as before. Cold-plan experts are deferred. Before
+    the branch their acquire returned before any state change, so deferring them changes nothing.
+  - **Pass 2**, after every upload and eviction of the group, peeks the slot map for each deferred expert: no LFU
+    stamp and no count, so decode's eviction order is the same under every value. Under `1`, a resident expert's
+    jobs and rows go to the hot list at its slot pointer; the rest go to the ring.
+  - **Pass 3** writes the lists in route order.
+- **Eviction guard.** A peeked slot has no stamp newer than `group_start`, so until the hot kernel is issued it sits
+  in `DeviceCache::borrowed`, which `can_evict_key` refuses. This covers the scratch / cold-stream recovery that may
+  evict between the lists and the launch.
+- `acquire_for_group` lost its cold branch (now a `debug_assert`). `COLD_HITS` (`cold_hits_x1000_ms`) is counted in
+  `run_group`, with the same value (ring reads).
+- **Runtime.** Registered in `/admin/flags` with `idle_only` until the GPU gate shows identity. Read once per wide
+  group (one prompt layer on one device); cells change only between engine calls, so a step sees one value.
+
+**Identity argument (expected bit-exact; GPU gate 1 decides).**
+- The expert's jobs (128-row splits, relative begins) and rows (token, output slot or compact index, f16-rounded
+  weight) are the same in either list; only the expert pointer differs. A CPU test checks this.
+- The weight bytes behind both pointers are identical (above).
+- `recipe_group` computes per row and per job: gather and quantise per row; the persistent S8B GEMM takes whole
+  (job, N-tile) items over the full K, so a tile's result does not depend on the other jobs or the CTA count;
+  `k_d_out` and `recipe_scatter` write each row's output to its own slot.
+- The per-token reduce runs afterwards, in rank order, on the same output slots. So moving an expert between the
+  side-stream group and the main-stream group cannot change any value.
+- The ordering is unchanged too: the cold group already waits on the null stream's prior work, and the null
+  stream waits on its `done`.
+
+**Counters.**
+
+| Where | Field | Meaning |
+|---|---|---|
+| `prefill-timing` (per step, `WW_PREFILL_TIMING=1`) | `cold_from_cache=` | cold-plan experts served from a resident slot |
+| | `cold_from_host=` | ring reads (= `cold_hits_x1000_ms`) |
+| | `cold_host_resident=` | ring reads whose slot copy was resident (`probe` only) |
+| `/metrics` `expert_cache` | `cold_from_cache`, `cold_from_host`, `cold_host_resident` | the same, summed over devices since boot (API.md) |
+
+- ρ = `cold_host_resident / cold_from_host` under `probe`, or `cold_from_cache / (cold_from_cache + cold_from_host)`
+  under `1`.
+- `analysis/prefill_timing.py` prints both shares.
+
+**Zero-code arm (rank 2).** `WW_COLD_RING=96` and `WW_MOE_CACHE_GIB=82` stay boot-only (they size allocations).
+Both plan values are valid:
+- `cold_ring` accepts any positive integer. Both ring users batch by it, so `ds_cold_stage` never gets more than
+  the ring holds.
+- `WW_MOE_CACHE_GIB` accepts any finite non-negative number.
+
+**Not covered.** The device-descriptor path (`WW_GPU_PROMPT_DESC=1`, off in production) does not feed the new
+counters: its cold rows are already the non-resident ones.
 
 ## 2. Lever 2: reusing the response the engine just generated ("own output")
 

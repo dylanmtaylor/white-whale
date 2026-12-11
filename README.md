@@ -106,7 +106,7 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Design and analysis notes, open items | [Notes index](docs/notes/README.md) · [Open items](benchmarks/experiment-ledger.md#open-items-2026-12-09) |
 | Architecture and tuning options | [Engine guide](docs/engine.md) |
 | Build and test | [Testing guide](docs/testing.md) · CPU suite: `env -u SHELLOPTS bash tools/test_all.sh` |
-| Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
+| Live dashboard (`white-whale top`, also via `docker exec -it white-whale white-whale top`) | [Dashboard guide](docs/dashboard.md) |
 | How it got fast | [FINDINGS.md](FINDINGS.md) |
 | Conventions for changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Working notes for coding agents: layout, build/test, benchmarking rules | [AGENTS.md](AGENTS.md) |

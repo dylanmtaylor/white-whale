@@ -1290,6 +1290,7 @@ impl Model {
             prompt_lanes::stats::enable(lanes.lanes);
         }
         prefix_turn::validate_env()?;
+        crate::moe::validate_cold_resident_first()?;
         let model = Self {
             prompt_lanes: 1,
             share: None,

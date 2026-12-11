@@ -843,6 +843,24 @@ pub(crate) mod phase {
             NS[id].fetch_add(1_000_000, Relaxed);
         }
     }
+    /// `WW_COLD_RESIDENT_FIRST` (src/moe.rs `group_lists`): cold-plan experts
+    /// of wide prompt groups served from a resident slot / read from the
+    /// pinned host copy / of those host reads, the ones with a resident slot
+    /// copy (`probe`). Plain counts on the `prefill-timing` line
+    /// (`cold_from_cache=`, `cold_from_host=`, `cold_host_resident=`).
+    static COLD: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    pub(crate) fn count_cold(from_cache: usize, from_host: usize, host_resident: usize) {
+        if start().is_some() {
+            for (cell, n) in COLD.iter().zip([from_cache, from_host, host_resident]) {
+                cell.fetch_add(n as u64, Relaxed);
+            }
+        }
+    }
+    /// The `prefill-timing` suffix of the cold counts (and reset them).
+    pub(crate) fn cold_suffix() -> String {
+        let [cache, host, resident] = [0, 1, 2].map(|i| COLD[i].swap(0, Relaxed));
+        format!("cold_from_cache={cache} cold_from_host={host} cold_host_resident={resident}")
+    }
     pub(crate) fn start() -> Option<Instant> {
         static ON: OnceLock<bool> = OnceLock::new();
         ON.get_or_init(|| crate::env::var("WW_PREFILL_TIMING").as_deref() == Ok("1"))
@@ -896,7 +914,7 @@ pub(crate) mod phase {
     /// between prompt chunks add to the same counters).
     pub(crate) fn reset() {
         if start().is_some() {
-            for ns in &NS {
+            for ns in NS.iter().chain(&COLD) {
                 ns.store(0, Relaxed);
             }
         }
@@ -932,10 +950,11 @@ pub(crate) mod phase {
             .map(|(name, ns)| format!("{name}_ms={:.1}", ns.swap(0, Relaxed) as f64 / 1e6))
             .collect();
         eprintln!(
-            "prefill-timing {label} total_ms={:.1} gap_ms={:.1} {}",
+            "prefill-timing {label} total_ms={:.1} gap_ms={:.1} {} {}",
             t.elapsed().as_secs_f64() * 1e3,
             GAP_NS.swap(0, Relaxed) as f64 / 1e6,
-            parts.join(" ")
+            parts.join(" "),
+            cold_suffix()
         );
     }
 }

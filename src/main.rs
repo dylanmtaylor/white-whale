@@ -36,7 +36,12 @@ use anyhow::{anyhow, ensure, Result};
 use clap::{Parser, Subcommand};
 use model::Model;
 use serde::Deserialize;
-use std::{path::PathBuf, process::Command, time::Instant};
+use std::{
+    ffi::OsString,
+    path::PathBuf,
+    process::{Command, ExitCode},
+    time::Instant,
+};
 use tokenizers::Tokenizer;
 
 #[derive(Parser)]
@@ -97,6 +102,13 @@ enum Action {
         #[arg(long)]
         served_model_name: Option<String>,
     },
+    /// Terminal dashboard for a running server (`GET /metrics` + nvidia-smi; no GPU or model needed).
+    /// Same program as `ww-top`: `white-whale top --help` lists its flags (docs/dashboard.md).
+    #[command(disable_help_flag = true)]
+    Top {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
 }
 #[derive(Deserialize)]
 struct Fixture {
@@ -148,13 +160,51 @@ fn check_inference_devices() -> Result<()> {
         show("CUDA_VISIBLE_DEVICES"),
     ))
 }
-fn main() -> Result<()> {
-    use std::io::Write;
+/// `white-whale top [flags]`: the ww-top dashboard (docs/dashboard.md), HTTP + optional nvidia-smi only.
+/// Runs before anything touches CUDA, the environment or the model, so it works beside a running server.
+fn top(rest: &[OsString]) -> ExitCode {
+    ww_top::run(
+        "white-whale top",
+        std::iter::once(OsString::from("white-whale top")).chain(rest.iter().cloned()),
+    )
+}
+/// `docker run <image> white-whale top`: the image's ENTRYPOINT is this binary, so the program's own name
+/// arrives as the first argument. Drop it (no subcommand has that name) so `docker run <image> top` and
+/// `docker run <image> white-whale top` (or `... white-whale serve ...`) both work.
+fn strip_own_name(mut argv: Vec<OsString>) -> Vec<OsString> {
+    let own = argv.get(1).and_then(|a| a.to_str()).is_some_and(|a| {
+        matches!(a.rsplit('/').next(), Some("white-whale" | "ds4-flash-rs"))
+    });
+    if own {
+        argv.remove(1);
+    }
+    argv
+}
+fn main() -> ExitCode {
+    let argv = strip_own_name(std::env::args_os().collect());
+    if argv.get(1).is_some_and(|a| a == "top") {
+        return top(&argv[2..]);
+    }
     // `/metrics` `boot_time_s` counts from here.
     api::mark_process_start();
     // First, while single-threaded: legacy-prefix flag names become `WW_*` (one line each).
     env::normalize_process_env();
-    let args = Args::parse();
+    let args = Args::parse_from(argv);
+    if let Action::Top { args: rest } = &args.command {
+        // Global engine flags before `top` (`white-whale --model-dir X top`) are accepted and ignored.
+        return top(rest);
+    }
+    // Same output and status as `fn main() -> anyhow::Result<()>`.
+    match engine_main(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+fn engine_main(args: Args) -> Result<()> {
+    use std::io::Write;
     if let Some(name) = &args.drafter {
         std::env::set_var("WW_DRAFTER", name);
     }
@@ -187,6 +237,7 @@ fn main() -> Result<()> {
     )?;
     eprintln!("Opened checkpoint in {:.2}s", t.elapsed().as_secs_f64());
     match args.command {
+        Action::Top { .. } => unreachable!("handled before CUDA setup"),
         Action::Serve { host, port, .. } => api::serve(
             model,
             tok,
@@ -302,5 +353,54 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+    }
+}
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn own_name_is_dropped_once() {
+        let s = |a: &[&str]| strip_own_name(os(a));
+        assert_eq!(
+            s(&["/usr/local/bin/white-whale", "white-whale", "top"]),
+            os(&["/usr/local/bin/white-whale", "top"])
+        );
+        assert_eq!(
+            s(&["white-whale", "/usr/local/bin/white-whale", "serve"]),
+            os(&["white-whale", "serve"])
+        );
+        assert_eq!(s(&["white-whale", "ds4-flash-rs", "verify"]), os(&["white-whale", "verify"]));
+        assert_eq!(
+            s(&["white-whale", "serve", "--port", "8001"]),
+            os(&["white-whale", "serve", "--port", "8001"])
+        );
+        assert_eq!(s(&["white-whale"]), os(&["white-whale"]));
+    }
+
+    #[test]
+    fn engine_cli_unchanged_and_top_listed() {
+        Args::command().debug_assert();
+        let a = Args::try_parse_from(["white-whale", "serve", "--port", "8123", "--max-context", "4096"])
+            .unwrap();
+        assert_eq!(a.max_context, 4096);
+        assert!(matches!(a.command, Action::Serve { port: 8123, .. }));
+        let a = Args::try_parse_from(["white-whale", "--max-model-len", "9", "infer", "hi"]).unwrap();
+        assert_eq!(a.max_context, 9);
+        assert!(matches!(a.command, Action::Infer { max_tokens: 16, .. }));
+        // `top` takes every following argument verbatim, including flags clap would otherwise own.
+        let a = Args::try_parse_from(["white-whale", "--model-dir", "/x", "top", "--json", "--help"])
+            .unwrap();
+        match a.command {
+            Action::Top { args } => assert_eq!(args, os(&["--json", "--help"])),
+            _ => panic!("expected top"),
+        }
+        let help = Args::command().render_help().to_string();
+        assert!(help.contains("top"), "{help}");
     }
 }

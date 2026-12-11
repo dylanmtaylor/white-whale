@@ -285,6 +285,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_OUTPUT_LOOKUP", &["0", "1", "single", "repeated"]),
         ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
+        ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -342,6 +343,11 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_CONFIDENCE_POLICY_SOLO", Some("cap:5")), a, "one table, one code per text");
     assert_eq!(text(a).as_deref(), Some("cap:5"));
     assert_eq!(text(TEXT_UNSET), None);
+    assert_eq!(code("WW_COLD_RESIDENT_FIRST", None), 0);
+    assert_eq!(code("WW_COLD_RESIDENT_FIRST", Some("")), 0);
+    assert_eq!(code("WW_COLD_RESIDENT_FIRST", Some("0")), 0);
+    assert_eq!(code("WW_COLD_RESIDENT_FIRST", Some("1")), 1);
+    assert_eq!(code("WW_COLD_RESIDENT_FIRST", Some("probe")), 2);
     assert_eq!(code("WW_THINK_STYLE", None), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("none")), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("terse")), 1);
@@ -451,7 +457,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
-        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &FETCH_EARLY, &FETCH_LATE_ONE,
+        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -875,6 +881,34 @@ fn head_parallel_gates_switch_at_runtime() {
     assert_eq!(head_parallel_mixed(), parse_mixed(None, order).unwrap());
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((head_parallel_prefill(), head_parallel_mixed()), boot);
+}
+
+/// `WW_COLD_RESIDENT_FIRST`: idle engine only; a runtime value reaches the
+/// per-group reader (`moe::cold_resident_first`) as the boot parse of the
+/// same text; an invalid value is refused with the store's 400 text and
+/// changes nothing; a reset returns to the boot value.
+#[test]
+fn cold_resident_first_switches_at_runtime_on_an_idle_engine() {
+    use crate::moe::{cold_resident_first as now, parse_cold_resident_first as parse, ColdResidentFirst::*};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert_eq!(boot, parse(crate::env::var("WW_COLD_RESIDENT_FIRST").ok().as_deref()).unwrap());
+    let out = adopt_global(&[("WW_COLD_RESIDENT_FIRST", "1")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_COLD_RESIDENT_FIRST")), "{out:?}");
+    assert_eq!((COLD_RESIDENT_FIRST.get(), now()), (None, boot));
+    for (v, want) in [("1", On), ("probe", Probe), ("0", Off), ("", Off)] {
+        assert!(matches!(adopt_global(&[("WW_COLD_RESIDENT_FIRST", v)], false), Outcome::Applied { .. }), "{v:?}");
+        assert_eq!(now(), want, "{v:?}");
+        assert_eq!(now(), parse(Some(v)).unwrap(), "{v:?}: runtime value = boot parse");
+    }
+    adopt_global(&[("WW_COLD_RESIDENT_FIRST", "1")], false);
+    for bad in ["2", "on", "Probe", " 1"] {
+        let e = global().parse(&set(&[("WW_COLD_RESIDENT_FIRST", bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("WW_COLD_RESIDENT_FIRST={bad:?} is invalid")), "{e}");
+    }
+    assert_eq!(now(), On);
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((COLD_RESIDENT_FIRST.get(), now()), (None, boot));
 }
 
 /// The cross-flag conditions of the merged view (`condition_refusal`).

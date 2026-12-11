@@ -24,24 +24,40 @@ after its build. First cuts in phase 1:
 
 ### 0.1 Phase 1 build (CPU, before the session)
 
-**`WW_COLD_RESIDENT_FIRST`** = `0` (today) | `1` | `probe`.
-- `1`: `run_group` uses an LFU slot for a cold-plan expert when one is resident (peek, no LFU stamp), and sends
-  only non-resident cold experts through the ring.
+**Built** on branch `feature/cold-resident-first` (what and why: the note's section 1.4 "Built").
+
+**`WW_COLD_RESIDENT_FIRST`** = `0` (unset / empty, today) | `1` | `probe`. Other values fail the boot.
+- `1`: `run_group` (`group_lists`) runs a cold-plan expert from its full slot when this GPU's LFU holds one (peek,
+  no LFU stamp or count; guarded from eviction until the group's kernels are issued) in the main-stream hot group,
+  and sends only non-resident cold experts through the ring.
 - `probe`: today's dispatch, plus counting the ring reads that had a resident slot copy.
-- Register it in `/admin/flags` with `idle_only` (409 while a session is resident or waiting), and in
-  `gen_override.py` `EXTRA`.
+- Runtime: `/admin/flags`, `idle_only` (409 while a session is resident or waiting), read once per wide prompt group.
+  In `gen_override.py` `EXTRA` and passed through by `deploy/profiles/tp2-prefill.yml`.
+- Inert without `WW_COLD_PLAN` + `WW_COLD_PROMPT=1` (production has both). Steps under 128 rows are unchanged.
 
-**Counters:**
-- `prefill-timing`: `cold_resident_x1000_ms` (count of cold-plan experts served from a slot) beside
-  `cold_hits_x1000_ms` (ring reads).
-- `/metrics` `expert_cache`: `cold_resident_hits`, `cold_ring_reads`.
-- With `probe`, `cold_resident` counts the would-be slot hits while `cold_hits` stays today's ring reads.
+**Counters to read** (one name per fact):
 
-**CPU tests:**
-- `1` builds, for a resident cold expert, the job and row lists the ring path would build, slot pointer aside,
-  same expert order;
-- `0` and `probe` give the same lists as `main`;
-- the runtime flag is refused while busy.
+| Where | Field | Meaning |
+|---|---|---|
+| `prefill-timing` line (`WW_PREFILL_TIMING=1`), per step | `cold_from_cache=N` | cold-plan experts served from a resident slot (`1` only) |
+| | `cold_from_host=N` | cold-plan experts read through the ring (= `cold_hits_x1000_ms`, kept) |
+| | `cold_host_resident=N` | of `cold_from_host`, those with a resident slot copy (`probe` only) |
+| `/metrics` `expert_cache` (counters since boot, both GPUs) | `cold_from_cache`, `cold_from_host`, `cold_host_resident` | the same, summed; diff before/after a step |
+
+- ρ (resident share of a step's cold set): under `probe` = `cold_host_resident / cold_from_host`; under `1` =
+  `cold_from_cache / (cold_from_cache + cold_from_host)`.
+- `benchmarks/harness/analysis/prefill_timing.py <log> --min-rows 128` prints both shares per log.
+- Counts are per device and summed: a 512-row step's ~1,410 cold reads cover both GPUs.
+
+**CPU tests** (`src/moe.rs` `cold_resident_first_tests`, `src/runtime_flags/tests.rs`):
+- `1` puts a resident cold expert in the hot list with the jobs (128-row splits, relative begins) and rows (token,
+  output slot, weight bits) its ring entry has under `0`, in route order. The non-resident one keeps the ring entry
+  of `0`.
+- `0` and `probe` give the same lists (`probe` adds the count only). Peeks run after every acquire of the group.
+- Narrow groups (16-row jobs, no split) are identical under all three values: every expert is acquired, no peek.
+- A borrowed slot is skipped by every eviction scan. A peek changes no LFU state.
+- The runtime value equals the boot parse, is refused while busy, rejects invalid values with the 400 text, and
+  resets to the boot value.
 
 **Image:** `white-whale:<sha>` (`deploy/build-image.sh host`) from the branch. `latest` stays on production
 (`a56ac98`) until the end.
@@ -110,10 +126,10 @@ delays, open loop), so every arm sees the same prompts as session J's L-pair / B
 |---:|---|---|---|---:|---|
 | 1 | boot Lp | Lp | `STEP=boot` | 1.5 | `/metrics` `expert_cache.capacity`, `free -g` |
 | 2 | g1 | Lp | `P` H1 greedy | 4.5 | gate 0: per-task hashes = `bd69ad3e1899`, `f2c88bd52bba` (probe = today) |
-| 3 | pair-a | Lp | `turn_ttft.py chain --src <J>/B --step t1a` | 7 | control Σ per session; ρ from `cold_resident / (cold_resident + cold_hits)` on L's narrow steps |
+| 3 | pair-a | Lp | `turn_ttft.py chain --src <J>/B --step t1a` | 7 | control Σ per session; ρ = `cold_host_resident / cold_from_host` on L's 128–1,024-row steps (`prefill-timing`; `/metrics` `expert_cache` diff) |
 | 4 | pair-b | Lp | same, `t1b` | 7 | |
 | 5 | flip | Lp → `SET=WW_COLD_RESIDENT_FIRST=1` (idle) | `/admin/flags`, then a 1,500-token stream flip attempt (expect 409) | 1 | |
-| 6 | g1A | Lp flipped (= LA dispatch) | `P` H1 greedy | 4.5 | **gate 1** (bit-exact): hashes = step 2 and = `2bb91304ddcd`'s H1 digests; decode steps equal per task; 128–1,024-row step MoE median vs step 2–4 |
+| 6 | g1A | Lp flipped (= LA dispatch) | `P` H1 greedy | 4.5 | **gate 1** (bit-exact): hashes = step 2 and = `2bb91304ddcd`'s H1 digests; decode steps equal per task; 128–1,024-row step MoE median vs step 2–4; `cold_from_cache > 0` (else the flip did not take) |
 | 7 | boot LA | LA | `STEP=boot` | 1.5 | |
 | 8 | pair-a | LA | chain t1a | 7 | ΔS per session vs Lp (rank 1 alone) |
 | 9 | pair-b | LA | chain t1b | 7 | |
@@ -128,7 +144,7 @@ delays, open loop), so every arm sees the same prompts as session J's L-pair / B
 | 18 | KA1, KA2 | BA, one boot per pick (picks 1 and 2 of session J `select-turn.json`) | `resend --expect-cold` | 2 × 3 | **gate 3**: sha = session J B (restored) and K; clip cost K − KL |
 | 19 | KLA1, KLA2 | LA, one boot per pick | `resend --expect-cold` | 2 × 3 | sha = session J KL; cut first (use session J's KL) |
 | 20 | boot BAR | BAR | `STEP=boot` | 1.5 | `expert_cache.capacity` (expect +~320) |
-| 21 | pair-a | BAR | chain t1a | 7 | ρ and narrow-step MoE vs BA |
+| 21 | pair-a | BAR | chain t1a | 7 | ρ (`cold_from_cache / (cold_from_cache + cold_from_host)`) and narrow-step MoE vs BA |
 | 22 | pair-b | BAR | chain t1b | 7 | cut second |
 | 23 | prime | BAR | `warm_bracket.sh` `PRIME=cold PHASES=needle` (six cold 404k) with `nvidia-smi` sampled every 1 s | 8 | **VRAM margin ≥ 1.4 GiB** at the peak, no scratch recovery, prime within +3 % |
 | 24 | guards | LA (fresh boot `guard-LA-*`) | prime, `PHASES=c1`, `PHASES=c6`, `PHASES=25k` (one per invocation) | 4 × 8 | receipts ±8 %, digests unchanged |

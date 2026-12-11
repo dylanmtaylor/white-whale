@@ -26,7 +26,7 @@ Each image is the previous engine plus the listed change; outputs at temperature
 
 Pre-rename production images, newest first, as recorded in the
 [experiment ledger](benchmarks/experiment-ledger.md) (each round's promotion entry). These images read only the pre-rename
-`DS4_*` names; the table gives each flag its current `WW_*` name. Each round's identity checks are in its record.
+the pre-rename variable prefix names; the table gives each flag its current `WW_*` name. Each round's identity checks are in its record.
 
 | Image | Since | Change | Record |
 |---|---|---|---|

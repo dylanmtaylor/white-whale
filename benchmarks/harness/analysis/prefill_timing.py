@@ -22,6 +22,10 @@ def ts(s):
     return sec + float("0." + (m.group(2) or "0"))
 
 
+# WW_COLD_RESIDENT_FIRST counts (plain integers, not *_ms; absent on older images = 0).
+COLD_KEYS = ("cold_from_cache", "cold_from_host", "cold_host_resident")
+
+
 def main():
     a = sys.argv[1:]
     log = a[0]
@@ -37,6 +41,7 @@ def main():
         if rest.startswith("prefill-timing pos="):
             kv = dict(re.findall(r"(\w+)=([\w.]+)", rest))
             chunks.append(dict(t=tt, pos=int(kv["pos"]), rows=int(kv["rows"]), skip=kv.get("skip_decoder"),
+                               cold=tuple(int(kv.get(k, 0)) for k in COLD_KEYS),
                                **{k[:-3]: float(v) for k, v in kv.items() if k.endswith("_ms")}))
         elif rest.startswith("prefill tokens="):
             kv = dict(re.findall(r"(\w+)=([\w.]+)", rest))
@@ -77,8 +82,14 @@ def main():
               f"{sum(c['total'] for c in cs) / r * 1e3:6.1f} | " +
               " | ".join(f"{sum(c.get(k, 0) for c in cs) / len(cs):6.1f}" for k in keys[1:]))
     print("\n mean host split per chunk (ms, all fields > 0.05):")
-    allk = [k for k in big[0] if k not in ("t", "pos", "rows", "skip")]
+    allk = [k for k in big[0] if k not in ("t", "pos", "rows", "skip", "cold")]
     print("  " + ", ".join(f"{k} {sum(c.get(k, 0) for c in big) / n:.1f}" for k in allk if sum(c.get(k, 0) for c in big) / n > 0.05))
+    cache, host, resident = (sum(c["cold"][i] for c in big) for i in range(3))
+    if cache + host:
+        # WW_COLD_RESIDENT_FIRST: share of cold-plan expert reads served from VRAM (=1), or that could be (probe).
+        print(f"  cold-plan experts per chunk: from cache {cache / n:.0f}, from host {host / n:.0f} "
+              f"(of which resident {resident / n:.0f}); served from cache {cache / (cache + host):.1%}, "
+              f"resident share {(cache + resident) / (cache + host):.1%}")
     skips = defaultdict(list)
     for c in big:
         skips[c["skip"]].append(c["total"])

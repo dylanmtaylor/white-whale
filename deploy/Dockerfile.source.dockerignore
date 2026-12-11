@@ -2,7 +2,7 @@
 **
 !Cargo.toml
 !Cargo.lock
-# Workspace member: cargo loads its manifest even though the image builds only the engine.
+# Workspace member and engine dependency: the dashboard library behind `white-whale top`.
 !ww-top
 !build.rs
 !src

@@ -602,6 +602,8 @@ pub(crate) static HEAD_PARALLEL_MIXED: Override = Override::new();
 pub(crate) static PREFIX_SHARE: Override = Override::new();
 pub(crate) static PREFIX_SHARE_WINDOW_MS: Override = Override::new();
 pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
+/// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
+pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -760,7 +762,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 62] = [
+pub(crate) static FLAGS: [Flag; 63] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -967,6 +969,14 @@ pub(crate) static FLAGS: [Flag; 62] = [
     Flag { name: "WW_PREFIX_SHARE_MIN_TOKENS", accepts: "1..=524288", valid: share_min_tokens,
            encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(0),
            target: Target::Cell(&PREFIX_SHARE_MIN_TOKENS), idle_only: false },
+    // Resident-first cold experts (src/moe.rs `cold_resident_first`): read
+    // once per wide prompt group, so a prompt step sees one value. Pure
+    // dispatch (no state whose layout depends on it), but idle only until the
+    // GPU bracket has shown the slot path is bit-exact with the ring path, so
+    // no session mixes two arithmetic classes.
+    Flag { name: "WW_COLD_RESIDENT_FIRST", accepts: "0, 1 or probe", valid: crate::moe::valid_cold_resident_first,
+           encode: crate::moe::encode_cold_resident_first,
+           target: Target::Cell(&COLD_RESIDENT_FIRST), idle_only: true },
 ];
 
 /// Serializes the tests that set the process-wide cells (the registry test

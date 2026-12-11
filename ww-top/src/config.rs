@@ -14,26 +14,67 @@ pub fn ww_get(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String
     })
 }
 
-/// `--base`, else `WW_BASE`, else `http://127.0.0.1:${WW_PORT:-8001}`; a trailing `/` is dropped.
-pub fn resolve_base(flag: Option<&str>, env: &dyn Fn(&str) -> Option<String>) -> String {
+/// `--base`, else `WW_BASE`, else `http://127.0.0.1:<port>` with `WW_PORT`, else the port of the engine
+/// server running in the same container (`serve_port`), else 8001; a trailing `/` is dropped.
+pub fn resolve_base(
+    flag: Option<&str>,
+    env: &dyn Fn(&str) -> Option<String>,
+    serve_port: Option<String>,
+) -> String {
     let base = match flag.filter(|s| !s.is_empty()) {
         Some(b) => b.to_string(),
         None => ww_get(env, "WW_BASE").unwrap_or_else(|| {
             format!(
                 "http://127.0.0.1:{}",
-                ww_get(env, "WW_PORT").unwrap_or_else(|| "8001".into())
+                ww_get(env, "WW_PORT")
+                    .or(serve_port)
+                    .unwrap_or_else(|| "8001".into())
             )
         }),
     };
     base.trim_end_matches('/').to_string()
 }
 
-/// `--gpus`, else `WW_GPUS`, else `1,2` (indices or UUIDs, passed to `nvidia-smi -i`).
+/// The `--port` of a `white-whale serve` command line (NUL-separated, as `/proc/<pid>/cmdline` holds it), or
+/// `None` for any other process. Compose passes the port as an argument (`serve --port ${WW_PORT:-8001}`),
+/// not as an environment variable, so this is how `docker exec <engine> white-whale top` finds it.
+pub fn serve_port(cmdline: &[u8]) -> Option<String> {
+    let args: Vec<String> = cmdline
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let exe = args.first()?.rsplit('/').next()?.to_string();
+    if !matches!(exe.as_str(), "white-whale" | "ds4-flash-rs") || !args.iter().any(|a| a == "serve")
+    {
+        return None;
+    }
+    let port = args
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| match a.strip_prefix("--port") {
+            Some("") => args.get(i + 1).cloned(),
+            Some(rest) => rest.strip_prefix('=').map(str::to_string),
+            None => None,
+        });
+    // `serve` without `--port` listens on the engine's default.
+    Some(port.unwrap_or_else(|| "8001".into())).filter(|p| p.parse::<u16>().is_ok())
+}
+
+/// `--gpus`; else, inside a container that the NVIDIA runtime gave a device subset
+/// (`NVIDIA_VISIBLE_DEVICES` set to indices or UUIDs, which `nvidia-smi` renumbers from 0), every visible GPU
+/// (empty list); else `WW_GPUS`; else `1,2` (host indices or UUIDs, passed to `nvidia-smi -i`).
 pub fn resolve_gpus(flag: Option<&str>, env: &dyn Fn(&str) -> Option<String>) -> String {
-    flag.filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| ww_get(env, "WW_GPUS"))
-        .unwrap_or_else(|| "1,2".into())
+    if let Some(f) = flag.filter(|s| !s.is_empty()) {
+        return f.to_string();
+    }
+    let subset = env("NVIDIA_VISIBLE_DEVICES")
+        .map(|v| v.trim().to_ascii_lowercase())
+        .is_some_and(|v| !matches!(v.as_str(), "" | "all" | "none" | "void"));
+    if subset {
+        return String::new();
+    }
+    ww_get(env, "WW_GPUS").unwrap_or_else(|| "1,2".into())
 }
 
 /// Where the key came from (shown in the header; the key itself is never printed).
@@ -133,25 +174,68 @@ mod tests {
 
     #[test]
     fn base_order() {
-        assert_eq!(resolve_base(None, &env_of(&[])), "http://127.0.0.1:8001");
         assert_eq!(
-            resolve_base(None, &env_of(&[("WW_PORT", "9000")])),
+            resolve_base(None, &env_of(&[]), None),
+            "http://127.0.0.1:8001"
+        );
+        assert_eq!(
+            resolve_base(None, &env_of(&[("WW_PORT", "9000")]), Some("7000".into())),
             "http://127.0.0.1:9000"
         );
         assert_eq!(
-            resolve_base(None, &env_of(&[("DS4_PORT", "9001")])),
+            resolve_base(None, &env_of(&[("DS4_PORT", "9001")]), None),
             "http://127.0.0.1:9001"
         );
         let e = env_of(&[("WW_BASE", "http://h:1/"), ("WW_PORT", "9000")]);
-        assert_eq!(resolve_base(None, &e), "http://h:1");
-        assert_eq!(resolve_base(Some("http://x:2"), &e), "http://x:2");
+        assert_eq!(resolve_base(None, &e, None), "http://h:1");
+        assert_eq!(resolve_base(Some("http://x:2"), &e, None), "http://x:2");
         assert_eq!(
             resolve_base(
                 None,
-                &env_of(&[("WW_BASE", ""), ("DS4_BASE", "http://old:3")])
+                &env_of(&[("WW_BASE", ""), ("DS4_BASE", "http://old:3")]),
+                None
             ),
             "http://old:3"
         );
+        // Inside the engine container: the server's own --port when WW_PORT is not set.
+        assert_eq!(
+            resolve_base(None, &env_of(&[]), Some("8123".into())),
+            "http://127.0.0.1:8123"
+        );
+    }
+
+    #[test]
+    fn serve_port_from_cmdline() {
+        let c = |args: &[&str]| args.join("\0").into_bytes();
+        let compose = c(&[
+            "/usr/local/bin/white-whale",
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8123",
+            "--max-context",
+            "524288",
+        ]);
+        assert_eq!(serve_port(&compose), Some("8123".into()));
+        assert_eq!(
+            serve_port(&c(&["white-whale", "serve", "--port=9001"])),
+            Some("9001".into())
+        );
+        assert_eq!(
+            serve_port(&c(&["ds4-flash-rs", "serve"])),
+            Some("8001".into())
+        );
+        assert_eq!(
+            serve_port(&c(&["/sbin/docker-init", "--", "white-whale", "serve"])),
+            None
+        );
+        assert_eq!(serve_port(&c(&["white-whale", "top"])), None);
+        assert_eq!(
+            serve_port(&c(&["white-whale", "serve", "--port", "x"])),
+            None
+        );
+        assert_eq!(serve_port(b""), None);
     }
 
     #[test]
@@ -162,6 +246,15 @@ mod tests {
             "GPU-abc"
         );
         assert_eq!(resolve_gpus(Some("0"), &env_of(&[("WW_GPUS", "3")])), "0");
+        // Engine container: the runtime renumbers its device subset from 0, so show every visible GPU.
+        let c = env_of(&[("NVIDIA_VISIBLE_DEVICES", "1,2"), ("WW_GPUS", "1,2")]);
+        assert_eq!(resolve_gpus(None, &c), "");
+        assert_eq!(resolve_gpus(Some("0"), &c), "0");
+        // `docker run --gpus all`: host numbering, so the host default applies.
+        assert_eq!(
+            resolve_gpus(None, &env_of(&[("NVIDIA_VISIBLE_DEVICES", "all")])),
+            "1,2"
+        );
     }
 
     #[test]

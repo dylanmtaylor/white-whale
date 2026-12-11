@@ -260,8 +260,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Rust dependencies
 
-The 152 crates of `Cargo.lock` that the engine (`white-whale`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
-x86_64-unknown-linux-gnu`), grouped by the license expression they declare. Where an expression offers a choice, the engine
+The 199 crates of `Cargo.lock` that the engine (`white-whale`) builds for `x86_64-unknown-linux-gnu` (`cargo metadata --filter-platform
+x86_64-unknown-linux-gnu`), grouped by the license expression they declare: 152 below, and the 47 that the dashboard
+library adds under "ww-top (dashboard)". Where an expression offers a choice, the engine
 uses the crate under MIT or Apache-2.0. The full license texts are in each crate's source and repository. None of the crates'
 registry sources contains a NOTICE file. Texts that must accompany binary copies and are not MIT or Apache-2.0 are
 reproduced below: Oniguruma (compiled from source by `onig_sys`, a `tokenizers` dependency), httprouter (part of `matchit`)
@@ -292,9 +293,9 @@ Okanohara, `sais.hxx` (c) 2008-2009 Yuta Mori).
 
 ### ww-top (dashboard)
 
-`ww-top/` is a separate workspace member (the terminal dashboard, docs/dashboard.md); it is not linked into the engine and
-not part of the image. Besides crates already listed above (`clap`, `serde_json` and others), it builds these 47, all MIT
-or Apache-2.0 (ureq is built without TLS, so no `ring`/`rustls`/`webpki-roots`):
+`ww-top/` is the terminal dashboard (docs/dashboard.md): a workspace member with its own `ww-top` binary, and a library
+the engine links for `white-whale top`, so it is part of the engine binary and the image. Besides crates already listed above
+(`clap`, `serde_json` and others), it builds these 47, all MIT or Apache-2.0 (ureq is built without TLS, so no `ring`/`rustls`/`webpki-roots`):
 
 **MIT OR Apache-2.0** (28): base64 0.23.1, by_address 1.2.1, deranged 0.5.9, document-features 0.2.12, indoc 2.0.8, kasuari 0.4.13, line-clipping 0.3.8, litrs 1.1.0, lock_api 0.4.14, num-conv 0.2.2, num-traits 0.2.19, num_threads 0.1.8, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking_lot 0.12.5, parking_lot_core 0.9.12, powerfmt 0.2.1, rustc_version 0.4.1, scopeguard 1.2.0, semver 1.0.28, signal-hook-mio 0.2.5, time 0.3.55, time-core 0.1.9, unicode-truncate 2.0.1, ureq 3.6.0, ureq-proto 0.7.2, utf8-zero 0.8.1
 

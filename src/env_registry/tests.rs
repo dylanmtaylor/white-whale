@@ -46,7 +46,9 @@ fn rel(p: &Path) -> String {
 
 /// The alias helpers themselves (and this registry) are exempt from the scans.
 fn exempt(rel: &str) -> bool {
-    matches!(rel, "src/env.rs" | "src/env_registry.rs" | "native/env_flag.cuh") || rel.starts_with("src/env_registry/")
+    // tests/engine_top.rs clears the dashboard's client-side names (ww-top/src/config.rs), not engine flags.
+    matches!(rel, "src/env.rs" | "src/env_registry.rs" | "native/env_flag.cuh" | "tests/engine_top.rs")
+        || rel.starts_with("src/env_registry/")
 }
 
 /// Every quoted `"<prefix>NAME"` literal in `text`.
@@ -309,7 +311,12 @@ fn configuration_metadata_matches_the_cli() {
     };
     add("global", &cmd);
     for sub in cmd.get_subcommands() {
-        add(sub.get_name(), sub);
+        if sub.get_name() == "top" {
+            // `top` hands its arguments verbatim to the ww-top dashboard: document that parser's flags.
+            add("top", &ww_top::cli::Args::command());
+        } else {
+            add(sub.get_name(), sub);
+        }
     }
     let have: BTreeSet<String> = table_keys(&text, "cli").into_iter().collect();
     let keys: BTreeSet<String> = want.keys().cloned().collect();
