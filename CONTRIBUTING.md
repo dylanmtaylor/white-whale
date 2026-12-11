@@ -26,3 +26,8 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 - Then regenerate `CONFIGURATION.md` (`python3 tools/gen_configuration.py`) and add the flag to the harness tests'
   value lists; warm-bracket usage: [benchmarks/harness/README.md](benchmarks/harness/README.md), "Runtime arm vs boot
   arm".
+
+## Production promotions
+
+- Every production promotion adds a [CHANGELOG.md](CHANGELOG.md) entry (newest first: image tag, date, change,
+  record links) and updates the current image in [docs/workstation.md](docs/workstation.md).

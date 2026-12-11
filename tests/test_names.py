@@ -164,7 +164,7 @@ class NameChecker(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(t)], check=True)
             (t / "docs/notes").mkdir(parents=True)
             (t / "docs/notes/old.md").write_text("ran ds4-flash-rs\n")
-            (t / "README.md").write_text("ok dsv41-flash-rust\n")
+            (t / "docs/names.md").write_text("ok dsv41-flash-rust\n")
             (t / "run.sh").write_text("docker logs dsv41-flash-rust\n")
             self.assertEqual(check_names.check(t), ["run.sh:1: dsv41-flash-rust"])
             r = subprocess.run([sys.executable, str(REPO / "tools/check_names.py"), str(t)], capture_output=True,

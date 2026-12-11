@@ -2,14 +2,14 @@
 
 ## Run
 
-- Setup, the `ww` Compose function, operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade) and the image build: [README, Run](../README.md#run).
+- Setup, the `ww` Compose function and the image build: [setup](setup.md); operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade): [operate](operate.md).
 - Every variable, flag, route and Compose profile: [CONFIGURATION.md](../CONFIGURATION.md).
 - Overlays of earlier releases: [Compose profiles](../deploy/profiles/README.md).
 
 Both KV tiers on disk, the prefix snapshots and the live swap (`live/`), live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 
 - The directory is shared by every image: the snapshot key covers neither the engine binary nor most prompt-path flags, so a new image restores old snapshots as-is.
-- Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](../README.md#operate)).
+- Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](operate.md#prefix-tier-and-live-swap)).
 - The benchmark harness keeps a separate tier per image id instead ([harness](../benchmarks/harness/README.md)).
 
 ## Prefix caching and API

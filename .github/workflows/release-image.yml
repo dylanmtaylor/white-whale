@@ -6,7 +6,7 @@
 # kernels dominate), less with a warm GHA cache. Risks: disk (base image + target/ + BuildKit layers need ~35-40 GB,
 # hence the cleanup step; a "no space left on device" failure means more must be removed or a larger runner) and
 # memory (CARGO_BUILD_JOBS=2 keeps rustc + nvcc inside 16 GB).
-# Release: git tag v0.1.0 && git push origin v0.1.0  ->  ghcr.io/theogravity/white-whale:0.1.0 (README, "Pull a published image").
+# Release: git tag v0.1.0 && git push origin v0.1.0  ->  ghcr.io/theogravity/white-whale:0.1.0 (docs/setup.md, "Pull a published image").
 name: release-image
 
 on:
@@ -29,7 +29,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/theogravity/white-whale
-  # The model pack revision README pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
+  # The model pack revision docs/requirements.md pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
   PACK_REPO: diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000
   PACK_REVISION: 6110453b901e4b51da66f539f3802b5c7f18e8e8
 

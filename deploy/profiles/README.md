@@ -29,4 +29,4 @@ For a native comparison using the workstation vLLM drafter and prefix-tier limit
 
 The [recipe-prefill.yml](recipe-prefill.yml) overlay selects the optional S8B build and 128-token physical prefill chunks. [Local reference, build and controls](../../benchmarks/reports/local-vllm-prefill.md)
 
-How to pass the setup file (`--env-file deploy/.env`, plus `deploy/bundled-cuda.env` for the self-contained image) and run the recommended profile: [README, Run](../../README.md#run). What each overlay and variable sets: [CONFIGURATION.md](../../CONFIGURATION.md#compose-files-and-profiles).
+How to pass the setup file (`--env-file deploy/.env`, plus `deploy/bundled-cuda.env` for the self-contained image) and run the recommended profile: [setup](../../docs/setup.md). What each overlay and variable sets: [CONFIGURATION.md](../../CONFIGURATION.md#compose-files-and-profiles).

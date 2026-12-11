@@ -38,7 +38,8 @@ class Notes(unittest.TestCase):
         self.assertEqual(rc, 0, err.getvalue())
 
     def test_only_long_lived_docs_stay_at_the_top_of_docs(self):
-        allowed = {"README.md", "engine.md", "serving.md", "testing.md", "dashboard.md"}
+        allowed = {"README.md", "engine.md", "serving.md", "testing.md", "dashboard.md", "requirements.md", "setup.md",
+                   "operate.md", "workstation.md", "names.md"}
         for p in (REPO / "docs").glob("*.md"):
             if p.name in allowed:
                 continue
