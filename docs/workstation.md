@@ -37,7 +37,7 @@ With the LiteLLM key from that file (stop production first: it holds GPUs 1 and 
 ```sh
 model-cli stop
 export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
-install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
+install -d -m 700 "$HOME/.cache/white-whale/prefix"
 docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
 curl -fsS http://127.0.0.1:8001/health
 ```

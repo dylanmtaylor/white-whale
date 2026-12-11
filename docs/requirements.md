@@ -22,7 +22,7 @@ What a host needs to run White Whale, for anyone choosing or checking hardware b
 - The engine refuses to start unless exactly two CUDA devices are visible and both report a name containing "RTX PRO 6000" and compute capability 12.0 (memory size is not checked).
 - The sizing is fixed, not re-derived per host, and assumes these cards: 80 GiB expert cache per GPU, 1 GiB MoE headroom and a 12 GiB transient pool in the TP2 profile (the base `compose.yml` alone: 88 / 4 / 4 GiB), a 524,288-token context, six resident sessions and the KV tiers below.
 - Kernels are built for sm_120 only (`WW_CUDA_ARCH` sm_120 / sm_120f / sm_120a).
-- `plans/cold-local.json` depends on the model and the 2 × 96 GiB split, not on the host.
+- `plans/cold-local.json` depends on the model and the 2 × 96 GB split, not on the host.
 
 ## Memory and storage budget
 
