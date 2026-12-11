@@ -16,7 +16,10 @@
 //   wave tail, shown for comparison only).
 // - Identity: the fp32 partials of every variant are memcmp'd against `stock` on every job set
 //   (outputs poisoned with different bytes before each run).
-// - Timing: per launch with events, interleaved variants (A/B/C per repetition), median of 200.
+// - Timing: per launch with events, interleaved variants (A/B/C per repetition), median of 200. A short
+//   `hold` kernel precedes each timed pair so both launches are queued before the start event runs
+//   (GPU time only, comparable with the note's nsys kernel durations).
+// - `flat` mirrors the engine's `launch_flat`: a projection within one wave (per == 1) runs `project`.
 // - Copy probe: 1 GiB device-to-device cudaMemcpy, same session.
 //
 // Output (one record per line, space-separated key=value; see the plan for the reading):
@@ -84,8 +87,17 @@ int grid_for(int kind, int items, int capacity) {
     if (kind == 1) return flat_grid(items, capacity).grid;
     return std::min(items, capacity);
 }
+// Holds the stream ~80 us so the timed launches are queued before their start event runs: the
+// event pairs then measure GPU time only, not the host's launch submission after a sync.
+__global__ void hold() {
+    const long long start = clock64();
+    while (clock64() - start < 200000) {}
+}
 void launch(int kind, bool down, const Job *jobs, int njobs, const half *x, float *out, int rows, int cap_gu,
             int cap_down) {
+    // The engine's `launch_flat`: work within one wave launches `project` with its own grid.
+    if (kind == 1 && flat_grid((down ? H : I) / 64 * njobs * (down ? 1 : 2) * SPLITS, down ? cap_down : cap_gu).per <= 1)
+        kind = 0;
     if (!down) {
         const int items = (I / 64) * njobs * 2 * SPLITS;
         if (kind == 0)
@@ -231,6 +243,7 @@ int main() {
             for (int k = 0; k < 3; ++k) {
                 const Variant &v = VARIANTS[(rep + k) % 3];
                 const Job *jr = jobs + size_t((rep * 3 + k) % rotations) * nj;
+                hold<<<1, 1>>>();
                 OK(cudaEventRecord(ev[0]));
                 launch(v.kind, false, jr, nj, x, out, rows, cap_gu, cap_down);
                 OK(cudaEventRecord(ev[1]));

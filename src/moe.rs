@@ -220,6 +220,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn ds_expert_flat_grid(items: i32, capacity: i32, grid: *mut i32, per: *mut i32);
     #[cfg(test)]
+    fn ds_expert_flat_loops(items: i32, capacity: i32) -> i32;
+    #[cfg(test)]
     fn ds_expert_flat_item(w: i32, tiles: i32, jobs: i32, bx: *mut i32, by: *mut i32, bz: *mut i32);
     #[cfg(test)]
     fn ds_expert_flat_shape(down: i32, splits: i32, tiles: *mut i32, zs: *mut i32);
@@ -6802,7 +6804,8 @@ pub(crate) struct DecodeMoeStats {
     fetch_late_one: bool,
     fetch_late_one_passes: u64,
     fetch_late_one_fallbacks: u64,
-    /// `WW_EXPERT_FLAT=1`: flat `project` launches (two per resident pass).
+    /// `WW_EXPERT_FLAT=1`: looping `project_flat` launches (up to two per resident
+    /// pass; a projection within one wave launches `project` and is not counted).
     expert_flat: bool,
     expert_flat_launches: u64,
     /// `WW_EXPERT_GRID_FIT=1`.
@@ -12133,6 +12136,14 @@ mod tests {
         assert_eq!(flat(4 * 640, 2256), (1280, 2));
         assert_eq!(flat(0, 2256), (0, 0));
         assert_eq!(flat(100, 0), (100, 1), "no capacity: one CTA per item");
+        // Dispatch (review 2026-12-11): work within one wave, or no capacity,
+        // launches `project` with today's grid; only overflow runs `project_flat`.
+        let loops = |items: i32, capacity: i32| unsafe { ds_expert_flat_loops(items, capacity) } != 0;
+        assert!(!loops(576, 2256) && !loops(3 * 576, 2256) && !loops(2256, 2256) && !loops(100_000, 0));
+        assert!(loops(2257, 2256) && loops(4 * 576, 2256) && loops(46 * 640, 2256));
+        for items in 1..=3 * 2256 {
+            assert_eq!(loops(items, 2256), flat(items, 2256).1 > 1, "{items} items");
+        }
         let mut stock_worst_tail = 1.0f64;
         let mut checked = 0;
         for capacity in [2256, 1880, 1504] {

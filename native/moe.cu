@@ -241,6 +241,9 @@ __host__ __device__ inline FlatGrid flat_grid(int items, int capacity) {
     const int per = (items + capacity - 1) / capacity;
     return {(items + per - 1) / per, per};
 }
+// Whether `launch_flat` runs `project_flat` (more than one item per CTA);
+// otherwise it launches `project` with today's grid.
+__host__ __device__ inline bool flat_loops(const FlatGrid &g) { return g.per > 1; }
 // `__launch_bounds__(128, 12)`: the 12 resident CTAs per SM of `project`.
 template <int projection, bool mcg, bool paired, bool packed_decode>
 __global__ void __launch_bounds__(128, 12) project_flat(const Job *jobs, const half *x, float *partial, int rows,
@@ -672,7 +675,8 @@ static bool expert_flat_on() {
     static const bool on = [] { const char *v = ds_getenv_flag("WW_EXPERT_FLAT"); return v && v[0] == '1' && !v[1]; }();
     return on;
 }
-// Flat projection launches (gate/up and down each count one).
+// Looping flat projection launches (gate/up and down each count one; work
+// within one wave launches `project` and is not counted).
 static std::atomic<unsigned long long> flat_launches{0};
 
 // Passes per kernel sequence, for the tests and WW_STEP_TIMING-style reports:
@@ -704,13 +708,21 @@ static int flat_capacity() {
     cached[device].store(c, std::memory_order_relaxed);
     return c;
 }
-// One flat projection over `project`'s grid (tiles, jobs, zs).
+// One flat projection over `project`'s grid (tiles, jobs, zs). Work that
+// fits the co-resident CTAs (per == 1, or no capacity) launches `project`
+// with today's grid: the same kernel and launch as the flag-off path, not a
+// looping kernel that runs one item per CTA.
 template <int projection, bool mcg, bool paired, bool packed_decode>
 static void launch_flat(const Job *jobs, const half *x, float *partial, int rows, int splits, int tiles,
                         int njobs, int zs, cudaStream_t stream) {
     const int items = tiles * njobs * zs;
     const FlatGrid g = flat_grid(items, flat_capacity<projection, mcg, paired, packed_decode>());
     if (g.grid <= 0) return;
+    if (!flat_loops(g)) {
+        project<projection, mcg, paired, packed_decode><<<dim3(tiles, njobs, zs), 128, 0, stream>>>(jobs, x, partial,
+                                                                                                    rows, splits);
+        return;
+    }
     project_flat<projection, mcg, paired, packed_decode><<<g.grid, 128, 0, stream>>>(jobs, x, partial, rows, splits,
                                                                                     tiles, njobs, items);
     flat_launches.fetch_add(1, std::memory_order_relaxed);
@@ -2360,6 +2372,7 @@ extern "C" void ds_expert_flat_force(int v) { expert_flat_forced.store(v); }
 extern "C" int ds_expert_flat_on() { return expert_flat_on() ? 1 : 0; }
 extern "C" unsigned long long ds_expert_flat_launches() { return flat_launches.load(std::memory_order_relaxed); }
 // The flat grid arithmetic the launcher uses (no CUDA call; CPU tests).
+extern "C" int ds_expert_flat_loops(int items, int capacity) { return flat_loops(flat_grid(items, capacity)) ? 1 : 0; }
 extern "C" void ds_expert_flat_grid(int items, int capacity, int *grid, int *per) {
     const FlatGrid g = flat_grid(items, capacity);
     *grid = g.grid;

@@ -166,7 +166,7 @@ Both levers are dispatch-only flags, runtime-switchable through `/admin/flags` (
 
 | Flag | Name in the arms | Read | `/metrics` `decode_moe` |
 |---|---|---|---|
-| `WW_EXPERT_FLAT=1` (O1) | X1 | per resident pass (native cell) | `expert_flat`, `expert_flat_launches` (2 per pass) |
+| `WW_EXPERT_FLAT=1` (O1) | X1 | per resident pass (native cell) | `expert_flat`, `expert_flat_launches` (looping launches only: up to 2 per pass, 0 when both projections fit one wave) |
 | `WW_FETCH_EARLY=1` (O2a) | X2 | per waiting layer | `fetch_early`, `fetch_early_layers`, `fetch_early_copies` |
 | `WW_FETCH_LATE_ONE=1` (O2b) | X3 | per waiting layer | `fetch_late_one`, `fetch_late_one_passes`, `fetch_late_one_fallbacks` |
 
