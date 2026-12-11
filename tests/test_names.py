@@ -58,8 +58,8 @@ class ComposeNames(unittest.TestCase):
         self.assertIn("SERVICE=white-whale-bench", lib)
         self.assertIn('PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")', lib)
         self.assertIn("PROD_CONTAINERS+=(dsv41-flash-rust)", lib)
-        self.assertIn('local cmd="${WW_RESTORE_CMD:-$REPO/tools/ww up}"', lib)
-        self.assertIn('production_env "$REPO/tools/ww" down', lib)
+        self.assertIn('local cmd="${WW_RESTORE_CMD:-$PROD_REPO/tools/ww up}"', lib)
+        self.assertIn('production_env "$PROD_REPO/tools/ww" down', lib)
         self.assertIn('service = "white-whale-bench"', (REPO / "benchmarks/harness/warm_bracket.py").read_text())
 
     def test_production_containers_include_the_pre_rename_name_once(self):

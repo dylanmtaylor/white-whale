@@ -119,14 +119,16 @@ def _file_values(path):
 
 def api_key(environ=None):
     """The engine's bearer token: API_KEY, then the first NON-EMPTY of WW_API_KEY, LITELLM_MASTER_KEY,
-    DSV41_API_KEY from the environment, then from each env file in turn. None when nothing is set."""
+    DSV41_API_KEY from the environment, then the same names in the env files, name by name (each name in every file,
+    the bridge first, before the next name): the key Compose gives the server, ${WW_API_KEY:-${LITELLM_MASTER_KEY}}
+    over all env files. None when nothing is set."""
     env = os.environ if environ is None else environ
     for name in ("API_KEY",) + KEY_NAMES:
         if env.get(name):
             return env[name]
-    for path in env_files(environ):
-        values = _file_values(path)
-        for name in KEY_NAMES:
+    files = [_file_values(path) for path in env_files(environ)]
+    for name in KEY_NAMES:
+        for values in files:
             if values.get(name):
                 return values[name]
     return None

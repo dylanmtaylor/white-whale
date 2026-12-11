@@ -33,6 +33,8 @@ WW_ENV_FILE=~/llm/models/.env   # the bridge: key, prefix dir and overrides from
 WW_DEFAULT_MAX_TOKENS=65536     # output cap of the workstation's shared clients (the rotation template's value)
 ```
 
+- The harness restores production from the checkout it runs from when that one has `deploy/.env`; from a linked worktree (no `deploy/.env`) it uses the main worktree's `tools/ww`, compose files and `plans/` (`WW_PROD_REPO` overrides; `benchmarks/harness/lib.sh`). Production therefore follows whatever branch that checkout has checked out: keep promoted settings on it, or point `WW_PROD_REPO` at a checkout of `main`. `restore_production` writes `<out>/restore.log`.
+- `WW_DEFAULT_MAX_TOKENS=65536` lives only in this `deploy/.env`: a shell that exports `WW_ENV_FILE` makes that file the only env file and drops it (and the image selection of `deploy/.env`).
 - `WW_ENV_FILE` is the one bridge to files outside the checkout: `tools/ww`, the harness, `tools/ww_env.py` and `ww-top` read the file it names (here `LITELLM_MASTER_KEY`, `WW_HOST_PREFIX_DIR`, `WW_THINK_STYLE`), and its values win over `deploy/.env`. Without that line nothing under `~/llm` is read.
 - `tools/ww env` shows the resolved values and their source; `tools/ww status` the container, image and health.
 
@@ -41,6 +43,7 @@ WW_DEFAULT_MAX_TOKENS=65536     # output cap of the workstation's shared clients
 `model-cli` is the workstation's private rotation tool (the `~/llm` repo: one model at a time on GPUs 1 and 2, LiteLLM routing on port 4000). It is not needed to run, operate or benchmark the engine.
 
 - `model-cli switch white-whale` / `model-cli stop` start and stop the same container: its generated compose file (`~/llm/models/white-whale.yml`, from the template `~/llm/model-cli/templates/models/white-whale.yml`) mirrors `compose.yml` + `deploy/profiles/tp2-prefill.yml` with project `models`, service and container `white-whale`, image `${WW_TP2_IMAGE:-white-whale:latest}`, overrides in `~/llm/models/.env` (bridged here by `WW_ENV_FILE`). Use it to switch between White Whale and the other rotation models (the vLLM recipe is `dsv41-flash-exl3`); `switch` also stops a container still named `dsv41-flash-rust` (the deprecated alias id).
-- The template keeps its own copy of the settings: after promoting a setting in `deploy/profiles/tp2-prefill.yml`, update the template and run `model-cli sync` so both start the same engine.
+- The template keeps its own copy of the settings: after promoting a setting in `deploy/profiles/tp2-prefill.yml`, update the template and run `model-cli sync` so both start the same engine. Order: the image first (build, then move `white-whale:latest` or `tools/ww switch-image`), then the template and `model-cli sync`, so `model-cli switch` never starts the old image with a flag it does not know.
+- Harness values for this host: `VLLM_COMPOSE=~/llm/models/dsv41-flash-exl3.yml` for `vllm_reference.sh` (project directory `~/llm/models`, whose `.env` has the key; project `models`), and `LITELLM_BASE=http://127.0.0.1:4000 LITELLM_MODEL="DeepSeek V4.1 Flash (Rust TP2)"` for `turn_ttft.sh end` to send its smoke through LiteLLM as before (default: the engine directly).
 - Coding clients through LiteLLM (web search via SearXNG, spend logs): `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`, `omp`); direct to the engine: `tools/ww client ...`.
 - `tools/ww up` and `model-cli switch` address the same container; stop the running one with either tool before switching to a different rotation model.

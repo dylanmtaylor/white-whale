@@ -640,7 +640,8 @@ Driver variables of `benchmarks/harness/` (`lib.sh`, `warm_bracket.sh`). Engine 
 | `WW_BENCH_OUT` | benchmarks/harness/out (warm_bracket.sh: benchmarks/results/agents/warm-<timestamp>) | Output directory; its prefix-scratch/ is the private prefix tier. |
 | `WW_ENV_FILE` | the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env | Env file Compose reads (--env-file): API key and setup variables. When the shell sets it, it is the only env file; otherwise deploy/.env may name one (the bridge, read first; for Compose it wins). The same files as tools/ww and tools/ww_env.py env_files; kept when production is restored. |
 | `WW_PROD_CONTAINER` | white-whale | Production container (default: container_name of compose.yml). Stopping production runs tools/ww down, then docker stop + rm for any production container left. The pre-rename name dsv41-flash-rust is also stopped and counted as production for one release cycle. The harness's own container is white-whale-bench. |
-| `WW_RESTORE_CMD` | tools/ww up | Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it. |
+| `WW_RESTORE_CMD` | tools/ww up | Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it. Default: WW_PROD_REPO's tools/ww up; its output goes to <out>/restore.log and a failure is reported on stderr. |
+| `WW_PROD_REPO` | this checkout | Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout. |
 | `WW_GPUS` | 1,2 | The two inference GPUs: Compose, VRAM samplers and GPU-in-use checks. |
 | `WW_PORT` | 8001 | Engine port. |
 | `WW_BASE` | http://127.0.0.1:$WW_PORT | URL every driver and client uses. |

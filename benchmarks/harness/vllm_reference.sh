@@ -71,8 +71,13 @@ trap finish EXIT
 } > "$O/meta"
 [ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && { echo "lmcache dir exists" >> "$O/meta"; exit 2; }
 stamp stop_production; stop_production
-apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${WW_GPUS:-1,2}" 2>/dev/null)
-[ -z "$apps" ] || { echo "inference GPUs ${WW_GPUS:-1,2} still in use: $apps (stop that server first)" | tee -a "$O/meta" >&2; exit 1; }
+# the stopped engine's processes can hold the GPUs for a few seconds (as warm_bracket.sh: up to 60 s)
+for _ in $(seq 1 30); do
+    apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${WW_GPUS:-1,2}" 2>/dev/null)
+    [ -z "$apps" ] && break; sleep 2
+done
+# another server holds them: do not restore production onto busy GPUs on exit either
+[ -z "$apps" ] || { echo "inference GPUs ${WW_GPUS:-1,2} still in use: $apps (stop that server first; production NOT restored)" | tee -a "$O/meta" >&2; RESTORE=0; exit 1; }
 printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
 stamp boot_start
 docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1

@@ -69,16 +69,17 @@ ww_env_files() {
 }
 
 ww_api_key() {
-    local n f v
+    local n f v files=()
     for n in API_KEY WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
         [ -n "${!n:-}" ] && { printf '%s\n' "${!n}"; return 0; }
     done
-    while IFS= read -r f; do
-        [ -f "$f" ] || continue
-        for n in WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
+    while IFS= read -r f; do [ -f "$f" ] && files+=("$f"); done < <(ww_env_files)
+    # name by name over every file (as Compose resolves ${WW_API_KEY:-${LITELLM_MASTER_KEY}} for the server)
+    for n in WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
+        for f in "${files[@]}"; do
             v=$(grep -E "^$n=" "$f" | head -1 | cut -d= -f2-)
             [ -n "$v" ] && { printf '%s\n' "$v"; return 0; }
         done
-    done < <(ww_env_files)
+    done
     return 1
 }

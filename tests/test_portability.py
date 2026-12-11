@@ -63,7 +63,7 @@ class RestoreProduction(unittest.TestCase):
                 restore_production
             """
             env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump),
-                            WW_ENV_FILE=str(t / "bridge.env"))
+                            WW_ENV_FILE=str(t / "bridge.env"), WW_PROD_REPO=str(REPO))
             r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertTrue(dump.exists(), r.stderr)
             args = (t / "compose.env.args").read_text().split()
@@ -85,6 +85,38 @@ class RestoreProduction(unittest.TestCase):
             self.assertIn("WW_ENV_FILE", seen, "the env file pointer must reach production")
             self.assertIn("PATH", seen)
 
+    def test_a_linked_worktree_restores_from_the_main_checkout(self):
+        """A harness run from a linked worktree (no deploy/.env there) restores production with the main worktree's
+        tools/ww; output goes to $OUT/restore.log; a failed restore says so on stderr."""
+        import shutil
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            main = t / "main"
+            for rel in ("benchmarks/harness/lib.sh", "benchmarks/harness/production.env", "tools/ww_env.sh",
+                        "compose.yml"):
+                (main / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO / rel, main / rel)
+            (main / "tools" / "ww").write_text('#!/bin/sh\necho "$0 $*" >> "$CALLS"\nexit ${STUB_RC:-0}\n')
+            (main / "tools" / "ww").chmod(0o755)
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(main)]
+            subprocess.run(["git", "init", "-q", str(main)], check=True)
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "x"], check=True)
+            subprocess.run(git + ["worktree", "add", "-q", str(t / "wt")], check=True)
+            (main / "deploy").mkdir()
+            (main / "deploy" / ".env").write_text("WW_DEFAULT_MAX_TOKENS=65536\n")  # gitignored in the real repo
+            calls = t / "calls"
+            env = clean_env(t, CALLS=str(calls), WW_BENCH_OUT=str(t / "out"))
+            lib = t / "wt" / "benchmarks/harness/lib.sh"
+
+            def run(rc):
+                return subprocess.run(["bash", "-c", f"source {lib}; restore_production"],
+                                      env=env | {"STUB_RC": rc}, capture_output=True, text=True)
+            run("0")
+            self.assertEqual(calls.read_text().split()[:2], [str(main / "tools" / "ww"), "up"])
+            self.assertIn("tools/ww up", (t / "out" / "restore.log").read_text())
+            self.assertIn("restore_production FAILED (exit 3)", run("3").stderr)
+
     def test_stop_production_runs_ww_down_then_removes_leftovers(self):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
@@ -94,7 +126,7 @@ class RestoreProduction(unittest.TestCase):
                                          'case "$1 $2" in "ps -aq") case "$*" in *dsv41*) echo id ;; esac ;; esac\n')
             (stub / "docker").chmod(0o755)
             env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", CALLS=str(t / "calls"),
-                            WW_BENCH_OUT=str(t / "out"))
+                            WW_BENCH_OUT=str(t / "out"), WW_PROD_REPO=str(REPO))
             subprocess.run(["bash", "-c", f"source {LIB}; WW_PORT=1 stop_production"], env=env, check=True,
                            capture_output=True)
             calls = (t / "calls").read_text().splitlines()
@@ -110,7 +142,8 @@ class KeyResolution(unittest.TestCase):
         #  expected). The bridged file is named by deploy/.env's own WW_ENV_FILE line.
         ("WW_API_KEY=\nLITELLM_MASTER_KEY=from-bridge\n", "", None, {}, "from-bridge"),  # empty WW_API_KEY skipped
         ("LITELLM_MASTER_KEY=lm\nWW_API_KEY=ww\n", "", None, {}, "ww"),                     # WW_API_KEY first
-        ("LITELLM_MASTER_KEY=bridge\n", "WW_API_KEY=deploy\n", None, {}, "bridge"),         # the bridge wins
+        ("LITELLM_MASTER_KEY=bridge\n", "WW_API_KEY=deploy\n", None, {}, "deploy"),         # WW_API_KEY first, as Compose
+        ("WW_API_KEY=bridge\n", "WW_API_KEY=deploy\n", None, {}, "bridge"),                 # same name: the bridge wins
         (None, "WW_API_KEY=deploy\n", None, {}, "deploy"),
         ("LITELLM_MASTER_KEY=bridge\n", "", "WW_API_KEY=explicit\n", {}, "explicit"),       # shell WW_ENV_FILE alone
         ("LITELLM_MASTER_KEY=file\n", "", None, {"WW_API_KEY": "from-env"}, "from-env"),

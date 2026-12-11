@@ -99,7 +99,7 @@ pub fn file_values(text: &str) -> Vec<(String, String)> {
 }
 
 /// `--api-key` (an explicitly empty flag disables the header), else the first non-empty of
-/// `KEY_NAMES` in the environment, else of `KEY_NAMES` in each env file in turn.
+/// `KEY_NAMES` in the environment, else each of `KEY_NAMES` in every env file (in lookup order) before the next name.
 pub fn resolve_key(
     flag: Option<&str>,
     env: &dyn Fn(&str) -> Option<String>,
@@ -118,12 +118,15 @@ pub fn resolve_key(
             return (Some(v), KeySource::Env(name.into()));
         }
     }
-    for path in files {
-        let Some(text) = read(path) else { continue };
-        let values = file_values(&text);
-        for name in KEY_NAMES {
+    // Name by name over every file, as Compose resolves the server's ${WW_API_KEY:-${LITELLM_MASTER_KEY}}.
+    let parsed: Vec<(&PathBuf, Vec<(String, String)>)> = files
+        .iter()
+        .filter_map(|p| read(p).map(|text| (p, file_values(&text))))
+        .collect();
+    for name in KEY_NAMES {
+        for (path, values) in &parsed {
             if let Some((_, v)) = values.iter().find(|(k, v)| k == name && !v.is_empty()) {
-                return (Some(v.clone()), KeySource::File(path.clone(), name.into()));
+                return (Some(v.clone()), KeySource::File((*path).clone(), name.into()));
             }
         }
     }
@@ -221,6 +224,20 @@ mod tests {
         assert_eq!(
             resolve_key(None, &env_of(&[]), &[], &read),
             (None, KeySource::None)
+        );
+        // Name by name over all files (the server's key under Compose): a later file's WW_API_KEY beats an
+        // earlier file's LITELLM_MASTER_KEY.
+        let read2 = |p: &Path| match p.to_str().unwrap() {
+            "/a/.env" => Some("LITELLM_MASTER_KEY=lma\n".to_string()),
+            "/b/.env" => Some("WW_API_KEY=wwb\n".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            resolve_key(None, &env_of(&[]), &files, &read2),
+            (
+                Some("wwb".into()),
+                KeySource::File("/b/.env".into(), "WW_API_KEY".into())
+            )
         );
     }
 

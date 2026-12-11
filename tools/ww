@@ -137,9 +137,9 @@ def key_source(environ=None):
     for name in ("API_KEY",) + ww_env.KEY_NAMES:
         if env.get(name):
             return env[name], f"${name}"
-    for path in ww_env.env_files(environ):
-        values = read_env_file(path)
-        for name in ww_env.KEY_NAMES:
+    files = [(path, read_env_file(path)) for path in ww_env.env_files(environ)]
+    for name in ww_env.KEY_NAMES:  # name by name over every file, as Compose resolves the server's key
+        for path, values in files:
             if values.get(name):
                 return values[name], f"{name} in {path}"
     return None, "none (open server)"
@@ -450,15 +450,23 @@ def write_image(tag, previous):
     DEPLOY_ENV.write_text("\n".join(out) + "\n")
 
 
+def warn_if_overridden(tag):
+    """deploy/.env loses to the shell and to the bridged env file (Compose order): say so when either sets another
+    image, or the next `ww up` (and the harness restore) silently starts that one."""
+    value, source = resolve("WW_TP2_IMAGE")
+    if value != tag:
+        note(f"WW_TP2_IMAGE still resolves to {value} ({source}), which overrides deploy/.env: change or remove it "
+             "there, or `ww up` starts that image")
+
+
 def cmd_switch_image(a):
-    if os.environ.get("WW_TP2_IMAGE"):
-        note("WW_TP2_IMAGE is set in this shell: it overrides deploy/.env until you unset it")
     previous = setting("WW_TP2_IMAGE")
     if docker_out("image", "inspect", "-f", "{{.Id}}", a.tag) is None:
         note(f"{a.tag} is not present locally: pull or build it before `ww up`")
     write_image(a.tag, previous)
     print(f"WW_TP2_IMAGE={a.tag} in {DEPLOY_ENV} (was {previous}). Apply: `ww down`, wipe the prefix tier "
           "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    warn_if_overridden(a.tag)
     return 0
 
 
@@ -506,6 +514,7 @@ def cmd_rollback(a):
         write_image(tag, setting("WW_TP2_IMAGE"))
     print(f"WW_TP2_IMAGE={tag} in {DEPLOY_ENV} (from {how}). Apply: `ww down`, wipe the prefix tier "
           "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    warn_if_overridden(tag)
     return 0
 
 

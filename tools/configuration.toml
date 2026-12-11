@@ -341,7 +341,11 @@ meaning = "Production container (default: container_name of compose.yml). Stoppi
 
 [harness.WW_RESTORE_CMD]
 default = "tools/ww up"
-meaning = "Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it."
+meaning = "Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it. Default: WW_PROD_REPO's tools/ww up; its output goes to <out>/restore.log and a failure is reported on stderr."
+
+[harness.WW_PROD_REPO]
+default = "this checkout"
+meaning = "Checkout production is stopped and restored from (its tools/ww, compose files, plans/ and deploy/.env). Default: this checkout when it has deploy/.env, else the main worktree when that one has deploy/.env and tools/ww (a harness run from a linked worktree, which has no deploy/.env), else this checkout."
 
 [harness.WW_GPUS]
 default = "1,2"

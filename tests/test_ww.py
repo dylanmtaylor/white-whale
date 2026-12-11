@@ -304,6 +304,17 @@ class Images(WwTestCase):
         self.assertNotIn("# ww: previous", text)
         self.assertEqual(text.count("WW_TP2_IMAGE="), 1)
 
+    def test_switch_image_warns_when_the_bridge_or_the_shell_overrides_it(self):
+        bridge = self.t / "bridge.env"
+        bridge.write_text("WW_TP2_IMAGE=white-whale:pinned\n")
+        self.deploy_env(f"WW_ENV_FILE={bridge}\n")
+        r = self.ww("switch-image", "white-whale:new")
+        self.assertIn(f"still resolves to white-whale:pinned ({bridge})", r.stderr)
+        r = self.ww("switch-image", "white-whale:new", env={"WW_TP2_IMAGE": "white-whale:shell"})
+        self.assertIn("still resolves to white-whale:shell (environment)", r.stderr)
+        bridge.write_text("")
+        self.assertNotIn("still resolves", self.ww("switch-image", "white-whale:new").stderr)
+
     def test_switch_image_creates_deploy_env_and_warns_on_a_missing_tag(self):
         r = self.ww("switch-image", "ghcr.io/x/white-whale:1", env={"MISSING_IMAGES": "ghcr.io/x/white-whale:1"})
         self.assertIn("not present locally", r.stderr)

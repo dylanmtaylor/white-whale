@@ -12,8 +12,11 @@
 #   WW_PROD_CONTAINER  production container stopped before a run (default: container_name in compose.yml,
 #                     white-whale; the pre-rename name dsv41-flash-rust is also stopped if it still runs,
 #                     one release cycle)
-#   WW_RESTORE_CMD   command run by restore_production (default: tools/ww up, i.e. compose.yml +
-#                     deploy/profiles/tp2-prefill.yml with the same env files)
+#   WW_RESTORE_CMD   command run by restore_production (default: $PROD_REPO/tools/ww up, i.e. compose.yml +
+#                     deploy/profiles/tp2-prefill.yml with that checkout's env files); output in $OUT/restore.log
+#   WW_PROD_REPO     checkout production starts from (its tools/ww, compose files, plans/ and deploy/.env;
+#                     default: this checkout when it has deploy/.env, else the main worktree when that one has
+#                     deploy/.env and tools/ww, else this checkout). A linked worktree has no deploy/.env (gitignored)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
@@ -23,6 +26,14 @@ REPO="$(cd "$HARNESS/../.." && pwd)"
 # WW_* names; legacy-prefix exports and ENV=VAL arguments are mapped (one deprecation line each).
 # shellcheck source=../../tools/ww_env.sh
 source "$REPO/tools/ww_env.sh"; ww_env_import
+# Production checkout (WW_PROD_REPO above): a harness run from a linked worktree must not restore production from
+# the worktree, where `tools/ww up` refuses (no deploy/.env) and plans/ disappears with the worktree.
+PROD_REPO=${WW_PROD_REPO:-$REPO}
+if [ -z "${WW_PROD_REPO:-}" ] && [ ! -f "$REPO/deploy/.env" ]; then
+    _m=$(git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+    [ -n "$_m" ] && [ -f "$_m/deploy/.env" ] && [ -x "$_m/tools/ww" ] && PROD_REPO=$_m
+    unset _m
+fi
 OUT="${WW_BENCH_OUT:-$HARNESS/out}"
 # Compose --env-file arguments: ww_env_files reversed (later wins), existing files only. Production (tools/ww) uses
 # the same files.
@@ -41,7 +52,7 @@ SERVICE=white-whale-bench
 HARNESS_PROJECT=white-whale-bench
 # Production containers: WW_PROD_CONTAINER (default: compose.yml's container_name), plus the pre-rename name until
 # every host switched (rename note, stage 2; drop dsv41-flash-rust after one release cycle).
-PROD_DEFAULT=$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$REPO/compose.yml" | head -1)
+PROD_DEFAULT=$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$PROD_REPO/compose.yml" | head -1)
 PROD_DEFAULT=${PROD_DEFAULT:-white-whale}
 PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")
 [ "${PROD_CONTAINERS[0]}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
@@ -143,7 +154,7 @@ server_up() {
 # (WW_PROD_CONTAINER, the pre-rename name, a container started from another copy of the compose files).
 stop_production() {
     local c
-    production_env "$REPO/tools/ww" down >/dev/null 2>&1 || true
+    production_env "$PROD_REPO/tools/ww" down >/dev/null 2>&1 || true
     for c in "${PROD_CONTAINERS[@]}"; do
         docker ps -aq -f "name=^$c\$" | grep -q . || continue
         { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1 || true
@@ -166,9 +177,11 @@ xid_count() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 # restore_production: start production again without any harness setting: WW_RESTORE_CMD, default `tools/ww up`
 # (compose.yml + deploy/profiles/tp2-prefill.yml, the same env files, waits until healthy).
 restore_production() {
-    local cmd="${WW_RESTORE_CMD:-$REPO/tools/ww up}"
+    local cmd="${WW_RESTORE_CMD:-$PROD_REPO/tools/ww up}"
+    echo "$(date -Is) restore_production: $cmd" >> "$OUT/restore.log"
     # shellcheck disable=SC2086  # WW_RESTORE_CMD is a command line
-    production_env $cmd >/dev/null 2>&1 || true
+    production_env $cmd >> "$OUT/restore.log" 2>&1 \
+        || echo "restore_production FAILED (exit $?): $cmd; output in $OUT/restore.log" >&2
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s
