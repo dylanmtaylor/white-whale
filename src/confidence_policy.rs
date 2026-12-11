@@ -245,9 +245,17 @@ fn env(name: &str) -> Result<Option<String>> {
     }
 }
 
-/// Parsed once per process (first call, at `Model::open`); an error is kept
-/// and returned to every caller.
+/// The boot configuration is parsed once per process (first call, at
+/// `Model::open`); an error is kept and returned to every caller. A runtime
+/// change of either flag (`POST /admin/flags`, docs/notes/runtime-flags-2026-12-11.md)
+/// publishes a policy parsed from the merged values ([`republish`]), read from
+/// the next draft call on (`Gate::configured`, once per step).
 pub(crate) fn configured() -> Result<Option<&'static Configured>> {
+    let published = RUNTIME.load(std::sync::atomic::Ordering::Acquire);
+    if !published.is_null() {
+        // SAFETY: every published pointer is a leaked `Box` (never freed).
+        return Ok(unsafe { &*published }.as_ref());
+    }
     static CONFIG: OnceLock<std::result::Result<Option<Configured>, String>> = OnceLock::new();
     let config = CONFIG.get_or_init(|| load().map_err(|e| format!("{e:#}")));
     match config {
@@ -256,16 +264,66 @@ pub(crate) fn configured() -> Result<Option<&'static Configured>> {
     }
 }
 
-fn load() -> Result<Option<Configured>> {
-    let policy = env("WW_CONFIDENCE_POLICY")?;
-    let solo = env("WW_CONFIDENCE_POLICY_SOLO")?;
-    if policy.as_deref().is_none_or(|v| v.trim().is_empty())
-        && solo.as_deref().is_none_or(|v| v.trim().is_empty())
-    {
+/// The runtime policy: null = the boot configuration. Each publication leaks
+/// one small `Option<Configured>` (a step may still hold the previous
+/// `&'static`); a flip is an operator action, so the total stays tiny.
+static RUNTIME: std::sync::atomic::AtomicPtr<Option<Configured>> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// `/admin/flags` validation of `WW_CONFIDENCE_POLICY` (a non-empty value).
+pub(crate) fn valid_policy(v: &str) -> bool {
+    Policy::parse(v).is_ok()
+}
+
+/// `/admin/flags` validation of `WW_CONFIDENCE_POLICY_SOLO`: one side.
+pub(crate) fn valid_side(v: &str) -> bool {
+    !v.contains('/') && Side::parse(v).is_ok()
+}
+
+/// The policy for the values in effect: `policy` / `solo` as the boot
+/// reads them (`None` = unset), the legacy multi threshold from the boot
+/// environment (as at boot, it only names the legacy side in the trace).
+pub(crate) fn resolve(policy: Option<&str>, solo: Option<&str>) -> Result<Option<Configured>> {
+    let policy = policy.filter(|v| !v.trim().is_empty());
+    let solo = solo.filter(|v| !v.trim().is_empty());
+    if policy.is_none() && solo.is_none() {
         return Ok(None);
     }
     let legacy = super::legacy_thresholds()?;
-    let config = Configured::from_env_values(policy.as_deref(), solo.as_deref(), legacy.multi)?;
+    Configured::from_env_values(policy, solo, legacy.multi)
+}
+
+/// Called by the runtime flag store (on the inference thread, between engine
+/// calls) after either cell changed: publish the merged policy, or return to
+/// the boot configuration once neither cell is overridden.
+pub(crate) fn republish() {
+    use crate::runtime_flags::{text_value, CONFIDENCE_POLICY, CONFIDENCE_POLICY_SOLO};
+    use std::sync::atomic::Ordering::Release;
+    if CONFIDENCE_POLICY.get().is_none() && CONFIDENCE_POLICY_SOLO.get().is_none() {
+        RUNTIME.store(std::ptr::null_mut(), Release);
+        return;
+    }
+    let env = |name: &str| crate::env::var(name).ok();
+    let policy = text_value(&CONFIDENCE_POLICY, "WW_CONFIDENCE_POLICY", env);
+    let solo = text_value(&CONFIDENCE_POLICY_SOLO, "WW_CONFIDENCE_POLICY_SOLO", env);
+    // Both values passed `valid_policy` / `valid_side` (or the boot), so this
+    // parses; should it not, the gate keeps the legacy rule (logged).
+    let config = resolve(policy.as_deref(), solo.as_deref()).unwrap_or_else(|e| {
+        eprintln!("runtime flags: confidence policy not applied ({e:#}); legacy threshold rule");
+        None
+    });
+    match &config {
+        Some(c) => eprintln!("{} (runtime)", c.boot_line()),
+        None => eprintln!("confidence policy: none (runtime; legacy WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)"),
+    }
+    RUNTIME.store(Box::into_raw(Box::new(config)), Release);
+}
+
+fn load() -> Result<Option<Configured>> {
+    let policy = env("WW_CONFIDENCE_POLICY")?;
+    let solo = env("WW_CONFIDENCE_POLICY_SOLO")?;
+    // The same parse a runtime change publishes (`republish`).
+    let config = resolve(policy.as_deref(), solo.as_deref())?;
     if config.is_some() {
         let adaptive = env("WW_ADAPTIVE_DRAFT_BUDGET")?.is_some_and(|v| v == "1");
         let budget = env("WW_BATCH_DRAFT_BUDGET_PER_REQUEST")?.is_some_and(|v| !v.is_empty());

@@ -460,7 +460,65 @@ fn graph_guard() -> Option<String> {
 /// The decode arena v2 runs only while its allow-list holds; a change that
 /// would break it is refused (the arena is not turned off mid-run).
 fn arena_audit(view: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    crate::runtime::decode_arena_v2::refusal_if_enabled(view)
+    crate::runtime::decode_arena_v2::refusal_if_enabled(view).or_else(|| {
+        condition_refusal(view, |name| crate::env::var(name).ok(), crate::model::prefix_share::inert_on_boot())
+    })
+}
+
+/// Conditions a merged view must meet beyond each value's own check
+/// (docs/notes/runtime-flags-2026-12-11.md §3); `None` = accepted.
+/// - A confidence policy can not meet a budget allocator (the boot check of
+///   `confidence_policy::load`; both allocators are boot-only).
+/// - Prompt lookup can not be turned on, nor widened past `WW_LOOKUP_K`,
+///   beyond the boot's lookup: the warm-up verified only the boot's widths,
+///   and the repetition-consensus tables exist only on a lookup boot.
+/// - `WW_PREFIX_SHARE=1` needs a boot where sharing can be in effect (an
+///   active grid and RAM tier, `prefix_share::inert_reason`): `share_inert`
+///   is that boot's reason, `None` when sharing can run.
+///
+/// `boot` reads the boot environment.
+pub(crate) fn condition_refusal(
+    view: &dyn Fn(&str) -> Option<String>,
+    boot: impl Fn(&str) -> Option<String>,
+    share_inert: Option<&'static str>,
+) -> Option<String> {
+    let set = |name: &str| view(name).is_some_and(|v| !v.trim().is_empty());
+    if set("WW_CONFIDENCE_POLICY") || set("WW_CONFIDENCE_POLICY_SOLO") {
+        let adaptive = boot("WW_ADAPTIVE_DRAFT_BUDGET").as_deref() == Some("1");
+        let budget = boot("WW_BATCH_DRAFT_BUDGET_PER_REQUEST").is_some_and(|v| !v.is_empty());
+        if adaptive || budget {
+            return Some(
+                "WW_CONFIDENCE_POLICY / WW_CONFIDENCE_POLICY_SOLO cannot be combined with \
+                 WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST (boot-only)"
+                    .into(),
+            );
+        }
+    }
+    let boot_lookup = boot("WW_PROMPT_LOOKUP").as_deref() == Some("1");
+    if !boot_lookup && view("WW_PROMPT_LOOKUP").as_deref() == Some("1") {
+        return Some("WW_PROMPT_LOOKUP=1 needs a boot with WW_PROMPT_LOOKUP=1 (warm-up widths, lookup tables)".into());
+    }
+    if boot_lookup {
+        let boot_k = boot("WW_LOOKUP_K").and_then(|v| v.parse::<usize>().ok()).unwrap_or(32);
+        // Unset (`""`) is the reader's default width, 32 (`knobs`), which is
+        // wider than a boot below 32.
+        if let Some(k) = view("WW_LOOKUP_K").map_or(Some(32), |v| v.parse::<usize>().ok()) {
+            if k > boot_k {
+                return Some(format!(
+                    "WW_LOOKUP_K={k} is wider than the boot's {boot_k} (the warm-up verified lookup widths up to it)"
+                ));
+            }
+        }
+    }
+    // Only a change to 1: a boot that set 1 and is inert stays inert either
+    // way (`prefix_share::effective`), and refusing its own value would refuse
+    // every later change of any flag on that boot.
+    if view("WW_PREFIX_SHARE").as_deref() == Some("1") && boot("WW_PREFIX_SHARE").as_deref() != Some("1") {
+        if let Some(why) = share_inert {
+            return Some(format!("WW_PREFIX_SHARE=1 would be inert on this boot: {why}"));
+        }
+    }
+    None
 }
 
 // ---- Override cells of the Rust readers -------------------------------
@@ -510,6 +568,33 @@ pub(crate) static SPEC_ACCEPT_DELTA: Override = Override::new();
 pub(crate) static THINKING_TEMPERATURE: Override = Override::new();
 /// `WW_THINK_STYLE` (src/think_style.rs): 0 none, 1 terse.
 pub(crate) static THINK_STYLE: Override = Override::new();
+/// `WW_CONFIDENCE_POLICY` / `_SOLO` (src/confidence_policy.rs): an
+/// interned text code ([`intern`]); the parsed policy is republished by
+/// `confidence_policy::republish` when either cell changes.
+pub(crate) static CONFIDENCE_POLICY: Override = Override::new();
+pub(crate) static CONFIDENCE_POLICY_SOLO: Override = Override::new();
+/// `WW_CONFIDENCE_TRACE` (src/confidence.rs, src/round_trace.rs). Idle-only:
+/// trace ids are assigned at admission.
+pub(crate) static CONFIDENCE_TRACE: Override = Override::new();
+/// `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` (src/model.rs `finished_tool`).
+pub(crate) static IDLE_TOOL_PREFILL_MAX_TOKENS: Override = Override::new();
+/// The lookup knobs (src/prompt_lookup.rs `current`), read at admission.
+pub(crate) static PROMPT_LOOKUP: Override = Override::new();
+pub(crate) static LOOKUP_K: Override = Override::new();
+pub(crate) static ADAPTIVE_LOOKUP: Override = Override::new();
+/// `WW_OUTPUT_LOOKUP`: 0 off, 1 single, 2 always (`1`), 3 repeated.
+pub(crate) static OUTPUT_LOOKUP: Override = Override::new();
+pub(crate) static C1_OUTPUT_CONSENSUS: Override = Override::new();
+pub(crate) static EXTEND_REPETITION: Override = Override::new();
+/// `WW_HEAD_PARALLEL_PREFILL` (src/runtime.rs) and `WW_HEAD_PARALLEL_MIXED`
+/// (src/prompt_order.rs; 0 off, 1 on, 2 unset = the order's default).
+pub(crate) static HEAD_PARALLEL_PREFILL: Override = Override::new();
+pub(crate) static HEAD_PARALLEL_MIXED: Override = Override::new();
+/// `WW_PREFIX_SHARE` (idle-only), `_WINDOW_MS`, `_MIN_TOKENS` (0 = one
+/// chunk) (src/prefix_share.rs `effective`).
+pub(crate) static PREFIX_SHARE: Override = Override::new();
+pub(crate) static PREFIX_SHARE_WINDOW_MS: Override = Override::new();
+pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -571,6 +656,68 @@ fn tree_depth(v: &str) -> bool {
     matches!(v, "1" | "2")
 }
 
+/// Decimal digits only (no sign, no spaces, no leading zero), at most `max`.
+fn digits_upto(v: &str, max: u64) -> bool {
+    !v.is_empty()
+        && v.len() <= 7
+        && v.bytes().all(|b| b.is_ascii_digit())
+        && (v == "0" || !v.starts_with('0'))
+        && v.parse::<u64>().is_ok_and(|n| n <= max)
+}
+fn lookup_k(v: &str) -> bool {
+    digits_upto(v, 128) && v != "0"
+}
+fn output_lookup(v: &str) -> bool {
+    matches!(v, "0" | "1" | "single" | "repeated")
+}
+fn share_window(v: &str) -> bool {
+    digits_upto(v, crate::model::prefix_share::WINDOW_MS_MAX) && v != "0"
+}
+fn share_min_tokens(v: &str) -> bool {
+    digits_upto(v, 524_288) && v != "0"
+}
+fn idle_tool_tokens(v: &str) -> bool {
+    digits_upto(v, 524_288)
+}
+
+// ---- Interned text values (flags whose value is a string) ---------------
+
+/// Code of an unset text value.
+pub(crate) const TEXT_UNSET: u64 = NONE - 1;
+static TEXTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The cell code of a text value: its index in the process table (the same
+/// text always gets the same code), or [`TEXT_UNSET`]. Entries are never
+/// removed; the table grows by one per distinct value ever applied.
+pub(crate) fn intern(v: Option<&str>) -> u64 {
+    let Some(v) = v else { return TEXT_UNSET };
+    let mut texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    match texts.iter().position(|t| t == v) {
+        Some(i) => i as u64,
+        None => {
+            texts.push(v.to_string());
+            (texts.len() - 1) as u64
+        }
+    }
+}
+
+/// The text behind a code (`None` = unset).
+pub(crate) fn text(code: u64) -> Option<String> {
+    if code == TEXT_UNSET {
+        return None;
+    }
+    TEXTS.lock().unwrap_or_else(|e| e.into_inner()).get(code as usize).cloned()
+}
+
+/// A text flag's value in effect: the override when set, else `env(name)`
+/// (the environment).
+pub(crate) fn text_value(cell: &Override, name: &str, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    match cell.get() {
+        Some(code) => text(code),
+        None => env(name),
+    }
+}
+
 // ---- Parsers shared with the boot readers ------------------------------
 
 /// `"1"` exactly (every boolean class-A reader).
@@ -605,7 +752,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 42] = [
+pub(crate) static FLAGS: [Flag; 57] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -742,6 +889,55 @@ pub(crate) static FLAGS: [Flag; 42] = [
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },
+    // ---- docs/notes/runtime-flags-2026-12-11.md --------------------------
+    // Confidence gate policy: the gate is rebuilt per draft call
+    // (`Gate::configured`); the parsed policy is republished at adoption.
+    Flag { name: "WW_CONFIDENCE_POLICY", accepts: "a policy SOLO[/MULTI] (grammar: src/confidence_policy.rs)",
+           valid: crate::draft::confidence::policy::valid_policy, encode: intern,
+           target: Target::CellThen(&CONFIDENCE_POLICY, crate::draft::confidence::policy::republish), idle_only: false },
+    Flag { name: "WW_CONFIDENCE_POLICY_SOLO", accepts: "one policy side (no '/')",
+           valid: crate::draft::confidence::policy::valid_side, encode: intern,
+           target: Target::CellThen(&CONFIDENCE_POLICY_SOLO, crate::draft::confidence::policy::republish), idle_only: false },
+    // Round trace: trace ids are given at admission, so only on an idle engine.
+    Flag { name: "WW_CONFIDENCE_TRACE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&CONFIDENCE_TRACE), idle_only: true },
+    // Idle tool prefill: read when a turn finishes (`Model::finished_tool`).
+    Flag { name: "WW_IDLE_TOOL_PREFILL_MAX_TOKENS", accepts: "0..=524288", valid: idle_tool_tokens,
+           encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(0),
+           target: Target::Cell(&IDLE_TOOL_PREFILL_MAX_TOKENS), idle_only: false },
+    // Lookup drafting: a request's lookup configuration is fixed at its
+    // admission (`prompt_lookup::current`).
+    Flag { name: "WW_PROMPT_LOOKUP", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PROMPT_LOOKUP), idle_only: false },
+    Flag { name: "WW_LOOKUP_K", accepts: "1..=128", valid: lookup_k,
+           encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(32),
+           target: Target::Cell(&LOOKUP_K), idle_only: false },
+    Flag { name: "WW_ADAPTIVE_LOOKUP", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&ADAPTIVE_LOOKUP), idle_only: false },
+    Flag { name: "WW_OUTPUT_LOOKUP", accepts: "0, single, 1 or repeated", valid: output_lookup,
+           encode: crate::model::prompt_lookup::encode_output,
+           target: Target::Cell(&OUTPUT_LOOKUP), idle_only: false },
+    Flag { name: "WW_C1_OUTPUT_CONSENSUS", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&C1_OUTPUT_CONSENSUS), idle_only: false },
+    Flag { name: "WW_EXTEND_REPETITION", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&EXTEND_REPETITION), idle_only: false },
+    // Head-parallel prompt attention: decided per prompt layer; both paths
+    // write the same KV layout (production already alternates between them).
+    Flag { name: "WW_HEAD_PARALLEL_PREFILL", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&HEAD_PARALLEL_PREFILL), idle_only: false },
+    Flag { name: "WW_HEAD_PARALLEL_MIXED", accepts: "0 or 1 (empty = the prompt order's default)", valid: bool01,
+           encode: |v| v.map_or(2, |s| one(Some(s)).into()),
+           target: Target::Cell(&HEAD_PARALLEL_MIXED), idle_only: false },
+    // Shared-prefix dedup: on/off only on an idle engine (no session holds
+    // share keys, follows or pins); the window and the floor per step.
+    Flag { name: "WW_PREFIX_SHARE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::CellThen(&PREFIX_SHARE, crate::model::prefix_share::republish), idle_only: true },
+    Flag { name: "WW_PREFIX_SHARE_WINDOW_MS", accepts: "1..=60000", valid: share_window,
+           encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(crate::model::prefix_share::WINDOW_MS_DEFAULT),
+           target: Target::Cell(&PREFIX_SHARE_WINDOW_MS), idle_only: false },
+    Flag { name: "WW_PREFIX_SHARE_MIN_TOKENS", accepts: "1..=524288", valid: share_min_tokens,
+           encode: |v| v.and_then(|s| s.parse().ok()).unwrap_or(0),
+           target: Target::Cell(&PREFIX_SHARE_MIN_TOKENS), idle_only: false },
 ];
 
 /// Serializes the tests that set the process-wide cells (the registry test

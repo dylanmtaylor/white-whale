@@ -8,7 +8,12 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::OnceLock;
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
+    // A runtime override (`POST /admin/flags`; idle engines only, so every
+    // session admitted after it gets a trace id) wins over the boot value.
+    if let Some(on) = crate::runtime_flags::CONFIDENCE_TRACE.flag() {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::env::var_os("WW_CONFIDENCE_TRACE").is_some_and(|v| v == "1"))
 }
@@ -156,7 +161,9 @@ mod tests {
 
     #[test]
     fn counters_stay_at_zero_when_off() {
-        // The test environment never sets WW_CONFIDENCE_TRACE.
+        // The test environment never sets WW_CONFIDENCE_TRACE (the lock keeps
+        // the runtime flag tests' overrides out).
+        let _g = crate::runtime_flags::test_lock();
         if !enabled() {
             assert_eq!(next_session(), 0);
             assert_eq!(next_session(), 0);

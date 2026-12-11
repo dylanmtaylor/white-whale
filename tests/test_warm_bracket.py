@@ -53,6 +53,23 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(wb.PlanError, "PHASES"):
             wb.parse_plan(["C"], "c6,c9")
 
+    def test_arm_scoped_phases(self):
+        p = wb.parse_plan(["C", "S@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3", "C@plan1", "X:WW_A=1", "C"], "c1,plan1")
+        self.assertEqual([(a["name"], a["phases"]) for a in p["arms"]],
+                         [("C1", None), ("S", ["plan1"]), ("C2", ["plan1"]), ("X", None), ("C3", None)])
+        self.assertEqual(p["arms"][1]["set"], {"WW_CONFIDENCE_POLICY_SOLO": "cap:3"})
+        self.assertEqual(p["warnings"], ["X: control C2 does not run c1; those metrics get no verdict"])
+        # a policy with a comma-separated depth list keeps its value (continuation tokens)
+        d = wb.parse_plan(["C", "D@plan1:WW_CONFIDENCE_POLICY=depth:0.3,0.4/cap:5", "C"], "plan1")
+        self.assertEqual(d["arms"][1]["set"], {"WW_CONFIDENCE_POLICY": "depth:0.3,0.4/cap:5"})
+        for specs, phases, msg in ((["C", "S@plan1:WW_A=1", "C"], "c1", "not in PHASES"),
+                                   (["C", "S@nope:WW_A=1", "C"], "c1", "unknown phase"),
+                                   (["C", "S@:WW_A=1", "C"], "c1", "expected NAME@PHASE"),
+                                   (["C", "S@c1+c1:WW_A=1", "C"], "c1", "twice"),
+                                   (["C", "GATE:G@c1:WW_A=1"], "c1", "GATE arm")):
+            with self.subTest(specs=specs), self.assertRaisesRegex(wb.PlanError, msg):
+                wb.parse_plan(specs, phases)
+
     def test_think_style_arm_warns_and_the_gate_pins_none(self):
         p = wb.parse_plan(["C", "T:WW_THINK_STYLE=terse", "C", "N:WW_THINK_STYLE=none", "C"])
         w = " | ".join(p["warnings"])
@@ -392,6 +409,46 @@ class MockRunTests(unittest.TestCase):
         self.assertFalse(arms[1]["hashes_ok"])
         self.assertTrue(arms[2]["hashes_ok"])
         self.assertEqual(wb.report(o)[1]["verdicts"]["X1"]["verdict"], "invalid")
+
+    def test_flip_on_a_held_engine(self):
+        # warm_bracket.py flip: one arm's flips on a serving engine (HOLD=1 sessions), reset + set + verify
+        eng = MockEngine(self.d)
+        try:
+            e = wb.Engine(eng.base, KEY)
+            r = wb.flip(e, "S@plan1:WW_MOCK_SPEED=0.9", drain_fn=lambda: None)
+            self.assertEqual((r["arm"], r["changed"]), ("S", {"WW_MOCK_SPEED": "0.9"}))
+            self.assertEqual(e.flags()["flags"]["WW_MOCK_SPEED"], "0.9")
+            r2 = wb.flip(e, "C", drain_fn=lambda: None)
+            self.assertEqual(r2["changed"], {})
+            self.assertGreater(r2["generation"], r["generation"])
+            self.assertEqual(e.flags()["flags"]["WW_MOCK_SPEED"], mock_engine.BOOT["WW_MOCK_SPEED"])
+            with self.assertRaisesRegex(wb.ArmError, "boot-only"):
+                wb.flip(e, "X:WW_MOE_CACHE_GIB=70", drain_fn=lambda: None)
+            with self.assertRaisesRegex(wb.PlanError, "GATE"):
+                wb.flip(e, "GATE:G:WW_MOCK_SPEED=1", drain_fn=lambda: None)
+        finally:
+            eng.close()
+
+    def test_arm_scoped_phases_run_only_their_phases(self):
+        # runtime arm on the one-task planning identity fixture (README "Runtime arm vs boot arm")
+        specs = ["C", "S3@plan1:WW_MOCK_SPEED=0.9", "C@plan1", "X:WW_MOCK_SPEED=0.95", "C", "B@plan1:WW_MOCK_BREAK_HASH=1",
+                 "C@plan1"]
+        rc, o, _ = self.run_session(specs, phases="c1,plan1")
+        self.assertEqual(rc, 0)
+        arms = {a["name"]: a for a in wb.jsonl(o / "arms.jsonl")}
+        self.assertEqual(list(arms["S3"]["phases"]), ["plan1"])
+        self.assertEqual(list(arms["C2"]["phases"]), ["plan1"])
+        self.assertEqual(list(arms["X"]["phases"]), ["c1", "plan1"])
+        self.assertTrue(arms["S3"]["phases"]["plan1"]["hashes"]["ok"])
+        # plan1 is an identity fixture: a hash difference invalidates the arm (not only the phase)
+        self.assertFalse(arms["B"]["hashes_ok"])
+        _, summary = wb.report(o)
+        v = summary["verdicts"]
+        self.assertEqual(v["S3"]["verdict"], "beats both neighbouring controls")
+        self.assertIsNone(v["S3"]["metrics"]["c1_step_ms"])
+        self.assertEqual(v["B"]["verdict"], "invalid")
+        meta = json.loads((o / "session.json").read_text())
+        self.assertTrue(meta["prime_result"]["prime-plan1"]["hashes_ok"])
 
     def test_fault_stops_the_session(self):
         rc, o, _ = self.run_session(["C", "X1:WW_MOCK_FAULT=1", "C"])

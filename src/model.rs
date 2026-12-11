@@ -15,7 +15,7 @@ use tokenizers::Tokenizer;
 #[path = "batch.rs"]
 pub(crate) mod batch;
 #[path = "prompt_lookup.rs"]
-mod prompt_lookup;
+pub(crate) mod prompt_lookup;
 #[path = "prompt_order.rs"]
 pub(crate) mod prompt_order;
 #[path = "prefix_share.rs"]
@@ -29,7 +29,7 @@ pub(crate) mod residual;
 #[path = "spec_width.rs"]
 pub(crate) mod spec_width;
 #[path = "round_trace.rs"]
-mod round_trace;
+pub(crate) mod round_trace;
 #[path = "spec_probe.rs"]
 pub(crate) mod spec_probe;
 #[path = "spec_tree.rs"]
@@ -97,6 +97,14 @@ const WARMUP_MAX_STEPS: usize = 64;
 fn warm_up_wave(max_seqs: usize) -> Option<(usize, usize)> {
     let sessions = WARMUP_WAVE_SESSIONS.min(max_seqs);
     (sessions > 1).then(|| (sessions, WARMUP_WAVE_LONG.min(sessions)))
+}
+
+/// `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` in effect: the runtime override when one
+/// is published, else `boot` (already clamped); clamped to `max_ctx` as at boot.
+pub(crate) fn idle_tool_limit_now(boot: usize, max_ctx: usize) -> usize {
+    crate::runtime_flags::IDLE_TOOL_PREFILL_MAX_TOKENS
+        .get()
+        .map_or(boot, |v| (v as usize).min(max_ctx))
 }
 
 /// Deterministic synthetic token IDs for the boot warm-up (xorshift32).
@@ -1649,7 +1657,7 @@ impl Model {
         // last full chunk, compared with the other prefilling prompts' keys
         // each step (`share_pass`). Idle replays run outside `step_batch`.
         let share = prefix_share::Member {
-            keys: match self.share {
+            keys: match prefix_share::effective(self.share, self.chunk) {
                 Some(_) if !points.is_empty() && !self.idle_admission && pos < prompt_len => {
                     let last_compute = (prompt_len - 1) / self.chunk * self.chunk;
                     let at: Vec<usize> = (self.chunk..=last_compute).step_by(self.chunk).collect();
@@ -1659,7 +1667,9 @@ impl Model {
             },
             ..Default::default()
         };
-        let lookup = prompt_lookup::PromptLookup::new(&ids, self.lookup.clone());
+        // The lookup configuration in effect at admission (runtime overrides
+        // included); the request keeps it to its end.
+        let lookup = prompt_lookup::PromptLookup::new(&ids, prompt_lookup::current(&self.lookup));
         cache.begin_prefill_with_limit(prompt_len, prompt_len + limit);
         if let Some(profile) = timing {
             cache.profile_restore(profile.probe(pos));
@@ -1697,9 +1707,16 @@ impl Model {
         })
     }
 
+    /// `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` in effect: a runtime override
+    /// (`POST /admin/flags`, read when a turn finishes) or the boot value;
+    /// both clamped to the max context.
+    pub(crate) fn idle_tool_limit(&self) -> usize {
+        idle_tool_limit_now(self.idle_tool_limit, self.max_ctx)
+    }
+
     pub(crate) fn finished_tool(&mut self, mut session: Session) {
         self.rt.set_home(session.home);
-        if session.pos > self.idle_tool_limit
+        if session.pos > self.idle_tool_limit()
             || !self.prefix.can_warm(session.pos)
             || !session.finished
             || session.emitted >= session.limit
@@ -2269,7 +2286,12 @@ impl Model {
     fn share_pass(&mut self, sessions: &mut [&mut Session]) -> (Vec<bool>, Vec<bool>) {
         let n = sessions.len();
         let (mut wait, mut lead) = (vec![false; n], vec![false; n]);
-        let Some(config) = self.share.filter(|_| !self.warming) else {
+        // The configuration in effect this step (a runtime override of the
+        // window or the floor applies from the next step; the switch itself
+        // changes only on an idle engine). Off: release any share pin left
+        // from the last sharing step (a no-op when none is held).
+        let Some(config) = prefix_share::effective(self.share, self.chunk).filter(|_| !self.warming) else {
+            self.prefix.set_share_pins(&[]);
             return (wait, lead);
         };
         let chunk = self.chunk;

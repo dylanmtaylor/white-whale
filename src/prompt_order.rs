@@ -195,7 +195,15 @@ pub(crate) fn configured() -> Result<Config> {
 
 /// Whether head-parallel prompt attention may run in a step that also
 /// decodes. Read by the attention gate on every prompt layer: one cached load.
+///
+/// A runtime override (`POST /admin/flags`) wins: 0 off, 1 on, 2 = unset,
+/// i.e. the prompt order's default as at boot (`parse_mixed(None, order)`).
 pub(crate) fn head_parallel_mixed() -> bool {
+    match crate::runtime_flags::HEAD_PARALLEL_MIXED.get() {
+        Some(2) => return configured().is_ok_and(|c| parse_mixed(None, c.order).unwrap_or(false)),
+        Some(v) => return v == 1,
+        None => {}
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     // An invalid configuration never serves (`Model::open` fails on it).
     *ON.get_or_init(|| configured().is_ok_and(|c| c.head_parallel_mixed))
@@ -503,7 +511,8 @@ pub(crate) mod stats {
         let config = configured().ok()?;
         Some(Stats {
             mode: config.order.label(),
-            head_parallel_mixed: config.head_parallel_mixed,
+            // The value in effect (a runtime override included).
+            head_parallel_mixed: crate::model::prompt_order::head_parallel_mixed(),
             chunks: CHUNKS.load(Relaxed),
             mixed_chunks: MIXED_CHUNKS.load(Relaxed),
             deferred: DEFERRED.load(Relaxed),

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// `WW_PREFIX_SHARE_WINDOW_MS` default: how long a follower waits for its
 /// leader's next chunk before prefilling itself.
 pub(crate) const WINDOW_MS_DEFAULT: u64 = 2000;
-const WINDOW_MS_MAX: u64 = 60_000;
+pub(crate) const WINDOW_MS_MAX: u64 = 60_000;
 
 /// The effective settings of a share boot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +90,11 @@ pub(crate) fn inert_reason(grid: bool, ram_tier: bool, chunk: usize) -> Option<&
 
 /// The boot decision: the effective config (or `None`) and its boot line.
 pub(crate) fn boot(requested: Option<Config>, grid: bool, ram_tier: bool, chunk: usize) -> Option<Config> {
-    let config = requested?;
     let reason = inert_reason(grid, ram_tier, chunk);
+    // Recorded whether or not sharing is requested: a runtime `WW_PREFIX_SHARE=1`
+    // is refused where it would be inert (`runtime_flags::condition_refusal`).
+    let _ = BOOT_INERT.set(reason);
+    let config = requested?;
     match reason {
         None => eprintln!(
             "prefix share: on (followers wait up to {} ms per leader chunk; at least {} shared tokens; chunk {chunk})",
@@ -102,6 +105,64 @@ pub(crate) fn boot(requested: Option<Config>, grid: bool, ram_tier: bool, chunk:
     }
     ACTIVE.store(reason.is_none(), Relaxed);
     reason.is_none().then_some(config)
+}
+
+/// The boot's `inert_reason` (set once by `boot`).
+static BOOT_INERT: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+
+/// Why sharing could not be in effect on this boot (`None` = it can); before
+/// the prefix tier is open, a reason as well.
+pub(crate) fn inert_on_boot() -> Option<&'static str> {
+    *BOOT_INERT.get().unwrap_or(&Some("the prefix tier is not open yet"))
+}
+
+/// The share configuration in effect now: `boot` (the `Model::open`
+/// decision) unless a runtime override of `WW_PREFIX_SHARE`,
+/// `_WINDOW_MS` or `_MIN_TOKENS` is published (`POST /admin/flags`; the
+/// switch itself only on an idle engine), then the merged values. Never on a
+/// boot where sharing is inert. Read at admission (share keys) and once per
+/// step (`Model::share_pass`).
+pub(crate) fn effective(boot: Option<Config>, chunk: usize) -> Option<Config> {
+    effective_with(boot, chunk, inert_on_boot())
+}
+
+/// `effective` with the boot's inert reason given (tests).
+pub(crate) fn effective_with(boot: Option<Config>, chunk: usize, inert: Option<&str>) -> Option<Config> {
+    use crate::runtime_flags::{PREFIX_SHARE, PREFIX_SHARE_MIN_TOKENS, PREFIX_SHARE_WINDOW_MS};
+    if PREFIX_SHARE.get().is_none() && PREFIX_SHARE_WINDOW_MS.get().is_none() && PREFIX_SHARE_MIN_TOKENS.get().is_none() {
+        return boot;
+    }
+    if inert.is_some() {
+        return None;
+    }
+    let var = |name| crate::env::var(name).ok();
+    let on = PREFIX_SHARE.flag().unwrap_or_else(|| flag(var("WW_PREFIX_SHARE").as_deref()).unwrap_or(false));
+    if !on {
+        return None;
+    }
+    // The boot validated the environment's values (a bad one fails the boot).
+    let env = parse(Some("1"), var("WW_PREFIX_SHARE_WINDOW_MS").as_deref(), var("WW_PREFIX_SHARE_MIN_TOKENS").as_deref(), chunk)
+        .ok()
+        .flatten()
+        .unwrap_or(Config { window: Duration::from_millis(WINDOW_MS_DEFAULT), min_tokens: chunk });
+    Some(Config {
+        window: PREFIX_SHARE_WINDOW_MS.get().map_or(env.window, Duration::from_millis),
+        min_tokens: match PREFIX_SHARE_MIN_TOKENS.get() {
+            None => env.min_tokens,
+            Some(0) => chunk,
+            Some(n) => n as usize,
+        },
+    })
+}
+
+/// After a runtime change of `WW_PREFIX_SHARE`: `/metrics`
+/// `prefix_share.active` follows the switch in effect.
+pub(crate) fn republish() {
+    use crate::runtime_flags::PREFIX_SHARE;
+    let on = PREFIX_SHARE
+        .flag()
+        .unwrap_or_else(|| flag(crate::env::var("WW_PREFIX_SHARE").ok().as_deref()).unwrap_or(false));
+    ACTIVE.store(on && inert_on_boot().is_none(), Relaxed);
 }
 
 /// Per-session share state (`Session::share`).
@@ -461,7 +522,9 @@ pub(crate) struct Stats {
 
 /// `/metrics` `prefix_share`: present whenever `WW_PREFIX_SHARE` is set.
 pub(crate) fn stats() -> Option<Stats> {
-    crate::env::var_os("WW_PREFIX_SHARE")?;
+    if crate::runtime_flags::PREFIX_SHARE.get().is_none() {
+        crate::env::var_os("WW_PREFIX_SHARE")?;
+    }
     let c = |i: usize| COUNTS[i].load(Relaxed);
     Some(Stats {
         active: ACTIVE.load(Relaxed),

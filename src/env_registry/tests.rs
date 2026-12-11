@@ -174,7 +174,7 @@ fn new_env(name: &str) -> Option<String> {
 
 /// Production settings added after the rename: in production.env only (the fixture is a verbatim
 /// pre-rename copy and stays one).
-const ADDED_AFTER_RENAME: &[&str] = &["WW_THINK_STYLE"];
+const ADDED_AFTER_RENAME: &[&str] = &["WW_THINK_STYLE", "WW_PREFIX_SHARE"];
 
 /// The rewritten production env boots with the identical effective configuration.
 #[test]

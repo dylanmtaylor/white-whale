@@ -29,53 +29,156 @@ impl Config {
     }
 }
 
-pub(super) fn configured(tokenizer: &Tokenizer) -> Result<Config> {
-    match crate::env::var("WW_PROMPT_LOOKUP").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("0") => return Ok(Config::default()),
-        Ok("1") => (),
-        _ => bail!("WW_PROMPT_LOOKUP must be 0 or 1"),
+/// The six knobs as read (environment or runtime override), before the
+/// consensus tables are attached.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Knobs {
+    on: bool,
+    width: usize,
+    adaptive: bool,
+    prior_output: u64,
+    single_consensus: bool,
+    extend_repetition: bool,
+}
+
+fn switch(name: &str, value: Option<&str>) -> Result<bool> {
+    match value {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        _ => bail!("{name} must be 0 or 1"),
     }
-    let width = match crate::env::var("WW_LOOKUP_K") {
-        Ok(v) => v.parse().context("invalid WW_LOOKUP_K")?,
-        Err(std::env::VarError::NotPresent) => 32,
-        Err(e) => return Err(e.into()),
+}
+
+/// `WW_OUTPUT_LOOKUP` code (also the runtime cell's): 0 off, 1 single,
+/// 2 always (`1`), 3 repeated.
+fn output_code(value: Option<&str>) -> Result<u64> {
+    match value {
+        None | Some("0") => Ok(0),
+        Some("single") => Ok(1),
+        Some("1") => Ok(2),
+        Some("repeated") => Ok(3),
+        _ => bail!("WW_OUTPUT_LOOKUP must be 0, single, 1 or repeated"),
+    }
+}
+
+/// The runtime cell encoding of `WW_OUTPUT_LOOKUP` (validated values only).
+pub(crate) fn encode_output(value: Option<&str>) -> u64 {
+    output_code(value).unwrap_or(0)
+}
+
+fn output_mode(code: u64) -> OutputLookup {
+    match code {
+        1 => OutputLookup::SingleClient,
+        2 => OutputLookup::Always,
+        3 => OutputLookup::Repeated,
+        _ => OutputLookup::Disabled,
+    }
+}
+
+/// The boot parse of the knobs from `var` (the environment; same messages as
+/// before the runtime flags). `width` etc. are read only when lookup is on.
+fn knobs(var: impl Fn(&str) -> Result<Option<String>>) -> Result<Knobs> {
+    let off = Knobs { on: false, width: 0, adaptive: false, prior_output: 0, single_consensus: false, extend_repetition: false };
+    if !switch("WW_PROMPT_LOOKUP", var("WW_PROMPT_LOOKUP")?.as_deref())? {
+        return Ok(off);
+    }
+    let width = match var("WW_LOOKUP_K")? {
+        Some(v) => v.parse().context("invalid WW_LOOKUP_K")?,
+        None => 32,
     };
     ensure!(
         (1..=128).contains(&width),
         "WW_LOOKUP_K must be in 1..=128"
     );
-    let adaptive = match crate::env::var("WW_ADAPTIVE_LOOKUP").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("0") => false,
-        Ok("1") => true,
-        _ => bail!("WW_ADAPTIVE_LOOKUP must be 0 or 1"),
-    };
-    let prior_output = match crate::env::var("WW_OUTPUT_LOOKUP").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("0") => OutputLookup::Disabled,
-        Ok("single") => OutputLookup::SingleClient,
-        Ok("1") => OutputLookup::Always,
-        Ok("repeated") => OutputLookup::Repeated,
-        _ => bail!("WW_OUTPUT_LOOKUP must be 0, single, 1 or repeated"),
-    };
-    let single_consensus = match crate::env::var("WW_C1_OUTPUT_CONSENSUS").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("0") => false,
-        Ok("1") => true,
-        _ => bail!("WW_C1_OUTPUT_CONSENSUS must be 0 or 1"),
-    };
-    let consensus = (single_consensus || matches!(prior_output, OutputLookup::Repeated))
-        .then(|| Arc::new(DecimalTokens::new(|s| tokenizer.token_to_id(s))));
-    let extend_repetition = match crate::env::var("WW_EXTEND_REPETITION").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("0") => false,
-        Ok("1") => true,
-        _ => bail!("WW_EXTEND_REPETITION must be 0 or 1"),
-    };
-    Ok(Config {
-        extend_repetition,
-        consensus,
-        single_consensus,
-        prior_output,
-        max_width: width,
-        adaptive,
+    Ok(Knobs {
+        on: true,
+        width,
+        adaptive: switch("WW_ADAPTIVE_LOOKUP", var("WW_ADAPTIVE_LOOKUP")?.as_deref())?,
+        prior_output: output_code(var("WW_OUTPUT_LOOKUP")?.as_deref())?,
+        single_consensus: switch("WW_C1_OUTPUT_CONSENSUS", var("WW_C1_OUTPUT_CONSENSUS")?.as_deref())?,
+        extend_repetition: switch("WW_EXTEND_REPETITION", var("WW_EXTEND_REPETITION")?.as_deref())?,
     })
+}
+
+fn env(name: &str) -> Result<Option<String>> {
+    match crate::env::var(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The consensus tables of this process's tokenizer, built at boot when
+/// prompt lookup is on (runtime changes reuse them; lookup can not be turned
+/// on at runtime on a boot without it, `runtime_flags::condition_refusal`).
+static TABLES: std::sync::OnceLock<Arc<DecimalTokens>> = std::sync::OnceLock::new();
+
+fn assemble(k: Knobs, tables: Option<&Arc<DecimalTokens>>) -> Config {
+    if !k.on {
+        return Config::default();
+    }
+    let prior_output = output_mode(k.prior_output);
+    let consensus = (k.single_consensus || matches!(prior_output, OutputLookup::Repeated))
+        .then(|| tables.cloned())
+        .flatten();
+    Config {
+        extend_repetition: k.extend_repetition,
+        consensus,
+        single_consensus: k.single_consensus,
+        prior_output,
+        max_width: k.width,
+        adaptive: k.adaptive,
+    }
+}
+
+pub(super) fn configured(tokenizer: &Tokenizer) -> Result<Config> {
+    let k = knobs(env)?;
+    let tables = k.on.then(|| TABLES.get_or_init(|| Arc::new(DecimalTokens::new(|s| tokenizer.token_to_id(s)))));
+    Ok(assemble(k, tables))
+}
+
+/// The lookup configuration for a request admitted now: `boot` (the
+/// `Model::open` value) unless a runtime override of a lookup knob is
+/// published (`POST /admin/flags`), then the merged values. Read once per
+/// admission, so a request keeps the configuration it was admitted with.
+pub(super) fn current(boot: &Config) -> Config {
+    use crate::runtime_flags as rf;
+    let cells = [
+        &rf::PROMPT_LOOKUP,
+        &rf::LOOKUP_K,
+        &rf::ADAPTIVE_LOOKUP,
+        &rf::OUTPUT_LOOKUP,
+        &rf::C1_OUTPUT_CONSENSUS,
+        &rf::EXTEND_REPETITION,
+    ];
+    if cells.iter().all(|c| c.get().is_none()) {
+        return boot.clone();
+    }
+    // The boot values were validated by `Model::open`.
+    let base = knobs(|name| {
+        // Read every knob as if lookup were on, so that an override turning it
+        // on (refused unless the boot had it) still finds the boot's width.
+        if name == "WW_PROMPT_LOOKUP" {
+            return Ok(Some("1".into()));
+        }
+        env(name)
+    })
+    .unwrap_or(Knobs { on: true, width: 32, adaptive: false, prior_output: 0, single_consensus: false, extend_repetition: false });
+    let boot_on = env("WW_PROMPT_LOOKUP").ok().flatten().as_deref() == Some("1");
+    merged(base, boot_on, TABLES.get())
+}
+
+fn merged(base: Knobs, boot_on: bool, tables: Option<&Arc<DecimalTokens>>) -> Config {
+    use crate::runtime_flags as rf;
+    let k = Knobs {
+        on: rf::PROMPT_LOOKUP.flag().unwrap_or(boot_on),
+        width: rf::LOOKUP_K.get().map_or(base.width, |v| v as usize),
+        adaptive: rf::ADAPTIVE_LOOKUP.flag().unwrap_or(base.adaptive),
+        prior_output: rf::OUTPUT_LOOKUP.get().unwrap_or(base.prior_output),
+        single_consensus: rf::C1_OUTPUT_CONSENSUS.flag().unwrap_or(base.single_consensus),
+        extend_repetition: rf::EXTEND_REPETITION.flag().unwrap_or(base.extend_repetition),
+    };
+    assemble(k, tables)
 }
 
 pub(super) struct PromptLookup {
@@ -605,5 +708,66 @@ mod tests {
         assert!(PromptLookup::new(&prompt, Config::default())
             .propose(&history(&prompt, &[0, 1, 2, 3]), 128, false, true)
             .is_empty());
+    }
+
+    fn sig(c: &Config) -> (usize, bool, u8, bool, bool, bool) {
+        let out = match c.prior_output {
+            OutputLookup::Disabled => 0,
+            OutputLookup::SingleClient => 1,
+            OutputLookup::Always => 2,
+            OutputLookup::Repeated => 3,
+        };
+        (c.max_width, c.adaptive, out, c.single_consensus, c.consensus.is_some(), c.extend_repetition)
+    }
+
+    /// Runtime overrides of the lookup knobs (docs/notes/runtime-flags-2026-12-11.md)
+    /// build exactly the configuration a boot with the same values builds
+    /// (the same parse and tables), including a flip back to the production
+    /// values; with no override the boot configuration is used unchanged.
+    #[test]
+    fn runtime_lookup_overrides_equal_a_boot_with_the_same_values() {
+        use crate::runtime_flags::{self as rf, Target};
+        let _g = rf::test_lock();
+        const PROD: &[(&str, &str)] = &[
+            ("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "128"), ("WW_ADAPTIVE_LOOKUP", "1"),
+            ("WW_OUTPUT_LOOKUP", "repeated"), ("WW_C1_OUTPUT_CONSENSUS", "1"), ("WW_EXTEND_REPETITION", "1"),
+        ];
+        let tables = Arc::new(DecimalTokens::default());
+        let env_of = |arm: &[(&'static str, &'static str)]| {
+            let arm = arm.to_vec();
+            move |name: &str| -> Result<Option<String>> {
+                Ok(arm.iter().chain(PROD).find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+            }
+        };
+        let cell = |name: &str| {
+            let flag = rf::FLAGS.iter().find(|f| f.name == name).unwrap();
+            let Target::Cell(cell) = flag.target else { panic!("{name}: not a plain cell") };
+            (flag, cell)
+        };
+        let prod = knobs(env_of(&[])).unwrap();
+        let arms: &[&[(&str, &str)]] = &[
+            &[("WW_ADAPTIVE_LOOKUP", "0")],
+            &[("WW_LOOKUP_K", "32")],
+            &[("WW_PROMPT_LOOKUP", "0")],
+            &[("WW_OUTPUT_LOOKUP", "1")],
+            &[("WW_OUTPUT_LOOKUP", "single"), ("WW_C1_OUTPUT_CONSENSUS", "0")],
+            &[("WW_OUTPUT_LOOKUP", "0"), ("WW_EXTEND_REPETITION", "0")],
+            PROD,
+        ];
+        for arm in arms {
+            let want = assemble(knobs(env_of(arm)).unwrap(), Some(&tables));
+            for &(name, v) in arm.iter() {
+                let (flag, c) = cell(name);
+                c.set(Some((flag.encode)(Some(v))));
+            }
+            let got = merged(prod, true, Some(&tables));
+            assert_eq!(sig(&got), sig(&want), "{arm:?}");
+            for (name, _) in PROD {
+                cell(name).1.set(None);
+            }
+        }
+        // No override: the boot configuration, untouched.
+        let boot = config(true);
+        assert_eq!(sig(&current(&boot)), sig(&boot));
     }
 }
