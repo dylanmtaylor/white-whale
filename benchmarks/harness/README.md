@@ -527,6 +527,8 @@ WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 ARMS="P=prod@f K5=cap:5@f K2=cap:2@
 python3 benchmarks/harness/verify_rows_report.py <session dir>...   # arm table + step / forward fit on rows per step
 ```
 
+**Caveat (review 2026-12-11):** `WW_HEAD_PARALLEL_PREFILL` / `WW_HEAD_PARALLEL_MIXED` change computed values, not just a code path (the split and gathered prompt-attention paths are not bit-identical), so a runtime flip changes greedy hashes in phases where prompts run beside decoding (c6, 25k), and the prefix snapshots written during such an arm leak into the controls that follow. Run those arms last, compare them on TTFT, and wipe the private tier before the next control ([review](../../docs/notes/runtime-flags-2026-12-11-review.md)).
+
 ## Comparing with vLLM
 
 - Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.
