@@ -1,6 +1,6 @@
 # Drafter-diff probe: DSpark acceptance of both engines on identical text (plan, 2026-12-11)
 
-**Status: not run.** Design and evidence: [drafter pipeline diff](../../../docs/notes/drafter-pipeline-diff-2026-12-11.md).
+**Status: run 2026-12-11 ([session K](../../reports/session-k-20261211.md), K1): no engine-side drafting difference.** On White Whale's greedy half-A text vLLM's drafter accepts 2.618 vs 2.617 per round (4 gated requests) and 2.547 vs 2.547 on all 11; V2 and step Q not triggered. Fixes found on the GPU: `replay.py` pairs rows with the task's last assistant turns (the 40k history has its own); the W boot runs without the `C` arm (`PRIME=none` takes none). Design and evidence: [drafter pipeline diff](../../../docs/notes/drafter-pipeline-diff-2026-12-11.md).
 
 **Question.** On the same text, with the same released head and k = 5, does vLLM's DSpark drafter accept more drafts
 per round than White Whale's? [Session I](../../reports/session-i-20261211.md) compared the two engines on different
@@ -42,7 +42,7 @@ texts; the note found no structural difference in the code.
 ```
 STOP_PRODUCTION=1 HOLD=1 PRIME=none \
   BOOT_ENV="WW_DRAFTER=released WW_SPEC_K=5 WW_SPEC_K_SOLO=0 WW_CONFIDENCE_POLICY_SOLO=cap:5 WW_CONFIDENCE_TRACE=1" \
-  env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C
+  env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh
 ```
 
 The boot takes ~80 s.

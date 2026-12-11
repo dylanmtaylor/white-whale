@@ -156,8 +156,10 @@ together.
 | `WW_PROMPT_LOOKUP` 0 → 1 | refused by design on a lookup-off boot; verified as 1 → 0 → 1 |
 | Idle-cap and share window/floor flips | verified as output and steps only: their paths do not run at C1 with a 40k history |
 | `WW_PREFIX_TURN_STEPS` 0 → 1 | 409 while busy; idle flip = a cold flag-on boot (2/2) |
+| `WW_HEAD_PARALLEL_PREFILL` / `_MIXED` 1 → 0 → 1 ([session K](../../benchmarks/reports/session-k-20261211.md)) | 0 took effect (0 head-parallel layers on 14/14 prompt chunks over 128 rows, 20 before and after); after the reset to 1, a fresh C3 first pass has the boot's sha on every request with the same prompt path (5/5) |
+| `WW_PREFIX_SHARE` 1 → 0 → 1 (session K) | accepted and read back; inert on that fixture (no shared extent) |
 
-**Still pending:** `WW_HEAD_PARALLEL_PREFILL` / `_MIXED` and `WW_PREFIX_SHARE` on/off.
+**Still pending:** the share flip on a fixture where it acts (session G's), and the r82 digests after the head-parallel flips.
 
 Original list:
 

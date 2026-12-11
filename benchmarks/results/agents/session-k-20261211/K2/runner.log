@@ -1,0 +1,42 @@
+2026-12-11T01:41:20-08:00 H: boot L (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 )
+2026-12-11T01:42:40-08:00 H: serving after 80 s
+2026-12-11T01:43:25-08:00 H: c3a as P1
+2026-12-11T01:51:03-08:00 H: P1 done (repeat regime: 6 of 35 requests restored beyond the in-process prediction (promp)
+2026-12-11T01:51:04-08:00 H C-1: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 -> {"arm": "S", "generation": 8, "changed": {}, "unset": []}
+2026-12-11T01:51:04-08:00 H: c3a as C-1
+2026-12-11T01:57:34-08:00 H: C-1 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)
+2026-12-11T01:57:35-08:00 H G4-1: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.4+survival:0.2 -> {"arm": "S", "generation": 11, "changed": {"WW_CONFIDENCE_POLICY": "fixed:0.4+survival:0.2/fixed:0.4+survival:0.2"}, "unset": []}
+2026-12-11T01:57:35-08:00 H: c3a as G4-1
+2026-12-11T02:05:17-08:00 H: G4-1 done (repeat regime: 29 of 29 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:05:18-08:00 H D5: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/cap:5 -> {"arm": "S", "generation": 14, "changed": {"WW_CONFIDENCE_POLICY": "fixed:0.4+survival:0.2/cap:5"}, "unset": []}
+2026-12-11T02:05:18-08:00 H: c3a as D5
+2026-12-11T02:12:41-08:00 H: D5 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:12:42-08:00 H C-2: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 -> {"arm": "S", "generation": 17, "changed": {}, "unset": []}
+2026-12-11T02:12:42-08:00 H: c3a as C-2
+2026-12-11T02:19:21-08:00 H: C-2 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:19:22-08:00 H G4-2: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.4+survival:0.2 -> {"arm": "S", "generation": 20, "changed": {"WW_CONFIDENCE_POLICY": "fixed:0.4+survival:0.2/fixed:0.4+survival:0.2"}, "unset": []}
+2026-12-11T02:19:22-08:00 H: c3a as G4-2
+2026-12-11T02:25:55-08:00 H: G4-2 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:25:55-08:00 H C-3: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 -> {"arm": "S", "generation": 23, "changed": {}, "unset": []}
+2026-12-11T02:25:55-08:00 H: c3a as C-3
+2026-12-11T02:32:28-08:00 H: C-3 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:33:28-08:00 H P2: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 -> {"arm": "S", "generation": 26, "changed": {}, "unset": []}
+2026-12-11T02:33:28-08:00 H: c3b as P2
+2026-12-11T02:40:38-08:00 H: P2 done (repeat regime: 7 of 49 requests restored beyond the in-process prediction (promp)
+2026-12-11T02:40:39-08:00 H HP0: flipped WW_HEAD_PARALLEL_PREFILL=0,WW_HEAD_PARALLEL_MIXED=0,WW_PREFIX_SHARE=0 -> {"arm": "S", "generation": 29, "changed": {"WW_HEAD_PARALLEL_PREFILL": "0", "WW_HEAD_PARALLEL_MIXED": "0", "WW_PREFIX_SHARE": "0"}, "unset": []}
+2026-12-11T02:40:39-08:00 H: g1 as HP0
+2026-12-11T02:44:48-08:00 H: HP0 done (repeat regime: 2 of 12 requests restored beyond the in-process prediction (promp)
+2026-12-11T02:44:49-08:00 H T1: flipped WW_PREFIX_TURN_STEPS=1 -> {"arm": "S", "generation": 32, "changed": {"WW_PREFIX_TURN_STEPS": "1"}, "unset": []}
+2026-12-11T02:44:49-08:00 H: c3a as T1
+2026-12-11T02:52:41-08:00 H: T1 done (repeat regime: 20 of 31 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:52:42-08:00 H T2: flipped WW_PREFIX_TURN_STEPS=1 -> {"arm": "S", "generation": 35, "changed": {"WW_PREFIX_TURN_STEPS": "1"}, "unset": []}
+2026-12-11T02:52:42-08:00 H: c3b as T2
+2026-12-11T02:59:12-08:00 H: T2 done (repeat regime: 35 of 49 requests restored beyond the in-process prediction (prom)
+2026-12-11T02:59:48-08:00 H: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T02:59:48-08:00 restoring production
+2026-12-11T03:01:09-08:00 production restored; LiteLLM smoke: pong
+verdict: incomplete
+  - missing arm runs: L/t1, L/t2, B/t1, B/t2
+  - paired chain re-send missing (pair-a and pair-b on L-pair and B-pair)
+  - gate 1 not run (L g1/g2)
+  - gate 2 not run (K re-sends)

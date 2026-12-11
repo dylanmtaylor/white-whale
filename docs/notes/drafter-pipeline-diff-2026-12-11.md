@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: Stage-by-stage diff of White Whale's DSpark drafting and verification against vLLM's (nightly 5555a2d8, the recipe's image) and DeepSeek's reference: no structural difference and no bug found (same block layout, anchor and positions, features, window, Markov chain, sampling distribution and acceptance rule); the "0.12–0.18 engine-side" gap of session I is not established, because the two engines were compared on different texts (T = 0: the whole half-A gap is one task whose vLLM run never left its thinking; rust-async favours White Whale by 0.02). The one same-prompt request shows −0.11 (2.08 vs 2.19) before the texts diverge. Decisive check: a teacher-forced replay of White Whale's greedy text on vLLM (forcing logits processor, no recipe change, no White Whale build), ~45 min GPU.
+<!-- status: closed
+conclusion: Measured 2026-12-11 (session K, K1, teacher-forced replay): on White Whale's own greedy half-A text vLLM's DSpark drafter accepts 2.618 vs White Whale's 2.617 per round on the 4 fully gated requests and 2.547 vs 2.547 on all 11 (per-position curves within 0.01), so there is no engine-side drafting difference; session I's gap was the text. Design-time summary: Stage-by-stage diff of White Whale's DSpark drafting and verification against vLLM's (nightly 5555a2d8, the recipe's image) and DeepSeek's reference: no structural difference and no bug found (same block layout, anchor and positions, features, window, Markov chain, sampling distribution and acceptance rule); the "0.12–0.18 engine-side" gap of session I is not established, because the two engines were compared on different texts (T = 0: the whole half-A gap is one task whose vLLM run never left its thinking; rust-async favours White Whale by 0.02). The one same-prompt request shows −0.11 (2.08 vs 2.19) before the texts diverge. Decisive check: a teacher-forced replay of White Whale's greedy text on vLLM (forcing logits processor, no recipe change, no White Whale build), ~45 min GPU.
 link: ../../benchmarks/harness/plans/drafter-diff-probe.md
 -->
 # DSpark drafter pipeline: White Whale against vLLM (2026-12-11)
@@ -195,3 +195,24 @@ probe derives the same curve from it.
 Neither tool has run on a GPU yet. Both files pass `py_compile`, and `replay.py`'s trace parser was checked on the
 B2 trace log (`results/agents/app-planning-20261210/app/trace.server.log.gz`). The force processor's first use is the
 plan's dry-run step V0.
+
+## 7. Measured: teacher-forced replay (2026-12-11, [session K](../../benchmarks/reports/session-k-20261211.md) K1)
+
+- **Setup:** White Whale `white-whale:a56ac98`, released head, k = 5, `cap:5`, lookup and consensus off at runtime,
+  trace on; greedy half A reproduced the production hashes (`bd69ad3e1899` / `2c10e19dcca4`). vLLM: the recipe image
+  as served (FP8 head, FP8 all-reduce) with `force_tokens.py`, replaying all 11 requests (43.4k forced tokens).
+- **Gates:** prompt tokens equal 11/11, length 11/11, output digest 4/11. The 7 digest failures end in tool calls (6)
+  or a length stop (1); prompt and length are equal and indices ≥ 1 are forced, so only the free index 0 or the
+  servers' parsing can differ. Their outputs were not saved (`replay.py` now saves them).
+
+| Requests | WW rounds | WW acc / round | vLLM drafts | vLLM acc / draft | Δ |
+|---|---:|---:|---:|---:|---:|
+| Gated (4) | 9,056 | 2.6166 | 9,058 | 2.6179 | +0.001 |
+| All (11) | 12,238 | 2.5467 | 12,243 | 2.5472 | +0.0005 (paired SE over requests 0.007) |
+
+- **Per position (all 11):** White Whale 0.811 0.621 0.478 0.363 0.275; vLLM 0.814 0.622 0.474 0.362 0.275.
+- **Hypotheses (§4):** 1 (different text) confirmed; 2 (FP8 heads / all-reduce) not visible at this resolution
+  (V2 not run, bar not met); 3 (lookup selection) measured at +0.04 on the learned average (2.505 → 2.547 on the same
+  greedy text, lookup on → off); 4 (a missed structural difference) excluded at ±0.01.
+- **Consequence:** the C1 planning gap to vLLM is not in the drafting pipeline. `WW_DRAFT_HEAD_FP8` (§5) has no case.
+

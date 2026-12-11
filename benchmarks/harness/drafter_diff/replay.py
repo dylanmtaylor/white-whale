@@ -113,7 +113,9 @@ def main():
             if transcript is None:
                 raise SystemExit(f"no transcript for {rec['task']}")
             msgs = transcript["messages"]
-            turns = [i for i, m in enumerate(msgs) if m["role"] == "assistant"]
+            # the task's own requests are the last len(rows) assistant turns: the frozen agent history (--history)
+            # before the task has assistant messages of its own
+            turns = [i for i, m in enumerate(msgs) if m["role"] == "assistant"][-len(rec["rows"]):]
             for row, at in zip(rec["rows"], turns):
                 # the next trace session with this prompt length and output length
                 while cursor < len(order):
@@ -141,6 +143,13 @@ def main():
                          per_pos=[b - a for a, b in zip(m0["per_pos"], m1["per_pos"])])
                 line = dict(task=rec["task"], turn=row["turn"], request=row["request"], tokens=len(forced),
                             gates=gates, ww=ww, vllm=v)
+                if not gates["digest"]:
+                    # keep vLLM's parsed output beside the record: a digest failure with equal prompt and length is
+                    # a free index 0 or a parser rendering difference; this file tells which (session K: undiagnosed)
+                    with open(args.out + ".outputs.jsonl", "a") as f:
+                        f.write(json.dumps(dict(task=rec["task"], turn=row["turn"], request=row["request"],
+                                                reasoning=o["reasoning"], content=o["content"], calls=o["calls"],
+                                                finish=o["finish"])) + "\n")
                 out.write(json.dumps(line) + "\n")
                 out.flush()
                 if all(gates.values()):

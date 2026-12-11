@@ -1,0 +1,1 @@
+{"task": "plan-configurator-state", "turn": 0, "request": 0, "tokens": 8192, "gates": {"prompt": false, "digest": false, "length": true}, "ww": {"rounds": 2652, "accepted": 5539, "per_pos": [2037, 1421, 989, 662, 430], "other_rounds": 0}, "vllm": {"drafts": 2817.0, "accepted": 5374.0, "per_pos": [2042.0, 1374.0, 929.0, 620.0, 409.0]}}

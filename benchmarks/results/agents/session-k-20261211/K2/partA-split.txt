@@ -1,0 +1,49 @@
+== P1: per-client mean 102.2 tok/s, others prefilling 6.8 % of decode time
+  client 0: 99.7 tok/s, overlap 6.0 %, TTFT mean 2.43 s over 12 requests, computed rows/request 12474, step 28.67 ms (26.61 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 108.4 tok/s, overlap 7.4 %, TTFT mean 2.64 s over 9 requests, computed rows/request 12692, step 26.38 ms (24.03 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 98.6 tok/s, overlap 6.9 %, TTFT mean 2.06 s over 14 requests, computed rows/request 11757, step 29.00 ms (26.61 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 42538 (multi 96.2 %): proposed / accepted per round 2.616 / 1.859; multi 2.562 / 1.817; solo 3.955 / 2.910
+  step-timing (>= 2.5 sessions, 53 windows): sessions 2.95, drafted 20.6, draft 3.63 + forward 22.41 + finish 0.71 = 26.76 ms
+  /metrics: 15709 batch steps, 2.72 sessions and 10.06 verify rows per step, 7.86 tokens per step
+== C-1: per-client mean 113.5 tok/s, others prefilling 0.6 % of decode time
+  client 0: 110.0 tok/s, overlap 0.6 %, TTFT mean 0.12 s over 12 requests, computed rows/request 21, step 26.31 ms (26.14 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 120.9 tok/s, overlap 0.7 %, TTFT mean 0.14 s over 9 requests, computed rows/request 34, step 23.94 ms (23.74 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 109.6 tok/s, overlap 0.7 %, TTFT mean 0.11 s over 14 requests, computed rows/request 32, step 26.41 ms (26.19 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 44709 (multi 92.7 %): proposed / accepted per round 2.660 / 1.894; multi 2.557 / 1.813; solo 3.963 / 2.920
+  step-timing (>= 2.5 sessions, 53 windows): sessions 2.95, drafted 20.6, draft 3.59 + forward 21.30 + finish 0.73 = 25.61 ms
+  /metrics: 15699 batch steps, 2.72 sessions and 10.06 verify rows per step, 7.86 tokens per step
+== G4-1: per-client mean 100.7 tok/s, others prefilling 0.5 % of decode time
+  client 0: 91.1 tok/s, overlap 0.4 %, TTFT mean 0.13 s over 12 requests, computed rows/request 21, step 33.43 ms (33.28 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 102.0 tok/s, overlap 0.4 %, TTFT mean 0.14 s over 9 requests, computed rows/request 34, step 29.86 ms (29.70 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 109.0 tok/s, overlap 0.6 %, TTFT mean 0.11 s over 8 requests, computed rows/request 28, step 27.94 ms (27.75 without overlap)  plan-configurator-state:0e0f7a
+  learned rounds 37803 (multi 89.9 %): proposed / accepted per round 3.052 / 2.045; multi 2.973 / 1.968; solo 3.757 / 2.727
+  step-timing (>= 2.5 sessions, 33 windows): sessions 2.94, drafted 20.5, draft 3.89 + forward 30.40 + finish 0.74 = 35.03 ms
+  /metrics: 15014 batch steps, 2.39 sessions and 9.83 verify rows per step, 7.27 tokens per step
+== D5: per-client mean 99.5 tok/s, others prefilling 0.6 % of decode time
+  client 0: 96.0 tok/s, overlap 0.6 %, TTFT mean 0.13 s over 12 requests, computed rows/request 21, step 33.14 ms (32.90 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 106.6 tok/s, overlap 0.7 %, TTFT mean 0.15 s over 9 requests, computed rows/request 34, step 29.84 ms (29.59 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 96.1 tok/s, overlap 0.6 %, TTFT mean 0.14 s over 14 requests, computed rows/request 32, step 33.11 ms (32.87 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 38212 (multi 95.4 %): proposed / accepted per round 4.950 / 2.181; multi 4.999 / 2.148; solo 3.919 / 2.873
+  step-timing (>= 2.5 sessions, 47 windows): sessions 2.96, drafted 20.6, draft 3.66 + forward 28.21 + finish 0.94 = 32.81 ms
+  /metrics: 14260 batch steps, 2.69 sessions and 16.26 verify rows per step, 8.66 tokens per step
+== C-2: per-client mean 110.7 tok/s, others prefilling 0.6 % of decode time
+  client 0: 107.2 tok/s, overlap 0.6 %, TTFT mean 0.13 s over 12 requests, computed rows/request 21, step 27.04 ms (26.86 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 118.1 tok/s, overlap 0.7 %, TTFT mean 0.14 s over 9 requests, computed rows/request 34, step 24.54 ms (24.34 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 106.9 tok/s, overlap 0.7 %, TTFT mean 0.11 s over 14 requests, computed rows/request 32, step 27.12 ms (26.91 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 44647 (multi 92.4 %): proposed / accepted per round 2.687 / 1.898; multi 2.584 / 1.817; solo 3.944 / 2.898
+  step-timing (>= 2.5 sessions, 53 windows): sessions 2.95, drafted 20.6, draft 3.64 + forward 21.90 + finish 0.73 = 26.27 ms
+  /metrics: 15695 batch steps, 2.72 sessions and 10.07 verify rows per step, 7.87 tokens per step
+== G4-2: per-client mean 113.0 tok/s, others prefilling 0.7 % of decode time
+  client 0: 109.5 tok/s, overlap 0.6 %, TTFT mean 0.13 s over 12 requests, computed rows/request 21, step 27.73 ms (27.53 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 120.3 tok/s, overlap 0.7 %, TTFT mean 0.14 s over 9 requests, computed rows/request 34, step 25.23 ms (25.02 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 109.3 tok/s, overlap 0.7 %, TTFT mean 0.12 s over 14 requests, computed rows/request 32, step 27.77 ms (27.55 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 42633 (multi 92.2 %): proposed / accepted per round 3.047 / 2.035; multi 2.970 / 1.961; solo 3.958 / 2.908
+  step-timing (>= 2.5 sessions, 50 windows): sessions 2.96, drafted 20.6, draft 3.64 + forward 22.72 + finish 0.76 = 27.12 ms
+  /metrics: 15015 batch steps, 2.71 sessions and 11.12 verify rows per step, 8.22 tokens per step
+== C-3: per-client mean 113.0 tok/s, others prefilling 0.7 % of decode time
+  client 0: 109.5 tok/s, overlap 0.6 %, TTFT mean 0.13 s over 12 requests, computed rows/request 21, step 26.44 ms (26.26 without overlap)  plan-configurator-state:bd69ad plan-fastapi-review:f2c88b
+  client 1: 120.4 tok/s, overlap 0.7 %, TTFT mean 0.14 s over 9 requests, computed rows/request 34, step 24.05 ms (23.84 without overlap)  plan-configurator-state:7623a9 plan-fastapi-review:dfb200
+  client 2: 109.1 tok/s, overlap 0.7 %, TTFT mean 0.11 s over 14 requests, computed rows/request 32, step 26.53 ms (26.32 without overlap)  plan-configurator-state:0e0f7a plan-fastapi-review:8f64b9
+  learned rounds 44685 (multi 92.6 %): proposed / accepted per round 2.665 / 1.896; multi 2.561 / 1.814; solo 3.961 / 2.912
+  step-timing (>= 2.5 sessions, 53 windows): sessions 2.95, drafted 20.6, draft 3.63 + forward 21.36 + finish 0.73 = 25.72 ms
+  /metrics: 15698 batch steps, 2.72 sessions and 10.06 verify rows per step, 7.86 tokens per step

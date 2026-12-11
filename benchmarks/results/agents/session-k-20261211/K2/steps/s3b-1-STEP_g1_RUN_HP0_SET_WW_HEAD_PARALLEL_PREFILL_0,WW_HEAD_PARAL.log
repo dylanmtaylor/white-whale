@@ -1,0 +1,3 @@
+2026-12-11T02:40:39-08:00 H HP0: flipped WW_HEAD_PARALLEL_PREFILL=0,WW_HEAD_PARALLEL_MIXED=0,WW_PREFIX_SHARE=0 -> {"arm": "S", "generation": 29, "changed": {"WW_HEAD_PARALLEL_PREFILL": "0", "WW_HEAD_PARALLEL_MIXED": "0", "WW_PREFIX_SHARE": "0"}, "unset": []}
+2026-12-11T02:40:39-08:00 H: g1 as HP0
+2026-12-11T02:44:48-08:00 H: HP0 done (repeat regime: 2 of 12 requests restored beyond the in-process prediction (promp)
