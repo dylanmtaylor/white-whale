@@ -73,6 +73,14 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
     cold schedule. The planning digest becomes `c72046787758` (flag off `2bb91304ddcd`), and 5 of the 6 coding-prime
     texts change, which would fail `A1` and the C1 / C6 references.
   - To measure production's schedule, pass `WW_PREFIX_TURN_STEPS=1` (`turn_ttft.sh` arms B / K / I set it).
+  - Turn-step references (`turn1`, since session M, 2026-12-11): a `warm_bracket.sh` boot with
+    `BOOT_ENV=WW_PREFIX_TURN_STEPS=1` checks the coding rows against `A1_TURN1` instead of `A1` (`warm_bracket.py`;
+    `session.json` `ref_set`). Agent 0 is unchanged; agents 1–5 differ by design. The prime (six 404k), the 25k
+    signatures and the needle are the same as flag off.
+  - An image or flag change that moves the turn-step texts: set `A1_TURN1 = None` once. The session's
+    `prime-coding` pass then becomes the reference (record mode, written to `session.json` `refs`). Copy it into
+    `A1_TURN1`.
+  - Runtime arms that flip `WW_PREFIX_TURN_STEPS` are not covered: the set follows the boot value.
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
 - Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.

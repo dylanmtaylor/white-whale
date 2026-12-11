@@ -1,6 +1,6 @@
 # Cheaper verify rows and the equal-depth acceptance check (plan, 2026-12-11)
 
-**Status: Part A run in [session I](../../reports/session-i-20261211.md) (verdict: engine-side acceptance gap at equal settings; `DRAFT_TEMP` 0.7 closed); O1 and O2 built on `feature/expert-row-cost` (2026-12-11, flags default off, CPU tests only); Parts B and C not run.** Design and numbers: [verify-row-cost note](../../../docs/notes/verify-row-cost-2026-12-11.md).
+**Status: Parts B and C run in [session M](../../reports/session-m-20261212.md) (2026-12-11): O1 fails Part B, O2 fails Part C, all three flags stay off; the kill rule stops the fixed-chain row-cost line. Earlier: Part A run in [session I](../../reports/session-i-20261211.md) (verdict: engine-side acceptance gap at equal settings; `DRAFT_TEMP` 0.7 closed); O1 and O2 built on `feature/expert-row-cost` (2026-12-11, flags default off, CPU tests only); Parts B and C not run.** Design and numbers: [verify-row-cost note](../../../docs/notes/verify-row-cost-2026-12-11.md).
 Inputs: [session H](../../reports/session-h-20261211.md) and the [vLLM planning reference](../../reports/vllm-planning-reference-20261211.md).
 
 **What is known.**

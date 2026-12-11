@@ -1,0 +1,15 @@
+warm bracket partc: image white-whale:88e507d prime cold (534.2 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.22    37.98    43.00    744.9     6.19      6.4    16359      ok    0     181.1  control
+X2            3    19.09    38.10    43.45    747.7     6.19      6.4    15463      ok    0     182.3  beats both neighbouring controls (within control spread)  [c1_step_ms:-0.9% c6_ms:-0.2% k25_tok_s:+0.1% plan1_tok_s:+0.6%]
+X3            5    19.37    38.49    44.19    747.0     6.19      6.4    19058      ok    0     180.8  worse than both  [c1_step_ms:+0.5% c6_ms:+0.8% k25_tok_s:+0.0% plan1_tok_s:-0.2%]
+C2            6    19.32    38.42    44.59    748.9     6.19      6.4    19106      ok    0     181.3  control
+X23           8    19.36    38.28    43.91    746.1     6.19      6.4    19136      ok    0     181.7  beats both neighbouring controls (within control spread)  [c1_step_ms:-0.2% c6_ms:-0.1% k25_tok_s:-0.1% plan1_tok_s:+0.2%]
+C3            9    19.47    38.26    44.05    744.9     6.19      6.4    19166      ok    0     181.3  control
+K2C          11        -        -        -        -        -        -        -      ok    0     150.2  worse than both  [plan1_tok_s:-17.5%]
+K2X          13        -        -        -        -        -        -        -      ok    0     151.3  worse than both  [plan1_tok_s:-16.8%]
+K7X          15        -        -        -        -        -        -        -      ok    0     164.4  worse than both  [plan1_tok_s:-9.6%]
+K7C          17        -        -        -        -        -        -        -      ok    0     166.4  worse than both  [plan1_tok_s:-8.6%]
+C4           18        -        -        -        -        -        -        -      ok    0     182.5  control
+control spread: c1_step_ms 1.29%, c6_ms 1.16%, k25_tok_s 0.54%, plan1_tok_s 0.79%
+cold nsys gate for GX2, GX23: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-m-20261212/partc/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

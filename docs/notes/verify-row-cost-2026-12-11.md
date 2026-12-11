@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: A verify row is weight-bandwidth-bound on the distinct experts it adds (~116 per row, 0.455 ms floor of 0.78 traced); exact kernel levers reach ~0.75 ms untraced, not the 0.58 break-even; the equal-depth acceptance gap needs its own check.
+<!-- status: rejected
+conclusion: A verify row is weight-bandwidth-bound on the distinct experts it adds (~116 per row, 0.455 ms floor of 0.78 traced); exact kernel levers reach ~0.75 ms untraced, not the 0.58 break-even; the equal-depth acceptance gap needs its own check. Measured in session M (section 7): O1 and O2 are exact but not faster (O1 fails the microbench, O2 flat at T = 1), so the row-cost line for fixed chains stops.
 link: ../../benchmarks/harness/plans/verify-row-kernel-bracket.md
 -->
 # Why a verify row costs 0.93 ms, and what can make it cheaper (2026-12-11)
@@ -418,6 +418,26 @@ runtime-switchable through `/admin/flags`; the GPU steps are the plan's Parts B 
 | `cuda_expert_flat_matches` | GPU, ignored | Flat vs `project` output words over the grid-fit pass shapes, padded and fitted grids, both decode modes |
 | `cuda_fetch_early_late_one_match` | GPU, ignored | Early copies + one-launch late pass (and fallbacks) vs the single pass, flat off and on, both layouts |
 | `cuda_expert_grid_fit_matches`, `cuda_fetch_split_matches_single_pass`, `cuda_expert_epilogue_fuse_matches` | GPU, ignored (existing) | The stock paths through the refactored device functions |
+
+## 7. Measured (session M, 2026-12-11)
+
+Added after the GPU session ([report](../../benchmarks/reports/session-m-20261212.md)). Image `white-whale:88e507d`
+(main `88e507d3`).
+
+| Lever | Identity | Speed | Verdict |
+|---|---|---|---|
+| O1 `WW_EXPERT_FLAT` | `cuda_expert_flat_matches`: 40 passes bit-identical; microbench outputs identical | Microbench: flat 11.04 / 11.48 µs per job vs stock 9.47 / 9.60 (bar 8.05); +11 to +20 % per verify-row pass | Rejected in Part B, not bracketed |
+| O2a `WW_FETCH_EARLY` | refill race and negative control as designed; racecheck 0 hazards | 92–93 % of misses copy early; planning T = 1 −0.02 ms against the closing control | Rejected |
+| O2b `WW_FETCH_LATE_ONE` | bit-identical | 98 % of late passes in one launch; alone worse than both controls on C1 / C6 (+0.5 / +0.8 %) | Rejected |
+| O2 combined | every hash equal | slope 0.957 vs 0.884 ms per row (control); C1 / C6 / 25k inside the control spread | Rejected |
+
+- The flat grid's premise fails on this GPU: two items per CTA on ~half the co-resident CTAs do not keep DRAM as
+  busy as the stock grid's full waves plus a short tail. The §6 caveat ("pays only if ~half the co-resident CTAs still
+  saturate DRAM") is answered: they do not.
+- The early copy and the one-launch late pass were active and the step did not move. Inference, untraced (no nsys
+  capture in session M): the idle before the late pass (§4) is not on the step's critical path at the production gate.
+- The plan's kill rule applies: the untraced row stays at ~0.88–0.93 ms (> 0.75), so no further kernel lever on the
+  fixed-chain row cost.
 
 ## Appendix: queries (CPU, on the sqlite exports)
 

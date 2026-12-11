@@ -1,0 +1,55 @@
+2026-12-11T06:49:59-08:00 session start: 11 warm arms, phases c6,c1,25k,plan1,needle, prime cold
+2026-12-11T06:53:06-08:00 prime prime: 187.2 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T06:56:33-08:00 prime prime-coding: 207.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T06:57:00-08:00 prime prime-25k: 26.5 s, hashes ok, prefix_reused_tokens=276480
+2026-12-11T06:58:54-08:00 prime prime-plan1: 113.4 s, hashes ok, prefix_reused_tokens=221184
+2026-12-11T06:58:55-08:00 arm C1: generation 1, set {}
+2026-12-11T06:59:31-08:00   c6: 36.4 s, hashes 18/18, step_ms=43.0, forward_ms=37.976, tokens_per_step=23.12, fills=16359
+2026-12-11T06:59:43-08:00   c1: 11.7 s, hashes 3/3, step_ms=19.22, tokens_per_step=6.19, fills=2338
+2026-12-11T07:00:06-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.81, tok_s=744.9, tokens_per_step=38.3, fills=4506
+2026-12-11T07:01:50-08:00   plan1: 103.9 s, hashes 1/1, tok_s=181.09, tokens_per_step=3.071, fills=49738
+2026-12-11T07:02:10-08:00   needle: 19.4 s, hashes 2/2, fills=1447
+2026-12-11T07:02:11-08:00 arm X2: generation 3, set {"WW_FETCH_EARLY": "1"}
+2026-12-11T07:02:47-08:00   c6: 36.4 s, hashes 18/18, step_ms=43.45, forward_ms=38.104, tokens_per_step=23.04, fills=15463
+2026-12-11T07:02:59-08:00   c1: 11.5 s, hashes 3/3, step_ms=19.09, tokens_per_step=6.19, fills=2188
+2026-12-11T07:03:22-08:00   25k: 23.2 s, hashes 2/2, forward_ms=43.033, tok_s=747.7, tokens_per_step=38.38, fills=4361
+2026-12-11T07:05:05-08:00   plan1: 103.2 s, hashes 1/1, tok_s=182.32, tokens_per_step=3.071, fills=49188
+2026-12-11T07:05:09-08:00   needle: 3.3 s, hashes 2/2, fills=2589
+2026-12-11T07:05:10-08:00 arm X3: generation 5, set {"WW_FETCH_LATE_ONE": "1"}
+2026-12-11T07:05:47-08:00   c6: 36.7 s, hashes 18/18, step_ms=44.19, forward_ms=38.491, tokens_per_step=23.0, fills=19058
+2026-12-11T07:05:59-08:00   c1: 11.9 s, hashes 3/3, step_ms=19.37, tokens_per_step=6.19, fills=2829
+2026-12-11T07:06:22-08:00   25k: 23.2 s, hashes 2/2, forward_ms=42.972, tok_s=747.0, tokens_per_step=38.38, fills=4759
+2026-12-11T07:08:06-08:00   plan1: 104.1 s, hashes 1/1, tok_s=180.75, tokens_per_step=3.071, fills=49045
+2026-12-11T07:08:09-08:00   needle: 3.3 s, hashes 2/2, fills=2489
+2026-12-11T07:08:11-08:00 arm C2: generation 6, set {}
+2026-12-11T07:08:47-08:00   c6: 36.2 s, hashes 18/18, step_ms=44.59, forward_ms=38.418, tokens_per_step=23.08, fills=19106
+2026-12-11T07:08:59-08:00   c1: 11.9 s, hashes 3/3, step_ms=19.32, tokens_per_step=6.19, fills=2820
+2026-12-11T07:09:22-08:00   25k: 23.2 s, hashes 2/2, forward_ms=42.814, tok_s=748.9, tokens_per_step=38.54, fills=4750
+2026-12-11T07:11:06-08:00   plan1: 103.7 s, hashes 1/1, tok_s=181.3, tokens_per_step=3.071, fills=48913
+2026-12-11T07:11:09-08:00   needle: 3.3 s, hashes 2/2, fills=2384
+2026-12-11T07:11:10-08:00 arm X23: generation 8, set {"WW_FETCH_EARLY": "1", "WW_FETCH_LATE_ONE": "1"}
+2026-12-11T07:11:47-08:00   c6: 36.3 s, hashes 18/18, step_ms=43.91, forward_ms=38.283, tokens_per_step=23.04, fills=19136
+2026-12-11T07:11:59-08:00   c1: 11.8 s, hashes 3/3, step_ms=19.36, tokens_per_step=6.19, fills=2842
+2026-12-11T07:12:22-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.866, tok_s=746.1, tokens_per_step=38.46, fills=4740
+2026-12-11T07:14:06-08:00   plan1: 103.5 s, hashes 1/1, tok_s=181.66, tokens_per_step=3.071, fills=48951
+2026-12-11T07:14:09-08:00   needle: 3.3 s, hashes 2/2, fills=2338
+2026-12-11T07:14:10-08:00 arm C3: generation 9, set {}
+2026-12-11T07:14:47-08:00   c6: 36.6 s, hashes 18/18, step_ms=44.05, forward_ms=38.263, tokens_per_step=23.0, fills=19166
+2026-12-11T07:14:59-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.47, tokens_per_step=6.19, fills=2840
+2026-12-11T07:15:22-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.815, tok_s=744.9, tokens_per_step=38.3, fills=4731
+2026-12-11T07:17:06-08:00   plan1: 103.7 s, hashes 1/1, tok_s=181.31, tokens_per_step=3.071, fills=48916
+2026-12-11T07:17:09-08:00   needle: 3.3 s, hashes 2/2, fills=2281
+2026-12-11T07:17:10-08:00 arm K2C: generation 11, set {"WW_CONFIDENCE_POLICY_SOLO": "cap:2"}, phases plan1 (arm-scoped)
+2026-12-11T07:19:15-08:00   plan1: 124.7 s, hashes 1/1, tok_s=150.16, tokens_per_step=2.411, fills=48681
+2026-12-11T07:19:16-08:00 arm K2X: generation 13, set {"WW_CONFIDENCE_POLICY_SOLO": "cap:2", "WW_FETCH_EARLY": "1", "WW_FETCH_LATE_ONE": "1"}, phases plan1 (arm-scoped)
+2026-12-11T07:21:20-08:00   plan1: 123.8 s, hashes 1/1, tok_s=151.32, tokens_per_step=2.411, fills=47448
+2026-12-11T07:21:21-08:00 arm K7X: generation 15, set {"WW_CONFIDENCE_POLICY_SOLO": "cap:7", "WW_FETCH_EARLY": "1", "WW_FETCH_LATE_ONE": "1"}, phases plan1 (arm-scoped)
+2026-12-11T07:23:15-08:00   plan1: 114.1 s, hashes 1/1, tok_s=164.43, tokens_per_step=3.403, fills=72429
+2026-12-11T07:23:16-08:00 arm K7C: generation 17, set {"WW_CONFIDENCE_POLICY_SOLO": "cap:7"}, phases plan1 (arm-scoped)
+2026-12-11T07:25:09-08:00   plan1: 112.8 s, hashes 1/1, tok_s=166.36, tokens_per_step=3.403, fills=70738
+2026-12-11T07:25:10-08:00 arm C4: generation 18, set {}, phases plan1 (arm-scoped)
+2026-12-11T07:26:53-08:00   plan1: 103.0 s, hashes 1/1, tok_s=182.52, tokens_per_step=3.071, fills=44072
+2026-12-11T07:26:53-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-m-20261212/partc/RELEASE to finish)
+2026-12-11T08:26:00-08:00 hold ended after 3540 s (released)
+2026-12-11T08:26:08-08:00 restoring production
+2026-12-11T08:26:08-08:00 restored: white-whale white-whale:latest
