@@ -53,6 +53,8 @@ extern "C" {
     fn ds_copy_f32(device: i32, dst: *mut f32, src: *const f32, n: usize, to_host: i32) -> i32;
     fn ds_dg_streams_capturing(device: i32, peer: i32) -> i32;
     fn ds_dg_inject_legacy_noop() -> i32;
+    /// Host-only: the grouped attention version a launch of `rows` rows runs now.
+    fn ds4_attn_fast_version_for_rows(rows: i32) -> i32;
 }
 
 fn cuda(code: i32, what: &str) -> Result<()> {
@@ -107,8 +109,138 @@ fn parse_mode(v: Option<&str>) -> u8 {
     }
 }
 
+/// Whether this boot has a decode-graph mode (arena layout, the hop-fusion /
+/// upload-stream / prompt-release refusals, `/metrics` block). Structural:
+/// fixed at boot. Whether a step uses the graphs is [`active_mode`].
 pub(crate) fn enabled() -> bool {
     mode() != 0
+}
+
+/// The mode steps dispatch with: the boot mode, or 0 while a runtime
+/// `WW_DECODE_GRAPH=0` (or unset) is in effect (`POST /admin/flags`;
+/// docs/notes/decode-graph-50k-2026-12-12.md §6). A runtime value can only
+/// switch the boot mode off and on again: the arena layout and the refusals
+/// of the other features are boot decisions, so any other value is refused
+/// when the change is validated (`runtime_flags::condition_refusal`).
+pub(crate) fn active_mode() -> u8 {
+    dispatch_mode(mode(), crate::runtime_flags::DECODE_GRAPH.get())
+}
+
+fn dispatch_mode(boot: u8, runtime: Option<u64>) -> u8 {
+    match runtime {
+        Some(v) if v != u64::from(boot) => 0,
+        _ => boot,
+    }
+}
+
+/// The runtime cell code of a `WW_DECODE_GRAPH` value (unset = 0, off).
+pub(crate) fn encode_mode(v: Option<&str>) -> u64 {
+    u64::from(parse_mode(v))
+}
+
+/// The values `POST /admin/flags` accepts for `WW_DECODE_GRAPH`.
+pub(crate) fn valid_mode(v: &str) -> bool {
+    matches!(v, "0" | "1" | "2")
+}
+
+/// `None` when a merged runtime value of `WW_DECODE_GRAPH` (`view`) can run
+/// on a boot whose value is `boot`: off, or the boot's own mode.
+pub(crate) fn runtime_refusal(view: Option<&str>, boot: Option<&str>) -> Option<String> {
+    let want = parse_mode(view.filter(|v| !v.is_empty()));
+    let have = parse_mode(boot);
+    (want != 0 && want != have).then(|| {
+        format!(
+            "WW_DECODE_GRAPH={want} needs a boot with WW_DECODE_GRAPH={want} (this boot: {have}); the \
+             graph arena and the hop-fusion / upload-stream / prompt-release refusals are boot decisions"
+        )
+    })
+}
+
+// ---- Host decision points (docs/notes/decode-graph-50k-2026-12-12.md §1) ----
+
+/// Every place a decode step makes the host wait for the GPU (a blocking
+/// read-back, an event or stream wait, a synchronous copy). Each is a
+/// boundary no captured region may contain: the host needs the value to
+/// decide what to launch next, or the copy blocks the issuing thread. The
+/// funnels call [`host_sync`] before the native call, so a sync inside a
+/// recording fails the recording (the segment then runs eagerly) and is
+/// counted (`capture_host_syncs`, which a correct build keeps at 0).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HostSync {
+    /// The per-layer route read-back (`RouterRead::scores`): the host turns
+    /// the routes into expert residency, misses and the expert launches.
+    RouteReadBack,
+    /// The no-wait resident path's builder counts (`ds_desc_counts_wait`).
+    BuilderCounts,
+    /// The lookahead route event (`ds_event_wait_host`).
+    LookaheadRoutes,
+    /// A blocking device-to-host read (`Runtime::to_host*`, `read_dev`):
+    /// sampled and verified ids, the drafter's proposals and confidences, the
+    /// split-argmax rows, the layer-20 hand-off's D2H half, snapshots.
+    DeviceRead,
+    /// The Engram rows' synchronous pageable upload (`ds_engram_unpack`,
+    /// layers 1 and 14).
+    EngramUnpack,
+    /// A scratch-lifetime fence wait (`ds_scratch_wait`).
+    ScratchFence,
+    /// The decode arena v2 poison check's stream sync (`ds_arena_sync`).
+    ArenaSync,
+    /// The expert-cache slot table read of `WW_SLOT_TABLE_VERIFY` (debug).
+    SlotTableRead,
+}
+
+const HOST_SYNC_KINDS: usize = 8;
+
+impl HostSync {
+    pub(crate) const ALL: [HostSync; HOST_SYNC_KINDS] = [
+        HostSync::RouteReadBack,
+        HostSync::BuilderCounts,
+        HostSync::LookaheadRoutes,
+        HostSync::DeviceRead,
+        HostSync::EngramUnpack,
+        HostSync::ScratchFence,
+        HostSync::ArenaSync,
+        HostSync::SlotTableRead,
+    ];
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            HostSync::RouteReadBack => "route_read_back",
+            HostSync::BuilderCounts => "builder_counts",
+            HostSync::LookaheadRoutes => "lookahead_routes",
+            HostSync::DeviceRead => "device_read",
+            HostSync::EngramUnpack => "engram_unpack",
+            HostSync::ScratchFence => "scratch_fence",
+            HostSync::ArenaSync => "arena_sync",
+            HostSync::SlotTableRead => "slot_table_read",
+        }
+    }
+}
+
+static HOST_SYNCS: [AtomicU64; HOST_SYNC_KINDS] = [const { AtomicU64::new(0) }; HOST_SYNC_KINDS];
+static CAPTURE_HOST_SYNCS: AtomicU64 = AtomicU64::new(0);
+
+/// Count a host sync at `site` and refuse it inside a decode graph recording
+/// (before the native call: a blocking call on a capturing stream would
+/// invalidate the capture, and one on another stream would not be recorded).
+pub(crate) fn host_sync(site: HostSync) -> Result<()> {
+    HOST_SYNCS[site as usize].fetch_add(1, Relaxed);
+    if capturing() {
+        CAPTURE_HOST_SYNCS.fetch_add(1, Relaxed);
+        anyhow::bail!("host sync {} inside a decode graph recording", site.name());
+    }
+    Ok(())
+}
+
+/// [`host_sync`] for paths that cannot fail (a `Drop`): counted only.
+pub(crate) fn note_host_sync(site: HostSync) {
+    HOST_SYNCS[site as usize].fetch_add(1, Relaxed);
+    if capturing() {
+        CAPTURE_HOST_SYNCS.fetch_add(1, Relaxed);
+    }
+}
+
+fn host_sync_total() -> u64 {
+    HOST_SYNCS.iter().map(|c| c.load(Relaxed)).sum()
 }
 
 /// `WW_DECODE_GRAPH_BUCKETS` (comma-separated row counts, default vLLM's
@@ -146,15 +278,39 @@ fn parse_buckets(spec: Option<&str>) -> Result<Vec<usize>> {
 /// across a switch would change the kernel the real rows run through.
 /// `WW_VERIFY_MX_TILES_UPTO=n` adds a switch at `n + 1` (one tile up to `n`
 /// rows); the 32-row switch is kept, which only forgoes some padding.
-fn tile_switches() -> &'static [usize] {
-    static T: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
+///
+/// Read per step: `WW_VERIFY_MX_TILES_UPTO` and the attention version flags
+/// are runtime flags, so a change must move the switches of the next step's
+/// bucket choice (graphs captured before it are dropped by
+/// [`observe_flags`]). The grouped attention's v2/v3 row threshold
+/// (`WW_FAST_ATTN_V3_MIN_ROWS`) is a switch too: a padded launch must run
+/// the version the real rows would run.
+fn tile_switches() -> Vec<usize> {
+    static BOOT: std::sync::OnceLock<(bool, usize)> = std::sync::OnceLock::new();
+    let (dot_tile, boot_upto) = *BOOT.get_or_init(|| {
         let upto = crate::runtime::verification_single_upto(crate::env::var(
             "WW_VERIFY_MX_TILES_UPTO",
         ))
         .unwrap_or(0);
-        tile_switches_for(crate::env::var("WW_DOT_TILE").as_deref() == Ok("1"), upto)
-    })
+        (crate::env::var("WW_DOT_TILE").as_deref() == Ok("1"), upto)
+    });
+    let upto = crate::runtime_flags::VERIFY_MX_TILES_UPTO
+        .get()
+        .map_or(boot_upto, |v| v as usize);
+    let mut v = tile_switches_for(dot_tile, upto);
+    let max = buckets().last().copied().unwrap_or(0);
+    v.extend(variant_switches(max, |rows| unsafe {
+        ds4_attn_fast_version_for_rows(rows as i32)
+    }));
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Row counts `r` in `2..=max` at which `variant(r) != variant(r - 1)`: a
+/// launch of `r` rows runs another kernel than one of `r - 1`.
+fn variant_switches(max: usize, variant: impl Fn(usize) -> i32) -> Vec<usize> {
+    (2..=max).filter(|&r| variant(r) != variant(r - 1)).collect()
 }
 
 fn tile_switches_for(dot_tile: bool, verify_single_upto: usize) -> Vec<usize> {
@@ -204,7 +360,8 @@ pub(crate) enum Reason {
     /// The MoE layer did not take the resident path and recomputed the
     /// router and shared expert itself.
     EntryUnused,
-    /// `WW_DECODE_GRAPH_MAX` executable graphs are held; ran eagerly.
+    /// `WW_DECODE_GRAPH_MAX` executable graphs are held and none could be
+    /// evicted (a limit of 0); ran eagerly.
     GraphLimit,
     /// The step's inputs are not where a graph expects them (the arena could
     /// not be allocated or adopted, or the bucket does not fit it); the
@@ -295,6 +452,19 @@ static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 static TABLE_UPLOADS: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: [AtomicU64; REASONS] = [const { AtomicU64::new(0) }; REASONS];
 static DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `forward_layers` calls on a graph boot (prompt chunks and decode steps):
+/// the step boundaries of the per-step counters.
+static STEPS: AtomicU64 = AtomicU64::new(0);
+/// Runtime flag changes that dropped every graph (`observe_flags`).
+static FLAG_INVALIDATIONS: AtomicU64 = AtomicU64::new(0);
+/// Graphs destroyed to make room under `WW_DECODE_GRAPH_MAX` (least recently
+/// launched first).
+static EVICTIONS: AtomicU64 = AtomicU64::new(0);
+/// Per-step counters: [graph replays, graph captures, graph misses (segments
+/// that ran eagerly, every reason), host syncs]. `LAST_STEP` holds the
+/// previous step's deltas, `STEP_BASE` the totals at its start.
+static LAST_STEP: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static STEP_BASE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Set when a stream was left in capture mode after a recording: no segment
 /// is recorded or replayed again in this process (every planned step then
@@ -324,6 +494,73 @@ pub(crate) fn inject_fail_point() -> Result<()> {
 /// step-level reasons count 40 per step and the others count per segment).
 pub(crate) fn fallback(reason: Reason) {
     FALLBACKS[reason as usize].fetch_add(1, Relaxed);
+}
+
+/// The running totals the per-step counters difference: [replays, captures,
+/// misses, host syncs].
+fn step_totals() -> [u64; 4] {
+    [
+        REPLAYS.iter().map(|c| c.load(Relaxed)).sum(),
+        CAPTURES.iter().map(|c| c.load(Relaxed)).sum(),
+        FALLBACKS.iter().map(|c| c.load(Relaxed)).sum(),
+        host_sync_total(),
+    ]
+}
+
+/// Start of a `forward_layers` call on a graph boot (any active mode): closes
+/// the previous step's counters (the previous forward plus its head,
+/// sampling and drafter tail) and drops every graph if a runtime flag
+/// changed since they were captured ([`observe_flags`]).
+pub(crate) fn step_boundary(rt: &mut Runtime) {
+    if !enabled() {
+        return;
+    }
+    roll_step(step_totals(), &STEP_BASE, &LAST_STEP);
+    STEPS.fetch_add(1, Relaxed);
+    observe_flags(rt, crate::runtime_flags::generation());
+}
+
+/// Drop every captured graph when the runtime-flags generation moved: a
+/// flag that picks kernel variants (attention version, dense tiling, fusion
+/// switches) would otherwise not reach the replays. Flag changes are adopted
+/// only between engine calls, so a step never straddles one; the first step
+/// after a change warms every key up again, the second records it. Each
+/// destroyed graph synchronizes its device once (the step start, outside
+/// any recording).
+pub(crate) fn observe_flags(rt: &mut Runtime, generation: u64) {
+    if invalidates(rt.decode_graphs.generation, generation) {
+        rt.decode_graphs.generation = generation;
+        rt.decode_graphs.invalidate();
+        FLAG_INVALIDATIONS.fetch_add(1, Relaxed);
+    }
+}
+
+/// For the GPU identity test: [graph replays, graph captures, host syncs
+/// refused inside recordings, failed or mismatched recordings (capture
+/// failed, node mismatch, region failed, capture disabled), flag
+/// invalidations].
+#[cfg(test)]
+pub(crate) fn identity_counters() -> [u64; 5] {
+    let f = |r: Reason| FALLBACKS[r as usize].load(Relaxed);
+    [
+        REPLAYS.iter().map(|c| c.load(Relaxed)).sum(),
+        CAPTURES.iter().map(|c| c.load(Relaxed)).sum(),
+        CAPTURE_HOST_SYNCS.load(Relaxed),
+        f(Reason::CaptureFailed) + f(Reason::NodeMismatch) + f(Reason::RegionFailed) + f(Reason::CaptureDisabled),
+        FLAG_INVALIDATIONS.load(Relaxed),
+    ]
+}
+
+/// Close a step: `last` = `now` - `base`, then `base` = `now`.
+fn roll_step(now: [u64; 4], base: &[AtomicU64; 4], last: &[AtomicU64; 4]) {
+    for (i, v) in now.iter().enumerate() {
+        let start = base[i].swap(*v, Relaxed);
+        last[i].store(v.saturating_sub(start), Relaxed);
+    }
+}
+
+fn invalidates(captured_under: u64, current: u64) -> bool {
+    captured_under != current
 }
 
 #[derive(Clone, Default, serde::Serialize)]
@@ -357,6 +594,30 @@ pub(crate) struct Stats {
     routes_mismatched: u64,
     /// Segments that ran eagerly, by reason.
     graph_fallbacks: BTreeMap<&'static str, u64>,
+    /// The mode steps dispatch with (`0` while a runtime `WW_DECODE_GRAPH=0`
+    /// is in effect on this boot).
+    active_mode: u8,
+    /// `forward_layers` calls since boot (prompt chunks included).
+    steps: u64,
+    /// The previous step: replays, captures, misses (eager segments, any
+    /// reason) and host syncs, from its forward to the next one's start.
+    last_step: StepCounts,
+    /// Runtime flag changes that dropped every graph.
+    flag_invalidations: u64,
+    /// Graphs evicted (least recently launched) under `WW_DECODE_GRAPH_MAX`.
+    graph_evictions: u64,
+    /// Host syncs by decision point since boot (`HostSync`).
+    host_syncs: BTreeMap<&'static str, u64>,
+    /// Host syncs refused inside a recording (a correct build keeps this 0).
+    capture_host_syncs: u64,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct StepCounts {
+    graph_replays: u64,
+    graph_captures: u64,
+    graph_misses: u64,
+    host_syncs: u64,
 }
 
 /// `/metrics` section; `None` (omitted) unless `WW_DECODE_GRAPH` is 1 or 2.
@@ -390,6 +651,21 @@ pub(crate) fn stats() -> Option<Stats> {
             .iter()
             .map(|&r| (r.name(), FALLBACKS[r as usize].load(Relaxed)))
             .collect(),
+        active_mode: active_mode(),
+        steps: STEPS.load(Relaxed),
+        last_step: StepCounts {
+            graph_replays: LAST_STEP[0].load(Relaxed),
+            graph_captures: LAST_STEP[1].load(Relaxed),
+            graph_misses: LAST_STEP[2].load(Relaxed),
+            host_syncs: LAST_STEP[3].load(Relaxed),
+        },
+        flag_invalidations: FLAG_INVALIDATIONS.load(Relaxed),
+        graph_evictions: EVICTIONS.load(Relaxed),
+        host_syncs: HostSync::ALL
+            .iter()
+            .map(|&h| (h.name(), HOST_SYNCS[h as usize].load(Relaxed)))
+            .collect(),
+        capture_host_syncs: CAPTURE_HOST_SYNCS.load(Relaxed),
     })
 }
 
@@ -550,6 +826,9 @@ enum Slot {
         fingerprint: Fingerprint,
         /// Output offsets (elements) from the segment region's base.
         outputs: Vec<usize>,
+        /// The step (`STEPS`) of the last launch: the least recently used
+        /// graph is evicted when `WW_DECODE_GRAPH_MAX` graphs are held.
+        used: u64,
     },
     /// Every recording attempt failed.
     Eager,
@@ -579,6 +858,9 @@ struct Step {
 
 #[derive(Default)]
 pub(crate) struct DecodeGraphs {
+    /// The runtime-flags generation the held graphs were captured under
+    /// (`observe_flags`).
+    generation: u64,
     arenas: HashMap<i32, Arena>,
     graphs: HashMap<Key, Slot>,
     /// First node count per (segment kind, verification, bucket) (`=2`).
@@ -600,6 +882,20 @@ impl DecodeGraphs {
             }
         }
     }
+
+    /// Forget every captured graph and every per-key verdict (warm, eager
+    /// after failed recordings, node-count references): after a runtime flag
+    /// change the eager path may launch other kernel variants, so every key
+    /// starts over from its warm-up. The arenas stay (their layout depends
+    /// only on boot settings).
+    fn invalidate(&mut self) {
+        self.release();
+        self.nodes.clear();
+        NODES.store(0, Relaxed);
+        for n in &KIND_NODES {
+            n.store(0, Relaxed);
+        }
+    }
 }
 
 impl Drop for DecodeGraphs {
@@ -618,7 +914,7 @@ pub(crate) fn plan_step(rows: usize, eligible: bool) -> Option<usize> {
         FALLBACKS[Reason::Ineligible as usize].fetch_add(40, Relaxed);
         return None;
     }
-    match bucket_for(rows, buckets(), tile_switches()) {
+    match bucket_for(rows, buckets(), &tile_switches()) {
         Some(b) => Some(b),
         None => {
             FALLBACKS[Reason::RowsOverMax as usize].fetch_add(40, Relaxed);
@@ -943,20 +1239,26 @@ fn cached(
     // it holds an executable graph.
     let current = fingerprint(rt, device, kind, attn_work)?;
     let slot = rt.decode_graphs.graphs.remove(&key);
-    let decided = if disabled() {
+    let mut decided = if disabled() {
         Action::Disabled
     } else {
         action(slot.as_ref(), &current, GRAPHS.load(Relaxed), graph_limit())
     };
+    // A bounded cache of shapes: make room by evicting the least recently
+    // launched graph instead of leaving the new key eager for the process.
+    if decided == Action::Limit && evict_lru(rt) {
+        decided = Action::Record;
+    }
+    let now = STEPS.load(Relaxed);
     let (outputs, slot) = match (decided, slot) {
-        (Action::Replay, Some(Slot::Ready { exec, fingerprint, outputs })) => {
+        (Action::Replay, Some(Slot::Ready { exec, fingerprint, outputs, .. })) => {
             if let Err(e) = cuda(launch(exec, peer), "graph launch") {
                 unsafe { ds_dg_destroy(device, exec) };
                 GRAPHS.fetch_sub(1, Relaxed);
                 return Err(e);
             }
             REPLAYS[k].fetch_add(1, Relaxed);
-            (Ok(outputs.clone()), Slot::Ready { exec, fingerprint, outputs })
+            (Ok(outputs.clone()), Slot::Ready { exec, fingerprint, outputs, used: now })
         }
         (Action::Stale, Some(Slot::Ready { exec, .. })) => {
             // Destroying synchronizes the device's legacy stream (a replay of
@@ -998,7 +1300,7 @@ fn cached(
                         }
                         CAPTURES[k].fetch_add(1, Relaxed);
                         GRAPHS.fetch_add(1, Relaxed);
-                        (Ok(outputs.clone()), Slot::Ready { exec, fingerprint: after, outputs })
+                        (Ok(outputs.clone()), Slot::Ready { exec, fingerprint: after, outputs, used: now })
                     }
                     Some(reason) => {
                         if reason == Reason::NodeMismatch {
@@ -1062,12 +1364,39 @@ enum Action {
     Replay,
     /// Ready but an address moved: destroy, run eagerly, record again later.
     Stale,
-    /// Warm, but `WW_DECODE_GRAPH_MAX` graphs are held: run eagerly.
+    /// Warm, but `WW_DECODE_GRAPH_MAX` graphs are held: `cached` evicts the
+    /// least recently launched one and records; with nothing to evict (a
+    /// limit of 0) the key runs eagerly.
     Limit,
     /// Warm: record, check, launch.
     Record,
     /// Recording gave up for this key: run eagerly.
     Disabled,
+}
+
+/// The least recently launched held graph, if any: its key, from
+/// (key, last launch step) of the ready slots.
+fn lru_victim<K: Copy>(ready: impl Iterator<Item = (K, u64)>) -> Option<K> {
+    ready.min_by_key(|&(_, used)| used).map(|(k, _)| k)
+}
+
+/// Destroy the least recently launched graph (its key goes back to warm, so
+/// it records again on its next sighting). False when nothing is held.
+fn evict_lru(rt: &mut Runtime) -> bool {
+    let victim = lru_victim(rt.decode_graphs.graphs.iter().filter_map(|(k, s)| match s {
+        Slot::Ready { used, .. } => Some((*k, *used)),
+        _ => None,
+    }));
+    let Some(key) = victim else {
+        return false;
+    };
+    if let Some(Slot::Ready { exec, .. }) = rt.decode_graphs.graphs.insert(key, Slot::Warm { failures: 0 }) {
+        // Synchronizes the device's legacy stream (a replay may be queued).
+        unsafe { ds_dg_destroy(key.0, exec) };
+        GRAPHS.fetch_sub(1, Relaxed);
+        EVICTIONS.fetch_add(1, Relaxed);
+    }
+    true
 }
 
 fn action(slot: Option<&Slot>, current: &Fingerprint, held: u64, limit: u64) -> Action {
@@ -1593,6 +1922,7 @@ mod tests {
             exec: std::ptr::null_mut(),
             fingerprint: f,
             outputs: vec![0],
+            used: 0,
         };
         assert_eq!(action(Some(&ready), &f, 8, 8), Action::Replay);
         assert_eq!(action(Some(&ready), &print(2), 8, 8), Action::Stale);
@@ -1622,6 +1952,186 @@ mod tests {
         assert!(!capturing());
         assert!(inject_fail_point().is_ok());
         assert!(!disabled());
+    }
+
+    /// A runtime value only switches the boot mode off and on again.
+    #[test]
+    fn runtime_mode_is_off_or_the_boot_mode() {
+        assert_eq!(dispatch_mode(2, None), 2);
+        assert_eq!(dispatch_mode(2, Some(2)), 2);
+        assert_eq!(dispatch_mode(2, Some(0)), 0);
+        // Never reachable through the store (refused), but never a mode the
+        // boot did not set up either.
+        assert_eq!(dispatch_mode(2, Some(1)), 0);
+        assert_eq!(dispatch_mode(0, Some(2)), 0);
+        assert_eq!(dispatch_mode(0, None), 0);
+        assert_eq!(dispatch_mode(1, Some(1)), 1);
+        assert_eq!(encode_mode(None), 0);
+        assert_eq!(encode_mode(Some("2")), 2);
+        assert!(valid_mode("0") && valid_mode("1") && valid_mode("2"));
+        assert!(!valid_mode("3") && !valid_mode("") && !valid_mode(" 2"));
+        assert_eq!(runtime_refusal(Some("0"), Some("2")), None);
+        assert_eq!(runtime_refusal(Some(""), Some("2")), None);
+        assert_eq!(runtime_refusal(None, None), None);
+        assert_eq!(runtime_refusal(Some("2"), Some("2")), None);
+        assert!(runtime_refusal(Some("2"), None).is_some());
+        assert!(runtime_refusal(Some("1"), Some("2")).is_some());
+    }
+
+    /// The host-sync guard: counted everywhere, refused (and counted as a
+    /// capture violation) only inside a recording.
+    #[test]
+    fn host_syncs_are_refused_inside_a_recording() {
+        let site = HostSync::ScratchFence;
+        let before = HOST_SYNCS[site as usize].load(Relaxed);
+        let violations = CAPTURE_HOST_SYNCS.load(Relaxed);
+        assert!(host_sync(site).is_ok());
+        assert_eq!(CAPTURE_HOST_SYNCS.load(Relaxed), violations);
+        set_capturing_for_test(true);
+        let err = host_sync(site).unwrap_err().to_string();
+        note_host_sync(site);
+        set_capturing_for_test(false);
+        assert!(err.contains("scratch_fence") && err.contains("recording"), "{err}");
+        assert!(HOST_SYNCS[site as usize].load(Relaxed) >= before + 3);
+        assert!(CAPTURE_HOST_SYNCS.load(Relaxed) >= violations + 2);
+        let mut names: Vec<_> = HostSync::ALL.iter().map(|h| h.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), HOST_SYNC_KINDS);
+        for (i, h) in HostSync::ALL.iter().enumerate() {
+            assert_eq!(*h as usize, i);
+        }
+    }
+
+    /// The host decision-point inventory (docs/notes/decode-graph-50k-2026-12-12.md
+    /// §1): every blocking native call the engine makes outside its test
+    /// modules sits behind the guard of its site, so no host sync can end up
+    /// inside a captured region unnoticed. A new blocking call without a
+    /// guard fails here.
+    #[test]
+    fn every_blocking_call_is_behind_its_host_sync_guard() {
+        // (native call, required site). `ds_copy_f32` only with to_host = 1.
+        const CALLS: [(&str, &str); 8] = [
+            ("ds_moe_router_wait(", "RouteReadBack"),
+            ("ds_desc_counts_wait(", "BuilderCounts"),
+            ("ds_event_wait_host(", "LookaheadRoutes"),
+            ("ds_engram_unpack(", "EngramUnpack"),
+            ("ds_scratch_wait(", "ScratchFence"),
+            ("ds_arena_sync(", "ArenaSync"),
+            ("ds_slot_table_read(", "SlotTableRead"),
+            ("ds_copy_f32(", "DeviceRead"),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.file_name().unwrap().to_string_lossy().ends_with("_tests.rs")
+                {
+                    files.push(path);
+                }
+            }
+        }
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            // Production code only: up to the first test module.
+            let end = lines
+                .iter()
+                .position(|l| l.starts_with("mod ") && l.contains("tests") && l.trim_end().ends_with('{'))
+                .unwrap_or(lines.len());
+            for (n, line) in lines[..end].iter().enumerate() {
+                for (call, site) in CALLS {
+                    let Some(at) = line.find(call) else { continue };
+                    if line.contains("fn ds_") || line.trim_start().starts_with("//") {
+                        continue;
+                    }
+                    if call == "ds_copy_f32(" {
+                        // The call's last argument: 1 = device to host.
+                        let rest: String = lines[n..(n + 10).min(end)].join(" ");
+                        let rest = &rest[at..];
+                        let (mut depth, mut close) = (0i32, None);
+                        for (i, c) in rest.char_indices() {
+                            match c {
+                                '(' => depth += 1,
+                                ')' => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        close = Some(i);
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        let args = &rest[call.len()..close.expect("unclosed ds_copy_f32 call")];
+                        let last = args.trim().trim_end_matches(',').rsplit(',').next().unwrap().trim();
+                        if last != "1" {
+                            continue;
+                        }
+                    }
+                    checked += 1;
+                    let guard = format!("host_sync(crate::decode_graph::HostSync::{site})");
+                    let guarded = lines[n.saturating_sub(12)..n].iter().any(|l| l.contains(&guard));
+                    if !guarded {
+                        missing.push(format!("{}:{} {call} needs {guard}", path.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "unguarded host syncs:\n{}", missing.join("\n"));
+        // Router wait (2), builder counts (2), lookahead, Engram, scratch,
+        // arena, slot table, two device reads.
+        assert!(checked >= 11, "inventory scan found only {checked} blocking calls");
+    }
+
+    /// The bounded shape cache evicts the least recently launched graph.
+    #[test]
+    fn lru_picks_the_least_recently_launched_graph() {
+        assert_eq!(lru_victim(std::iter::empty::<(u8, u64)>()), None);
+        assert_eq!(lru_victim([(1u8, 7), (2, 3), (3, 9)].into_iter()), Some(2));
+        assert_eq!(lru_victim([(1u8, 5)].into_iter()), Some(1));
+    }
+
+    /// The grouped attention's v2/v3 row threshold is a bucket switch: a step
+    /// of 13 rows must not pad into a 16-row launch that runs v3.
+    #[test]
+    fn attention_version_threshold_is_a_switch() {
+        let v3_from_16 = |rows: usize| if rows >= 16 { 3 } else { 2 };
+        assert_eq!(variant_switches(36, v3_from_16), [16]);
+        assert!(variant_switches(36, |_| 3).is_empty());
+        let b = parse_buckets(None).unwrap();
+        let mut s = tile_switches_for(false, 0);
+        s.extend(variant_switches(36, v3_from_16));
+        s.sort_unstable();
+        assert_eq!(bucket_for(13, &b, &s), Some(13));
+        assert_eq!(bucket_for(16, &b, &s), Some(16));
+        assert_eq!(bucket_for(11, &b, &s), Some(12));
+        assert_eq!(bucket_for(17, &b, &s), Some(24));
+        // A runtime WW_VERIFY_MX_TILES_UPTO=48 adds 49 (beyond the default buckets).
+        assert_eq!(tile_switches_for(false, 48), [32, 49]);
+    }
+
+    /// Per-step counters difference the running totals; a flag generation
+    /// change invalidates the captured graphs.
+    #[test]
+    fn steps_roll_and_flag_changes_invalidate() {
+        let base: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+        let last: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+        roll_step([10, 2, 5, 40], &base, &last);
+        assert_eq!(last.each_ref().map(|c| c.load(Relaxed)), [10, 2, 5, 40]);
+        roll_step([90, 2, 5, 81], &base, &last);
+        assert_eq!(last.each_ref().map(|c| c.load(Relaxed)), [80, 0, 0, 41]);
+        assert_eq!(base.each_ref().map(|c| c.load(Relaxed)), [90, 2, 5, 81]);
+        assert!(!invalidates(0, 0));
+        assert!(invalidates(0, 1));
+        assert!(invalidates(3, 4));
     }
 
     #[test]

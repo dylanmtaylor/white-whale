@@ -114,6 +114,8 @@ impl EngramRows {
         let rows = batch * HEADS;
         let mut packed = rt.buffer(rows * ROW_BYTES / 4)?;
         let mut embeddings = rt.buffer(rows * EMBED_DIM)?;
+        // A synchronous pageable copy of the gathered rows inside.
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::EngramUnpack)?;
         let status = unsafe {
             ds_engram_unpack(
                 rt.device,

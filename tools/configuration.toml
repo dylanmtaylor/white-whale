@@ -868,7 +868,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/decode_graph.rs"
 doc = "Captures decode CUDA graphs: 1 = FFN-entry prototype, 2 = attention + dense segments."
-note = "Any other value is off. Refused by hop fusion, upload stream and prompt release audits. While on (1 or 2), POST /admin/flags refuses every change with 400: captured graphs keep the kernel variants, grids and tile switches they were captured with. Ledger: merged default-off, not promoted."
+note = "Any other value is off. The boot value sets the graph arena and turns hop fusion, the upload stream and prompt buffer release off (their refusal lists). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_GRAPH\", accepts: \"0, 1 or 2 (only 0 or this boot's value)\",@@), but only between 0 and the boot's own value (src/decode_graph.rs@@pub(crate) fn runtime_refusal(view: Option<&str>, boot: Option<&str>) -> Option<String> {@@): 0 runs a graph boot's steps eagerly. Every runtime flag change drops all captured graphs at the next step (src/decode_graph.rs@@pub(crate) fn observe_flags(rt: &mut Runtime, generation: u64) {@@); they are recaptured after one warm-up sighting per shape. /metrics decode_graph adds active_mode, steps, last_step (graph replays, captures, misses, host syncs), flag_invalidations, graph_evictions, host_syncs by decision point and capture_host_syncs (must stay 0). Ledger: merged default-off, not promoted; docs/notes/decode-graph-50k-2026-12-12.md."
 
 [flags.WW_DECODE_GRAPH_BUCKETS]
 group = "decode"
@@ -894,8 +894,8 @@ kind = "int"
 default = "2048"
 status = "experimental"
 source = "src/decode_graph.rs"
-doc = "Maximum number of executable decode graphs held at once."
-note = "Unparseable values read as 2048."
+doc = "Maximum number of executable decode graphs held at once; at the limit the least recently launched graph is evicted to record a new shape."
+note = "Unparseable values read as 2048. 0 keeps every shape eager (nothing to evict, counted graph_limit). Evictions: /metrics decode_graph graph_evictions (src/decode_graph.rs@@fn evict_lru(rt: &mut Runtime) -> bool {@@)."
 
 [flags.WW_DECODE_GRAPH_STRICT]
 group = "observability"
@@ -1006,7 +1006,7 @@ default = "off"
 status = "experimental"
 source = "native/dense.cu"
 doc = "stable_dot mode 5/6 projections use 8 tokens per block at batch >= 12 and 16 at batch >= 32 instead of always 4."
-note = "Native reads v[0]=='1' (native/dense.cu@@static const bool adaptive = [] { const char *v = ds_getenv_flag(\"WW_DOT_TILE\"); return v && v[0] == '1'; }();@@); src/decode_graph.rs@@tile_switches_for(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ needs exactly \"1\" and then adds a graph tile switch at batch 12. Both default off. Ledger: rejected."
+note = "Native reads v[0]=='1' (native/dense.cu@@static const bool adaptive = [] { const char *v = ds_getenv_flag(\"WW_DOT_TILE\"); return v && v[0] == '1'; }();@@); src/decode_graph.rs@@(crate::env::var(\"WW_DOT_TILE\").as_deref() == Ok(\"1\"), upto)@@ needs exactly \"1\" and then adds a graph tile switch at batch 12. Both default off. Ledger: rejected."
 
 [flags.WW_DRAFTER]
 group = "draft"
