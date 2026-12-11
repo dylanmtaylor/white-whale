@@ -2041,12 +2041,14 @@ mod tests {
         for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
             let lines: Vec<&str> = text.lines().collect();
-            // Production code only: up to the first test module.
-            let end = lines
-                .iter()
-                .position(|l| l.starts_with("mod ") && l.contains("tests") && l.trim_end().ends_with('{'))
-                .unwrap_or(lines.len());
-            for (n, line) in lines[..end].iter().enumerate() {
+            // Production code only: every line outside the test modules
+            // (production code after a test module is scanned too).
+            let test = test_module_lines(&lines);
+            let end = lines.len();
+            for (n, line) in lines.iter().enumerate() {
+                if test[n] {
+                    continue;
+                }
                 for (call, site) in CALLS {
                     let Some(at) = line.find(call) else { continue };
                     if line.contains("fn ds_") || line.trim_start().starts_with("//") {
@@ -2089,6 +2091,35 @@ mod tests {
         // Router wait (2), builder counts (2), lookahead, Engram, scratch,
         // arena, slot table, two device reads.
         assert!(checked >= 11, "inventory scan found only {checked} blocking calls");
+    }
+
+    /// Lines of top-level test modules (rustfmt layout): a column-0 `mod`
+    /// line under `#[cfg(test)]` or named `*tests*` up to the next column-0
+    /// `}`.
+    fn test_module_lines(lines: &[&str]) -> Vec<bool> {
+        let mut out = vec![false; lines.len()];
+        let mut inside = false;
+        for (n, l) in lines.iter().enumerate() {
+            let module = l.trim_end().ends_with('{')
+                && (l.starts_with("mod ") || l.starts_with("pub(crate) mod ") || l.starts_with("pub mod "));
+            let cfg_test = n > 0 && lines[n - 1].trim() == "#[cfg(test)]";
+            if !inside && module && (cfg_test || l.contains("tests")) {
+                inside = true;
+            }
+            out[n] = inside;
+            if inside && *l == "}" {
+                inside = false;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_module_lines_resume_after_a_test_module() {
+        let src = ["fn a() {}", "#[cfg(test)]", "mod tests {", "    fn t() {}", "}", "fn b() {}", "#[cfg(test)]",
+                   "mod gpu {", "}", "mod helpers {", "}"];
+        let got = test_module_lines(&src);
+        assert_eq!(got, [false, false, true, true, true, false, false, true, true, false, false]);
     }
 
     /// The bounded shape cache evicts the least recently launched graph.
