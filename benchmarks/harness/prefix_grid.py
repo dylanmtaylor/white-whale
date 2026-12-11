@@ -11,6 +11,10 @@ directories into the report. Subcommands:
   cold   --out D --index i --arm K    re-send selected request i verbatim (G1's transcript) to the serving engine as its
                                       first request -> D/<K>/cold.json (sha256, restored tokens, TTFT)
   report --out D                      D/report.md + D/summary.json; prints the verdict line
+  select --kind turn --out D [--src DIR] [--steps g1,g2]
+                                      turn-TTFT bracket picks (turn_ttft.py select): requests restored at a turn clip
+                                      (+tool, +user, crossing, fallback) from DIR (default D/B) -> D/select-turn.json
+  chain ...                           turn_ttft.py chain (replay one client's recorded request chain; same arguments)
 
 A "request" is one chat completion of tools/app_build.py (the engine's turn), keyed `<task>/<turn>.<request>`.
 Restore kinds come from the grid boots' `prefix grid restore=` log lines, else from the restored token count
@@ -525,6 +529,20 @@ def cmd_report(a) -> int:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["chain"]:
+        import turn_ttft
+        return turn_ttft.main(argv)
+    if argv[:1] == ["select"] and "--kind" in argv and argv[argv.index("--kind") + 1:][:1] == ["turn"]:
+        import turn_ttft
+        sp = argparse.ArgumentParser(prog="prefix_grid.py select --kind turn")
+        sp.add_argument("--kind")
+        sp.add_argument("--out", required=True)
+        sp.add_argument("--src", default="")
+        sp.add_argument("--steps", default="g1,g2")
+        x = sp.parse_args(argv[1:])
+        return turn_ttft.main(["select", "--src", x.src or str(Path(x.out) / "B"), "--steps", x.steps,
+                               "--out", str(Path(x.out) / "select-turn.json")])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("scan")
@@ -535,6 +553,7 @@ def main(argv=None) -> int:
         p.add_argument("--chunk", type=int, default=app_build.CHUNK)
         if name == "select":
             p.add_argument("--n", type=int, default=3)
+            p.add_argument("--kind", choices=["grid"], default="grid")
         if name == "cold":
             p.add_argument("--index", type=int, required=True)
             p.add_argument("--arm", required=True)

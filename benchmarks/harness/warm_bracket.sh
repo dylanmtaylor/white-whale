@@ -19,7 +19,9 @@
 #   WW_IMAGE         engine image (required unless --mock); must serve /admin/flags (feature/runtime-flags)
 #   PRIME=warm        persistent prefix tier: the prime restores the stored 404k prompts (cold the first time per
 #                     tier); PRIME=cold: fresh, emptied tier (changes touching the prefill path). Prime time is
-#                     recorded either way.
+#                     recorded either way. PRIME=none (HOLD=1 only, no ARM arguments): boot with a fresh, emptied
+#                     private tier and hold at once, no prime and no arms (a held cold boot for a driver's own
+#                     clients, e.g. turn_ttft.sh); no report.
 #   PREFIX_SCOPE=image  warm tier directory per image id ($PREFIX_ROOT/<image-id>); `shared` = one tier for every
 #                     image (only when the prefill path is identical: the snapshot key covers prefill flags,
 #                     chunk and checkpoint files, not the engine binary). PREFIX_DIR= overrides the directory.
@@ -48,6 +50,9 @@
 #                     pollers, ...): writes <out>/HOLDING and waits until <out>/RELEASE exists, the container dies or
 #                     HOLD_MAX_S (default 21600) passes; then the report and the exit trap run as usual (production
 #                     restored). The watchdog keeps running; Xid / fatal-line checks during the hold are the caller's.
+#                     A hold that ends without RELEASE (timeout, container gone) writes <out>/HOLD-EXPIRED; with
+#                     RESTORE_IF_EXPIRED=1 production is then restored even under NO_RESTORE=1 (an abandoned driver
+#                     session does not leave production down).
 # Run with `env -u SHELLOPTS bash warm_bracket.sh ...`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -55,7 +60,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
-usage() { sed -n '2,51p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,58p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do
@@ -68,10 +73,16 @@ while [ $# -gt 0 ]; do
     *) break ;;
     esac
 done
-[ $# -gt 0 ] || usage
 export PHASES=${PHASES:-c6,c1,25k}
 PRIME=${PRIME:-warm}
-case $PRIME in warm|cold) ;; *) die "PRIME must be warm or cold" ;; esac
+case $PRIME in warm|cold|none) ;; *) die "PRIME must be warm, cold or none" ;; esac
+if [ "$PRIME" = none ]; then
+    [ $# -eq 0 ] || die "PRIME=none takes no arms (a bare held cold boot)"
+    [ "${HOLD:-0}" = 1 ] || die "PRIME=none needs HOLD=1 (nothing else would run)"
+    [ $MODE = mock ] && die "PRIME=none has no mock mode"
+else
+    [ $# -gt 0 ] || usage
+fi
 # WW_THINK_STYLE=none: identity pin (lib.sh HARNESS_PINS; production injects the terse reasoning style, which changes
 # the reference hashes). BOOT_ENV comes last, so BOOT_ENV="WW_THINK_STYLE=terse" boots a terse session.
 export SESSION_ENV="WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none${BOOT_ENV:+ $BOOT_ENV}"
@@ -84,11 +95,21 @@ ENV_FILE_=${WW_ENV_FILE:-$HOME/llm/models/.env}
 [ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE_" ] || ENV_FILE_=$ROOT/deploy/.env   # as lib.sh
 COMPOSE_TXT="docker compose -p white-whale-bench --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
 
-plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2
+if [ "$PRIME" = none ]; then
+    plan_json='{"arms": [], "phases": [], "warnings": []}'
+else
+    plan_json=$("${PYW[@]}" plan --phases "$PHASES" "$@") || exit 2
+fi
 
 # ------------------------------------------------------------------------------------------- dry run
 if [ $MODE = dry ]; then
     OUT=${WW_BENCH_OUT:-$ROOT/benchmarks/results/agents/warm-$ts}
+    if [ $PRIME = none ]; then
+        echo "held cold boot: image ${WW_IMAGE:-<WW_IMAGE>}, out $OUT, fresh private tier $OUT/prefix-scratch"
+        echo "  (cd $ROOT && WW_HOST_PREFIX_DIR=$OUT/prefix-scratch $COMPOSE_TXT)  session env: $SESSION_ENV"
+        echo "  no prime, no arms; hold until $OUT/RELEASE (HOLD_MAX_S ${HOLD_MAX_S:-21600} s)"
+        exit 0
+    fi
     if [ $PRIME = cold ]; then P="$OUT/prefix-scratch"
     elif [ -n "${PREFIX_DIR:-}" ]; then P=$PREFIX_DIR
     elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
@@ -162,7 +183,7 @@ source "$HERE/lib.sh"
 require_ww_image "$WW_IMAGE" || exit 2
 load_key || exit 1
 
-if [ $PRIME = cold ]; then
+if [ $PRIME = cold ] || [ $PRIME = none ]; then
     P="$OUT/prefix-scratch"; rm -rf "${P:?}"/* "$P"/.cache.lock
 elif [ -n "${PREFIX_DIR:-}" ]; then P=$PREFIX_DIR
 elif [ "${PREFIX_SCOPE:-image}" = shared ]; then P="$PREFIX_ROOT/shared"
@@ -199,7 +220,10 @@ on_exit() {
     local xa; xa=$(xid_count)
     journalctl -k -b --no-pager 2>/dev/null | grep -i xid | tail -n $((xa - XB)) > "$OUT/session.xid"
     echo "xid_after=$xa cores=$(ls "$OUT/cores" | wc -l) rc=$rc end $(date -Is)" >> "$OUT/session.meta"
-    if [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; }; then
+    local want=0
+    [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; } && want=1
+    [ -e "$OUT/HOLD-EXPIRED" ] && [ "${RESTORE_IF_EXPIRED:-0}" = 1 ] && want=1
+    if [ $want = 1 ]; then
         echo "$(date -Is) restoring production" >> "$OUT/runner.log"
         restore_production
         if prod_running; then
@@ -240,18 +264,23 @@ if [ "${WATCHDOG:-1}" = 1 ]; then
     mkdir -p "$OUT/wd"; ln -sfn "$P" "$OUT/wd/prefix-scratch"   # the watchdog reads <dir>/prefix-scratch for cores
     METRICS_URL="$BASE/metrics" env -u SHELLOPTS bash "$HERE/hang/hang_watchdog.sh" "$OUT/wd" session & WD=$!
 fi
-"${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" --base "$BASE" \
-    --hang-file "$OUT/wd/HANG-session" --tools-dir "$WT/tools"
-rc=$?
+if [ $PRIME = none ]; then
+    rc=0
+else
+    "${PYW[@]}" run --backend docker --plan "$OUT/plan.json" --out "$OUT" --prime "$PRIME" --prefix-dir "$P" --base "$BASE" \
+        --hang-file "$OUT/wd/HANG-session" --tools-dir "$WT/tools"
+    rc=$?
+fi
 if [ $rc = 0 ] && [ "${HOLD:-0}" = 1 ]; then
     echo "$(date -Is) holding the engine (touch $OUT/RELEASE to finish)" | tee -a "$OUT/runner.log" > "$OUT/HOLDING"
     held=0
     while [ ! -e "$OUT/RELEASE" ] && running "$SERVICE" && [ $held -lt "${HOLD_MAX_S:-21600}" ]; do sleep 10; held=$((held + 10)); done
     echo "$(date -Is) hold ended after ${held} s ($([ -e "$OUT/RELEASE" ] && echo released || { running "$SERVICE" && echo timeout || echo 'container gone'; }))" >> "$OUT/runner.log"
     rm -f "$OUT/HOLDING"
+    [ -e "$OUT/RELEASE" ] || touch "$OUT/HOLD-EXPIRED"
 fi
 if [ $rc != 0 ] && running "$SERVICE"; then
     env -u SHELLOPTS bash "$HERE/hang/hang_stacks.sh" stacks "$SERVICE" "$OUT/fault" >> "$OUT/runner.log" 2>&1
 fi
-"${PYW[@]}" report --out "$OUT" --wt "$WT" --image "$WW_IMAGE"
+[ $PRIME = none ] || "${PYW[@]}" report --out "$OUT" --wt "$WT" --image "$WW_IMAGE"
 exit $rc

@@ -1,0 +1,84 @@
+2026-12-10T19:38:32.694847138Z prefix tier=disk tokens=37952
+2026-12-10T19:38:32.694878588Z prefix grid restore=last_prefix tokens=37952 prompt=38015 rows_saved=0
+2026-12-10T19:38:32.787508211Z prefill tokens=38015 reused=37952 seconds=0.091
+2026-12-10T19:39:19.912846199Z prefix tier=ram tokens=36864
+2026-12-10T19:39:19.912850449Z prefix grid restore=last_compute tokens=36864 prompt=46292 rows_saved=0
+2026-12-10T19:39:21.158366498Z prefill tokens=46292 reused=36864 seconds=1.244
+2026-12-10T19:39:29.781061271Z prefix tier=ram tokens=36864
+2026-12-10T19:39:29.781090831Z prefix grid restore=last_compute tokens=36864 prompt=47516 rows_saved=0
+2026-12-10T19:39:31.067604249Z prefill tokens=47516 reused=36864 seconds=1.285
+2026-12-10T19:39:31.889147754Z prefix tier=ram tokens=36864
+2026-12-10T19:39:31.889180334Z prefix grid restore=last_compute tokens=36864 prompt=47599 rows_saved=0
+2026-12-10T19:39:33.166255794Z prefill tokens=47599 reused=36864 seconds=1.276
+2026-12-10T19:39:34.008361103Z prefix tier=ram tokens=36864
+2026-12-10T19:39:34.008399354Z prefix grid restore=last_compute tokens=36864 prompt=47676 rows_saved=0
+2026-12-10T19:39:35.305477776Z prefill tokens=47676 reused=36864 seconds=1.296
+2026-12-10T19:39:36.300501926Z prefix tier=ram tokens=36864
+2026-12-10T19:39:36.300526046Z prefix grid restore=last_compute tokens=36864 prompt=47840 rows_saved=0
+2026-12-10T19:39:37.608050001Z prefill tokens=47840 reused=36864 seconds=1.306
+2026-12-10T19:39:40.673435732Z prefix tier=ram tokens=36864
+2026-12-10T19:39:40.673455792Z prefix grid restore=last_compute tokens=36864 prompt=48220 rows_saved=0
+2026-12-10T19:39:42.053816329Z prefill tokens=48220 reused=36864 seconds=1.379
+2026-12-10T19:39:42.766172316Z prefix tier=ram tokens=36864
+2026-12-10T19:39:42.766195336Z prefix grid restore=last_compute tokens=36864 prompt=48291 rows_saved=0
+2026-12-10T19:39:44.074843388Z prefill tokens=48291 reused=36864 seconds=1.307
+2026-12-10T19:40:33.034695921Z prefix tier=disk tokens=39680
+2026-12-10T19:40:33.034728001Z prefix grid restore=last_prefix tokens=39680 prompt=39690 rows_saved=0
+2026-12-10T19:40:33.073422579Z prefill tokens=39690 reused=39680 seconds=0.038
+2026-12-10T19:41:27.462074492Z prefix tier=ram tokens=36864
+2026-12-10T19:41:27.462082742Z prefix grid restore=last_compute tokens=36864 prompt=47987 rows_saved=0
+2026-12-10T19:41:28.863353037Z prefill tokens=47987 reused=36864 seconds=1.400
+2026-12-10T19:41:30.849368722Z prefix tier=ram tokens=36864
+2026-12-10T19:41:30.849395542Z prefix grid restore=last_compute tokens=36864 prompt=48239 rows_saved=0
+2026-12-10T19:41:32.277015242Z prefill tokens=48239 reused=36864 seconds=1.426
+2026-12-10T19:41:33.336189948Z prefix tier=ram tokens=36864
+2026-12-10T19:41:33.336223998Z prefix grid restore=last_compute tokens=36864 prompt=48423 rows_saved=0
+2026-12-10T19:41:34.672193669Z prefill tokens=48423 reused=36864 seconds=1.335
+2026-12-10T19:41:36.005459737Z prefix tier=ram tokens=36864
+2026-12-10T19:41:36.005483357Z prefix grid restore=last_compute tokens=36864 prompt=48583 rows_saved=0
+2026-12-10T19:41:37.348253983Z prefill tokens=48583 reused=36864 seconds=1.341
+2026-12-10T19:41:38.248096724Z prefix tier=ram tokens=36864
+2026-12-10T19:41:38.248125564Z prefix grid restore=last_compute tokens=36864 prompt=48751 rows_saved=0
+2026-12-10T19:41:39.662918448Z prefill tokens=48751 reused=36864 seconds=1.413
+2026-12-10T19:41:42.294128742Z prefix tier=ram tokens=36864
+2026-12-10T19:41:42.294165952Z prefix grid restore=last_compute tokens=36864 prompt=49105 rows_saved=0
+2026-12-10T19:41:43.752988542Z prefill tokens=49105 reused=36864 seconds=1.458
+2026-12-10T19:41:45.199914460Z prefix tier=ram tokens=36864
+2026-12-10T19:41:45.200025401Z prefix grid restore=grid tokens=36864 prompt=49235 rows_saved=12288
+2026-12-10T19:41:46.670249518Z prefill tokens=49235 reused=36864 seconds=1.469
+2026-12-10T19:41:49.756352589Z prefix tier=ram tokens=49152
+2026-12-10T19:41:49.756372329Z prefix grid restore=last_compute tokens=49152 prompt=49622 rows_saved=0
+2026-12-10T19:41:50.090752268Z prefill tokens=49622 reused=49152 seconds=0.333
+2026-12-10T19:42:07.992127353Z prefix tier=disk tokens=37952
+2026-12-10T19:42:07.992158753Z prefix grid restore=last_prefix tokens=37952 prompt=37987 rows_saved=0
+2026-12-10T19:42:08.054048210Z prefill tokens=37987 reused=37952 seconds=0.061
+2026-12-10T19:42:54.131974348Z prefix tier=ram tokens=36864
+2026-12-10T19:42:54.132011039Z prefix grid restore=last_compute tokens=36864 prompt=46254 rows_saved=0
+2026-12-10T19:42:55.481393328Z prefill tokens=46254 reused=36864 seconds=1.348
+2026-12-10T19:43:46.002309275Z prefix tier=ram tokens=36864
+2026-12-10T19:43:46.002362925Z prefix grid restore=grid tokens=36864 prompt=54538 rows_saved=12288
+2026-12-10T19:43:48.043853714Z prefill tokens=54538 reused=36864 seconds=2.040
+2026-12-10T19:43:51.528336141Z prefix tier=ram tokens=49152
+2026-12-10T19:43:51.528359511Z prefix grid restore=last_compute tokens=49152 prompt=55010 rows_saved=0
+2026-12-10T19:43:52.401513196Z prefill tokens=55010 reused=49152 seconds=0.872
+2026-12-10T19:43:54.670603929Z prefix tier=ram tokens=49152
+2026-12-10T19:43:54.670629679Z prefix grid restore=last_compute tokens=49152 prompt=55293 rows_saved=0
+2026-12-10T19:43:55.558737600Z prefill tokens=55293 reused=49152 seconds=0.887
+2026-12-10T19:43:56.470005479Z prefix tier=ram tokens=49152
+2026-12-10T19:43:56.470034619Z prefix grid restore=last_compute tokens=49152 prompt=55384 rows_saved=0
+2026-12-10T19:43:57.331649365Z prefill tokens=55384 reused=49152 seconds=0.860
+2026-12-10T19:43:58.281369891Z prefix tier=disk tokens=37952
+2026-12-10T19:43:58.281396391Z prefix grid restore=last_prefix tokens=37952 prompt=37955 rows_saved=0
+2026-12-10T19:43:58.311740827Z prefill tokens=37955 reused=37952 seconds=0.029
+2026-12-10T19:44:51.672832416Z prefix tier=ram tokens=36864
+2026-12-10T19:44:51.672848186Z prefix grid restore=last_compute tokens=36864 prompt=46210 rows_saved=0
+2026-12-10T19:44:52.908137072Z prefill tokens=46210 reused=36864 seconds=1.234
+2026-12-10T19:45:04.650911677Z prefix tier=ram tokens=36864
+2026-12-10T19:45:04.650943177Z prefix grid restore=last_compute tokens=36864 prompt=47953 rows_saved=0
+2026-12-10T19:45:05.981940772Z prefill tokens=47953 reused=36864 seconds=1.330
+2026-12-10T19:45:07.055538332Z prefix tier=ram tokens=36864
+2026-12-10T19:45:07.055574212Z prefix grid restore=last_compute tokens=36864 prompt=48069 rows_saved=0
+2026-12-10T19:45:08.354382803Z prefill tokens=48069 reused=36864 seconds=1.298
+2026-12-10T19:45:52.081229000Z prefix tier=ram tokens=36864
+2026-12-10T19:45:52.081260940Z prefix grid restore=grid tokens=36864 prompt=56314 rows_saved=12288
+2026-12-10T19:45:54.355308088Z prefill tokens=56314 reused=36864 seconds=2.273

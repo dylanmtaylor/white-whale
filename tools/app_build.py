@@ -24,7 +24,10 @@ Records (JSONL on stdout): one per task, then one summary record (`"summary": tr
   segment), rows (per request: prompt / restored tokens, ttft_s, ttfv_s (first non-thinking token), thinking and
   visible tokens and tok/s, grid position and predicted restore point (src/model.rs `checkpoints()`) and the
   WW_PREFIX_GRID one (`predicted_restore_grid`, src/model.rs `restore_points()`), the engine's `prefix tier=` line and on
-  a grid boot its `prefix grid restore=` line (`grid_line`) and the `/metrics` `prefix_grid` delta, the request's own
+  a grid boot its `prefix grid restore=` line (`grid_line`, kinds incl. `turn`) and the `/metrics` `prefix_grid` delta,
+  the engine's `prefill tokens=` line (`prefill_line`) and `prefix turn clips=` line (`clips_line`), the request class
+  (`class`: first / tool / user) and the previous request's finish (`prev_finish`), the request's `/metrics`
+  `requests[]` row (`prepare_ms`, `engine_ttft_ms`, `engine_restored`, `engine_steps`; C1), the request's own
   output sha256, idle prefill tokens after it); with an engine booted with WW_SPEC_PROBE=1 (C1 only) also probe
   (`/metrics` spec_probe deltas) and probe_rates (p, q, gated share of solo steps and decode time, modelled tree (2)
   phase gain at 0.75 / 1.5 ms per row); with WW_TREE_LOWCONF on (C1) also tree (`/metrics` spec_tree deltas) and
@@ -521,8 +524,15 @@ PREFIX_RE = re.compile(r"prefix tier=(ram|disk) tokens=(\d+)")
 CHUNK = 12288
 PREFIX_BLOCK = 64
 GRID_CANDIDATES = 8  # src/model.rs GRID_CANDIDATES (WW_PREFIX_GRID=1)
-GRID_RE = re.compile(r"prefix grid restore=(grid|pow2|last_compute|last_prefix) tokens=(\d+) prompt=(\d+) "
+GRID_RE = re.compile(r"prefix grid restore=(grid|pow2|last_compute|last_prefix|turn) tokens=(\d+) prompt=(\d+) "
                      r"rows_saved=(\d+)( idle)?")
+# WW_PREFIX_TURN_STEPS (feature/turn-steps): `prefix turn clips=N prompt=P from=X[ idle]` per prompt with clips; and
+# the engine's per-request `prefill tokens=N reused=R seconds=S` line (Session::started, after the restore)
+CLIPS_RE = re.compile(r"prefix turn clips=(\d+) prompt=(\d+) from=(\d+)( idle)?")
+PREFILL_RE = re.compile(r"prefill tokens=(\d+) reused=(\d+) seconds=([\d.]+)")
+# Request classes (docs/notes/turn-ttft-sub-grid-2026-12-11.md section 2.1): the first request of a task (its
+# history restore), a +tool-result continuation (request > 0 of a turn), a +user turn (turn > 0, request 0)
+CLASSES = ("first", "tool", "user")
 IDLE_DELAY_S = 0.2
 IDLE_CAP_DEFAULT = 32768
 IDLE_MIN_OUTPUT = 512
@@ -649,6 +659,32 @@ def idle_grid_points(start: int, last: int, chunk: int = CHUNK) -> list[int]:
         return []
     points = [at for at in range(start + chunk, last + 1, chunk) if at % PREFIX_BLOCK == 0]
     return points if points and points[-1] == last else points + [last]
+
+
+def request_class(turn: int, request: int) -> str:
+    """`first` (turn 0, request 0), `tool` (request > 0: the previous request's tool results appended) or `user`
+    (turn > 0, request 0: a new user message after the previous turn's last output)."""
+    return "tool" if request > 0 else "user" if turn > 0 else "first"
+
+
+def metrics_request(m, prompt, began, slack_ms=3000.0):
+    """The `/metrics` `requests[]` row of one request (API.md): the row with this prompt length whose arrival is
+    nearest to the client's start (within slack_ms), or None (no sample, WW_METRICS_REQUESTS=0, another server)."""
+    rows = [x for x in ((m or {}).get("requests") or []) if isinstance(x, dict) and x.get("prompt_tokens") == prompt
+            and isinstance(x.get("started_at"), (int, float))]
+    rows = [x for x in rows if abs(x["started_at"] - began * 1000.0) <= slack_ms]
+    return min(rows, key=lambda x: abs(x["started_at"] - began * 1000.0)) if rows else None
+
+
+def engine_fields(out, prompt):
+    """prepare_ms (arrival to queued: body, JSON, template, tokenization), engine_ttft_ms (arrival to the first
+    committed token), engine_restored (restored_prefix_tokens) and engine_steps from the request's `/metrics`
+    `requests[]` row in the sample taken after its stream (C1); {} without one."""
+    x = metrics_request(out.get("m1"), prompt, out.get("began") or 0.0)
+    if x is None:
+        return {}
+    return dict(prepare_ms=x.get("prepare_ms"), engine_ttft_ms=x.get("ttft_ms"),
+                engine_restored=x.get("restored_prefix_tokens"), engine_steps=x.get("steps"))
 
 
 def restore_kind(pos: int, prompt: int, chunk: int = CHUNK) -> str:
@@ -1152,6 +1188,10 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
             outputs.append(out)
             rw: dict[str, Any] = dict(turn=turn, request=r, **row(out))
             prompt = rw["prompt_tokens"] or 0
+            # request class and the previous request's finish reason (a length stop re-renders shorter: note 2.1)
+            rw["class"] = request_class(turn, r)
+            rw["prev_finish"] = rows[-1]["finish"] if rows else None
+            rw.update(engine_fields(out, prompt))
             if not rows and history:
                 shared = max(prompt - user_tokens(text), 0)
             stored = [(p, p if t is task else min(p, shared)) for p, t in session["stored"]]
@@ -1323,12 +1363,46 @@ def grid_lines(log):
     return out
 
 
+def prefill_lines(log):
+    """[(epoch, tokens, reused, seconds)] from the engine's `prefill tokens=N reused=R seconds=S` lines."""
+    out = []
+    for line in log.splitlines():
+        m = PREFILL_RE.search(line)
+        ts = TS_RE.match(line) if m else None
+        if m is None or ts is None:
+            continue
+        try:
+            out.append((log_epoch(ts.group(1)), int(m.group(1)), int(m.group(2)), float(m.group(3))))
+        except ValueError:
+            continue
+    return out
+
+
+def clip_lines(log):
+    """[(epoch, clips, prompt, from, idle)] from a WW_PREFIX_TURN_STEPS boot's `prefix turn clips=` lines."""
+    out = []
+    for line in log.splitlines():
+        m = CLIPS_RE.search(line)
+        ts = TS_RE.match(line) if m else None
+        if m is None or ts is None:
+            continue
+        try:
+            out.append((log_epoch(ts.group(1)), int(m.group(1)), int(m.group(2)), int(m.group(3)), bool(m.group(4))))
+        except ValueError:
+            continue
+    return out
+
+
 def attach_prefix(records, log, slack=0.25):
     """C1: put each restore line on the request whose start .. first output token window holds it (the engine prints
     it when the request is admitted). Rows without one get prefix_line None; on a WW_PREFIX_GRID boot also the
-    foreground `prefix grid restore=` line (grid_line; idle-replay lines are never a request's)."""
+    foreground `prefix grid restore=` line (grid_line; idle-replay lines are never a request's); the engine's
+    `prefill tokens=` line with the request's prompt length (prefill_line: restore to the end of prefill) and on a
+    WW_PREFIX_TURN_STEPS boot its foreground `prefix turn clips=` line (clips_line)."""
     lines = prefix_lines(log)
     glines = [x for x in grid_lines(log) if not x[5]]
+    plines = prefill_lines(log)
+    clines = [x for x in clip_lines(log) if not x[4]]
     for rec in records:
         for r in rec.get("rows", []):
             if r.get("began") is None:
@@ -1338,6 +1412,10 @@ def attach_prefix(records, log, slack=0.25):
             r["prefix_line"] = dict(tier=hit[0][1], tokens=hit[0][2]) if hit else None
             g = [x for x in glines if r["began"] - slack <= x[0] <= hi]
             r["grid_line"] = dict(kind=g[0][1], tokens=g[0][2], prompt=g[0][3], rows_saved=g[0][4]) if g else None
+            p = [x for x in plines if r["began"] - slack <= x[0] <= hi and x[1] == r.get("prompt_tokens")]
+            r["prefill_line"] = dict(tokens=p[0][1], reused=p[0][2], seconds=p[0][3]) if p else None
+            c = [x for x in clines if r["began"] - slack <= x[0] <= hi and x[2] == r.get("prompt_tokens")]
+            r["clips_line"] = dict(clips=c[0][1], prompt=c[0][2], start=c[0][3]) if c else None
 
 
 def fetch_log(args, since):
@@ -1391,11 +1469,15 @@ def fold_log(records):
             extra = dict(per[job_name(r)])
             lines = extra.pop("prefix_lines", None)
             glines = extra.pop("grid_lines", None)
+            more = {k: extra.pop(f"{k}s", None) for k in ("prefill_line", "clips_line")}
             r.update(extra)
             if lines is not None:
                 r["rows"] = [dict(x, prefix_line=pl) for x, pl in zip(r["rows"], lines)]
             if glines is not None:
                 r["rows"] = [dict(x, grid_line=gl) for x, gl in zip(r["rows"], glines)]
+            for k, v in more.items():
+                if v is not None:
+                    r["rows"] = [dict(x, **{k: y}) for x, y in zip(r["rows"], v)]
         out.append(r)
     return out
 
@@ -1697,6 +1779,8 @@ def main(argv=None):
             if c1 and log is not None:
                 x["prefix_lines"] = [row.get("prefix_line") for row in r["rows"]]
                 x["grid_lines"] = [row.get("grid_line") for row in r["rows"]]
+                x["prefill_lines"] = [row.get("prefill_line") for row in r["rows"]]
+                x["clips_lines"] = [row.get("clips_line") for row in r["rows"]]
             per[job_name(r)] = x
         emit(dict(log=True, error=log_error, tasks=per))
     s = summary(records, args.clients, spec, wall)

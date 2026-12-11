@@ -13,7 +13,13 @@ Not switchable: WW_MOE_CACHE_GIB, WW_DECODE_ARENA_MIB (400). --conflict-once: th
 409 once. --step-timing-metrics: also export cumulative step_timing counters in /metrics (the requested engine
 extension). The prime restores (fast, prefix_reused_tokens) when --prefix-dir already holds the marker of a
 previous session; otherwise it primes "cold" and writes the marker.
+
+POST /v1/chat/completions (streamed, for the turn-TTFT chain / resend tests): prompt tokens = len(JSON of the
+messages) // 4; the prompt restores the longest message prefix an earlier request sent (floored to 64 tokens); the
+output is a function of the messages, and of `seed` when `temperature` > 0; it logs `prefix grid restore=` and
+`prefill tokens=` lines and keeps `/metrics` `requests[]` rows. GET /mock/requests returns the bodies received.
 """
+import hashlib
 import argparse
 import json
 import sys
@@ -61,6 +67,9 @@ class State:
         self.acc: dict[str, float] = dict(steps=0, sessions=0.0, rows=0.0, width=0.0, draft=0.0, fwd=0.0, fin=0.0)
         self.cum: dict[str, float] = dict(steps=0, forward_ms_sum=0.0, draft_ms_sum=0.0, finish_ms_sum=0.0, sessions_sum=0.0,
                         rows_sum=0.0, draft_tokens_sum=0.0)
+        self.stored: dict[str, int] = {}   # sha of a message-prefix JSON -> its tokens
+        self.bodies: list[dict[str, Any]] = []
+        self.rows: list[dict[str, Any]] = []
         self.log = open(a.log, "a", buffering=1)
         self.log.write(f"{now_ts()} serving on 127.0.0.1:{a.port} (mock)\n")
 
@@ -71,7 +80,44 @@ class State:
                                     changed={k: v for k, v in self.flags.items() if BOOT.get(k) != v}))
         if self.a.step_timing_metrics:
             m["step_timing"] = dict(self.cum)
+        m["requests"] = [dict(r) for r in self.rows[-16:]]
         return m
+
+    def chat(self, body, arrival):
+        """One mock chat completion: (SSE data lines, usage). Restores the longest stored message prefix."""
+        msgs = body.get("messages") or []
+        self.bodies.append(body)
+        tok = lambda k: len(json.dumps(msgs[:k])) // 4  # noqa: E731
+        sha = lambda k: hashlib.sha256(json.dumps(msgs[:k]).encode()).hexdigest()  # noqa: E731
+        prompt = tok(len(msgs))
+        restored = 0
+        for k in range(len(msgs), 0, -1):
+            if sha(k) in self.stored:
+                restored = min(self.stored[sha(k)], max(prompt - 1, 0)) // 64 * 64
+                break
+        for k in range(1, len(msgs) + 1):
+            self.stored[sha(k)] = tok(k)
+        seed = body.get("seed") if body.get("temperature") else None
+        h = hashlib.sha256((json.dumps(msgs) + f"|{seed}").encode()).hexdigest()[:12]
+        n = min(int(body.get("max_tokens") or 16), 3)
+        prefill_s = 0.001 * (prompt - restored) / 100
+        if restored:
+            self.log.write(f"{now_ts()} prefix grid restore=last_compute tokens={restored} prompt={prompt} rows_saved=0\n")
+        self.log.write(f"{now_ts()} prefill tokens={prompt} reused={restored} seconds={prefill_s:.3f}\n")
+        self.m["requests_started"] += 1
+        self.m["prefix_reused_tokens"] += restored
+        self.m["batch_steps"] += n
+        self.rows.append(dict(id=f"mock-{len(self.rows)}", phase="done", started_at=int(arrival * 1000),
+                              prepare_ms=0.5, prompt_tokens=prompt, prompt_tokens_done=prompt, generated_tokens=n,
+                              ttft_ms=round(1000 * (time.time() - arrival) + 1000 * prefill_s, 3), steps=n,
+                              restored_prefix_tokens=restored, finished_at=int(time.time() * 1000)))
+        deltas = [dict(reasoning_content=f"r{h}")] + [dict(content=f"c{h}-{i}") for i in range(n - 1)]
+        events = [dict(choices=[dict(index=0, delta=d, finish_reason=None)]) for d in deltas]
+        events.append(dict(choices=[dict(index=0, delta={}, finish_reason="length" if n >= 3 else "stop")]))
+        events.append(dict(choices=[], usage=dict(prompt_tokens=prompt, completion_tokens=n,
+                                                  prompt_tokens_details=dict(cached_tokens=restored),
+                                                  completion_tokens_details=dict(reasoning_tokens=1))))
+        return [json.dumps(e) for e in events] + ["[DONE]"]
 
     def set_flags(self, s):
         if not isinstance(s, dict):
@@ -272,15 +318,28 @@ def handler(state, key):
                 if self.path == "/admin/flags":
                     return self.send(200, dict(flags=dict(state.flags), switchable=sorted(SWITCHABLE),
                                                generation=state.gen))
+                if self.path == "/mock/requests":
+                    return self.send(200, dict(bodies=state.bodies))
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
+            arrival = time.time()
             if not self.authed():
                 return
             try:
                 b = self.body()
             except ValueError:
                 return self.send(400, {"error": "invalid JSON"})
+            if self.path == "/v1/chat/completions":
+                with state.lock:
+                    lines = state.chat(b, arrival)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for x in lines:
+                    self.wfile.write(f"data: {x}\n\n".encode())
+                    self.wfile.flush()
+                return
             if self.path == "/mock/run":
                 with state.lock:
                     try:
