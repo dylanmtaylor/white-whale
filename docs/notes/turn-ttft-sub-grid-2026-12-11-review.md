@@ -1,4 +1,4 @@
-<!-- status: review
+<!-- status: record
 conclusion: GO-with-changes for building option 1 (WW_PREFIX_TURN_STEPS). The core claim holds: B_k = the previous request's last_prefix is a cold step end only if cold prefill clips there, and identical step tuples give identical attention paths. Every measured number in the note's sections 1-2 reproduces, and the rank 1 model reproduces within 0.01 s. Before GPU time, fix the spec in three places. (1) The idle tool replay must run the same clips (today it would break identity, or silently stop, in sessions of 32,768 tokens or fewer). (2) "Horizon but not a store" needs its own list, because every horizon, store, share and pin decision reads session.points today. (3) Greedy hash gates cannot see the drafter window, so add a seeded check. Arm D's premise is contradicted by the existing logs, so replace it with WW_PREFILL_TIMING=1. The rank 2 projections ignore the note's own length-stop exclusion: all-class 0.37 s instead of 0.14 s.
 link: turn-ttft-sub-grid-2026-12-11.md
 -->
