@@ -1,5 +1,18 @@
 # Verify-row cost and a longer solo chain (plan, session H, 2026-12-11)
 
+**Outcome (session H, [report](../../reports/session-h-20261211.md)):** the plan ran as written, except that `cap:4`
+was not run (see the report, §2).
+
+- **Row cost:** 0.93 ms per verified row (greedy, fixed-chain fit), 0.89 ms of it target forward; 1.00–1.02 ms at
+  T = 1. About 70 % of it is expert GEMV.
+- **`cap:5` rejected:**
+  - planning T = 1: −4.7 / −4.6 %;
+  - default T = 1: −18 %;
+  - C1 404k: −14 %.
+- **Break-even:** 0.58 ms per row at the head's measured acceptance.
+- **Identity:** greedy `2bb91304ddcd` in every arm.
+- **Xid:** 519 → 519.
+
 Source: [vLLM planning reference](../../reports/vllm-planning-reference-20261211.md), ledger open item "Solo verify
 cost per extra row". vLLM verifies 5 drafts every step in the same ~17 ms in which White Whale verifies ~4 rows; per
 proposed position the acceptance curves are equal. White Whale's solo gate (`fixed:0.4+survival:0.2`) cuts chains at

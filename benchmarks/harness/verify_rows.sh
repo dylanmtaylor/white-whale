@@ -83,6 +83,9 @@ warmup() {
 }
 boot() { # boot NAME SPEC [ENV=VAL...]
     local name=$1 spec=$2 d="$OUT/$1"; shift 2; mkdir -p "$d"
+    # apply_env exports every ENV=VAL into this shell: drop the previous arm's settings, or a `prod` arm after a
+    # cap arm would boot with the cap (session H's first P boot did: it ran cap:2).
+    unset WW_CONFIDENCE_POLICY_SOLO WW_NVTX
     local env=(WW_STEP_TIMING=1 "$@"); [ "$spec" = prod ] || env+=("WW_CONFIDENCE_POLICY_SOLO=$spec")
     local t0; t0=$(date +%s)
     { echo "env=${env[*]}"; echo "xid_before=$(xid_count)"; echo "boot_start=$(date -Is)"; } > "$d/meta"
@@ -90,7 +93,10 @@ boot() { # boot NAME SPEC [ENV=VAL...]
     server_up "${env[@]}" || { echo "boot=failed" >> "$d/meta"; return 1; }
     echo "boot_s=$(( $(date +%s) - t0 ))" >> "$d/meta"
     docker exec "$SERVICE" env | grep -E '^CUDA_|^WW_' | sort > "$d/env"
-    echo "policy_line=$(docker logs "$SERVICE" 2>&1 | grep -m1 '^confidence policy' || true)" >> "$d/meta"
+    local line; line=$(docker logs "$SERVICE" 2>&1 | grep -m1 '^confidence policy' || true)
+    echo "policy_line=$line" >> "$d/meta"
+    local want=${spec/#prod/fixed:0.4+survival:0.2}
+    [[ $line == *"(solo steps: $want;"* ]] || { note "$name: policy line does not show solo $want"; echo "rc=policy" >> "$d/meta"; return 3; }
     return 0
 }
 finish() { # finish NAME RC
