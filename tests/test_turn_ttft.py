@@ -489,6 +489,21 @@ class Driver(unittest.TestCase):
             self.assertEqual(r.returncode, 0, (args, r.stderr))
         self.assertIn("PRIME=cold PHASES=needle", self.sh("--dry-run", "STEP=guard", "ARM=B", "PHASE=prime").stdout)
 
+    def test_c3_runtime_bracket_steps(self):
+        # plans/c3-runtime-bracket.md: T 1 C3 steps and RUN= labels for repeated runs on one held boot
+        r = self.sh("--dry-run", "STEP=c3t2a", "RUN=G4-1", "TASKS=plan-configurator-state,plan-rust-async",
+                    "SET=WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.4+survival:0.2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--tasks plan-configurator-state,plan-rust-async --clients 3 --temperature 1 --seed-base 1000",
+                      r.stdout)
+        self.assertIn("flip S:WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.4+survival:0.2", r.stdout)
+        self.assertIn("transcripts-G4-1", r.stdout)
+        self.assertIn("/G4-1.jsonl", r.stdout)
+        r = self.sh("--dry-run", "STEP=c3t1b")
+        self.assertIn("--tasks plan-rust-async,plan-dashboard-spec --clients 3 --temperature 1 --seed-base 20261210",
+                      r.stdout)
+        self.assertIn("/c3t1b.jsonl", r.stdout)
+
     def test_bad_arguments(self):
         for args in (("STEP=nope",), ("STEP=boot",), ("STEP=boot", "ARM=X"), ("STEP=pair",), ("STEP=guard", "ARM=B"),
                      ("STEP=cold", "ARM=K"), ("nope",), ()):

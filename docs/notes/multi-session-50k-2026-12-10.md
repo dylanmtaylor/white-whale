@@ -7,6 +7,11 @@ link: ../../benchmarks/reports/session-d-20261210.md
 CPU-only analysis and plan; **the §3 measurement ran in session D (2026-12-10): measured cost model and lever ranking in [the report](../../benchmarks/reports/session-d-20261210.md#36-the-cost-model-of-the-note-measured)**; the §2 table below is the pre-measurement estimate. Branch `docs/next-levers` from `main` `31c23779`.
 Evidence is limited to data already in the repo. Numbers marked *(est.)* are estimates; the rest are cited.
 
+**Update 2026-12-11 ([C3 note](multi-session-c3-2026-12-11.md)):** lever 2 below (cross-home batched drafting) is
+moot in production. `WW_HOMES` is unset, so every session has the same home, and the drafter already runs as one
+grouped `propose_many` call; the serial per-home path exists only with `WW_HOMES=2`. The C3 note re-ranks the levers
+against vLLM's C3 run.
+
 ## 0. Summary
 
 - **The finding** ([app baseline](../../benchmarks/reports/app-baseline-20261209.md#concurrency-1-pass-each)):

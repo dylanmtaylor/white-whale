@@ -543,7 +543,10 @@ The session runs one step per invocation, so every command stays under 10 min an
   - the engine stays held under the GPU lock and the watchdog;
   - `RESTORE_IF_EXPIRED=1`: an abandoned hold restores production when `HOLD_MAX_S` (3600 s) expires.
 - **Arms:** `L` (flag off), `B` (gap 1024), `B5` (gap 512), `I`, `K`, `KL`, `Lg`.
-- **Client steps** (`g1 g2 t1a … def2b`) run `tools/app_build.py` against the held engine. Each step keeps:
+- **Client steps** (`g1 g2 t1a … def2b`; `c3t1a`/`c3t1b`/`c3t2a`/`c3t2b` = H1/H2 at C3 and T = 1 with seed bases
+  20261210/1000) run `tools/app_build.py` against the held engine. `RUN=<label>` names a step's files, so the
+  same step can run once per runtime arm on one held boot ([C3 runtime bracket](plans/c3-runtime-bracket.md)).
+  Each step keeps:
   - the run JSONL and transcripts;
   - `/metrics` before and after;
   - its engine log (`.engine.log.gz`);
