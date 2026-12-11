@@ -1,0 +1,8 @@
+  C1         control      {}
+2026-12-11T05:13:28-08:00 session start: 1 warm arms, phases c1, prime warm
+2026-12-11T05:16:36-08:00 prime prime: 187.8 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T05:20:05-08:00 prime prime-coding: 208.4 s, hashes DIFF, prefix_reused_tokens=2424704
+2026-12-11T05:20:05-08:00 FAULT prime prime-coding: hashes differ from the reference (2/12)
+warm bracket guard-B-c1: image white-whale:a4421c3 prime warm (None s, restored=None) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+FAULT: prime prime-coding: hashes differ from the reference (2/12)

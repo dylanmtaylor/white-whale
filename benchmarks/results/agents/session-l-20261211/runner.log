@@ -1,0 +1,97 @@
+2026-12-11T03:40:20-08:00 Lp: boot L (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=probe)
+2026-12-11T03:41:46-08:00 Lp: serving after 86 s
+2026-12-11T03:41:46-08:00 Lp: g1
+2026-12-11T03:45:41-08:00 Lp: g1 done (repeat regime: 2 of 12 requests restored beyond the in-process prediction (promp)
+2026-12-11T03:45:41-08:00 Lp: pair-a (chain re-send of J-B/t1a)
+2026-12-11T03:50:12-08:00 Lp: pair-a chain t1a: 13 requests, 5 same output as the source, Σ TTFT 15.085 s, prompt mismatches 0
+2026-12-11T03:50:12-08:00 Lp: pair-b (chain re-send of J-B/t1b)
+2026-12-11T03:53:51-08:00 Lp: pair-b chain t1b: 12 requests, 5 same output as the source, Σ TTFT 14.312 s, prompt mismatches 0
+2026-12-11T03:55:34-08:00 Lp: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T03:55:34-08:00 LA: boot L (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T03:57:06-08:00 LA: serving after 80 s
+2026-12-11T03:57:06-08:00 LA: g1
+2026-12-11T04:00:58-08:00 LA: g1 done (repeat regime: 2 of 12 requests restored beyond the in-process prediction (promp)
+2026-12-11T04:00:58-08:00 LA: pair-a (chain re-send of J-B/t1a)
+2026-12-11T04:05:21-08:00 LA: pair-a chain t1a: 13 requests, 5 same output as the source, Σ TTFT 13.688 s, prompt mismatches 0
+2026-12-11T04:05:22-08:00 LA: pair-b (chain re-send of J-B/t1b)
+2026-12-11T04:08:53-08:00 LA: pair-b chain t1b: 12 requests, 5 same output as the source, Σ TTFT 12.723 s, prompt mismatches 0
+2026-12-11T04:10:07-08:00 LA: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:10:07-08:00 BA: boot B (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:11:27-08:00 BA: serving after 80 s
+2026-12-11T04:11:27-08:00 BA: g1
+2026-12-11T04:16:03-08:00 BA: g1 done (repeat regime: 4 of 9 requests restored beyond the in-process prediction (prompt)
+2026-12-11T04:16:03-08:00 BA: pair-a (chain re-send of J-B/t1a)
+2026-12-11T04:21:29-08:00 BA: pair-a chain t1a: 13 requests, 13 same output as the source, Σ TTFT 10.01 s, prompt mismatches 0
+2026-12-11T04:21:29-08:00 BA: pair-b (chain re-send of J-B/t1b)
+2026-12-11T04:25:48-08:00 BA: pair-b chain t1b: 12 requests, 12 same output as the source, Σ TTFT 8.466 s, prompt mismatches 0
+{"arm": "S1", "generation": 3, "changed": {"WW_COLD_RESIDENT_FIRST": "0"}, "unset": []}
+2026-12-11T04:29:09-08:00 flip S1:WW_COLD_RESIDENT_FIRST=0 rc=0
+{"arm": "S2", "generation": 6, "changed": {"WW_PREFIX_TURN_STEPS": "0", "WW_COLD_RESIDENT_FIRST": "0"}, "unset": []}
+2026-12-11T04:29:26-08:00 flip S2:WW_COLD_RESIDENT_FIRST=0,WW_PREFIX_TURN_STEPS=0 rc=0
+{"arm": "C", "generation": 8, "changed": {}, "unset": []}
+2026-12-11T04:29:33-08:00 flip C rc=0
+2026-12-11T04:29:48-08:00 BA: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:29:48-08:00 Bp: boot B (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=probe)
+2026-12-11T04:31:23-08:00 Bp: serving after 85 s
+2026-12-11T04:31:23-08:00 Bp: g1
+2026-12-11T04:36:01-08:00 Bp: g1 done (repeat regime: 4 of 9 requests restored beyond the in-process prediction (prompt)
+2026-12-11T04:36:01-08:00 Bp: pair-a (chain re-send of J-B/t1a)
+2026-12-11T04:41:30-08:00 Bp: pair-a chain t1a: 13 requests, 13 same output as the source, Σ TTFT 11.728 s, prompt mismatches 0
+2026-12-11T04:41:31-08:00 Bp: pair-b (chain re-send of J-B/t1b)
+2026-12-11T04:45:52-08:00 Bp: pair-b chain t1b: 12 requests, 12 same output as the source, Σ TTFT 10.277 s, prompt mismatches 0
+2026-12-11T04:46:07-08:00 Bp: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:46:07-08:00 KA1: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:47:45-08:00 KA1: serving after 80 s
+resend cold plan-rust-async/2.1: restored=0 ttft=5.2711 status=same
+2026-12-11T04:48:06-08:00 KA1: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:48:07-08:00 KA2: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:49:35-08:00 KA2: serving after 80 s
+resend cold plan-fastapi-review/1.0: restored=0 ttft=4.6634 status=same
+2026-12-11T04:50:35-08:00 KA2: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:50:35-08:00 KLA1: boot KL (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:51:56-08:00 KLA1: serving after 81 s
+resend cold plan-rust-async/2.1: restored=0 ttft=4.9954 status=diff
+2026-12-11T04:52:16-08:00 KLA1: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:52:17-08:00 KLA2: boot KL (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:53:47-08:00 KLA2: serving after 80 s
+resend cold plan-fastapi-review/1.0: restored=0 ttft=4.3157 status=diff
+2026-12-11T04:54:45-08:00 KLA2: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T04:54:56-08:00 BAR: boot B (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1 WW_COLD_RING=96 WW_MOE_CACHE_GIB=82)
+2026-12-11T04:56:16-08:00 BAR: serving after 80 s
+2026-12-11T04:56:16-08:00 BAR: pair-a (chain re-send of J-B/t1a)
+2026-12-11T05:01:39-08:00 BAR: pair-a chain t1a: 13 requests, 13 same output as the source, Σ TTFT 13.861 s, prompt mismatches 0
+2026-12-11T05:01:54-08:00 BAR: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T05:02:16-08:00 guard-L-prime: warm_bracket.sh C (PRIME=cold PHASES=needle BOOT_ENV=WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1 WW_COLD_RING=96 WW_MOE_CACHE_GIB=82)
+2026-12-11T05:07:15-08:00 guard-L-prime: rc=0
+2026-12-11T05:07:15-08:00 guard-B-prime: warm_bracket.sh C (PRIME=cold PHASES=needle BOOT_ENV=WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:12:09-08:00 guard-B-prime: rc=0
+2026-12-11T05:12:09-08:00 guard-B-c1: warm_bracket.sh C (PRIME=warm PHASES=c1 BOOT_ENV=WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:20:21-08:00 guard-B-c1: rc=3
+2026-12-11T05:20:21-08:00 guard-B-c1: warm_bracket.sh exited 3 (see /home/theo/llm/white-whale/benchmarks/results/agents/session-l-20261211/guard-B-c1/guard.out)
+2026-12-11T05:21:48-08:00 guard-L-c1: warm_bracket.sh C (PRIME=warm PHASES=c1 BOOT_ENV=WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:30:11-08:00 guard-L-c1: rc=0
+2026-12-11T05:30:11-08:00 guard-B-c1: warm_bracket.sh C (PRIME=warm PHASES=c1 BOOT_ENV=WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=probe)
+2026-12-11T05:32:31-08:00 guard-B-c1: rc=3
+2026-12-11T05:32:31-08:00 guard-B-c1: warm_bracket.sh exited 3 (see /home/theo/llm/white-whale/benchmarks/results/agents/session-l-20261211/guard-B-c1/guard.out)
+2026-12-11T05:33:35-08:00 KA3: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:34:56-08:00 KA3: serving after 81 s
+resend cold plan-rust-async/2.3: restored=0 ttft=5.2644 status=same
+2026-12-11T05:35:17-08:00 KA3: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T05:35:17-08:00 KA4: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:36:47-08:00 KA4: serving after 80 s
+resend cold plan-dashboard-spec/2.3: restored=0 ttft=6.1841 status=same
+2026-12-11T05:37:14-08:00 KA4: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T05:37:14-08:00 BAg2: boot B (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T05:38:36-08:00 BAg2: serving after 80 s
+2026-12-11T05:38:37-08:00 BAg2: g2
+2026-12-11T05:42:56-08:00 BAg2: g2 done (repeat regime: 8 of 12 requests restored beyond the in-process prediction (promp)
+2026-12-11T05:43:06-08:00 BAg2: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T05:48:07-08:00 S2: boot L (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=probe)
+2026-12-11T05:49:32-08:00 S2: serving after 85 s
+{"arm": "S", "generation": 3, "changed": {"WW_PREFIX_TURN_STEPS": "1", "WW_COLD_RESIDENT_FIRST": "1"}, "unset": []}
+2026-12-11T05:58:19-08:00 flip S:WW_COLD_RESIDENT_FIRST=1,WW_PREFIX_TURN_STEPS=1 rc=0
+2026-12-11T06:05:23-08:00 S2: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T06:06:17-08:00 restoring production
+2026-12-11T06:07:33-08:00 production restored; LiteLLM smoke: pong
+verdict: stop
+  - gate 5 (guards): guard-BA-c1: hashes differ or the run failed; guard-Bp-c1: hashes differ or the run failed

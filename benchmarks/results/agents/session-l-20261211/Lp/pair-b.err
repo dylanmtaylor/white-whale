@@ -1,0 +1,13 @@
+{"chain_row": true, "key": "plan-rust-async/0.0", "ttft_s": 0.464, "restored": 36864, "prompt": 37916, "same": true}
+{"chain_row": true, "key": "plan-rust-async/1.0", "ttft_s": 1.2693, "restored": 36864, "prompt": 46183, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.0", "ttft_s": 2.0649, "restored": 36864, "prompt": 54467, "same": true}
+{"chain_row": true, "key": "plan-rust-async/2.1", "ttft_s": 0.8448, "restored": 49152, "prompt": 54872, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.2", "ttft_s": 0.8795, "restored": 49152, "prompt": 54961, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.3", "ttft_s": 0.8851, "restored": 49152, "prompt": 55038, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/0.0", "ttft_s": 0.5345, "restored": 36864, "prompt": 37884, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.0", "ttft_s": 1.2656, "restored": 36864, "prompt": 45562, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/2.0", "ttft_s": 2.1043, "restored": 36864, "prompt": 53807, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/2.1", "ttft_s": 1.4254, "restored": 49152, "prompt": 60393, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/2.2", "ttft_s": 1.2521, "restored": 49152, "prompt": 60481, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/2.3", "ttft_s": 1.3223, "restored": 49152, "prompt": 60574, "same": false}
+chain t1b: 12 requests, 5 same output as the source, Σ TTFT 14.312 s, prompt mismatches 0

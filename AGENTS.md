@@ -87,7 +87,7 @@ ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Trap
 | Rule | Why |
 |---|---|
 | Write the plan (`benchmarks/harness/plans/<name>.md`) before GPU time: arms, gates, commands, time budget | GPU hours are the scarce resource |
-| Identity gate on every arm: greedy outputs hash-identical to the reference (`2bb91304ddcd` planning; r82 digests for the standard fixtures) | A speed lever that changes text is a defect, not a result |
+| Identity gate on every arm: greedy outputs hash-identical to the reference (`2bb91304ddcd` planning; r82 digests for the standard fixtures; both with `WW_PREFIX_TURN_STEPS=0`, which the harness pins: production's turn steps give planning `c72046787758`) | A speed lever that changes text is a defect, not a result |
 | Two samples max per measurement; at temperature 1 the repeats use **different `--seed-base` values** | A seeded T=1 run with one client is near-deterministic: one seed base is one sample |
 | Compare drafters across engines only on identical text (teacher-forced) | Acceptance per round depends on the text being drafted |
 | Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1` and a stated regime (fresh vs replayed prefixes) | The prompt-attention path used to depend on concurrent decode |

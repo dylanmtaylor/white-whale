@@ -1,0 +1,3 @@
+warm bracket guard-L-prime: image white-whale:a4421c3 prime cold (186.3 s, restored=False) boot 84 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1        -        -        -        -        -        -        -      ok    0  control

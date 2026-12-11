@@ -1,0 +1,5 @@
+2026-12-11T05:13:28-08:00 session start: 1 warm arms, phases c1, prime warm
+2026-12-11T05:16:36-08:00 prime prime: 187.8 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T05:20:05-08:00 prime prime-coding: 208.4 s, hashes DIFF, prefix_reused_tokens=2424704
+2026-12-11T05:20:05-08:00 FAULT prime prime-coding: hashes differ from the reference (2/12)
+2026-12-11T05:20:13-08:00 container=white-whale-bench threads=86 frames=3343 unresolved=0 engine_frames=27 samples=2 gap=5s verdict=symbolised

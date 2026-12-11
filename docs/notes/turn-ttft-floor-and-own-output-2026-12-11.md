@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate.
+conclusion: Measured in session L (2026-12-11, section 8): resident-first cold experts are bit-exact and promoted (narrow prompt steps 266 -> 123 ms, rho 0.86-0.87 on turn-step tails, far above the 0.5-0.7 estimate), turn steps pass the session-level criterion on top of them and are promoted (planning tool turns 1.07 -> 0.22 s median, sessions -2.4 to -5.3 s), rank 2 rejected; options (a) and (b) for user turns remain open. Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate.
 link: ../../benchmarks/harness/plans/turn-ttft-round2.md
 -->
 # Agent-turn TTFT, round 2: the narrow prompt-step floor and own-output reuse (2026-12-11)
@@ -487,3 +487,41 @@ All from `benchmarks/results/agents/session-j-20261211/`:
 - **Sessions:** Σ `ttft_s` per (step, task) of `L-pair` / `B-pair`. K − KL from the report's cold table.
 - **ρ:** the 33–63-row bucket's `uploads_x1000_ms` per boot (B 204, L 356) against `237.4 × 50^0.289`.
 - **LFU room:** `/metrics` `expert_cache.capacity` 12,902; cold plan 4,900 experts (`plans/cold-local.json`).
+
+## 8. Measured (session L, 2026-12-11)
+
+GPU session on `white-whale:a4421c3`; full record: [session L report](../../benchmarks/reports/session-l-20261211.md).
+
+**Section 1 against the measurement:**
+
+| Item | Estimated here | Measured |
+|---|---|---|
+| Identity of rank 1 | bit-exact expected | Bit-exact. GPU test: 0 differing elements in 8 configurations. Every session hash (planning, chains, cold picks, multi-turn GSM8K, prime, coding prime, C1) equals flag off |
+| ρ on narrow steps | 0.5–0.7 | **0.86–0.87** on turn-step tails (tool turns route to the experts decode just used); 0.50 on flag-off narrow steps; 0.36–0.38 on 8–12k chunks |
+| ~512-row step | 294 → 124–172 ms | 297 → 149 ms (385–640 rows). All 128–1,024-row steps: 266 → 123 ms median, MoE 214 → 73 ms |
+| Wide chunks | little gain (compute-bound) | 1,056 → 909 ms on 8–12k chunks (MoE 749 → 599). The six-404k prime is flat (186.7 s) |
+| 7-clip cold prompt | +0.8–1.1 s | +0.96 s (without rank 1: +1.81 s) |
+| Rank 2 | ρ +~0.06 | +322 LFU slots, no TTFT gain (tool +0.005 s, user −0.016 s): rejected |
+
+**Session criterion (section 3), turn steps + rank 1 against production, mean ΔS per session:**
+
+| Seed | Half a | Half b | Worst session |
+|---|---|---|---|
+| 20261210 | −2.41 s (−32 %) | −2.80 s (−39 %) | −2.24 s |
+| 1000 | −5.21 s | −5.17 s | – |
+
+- All three rules pass on both halves.
+- So do the increments: rank 1 alone −0.88 / −0.98 s; turn steps on top of rank 1 −1.53 / −1.82 s.
+
+**Section 2.4's projection:**
+
+| Class | Projected (B + rank 1, ρ 0.5) | Measured, seed 20261210 | Measured, seed 1000 |
+|---|---|---|---|
+| `tool` mean / median | 0.407 / 0.253 s | 0.449 / 0.221 s | 0.310 / 0.235 s |
+| `user` mean | 1.167 s | 1.477 s | 0.634 s |
+
+User turns still carry their ~8–12k-row tails: options (a) and (b) remain the next work.
+
+**Not foreseen.** Turn steps give multi-turn prompts a new cold schedule, so 5 of the 6 coding-prime prompts of the
+harness (each with one clip) change their greedy text. The harness pins `WW_PREFIX_TURN_STEPS=0` to keep its
+flag-off references (`benchmarks/harness/lib.sh`).

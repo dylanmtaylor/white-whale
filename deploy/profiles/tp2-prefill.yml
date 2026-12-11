@@ -156,14 +156,16 @@ services:
       # Pass-throughs (engine defaults: window 2000 ms, min tokens = one chunk).
       WW_PREFIX_SHARE_WINDOW_MS:
       WW_PREFIX_SHARE_MIN_TOKENS:
-      # Pass-throughs, not production settings (engine default off, gap 1024): turn-boundary tail steps
-      # (docs/notes/turn-ttft-sub-grid-2026-12-11.md, GPU bracket pending; runtime-switchable on an idle engine).
-      WW_PREFIX_TURN_STEPS:
+      # Session L (2026-12-11): resident-first cold experts. A wide prompt step runs a cold-plan expert from its VRAM
+      # slot when the expert cache holds one, instead of copying it over PCIe; bit-exact (GPU test + every session L
+      # hash). 128-1,024-row prompt steps 266 -> 123 ms median (with turn steps). benchmarks/reports/session-l-20261211.md
+      WW_COLD_RESIDENT_FIRST: "${WW_COLD_RESIDENT_FIRST:-1}"
+      # Session L (2026-12-11): turn-boundary tail steps (gap 1024, the engine default): a multi-turn prompt restores the
+      # previous request's snapshot and recomputes only the new turn. Planning tool turns 1.07 -> 0.22 s median TTFT
+      # (with resident-first); multi-turn prompts get a new cold schedule (new greedy digests, restored = cold), and the
+      # snapshot key changes, so cached conversations start cold once. benchmarks/reports/session-l-20261211.md
+      WW_PREFIX_TURN_STEPS: "${WW_PREFIX_TURN_STEPS:-1}"
       WW_PREFIX_TURN_MIN_GAP:
-      # Pass-through, not a production setting (engine default 0): resident-first cold experts for wide prompt
-      # groups (docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md, GPU bracket pending; runtime-switchable on an
-      # idle engine).
-      WW_COLD_RESIDENT_FIRST:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults

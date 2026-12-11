@@ -7,11 +7,12 @@ tag, date, change and record. Back to the [README](README.md).
 - **Published versions:** tagged versions are published by the release workflow as `ghcr.io/theogravity/white-whale:<version>` ([pull a published image](docs/setup.md#pull-a-published-image)).
 - **Release notes:** the workflow also creates the GitHub Release for the tag with the notes taken from this file's section for that version (`## vX.Y.Z`: add one above the table before tagging; none exists yet).
 
-Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them. Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
+Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them, except multi-turn prompts from `white-whale:a4421c3` on (turn-boundary steps give a prompt with an assistant start in its last chunk a new cold schedule, deterministic and equal whether restored or cold). Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
 
 | Image | Since | Change | Record |
 |---|---|---|---|
-| `white-whale:a56ac98` (= `latest`) | 2026-12-11 | 59 runtime-switchable flags; `WW_PREFIX_TURN_STEPS` built, off | [session J](benchmarks/reports/session-j-20261211.md) |
+| `white-whale:a4421c3` (= `latest`) | 2026-12-11 | `WW_COLD_RESIDENT_FIRST=1`: wide prompt steps run cold experts from their VRAM slot when cached (bit-exact; 128–1,024-row steps 266 → 123 ms); `WW_PREFIX_TURN_STEPS=1`: a multi-turn prompt recomputes only its new turn (planning tool turns 1.07 → 0.22 s median TTFT, sessions −2.4 to −5.3 s). Multi-turn greedy texts change (planning `2bb91304ddcd` → `c72046787758`), and cached conversations restart cold once (new snapshot key) | [session L](benchmarks/reports/session-l-20261211.md) |
+| `white-whale:a56ac98` | 2026-12-11 | 59 runtime-switchable flags; `WW_PREFIX_TURN_STEPS` built, off | [session J](benchmarks/reports/session-j-20261211.md) |
 | `white-whale:79e7cbe` | 2026-12-11 | `WW_PREFIX_SHARE=1`: concurrent prompts with a common prefix compute it once (six cold 25.6k edits 12.4 → 3.4 s); `WW_HEAD_PARALLEL_MIXED=1`: greedy text independent of concurrent decode, fresh prompts during decode ~18 % sooner | [session G](benchmarks/reports/session-g-20261211.md), [head-parallel mixed](benchmarks/reports/head-parallel-mixed-20261211.md) |
 | `white-whale:e7f7602` | 2026-12-11 | `WW_THINK_STYLE` flag (terse on 2026-12-10 to 11, then `none`: paired runs showed no effect) | [ledger](benchmarks/experiment-ledger.md) "Think-style verification" |
 | `white-whale:28ff1bc` | 2026-12-10 | `WW_SPEC_SAMPLING_ADAPTIVE_TAU`, unset | [session F](benchmarks/reports/session-f-20261210.md) |

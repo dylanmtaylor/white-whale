@@ -1,0 +1,2 @@
+2026-12-11T04:36:01-08:00 Bp: pair-a (chain re-send of J-B/t1a)
+2026-12-11T04:41:30-08:00 Bp: pair-a chain t1a: 13 requests, 13 same output as the source, Σ TTFT 11.728 s, prompt mismatches 0

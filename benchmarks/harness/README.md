@@ -66,6 +66,12 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
     `needle_hash.py` always `none`, `quality_system.py` when `QUALITY_THINK_STYLE` is set; use
     `QUALITY_THINK_STYLE=none` to pin it), so their plain runs stay plain against a terse-default engine such as
     production.
+- Identity pin: every harness boot also runs with `WW_PREFIX_TURN_STEPS=0` (`HARNESS_PINS`, since session L,
+  2026-12-11).
+  - Why: production runs turn-boundary tail steps, which give a prompt with an assistant start in its last chunk a new
+    cold schedule. The planning digest becomes `c72046787758` (flag off `2bb91304ddcd`), and 5 of the 6 coding-prime
+    texts change, which would fail `A1` and the C1 / C6 references.
+  - To measure production's schedule, pass `WW_PREFIX_TURN_STEPS=1` (`turn_ttft.sh` arms B / K / I set it).
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
 - Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.

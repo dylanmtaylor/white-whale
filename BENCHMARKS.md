@@ -11,11 +11,13 @@ with the same client scripts, prompts and seeds.
 | Statistic | median of the three runs [min–max], unless a row says otherwise |
 | Pooled rows | cold single prompts: 6 samples (2 seed sets × 3 runs); 400k-essay decode: 6 waves (2 per run); 400k needle: 15 requests (5 per run); [min–max] over the pool |
 | Drafters | on for both engines, as served (White Whale production settings; vLLM DSpark k=5) |
-| Production since | later images change only the rows their entries name: [CHANGELOG.md](CHANGELOG.md). Outputs at temperature 0 are bit-identical across them ([validation](benchmarks/reports/ww-env-validation-20261209.md)) |
+| Production since | later images change only the rows their entries name: [CHANGELOG.md](CHANGELOG.md). Outputs at temperature 0 are bit-identical across them ([validation](benchmarks/reports/ww-env-validation-20261209.md)), except multi-turn prompts since `white-whale:a4421c3` (turn steps: a new cold schedule, [session L](benchmarks/reports/session-l-20261211.md)) |
 | Records | [session record](benchmarks/reports/final-native-vs-vllm-20261209.md) · [raw data](benchmarks/results/agents/final-vllm-20261209/) · [older numbers](docs/notes/benchmark-history.md) |
 
-Rows that changed since: the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`,
-[session G](benchmarks/reports/session-g-20261211.md)) and the planning-set section below (measured 2026-12-10).
+Rows that changed since:
+- the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`, [session G](benchmarks/reports/session-g-20261211.md));
+- the planning-set section below (measured 2026-12-10);
+- its agent-turn TTFT ([session L](benchmarks/reports/session-l-20261211.md), 2026-12-11).
 
 **Summary.** White Whale is faster on every wall-clock measure of this suite (cold or long-running agent workloads; the 2026-12-10 app-fixture reference at ~40–55k context is the exception, see the last vLLM-wins bullet):
 
@@ -174,6 +176,17 @@ both engines, C1 unless noted.
 | Planning C3, T = 1, aggregate (per client) | 239.4–240.1 (88–94) | 305.5 (113–116) | 1.61 (2.43) / 2.19 |
 | Six cold 25.6k edits: slowest first token s | 3.4 | 3.1 | — |
 
+- **Agent-turn TTFT** (T = 1, seed bases 20261210 / 1000, production since [session L](benchmarks/reports/session-l-20261211.md):
+  the recorded planning chains re-sent in order):
+
+  | Requests | White Whale | vLLM |
+  |---|---|---|
+  | All, mean | 0.74 / 0.49 s (session J's production: 1.18 / 1.10 s) | 0.219 / 0.205 s (its own texts) |
+  | `tool` turns, median | **0.22 / 0.24 s** | – |
+  | `user` turns, median | 1.44 / 0.58 s | 0.18–0.27 s |
+
+  vLLM reuses the KV blocks its decode wrote, so its user turns recompute only the new message. White Whale restores
+  only snapshots that equal a cold prefill, so a user turn still recomputes the previous output.
 - vLLM's per-position acceptance on planning at T = 1 is 0.79 / 0.56 / 0.39 / 0.26 / 0.18. Cut at White Whale's
   ~2.9 proposed, that is ~1.7 accepted, what White Whale gets: the drafters are equal per proposed position.
 - The gap is chain length at equal step time: vLLM verifies 6 rows in 16.9–17.4 ms, White Whale's solo step is

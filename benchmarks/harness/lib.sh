@@ -78,7 +78,11 @@ compose() {
 # "Reasoning style"), which changes every thinking prompt and so every greedy reference hash (r82, the planning
 # hashes, PRIME_REF, NEEDLE_REF, the app fixture); harness servers boot without it so controls stay comparable to
 # the stored references. Pass WW_THINK_STYLE=terse as an ENV=VAL argument (or BOOT_ENV / an arm flag) to measure it.
-HARNESS_PINS=(WW_THINK_STYLE=none)
+# Identity pin: WW_PREFIX_TURN_STEPS=0. Production runs turn-boundary tail steps since session L (2026-12-11), which
+# give multi-turn prompts with an assistant start in their last chunk a new cold schedule: the planning digest becomes
+# c72046787758 (flag off 2bb91304ddcd) and 5 of the 6 coding-prime texts change (A1 in warm_bracket.py is flag off).
+# Pass WW_PREFIX_TURN_STEPS=1 (turn_ttft.sh arms B / K / I do) to measure production's schedule.
+HARNESS_PINS=(WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0)
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
     local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done

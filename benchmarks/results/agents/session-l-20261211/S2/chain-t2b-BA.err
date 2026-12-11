@@ -1,0 +1,17 @@
+{"chain_row": true, "key": "plan-rust-async/0.0", "ttft_s": 0.2908, "restored": 36864, "prompt": 37916, "same": true}
+{"chain_row": true, "key": "plan-rust-async/0.1", "ttft_s": 0.1973, "restored": 37888, "prompt": 38234, "same": true}
+{"chain_row": true, "key": "plan-rust-async/0.2", "ttft_s": 0.2347, "restored": 37888, "prompt": 38325, "same": true}
+{"chain_row": true, "key": "plan-rust-async/0.3", "ttft_s": 0.2414, "restored": 37888, "prompt": 38396, "same": true}
+{"chain_row": true, "key": "plan-rust-async/1.0", "ttft_s": 0.2136, "restored": 37888, "prompt": 38536, "same": true}
+{"chain_row": true, "key": "plan-rust-async/2.0", "ttft_s": 1.1157, "restored": 37888, "prompt": 46820, "same": true}
+{"chain_row": true, "key": "plan-rust-async/2.1", "ttft_s": 0.2327, "restored": 46784, "prompt": 47512, "same": true}
+{"chain_row": true, "key": "plan-rust-async/2.2", "ttft_s": 0.2736, "restored": 46784, "prompt": 47731, "same": true}
+{"chain_row": true, "key": "plan-rust-async/2.3", "ttft_s": 0.2649, "restored": 46784, "prompt": 48003, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/0.0", "ttft_s": 0.3423, "restored": 36864, "prompt": 37884, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.0", "ttft_s": 1.1627, "restored": 36864, "prompt": 46138, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.1", "ttft_s": 0.3413, "restored": 46080, "prompt": 47544, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.2", "ttft_s": 0.1527, "restored": 47488, "prompt": 47627, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.3", "ttft_s": 0.1908, "restored": 47488, "prompt": 47716, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/2.0", "ttft_s": 0.2492, "restored": 47488, "prompt": 47982, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/2.1", "ttft_s": 0.2479, "restored": 47488, "prompt": 48288, "same": true}
+chain t2b: 16 requests, 16 same output as the source, Σ TTFT 5.752 s, prompt mismatches 0

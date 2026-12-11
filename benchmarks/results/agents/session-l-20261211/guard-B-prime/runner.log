@@ -1,0 +1,4 @@
+2026-12-11T05:08:34-08:00 session start: 1 warm arms, phases needle, prime cold
+2026-12-11T05:11:41-08:00 prime prime: 186.7 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T05:11:42-08:00 arm C1: generation 1, set {}
+2026-12-11T05:12:00-08:00   needle: 18.4 s, hashes 2/2, fills=1415

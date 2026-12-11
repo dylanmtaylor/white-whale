@@ -27,6 +27,7 @@ White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (202
 Notes on the comparison:
 
 - Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5.
+- Agent turns on the ~40k planning fixture (T = 1) are not in this table: since 2026-12-11 White Whale answers tool turns in 0.22–0.24 s median and user turns in 0.58–1.44 s, against vLLM's 0.21 s mean ([planning set](BENCHMARKS.md#planning-set-white-whale-vs-vllm-same-drafter), [session L](benchmarks/reports/session-l-20261211.md)).
 - Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number.
 - Both engines retrieved 5/5 needles at ~401k tokens in every run.
 - White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.

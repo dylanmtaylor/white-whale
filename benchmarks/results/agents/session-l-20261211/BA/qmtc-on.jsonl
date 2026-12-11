@@ -1,0 +1,7 @@
+{"index": 0, "gold": "18", "answer": "18", "correct": true, "prompt_tokens": 8263, "output_tokens": 4, "seconds": 0.065, "sha256": "3de129cc9ebd", "text": "#### 18"}
+{"index": 1, "gold": "3", "answer": "3", "correct": true, "prompt_tokens": 8190, "output_tokens": 4, "seconds": 1.937, "sha256": "6793ed172859", "text": "#### 3"}
+{"index": 2, "gold": "70000", "answer": "70000", "correct": true, "prompt_tokens": 8148, "output_tokens": 5, "seconds": 1.953, "sha256": "6aaece1cc0c7", "text": "#### 70000"}
+{"index": 3, "gold": "540", "answer": "540", "correct": true, "prompt_tokens": 8178, "output_tokens": 4, "seconds": 2.009, "sha256": "28f51179672d", "text": "#### 540"}
+{"index": 4, "gold": "20", "answer": "20", "correct": true, "prompt_tokens": 8249, "output_tokens": 4, "seconds": 1.939, "sha256": "c51709744e1e", "text": "#### 20"}
+{"index": 5, "gold": "64", "answer": "64", "correct": true, "prompt_tokens": 8186, "output_tokens": 4, "seconds": 1.987, "sha256": "907a8fa79218", "text": "#### 64"}
+{"summary": true, "n": 6, "correct": 6, "accuracy": 1.0, "exemplars": 120, "prompt_tokens_mean": 8202}

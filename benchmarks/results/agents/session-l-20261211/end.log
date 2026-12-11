@@ -1,0 +1,4 @@
+2026-12-11T06:06:17-08:00 restoring production
+2026-12-11T06:07:33-08:00 production restored; LiteLLM smoke: pong
+verdict: stop
+  - gate 5 (guards): guard-BA-c1: hashes differ or the run failed; guard-Bp-c1: hashes differ or the run failed

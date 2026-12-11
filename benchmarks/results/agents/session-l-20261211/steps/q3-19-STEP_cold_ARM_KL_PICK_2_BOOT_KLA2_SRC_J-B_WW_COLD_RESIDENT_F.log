@@ -1,0 +1,4 @@
+2026-12-11T04:52:17-08:00 KLA2: boot KL (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 WW_COLD_RESIDENT_FIRST=1)
+2026-12-11T04:53:47-08:00 KLA2: serving after 80 s
+resend cold plan-fastapi-review/1.0: restored=0 ttft=4.3157 status=diff
+2026-12-11T04:54:45-08:00 KLA2: released (Xid 519 -> 519, 0 fatal line(s))

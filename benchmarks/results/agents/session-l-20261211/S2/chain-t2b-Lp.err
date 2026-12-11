@@ -1,0 +1,17 @@
+{"chain_row": true, "key": "plan-rust-async/0.0", "ttft_s": 0.4521, "restored": 36864, "prompt": 37916, "same": true}
+{"chain_row": true, "key": "plan-rust-async/0.1", "ttft_s": 0.4719, "restored": 36864, "prompt": 38234, "same": true}
+{"chain_row": true, "key": "plan-rust-async/0.2", "ttft_s": 0.5119, "restored": 36864, "prompt": 38325, "same": false}
+{"chain_row": true, "key": "plan-rust-async/0.3", "ttft_s": 0.5225, "restored": 36864, "prompt": 38396, "same": false}
+{"chain_row": true, "key": "plan-rust-async/1.0", "ttft_s": 0.5008, "restored": 36864, "prompt": 38536, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.0", "ttft_s": 1.4181, "restored": 36864, "prompt": 46820, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.1", "ttft_s": 1.3162, "restored": 36864, "prompt": 47512, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.2", "ttft_s": 1.3297, "restored": 36864, "prompt": 47731, "same": false}
+{"chain_row": true, "key": "plan-rust-async/2.3", "ttft_s": 1.3087, "restored": 36864, "prompt": 48003, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/0.0", "ttft_s": 0.5148, "restored": 36864, "prompt": 37884, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.0", "ttft_s": 1.2619, "restored": 36864, "prompt": 46138, "same": true}
+{"chain_row": true, "key": "plan-dashboard-spec/1.1", "ttft_s": 1.5107, "restored": 36864, "prompt": 47544, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/1.2", "ttft_s": 1.2236, "restored": 36864, "prompt": 47627, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/1.3", "ttft_s": 1.2808, "restored": 36864, "prompt": 47716, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/2.0", "ttft_s": 1.3505, "restored": 36864, "prompt": 47982, "same": false}
+{"chain_row": true, "key": "plan-dashboard-spec/2.1", "ttft_s": 1.3794, "restored": 36864, "prompt": 48288, "same": false}
+chain t2b: 16 requests, 4 same output as the source, Σ TTFT 16.354 s, prompt mismatches 0
