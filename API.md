@@ -151,6 +151,7 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `steps` | u64 | Engine steps this request ran in |
 | `accepted_draft_tokens`, `proposed_draft_tokens` | u64 | Speculative decoding, this request |
 | `restored_prefix_tokens` | u64 | Prompt tokens restored from the prefix tier at admission |
+| `own_output_wait_ms` | f64 or null | `WW_IDLE_OWN_OUTPUT`: how long the request waited, before its admission, for an own-output replay step in flight (the model thread admits only between steps); null when it did not wait |
 | `client_tag` | string or null | `metadata.user_id`, else `user` (first 64 characters). Null on an open server (no key: `/metrics` answers anyone) unless `WW_METRICS_CLIENT_TAG=1`; a keyed server publishes it unless `WW_METRICS_CLIENT_TAG=0` |
 | `thinking_temperature` | f64 or null | The thinking segment's temperature in effect (the request field, else `WW_THINKING_TEMPERATURE`; see [Thinking temperature](#thinking-temperature)); null when off or when the request does not think |
 | `think_style` | string or null | The reasoning style in effect, `none` or `terse` (the request field, else `WW_THINK_STYLE`; see [Reasoning style](#reasoning-style)); null when the request does not think |

@@ -1,0 +1,117 @@
+//! The colour theme (docs/dashboard.md, "Colours"). Base 16-colour palette only, so every terminal shows it;
+//! `--no-color` / `NO_COLOR` turn colours off and keep only bold and reverse (the text never changes).
+use ratatui::style::{Color, Modifier, Style};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theme {
+    pub color: bool,
+}
+
+impl Theme {
+    fn fg(self, c: Color) -> Style {
+        if self.color {
+            Style::new().fg(c)
+        } else {
+            Style::new()
+        }
+    }
+    /// Panel titles, section headings, accents.
+    pub fn accent(self) -> Style {
+        self.fg(Color::Cyan)
+    }
+    pub fn title(self) -> Style {
+        self.accent().add_modifier(Modifier::BOLD)
+    }
+    /// Table header rows.
+    pub fn header(self) -> Style {
+        self.accent().add_modifier(Modifier::BOLD)
+    }
+    /// The selected table row (reverse video in both modes).
+    pub fn selected(self) -> Style {
+        Style::new().add_modifier(Modifier::REVERSED)
+    }
+    /// The active page tab.
+    pub fn tab_active(self) -> Style {
+        if self.color {
+            Style::new()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        }
+    }
+    pub fn key_bar(self) -> Style {
+        if self.color {
+            Style::new().fg(Color::Black).bg(Color::Gray)
+        } else {
+            Style::new()
+        }
+    }
+    /// Healthy, within budget, decode phase.
+    pub fn ok(self) -> Style {
+        self.fg(Color::Green)
+    }
+    /// Warning: above a threshold, something waiting, a value changed from its first-seen value.
+    pub fn warn(self) -> Style {
+        self.fg(Color::Yellow)
+    }
+    /// Error, failed request, health down.
+    pub fn err(self) -> Style {
+        self.fg(Color::Red).add_modifier(Modifier::BOLD)
+    }
+    /// Idle, done, zero, unset.
+    pub fn dim(self) -> Style {
+        self.fg(Color::DarkGray)
+    }
+    /// A counter that moved in the last interval.
+    pub fn moving(self) -> Style {
+        self.fg(Color::LightCyan)
+    }
+    /// Histogram bars.
+    pub fn bar(self) -> Style {
+        self.fg(Color::Magenta)
+    }
+    /// Highlighted marker (the p50 / p95 buckets).
+    pub fn marker(self) -> Style {
+        self.fg(Color::Yellow).add_modifier(Modifier::BOLD)
+    }
+    pub fn bold(self) -> Style {
+        Style::new().add_modifier(Modifier::BOLD)
+    }
+    /// Sparkline colour by metric.
+    pub fn series(self, name: &str) -> Style {
+        self.fg(match name {
+            "decode" => Color::Green,
+            "prompt" => Color::LightBlue,
+            "context" => Color::Magenta,
+            "prefix" => Color::LightYellow,
+            "util" => Color::Cyan,
+            "vram" => Color::LightMagenta,
+            "power" => Color::LightRed,
+            _ => Color::Cyan,
+        })
+    }
+    /// A fill ratio: ok up to `warn_at`, warn above it, err above `err_at` (pass > 1 for "never red").
+    pub fn ratio(self, r: f64, warn_at: f64, err_at: f64) -> Style {
+        if r > err_at {
+            self.err()
+        } else if r > warn_at {
+            self.warn()
+        } else {
+            self.ok()
+        }
+    }
+    /// A request phase.
+    pub fn phase(self, p: &str) -> Style {
+        match p {
+            "decode" => self.ok(),
+            "prefill" => self.accent(),
+            "queued" | "draining" => self.warn(),
+            "swapped" => self.fg(Color::Magenta),
+            "failed" | "error" => self.err(),
+            "done" => self.dim(),
+            _ => Style::new(),
+        }
+    }
+}

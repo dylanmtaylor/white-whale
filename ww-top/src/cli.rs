@@ -1,10 +1,10 @@
 //! The dashboard's command line and main loop, shared by the standalone `ww-top` binary and the engine
 //! binary's `white-whale top` subcommand (docs/dashboard.md).
-use crate::app::{self, App};
+use crate::app::{self, Action, App, Page};
 use crate::client::{Client, Sample};
 use crate::{config, gpu, ui};
 use clap::{CommandFactory, FromArgMatches, Parser};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEventKind};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,13 @@ pub struct Args {
     /// (stdin or stdout not a TTY) this is the default, at $COLUMNS x $LINES, else 120x40
     #[arg(long, value_name = "COLSxROWS")]
     screen: Option<String>,
+    /// Page to show first (live view) or to print (--screen): 1 overview, 2 requests, 3 steps, 4 gpus,
+    /// 5 memory, 6 counters, 7 flags, 8 errors
+    #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8))]
+    page: u8,
+    /// No colours (also when $NO_COLOR is set and not empty); bold and reverse video stay
+    #[arg(long)]
+    no_color: bool,
     /// Append one CSV row per sample to FILE (header written when the file is empty)
     #[arg(long, value_name = "FILE")]
     log: Option<PathBuf>,
@@ -118,6 +125,8 @@ where
     let gpus = (!no_gpu).then(|| config::resolve_gpus(args.gpus.as_deref(), &env));
     let mut client = Client::new(base.clone(), key, gpus);
     let mut app = App::new(base, source.describe(), args.interval, !no_gpu);
+    app.page = Page::from_number(args.page as usize).unwrap_or(Page::Overview);
+    app.theme.color = !args.no_color && env("NO_COLOR").is_none_or(|v| v.is_empty());
 
     if args.json || screen.is_some() {
         let first = client.sample();
@@ -134,7 +143,7 @@ where
             println!("{}", serde_json::to_string_pretty(&app.snapshot()).unwrap());
         } else if let Some(dim) = &screen {
             match parse_dim(dim) {
-                Some((w, h)) => print!("{}", render_text(&app, w, h)),
+                Some((w, h)) => print!("{}", ui::render_text(&app, w, h)),
                 None => {
                     eprintln!("{bin}: --screen wants COLSxROWS, e.g. 140x48");
                     return ExitCode::from(2);
@@ -194,20 +203,6 @@ fn parse_dim(s: &str) -> Option<(u16, u16)> {
     let (w, h) = s.split_once(['x', 'X'])?;
     let (w, h) = (w.parse().ok()?, h.parse().ok()?);
     (w >= 40 && h >= 20).then_some((w, h))
-}
-
-/// One frame drawn into a `TestBackend`, as text lines (trailing spaces trimmed).
-fn render_text(app: &App, w: u16, h: u16) -> String {
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
-    term.draw(|f| ui::draw(f, app)).unwrap();
-    let buf = term.backend().buffer();
-    let mut out = String::new();
-    for y in 0..h {
-        let line: String = (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect();
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out
 }
 
 fn log_row(path: &Path, app: &App) {
@@ -276,47 +271,13 @@ fn run_tui(mut client: Client, mut app: App, log: Option<&Path>) -> std::io::Res
                 continue;
             }
             match event::read()? {
-                Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    let now = Instant::now();
-                    match k.code {
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                        KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                            return Ok(());
-                        }
-                        KeyCode::Char('p') | KeyCode::Char(' ') => {
-                            app.paused = !app.paused;
-                            paused.store(app.paused, Ordering::Relaxed);
-                            if !app.paused {
-                                // The gap would read as one long, slow interval: restart the rates.
-                                app.reset_baseline();
-                            }
-                        }
-                        KeyCode::Char('+') | KeyCode::Char('=') => {
-                            set_interval(&mut app, &interval_ms, 2.0)
-                        }
-                        KeyCode::Char('-') | KeyCode::Char('_') => {
-                            set_interval(&mut app, &interval_ms, 0.5)
-                        }
-                        KeyCode::Char('j') | KeyCode::Down => {
-                            app.scroll = app.scroll.saturating_add(1)
-                        }
-                        KeyCode::Char('k') | KeyCode::Up => {
-                            app.scroll = app.scroll.saturating_sub(1)
-                        }
-                        KeyCode::PageDown => app.scroll = app.scroll.saturating_add(20),
-                        KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(20),
-                        KeyCode::Home => app.scroll = 0,
-                        KeyCode::Char('g') => app.show_gpu = !app.show_gpu,
-                        KeyCode::Char('r') => {
-                            app.reset_baseline();
-                            app.message = Some(("rate baselines reset".into(), now));
-                        }
-                        KeyCode::Char('s') => app.message = Some((save_snapshot(&app), now)),
-                        _ => {}
-                    }
-                    let max = app.counter_rows().len().saturating_sub(1);
-                    app.scroll = app.scroll.min(max);
-                }
+                Event::Key(k) if k.kind == KeyEventKind::Press => match app.handle_key(k) {
+                    Action::Quit => return Ok(()),
+                    Action::Pause => paused.store(app.paused, Ordering::Relaxed),
+                    Action::Interval(f) => set_interval(&mut app, &interval_ms, f),
+                    Action::Snapshot => app.message = Some((save_snapshot(&app), Instant::now())),
+                    Action::None => {}
+                },
                 _ => {} // Resize and other events: the next draw uses the new size.
             }
         }

@@ -685,8 +685,11 @@ def engine_fields(out, prompt):
     x = metrics_request(out.get("m1"), prompt, out.get("began") or 0.0)
     if x is None:
         return {}
-    return dict(prepare_ms=x.get("prepare_ms"), engine_ttft_ms=x.get("ttft_ms"),
-                engine_restored=x.get("restored_prefix_tokens"), engine_steps=x.get("steps"))
+    out = dict(prepare_ms=x.get("prepare_ms"), engine_ttft_ms=x.get("ttft_ms"),
+               engine_restored=x.get("restored_prefix_tokens"), engine_steps=x.get("steps"))
+    if "own_output_wait_ms" in x:  # WW_IDLE_OWN_OUTPUT round 3 engines: the wait for a replay step in flight
+        out["own_output_wait_ms"] = x["own_output_wait_ms"]
+    return out
 
 
 def restore_kind(pos: int, prompt: int, chunk: int = CHUNK) -> str:
@@ -1159,6 +1162,21 @@ def new_session(history=None, metrics_fn=None) -> dict[str, Any]:
     return dict(history=history or [], stored=[], metrics_fn=metrics_fn, last=None)
 
 
+RESEND = ("exact", "drop-reasoning", "space-reasoning")
+
+
+def resent_reasoning(reasoning: str, mode: str = "exact") -> dict[str, str]:
+    """The reasoning field of a re-sent assistant turn, as a client re-sends it (--resend): `exact` the model's
+    reasoning (omitted when empty; Claude Code, omp's anthropic route), `drop-reasoning` none (Codex), `space-reasoning`
+    the reasoning, an empty one as " " (omp's deepseek route; session N). The last two make the WW_IDLE_OWN_OUTPUT
+    prediction miss (drop) or, on an engine without the round 3 normalisation, miss on empty reasonings (space)."""
+    if mode == "drop-reasoning":
+        return {}
+    if reasoning:
+        return {"reasoning_content": reasoning}
+    return {"reasoning_content": " "} if mode == "space-reasoning" else {}
+
+
 def run_task(task, args, key, transcript_dir=None, do_request=request, session=None):
     """Drive one task's conversation. Returns the task record (without engine-log fields). With a session history the
     system prompt names the shared workspace /work/projects and the first user turn names the task's project."""
@@ -1183,6 +1201,9 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
             text = f"Next task, a new project in /work/projects/{task['project']}. {text}"
         messages.append({"role": "user", "content": text})
         runs = 0
+        user_delay = getattr(args, "user_delay", 0.0) or 0.0
+        if user_delay > 0 and any(m.get("role") == "assistant" for m in messages):
+            SLEEP(user_delay)  # closed loop: the user reads the answer and types (not before a session's first turn)
         for r in range(args.requests_per_turn):
             seed = request_seed(args, task, turn, r)
             req_extra = extra if seed is None else {**extra, "seed": seed}
@@ -1214,8 +1235,7 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
             calls = [dict(id=f"call_{task['id']}_{turn}_{r}_{i}", type="function",
                           function=dict(name=c["name"], arguments=c["arguments"])) for i, c in enumerate(out["calls"])]
             msg: dict[str, Any] = {"role": "assistant", "content": out["content"]}
-            if out["reasoning"]:
-                msg["reasoning_content"] = out["reasoning"]
+            msg.update(resent_reasoning(out["reasoning"], getattr(args, "resend", "exact")))
             if calls:
                 msg["tool_calls"] = calls
             messages.append(msg)
@@ -1673,6 +1693,12 @@ def main(argv=None):
     ap.add_argument("--tool-delay", type=float, default=0.5,
                     help="seconds slept before each canned tool result (> 0.2 lets idle tool prefill start); 0 = the "
                          "pre-v2 instant results")
+    ap.add_argument("--user-delay", type=float, default=0.0,
+                    help="seconds slept before every user turn after a session's first (closed loop: a user reads and "
+                         "types; session N used 2.0); 0 = the fixture's immediate next turn")
+    ap.add_argument("--resend", choices=RESEND, default="exact",
+                    help="how the client re-sends its own assistant turns (resent_reasoning): exact (default), "
+                         "drop-reasoning (Codex), space-reasoning (an empty reasoning as \" \", omp's deepseek route)")
     ap.add_argument("--tool-results", choices=("canned", "short"), default="canned",
                     help="canned: file written / install / build and test output (default); short: \"ok\" for every "
                          "call (tool results under 64 tokens: the WW_PREFIX_GRID same-block idle case)")
@@ -1697,6 +1723,8 @@ def main(argv=None):
         ap.error("--temperature must be 0 to 2")
     if args.max_tokens < 16 or args.requests_per_turn < 1 or args.history < 0 or args.tool_delay < 0:
         ap.error("--max-tokens >= 16, --requests-per-turn >= 1, --history >= 0 and --tool-delay >= 0")
+    if not 0 <= args.user_delay <= 60:
+        ap.error("--user-delay must be 0 to 60 seconds")
     if args.tool_delay > IDLE_DELAY_S and args.history >= args.idle_cap:
         print(f"note: prompts start above the idle tool prefill cap ({args.history} >= {args.idle_cap} tokens): idle "
               "prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to "
@@ -1794,6 +1822,11 @@ def main(argv=None):
                          chat_template_kwargs=args.chat_template_kwargs)
     if args.think_style != think_styles.NONE:
         s["think_style_text"] = think_styles.text(args.think_style)
+    # closed-loop settings only when used: plain summaries keep their exact fields
+    if args.user_delay:
+        s["settings"]["user_delay"] = args.user_delay
+    if args.resend != "exact":
+        s["settings"]["resend"] = args.resend
     # greedy only: at T > 0 the hashes differ run to run and are not an identity gate
     s["identity_gate"] = args.temperature == 0
     s["regime"] = regime(records)

@@ -42,6 +42,30 @@ pub struct Sample {
     pub flags: Option<Value>,
     pub model: Option<String>,
     pub gpus: GpuState,
+    /// `GET /health` of this sample (`None` when the engine was not reachable at all).
+    pub health: Option<Health>,
+}
+
+/// One `GET /health` probe: the HTTP status (or the transport error) and its latency.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Health {
+    pub code: Option<u16>,
+    pub ms: f64,
+    pub error: Option<String>,
+}
+
+impl Health {
+    pub fn ok(&self) -> bool {
+        self.code == Some(200)
+    }
+    pub fn label(&self) -> String {
+        match (self.code, &self.error) {
+            (Some(200), _) => format!("200 OK in {:.1} ms", self.ms),
+            (Some(c), _) => format!("HTTP {c} in {:.1} ms", self.ms),
+            (None, Some(e)) => format!("unreachable ({e})"),
+            (None, None) => "unreachable".into(),
+        }
+    }
 }
 
 pub struct Client {
@@ -137,6 +161,8 @@ impl Client {
                 _ => {}
             }
         }
+        // `/health` (no auth): only once the engine answered at all, so a down engine costs one timeout.
+        let health = (!matches!(status, Status::Disconnected(_))).then(|| self.health());
         let gpus = match &self.gpus {
             None => GpuState::Disabled,
             Some(g) => match gpu::query(g) {
@@ -152,6 +178,23 @@ impl Client {
             flags,
             model: self.model.clone(),
             gpus,
+            health,
+        }
+    }
+
+    fn health(&self) -> Health {
+        let t = Instant::now();
+        match self.agent.get(format!("{}/health", self.base)).call() {
+            Ok(r) => Health {
+                code: Some(r.status().as_u16()),
+                ms: t.elapsed().as_secs_f64() * 1e3,
+                error: None,
+            },
+            Err(e) => Health {
+                code: None,
+                ms: t.elapsed().as_secs_f64() * 1e3,
+                error: Some(short(&e.to_string())),
+            },
         }
     }
 }

@@ -465,14 +465,15 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].generated_tokens", "u64"), ("requests[].reasoning_tokens", "u64"),
         ("requests[].ttft_ms", "f64"), ("requests[].tok_s_recent", "f64"), ("requests[].steps", "u64"),
         ("requests[].accepted_draft_tokens", "u64"), ("requests[].proposed_draft_tokens", "u64"),
-        ("requests[].restored_prefix_tokens", "u64"), ("requests[].client_tag", "string"),
+        ("requests[].restored_prefix_tokens", "u64"), ("requests[].own_output_wait_ms", "null|f64"),
+        ("requests[].client_tag", "string"),
         ("requests[].thinking_temperature", "null|f64"), ("requests[].think_style", "null|string"),
         ("requests[].finished_at", "u64")]
     {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 73, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 74, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]
