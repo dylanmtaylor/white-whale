@@ -1,5 +1,6 @@
 """App-building fixture (tools/app_build.py) against an in-process fake OpenAI server, and its `app` phase in
 benchmarks/harness/warm_bracket.py (phase summary, report columns, mock session). CPU only."""
+import argparse
 import contextlib
 import io
 import json
@@ -733,6 +734,20 @@ class LongRegimeDriverTests(unittest.TestCase):
         plain = self.run_main("--tasks", "fastapi-todo")
         self.assertNotIn("user_delay", plain[-1]["settings"])
         self.assertNotIn("resend", plain[-1]["settings"])
+
+    def test_resend_modes_per_client(self):
+        """Review r3 M4: a comma list gives client c the c-th re-send mode (the last repeats); --solo-client K takes
+        the K-th, so a mixed run's mismatching client can run alone with its own mode."""
+        self.assertEqual([ab.client_resend("exact,drop-reasoning", c) for c in range(3)],
+                         ["exact", "drop-reasoning", "drop-reasoning"])
+        self.assertEqual(ab.client_resend("space-reasoning", 4), "space-reasoning")
+        self.assertEqual(ab.resend_arg("exact,drop-reasoning"), "exact,drop-reasoning")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            ab.resend_arg("exact,codex")
+        with patch.object(ab, "SLEEP", lambda s: None):
+            self.run_main("--solo-client", "1", "--resend", "exact,drop-reasoning", "--tasks", "fastapi-todo")
+        sent = [m for b in self.srv.bodies for m in b["messages"] if m["role"] == "assistant"]
+        self.assertTrue(sent and all("reasoning_content" not in m for m in sent))
 
     def test_history_effort_tool_delay_and_prefix_lines(self):
         slept: list[float] = []

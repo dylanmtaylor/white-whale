@@ -343,3 +343,28 @@ Promote `WW_IDLE_OWN_OUTPUT=1` (with the round 3 defaults) when every gate passe
 and live, per the leave-service-on-best-config rule. `Ef` (`FIRST=1`) is promoted instead of `FIRST=0` only if step
 21 gains on turn 1 and step 22 passes the cost gate. A failed cost gate keeps the flag off and reopens the
 admission-overlap option (note §10.2, "Overlap on a second stream").
+
+### 6.1 Session P amendments (2026-12-12, before GPU time)
+
+Image `white-whale:70dfce5` (`perf/prefill-round3` = `origin/main` `70dfce51`: round 3 with the review fixes, the paged
+`white-whale top`). Changes to §6, from the review ([own-output-r3 review](../../../docs/notes/own-output-r3-2026-12-12-review.md))
+and from what a held boot can measure:
+
+- **Arms:** W, E and **EF** = a separate E boot with `WW_IDLE_OWN_OUTPUT_FIRST=1` in the boot env (a runtime flip on
+  the E boot would re-run prompts the tier already holds: session N's invalid Es arm).
+- **Per boot, same order:** `ud1`, `udx1` (`ud1 RESEND=drop-reasoning`, the first-check step right after `ud1`), `ud2`,
+  `udx2`, `udt1a`, `udt1b`, `udt2a`, `udt2b`, `udn-a` / `udn-b` (the fixture's own gap: `udsa` / `udsb` with
+  `USER_DELAY=0 SEED=777`; greedy re-runs of `ud1` / `ud2` would restore every prompt), `udm1` (M4, `SEED=4242`),
+  `udm1s` (its drop-reasoning client alone, `SEED=4243`), `udc6` (W and E only).
+- **M3, Codex-like gate:** on E `udx1` / `udx2`: `replays_started` = 0 and `waits` = 0 (the `/metrics` `own_output`
+  diff of the step), `skipped_by_reason.unproven + mismatch` = the finished responses, ΔS against W within ± 8 % of
+  W's Σ. `--max-session-delta 0.05` is reported, not gated.
+- **M4, mixed arm:** `udm1` = `--clients 2` at T 1, client 0 exact, client 1 drop-reasoning (`app_build.py --resend
+  exact,drop-reasoning`, a mode per client). Gate for client 1 on E (and EF): no `own_output_wait_ms` > 0 on its
+  requests and its user / all TTFT within ± 5 % of the same client on W's `udm1` (the arm-free reference: same
+  prompts, same concurrency). `udm1s` (client 1 alone) gives the solo number on each arm.
+- **EF promotion:** only if EF's turn-1 user TTFT gains on the exact client and the drop-reasoning client (`udx*`, `udm1`
+  client 1) is flat against E.
+- **Identity:** the first check's KE pick from E's `ud1` (`select KIND=own-exact SRC=E SRC_STEP=ud1,ud2`), QMT / QMT2
+  on the E boot, guards C1 / C6 on E.
+- `HOLD_MAX_S=14400` on every boot (a bracket boot holds ~90 min; the 3600 s default would restore production mid-arm).

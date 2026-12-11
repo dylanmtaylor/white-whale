@@ -1165,6 +1165,20 @@ def new_session(history=None, metrics_fn=None) -> dict[str, Any]:
 RESEND = ("exact", "drop-reasoning", "space-reasoning")
 
 
+def resend_arg(v: str) -> str:
+    """--resend: one mode, or a comma list of modes (one per client)."""
+    modes = v.split(",")
+    if not modes or any(m not in RESEND for m in modes):
+        raise argparse.ArgumentTypeError(f"--resend: modes from {', '.join(RESEND)}, comma-separated")
+    return v
+
+
+def client_resend(resend: str, client: int) -> str:
+    """The re-send mode of client c: the c-th entry of the --resend list, the last one repeating."""
+    modes = resend.split(",")
+    return modes[min(client, len(modes) - 1)]
+
+
 def resent_reasoning(reasoning: str, mode: str = "exact") -> dict[str, str]:
     """The reasoning field of a re-sent assistant turn, as a client re-sends it (--resend): `exact` the model's
     reasoning (omitted when empty; Claude Code, omp's anthropic route), `drop-reasoning` none (Codex), `space-reasoning`
@@ -1235,7 +1249,7 @@ def run_task(task, args, key, transcript_dir=None, do_request=request, session=N
             calls = [dict(id=f"call_{task['id']}_{turn}_{r}_{i}", type="function",
                           function=dict(name=c["name"], arguments=c["arguments"])) for i, c in enumerate(out["calls"])]
             msg: dict[str, Any] = {"role": "assistant", "content": out["content"]}
-            msg.update(resent_reasoning(out["reasoning"], getattr(args, "resend", "exact")))
+            msg.update(resent_reasoning(out["reasoning"], session.get("resend") or getattr(args, "resend", "exact")))
             if calls:
                 msg["tool_calls"] = calls
             messages.append(msg)
@@ -1696,9 +1710,11 @@ def main(argv=None):
     ap.add_argument("--user-delay", type=float, default=0.0,
                     help="seconds slept before every user turn after a session's first (closed loop: a user reads and "
                          "types; session N used 2.0); 0 = the fixture's immediate next turn")
-    ap.add_argument("--resend", choices=RESEND, default="exact",
+    ap.add_argument("--resend", type=resend_arg, default="exact",
                     help="how the client re-sends its own assistant turns (resent_reasoning): exact (default), "
-                         "drop-reasoning (Codex), space-reasoning (an empty reasoning as \" \", omp's deepseek route)")
+                         "drop-reasoning (Codex), space-reasoning (an empty reasoning as \" \", omp's deepseek route); "
+                         "a comma list gives client c the c-th mode (the last repeats), e.g. exact,drop-reasoning for "
+                         "a mixed --clients 2 run (review r3 M4); --solo-client K takes the K-th")
     ap.add_argument("--tool-results", choices=("canned", "short"), default="canned",
                     help="canned: file written / install / build and test output (default); short: \"ok\" for every "
                          "call (tool results under 64 tokens: the WW_PREFIX_GRID same-block idle case)")
@@ -1778,6 +1794,7 @@ def main(argv=None):
     def client(c):
         sampler = (lambda: metrics(args.base, key)) if c1 else None
         session = new_session(app_history.generate(args.history, args.history_seed + c), sampler)
+        session["resend"] = client_resend(args.resend, c)
         for task in jobs[c]:
             try:
                 one(task, c, session)
