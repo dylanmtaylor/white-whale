@@ -1,0 +1,8 @@
+  C1         control      {}
+2026-12-10T18:12:14-08:00 session start: 1 warm arms, phases needle, prime cold
+2026-12-10T18:15:21-08:00 prime prime: 186.6 s, hashes ok, prefix_reused_tokens=0
+2026-12-10T18:15:22-08:00 arm C1: generation 1, set {}
+2026-12-10T18:15:41-08:00   needle: 18.9 s, hashes 2/2, fills=1513
+warm bracket R5: image white-whale:79e7cbe prime cold (186.6 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1        -        -        -        -        -        -        -      ok    0  control
