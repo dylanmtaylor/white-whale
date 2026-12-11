@@ -54,3 +54,9 @@ find "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}" -maxdepth 1 -name
 `.cache.lock` and `live/` can stay. The benchmark harness keeps a separate tier per image id instead ([`benchmarks/harness/README.md`](../benchmarks/harness/README.md)).
 
 Tier sizes, capacity and scheduling: [serving guide](serving.md).
+
+## Live dashboard
+
+- In the container: `docker exec -it white-whale white-whale top`. Host build: `white-whale top --base http://127.0.0.1:8001`; standalone crate: `ww-top`.
+- Scripts: `white-whale top --json` prints one `/metrics` snapshot and exits 0 when the engine answered.
+- Details, flags and keys: [docs/dashboard.md](dashboard.md).
