@@ -12,6 +12,7 @@ the co-criteria and the kill rule (section 6).
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from statistics import mean, median
@@ -102,6 +103,13 @@ def load_session(out: Path) -> dict[str, Any]:
             if s is not None:
                 steps[s["step"]] = s
         resends = {p.name[len("resend-"):-len(".json")]: tt.load_json(p) for p in sorted(d.glob("resend-*.json"))}
+        for label, r in resends.items():
+            if r:  # prompt steps of the re-send and of its source request (gate 2c compares decode steps)
+                r["prefill_steps"] = prompt_steps(tt.read_text(d / f"resend-{label}.engine.log"), r.get("prompt"),
+                                                r.get("restored") or 0)
+                src = r.get("src")
+                r["source_prefill_steps"] = prompt_steps(
+                    tt.read_text(Path(src + ".engine.log")), r.get("prompt"), None) if src else None
         boots[d.name] = dict(name=d.name, arm=arm_of(meta, d.name), meta=meta, steps=steps,
                              resends={k: v for k, v in resends.items() if v})
     guards = {d.name: g for d in sorted(out.glob("guard-*")) if (g := prefix_grid.load_guard(d)) is not None}
@@ -198,6 +206,28 @@ def combined_sha(hashes: dict[str, str]) -> str | None:
     return hashlib.sha256("".join(hashes[t] for t in app_build.PLANNING_IDS).encode()).hexdigest()
 
 
+STEP_RE = re.compile(r"prefill-timing pos=\d+ rows=\d+ .*?prompt=(\d+) reused=(\d+)")
+
+
+def prompt_steps(log: str, prompt: int | None, reused: int | None) -> int | None:
+    """Prompt steps of one request in an engine log: `prefill-timing` lines (WW_PREFILL_TIMING=1, one per step) with
+    its prompt length and `reused` (None: the largest reused value logged for that prompt, i.e. the restored source
+    request). None without such lines."""
+    if not log or not prompt:
+        return None
+    by: dict[int, int] = {}
+    for m in STEP_RE.finditer(log):
+        if int(m.group(1)) == prompt:
+            by[int(m.group(2))] = by.get(int(m.group(2)), 0) + 1
+    if not by:
+        return None
+    return by.get(reused) if reused is not None else by[max(by)]
+
+
+def decode_steps(batch: int | None, prompt_steps_: int | None) -> int | None:
+    return batch - prompt_steps_ if batch is not None and prompt_steps_ is not None else None
+
+
 def gate_flag_off(boots) -> dict[str, Any]:
     """Gate 1: L's g1 + g2 per-task hashes = the planning C1 greedy reference."""
     b = next(iter(by_arm(boots, "L")), None)
@@ -219,7 +249,9 @@ def gate_cold(boots, sel) -> dict[str, Any]:
         for label, r in b["resends"].items():
             rows.append(dict(boot=b["name"], arm=b["arm"], label=label, **{k: r.get(k) for k in (
                 "key", "restored", "ttft_s", "sha256", "source_sha256", "status", "batch_steps", "source_batch_steps",
-                "temperature", "seed", "prompt", "prompt_expected")},
+                "temperature", "seed", "prompt", "prompt_expected", "prefill_steps", "source_prefill_steps")},
+                decode_steps=decode_steps(r.get("batch_steps"), r.get("prefill_steps")),
+                source_decode_steps=decode_steps(r.get("source_batch_steps"), r.get("source_prefill_steps")),
                 clips=(r.get("clips_line") or {}).get("clips"), kind=(r.get("grid_line") or {}).get("kind")))
     k = [r for r in rows if r["arm"] == "K" and not r["temperature"]]
     for r in k:
@@ -227,9 +259,15 @@ def gate_cold(boots, sel) -> dict[str, Any]:
             problems.append(f"{r['boot']} {r['key']}: restored {r['restored']} (not cold)")
         if r["sha256"] != r["source_sha256"]:
             problems.append(f"{r['boot']} {r['key']}: sha differs from B's restored run")
-        if r["batch_steps"] is not None and r["source_batch_steps"] is not None \
+        # batch steps include the prompt steps (the cold re-send has more of them): compare decode steps
+        if r["decode_steps"] is not None and r["source_decode_steps"] is not None:
+            if r["decode_steps"] != r["source_decode_steps"]:
+                problems.append(f"{r['boot']} {r['key']}: decode steps {r['decode_steps']} vs B's "
+                                f"{r['source_decode_steps']}")
+        elif r["batch_steps"] is not None and r["source_batch_steps"] is not None \
                 and r["batch_steps"] != r["source_batch_steps"]:
-            problems.append(f"{r['boot']} {r['key']}: batch steps {r['batch_steps']} vs B's {r['source_batch_steps']}")
+            problems.append(f"{r['boot']} {r['key']}: batch steps {r['batch_steps']} vs B's {r['source_batch_steps']}"
+                            " (no prefill-timing lines to separate the prompt steps)")
     if k and sum((r["clips"] or 0) >= 1 for r in k) < min(2, len(k)):
         problems.append("fewer than two K picks logged `prefix turn clips=N` with N >= 1")
     seeded = {r["arm"]: r for r in rows if r["temperature"]}
@@ -451,12 +489,13 @@ def format_report(r) -> str:
             + ("; " + "; ".join(r["guard_check"]["reasons"]) if r["guard_check"]["reasons"] else ""),
             f"6. Idle replay: { {True: 'ok', False: 'FAIL', None: 'not run'}[g['idle']['ok']] }"
             + (f", idle_tool_prefill_tokens {g['idle']['idle_tool_prefill_tokens']}" if g["idle"].get("ok") is not None else ""),
-            "", "| Boot | Re-send | Request | Restored | Kind | Clips | TTFT s | sha = source | Batch steps (source) | Status |",
-            "|---|---|---|---:|---|---:|---:|:-:|---|---|"]
+            "", "| Boot | Re-send | Request | Restored | Kind | Clips | TTFT s | sha = source | Batch steps (source) | Decode steps (source) | Status |",
+            "|---|---|---|---:|---|---:|---:|:-:|---|---|---|"]
     for x in g["cold"]["rows"]:
         out.append(f"| {x['boot']} | {x['label']} | {x['key']} | {x['restored']} | {x['kind'] or '–'} | "
                    f"{_f(x['clips'])} | {_f(x['ttft_s'])} | {'=' if x['sha256'] == x['source_sha256'] else '≠'} | "
-                   f"{_f(x['batch_steps'])} ({_f(x['source_batch_steps'])}) | {x['status']} |")
+                   f"{_f(x['batch_steps'])} ({_f(x['source_batch_steps'])}) | "
+                   f"{_f(x['decode_steps'])} ({_f(x['source_decode_steps'])}) | {x['status']} |")
     if g["cold"]["k_vs_kl"]:
         out += ["", "K − KL cold TTFT: " + ", ".join(f"{c['key']} {c['delta']:+.3f} s" for c in g["cold"]["k_vs_kl"])]
     out += ["", "## Default set and guards", "", f"Default set: {json.dumps(r['default_set'])}", ""]

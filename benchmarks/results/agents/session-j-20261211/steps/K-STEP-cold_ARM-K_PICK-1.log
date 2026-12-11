@@ -1,0 +1,5 @@
+2026-12-10T21:34:19-08:00 B: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-10T21:34:19-08:00 K1: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 )
+2026-12-10T21:35:57-08:00 K1: serving after 80 s
+resend cold plan-rust-async/2.1: restored=0 ttft=5.4525 status=same
+2026-12-10T21:36:13-08:00 K1: released (Xid 519 -> 519, 0 fatal line(s))

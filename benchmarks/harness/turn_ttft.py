@@ -246,7 +246,32 @@ def format_classes(rows, title="") -> str:
 
 
 # ------------------------------------------------------------------------------------------- selection
-PICK_ORDER = ("tool", "user", "crossing", "fallback")
+PICK_ORDER = ("tool", "user", "crossing", "fallback", "manyclip")
+TURN_GAP = 1024  # WW_PREFIX_TURN_MIN_GAP of arm B (the manyclip estimate)
+
+
+def est_cold_clips(rows, gap: int = TURN_GAP, chunk: int = CHUNK) -> dict[str, int]:
+    """Estimated clip steps of a cold prefill of each request (review finding 4): the earlier requests of the same
+    task end in their generation prompt's <|Assistant|>, so their last_prefix blocks are assistant starts of this
+    prompt; clips = greedy from last_compute (floor((prompt - 1) / chunk) * chunk) with gap, strictly below this
+    request's own last_prefix. History assistant messages are not counted (a lower bound; the K log has the exact N)."""
+    out: dict[str, int] = {}
+    by_task: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_task.setdefault(r["task"], []).append(r)
+    for rs in by_task.values():
+        rs = sorted(rs, key=lambda r: r["index"])
+        for i, r in enumerate(rs):
+            if not r["prompt"]:
+                continue
+            lc = (r["prompt"] - 1) // chunk * chunk
+            lp, at, n = last_prefix(r["prompt"]), lc, 0
+            for q in rs[:i]:
+                b = last_prefix(q["prompt"]) if q["prompt"] else 0
+                if lc < b < lp and b - at >= gap and lp - b >= 64:
+                    at, n = b, n + 1
+            out[r["key"]] = n
+    return out
 
 
 def select_turn(rows, n_per=1) -> list[dict[str, Any]]:
@@ -255,18 +280,23 @@ def select_turn(rows, n_per=1) -> list[dict[str, Any]]:
     a different task for each pick while one is left, larger rows saved first. Categories without a candidate are
     returned with key None (the plan then takes the fallback from the default set at C2)."""
     cands = [r for r in rows if r["kind"] == "turn" and r["kind_source"] == "log" and r.get("sha256")]
+    est = est_cold_clips(rows)
     match = dict(tool=lambda r: r["structural"] == "tool" and not r["crossing"] and not r["fallback"],
                  user=lambda r: r["structural"] == "user" and not r["crossing"] and not r["fallback"],
                  crossing=lambda r: r["crossing"], fallback=lambda r: r["fallback"])
     picked, tasks, keys = [], set(), set()
     for cat in PICK_ORDER:
-        cs = sorted((r for r in cands if match[cat](r) and r["key"] not in keys),
-                    key=lambda r: (r["task"] in tasks, -(r["rows_saved"] or 0), -r["prompt"], r["key"]))
+        if cat == "manyclip":  # any request with an output hash, most estimated cold clips (worst-case cold cost)
+            cs = sorted((r for r in rows if r.get("sha256") and r["key"] not in keys and est.get(r["key"], 0) > 0),
+                        key=lambda r: (-est[r["key"]], -r["prompt"], r["key"]))
+        else:
+            cs = sorted((r for r in cands if match[cat](r) and r["key"] not in keys),
+                        key=lambda r: (r["task"] in tasks, -(r["rows_saved"] or 0), -r["prompt"], r["key"]))
         for r in cs[:n_per]:
             picked.append(dict(category=cat, **{k: r[k] for k in (
                 "key", "source", "task", "project", "client", "index", "turn", "request", "structural", "prompt",
                 "restored", "tail", "kind", "rows_saved", "clips", "prev_last_prefix", "sha256", "batch_steps",
-                "output_tokens", "ttft_s")}))
+                "output_tokens", "ttft_s")}, est_cold_clips=est.get(r["key"])))
             tasks.add(r["task"])
             keys.add(r["key"])
         if not cs:

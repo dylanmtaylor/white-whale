@@ -137,7 +137,7 @@ if [ $MODE = dry ]; then
     guard) echo "  release; PRIME=$([ "$PHASE" = prime ] && echo cold || echo warm) PHASES=$([ "$PHASE" = prime ] && echo needle || echo "$PHASE")" \
                 "BOOT_ENV=\"$(arm_env "$ARM") ${EXTRA[*]}\" NO_RESTORE=1 warm_bracket.sh C -> $O/guard-$ARM-$PHASE" ;;
     release) echo "  touch <held>/hold/RELEASE; wait for DONE; Xid / fatal check" ;;
-    end) echo "  release; restore_production; LiteLLM smoke; rm -rf $O/*/hold/prefix-scratch; turn_ttft_report.py $O" ;;
+    end) echo "  release; restore_production; LiteLLM smoke; rm -rf $O/*/hold/prefix-scratch $O/guard-*/prefix-scratch; turn_ttft_report.py $O" ;;
     report) echo "  python3 -I $HERE/turn_ttft_report.py $O" ;;
     *) echo "  ${SET:+warm_bracket.py flip S:$SET; }$(client_cmd "$STEP" "$O/<held boot>") > $O/<held boot>/$STEP.jsonl" ;;
     esac
@@ -192,6 +192,14 @@ fault() {
     [ "${NO_RESTORE:-0}" = 1 ] || { note "restoring production"; restore_production; }
     exit 1
 }
+# wait_gpu_lock: a released (or just finished) warm_bracket.sh session writes DONE just before it exits; its GPU lock
+# (fd 9, also inherited by its children) can outlive DONE by a moment, and the next warm_bracket.sh's `flock -n` would
+# then refuse to start (session J: a B boot and a 25k guard). Wait until the lock is free (<= 120 s).
+wait_gpu_lock() {
+    local lock=${WW_GPU_LOCK:-/tmp/ds4-gpu-job.lock} w
+    for w in $(seq 1 60); do flock -n "$lock" true 2>/dev/null && return 0; sleep 2; done
+    note "GPU lock $lock still held after 120 s"
+}
 # boot NAME ARM: start a held cold boot (warm_bracket.sh HOLD=1 PRIME=none) and wait until it serves
 boot() {
     local name=$1 arm=$2 d="$OUT/$1"
@@ -203,6 +211,7 @@ boot() {
     { echo "arm=$arm"; echo "env=$env"; echo "xid_before=$(xid_count)"; echo "boot_start=$(date -Is)"
       echo "mem_available_before=$(mem_available)"; } > "$d/meta"
     note "$name: boot $arm ($env)"
+    wait_gpu_lock
     local t0; t0=$(date +%s)
     BOOT_ENV="$env" PRIME=none HOLD=1 NO_RESTORE=1 RESTORE_IF_EXPIRED=1 HOLD_MAX_S=${HOLD_MAX_S:-3600} \
         STOP_PRODUCTION=1 WW_BENCH_OUT="$d/hold" setsid nohup env -u SHELLOPTS bash "$HERE/warm_bracket.sh" \
@@ -310,13 +319,15 @@ guard)
     g="$OUT/guard-$ARM-$PHASE"; mkdir -p "$g"
     prime=warm; phases=$PHASE; [ "$PHASE" = prime ] && { prime=cold; phases=needle; }
     genv="$(arm_env "$ARM") ${EXTRA[*]}"; [ "${GUARD_TIMERS:-0}" = 1 ] && genv="$TIMERS $genv"
+    wait_gpu_lock
     xb=$(xid_count); note "guard-$ARM-$PHASE: warm_bracket.sh C (PRIME=$prime PHASES=$phases BOOT_ENV=$genv)"
     WW_BENCH_OUT="$g" PRIME=$prime PHASES=$phases BOOT_ENV="$genv" NO_RESTORE=1 STOP_PRODUCTION=1 \
         timeout "$STEP_TIMEOUT" env -u SHELLOPTS bash "$HERE/warm_bracket.sh" C > "$g/guard.out" 2>&1
     rc=$?; xa=$(xid_count)
     { echo "rc=$rc"; echo "xid_before=$xb"; echo "xid_after=$xa"; echo "mem_available_after=$(mem_available)"; } > "$g/guard.meta"
     note "guard-$ARM-$PHASE: rc=$rc"
-    [ "$xa" = "$xb" ] || fault "guard-$ARM-$PHASE: Xid $xb -> $xa" ;;
+    [ "$xa" = "$xb" ] || fault "guard-$ARM-$PHASE: Xid $xb -> $xa"
+    [ "$rc" = 0 ] || { note "guard-$ARM-$PHASE: warm_bracket.sh exited $rc (see $g/guard.out)"; exit 1; } ;;
 end)
     release || note "end: the held boot faulted (see FAULT)"
     if [ "${NO_RESTORE:-0}" != 1 ]; then
@@ -332,7 +343,7 @@ end)
             note "RESTORE FAILED: production is not running (restore it by hand)"; touch "$OUT/RESTORE-FAILED"
         fi
     fi
-    rm -rf "$OUT"/*/hold/prefix-scratch
+    rm -rf "$OUT"/*/hold/prefix-scratch "$OUT"/guard-*/prefix-scratch  # guard sessions keep their own tier
     echo "home_free_after=$(df -B1 --output=avail "$HOME" | tail -1)" >> "$OUT/session.meta"
     echo "end=$(date -Is)" >> "$OUT/session.meta"
     python3 -I "$HERE/turn_ttft_report.py" "$OUT" | tee -a "$OUT/runner.log" ;;

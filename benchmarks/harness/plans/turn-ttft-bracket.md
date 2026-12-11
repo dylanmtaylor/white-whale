@@ -5,7 +5,9 @@ Design, measured decomposition and identity argument:
 "Built" for what the engine does), with the corrections of its review
 [docs/notes/turn-ttft-sub-grid-2026-12-11-review.md](../../../docs/notes/turn-ttft-sub-grid-2026-12-11-review.md)
 folded in below. Run **after GPU session H**, never beside another GPU or heavy CPU job (one heavy job at a time: the
-oomd incident of 2026-12-09). Nothing here has run. Two samples max per measurement (the two T = 1 seed bases); every
+oomd incident of 2026-12-09). **Ran in session J (2026-12-11): rejected by the kill rule** (paired gain 0.278 / 0.341 s, per-step
+cold-expert floor ~0.26 s per clip; [report](../../reports/session-j-20261211.md)); B5, C3 / solo, B guards and the default set
+were cut after the reject. Two samples max per measurement (the two T = 1 seed bases); every
 command below finishes in < 10 min and is started with `nohup`, then polled by one background waiter at ≤ 60 s.
 **Budget: ~4.6-5 h** (the step minutes sum to ~245 min, plus ~13 cold boots × 1.5 min and the production restore);
 the first cuts are B5 and the default-set control Lg.

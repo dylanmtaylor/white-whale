@@ -561,10 +561,16 @@ The session runs one step per invocation, so every command stays under 10 min an
   On the think-style-verify data it reproduces the note: 125 requests, mean TTFT 1.033 s, mean tail 7,518 rows, fit
   0.316 s + 0.0966 ms/row.
 - **Picks** (`STEP=select`, i.e. `prefix_grid.py select --kind turn`): one `restore=turn` request each for +tool,
-  +user, crossing and fallback, from B's g1/g2.
+  +user, crossing and fallback, from B's g1/g2, plus `manyclip`.
+  - `manyclip` is the request with the most estimated cold clips (review finding 4): the earlier requests'
+    `last_prefix` blocks in the last chunk, ≥ the gap apart.
+  - On the planning fixture it has 1 clip. The worst case comes from `quality_multiturn.py --vary-exemplars
+    --conc 1` (7 clips per prompt).
 - **Cold re-sends** (`STEP=cold ARM=K|KL PICK=i`) re-send a pick as the first request of its own fresh boot, and
   `restored` must be 0. The engine has no request flag that bypasses the tier. The picks share the ~38k history, so
   each pick needs its own boot.
+- **Gate 2c compares decode steps:** batch steps minus the request's `prefill-timing` step lines. A cold re-send
+  runs more prompt steps than the restored source, so raw `batch_steps` differ by design.
 - **Seeded re-sends** (`STEP=seed ARM=B|K`) send a pick at T = 1 with a fixed seed. On B the previous request goes
   first with `max_tokens` 1, so the pick restores at its clip; on K the pick runs cold.
 - **Paired chain re-send** (`STEP=pair HALF=a|b` on fresh `L-pair` / `B-pair` boots): `turn_ttft.py chain` replays
@@ -586,6 +592,18 @@ nohup env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh STEP=g1 ARM=L > $WW_
 env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh --dry-run STEP=t1a   # the exact command of a step
 python3 -I benchmarks/harness/turn_ttft.py classes <boot>/t1a.jsonl <boot>/t1b.jsonl   # class table of any run
 ```
+
+**Quality co-gate** (`quality_multiturn.py`, review finding 1): single-turn probes never run a clip step, so the
+probe is a few-shot multi-turn GSM8K.
+- Each prompt has 120 solved items as user / assistant turns, then the question: ~8.2k tokens, 7 clips at gap 1,024.
+- Greedy, thinking off, 200 questions.
+- Run it on the held L and B boots: `python3 -I benchmarks/harness/quality_multiturn.py --out <boot>/qmt.jsonl`.
+- Compare with `--compare L/qmt.jsonl B/qmt.jsonl`.
+- `--vary-exemplars --conc 1` makes every prompt fully cold, which measures the many-clip cold cost solo.
+
+**GPU lock:** a released session can hold `/tmp/ds4-gpu-job.lock` for a moment after its `DONE` file appears.
+`boot` and `guard` therefore wait for the lock (`wait_gpu_lock`, ≤ 120 s) before starting `warm_bracket.sh`. A guard
+whose `warm_bracket.sh` exits non-zero fails the step.
 
 Unit tests: `python3 -m unittest tests.test_turn_ttft`. They cover the classifier on the trimmed fixture
 `tests/fixtures/turn_ttft`, chain and re-send against the mock engine's `/v1/chat/completions`, the report and the

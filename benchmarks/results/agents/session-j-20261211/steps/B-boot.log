@@ -1,0 +1,5 @@
+2026-12-10T20:50:41-08:00 L: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-10T20:50:41-08:00 B: boot B (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 )
+warm_bracket: another GPU job holds /tmp/ds4-gpu-job.lock: one GPU job at a time
+2026-12-10T20:58:41-08:00 STOP: B: boot failed (see /home/theo/llm/white-whale/benchmarks/results/agents/session-j-20261211/B/hold.out)
+2026-12-10T20:58:41-08:00 restoring production

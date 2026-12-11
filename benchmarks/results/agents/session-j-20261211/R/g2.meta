@@ -1,0 +1,9 @@
+set=WW_LOOKUP_K=32,WW_PROMPT_LOOKUP=0
+flip={"arm": "S", "generation": 3, "changed": {"WW_PROMPT_LOOKUP": "0", "WW_LOOKUP_K": "32"}, "unset": []}
+start=2026-12-10T22:21:32-08:00
+cmd=python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-j-20261211/R/transcripts-g2 --log-cmd 'docker logs -t --since {since} white-whale-bench'
+rc=0
+fatal=0
+xid_after=519
+end=2026-12-10T22:26:51-08:00
+mem_available_after=180334772224

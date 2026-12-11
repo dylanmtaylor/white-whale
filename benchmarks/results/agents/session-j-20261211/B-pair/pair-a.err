@@ -1,0 +1,14 @@
+{"chain_row": true, "key": "plan-configurator-state/0.0", "ttft_s": 3.9379, "restored": 0, "prompt": 37944, "same": true}
+{"chain_row": true, "key": "plan-configurator-state/1.0", "ttft_s": 1.1625, "restored": 37888, "prompt": 46221, "same": true}
+{"chain_row": true, "key": "plan-configurator-state/2.0", "ttft_s": 2.1947, "restored": 36864, "prompt": 54477, "same": true}
+{"chain_row": true, "key": "plan-configurator-state/2.1", "ttft_s": 0.6276, "restored": 54464, "prompt": 56445, "same": true}
+{"chain_row": true, "key": "plan-configurator-state/2.2", "ttft_s": 0.2824, "restored": 56384, "prompt": 56544, "same": true}
+{"chain_row": true, "key": "plan-configurator-state/2.3", "ttft_s": 0.3289, "restored": 56384, "prompt": 56632, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/0.0", "ttft_s": 0.6267, "restored": 36864, "prompt": 39619, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/0.1", "ttft_s": 0.8156, "restored": 39616, "prompt": 44509, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/1.0", "ttft_s": 1.9586, "restored": 36864, "prompt": 52805, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/2.0", "ttft_s": 1.191, "restored": 52800, "prompt": 61082, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/2.1", "ttft_s": 1.865, "restored": 49152, "prompt": 63503, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/2.2", "ttft_s": 0.9144, "restored": 63488, "prompt": 69159, "same": true}
+{"chain_row": true, "key": "plan-fastapi-review/2.3", "ttft_s": 0.3234, "restored": 69120, "prompt": 69412, "same": true}
+chain t1a: 13 requests, 13 same output as the source, Σ TTFT 16.229 s, prompt mismatches 0

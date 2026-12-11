@@ -1,0 +1,5 @@
+2026-12-10T22:45:44-08:00 session start: 1 warm arms, phases c6, prime warm
+2026-12-10T22:45:54-08:00 prime prime: 9.7 s, hashes ok, prefix_reused_tokens=2423808
+2026-12-10T22:46:25-08:00 prime prime-coding: 30.8 s, hashes ok, prefix_reused_tokens=4849408
+2026-12-10T22:46:26-08:00 arm C1: generation 1, set {}
+2026-12-10T22:46:59-08:00   c6: 32.9 s, hashes 18/18, step_ms=42.46, forward_ms=37.188, tokens_per_step=23.08, fills=7588

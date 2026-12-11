@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Agent-turn TTFT on the ~40k planning set (WW T = 1: 0.90-1.19 s mean per run, 1.03 s over 125 requests; vLLM 0.21-0.22 s) is 70 % recomputed tail (mean 7,518 rows at 10.35k rows/s = 0.73 s) and ~0.2 s of a per-request "wide step" floor; restore itself is <= 25 ms. The tail exists because a restore is identical to cold only at a cold step end, and cold prefill runs [last_compute, last_prefix) as one step, so the previous request's last_prefix snapshot (already stored every request, ~87 MB) is never usable by the next, longer prompt. Recommended: turn-boundary tail steps (cold prefill also ends a step at earlier assistant starts in the last chunk, greedy minimum gap m = 1024; prefix-stable, no new stores, single-turn prompts unchanged): modelled 1.03 -> 0.57 s mean, tool continuations 1.07 -> 0.46 s; then a turn-end replay of the generated output (modelled 0.14 s). Finer fixed grid ranks third; end-of-request stores without a schedule change and partial-block restore are not identity-safe. Bracket plan: benchmarks/harness/plans/turn-ttft-bracket.md. Option 1 built 2026-12-11 on feature/turn-steps (section 7: separate clip list, DSpark sidecar read at clip restores, idle replay on the same clips, turn-step key namespace, runtime-switchable on an idle engine); GPU bracket pending.
+conclusion: Agent-turn TTFT on the ~40k planning set (WW T = 1: 0.90-1.19 s mean per run, 1.03 s over 125 requests; vLLM 0.21-0.22 s) is 70 % recomputed tail (mean 7,518 rows at 10.35k rows/s = 0.73 s) and ~0.2 s of a per-request "wide step" floor; restore itself is <= 25 ms. The tail exists because a restore is identical to cold only at a cold step end, and cold prefill runs [last_compute, last_prefix) as one step, so the previous request's last_prefix snapshot (already stored every request, ~87 MB) is never usable by the next, longer prompt. Recommended: turn-boundary tail steps (cold prefill also ends a step at earlier assistant starts in the last chunk, greedy minimum gap m = 1024; prefix-stable, no new stores, single-turn prompts unchanged): modelled 1.03 -> 0.57 s mean, tool continuations 1.07 -> 0.46 s; then a turn-end replay of the generated output (modelled 0.14 s). Finer fixed grid ranks third; end-of-request stores without a schedule change and partial-block restore are not identity-safe. Bracket plan: benchmarks/harness/plans/turn-ttft-bracket.md. Option 1 built 2026-12-11 on feature/turn-steps (section 7: separate clip list, DSpark sidecar read at clip restores, idle replay on the same clips, turn-step key namespace, runtime-switchable on an idle engine). Measured in session J (section 8): exact and complete (restored = cold, 100 % of eligible tool turns restore, tool tail median ~500 rows, tool TTFT medians 0.35 s), but REJECTED by the kill rule: paired gain 0.278 / 0.341 s (bar 0.3), every extra prompt step costs ~0.26-0.3 s (the cold-expert PCIe floor, not ~0.1 s), cold multi-turn prompts +0.25-0.52 s per clip (7 clips +1.83 s). Next lever: the per-step cold-expert floor.
 link: ../../benchmarks/harness/plans/turn-ttft-bracket.md
 -->
 # Agent-turn TTFT below the grid: where the 0.9-1.35 s go and how to restore past the last chunk (2026-12-11)
@@ -300,3 +300,41 @@ fields), tests in `src/prefix_turn_tests.rs`.
 - The harness tooling of the bracket (`app_build.py` request classes, `prefix_grid.py select --kind turn` and
   `chain`, `turn_ttft.sh`): bracket plan section 0.4.
 - Rank 2 (turn-end replay): after a promotion of rank 1, with the review's re-model (M4).
+
+## 8. Measured (session J, 2026-12-11; [report](../../benchmarks/reports/session-j-20261211.md))
+
+Image `white-whale:a56ac98`, arms L (off) and B (on, gap 1,024), plus the review's three additions. **Rejected; the flag
+stays default off.**
+
+| Item | Modelled (§4, review) | Measured |
+|---|---|---|
+| Planning T = 1 mean TTFT, all classes | 1.03 → ~0.58 s | 1.160 → 0.844 s (seed 20261210), 0.918 → 0.474 s (seed 1000); texts differ per arm |
+| Paired chain re-send B − L (same prompts) | ≥ −0.3 s | −0.278 s (half a), −0.341 s (half b) |
+| `tool` mean / median TTFT | 1.07 → ~0.47 / ~0.38 s | 1.244 → 0.590 / 0.349 s; 0.937 → 0.438 / 0.354 s |
+| `tool` recomputed rows median | 9,568 → < 1,000 | 10,164 → 497; 8,781 → 508 |
+| Tool turns restored at a clip | ≥ 80 % of eligible | 12/12, 22/22 |
+| `user` TTFT | ~1.07 s, unchanged | ~1.6 s, unchanged (new-task message, ~12k-row tails) |
+| Cost per extra cold step | ~0.096 s | ~0.26 s solo (7-clip 8.2k prompt: 1.00 → 2.83 s) |
+| K − KL per cold multi-turn prompt (1 clip each) | +0.13–0.15 s | +0.25 / +0.52 / +0.25 / +0.26 s |
+| `tool` engine prefill | < 1,000-row branch (0.217 s) | 0.341 s median (the step floor) |
+
+**Why the model was off:** the per-step floor. In §2.2 it looked like ~0.2 s per request plus 0.0966 ms per row.
+Measured per step, a prompt step of more than 128 rows costs:
+- 128–1,000 rows: ~280–295 ms (MoE ~230–240 ms);
+- 1,024 rows: ~340 ms (MoE ~310 ms).
+
+The cost is the static plan's cold experts. `src/moe.rs` `acquire_for_group` reads ~1,300–1,700 of them per step from
+pinned host memory over PCIe. Uploads, slot mallocs and evictions, and `cap_*` are ≈ 0. Consequences:
+- a restored tool turn of ~500 rows still pays one full floor step;
+- every clip in a cold prefill adds one.
+
+**Identity and quality hold:**
+- flag off = `2bb91304ddcd` and the r82 guard digests;
+- K = B for 4/4 picks and the seeded T = 1 pair, with equal decode steps;
+- the runtime flip equals a cold flag-on boot;
+- multi-turn GSM8K: 169 = 169, 191/200 identical;
+- the idle replay admitted at a clip twice without fault.
+
+The mechanism is ready for a re-bracket once narrow prompt steps get cheaper, for example resident experts for
+≤ ~1k-row steps, or cold-expert reads shared across consecutive steps. Rank 2 (turn-end replay) waits on the same lever.
+

@@ -1,0 +1,49 @@
+{
+ "key": "plan-dashboard-spec/2.3",
+ "src": "/home/theo/llm/white-whale/benchmarks/results/agents/session-j-20261211/B/g2",
+ "label": "cold",
+ "sha256": "5a7a9371aab235c5b32a6a9906b0fabe99b7ed2fdb0026af45205eb663959a5c",
+ "source_sha256": "5a7a9371aab235c5b32a6a9906b0fabe99b7ed2fdb0026af45205eb663959a5c",
+ "restored": 0,
+ "prompt": 64305,
+ "prompt_expected": 64305,
+ "ttft_s": 6.4155,
+ "prepare_ms": 49.806183,
+ "output_tokens": 3484,
+ "finish": "tool_calls",
+ "batch_steps": 491,
+ "source_batch_steps": 485,
+ "tokens_per_step": 7.096,
+ "temperature": 0,
+ "seed": null,
+ "prefix_grid": {
+  "restores_grid": 0,
+  "restores_pow2": 0,
+  "restores_last_compute": 0,
+  "restores_last_prefix": 0,
+  "rows_saved": 0,
+  "idle_restores_grid": 0,
+  "idle_restores_pow2": 0,
+  "idle_restores_last_compute": 0,
+  "idle_restores_last_prefix": 0,
+  "idle_rows_saved": 0,
+  "turn_min_gap": 0,
+  "restores_turn": 0,
+  "turn_rows_saved": 0,
+  "idle_restores_turn": 0,
+  "idle_turn_rows_saved": 0,
+  "turn_clips": 1
+ },
+ "grid_line": null,
+ "prefill_line": {
+  "tokens": 64305,
+  "reused": 0,
+  "seconds": 6.362
+ },
+ "clips_line": {
+  "clips": 1,
+  "prompt": 64305,
+  "start": 0
+ },
+ "status": "same"
+}

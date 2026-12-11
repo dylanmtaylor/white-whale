@@ -1,0 +1,4 @@
+2026-12-10T21:43:12-08:00 K3: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 )
+2026-12-10T21:44:39-08:00 K3: serving after 85 s
+resend cold plan-rust-async/2.3: restored=0 ttft=5.3825 status=same
+2026-12-10T21:44:55-08:00 K3: released (Xid 519 -> 519, 0 fatal line(s))

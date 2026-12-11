@@ -1,0 +1,4 @@
+2026-12-10T21:36:13-08:00 KL1: boot KL (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 )
+2026-12-10T21:37:52-08:00 KL1: serving after 85 s
+resend cold plan-rust-async/2.1: restored=0 ttft=5.2043 status=diff
+2026-12-10T21:38:13-08:00 KL1: released (Xid 519 -> 519, 0 fatal line(s))

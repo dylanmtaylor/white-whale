@@ -156,6 +156,14 @@ class Select(unittest.TestCase):
         self.assertTrue(rows[3]["crossing"])
         self.assertEqual(len({p["key"] for p in picks if p["key"]}), sum(1 for p in picks if p["key"]))
 
+    def test_est_cold_clips_counts_earlier_generation_prompts_in_the_last_chunk(self):
+        rows = [dict(key=f"t/{i}", task="t", index=i, prompt=p) for i, p in enumerate((40000, 41200, 42400, 43000))]
+        est = tt.est_cold_clips(rows)
+        # 43,000: last_compute 36,864; earlier last_prefix 39,936 / 41,152 / 42,368 are >= 1,024 apart -> 3 clips
+        self.assertEqual(est["t/3"], 3)
+        self.assertEqual(est["t/0"], 0)
+        self.assertEqual(tt.est_cold_clips(rows, gap=2048)["t/3"], 2)  # 39,936 then 42,368
+
     def test_select_cli_writes_picks(self):
         with tempfile.TemporaryDirectory() as d:
             b = Path(d) / "B"
@@ -399,6 +407,16 @@ def build_session(out: Path, b_tool=0.4, b_tail=300, pair_gain=0.5, flag_off_ok=
 
 
 class Report(unittest.TestCase):
+    def test_prompt_steps_separate_cold_and_restored_prompt_steps(self):
+        line = "t prefill-timing pos={} rows={} skip_decoder=false prompt={} reused={} clip=0 total_ms=1\n"
+        log = (line.format(0, 12288, 13000, 0) + line.format(12288, 712, 13000, 0)
+               + line.format(12928, 72, 13000, 12928) + line.format(0, 500, 501, 0))
+        self.assertEqual(rep.prompt_steps(log, 13000, 0), 2)
+        self.assertEqual(rep.prompt_steps(log, 13000, None), 1)   # the restored source request
+        self.assertIsNone(rep.prompt_steps(log, 999, 0))
+        self.assertEqual(rep.decode_steps(20, 7), 13)
+        self.assertIsNone(rep.decode_steps(20, None))
+
     def test_promote_candidate(self):
         with tempfile.TemporaryDirectory() as d:
             build_session(Path(d))

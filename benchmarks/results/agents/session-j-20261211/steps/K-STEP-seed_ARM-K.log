@@ -1,0 +1,4 @@
+2026-12-10T21:52:22-08:00 K-seed: boot K (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 )
+2026-12-10T21:54:01-08:00 K-seed: serving after 85 s
+resend seed plan-rust-async/2.1: restored=0 ttft=5.5628 status=diff
+2026-12-10T21:54:18-08:00 K-seed: released (Xid 519 -> 519, 0 fatal line(s))

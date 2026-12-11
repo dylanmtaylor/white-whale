@@ -1,0 +1,7 @@
+2026-12-10T23:01:07-08:00 I: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-10T23:01:07-08:00 restoring production
+2026-12-10T23:02:28-08:00 production restored; LiteLLM smoke: pong
+verdict: reject
+  - paired gain 0.278315 s < 0.3 s on half a
+  - B t1: tool engine prefill median 0.341 s above the < 1,000-row branch (0.217 s)
+  - K re-sends > +0.3 s vs KL: plan-fastapi-review/1.0 +0.52

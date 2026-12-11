@@ -1,0 +1,5 @@
+start 2026-12-10T22:44:25-08:00 image=white-whale:a56ac98 image_id=sha256:412a98947a02b049ed12aa18f397b2e359e9af39ebd66011eebcd0c984974e86 prime=warm prefix_dir=/home/theo/.cache/white-whale-bracket/412a98947a02b049 (168 files, 25777455808 bytes)
+phases=c6 session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_PREFIX_TURN_STEPS=0  wt=/home/theo/llm/white-whale prod_up=0 xid_before=519
+boot_start 2026-12-10T22:44:25-08:00
+serving 2026-12-10T22:45:44-08:00 boot_s=79
+xid_after=519 cores=0 rc=0 end 2026-12-10T22:47:06-08:00

@@ -1,0 +1,4 @@
+2026-12-10T21:48:54-08:00 KL4: boot KL (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=0 )
+2026-12-10T21:50:16-08:00 KL4: serving after 80 s
+resend cold plan-dashboard-spec/2.3: restored=0 ttft=6.1553 status=diff
+2026-12-10T21:50:43-08:00 KL4: released (Xid 519 -> 519, 0 fatal line(s))

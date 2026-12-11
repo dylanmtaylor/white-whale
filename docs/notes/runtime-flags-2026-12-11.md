@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Rule "new flags are runtime-switchable by default"; audit of every boot-only WW_* flag ranked by how often brackets varied it; 15 more flags switchable through /admin/flags (confidence policy and its solo side, round trace, idle tool prefill cap, the six lookup knobs, head-parallel prefill and mixed, shared-prefix switch / window / floor), 57 in total; arm-scoped warm-bracket phases, the one-task plan1 identity fixture and `warm_bracket.py flip` for held engines. CPU-tested; GPU identity checks (runtime flip to the production value vs a cold boot at that value) pending.
+conclusion: Rule "new flags are runtime-switchable by default"; audit of every boot-only WW_* flag ranked by how often brackets varied it; 15 more flags switchable through /admin/flags (confidence policy and its solo side, round trace, idle tool prefill cap, the six lookup knobs, head-parallel prefill and mixed, shared-prefix switch / window / floor), 57 in total; arm-scoped warm-bracket phases, the one-task plan1 identity fixture and `warm_bracket.py flip` for held engines. CPU-tested; GPU identity checks run in session J for the policy, lookup, consensus, repetition, trace, idle-cap and share window/floor flips (one boot at non-production values flipped to production: planning hash and decode steps = cold production boot); head-parallel and share on/off flips pending.
 link: ../../benchmarks/harness/README.md#runtime-arm-vs-boot-arm
 -->
 # Runtime flags, round 2 (2026-12-11)
@@ -139,7 +139,27 @@ The mechanism existed (warm bracket arms are runtime flag sets; `HOLD=1` keeps t
 `WW_SPEC_PROBE` (idle only), `WW_PROMPT_ORDER` (idle only, scheduler rebuild), the B8 kernel-choice list of the
 2026-12-07 note.
 
-## 6. GPU identity checks (next session)
+## 6. GPU identity checks
+
+**Session J (2026-12-11, [report](../../benchmarks/reports/session-j-20261211.md#runtime-flag-identity-checks-runtime-flags-note-6)).**
+One boot ran every flag below at a non-production value (`WW_CONFIDENCE_POLICY=none`, `_SOLO=cap:3`,
+`WW_ADAPTIVE_LOOKUP=0`, `WW_OUTPUT_LOOKUP=0`, `WW_C1_OUTPUT_CONSENSUS=0`, `WW_EXTEND_REPETITION=0`,
+`WW_CONFIDENCE_TRACE=1`, `WW_IDLE_TOOL_PREFILL_MAX_TOKENS=0`, share window 500 / floor 24,576). It then ran a planning
+half with `WW_LOOKUP_K=32 WW_PROMPT_LOOKUP=0` flipped at runtime, and then flipped everything to the production values
+together.
+
+| Check | Result |
+|---|---|
+| Planning greedy hash after the flip | = a cold production boot |
+| Decode steps after the flip | = a cold production boot: 5,973 / 6,728 |
+| Before the flip | 3.05 / 2.91 tokens per step, against production's 3.75 / 3.35: the non-production values were in effect |
+| `WW_PROMPT_LOOKUP` 0 → 1 | refused by design on a lookup-off boot; verified as 1 → 0 → 1 |
+| Idle-cap and share window/floor flips | verified as output and steps only: their paths do not run at C1 with a 40k history |
+| `WW_PREFIX_TURN_STEPS` 0 → 1 | 409 while busy; idle flip = a cold flag-on boot (2/2) |
+
+**Still pending:** `WW_HEAD_PARALLEL_PREFILL` / `_MIXED` and `WW_PREFIX_SHARE` on/off.
+
+Original list:
 
 For each new flag: boot with the flag at a non-production value, prime, flip it to the production value on the held
 engine (`warm_bracket.py flip`), and compare with a cold boot at the production value:

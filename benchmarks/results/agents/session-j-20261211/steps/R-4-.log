@@ -1,0 +1,3 @@
+2026-12-10T22:31:02-08:00 R: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-10T22:31:02-08:00 guard-L-prime: warm_bracket.sh C (PRIME=cold PHASES=needle BOOT_ENV=WW_PREFIX_TURN_STEPS=0 )
+2026-12-10T22:36:01-08:00 guard-L-prime: rc=0
