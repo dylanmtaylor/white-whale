@@ -14,6 +14,7 @@
 #                                 + the arm + WW_X=VAL arguments
 #   g1 g2 t1a t1b t2a t2b         planning halves H1 / H2: greedy, T 1 seed 20261210, T 1 seed 1000
 #   c3a c3b                       H1 / H2 --clients 3, greedy
+#   c3t1a c3t1b c3t2a c3t2b       H1 / H2 --clients 3, T 1 seed 20261210 / seed 1000 (plans/c3-runtime-bracket.md)
 #   solo1a solo1b solo2a solo2b   H1 / H2 --solo-client 1 / 2, greedy
 #   idle1 idle2                   H1 / H2 --history 8000 --tool-delay 0.5, greedy
 #   def1a def1b def2a def2b       default set split 3 + 2 tasks, C1 then --clients 2, greedy
@@ -33,7 +34,9 @@
 #   report                        turn_ttft_report.py <out>
 # Options: SET="WW_X=v,WW_Y=w" flips runtime-switchable flags (warm_bracket.py flip, idle engine) before a client
 #   step on the held boot (e.g. B5 as SET=WW_PREFIX_TURN_MIN_GAP=512 on a fresh B boot; snapshots carry the gap in
-#   their key, so values never restore each other's); TASKS=<ids> overrides a step's task list; STEP_TIMEOUT (900 s).
+#   their key, so values never restore each other's); TASKS=<ids> overrides a step's task list; STEP_TIMEOUT (900 s);
+#   RUN=<label> names a client step's files (<boot>/<label>.jsonl, .meta, metrics, transcripts; default the step
+#   name), so one step can run several times on a held boot (the arms of a runtime bracket).
 # Faults: an Xid change or a fatal engine line after any step writes <out>/FAULT, releases the boot, restores
 #   production and exits 1; later invocations refuse to run until FAULT is removed.
 # Environment: WW_IMAGE (required), WW_BENCH_OUT (required), STOP_PRODUCTION=1 (when production is up), WW_GPU_LOCK,
@@ -46,12 +49,13 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "turn_ttft: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,42p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,45p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
+RUN="${RUN:-}"
 for a in "$@"; do
     case $a in
-    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*) declare "$a" ;;
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*) declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
     *) die "unknown argument $a (NAME=VAL only)" ;;
     esac
@@ -87,6 +91,10 @@ step_args() {
     t2b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 1000 $h" ;;
     c3a) echo "--tasks ${TASKS:-$H1} --clients 3 $h" ;;
     c3b) echo "--tasks ${TASKS:-$H2} --clients 3 $h" ;;
+    c3t1a) echo "--tasks ${TASKS:-$H1} --clients 3 --temperature 1 --seed-base 20261210 $h" ;;
+    c3t1b) echo "--tasks ${TASKS:-$H2} --clients 3 --temperature 1 --seed-base 20261210 $h" ;;
+    c3t2a) echo "--tasks ${TASKS:-$H1} --clients 3 --temperature 1 --seed-base 1000 $h" ;;
+    c3t2b) echo "--tasks ${TASKS:-$H2} --clients 3 --temperature 1 --seed-base 1000 $h" ;;
     solo1a) echo "--tasks ${TASKS:-$H1} --solo-client 1 $h" ;;
     solo1b) echo "--tasks ${TASKS:-$H2} --solo-client 1 $h" ;;
     solo2a) echo "--tasks ${TASKS:-$H1} --solo-client 2 $h" ;;
@@ -104,7 +112,7 @@ step_args() {
 }
 client_cmd() { # client_cmd STEP DIR: the full app_build command line of a client step
     # shellcheck disable=SC2046
-    echo "${APP[*]} --base \$BASE $(step_args "$1") --transcripts $2/transcripts-$1" \
+    echo "${APP[*]} --base \$BASE $(step_args "$1") --transcripts $2/transcripts-${RUN:-$1}" \
          "--log-cmd 'docker logs -t --since {since} $SERVICE'"
 }
 is_client() { [ -n "$(step_args "$1")" ]; }
@@ -139,7 +147,7 @@ if [ $MODE = dry ]; then
     release) echo "  touch <held>/hold/RELEASE; wait for DONE; Xid / fatal check" ;;
     end) echo "  release; restore_production; LiteLLM smoke; rm -rf $O/*/hold/prefix-scratch $O/guard-*/prefix-scratch; turn_ttft_report.py $O" ;;
     report) echo "  python3 -I $HERE/turn_ttft_report.py $O" ;;
-    *) echo "  ${SET:+warm_bracket.py flip S:$SET; }$(client_cmd "$STEP" "$O/<held boot>") > $O/<held boot>/$STEP.jsonl" ;;
+    *) echo "  ${SET:+warm_bracket.py flip S:$SET; }$(client_cmd "$STEP" "$O/<held boot>") > $O/<held boot>/${RUN:-$STEP}.jsonl" ;;
     esac
     exit 0
 fi
@@ -349,18 +357,21 @@ end)
     python3 -I "$HERE/turn_ttft_report.py" "$OUT" | tee -a "$OUT/runner.log" ;;
 *)  # client step on the held boot
     b=$(need_held "$ARM") || exit $?; d="$OUT/$b"; t0=$(date +%s)
-    [ -e "$d/$STEP.jsonl" ] && die "$d/$STEP.jsonl exists"
-    flip "$b" "$STEP"
-    echo "start=$(date -Is)" >> "$d/$STEP.meta"; echo "cmd=$(client_cmd "$STEP" "$d")" >> "$d/$STEP.meta"
-    metrics > "$d/$STEP.metrics-before.json"
-    note "$b: $STEP"
+    r=${RUN:-$STEP}  # file label: RUN= lets one step run several times on the held boot
+    case $r in */*|.*|"") die "RUN=$r: a plain file label" ;; esac
+    [ -e "$d/$r.jsonl" ] && die "$d/$r.jsonl exists"
+    flip "$b" "$r"
+    echo "start=$(date -Is)" >> "$d/$r.meta"; echo "step=$STEP" >> "$d/$r.meta"
+    echo "cmd=$(client_cmd "$STEP" "$d")" >> "$d/$r.meta"
+    metrics > "$d/$r.metrics-before.json"
+    note "$b: $STEP${RUN:+ as $r}"
     # shellcheck disable=SC2046  # step_args is a word list
     timeout "$STEP_TIMEOUT" "${APP[@]}" --base "$BASE" $(step_args "$STEP") \
-        --transcripts "$d/transcripts-$STEP" --log-cmd "docker logs -t --since {since} $SERVICE" \
-        > "$d/$STEP.jsonl" 2> "$d/$STEP.err"
-    echo "rc=$?" >> "$d/$STEP.meta"
-    metrics > "$d/$STEP.metrics-after.json"
-    note "$b: $STEP done ($(grep -m1 regime "$d/$STEP.err" | cut -c1-80))"
-    check "$b" "$STEP" "$t0" ;;
+        --transcripts "$d/transcripts-$r" --log-cmd "docker logs -t --since {since} $SERVICE" \
+        > "$d/$r.jsonl" 2> "$d/$r.err"
+    echo "rc=$?" >> "$d/$r.meta"
+    metrics > "$d/$r.metrics-after.json"
+    note "$b: $r done ($(grep -m1 regime "$d/$r.err" | cut -c1-80))"
+    check "$b" "$r" "$t0" ;;
 esac
 exit 0
