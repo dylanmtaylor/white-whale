@@ -2221,7 +2221,7 @@ impl Model {
             return false;
         }
         own_output::replay_queued();
-        let meta = own_output::Meta { conv, alone: !others, arrivals: self.foreground_admissions };
+        let meta = own_output::Meta { conv, alone: own_output::alone_at_finish(others, proven), arrivals: self.foreground_admissions };
         own_output::dropped_busy(self.idle.queue_own(ids, meta, std::time::Instant::now()));
         true
     }

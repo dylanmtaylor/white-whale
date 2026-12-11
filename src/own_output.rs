@@ -386,7 +386,8 @@ pub(crate) enum Work {
 pub(crate) struct Meta {
     /// The conversation (`Conversations`), when its prediction was recorded.
     pub conv: Option<u64>,
-    /// The response finished with no other session resident or waiting.
+    /// The response finished with no other session resident or waiting, and
+    /// its conversation was proven (`alone_at_finish`).
     pub alone: bool,
     /// `Model::foreground_admissions` at the finish: an admission since then
     /// means another client (or the same one) is active.
@@ -772,6 +773,15 @@ pub(crate) fn eligible(proof: Proof, proven: bool, first: bool) -> std::result::
 /// is the only likely arrival and uses the step. 0 = no bound.
 pub(crate) fn step_allowed(max_step: usize, bound: usize, alone: bool) -> bool {
     bound == 0 || max_step <= bound || alone
+}
+
+/// `Meta::alone` of a finish: no other session resident or waiting, and the
+/// conversation proven (a re-send matched at least once). An unproven
+/// conversation (`WW_IDLE_OWN_OUTPUT_FIRST=1`, a Codex-like client's first
+/// turn) never gets a step above the bound: its replay may be of no use, and
+/// any client arriving during the step would wait for all of it (review r3).
+pub(crate) fn alone_at_finish(others: bool, proven: bool) -> bool {
+    !others && proven
 }
 
 /// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: the RAM-tier bytes held by replay

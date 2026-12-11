@@ -665,6 +665,9 @@ fn the_ram_budget_skips_replays_over_the_watermark() {
 /// the bound never splits: it only decides which replays start.
 #[test]
 fn the_step_bound_uses_the_cold_steps_and_never_splits_them() {
+    // Review r3: the long-step exception needs a proven conversation.
+    assert!(alone_at_finish(false, true));
+    assert!(!alone_at_finish(false, false) && !alone_at_finish(true, true));
     let (mut checked, mut over) = (0, 0);
     for (seed, history) in [(3, 37_000), (5, 40_123), (9, 9_500), (11, 61_000), (17, 98_250)] {
         let chain = conversation(seed, history, &TURNS);

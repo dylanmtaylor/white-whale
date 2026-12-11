@@ -1881,7 +1881,7 @@ kind = "int"
 default = "1024"
 status = "experimental"
 source = "src/own_output.rs"
-doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
+doc = "WW_IDLE_OWN_OUTPUT: the largest replay step (rows) that may run while another client could arrive during it. The replay runs the next prompt's cold steps, which are never split, so a replay whose largest step is above the bound starts only while its conversation is alone (it is proven, it finished with no other session resident or waiting and nothing was admitted since); otherwise it is skipped. 0 = no bound. Session N measured 135-195 ms per step up to 896 rows and 1,243 ms at 12,288."
 note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_step_rows(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Read when a replay is admitted (the steps are computed as the replay will run them: src/model.rs@@fn replay_step_rows(pos: usize, prompt: usize, points: &[usize], clips: &[usize], rule: StepRule, until: usize) -> Vec<usize> {@@); runtime-switchable via /admin/flags at any time. Skips: /metrics own_output skipped_by_reason.step_rows."
 
 [flags.WW_IDLE_OWN_OUTPUT_RAM_WATERMARK]

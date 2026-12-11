@@ -693,8 +693,9 @@ anthropic route) replays from its second turn; Codex (reasoning dropped) never, 
   `replay_step_rows` computes for the bound are the next prompt's cold steps, and a split at the bound is not the cold
   schedule.
 - **What the bound does instead.** A replay whose largest step exceeds `WW_IDLE_OWN_OUTPUT_STEP_ROWS` starts only if
-  its conversation is alone: it finished with no other session resident or waiting, and nothing was admitted since
-  (else `skipped_by_reason.step_rows`). Short-step replays (≤ 1,024 rows, ~200 ms in session N) run for every proven
+  its conversation is alone: it is proven (a re-send matched at least once; with `FIRST=1` an unproven conversation
+  never takes this exception, review r3), it finished with no other session resident or waiting, and nothing was
+  admitted since (else `skipped_by_reason.step_rows`). Short-step replays (≤ 1,024 rows, ~200 ms in session N) run for every proven
   conversation.
 - **Preemption.** The model thread runs a replay step synchronously and admits only between steps, so an arrival
   waits for at most the step in flight (and, on a replay's first step, its restore). At the admission the running
