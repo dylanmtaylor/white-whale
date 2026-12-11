@@ -1,0 +1,10 @@
+/tmp/sessd/nsys/c3.sqlite: 236 target steps, traced step 25.745 ms; pollers 66090, matched to a producer 61679
+  base      step  26.593 ms
+  untraced  step  25.188 ms
+  free      step  23.441 ms
+  freeSRP   step  22.574 ms
+  P         step  24.556 ms
+  A         step  24.596 ms, graph replays/step 54
+  AB        step  24.319 ms, graph replays/step 94
+  ABTP      step  23.299 ms, graph replays/step 93
+  R         step  24.754 ms

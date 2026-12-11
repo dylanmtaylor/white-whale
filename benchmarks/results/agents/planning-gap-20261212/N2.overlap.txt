@@ -1,0 +1,38 @@
+N2.sqlite: 238 steps, step 17.13 ms (traced)
+kernels per step: dev0 1681.2, dev1 1860.1
+work busy (no hop_poll): dev0 9.05, dev1 10.18
+both GPUs working        4.77
+dev0 alone               4.28
+dev1 alone               5.41
+neither working          2.67
+hop_poll spin: dev0 3.21, dev1 2.40
+dev0 alone, by kernel family (ms per step):
+   dense: mx_project/mx_sum                       2.069
+   experts: project (expert GEMV)                 0.712
+   residual / hyper-connections                   0.435
+   hop_push_kernel                                0.294
+   attention: fast_* core                         0.292
+   attention: q/kv prep, gathers, compressor      0.190
+   experts: other MoE kernels                     0.144
+   build_decode_descriptors_fast                  0.092
+   indexer: top-k/select                          0.073
+   router (route_topk)                            0.066
+   engram                                         0.054
+   hop_signal_kernel                              0.046
+   hop_interleave_split                           0.036
+   shared expert                                  0.034
+dev1 alone, by kernel family (ms per step):
+   dense: mx_project/mx_sum                       2.268
+   experts: project (expert GEMV)                 1.049
+   residual / hyper-connections                   0.538
+   hop_push_kernel                                0.316
+   attention: fast_* core                         0.299
+   attention: q/kv prep, gathers, compressor      0.256
+   experts: other MoE kernels                     0.189
+   head / sampling / drafter                      0.174
+   indexer: top-k/select                          0.165
+   attention: flash/sparse MLA                    0.154
+   build_decode_descriptors_fast                  0.101
+   router (route_topk)                            0.067
+   hop_interleave_split                           0.040
+   hop_signal_kernel                              0.040

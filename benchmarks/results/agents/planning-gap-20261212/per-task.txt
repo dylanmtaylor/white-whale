@@ -1,0 +1,36 @@
+== vllm-planning-20261211/plan-t1-s1000.jsonl
+  plan-configurator-state    out= 16944 think= 16704 dec_s=  93.15 tok/s= 181.8 req=6 len=2 think_tok_s=180.66 vis_tok_s=348.18
+  plan-fastapi-review        out= 26805 think= 22740 dec_s= 143.13 tok/s= 187.2 req=7 len=2 think_tok_s=185.58 vis_tok_s=197.38
+  plan-rust-async            out= 19189 think= 18842 dec_s=  98.55 tok/s= 194.7 req=7 len=2 think_tok_s=193.35 vis_tok_s=315.54
+  plan-dashboard-spec        out= 18019 think= 11617 dec_s=  95.43 tok/s= 188.7 req=9 len=1 think_tok_s=182.96 vis_tok_s=200.47
+  TOTAL out=80957 think=69903 dec=430.3 tok/s=188.2
+== vllm-planning-20261211/plan-t1-s20261210.jsonl
+  plan-configurator-state    out= 16821 think= 16520 dec_s=  95.91 tok/s= 175.3 req=6 len=2 think_tok_s=174.2 vis_tok_s=279.51
+  plan-fastapi-review        out= 17165 think= 16735 dec_s=  91.44 tok/s= 187.6 req=7 len=2 think_tok_s=185.66 vis_tok_s=328.5
+  plan-rust-async            out= 21596 think= 16864 dec_s= 109.61 tok/s= 197.0 req=8 len=1 think_tok_s=187.34 vis_tok_s=241.56
+  plan-dashboard-spec        out= 16082 think=  9740 dec_s=  84.91 tok/s= 189.3 req=8 len=1 think_tok_s=195.28 vis_tok_s=181.01
+  TOTAL out=71664 think=59859 dec=381.9 tok/s=187.7
+== vllm-planning-20261211/plan-t0.jsonl
+  plan-configurator-state    out= 24576 think= 24576 dec_s= 122.72 tok/s= 200.2 req=3 len=3 think_tok_s=200.25 vis_tok_s=None
+  plan-fastapi-review        out= 18997 think= 18703 dec_s=  97.27 tok/s= 195.2 req=6 len=2 think_tok_s=194.03 vis_tok_s=336.0
+  plan-rust-async            out= 25319 think= 24837 dec_s= 116.43 tok/s= 217.4 req=6 len=3 think_tok_s=215.99 vis_tok_s=335.51
+  plan-dashboard-spec        out= 26505 think= 26189 dec_s= 132.32 tok/s= 200.2 req=7 len=2 think_tok_s=199.44 vis_tok_s=313.31
+  TOTAL out=95397 think=94305 dec=468.7 tok/s=203.5
+== session-h-20261211/part2/P/p1-s1000.jsonl
+  plan-configurator-state    out= 10536 think=  9950 dec_s=  66.26 tok/s= 158.9 req=9 len=1 think_tok_s=155.24 vis_tok_s=270.25
+  plan-fastapi-review        out= 18377 think= 18148 dec_s= 113.25 tok/s= 162.2 req=6 len=2 think_tok_s=161.43 vis_tok_s=276.27
+  plan-rust-async            out= 11588 think= 10834 dec_s=  68.40 tok/s= 169.2 req=12 len=1 think_tok_s=164.44 vis_tok_s=300.29
+  plan-dashboard-spec        out= 18600 think= 18111 dec_s= 119.20 tok/s= 156.0 req=8 len=2 think_tok_s=154.32 vis_tok_s=266.09
+  TOTAL out=59101 think=57043 dec=367.1 tok/s=161.0
+== session-h-20261211/part2/P/p1-s20261210.jsonl
+  plan-configurator-state    out= 24576 think= 24576 dec_s= 161.56 tok/s= 152.1 req=3 len=3 think_tok_s=152.12 vis_tok_s=None
+  plan-fastapi-review        out= 29555 think= 27284 dec_s= 183.66 tok/s= 160.9 req=5 len=3 think_tok_s=161.72 vis_tok_s=151.99
+  plan-rust-async            out= 17365 think= 16895 dec_s=  96.91 tok/s= 179.1 req=8 len=2 think_tok_s=177.77 vis_tok_s=251.46
+  plan-dashboard-spec        out= 23210 think= 22351 dec_s= 139.96 tok/s= 165.8 req=6 len=2 think_tok_s=161.0 vis_tok_s=754.7
+  TOTAL out=94706 think=91106 dec=582.1 tok/s=162.7
+== session-h-20261211/part2/P/greedy.jsonl
+  plan-configurator-state    out= 18359 think= 18117 dec_s= 100.34 tok/s= 182.9 req=6 len=2 think_tok_s=182.16 vis_tok_s=274.16
+  plan-fastapi-review        out= 19609 think= 19299 dec_s= 109.47 tok/s= 179.1 req=6 len=2 think_tok_s=177.91 vis_tok_s=311.46
+  plan-rust-async            out= 25068 think= 24873 dec_s= 116.41 tok/s= 215.3 req=5 len=3 think_tok_s=214.83 vis_tok_s=307.28
+  plan-dashboard-spec        out= 28869 think= 27156 dec_s= 142.10 tok/s= 203.1 req=4 len=3 think_tok_s=191.71 vis_tok_s=3778.12
+  TOTAL out=91905 think=89445 dec=468.3 tok/s=196.2

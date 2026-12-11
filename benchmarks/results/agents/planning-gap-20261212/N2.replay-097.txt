@@ -1,0 +1,30 @@
+N2.sqlite: 239 target steps, traced step 17.127 ms; pollers 61138, matched to a producer 51654
+  base      step  17.003 ms
+  untraced  step  15.446 ms
+  free      step  14.512 ms
+  freeP     step  13.800 ms
+  A         step  15.071 ms, graph replays/step 53
+  A_all     step  15.066 ms, graph replays/step 51
+  B         step  15.168 ms, graph replays/step 40
+  AB        step  14.844 ms, graph replays/step 93
+  T         step  15.311 ms
+  D         step  15.416 ms, graph replays/step 0
+  L0        step  15.201 ms, graph replays/step 11
+  ABT       step  14.709 ms, graph replays/step 92
+  A_allBT   step  14.705 ms, graph replays/step 90
+  P         step  14.865 ms
+  AP        step  14.421 ms, graph replays/step 53
+  ABTP      step  14.020 ms, graph replays/step 92
+  E         step  15.248 ms
+  C         step  14.602 ms
+  S         step  15.301 ms
+  SA        step  14.992 ms, graph replays/step 51
+  SP        step  14.716 ms
+  SABT      step  14.630 ms, graph replays/step 90
+  SABTP     step  13.933 ms, graph replays/step 90
+  R         step  15.023 ms
+  SR        step  14.831 ms
+  SRABTP    step  13.704 ms, graph replays/step 90
+  freeS     step  14.483 ms
+  freeSR    step  14.424 ms
+  freeSRP   step  13.704 ms

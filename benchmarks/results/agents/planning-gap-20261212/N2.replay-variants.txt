@@ -1,0 +1,14 @@
+P GPU_SCALE=0.97 B2B_PDL=0.15
+  P         step  15.150 ms
+P GPU_SCALE=0.97 PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|expand_prepare_v2)
+  P         step  15.126 ms
+P GPU_SCALE=0.97 PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|expand_prepare_v2|hop_|rotate_|project|prepare_down|scatter_peer|route_topk|shared_swiglu|build_decode)
+  P         step  14.975 ms
+P GPU_SCALE=0.97 B2B_PDL=0.15 PDL_SET=^(prepare|mx_project|mx_sum|stable_dot|prepare_v2|qkv_prep|expand_prepare_v2|hop_|rotate_|project|prepare_down|scatter_peer|route_topk|shared_swiglu|build_decode)
+  P         step  15.207 ms
+C GPU_SCALE=0.97 FUSE=1.5
+  C         step  15.004 ms
+A AB GPU_SCALE=0.97 GRAPH_US=25
+  A         step  15.137 ms, graph replays/step 53
+  AB        step  15.122 ms, graph replays/step 93
+  ABTP      step  14.302 ms, graph replays/step 92

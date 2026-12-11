@@ -1,0 +1,10 @@
+d1-s20261210.jsonl     learned rounds=23368 prop=98511 acc=67834 acc/round=2.903 | lookup rounds=492 prop=18981 acc=10891 acc/round=22.136 prop/round=38.6 share_of_rounds=0.021
+greedy.jsonl           learned rounds=27816 prop=90499 acc=61867 acc/round=2.224 | lookup rounds=193 prop=5199 acc=2067 acc/round=10.710 prop/round=26.9 share_of_rounds=0.007
+p1-s1000.jsonl         learned rounds=23090 prop=68553 acc=43195 acc/round=1.871 | lookup rounds=113 prop=2452 acc=857 acc/round=7.584 prop/round=21.7 share_of_rounds=0.005
+p1-s20261210.jsonl     learned rounds=36610 prop=106199 acc=65621 acc/round=1.792 | lookup rounds=101 prop=2278 acc=676 acc/round=6.693 prop/round=22.6 share_of_rounds=0.003
+p3-s1000.jsonl         learned rounds=85162 prop=207902 acc=137870 acc/round=1.619 | lookup rounds=179 prop=3429 acc=1081 acc/round=6.039 prop/round=19.2 share_of_rounds=0.002
+d1-s20261210.jsonl     learned rounds=22612 prop=113046 acc=55017 acc/round=2.433 | lookup rounds=271 prop=6786 acc=2570 acc/round=9.483 prop/round=25.0 share_of_rounds=0.012
+greedy.jsonl           learned rounds=26719 prop=133565 acc=62796 acc/round=2.350 | lookup rounds=221 prop=5877 acc=2209 acc/round=9.995 prop/round=26.6 share_of_rounds=0.008
+p1-s1000.jsonl         learned rounds=30019 prop=150054 acc=60395 acc/round=2.012 | lookup rounds=126 prop=3173 acc=1165 acc/round=9.246 prop/round=25.2 share_of_rounds=0.004
+p1-s20261210.jsonl     learned rounds=33330 prop=166609 acc=66887 acc/round=2.007 | lookup rounds=111 prop=2324 acc=910 acc/round=8.198 prop/round=20.9 share_of_rounds=0.003
+p3-s1000.jsonl         learned rounds=89892 prop=230936 acc=150445 acc/round=1.674 | lookup rounds=319 prop=7649 acc=2680 acc/round=8.401 prop/round=24.0 share_of_rounds=0.004

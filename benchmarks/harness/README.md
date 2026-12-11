@@ -561,6 +561,8 @@ with `WW_STEP_TIMING=1` and gets a 64-token warm-up request.
   seed 20261210, and planning C3 T = 1 with seed 1000. `SKIP_DEFAULT=1` and `SKIP_C3=1` drop those runs.
 - **Mode `n`:** nsys boot (`nsys.yml`, `WW_NVTX=1`). The driver captures `NSYS_DUR` seconds once greedy planning has
   produced `NSYS_AFTER_TOKENS` tokens, then runs `analysis/nsys_families.py`. Never use it for speed numbers.
+  `NSYS_APP_ARGS` is appended to that `app_build.py` command: `NSYS_APP_ARGS="--temperature 1 --seed-base 1000"`
+  captures a T = 1 step ([planning-gap round](plans/planning-gap-round.md)).
 - **Stops and exit:** an Xid change or a fatal line stops the session. Production is restored at exit.
 
 ```bash
@@ -700,6 +702,7 @@ First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211
 | `nsys_gap_api.py` | nsys sqlite | what the host did inside each GPU idle gap (API call, host code, latency, dependency) |
 | `nsys_families.py` | nsys sqlite (`WW_NVTX=1`) | per decode step: busy / one-GPU-alone / both-idle ms, GPU ms by kernel family and by NVTX phase, host time per NVTX range, H2D/P2P copies by size (expert fetches), what the engine thread did while both GPUs were idle, per-layer phase windows |
 | `nsys_range_api.py` | nsys sqlite, comma-separated NVTX range names | per step: host time inside each range on the engine thread, split into CUDA API calls (one row per correlation id, calls and ms) and host code |
+| `nsys_overlap.py` | nsys sqlite (`WW_NVTX=1`) | per decode step: time both GPUs run work, one GPU alone, neither (`hop_poll` spins are not work), and the kernel families that run while the other GPU has no work ([planning gap ledger](../../docs/notes/planning-gap-ledger-2026-12-12.md)) |
 | `nsys_route_readback.py` | nsys sqlite (`WW_NVTX=1`) | route read-back (`res_wait`) split into GPU wait (until the awaited copy and the kernel before it finish) and API overhead (copy done → call returns), per step and per call, from CUPTI event-sync and event-record rows |
 | `nsys_dep_gaps.py` | nsys sqlite | which cross-GPU copy or kernel a dependency gap waited for |
 | `nsys_callchains.py` | nsys sqlite, API names | time per API call by native caller (CUDA backtraces) |

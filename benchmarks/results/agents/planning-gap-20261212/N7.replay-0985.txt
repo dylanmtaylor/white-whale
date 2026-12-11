@@ -1,0 +1,14 @@
+N7.sqlite: 195 target steps, traced step 21.005 ms; pollers 49949, matched to a producer 45943
+  untraced  step  20.131 ms
+  free      step  19.045 ms
+  freeSRP   step  18.291 ms
+  P         step  19.524 ms
+  A         step  19.723 ms, graph replays/step 52
+  AB        step  19.430 ms, graph replays/step 92
+  ABT       step  19.255 ms, graph replays/step 91
+  ABTP      step  18.577 ms, graph replays/step 91
+  R         step  19.664 ms
+  S         step  19.959 ms
+  T         step  19.956 ms
+  C         step  19.296 ms
+  E         step  19.948 ms

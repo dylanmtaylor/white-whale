@@ -11,7 +11,8 @@
 #          --seed-base 1000 (SKIP_C3=1 / SKIP_DEFAULT=1 drop those)
 #       n  nsys attribution: boot under nsys.yml with WW_NVTX=1, start greedy planning C1, wait until the first task
 #          decodes NSYS_AFTER_TOKENS (default 3000) tokens, capture NSYS_DUR (default 4) s, stop the client; export
-#          sqlite and run analysis/nsys_families.py. Never a speed number.
+#          sqlite and run analysis/nsys_families.py. Never a speed number. NSYS_APP_ARGS (space-separated, e.g.
+#          "--temperature 1 --seed-base 1000") is appended to that app_build.py command: a T 1 capture.
 # Faults: a greedy hash difference, an Xid change or a fatal engine line stops the session (FAULT). Production is
 # restored at exit. Environment: WW_IMAGE (required), WW_BENCH_OUT, STOP_PRODUCTION=1 (when production is up),
 # WW_GPU_LOCK. Run with `env -u SHELLOPTS bash`. Never uses pkill.
@@ -21,7 +22,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "verify_rows: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,19p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,18p' "$0"; exit 0 ;; esac
 ARMS=${ARMS:-P=prod@f K5=cap:5@f}
 GREEDY_REF=${GREEDY_REF:-2bb91304ddcd}
 ts=$(date +%Y%m%d-%H%M%S)
@@ -151,7 +152,9 @@ run_nsys() { # run_nsys NAME SPEC: profiled boot, one short capture during greed
     if [ $rc = 0 ]; then
         warmup "$d/warmup.json"
         metrics > "$d/metrics-nsys-before.json"
-        "${APP[@]}" --tasks planning > "$d/greedy-partial.jsonl" 2> "$d/greedy-partial.err" & local cl=$!
+        local -a extra=()
+        read -r -a extra <<< "${NSYS_APP_ARGS:-}"
+        "${APP[@]}" --tasks planning "${extra[@]}" > "$d/greedy-partial.jsonl" 2> "$d/greedy-partial.err" & local cl=$!
         local g0; g0=$(metrics | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["generated_tokens"])')
         for i in $(seq 1 120); do
             sleep 5
