@@ -1,0 +1,1 @@
+Implemented the full `Inventory` class per spec; `python3 -c "import inventory"` exited 0 (`no output`), and a smoke test of add/remove/count/total/low_stock/JSON round-trip/history/error cases printed `ok`.

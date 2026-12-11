@@ -1,0 +1,1 @@
+Implemented the complete `Inventory` class per spec (with docstrings) and confirmed `python3 -c "import inventory"` exits 0.

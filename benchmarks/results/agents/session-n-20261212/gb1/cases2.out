@@ -1,0 +1,2 @@
+(v) blocks ['tool_use'] tool input {'values': [3, 7, 11], 'flag': True} usage {'input_tokens': 1552, 'output_tokens': 63, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}
+(v) usage2 {'input_tokens': 28, 'output_tokens': 144, 'cache_read_input_tokens': 1600, 'cache_creation_input_tokens': 0} own_output after turn 1: {'replays_queued': 1, 'replays_started': 1}  after turn 2: {'replays_queued': 1, 'replays_started': 1, 'replays_completed': 1, 'replay_rows': 64, 'replay_ms': 64.94499999999971}

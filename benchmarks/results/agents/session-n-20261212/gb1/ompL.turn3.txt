@@ -1,0 +1,11 @@
+The third point is the riskiest: persistence and compatibility.
+
+First, the other two fail loudly. The nested dict is an internal refactor caught by the module's own tests, and the method changes keep default arguments that preserve old behavior; a wrong call site shows up as a `TypeError` or a failing assertion during development. The stored format has no such safety net. `to_json` output is consumed by code and files outside this module, so changing the shape can break readers that this repository never sees, and the failure appears at read time — possibly much later, possibly silently, depending on whether the consumer notices that `{"a": 2}` became `{"default": {"a": 2}}`.
+
+Second, it is the one that is hard to undo. Format migrations and anything touching stored data are among the changes a single revert cannot cleanly reverse: files written in the new format may already exist alongside old ones, so rolling back the code leaves data the old version cannot parse. That argues for treating the format change as a separately verifiable step rather than a by-product of the refactor.
+
+Third, my type-sniffing design is a bet. Detecting legacy flat JSON by checking whether top-level values are ints works today, but it makes the loader depend on an unstated invariant; the first time someone stores a nested value under an item name, or appends metadata, the inference turns ambiguous. A version field would cost one key and remove that guess — I would probably add it despite the earlier preference.
+
+The `history()` tuple widening is the second-order risk: it is easy to detect, but consumers that unpack three values will fail only when they call the method, and only for data produced after the change.
+
+Practical consequence: land the in-memory model first, then the format change with explicit tests for legacy files, new files, and the mixed case.

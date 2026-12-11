@@ -1,0 +1,1 @@
+`remove` was the hardest: it has to order the unknown-item `KeyError` before quantity validation, reject non-positive and over-stock amounts, delete the item exactly at zero, and only then record history.

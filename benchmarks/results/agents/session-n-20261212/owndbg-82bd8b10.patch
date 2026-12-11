@@ -1,0 +1,117 @@
+From 82bd8b10c50767b22f28be751c2f3bf1037d8e53 Mon Sep 17 00:00:00 2001
+From: Theo Gravity <855434+theogravity@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:15:37 -0800
+Subject: [PATCH] Debug: own-output check line (WW_TIMING_RESTORES=1): a
+ foreground prompt logs its longest common prefix with the recent replay
+ renderings, E and the ids around the first difference (session N live-client
+ gate G-b1)
+
+---
+ src/model.rs      |  8 +++++++
+ src/own_output.rs | 53 +++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+)
+
+diff --git a/src/model.rs b/src/model.rs
+index 1a650765..94ea99a8 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1181,6 +1181,9 @@ pub struct Model {
+     /// The idle replays: today's tool replay (`finished_tool`) and the
+     /// own-output replays (`WW_IDLE_OWN_OUTPUT`, `finished_response`).
+     idle: own_output::IdleSlot<Box<Session>>,
++    /// Debug (`WW_TIMING_RESTORES=1`): recent replay renderings
++    /// (`own-output check` lines).
++    own_renderings: own_output::Renderings,
+     idle_tool_limit: usize,
+     prefix: PrefixCache,
+     spec_k: usize,
+@@ -1377,6 +1380,7 @@ impl Model {
+             pending_pin: order.pending_pin,
+             gpu_fault: None,
+             idle: Default::default(),
++            own_renderings: Default::default(),
+             idle_tool_limit: idle_tool_limit.min(max_ctx),
+             prefix: PrefixCache::new(pack, chunk, max_ctx)?,
+             spec_k,
+@@ -1797,6 +1801,9 @@ impl Model {
+             // `WW_IDLE_OWN_OUTPUT`: this prompt computes what a pending replay
+             // of the same conversation would.
+             self.drop_superseded_own(&ids);
++            if let Some(line) = self.own_renderings.check(&ids) {
++                eprintln!("{line}");
++            }
+         }
+         let mut points = self.foreground_points(prompt_len, limit);
+         // Turn clips: step ends, not store points (`Session::clips`).
+@@ -2157,6 +2164,7 @@ impl Model {
+             return false;
+         }
+         own_output::replay_queued();
++        self.own_renderings.push(&ids);
+         own_output::replay_dropped(self.idle.queue_own(ids, std::time::Instant::now()));
+         true
+     }
+diff --git a/src/own_output.rs b/src/own_output.rs
+index 2aa267f6..86753d05 100644
+--- a/src/own_output.rs
++++ b/src/own_output.rs
+@@ -677,3 +677,56 @@ pub(crate) fn stats() -> Option<Stats> {
+ #[cfg(test)]
+ #[path = "own_output_tests.rs"]
+ mod tests;
++
++/// Debug (`WW_TIMING_RESTORES=1`, session N live-client check): the last
++/// renderings queued for a replay, so that a foreground prompt can log where
++/// it departs from the predicted re-send (`own-output check` line). Holds
++/// token ids only; nothing reads it for scheduling.
++#[derive(Default)]
++pub(crate) struct Renderings(std::collections::VecDeque<Vec<u32>>);
++impl Renderings {
++    fn enabled() -> bool {
++        static ON: OnceLock<bool> = OnceLock::new();
++        *ON.get_or_init(|| crate::env::var_os("WW_TIMING_RESTORES").is_some_and(|v| v == "1"))
++    }
++    pub(crate) fn push(&mut self, ids: &[u32]) {
++        if !Self::enabled() {
++            return;
++        }
++        self.0.retain(|old| !ids.starts_with(old));
++        self.0.push_back(ids.to_vec());
++        while self.0.len() > 16 {
++            self.0.pop_front();
++        }
++    }
++    /// The rendering sharing the longest prefix with a foreground prompt
++    /// `ids` (at least one block): its length, the common prefix, its end
++    /// block E and the ids around the first difference. A rendering the
++    /// prompt covers whole is dropped (its turn arrived).
++    pub(crate) fn check(&mut self, ids: &[u32]) -> Option<String> {
++        if !Self::enabled() {
++            return None;
++        }
++        let lcp = |r: &[u32]| r.iter().zip(ids).take_while(|(a, b)| a == b).count();
++        let (best, common) = self.0.iter().enumerate().map(|(i, r)| (i, lcp(r))).max_by_key(|&(_, c)| c)?;
++        if common < PREFIX_BLOCK_TOKENS {
++            return None;
++        }
++        let r = &self.0[best];
++        let e = (r.len() - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
++        let lo = common.saturating_sub(6);
++        let line = format!(
++            "own-output check prompt={} rendering={} common={common} e={e} reaches_e={} covered={} want={:?} got={:?}",
++            ids.len(),
++            r.len(),
++            common >= e,
++            common >= r.len(),
++            &r[lo..r.len().min(common + 14)],
++            &ids[lo.min(ids.len())..ids.len().min(common + 14)],
++        );
++        if common >= r.len() {
++            self.0.remove(best);
++        }
++        Some(line)
++    }
++}
+-- 
+2.53.0
+

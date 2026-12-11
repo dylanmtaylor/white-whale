@@ -1,0 +1,1 @@
+Wrote `test_inventory.py` covering all methods and error paths; all 12 tests pass with `python3 -m unittest -q test_inventory`, and `inventory.py` needed no change.

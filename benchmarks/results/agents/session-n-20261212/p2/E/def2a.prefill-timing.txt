@@ -1,0 +1,17 @@
+chunks 135, rows 172,082, chunk wall sum 28.6 s, engine gap sum 389.5 s, first chunk start -> last chunk end 375.9 s
+  aggregate 458 tok/s over the span; per-chunk mean 212 ms (6,016 tok/s inside chunks)
+  chunk sizes: 64x8, 128x6, 320x6, 12288x5, 256x5, 1024x4, 512x4, 192x4, 448x4, 960x3, 29x3, 384x3, 1x3, 576x3, 3x2, 27x2, 40x2, 47x2, 45x2, 832x2, 768x2, 7x2, 51x2, 35x2, 20x2, 26x2, 41x2, 640x2, 39x2, 61x2, 56x2, 50x2, 8256x1, 4160x1, 6656x1, 60x1, 30x1, 4x1, 2432x1, 3328x1, 6x1, 896x1, 54x1, 2240x1, 37x1, 44x1, 19x1, 7872x1, 21x1, 4416x1, 53x1, 8832x1, 55x1, 8448x1, 12x1, 7616x1, 23x1, 16x1, 1472x1, 63x1, 17x1, 24x1, 59x1, 9152x1, 18x1, 10x1, 1088x1, 8512x1, 22x1, 9x1
+
+ pos bucket | chunks | ms/chunk | ms per 1k rows | attention | moe | router_wait | routes | engram_apply | move20 | embed | expand | cap_reclaim_sum | cap_free_sum | gap
+    0k-64k | 133 |   213.9 |  165.4 |   52.4 |  144.5 |    0.0 |    2.5 |    6.3 |    2.3 |    0.4 |    5.5 |    5.7 |    1.8 | 2928.5
+   64k-128k |   2 |    76.2 | 1479.6 |    8.0 |   59.4 |    0.0 |    3.9 |    1.8 |    0.8 |    0.0 |    1.9 |    1.0 |    1.7 |   19.8
+
+ mean host split per chunk (ms, all fields > 0.05):
+  total 211.9, gap 2885.4, attention 51.7, moe 143.3, routes 2.6, shared_expert 2.2, upload_evict_sum 0.1, upload_malloc_sum 0.1, uploads_x1000 48.9, head_parallel_layers_x1000 9.3, cap_free_sum 1.8, cap_reclaim_sum 5.7, cap_evict_sum 0.4, cap_reclaimed_x1000 9.1, cold_hits_x1000 294.1, embed 0.4, engram_wait 0.1, engram_apply 6.2, move20 2.3, hc_attn 0.3, expand 5.4, slot_mallocs_x1000 20.7, slot_evictions_x1000 129.3
+  cold-plan experts per chunk: from cache 504, from host 294 (of which resident 0); served from cache 63.1%, resident share 63.1%
+  skip_decoder: false: 135 chunks, 212 ms mean
+
+ chunk order (first 18 positions): [51520, 36864, 24576, 37824, 36864, 37888, 38144, 37888, 42048, 42048, 42112, 42048, 42176, 42048, 42432, 42048, 42560, 36864]
+  position non-increasing transitions 56 of 134 (round-robin across sessions if ~5/6 of them)
+
+ prefill completions (server): 

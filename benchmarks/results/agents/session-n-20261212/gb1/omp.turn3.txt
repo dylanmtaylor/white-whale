@@ -1,0 +1,1 @@
+`remove` was the hardest: it has the most interacting failure modes (unknown-item `KeyError` vs. non-positive or over-stock `ValueError`), and the delete-at-zero rule has to keep `count`, `to_json`, `low_stock`, and `history` all consistent while failed calls stay out of the history. The rest were mostly single-line lookups or sums.

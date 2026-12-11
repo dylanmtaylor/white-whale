@@ -1,0 +1,1 @@
+Added `test_inventory.py` with full method and error coverage; all 10 tests pass, and independent review found zero Major and zero Minor findings.
