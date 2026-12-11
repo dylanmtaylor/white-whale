@@ -7263,7 +7263,9 @@ mod tests {
         let (mut rows_checked, mut mismatches, mut accepted, mut residual) = (0usize, 0usize, 0usize, 0usize);
         for case in 0..40usize {
             let vocab = if case % 8 == 0 { 129_280 } else { 4096 };
-            let drafts = 1 + case % 5;
+            // Case 39: 70 rows, past the 64-block grid z limit the
+            // normaliser launch must not depend on.
+            let drafts = if case == 39 { 69 } else { 1 + case % 5 };
             let mut p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * 12. - 6.).collect();
             let mut q: Vec<f32> = (0..drafts * vocab).map(|_| uniform() * 12. - 6.).collect();
             match case % 6 {

@@ -841,8 +841,9 @@ extern "C" int ds4_spec_verify(int device,const float *p,const float *q,const fl
 #define SPEC_SPLIT_MAX_PARTS 256
 __global__ void spec_verify_norm(const float *p, const float *q, int rows_q, int vocab, float tp, float tq,
                                  MaxSum *warps) {
-    // blockIdx.x = warp (0..7), blockIdx.y = 0 (p) / 1 (q), blockIdx.z = row.
-    const int row=blockIdx.z, which=blockIdx.y, warp=blockIdx.x;
+    // blockIdx.x = warp (0..7), blockIdx.y = 2 x row + (0 (p) / 1 (q)): rows on
+    // y, not z, whose grid limit (64) a large verify batch would exceed.
+    const int row=blockIdx.y>>1, which=blockIdx.y&1, warp=blockIdx.x;
     MaxSum *out=&warps[(size_t(row)*2+which)*8+warp];
     // The single block folds a for every row but uses it only on draft rows,
     // and b only exists on draft rows: the bonus row needs neither.
@@ -947,13 +948,13 @@ extern "C" size_t ds4_spec_verify_split_floats(int rows, int parts) {
 extern "C" int ds4_spec_verify_split(int device,const float *p,const float *q,const float *draft,int rows_q,
                                      int rows,int vocab,float tp,float tq,unsigned long long seed,float *out,
                                      float *scratch,int parts) {
-    if (rows<=0 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24)
+    if (rows<=0 || rows>32767 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24)
         || parts<1 || parts>SPEC_SPLIT_MAX_PARTS || !scratch)
         return int(cudaErrorInvalidValue);
     auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
     MaxSum *warps=reinterpret_cast<MaxSum*>(scratch);
     Winner *winners=reinterpret_cast<Winner*>(scratch+size_t(rows)*2*8*2);
-    spec_verify_norm<<<dim3(8,2,rows),32,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,warps);
+    spec_verify_norm<<<dim3(8,2*rows),32,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,warps);
     e=cudaGetLastError(); if (e!=cudaSuccess) return e;
     spec_verify_part<<<dim3(parts,rows),256,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,seed,warps,winners);
     e=cudaGetLastError(); if (e!=cudaSuccess) return e;
