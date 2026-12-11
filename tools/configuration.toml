@@ -504,6 +504,15 @@ source = "src/runtime.rs"
 doc = "Allocates transient scratch stream-ordered from the CUDA default pool and frees it asynchronously instead of through the engine's transient pool."
 note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_ASYNC_TRANSIENTS\");@@) need exactly \"1\"; meminfo refusal treats any value starting with '1' as on; hop/upload-stream refusals reject any value other than empty or 0. Turns off decode arenas v1/v2. Ledger: rejected (CUDA 700)."
 
+[flags.WW_BALANCE_PLAN]
+group = "decode"
+kind = "path"
+default = "unset (no plan)"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Decode expert-balance plan: JSON {\"replicate\": {\"<layer>\": [expert ids]}}. At startup each listed hot expert is also loaded and pinned on the GPU the parity rule does not give it (about 12.4 MiB of VRAM per replica, out of the expert cache budget), so WW_EXPERT_BALANCE can place it on either GPU per decode pass. Cold-plan experts in the plan are skipped. Built from WW_EXPERT_STATS counts by tools/make_balance_plan.py."
+note = "Boot-only: the replicas are loaded and pinned into VRAM with the hot set at startup (src/moe.rs@@if let Some(plan) = balance::load()? {@@); a change would have to load or free ~12 MiB per expert. Needs WW_HOT_PIN=1 (boot fails otherwise) and WW_COLD_PLAN; a file that does not parse fails the boot (layers 0-39, experts 0-383, no duplicates). The boot log prints balance plan: N hot experts replicated .... Prompts never read a replica (they keep the parity rule). Design and measurements: docs/notes/expert-balance-2026-12-12.md."
+
 [flags.WW_BATCH_DRAFT]
 group = "draft"
 kind = "bool"
@@ -1145,6 +1154,33 @@ status = "active"
 source = "native/residual.cu"
 doc = "Use the load-hoisted expand_prepare_v2 / prepare_v2 kernels for every fused expand/prepare and branch prepare (same arithmetic, norm weights loaded up front)."
 note = "Native read requires exactly \"1\" (native/residual.cu@@extern \"C\" int ds_hc_v2_parse(const char *value) {@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPAND_PREPARE_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@."
+
+[flags.WW_EXPERT_BALANCE]
+group = "decode"
+kind = "bool"
+default = "unset (off); \"1\" enables"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Decode expert balance: on a waiting expert-parallel decode pass, each WW_BALANCE_PLAN replica present in the step's routes runs on the GPU with fewer expert jobs (most jobs first, then ascending expert id; the primary may carry WW_EXPERT_BALANCE_BIAS jobs more); every other expert keeps its parity GPU. Placement only: every routed row still lands in its rank slot and the finish adds the slots in rank order, so outputs are meant to be bit-identical (GPU test cuda_expert_balance_identity)."
+note = "Inert without a WW_BALANCE_PLAN, on drafter layers, with WW_GPU_DISPATCH_VERIFY=1, on CPU-expert layers and on the no-wait path. Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting) until the identity test and bracket pass. Counters: /metrics decode_moe.expert_balance_passes / expert_balance_movable_jobs / expert_balance_moved_jobs, expert_jobs_dev0 / expert_jobs_dev1. Design: docs/notes/expert-balance-2026-12-12.md; plan: benchmarks/harness/plans/expert-balance.md."
+
+[flags.WW_EXPERT_BALANCE_BIAS]
+group = "decode"
+kind = "int"
+default = "1"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "Jobs the primary GPU (the layer owner, whose expert chain starts first) may carry above the peer when WW_EXPERT_BALANCE places the replicated experts; -8..=8. The default 1 matches session O's ~11 us later start of the peer chain (about one job)."
+note = "Invalid values fall back to 1 at boot; /admin/flags refuses them (400). Runtime-switchable via /admin/flags (src/moe/balance.rs@@pub(crate) fn valid_bias(v: &str) -> bool {@@)."
+
+[flags.WW_EXPERT_BALANCE_TIMING]
+group = "observability"
+kind = "bool"
+default = "unset (off); \"1\" enables"
+status = "experimental"
+source = "src/moe/balance.rs"
+doc = "CUDA timing events on every expert-parallel waiting decode pass: each GPU's expert chain and the primary's wait from its chain's end to the landed peer collect, harvested without blocking into /metrics decode_moe.expert_ms_dev0 / expert_ms_dev1 / hop_wait_ms (and expert_timing_spans). Costs three event pairs per layer pass, so leave it off in speed arms."
+note = "Runtime-switchable via /admin/flags. Spans that do not fit the 1,024-entry ring per device are skipped. Expert jobs per device (expert_jobs_dev0 / expert_jobs_dev1) are counted without it whenever WW_EXPERT_BALANCE=1 or WW_STEP_TIMING=1."
 
 [flags.WW_EXPERT_EPILOGUE_FUSE]
 group = "decode"
