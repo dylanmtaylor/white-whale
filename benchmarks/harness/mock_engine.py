@@ -139,11 +139,11 @@ class State:
                                f"finish_ms={a['fin'] / 256:.2f}\n")
                 self.acc = dict.fromkeys(a, 0.0)
 
-    def app(self, speed):
+    def app(self, speed, tasks=None):
         """tools/app_build.py records for the app phase: per task 3 requests, 600 decode steps at 15 ms x speed,
         learned rounds with 1.3 accepted per step, one speculative log line per request (as the engine prints them)."""
         recs = []
-        for i, tid in enumerate(app_build.TASK_IDS):
+        for i, tid in enumerate(tasks or app_build.TASK_IDS):
             task = app_build.TASK_BY_ID[tid]
             t0 = time.time()
             before = self.m["batch_steps"]
@@ -193,6 +193,8 @@ class State:
                 return recs
             if step in ("app", "prime-app", "app-short", "prime-app-short"):
                 return self.app(speed)
+            if step in ("plan1", "prime-plan1"):
+                return self.app(speed, app_build.PLANNING_IDS[:1])
             spw, fwd, sessions = SHAPE[step]
             fwd *= speed
             recs = []

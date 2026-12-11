@@ -278,6 +278,13 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_THINKING_TEMPERATURE", &["0", "0.3", "1", "1.5", "2"]),
         ("WW_THINK_STYLE", &["none", "terse"]),
         ("WW_PREFIX_TURN_MIN_GAP", &["128", "1024", "4097", "16384"]),
+        ("WW_CONFIDENCE_POLICY", &["none", "cap:5", "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"]),
+        ("WW_CONFIDENCE_POLICY_SOLO", &["none", "cap:3", "fixed:0.4+survival:0.2"]),
+        ("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", &["0", "1", "4096", "4097", "524288"]),
+        ("WW_LOOKUP_K", &["1", "32", "128"]),
+        ("WW_OUTPUT_LOOKUP", &["0", "1", "single", "repeated"]),
+        ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
+        ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -296,6 +303,16 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
     assert!(s.parse(&set(&[("WW_FAST_ATTN_V3_MIN_ROWS", "99999")])).is_err());
     assert!(s.parse(&set(&[("WW_CONFIDENCE_THRESHOLD", "NaN")])).is_err());
     for (name, bad) in [
+        ("WW_CONFIDENCE_POLICY", "fixed:x"), ("WW_CONFIDENCE_POLICY", "bogus:1"), ("WW_CONFIDENCE_POLICY", "ramp:0.1"),
+        ("WW_CONFIDENCE_POLICY_SOLO", "cap:3/cap:4"), ("WW_CONFIDENCE_POLICY_SOLO", "cap:x"),
+        ("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "524289"), ("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "01"),
+        ("WW_LOOKUP_K", "0"), ("WW_LOOKUP_K", "129"), ("WW_LOOKUP_K", "032"), ("WW_OUTPUT_LOOKUP", "always"),
+        ("WW_PREFIX_SHARE_WINDOW_MS", "0"), ("WW_PREFIX_SHARE_WINDOW_MS", "60001"),
+        ("WW_PREFIX_SHARE_MIN_TOKENS", "0"), ("WW_PREFIX_SHARE_MIN_TOKENS", "524289"),
+    ] {
+        assert!(s.parse(&set(&[(name, bad)])).is_err(), "{name}={bad:?} accepted");
+    }
+    for (name, bad) in [
         ("WW_GATE_MIN_CHAIN", "3"), ("WW_DRAFT_SKIP_AFTER", "0"), ("WW_DRAFT_SKIP_AFTER", "65"),
         ("WW_DRAFT_SKIP_PROBE_EVERY", "0"), ("WW_DRAFT_SKIP_PROBE_EVERY", "08x"), ("WW_DRAFT_SKIP", "2"),
     ] {
@@ -307,6 +324,24 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
 fn encodings_match_the_boot_readers() {
     let code = |name: &str, v: Option<&str>| (FLAGS.iter().find(|f| f.name == name).unwrap().encode)(v);
     assert_eq!(code("WW_FAST_ATTN_V2", Some("1")), 1);
+    assert_eq!(code("WW_OUTPUT_LOOKUP", None), 0);
+    assert_eq!(code("WW_OUTPUT_LOOKUP", Some("single")), 1);
+    assert_eq!(code("WW_OUTPUT_LOOKUP", Some("1")), 2);
+    assert_eq!(code("WW_OUTPUT_LOOKUP", Some("repeated")), 3);
+    assert_eq!(code("WW_LOOKUP_K", None), 32);
+    assert_eq!(code("WW_LOOKUP_K", Some("128")), 128);
+    assert_eq!(code("WW_HEAD_PARALLEL_MIXED", None), 2);
+    assert_eq!(code("WW_HEAD_PARALLEL_MIXED", Some("0")), 0);
+    assert_eq!(code("WW_HEAD_PARALLEL_MIXED", Some("1")), 1);
+    assert_eq!(code("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", None), 0);
+    assert_eq!(code("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", Some("16384")), 16384);
+    assert_eq!(code("WW_PREFIX_SHARE_WINDOW_MS", None), crate::model::prefix_share::WINDOW_MS_DEFAULT);
+    assert_eq!(code("WW_PREFIX_SHARE_MIN_TOKENS", None), 0);
+    assert_eq!(code("WW_CONFIDENCE_POLICY", None), TEXT_UNSET);
+    let a = code("WW_CONFIDENCE_POLICY", Some("cap:5"));
+    assert_eq!(code("WW_CONFIDENCE_POLICY_SOLO", Some("cap:5")), a, "one table, one code per text");
+    assert_eq!(text(a).as_deref(), Some("cap:5"));
+    assert_eq!(text(TEXT_UNSET), None);
     assert_eq!(code("WW_THINK_STYLE", None), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("none")), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("terse")), 1);
@@ -405,7 +440,11 @@ fn without_changes_the_effective_values_are_the_environment() {
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
-        &THINKING_TEMPERATURE, &THINK_STYLE, &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP,
+        &THINKING_TEMPERATURE, &THINK_STYLE, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
+        &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
+        &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
+        &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
+        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -686,4 +725,178 @@ fn legacy_names_in_a_post_are_normalised_aliases() {
     s.service(false);
     let Outcome::Applied { applied: a, generation } = applied(rx) else { panic!("not applied") };
     assert_eq!(s.applied_json(&a, generation)["applied"], json!({"WW_TEST_N": "128"}));
+}
+
+// ---- docs/notes/runtime-flags-2026-12-11.md -------------------------------
+
+/// Adopt `pairs` through the process store as the scheduler does.
+fn adopt_global(pairs: &[(&str, &str)], busy: bool) -> Outcome {
+    let s = global();
+    let Change::Set(c) = s.parse(&set(pairs)).unwrap_or_else(|e| panic!("{pairs:?}: {e}")) else { unreachable!() };
+    s.adopt(Change::Set(c), busy)
+}
+
+/// `WW_CONFIDENCE_POLICY` / `_SOLO`: a runtime value reaches the per-step
+/// reader (`policy::configured`, which `Gate::configured` calls per draft
+/// call) as exactly the configuration a boot with the same values parses
+/// (`policy::resolve`, shared with the boot `load`); unset values merge with
+/// the environment as at boot; a reset returns to the boot configuration.
+#[test]
+fn confidence_policy_switches_at_runtime_as_a_boot_would_parse_it() {
+    use crate::draft::confidence::policy::{configured, resolve, trace_name};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = configured().unwrap().cloned();
+    let prod = "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2";
+    assert!(matches!(adopt_global(&[("WW_CONFIDENCE_POLICY", prod)], true), Outcome::Applied { .. }));
+    assert_eq!(configured().unwrap().cloned(), resolve(Some(prod), None).unwrap());
+    assert_eq!(trace_name(), Some(prod));
+    // The solo override replaces only the solo side.
+    adopt_global(&[("WW_CONFIDENCE_POLICY_SOLO", "cap:3")], true);
+    let c = configured().unwrap().unwrap();
+    assert_eq!(c, &resolve(Some(prod), Some("cap:3")).unwrap().unwrap());
+    assert_eq!(c.side(1).unwrap().name(), "cap:3");
+    assert_eq!(c.side(2).unwrap().name(), "fixed:0.5+survival:0.2");
+    // Policy unset, solo kept: the multi side returns to the legacy rule.
+    adopt_global(&[("WW_CONFIDENCE_POLICY", "")], true);
+    let c = configured().unwrap().unwrap();
+    assert!(c.multi.is_none() && c.side(2).is_none());
+    assert_eq!(c, &resolve(None, Some("cap:3")).unwrap().unwrap());
+    // Both unset: no policy (the legacy threshold rule everywhere).
+    adopt_global(&[("WW_CONFIDENCE_POLICY_SOLO", "")], true);
+    assert_eq!(configured().unwrap(), None);
+    // Invalid values are refused with the store's 400 text; nothing changes.
+    for (name, bad) in [("WW_CONFIDENCE_POLICY", "fixed:x"), ("WW_CONFIDENCE_POLICY_SOLO", "cap:3/cap:4")] {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert_eq!(configured().unwrap(), None);
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(configured().unwrap().cloned(), boot);
+    assert_eq!((CONFIDENCE_POLICY.get(), CONFIDENCE_POLICY_SOLO.get()), (None, None));
+}
+
+/// `WW_CONFIDENCE_TRACE` and `WW_PREFIX_SHARE` change only on an idle engine
+/// (trace ids and share keys are given at admission).
+#[test]
+fn trace_and_share_switches_are_idle_only() {
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, v) in [("WW_CONFIDENCE_TRACE", "1"), ("WW_PREFIX_SHARE", "0")] {
+        let out = adopt_global(&[(name, v)], true);
+        assert!(matches!(&out, Outcome::Busy(m) if m.starts_with(name)), "{name}: {out:?}");
+    }
+    assert_eq!((CONFIDENCE_TRACE.get(), PREFIX_SHARE.get()), (None, None));
+    let boot = crate::model::round_trace::enabled();
+    assert!(matches!(adopt_global(&[("WW_CONFIDENCE_TRACE", "1")], false), Outcome::Applied { .. }));
+    assert!(crate::model::round_trace::enabled());
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(CONFIDENCE_TRACE.get(), None);
+    assert_eq!(crate::model::round_trace::enabled(), boot);
+}
+
+/// `WW_IDLE_TOOL_PREFILL_MAX_TOKENS`: read when a turn finishes, clamped to
+/// the max context as at boot; a reset returns to the boot value.
+#[test]
+fn idle_tool_prefill_limit_switches_at_runtime() {
+    use crate::model::idle_tool_limit_now as now;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(now(0, 524_288), 0, "no override: the boot value");
+    adopt_global(&[("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "65536")], true);
+    assert_eq!(now(0, 524_288), 65536);
+    assert_eq!(now(0, 32768), 32768, "clamped to the max context");
+    adopt_global(&[("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "0")], true);
+    assert_eq!(now(4096, 524_288), 0);
+    // Unset at runtime = the reader's unset (0, off), as at boot.
+    adopt_global(&[("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", "")], true);
+    assert_eq!(now(4096, 524_288), 0);
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(now(4096, 524_288), 4096);
+}
+
+/// `WW_HEAD_PARALLEL_PREFILL` / `_MIXED`: read per prompt layer; an empty
+/// `_MIXED` is the prompt order's default, as an unset boot value.
+#[test]
+fn head_parallel_gates_switch_at_runtime() {
+    use crate::model::prompt_order::{configured, head_parallel_mixed, parse_mixed};
+    use crate::runtime::head_parallel_prefill;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = (head_parallel_prefill(), head_parallel_mixed());
+    adopt_global(&[("WW_HEAD_PARALLEL_PREFILL", "1"), ("WW_HEAD_PARALLEL_MIXED", "0")], true);
+    assert_eq!((head_parallel_prefill(), head_parallel_mixed()), (true, false));
+    adopt_global(&[("WW_HEAD_PARALLEL_PREFILL", "0"), ("WW_HEAD_PARALLEL_MIXED", "1")], true);
+    assert_eq!((head_parallel_prefill(), head_parallel_mixed()), (false, true));
+    adopt_global(&[("WW_HEAD_PARALLEL_MIXED", "")], true);
+    let order = configured().unwrap().order;
+    assert_eq!(head_parallel_mixed(), parse_mixed(None, order).unwrap());
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((head_parallel_prefill(), head_parallel_mixed()), boot);
+}
+
+/// The cross-flag conditions of the merged view (`condition_refusal`).
+#[test]
+fn conditions_refuse_unreachable_combinations() {
+    fn view(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+    }
+    const PROD_LOOKUP: &[(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "128")];
+    // Policy vs the boot's budget allocators.
+    let p = view(&[("WW_CONFIDENCE_POLICY", "cap:5")]);
+    assert!(condition_refusal(&p, view(&[]), None).is_none());
+    let e = condition_refusal(&p, view(&[("WW_ADAPTIVE_DRAFT_BUDGET", "1")]), None).unwrap();
+    assert!(e.contains("cannot be combined"), "{e}");
+    assert!(condition_refusal(&p, view(&[("WW_BATCH_DRAFT_BUDGET_PER_REQUEST", "8")]), None).is_some());
+    let solo = view(&[("WW_CONFIDENCE_POLICY_SOLO", "cap:3")]);
+    assert!(condition_refusal(&solo, view(&[("WW_ADAPTIVE_DRAFT_BUDGET", "1")]), None).is_some());
+    let unset = view(&[("WW_CONFIDENCE_POLICY", "")]);
+    assert!(condition_refusal(&unset, view(&[("WW_ADAPTIVE_DRAFT_BUDGET", "1")]), None).is_none());
+    // Lookup: never on, nor wider, beyond the boot's.
+    let on = view(&[("WW_PROMPT_LOOKUP", "1")]);
+    assert!(condition_refusal(&on, view(&[]), None).unwrap().contains("needs a boot"));
+    assert!(condition_refusal(&on, view(PROD_LOOKUP), None).is_none());
+    let narrow = view(&[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "32")]);
+    assert!(condition_refusal(&narrow, view(PROD_LOOKUP), None).is_none());
+    let wide = view(&[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "64")]);
+    assert!(condition_refusal(&wide, view(&[("WW_PROMPT_LOOKUP", "1")]), None).unwrap().contains("wider"));
+    assert!(condition_refusal(&view(&[("WW_PROMPT_LOOKUP", "0")]), view(&[]), None).is_none());
+    // Share: only where the boot could share.
+    let share = view(&[("WW_PREFIX_SHARE", "1")]);
+    assert!(condition_refusal(&share, view(&[]), None).is_none());
+    assert!(condition_refusal(&share, view(&[]), Some("needs an active WW_PREFIX_GRID")).unwrap().contains("inert"));
+    assert!(condition_refusal(&view(&[("WW_PREFIX_SHARE", "0")]), view(&[]), Some("x")).is_none());
+    // A boot that set 1 and is inert: its own value (present in every merged
+    // view) does not refuse an unrelated change.
+    let boot_share = view(&[("WW_PREFIX_SHARE", "1"), ("WW_LOOKUP_K", "32")]);
+    assert!(condition_refusal(&boot_share, view(&[("WW_PREFIX_SHARE", "1")]), Some("x")).is_none());
+    // Unset WW_LOOKUP_K is the default 32: wider than a boot at 16.
+    let unset_k = view(&[("WW_PROMPT_LOOKUP", "1")]);
+    let boot16: &'static [(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "16")];
+    assert!(condition_refusal(&unset_k, view(boot16), None).unwrap().contains("WW_LOOKUP_K=32"));
+    assert!(condition_refusal(&unset_k, view(&[("WW_PROMPT_LOOKUP", "1")]), None).is_none());
+}
+
+/// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),
+/// never on a boot where sharing is inert; the cells are set directly (the
+/// process store refuses `WW_PREFIX_SHARE=1` before the prefix tier opens).
+#[test]
+fn prefix_share_settings_merge_at_runtime() {
+    use crate::model::prefix_share::{effective_with, Config};
+    use std::time::Duration;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let chunk = 4096;
+    let boot = Some(Config { window: Duration::from_millis(2000), min_tokens: chunk });
+    assert_eq!(effective_with(boot, chunk, None), boot, "no override: the boot decision");
+    assert_eq!(effective_with(None, chunk, Some("inert")), None);
+    PREFIX_SHARE_WINDOW_MS.set(Some(500));
+    PREFIX_SHARE_MIN_TOKENS.set(Some(8192));
+    PREFIX_SHARE.set(Some(1));
+    let want = Some(Config { window: Duration::from_millis(500), min_tokens: 8192 });
+    assert_eq!(effective_with(None, chunk, None), want);
+    assert_eq!(effective_with(boot, chunk, Some("inert")), None, "never where the boot could not share");
+    PREFIX_SHARE_MIN_TOKENS.set(Some(0));
+    assert_eq!(effective_with(None, chunk, None).unwrap().min_tokens, chunk, "unset = one chunk");
+    PREFIX_SHARE.set(Some(0));
+    assert_eq!(effective_with(boot, chunk, None), None);
+    for cell in [&PREFIX_SHARE, &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS] {
+        cell.set(None);
+    }
+    assert_eq!(effective_with(boot, chunk, None), boot);
 }

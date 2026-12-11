@@ -11,6 +11,11 @@
 # References in doc/note text are written `path@@<stripped source line>@@` (several lines joined by " ⏎ " when one
 # is not unique); the generator renders them as path:line and fails when the line no longer exists, so a note
 # can not silently point at moved code.
+# Policy (CONTRIBUTING.md, "Runtime flags"): a new engine flag is runtime-switchable by default (an entry in
+# src/runtime_flags.rs FLAGS, read through its Override cell at a step / admission boundary), so warm brackets can flip
+# it on one primed engine. A boot-only flag states why in its `note` ("Boot-only: <reason>": memory sized or allocated
+# at boot, a prefix-store namespace, captured graphs, streams/threads created at boot, per-session state that can not
+# change mid-request). The reasons for every boot-only flag: docs/notes/runtime-flags-2026-12-11.md.
 # Tests: src/env_registry/tests.rs (every FLAGS / UNREAD name and every CLI flag with its clap default has an
 # entry here; every route is in CONFIGURATION.md and, once it exists, API.md) and tests/test_configuration.py
 # (CONFIGURATION.md is current).
@@ -409,7 +414,7 @@ default = "0 (off)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Scales the prompt-lookup proposal length with the match length instead of always proposing the full available suffix."
-note = "Accepts only 0 or 1. Short matches propose none (once learned costs are ready), up to 16, or up to 64 tokens; see src/prompt_lookup.rs@@let length = match (self.config.adaptive, matched) {@@. compose.yml sets 1."
+note = "Accepts only 0 or 1. Short matches propose none (once learned costs are ready), up to 16, or up to 64 tokens; see src/prompt_lookup.rs@@let length = match (self.config.adaptive, matched) {@@. compose.yml sets 1. Runtime-switchable via /admin/flags (from the next admitted request)."
 
 [flags.WW_ADMIN_FLAGS]
 group = "server"
@@ -518,7 +523,7 @@ default = "0 (off)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "With a single client, lets output lookup propose the repeated/extrapolated-output sequence from recent output, as the repeated mode does for multiple clients."
-note = "Only 0 or 1 accepted; see src/prompt_lookup.rs@@let (prior, matched) = prior_output_proposal(recent, width);@@. compose.yml and profile set 1."
+note = "Only 0 or 1 accepted; see src/prompt_lookup.rs@@let (prior, matched) = prior_output_proposal(recent, width);@@. compose.yml and profile set 1. Runtime-switchable via /admin/flags (from the next admitted request)."
 
 [flags.WW_COLD_CTAS]
 group = "prefill"
@@ -590,7 +595,7 @@ default = "unset (legacy threshold rule)"
 status = "active"
 source = "src/confidence_policy.rs"
 doc = "Confidence gate policy SOLO/MULTI of rules (fixed, depth, ramp, survival, cap) that truncates drafted proposals, replacing the threshold plus batch-delta rule."
-note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST. Boot-only (not switchable). Where a side applies it overrides WW_CONFIDENCE_THRESHOLD and WW_CONFIDENCE_BATCH_DELTA, including their runtime overrides; with only WW_CONFIDENCE_POLICY_SOLO, multi-session steps keep the legacy rule and its overrides. Profile sets fixed:0.4+survival:0.2/fixed:0.5+survival:0.2."
+note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST (at boot, and as a runtime change). Runtime-switchable via /admin/flags (since docs/notes/runtime-flags-2026-12-11.md): the gate reads the policy once per draft call, so a change applies from the next decode step; the value is parsed by the boot parser (src/confidence_policy.rs@@pub(crate) fn resolve(policy: Option<&str>, solo: Option<&str>) -> Result<Option<Configured>> {@@) and merged with WW_CONFIDENCE_POLICY_SOLO as at boot; empty = unset (legacy threshold rule). Where a side applies it overrides WW_CONFIDENCE_THRESHOLD and WW_CONFIDENCE_BATCH_DELTA, including their runtime overrides; with only WW_CONFIDENCE_POLICY_SOLO, multi-session steps keep the legacy rule and its overrides. Profile sets fixed:0.4+survival:0.2/fixed:0.5+survival:0.2."
 
 [flags.WW_CONFIDENCE_POLICY_SOLO]
 group = "draft"
@@ -599,7 +604,7 @@ default = "unset"
 status = "active"
 source = "src/confidence_policy.rs"
 doc = "Confidence gate policy side for steps with one verifying session; overrides WW_CONFIDENCE_POLICY's solo side."
-note = "One side only (no '/'). Alone, multi-session steps keep the legacy threshold rule; see src/confidence_policy.rs@@pub(crate) fn from_env_values(@@."
+note = "One side only (no '/'). Alone, multi-session steps keep the legacy threshold rule; see src/confidence_policy.rs@@pub(crate) fn from_env_values(@@. Runtime-switchable via /admin/flags (applies from the next decode step; a solo-cap arm needs no boot)."
 
 [flags.WW_CONFIDENCE_THRESHOLD]
 group = "draft"
@@ -617,7 +622,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/round_trace.rs"
 doc = "Prints a draft-confidence line per verified decode round and keeps confidence curves for tracing."
-note = "Also read at src/confidence.rs@@let trace = crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\");@@."
+note = "Also read at src/confidence.rs@@.unwrap_or_else(|| crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\"));@@. Runtime-switchable via /admin/flags on an idle engine only (409 otherwise): trace ids are given at admission, so every session admitted after the change is traced whole."
 
 [flags.WW_CPU_EXPERTS]
 group = "decode"
@@ -1169,7 +1174,7 @@ default = "0 (off)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Repeated-output lookup may propose up to two periods (max 96 tokens) when at least 12 suffix tokens match and three periods exist."
-note = "Strict: only 0/1, else error (src/prompt_lookup.rs@@let extend_repetition = match crate::env::var(\"WW_EXTEND_REPETITION\").as_deref() {@@); applied in repeating_output (src/prompt_lookup.rs@@let cap = if extend && suffix >= 12 && n >= 3 * period {@@). compose.yml sets 1."
+note = "Strict: only 0/1, else error (src/prompt_lookup.rs@@extend_repetition: switch(\"WW_EXTEND_REPETITION\", var(\"WW_EXTEND_REPETITION\")?.as_deref())?,@@); applied in repeating_output (src/prompt_lookup.rs@@let cap = if extend && suffix >= 12 && n >= 3 * period {@@). compose.yml sets 1. Runtime-switchable via /admin/flags (from the next admitted request)."
 
 [flags.WW_FAST_ATTN]
 group = "attention"
@@ -1511,7 +1516,7 @@ default = "unset: on when WW_PROMPT_ORDER is arrival*, else off"
 status = "experimental"
 source = "src/prompt_order.rs"
 doc = "Keeps head-parallel prompt attention on in steps that also run decode sessions."
-note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1. Production since 2026-12-11 (benchmarks/reports/head-parallel-mixed-20261211.md): with it a request's greedy text no longer depends on concurrent decode (the gathered path is not bit-identical to the split); fresh-prompt TTFT during decode -18 %, decode unchanged."
+note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1. Production since 2026-12-11 (benchmarks/reports/head-parallel-mixed-20261211.md): with it a request's greedy text no longer depends on concurrent decode (the gathered path is not bit-identical to the split); fresh-prompt TTFT during decode -18 %, decode unchanged. Runtime-switchable via /admin/flags (read per prompt layer; a prompt chunk runs inside one engine call, so it sees one value; empty = the prompt order's default, as unset at boot)."
 
 [flags.WW_HEAD_PARALLEL_PREFILL]
 group = "attention"
@@ -1520,7 +1525,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/runtime.rs"
 doc = "Splits prompt attention heads across both GPUs."
-note = "Applies only to single-span target-prefill flash chunks over 128 rows, and by default not in steps with active decoders (see src/attention.rs@@if crate::runtime::head_parallel_prefill()@@ and WW_HEAD_PARALLEL_MIXED)."
+note = "Applies only to single-span target-prefill flash chunks over 128 rows, and by default not in steps with active decoders (see src/attention.rs@@if crate::runtime::head_parallel_prefill()@@ and WW_HEAD_PARALLEL_MIXED). Runtime-switchable via /admin/flags: read per prompt layer, both paths write the same KV layout (production already alternates between them by step); turning it on helps only where the boot staged the split weights (src/runtime.rs@@pub(crate) fn head_parallel_ready(&self, prefix: &str) -> bool {@@)."
 
 [flags.WW_HEAD_ROW_TILES]
 group = "draft"
@@ -1780,7 +1785,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Longest session (tokens) whose finished turn is prefilled on idle GPUs while the client runs a tool."
-note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot."
+note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot. Runtime-switchable via /admin/flags (0..=524288; read when a turn finishes, so it applies to turns that finish after the change; a replay already pending keeps going)."
 
 [flags.WW_IMAGE_TAG]
 group = "observability"
@@ -1888,7 +1893,7 @@ default = "32"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Widest prompt-lookup draft proposal, in tokens (1..=128)."
-note = "Only read when WW_PROMPT_LOOKUP=1; out of range or non-integer fails boot (src/prompt_lookup.rs@@let width = match crate::env::var(\"WW_LOOKUP_K\") {@@). compose.yml sets 128."
+note = "Only read when WW_PROMPT_LOOKUP=1; out of range or non-integer fails boot (src/prompt_lookup.rs@@let width = match var(\"WW_LOOKUP_K\")? {@@). compose.yml sets 128. Runtime-switchable via /admin/flags (from the next admitted request), up to the boot value (the warm-up verified lookup widths up to it)."
 
 [flags.WW_MAX_LIVE_SEQS]
 group = "server"
@@ -2154,7 +2159,7 @@ default = "unset (0: disabled)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "When prompt lookup finds no usable match, proposes draft tokens from the session's own recent output: single = single-client only, 1 = always, repeated = also repetition-consensus proposals."
-note = "Other values fail boot. repeated enables consensus proposals for multi-client steps (src/prompt_lookup.rs@@let use_output = match self.config.prior_output {@@). Production sets repeated."
+note = "Other values fail boot. repeated enables consensus proposals for multi-client steps (src/prompt_lookup.rs@@let use_output = match self.config.prior_output {@@). Production sets repeated. Runtime-switchable via /admin/flags (from the next admitted request; on a lookup boot)."
 
 [flags.WW_OVERLAP_PREFILL_ENGRAM]
 group = "prefill"
@@ -2563,7 +2568,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once: per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks, the leader stores each follower's shared extent (a chunk multiple) right after the chunk that reaches it (RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded), and the follower restores it and prefills only its tail."
-note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). Boot-only. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the ~/llm model-cli template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
+note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). Runtime-switchable via /admin/flags on an idle engine only (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert (the reasons below). Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the ~/llm model-cli template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
 
 [flags.WW_PREFIX_SHARE_MIN_TOKENS]
 group = "prefix"
@@ -2572,7 +2577,7 @@ default = "the prefill chunk (12288 in production)"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "With WW_PREFIX_SHARE=1: the least number of shared prompt tokens a follower waits for; sharing happens at chunk multiples, so a value below one chunk acts as one chunk."
-note = "Range 1..=524288, else boot fails (src/prefix_share.rs@@ensure!((1..=524_288).contains(&n), \"WW_PREFIX_SHARE_MIN_TOKENS must be between 1 and 524288\");@@). Boot-only."
+note = "Range 1..=524288, else boot fails (src/prefix_share.rs@@ensure!((1..=524_288).contains(&n), \"WW_PREFIX_SHARE_MIN_TOKENS must be between 1 and 524288\");@@). Runtime-switchable via /admin/flags (read by the share planner once per step; empty = one chunk)."
 
 [flags.WW_PREFIX_SHARE_WINDOW_MS]
 group = "prefix"
@@ -2581,7 +2586,7 @@ default = "2000"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "With WW_PREFIX_SHARE=1: how long a follower waits without its leader's position advancing before it stops waiting, restores what the leader published and prefills the rest itself (counted as a fallback; it does not wait again for that prompt)."
-note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@const WINDOW_MS_MAX: u64 = 60_000;@@). Boot-only. The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
+note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@pub(crate) const WINDOW_MS_MAX: u64 = 60_000;@@). Runtime-switchable via /admin/flags (read by the share planner once per step). The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
 
 [flags.WW_PREFIX_STORE_ASYNC]
 group = "prefix"
@@ -2691,7 +2696,7 @@ default = "off; \"0\" or unset"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Enables per-request source lookup drafting, proposing tokens that follow matching four-grams in the request, up to WW_LOOKUP_K tokens."
-note = "Only \"0\" or \"1\" accepted, otherwise boot fails. Production compose sets 1. Width from WW_LOOKUP_K (default 32)."
+note = "Only \"0\" or \"1\" accepted, otherwise boot fails. Production compose sets 1. Width from WW_LOOKUP_K (default 32). Runtime-switchable via /admin/flags: a request keeps the lookup configuration it was admitted with (src/prompt_lookup.rs@@pub(super) fn current(boot: &Config) -> Config {@@); 1 is refused on a boot without lookup (warm-up widths and consensus tables exist only on a lookup boot)."
 
 [flags.WW_PROMPT_ORDER]
 group = "prefill"

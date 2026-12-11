@@ -19,6 +19,7 @@ Root documents:
 | [FINDINGS.md](../FINDINGS.md) | The optimisation journey: method, phases, what worked and what did not, with sources |
 | API.md (forthcoming) | Request and response details of the HTTP API |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Third-party licenses and notices |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Engine conventions for changes (new flags are runtime-switchable by default) |
 
 Records:
 

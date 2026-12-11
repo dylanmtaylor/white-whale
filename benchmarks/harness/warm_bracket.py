@@ -8,12 +8,18 @@ Driven by warm_bracket.sh (container lifecycle, safety, watchdog, production res
   dry-run  --plan F ...           print the session plan with the exact HTTP calls and phase commands
   run      --plan F --out D ...   prime + arm loop against a serving engine (real tools or --backend mock)
   report   --out D                bracket table, JSON summary, cold nsys gate script for the winners
+  flip     ARM                    one arm's flips on a serving engine (e.g. a HOLD=1 session): drain, reset, set,
+                                  verify; prints {"generation", "changed"}. `flip C` = reset to the boot values.
 
 Arm grammar (one argv token per arm, in run order):
   C | C<n>                        control: POST /admin/flags/reset only (boot-time values). Bare C's are numbered.
   NAME:FLAG=VAL[,FLAG2=VAL2...]   reset, then POST /admin/flags {"set": {...}}; VAL "" unsets the flag. A token
                                   without '=' continues the previous value (WW_UPLOAD_STREAM=attn,route).
   GATE:NAME:FLAG=VAL[,...]        not run warm: emitted into the cold nsys gate script (a profiled boot per arm).
+  NAME@P1+P2:FLAG=VAL / C@P1+P2   arm-scoped phases: run only P1, P2 (a subset of PHASES, so their primes exist)
+                                  instead of every session phase. For slope-only / solo-only levers: e.g.
+                                  `S3@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3` runs only the one-task planning fixture
+                                  (README "Runtime arm vs boot arm").
 
 Endpoint contract (engine side, feature/runtime-flags):
   GET  /admin/flags        -> {"flags": {...}, "switchable": [...], "generation": n}
@@ -93,8 +99,15 @@ PHASES = {
     # "app-short": the pre-v2 quick settings (no history, 1,024 tokens, 2 requests per turn, no tool delay), a
     # regression guard; identity vs prime-app-short, no verdict metric.
     "app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
+    # "plan1": the shortest identity fixture, ONE planning task of the app fixture (C1, greedy, v2 defaults); identity
+    # vs the session's prime-plan1 pass, verdict metric plan1 tok/s. For solo / slope-only runtime arms (README,
+    # "Runtime arm vs boot arm").
+    "plan1": dict(tool="app_build", clients=1, args=["--tasks", app_build.PLANNING_IDS[0]]),
 }
-APP_PHASES = ("app", "app-short")
+APP_PHASES = ("app", "app-short", "plan1")
+# App-fixture phases whose hash difference invalidates the arm (plan1 is the identity fixture of runtime arms); a
+# difference in the other app phases fails only that phase.
+STRICT_APP_PHASES = ("plan1",)
 # Prime steps: the six-stream prime (reference hashes), then one pass of every workload the phases use, so
 # that every arm (also the first) starts its phases from restored prefixes instead of one cold arm.
 PRIME_STEPS = {
@@ -103,6 +116,7 @@ PRIME_STEPS = {
     "prime-25k": dict(tool="edit_scaling", clients=6, waves=2, vary=7),
     "prime-app": dict(tool="app_build", clients=1, args=[]),
     "prime-app-short": dict(tool="app_build", clients=1, args=app_build.SHORT_ARGS),
+    "prime-plan1": dict(tool="app_build", clients=1, args=["--tasks", app_build.PLANNING_IDS[0]]),
 }
 # Rough durations (s) from the r73/r75 cold-boot sessions, for the dry-run estimate only.
 EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 230, "warm": 30},
@@ -110,7 +124,9 @@ EST = {"boot": 80, "prime": {"cold": 210, "warm": 30}, "prime-coding": {"cold": 
        # app (v2 defaults): session B (reports/app-baseline-20261209.md) measured 3 tasks (threejs, fastapi, rust)
        # at 274 s first pass / 238 s repeat (~80-90 s per task); x 5 tasks, rounded up; app-short: pre-v2
        "prime-app": {"cold": 470, "warm": 410}, "app": 410,
-       "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120}
+       "prime-app-short": {"cold": 150, "warm": 120}, "app-short": 120,
+       # plan1: one planning task at the v2 defaults (~one fifth of the app phase, planning turns run longer)
+       "prime-plan1": {"cold": 130, "warm": 110}, "plan1": 110}
 
 
 class PlanError(ValueError):
@@ -126,16 +142,37 @@ class Fault(RuntimeError):
 
 
 # ----------------------------------------------------------------------------------------------- plan
+def split_scope(head):
+    """`NAME@P1+P2` -> (NAME, [P1, P2]); `NAME` -> (NAME, None)."""
+    name, at, scope = head.partition("@")
+    if not at:
+        return name, None
+    ph = [p for p in scope.split("+") if p]
+    if not ph or len(ph) != len(scope.split("+")):
+        raise PlanError(f"{head!r}: expected NAME@PHASE[+PHASE...]")
+    bad = [p for p in ph if p not in PHASES]
+    if bad:
+        raise PlanError(f"{head!r}: unknown phase(s) {', '.join(bad)} (known: {', '.join(PHASES)})")
+    if len(set(ph)) != len(ph):
+        raise PlanError(f"{head!r}: a phase given twice")
+    return name, ph
+
+
 def parse_arm(spec):
     spec = spec.strip()
     gate = spec.startswith("GATE:")
     if gate:
         spec = spec[5:]
-    if CONTROL_RE.match(spec):
+    head = spec.partition(":")[0]
+    cname, cphases = split_scope(head) if CONTROL_RE.match(head.partition("@")[0]) else (None, None)
+    if cname is not None and spec == head:
         if gate:
             raise PlanError("GATE:C is implicit: the gate script always brackets the gate arms with controls")
-        return dict(name=spec, control=True, gate=False, set={})
+        return dict(name=cname, control=True, gate=False, set={}, phases=cphases)
     name, sep, rest = spec.partition(":")
+    name, phases = split_scope(name)
+    if phases is not None and gate:
+        raise PlanError(f"{spec!r}: a GATE arm runs a cold profiled boot, not phases (drop the @scope)")
     if not sep:
         raise PlanError(f"{spec!r}: expected C, NAME:FLAG=VAL[,FLAG=VAL...] or GATE:NAME:FLAG=VAL[,...]")
     if not NAME_RE.match(name) or CONTROL_RE.match(name):
@@ -160,7 +197,7 @@ def parse_arm(spec):
             flags[last] += "," + tok
     if not flags:
         raise PlanError(f"{spec!r}: an arm needs at least one flag (use C for a control)")
-    return dict(name=name, control=False, gate=gate, set=flags)
+    return dict(name=name, control=False, gate=gate, set=flags, phases=phases)
 
 
 def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
@@ -188,6 +225,11 @@ def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
         raise PlanError(f"PHASES must be a comma list of {', '.join(PHASES)} (got {phases!r})")
     warm = [a for a in arms if not a["gate"]]
     warnings = []
+    for a in warm:
+        extra = [p for p in (a.get("phases") or []) if p not in ph]
+        if extra:
+            raise PlanError(f"{a['name']}: arm phase(s) {', '.join(extra)} not in PHASES ({','.join(ph)}); the session "
+                            "primes only its PHASES, so add them there")
     if warm and not any(a["control"] for a in warm):
         raise PlanError("a warm bracket needs at least one control (C)")
     for a in warm:
@@ -195,6 +237,13 @@ def parse_plan(specs, phases="c6,c1,25k") -> dict[str, Any]:
         if not a["control"] and (p is None or nx is None):
             warnings.append(f"{a['name']}: no control on {'both sides' if p is None and nx is None else 'one side'}"
                             " -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)")
+        if not a["control"] and p is not None and nx is not None:
+            mine = set(a.get("phases") or ph)
+            for c in (p, nx):
+                theirs = set(next(x for x in warm if x["name"] == c).get("phases") or ph)
+                if not mine <= theirs:
+                    warnings.append(f"{a['name']}: control {c} does not run {', '.join(sorted(mine - theirs))}; those "
+                                    "metrics get no verdict")
         for k, v in a["set"].items():
             if k in IDENTITY_PINS and v != IDENTITY_PINS[k]:
                 warnings.append(f"{a['name']}: {k}={v} changes the rendered prompts, so its greedy hashes differ from the"
@@ -323,6 +372,26 @@ def apply_arm(engine, arm, boot_flags, drain_fn=None, settle_s=30) -> dict[str, 
         raise ArmError(f"{arm['name']}: effective flags differ from the plan: "
                        + ", ".join(f"{k} want {a!r} got {b!r}" for k, (a, b) in mism.items()))
     return dict(reset=rr, set=sr, generation=g.get("generation"), effective=g["flags"], t=t)
+
+
+def flip(engine, spec, drain_fn=None) -> dict[str, Any]:
+    """One arm (same grammar as the bracket: C, NAME:FLAG=VAL[,...]; an @scope is ignored) on a serving engine, for
+    manual work on a held session (warm_bracket.sh HOLD=1): drain, reset to the boot values, set, verify."""
+    arm = parse_arm(spec)
+    if arm["gate"]:
+        raise PlanError("a GATE arm needs a cold profiled boot; it cannot be flipped on a serving engine")
+    drain_fn = drain_fn or (lambda: drain(engine))
+    drain_fn()
+    post_flags(engine, "/admin/flags/reset", {}, drain_fn=drain_fn)
+    boot = {k: v for k, v in engine.flags()["flags"].items() if v not in ("", None)}
+    sw = set(engine.flags().get("switchable") or [])
+    bad = sorted(set(arm["set"]) - sw)
+    if bad:
+        raise ArmError(f"not switchable at runtime (boot-only): {', '.join(bad)}")
+    r = apply_arm(engine, arm, boot, drain_fn=drain_fn)
+    return dict(arm=arm["name"], generation=r["generation"],
+                changed={k: v for k, v in r["effective"].items() if boot.get(k) != v and v not in ("", None)},
+                unset=sorted(k for k, v in arm["set"].items() if v == ""))
 
 
 # --------------------------------------------------------------------------------------- metrics
@@ -619,13 +688,16 @@ def arm_metrics(arm_rec):
             "app_accepted_per_step": app.get("accepted_per_step"),
             "app_thinking_share": app.get("thinking_share"),
             "app_short_tok_s": ph.get("app-short", {}).get("tok_s"),
+            "plan1_tok_s": None if (ph.get("plan1", {}).get("hashes") or {}).get("ok") is False
+            else ph.get("plan1", {}).get("tok_s"),
             "fills": {p: v.get("fills") for p, v in ph.items()},
             "clean_forward": clean}
 
 
 # Bracket metrics: (key, lower is better). C6 forward ms comes from step-timing; when it is only available from
 # log lines (windows of 256 steps that can straddle arms), the verdict uses C6 step ms (client spans / batch steps).
-VERDICT_METRICS = [("c1_step_ms", True), ("c6_ms", True), ("k25_tok_s", False), ("app_tok_s", False)]
+VERDICT_METRICS = [("c1_step_ms", True), ("c6_ms", True), ("k25_tok_s", False), ("app_tok_s", False),
+                   ("plan1_tok_s", False)]
 
 
 def verdict_value(m, key):
@@ -876,7 +948,7 @@ class Session:
             elif s == "prime-coding":
                 h = coding_hashes(recs, 6)
                 r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
-            elif s.startswith("prime-app"):
+            elif s[len("prime-"):] in APP_PHASES:
                 # the app fixture has no frozen reference yet: this pass (boot values) is the session's reference
                 ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
                 self.app_refs[s[len("prime-"):]] = ref
@@ -913,8 +985,11 @@ class Session:
                    effective_changed={k: v for k, v in ap["effective"].items() if boot_flags.get(k) != v},
                    start=datetime.fromtimestamp(t_arm).astimezone().isoformat(timespec="seconds"),
                    xid_before=xid0, phases={}, faults=[])
-        self.note(f"arm {arm['name']}: generation {gen}, set {json.dumps(arm['set'])}")
-        for p in self.plan["phases"]:
+        phases = arm.get("phases") or self.plan["phases"]
+        rec["phases_run"] = phases
+        self.note(f"arm {arm['name']}: generation {gen}, set {json.dumps(arm['set'])}"
+                  + (f", phases {','.join(phases)} (arm-scoped)" if arm.get("phases") else ""))
+        for p in phases:
             recs, d, m0, m1, t0, t1 = self.step(arm["name"], p, prefix, t_arm, xid0)
             for m in (m0, m1):
                 g = m.get("runtime_flags_generation")
@@ -938,8 +1013,9 @@ class Session:
         rec["recovery_samples"] = recov[:3]
         # an app hash difference fails the app phase only (its tok/s leaves the verdict); c1/c6/25k/needle verdicts
         # stay valid. Any other phase's difference invalidates the arm.
-        rec["hashes_ok"] = all(v["hashes"]["ok"] for p, v in rec["phases"].items() if p not in APP_PHASES)
-        app = [v["hashes"]["ok"] for p, v in rec["phases"].items() if p in APP_PHASES]
+        rec["hashes_ok"] = all(v["hashes"]["ok"] for p, v in rec["phases"].items()
+                               if p not in APP_PHASES or p in STRICT_APP_PHASES)
+        app = [v["hashes"]["ok"] for p, v in rec["phases"].items() if p in APP_PHASES and p not in STRICT_APP_PHASES]
         rec["app_hashes_ok"] = all(app) if app else None
         rec["ok"] = rec["hashes_ok"] and not fatal and rec["xid_after"] == xid0
         rec["metrics"] = arm_metrics(rec)
@@ -1058,6 +1134,9 @@ def report(out, gate=True, wt=None, image=None):
     app = any("app" in a.get("phases", {}) for a in arms)
     if app:  # app phase: decode tok/s, accepted drafts per drafted step, thinking share, app hash identity
         lines[1] = lines[1].replace("  verdict", f"{'app t/s':>9}{'app a/st':>9}{'think%':>8}{'app ref':>12}  verdict")
+    plan1 = any("plan1" in a.get("phases", {}) for a in arms)
+    if plan1:  # the one-task planning identity fixture of runtime arms
+        lines[1] = lines[1].replace("  verdict", f"{'plan1 t/s':>10}  verdict")
     for a in arms:
         m = a["metrics"]
         vv = v.get(a["name"], {})
@@ -1075,7 +1154,8 @@ def report(out, gate=True, wt=None, image=None):
                      f"{fmt(a.get('xid_after', 0) - a.get('xid_before', 0), 5)}"
                      + (f"{fmt(m.get('app_tok_s'), 9, 1)}{fmt(m.get('app_accepted_per_step'), 9)}"
                         f"{fmt(None if m.get('app_thinking_share') is None else 100 * m['app_thinking_share'], 8, 1)}"
-                        f"{app_identity(a):>12}" if app else "") + f"  {verdict}")
+                        f"{app_identity(a):>12}" if app else "")
+                     + (fmt(m.get("plan1_tok_s"), 10, 1) if plan1 else "") + f"  {verdict}")
     for a in arms:
         lines.extend(probe_lines(a))
         lines.extend(tree_lines(a))
@@ -1207,7 +1287,7 @@ def dry_run(plan, a):
         P(f"  verify: {curl('GET', base, '/admin/flags')}  -> flags == boot"
           + (" + " + ", ".join(f"{k}={v!r}" if v else f"{k} unset" for k, v in x["set"].items()) if x["set"] else ""))
         P(f"  drain; snapshot {curl('GET', base, '/metrics')}")
-        for p in plan["phases"]:
+        for p in x.get("phases") or plan["phases"]:
             P(f"  {p:<4} (cd tools && {shlex.join(tool_cmd(p, base, 'tools'))}); snapshot /metrics")
         if not x["control"]:
             pr, nx = neighbours(warm, x["name"])
@@ -1220,9 +1300,10 @@ def dry_run(plan, a):
         P(f"WARNING {w}")
     pk = "warm" if a.prime == "warm" else "cold"
     pt = sum(EST[s][pk] if isinstance(EST[s], dict) else EST[s] for s in steps)
-    at = EST["flip"] + sum(EST[p] for p in plan["phases"])
+    times = [EST["flip"] + sum(EST[p] for p in (x.get("phases") or plan["phases"])) for x in warm]
+    at = mean(times) if times else 0
     P(f"\nestimate     boot ~{EST['boot'] // 60 + 1} min + prime ~{pt / 60:.0f} min ({pk}; a warm tier that is still"
-      f" empty primes cold) + {len(warm)} arms (incl. controls) x ~{at / 60:.1f} min = ~{(EST['boot'] + pt + len(warm) * at) / 60:.0f} min"
+      f" empty primes cold) + {len(warm)} arms (incl. controls) x ~{at / 60:.1f} min = ~{(EST['boot'] + pt + sum(times)) / 60:.0f} min"
       f" (cold-boot brackets: ~10 min per arm)")
 
 
@@ -1248,6 +1329,9 @@ def main(argv=None):
     r.add_argument("--hang-file", default="")
     r.add_argument("--log-file", default="", help="mock backend: the engine log file")
     r.add_argument("--tools-dir", default=str(REPO / "tools"))
+    fp = sub.add_parser("flip")
+    fp.add_argument("--base", default=ww_env.base_url())
+    fp.add_argument("arm")
     rp = sub.add_parser("report")
     rp.add_argument("--out", required=True)
     rp.add_argument("--wt", default=None)
@@ -1262,10 +1346,18 @@ def main(argv=None):
             return 2
         for x in plan["arms"]:
             kind = "control" if x["control"] else "gate (cold)" if x["gate"] else "arm"
-            print(f"  {x['name']:<10} {kind:<12} {json.dumps(x['set'])}", file=sys.stderr)
+            print(f"  {x['name']:<10} {kind:<12} {json.dumps(x['set'])}"
+                  + (f"  phases {'+'.join(x['phases'])}" if x.get("phases") else ""), file=sys.stderr)
         for w in plan["warnings"]:
             print(f"WARNING {w}", file=sys.stderr)
         print(json.dumps(plan, indent=1))
+        return 0
+    if a.cmd == "flip":
+        try:
+            print(json.dumps(flip(Engine(a.base, key_from_env(a.base)), a.arm)))
+        except (PlanError, ArmError) as e:
+            print(f"flip: {e}", file=sys.stderr)
+            return 2
         return 0
     if a.cmd == "dry-run":
         dry_run(json.loads(sys.stdin.read() if a.plan == "-" else Path(a.plan).read_text()), a)

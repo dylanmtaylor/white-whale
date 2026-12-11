@@ -2,13 +2,18 @@
 # warm_bracket.sh [--dry-run | --mock] ARM...
 # Warm bracket: ONE boot, ONE prime, then every arm flips runtime flags through POST /admin/flags on the same
 # warm engine, drains, runs the decode phases and records per-arm metrics deltas, hashes, Xid, VRAM floor and
-# fatal lines. Controls are interleaved as given. Only for dispatch-only flags (see README "Warm bracket mode").
+# fatal lines. Controls are interleaved as given. Only for runtime-switchable flags (GET /admin/flags `switchable`;
+# README "Warm bracket mode", "Runtime arm vs boot arm").
 #
 # Arms (run order):  C                          control (POST /admin/flags/reset: boot-time values)
 #                    NAME:FLAG=VAL[,FLAG=VAL]   reset, then set; VAL "" unsets; a token without '=' continues
 #                                               the previous value (WW_UPLOAD_STREAM=attn,route)
 #                    GATE:NAME:FLAG=VAL[,...]   not run warm: written into <out>/gate_cmds.sh (cold nsys gate)
+#                    NAME@P1+P2:FLAG=VAL, C@P1   arm-scoped phases (a subset of PHASES): e.g. solo-only levers
+#                                               S3@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3 with C@plan1 controls
 #   recommended:     C X1:... X2:... C X3:... X4:... C
+#   held engine:     HOLD=1 keeps it up; flip arms by hand with
+#                    python3 -I benchmarks/harness/warm_bracket.py flip 'NAME:FLAG=VAL'   (or `flip C` = reset)
 #
 # Environment:
 #   WW_IMAGE         engine image (required unless --mock); must serve /admin/flags (feature/runtime-flags)
@@ -22,7 +27,8 @@
 #   PHASES=c6,c1,25k  any subset/order of pre (C6 warm-up pass after the flip, no verdict), c6 (404k coding,
 #                     6 clients, --rounds 2), c1 (1 client, --rounds 2),
 #                     25k (edit_scaling 6 clients, --waves 2 --vary 7), needle, app (app_build.py v2 defaults:
-#                     40k history, 8,192 tokens, 0.5 s tool delay), app-short (pre-v2 quick settings)
+#                     40k history, 8,192 tokens, 0.5 s tool delay), app-short (pre-v2 quick settings),
+#                     plan1 (ONE planning task of the app fixture: the shortest identity fixture, hash = identity)
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
 #                     WW_THINK_STYLE=none (identity pin)
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
@@ -49,7 +55,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
-usage() { sed -n '2,44p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,51p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do

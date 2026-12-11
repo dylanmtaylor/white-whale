@@ -245,7 +245,9 @@ Valid for **dispatch-only** flags: settings read per step or per launch that sel
 - launch shapes;
 - stream use for already-allocated resources;
 - drafter or verification widths;
-- host bookkeeping.
+- host bookkeeping;
+- host policies read per draft call, per prompt layer or at admission (the confidence policy, the lookup knobs,
+  head-parallel prompt attention, the shared-prefix window; since 2026-12-11).
 
 Requires a **cold boot** (`arm.sh`-style sessions, one boot per arm, fresh prefix tier):
 
@@ -262,6 +264,34 @@ Requires a **cold boot** (`arm.sh`-style sessions, one boot per arm, fresh prefi
 The endpoint itself refuses non-switchable flags (400), so warm mode cannot silently apply a boot-time setting.
 Interleaved controls also absorb state drift across the session (fragmentation, live sessions, page cache); a
 control spread above the usual ±8 % C6 noise means the session is not usable for close calls.
+
+### Runtime arm vs boot arm
+
+Rule (binding since 2026-12-11): **if a flag is runtime-switchable, its arm is a runtime arm** on one primed engine
+(~3 min per arm); a cold boot per arm (~10–45 min) is only for flags that are boot-only. Engine flags are added
+runtime-switchable by default (`CONTRIBUTING.md`, "Runtime flags"). The list is `GET /admin/flags` `switchable`
+(CONFIGURATION.md, "Runtime flags endpoint"); the boot-only ones and why:
+[runtime flags 2026-12-11](../../docs/notes/runtime-flags-2026-12-11.md).
+
+- **Runtime arm** = a set of flag flips: `NAME:FLAG=VAL[,FLAG=VAL]` in a `warm_bracket.sh` arm list (reset to the
+  boot values, then set, then the effective values are verified). On an engine held with `HOLD=1`, the same arm by
+  hand: `python3 -I benchmarks/harness/warm_bracket.py flip 'NAME:FLAG=VAL'` (`flip C` resets). Values may
+  contain `:` and `+` (`WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/cap:5`); a `,` inside a value continues it.
+- **When a flip takes effect** (CONFIGURATION.md, "Runtime flags endpoint"): kernel and gate flags at the next step;
+  the lookup knobs and `WW_THINK_STYLE` at the next admitted request; `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` at the next
+  finished turn; *idle only* flags (`WW_PREFIX_SHARE`, `WW_CONFIDENCE_TRACE`) after the drain the harness already
+  does (a 409 is retried after another drain).
+- **Shortest identity fixture for narrow levers.** A slope-only or solo-only arm (a solo gate cap, a solo policy
+  side, a thinking-only setting) runs only `plan1`: ONE planning task of the app fixture (C1, greedy, its hash is the
+  identity check against the session's `prime-plan1` pass, a difference invalidates the arm). Scope the arm and its
+  controls with `@`: `PHASES=plan1 ... C S3@plan1:WW_CONFIDENCE_POLICY_SOLO=cap:3 S5@plan1:...=cap:5 C@plan1`.
+- **Skip guards the lever cannot touch.** A solo cap or a solo policy side cannot change C6, 25k or the prime (they
+  never verify a single session alone), so do not run `c6` / `25k` for it. Run a guard only where the lever's code
+  path runs (`c6` / `25k` for anything multi-session, `needle` for prompt-path flags, `app` for the full fixture).
+  The plan warns when a scoped arm's controls do not run its phases (those metrics then get no verdict).
+- **Boot arm** only for boot-only flags (sizes, namespaces, captured graphs, streams; the list above) and for the
+  final promotion check (production boots cold). Identity of a runtime flip with a boot at the same value is checked
+  once per flag on the GPU (the note's "GPU identity checks"), not per bracket.
 
 ### Measured (r77, 2026-12-07)
 
@@ -496,6 +526,8 @@ WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 ARMS="P=prod@f K5=cap:5@f K2=cap:2@
   env -u SHELLOPTS bash benchmarks/harness/verify_rows.sh
 python3 benchmarks/harness/verify_rows_report.py <session dir>...   # arm table + step / forward fit on rows per step
 ```
+
+**Caveat (review 2026-12-11):** `WW_HEAD_PARALLEL_PREFILL` / `WW_HEAD_PARALLEL_MIXED` change computed values, not just a code path (the split and gathered prompt-attention paths are not bit-identical), so a runtime flip changes greedy hashes in phases where prompts run beside decoding (c6, 25k), and the prefix snapshots written during such an arm leak into the controls that follow. Run those arms last, compare them on TTFT, and wipe the private tier before the next control ([review](../../docs/notes/runtime-flags-2026-12-11-review.md)).
 
 ## Comparing with vLLM
 
