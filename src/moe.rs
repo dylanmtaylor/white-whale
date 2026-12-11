@@ -2140,6 +2140,17 @@ impl DeviceCache {
         self.slots.get(&key).map(|&(slot, _)| slot)
     }
 
+    /// Run `issue` (a wide prompt group's cold and hot launches) with `keys`
+    /// unevictable, then release them on every exit, an error included. Once
+    /// the hot group is issued, later evictions are ordered after it like any
+    /// stamped slot's (`WW_COLD_RESIDENT_FIRST`).
+    fn with_borrowed<T>(&mut self, keys: Vec<Key>, issue: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.borrowed.extend(keys);
+        let out = issue(self);
+        self.borrowed.clear();
+        out
+    }
+
     fn eviction_candidate_matching(&self, group_start: u64, matches: impl Fn(Key) -> bool) -> Option<(u64, u64, Key)> {
         // Most entries predate this CUDA group. Skip its pinned slots even
         // when their frequency is lower than every evictable slot.
@@ -7478,122 +7489,122 @@ impl Dispatch<'_> {
         // Until the kernels below are issued, nothing may evict the slots
         // taken without an LFU stamp (scratch / cold-stream recovery evicts
         // slots older than `group_start`).
-        device.borrowed.extend(borrowed);
-        let _cold_range = crate::runtime::phase::range(c"ep_cold");
-        if !cold.is_empty() {
-            device.ensure_cold_stream(group_start)?;
-            let (x_ptr, x_half) = self.input(staged, recipe);
-            let out_ptr = staged.map_or(self.weighted, |p| p.output);
-            // Batches of at most a ring's worth of experts: DMA them into the
-            // ring on the copy stream, then run their S8B group from VRAM on
-            // the side stream; the next batch's copies overlap this batch's kernels.
-            for batch in cold.chunks(cold_ring() as usize) {
-                let pinned: Vec<*const c_void> =
-                    batch.iter().map(|(p, _, _)| *p as *const c_void).collect();
-                let mut slots: Vec<*mut c_void> = vec![ptr::null_mut(); batch.len()];
-                cuda(unsafe {
-                    ds_cold_stage(
-                        device.cold_stream,
-                        pinned.as_ptr(),
-                        batch.len() as i32,
-                        slots.as_mut_ptr(),
-                    )
-                })?;
-                let mut bjobs = Vec::new();
-                let mut brows = Vec::new();
-                for ((_, ejobs, erows), slot) in batch.iter().zip(&slots) {
-                    let base = brows.len() as i32;
-                    let slot = *slot as usize;
-                    bjobs.extend(ejobs.iter().map(|j| Job {
-                        expert: slot,
-                        begin: j.begin + base,
-                        count: j.count,
-                    }));
-                    brows.extend(erows.iter().map(|r| RoutedRow { expert: slot, ..*r }));
+        // On every exit, errors included: a failed group must not leave its
+        // slots unevictable for the decode steps until the next wide group.
+        device.with_borrowed(borrowed, |device| {
+            let _cold_range = crate::runtime::phase::range(c"ep_cold");
+            if !cold.is_empty() {
+                device.ensure_cold_stream(group_start)?;
+                let (x_ptr, x_half) = self.input(staged, recipe);
+                let out_ptr = staged.map_or(self.weighted, |p| p.output);
+                // Batches of at most a ring's worth of experts: DMA them into the
+                // ring on the copy stream, then run their S8B group from VRAM on
+                // the side stream; the next batch's copies overlap this batch's kernels.
+                for batch in cold.chunks(cold_ring() as usize) {
+                    let pinned: Vec<*const c_void> =
+                        batch.iter().map(|(p, _, _)| *p as *const c_void).collect();
+                    let mut slots: Vec<*mut c_void> = vec![ptr::null_mut(); batch.len()];
+                    cuda(unsafe {
+                        ds_cold_stage(
+                            device.cold_stream,
+                            pinned.as_ptr(),
+                            batch.len() as i32,
+                            slots.as_mut_ptr(),
+                        )
+                    })?;
+                    let mut bjobs = Vec::new();
+                    let mut brows = Vec::new();
+                    for ((_, ejobs, erows), slot) in batch.iter().zip(&slots) {
+                        let base = brows.len() as i32;
+                        let slot = *slot as usize;
+                        bjobs.extend(ejobs.iter().map(|j| Job {
+                            expert: slot,
+                            begin: j.begin + base,
+                            count: j.count,
+                        }));
+                        brows.extend(erows.iter().map(|r| RoutedRow { expert: slot, ..*r }));
+                    }
+                    #[cfg(feature = "recipe-prefill")]
+                    device.prepare_cold_scratch(bjobs.len(), brows.len(), group_start)?;
+                    cuda(unsafe {
+                        ds_recipe_group_cold(
+                            device.cold_stream,
+                            bjobs.as_ptr(),
+                            bjobs.len() as i32,
+                            brows.as_ptr(),
+                            brows.len() as i32,
+                            x_ptr,
+                            x_half,
+                            out_ptr,
+                            cold_ctas(),
+                            batch.len() as i32,
+                        )
+                    })?;
                 }
-                #[cfg(feature = "recipe-prefill")]
-                device.prepare_cold_scratch(bjobs.len(), brows.len(), group_start)?;
-                cuda(unsafe {
-                    ds_recipe_group_cold(
-                        device.cold_stream,
-                        bjobs.as_ptr(),
-                        bjobs.len() as i32,
-                        brows.as_ptr(),
-                        brows.len() as i32,
-                        x_ptr,
-                        x_half,
-                        out_ptr,
-                        cold_ctas(),
-                        batch.len() as i32,
-                    )
-                })?;
+                if jobs.is_empty() {
+                    return Ok(());
+                }
             }
-            if jobs.is_empty() {
-                return Ok(());
+            drop(_cold_range);
+            #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
+            let mut bytes = rows.len()
+                * ((splits as usize * HIDDEN + 2 * INTER) * size_of::<f32>()
+                    + HIDDEN * 2
+                    + size_of::<RoutedRow>())
+                + jobs.len() * size_of::<Job>();
+            #[cfg(feature = "recipe-prefill")]
+            if recipe {
+                bytes = unsafe { ds_recipe_scratch_bytes(jobs.len() as i32, rows.len() as i32, false) };
             }
-        }
-        drop(_cold_range);
-        #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_mut))]
-        let mut bytes = rows.len()
-            * ((splits as usize * HIDDEN + 2 * INTER) * size_of::<f32>()
-                + HIDDEN * 2
-                + size_of::<RoutedRow>())
-            + jobs.len() * size_of::<Job>();
-        #[cfg(feature = "recipe-prefill")]
-        if recipe {
-            bytes = unsafe { ds_recipe_scratch_bytes(jobs.len() as i32, rows.len() as i32, false) };
-        }
-        device.ensure_scratch(bytes, group_start)?;
-        let _hot_range = crate::runtime::phase::range(c"ep_hot");
-        if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") {
-            eprintln!(
-                "moe-group {} device {} jobs {} rows {} splits {splits} job_size {job_size} recipe {recipe} fused {} packed {} mcg {} inline {} graph {} staged {} capacity {capacity}",
-                match self.layer {
-                    Layer::Backbone(l) => format!("backbone {l}"),
-                    Layer::Draft(s) => format!("draft {s}"),
-                },
-                device.device,
-                jobs.len(),
-                rows.len(),
-                device.fused,
-                device.packed_decode,
-                matches!(self.layer, Layer::Draft(_)),
-                device.inline_metadata,
-                self.cuda_graph && !recipe,
-                staged.is_some(),
-            );
-        }
-        let mut scratch = device.scratch as *mut c_void;
-        let (hot_x, hot_x_half) = self.input(staged, recipe);
-        let status = unsafe {
-            ds_moe_run_dev(
-                &mut scratch,
-                &mut device.scratch_bytes,
-                jobs.as_ptr(),
-                jobs.len() as i32,
-                rows.as_ptr(),
-                rows.len() as i32,
-                hot_x as *const f32,
-                staged.map_or(self.weighted, |p| p.output),
-                i32::from(matches!(self.layer, Layer::Draft(_))),
-                splits,
-                device.inline_metadata.into(),
-                if recipe {
-                    3
-                } else if device.fused {
-                    1 + i32::from(device.packed_decode)
-                } else {
-                    0
-                },
-                (self.cuda_graph && !recipe).into(),
-                hot_x_half,
-            )
-        };
-        device.scratch = scratch as usize;
-        // The hot group (borrowed slots included) is issued: later evictions
-        // are ordered after it like any stamped slot's.
-        device.borrowed.clear();
-        cuda(status)
+            device.ensure_scratch(bytes, group_start)?;
+            let _hot_range = crate::runtime::phase::range(c"ep_hot");
+            if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") {
+                eprintln!(
+                    "moe-group {} device {} jobs {} rows {} splits {splits} job_size {job_size} recipe {recipe} fused {} packed {} mcg {} inline {} graph {} staged {} capacity {capacity}",
+                    match self.layer {
+                        Layer::Backbone(l) => format!("backbone {l}"),
+                        Layer::Draft(s) => format!("draft {s}"),
+                    },
+                    device.device,
+                    jobs.len(),
+                    rows.len(),
+                    device.fused,
+                    device.packed_decode,
+                    matches!(self.layer, Layer::Draft(_)),
+                    device.inline_metadata,
+                    self.cuda_graph && !recipe,
+                    staged.is_some(),
+                );
+            }
+            let mut scratch = device.scratch as *mut c_void;
+            let (hot_x, hot_x_half) = self.input(staged, recipe);
+            let status = unsafe {
+                ds_moe_run_dev(
+                    &mut scratch,
+                    &mut device.scratch_bytes,
+                    jobs.as_ptr(),
+                    jobs.len() as i32,
+                    rows.as_ptr(),
+                    rows.len() as i32,
+                    hot_x as *const f32,
+                    staged.map_or(self.weighted, |p| p.output),
+                    i32::from(matches!(self.layer, Layer::Draft(_))),
+                    splits,
+                    device.inline_metadata.into(),
+                    if recipe {
+                        3
+                    } else if device.fused {
+                        1 + i32::from(device.packed_decode)
+                    } else {
+                        0
+                    },
+                    (self.cuda_graph && !recipe).into(),
+                    hot_x_half,
+                )
+            };
+            device.scratch = scratch as usize;
+            cuda(status)
+        })
     }
 
     /// The activation a group reads and whether it is half: the peer's staged
@@ -13322,6 +13333,17 @@ mod cold_resident_first_tests {
         assert!(cache.slots.contains_key(&LAYER.full(5)));
         cache.borrowed.clear();
         assert!(cache.eviction_candidate(group_start).map(|v| v.2) == Some(LAYER.full(5)));
+        // `with_borrowed`: guarded while the group issues, released on every
+        // exit; a failed issue must not leave the slot unevictable for decode.
+        for fail in [false, true] {
+            let out = cache.with_borrowed(vec![LAYER.full(5)], |c| {
+                assert!(c.eviction_candidate(group_start).map(|v| v.2) != Some(LAYER.full(5)));
+                if fail { anyhow::bail!("scratch allocation failed") } else { Ok(7) }
+            });
+            assert_eq!(out.is_err(), fail);
+            assert!(cache.borrowed.is_empty(), "fail={fail}");
+            assert!(cache.eviction_candidate(group_start).map(|v| v.2) == Some(LAYER.full(5)), "fail={fail}");
+        }
         cache.slots.clear();
     }
 
