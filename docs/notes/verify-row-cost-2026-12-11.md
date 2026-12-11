@@ -391,7 +391,8 @@ runtime-switchable through `/admin/flags`; the GPU steps are the plan's Parts B 
   (the builds touch no cache state), so stamps, evictions and fills are unchanged. Safety of the earlier start: the
   refilled slot's previous readers are expert passes of earlier layers, all before the mark; this layer's touched
   experts are never evicted; nothing enqueued since the mark reads a slot; refills in place are off inside prompt lanes
-  and with `WW_ASYNC_TRANSIENTS`.
+  and with `WW_ASYNC_TRANSIENTS`. The last point needs one issuing thread per device, so the flag is inert with
+  `WW_HOMES_THREADS=1` or `WW_DECODE_PIPELINE=1` (neither is a production setting).
 
 **O2b, `WW_FETCH_LATE_ONE=1` (with `WW_FETCH_SPLIT=1`).**
 - **Change.** A late pass of ≤ 2 jobs and ≤ 32 rows runs as one cooperative launch (`late_one_pass`) instead of 7

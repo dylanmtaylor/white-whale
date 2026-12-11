@@ -4744,7 +4744,7 @@ fn forward_resident<const E: usize, const K: usize>(
     // mark instead of behind this layer's entry work (`ds_fetch_copy_h2d_early`),
     // and both devices acquire before either builds (below). Read once per
     // layer; the flag only changes between scheduler steps.
-    let early_marked = fetch_split() && !prefetch() && fetch_early();
+    let early_marked = fetch_split() && !prefetch() && fetch_early() && fetch_early_allowed();
     if early_marked {
         cuda(unsafe { ds_fetch_mark(primary_id) })?;
         if parallel {
@@ -5858,6 +5858,20 @@ pub(crate) fn fetch_early() -> bool {
         return on;
     }
     *ON.get_or_init(|| parse_fetch_flag(crate::env::var("WW_FETCH_EARLY").ok().as_deref()))
+}
+
+/// Whether this boot may use the layer-start mark: one issuing thread per
+/// device, so nothing but this layer's own entry work (which reads no slot)
+/// is enqueued on a device's legacy stream between the mark and a copy.
+/// Per-home issuing threads (`WW_HOMES_THREADS=1`) and the pipelined decode
+/// (`WW_DECODE_PIPELINE=1`) could put another layer's expert pass there, so
+/// `WW_FETCH_EARLY` is inert on such boots (neither is a production setting).
+fn fetch_early_allowed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        crate::env::var("WW_HOMES_THREADS").as_deref() != Ok("1")
+            && crate::env::var("WW_DECODE_PIPELINE").as_deref() != Ok("1")
+    })
 }
 
 /// `WW_FETCH_LATE_ONE=1` (with `WW_FETCH_SPLIT=1`; O2b): a late pass of at
