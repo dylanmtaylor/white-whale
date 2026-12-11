@@ -361,6 +361,11 @@ class ClosedLoop(unittest.TestCase):
         self.assertEqual(c["waits_b"], dict(n=2, sum_ms=20.0, max_ms=10.0))
         self.assertEqual(c["sessions"]["plan-rust-async"]["wait_ms_sum_b"], 20.0)
         self.assertEqual(set(c["a"]), {"tool", "user", "all"})
+        self.assertEqual(c["incomplete"], [])
+        # Review r3: a failed request (no TTFT) or a missing session is not a pass.
+        failed = [dict(r, ttft_s=None) if r["key"] == "plan-rust-async/1.0" else r for r in b]
+        self.assertEqual(tt.closed_compare(a, failed)["incomplete"], ["plan-rust-async"])
+        self.assertEqual(tt.closed_compare(a, b[:2])["incomplete"], ["plan-dashboard-spec"])
         with tempfile.TemporaryDirectory() as d:
             for name, rs in (("a", a), ("b", b)):
                 recs = [dict(task=t, project=PROJECT[t], client=0, rows=[dict(turn=i, request=0, prompt_tokens=100 + i,

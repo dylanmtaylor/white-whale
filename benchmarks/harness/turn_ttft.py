@@ -565,7 +565,11 @@ def closed_compare(a_rows, b_rows) -> dict[str, Any]:
                               delta_s=_r(tb - ta, 4), wait_ms_sum_b=_r(sum(waits), 1))
     waits = [r["own_wait_ms"] for r in b_rows if r.get("own_wait_ms") is not None]
     deltas = [s["delta_s"] for s in sessions.values()]
-    return dict(a=per_class(a_rows), b=per_class(b_rows), sessions=sessions,
+    # A session missing from an arm, with another request count or a request without a TTFT (an error counts 0 in
+    # the sums above) cannot pass the gate: its ΔS would understate the cost.
+    incomplete = sorted(t for t in set(sa) | set(sb) if t not in sa or t not in sb or len(sa[t]) != len(sb[t])
+                        or any(r["ttft_s"] is None for r in sa[t] + sb[t]))
+    return dict(a=per_class(a_rows), b=per_class(b_rows), sessions=sessions, incomplete=incomplete,
                 max_session_delta=max(deltas) if deltas else None,
                 mean_session_delta=_r(mean(deltas), 4) if deltas else None,
                 waits_b=dict(n=len(waits), sum_ms=_r(sum(waits), 1), max_ms=max(waits) if waits else None))
@@ -584,7 +588,7 @@ def cmd_closed_pair(a) -> int:
     if a.max_session_delta is not None:
         worst = res["max_session_delta"]
         res["gate"] = dict(max_session_delta=a.max_session_delta,
-                           passed=worst is not None and worst <= a.max_session_delta)
+                           passed=worst is not None and worst <= a.max_session_delta and not res["incomplete"])
     print(json.dumps(res))
     return 5 if a.max_session_delta is not None and not res["gate"]["passed"] else 0
 

@@ -599,6 +599,25 @@ fn conversation_identity_is_the_prefix_key_chain() {
     assert!(e.convs.positions(usize::MAX).is_empty());
 }
 
+/// Review r3: two conversations whose prompts are identical (the same task
+/// from two clients, admitted before either finished) share an anchor; each
+/// exact re-send is checked against its own prediction, not the most recent
+/// finish's, so neither flips the other's state.
+#[test]
+fn conversations_sharing_an_anchor_keep_their_own_predictions() {
+    let mut e = Engine::new();
+    let prompt = [tokens(47, 3000), vec![A, OPEN]].concat();
+    let (out_a, out_b) = (output_of(47, 0, 300, true), output_of(48, 0, 320, true));
+    assert_eq!(e.admit(&prompt).id, None);
+    let (ida, _, _) = e.finish(None, &prompt, &out_a);
+    let (idb, _, _) = e.finish(None, &prompt, &out_b);
+    assert_ne!(ida, idb);
+    for (id, out, seed) in [(ida, &out_a, 1), (idb, &out_b, 2)] {
+        assert_eq!(e.admit(&resend(&prompt, out, true, seed)), Check { id: Some(id), matched: Some(true) });
+        assert_eq!(e.convs.proof(id), Some((Proof::Matches, true)));
+    }
+}
+
 #[test]
 fn eligibility_follows_the_proof_and_the_first_turn_policy() {
     assert_eq!(eligible(Proof::Unknown, false, false), Err(Skip::Unproven));

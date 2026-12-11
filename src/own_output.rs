@@ -650,7 +650,15 @@ impl Conversations {
         let has = |(at, key): (usize, Key)| keys.iter().any(|&(p, k)| p == at && k == key);
         let Some(i) = (0..self.entries.len())
             .filter(|&i| has(self.entries[i].anchor))
-            .max_by_key(|&i| (self.entries[i].anchor.0, i))
+            // Two conversations whose last prompts agree up to the anchor
+            // (identical prompts that differ in at most the final block, e.g.
+            // the same task sent by two clients) share it: prefer the one
+            // whose pending prediction this prompt re-sends, so an exact
+            // re-send is never checked against the other's prediction.
+            .max_by_key(|&i| {
+                let c = &self.entries[i];
+                (c.anchor.0, c.end.is_some_and(|end| end.0 < len && has(end)), i)
+            })
         else {
             return Check::default();
         };
