@@ -856,6 +856,15 @@ fn conditions_refuse_unreachable_combinations() {
     assert!(condition_refusal(&share, view(&[]), None).is_none());
     assert!(condition_refusal(&share, view(&[]), Some("needs an active WW_PREFIX_GRID")).unwrap().contains("inert"));
     assert!(condition_refusal(&view(&[("WW_PREFIX_SHARE", "0")]), view(&[]), Some("x")).is_none());
+    // A boot that set 1 and is inert: its own value (present in every merged
+    // view) does not refuse an unrelated change.
+    let boot_share = view(&[("WW_PREFIX_SHARE", "1"), ("WW_LOOKUP_K", "32")]);
+    assert!(condition_refusal(&boot_share, view(&[("WW_PREFIX_SHARE", "1")]), Some("x")).is_none());
+    // Unset WW_LOOKUP_K is the default 32: wider than a boot at 16.
+    let unset_k = view(&[("WW_PROMPT_LOOKUP", "1")]);
+    let boot16: &'static [(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "16")];
+    assert!(condition_refusal(&unset_k, view(boot16), None).unwrap().contains("WW_LOOKUP_K=32"));
+    assert!(condition_refusal(&unset_k, view(&[("WW_PROMPT_LOOKUP", "1")]), None).is_none());
 }
 
 /// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),

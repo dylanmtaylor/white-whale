@@ -500,7 +500,9 @@ pub(crate) fn condition_refusal(
     }
     if boot_lookup {
         let boot_k = boot("WW_LOOKUP_K").and_then(|v| v.parse::<usize>().ok()).unwrap_or(32);
-        if let Some(k) = view("WW_LOOKUP_K").and_then(|v| v.parse::<usize>().ok()) {
+        // Unset (`""`) is the reader's default width, 32 (`knobs`), which is
+        // wider than a boot below 32.
+        if let Some(k) = view("WW_LOOKUP_K").map_or(Some(32), |v| v.parse::<usize>().ok()) {
             if k > boot_k {
                 return Some(format!(
                     "WW_LOOKUP_K={k} is wider than the boot's {boot_k} (the warm-up verified lookup widths up to it)"
@@ -508,7 +510,10 @@ pub(crate) fn condition_refusal(
             }
         }
     }
-    if view("WW_PREFIX_SHARE").as_deref() == Some("1") {
+    // Only a change to 1: a boot that set 1 and is inert stays inert either
+    // way (`prefix_share::effective`), and refusing its own value would refuse
+    // every later change of any flag on that boot.
+    if view("WW_PREFIX_SHARE").as_deref() == Some("1") && boot("WW_PREFIX_SHARE").as_deref() != Some("1") {
         if let Some(why) = share_inert {
             return Some(format!("WW_PREFIX_SHARE=1 would be inert on this boot: {why}"));
         }
