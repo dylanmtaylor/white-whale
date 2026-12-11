@@ -462,7 +462,7 @@ impl Model {
         self.rt.moe_y_b16 = false;
         let y = result?;
         phase::add(phase::MOE, t);
-        if crate::env::var_os("WW_ACT_TRACE").is_some() || crate::env::var_os("WW_DEBUG_SYNC").is_some() {
+        if crate::env::var("WW_ACT_TRACE").as_deref() == Ok("1") || crate::env::var("WW_DEBUG_SYNC").as_deref() == Ok("1") {
             moe::flush_deferred_finish(&self.rt)?;
         }
         self.rt
