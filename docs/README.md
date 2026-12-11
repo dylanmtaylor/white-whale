@@ -30,6 +30,7 @@ Root documents:
 | [API.md](../API.md) | Request and response details of the HTTP API |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Third-party licenses and notices |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Engine conventions for changes (new flags are runtime-switchable by default) |
+| [AGENTS.md](../AGENTS.md) | Working notes for coding agents: layout, build/test, benchmarking rules |
 
 Records:
 

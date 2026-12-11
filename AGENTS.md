@@ -2,6 +2,8 @@
 
 Working notes for coding agents (and people) in this repository. The README is the human summary; this file says how to
 work here safely: where facts live, how to build and test, what the benchmarking rules are, and what never to do.
+Code conventions are in [CONTRIBUTING.md](CONTRIBUTING.md); documentation rules are in the
+[documentation guidelines](docs/documentation-guidelines.md).
 
 ## What this repository is
 
@@ -39,7 +41,7 @@ work here safely: where facts live, how to build and test, what the benchmarking
 | Experiment results, verdicts, open items | [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md) |
 | Engine internals | [docs/engine.md](docs/engine.md) |
 | Conventions for code changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| How documentation must look | `docs/documentation-guidelines.md` (being added 2026-12-11; until then: README = summary, tables and lists over paragraphs, no paragraph over ~4 lines, never change a fact while restyling) |
+| How documentation must look | [docs/documentation-guidelines.md](docs/documentation-guidelines.md): the document map, truthfulness and form rules |
 
 Dated notes and reports are records: append a dated correction, never rewrite them.
 

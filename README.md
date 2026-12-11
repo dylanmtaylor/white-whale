@@ -109,6 +109,7 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
 | How it got fast | [FINDINGS.md](FINDINGS.md) |
 | Conventions for changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Working notes for coding agents: layout, build/test, benchmarking rules | [AGENTS.md](AGENTS.md) |
 | Terms used across the docs (C1/C6, prime, TTFT, drafter, ...) | [Glossary](docs/glossary.md) |
 | How the docs are written | [Documentation guidelines](docs/documentation-guidelines.md) |
 | Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/notes/development-history.md) · [Benchmark history and fixed faults](docs/notes/benchmark-history.md) · [Compose profiles](deploy/profiles/) |

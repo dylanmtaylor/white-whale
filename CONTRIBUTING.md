@@ -39,8 +39,7 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 
 ## Documentation
 
-- Follow the [documentation guidelines](docs/documentation-guidelines.md): short paragraphs, lists and tables for
-  enumerated facts, one place per fact.
+- Follow the [documentation guidelines](docs/documentation-guidelines.md): the document map, the form rules and the
+  checks to run before a docs commit.
 - Use the terms defined in the [glossary](docs/glossary.md), and link to it at a term's first use.
-- Before committing a docs change, run `python3 tools/check_links.py`, `python3 tools/check_names.py` and the docs
-  tests (`python3 -m unittest discover -s tests -p 'test_docs*'`).
+- Working rules for agents (layout, build/test, benchmarking): [AGENTS.md](AGENTS.md).

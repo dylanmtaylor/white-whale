@@ -17,6 +17,8 @@ One place per fact. Every other place links to it.
 | [BENCHMARKS.md](../BENCHMARKS.md) | The current White Whale vs vLLM comparison | Old comparisons ([benchmark history](notes/benchmark-history.md)) |
 | [FINDINGS.md](../FINDINGS.md) | The optimisation journey: what was tried, what worked, why | The per-round record |
 | [CHANGELOG.md](../CHANGELOG.md) | Production image history | Nothing else; never repeat image history inline elsewhere |
+| [AGENTS.md](../AGENTS.md) | Working rules for agents: layout, build and test, benchmarking rules, records | Doc rules (this file), code conventions ([CONTRIBUTING.md](../CONTRIBUTING.md)) |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Conventions for code changes (runtime flags, production promotions) | Working rules (AGENTS.md) |
 | [CONFIGURATION.md](../CONFIGURATION.md) | Every flag and setup variable | Hand edits: it is generated from `tools/configuration.toml`; edit the toml |
 | [API.md](../API.md) | HTTP endpoints, request and response details | Flags |
 | `docs/*.md` | Deep dives: requirements, setup, operate, workstation, names, engine, dashboard, [glossary](glossary.md) | Dated records |
