@@ -34,7 +34,7 @@ Merge conflicts and their resolution:
 |---:|---|---|---|---|
 | 1 | Medium | `native/moe.cu` `launch_flat` | With the flag on and the work within one wave, the branch launched `project_flat` on a 1-D grid with one item per CTA, not today's launch | Fixed |
 | 2 | Medium | `benchmarks/micro/verify-row-expert-micro.cu` timing loop | The timed gate/up launch includes the host's submission latency, which biases the absolute 7 µs fixed-cost bar | Fixed |
-| 3 | Medium (test gap) | `cuda_fetch_early_late_one_match` | The O2a test copies into fresh poisoned slots, so it never refills a slot that an earlier pass still reads: the one hazard O2a introduces | Open: add before Part C |
+| 3 | Medium (test gap) | `cuda_fetch_early_late_one_match` | The O2a test copies into fresh poisoned slots, so it never refills a slot that an earlier pass still reads: the one hazard O2a introduces | Test added 2026-12-11 (merge to main, compiles; not yet run): runs in the next GPU session |
 | 4 | Low | `ds_moe_late_one` | Cooperative launch beside concurrent prompt-lane kernels: no deadlock, but the grid can wait for SMs to drain | Open: Part C guard |
 | 5 | Low | `project_flat` SASS | Block indices move from the uniform datapath to per-thread registers (368 → 440 instructions for gate/up), plus two integer divisions per item | Microbench decides |
 | 6 | Low | `benchmarks/micro/build.py` | The microbench builds against the branch name `feature/expert-row-cost`, which disappears after the merge | Pin a commit at merge |
@@ -64,7 +64,7 @@ Merge conflicts and their resolution:
   event runs.
 - Compiled with nvcc 13.5 (`-arch=sm_120f`, no device); not run.
 
-**3. The O2a GPU test does not exercise the hazard (open).**
+**3. The O2a GPU test does not exercise the hazard (test added, not yet run).**
 - The early copy is safe only if every earlier reader of the refilled slot is on the legacy stream before the mark.
   The test uploads into fresh, 0xFF-poisoned slots, so a wrong wait would go unnoticed.
 - Add a case: run a pass that reads expert A from slot S, with a `hold` kernel ahead of it so it is still running.
@@ -215,8 +215,8 @@ merges, as the other entries pin experiment commits.
    - `env -u SHELLOPTS bash tools/test_gpu.sh cuda_expert_epilogue_fuse_matches -- --nocapture`
 2. O1 identity: `env -u SHELLOPTS bash tools/test_gpu.sh cuda_expert_flat_matches -- --nocapture`. Expect
    "bit-identical" on every line and more than 0 flat launches (the 36- and 48-token passes loop).
-3. O2 identity: `env -u SHELLOPTS bash tools/test_gpu.sh cuda_fetch_early_late_one_match -- --nocapture`. Then add
-   the finding-3 case before Part C.
+3. O2 identity: `env -u SHELLOPTS bash tools/test_gpu.sh cuda_fetch_early_late_one_match -- --nocapture`. It now
+   includes the finding-3 refill race (both lines must print, the negative control with pass 1 != A).
 4. O2b under racecheck, once: `compute-sanitizer --tool racecheck` (or `synccheck`) on the test binary with filter
    `cuda_fetch_early_late_one_match`. This covers the grid barrier and the `.cg` loads.
 5. Part B microbench (`benchmarks/micro/build.py verify-row-expert-micro`, after pinning finding 6), one card.

@@ -13378,7 +13378,10 @@ mod tests {
     /// descriptors (`late_one_descriptors` + `ds_moe_late_one`) when it fits
     /// (one and two fetched experts here), else today's view + builder +
     /// pass. Asserts bit-identical outputs, that early copies and one-launch
-    /// late passes both ran, and that the larger sets fell back. Run (GPU agent):
+    /// late passes both ran, and that the larger sets fell back. Then the
+    /// refill race (review finding 3): an early copy into a slot an earlier
+    /// pass still reads (held by a spin) must wait for that pass, and the
+    /// negative control (mark before the reader) must differ. Run (GPU agent):
     /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
     ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
     ///   cuda_fetch_early_late_one_match -- --ignored --nocapture
@@ -13392,6 +13395,7 @@ mod tests {
             fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
             fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
             fn ds_expert_flat_force(v: i32);
+            fn ds_hop_debug_spin(device: i32, ns: u64) -> i32;
         }
         const H2D: i32 = 1;
         const D2H: i32 = 2;
@@ -13606,6 +13610,71 @@ mod tests {
                 }
             }
             unsafe { ds_expert_flat_force(-1) };
+            // Refill race (review finding 3, docs/notes/expert-row-cost-2026-12-11-review.md): the
+            // early copy refills a slot S that an earlier pass still reads. Pass 1 reads expert
+            // `ea` from S (bytes A) behind a 20 ms spin on the legacy stream, so it is still queued
+            // when B's bytes are copied into S with `ds_fetch_copy_h2d_early`; pass 2 (after the
+            // join) reads S again. Correct order: the mark is recorded after pass 1 is enqueued, so
+            // the copy waits for it: pass 1 = the A reference, pass 2 = the B reference. Negative
+            // control: the mark recorded before the spin and pass 1 lets the copy (~1 ms) land
+            // while pass 1 is held, so pass 1 must differ from the A reference (else the case
+            // cannot detect a wrong wait). Run once under compute-sanitizer racecheck too.
+            const SPIN_NS: u64 = 20_000_000;
+            let ea = unique[0];
+            let ia = experts.iter().position(|&e| e == ea).unwrap();
+            let ib = (ia + 1) % experts.len();
+            let slot = alloc(SLOT_BYTES)?;
+            owned.push(slot);
+            let out2 = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+            owned.push(out2 as *mut c_void);
+            let mut b_slots = reference_slots.clone();
+            b_slots[ia] = reference_slots[ib];
+            set_table(&b_slots)?;
+            poison_out()?;
+            build(table, false, 0, max_rows)?;
+            cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })?;
+            let reference_b = read(out)?;
+            ensure!(reference_b != reference[0], "refill race: expert bytes A and B give the same output");
+            let mut race_slots = reference_slots.clone();
+            race_slots[ia] = slot;
+            for mark_first in [false, true] {
+                upload(slot, contents[ia].as_ptr() as *const c_void, SLOT_BYTES)?;
+                set_table(&race_slots)?;
+                poison_out()?;
+                cuda(unsafe { cudaMemset(out2 as *mut c_void, 0x7f, max_rows * HIDDEN * 4) })?;
+                cuda(unsafe { cudaDeviceSynchronize() })?;
+                let early_at = unsafe { ds_fetch_early_copies() };
+                if mark_first {
+                    cuda(unsafe { ds_fetch_mark(0) })?;
+                }
+                cuda(unsafe { ds_hop_debug_spin(0, SPIN_NS) })?;
+                cuda(unsafe { cudaSetDevice(0) })?;
+                build(table, false, 0, max_rows)?;
+                cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })?;
+                if !mark_first {
+                    cuda(unsafe { ds_fetch_mark(0) })?;
+                }
+                cuda(unsafe { ds_fetch_copy_h2d_early(slot, pinned[ib], SLOT_BYTES) })?;
+                unsafe { ds_fetch_unmark(0) };
+                cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
+                build(table, false, 0, max_rows)?;
+                cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out2, 0, 8, 2) })?;
+                let (first, second) = (read(out)?, read(out2)?);
+                ensure!(unsafe { ds_fetch_early_copies() } > early_at, "refill race: the copy did not take the early path");
+                let (first_a, second_b) = (first == reference[0], second == reference_b);
+                eprintln!(
+                    "fetch early refill race ({}): pass 1 {} A, pass 2 {} B",
+                    if mark_first { "negative control, mark before the reader" } else { "mark after the reader" },
+                    if first_a { "=" } else { "!=" },
+                    if second_b { "=" } else { "!=" }
+                );
+                ensure!(second_b, "refill race (mark_first {mark_first}): the pass after the join did not read B");
+                if mark_first {
+                    ensure!(!first_a, "refill race negative control: pass 1 still read A, so the case cannot detect a wrong wait");
+                } else {
+                    ensure!(first_a, "refill race: the early copy overtook the pass still reading the slot");
+                }
+            }
             let (early, one) =
                 unsafe { (ds_fetch_early_copies() - early_before, ds_moe_late_one_launches() - one_before) };
             eprintln!("fetch early + late one: {early} early copies, {one} one-launch late passes, {fallback} stock late passes");

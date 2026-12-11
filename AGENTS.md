@@ -109,8 +109,10 @@ deleted. Watch the kernel Xid count before and after every boot; a new Xid stops
 
 ## This workstation versus other hosts
 
-- On the benchmark workstation the engine is one entry of a private model-rotation tool (`model-cli`, in a separate
-  internal repository) behind a LiteLLM proxy. Nothing in this repository requires it: `compose.yml` with the TP2
-  profile is the full production definition, and a public `ww` tool for start/stop/status/client setup is being added
-  (2026-12-11). Treat any remaining `model-cli` mention outside `docs/workstation.md` and the dated records as a defect.
+- On the benchmark workstation the engine is one entry of a private model-rotation tool (named in
+  `docs/workstation.md`, in a separate internal repository) behind a LiteLLM proxy. Nothing in this repository requires it: `compose.yml` with the TP2
+  profile is the full production definition, and the public `tools/ww` starts, stops and inspects it (`up`, `down`,
+  `status`, `env`, `logs`, `client`; [Operate](docs/operate.md#commands)); the benchmark harness restores production
+  with `tools/ww up`. Treat any mention of that tool outside `docs/workstation.md` and the dated records as a defect
+  (`tests/test_ww.py` enforces it).
 - `~/llm` paths and `~/llm/models/.env` are that workstation's; the bridge is `WW_ENV_FILE`.
