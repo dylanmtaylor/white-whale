@@ -627,6 +627,8 @@ Endpoints: see [API.md](API.md). Routes of `src/api.rs` (`fn router`, `fn admin_
 | top | `--no-gpu` |  | top: do not run nvidia-smi; automatic when nvidia-smi is not on PATH. |
 | top | `--json` |  | top: print one JSON snapshot (two samples one interval apart) and exit; 0 when the engine answered, else 1. |
 | top | `--screen` |  | top: print one rendered COLSxROWS frame as text and exit. The default without a terminal (stdin or stdout not a TTY, e.g. docker exec without -it), at COLUMNS x LINES, else 120x40, with a note on stderr. |
+| top | `--page` | `1` | top: page shown first in the live view, or printed by --screen: 1 overview, 2 requests, 3 steps, 4 gpus, 5 memory, 6 counters, 7 flags, 8 errors. |
+| top | `--no-color` |  | top: no colours (also when NO_COLOR is set and not empty); bold and reverse video stay. The --screen text is colour-free either way. |
 | top | `--log` |  | top: append one CSV row per sample to FILE. |
 
 ## Compose files and profiles

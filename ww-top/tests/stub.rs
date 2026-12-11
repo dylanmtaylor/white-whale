@@ -33,7 +33,8 @@ fn stub(metrics: &'static str, key: Option<&'static str>) -> String {
             let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
             let authed = key.is_none_or(|k| auth.as_deref() == Some(&format!("Bearer {k}")));
             let (code, body) = match path.as_str() {
-                _ if !authed => ("401 Unauthorized", "{}".to_string()),
+                _ if !authed && path != "/health" => ("401 Unauthorized", "{}".to_string()),
+                "/health" => ("200 OK", String::new()),
                 "/metrics" => ("200 OK", metrics.to_string()),
                 "/v1/models" => (
                     "200 OK",
@@ -115,21 +116,82 @@ fn unauthorized_and_disconnected() {
 }
 
 #[test]
-fn screen_hides_proposed_panels_until_published() {
-    let (code, live) = ww_top(&["--screen", "150x50", "--base", &stub(LIVE, None)]);
+fn screen_pages_hide_proposed_panels_until_published() {
+    let live_base = stub(LIVE, None);
+    let (code, live) = ww_top(&["--screen", "150x50", "--base", &live_base]);
     assert_eq!(code, 0);
-    assert!(live.contains("White Whale") && live.contains("capacity") && live.contains("counters"));
-    assert!(!live.contains(" requests (") && !live.contains("step ms p50"));
-
-    let (code, prop) = ww_top(&["--screen", "150x56", "--base", &stub(PROPOSED, None)]);
-    assert_eq!(code, 0);
-    assert!(prop.contains(" requests (3) "), "{prop}");
     assert!(
-        prop.contains("req-00000016") && prop.contains("prefill") && prop.contains("anthropic")
+        live.contains("White Whale") && live.contains("capacity") && live.contains("6 counters")
     );
-    assert!(prop.contains("step ms p50 18.4 p95 41.0 max 96.3") && prop.contains("since boot"));
-    assert!(prop.contains("prefix RAM") && prop.contains("experts"));
-    assert!(prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("uptime 1h23m"));
+    assert!(!live.contains(" requests · top"), "{live}");
+    let (_, req) = ww_top(&["--screen", "150x50", "--page", "2", "--base", &live_base]);
+    assert!(req.contains("requests[] is not in /metrics"), "{req}");
+    let (_, steps) = ww_top(&["--screen", "150x50", "--page", "3", "--base", &live_base]);
+    assert!(steps.contains("not in /metrics (step_time_ms)"), "{steps}");
+
+    let prop_base = stub(PROPOSED, None);
+    let (code, prop) = ww_top(&["--screen", "150x56", "--base", &prop_base]);
+    assert_eq!(code, 0);
+    assert!(prop.contains(" requests · top 3 of 3 "), "{prop}");
+    assert!(
+        prop.contains("prefix RAM") && prop.contains("experts"),
+        "{prop}"
+    );
+    assert!(
+        prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("uptime 1h23m"),
+        "{prop}"
+    );
+    let (_, req) = ww_top(&["--screen", "150x56", "--page", "2", "--base", &prop_base]);
+    assert!(
+        req.contains(" requests 3 ") && req.contains("req-00000016"),
+        "{req}"
+    );
+    assert!(
+        req.contains("prefill") && req.contains("anthropic") && req.contains("65536/120034"),
+        "{req}"
+    );
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &prop_base]);
+    assert!(
+        steps.contains("18.40 ms") && steps.contains("since boot, idle interval"),
+        "{steps}"
+    );
+}
+
+#[test]
+fn screen_renders_every_page() {
+    let base = stub(ENGINE, None);
+    let marks = [
+        "ww-top · overview",
+        "requests 2",
+        "step time (rolling window)",
+        "GPU sampling is off",
+        "prefix tier",
+        "counters 1–",
+        "runtime flags · generation 0",
+        "events ·",
+    ];
+    for (n, mark) in (1..=8).zip(marks) {
+        let page = n.to_string();
+        let (code, out) = ww_top(&["--screen", "120x40", "--page", &page, "--base", &base]);
+        assert_eq!(code, 0, "page {n}: {out}");
+        assert_eq!(out.lines().count(), 40, "page {n}");
+        assert!(out.contains(mark), "page {n}: {mark}\n{out}");
+        let (code, plain) = ww_top(&[
+            "--screen",
+            "120x40",
+            "--page",
+            &page,
+            "--no-color",
+            "--base",
+            &base,
+        ]);
+        assert_eq!(code, 0);
+        assert_eq!(plain.lines().count(), 40);
+    }
+    let (code, _) = ww_top(&["--screen", "120x40", "--page", "9", "--base", &base]);
+    assert_eq!(code, 2, "--page takes 1 to 8");
+    let (code, _) = ww_top(&["--screen", "120x40", "--page", "0", "--base", &base]);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -144,16 +206,17 @@ fn no_terminal_falls_back_to_one_screen_frame() {
         .map_or(40, |n| n.max(20));
     assert_eq!(out.lines().count(), rows, "{out}");
     assert!(
-        out.contains("White Whale") && out.contains("counters"),
+        out.contains("White Whale") && out.contains("6 counters"),
         "{out}"
     );
 }
 
 #[test]
 fn screen_renders_the_engine_serializer_sample() {
-    let (code, out) = ww_top(&["--screen", "150x56", "--base", &stub(ENGINE, None)]);
+    let base = stub(ENGINE, None);
+    let (code, out) = ww_top(&["--screen", "150x56", "--page", "2", "--base", &base]);
     assert_eq!(code, 0);
-    assert!(out.contains(" requests (2) "), "{out}");
+    assert!(out.contains(" requests 2 "), "{out}");
     assert!(
         out.contains("req_live")
             && out.contains("req_done")
@@ -161,12 +224,14 @@ fn screen_renders_the_engine_serializer_sample() {
             && out.contains("agent-"),
         "{out}"
     );
+    let (_, steps) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &base]);
     assert!(
-        out.contains("step ms p50 18.5 p95 18.5 max 18.5") && out.contains("since boot"),
-        "{out}"
+        steps.contains("18.50 ms") && steps.contains("since boot, idle interval"),
+        "{steps}"
     );
+    let (_, out) = ww_top(&["--screen", "150x56", "--base", &base]);
     assert!(
-        out.contains("white-whale:test @ 1ba724cea040") && out.contains("uptime 1h23m"),
+        out.contains("white-whale:test @ 1ba724c") && out.contains("uptime 1h23m"),
         "{out}"
     );
     let (code, json) = ww_top(&["--json", "--base", &stub(ENGINE, None)]);

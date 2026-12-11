@@ -283,6 +283,14 @@ effect = "top: print one JSON snapshot (two samples one interval apart) and exit
 default = ""
 effect = "top: print one rendered COLSxROWS frame as text and exit. The default without a terminal (stdin or stdout not a TTY, e.g. docker exec without -it), at COLUMNS x LINES, else 120x40, with a note on stderr."
 
+[cli."top --page"]
+default = "1"
+effect = "top: page shown first in the live view, or printed by --screen: 1 overview, 2 requests, 3 steps, 4 gpus, 5 memory, 6 counters, 7 flags, 8 errors."
+
+[cli."top --no-color"]
+default = ""
+effect = "top: no colours (also when NO_COLOR is set and not empty); bold and reverse video stay. The --screen text is colour-free either way."
+
 [cli."top --log"]
 default = ""
 effect = "top: append one CSV row per sample to FILE."

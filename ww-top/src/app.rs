@@ -1,20 +1,197 @@
-//! Dashboard state: the last samples, the rate baseline and the time series.
-use crate::client::{GpuState, Sample, Status};
+//! Dashboard state: the last samples, the rate baseline, the time series, the event log and the page /
+//! navigation state; `handle_key` maps a key to a state change or an [`Action`] for the main loop.
+use crate::client::{GpuState, Health, Sample, Status};
 use crate::metrics::{self, CounterRow, Derived};
-use serde_json::{Value, json};
+use crate::theme::Theme;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::{Map, Value, json};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Instant;
 
 /// Samples kept per time series.
 pub const HISTORY: usize = 600;
+/// Events kept for the errors page.
+pub const EVENTS: usize = 500;
+
+/// The dashboard pages, in tab order (`1`–`8`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Requests,
+    Steps,
+    Gpus,
+    Memory,
+    Counters,
+    Flags,
+    Errors,
+}
+
+impl Page {
+    pub const ALL: [Page; 8] = [
+        Page::Overview,
+        Page::Requests,
+        Page::Steps,
+        Page::Gpus,
+        Page::Memory,
+        Page::Counters,
+        Page::Flags,
+        Page::Errors,
+    ];
+    /// 1-based page number.
+    pub fn number(self) -> usize {
+        Page::ALL.iter().position(|p| *p == self).unwrap() + 1
+    }
+    pub fn from_number(n: usize) -> Option<Page> {
+        n.checked_sub(1).and_then(|i| Page::ALL.get(i).copied())
+    }
+    /// Tab label.
+    pub fn name(self) -> &'static str {
+        match self {
+            Page::Overview => "overview",
+            Page::Requests => "requests",
+            Page::Steps => "steps",
+            Page::Gpus => "gpus",
+            Page::Memory => "memory",
+            Page::Counters => "counters",
+            Page::Flags => "flags",
+            Page::Errors => "errors",
+        }
+    }
+    /// Help-overlay description.
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Requests => "Requests",
+            Page::Steps => "Steps & speculation",
+            Page::Gpus => "GPUs",
+            Page::Memory => "Memory & prefix",
+            Page::Counters => "Counters",
+            Page::Flags => "Runtime flags",
+            Page::Errors => "Errors & events",
+        }
+    }
+    pub fn next(self) -> Page {
+        Page::from_number(self.number() % 8 + 1).unwrap()
+    }
+    pub fn prev(self) -> Page {
+        Page::from_number((self.number() + 6) % 8 + 1).unwrap()
+    }
+}
+
+/// Requests-page sort keys, in `s` order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortKey {
+    Newest,
+    Context,
+    TokS,
+    Ttft,
+    Phase,
+    Id,
+}
+
+impl SortKey {
+    pub fn next(self) -> SortKey {
+        match self {
+            SortKey::Newest => SortKey::Context,
+            SortKey::Context => SortKey::TokS,
+            SortKey::TokS => SortKey::Ttft,
+            SortKey::Ttft => SortKey::Phase,
+            SortKey::Phase => SortKey::Id,
+            SortKey::Id => SortKey::Newest,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            SortKey::Newest => "newest first",
+            SortKey::Context => "context desc",
+            SortKey::TokS => "tok/s desc",
+            SortKey::Ttft => "TTFT desc",
+            SortKey::Phase => "phase",
+            SortKey::Id => "id",
+        }
+    }
+}
+
+/// What a key asks the main loop to do beyond the state change `handle_key` already made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    None,
+    Quit,
+    /// Pause state changed (the collector follows `app.paused`).
+    Pause,
+    /// Multiply the interval by this factor.
+    Interval(f64),
+    Snapshot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+/// One entry of the errors page's event log (derived by comparing consecutive samples).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub unix_ms: u128,
+    pub level: Level,
+    pub text: String,
+}
+
+/// One GPU's time series point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuPoint {
+    pub util_pct: Option<f64>,
+    pub mem_used_mib: Option<f64>,
+    pub power_w: Option<f64>,
+    pub temp_c: Option<f64>,
+}
+
+/// One flags-page row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlagRow {
+    pub name: String,
+    /// `runtime_flags.boot` when the engine publishes it, else the value ww-top saw first.
+    pub base: Option<String>,
+    pub live: String,
+    pub switchable: bool,
+}
+
+impl FlagRow {
+    pub fn changed(&self) -> bool {
+        self.base.as_deref().is_some_and(|b| b != self.live)
+    }
+}
 
 pub struct App {
     pub base: String,
     pub key_mode: String,
     pub interval_s: f64,
     pub paused: bool,
+    /// nvidia-smi sampling is on (off with `--no-gpu` or without nvidia-smi).
     pub show_gpu: bool,
-    pub scroll: usize,
+    pub theme: Theme,
+    pub page: Page,
+    pub help: bool,
+    /// `/` filter being typed on the counters or flags page.
+    pub input: bool,
+    pub counter_filter: String,
+    pub counter_scroll: usize,
+    pub flag_filter: String,
+    pub flag_scroll: usize,
+    pub req_sort: SortKey,
+    pub req_sel: usize,
+    /// Requests table: first scrollable column shown (`h`/`l`).
+    pub req_hscroll: usize,
+    /// Vertical scroll of the section pages (steps, GPUs, memory, errors).
+    pub page_scroll: usize,
+    /// Rows the last drawn scrollable list could show, and the section pages' last maximum scroll, so
+    /// keys clamp to what is on screen.
+    pub viewport: Cell<usize>,
+    pub page_scroll_max: Cell<usize>,
+    pub req_hscroll_max: Cell<usize>,
     /// Footer message (parse errors, snapshot paths) and when it was set.
     pub message: Option<(String, Instant)>,
     pub last: Option<Sample>,
@@ -24,6 +201,11 @@ pub struct App {
     pub baseline: Option<Sample>,
     pub derived: Derived,
     pub history: VecDeque<Derived>,
+    /// Per GPU index, its time series.
+    pub gpu_history: Vec<(String, VecDeque<GpuPoint>)>,
+    /// Runtime-flag values first seen on this engine boot (the flags page's reference column).
+    pub flags_first: Option<Map<String, Value>>,
+    pub events: VecDeque<Event>,
     /// First successful sample of this connection (stands in for uptime until /metrics has one).
     pub connected_since: Option<Instant>,
 }
@@ -36,7 +218,21 @@ impl App {
             interval_s,
             paused: false,
             show_gpu,
-            scroll: 0,
+            theme: Theme { color: true },
+            page: Page::Overview,
+            help: false,
+            input: false,
+            counter_filter: String::new(),
+            counter_scroll: 0,
+            flag_filter: String::new(),
+            flag_scroll: 0,
+            req_sort: SortKey::Newest,
+            req_sel: 0,
+            req_hscroll: 0,
+            page_scroll: 0,
+            viewport: Cell::new(20),
+            page_scroll_max: Cell::new(0),
+            req_hscroll_max: Cell::new(0),
             message: None,
             last: None,
             cur_ok: None,
@@ -44,20 +240,89 @@ impl App {
             baseline: None,
             derived: Derived::default(),
             history: VecDeque::new(),
+            gpu_history: Vec::new(),
+            flags_first: None,
+            events: VecDeque::new(),
             connected_since: None,
         }
     }
 
+    fn event(&mut self, unix_ms: u128, level: Level, text: String) {
+        self.events.push_back(Event {
+            unix_ms,
+            level,
+            text,
+        });
+        while self.events.len() > EVENTS {
+            self.events.pop_front();
+        }
+    }
+
     pub fn push(&mut self, s: Sample) {
-        if s.metrics.is_some() {
+        let was = self.last.as_ref().map(|l| l.status.clone());
+        if was.as_ref() != Some(&s.status) {
+            match &s.status {
+                Status::Ok => {
+                    if was.is_some() {
+                        self.event(s.unix_ms, Level::Info, "connected".into());
+                    }
+                }
+                st => self.event(s.unix_ms, Level::Error, st.label()),
+            }
+        }
+        let was_health = self
+            .last
+            .as_ref()
+            .and_then(|l| l.health.as_ref())
+            .map(Health::ok);
+        if let Some(h) = &s.health
+            && was_health != Some(h.ok())
+            && (was_health.is_some() || !h.ok())
+        {
+            let level = if h.ok() { Level::Info } else { Level::Error };
+            self.event(s.unix_ms, level, format!("/health {}", h.label()));
+        }
+        if let GpuState::Ok(gpus) = &s.gpus {
+            for g in gpus {
+                let p = GpuPoint {
+                    util_pct: g.util_pct,
+                    mem_used_mib: g.mem_used_mib,
+                    power_w: g.power_w,
+                    temp_c: g.temp_c,
+                };
+                match self.gpu_history.iter_mut().find(|(i, _)| *i == g.index) {
+                    Some((_, h)) => {
+                        h.push_back(p);
+                        while h.len() > HISTORY {
+                            h.pop_front();
+                        }
+                    }
+                    None => self
+                        .gpu_history
+                        .push((g.index.clone(), VecDeque::from([p]))),
+                }
+            }
+        }
+        if let Some(m) = s.metrics.clone() {
             if self.connected_since.is_none() {
                 self.connected_since = Some(s.at);
             }
             if self.baseline.is_none() {
                 self.baseline = Some(s.clone());
             }
+            if let Some(prev) = self.cur_ok.as_ref().and_then(|p| p.metrics.clone()) {
+                self.compare(&prev, &m, s.unix_ms);
+            }
             self.prev_ok = self.cur_ok.take();
             self.cur_ok = Some(s.clone());
+            if self.flags_first.is_none()
+                && let Some(map) = self
+                    .flags()
+                    .and_then(|f| f.get("flags"))
+                    .and_then(Value::as_object)
+            {
+                self.flags_first = Some(map.clone());
+            }
             if let (Some(p), Some(c)) = (&self.prev_ok, &self.cur_ok) {
                 let dt = c.at.duration_since(p.at).as_secs_f64();
                 self.derived =
@@ -74,6 +339,70 @@ impl App {
             }
         }
         self.last = Some(s);
+    }
+
+    /// Events from two consecutive `/metrics` samples: restarts, flag changes, error counters.
+    fn compare(&mut self, prev: &Value, cur: &Value, at: u128) {
+        let up = |v: &Value| metrics::first(v, &metrics::UPTIME);
+        if let (Some(a), Some(b)) = (up(prev), up(cur))
+            && b + 1.0 < a
+        {
+            self.event(
+                at,
+                Level::Warn,
+                format!("engine restarted (uptime {a:.0} s -> {b:.0} s)"),
+            );
+            self.flags_first = None;
+        }
+        let generation = |v: &Value| {
+            v.get("runtime_flags")
+                .and_then(|f| f.get("generation"))
+                .and_then(Value::as_u64)
+                .or_else(|| v.get("runtime_flags_generation").and_then(Value::as_u64))
+        };
+        if let (Some(a), Some(b)) = (generation(prev), generation(cur))
+            && a != b
+        {
+            let flags = |v: &Value| {
+                v.get("runtime_flags")
+                    .and_then(|f| f.get("flags"))
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let (fa, fb) = (flags(prev), flags(cur));
+            let changed: Vec<String> = fb
+                .iter()
+                .filter(|(k, v)| fa.get(*k) != Some(v))
+                .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+                .collect();
+            let what = if changed.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", changed.join(" "))
+            };
+            self.event(
+                at,
+                Level::Info,
+                format!("runtime flags generation {a} -> {b}{what}"),
+            );
+        }
+        let before: std::collections::HashMap<String, f64> =
+            metrics::flatten(prev).into_iter().collect();
+        for (path, v) in metrics::flatten(cur) {
+            let Some(level) = event_level(&path) else {
+                continue;
+            };
+            if let Some(p) = before.get(&path)
+                && v > *p
+            {
+                self.event(
+                    at,
+                    level,
+                    format!("{path} +{} (total {})", fmt_count(v - p), fmt_count(v)),
+                );
+            }
+        }
     }
 
     /// `r`: rates and averages start again from the current sample.
@@ -95,6 +424,19 @@ impl App {
         self.cur_ok.as_ref().and_then(|s| s.metrics.as_ref())
     }
 
+    pub fn prev_metrics(&self) -> Option<&Value> {
+        self.prev_ok.as_ref().and_then(|s| s.metrics.as_ref())
+    }
+
+    /// Seconds between the last two good samples.
+    pub fn dt(&self) -> Option<f64> {
+        self.prev_ok
+            .as_ref()
+            .zip(self.cur_ok.as_ref())
+            .map(|(p, c)| c.at.duration_since(p.at).as_secs_f64())
+            .filter(|d| *d > 0.0)
+    }
+
     /// The runtime-flag snapshot: `/metrics` `runtime_flags`, else `GET /admin/flags`.
     pub fn flags(&self) -> Option<&Value> {
         let s = self.cur_ok.as_ref()?;
@@ -107,6 +449,10 @@ impl App {
     pub fn gpus(&self) -> &GpuState {
         static NONE: GpuState = GpuState::Disabled;
         self.last.as_ref().map(|s| &s.gpus).unwrap_or(&NONE)
+    }
+
+    pub fn health(&self) -> Option<&Health> {
+        self.last.as_ref().and_then(|s| s.health.as_ref())
     }
 
     pub fn counter_rows(&self) -> Vec<CounterRow> {
@@ -128,9 +474,231 @@ impl App {
         metrics::counter_rows(self.prev_ok.as_ref().map(|p| with_dt(p, cur)), base, m)
     }
 
+    /// Counter rows matching the counters-page filter (case-insensitive substring).
+    pub fn counter_rows_filtered(&self) -> Vec<CounterRow> {
+        let f = self.counter_filter.to_lowercase();
+        self.counter_rows()
+            .into_iter()
+            .filter(|r| f.is_empty() || r.path.to_lowercase().contains(&f))
+            .collect()
+    }
+
+    /// Flag rows matching the flags-page filter (name or value).
+    pub fn flag_rows(&self) -> Vec<FlagRow> {
+        let Some(flags) = self.flags() else {
+            return Vec::new();
+        };
+        let text = |v: &Value| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        };
+        let switchable: Vec<&str> = flags
+            .get("switchable")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let boot = flags.get("boot").and_then(Value::as_object);
+        let f = self.flag_filter.to_lowercase();
+        flags
+            .get("flags")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| FlagRow {
+                        name: k.clone(),
+                        base: boot
+                            .or(self.flags_first.as_ref())
+                            .and_then(|b| b.get(k))
+                            .map(text),
+                        live: text(v),
+                        switchable: switchable.contains(&k.as_str()),
+                    })
+                    .filter(|r| {
+                        f.is_empty()
+                            || r.name.to_lowercase().contains(&f)
+                            || r.live.to_lowercase().contains(&f)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `requests[]` rows in the requests-page sort order.
+    pub fn request_rows(&self) -> Vec<Value> {
+        let mut rows = self
+            .metrics()
+            .and_then(metrics::requests)
+            .cloned()
+            .unwrap_or_default();
+        let n = |r: &Value, k: &str| r.get(k).and_then(Value::as_f64).unwrap_or(-1.0);
+        let s = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let desc = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
+        match self.req_sort {
+            SortKey::Newest => rows.sort_by(|a, b| desc(n(a, "started_at"), n(b, "started_at"))),
+            SortKey::Context => {
+                rows.sort_by(|a, b| desc(n(a, "context_tokens"), n(b, "context_tokens")))
+            }
+            SortKey::TokS => rows.sort_by(|a, b| desc(n(a, "tok_s_recent"), n(b, "tok_s_recent"))),
+            SortKey::Ttft => rows.sort_by(|a, b| desc(n(a, "ttft_ms"), n(b, "ttft_ms"))),
+            SortKey::Phase => rows.sort_by_key(|r| phase_rank(&s(r, "phase"))),
+            SortKey::Id => rows.sort_by_key(|r| s(r, "id")),
+        }
+        rows
+    }
+
+    /// The overview's top requests: in-flight rows first (prefill, decode, ... order), then the newest done.
+    pub fn top_requests(&self, n: usize) -> Vec<Value> {
+        let mut rows = self
+            .metrics()
+            .and_then(metrics::requests)
+            .cloned()
+            .unwrap_or_default();
+        let started = |r: &Value| r.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
+        rows.sort_by(|a, b| {
+            let pa = a.get("phase").and_then(Value::as_str) == Some("done");
+            let pb = b.get("phase").and_then(Value::as_str) == Some("done");
+            pa.cmp(&pb).then(
+                started(b)
+                    .partial_cmp(&started(a))
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+        });
+        rows.truncate(n);
+        rows
+    }
+
     pub fn uptime_s(&self) -> Option<f64> {
         self.metrics()
             .and_then(|m| metrics::first(m, &metrics::UPTIME))
+    }
+
+    /// The newest error-level event.
+    pub fn last_error(&self) -> Option<&Event> {
+        self.events.iter().rev().find(|e| e.level == Level::Error)
+    }
+
+    /// Apply one key. Navigation and per-page state change here; the rest is returned as an [`Action`].
+    pub fn handle_key(&mut self, k: KeyEvent) -> Action {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && k.code == KeyCode::Char('c') {
+            return Action::Quit;
+        }
+        if self.input {
+            let filter = match self.page {
+                Page::Flags => &mut self.flag_filter,
+                _ => &mut self.counter_filter,
+            };
+            match k.code {
+                KeyCode::Enter => self.input = false,
+                KeyCode::Esc => {
+                    filter.clear();
+                    self.input = false;
+                }
+                KeyCode::Backspace => {
+                    filter.pop();
+                }
+                KeyCode::Char(c) => filter.push(c),
+                _ => {}
+            }
+            self.counter_scroll = 0;
+            self.flag_scroll = 0;
+            return Action::None;
+        }
+        if self.help {
+            match k.code {
+                KeyCode::Char('q') => return Action::Quit,
+                KeyCode::Esc | KeyCode::Char('?') | KeyCode::Enter => self.help = false,
+                _ => {}
+            }
+            return Action::None;
+        }
+        let page_rows = self.viewport.get().max(1);
+        match k.code {
+            KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Esc => {
+                let f = match self.page {
+                    Page::Counters => &mut self.counter_filter,
+                    Page::Flags => &mut self.flag_filter,
+                    _ => return Action::Quit,
+                };
+                if f.is_empty() {
+                    return Action::Quit;
+                }
+                f.clear();
+            }
+            KeyCode::Char('?') => self.help = true,
+            KeyCode::Char(c @ '1'..='8') => {
+                self.set_page(Page::from_number(c as usize - '0' as usize).unwrap())
+            }
+            KeyCode::Tab => self.set_page(self.page.next()),
+            KeyCode::BackTab => self.set_page(self.page.prev()),
+            KeyCode::Char('p') | KeyCode::Char(' ') => {
+                self.paused = !self.paused;
+                if !self.paused {
+                    // The gap would read as one long, slow interval: restart the rates.
+                    self.reset_baseline();
+                }
+                return Action::Pause;
+            }
+            KeyCode::Char('+') | KeyCode::Char('=') => return Action::Interval(2.0),
+            KeyCode::Char('-') | KeyCode::Char('_') => return Action::Interval(0.5),
+            KeyCode::Char('r') => {
+                self.reset_baseline();
+                self.message = Some(("rate baselines reset".into(), Instant::now()));
+            }
+            KeyCode::Char('S') => return Action::Snapshot,
+            KeyCode::Char('s') if self.page == Page::Requests => {
+                self.req_sort = self.req_sort.next();
+                self.req_sel = 0;
+            }
+            KeyCode::Char('s') => return Action::Snapshot,
+            KeyCode::Char('/') if matches!(self.page, Page::Counters | Page::Flags) => {
+                self.input = true
+            }
+            KeyCode::Char('j') | KeyCode::Down => self.scroll(1),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll(-1),
+            KeyCode::PageDown => self.scroll(page_rows as isize),
+            KeyCode::PageUp => self.scroll(-(page_rows as isize)),
+            KeyCode::Char('g') | KeyCode::Home => self.scroll(isize::MIN),
+            KeyCode::Char('G') | KeyCode::End => self.scroll(isize::MAX),
+            KeyCode::Char('l') | KeyCode::Right if self.page == Page::Requests => {
+                self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
+            }
+            KeyCode::Char('h') | KeyCode::Left if self.page == Page::Requests => {
+                self.req_hscroll = self.req_hscroll.saturating_sub(1)
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn set_page(&mut self, p: Page) {
+        if p != self.page {
+            self.page = p;
+            self.page_scroll = 0;
+        }
+    }
+
+    /// Move the current page's scroll position or selection by `d` (clamped to its list).
+    fn scroll(&mut self, d: isize) {
+        let view = self.viewport.get().max(1);
+        let max = match self.page {
+            Page::Requests => self
+                .metrics()
+                .and_then(metrics::requests)
+                .map_or(0, |r| r.len().saturating_sub(1)),
+            Page::Counters => self.counter_rows_filtered().len().saturating_sub(view),
+            Page::Flags => self.flag_rows().len().saturating_sub(view),
+            _ => self.page_scroll_max.get(),
+        };
+        let pos = match self.page {
+            Page::Requests => &mut self.req_sel,
+            Page::Counters => &mut self.counter_scroll,
+            Page::Flags => &mut self.flag_scroll,
+            _ => &mut self.page_scroll,
+        };
+        *pos = (*pos as isize).saturating_add(d).clamp(0, max as isize) as usize;
     }
 
     /// The `--json` / `s` snapshot document.
@@ -153,13 +721,57 @@ impl App {
             "status": self.status().label(),
             "engine": self.metrics().and_then(|m| metrics::text(m, "engine")),
             "model": self.cur_ok.as_ref().and_then(|s| s.model.clone()),
-            "interval_s": self.prev_ok.as_ref().zip(self.cur_ok.as_ref()).map(|(p, c)| c.at.duration_since(p.at).as_secs_f64()),
+            "interval_s": self.dt(),
             "derived": self.derived.to_json(),
             "gpus": gpus,
             "counters": counters,
             "runtime_flags": self.flags(),
             "metrics": self.metrics(),
         })
+    }
+}
+
+/// Order of phases on the requests page (`s` = phase): in flight first.
+pub fn phase_rank(p: &str) -> u8 {
+    match p {
+        "prefill" => 0,
+        "decode" => 1,
+        "draining" => 2,
+        "queued" => 3,
+        "swapped" => 4,
+        "done" => 6,
+        _ => 5,
+    }
+}
+
+/// Counters whose increase is an event: failures and errors (error level), timeouts, violations, OOM
+/// retries and Xid counts (warning), captures (info).
+pub fn event_level(path: &str) -> Option<Level> {
+    let p = path.to_ascii_lowercase();
+    if p.starts_with("peak_") || p.contains(".peak_") {
+        return None;
+    }
+    if p.contains("xid") || p.contains("error") || p.contains("fail") {
+        // `*_fallback*` are normal path choices, not failures.
+        if p.contains("fallback") {
+            return None;
+        }
+        return Some(Level::Error);
+    }
+    if p.contains("timeout") || p.contains("violation") || p.contains("oom") {
+        return Some(Level::Warn);
+    }
+    if p.contains("capture") {
+        return Some(Level::Info);
+    }
+    None
+}
+
+fn fmt_count(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.2}")
     }
 }
 
