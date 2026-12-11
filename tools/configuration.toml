@@ -3171,6 +3171,24 @@ source = "src/spec_sampling.rs"
 doc = "WW_SPEC_SAMPLING's adaptive draft, a threshold in (0, 1]. At each learned draft position whose drafter max probability max q reaches it, the drafter takes the argmax and stores a one-hot q row, so the position accepts with p(argmax), the greedy draft's rate; elsewhere it samples from q as without it. q is taken at the draft temperature, softmax(drafter row / (T x WW_SPEC_SAMPLING_DRAFT_TEMP)), the q the verification uses; a draft temperature below 1 therefore raises max q and the argmax share. The choice reads only q, so committed tokens stay distributed exactly as p and the verification is unchanged. 1 = the pure sampled draft (same as unset); empty = off. Server-wide /metrics counters, not on the per-request line: API.md, Sampling."
 note = "Read once per step at proposal time; a stored round verifies with the rows it was drawn with. Decided in the drafter's existing scoring pass: an argmax and a softmax normaliser are reduced beside the Gumbel draw, with no extra vocabulary read and one 4-byte store per argmax position. Bracket plan benchmarks/harness/plans/adaptive-draft-bracket.md; docs/notes/spec-sampling-2026-12-10.md, Adaptive draft."
 
+[flags.WW_SPEC_VERIFY_SPLIT]
+group = "draft"
+kind = "int"
+default = "unset (off: one block per verify row)"
+status = "experimental"
+source = "src/spec_verify_split.rs"
+doc = "WW_SPEC_SAMPLING's verification (min(1, p/q) acceptance, residual and bonus draws) spread over this many GPU blocks per verify row instead of one, in 1..=256; empty or 0 = the single-block kernel. Outputs are bit-identical to the single-block kernel at every value: the softmax normalisers keep the kernel's per-thread summation order and the draws are reduced with an order-independent tie rule. /metrics spec_sampling verify_split_rounds."
+note = "Read once per verification. The single-block kernel is 0.617 ms of the planning T = 1 step at ~3.4 rows (session O); the split runs three launches (normalisers as 16 one-warp blocks per row, the residual over N blocks per row, a per-row finish). Bracket: benchmarks/harness/plans/planning-gap-round.md step 3; docs/notes/planning-gap-ledger-2026-12-12.md section 10."
+
+[flags.WW_SPEC_SAMPLING_DEVICE]
+group = "draft"
+kind = "bool"
+default = "unset (off); only \"1\" enables"
+status = "experimental"
+source = "src/spec_feed.rs"
+doc = "WW_SPEC_SAMPLING's sampled draft ids stay on the GPU: no blocking read-back between the draw and the verify forward. The forward's embedding takes the drafted rows' ids from the device, and the host waits for their asynchronous copy only at the layer-0 Engram gather, after that layer's attention was issued. Draws, acceptances, residual draws and committed tokens are identical to the flag-off path (same kernels, same keys, same ids). /metrics spec_sampling host_roundtrips, device_feed_steps, device_feed_stalls, device_feed_eager: API.md, Sampling."
+note = "Read once per step at the draw; a stored round resolves by what it stored, so a flip between steps never mixes the paths. No decode-graph interaction: the draw, the embedding and the verification are outside every captured segment, and nothing is fed while a capture records. Needs the device embedding gather (WW_GPU_EMBED=1) and one home; two-home steps, the pipelined decode lanes (WW_DECODE_PIPELINE=1) and the host embedding resolve before the forward instead (device_feed_eager). docs/notes/planning-gap-ledger-2026-12-12.md, Built."
+
 [flags.WW_SPLIT_ARGMAX]
 group = "decode"
 kind = "enum"

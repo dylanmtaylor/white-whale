@@ -1061,8 +1061,11 @@ struct Metrics {
     spec_tree: Option<crate::model::spec_tree::Counts>,
     /// `WW_SPEC_SAMPLING` counters (`steps`, `proposed`, `accepted`,
     /// `residual_resamples`, `fallback_resamples`, `adaptive_argmax_positions`,
-    /// `adaptive_sampled_positions`; present while it is on or
-    /// once a sampled round was verified).
+    /// `adaptive_sampled_positions`, and the `WW_SPEC_SAMPLING_DEVICE`
+    /// round-trip counters `host_roundtrips`, `device_feed_steps`,
+    /// `device_feed_stalls`, `device_feed_eager`, and `verify_split_rounds`
+    /// (`WW_SPEC_VERIFY_SPLIT`); present while it is on or once a sampled
+    /// round was verified).
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_sampling: Option<crate::model::spec_sampling::Counts>,
     /// `WW_SPEC_ACCEPT=typical` counters (`typical_steps`, `proposed`,

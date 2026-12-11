@@ -42,6 +42,10 @@ pub(crate) mod spec_tree;
 pub(crate) mod gate_levers;
 #[path = "spec_sampling.rs"]
 pub(crate) mod spec_sampling;
+#[path = "spec_feed.rs"]
+pub(crate) mod spec_feed;
+#[path = "spec_verify_split.rs"]
+pub(crate) mod spec_verify_split;
 #[path = "spec_accept.rs"]
 pub(crate) mod spec_accept;
 
@@ -851,6 +855,10 @@ struct ForwardItem<'a> {
     rows: usize,
     logit_rows: usize,
     capture_features: bool,
+    /// `WW_SPEC_SAMPLING_DEVICE`: rows 1..=L of this item are the drawn ids
+    /// still on the device (`ids` holds placeholders there); the embedding
+    /// scatters them and the Engram gather waits for them (`spec_feed`).
+    feed: Option<spec_feed::Slot>,
 }
 
 /// One request's model state. After the last prefill chunk, ids[pos] is the
@@ -1323,6 +1331,16 @@ impl Model {
         // `WW_SPEC_SAMPLING[_DRAFT_TEMP]`: likewise; the line only when on.
         spec_sampling::validate_env()?;
         if let Some(line) = spec_sampling::boot_line() {
+            eprintln!("{line}");
+        }
+        // `WW_SPEC_SAMPLING_DEVICE`: likewise.
+        spec_feed::validate_env()?;
+        if let Some(line) = spec_feed::boot_line() {
+            eprintln!("{line}");
+        }
+        // `WW_SPEC_VERIFY_SPLIT`: likewise.
+        spec_verify_split::validate_env()?;
+        if let Some(line) = spec_verify_split::boot_line() {
             eprintln!("{line}");
         }
         // `WW_SPEC_ACCEPT[_EPS|_DELTA]`: likewise; the line only when typical.
@@ -3330,6 +3348,7 @@ impl Model {
                 rows: n,
                 logit_rows: usize::from(last),
                 capture_features: observe,
+                feed: None,
             },
             skip_decoder,
         );
@@ -3445,21 +3464,40 @@ impl Model {
         let cost_profile_eligible = work.iter().all(|w| w.plan.source != ProposalSource::Lookup);
         let context_bucket =
             work.iter().map(|w| w.session.pos).sum::<usize>() / work.len().max(1) / 8192;
+        // `WW_SPEC_SAMPLING_DEVICE`: fed rounds hand their device ids to the
+        // forward when it can take them; otherwise they resolve here, before
+        // it (the read-back path's wait, one step later). A failed resolve is
+        // reported after the forward (the placeholders stay in place).
+        let on_device = self.feed_on_device(work);
+        if !on_device {
+            for w in work.iter_mut() {
+                if Self::pending_feed(w.session).is_some() {
+                    spec_feed::record(spec_sampling::Counts { device_feed_eager: 1, ..Default::default() });
+                    let _ = Self::resolve_feed(w.session);
+                }
+            }
+        }
         let mut items: Vec<_> = work
             .iter_mut()
-            .map(|w| ForwardItem {
-                home: w.session.home,
-                cache: &mut w.session.cache,
-                ids: &w.session.ids,
-                pos: w.session.pos,
-                rows: w.plan.rows,
-                logit_rows: w.plan.rows,
-                capture_features: w.session.draft.is_some(),
+            .map(|w| {
+                let feed = if on_device { Self::pending_feed(w.session) } else { None };
+                ForwardItem {
+                    home: w.session.home,
+                    cache: &mut w.session.cache,
+                    ids: &w.session.ids,
+                    pos: w.session.pos,
+                    rows: w.plan.rows,
+                    logit_rows: w.plan.rows,
+                    capture_features: w.session.draft.is_some(),
+                    feed,
+                }
             })
             .collect();
         self.rt.verification = items.len() > 1 || items[0].rows > 1;
         let forward_started = std::time::Instant::now();
         let mut targets = self.forward_batch(&mut items);
+        // The items' feed slots (`Arc`s of the draw buffers) end with them.
+        drop(items);
         self.rt.verification = false;
         // `WW_HOP_FUSION`: a poller timeout anywhere in this step (the
         // results above were read back, so every poller of the step has run)
@@ -3481,8 +3519,12 @@ impl Model {
                     self.preselect_split(work, &mut targets);
                 }
                 for (one, target) in work.iter_mut().zip(targets) {
-                    results[one.index] =
-                        Some(target.and_then(|t| self.finish_decode(one.session, &one.plan, t)));
+                    // `WW_SPEC_SAMPLING_DEVICE`: the drawn tokens replace the
+                    // placeholders before anything reads the round.
+                    results[one.index] = Some(target.and_then(|t| {
+                        Self::resolve_feed(one.session)?;
+                        self.finish_decode(one.session, &one.plan, t)
+                    }));
                 }
             }
             other => {
@@ -3491,6 +3533,7 @@ impl Model {
                     |e| format!("{e:#}"),
                 );
                 for one in work {
+                    let _ = Self::resolve_feed(one.session);
                     results[one.index] =
                         Some(Err(anyhow::anyhow!("target forward failed: {message}")));
                 }
@@ -3732,6 +3775,58 @@ impl Model {
         Ok(session.emit(tokens, next))
     }
 
+    /// `WW_SPEC_SAMPLING_DEVICE`: whether this step's forward takes device-fed
+    /// draft ids (`forward_layers` on one home with the FP32 device embedding
+    /// gather, outside a decode-graph recording). Elsewhere (two homes, the
+    /// pipelined lanes, the host embedding) fed rounds resolve first.
+    fn feed_on_device(&self, work: &[DecodeWork<'_>]) -> bool {
+        let Some(first) = work.first() else { return false };
+        work.iter().all(|w| w.session.home == first.session.home)
+            && !(batch::decode_pipeline() && work.len() >= 2)
+            && residual::gpu_embed()
+            && !residual::h_bf16(&self.rt)
+            && !crate::decode_graph::capturing()
+    }
+
+    /// The session's unresolved device-fed chain, if any.
+    fn pending_feed(session: &Session) -> Option<spec_feed::Slot> {
+        let draft = session.draft.as_ref()?.spec_sampling.as_ref()?;
+        draft.pending.then(|| draft.feed.clone()).flatten()
+    }
+
+    /// `WW_SPEC_SAMPLING_DEVICE`: replace a fed round's placeholders (the
+    /// session's history rows pos + 1 ..= pos + L and the stored chain) by
+    /// the drawn tokens, waiting for their read-back if it has not been
+    /// waited for yet; count the adaptive draft's positions as the read-back
+    /// path does at the draw. A no-op for other rounds and once resolved. A
+    /// history that no longer ends in the chain's rows (never by
+    /// construction) drops the stored chain: the round then verifies with
+    /// the plain rule, as any round without one.
+    fn resolve_feed(session: &mut Session) -> Result<()> {
+        let pos = session.pos;
+        let Some(draft) = session.draft.as_mut().and_then(|d| d.spec_sampling.as_mut()) else {
+            return Ok(());
+        };
+        if !draft.pending {
+            return Ok(());
+        }
+        let slot = draft.feed.clone().context("a device-fed chain without its device ids")?;
+        if session.ids.len() != pos + 1 + slot.rows {
+            if let Some(d) = session.draft.as_mut() {
+                d.spec_sampling = None;
+            }
+            return Ok(());
+        }
+        let tokens = spec_feed::patch(&mut session.ids, pos, &slot)?;
+        if draft.adaptive {
+            let argmax = slot.pending.argmax(slot.index, slot.rows)?;
+            spec_sampling::record_adaptive(argmax as u64, (slot.rows - argmax) as u64);
+        }
+        draft.tokens = tokens;
+        draft.pending = false;
+        Ok(())
+    }
+
     /// `WW_SPEC_SAMPLING`: verify a learned round whose chain was drawn from
     /// the drafter (`spec_sampling`): the exact rule on the device
     /// (`Runtime::spec_verify`) when the stored rows match the proposal and
@@ -3748,6 +3843,7 @@ impl Model {
         let logits = target.logits.as_ref().context("missing target scores")?;
         let selected = matches!(logits, crate::runtime::Logits::Selected(_));
         let mode = spec_sampling::mode(&draft.tokens, proposed, selected, draft.q.device() == self.rt.device);
+        ensure!(!draft.pending, "a device-fed chain reached its verification unresolved");
         let (accepted, next, residual) = match mode {
             spec_sampling::Mode::Exact => {
                 let seed = session.next_seed();
@@ -3756,6 +3852,7 @@ impl Model {
                     plan.rows,
                     &draft.q,
                     proposed,
+                    draft.feed.as_ref(),
                     session.temperature,
                     draft.q_temperature,
                     seed,
@@ -5180,6 +5277,139 @@ mod tests {
         for cell in [&rf::TREE_LOWCONF, &rf::TREE_LOWCONF_WIDTH, &rf::TREE_LOWCONF_DEPTH] {
             cell.set(None);
         }
+        result
+    }
+
+    /// `WW_SPEC_VERIFY_SPLIT` and `WW_SPEC_SAMPLING_DEVICE` end to end on the
+    /// checkpoint: seeded temperature-1 reasoning requests with
+    /// `WW_SPEC_SAMPLING=1`, arms control (single-block verification, ids
+    /// read back), split (32 and 7 blocks per row), device feed, split + feed,
+    /// and control again, flipping the runtime cells between requests as the
+    /// warm bracket does; first one session (>= 200 decode steps), then two
+    /// concurrent sessions with different seeds (one draw call and one forward
+    /// for both). Per arm: every step's committed tokens (hence every step's
+    /// accept count and residual token) equal the control's, and the
+    /// `spec_sampling` counters (steps, proposed, accepted, residual draws)
+    /// are equal; split arms ran the split kernel on every sampled round, fed
+    /// arms took no blocking id read-back and never resolved eagerly. Needs
+    /// the production decode path exported (the device embedding gather in
+    /// particular): tools/test_gpu.sh lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, spec sampling section)"]
+    fn cuda_spec_sampling_verify_split_matches() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(
+            residual::gpu_embed() && crate::env::var("WW_DECODE_PIPELINE").as_deref() != Ok("1"),
+            "the device feed needs WW_GPU_EMBED=1 (and no WW_DECODE_PIPELINE): export the flags listed in tools/test_gpu.sh"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let req = serde_json::json!({
+            "messages": [{"role": "user", "content":
+                "Plan a small web dashboard for a bakery: the pages, the data each page shows, the API endpoints \
+                 and the order to build them in. Think it through step by step, then give the plan."}],
+            "reasoning_effort": "high"
+        });
+        let (chat, _, _) = crate::chat::render(&req)?;
+        let ids = chat.encode(&tok, &plain, None)?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 16_384, 2048)?;
+        // (split blocks per row, device feed).
+        type Arm = (Option<u64>, bool);
+        type Run = (Vec<Vec<Vec<u32>>>, spec_sampling::Counts);
+        let run = |model: &mut Model, (split, device): Arm, seeds: &[u64]| -> Result<Run> {
+            rf::SPEC_SAMPLING.set(Some(1));
+            rf::SPEC_VERIFY_SPLIT.set(Some(split.unwrap_or(0)));
+            rf::SPEC_SAMPLING_DEVICE.set(Some(u64::from(device)));
+            spec_sampling::reset();
+            let mut sessions = seeds
+                .iter()
+                .map(|&seed| model.start_request_seeded(ids.clone(), 900, 1., Some(seed)))
+                .collect::<Result<Vec<_>>>()?;
+            let mut steps = vec![Vec::new(); sessions.len()];
+            loop {
+                let mut index = Vec::new();
+                let mut live: Vec<&mut Session> = Vec::new();
+                for (k, s) in sessions.iter_mut().enumerate() {
+                    if !s.finished {
+                        index.push(k);
+                        live.push(s);
+                    }
+                }
+                if live.is_empty() {
+                    break;
+                }
+                for (k, step) in index.into_iter().zip(model.step_batch(&mut live)) {
+                    let tokens = step?.tokens;
+                    // Prompt steps (empty) can differ in number when the
+                    // prefix tier restores the prompt; decode steps cannot.
+                    if !tokens.is_empty() {
+                        steps[k].push(tokens);
+                    }
+                }
+            }
+            let counts = spec_sampling::stats().unwrap_or_default();
+            eprintln!(
+                "spec sampling split={split:?} device={device} seeds {seeds:?}: steps per session {:?}, {counts:?}",
+                steps.iter().map(Vec::len).collect::<Vec<_>>()
+            );
+            Ok((steps, counts))
+        };
+        let result = (|| -> Result<()> {
+            for seeds in [&[1000u64][..], &[1000, 20_261_210][..]] {
+                // Prime first, so every compared arm runs in one regime (the
+                // prompt restored from the prefix tier, the same step layout).
+                run(&mut model, (None, false), seeds)?;
+                let (control, c) = run(&mut model, (None, false), seeds)?;
+                ensure!(
+                    seeds.len() > 1 || control[0].len() >= 200,
+                    "only {} decode steps (want >= 200)",
+                    control[0].len()
+                );
+                ensure!(
+                    c.steps > 0 && c.residual_resamples > 0 && c.fallback_resamples == 0,
+                    "the control must verify sampled rounds with residual draws: {c:?}"
+                );
+                ensure!(
+                    c.host_roundtrips > 0 && c.device_feed_steps == 0 && c.verify_split_rounds == 0,
+                    "control counters {c:?}"
+                );
+                for arm in [(Some(32), false), (Some(7), false), (None, true), (Some(32), true), (None, false)] {
+                    let (steps, d) = run(&mut model, arm, seeds)?;
+                    for (k, (got, want)) in steps.iter().zip(&control).enumerate() {
+                        ensure!(
+                            got == want,
+                            "seeds {seeds:?} arm {arm:?}: session {k} differs (first step {:?} of {})",
+                            got.iter().zip(want.iter()).position(|(a, b)| a != b),
+                            want.len()
+                        );
+                    }
+                    let same = |x: &spec_sampling::Counts| {
+                        (x.steps, x.proposed, x.accepted, x.residual_resamples, x.fallback_resamples)
+                    };
+                    ensure!(same(&d) == same(&c), "seeds {seeds:?} arm {arm:?}: counters {d:?} vs {c:?}");
+                    ensure!(
+                        d.verify_split_rounds == if arm.0.is_some() { d.steps } else { 0 },
+                        "arm {arm:?}: split rounds {d:?}"
+                    );
+                    if arm.1 {
+                        ensure!(
+                            d.host_roundtrips == 0 && d.device_feed_steps > 0 && d.device_feed_eager == 0,
+                            "fed arm counters {d:?}"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+        rf::SPEC_SAMPLING.set(None);
+        rf::SPEC_VERIFY_SPLIT.set(None);
+        rf::SPEC_SAMPLING_DEVICE.set(None);
         result
     }
 

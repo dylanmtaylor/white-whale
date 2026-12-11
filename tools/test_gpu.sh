@@ -31,6 +31,22 @@
 # (WW_SPEC_SAMPLING_ADAPTIVE_TAU: argmax decisions, one-hot rows, the verify histogram on a one-hot row):
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_kernels -- --nocapture
 #
+# Split verification and device feed (WW_SPEC_VERIFY_SPLIT, WW_SPEC_SAMPLING_DEVICE,
+# docs/notes/planning-gap-ledger-2026-12-12.md section 10):
+#   kernels (no checkpoint; the split kernel bit-identical to ds4_spec_verify at 1-256 blocks per row, the device feed's
+#   async read-back and scatter on one GPU and onto the peer):
+#     env -u SHELLOPTS bash tools/test_gpu.sh spec_verify_split_kernel -- --nocapture
+#     env -u SHELLOPTS bash tools/test_gpu.sh spec_sampling_device_kernels -- --nocapture
+#   end-to-end identity (checkpoint; seeded T = 1, arms control / split 32 / split 7 / feed / split + feed / control, one
+#   session >= 200 decode steps, then two concurrent sessions: every step's committed tokens and the spec_sampling
+#   counters must equal the control's; needs the device embedding gather and the production decode path, which this
+#   script does not export):
+#     WW_GPU_EMBED=1 WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
+#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
+#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_spec_sampling_verify_split_matches -- --nocapture
+#
 # Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
 # reference (<= 1 % of rows may differ near the threshold), own tokens equal to ds4_argmax / ds4_sample:
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_accept_kernel -- --nocapture

@@ -151,6 +151,22 @@ extern "C" {
         seed: u64,
         out: *mut f32,
     ) -> i32;
+    fn ds4_spec_verify_split(
+        device: i32,
+        p: *const f32,
+        q: *const f32,
+        draft: *const f32,
+        rows_q: i32,
+        rows: i32,
+        vocab: i32,
+        tp: f32,
+        tq: f32,
+        seed: u64,
+        out: *mut f32,
+        scratch: *mut f32,
+        parts: i32,
+    ) -> i32;
+    fn ds4_spec_verify_split_floats(rows: i32, parts: i32) -> usize;
     fn ds4_spec_typical(
         device: i32,
         p: *const f32,
@@ -479,6 +495,17 @@ pub(crate) struct MarkovSample {
     pub(crate) rows: usize,
     pub(crate) temperature: f32,
     pub(crate) rng: u64,
+}
+
+/// One session's draw from `Runtime::markov_sample_batch`: the tokens
+/// (placeholders while `feed` is set), its q rows (`rows` x vocabulary,
+/// pooled), the positions that took the argmax (adaptive draft; 0 while
+/// fed) and, with `WW_SPEC_SAMPLING_DEVICE`, the ids on the device.
+pub(crate) struct MarkovDrawn {
+    pub(crate) tokens: Vec<u32>,
+    pub(crate) q: Dev,
+    pub(crate) argmax: usize,
+    pub(crate) feed: Option<crate::model::spec_feed::Slot>,
 }
 
 /// One session's share of a batched split selection.
@@ -3207,12 +3234,19 @@ impl Runtime {
     /// (`tau` in (0, 1), `None` = pure sampled draft; those positions' q rows
     /// come back one-hot for the verification, decided in the same scoring
     /// pass: no extra vocabulary read).
+    ///
+    /// `feed` (`WW_SPEC_SAMPLING_DEVICE`, src/spec_feed.rs): no blocking
+    /// read-back. The ids stay in the draw's buffer, an async read-back is
+    /// enqueued behind the kernels, and each request gets placeholder tokens
+    /// (0) of its length plus its `Slot`; the argmax counts come with the
+    /// read-back (`spec_feed::Pending::argmax`, 0 here).
     pub(crate) fn markov_sample_batch(
         &mut self,
         logits: &Dev,
         requests: &[MarkovSample],
         tau: Option<f32>,
-    ) -> Result<Vec<(Vec<u32>, Dev, usize)>> {
+        feed: bool,
+    ) -> Result<Vec<MarkovDrawn>> {
         const VOCAB: usize = 129280;
         const MAX: usize = 16;
         ensure!(logits.device() == self.device, "Markov sampling logits on another device");
@@ -3269,12 +3303,23 @@ impl Runtime {
                 )
             };
             ensure!(e == 0, "CUDA Markov sampling failed ({e})");
+            use crate::model::{spec_feed, spec_sampling::Counts};
+            if feed {
+                let pending = spec_feed::Pending::publish(ids, chunk.len())?;
+                spec_feed::record(Counts { device_feed_steps: 1, ..Counts::default() });
+                for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
+                    let slot = spec_feed::Slot { pending: pending.clone(), index: k, rows: r.rows };
+                    out.push(MarkovDrawn { tokens: vec![0; r.rows], q, argmax: 0, feed: Some(slot) });
+                }
+                continue;
+            }
             let host = self.to_host(&ids)?;
+            spec_feed::record(Counts { host_roundtrips: 1, ..Counts::default() });
             let flags = &host[chunk.len() * 16..];
             for ((k, r), q) in chunk.iter().enumerate().zip(qs) {
                 let tokens = crate::draft::confidence::ids_from_host(&host[k * 16..k * 16 + r.rows])?;
                 let argmax = flags[k * 16..k * 16 + r.rows].iter().filter(|&&f| f != 0.).count();
-                out.push((tokens, q, argmax));
+                out.push(MarkovDrawn { tokens, q, argmax, feed: None });
             }
         }
         Ok(out)
@@ -3287,12 +3332,17 @@ impl Runtime {
     /// last row is the target's own draw (the bonus token). Split logits
     /// are gathered to full rows first (`ds4_split_gather`). Returns
     /// (accepted, token) per row; one launch and one 2 x rows read-back.
+    /// `draft_dev` (`WW_SPEC_SAMPLING_DEVICE`): the same draft ids already on
+    /// this device (the draw's buffer, float ids as `draft` would upload
+    /// them), so nothing is uploaded.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spec_verify(
         &mut self,
         logits: &Logits,
         rows: usize,
         q: &Dev,
         draft: &[u32],
+        draft_dev: Option<&crate::model::spec_feed::Slot>,
         temperature: f32,
         q_temperature: f32,
         seed: u64,
@@ -3320,23 +3370,64 @@ impl Runtime {
             full.device() == self.device && full.len() == rows * VOCAB,
             "invalid speculative sampling logits"
         );
-        let host_draft: Vec<f32> = if draft.is_empty() { vec![0.] } else { draft.iter().map(|&t| t as f32).collect() };
-        let draft_dev = self.to_device(&host_draft)?;
+        let uploaded;
+        let draft_ptr = match draft_dev.filter(|s| s.pending.device() == self.device && !draft.is_empty()) {
+            Some(slot) => {
+                ensure!(slot.rows == draft.len(), "device draft ids do not match the draft");
+                slot.pending.device_ids(slot.index)
+            }
+            None => {
+                let host_draft: Vec<f32> =
+                    if draft.is_empty() { vec![0.] } else { draft.iter().map(|&t| t as f32).collect() };
+                uploaded = self.to_device(&host_draft)?;
+                uploaded.as_ptr()
+            }
+        };
         let mut out = self.buffer(2 * rows)?;
-        let e = unsafe {
-            ds4_spec_verify(
-                self.device,
-                full.as_ptr(),
-                q.as_ptr(),
-                draft_dev.as_ptr(),
-                draft.len() as i32,
-                rows as i32,
-                VOCAB as i32,
-                temperature,
-                q_temperature,
-                seed,
-                out.as_mut_ptr(),
-            )
+        // `WW_SPEC_VERIFY_SPLIT`: the same verification spread over `parts`
+        // blocks per row (bit-identical, src/spec_verify_split.rs); read once
+        // per verification.
+        let e = match crate::model::spec_verify_split::parts() {
+            Some(parts) => {
+                let floats = unsafe { ds4_spec_verify_split_floats(rows as i32, parts as i32) };
+                let mut scratch = self.buffer(floats)?;
+                crate::model::spec_sampling::record(&crate::model::spec_sampling::Counts {
+                    verify_split_rounds: 1,
+                    ..Default::default()
+                });
+                unsafe {
+                    ds4_spec_verify_split(
+                        self.device,
+                        full.as_ptr(),
+                        q.as_ptr(),
+                        draft_ptr,
+                        draft.len() as i32,
+                        rows as i32,
+                        VOCAB as i32,
+                        temperature,
+                        q_temperature,
+                        seed,
+                        out.as_mut_ptr(),
+                        scratch.as_mut_ptr(),
+                        parts as i32,
+                    )
+                }
+            }
+            None => unsafe {
+                ds4_spec_verify(
+                    self.device,
+                    full.as_ptr(),
+                    q.as_ptr(),
+                    draft_ptr,
+                    draft.len() as i32,
+                    rows as i32,
+                    VOCAB as i32,
+                    temperature,
+                    q_temperature,
+                    seed,
+                    out.as_mut_ptr(),
+                )
+            },
         };
         ensure!(e == 0, "CUDA speculative sampling verification failed ({e})");
         let host = self.to_host(&out)?;
@@ -7131,6 +7222,216 @@ mod tests {
             ds_free(dev, e);
             ds_free(dev, h);
         }
+        Ok(())
+    }
+    /// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): `ds4_spec_verify_split`
+    /// against `ds4_spec_verify` on the same inputs, every output float
+    /// bit-identical, at 1 to 256 blocks per row: random rows at 4,096 and at
+    /// the full 129,280 vocabulary, -inf entries in p and q, q = p, a NaN in
+    /// p, a peaked target, an invalid draft id, three (T, tq) pairs, bonus
+    /// rows. Run with
+    /// `WW_TEST_DEVICE=0 cargo test --release spec_verify_split_kernel -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "requires WW_TEST_DEVICE"]
+    fn spec_verify_split_kernel_matches_the_single_block() -> Result<()> {
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        struct Buf(i32, *mut f32);
+        impl Drop for Buf {
+            fn drop(&mut self) {
+                unsafe { ds_free(self.0, self.1.cast()) };
+            }
+        }
+        let upload = |data: &[f32]| -> Result<Buf> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(dev, &mut p, data.len()) })?;
+            let b = Buf(dev, p);
+            checked(dev_upload_f32(dev, b.1, data.as_ptr(), data.len()))?;
+            Ok(b)
+        };
+        let read = |b: &Buf, len: usize| -> Result<Vec<f32>> {
+            let mut out = vec![0f32; len];
+            checked(unsafe { ds_copy_f32(dev, out.as_mut_ptr(), b.1, len, 1) })?;
+            Ok(out)
+        };
+        let mut state = 0x2026_1212_5eed_0001u64;
+        let mut uniform = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let (mut rows_checked, mut mismatches, mut accepted, mut residual) = (0usize, 0usize, 0usize, 0usize);
+        for case in 0..40usize {
+            let vocab = if case % 8 == 0 { 129_280 } else { 4096 };
+            let drafts = 1 + case % 5;
+            let mut p: Vec<f32> = (0..(drafts + 1) * vocab).map(|_| uniform() * 12. - 6.).collect();
+            let mut q: Vec<f32> = (0..drafts * vocab).map(|_| uniform() * 12. - 6.).collect();
+            match case % 6 {
+                1 => {
+                    for v in (0..p.len()).step_by(7) {
+                        p[v] = f32::NEG_INFINITY;
+                    }
+                    for v in (3..q.len()).step_by(5) {
+                        q[v] = f32::NEG_INFINITY;
+                    }
+                }
+                2 => q.copy_from_slice(&p[..drafts * vocab]),
+                3 => p[vocab / 2] = f32::NAN,
+                4 => p[vocab + 17] = 40.,
+                _ => {}
+            }
+            let mut draft: Vec<f32> = (0..drafts).map(|_| (uniform() * vocab as f32).floor()).collect();
+            if case % 6 == 5 {
+                draft[0] = vocab as f32 + 1.;
+            }
+            let (tp, tq) = ([1.0f32, 0.7, 1.3][case % 3], [1.0f32, 0.5, 0.9][case % 3]);
+            let seed = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(case as u64 + 1);
+            let (pd, qd, dd) = (upload(&p)?, upload(&q)?, upload(&draft)?);
+            let rows = drafts + 1;
+            let want_buf = upload(&vec![0.; 2 * rows])?;
+            assert_eq!(
+                unsafe { ds4_spec_verify(dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed, want_buf.1) },
+                0
+            );
+            let want = read(&want_buf, 2 * rows)?;
+            for r in 0..drafts {
+                if want[2 * r + 1] >= 0. {
+                    accepted += usize::from(want[2 * r] != 0.);
+                    residual += usize::from(want[2 * r] == 0. && want[2 * r + 1] != draft[r]);
+                }
+            }
+            for parts in [1i32, 7, 32, 64, 256] {
+                let scratch = upload(&vec![0.; unsafe { ds4_spec_verify_split_floats(rows as i32, parts) }])?;
+                let got_buf = upload(&vec![-7.; 2 * rows])?;
+                let e = unsafe {
+                    ds4_spec_verify_split(
+                        dev, pd.1, qd.1, dd.1, drafts as i32, rows as i32, vocab as i32, tp, tq, seed, got_buf.1,
+                        scratch.1, parts,
+                    )
+                };
+                assert_eq!(e, 0);
+                let got = read(&got_buf, 2 * rows)?;
+                for r in 0..rows {
+                    rows_checked += 1;
+                    let same = got[2 * r].to_bits() == want[2 * r].to_bits()
+                        && got[2 * r + 1].to_bits() == want[2 * r + 1].to_bits();
+                    if !same {
+                        mismatches += 1;
+                        eprintln!(
+                            "case {case} vocab {vocab} parts {parts} row {r}: split ({}, {}) vs single block ({}, {})",
+                            got[2 * r], got[2 * r + 1], want[2 * r], want[2 * r + 1]
+                        );
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "spec_verify split vs single block: {mismatches}/{rows_checked} rows differ (draft rows accepted {accepted}, residual draws {residual})"
+        );
+        assert_eq!(mismatches, 0);
+        assert!(accepted > 0 && residual > 0);
+        // Invalid input is refused.
+        let pd = upload(&[0.; 8])?;
+        let dd = upload(&[0.])?;
+        let out = upload(&[0.; 4])?;
+        let scratch = upload(&[0.; 256])?;
+        for parts in [0, 257] {
+            assert_ne!(
+                unsafe { ds4_spec_verify_split(dev, pd.1, pd.1, dd.1, 1, 2, 4, 1., 1., 1, out.1, scratch.1, parts) },
+                0
+            );
+        }
+        Ok(())
+    }
+    /// `WW_SPEC_SAMPLING_DEVICE` primitives (src/spec_feed.rs,
+    /// `native/sample.cu`): the async read-back of a draw's id buffer equals
+    /// the blocking copy, and the scatter writes each pair's id (as u32 bits,
+    /// a failed id as 0) into a token-id vector on the same device and, with
+    /// `WW_TEST_PEER`, on the peer (the peer copy after the source stream),
+    /// leaving every other entry untouched. Run with
+    /// `WW_TEST_DEVICE=0 WW_TEST_PEER=1 cargo test --release spec_sampling_device_kernels -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "requires WW_TEST_DEVICE (and WW_TEST_PEER for the peer path)"]
+    fn spec_sampling_device_kernels_match_the_read_back() -> Result<()> {
+        unsafe extern "C" {
+            fn ds_spec_feed_read(device: i32, src: *const f32, n: i32, slot: *mut i32) -> i32;
+            fn ds_spec_feed_wait(device: i32, slot: i32, out: *mut f32, n: i32) -> i32;
+            fn ds_spec_feed_scatter(
+                dst_device: i32,
+                ids_bits: *mut u32,
+                landing: *mut f32,
+                src_device: i32,
+                src: *const f32,
+                src_n: i32,
+                dst: *const i32,
+                from: *const i32,
+                count: i32,
+                vocab: i32,
+                fence: *mut i32,
+            ) -> i32;
+            fn ds_spec_feed_fence(dst_device: i32, fence: i32) -> i32;
+        }
+        let dev: i32 = crate::env::var("WW_TEST_DEVICE")?.parse()?;
+        let peer: Option<i32> = crate::env::var("WW_TEST_PEER").ok().and_then(|p| p.parse().ok());
+        let alloc = |device: i32, data: &[f32]| -> Result<*mut f32> {
+            let mut p = ptr::null_mut();
+            checked(unsafe { ds_alloc_f32(device, &mut p, data.len()) })?;
+            checked(dev_upload_f32(device, p, data.as_ptr(), data.len()))?;
+            Ok(p)
+        };
+        // Two sessions' slots (ids, then the adaptive flags plane).
+        let mut src = vec![0f32; 64];
+        for (i, v) in src.iter_mut().enumerate().take(32) {
+            *v = (i as f32 * 4093.) % 129_280.;
+        }
+        src[3] = -1.; // a failed chain
+        src[40] = 1.; // a flag
+        let src_dev = alloc(dev, &src)?;
+        let mut slot = -1;
+        assert_eq!(unsafe { ds_spec_feed_read(dev, src_dev, 64, &mut slot) }, 0);
+        let mut back = vec![0f32; 64];
+        assert_eq!(unsafe { ds_spec_feed_wait(dev, slot, back.as_mut_ptr(), 64) }, 0);
+        assert_eq!(back, src, "the async read-back equals the draw buffer");
+        let pairs_dst = [1i32, 2, 3, 4, 7, 8];
+        let pairs_from = [0i32, 1, 2, 3, 16, 17];
+        for target in std::iter::once(dev).chain(peer) {
+            let base: Vec<f32> = (0..10u32).map(|i| f32::from_bits(1000 + i)).collect();
+            let ids = alloc(target, &base)?;
+            let landing = alloc(target, &[0f32; 64])?;
+            let mut fence = -1;
+            let e = unsafe {
+                ds_spec_feed_scatter(
+                    target,
+                    ids.cast(),
+                    landing,
+                    dev,
+                    src_dev,
+                    64,
+                    pairs_dst.as_ptr(),
+                    pairs_from.as_ptr(),
+                    6,
+                    129_280,
+                    &mut fence,
+                )
+            };
+            assert_eq!(e, 0);
+            assert_eq!(unsafe { ds_spec_feed_fence(target, fence) }, 0);
+            let mut got = vec![0f32; 10];
+            checked(unsafe { ds_copy_f32(target, got.as_mut_ptr(), ids, 10, 1) })?;
+            let got: Vec<u32> = got.into_iter().map(f32::to_bits).collect();
+            let mut want: Vec<u32> = (0..10).map(|i| 1000 + i).collect();
+            for (&d, &f) in pairs_dst.iter().zip(&pairs_from) {
+                want[d as usize] = crate::model::spec_feed::feed_id(src[f as usize]);
+            }
+            assert_eq!(want[4], 0, "the failed id embeds token 0");
+            assert_eq!(got, want, "scatter onto device {target} (source {dev})");
+            unsafe {
+                ds_free(target, ids.cast());
+                ds_free(target, landing.cast());
+            }
+        }
+        unsafe { ds_free(dev, src_dev.cast()) };
+        checked(unsafe { ds_set_device(dev) })?;
         Ok(())
     }
     #[test]

@@ -125,6 +125,19 @@ extern "C" {
         batch: c_int,
     ) -> c_int;
     fn cudaGetErrorString(code: c_int) -> *const c_char;
+    fn ds_spec_feed_scatter(
+        dst_device: c_int,
+        ids_bits: *mut u32,
+        landing: *mut f32,
+        src_device: c_int,
+        src: *const f32,
+        src_n: c_int,
+        dst: *const c_int,
+        from: *const c_int,
+        count: c_int,
+        vocab: c_int,
+        fence: *mut c_int,
+    ) -> c_int;
 }
 
 fn checked(code: c_int, op: &str) -> Result<()> {
@@ -137,7 +150,7 @@ fn checked(code: c_int, op: &str) -> Result<()> {
 
 /// `WW_GPU_EMBED=1`: gather token embeddings on the device from a pinned copy
 /// of the BF16 table instead of converting and uploading rows on the host.
-fn gpu_embed() -> bool {
+pub(crate) fn gpu_embed() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| crate::env::var("WW_GPU_EMBED").as_deref() == Ok("1"))
 }
@@ -220,6 +233,81 @@ fn projection_parts(rt: &mut Runtime, stem: &str, branch: &str, h: &Dev, batch: 
         "BF16 hyper-connection projection",
     )?;
     Ok((out, Some(parts)))
+}
+
+/// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs): `embed` on the device
+/// gather path (`WW_GPU_EMBED=1`, FP32 streams) with some rows' ids taken
+/// from sampled draws still on the device. `ids` holds placeholders at those
+/// rows; per draw buffer, `feed` lists (buffer, destination rows, source
+/// floats) (`spec_feed::pairs`). The host ids go up as in `embed`, then one
+/// scatter per buffer overwrites the fed rows on this device's stream (after
+/// waiting for the drafter's stream), then the same gather runs: the rows are
+/// embedded from exactly the ids the read-back would have delivered.
+pub(crate) fn embed_fed(
+    rt: &mut Runtime,
+    ids: &[u32],
+    feed: &[(std::sync::Arc<crate::model::spec_feed::Pending>, Vec<i32>, Vec<i32>)],
+) -> Result<Dev> {
+    let e = rt.weights.tensor("embed.weight")?;
+    ensure!(
+        e.dtype == "BF16" && e.shape == [129280, DIM],
+        "invalid token embedding"
+    );
+    ensure!(gpu_embed() && !h_bf16(rt), "the device feed needs the FP32 device embedding gather");
+    for &id in ids {
+        ensure!((id as usize) < e.shape[0], "invalid embedding token {id}");
+    }
+    let table = embed_table(rt)?;
+    let bits: Vec<f32> = ids.iter().map(|&id| f32::from_bits(id)).collect();
+    let mut ids_dev = rt.to_device(&bits)?;
+    for (pending, dst, from) in feed {
+        ensure!(
+            dst.len() == from.len()
+                && !dst.is_empty()
+                && dst.len() <= crate::model::spec_feed::MAX_PAIRS
+                && dst.iter().all(|&d| (d as usize) < ids.len()),
+            "invalid device feed rows"
+        );
+        let src = pending.ids();
+        let mut landing = if src.device() != rt.device { Some(rt.pooled_buffer(src.len())?) } else { None };
+        let landing_ptr = landing.as_mut().map_or(std::ptr::null_mut(), |l| l.as_mut_ptr());
+        let mut fence = -1;
+        checked(
+            unsafe {
+                ds_spec_feed_scatter(
+                    rt.device,
+                    ids_dev.as_mut_ptr().cast(),
+                    landing_ptr,
+                    src.device(),
+                    src.as_ptr(),
+                    src.len().try_into()?,
+                    dst.as_ptr(),
+                    from.as_ptr(),
+                    dst.len().try_into()?,
+                    129280,
+                    &mut fence,
+                )
+            },
+            "scatter device-fed draft ids",
+        )?;
+        pending.note_fence(rt.device, fence);
+        // `landing` drops here: a stream-ordered free on this device, after
+        // the copy and the scatter that use it.
+    }
+    let mut h = rt.buffer(ids.len() * 4 * DIM)?;
+    checked(
+        unsafe {
+            ds_hc_gather_embed(
+                rt.device,
+                table,
+                ids_dev.as_ptr().cast(),
+                h.as_mut_ptr(),
+                ids.len().try_into()?,
+            )
+        },
+        "gather token embeddings",
+    )?;
+    Ok(h)
 }
 
 pub(crate) fn embed(rt: &mut Runtime, ids: &[u32]) -> Result<Dev> {
