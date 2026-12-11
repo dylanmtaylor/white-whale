@@ -10829,6 +10829,125 @@ mod tests {
         Ok(())
     }
 
+    /// `WW_COLD_RESIDENT_FIRST` GPU identity (docs/notes/cold-resident-first-2026-12-11-review.md,
+    /// "First GPU test"): one wide prompt layer with the layer's cold-plan experts read through the ring
+    /// (`0`), then the same experts made resident in LFU slots and the layer re-run under `0`, `probe`
+    /// and `1`. Every output must equal the ring output bit for bit, and `1` must serve cold experts
+    /// from the slots (`cold_from_cache` grows), else the slot path did not run.
+    /// Run: `WW_COLD_PLAN=$PWD/plans/cold-local.json WW_COLD_PROMPT=1 WW_RECIPE_PREFILL=1
+    /// WW_RES_ACQUIRE_LITE=1 env -u SHELLOPTS bash tools/test_gpu.sh cold_resident_first_matches_ring
+    /// -- --nocapture` (production's MoE prompt flags such as `WW_PROMPT_GROUPS=4` may be exported too).
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, WW_COLD_PLAN, WW_COLD_PROMPT=1, WW_RECIPE_PREFILL=1 and both inference GPUs"]
+    fn cold_resident_first_matches_ring() -> Result<()> {
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "select both inference GPUs"
+        );
+        ensure!(
+            cold_prompt() && recipe_prefill_enabled()?,
+            "set WW_COLD_PROMPT=1 and WW_RECIPE_PREFILL=1"
+        );
+        let mut rt = Runtime::open(
+            std::path::Path::new(&crate::env::var("WW_TEST_PACK")?),
+            [0, 1],
+        )?;
+        ensure!(!cold_experts().is_empty(), "set WW_COLD_PLAN to a cold plan");
+        let input: Vec<f32> = (0..512 * HIDDEN).map(|i| (i as f32 * 0.037).sin()).collect();
+        let cell = &crate::runtime_flags::COLD_RESIDENT_FIRST;
+        let result = (|| -> Result<()> {
+            for layer in [3usize, 20] {
+                let id = Layer::Backbone(layer);
+                let cold: Vec<usize> = (0..EXPERTS)
+                    .filter(|&e| cold_experts().contains_key(&id.full(e)))
+                    .collect();
+                ensure!(!cold.is_empty(), "layer {layer} has no cold-plan experts");
+                for batch in [512usize, 128] {
+                    for parallel in [false, true] {
+                        rt.layer(layer)?;
+                        rt.target_prefill = true;
+                        rt.verification = false;
+                        rt.moe_cache = MoeCache::default();
+                        let primary = rt.device;
+                        let peer = rt.peer_device();
+                        {
+                            let cache = rt.moe_cache.device(primary)?;
+                            cache.parallel = parallel;
+                            cache.fused = true;
+                            cache.staged = true;
+                        }
+                        let x = rt.to_device(&input[..batch * HIDDEN])?;
+                        let run = |rt: &mut Runtime, code: u64| -> Result<Vec<u32>> {
+                            cell.set(Some(code));
+                            rt.layer(layer)?;
+                            let y = forward_dev(rt, layer, &x, batch)?;
+                            Ok(rt.to_host(&y)?.into_iter().map(f32::to_bits).collect())
+                        };
+                        // 1. Ring: no cold expert resident yet (fresh cache).
+                        let ring = run(&mut rt, 0)?;
+                        // 2. The layer's cold experts into LFU slots on their home device (narrow acquire = upload).
+                        for &e in &cold {
+                            let home = if parallel && !primary_has(&rt, id, e) { peer } else { primary };
+                            cuda(unsafe { cudaSetDevice(home) })?;
+                            let weights = &rt.weights;
+                            let cache = rt.moe_cache.device(home)?;
+                            let capacity = cache.capacity(SLOT_BYTES)?;
+                            let start = cache.clock;
+                            cache.acquire_for_group(weights, id.full(e), capacity, start, false)?;
+                        }
+                        let resident = rt
+                            .moe_cache
+                            .devices
+                            .values()
+                            .map(|c| cold.iter().filter(|&&e| c.slots.contains_key(&id.full(e))).count())
+                            .sum::<usize>();
+                        ensure!(resident >= cold.len(), "only {resident} of {} cold experts resident", cold.len());
+                        // 3. Residency alone changes nothing under `0`.
+                        let s0 = expert_cache::stats();
+                        let off = run(&mut rt, 0)?;
+                        // 4. `probe`: same dispatch, counts the resident ring reads.
+                        let s1 = expert_cache::stats();
+                        let probe = run(&mut rt, 2)?;
+                        let s2 = expert_cache::stats();
+                        // 5. `1`: resident cold experts run from their slots.
+                        let on = run(&mut rt, 1)?;
+                        let s3 = expert_cache::stats();
+                        let differ = |a: &[u32]| a.iter().zip(&ring).filter(|(p, q)| p != q).count();
+                        eprintln!(
+                            "cold_resident_first layer {layer} batch {batch} parallel {parallel}: {} cold experts, \
+                             ring reads 0/probe/1 = {}/{}/{}, probe resident {}, from cache {}; \
+                             elements differing from the ring: off {} probe {} on {} (of {})",
+                            cold.len(),
+                            s1.cold_from_host - s0.cold_from_host,
+                            s2.cold_from_host - s1.cold_from_host,
+                            s3.cold_from_host - s2.cold_from_host,
+                            s2.cold_host_resident - s1.cold_host_resident,
+                            s3.cold_from_cache - s2.cold_from_cache,
+                            differ(&off),
+                            differ(&probe),
+                            differ(&on),
+                            ring.len(),
+                        );
+                        assert!(off == ring, "layer {layer} batch {batch}: residency changed the ring output");
+                        assert!(probe == ring, "layer {layer} batch {batch}: probe changed the output");
+                        assert!(
+                            s2.cold_host_resident > s1.cold_host_resident,
+                            "probe counted no resident ring read"
+                        );
+                        assert!(
+                            s3.cold_from_cache > s2.cold_from_cache,
+                            "WW_COLD_RESIDENT_FIRST=1 served no cold expert from a slot"
+                        );
+                        assert!(on == ring, "layer {layer} batch {batch} parallel {parallel}: resident-first differs");
+                    }
+                }
+            }
+            Ok(())
+        })();
+        cell.set(None);
+        result
+    }
+
     #[test]
     fn draft_routes_keep_expert_major_sums_for_each_token() {
         let mut logits = vec![0.; 2 * DRAFT_EXPERTS];
