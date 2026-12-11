@@ -259,7 +259,7 @@ fields), tests in `src/prefix_turn_tests.rs`.
 |---|---|
 | Flags | `WW_PREFIX_TURN_STEPS` (0/1, default off) and `WW_PREFIX_TURN_MIN_GAP` (128..=16,384, default 1,024; the review's name `MIN_ROWS` became `MIN_GAP`). In effect only on an active `WW_PREFIX_GRID` and when the tokenizer has `<｜Assistant｜>`; a requested but inert value logs why at boot |
 | Clips | `prefix_turn::clips`: B = floor64(j + 1) for every `ids[j] == <｜Assistant｜>`, strictly between `last_compute` and `last_prefix`, greedy from `last_compute` with gap m. A function of the prompt's tokens only (prefix-stable) |
-| Step planner | `prefill_prepare` now calls one pure function, `plan_step(pos, prompt, stop, rule, decoder_restore_pending)`; `stop = next_stop(next store point, clips, pos)`, the nearer of the two. Without clips `stop` is the next store point, so every plan is the pre-flag plan (tested for all 32 combinations of replay, pipeline, prune, drafter and idle) |
+| Step planner | `prefill_prepare` now calls one pure function, `plan_step(pos, prompt, stop, rule, decoder_restore_pending)`; `stop = next_stop(next store point, clips, pos)`, the nearer of the two. Without clips `stop` is the next store point, so every plan is the pre-flag plan (tested for all 32 combinations of replay, pipeline, prune, drafter and idle, each with and without a pending decoder restore: 64 inputs) |
 | Separate list (review H2) | Clips live in `Session::clips`, never in `Session::points`: stores, share extents (`insert_extents`, `superseded`, `share_store_due`), pins and the prefix-wait boundary still read `points` only. +0 stores |
 | Restore boundary (review Q4) | Restore candidates gain the clips (`turn_candidates`, with `grid_candidates`' `full_path` filter, review L4). Nothing is stored at a clip, so the only snapshot a clip can hit is an earlier request's `last_prefix` (its own generation prompt): the restore boundary is the previous request's last snapshot, not "assistant start" in general. Earlier clips serve as fallbacks when the newest `last_prefix` is gone or closer than m to the clip before it |
 | DSpark sidecar (review H2) | Read at a clip restore (`grid_only` excludes clips). A short tail after a clip observes < 128 rows before the first proposal; the window rows before the clip come only from the sidecar stored with the previous `last_prefix` |
@@ -285,7 +285,7 @@ fields), tests in `src/prefix_turn_tests.rs`.
 
 - `prefix_turn::tests`: flag and gap parsing, the namespace bytes, clip selection, prefix stability under appended
   turns, P_k's `last_prefix` is a clip of P_k+1.
-- `prefix_turn::planner_tests`: flag off = pre-flag plans (32 rule combinations, cold and restored); restore at a
+- `prefix_turn::planner_tests`: flag off = pre-flag plans (32 rule combinations x pending decoder restore, cold and restored); restore at a
   clip = cold plans, all `ChunkPlan` fields (rows, `skip_decoder`, `observe`, `replay`, `last`); producer P_k's plans
   up to B_k = consumer P_k+1's cold plans, the sidecar window = the cold window, a restore with it ends with the
   cold window and one without it does not (short tails); the idle replay from a clip or `last_compute` runs the next

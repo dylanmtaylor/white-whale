@@ -60,7 +60,7 @@ fn schedule(prompt: usize, from: usize, points: &[usize], clips: &[usize], rule:
 
 /// The plan computation as `prefill_prepare` wrote it before the flag (the
 /// next store point is the only horizon).
-fn legacy_plan(pos: usize, prompt: usize, point: Option<usize>, r: StepRule) -> ChunkPlan {
+fn legacy_plan(pos: usize, prompt: usize, point: Option<usize>, r: StepRule, pending: bool) -> ChunkPlan {
     let horizon = point.unwrap_or(prompt);
     let mut n = super::super::prefill_rows(pos, prompt, r.chunk, point);
     if r.pipeline && r.replay && !r.interruptible && n == r.chunk {
@@ -80,6 +80,7 @@ fn legacy_plan(pos: usize, prompt: usize, point: Option<usize>, r: StepRule) -> 
             && !r.interruptible
             && !observe
             && !last
+            && !pending
             && crate::attention::can_defer_decoder(pos + n, horizon, r.chunk));
     ChunkPlan { pos, n, last, replay: r.replay, observe, skip_decoder, interruptible: r.interruptible, clip: false }
 }
@@ -134,13 +135,15 @@ fn chains() -> Vec<Vec<Vec<u32>>> {
 }
 
 /// Flag off (no clips): every plan equals the pre-flag computation, for
-/// every rule combination, cold and restored at every candidate.
+/// every rule combination and either `decoder_restore_pending` value (64
+/// inputs), cold and restored at every candidate.
 #[test]
 fn without_clips_the_plans_are_the_pre_flag_plans() {
     for chunk in [128, 4096, 8192, 12288, 16384] {
         for prompt in (1..=30).map(|i| i * 13_331 + 7).chain([1, 63, 64, 65, 12288, 12289, 404_000]) {
             let points = checkpoints(prompt, chunk);
-            for bits in 0..32u32 {
+            for bits in 0..64u32 {
+                let pending = bits & 32 != 0;
                 let r = StepRule {
                     chunk,
                     replay: bits & 1 != 0 && chunk > 128,
@@ -153,18 +156,18 @@ fn without_clips_the_plans_are_the_pre_flag_plans() {
                     if from >= prompt {
                         continue;
                     }
-                    let got = schedule(prompt, from, &points, &[], r, usize::MAX);
                     let mut next = points.partition_point(|&p| p <= from);
-                    let (mut pos, mut want) = (from, Vec::new());
+                    let (mut pos, mut got, mut want) = (from, Vec::new(), Vec::new());
                     while pos < prompt {
                         if points.get(next) == Some(&pos) {
                             next += 1;
                         }
-                        let plan = legacy_plan(pos, prompt, points.get(next).copied(), r);
+                        let plan = legacy_plan(pos, prompt, points.get(next).copied(), r, pending);
+                        got.push(plan_step(pos, prompt, next_stop(points.get(next).copied(), &[], pos), r, pending));
                         pos += plan.n;
                         want.push(plan);
                     }
-                    assert_eq!(got, want, "{prompt} @ {chunk} from {from} rule {r:?}");
+                    assert_eq!(got, want, "{prompt} @ {chunk} from {from} rule {r:?} pending {pending}");
                 }
             }
         }
