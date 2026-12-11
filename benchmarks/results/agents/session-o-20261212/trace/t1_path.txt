@@ -1,0 +1,17 @@
+== trace/NT.sqlite: 270 complete steps
+  t1: steps 265, wall mean 18881.0 us (median 18540.4), rows 3.44, drafted positions sampled 2.39, launches/step 3571
+    pre-forward interval: mean 117.0 us (median 110.8); sampling kernels 48.1 us; blocking calls 1.98 waiting 41.1 us
+    commit interval (head end -> commit read-back returned): mean 663.7 us (median 662.6); read-back call 870.5 us; copies 17.7 us
+    commit kernels us/step: spec_verify_rows 616.8, split_interleave 1.3
+    pre-forward by sampled positions: 0: 28.2 us (n=4), 1: 90.6 us (n=61), 2: 110.3 us (n=94), 3: 125.8 us (n=63), 4: 152.3 us (n=27), 5: 176.5 us (n=12), 6: 197.1 us (n=3), 9: 253.5 us (n=1)
+  greedy: steps 5, wall mean 16468.4 us (median 16333.4), rows 1.00, drafted positions sampled 3.40, launches/step 3511
+    pre-forward interval: mean 114.0 us (median 92.8); sampling kernels 67.7 us; blocking calls 2.00 waiting 53.0 us
+    commit interval (head end -> commit read-back returned): mean 30.3 us (median 32.5); read-back call 204.7 us; copies 1.7 us
+    commit kernels us/step: score_rows 2.9, finish_split 2.1
+    pre-forward by sampled positions: 1: 65.7 us (n=1), 2: 87.7 us (n=1), 3: 100.4 us (n=2), 8: 216.1 us (n=1)
+== trace/NG.sqlite: 283 complete steps
+  greedy: steps 283, wall mean 17866.1 us (median 17558.6), rows 3.49, drafted positions sampled 0.00, launches/step 3552
+    pre-forward interval: mean 31.2 us (median 32.6); sampling kernels 0.0 us; blocking calls 1.00 waiting 2.8 us
+    commit interval (head end -> commit read-back returned): mean 30.9 us (median 30.8); read-back call 268.3 us; copies 1.4 us
+    commit kernels us/step: score_rows 3.4, finish_split 2.0
+    pre-forward by sampled positions: 0: 31.2 us (n=283)

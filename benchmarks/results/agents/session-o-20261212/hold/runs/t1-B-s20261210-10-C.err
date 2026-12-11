@@ -1,0 +1,7 @@
+note: prompts start above the idle tool prefill cap (40000 >= 32768 tokens): idle prefill cannot fire; boot with WW_IDLE_TOOL_PREFILL_MAX_TOKENS=131072 (and pass --idle-cap) to exercise it
+repeat regime: 11 of 11 requests restored beyond the in-process prediction (prompts stored by an earlier pass); prefill share and TTFT are not the real-session regime
+temperature 1.0 (sampled: hashes are not an identity gate)
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-fastapi-review          161.1    2.749  0.923          ~1.75        ~1.49    1.75/2.91               -      -      -      -  -
+plan-dashboard-spec          167.2    2.802  0.963          ~1.77        ~1.81    1.80/2.90               -      -      -      -  -
+all                          163.7    2.772  0.941          ~1.76        ~1.55    1.77/2.91               -      -      -      -  -

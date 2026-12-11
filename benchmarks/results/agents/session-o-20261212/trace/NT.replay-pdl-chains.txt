@@ -1,0 +1,5 @@
+PDL_SET='^(mx_project|mx_sum|hop_.*|project.*|prepare.*|swiglu|scatter.*|reduce_rows.*|finish.*|rotate.*)$' GPU_SCALE=0.92
+NT.sqlite: 271 target steps, traced step 18.843 ms; pollers 69158, matched to a producer 57554
+  untraced  step  16.362 ms
+  P         step  16.064 ms
+  SP        step  15.900 ms
