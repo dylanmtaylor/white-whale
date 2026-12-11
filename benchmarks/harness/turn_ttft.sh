@@ -9,7 +9,9 @@
 # Steps (ARM = the boot's arm; the held boot must be of that arm):
 #   boot ARM=<arm> [BOOT=<dir>]   release any held boot, then boot and hold ARM (dir BOOT, default ARM); records
 #                                 /metrics, free -b, the arm env. Arms: L (WW_PREFIX_TURN_STEPS=0), B (=1, gap 1024),
-#                                 B5 (gap 512), I (as B), K / KL (as B / L), Lg (as L). Boot env = production.env +
+#                                 B5 (gap 512), I (as B), K / KL (as B / L), Lg (as L); round 2 phase 2
+#                                 (plans/turn-ttft-round2.md): W / KW (= B, production's schedule), E / KE (+
+#                                 WW_IDLE_OWN_OUTPUT=1), Es (+ =solo), O (+ WW_PREFIX_OWN_OUTPUT_KV=1). Boot env = production.env +
 #                                 identity pins + TIMERS (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1)
 #                                 + the arm + WW_X=VAL arguments
 #   g1 g2 t1a t1b t2a t2b         planning halves H1 / H2: greedy, T 1 seed 20261210, T 1 seed 1000
@@ -18,9 +20,14 @@
 #   solo1a solo1b solo2a solo2b   H1 / H2 --solo-client 1 / 2, greedy
 #   idle1 idle2                   H1 / H2 --history 8000 --tool-delay 0.5, greedy
 #   def1a def1b def2a def2b       default set split 3 + 2 tasks, C1 then --clients 2, greedy
-#   select                        prefix_grid.py select --kind turn on <out>/B g1,g2 -> <out>/select-turn.json
+#   select [KIND=own-exact]       prefix_grid.py select --kind turn on <out>/B g1,g2 -> <out>/select-turn.json; with
+#                                 KIND=own-exact: turn_ttft.py select --kind own-exact on <out>/E (SRC=) g1,g2 ->
+#                                 <out>/select-own-exact.json (requests restored at an end clip); `cold KIND=own-exact`
+#                                 then takes its picks from that file
 #   pair HALF=a|b                 chain re-send of <out>/B's t1<HALF> (turn_ttft.py chain: recorded prompts in order,
-#                                 open loop, recorded seeds and tool delays) on the held boot (a fresh L-pair or B-pair)
+#                                 open loop, recorded seeds and tool delays) on the held boot (a fresh L-pair or B-pair);
+#                                 TSET=t2: the seed-1000 run t2<HALF> instead (files pair2-<HALF>); MIN_GAP=S: every
+#                                 request but the first waits at least S s (files pair-<HALF>-gap<S>)
 #   cold ARM=K|KL PICK=<i>        own boot K<i> / KL<i>: re-send pick i of select-turn.json verbatim as the first
 #                                 request (restored must be 0), then release. Or KEY=<task/turn.req> SRC=<boot>
 #                                 SRC_STEP=<step> LABEL=<l> (e.g. the idle-restored request on a fresh I boot)
@@ -52,10 +59,12 @@ MODE=real
 case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,45p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
+KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}"
 RUN="${RUN:-}"
 for a in "$@"; do
     case $a in
-    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*) declare "$a" ;;
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*)
+        declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
     *) die "unknown argument $a (NAME=VAL only)" ;;
     esac
@@ -76,6 +85,10 @@ arm_env() { # arm_env ARM: the boot settings of an arm (on top of production.env
     L|KL|Lg) echo "WW_PREFIX_TURN_STEPS=0" ;;
     B|K|I) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024" ;;
     B5) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=512" ;;
+    W|KW) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024" ;;
+    E|KE) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1" ;;
+    Es) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=solo" ;;
+    O) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_PREFIX_OWN_OUTPUT_KV=1" ;;
     *) return 1 ;;
     esac
 }
@@ -116,16 +129,21 @@ client_cmd() { # client_cmd STEP DIR: the full app_build command line of a clien
          "--log-cmd 'docker logs -t --since {since} $SERVICE'"
 }
 is_client() { [ -n "$(step_args "$1")" ]; }
+pair_label() { # the file label of a pair step: pair-a, pair2-b, pair-a-gap2
+    echo "pair$([ "$TSET" = t2 ] && echo 2)-$HALF${MIN_GAP:+-gap$MIN_GAP}"
+}
 
 OUT=${WW_BENCH_OUT:-}
 case $STEP in
 boot) [ -n "$ARM" ] || die "boot needs ARM="; arm_env "$ARM" >/dev/null || die "unknown arm $ARM" ;;
 cold) [ -n "$ARM" ] || die "cold needs ARM=K|KL (or I with KEY=)"; [ -n "$PICK$KEY" ] || die "cold needs PICK= or KEY=" ;;
 seed) case $ARM in B|K) ;; *) die "seed needs ARM=B|K" ;; esac ;;
-guard) case $ARM in B|L|B5|Lg) ;; *) die "guard needs ARM=B|L" ;; esac
+guard) case $ARM in B|L|B5|Lg|W|E|Es|O) ;; *) die "guard needs ARM=B|L|W|E|Es|O" ;; esac
        case $PHASE in prime|c1|c6|25k) ;; *) die "guard needs PHASE=prime|c1|c6|25k" ;; esac ;;
-pair) case $HALF in a|b) ;; *) die "pair needs HALF=a|b" ;; esac ;;
-select|release|end|report) ;;
+pair) case $HALF in a|b) ;; *) die "pair needs HALF=a|b" ;; esac
+      case $TSET in t1|t2) ;; *) die "pair needs TSET=t1|t2" ;; esac ;;
+select) case $KIND in turn|own-exact) ;; *) die "select needs KIND=turn|own-exact" ;; esac ;;
+release|end|report) ;;
 *) is_client "$STEP" || die "unknown step $STEP" ;;
 esac
 
@@ -137,8 +155,13 @@ if [ $MODE = dry ]; then
     boot) echo "  release the held boot; BOOT_ENV=\"$TIMERS $(arm_env "$ARM") ${EXTRA[*]}\" PRIME=none HOLD=1" \
                "NO_RESTORE=1 RESTORE_IF_EXPIRED=1 WW_BENCH_OUT=$O/${BOOT:-$ARM}/hold warm_bracket.sh (background);" \
                "wait for HOLDING; /metrics + free -b" ;;
-    select) echo "  ${PYG[*]} select --kind turn --out $O --src $O/B --steps g1,g2" ;;
-    pair) echo "  ${PY[*]} chain --src $O/B --step t1$HALF --base \$BASE --log-cmd '...' > $O/<held>/pair-$HALF.jsonl" ;;
+    select) if [ "$KIND" = own-exact ]; then
+                echo "  ${PY[*]} select --kind own-exact --src $O/${SRC:-E} --steps ${SRC_STEP:-g1,g2} --out $O/select-own-exact.json"
+            else
+                echo "  ${PYG[*]} select --kind turn --out $O --src $O/B --steps g1,g2"
+            fi ;;
+    pair) echo "  ${PY[*]} chain --src $O/${SRC:-B} --step $TSET$HALF${MIN_GAP:+ --min-gap $MIN_GAP} --base \$BASE" \
+               "--log-cmd '...' > $O/<held>/$(pair_label).jsonl" ;;
     cold) echo "  boot ${ARM}${PICK} (fresh tier, $(arm_env "${ARM}" 2>/dev/null || arm_env B)); ${PY[*]} resend --src" \
                "$O/${SRC:-B} --step <pick step> --key <pick key> --expect-cold --out $O/${ARM}${PICK}/resend-cold.json; release" ;;
     seed) echo "  boot $ARM-seed; ${PY[*]} resend ... --temperature 1 --seed $SEED$([ "$ARM" = B ] && echo ' --prime-prev'); release" ;;
@@ -277,9 +300,9 @@ resend() { # resend BOOT LABEL ARGS...: turn_ttft.py resend on the held boot
     echo "rc=${PIPESTATUS[0]}" >> "$OUT/$b/resend-$label.meta"
     check "$b" "resend-$label" "$t0"
 }
-pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-turn.json
+pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-$KIND.json
     python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]))["requests"][int(sys.argv[2])-1]; print(r[sys.argv[3]])' \
-        "$OUT/select-turn.json" "$1" "$2" 2>/dev/null
+        "$OUT/select-$KIND.json" "$1" "$2" 2>/dev/null
 }
 
 case $STEP in
@@ -289,28 +312,33 @@ boot)
 release)
     release || fault "release: fault on the held boot" ;;
 select)
-    "${PYG[@]}" select --kind turn --out "$OUT" --src "$OUT/${SRC:-B}" --steps "${SRC_STEP:-g1,g2}" | tee -a "$OUT/runner.log" ;;
+    if [ "$KIND" = own-exact ]; then
+        "${PY[@]}" select --kind own-exact --src "$OUT/${SRC:-E}" --steps "${SRC_STEP:-g1,g2}" \
+            --out "$OUT/select-own-exact.json" | tee -a "$OUT/runner.log"
+    else
+        "${PYG[@]}" select --kind turn --out "$OUT" --src "$OUT/${SRC:-B}" --steps "${SRC_STEP:-g1,g2}" | tee -a "$OUT/runner.log"
+    fi ;;
 pair)
-    b=$(need_held "$ARM") || exit $?; d="$OUT/$b"; t0=$(date +%s)
-    [ -e "$d/pair-$HALF.jsonl" ] && die "$d/pair-$HALF.jsonl exists"
-    flip "$b" "pair-$HALF"
-    echo "start=$(date -Is)" >> "$d/pair-$HALF.meta"
-    metrics > "$d/pair-$HALF.metrics-before.json"
-    note "$b: pair-$HALF (chain re-send of ${SRC:-B}/t1$HALF)"
-    timeout "$STEP_TIMEOUT" "${PY[@]}" chain --src "$OUT/${SRC:-B}" --step "t1$HALF" --base "$BASE" \
-        --log-cmd "docker logs -t --since {since} $SERVICE" > "$d/pair-$HALF.jsonl" 2> "$d/pair-$HALF.err"
-    echo "rc=$?" >> "$d/pair-$HALF.meta"
-    metrics > "$d/pair-$HALF.metrics-after.json"
-    note "$b: pair-$HALF $(tail -1 "$d/pair-$HALF.err")"
-    check "$b" "pair-$HALF" "$t0" ;;
+    b=$(need_held "$ARM") || exit $?; d="$OUT/$b"; t0=$(date +%s); pl=$(pair_label)
+    [ -e "$d/$pl.jsonl" ] && die "$d/$pl.jsonl exists"
+    flip "$b" "$pl"
+    echo "start=$(date -Is)" >> "$d/$pl.meta"
+    metrics > "$d/$pl.metrics-before.json"
+    note "$b: $pl (chain re-send of ${SRC:-B}/$TSET$HALF${MIN_GAP:+, gaps >= $MIN_GAP s})"
+    timeout "$STEP_TIMEOUT" "${PY[@]}" chain --src "$OUT/${SRC:-B}" --step "$TSET$HALF" --base "$BASE" \
+        ${MIN_GAP:+--min-gap "$MIN_GAP"} --log-cmd "docker logs -t --since {since} $SERVICE" > "$d/$pl.jsonl" 2> "$d/$pl.err"
+    echo "rc=$?" >> "$d/$pl.meta"
+    metrics > "$d/$pl.metrics-after.json"
+    note "$b: $pl $(tail -1 "$d/$pl.err")"
+    check "$b" "$pl" "$t0" ;;
 cold|seed)
     stop_production
     if [ "$STEP" = seed ]; then PICK=${PICK:-1}; name="$ARM-seed"; else name="${BOOT:-$ARM${PICK:-$LABEL}}"; fi
     if [ -n "$KEY" ]; then k=$KEY; src=${SRC:-B}; sstep=${SRC_STEP:?SRC_STEP= required with KEY=}
     else
-        [ -f "$OUT/select-turn.json" ] || die "no select-turn.json: run STEP=select first"
-        k=$(pick_field "$PICK" key) || die "no pick $PICK in select-turn.json"
-        src=${SRC:-B}; sstep=$(pick_field "$PICK" step)
+        [ -f "$OUT/select-$KIND.json" ] || die "no select-$KIND.json: run STEP=select${KIND:+ KIND=$KIND} first"
+        k=$(pick_field "$PICK" key) || die "no pick $PICK in select-$KIND.json"
+        src=${SRC:-$([ "$KIND" = own-exact ] && echo E || echo B)}; sstep=$(pick_field "$PICK" step)
     fi
     arm_env "$ARM" >/dev/null || die "unknown arm $ARM"
     boot "$name" "$ARM"

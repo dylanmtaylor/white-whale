@@ -1,6 +1,6 @@
 # Bracket plan: turn-TTFT round 2 — resident-first cold experts, turn steps re-bracket, own-output reuse (2026-12-11)
 
-**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 is open.
+**Phase 1 ran 2026-12-11 as [session L](../../reports/session-l-20261211.md):** rank 1 and turn steps promoted, rank 2 rejected. Phase 2 is open: its build is on branch `feature/own-output-prefix` (§0.2), the session is §4.
 
 Design, decomposition and models:
 [docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md).
@@ -16,7 +16,7 @@ Measurement rules:
 - **Runtime flips** on an idle engine wherever the lever allows (`/admin/flags`). Cold boots only where the prefix
   tier must be empty (paired chains, cold picks) or a flag is boot-only (ring / cache size).
 
-**Budget.** Phase 1 ~2.9 h (~150 min of steps + ~12 boots × 1.5 min). Phase 2 ~3.2 h (~180 min of steps + ~10 boots), a separate session
+**Budget.** Phase 1 ~2.9 h (~150 min of steps + ~12 boots × 1.5 min). Phase 2 ~3.9 h (~225 min of steps, ~13 boots incl. the cold picks and guards), a separate session
 after its build. First cuts in phase 1:
 - the second ring-arm chain half;
 - the KLA controls (use session J's KL);
@@ -64,31 +64,50 @@ after its build. First cuts in phase 1:
 **Image:** `white-whale:<sha>` (`deploy/build-image.sh host`) from the branch. `latest` stays on production
 (`a56ac98`) until the end.
 
-### 0.2 Phase 2 build (after the phase 1 verdict)
+### 0.2 Phase 2 build (CPU, before the session)
 
-**Option (b), `WW_PREFIX_TURN_ENDS=1`** (needs `WW_PREFIX_TURN_STEPS=1`):
-- End clips, B = floor64(index after `<｜end▁of▁sentence｜>` + 1), greedy over starts ∪ ends with gap m.
-- The idle replay of a finished response targets E_k from the request's `last_prefix`. The 32,768 cap does not
-  apply to output-only replays, and length stops are included.
-- Delta snapshot at E_k (parent = the request's `last_prefix`).
-- `WW_PREFIX_TURN_ENDS_REPLAY=solo|any`: `solo` replays only when no other session is resident.
-- Counters `restores_turn_end`, `turn_end_replays`, `turn_end_replay_rows`, `turn_end_misses` (tokens differ at
-  E_k).
+**Built** on branch `feature/own-output-prefix` (what and why: the note's
+[section 2.5](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#25-built-branch-featureown-output-prefix-2026-12-11-cpu-only-not-yet-on-a-gpu)).
+The draft names `WW_PREFIX_TURN_ENDS`, `WW_PREFIX_TURN_ENDS_REPLAY` and `WW_PREFIX_OWN_OUTPUT` became:
 
-**Option (a), `WW_PREFIX_OWN_OUTPUT=1`** (opt-in, new output class):
-- At response end, a delta snapshot of the live session at its last fed position N, in key namespace `own-v1`
-  (rows above the request's `last_prefix`, window, DSpark sidecar; parent pinned). One per session, replaced at the
-  next response.
-- Restored when the next prompt's ids up to N equal the stored ids.
-- Counters `own_restores`, `own_misses`, `own_bytes`.
-- Runtime-switchable, idle-only.
+| Flag | Values | Effect | Runtime |
+|---|---|---|---|
+| `WW_IDLE_OWN_OUTPUT` | `0` (default), `1`, `solo` | (b): end clips (needs `WW_PREFIX_TURN_STEPS`), foreground stores at end clips, idle replay of each finished response's rendered next prompt up to its end block E on the cold step rule; `solo` only for a response that finished alone, and admissions drop waiting replays | `/admin/flags`, idle-only (re-keys) |
+| `WW_IDLE_OWN_OUTPUT_MAX_ROWS` | `0..=524288`, default 16,384 (`0` = no cap) | (b): the most rows one replay prefills | any time |
+| `WW_PREFIX_OWN_OUTPUT_KV` | `0` (default), `1` | (a): delta decode-KV snapshot at each clean finish (RAM tier, own key space); a later prompt with the same first N tokens restores it unless an exact restore reaches N's block. New output class | any time (read at admission) |
+
+All three are in `gen_override.py` `EXTRA` and passed through by `deploy/profiles/tp2-prefill.yml`.
+
+**Counters to read** (`/metrics` `own_output`, API.md):
+
+| Field | Meaning |
+|---|---|
+| `replays_queued` / `_started` / `_completed` / `_interrupted` / `_dropped` / `_skipped` / `_capped` | (b) replay life cycle |
+| `replay_rows`, `replay_ms` | rows the replays prefilled and their host time |
+| `replay_end_clips` | started replays whose end is an end clip of a longer next prompt |
+| `end_clip_stores` | foreground snapshots stored at an end clip |
+| `restores_exact`, `restore_exact_rows_saved` | foreground restores at an end clip (`prefix grid restore=own-output-exact`) |
+| `kv_stores`, `kv_store_bytes`, `kv_store_ms` | (a) snapshots stored |
+| `kv_restores`, `kv_restore_rows_saved`, `kv_prefer_exact`, `kv_parent_missing` | (a) restores (`prefix grid restore=own-output-kv`), matches an exact restore won, matches whose parent was gone |
+
+- `prefill-timing` lines of replay steps carry `own_output=1`; the engine logs
+  `own-output replay tokens=E from=R rows=N end_clip=0|1` per started replay.
+- `turn_ttft.py classes` counts `own-output-exact` / `own-output-kv` per class (column "Own-output exact / KV").
 
 **Probes (CPU-built):**
-- `quality_chain.py`: chained GSM8K, so each history holds the model's **own** answers. 50 chains × 4 questions,
-  greedy, thinking off, `--conc 4`. Per question: answer, correct, sha. `--compare A B` gives accuracy, flips and
-  identical texts.
-- `needle_own.py`: turn 1, the model summarises a ~30k-token document with 4 needles (~1–2k-token answer); turn 2
-  asks for 2 needles (from the document) and 1 fact (from its own summary). 8 documents, greedy.
+- `quality_multiturn.py --chain 4 --n 200 --exemplars 8 --conc 4 --out F`: 50 conversations of 4 GSM8K questions;
+  from the second question on every prompt holds the model's **own** earlier answers (thinking off, greedy).
+  `--compare A B` as before (index = chain × 4 + step).
+- `tools/needles.py --seed S --own-turn`: per depth, turn 1 copies the first 40 codes (own output), turn 2 asks for the
+  passphrase (document needle) and the 7th code of its own answer. A depth passes when both are right.
+
+**CPU tests:** `src/own_output_tests.rs` (planner: a replay's plans equal the next prompt's cold plans to E, full
+tuples, every restore it can land on, plus the DSpark window; end clips are store points; rendering; the idle slot's
+queueing, supersession and interruption; images; flags), `src/prefix.rs` (key namespaces; a delta restored over its
+parent is the full state), `src/attention_snapshot.rs` (delta splice), `src/runtime_flags/tests.rs`,
+`tests/test_turn_ttft.py`.
+
+**Image:** `white-whale:<sha>` (`deploy/build-image.sh host`) from the branch; `latest` stays on production.
 
 ### 0.3 Common
 
@@ -199,35 +218,62 @@ A hash change under rank 1 is a **stop**, not a quality question: the change was
 - Turn steps (default on) if BA passes against Lp **and** against Bp.
 - Rank 2 only on a measured ρ gain with the VRAM margin.
 
-## 4. Phase 2 (separate session, after the §0.2 build; runtime arms on BA-or-promoted production)
+## 4. Phase 2 (separate session, after the §0.2 build)
 
-| Arm | Env (on top of the phase 1 winner) | Purpose |
+All boots: `production.env` (turn steps, gap 1,024; resident-first) + `WW_STEP_TIMING=1 WW_TIMING_RESTORES=1
+WW_PREFILL_TIMING=1` + the arm; each cold, with a fresh private tier (`turn_ttft.sh` arms, `--dry-run` prints them):
+
+| Arm | Env on top | Purpose |
 |---|---|---|
-| **W** | winner | control |
-| **E** | `WW_PREFIX_TURN_ENDS=1 WW_PREFIX_TURN_ENDS_REPLAY=any` | exact own-output replay (b) |
-| **Es** | as E, `=solo` | p95-safe variant |
-| **O** | `WW_PREFIX_OWN_OUTPUT=1` | own-output snapshot (a), new class |
-| **KE / KW** | E / W, one boot per pick | restored = cold under end clips; cold cost of end clips |
+| **W** / KW | – (production's schedule) | control; KW = cold pick on a W boot |
+| **E** / KE | `WW_IDLE_OWN_OUTPUT=1` | (b) exact replay; KE = cold pick (restored = cold) |
+| **Es** | E, flipped `SET=WW_IDLE_OWN_OUTPUT=solo` (idle; same key namespace) | (b) p95-safe mode |
+| **O** | `WW_PREFIX_OWN_OUTPUT_KV=1` | (a) decode-KV snapshot, a new output class |
 
-| # | Step | Boot / flips | Command | ~min | Gate / reads |
-|---:|---|---|---|---:|---|
-| 1 | boot W, pair-a, pair-b | W | chains t1a / t1b | 1.5 + 14 | control |
-| 2 | boot E, g1, pair-a, pair-b | E | `P` H1 greedy, chains | 1.5 + 4.5 + 14 | g1 = W g1 only where no end clip applies (single-turn guards); `restores_turn_end` / eligible ≥ 60 %; ΔS |
-| 3 | E long-gap | E | `P` H1 `--temperature 1 --seed-base 20261210 --tool-delay 1.5` (and the user gap at 1.5 s if `app_build.py` exposes it; else tool turns only) | 6 | replay-fits-gap class TTFT (model: tool ~0.20, user ~0.27) |
-| 4 | KE1, KE2, KW1, KW2 | one boot each | `resend --expect-cold` of an end-clip-restored request | 4 × 3 | **restored = cold** (sha); end-clip cold cost KE − KW |
-| 5 | def2a, def2b | E, then flip `REPLAY=solo` (Es) | default set `--clients 2` | 4 × 8 | other client's p95 ≤ 0.34 s (session F) on E or Es |
-| 6 | boot O, pair-a, pair-b | O | chains | 1.5 + 14 | `own_restores` / follow-ons ≥ 70 %; ΔS |
-| 7 | O-pair | fresh O boot | chains again | 1.5 + 14 | determinism: texts = step 6 (T = 1 seeded) |
-| 8 | quality | O, then flip `WW_PREFIX_OWN_OUTPUT=0` | `quality_chain.py --out ...` both; `needle_own.py` both | 2 × 8 + 2 × 5 | accuracy within ± 2 points (200 Q), flips ≤ 2:1 one-sided, needles kept, 0 tool-call errors in steps 6–7 |
-| 9 | guards | O and E (flag-on boots) | `PHASES=c1`, `PHASES=c6` | 4 × 8 | ±8 %; single-turn digests unchanged |
-| 10 | end | – | `STEP=end` | 5 | |
+**Commands.** Each line is one `nohup env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh <args>` (< 10 min), polled
+by one background waiter at ≤ 60 s; `xid_count` after each; `WW_IMAGE=white-whale:<sha>`, `WW_BENCH_OUT=<session>`.
+Preparation: `ln -s ../session-j-20261211/B <session>/J-B` (the recorded chains every arm re-sends). Two samples per
+measurement = the two seeds (`TSET=t1`: seed 20261210; `TSET=t2`: seed 1000) × the two halves.
+
+| # | Arguments | ~min | Gate / reads |
+|---:|---|---:|---|
+| 1 | `STEP=boot ARM=W` | 1.5 | `/metrics` `own_output` absent or all 0 |
+| 2–5 | `STEP=pair ARM=W HALF=a\|b SRC=J-B`, then the same with `TSET=t2` | 4 × 7 | control Σ per session (both seeds); ΔS of an arm = `turn_ttft.py pair W/<pair>.jsonl <arm>/<pair>.jsonl` `per_session` |
+| 6 | queue `QMT W` (`quality_multiturn.py --n 200 --conc 4`) | 6 | multi-turn GSM8K reference (exemplars, end clips absent) |
+| 7 | queue `QMT2 W` (`quality_multiturn.py --chain 4 --n 200 --exemplars 8 --conc 4`) | 4 | chained reference (own answers as history) |
+| 8 | `STEP=boot ARM=E` | 1.5 | boot line `own-output reuse: idle replay 1 (max rows 16384)` |
+| 9–10 | `STEP=g1 ARM=E`, `STEP=g2 ARM=E` | 2 × 4.5 | greedy planning (the select source); `restores_exact / replays_completed` |
+| 11–14 | `STEP=pair ARM=E HALF=a\|b SRC=J-B`, then `TSET=t2` | 4 × 7 | ΔS vs W per session; end-clip restores / eligible user + tool turns ≥ 60 % |
+| 15–16 | `STEP=pair ARM=E HALF=a\|b SRC=J-B MIN_GAP=2` | 2 × 8 | replay fits the gap (model: tool ~0.20 s, user ~0.27 s) |
+| 17 | queue `QMT E`, `QMT2 E` | 10 | (b) changes multi-turn cold schedules: accuracy within ± 2 points of W, flips ≤ 2:1 one-sided |
+| 18 | `STEP=def2a ARM=E`, then `STEP=def2a ARM=E RUN=def2a-solo SET=WW_IDLE_OWN_OUTPUT=solo` | 2 × 8 | other client's C2 p95 ≤ 0.34 s on E or Es (session F) |
+| 19 | `STEP=select KIND=own-exact SRC=E` | 0.2 | picks: one +user, one +tool, one more (restore=own-output-exact) |
+| 20–21 | `STEP=cold ARM=KE PICK=1\|2 KIND=own-exact` | 2 × 3 | **identity: restored = cold** (sha equal to the E restore) |
+| 22–23 | `STEP=cold ARM=KW PICK=1\|2 KIND=own-exact` | 2 × 3 | cold cost of end clips KE − KW (text differs by design: another schedule) |
+| 24 | `STEP=boot ARM=O` | 1.5 | boot line `decode-KV snapshots on` |
+| 25–28 | `STEP=pair ARM=O HALF=a\|b SRC=J-B`, then `TSET=t2` | 4 × 7 | ΔS vs W; `kv_restores` / follow-on requests ≥ 70 % |
+| 29 | queue `QMT2 O` | 4 | (a) quality: chained accuracy within ± 2 points of E (and of W), flips ≤ 2:1 against O |
+| 30 | queue `NEEDLE O` (`python3 tools/needles.py --seed 1 --own-turn`), then the same on a fresh E boot | 2 × 4 | every own-turn depth passes (needle and own fact) on O and E |
+| 31–32 | `STEP=boot ARM=O BOOT=O2`, `STEP=pair ARM=O HALF=a SRC=J-B` | 1.5 + 7 | **(a) determinism**: texts = step 25 (fresh boot, same seeds) |
+| 33–36 | `STEP=guard ARM=E PHASE=c1\|c6`, `STEP=guard ARM=O PHASE=c1\|c6` | 4 × 8 | C1 / C6 404k within ± 8 % of session L; digests unchanged (single-turn: no end clip, no own snapshot) |
+| 37 | `STEP=end` | 5 | production restored, smoke, tiers deleted |
+
+`QMT*` / `NEEDLE` / `CHAIN` lines run through a session `queue.sh` as in session L (one held boot, `timeout 580`,
+engine log saved per probe).
+
+**Gates:**
+
+| Option | Identity | Quality | Speed |
+|---|---|---|---|
+| (b) E / Es | restored = cold on every KE pick (stop on a mismatch: the replay or the end-clip store differs from cold) | multi-turn GSM8K and chained GSM8K within ± 2 points of W, flips ≤ 2:1 | session criterion (note §3) vs W on both halves and both seeds; end-clip restores ≥ 60 % of eligible turns; C2 p95 ≤ 0.34 s on E or Es; guards ± 8 % |
+| (a) O | flag off unchanged (W digests); two fresh-boot O runs give the same texts | **new output class: quality-gated, not identity-gated** — chained GSM8K within ± 2 points of E, flips ≤ 2:1 against O; every own-turn needle; 0 tool-call parse errors in steps 25–28 | session criterion vs W; `kv_restores` ≥ 70 % of follow-on requests; guards ± 8 % |
 
 **Phase 2 verdict:**
 
 | Arm | Promote if | Kill if |
 |---|---|---|
-| E (or Es) | restored = cold, end-clip restores ≥ 60 %, session criterion vs W, C2 p95 ≤ 0.34 s | any of these fails |
-| O | determinism, quality, hit rate and the session criterion hold; stays **opt-in** until the user accepts a new output class | any of these fails |
+| E (or Es) | every gate of its row holds | any fails (Es only if E fails the C2 p95 alone) |
+| O | every gate of its row holds; stays **opt-in** until the user accepts a new output class | any fails |
 | H (hybrid: E for outputs ≤ 2,048 tokens + O above) | only after both E and O pass on their own | – |
 
 ## 5. Production

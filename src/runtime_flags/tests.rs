@@ -286,6 +286,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
+        ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
+        ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -355,6 +357,13 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_TURN_STEPS", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", None), 1024);
     assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", Some("512")), 512);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT", None), 0);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("1")), 1);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("solo")), 2);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 16384);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", Some("0")), 0);
+    assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", None), 0);
+    assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", Some("1")), 1);
     for name in ["WW_EXPERT_FLAT", "WW_FETCH_EARLY", "WW_FETCH_LATE_ONE"] {
         assert_eq!(code(name, None), 0, "{name}");
         assert_eq!(code(name, Some("0")), 0, "{name}");
@@ -458,6 +467,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
+        &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -909,6 +919,43 @@ fn cold_resident_first_switches_at_runtime_on_an_idle_engine() {
     assert_eq!(now(), On);
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((COLD_RESIDENT_FIRST.get(), now()), (None, boot));
+}
+
+/// `WW_IDLE_OWN_OUTPUT` (idle engine only: end clips re-key the turn-step
+/// namespace), `WW_IDLE_OWN_OUTPUT_MAX_ROWS` and `WW_PREFIX_OWN_OUTPUT_KV`
+/// (read at a replay's or a request's admission): a runtime value reaches
+/// the reader as the boot parse of the same text; invalid values are refused
+/// with the store's 400 text; a reset returns to the boot values.
+#[test]
+fn own_output_flags_switch_at_runtime() {
+    use crate::model::own_output::{kv_on, max_rows, parse_kv, parse_max_rows, parse_replay, replay_mode, Replay};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |name| crate::env::var(name).ok();
+    let boot = (replay_mode(), max_rows(), kv_on());
+    assert_eq!(boot.0, parse_replay(var("WW_IDLE_OWN_OUTPUT").as_deref()).unwrap());
+    assert_eq!(boot.1, parse_max_rows(var("WW_IDLE_OWN_OUTPUT_MAX_ROWS").as_deref()).unwrap());
+    assert_eq!(boot.2, parse_kv(var("WW_PREFIX_OWN_OUTPUT_KV").as_deref()).unwrap());
+    let out = adopt_global(&[("WW_IDLE_OWN_OUTPUT", "1")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_IDLE_OWN_OUTPUT")), "{out:?}");
+    assert_eq!((IDLE_OWN_OUTPUT.get(), replay_mode()), (None, boot.0));
+    for (v, want) in [("1", Replay::Any), ("solo", Replay::Solo), ("0", Replay::Off), ("", Replay::Off)] {
+        assert!(matches!(adopt_global(&[("WW_IDLE_OWN_OUTPUT", v)], false), Outcome::Applied { .. }), "{v:?}");
+        assert_eq!(replay_mode(), want, "{v:?}");
+    }
+    // Not idle-only: applied while sessions are resident.
+    assert!(matches!(adopt_global(&[("WW_IDLE_OWN_OUTPUT_MAX_ROWS", "4096"), ("WW_PREFIX_OWN_OUTPUT_KV", "1")], true),
+        Outcome::Applied { .. }));
+    assert_eq!((max_rows(), kv_on()), (4096, true));
+    assert!(matches!(adopt_global(&[("WW_IDLE_OWN_OUTPUT_MAX_ROWS", ""), ("WW_PREFIX_OWN_OUTPUT_KV", "0")], true),
+        Outcome::Applied { .. }));
+    assert_eq!((max_rows(), kv_on()), (16384, false));
+    for (name, bad) in [("WW_IDLE_OWN_OUTPUT", "any"), ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", "524289"), ("WW_PREFIX_OWN_OUTPUT_KV", "2")] {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((replay_mode(), max_rows(), kv_on()), boot);
+    assert_eq!((IDLE_OWN_OUTPUT.get(), IDLE_OWN_OUTPUT_MAX_ROWS.get(), PREFIX_OWN_OUTPUT_KV.get()), (None, None, None));
 }
 
 /// The cross-flag conditions of the merged view (`condition_refusal`).

@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Measured in session L (2026-12-11, section 8): resident-first cold experts are bit-exact and promoted (narrow prompt steps 266 -> 123 ms, rho 0.86-0.87 on turn-step tails, far above the 0.5-0.7 estimate), turn steps pass the session-level criterion on top of them and are promoted (planning tool turns 1.07 -> 0.22 s median, sessions -2.4 to -5.3 s), rank 2 rejected; options (a) and (b) for user turns remain open. Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate.
+conclusion: Measured in session L (2026-12-11, section 8): resident-first cold experts are bit-exact and promoted (narrow prompt steps 266 -> 123 ms, rho 0.86-0.87 on turn-step tails, far above the 0.5-0.7 estimate), turn steps pass the session-level criterion on top of them and are promoted (planning tool turns 1.07 -> 0.22 s median, sessions -2.4 to -5.3 s), rank 2 rejected; options (a) and (b) for user turns remain open. Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate. Built 2026-12-11 on feature/own-output-prefix (section 2.5, CPU only): (b) as WW_IDLE_OWN_OUTPUT=1|solo (end clips, foreground end-clip stores, idle replay of the rendered next prompt on its cold stops, stores after each step), (a) as WW_PREFIX_OWN_OUTPUT_KV=1 (delta decode-KV snapshot in its own key space, a new output class).
 link: ../../benchmarks/harness/plans/turn-ttft-round2.md
 -->
 # Agent-turn TTFT, round 2: the narrow prompt-step floor and own-output reuse (2026-12-11)
@@ -350,6 +350,93 @@ reproduces the measured means within 0.01 s at ρ = 0.
 - "first" requests are unchanged by (a) and (b).
 - The model ignores the extra cold clip steps (charged in §3) and assumes the client re-sends the generated tokens
   exactly when the length check passes.
+
+### 2.5 Built (branch `feature/own-output-prefix`, 2026-12-11, CPU only, not yet on a GPU)
+
+Both options are built as default-off flags; the phase 2 bracket decides
+([plan](../../benchmarks/harness/plans/turn-ttft-round2.md#4-phase-2-separate-session-after-the-02-build)).
+The names differ from section 2.3 and the first plan draft:
+
+| Option | Flag | Values | Runtime switch |
+|---|---|---|---|
+| (b) exact re-prefill at idle | `WW_IDLE_OWN_OUTPUT` | `0` (default), `1`, `solo` | idle engine only (end clips re-key the turn-step namespace) |
+| (b) row cap | `WW_IDLE_OWN_OUTPUT_MAX_ROWS` | `0..=524288`, default 16,384, `0` = no cap | any time (read when a replay is admitted) |
+| (a) decode-KV snapshot | `WW_PREFIX_OWN_OUTPUT_KV` | `0` (default), `1` | any time (read at a request's admission) |
+
+#### (b) How the replay is scheduled
+
+- **End clips.** With `WW_PREFIX_TURN_STEPS` in effect, `prefix_turn::clips_with` also proposes the block of the
+  token after every `<｜end▁of▁sentence｜>` in the last chunk. Starts and ends form one ascending candidate list
+  under the same greedy gap, so the selection stays prefix-stable. Key component: `prefix_turn::ENDS_NAMESPACE`.
+- **Foreground stores at end clips.** A prompt stores a snapshot at every end clip above its restore (they are added
+  to `Session::points`). A next turn whose own replay never ran restores at the previous end clip, not far back.
+- **The rendering.** At a clean finish (no error, no stop string) `own_output::virtual_next` rebuilds what the chat
+  template re-sends: prompt + every generated token (the final one of a length stop included) + `</think>` when the
+  output stopped inside the reasoning + `<｜end▁of▁sentence｜>` + `<｜User｜>`. Its last 64-token block is E.
+- **Queueing** (`own_output::IdleSlot`):
+  - `1`: every finished response is queued (at most 8 behind the current replay); a replay replaces a pending tool
+    replay;
+  - `solo`: only a response that finished with no other session resident or waiting;
+  - a newer rendering or a foreground prompt of the same conversation drops the replays it supersedes.
+- **Running.** Only when no session is resident or waiting (the scheduler's idle branch), at once (no 200 ms delay).
+  The replay is admitted like today's idle replay (exact lookups only), then runs the **foreground** step rule with
+  the next prompt's own stops above the restore (`own_replay_points`: its checkpoints below E, its end clips, E).
+  Each store is made right after the step that reaches it, in the RAM tier.
+- **Interruption.** An admission drops the running replay after its current step; the stores it made stay. The
+  usual replay is one step (`[previous clip, E)`), so an arriving next turn waits at most for the rest of a step it
+  would run itself, then restores at E. Under `1` waiting replays survive an admission; under `solo` they are dropped.
+
+#### (b) The five gaps of the idle tool prefill (section 2.3)
+
+| Gap | Handling |
+|---|---|
+| `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` (32,768) | Not applied. `WW_IDLE_OWN_OUTPUT_MAX_ROWS` caps the rows the replay computes (E minus its restore), not the context |
+| Length stops excluded | Included: the final sampled token is kept (`Session::final_token`) and `</think>` is appended when the reasoning was open |
+| 512-token minimum output | None. Short outputs replay too; whether E is an end clip of a longer next prompt follows the gap (`own_output::end_is_clip`, counted as `replay_end_clips`); otherwise E serves a next prompt ending in E's block |
+| Store point not a step end of the next prompt | E is an end clip (or the next prompt's last 64-token block) and the replay runs the next prompt's cold stops, so the store is at a cold step end |
+| Interrupted by the next request | Stores right after each step; single-step replays are never lost; superseded replays are dropped instead of run |
+
+**Identity (expected bit-exact; GPU gate KE vs restored decides).** `own_replay_points` gives every replay step the
+horizon the next prompt's cold step has, so the plans are equal in every field (rows, decoder skip, DSpark observe,
+replay). `own_output_replay_runs_the_next_prompts_cold_steps` checks this for 5 conversations × 2 chunks × 3 gaps ×
+14 turns and every restore the replay can land on, plus the DSpark window at E. A next prompt that crosses a chunk
+multiple has another schedule: its replay is idle time only (no restore, counted by the hit counters).
+
+#### (a) What the snapshot holds and how it restores
+
+- **At a clean finish** (`Model::store_own_kv`): the state at the last fed position N, as a delta over the parent
+  (the newest stored point of the request that the tier holds, in its own domain; else the parent it restored; else
+  0): every sliding window, the compressed KV and index rows above the parent, the pending pair at N
+  (`AttentionState::encode_snapshot_from`), and the DSpark window at N. About 1.8 KB per token above the parent plus
+  5.2 MB of windows. Residual streams and expert placement carry no state across positions, so `WW_H_BF16` and the
+  expert cache need nothing.
+- **Key** (`PrefixCache::own_key`): the schedule domain, `OWN_NAMESPACE`, the span, the first N tokens and N. Disjoint
+  from every prefill key. RAM tier only, at most 64 indexed (`PrefixCache::own`).
+- **Restore** (`PrefixCache::restore_own`): the entry with the most tokens below the prompt length whose key matches;
+  the parent image is fetched (RAM or disk) and spliced with the delta (`AttentionState::splice_delta`). An exact
+  restore that reaches N's 64-token block wins (`kv_prefer_exact`). The log line is
+  `prefix grid restore=own-output-kv`.
+- **Derived sessions.** A request restored from one stores only its last 64-token block, in a separate domain
+  (`DERIVED_NAMESPACE`) that no exact lookup reads; it shares nothing (`WW_PREFIX_SHARE`). Its own finish snapshot
+  uses that block (or the inherited parent) as the parent.
+- **Identity stance: a new output class; quality-gated, not identity-gated.** Decode kernels are not prompt kernels,
+  so the next turn's text can differ from a cold re-send, and from the same prompt once the snapshot is evicted.
+  Flag off: no lookup, no store, no key change.
+
+#### Counters, tests, harness
+
+- `/metrics` `own_output` (API.md): replay queue, start, completion, interruption, drops, skips, caps, rows, ms, end
+  clips, end-clip stores, exact restores; decode-KV stores, bytes, ms, restores, rows saved, prefer-exact, missing
+  parents. `prefill-timing` lines of replay steps carry `own_output=1`.
+- CPU tests: `src/own_output_tests.rs` (flags, rendering, the idle slot's queueing and interruption, images, the
+  planner claim, end clips as store points), `prefix.rs` (key namespaces; a delta restored over its parent is the
+  full state), `attention_snapshot.rs` (delta splice), `runtime_flags/tests.rs`.
+- Harness: `turn_ttft.sh` arms W / E / Es / O / KE / KW and `select KIND=own-exact`; `turn_ttft.py classes` counts
+  `own-output-exact` and `own-output-kv` per class; `quality_multiturn.py --chain K` (the model's own answers as
+  history); `tools/needles.py --own-turn` (a needle from the document and a fact from the model's own answer).
+
+**Not built.** The note's "any" mode that interleaves a replay with other sessions' decode: `1` replays only on an
+idle engine. A request that arrives during a replay step waits for that step (at most one chunk).
 
 ## 3. A session-level success criterion
 

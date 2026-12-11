@@ -124,6 +124,12 @@ pub(crate) fn namespace(min_gap: usize) -> Vec<u8> {
     out
 }
 
+/// `WW_IDLE_OWN_OUTPUT` (src/own_output.rs): the extra key component of a
+/// turn-step schedule that also clips at assistant ends (`clips_with` with
+/// an end token). Appended after `namespace(gap)`; absent without end clips,
+/// so turn-step keys are unchanged while the flag is off.
+pub(crate) const ENDS_NAMESPACE: &[u8] = b", assistant-end clips v1";
+
 /// The clips of a prompt (`ids` = the whole prompt): ascending positions
 /// strictly between `last_compute` and `last_prefix`, each the 64-token block
 /// of an assistant start (`floor64(j + 1)` for `ids[j] == assistant`), the
@@ -131,7 +137,20 @@ pub(crate) fn namespace(min_gap: usize) -> Vec<u8> {
 /// `min_gap` above the previous clip. Empty for prompts without an assistant
 /// start in their last chunk (single-turn prompts: their only one is their
 /// own generation prompt at `last_prefix`).
+#[cfg_attr(not(test), allow(dead_code))] // the engine calls `clips_with`
 pub(crate) fn clips(ids: &[u32], chunk: usize, min_gap: usize, assistant: u32) -> Vec<usize> {
+    clips_with(ids, chunk, min_gap, assistant, None)
+}
+
+/// `clips` with assistant **ends** as candidates too (`WW_IDLE_OWN_OUTPUT`,
+/// src/own_output.rs): with `end = Some(eos)` a token `ids[j] == eos`
+/// (`<｜end▁of▁sentence｜>`, which the chat template writes after every
+/// assistant message of the history) proposes the same position
+/// `floor64(j + 1)` an assistant start does. Starts and ends form one
+/// ascending candidate list and the greedy gap rule runs over their union,
+/// so the selection stays prefix-stable (each candidate depends only on the
+/// tokens before it). `end = None`: exactly `clips`.
+pub(crate) fn clips_with(ids: &[u32], chunk: usize, min_gap: usize, assistant: u32, end: Option<u32>) -> Vec<usize> {
     let len = ids.len();
     if len == 0 || chunk == 0 {
         return Vec::new();
@@ -142,7 +161,7 @@ pub(crate) fn clips(ids: &[u32], chunk: usize, min_gap: usize, assistant: u32) -
     let mut out = Vec::new();
     // B > last_compute needs j + 1 >= last_compute + 64 > last_compute.
     for (j, &id) in ids.iter().enumerate().skip(last_compute) {
-        if id != assistant {
+        if id != assistant && Some(id) != end {
             continue;
         }
         let at = (j + 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;

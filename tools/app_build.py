@@ -524,8 +524,10 @@ PREFIX_RE = re.compile(r"prefix tier=(ram|disk) tokens=(\d+)")
 CHUNK = 12288
 PREFIX_BLOCK = 64
 GRID_CANDIDATES = 8  # src/model.rs GRID_CANDIDATES (WW_PREFIX_GRID=1)
-GRID_RE = re.compile(r"prefix grid restore=(grid|pow2|last_compute|last_prefix|turn) tokens=(\d+) prompt=(\d+) "
-                     r"rows_saved=(\d+)( idle)?")
+# Kinds: grid, pow2, last_compute, last_prefix, turn (WW_PREFIX_TURN_STEPS), own-output-exact (an end clip,
+# WW_IDLE_OWN_OUTPUT) and own-output-kv (a decode-KV snapshot, WW_PREFIX_OWN_OUTPUT_KV).
+GRID_RE = re.compile(r"prefix grid restore=(grid|pow2|last_compute|last_prefix|turn|own-output-exact|own-output-kv) "
+                     r"tokens=(\d+) prompt=(\d+) rows_saved=(\d+)( idle)?")
 # WW_PREFIX_TURN_STEPS (feature/turn-steps): `prefix turn clips=N prompt=P from=X[ idle]` per prompt with clips; and
 # the engine's per-request `prefill tokens=N reused=R seconds=S` line (Session::started, after the restore)
 CLIPS_RE = re.compile(r"prefix turn clips=(\d+) prompt=(\d+) from=(\d+)( idle)?")

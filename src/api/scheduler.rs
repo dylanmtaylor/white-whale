@@ -107,6 +107,13 @@ pub(super) trait BatchEngine {
     type Session;
     fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, seed: Option<u64>) -> Result<Self::Session>;
     fn finished_tool(&mut self, _session: Self::Session) {}
+    /// Every request that ended without an error (`Model::finished_response`):
+    /// by default only tool turns reach `finished_tool`, as before.
+    fn finished(&mut self, session: Self::Session, finish: crate::model::Finished) {
+        if finish.tool {
+            self.finished_tool(session);
+        }
+    }
     fn idle_tool_delay(&self) -> Option<std::time::Duration> {
         None
     }
@@ -149,6 +156,9 @@ impl BatchEngine for ServingModel {
     }
     fn finished_tool(&mut self, session: Session) {
         self.model.finished_tool(session)
+    }
+    fn finished(&mut self, session: Session, finish: crate::model::Finished) {
+        self.model.finished_response(session, finish)
     }
     fn idle_tool_delay(&self) -> Option<std::time::Duration> {
         self.model.idle_tool_delay()
@@ -831,6 +841,9 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         rotation.cooldown = rotation.cooldown.saturating_sub(1);
         let cardinality_ok = outcomes.len() == expected;
         let mut outcomes = outcomes.into_iter();
+        // Requests that ended without an error in this step: handed to the
+        // engine after the pass, when it is known who else is resident.
+        let mut ended: Vec<(E::Session, bool, bool)> = Vec::new();
         for (index, slot) in slots.iter_mut().enumerate() {
             let Some(a) = slot else { continue };
             if !a.ready {
@@ -869,10 +882,19 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 }
             }
             let tool = terminal.is_ok() && a.output.n_calls > 0 && a.parser.stop.is_none();
+            let clean = terminal.is_ok() && a.parser.stop.is_none();
             respond(a.reply, &a.output, terminal, runtime);
-            if tool {
-                engine.finished_tool(a.session);
+            if clean {
+                ended.push((a.session, tool, clean));
             }
+        }
+        // `others`: any session still resident or waiting, or another one
+        // that ended in this step (`WW_IDLE_OWN_OUTPUT=solo`).
+        let staying = slots.iter().flatten().count() + waiting.len();
+        let count = ended.len();
+        for (session, tool, clean) in ended {
+            let others = staying + count > 1;
+            engine.finished(session, crate::model::Finished { tool, clean, others });
         }
     }
 }

@@ -22,6 +22,8 @@ pub(crate) mod prompt_order;
 pub(crate) mod prefix_share;
 #[path = "prefix_turn.rs"]
 pub(crate) mod prefix_turn;
+#[path = "own_output.rs"]
+pub(crate) mod own_output;
 #[path = "prompt_lanes.rs"]
 pub(crate) mod prompt_lanes;
 #[path = "prompt_lanes_forward.rs"]
@@ -288,6 +290,33 @@ fn idle_grid_checkpoints(start: usize, last: usize, chunk: usize, clips: &[usize
     if points.last() != Some(&last) {
         points.push(last);
     }
+    points
+}
+
+/// `WW_IDLE_OWN_OUTPUT`: the store points of an own-output replay of the
+/// rendered next prompt (`prompt` tokens, ending one token past its end
+/// block) restored at `start`: its `checkpoints()` above `start` (the powers
+/// of two and the last full chunk below the end block, which a next prompt
+/// with the same last full chunk has as well, then the end block itself)
+/// and its end clips above `start` (`ends`, store points of every foreground
+/// prompt with end clips). So every step of the replay has the horizon the
+/// same step of the next prompt's cold prefill has, and the plans are equal
+/// (src/own_output_tests.rs). Empty when `start` is at or past the end block.
+fn own_replay_points(start: usize, prompt: usize, chunk: usize, ends: &[usize]) -> Vec<usize> {
+    if prompt == 0 || chunk == 0 {
+        return Vec::new();
+    }
+    let last = (prompt - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+    if start >= last {
+        return Vec::new();
+    }
+    let mut points: Vec<usize> = checkpoints(prompt, chunk)
+        .into_iter()
+        .chain(ends.iter().copied().filter(|&at| at < last))
+        .filter(|&at| at > start)
+        .collect();
+    points.sort_unstable();
+    points.dedup();
     points
 }
 
@@ -872,6 +901,20 @@ pub(crate) struct Session {
     probe_step: Option<spec_probe::Step>,
     /// `WW_PREFIX_SHARE=1`: chunk keys and leader/follower state.
     share: prefix_share::Member,
+    /// The last sampled token when the request stopped at its limit (it is
+    /// emitted but never fed, so it is not in `ids`); `None` otherwise.
+    /// `WW_IDLE_OWN_OUTPUT` renders the whole output from `ids` and it.
+    final_token: Option<u32>,
+    /// `WW_PREFIX_OWN_OUTPUT_KV` in effect at admission: the finish stores a
+    /// decode-KV snapshot (src/own_output.rs).
+    own_kv: bool,
+    /// The state descends from a decode-KV snapshot (restored one at
+    /// admission): every store and pin of this session keys in the derived
+    /// domain (`Model::with_domain`), never in the exact one.
+    own_derived: bool,
+    /// A derived session's parent for its own finish snapshot when it stores
+    /// no newer point: the parent of the own-output snapshot it restored.
+    own_parent: Option<(usize, crate::prefix::Key)>,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -893,6 +936,18 @@ pub(crate) struct Step {
     pub tokens: Vec<u32>,
     pub eos: bool,
     pub finished: bool,
+}
+
+/// How a request ended (`Model::finished_response`, from the scheduler).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Finished {
+    /// It made tool calls (today's idle tool replay applies).
+    pub tool: bool,
+    /// It ended without an error and no stop string cut its output: the
+    /// client re-sends exactly its token ids.
+    pub clean: bool,
+    /// Another session was resident or waiting when it finished.
+    pub others: bool,
 }
 
 /// Borrowed canonical checkpoint candidates while this foreground prompt is resident.
@@ -1060,6 +1115,8 @@ impl Session {
             tokens.push(next);
             if !self.finished {
                 self.ids.push(next);
+            } else {
+                self.final_token = Some(next);
             }
         }
         Step {
@@ -1111,16 +1168,16 @@ struct DecodeWork<'a> {
     plan: DecodePlan,
 }
 
-// Only input IDs cross from a completed decode into this worker. Every KV
-// value it publishes is recomputed by the ordinary prompt-prefill kernels.
-enum IdleToolPrefill {
-    Pending(Vec<u32>, std::time::Instant),
-    Running(Box<Session>),
-}
+// Only input IDs cross from a completed decode into the idle replay worker
+// (`Model::idle`, src/own_output.rs `IdleSlot`). Every KV value it publishes
+// is recomputed by the ordinary prompt-prefill kernels.
+use own_output::{Idle, Work as IdleWork};
 
 pub struct Model {
     gpu_fault: Option<String>,
-    idle_tool_prefill: Option<IdleToolPrefill>,
+    /// The idle replays: today's tool replay (`finished_tool`) and the
+    /// own-output replays (`WW_IDLE_OWN_OUTPUT`, `finished_response`).
+    idle: own_output::IdleSlot<Box<Session>>,
     idle_tool_limit: usize,
     prefix: PrefixCache,
     spec_k: usize,
@@ -1175,6 +1232,16 @@ pub struct Model {
     /// prefix tier keys in the same namespace (`PrefixCache::set_turn`);
     /// both change together, between admissions (`sync_turn_steps`).
     turn: Option<usize>,
+    /// `WW_IDLE_OWN_OUTPUT` in effect with `turn`: the turn-step schedule
+    /// also clips at assistant ends, foreground prompts store there, and
+    /// finished responses are replayed at idle (src/own_output.rs). Changes
+    /// with `turn`, between admissions (`sync_turn_steps`).
+    turn_ends: bool,
+    /// The chat-template tokens own-output reuse renders with.
+    own_tokens: own_output::Tokens,
+    /// The prompt step in flight is an own-output replay step (the
+    /// `prefill-timing` line's `own_output=1`).
+    own_step: bool,
     /// The `<｜Assistant｜>` token id (`prefix_turn::clips`).
     assistant: Option<u32>,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
@@ -1290,11 +1357,15 @@ impl Model {
             prompt_lanes::stats::enable(lanes.lanes);
         }
         prefix_turn::validate_env()?;
+        own_output::validate_env()?;
         crate::moe::validate_cold_resident_first()?;
         let model = Self {
             prompt_lanes: 1,
             share: None,
             turn: None,
+            turn_ends: false,
+            own_tokens: own_output::Tokens::of(tok),
+            own_step: false,
             assistant: tok.token_to_id(prefix_turn::ASSISTANT),
             force_lanes: None,
             homes_assigned: 0,
@@ -1302,7 +1373,7 @@ impl Model {
             prompt_order: prompt_order::Scheduler::new(order.order),
             pending_pin: order.pending_pin,
             gpu_fault: None,
-            idle_tool_prefill: None,
+            idle: Default::default(),
             idle_tool_limit: idle_tool_limit.min(max_ctx),
             prefix: PrefixCache::new(pack, chunk, max_ctx)?,
             spec_k,
@@ -1353,6 +1424,10 @@ impl Model {
             }
         }
         model.sync_turn_steps();
+        // `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV`: one line when set.
+        if let Some(line) = model.own_output_boot_line() {
+            eprintln!("{line}");
+        }
         if lanes.lanes == 2 {
             let opened = match model.rt.open_prompt_lanes() {
                 Ok(bytes) => bytes,
@@ -1715,10 +1790,19 @@ impl Model {
         // `WW_PREFIX_TURN_STEPS`: adopt a runtime change before anything is
         // keyed (no session is resident: the flag is idle-only).
         self.sync_turn_steps();
-        let points = self.foreground_points(prompt_len, limit);
+        if !self.idle_admission {
+            // `WW_IDLE_OWN_OUTPUT`: this prompt computes what a pending replay
+            // of the same conversation would.
+            self.drop_superseded_own(&ids);
+        }
+        let mut points = self.foreground_points(prompt_len, limit);
         // Turn clips: step ends, not store points (`Session::clips`).
+        // `WW_IDLE_OWN_OUTPUT`: assistant ends are clips too.
+        let ends = if self.turn_ends { self.own_tokens.eos } else { None };
         let clips = match (self.turn, self.assistant) {
-            (Some(gap), Some(assistant)) if !points.is_empty() => prefix_turn::clips(&ids, self.chunk, gap, assistant),
+            (Some(gap), Some(assistant)) if !points.is_empty() => {
+                prefix_turn::clips_with(&ids, self.chunk, gap, assistant, ends)
+            }
             _ => Vec::new(),
         };
         let span = prompt_len.min(128);
@@ -1734,32 +1818,81 @@ impl Model {
         } else {
             points.clone()
         };
-        let (pos, mut cache, mut timing) = (!candidates.is_empty())
+        let (mut pos, mut cache, mut timing) = (!candidates.is_empty())
             .then(|| cached(self.prefix.restore_at(&ids, &candidates, span), "restore").flatten())
             .flatten()
             .unwrap_or_default();
+        use crate::prefix::grid::Kind;
+        // The restore's kind and rows saved, logged once below (after the
+        // own-output lookup, which may supersede it).
+        let mut restore_line = None;
         if self.prefix.grid() && pos > 0 {
-            use crate::prefix::grid::Kind;
-            let kind = restore_kind(pos, prompt_len, self.chunk, &points, &clips);
+            let mut kind = restore_kind(pos, prompt_len, self.chunk, &points, &clips);
+            if kind == Kind::Turn && own_output::is_end_clip(&ids, pos, ends) {
+                kind = Kind::OwnExact;
+            }
             // Rows saved beyond the best point present below `pos` without
             // this kind of point: legacy checkpoints for a grid restore,
             // every grid candidate for a turn restore.
             let below: Vec<usize> = match kind {
                 Kind::Grid => points.iter().copied().filter(|&at| at < pos).collect(),
-                Kind::Turn => candidates.iter().copied().filter(|&at| at < pos && !clips.contains(&at)).collect(),
+                Kind::Turn | Kind::OwnExact => {
+                    candidates.iter().copied().filter(|&at| at < pos && !clips.contains(&at)).collect()
+                }
                 _ => Vec::new(),
             };
             let saved = if below.is_empty() {
-                if matches!(kind, Kind::Grid | Kind::Turn) { pos } else { 0 }
+                if matches!(kind, Kind::Grid | Kind::Turn | Kind::OwnExact) { pos } else { 0 }
             } else {
                 grid_rows_saved(pos, cached(self.prefix.best_present(&ids, &below, span), "grid probe").unwrap_or(0))
             };
+            restore_line = Some((kind, saved));
+        }
+        // `WW_PREFIX_OWN_OUTPUT_KV` (src/own_output.rs): a decode-KV snapshot
+        // past the exact restore (never one an exact restore reaches the
+        // block of). Read at admission: the finish stores one only if it was
+        // on here. A session restored from one is derived: it stores only its
+        // `last_prefix`, in the derived domain, and shares nothing.
+        let own_kv = !self.idle_admission && !points.is_empty() && own_output::kv_on();
+        let mut own_hit = None;
+        if own_kv {
+            if let Some((n, state, window, parent)) =
+                cached(self.prefix.restore_own(&ids, pos, span), "own-output restore").flatten()
+            {
+                let saved = n - pos;
+                own_output::kv_restored(saved);
+                restore_line = Some((Kind::OwnKv, saved));
+                pos = n;
+                cache = state;
+                timing = None;
+                own_hit = Some((window, parent));
+            }
+        }
+        if let Some((kind, saved)) = restore_line {
             crate::prefix::grid::record(kind, saved, self.idle_admission);
+            if kind == Kind::OwnExact && !self.idle_admission {
+                own_output::restore_exact(saved);
+            }
             eprintln!(
                 "prefix grid restore={} tokens={pos} prompt={prompt_len} rows_saved={saved}{}",
                 kind.label(),
                 if self.idle_admission { " idle" } else { "" }
             );
+        }
+        let last_prefix = (prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+        if own_hit.is_some() {
+            points.retain(|&at| at == last_prefix && at > pos);
+        } else if ends.is_some() && !self.idle_admission {
+            // `WW_IDLE_OWN_OUTPUT`: the end clips this prompt passes are store
+            // points (a next turn restores there when the idle replay of its
+            // own output did not run or was interrupted).
+            let stores: Vec<usize> =
+                clips.iter().copied().filter(|&at| at > pos && own_output::is_end_clip(&ids, at, ends)).collect();
+            if !stores.is_empty() {
+                points.extend(stores);
+                points.sort_unstable();
+                points.dedup();
+            }
         }
         let clip_steps = clips.iter().filter(|&&clip| clip > pos).count();
         if clip_steps > 0 {
@@ -1779,7 +1912,21 @@ impl Model {
         // the clip come only from the sidecar (stored with the previous
         // request's `last_prefix`): read it, as at a legacy point.
         let grid_only = pos > 0 && !points.contains(&pos) && !clips.contains(&pos);
-        if pos > 0 && draft.is_some() && !grid_only {
+        if let Some((window, _)) = own_hit.as_ref().filter(|_| draft.is_some()) {
+            // The decode-time DSpark window stored with the own-output snapshot.
+            if !window.is_empty() {
+                match DraftState::restore(&mut self.rt, pos, window) {
+                    Ok(state) => draft = Some(state),
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        self.gpu_fault = Some(message.clone());
+                        return Err(error).context(format!(
+                            "restoring an own-output DSpark window at {pos} tokens; engine marked unavailable"
+                        ));
+                    }
+                }
+            }
+        } else if pos > 0 && draft.is_some() && !grid_only {
             let (sidecar, read_time) =
                 timed(timing.is_some(), || self.prefix.read_draft(&ids, pos, span));
             if let Some(profile) = &mut timing {
@@ -1813,7 +1960,7 @@ impl Model {
         // each step (`share_pass`). Idle replays run outside `step_batch`.
         let share = prefix_share::Member {
             keys: match prefix_share::effective(self.share, self.chunk) {
-                Some(_) if !points.is_empty() && !self.idle_admission && pos < prompt_len => {
+                Some(_) if !points.is_empty() && !self.idle_admission && own_hit.is_none() && pos < prompt_len => {
                     let last_compute = (prompt_len - 1) / self.chunk * self.chunk;
                     let at: Vec<usize> = (self.chunk..=last_compute).step_by(self.chunk).collect();
                     cached(self.prefix.chunk_keys(&ids, &at, span), "share keys").unwrap_or_default()
@@ -1860,6 +2007,10 @@ impl Model {
             trace_rounds: 0,
             probe_step: None,
             share,
+            final_token: None,
+            own_kv,
+            own_derived: own_hit.is_some(),
+            own_parent: own_hit.and_then(|(_, parent)| parent),
         })
     }
 
@@ -1873,30 +2024,80 @@ impl Model {
     /// running was admitted under the old schedule: it is dropped (a pending
     /// one holds only token ids and is admitted under the new value).
     /// Snapshot copies already queued keep the keys they were made with.
+    ///
+    /// `WW_IDLE_OWN_OUTPUT` (idle-only too) rides on the same adoption: end
+    /// clips are in effect only with turn steps, and change the schedule and
+    /// namespace the same way. Without end clips no own-output replay is kept.
     fn sync_turn_steps(&mut self) {
         let want = match (self.prefix.grid(), self.assistant) {
             (true, Some(_)) => prefix_turn::requested(),
             _ => None,
         };
-        if want == self.turn {
+        let ends = want.is_some()
+            && self.own_tokens.complete()
+            && own_output::replay_mode() != own_output::Replay::Off;
+        if want == self.turn && ends == self.turn_ends {
             return;
         }
-        if matches!(self.idle_tool_prefill, Some(IdleToolPrefill::Running(_))) {
-            self.idle_tool_prefill = None;
-        }
+        let (interrupted, dropped) = self.idle.schedule_changed(ends);
+        own_output::replay_interrupted(interrupted);
+        own_output::replay_dropped(dropped);
+        let (turn_changed, ends_changed) = (want != self.turn, ends != self.turn_ends);
         self.turn = want;
+        self.turn_ends = ends;
         self.prefix.set_turn(want);
+        self.prefix.set_turn_ends(ends);
         prefix_turn::publish(want);
-        eprintln!(
-            "prefix turn steps: {}",
-            match want {
-                Some(gap) => format!(
-                    "on (cold prefill also ends a step at assistant starts in the last chunk, min gap {gap} rows; \
-                     snapshots in the turn-step namespace)"
-                ),
-                None => "off (snapshots in the grid namespace)".to_string(),
+        own_output::publish_ends(ends);
+        if turn_changed {
+            eprintln!(
+                "prefix turn steps: {}",
+                match want {
+                    Some(gap) => format!(
+                        "on (cold prefill also ends a step at assistant starts in the last chunk, min gap {gap} rows; \
+                         snapshots in the turn-step namespace)"
+                    ),
+                    None => "off (snapshots in the grid namespace)".to_string(),
+                }
+            );
+        }
+        if ends_changed {
+            eprintln!(
+                "own-output replay: {}",
+                if ends {
+                    "end clips on (cold prefill also ends a step at assistant ends; prompts store there; finished \
+                     responses are prefilled at idle up to their end block; snapshots in the end-clip namespace)"
+                } else {
+                    "end clips off"
+                }
+            );
+        }
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV`: the boot line, when
+    /// either is set.
+    fn own_output_boot_line(&self) -> Option<String> {
+        let set = |name| crate::env::var_os(name).is_some();
+        if !set("WW_IDLE_OWN_OUTPUT") && !set("WW_PREFIX_OWN_OUTPUT_KV") {
+            return None;
+        }
+        let replay = match own_output::replay_mode() {
+            own_output::Replay::Off => "off".to_string(),
+            mode => {
+                let mode = if mode == own_output::Replay::Solo { "solo" } else { "1" };
+                match (self.turn_ends, self.turn.is_some(), self.own_tokens.complete()) {
+                    (true, _, _) => format!("{mode} (max rows {})", own_output::max_rows()),
+                    (false, false, _) => format!("{mode} but inert: needs WW_PREFIX_TURN_STEPS in effect"),
+                    (false, true, _) => format!("{mode} but inert: a chat-template token is missing"),
+                }
             }
-        );
+        };
+        let kv = if own_output::kv_on() {
+            "on (decode-KV snapshots: a new output class)"
+        } else {
+            "off"
+        };
+        Some(format!("own-output reuse: idle replay {replay}; decode-KV snapshots {kv}"))
     }
 
     /// `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` in effect: a runtime override
@@ -1904,6 +2105,106 @@ impl Model {
     /// both clamped to the max context.
     pub(crate) fn idle_tool_limit(&self) -> usize {
         idle_tool_limit_now(self.idle_tool_limit, self.max_ctx)
+    }
+
+    /// A request finished (the scheduler, for every request that ended
+    /// without an error). `clean`: no stop string cut its output, so its
+    /// token ids are what the client re-sends. `others`: another session was
+    /// resident or waiting. With both own-output flags off this is
+    /// `finished_tool` for tool turns, as before.
+    pub(crate) fn finished_response(&mut self, session: Session, finish: Finished) {
+        self.rt.set_home(session.home);
+        if finish.clean && session.own_kv && session.finished && !self.warming {
+            if let Err(error) = self.store_own_kv(&session) {
+                eprintln!("own-output snapshot skipped: {error:#}");
+            }
+        }
+        if finish.clean && self.queue_own_replay(&session, finish.others) {
+            return;
+        }
+        if finish.tool {
+            self.finished_tool(session);
+        }
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT`: queue the idle replay of a finished response
+    /// (src/own_output.rs `virtual_next`). True when queued (it supersedes
+    /// the tool replay of the same turn, which stops earlier).
+    fn queue_own_replay(&mut self, session: &Session, others: bool) -> bool {
+        let mode = own_output::replay_mode();
+        if !self.turn_ends
+            || mode == own_output::Replay::Off
+            || (mode == own_output::Replay::Solo && others)
+            || !session.finished
+            || self.warming
+            || !self.prefix.enabled()
+        {
+            return false;
+        }
+        let fed = session.pos.min(session.ids.len()).max(session.prompt_len);
+        let mut output = session.ids[session.prompt_len..fed].to_vec();
+        output.extend(session.final_token);
+        let Some(ids) = own_output::virtual_next(&session.ids[..session.prompt_len], &output, self.own_tokens) else {
+            return false;
+        };
+        if ids.len() > self.max_ctx {
+            return false;
+        }
+        own_output::replay_queued();
+        own_output::replay_dropped(self.idle.queue_own(ids, std::time::Instant::now()));
+        true
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT`: a foreground prompt of `ids` computes what a
+    /// waiting replay of the same conversation would: drop it.
+    fn drop_superseded_own(&mut self, ids: &[u32]) {
+        own_output::replay_dropped(self.idle.drop_superseded(ids));
+    }
+
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: store the finished request's decode-written
+    /// state at its last fed position N (src/own_output.rs): the delta over
+    /// its newest stored snapshot (the parent: a point it passed that the
+    /// tier holds, in its own domain; else, for a derived session, the parent
+    /// it restored), plus the DSpark window. RAM tier only.
+    fn store_own_kv(&mut self, session: &Session) -> Result<()> {
+        let started = std::time::Instant::now();
+        let n = session.pos;
+        let prompt = &session.ids[..session.prompt_len];
+        if n <= session.prompt_len || !self.prefix.ram_tier() || session.ids.len() < n {
+            return Ok(());
+        }
+        let span = session.prompt_len.min(128);
+        let passed: Vec<usize> = session.points[..session.next_point].iter().copied().filter(|&at| at <= n).collect();
+        let parent = self.with_domain(session.own_derived, |m| -> Result<Option<(usize, crate::prefix::Key)>> {
+            let present = m.prefix.best_present(prompt, &passed, span)?;
+            Ok(if present > 0 { Some((present, m.prefix.key_at(prompt, present, span)?)) } else { None })
+        })?;
+        let parent = parent.or(session.own_parent.filter(|&(at, _)| at <= n));
+        let from = parent.map_or(0, |(at, _)| at);
+        let delta = session.cache.encode_snapshot_from(n, from)?;
+        let window = match session.draft.as_ref().filter(|d| d.ready(n)) {
+            Some(draft) => draft.snapshot(&mut self.rt, n)?,
+            None => Vec::new(),
+        };
+        let image = own_output::encode_image(n, from, &delta, &window);
+        let bytes = image.len();
+        if self.prefix.store_own(&session.ids[..n], n, span, parent, image)? {
+            own_output::kv_stored(bytes, started.elapsed());
+        }
+        Ok(())
+    }
+
+    /// Run `f` with the prefix tier keyed in the own-output-derived domain
+    /// (`derived`) or the exact one; the tier is back in the exact domain
+    /// afterwards (`PrefixCache::set_derived`).
+    fn with_domain<T>(&mut self, derived: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if !derived {
+            return f(self);
+        }
+        self.prefix.set_derived(true);
+        let out = f(self);
+        self.prefix.set_derived(false);
+        out
     }
 
     pub(crate) fn finished_tool(&mut self, mut session: Session) {
@@ -1917,25 +2218,25 @@ impl Model {
             return;
         }
         session.ids.truncate(session.pos);
-        self.idle_tool_prefill = Some(IdleToolPrefill::Pending(
-            session.ids,
-            std::time::Instant::now(),
-        ));
+        self.idle.queue_tool(session.ids, std::time::Instant::now());
     }
 
+    /// The wait before the pending tool replay starts (`IdleSlot::delay`).
     pub(crate) fn idle_tool_delay(&self) -> Option<std::time::Duration> {
-        let IdleToolPrefill::Pending(_, since) = self.idle_tool_prefill.as_ref()? else {
-            return None;
-        };
-        // Most local reads and edits submit the next request immediately.
-        std::time::Duration::from_millis(200).checked_sub(since.elapsed())
+        self.idle.delay(std::time::Instant::now())
     }
 
+    /// A foreground admission (`IdleSlot::admission`).
     pub(crate) fn interrupt_tool_prefill(&mut self) {
         // Foreground admission must never perform a speculative snapshot write.
-        self.idle_tool_prefill = None;
+        let (interrupted, dropped) = self.idle.admission(own_output::replay_mode());
+        own_output::replay_interrupted(interrupted);
+        own_output::replay_dropped(dropped);
     }
 
+    /// One idle replay step: the running replay's next prompt step, or the
+    /// admission of the next waiting replay followed by its first step.
+    /// Returns the rows prefilled; 0 only when no work is left.
     pub(crate) fn idle_tool_step(&mut self) -> Result<usize> {
         ensure!(
             self.gpu_fault.is_none(),
@@ -1945,50 +2246,118 @@ impl Model {
         // A runtime `WW_PREFIX_TURN_STEPS` change drops a replay admitted
         // under the old schedule (`sync_turn_steps`).
         self.sync_turn_steps();
-        let Some(work) = self.idle_tool_prefill.take() else {
-            return Ok(0);
-        };
-        let mut warm = match work {
-            IdleToolPrefill::Pending(ids, _) => {
-                // Reserve three output positions to enable the normal drafter.
-                // No token is sampled: stop at the last full input checkpoint.
-                self.idle_admission = true;
-                let started = self.start_request(ids, 3, 0.);
-                self.idle_admission = false;
-                let mut w = started?;
-                if !w.is_prefill() {
-                    return Ok(0);
+        loop {
+            let Some(item) = self.idle.take(std::time::Instant::now()) else {
+                return Ok(0);
+            };
+            let (mut warm, work) = match item {
+                Idle::Pending(ids, _, work) => match self.admit_idle(ids, work)? {
+                    Some(w) => (w, work),
+                    None => continue,
+                },
+                Idle::Running(warm, work) => (warm, work),
+            };
+            let before = warm.pos;
+            let last = (warm.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+            if work == IdleWork::Tool {
+                if before >= last {
+                    if before > warm.reused {
+                        self.store_prefill(&warm, true)?;
+                        self.finish_store_copies();
+                    }
+                    // Done: the next waiting replay, if any.
+                    continue;
                 }
-                let last = (w.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
-                // `WW_PREFIX_TURN_STEPS`: the replay keeps the clips of its
-                // admission (`w.clips`, the cold schedule of a next prompt
-                // ending in `last`'s block), and may start at one.
-                w.points = if self.prefix.grid() {
-                    idle_grid_checkpoints(w.pos, last, self.chunk, &w.clips)
-                } else {
-                    idle_checkpoints(w.pos, last)
-                };
-                if w.points.is_empty() {
-                    return Ok(0);
-                }
-                w.next_point = 0;
-                Box::new(w)
+                self.prefill_step(&mut warm, true)?;
+                let rows = warm.pos - before;
+                self.idle.resume(warm, work);
+                return Ok(rows);
             }
-            IdleToolPrefill::Running(warm) => warm,
-        };
-        let before = warm.pos;
-        let last = (warm.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
-        if before >= last {
-            if before > warm.reused {
+            // Own-output replay: the foreground (cold) step rule, RAM-only
+            // stores, each made right after the step that reaches it, so an
+            // admission that drops the replay after this step keeps it.
+            if before >= last {
+                continue;
+            }
+            let started = std::time::Instant::now();
+            self.own_step = true;
+            let stepped = self.prefill_step_with(&mut warm, false, true);
+            self.own_step = false;
+            stepped?;
+            if warm.points.get(warm.next_point) == Some(&warm.pos) {
                 self.store_prefill(&warm, true)?;
+                warm.next_point += 1;
                 self.finish_store_copies();
             }
-            return Ok(0);
+            let rows = warm.pos - before;
+            own_output::replay_step(rows, started.elapsed());
+            if warm.pos >= last {
+                own_output::replay_completed();
+            } else {
+                self.idle.resume(warm, work);
+            }
+            return Ok(rows);
         }
-        self.prefill_step(&mut warm, true)?;
-        let rows = warm.pos - before;
-        self.idle_tool_prefill = Some(IdleToolPrefill::Running(warm));
-        Ok(rows)
+    }
+
+    /// Admit an idle replay of `ids` (its prompt; three output positions
+    /// keep the normal drafter; no token is sampled), restored at its best
+    /// candidate, with store points up to its last 64-token block. `None`
+    /// when it has nothing to do, or (own-output replay) end clips are off or
+    /// it needs more rows than `WW_IDLE_OWN_OUTPUT_MAX_ROWS`.
+    fn admit_idle(&mut self, ids: Vec<u32>, work: IdleWork) -> Result<Option<Box<Session>>> {
+        if work == IdleWork::Own && !self.turn_ends {
+            own_output::replay_dropped(1);
+            return Ok(None);
+        }
+        self.idle_admission = true;
+        let started = self.start_request(ids, 3, 0.);
+        self.idle_admission = false;
+        let mut w = started?;
+        let last = (w.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+        if work == IdleWork::Tool {
+            if !w.is_prefill() {
+                return Ok(None);
+            }
+            // `WW_PREFIX_TURN_STEPS`: the replay keeps the clips of its
+            // admission (`w.clips`, the cold schedule of a next prompt
+            // ending in `last`'s block), and may start at one.
+            w.points = if self.prefix.grid() {
+                idle_grid_checkpoints(w.pos, last, self.chunk, &w.clips)
+            } else {
+                idle_checkpoints(w.pos, last)
+            };
+        } else {
+            debug_assert_eq!(last, own_output::replay_end(&w.ids));
+            // The next prompt's own stops above the restore: its checkpoints
+            // below `last` (the next prompt has the same last full chunk) and
+            // its end-clip store points, then `last` (its end block).
+            let ends: Vec<usize> =
+                w.clips.iter().copied().filter(|&at| own_output::is_end_clip(&w.ids, at, self.own_tokens.eos)).collect();
+            w.points = if w.is_prefill() { own_replay_points(w.pos, w.prompt_len, self.chunk, &ends) } else { Vec::new() };
+            if w.points.is_empty() {
+                own_output::replay_skipped();
+                return Ok(None);
+            }
+            let cap = own_output::max_rows();
+            if cap > 0 && last - w.pos > cap {
+                own_output::replay_capped();
+                return Ok(None);
+            }
+            let end_clip = self.turn.is_some_and(|gap| own_output::end_is_clip(last, self.chunk, &w.clips, gap));
+            own_output::replay_started(end_clip);
+            eprintln!(
+                "own-output replay tokens={last} from={} rows={} end_clip={}",
+                w.pos,
+                last - w.pos,
+                u8::from(end_clip)
+            );
+        }
+        if w.points.is_empty() {
+            return Ok(None);
+        }
+        w.next_point = 0;
+        Ok(Some(Box::new(w)))
     }
 
     /// Persist committed state before releasing either GPU cache. A failed
@@ -2647,9 +3016,12 @@ impl Model {
     /// restored) in the RAM prefix tier (`pin_targets`).
     fn pin_finished_prompt(&mut self, session: &Session) {
         let prompt = &session.ids[..session.prompt_len];
-        for (point, kind) in pin_targets(&session.points[..session.next_point], prompt.len(), self.chunk, self.turn.is_some()) {
-            cached(self.prefix.pin_pending(prompt, point, prompt.len().min(128), kind), "pin");
-        }
+        let targets = pin_targets(&session.points[..session.next_point], prompt.len(), self.chunk, self.turn.is_some());
+        self.with_domain(session.own_derived, |m| {
+            for (point, kind) in targets {
+                cached(m.prefix.pin_pending(prompt, point, prompt.len().min(128), kind), "pin");
+            }
+        });
     }
 
     /// Lanes for this step: 2 only when lane B was created at boot (tests may
@@ -2733,7 +3105,16 @@ impl Model {
     }
 
     fn store_prefill(&mut self, session: &Session, ram_only: bool) -> Result<()> {
+        // `WW_PREFIX_OWN_OUTPUT_KV`: a derived session stores in its own domain.
+        self.with_domain(session.own_derived, |m| m.store_prefill_in_domain(session, ram_only))
+    }
+
+    fn store_prefill_in_domain(&mut self, session: &Session, ram_only: bool) -> Result<()> {
         self.rt.set_home(session.home);
+        if session.clips.binary_search(&session.pos).is_ok() {
+            // `WW_IDLE_OWN_OUTPUT`: only end clips are clip store points.
+            own_output::end_clip_store();
+        }
         // `WW_PREFIX_STORE_ASYNC=1`: copy-stream store, published when the
         // bytes landed; anything it cannot take runs the synchronous store.
         if crate::prompt_rebalance::store_async() && self.prompt_lanes < 2 && crate::runtime::lanes::current() < 0 {
@@ -2831,11 +3212,18 @@ impl Model {
     /// two-lane path (`WW_PROMPT_LANES=2`), which prepares both chunks of a
     /// pair before issuing either.
     fn prefill_prepare(&mut self, session: &mut Session, interruptible: bool) -> Result<ChunkPlan> {
+        self.prefill_prepare_with(session, interruptible, interruptible)
+    }
+
+    /// `prefill_prepare` with the store's tier choice apart from the step
+    /// rule (`WW_IDLE_OWN_OUTPUT`: an idle replay on the foreground rule
+    /// stores in RAM only).
+    fn prefill_prepare_with(&mut self, session: &mut Session, interruptible: bool, ram_only: bool) -> Result<ChunkPlan> {
         self.rt.set_home(session.home);
         let pos = session.pos;
         if session.points.get(session.next_point) == Some(&pos) {
             self.rt.debug_sync("before prefix store")?;
-            self.store_prefill(session, interruptible)?;
+            self.store_prefill(session, ram_only)?;
             self.rt.debug_sync(&format!("prefix store at {pos}"))?;
             session.next_point += 1;
         }
@@ -2904,6 +3292,12 @@ impl Model {
         self.prefill_run(session, plan)
     }
 
+    /// `prefill_step` with a separate store tier choice (`prefill_prepare_with`).
+    fn prefill_step_with(&mut self, session: &mut Session, interruptible: bool, ram_only: bool) -> Result<Step> {
+        let plan = self.prefill_prepare_with(session, interruptible, ram_only)?;
+        self.prefill_run(session, plan)
+    }
+
     /// `prefill_step` after `prefill_prepare`: one chunk alone.
     fn prefill_run(&mut self, session: &mut Session, plan: ChunkPlan) -> Result<Step> {
         self.prefill_apply(session, &plan);
@@ -2935,10 +3329,11 @@ impl Model {
         crate::runtime::phase::report(
             chunk_timer,
             &format!(
-                "pos={pos} rows={n} skip_decoder={skip_decoder} prompt={} reused={} clip={}",
+                "pos={pos} rows={n} skip_decoder={skip_decoder} prompt={} reused={} clip={}{}",
                 session.prompt_len,
                 session.reused,
-                u8::from(plan.clip)
+                u8::from(plan.clip),
+                if self.own_step { " own_output=1" } else { "" }
             ),
         );
         crate::runtime::phase::mark_chunk_end();
@@ -4200,6 +4595,10 @@ mod tests {
             probe_step: None,
             clips: vec![],
             share: Default::default(),
+            final_token: None,
+            own_kv: false,
+            own_derived: false,
+            own_parent: None,
             ids,
         }
     }
@@ -4223,6 +4622,10 @@ mod tests {
         assert_eq!(last.tokens, [90, 91]);
         assert!(last.finished && last.eos);
         assert_eq!(stop.emitted, 4);
+        // `WW_IDLE_OWN_OUTPUT`: a length stop keeps its last (never fed)
+        // token for the rendering; an end-of-sentence stop has none.
+        assert_eq!(length.final_token, Some(40));
+        assert_eq!(stop.final_token, None);
     }
 
     /// `thinking_temperature` x `WW_SPEC_ACCEPT=typical`. (1) A thinking

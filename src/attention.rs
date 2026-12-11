@@ -10,6 +10,8 @@ pub(crate) mod index_batch;
 pub(crate) mod prompt_index;
 #[path = "attention_snapshot.rs"]
 mod snapshot;
+#[cfg(test)]
+pub(crate) use snapshot::{parent_image as snapshot_parent_image, synthetic_image as snapshot_synthetic_image};
 
 use crate::restore_timing::Probe;
 use crate::runtime::{Dev, GroupedProjection, Runtime};
@@ -751,6 +753,36 @@ impl Rows {
             }
         } else {
             out.extend_from_slice(&self.packed);
+        }
+        Ok(())
+    }
+
+    /// `append_snapshot` from byte `start` on (`encode_snapshot_from`): only
+    /// the rows above a parent snapshot cross the bus.
+    fn append_snapshot_from(&self, out: &mut Vec<u8>, start: usize) -> Result<()> {
+        let total = self.len();
+        ensure!(start <= total, "delta start {start} beyond {total} row bytes");
+        let n = total - start;
+        if let Some(dev) = self.writer {
+            let (buffer, _) = &self.devices[&dev];
+            let old = out.len();
+            out.try_reserve(n)?;
+            out.resize(old + n, 0);
+            if n > 0 {
+                cuda_ok(
+                    unsafe {
+                        ds4_attn_read(
+                            dev,
+                            buffer.data::<u8>().add(start).cast::<c_void>(),
+                            out[old..].as_mut_ptr().cast(),
+                            n,
+                        )
+                    },
+                    "reading compressed delta rows",
+                )?;
+            }
+        } else {
+            out.extend_from_slice(&self.packed[start..]);
         }
         Ok(())
     }

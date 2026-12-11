@@ -117,6 +117,28 @@ class Classifier(unittest.TestCase):
         self.assertEqual(r["clips_line"], dict(clips=2, prompt=46221, start=36864))
         self.assertEqual(r["prefill_line"], dict(tokens=46221, reused=45056, seconds=0.15))
 
+    def test_own_output_restore_kinds(self):
+        # WW_IDLE_OWN_OUTPUT / WW_PREFIX_OWN_OUTPUT_KV: the two new labels of the grid line.
+        log = ("2026-12-11T10:00:00.100000Z prefix grid restore=own-output-exact tokens=45056 prompt=46221 rows_saved=8192\n"
+               "2026-12-11T10:00:00.200000Z prefix grid restore=own-output-kv tokens=46100 prompt=46221 rows_saved=1044\n")
+        self.assertEqual([x[1:] for x in ab.grid_lines(log)],
+                         [("own-output-exact", 45056, 46221, 8192, False), ("own-output-kv", 46100, 46221, 1044, False)])
+        rec = dict(task="plan-rust-async", project="sync-cli-async", rows=[
+            dict(turn=0, request=0, prompt_tokens=40000, restored=36864, ttft_s=0.5, began=1.0, end=2.0),
+            dict(turn=0, request=1, prompt_tokens=40900, restored=40384, ttft_s=0.1, began=3.0, end=4.0,
+                 grid_line=dict(kind="own-output-exact", tokens=40384, prompt=40900, rows_saved=400)),
+            dict(turn=1, request=0, prompt_tokens=49000, restored=48950, ttft_s=0.1, began=5.0, end=6.0,
+                 grid_line=dict(kind="own-output-kv", tokens=48950, prompt=49000, rows_saved=8000)),
+            dict(turn=1, request=1, prompt_tokens=49500, restored=49024, ttft_s=0.2, began=7.0, end=8.0,
+                 grid_line=dict(kind="turn", tokens=49024, prompt=49500, rows_saved=100))])
+        st = tt.class_stats(tt.classify([rec]))
+        self.assertEqual((st["tool"]["own_exact"], st["tool"]["own_kv"], st["tool"]["restored_turn"]), (1, 0, 2))
+        self.assertEqual((st["user"]["own_exact"], st["user"]["own_kv"], st["user"]["restored_turn"]), (0, 1, 0))
+        self.assertEqual((st["all"]["own_exact"], st["all"]["own_kv"]), (1, 1))
+        txt = tt.format_classes(tt.classify([rec]))
+        self.assertIn("Own-output exact / KV", txt)
+        self.assertIn("| 1 / 1 |", txt)
+
     def test_metrics_request_row(self):
         m = dict(requests=[dict(prompt_tokens=100, started_at=1000500, prepare_ms=0.8, ttft_ms=40.0,
                                 restored_prefix_tokens=64, steps=5),
@@ -180,6 +202,43 @@ class Select(unittest.TestCase):
             self.assertIn("user", doc["missing"])
 
 
+class SelectOwnExact(unittest.TestCase):
+    def test_picks_user_then_tool_then_rows_saved(self):
+        recs = [
+            dict(task="plan-rust-async", project="sync-cli-async", rows=[
+                turn_row("a", 0, 0, 40000, 39936, "last_prefix"),
+                turn_row("a", 0, 1, 40400, 40384, "own-output-exact", 400, "a1"),
+                turn_row("a", 1, 0, 49000, 48960, "own-output-exact", 8500, "a2"),
+                turn_row("a", 1, 1, 49300, 49280, "turn", 300, "a3")]),
+            dict(task="plan-dashboard-spec", project="ops-dashboard", rows=[
+                turn_row("b", 0, 0, 39000, 38976, "last_prefix"),
+                turn_row("b", 0, 1, 39500, 39488, "own-output-exact", 500, "b1"),
+                turn_row("b", 0, 2, 41000, 40960, "own-output-exact", 1400, "b2")])]
+        picks = tt.select_own_exact(tt.classify(recs))
+        self.assertEqual([(p["category"], p["key"]) for p in picks],
+                         [("user", "plan-rust-async/1.0"), ("tool", "plan-dashboard-spec/0.2"),
+                          ("any", "plan-dashboard-spec/0.1")])
+        self.assertTrue(all(p["kind"] == "own-output-exact" for p in picks))
+        none = tt.select_own_exact(tt.classify(recs[:1])[:1])
+        self.assertEqual([p["key"] for p in none], [None, None])
+
+    def test_select_cli_own_exact(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = Path(d) / "E"
+            e.mkdir()
+            rec = dict(task="plan-rust-async", project="sync-cli-async", rows=[
+                turn_row("a", 0, 0, 40000, 39936, "last_prefix"),
+                turn_row("a", 0, 1, 40400, 40384, "own-output-exact", 400, "x")])
+            (e / "g1.jsonl").write_text(json.dumps(rec) + "\n")
+            out = Path(d) / "select-own-exact.json"
+            r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "select", "--kind", "own-exact",
+                                "--src", str(e), "--out", str(out)], capture_output=True, text=True, env=env())
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            doc = json.loads(out.read_text())
+            self.assertEqual((doc["kind"], [p["key"] for p in doc["requests"]]), ("own-exact", ["plan-rust-async/0.1"]))
+            self.assertEqual(doc["missing"], ["user"])
+
+
 def write_run(d: Path, step: str, settings: dict, tasks: list[tuple[str, list[dict], list[dict]]]):
     """A recorded app_build step: task records (rows), transcripts, summary."""
     (d / f"transcripts-{step}").mkdir(parents=True, exist_ok=True)
@@ -206,6 +265,8 @@ class Chain(unittest.TestCase):
             write_run(Path(d), "t1a", settings, [("plan-rust-async", rows, msgs)])
             recs, st, tdir = tt.load_run(Path(d), "t1a")
             items = tt.chain_items(recs, st, tdir)
+            slow = tt.chain_items(recs, st, tdir, min_gap_s=2.0)
+        self.assertEqual([it["gap_s"] for it in slow], [0.0, 2.0, 2.0])  # --min-gap: never the first request
         self.assertEqual([it["key"] for it in items], ["plan-rust-async/0.0", "plan-rust-async/0.1",
                                                        "plan-rust-async/1.0"])
         self.assertEqual([len(it["messages"]) for it in items], [2, 4, 6])
@@ -258,6 +319,12 @@ class Chain(unittest.TestCase):
         self.assertAlmostEqual(p["mean_delta"], -0.4)
         self.assertAlmostEqual(p["gain_s"], 0.4)
         self.assertEqual(p["per_class"]["tool"]["n"], 1)
+        # Per session (task): the session criterion's ΔS.
+        a = [dict(key=f"t{i % 2}/0.{i}", cls="tool", ttft_s=1.0, prompt=i, tail=1) for i in range(4)]
+        b = [dict(r, ttft_s=0.5 if r["key"].startswith("t0") else 1.25) for r in a]
+        ps = tt.pair(a, b)["per_session"]
+        self.assertEqual(ps["t0"], dict(n=2, base_sum=2.0, delta_sum=-1.0))
+        self.assertEqual(ps["t1"], dict(n=2, base_sum=2.0, delta_sum=0.5))
 
 
 class MockChain(unittest.TestCase):
@@ -506,6 +573,32 @@ class Driver(unittest.TestCase):
             r = self.sh("--dry-run", *args)
             self.assertEqual(r.returncode, 0, (args, r.stderr))
         self.assertIn("PRIME=cold PHASES=needle", self.sh("--dry-run", "STEP=guard", "ARM=B", "PHASE=prime").stdout)
+
+    def test_pair_seed_set_and_min_gap(self):
+        r = self.sh("--dry-run", "STEP=pair", "HALF=b", "TSET=t2", "MIN_GAP=2", "SRC=J-B")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("chain --src <WW_BENCH_OUT>/J-B --step t2b --min-gap 2", r.stdout)
+        self.assertIn("pair2-b-gap2.jsonl", r.stdout)
+        self.assertIn("pair-a.jsonl", self.sh("--dry-run", "STEP=pair", "HALF=a").stdout)
+        self.assertNotEqual(self.sh("--dry-run", "STEP=pair", "HALF=a", "TSET=t3").returncode, 0)
+
+    def test_own_output_arms(self):
+        # plans/turn-ttft-round2.md phase 2: W (production's schedule), E / Es (exact replay), O (decode-KV snapshot)
+        for arm, want in (("W", "WW_PREFIX_TURN_MIN_GAP=1024 PRIME"), ("E", "WW_IDLE_OWN_OUTPUT=1 "),
+                          ("Es", "WW_IDLE_OWN_OUTPUT=solo "), ("O", "WW_PREFIX_OWN_OUTPUT_KV=1 ")):
+            r = self.sh("--dry-run", "STEP=boot", f"ARM={arm}")
+            self.assertEqual(r.returncode, 0, (arm, r.stderr))
+            self.assertIn("WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024", r.stdout)
+            self.assertIn(want.split()[0], r.stdout)
+        r = self.sh("--dry-run", "STEP=select", "KIND=own-exact")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("select --kind own-exact --src <WW_BENCH_OUT>/E --steps g1,g2", r.stdout)
+        self.assertIn("select-own-exact.json", r.stdout)
+        r = self.sh("--dry-run", "STEP=cold", "ARM=KE", "PICK=1", "KIND=own-exact")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WW_IDLE_OWN_OUTPUT=1", r.stdout)
+        self.assertNotEqual(self.sh("--dry-run", "STEP=select", "KIND=nope").returncode, 0)
+        self.assertEqual(self.sh("--dry-run", "STEP=guard", "ARM=O", "PHASE=c1").returncode, 0)
 
     def test_c3_runtime_bracket_steps(self):
         # plans/c3-runtime-bracket.md: T 1 C3 steps and RUN= labels for repeated runs on one held boot

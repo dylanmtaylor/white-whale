@@ -166,6 +166,12 @@ services:
       # snapshot key changes, so cached conversations start cold once. benchmarks/reports/session-l-20261211.md
       WW_PREFIX_TURN_STEPS: "${WW_PREFIX_TURN_STEPS:-1}"
       WW_PREFIX_TURN_MIN_GAP:
+      # Pass-throughs, not production settings (engine defaults: off, 16384 rows, off): own-output reuse for the next
+      # agent turn, the exact idle re-prefill with end clips (needs the turn steps above) and the decode-KV snapshot (a
+      # new output class). Runtime-switchable via /admin/flags. docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md
+      WW_IDLE_OWN_OUTPUT:
+      WW_IDLE_OWN_OUTPUT_MAX_ROWS:
+      WW_PREFIX_OWN_OUTPUT_KV:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults

@@ -13,7 +13,11 @@ decomposition: docs/notes/turn-ttft-sub-grid-2026-12-11.md). Python only: no eng
                                                 cold-check picks from a turn-step boot: one +tool, one +user, one
                                                 crossing request restored at a turn clip, one fallback restore
                                                 (`restore=turn` below the previous request's last_prefix), one per task
-  chain --src BOOTDIR --step t1a [--client 0]   replay one client's recorded request chain against the serving engine:
+  select --kind own-exact ...                   the same from a WW_IDLE_OWN_OUTPUT boot: requests restored at an end
+                                                clip (`restore=own-output-exact`), one +user and one +tool, then the
+                                                most rows saved (plans/turn-ttft-round2.md phase 2, restored = cold)
+  chain --src BOOTDIR --step t1a [--client 0] [--min-gap S]
+                                                replay one client's recorded request chain against the serving engine:
                                                 the exact recorded messages in order (open loop), the recorded seeds,
                                                 temperature, max_tokens and think style, waiting the recorded gap
                                                 (tool delay) before each request; prints app_build-format records
@@ -49,6 +53,10 @@ import app_build  # noqa: E402
 
 CHUNK, BLOCK = app_build.CHUNK, app_build.PREFIX_BLOCK
 CLASSES = ("first", "tool", "user", "repeat")
+# Restore kinds (the engine's `prefix grid restore=` labels): a turn clip at an assistant start, at an assistant end
+# (WW_IDLE_OWN_OUTPUT: exact), and a decode-KV snapshot (WW_PREFIX_OWN_OUTPUT_KV: a new output class).
+OWN_EXACT, OWN_KV = "own-output-exact", "own-output-kv"
+TURN_KINDS = ("turn", OWN_EXACT)
 FIT_MIN_ROWS = 1000      # note 2.2: the linear branch of engine prefill seconds vs tail rows
 WIDE_ROWS = 1000         # plan section 6 co-criterion: `tool` recomputed rows median <= 1,000
 GREEDY_REF = "2bb91304ddcd"
@@ -185,7 +193,8 @@ def _r(x, d=6):
 
 def class_stats(rows, classes=CLASSES) -> dict[str, dict[str, Any]]:
     """Per class (and `all`): n, TTFT mean / median / p90 / sum, tail rows mean / median / p90, restored-at-a-turn-clip
-    share, engine prefill seconds mean, prepare_ms mean, outside-prefill ms median."""
+    share (start or end clip), restores at an end clip (own_exact, WW_IDLE_OWN_OUTPUT) and from a decode-KV snapshot
+    (own_kv, WW_PREFIX_OWN_OUTPUT_KV), engine prefill seconds mean, prepare_ms mean, outside-prefill ms median."""
     out = {}
     for c in list(classes) + ["all"]:
         rs = [r for r in rows if c == "all" or r["cls"] == c]
@@ -199,8 +208,10 @@ def class_stats(rows, classes=CLASSES) -> dict[str, dict[str, Any]]:
         out[c] = dict(n=len(rs), ttft_mean=_r(mean(t)) if t else None, ttft_median=_r(median(t)) if t else None,
                       ttft_p90=_r(pct(t, 90)), ttft_sum=_r(sum(t), 3), tail_mean=_r(mean(tail), 1),
                       tail_median=median(tail), tail_p90=pct(tail, 90),
-                      restored_turn=sum(r["kind"] == "turn" for r in rs),
-                      turn_share=_r(sum(r["kind"] == "turn" for r in rs) / len(rs), 3),
+                      restored_turn=sum(r["kind"] in TURN_KINDS for r in rs),
+                      turn_share=_r(sum(r["kind"] in TURN_KINDS for r in rs) / len(rs), 3),
+                      own_exact=sum(r["kind"] == OWN_EXACT for r in rs),
+                      own_kv=sum(r["kind"] == OWN_KV for r in rs),
                       kinds={k: sum(r["kind"] == k for r in rs) for k in sorted({r["kind"] for r in rs})},
                       prefill_s_mean=_r(mean(psec)) if psec else None,
                       prepare_ms_mean=_r(mean(pre), 2) if pre else None,
@@ -231,13 +242,13 @@ def format_classes(rows, title="") -> str:
     f = lambda x, d=3: "–" if x is None else f"{x:.{d}f}" if isinstance(x, float) else str(x)  # noqa: E731
     out = ([f"## {title}", ""] if title else []) + [
         "| Class | n | TTFT mean / median / p90 s | Σ TTFT s | Tail rows mean / median / p90 | Restored at a turn clip |"
-        " Engine prefill s mean | prepare_ms mean | Outside prefill ms median |",
-        "|---|---:|---|---:|---|---:|---:|---:|---:|"]
+        " Engine prefill s mean | prepare_ms mean | Outside prefill ms median | Own-output exact / KV |",
+        "|---|---:|---|---:|---|---:|---:|---:|---:|---|"]
     for c, s in st.items():
         out.append(f"| {c} | {s['n']} | {f(s['ttft_mean'])} / {f(s['ttft_median'])} / {f(s['ttft_p90'])} | "
                    f"{f(s['ttft_sum'], 2)} | {f(s['tail_mean'], 0)} / {s['tail_median']} / {s['tail_p90']} | "
                    f"{s['restored_turn']} | {f(s['prefill_s_mean'])} | {f(s['prepare_ms_mean'], 2)} | "
-                   f"{f(s['outside_ms_median'], 1)} |")
+                   f"{f(s['outside_ms_median'], 1)} | {s['own_exact']} / {s['own_kv']} |")
     ft = fit(rows)
     out += ["", f"Engine prefill fit (tail >= {FIT_MIN_ROWS} rows): " + (
         f"{ft['intercept_s']:.3f} s + {ft['slope_ms_per_row']:.4f} ms/row ({ft['rows_per_s']} rows/s, n {ft['n']}, "
@@ -272,6 +283,31 @@ def est_cold_clips(rows, gap: int = TURN_GAP, chunk: int = CHUNK) -> dict[str, i
                     at, n = b, n + 1
             out[r["key"]] = n
     return out
+
+
+PICK_FIELDS = ("key", "source", "task", "project", "client", "index", "turn", "request", "structural", "prompt",
+               "restored", "tail", "kind", "rows_saved", "clips", "prev_last_prefix", "sha256", "batch_steps",
+               "output_tokens", "ttft_s")
+
+
+def select_own_exact(rows, n=3) -> list[dict[str, Any]]:
+    """Cold-check picks among requests restored at an end clip (`restore=own-output-exact`, WW_IDLE_OWN_OUTPUT): one
+    +user, one +tool, then the most rows saved; a different task for each pick while one is left. The gate: each pick
+    re-sent as the first request of a fresh boot (cold) has the same hash."""
+    cands = [r for r in rows if r["kind"] == OWN_EXACT and r["kind_source"] == "log" and r.get("sha256")]
+    order = lambda r, tasks: (r["task"] in tasks, -(r["rows_saved"] or 0), -r["prompt"], r["key"])  # noqa: E731
+    picked, tasks, keys = [], set(), set()
+    for cat in ("user", "tool", "any"):
+        cs = sorted((r for r in cands if r["key"] not in keys and (cat == "any" or r["structural"] == cat)),
+                    key=lambda r: order(r, tasks))
+        have = sum(1 for p in picked if p.get("key"))
+        for r in cs[:1 if cat != "any" else max(n - have, 0)]:
+            picked.append(dict(category=cat, **{k: r[k] for k in PICK_FIELDS}))
+            tasks.add(r["task"])
+            keys.add(r["key"])
+        if not cs and cat != "any":
+            picked.append(dict(category=cat, key=None))
+    return picked
 
 
 def select_turn(rows, n_per=1) -> list[dict[str, Any]]:
@@ -354,11 +390,12 @@ def load_run(src: Path, step: str) -> tuple[list[dict[str, Any]], dict[str, Any]
 
 
 def chain_items(records, settings, transcripts: Path, client: int | None = 0, max_gap_s: float = 30.0,
-                keys: list[str] | None = None) -> list[dict[str, Any]]:
+                keys: list[str] | None = None, min_gap_s: float = 0.0) -> list[dict[str, Any]]:
     """The request chain of one client's recorded run, in the order it was sent (row start times): per request its
     key, recorded row, the exact messages (transcript up to its assistant message), body extras (seed, temperature,
     thinking, think style), max_tokens and the gap to wait before sending it (the recorded time between the previous
-    request's end and its start: the tool delay; 0 for the first; capped at max_gap_s)."""
+    request's end and its start: the tool delay; 0 for the first; capped at max_gap_s; at least min_gap_s after the
+    first, the "replay fits the gap" arm of plans/turn-ttft-round2.md phase 2)."""
     recs = [r for r in app_build.fold_log(records) if "task" in r and "rows" in r
             and (client is None or r.get("client", 0) == client)]
     flat = []
@@ -372,7 +409,7 @@ def chain_items(records, settings, transcripts: Path, client: int | None = 0, ma
     items, prev_end = [], None
     for began, rec, i, r, msgs in flat:
         key = request_key(rec, r)
-        gap = 0.0 if prev_end is None or not began else min(max(began - prev_end, 0.0), max_gap_s)
+        gap = 0.0 if prev_end is None or not began else max(min(max(began - prev_end, 0.0), max_gap_s), min_gap_s)
         prev_end = r.get("end") or prev_end
         if keys is not None and key not in keys:
             continue
@@ -441,9 +478,17 @@ def chain_summary(recs, src_settings, source, wall_s) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------ pair
+def _by_task(rows) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        out.setdefault(r["key"].split("/")[0], []).append(r)
+    return out
+
+
 def pair(a_rows, b_rows) -> dict[str, Any]:
     """Paired per-request TTFT difference b - a over the keys both chains sent with the same prompt length, per
-    class and overall (the plan's kill rule uses the mean gain a - b)."""
+    class and overall (the plan's kill rule uses the mean gain a - b), and per session (task): Σ TTFT of a and the
+    summed difference ΔS (the session criterion, docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md section 3)."""
     ia = {r["key"]: r for r in a_rows}
     out, per = [], {}
     for r in b_rows:
@@ -457,6 +502,9 @@ def pair(a_rows, b_rows) -> dict[str, Any]:
     res = dict(n=len(out), mean_delta=_r(mean(d["delta"] for d in out)) if out else None,
                median_delta=_r(median(d["delta"] for d in out)) if out else None,
                per_class={c: dict(n=len(v), mean_delta=_r(mean(v)), median_delta=_r(median(v))) for c, v in per.items()},
+               per_session={t: dict(n=len(rs), base_sum=_r(sum(d["a"] for d in rs), 4),
+                                    delta_sum=_r(sum(d["delta"] for d in rs), 4))
+                            for t, rs in sorted(_by_task(out).items())},
                rows=out)
     res["gain_s"] = -res["mean_delta"] if res["mean_delta"] is not None else None
     return res
@@ -483,15 +531,15 @@ def cmd_select(a) -> int:
         p = Path(a.src) / f"{step}.jsonl"
         if p.exists():
             rows += [dict(r, step=step) for r in classify_run(p, chunk=a.chunk)]
-    picks = select_turn(rows)
+    picks = select_own_exact(rows) if a.kind == "own-exact" else select_turn(rows)
     for p in picks:
         if p.get("key"):
             p["step"] = p["source"][:-len(".jsonl")]
-    doc = dict(kind="turn", src=str(a.src), steps=a.steps, requests=[p for p in picks if p.get("key")],
+    doc = dict(kind=a.kind, src=str(a.src), steps=a.steps, requests=[p for p in picks if p.get("key")],
                missing=[p["category"] for p in picks if not p.get("key")], rows=len(rows))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(doc, indent=1))
-    print(f"select --kind turn: {len(doc['requests'])} pick(s): "
+    print(f"select --kind {a.kind}: {len(doc['requests'])} pick(s): "
           + ", ".join(f"{p['category']} {p['key']}" for p in doc["requests"])
           + (f"; none for {', '.join(doc['missing'])}" if doc["missing"] else ""))
     return 0 if doc["requests"] else 3
@@ -500,7 +548,7 @@ def cmd_select(a) -> int:
 def cmd_chain(a) -> int:
     recs, settings, tdir = load_run(Path(a.src), a.step)
     keys = a.keys.split(",") if a.keys else None
-    items = chain_items(recs, settings, tdir, a.client, a.max_gap, keys)
+    items = chain_items(recs, settings, tdir, a.client, a.max_gap, keys, a.min_gap)
     if a.dry_run:
         for it in items:
             print(json.dumps(dict(key=it["key"], gap_s=it["gap_s"], messages=len(it["messages"]),
@@ -602,7 +650,7 @@ def main(argv=None) -> int:
     p.add_argument("--json", default="")
     p.add_argument("--chunk", type=int, default=CHUNK)
     p = sub.add_parser("select")
-    p.add_argument("--kind", choices=["turn"], default="turn")
+    p.add_argument("--kind", choices=["turn", "own-exact"], default="turn")
     p.add_argument("--src", required=True)
     p.add_argument("--steps", default="g1,g2")
     p.add_argument("--out", required=True)
@@ -618,6 +666,8 @@ def main(argv=None) -> int:
             p.add_argument("--client", type=int, default=0)
             p.add_argument("--keys", default="")
             p.add_argument("--max-gap", type=float, default=30.0)
+            p.add_argument("--min-gap", type=float, default=0.0, help="wait at least this long before every request "
+                           "but the first (a user slower than the recorded fixture)")
             p.add_argument("--dry-run", action="store_true")
         else:
             p.add_argument("--key", required=True)

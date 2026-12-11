@@ -12,6 +12,21 @@ fn source_lengths(owner: usize, pos: usize) -> (usize, usize, usize) {
     (rows * KV_BYTES, rows * INDEX_BYTES, (pos % ratio) * DIM)
 }
 
+/// `encode_snapshot_from` images (`WW_PREFIX_OWN_OUTPUT_KV`).
+const DELTA_MAGIC: &[u8; 8] = b"WWOWND01";
+
+/// The size of an `encode_snapshot_from(pos, from)` image.
+fn delta_size(pos: usize, from: usize) -> Result<usize> {
+    ensure!(pos <= MAX_POS && from <= pos, "snapshot position exceeds model limit");
+    let mut bytes = DELTA_MAGIC.len() + 16 + 40 * pos.min(WINDOW - 1) * DIM * 2;
+    for owner in OWNERS {
+        let (kv, keys, pending) = source_lengths(owner, pos);
+        let (base_kv, base_keys, _) = source_lengths(owner, from);
+        bytes += kv - base_kv + keys - base_keys + 2 * pending * 4;
+    }
+    Ok(bytes)
+}
+
 fn payload_size(pos: usize) -> Result<usize> {
     ensure!(pos <= MAX_POS, "snapshot position exceeds model limit");
     let mut bytes = MAGIC.len() + 8 + 40 * pos.min(WINDOW - 1) * DIM * 2;
@@ -121,6 +136,114 @@ impl AttentionState {
                 out.extend_from_slice(&x.to_le_bytes());
             }
         }
+        Ok(out)
+    }
+
+    /// `WW_PREFIX_OWN_OUTPUT_KV` (src/own_output.rs): the part of the
+    /// `encode_snapshot(pos)` image that a snapshot at `from` (a 64-token
+    /// boundary, so without pending compressor rows) does not hold: every
+    /// window at `pos` and, per compressed source, the rows above `from` plus
+    /// the pending pair at `pos`. `splice_delta` rebuilds the full image from
+    /// the `from` image and this delta. The rows below `from` are not read:
+    /// the copy is ~1.8 KB per token above `from` plus 5.2 MB of windows.
+    pub(crate) fn encode_snapshot_from(&self, pos: usize, from: usize) -> Result<Vec<u8>> {
+        ensure!(from <= pos && from.is_multiple_of(2), "invalid delta snapshot base {from} for {pos}");
+        ensure!(self.verify.is_none(), "cannot persist active verification");
+        ensure!(
+            pos > 0 && self.windows.len() == 40 && self.sources.len() == 4,
+            "incomplete attention snapshot"
+        );
+        let mut out = Vec::new();
+        out.try_reserve_exact(delta_size(pos, from)?)?;
+        out.extend_from_slice(DELTA_MAGIC);
+        out.extend_from_slice(&(pos as u64).to_le_bytes());
+        out.extend_from_slice(&(from as u64).to_le_bytes());
+        let window_len = pos.min(WINDOW - 1) * DIM;
+        for layer in 0..40 {
+            let w = self.windows.get(&layer).context("missing snapshot window")?;
+            ensure!(w.next_pos == pos, "snapshot position mismatch at layer {layer}");
+            let host;
+            let rows = if w.ring.is_some() {
+                host = w.host_snapshot()?;
+                &host.rows
+            } else {
+                &w.rows
+            };
+            ensure!(rows.len() == window_len, "invalid snapshot window at layer {layer}");
+            for x in rows {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        for owner in OWNERS {
+            let src = self.sources.get(&owner).context("missing snapshot source")?;
+            let (kv, keys, pending) = source_lengths(owner, pos);
+            let (base_kv, base_keys, _) = source_lengths(owner, from);
+            let (pending_kv, pending_gate) = src.pending_host()?;
+            ensure!(
+                src.values.len() == kv
+                    && src.keys.len() == keys
+                    && pending_kv.len() == pending
+                    && pending_gate.len() == pending,
+                "invalid compressed snapshot shape at layer {owner}"
+            );
+            src.values.append_snapshot_from(&mut out, base_kv)?;
+            src.keys.append_snapshot_from(&mut out, base_keys)?;
+            for x in pending_kv.iter().chain(&pending_gate) {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        ensure!(out.len() == delta_size(pos, from)?, "delta snapshot size mismatch");
+        Ok(out)
+    }
+
+    /// The `encode_snapshot(pos)` image from the image of a snapshot at
+    /// `from` (`parent`; empty when `from` is 0) and the
+    /// `encode_snapshot_from(pos, from)` delta: the header and windows of the
+    /// delta, and per compressed source the parent's rows followed by the
+    /// delta's (the rows are append-only, so the rows below `from` of a state
+    /// at `pos` are the rows of its state at `from`), then the delta's
+    /// pending pair. Every length is checked against both layouts.
+    pub(crate) fn splice_delta(parent: &[u8], from: usize, delta: &[u8], pos: usize) -> Result<Vec<u8>> {
+        ensure!(from <= pos && from.is_multiple_of(2), "invalid delta snapshot base {from} for {pos}");
+        ensure!(delta.len() == delta_size(pos, from)?, "invalid delta snapshot size");
+        ensure!(
+            &delta[..8] == DELTA_MAGIC
+                && delta[8..16] == (pos as u64).to_le_bytes()
+                && delta[16..24] == (from as u64).to_le_bytes(),
+            "delta snapshot header mismatch"
+        );
+        if from == 0 {
+            ensure!(parent.is_empty() || parent.len() == payload_size(0)?, "invalid empty delta parent");
+        } else {
+            ensure!(parent.len() == payload_size(from)?, "invalid delta parent size");
+            ensure!(
+                &parent[..8] == MAGIC && parent[8..16] == (from as u64).to_le_bytes(),
+                "delta parent header mismatch"
+            );
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(payload_size(pos)?)?;
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&(pos as u64).to_le_bytes());
+        let windows = 40 * pos.min(WINDOW - 1) * DIM * 2;
+        out.extend_from_slice(&delta[24..24 + windows]);
+        let mut d = 24 + windows;
+        let mut p = if from == 0 { 0 } else { 16 + 40 * from.min(WINDOW - 1) * DIM * 2 };
+        for owner in OWNERS {
+            let (kv, keys, pending) = source_lengths(owner, pos);
+            let (base_kv, base_keys, base_pending) = source_lengths(owner, from);
+            ensure!(base_pending == 0, "a delta parent has no pending rows");
+            for (base, total) in [(base_kv, kv), (base_keys, keys)] {
+                out.extend_from_slice(&parent[p..p + base]);
+                p += base;
+                out.extend_from_slice(&delta[d..d + total - base]);
+                d += total - base;
+            }
+            out.extend_from_slice(&delta[d..d + 2 * pending * 4]);
+            d += 2 * pending * 4;
+        }
+        ensure!(d == delta.len() && (from == 0 || p == parent.len()), "delta snapshot layout mismatch");
+        ensure!(out.len() == payload_size(pos)?, "spliced snapshot size mismatch");
         Ok(out)
     }
 
@@ -327,6 +450,40 @@ impl AttentionState {
     }
 }
 
+/// Tests (`WW_PREFIX_OWN_OUTPUT_KV`): a valid synthetic image at `pos`
+/// (`salt` varies its bytes).
+#[cfg(test)]
+pub(crate) fn synthetic_image(pos: usize, salt: u8) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; payload_size(pos)?];
+    bytes[..8].copy_from_slice(MAGIC);
+    bytes[8..16].copy_from_slice(&(pos as u64).to_le_bytes());
+    for (i, b) in bytes[16..].iter_mut().enumerate() {
+        *b = ((i * 13 % 251) as u8) ^ salt;
+    }
+    Ok(bytes)
+}
+
+/// Tests: the image of a snapshot at `from` (a 64-token block) whose rows
+/// are the rows below `from` of the image `full` at `pos` (as the state at
+/// `pos` had them at `from`); its windows are other bytes.
+#[cfg(test)]
+pub(crate) fn parent_image(full: &[u8], pos: usize, from: usize) -> Result<Vec<u8>> {
+    let mut parent = synthetic_image(from, 0x5a)?;
+    let (mut f, mut p) = (16 + 40 * pos.min(WINDOW - 1) * DIM * 2, 16 + 40 * from.min(WINDOW - 1) * DIM * 2);
+    for owner in OWNERS {
+        let (kv, keys, pending) = source_lengths(owner, pos);
+        let (base_kv, base_keys, _) = source_lengths(owner, from);
+        for (base, total) in [(base_kv, kv), (base_keys, keys)] {
+            parent[p..p + base].copy_from_slice(&full[f..f + base]);
+            p += base;
+            f += total;
+        }
+        f += 2 * pending * 4;
+    }
+    ensure!(p == parent.len() && f == full.len(), "parent image layout");
+    Ok(parent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +526,33 @@ mod tests {
         assert_eq!(other.encode_snapshot(pos)?, &image[..]);
         drop(other);
         assert!(image.is_unique());
+        Ok(())
+    }
+
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: a delta above a 64-token parent, spliced
+    /// onto the parent's image, is the full image (odd and even positions,
+    /// a wrapped and an unwrapped window, a base of 0); malformed inputs are
+    /// refused.
+    #[test]
+    fn delta_snapshot_spliced_onto_its_parent_is_the_full_image() -> Result<()> {
+        for (pos, from) in [(257, 192), (257, 0), (1000, 960), (1001, 64), (64, 64), (130, 128), (5, 0)] {
+            let full = payload(pos)?;
+            let state = AttentionState::decode_snapshot(&full, pos)?;
+            let delta = state.encode_snapshot_from(pos, from)?;
+            assert_eq!(delta.len(), delta_size(pos, from)?);
+            // The parent: its own windows (any bytes) and the full image's rows below `from`.
+            let parent = if from == 0 { Vec::new() } else { parent_image(&full, pos, from)? };
+            assert_eq!(AttentionState::splice_delta(&parent, from, &delta, pos)?, full, "{pos} from {from}");
+            if from > 0 {
+                assert!(AttentionState::splice_delta(&parent[1..], from, &delta, pos).is_err());
+                assert!(AttentionState::splice_delta(&parent, from, &delta[..delta.len() - 1], pos).is_err());
+                assert!(AttentionState::splice_delta(&parent, from - 2, &delta, pos).is_err());
+            }
+        }
+        let state = AttentionState::decode_snapshot(&payload(257)?, 257)?;
+        assert!(state.encode_snapshot_from(257, 191).is_err(), "odd base");
+        assert!(state.encode_snapshot_from(257, 258).is_err(), "base above pos");
+        assert!(state.encode_snapshot_from(256, 192).is_err(), "not the state's position");
         Ok(())
     }
 

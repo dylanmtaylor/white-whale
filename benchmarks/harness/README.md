@@ -580,7 +580,9 @@ The session runs one step per invocation, so every command stays under 10 min an
     arm's settings;
   - the engine stays held under the GPU lock and the watchdog;
   - `RESTORE_IF_EXPIRED=1`: an abandoned hold restores production when `HOLD_MAX_S` (3600 s) expires.
-- **Arms:** `L` (flag off), `B` (gap 1024), `B5` (gap 512), `I`, `K`, `KL`, `Lg`.
+- **Arms:** `L` (flag off), `B` (gap 1024), `B5` (gap 512), `I`, `K`, `KL`, `Lg`; own-output reuse
+  ([round 2 plan, phase 2](plans/turn-ttft-round2.md#4-phase-2-separate-session-after-the-02-build)): `W` / `KW`
+  (production's schedule), `E` / `KE` (`WW_IDLE_OWN_OUTPUT=1`), `Es` (`=solo`), `O` (`WW_PREFIX_OWN_OUTPUT_KV=1`).
 - **Client steps** (`g1 g2 t1a … def2b`; `c3t1a`/`c3t1b`/`c3t2a`/`c3t2b` = H1/H2 at C3 and T = 1 with seed bases
   20261210/1000) run `tools/app_build.py` against the held engine. `RUN=<label>` names a step's files, so the
   same step can run once per runtime arm on one held boot ([C3 runtime bracket](plans/c3-runtime-bracket.md)).
@@ -616,7 +618,11 @@ The session runs one step per invocation, so every command stays under 10 min an
   first with `max_tokens` 1, so the pick restores at its clip; on K the pick runs cold.
 - **Paired chain re-send** (`STEP=pair HALF=a|b` on fresh `L-pair` / `B-pair` boots): `turn_ttft.py chain` replays
   B's `t1a` / `t1b` in recorded order, open loop. It sends the exact recorded messages with the same seeds,
-  temperature, `max_tokens` and think style, and waits the recorded tool delays.
+  temperature, `max_tokens` and think style, and waits the recorded tool delays. `TSET=t2` re-sends the seed-1000 runs (`pair2-*`);
+  `MIN_GAP=S` waits at least S s before every request but the first (`pair-*-gapS`: a user slower than the fixture).
+- **Own-output picks** (`STEP=select KIND=own-exact`, `turn_ttft.py select --kind own-exact` on E's g1/g2): requests
+  restored at an end clip (`restore=own-output-exact`); `STEP=cold ARM=KE|KW PICK=i KIND=own-exact` re-sends them
+  cold. `turn_ttft.py classes` counts `own-output-exact` and `own-output-kv` restores per class.
 - **Guards** (`STEP=guard ARM=B|L PHASE=prime|c1|c6|25k`) run `warm_bracket.sh C`; `prime` is a cold prime with the
   needle check.
 - **Report** (`turn_ttft_report.py`, also run by `STEP=end`, which restores production and runs the LiteLLM smoke):
@@ -641,6 +647,9 @@ probe is a few-shot multi-turn GSM8K.
 - Run it on the held L and B boots: `python3 -I benchmarks/harness/quality_multiturn.py --out <boot>/qmt.jsonl`.
 - Compare with `--compare L/qmt.jsonl B/qmt.jsonl`.
 - `--vary-exemplars --conc 1` makes every prompt fully cold, which measures the many-clip cold cost solo.
+- `--chain 4 --exemplars 8` runs 50 conversations of 4 questions that re-send the model's **own** answers as history:
+  the quality probe of own-output reuse (gold exemplars never hold a generated answer). `tools/needles.py --own-turn`
+  is its needle counterpart (a passphrase from the document and a code from the model's own previous answer).
 
 **GPU lock:** a released session can hold `/tmp/ds4-gpu-job.lock` for a moment after its `DONE` file appears.
 `boot` and `guard` therefore wait for the lock (`wait_gpu_lock`, ≤ 120 s) before starting `warm_bracket.sh`. A guard

@@ -575,6 +575,11 @@ pub(crate) static THINK_STYLE: Override = Override::new();
 /// `WW_PREFIX_TURN_STEPS` / `WW_PREFIX_TURN_MIN_GAP` (src/prefix_turn.rs).
 pub(crate) static PREFIX_TURN_STEPS: Override = Override::new();
 pub(crate) static PREFIX_TURN_MIN_GAP: Override = Override::new();
+/// `WW_IDLE_OWN_OUTPUT` (0 off, 1 any, 2 solo), `WW_IDLE_OWN_OUTPUT_MAX_ROWS`
+/// and `WW_PREFIX_OWN_OUTPUT_KV` (src/own_output.rs).
+pub(crate) static IDLE_OWN_OUTPUT: Override = Override::new();
+pub(crate) static IDLE_OWN_OUTPUT_MAX_ROWS: Override = Override::new();
+pub(crate) static PREFIX_OWN_OUTPUT_KV: Override = Override::new();
 /// `WW_CONFIDENCE_POLICY` / `_SOLO` (src/confidence_policy.rs): an
 /// interned text code ([`intern`]); the parsed policy is republished by
 /// `confidence_policy::republish` when either cell changes.
@@ -762,7 +767,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 63] = [
+pub(crate) static FLAGS: [Flag; 66] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -917,6 +922,19 @@ pub(crate) static FLAGS: [Flag; 63] = [
     Flag { name: "WW_PREFIX_TURN_MIN_GAP", accepts: "128..=16384",
            valid: crate::model::prefix_turn::valid_gap, encode: crate::model::prefix_turn::encode_gap,
            target: Target::Cell(&PREFIX_TURN_MIN_GAP), idle_only: true },
+    // Own-output reuse (src/own_output.rs). The exact idle replay adds end
+    // clips to the cold schedule and its key namespace: idle engine only, the
+    // model adopts it with the turn-step value at its next admission. The row
+    // cap is read when a replay is admitted. The decode-KV snapshot is read at
+    // a request's admission (lookup, and whether its finish stores one) and
+    // keys apart from every prefill snapshot, so it needs no idle engine.
+    Flag { name: "WW_IDLE_OWN_OUTPUT", accepts: "0, 1 or solo", valid: crate::model::own_output::valid_replay,
+           encode: crate::model::own_output::encode_replay, target: Target::Cell(&IDLE_OWN_OUTPUT), idle_only: true },
+    Flag { name: "WW_IDLE_OWN_OUTPUT_MAX_ROWS", accepts: "0..=524288 (0 = no cap)",
+           valid: crate::model::own_output::valid_max_rows, encode: crate::model::own_output::encode_max_rows,
+           target: Target::Cell(&IDLE_OWN_OUTPUT_MAX_ROWS), idle_only: false },
+    Flag { name: "WW_PREFIX_OWN_OUTPUT_KV", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&PREFIX_OWN_OUTPUT_KV), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
     Flag { name: "WW_STEP_TIMING", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&STEP_TIMING), idle_only: false },

@@ -990,6 +990,10 @@ struct Metrics {
     /// `WW_PREFIX_SHARE` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_share: Option<crate::model::prefix_share::Stats>,
+    /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV` counters; present
+    /// when either is set (environment or runtime) or a counter moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own_output: Option<crate::model::own_output::Stats>,
     /// `WW_PROMPT_LANES` counters; present whenever the variable is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_lanes: Option<crate::model::prompt_lanes::stats::Stats>,
@@ -1174,6 +1178,7 @@ async fn metrics(State(s): State<Arc<ServerState>>) -> Json<Metrics> {
     sample.prompt_lanes = crate::model::prompt_lanes::stats::stats();
     sample.prefix_grid = crate::prefix::grid::stats();
     sample.prefix_share = crate::model::prefix_share::stats();
+    sample.own_output = crate::model::own_output::stats();
     sample.index_select_batch = crate::attention::index_batch::stats();
     sample.swap = s.swap.stats();
     sample.decode_graph = crate::decode_graph::stats();

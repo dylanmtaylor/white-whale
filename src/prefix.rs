@@ -303,6 +303,13 @@ pub(crate) mod grid {
         /// `WW_PREFIX_TURN_STEPS`: a turn-boundary clip above `last_compute`
         /// (an earlier request's `last_prefix`).
         Turn,
+        /// `WW_IDLE_OWN_OUTPUT`: a turn clip at an assistant end (stored by
+        /// the idle own-output replay or a foreground prompt that passed it).
+        /// Counted with `Turn` in `prefix_grid`, and in `own_output`.
+        OwnExact,
+        /// `WW_PREFIX_OWN_OUTPUT_KV`: a decode-KV snapshot (log label only;
+        /// counted in `own_output`, never in `prefix_grid`).
+        OwnKv,
     }
     impl Kind {
         pub(crate) fn label(self) -> &'static str {
@@ -312,6 +319,8 @@ pub(crate) mod grid {
                 Kind::LastCompute => "last_compute",
                 Kind::LastPrefix => "last_prefix",
                 Kind::Turn => "turn",
+                Kind::OwnExact => "own-output-exact",
+                Kind::OwnKv => "own-output-kv",
             }
         }
     }
@@ -325,7 +334,10 @@ pub(crate) mod grid {
     /// the furthest legacy checkpoint present below it (grid restores), or
     /// minus the furthest grid candidate present below it (turn restores).
     pub(crate) fn record(kind: Kind, rows_saved: usize, idle: bool) {
-        if kind == Kind::Turn {
+        if kind == Kind::OwnKv {
+            return;
+        }
+        if matches!(kind, Kind::Turn | Kind::OwnExact) {
             let base = if idle { 12 } else { 10 };
             COUNTS[base].fetch_add(1, Relaxed);
             COUNTS[base + 1].fetch_add(rows_saved as u64, Relaxed);
@@ -337,7 +349,7 @@ pub(crate) mod grid {
             Kind::Pow2 => 1,
             Kind::LastCompute => 2,
             Kind::LastPrefix => 3,
-            Kind::Turn => unreachable!(),
+            Kind::Turn | Kind::OwnExact | Kind::OwnKv => unreachable!(),
         };
         COUNTS[base + slot].fetch_add(1, Relaxed);
         COUNTS[base + 4].fetch_add(rows_saved as u64, Relaxed);
@@ -446,6 +458,20 @@ pub struct PrefixCache {
     /// `None` (flag off) leaves the keys as they were. Set only by
     /// `Model::sync_turn_steps`, between admissions.
     turn: Option<usize>,
+    /// `WW_IDLE_OWN_OUTPUT` (src/own_output.rs): the turn-step schedule also
+    /// clips at assistant ends; a second key component after the turn one
+    /// (`prefix_turn::ENDS_NAMESPACE`). Only with `turn`; set with it.
+    turn_ends: bool,
+    /// `WW_PREFIX_OWN_OUTPUT_KV` (src/own_output.rs): key in the
+    /// own-output-derived domain (`own_output::DERIVED_NAMESPACE`). Set only
+    /// around the stores and pins of a session whose state descends from a
+    /// decode-KV snapshot (`Model::with_domain`), so that no exact lookup ever
+    /// finds them.
+    derived: bool,
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: the decode-KV snapshots in the RAM tier,
+    /// newest last (`store_own` / `restore_own`); their bytes live in `ram`
+    /// under `key` and leave with the LRU.
+    own: VecDeque<crate::model::own_output::Entry>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -524,6 +550,9 @@ impl PrefixCache {
             identity: namespace_with(root, prefill_chunk, grid)?,
             file_prefix: if grid { grid::FILE_PREFIX } else { "" },
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -563,6 +592,18 @@ impl PrefixCache {
     /// (one LRU) and are never restored by this one.
     pub(crate) fn set_turn(&mut self, min_gap: Option<usize>) {
         self.turn = min_gap;
+    }
+    /// `WW_IDLE_OWN_OUTPUT`: the turn-step schedule also clips at assistant
+    /// ends (`prefix_turn::clips_with`): its own key component. Inert
+    /// without `set_turn(Some(_))`.
+    pub(crate) fn set_turn_ends(&mut self, ends: bool) {
+        self.turn_ends = ends;
+    }
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: key the following stores, pins and probes in
+    /// the own-output-derived domain (`true`) or the exact one (`false`, the
+    /// default and the state between calls; `Model::with_domain`).
+    pub(crate) fn set_derived(&mut self, derived: bool) {
+        self.derived = derived;
     }
     /// One boot-log line naming the disk tier's directory (the container path; the host side is the bind mount,
     /// `WW_HOST_PREFIX_DIR` in compose) and what it holds, so a tier left behind by a path change (rename note,
@@ -794,6 +835,29 @@ impl PrefixCache {
         let positions: Vec<_> = (self.chunk..=pos).step_by(self.chunk).collect();
         self.keys_at(tokens, &positions, span)
     }
+    /// The key state before the span and tokens: the boot identity, the
+    /// turn-step schedule (`WW_PREFIX_TURN_STEPS`, its end clips with
+    /// `WW_IDLE_OWN_OUTPUT`) and the own-output-derived domain. Each part is
+    /// absent while its flag is off, so flag-off keys are the pre-flag keys.
+    fn domain(&self) -> Sha256 {
+        let mut state = self.schedule_domain();
+        if self.derived {
+            state.update(crate::model::own_output::DERIVED_NAMESPACE);
+        }
+        state
+    }
+    /// `domain` without the derived part: the identity and the turn-step
+    /// schedule (the own-output snapshot keys, `own_key`, start here).
+    fn schedule_domain(&self) -> Sha256 {
+        let mut state = self.identity.clone();
+        if let Some(gap) = self.turn {
+            state.update(crate::model::prefix_turn::namespace(gap));
+            if self.turn_ends {
+                state.update(crate::model::prefix_turn::ENDS_NAMESPACE);
+            }
+        }
+        state
+    }
     fn keys_at(
         &self,
         tokens: &[u32],
@@ -804,10 +868,7 @@ impl PrefixCache {
             self.chunk > 0 && (1..=128).contains(&span),
             "invalid prefix lookup"
         );
-        let mut state = self.identity.clone();
-        if let Some(gap) = self.turn {
-            state.update(crate::model::prefix_turn::namespace(gap));
-        }
+        let mut state = self.domain();
         state.update((span as u32).to_le_bytes());
         let mut output = Vec::with_capacity(positions.len());
         let mut cursor = 0;
@@ -1215,6 +1276,155 @@ impl PrefixCache {
         }
         Ok(Some(key))
     }
+    /// The key of `tokens` at the 64-token block `pos` in the current domain
+    /// (`WW_PREFIX_OWN_OUTPUT_KV`: the parent of an own-output snapshot).
+    pub(crate) fn key_at(&self, tokens: &[u32], pos: usize, span: usize) -> Result<Key> {
+        Ok(self.keys_at(tokens, &[pos], span)?[0].1)
+    }
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: the key of an own-output snapshot of the
+    /// first `n` tokens (any position, not only 64-token blocks): the
+    /// schedule domain, `own_output::OWN_NAMESPACE`, the span, the tokens and
+    /// `n`. Disjoint from every prefill key (another component before the
+    /// span) and independent of the derived domain, so the admission of the
+    /// next prompt finds it.
+    pub(crate) fn own_key(&self, tokens: &[u32], n: usize, span: usize) -> Result<Key> {
+        ensure!(
+            n > 0 && n <= tokens.len() && n <= self.capacity && (1..=128).contains(&span),
+            "invalid own-output snapshot position"
+        );
+        let mut state = self.schedule_domain();
+        state.update(crate::model::own_output::OWN_NAMESPACE);
+        state.update((span as u32).to_le_bytes());
+        for x in &tokens[..n] {
+            state.update(x.to_le_bytes());
+        }
+        state.update((n as u64).to_le_bytes());
+        Ok(state.finalize().into())
+    }
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: keep an own-output image (`own_output::
+    /// encode_image`) in the RAM tier and index it. RAM only: the image is a
+    /// delta over `parent` (a prefill snapshot, RAM or disk), useful for the
+    /// next turn only. False when the RAM tier is off or cannot take it.
+    pub(crate) fn store_own(
+        &mut self,
+        tokens: &[u32],
+        n: usize,
+        span: usize,
+        parent: Option<(usize, Key)>,
+        image: Vec<u8>,
+    ) -> Result<bool> {
+        if self.ram_limit == 0 || image.len() > self.ram_limit {
+            return Ok(false);
+        }
+        self.land(true);
+        let key = self.own_key(tokens, n, span)?;
+        self.own.retain(|e| e.key != key);
+        // A newer snapshot of the same tokens replaces the old one.
+        if let Some(i) = self.ram.iter().position(|(k, _)| k == &key) {
+            let (_, old) = self.ram.remove(i).unwrap();
+            self.ram_bytes -= old.len();
+        }
+        self.save(key, image, true);
+        if !self.ram.iter().any(|(k, _)| k == &key) {
+            return Ok(false);
+        }
+        let tail = crate::model::own_output::fingerprint(tokens, n);
+        self.own.push_back(crate::model::own_output::Entry { key, n, span, tail, parent });
+        while self.own.len() > crate::model::own_output::ENTRIES {
+            self.own.pop_front();
+        }
+        Ok(true)
+    }
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: the own-output snapshot a prompt of
+    /// `tokens` restores over its exact restore at `exact`: the indexed entry
+    /// with the most tokens `n < tokens.len()` whose key matches `tokens`,
+    /// rebuilt from its parent and delta (`AttentionState::splice_delta`).
+    /// `None` when there is none, when the exact restore reaches the entry's
+    /// 64-token block (an exact snapshot wins: `own_output::kv_prefer_exact`),
+    /// or when the parent snapshot is gone. Returns `(n, state, DSpark
+    /// window bytes, parent)` (the window may be empty).
+    pub(crate) fn restore_own(
+        &mut self,
+        tokens: &[u32],
+        exact: usize,
+        span: usize,
+    ) -> Result<Option<(usize, AttentionState, Vec<u8>, Option<(usize, Key)>)>> {
+        use crate::model::own_output;
+        if self.own.is_empty() {
+            return Ok(None);
+        }
+        self.land(true);
+        let ram = &self.ram;
+        self.own.retain(|e| ram.iter().any(|(k, _)| k == &e.key));
+        let len = tokens.len();
+        let mut candidates: Vec<own_output::Entry> = self
+            .own
+            .iter()
+            .filter(|e| e.n < len && e.n > exact && e.span == span && e.tail == own_output::fingerprint(tokens, e.n))
+            .cloned()
+            .collect();
+        candidates.sort_by(|a, b| b.n.cmp(&a.n));
+        for e in candidates {
+            if self.own_key(tokens, e.n, span)? != e.key {
+                continue;
+            }
+            if e.n / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS <= exact {
+                // Every smaller match is covered as well.
+                own_output::kv_prefer_exact();
+                return Ok(None);
+            }
+            let Some(data) = self.fetch(&e.key, 0)? else { continue };
+            let (n, parent_pos, delta, draft) = own_output::decode_image(&data)?;
+            ensure!(
+                n == e.n && parent_pos == e.parent.map_or(0, |(at, _)| at),
+                "own-output snapshot header mismatch"
+            );
+            let parent = match e.parent {
+                None => Bytes::new(),
+                Some((at, key)) => match self.fetch(&key, at)? {
+                    Some(bytes) => bytes,
+                    None => {
+                        own_output::kv_parent_missing();
+                        continue;
+                    }
+                },
+            };
+            let full = AttentionState::splice_delta(&parent, parent_pos, delta, n)?;
+            let state = AttentionState::decode_snapshot(&full, n)?;
+            return Ok(Some((n, state, draft.to_vec(), e.parent)));
+        }
+        Ok(None)
+    }
+    /// An entry's bytes by key: from RAM (moved to the newest end), else the
+    /// disk file of a snapshot at `pos` (kept in RAM afterwards). `None` when
+    /// absent or unreadable.
+    fn fetch(&mut self, key: &Key, pos: usize) -> Result<Option<Bytes>> {
+        if let Some(i) = self.ram.iter().position(|(k, _)| k == key) {
+            let entry = self.ram.remove(i).unwrap();
+            let data = entry.1.clone();
+            self.ram.push_back(entry);
+            return Ok(Some(data));
+        }
+        let Some(path) = self.file(key).filter(|p| p.exists()) else {
+            return Ok(None);
+        };
+        match self.read_blob(&path, key, 6 * MIB + 2048 * pos) {
+            Ok(data) => {
+                let data = Bytes::from(data);
+                self.remember(*key, data.clone());
+                Ok(Some(data))
+            }
+            Err(error) => {
+                eprintln!("own-output parent at {pos} tokens unreadable: {error:#}");
+                Ok(None)
+            }
+        }
+    }
+    /// Tests: the indexed own-output entries.
+    #[cfg(test)]
+    pub(crate) fn own_entries(&self) -> Vec<crate::model::own_output::Entry> {
+        self.own.iter().cloned().collect()
+    }
     /// `WW_PREFIX_STORE_ASYNC=1`: an asynchronous store whose copies are
     /// done; published by `land`.
     pub(crate) fn push_inflight(&mut self, store: Inflight) {
@@ -1349,6 +1559,9 @@ impl PrefixCache {
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         }
     }
 
@@ -1461,6 +1674,97 @@ mod tests {
         Ok(())
     }
 
+    /// `WW_IDLE_OWN_OUTPUT` / `WW_PREFIX_OWN_OUTPUT_KV`: end clips add a key
+    /// component only on top of turn steps; the derived domain keys apart
+    /// from the exact one (and back); own-output keys are disjoint from every
+    /// prefill key, depend on `n` and the tokens, and not on the derived
+    /// domain (the next prompt's admission is exact).
+    #[test]
+    fn own_output_keys_live_in_their_own_namespaces() -> Result<()> {
+        let mut c = PrefixCache::ram_only_for_tests(1 << 20);
+        let tokens: Vec<u32> = (0..200).collect();
+        let key = |c: &PrefixCache| c.keys_at(&tokens, &[128], 128).unwrap()[0].1;
+        let off = key(&c);
+        c.set_turn_ends(true);
+        assert_eq!(key(&c), off, "end clips need turn steps");
+        c.set_turn_ends(false);
+        c.set_turn(Some(1024));
+        let turn = key(&c);
+        c.set_turn_ends(true);
+        let ends = key(&c);
+        assert!(turn != off && ends != turn && ends != off);
+        c.set_derived(true);
+        let derived = key(&c);
+        assert!(derived != ends && derived != turn);
+        assert_ne!(c.draft_key(&tokens, 128, 128)?, {
+            c.set_derived(false);
+            c.draft_key(&tokens, 128, 128)?
+        });
+        assert_eq!(key(&c), ends, "back in the exact domain");
+        let own = c.own_key(&tokens, 128, 128)?;
+        assert!(own != ends && own != derived);
+        c.set_derived(true);
+        assert_eq!(c.own_key(&tokens, 128, 128)?, own, "own keys ignore the derived domain");
+        c.set_derived(false);
+        assert_ne!(c.own_key(&tokens, 129, 128)?, own);
+        let mut other = tokens.clone();
+        other[5] = 999;
+        assert_ne!(c.own_key(&other, 128, 128)?, own);
+        assert_eq!(c.own_key(&[&tokens[..128], &[7u32; 50][..]].concat(), 128, 128)?, own, "tokens after n do not count");
+        c.set_turn_ends(false);
+        assert_ne!(c.own_key(&tokens, 128, 128)?, own, "own keys follow the schedule");
+        assert!(c.own_key(&tokens, 0, 128).is_err() && c.own_key(&tokens, 201, 128).is_err());
+        Ok(())
+    }
+
+    /// `WW_PREFIX_OWN_OUTPUT_KV`: an own-output snapshot (a delta over a
+    /// parent prefill snapshot) restores to the full state at `n` for a
+    /// longer prompt with the same first `n` tokens; an exact restore that
+    /// reaches `n`'s 64-token block wins; other tokens, the same length, a
+    /// missing parent or another span miss.
+    #[test]
+    fn own_output_snapshots_restore_over_their_parent() -> Result<()> {
+        use crate::attention::{snapshot_parent_image, snapshot_synthetic_image};
+        let (n, parent_at) = (200, 128);
+        let mut c = PrefixCache::ram_only_for_tests(1 << 30);
+        let tokens: Vec<u32> = (0..n as u32).map(|i| 1000 + i).collect();
+        let full = snapshot_synthetic_image(n, 0x11)?;
+        let parent = snapshot_parent_image(&full, n, parent_at)?;
+        let parent_key = c.key_at(&tokens, parent_at, 128)?;
+        c.save(parent_key, parent, true);
+        let state = AttentionState::decode_snapshot(&full, n)?;
+        let delta = state.encode_snapshot_from(n, parent_at)?;
+        let image = crate::model::own_output::encode_image(n, parent_at, &delta, &[3; 16]);
+        assert!(c.store_own(&tokens, n, 128, Some((parent_at, parent_key)), image)?);
+        assert_eq!(c.own_entries().len(), 1);
+        let next: Vec<u32> = tokens.iter().copied().chain([5, 6, 7]).collect();
+        let (at, restored, window, from) = c.restore_own(&next, 0, 128)?.expect("own-output hit");
+        assert_eq!((at, window, from), (n, vec![3; 16], Some((parent_at, parent_key))));
+        assert_eq!(restored.encode_snapshot(n)?, full);
+        // The exact restore reaches n's block (192): it wins.
+        assert!(c.restore_own(&next, 192, 128)?.is_none());
+        assert!(c.restore_own(&next, 191, 128)?.is_some());
+        // The same tokens only (a re-send restores below n), other tokens, another span.
+        assert!(c.restore_own(&tokens, 0, 128)?.is_none());
+        let mut other = next.clone();
+        other[70] = 1;
+        assert!(c.restore_own(&other, 0, 128)?.is_none());
+        assert!(c.restore_own(&next, 0, 64)?.is_none());
+        // Without its parent the entry cannot be rebuilt.
+        let i = c.ram.iter().position(|(k, _)| k == &parent_key).unwrap();
+        let (_, data) = c.ram.remove(i).unwrap();
+        c.ram_bytes -= data.len();
+        assert!(c.restore_own(&next, 0, 128)?.is_none());
+        // A delta from 0 needs no parent.
+        let image = crate::model::own_output::encode_image(n, 0, &state.encode_snapshot_from(n, 0)?, &[]);
+        assert!(c.store_own(&tokens, n, 128, None, image)?);
+        let (_, restored, window, from) = c.restore_own(&next, 0, 128)?.expect("hit");
+        assert_eq!((window.len(), from), (0, None));
+        assert_eq!(restored.encode_snapshot(n)?, full);
+        c.check_invariants();
+        Ok(())
+    }
+
     /// `WW_PREFIX_GRID`: a grid boot keys snapshots apart from a legacy boot
     /// (same pack, same chunk), and the key stays a pure function of both.
     #[test]
@@ -1540,6 +1844,9 @@ mod tests {
             inflight: VecDeque::new(),
             file_prefix: prefix,
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -1593,6 +1900,9 @@ mod tests {
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -1685,6 +1995,9 @@ mod tests {
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         };
         let mut cache = make();
         let mut capacity = make();
@@ -1771,6 +2084,9 @@ mod tests {
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -1806,6 +2122,9 @@ mod tests {
             inflight: VecDeque::new(),
             file_prefix: "",
             turn: None,
+            turn_ends: false,
+            derived: false,
+            own: VecDeque::new(),
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;

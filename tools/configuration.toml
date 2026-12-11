@@ -1857,6 +1857,24 @@ source = "src/residual.rs"
 doc = "Prompt chunks keep the four residual streams in BF16 and run the hyper-connection projection with a custom FP32-accumulating kernel."
 note = "Separate output class. Also read at src/runtime.rs@@let rows_bf16 = crate::env::var(\"WW_H_BF16\").as_deref() == Ok(\"1\") && self.target_prefill;@@ (same parse) so BF16-stored streams skip WW_MOVE_BF16's conversion."
 
+[flags.WW_IDLE_OWN_OUTPUT]
+group = "prefix"
+kind = "enum"
+default = "0 (off)"
+status = "experimental"
+source = "src/own_output.rs"
+doc = "Own-output reuse, exact variant: the next agent turn restores past the response the engine just generated instead of recomputing it as prompt. With WW_PREFIX_TURN_STEPS in effect, cold prefill also ends a step at assistant ends (the 64-token block of the token after <｜end▁of▁sentence｜>, same greedy gap rule as the assistant starts) and every prompt stores a snapshot at each end clip it passes. When a response finishes, the engine renders the next prompt as the chat template re-sends it (prompt + output, </think> if the output stopped inside the reasoning, <｜end▁of▁sentence｜>, <｜User｜>) and prefills it at idle, on the cold step rule, up to its end block E, where it stores (RAM tier). The next prompt restores at E (an end clip of its own cold schedule), so it is bit-exact with a cold prefill. 0 = off, 1 = replay every finished response (queued when another replay runs; runs whenever no session is resident or waiting), solo = only a response that finished with no other session resident or waiting, and an admission drops every waiting replay (other clients never wait for one). Length stops are included and no minimum output applies; the replay is capped by WW_IDLE_OWN_OUTPUT_MAX_ROWS, not by WW_IDLE_TOOL_PREFILL_MAX_TOKENS."
+note = "0, 1, solo or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_replay(v: Option<&str>) -> Result<Replay> {@@). Inert unless WW_PREFIX_TURN_STEPS is in effect (a boot line says why). End clips change multi-turn cold steps (new greedy texts, like a turn-step gap change) and add a key component (prefix_turn::ENDS_NAMESPACE): a boot or flip to or from 0 starts cached conversations cold once; 1 and solo share the namespace. Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting); the model adopts it with the turn-step value at its next admission (src/model.rs@@fn sync_turn_steps(&mut self) {@@), dropping a running replay. Interruption: an admission drops the running replay after its current step; the replay stores right after each step, so a step it finished is kept, and a single-step replay (the usual [previous clip, E) case) is never lost to an admission that arrives during it. Superseded replays (a newer rendering or a foreground prompt of the same conversation) are dropped. Counters: /metrics own_output (replays_queued/started/completed/interrupted/dropped/skipped/capped, replay_rows, replay_ms, replay_end_clips, end_clip_stores, restores_exact, restore_exact_rows_saved); logs 'own-output replay tokens=E from=R rows=N end_clip=0|1', 'prefix grid restore=own-output-exact' and the prefill-timing field own_output=1 on replay steps. Design: docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md section 2.5; bracket: benchmarks/harness/plans/turn-ttft-round2.md phase 2."
+
+[flags.WW_IDLE_OWN_OUTPUT_MAX_ROWS]
+group = "prefix"
+kind = "int"
+default = "16384"
+status = "experimental"
+source = "src/own_output.rs"
+doc = "WW_IDLE_OWN_OUTPUT: the most rows one idle replay may prefill, from where its admission restored up to the response's end block. A replay over the cap is skipped (counted as replays_capped). 0 = no cap. The session length does not matter: an own-output replay prefills only what its next prompt would compute above its best restore."
+note = "0..=524288, else boot fails (src/own_output.rs@@pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {@@); empty = 16384. Read when a replay is admitted; runtime-switchable via /admin/flags at any time (no key or schedule depends on it)."
+
 [flags.WW_IDLE_TOOL_PREFILL_MAX_TOKENS]
 group = "prefix"
 kind = "int"
@@ -1864,7 +1882,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Longest session (tokens) whose finished turn is prefilled on idle GPUs while the client runs a tool."
-note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot. Read when a turn finishes, so a runtime change applies to turns that finish after it; a replay already pending keeps going."
+note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot. Read when a turn finishes, so a runtime change applies to turns that finish after it; a replay already pending keeps going. With WW_IDLE_OWN_OUTPUT in effect a finished response gets the own-output replay instead (it covers the same rows and more), and a tool replay never displaces a waiting own-output replay."
 
 [flags.WW_IMAGE_TAG]
 group = "observability"
@@ -2584,7 +2602,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/runtime.rs"
 doc = "Logs a host wall-clock split of each prompt chunk by phase as prefill-timing lines."
-note = "Also gates the WW_DECODE_PHASE_WINDOW decode reports (src/runtime.rs@@/// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):@@). Each line carries the step's pos, rows, skip_decoder, prompt (length), reused (restored rows) and clip (1 = a WW_PREFIX_TURN_STEPS step end), then total_ms, gap_ms and the phases; counts are the *_x1000_ms fields divided by 1000: uploads_x1000 (expert uploads), slot_mallocs_x1000 (slot allocations not refilled in place), slot_evictions_x1000 (slots evicted), cap_reclaimed_x1000. benchmarks/harness/analysis/prefill_timing.py summarises a log."
+note = "Also gates the WW_DECODE_PHASE_WINDOW decode reports (src/runtime.rs@@/// `WW_DECODE_PHASE_WINDOW=<steps>` (with `WW_PREFILL_TIMING=1`):@@). Each line carries the step's pos, rows, skip_decoder, prompt (length), reused (restored rows), clip (1 = a WW_PREFIX_TURN_STEPS step end) and, on WW_IDLE_OWN_OUTPUT replay steps only, own_output=1, then total_ms, gap_ms and the phases; counts are the *_x1000_ms fields divided by 1000: uploads_x1000 (expert uploads), slot_mallocs_x1000 (slot allocations not refilled in place), slot_evictions_x1000 (slots evicted), cap_reclaimed_x1000. benchmarks/harness/analysis/prefill_timing.py summarises a log."
 
 [flags.WW_PREFIX_DIR]
 group = "prefix"
@@ -2621,6 +2639,15 @@ status = "active"
 source = "src/api.rs"
 doc = "Records admission-time prefix overlap counters (shared rows with pending checkpoints of earlier prefills) in /metrics as prefix_overlap; scheduling is unchanged."
 note = "Only \"0\" or \"1\" accepted, otherwise boot fails. Counting at src/api/scheduler.rs@@let unrestored = entrant.tokens.len() - restored;@@."
+
+[flags.WW_PREFIX_OWN_OUTPUT_KV]
+group = "prefix"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/own_output.rs"
+doc = "Own-output reuse, decode-KV variant (a new output class): when a response finishes, the engine stores the state its decode wrote at the last fed position N (the compressed KV rows above the request's newest stored snapshot, every sliding window, the DSpark window) in the RAM prefix tier, under a key space of its own. A later prompt whose first N tokens are the same restores it (rebuilt from the parent snapshot and the delta) and prefills only the new message. Decode and prompt kernels differ, so the restored state is not what a cold prefill of the same tokens computes: the next turn's greedy text may differ from a cold re-send (and from the same prompt once the snapshot is evicted). Quality-gated, not identity-gated. An exact restore that reaches N's 64-token block (WW_IDLE_OWN_OUTPUT's end clips, a turn clip) always wins."
+note = "0, 1 or unset; other values fail boot (src/own_output.rs@@pub(crate) fn parse_kv(v: Option<&str>) -> Result<bool> {@@). Never used while off: no lookup, no store, and keys disjoint from every prefill snapshot (own_output::OWN_NAMESPACE), so flag-off outputs are unchanged. A session restored from one is derived: it stores only its last 64-token block, in a separate domain (own_output::DERIVED_NAMESPACE) that no exact lookup reads, and joins no prefix share. Read at a request's admission (the lookup, and whether its finish stores), so it is runtime-switchable via /admin/flags at any time. Size: ~1.8 KB per token above the parent plus 5.2 MB of windows (an 8k-token response ~20 MB); RAM tier only, at most 64 indexed (src/prefix.rs@@pub(crate) fn restore_own(@@). Counters: /metrics own_output kv, kv_stores, kv_store_bytes, kv_store_ms, kv_restores, kv_restore_rows_saved, kv_prefer_exact, kv_parent_missing; log 'prefix grid restore=own-output-kv'. Design: docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md section 2.5; quality gates: benchmarks/harness/plans/turn-ttft-round2.md phase 2."
 
 [flags.WW_PREFIX_PENDING_PIN]
 group = "prefix"
