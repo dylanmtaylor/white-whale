@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "benchmarks" / "harness"
@@ -325,6 +326,54 @@ class Chain(unittest.TestCase):
         ps = tt.pair(a, b)["per_session"]
         self.assertEqual(ps["t0"], dict(n=2, base_sum=2.0, delta_sum=-1.0))
         self.assertEqual(ps["t1"], dict(n=2, base_sum=2.0, delta_sum=0.5))
+
+
+class ClosedLoop(unittest.TestCase):
+    """Session N's closed-loop protocol promoted (plans/turn-ttft-round2.md phase 3): `closed-loop` builds the
+    app_build run, `closed-pair` compares two arms per session and gates the mismatching-client cost."""
+
+    def test_argv(self):
+        a = SimpleNamespace(base="http://b", model="", tasks="h2", history=40000, user_delay=2.0, resend="drop-reasoning",
+                            clients=1, temperature=1.0, seed_base=20261210, transcripts="T", log_cmd="")
+        argv = tt.closed_loop_argv(a)
+        self.assertEqual(argv[argv.index("--tasks") + 1], "plan-rust-async,plan-dashboard-spec")
+        for flag, value in (("--user-delay", "2.0"), ("--resend", "drop-reasoning"), ("--seed-base", "20261210"),
+                            ("--temperature", "1.0"), ("--transcripts", "T")):
+            self.assertEqual(argv[argv.index(flag) + 1], value)
+        a.temperature, a.seed_base = 0.0, None
+        self.assertNotIn("--temperature", tt.closed_loop_argv(a))
+        r = subprocess.run([sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-loop", "--resend",
+                            "space-reasoning", "--dry-run"], capture_output=True, text=True, env=env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--resend space-reasoning", r.stdout)
+        self.assertIn("--user-delay 2.0", r.stdout)
+
+    def test_compare_and_gate(self):
+        def rows(sums):
+            return [dict(key=f"{t}/{i}.0", cls="user" if i else "tool", ttft_s=s / 2, own_wait_ms=w)
+                    for t, (s, w) in sums.items() for i in range(2)]
+        a = rows({"plan-rust-async": (2.0, None), "plan-dashboard-spec": (3.0, None)})
+        b = rows({"plan-rust-async": (2.04, 10.0), "plan-dashboard-spec": (2.5, None)})
+        c = tt.closed_compare(a, b)
+        self.assertAlmostEqual(c["sessions"]["plan-rust-async"]["delta_s"], 0.04)
+        self.assertAlmostEqual(c["sessions"]["plan-dashboard-spec"]["delta_s"], -0.5)
+        self.assertAlmostEqual(c["max_session_delta"], 0.04)
+        self.assertEqual(c["waits_b"], dict(n=2, sum_ms=20.0, max_ms=10.0))
+        self.assertEqual(c["sessions"]["plan-rust-async"]["wait_ms_sum_b"], 20.0)
+        self.assertEqual(set(c["a"]), {"tool", "user", "all"})
+        with tempfile.TemporaryDirectory() as d:
+            for name, rs in (("a", a), ("b", b)):
+                recs = [dict(task=t, project=PROJECT[t], client=0, rows=[dict(turn=i, request=0, prompt_tokens=100 + i,
+                        restored=0, ttft_s=x["ttft_s"], own_output_wait_ms=x["own_wait_ms"]) for i, x in
+                        enumerate(r for r in rs if r["key"].startswith(t))]) for t in ("plan-rust-async", "plan-dashboard-spec")]
+                Path(d, f"{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in recs))
+            cmd = [sys.executable, "-I", str(HARNESS / "turn_ttft.py"), "closed-pair", str(Path(d, "a.jsonl")),
+                   str(Path(d, "b.jsonl")), "--max-session-delta"]
+            r = subprocess.run(cmd + [str(tt.MISMATCH_LIMIT_S)], capture_output=True, text=True, env=env())
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(json.loads(r.stdout)["gate"]["passed"])
+            r = subprocess.run(cmd + ["0.01"], capture_output=True, text=True, env=env())
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
 
 
 class MockChain(unittest.TestCase):

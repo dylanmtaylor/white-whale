@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: Measured in session N (2026-12-11, section 9): option (b) WW_IDLE_OWN_OUTPUT is exact and real clients that return the reasoning (Claude Code, omp) re-send their output token for token; with a 2 s user think time user TTFT median 1.45-1.53 -> 0.23-0.24 s and every session -0.52 to -4.71 s, but on re-sends that do not match (recorded chains, Codex) it loses +0.28 to +2.41 s per session: not promoted; next a per-conversation confirm before replaying; (a) not run (review H1). Measured in session L (2026-12-11, section 8): resident-first cold experts are bit-exact and promoted (narrow prompt steps 266 -> 123 ms, rho 0.86-0.87 on turn-step tails, far above the 0.5-0.7 estimate), turn steps pass the session-level criterion on top of them and are promoted (planning tool turns 1.07 -> 0.22 s median, sessions -2.4 to -5.3 s), rank 2 rejected; options (a) and (b) for user turns remain open. Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate. Built 2026-12-11 on feature/own-output-prefix (section 2.5, CPU only): (b) as WW_IDLE_OWN_OUTPUT=1|solo (end clips, foreground end-clip stores, idle replay of the rendered next prompt on its cold stops, stores after each step), (a) as WW_PREFIX_OWN_OUTPUT_KV=1 (delta decode-KV snapshot in its own key space, a new output class).
+conclusion: Round 3 built 2026-12-11 on feature/own-output-r3 (section 10, CPU only, GPU bracket = plan phase 3): replays only for conversations whose re-sends were proven to match (checked at admission by key, WW_IDLE_OWN_OUTPUT_FIRST), cold steps never split but long-step replays only while the conversation is alone (WW_IDLE_OWN_OUTPUT_STEP_ROWS), a RAM budget (WW_IDLE_OWN_OUTPUT_RAM_WATERMARK), whitespace-only reasoning rendered empty, skip reasons and per-request waits observable. Measured in session N (2026-12-11, section 9): option (b) WW_IDLE_OWN_OUTPUT is exact and real clients that return the reasoning (Claude Code, omp) re-send their output token for token; with a 2 s user think time user TTFT median 1.45-1.53 -> 0.23-0.24 s and every session -0.52 to -4.71 s, but on re-sends that do not match (recorded chains, Codex) it loses +0.28 to +2.41 s per session: not promoted; next a per-conversation confirm before replaying; (a) not run (review H1). Measured in session L (2026-12-11, section 8): resident-first cold experts are bit-exact and promoted (narrow prompt steps 266 -> 123 ms, rho 0.86-0.87 on turn-step tails, far above the 0.5-0.7 estimate), turn steps pass the session-level criterion on top of them and are promoted (planning tool turns 1.07 -> 0.22 s median, sessions -2.4 to -5.3 s), rank 2 rejected; options (a) and (b) for user turns remain open. Round 2 of the agent-turn TTFT gap (ours 0.90-1.35 s mean, vLLM 0.21-0.43 s), CPU study on session J's raw data. (1) The narrow prompt-step floor is PCIe bytes, not latency: a 128-1,024-row step's MoE time is 0.1806 ms per cold-plan expert read (fit over 135 steps, intercept -7.7 ms, 74-76 GB/s over both GPUs) and everything else hides under it; a ~512-row step = 294 ms = 242 MoE (1,410 cold reads, 18.8 GB) + 39 attention + 14 other. Wide steps stream every cold-plan expert from host memory even when an LFU slot already holds a copy (acquire_for_group checks the cold plan before the slot map); the <= 127-row slot path does not, which is why it is cheaper. Best option: resident-first cold experts (WW_COLD_RESIDENT_FIRST, same S8B kernel, expected bit-exact; the device-descriptor path already classifies by slot presence): ~512-row step 294 -> 124-172 ms at an estimated 50-70 % residency; plus a VRAM-neutral LFU growth arm (WW_COLD_RING=96, WW_MOE_CACHE_GIB=82). Prefetch <= 44 ms, CPU experts a new output class, 128-row splits and zero-copy are worse. (2) Own-output reuse: a restore from decode-written KV is a new output class (decode and prompt kernels differ), deterministic per chain; an exact alternative replays [B_k, E_k) at idle with assistant-end clips. Modelled on session J (turn steps + resident-first, rho 0.5): all-class TTFT 0.63 s -> 0.20 s with the own-output snapshot (tool 0.11, user 0.27; delta snapshot 6-20 MB per response, no GPU time), -> 0.45 s with the exact replay at the fixture's 0.25-0.5 s gaps and 0.25 s when the replay fits the gap. (3) Session-level criterion (paired chain sum per session + one cold multi-turn start): turn steps would have scored -1.50 / -1.73 s per session (-15 / -24 %), a pass. Recommended: build resident-first, re-bracket turn steps under the session criterion, then the exact own-output replay; the own-output snapshot as an opt-in arm with a quality gate. Built 2026-12-11 on feature/own-output-prefix (section 2.5, CPU only): (b) as WW_IDLE_OWN_OUTPUT=1|solo (end clips, foreground end-clip stores, idle replay of the rendered next prompt on its cold stops, stores after each step), (a) as WW_PREFIX_OWN_OUTPUT_KV=1 (delta decode-KV snapshot in its own key space, a new output class).
 link: ../../benchmarks/harness/plans/turn-ttft-round2.md
 -->
 # Agent-turn TTFT, round 2: the narrow prompt-step floor and own-output reuse (2026-12-11)
@@ -640,3 +640,104 @@ Option (a) was not run (review H1).
 - No waiting on a replay whose rendering the arriving prompt does not extend.
 - `" "` reasoning treated as empty.
 - Re-bracket with the closed-loop user-delay protocol.
+
+## 10. Round 3 built (branch `feature/own-output-r3`, 2026-12-11, CPU only)
+
+Built on `origin/main` `0dbca445` after session N (§9) and the review's §7; not on a GPU yet. Everything is behind
+`WW_IDLE_OWN_OUTPUT` (flag off: no key, no check, no rendering change); the replay's compute is unchanged, so the
+§2.5 identity argument and the plan-equality test still hold. GPU bracket:
+[plan phase 3](../../benchmarks/harness/plans/turn-ttft-round2.md#6-phase-3-round-3-separate-session-after-its-build).
+
+| Fix (§9 "Next") | Built | Settings |
+|---|---|---|
+| Per-conversation confirm | `own_output::Conversations`: state `unknown`, `matches` or `mismatches(n)` per conversation, checked at every admission by key, replay or not | `WW_IDLE_OWN_OUTPUT_FIRST` = `0` (default: wait for proof) or `1` |
+| No waiting on a useless step | Cold steps never split; long-step replays start only while their conversation is alone; admissions classified as handoff or preemption; per-request wait | `WW_IDLE_OWN_OUTPUT_STEP_ROWS` (default 1,024; 0 = no bound) |
+| `" "` reasoning as empty | Whitespace-only reasoning of a re-sent assistant turn renders as an empty one (`chat.rs` `blank_reasoning_as_empty`) | the flag itself |
+| Review M1 (RAM churn) | Budget of replay snapshots not yet used by their next turn | `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK` (default 50 %; 0 = no check) |
+| Review G-b3 (observability) | `skipped_by_reason`, `preempted`, `handoffs`, `waits` / `wait_ms` / `wait_max_ms`, `resends_matched` / `resends_mismatched`; `requests[].own_output_wait_ms` | – |
+
+### 10.1 The conversation state machine
+
+- **Identity** is the prefix tier's own key chain (`PrefixCache::chunk_keys`, fixed span 128). A conversation is
+  anchored at its last finished prompt's last 64-token block below the final token:
+  - every later prompt of the conversation starts with those tokens;
+  - a client that drops the reasoning changes only the generation prompt's last token, which the anchor excludes;
+  - a shared system prompt is not a shared conversation (the anchor covers the whole prompt);
+  - up to 64 conversations, the oldest finish falls out; a schedule change (turn steps, end clips) clears the table.
+- **Finish:** `virtual_next` renders the prediction as before; its end block E and the key of its first E tokens are
+  recorded under the conversation, whether or not a replay will run.
+- **Admission check:** one hash pass over the prompt up to the furthest tracked position. The conversation is the
+  entry with the longest anchor the prompt holds. A prompt longer than that conversation's last prompt is a re-send:
+  it **matches** when its first E tokens hash like the prediction's (exactly the condition for a restore at E), else
+  it is a **mismatch**. A retry (not longer) changes nothing.
+
+| State | Replay of the next finish | Then |
+|---|---|---|
+| `unknown` (first turn) | only with `WW_IDLE_OWN_OUTPUT_FIRST=1` (else `skipped_by_reason.unproven`) | the next admission checks the prediction |
+| `matches` | yes | a mismatch: `mismatches(1)` |
+| `mismatches(n)`, proven before, n < 2 | yes (Claude Code's `cd <cwd> &&` drop, 1 in 10, costs no replay) | a match: `matches` |
+| `mismatches(n)`, never proven or n ≥ 2 | no (`skipped_by_reason.mismatch`) | a match: `matches` |
+
+Per client class (unit test `conversations_prove_their_clients_at_admission`): an exact client (Claude Code, omp's
+anthropic route) replays from its second turn; Codex (reasoning dropped) never, or only its first turn with `FIRST=1`.
+
+### 10.2 Waiting: the step is never split
+
+- **Why not split.** A replay step is a cold step of the next prompt:
+  - its rows and horizon decide the decoder skip, the DSpark observe rows and the bounded-replay rows (`plan_step`);
+  - the head-parallel (≤ 128 rows) and expert (`WW_FULL_TAIL_ROWS`) paths follow the row counts;
+  - a split adds a step end the next prompt's cold prefill does not have: another cold schedule, which session L
+    showed changes greedy texts (§8, "Not foreseen": one extra clip changed 5 of 6 coding-prime texts).
+
+  The unit test `the_step_bound_uses_the_cold_steps_and_never_splits_them` checks both halves: the rows
+  `replay_step_rows` computes for the bound are the next prompt's cold steps, and a split at the bound is not the cold
+  schedule.
+- **What the bound does instead.** A replay whose largest step exceeds `WW_IDLE_OWN_OUTPUT_STEP_ROWS` starts only if
+  its conversation is alone: it finished with no other session resident or waiting, and nothing was admitted since
+  (else `skipped_by_reason.step_rows`). Short-step replays (≤ 1,024 rows, ~200 ms in session N) run for every proven
+  conversation.
+- **Preemption.** The model thread runs a replay step synchronously and admits only between steps, so an arrival
+  waits for at most the step in flight (and, on a replay's first step, its restore). At the admission the running
+  replay is dropped:
+  - a **handoff** when the arriving prompt extends the replay's rendering: it restores at the replay's stores and runs
+    the remaining steps itself, the same cold steps, so finishing the replay first saves nothing ("wait only if the
+    remaining replay is shorter than its own prefill" is therefore always "do not wait");
+  - a **preemption** otherwise.
+
+  The wait is measured per request from its arrival to the step's end (`requests[].own_output_wait_ms`; totals
+  `waits`, `wait_ms`, `wait_max_ms`).
+- **Overlap on a second stream** (the request prefilling while the replay's step finishes) is not built:
+  - steps run on one prompt lane, and the stores need the step's state on the model thread;
+  - a second lane (`WW_PROMPT_LANES=2`) makes the grid, and with it the turn-step schedule, inert;
+  - two concurrent prompt steps need a second set of prompt-sized transients that the memory budget does not hold.
+
+  The proof and the bound make the wasted step rare instead.
+
+### 10.3 Re-send normalisation, RAM budget, `solo`
+
+- **Whitespace-only reasoning** (`" "`, `"\n"`, …) in a re-sent assistant turn renders as an empty one.
+  - The OpenAI and DeepSeek fields (`reasoning_content`, `reasoning`), Anthropic `thinking` blocks and Responses
+    reasoning items all reach the same `Message::Assistant`, so one rule covers every wire.
+  - The engine itself generated `<think></think>` for an empty reasoning, so omp's deepseek route now matches.
+  - A model whose own reasoning is whitespace only (rare), re-sent faithfully, now misses: a lost replay only.
+  - Claude Code's dropped `cd <cwd> && ` prefix is other tokens: left as a miss.
+- **RAM budget.** Replays store full snapshots, RAM tier only.
+  - A replay is skipped when the snapshots of replays whose next turn has not arrived yet, plus its own
+    (`AttentionState::snapshot_bytes` per store point), would exceed the watermark share of `WW_PREFIX_RAM_MIB`
+    (`skipped_by_reason.watermark`).
+  - A conversation's snapshots leave the budget at its next admission (served or missed) or when the tier evicts them.
+  - At 400k tokens (~0.7 GB per snapshot) and the production 6 GiB tier, four pending replays fit under 50 %.
+  - The foreground end-clip stores (+46 % disk writes at six sessions, §9) are unchanged: they serve every client
+    whose history is self-consistent, Codex included.
+- **`solo`:** a replay is queued only for a response that finished alone, and any admission drops every waiting
+  replay; the proof and the RAM budget apply as under `1`; the step bound never fires (a queued `solo` replay is
+  alone until an admission drops it). `skipped_by_reason.busy` counts queued replays dropped before they ran (both
+  modes).
+
+### 10.4 Harness
+
+- `tools/app_build.py --user-delay S` (session N's `ud_app_build.py` think time) and `--resend exact |
+  drop-reasoning | space-reasoning` (Codex-like and omp-deepseek-like clients); rows carry `own_output_wait_ms`.
+- `turn_ttft.py closed-loop` (one closed-loop run) and `closed-pair A B [--max-session-delta S]` (per-class TTFT,
+  ΔS per session, B's waits; exit 5 over the gate); `turn_ttft.sh` steps `ud1 ud2 udt1a udt1b udt2a udt2b udc6` with
+  `USER_DELAY=` and `RESEND=`.

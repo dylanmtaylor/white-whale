@@ -3,8 +3,12 @@
 //! (queueing, supersession, interruption), the own-output image, and the
 //! planner claim: an own-output replay runs exactly the next prompt's cold
 //! steps (full tuples) from any restore it can land on up to its end block,
-//! and leaves the cold DSpark window there.
-use super::super::{checkpoints, next_stop, own_replay_points, plan_step, ChunkPlan, StepRule};
+//! and leaves the cold DSpark window there. Round 3: the per-conversation
+//! state machine and its admission-time check over real prefix keys, the
+//! replay policy, the RAM budget, the step bound on the cold steps (and why
+//! they are never split), the wait accounting and the admission's handoff /
+//! preemption split.
+use super::super::{checkpoints, next_stop, own_replay_points, plan_step, replay_step_rows, ChunkPlan, StepRule};
 use super::*;
 use crate::draft_attention::observe_window;
 use crate::model::prefix_turn::{clips, clips_with};
@@ -17,6 +21,7 @@ const USER: u32 = 3;
 const OPEN: u32 = 4;
 const CLOSE: u32 = 5;
 const TOK: Tokens = Tokens { assistant: Some(A), eos: Some(EOS), user: Some(USER), open: Some(OPEN), close: Some(CLOSE) };
+const M: Meta = Meta { conv: None, alone: false, arrivals: 0 };
 
 fn floor64(x: usize) -> usize {
     x / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS
@@ -62,6 +67,17 @@ fn flags_parse_strictly() {
     assert_eq!(encode_max_rows(Some("4096")), 4096);
     assert!(!parse_kv(None).unwrap() && !parse_kv(Some("0")).unwrap() && parse_kv(Some("1")).unwrap());
     assert!(parse_kv(Some("yes")).is_err());
+    // Round 3.
+    assert!(!parse_first(None).unwrap() && !parse_first(Some("0")).unwrap() && parse_first(Some("1")).unwrap());
+    assert!(parse_first(Some("2")).is_err() && parse_first(Some("yes")).is_err());
+    assert_eq!(parse_step_rows(None).unwrap(), STEP_ROWS_DEFAULT);
+    assert_eq!((parse_step_rows(Some("0")).unwrap(), parse_step_rows(Some("12288")).unwrap()), (0, 12288));
+    assert!(parse_step_rows(Some("524289")).is_err() && !valid_step_rows("1k") && !valid_step_rows(" 1"));
+    assert_eq!((encode_step_rows(None), encode_step_rows(Some("2048"))), (1024, 2048));
+    assert_eq!(parse_watermark(None).unwrap(), RAM_WATERMARK_DEFAULT);
+    assert_eq!((parse_watermark(Some("0")).unwrap(), parse_watermark(Some("100")).unwrap()), (0, 100));
+    assert!(parse_watermark(Some("101")).is_err() && !valid_watermark("-1") && !valid_watermark("50%"));
+    assert_eq!((encode_watermark(None), encode_watermark(Some("75"))), (50, 75));
 }
 
 /// The rendering of a finished response: `</think>` only when the prompt
@@ -137,40 +153,40 @@ fn idle_slot_queues_supersedes_and_interrupts() {
     assert!(slot.queue_tool(tokens(9, 10), now));
     assert!(slot.delay(now).is_some_and(|d| d <= Duration::from_millis(200)));
     // An own-output replay replaces a pending tool replay and starts at once.
-    assert_eq!(slot.queue_own(a.clone(), now), 0);
+    assert_eq!(slot.queue_own(a.clone(), M, now), 0);
     assert_eq!(slot.state(), (Some(Work::Own), false, 0));
     assert_eq!(slot.delay(now), None);
     // A tool replay never displaces own-output work.
     assert!(!slot.queue_tool(tokens(9, 10), now));
     // Another conversation waits in the queue; a newer rendering of the first
     // supersedes it.
-    assert_eq!(slot.queue_own(b.clone(), now), 0);
+    assert_eq!(slot.queue_own(b.clone(), M, now), 0);
     assert_eq!(slot.state(), (Some(Work::Own), false, 1));
-    assert_eq!(slot.queue_own(a2.clone(), now), 1, "a is superseded by a2");
+    assert_eq!(slot.queue_own(a2.clone(), M, now), 1, "a is superseded by a2");
     assert_eq!(slot.state(), (Some(Work::Own), false, 1));
     // Order: the current replay (a2 took the slot a left), then the queue.
-    let Some(Idle::Pending(first, _, Work::Own)) = slot.take(now) else { panic!() };
+    let Some(Idle::Pending(first, _, Work::Own, _)) = slot.take(now) else { panic!() };
     assert_eq!(first, a2);
-    let Some(Idle::Pending(second, _, Work::Own)) = slot.take(now) else { panic!() };
+    let Some(Idle::Pending(second, _, Work::Own, _)) = slot.take(now) else { panic!() };
     assert_eq!(second, b);
     assert!(slot.take(now).is_none());
     // Running, then a foreground admission: interrupted (its stores stay).
     slot.resume((), Work::Own);
     assert_eq!(slot.state(), (Some(Work::Own), true, 0));
-    slot.queue_own(c.clone(), now);
-    assert_eq!(slot.admission(Replay::Any), (1, 0));
+    slot.queue_own(c.clone(), M, now);
+    assert_eq!(slot.admission(Replay::Any, |_| false), Admitted { interrupted: 1, preempted: 1, ..Default::default() });
     // `1`: the queued replay (another conversation) waits for the next idle.
     assert_eq!(slot.state(), (None, false, 1));
-    slot.queue_own(a.clone(), now);
+    slot.queue_own(a.clone(), M, now);
     assert_eq!(slot.state(), (Some(Work::Own), false, 1));
-    assert_eq!(slot.admission(Replay::Any), (0, 0));
+    assert_eq!(slot.admission(Replay::Any, |_| false), Admitted::default());
     assert_eq!(slot.state(), (Some(Work::Own), false, 1));
     // `solo`: every waiting replay goes at an admission.
-    assert_eq!(slot.admission(Replay::Solo), (0, 2));
+    assert_eq!(slot.admission(Replay::Solo, |_| false), Admitted { dropped: 2, ..Default::default() });
     assert_eq!(slot.state(), (None, false, 0));
     // A foreground prompt of the same conversation drops its pending replay.
-    slot.queue_own(a.clone(), now);
-    slot.queue_own(b.clone(), now);
+    slot.queue_own(a.clone(), M, now);
+    slot.queue_own(b.clone(), M, now);
     assert_eq!(slot.drop_superseded(&a2[..a2.len() - 5]), 1);
     assert_eq!(slot.state(), (None, false, 1));
     // The queue holds at most QUEUE; the oldest falls out.
@@ -178,7 +194,7 @@ fn idle_slot_queues_supersedes_and_interrupts() {
     slot.resume((), Work::Own);
     let mut dropped = 0;
     for i in 0..QUEUE + 3 {
-        dropped += slot.queue_own([tokens(100 + i as u32, 40), vec![EOS, USER]].concat(), now);
+        dropped += slot.queue_own([tokens(100 + i as u32, 40), vec![EOS, USER]].concat(), M, now);
     }
     assert_eq!((dropped, slot.state().2), (3, QUEUE));
     // A schedule change drops the running replay; without end clips also the waiting ones.
@@ -190,7 +206,7 @@ fn idle_slot_queues_supersedes_and_interrupts() {
     // A tool replay: an admission drops it (not counted), as before.
     let mut slot: IdleSlot<()> = IdleSlot::default();
     assert!(slot.queue_tool(tokens(9, 10), now));
-    assert_eq!(slot.admission(Replay::Off), (0, 0));
+    assert_eq!(slot.admission(Replay::Off, |_| false), Admitted::default());
     assert_eq!(slot.state(), (None, false, 0));
     slot.resume((), Work::Tool);
     assert!(slot.queue_tool(tokens(9, 11), now), "a new tool turn replaces a running tool replay, as before");
@@ -451,4 +467,290 @@ fn end_clip_stores_count_end_clips_only() {
     assert!(end_clip_store_at(&ids, &clips, 66_560, Some(EOS)));
     assert!(!end_clip_store_at(&ids, &clips, 66_560, None), "end clips off");
     assert!(!end_clip_store_at(&ids, &clips, 66_624, Some(EOS)), "not a clip");
+}
+
+// ---- Round 3: proof per conversation, wait avoidance, RAM budget -------------
+
+/// The engine side of `Conversations` as `Model` drives it: the prefix tier's
+/// key chain (`chunk_keys` at `CONV_SPAN`), `admit` at a foreground
+/// admission, `finish` with the rendering's anchor and end block.
+struct Engine {
+    tier: crate::prefix::PrefixCache,
+    convs: Conversations,
+}
+impl Engine {
+    fn new() -> Self {
+        Self { tier: crate::prefix::PrefixCache::ram_only_for_tests(1 << 20), convs: Conversations::default() }
+    }
+    fn keys(&self, ids: &[u32], at: &[usize]) -> Vec<(usize, Key)> {
+        at.iter().copied().zip(self.tier.chunk_keys(ids, at, CONV_SPAN).unwrap()).collect()
+    }
+    fn admit(&mut self, prompt: &[u32]) -> Check {
+        let at = self.convs.positions(prompt.len());
+        let keys = self.keys(prompt, &at);
+        self.convs.admit(prompt.len(), &keys)
+    }
+    /// `Model::record_prediction`: returns (id, eligible with first off, with first on).
+    fn finish(&mut self, id: Option<u64>, prompt: &[u32], output: &[u32]) -> (u64, bool, bool) {
+        let v = virtual_next(prompt, output, TOK).unwrap();
+        let (anchor, end) = (floor64(prompt.len() - 1), replay_end(&v));
+        let mut at = vec![anchor, end];
+        at.dedup();
+        let keys = self.keys(&v, &at);
+        let (id, proof, proven) = self.convs.finish(id, prompt.len(), keys[0], *keys.last().unwrap());
+        (id, eligible(proof, proven, false).is_ok(), eligible(proof, proven, true).is_ok())
+    }
+}
+
+/// The next prompt a client sends after `output`: `exact` re-sends the
+/// rendering (Claude Code, omp's anthropic route); otherwise the reasoning is
+/// dropped (Codex), so the re-send differs right after the generation prompt.
+fn resend(prompt: &[u32], output: &[u32], exact: bool, seed: u32) -> Vec<u32> {
+    let kept: Vec<u32> = if exact {
+        output.to_vec()
+    } else {
+        let close = output.iter().position(|&t| t == CLOSE).unwrap_or(output.len());
+        output[close..].to_vec()
+    };
+    let mut next = virtual_next(prompt, &kept, TOK).unwrap();
+    next.extend(tokens(seed, 40));
+    next.extend([A, OPEN]);
+    next
+}
+
+/// The state machine `unknown | matches | mismatches(n)` and the replay
+/// policy, per client class: an exact client replays from its second turn
+/// (or its first with `WW_IDLE_OWN_OUTPUT_FIRST=1`); a client that never
+/// re-sends the rendering (Codex) replays never (or only its first turn); a
+/// proven client keeps replaying through one miss (Claude Code drops a
+/// Bash call's `cd <cwd> &&` 1 in 10) and stops after `MISS_LIMIT` in a row
+/// until a re-send matches again. The check needs no replay: it compares the
+/// real prompt's keys with the stored prediction at admission.
+#[test]
+fn conversations_prove_their_clients_at_admission() {
+    for (client, pattern) in [
+        ("exact", [true; 8]),
+        ("codex", [false; 8]),
+        ("one miss", [true, true, false, true, true, true, true, true]),
+        ("two misses", [true, true, false, false, true, true, true, true]),
+    ] {
+        let mut e = Engine::new();
+        let mut prompt = [tokens(41, 5000), vec![A, OPEN]].concat();
+        let (mut id, mut replays_first_off, mut replays_first_on) = (None, Vec::new(), Vec::new());
+        for (turn, &exact) in pattern.iter().enumerate() {
+            let check = e.admit(&prompt);
+            assert_eq!(check.id, id, "{client} turn {turn}: the conversation is recognised");
+            if turn > 0 {
+                assert_eq!(check.matched, Some(pattern[turn - 1]), "{client} turn {turn}");
+            } else {
+                assert_eq!(check.matched, None);
+            }
+            // A retry of the same prompt is not a re-send: no state change.
+            let retry = e.admit(&prompt);
+            assert_eq!(retry, Check { id, matched: None }, "{client} turn {turn}: retry");
+            let output = output_of(41, turn, 300 + 50 * turn, true);
+            let (got, off, on) = e.finish(id, &prompt, &output);
+            id = Some(got);
+            replays_first_off.push(off);
+            replays_first_on.push(on);
+            prompt = resend(&prompt, &output, exact, 100 + turn as u32);
+        }
+        let (off, on) = match client {
+            "exact" => (vec![false, true, true, true, true, true, true, true], vec![true; 8]),
+            "codex" => (vec![false; 8], [vec![true], vec![false; 7]].concat()),
+            // Turn 2's re-send misses: turn 3 still replays (one miss after proof).
+            "one miss" => (vec![false, true, true, true, true, true, true, true], vec![true; 8]),
+            // Turns 2 and 3 miss: turn 4 does not replay; turn 4's re-send matches again.
+            _ => (vec![false, true, true, true, false, true, true, true], vec![true, true, true, true, false, true, true, true]),
+        };
+        assert_eq!((replays_first_off, replays_first_on), (off, on), "{client}");
+    }
+}
+
+/// Identity is the prefix key chain: another conversation that shares only a
+/// system prompt is not this one; a conversation that falls out of the table
+/// (`CONVERSATIONS`) starts unknown again; a schedule change clears it.
+#[test]
+fn conversation_identity_is_the_prefix_key_chain() {
+    let mut e = Engine::new();
+    let shared = tokens(43, 3000);
+    let a = [shared.clone(), tokens(44, 2000), vec![A, OPEN]].concat();
+    let b = [shared, tokens(45, 2500), vec![A, OPEN]].concat();
+    let out = output_of(43, 0, 200, true);
+    let (ida, _, _) = e.finish(None, &a, &out);
+    assert_eq!(e.admit(&b).id, None, "a shared system prompt is not a shared conversation");
+    let (idb, _, _) = e.finish(None, &b, &out);
+    assert_ne!(ida, idb);
+    let next_a = resend(&a, &out, true, 7);
+    assert_eq!(e.admit(&next_a), Check { id: Some(ida), matched: Some(true) });
+    assert_eq!(e.convs.proof(ida), Some((Proof::Matches, true)));
+    assert_eq!(e.convs.proof(idb), Some((Proof::Unknown, false)));
+    // The positions a prompt needs: anchors and pending ends below its length.
+    assert!(e.convs.positions(10).is_empty());
+    assert!(e.convs.positions(usize::MAX).windows(2).all(|w| w[0] < w[1]));
+    // LRU: the oldest conversations fall out.
+    for i in 0..CONVERSATIONS as u32 {
+        let p = [tokens(1000 + i, 300), vec![A, OPEN]].concat();
+        e.finish(None, &p, &out);
+    }
+    assert_eq!(e.admit(&resend(&b, &out, true, 8)).id, None, "evicted");
+    assert!(e.convs.positions(usize::MAX).len() <= 2 * CONVERSATIONS);
+    e.convs.clear();
+    assert!(e.convs.positions(usize::MAX).is_empty());
+}
+
+#[test]
+fn eligibility_follows_the_proof_and_the_first_turn_policy() {
+    assert_eq!(eligible(Proof::Unknown, false, false), Err(Skip::Unproven));
+    assert_eq!(eligible(Proof::Unknown, false, true), Ok(()));
+    assert_eq!(eligible(Proof::Matches, true, false), Ok(()));
+    assert_eq!(eligible(Proof::Mismatches(1), false, true), Err(Skip::Mismatch), "never proven");
+    assert_eq!(eligible(Proof::Mismatches(1), true, false), Ok(()), "one miss after proof");
+    assert_eq!(eligible(Proof::Mismatches(MISS_LIMIT), true, true), Err(Skip::Mismatch));
+}
+
+/// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: replay snapshots waiting for their
+/// next turn may hold at most the watermark share of the RAM tier; the next
+/// turn's admission releases its conversation's, eviction (or a restore
+/// that consumed them) prunes; 0 = no check.
+#[test]
+fn the_ram_budget_skips_replays_over_the_watermark() {
+    let key = |i: u8| [i; 32];
+    let mut b = Budget::default();
+    let limit = 6 << 30;
+    // ~0.7 GB per 400k-token snapshot (review M1): four fit under 50 % of 6 GiB.
+    let snap = 700 << 20;
+    for i in 0..4u8 {
+        assert!(b.admit(Some(u64::from(i)), &[(key(i), snap)], limit, 50), "{i}");
+    }
+    assert!(!b.admit(Some(9), &[(key(9), snap)], limit, 50), "the fifth is over the watermark");
+    assert_eq!(b.held(), 4 * snap, "a refused replay records nothing");
+    assert!(b.admit(Some(9), &[(key(9), snap)], limit, 100));
+    assert!(b.admit(Some(10), &[(key(10), usize::MAX)], limit, 0), "0 = no check");
+    b.release(10);
+    b.release(9);
+    // Conversation 0's next turn arrived; conversation 1's snapshot was evicted.
+    b.release(0);
+    b.prune(|k| *k != key(1));
+    assert_eq!(b.held(), 2 * snap);
+    assert!(b.admit(None, &[(key(20), snap), (key(21), snap)], limit, 50), "two stores of one replay");
+    assert!(!b.admit(None, &[(key(22), snap)], limit, 50));
+    b.clear();
+    assert_eq!(b.held(), 0);
+}
+
+/// The step bound is checked on the steps that run: `replay_step_rows` is
+/// the rows of the next prompt's cold steps from the replay's restore to E
+/// (the plan-equality property), and a split of a cold step is another
+/// schedule (a step end the next prompt's cold prefill does not have), so
+/// the bound never splits: it only decides which replays start.
+#[test]
+fn the_step_bound_uses_the_cold_steps_and_never_splits_them() {
+    let (mut checked, mut over) = (0, 0);
+    for (seed, history) in [(3, 37_000), (5, 40_123), (9, 9_500), (11, 61_000), (17, 98_250)] {
+        let chain = conversation(seed, history, &TURNS);
+        for (chunk, gap) in [(8192, 512), (12288, 1024)] {
+            for k in 0..TURNS.len() {
+                if let Some(above) = step_bound_case(seed, &chain, chunk, gap, k) {
+                    checked += 1;
+                    over += usize::from(above);
+                }
+            }
+        }
+    }
+    assert!(checked >= 10 && over >= 2, "{checked} {over}");
+}
+
+/// One finished response of `step_bound_case`'s fixture: `None` when its
+/// replay is idle time only (no restore at E), else whether its largest step
+/// is above the default bound.
+fn step_bound_case(seed: u32, chain: &[Vec<u32>], chunk: usize, gap: usize, k: usize) -> Option<bool> {
+    let bound = STEP_ROWS_DEFAULT;
+    let (output, _, closed) = TURNS[k];
+    let (p_k, next) = (&chain[k], &chain[k + 1]);
+    let v = virtual_next(p_k, &output_of(seed, k, output, closed), TOK).unwrap();
+    let end = replay_end(&v);
+    if (v.len() - 1) / chunk != (next.len() - 1) / chunk {
+        return None;
+    }
+    let clips_v = clips_with(&v, chunk, gap, A, Some(EOS));
+    let clips_n = clips_with(next, chunk, gap, A, Some(EOS));
+    if !clips_n.contains(&end) && end != floor64(next.len() - 1) {
+        return None;
+    }
+    let ends = |ids: &[u32], cs: &[usize]| -> Vec<usize> {
+        cs.iter().copied().filter(|&c| is_end_clip(ids, c, Some(EOS))).collect()
+    };
+    let mut points_n = checkpoints(next.len(), chunk);
+    points_n.extend(ends(next, &clips_n));
+    points_n.sort_unstable();
+    points_n.dedup();
+    let r = rule(chunk, true);
+    let cold = schedule(next.len(), 0, &points_n, &clips_n, r, usize::MAX);
+    // The replay restores at its furthest candidate below E (the usual case:
+    // the previous turn's clip), as in the plan-equality test.
+    let lc = (v.len() - 1) / chunk * chunk;
+    let start = std::iter::once(0)
+        .chain((chunk..=lc).step_by(chunk))
+        .chain(clips_v.iter().copied())
+        .filter(|&at| at < end)
+        .max()
+        .unwrap();
+    let points = own_replay_points(start, v.len(), chunk, &ends(&v, &clips_v));
+    let rows = replay_step_rows(start, v.len(), &points, &clips_v, r, end);
+    let cold_part: Vec<ChunkPlan> = cold.iter().copied().filter(|p| p.pos >= start && p.pos + p.n <= end).collect();
+    assert_eq!(rows, cold_part.iter().map(|p| p.n).collect::<Vec<_>>(), "seed {seed} turn {k} @ {chunk}/{gap}");
+    let max = rows.iter().copied().max().unwrap();
+    if max <= bound {
+        assert!(step_allowed(max, bound, false));
+        return Some(false);
+    }
+    assert!(!step_allowed(max, bound, false) && step_allowed(max, bound, true) && step_allowed(max, 0, false));
+    // Splitting the largest step at the bound is not the cold schedule.
+    let at = cold_part.iter().find(|p| p.n == max).unwrap().pos + bound;
+    let mut split_points = points.clone();
+    split_points.push(at / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS);
+    split_points.sort_unstable();
+    split_points.dedup();
+    let split = schedule(v.len(), start, &split_points, &clips_v, r, end);
+    let strip = |p: &ChunkPlan| ChunkPlan { clip: false, ..*p };
+    assert_ne!(split.iter().map(strip).collect::<Vec<_>>(), cold_part.iter().map(strip).collect::<Vec<_>>());
+    Some(true)
+}
+
+/// An arrival waits for the replay step in flight from its arrival (or the
+/// step's start, if it raced the idle check) to the step's end; none after.
+#[test]
+fn replay_wait_is_the_overlap_with_the_step_in_flight() {
+    let t0 = Instant::now();
+    let ms = Duration::from_millis;
+    let step = (t0 + ms(100), t0 + ms(300));
+    assert_eq!(replay_wait(t0 + ms(150), step), Some(ms(150)));
+    assert_eq!(replay_wait(t0 + ms(50), step), Some(ms(200)), "raced the idle check: the whole step");
+    assert_eq!(replay_wait(t0 + ms(300), step), None);
+    assert_eq!(replay_wait(t0 + ms(400), step), None);
+}
+
+/// An admission classifies the running replay it drops: a handoff when the
+/// arriving prompt extends the replay's rendering (its next prompt), else a
+/// preemption (the step was of no use to it).
+#[test]
+fn an_admission_tells_handoffs_from_preemptions() {
+    let rendering = [tokens(1, 500), vec![EOS, USER]].concat();
+    let next = [rendering.clone(), tokens(2, 30), vec![A, OPEN]].concat();
+    let mut other = next.clone();
+    other[100] ^= 1;
+    for (arrival, handoff) in [(&next, true), (&other, false), (&tokens(9, 600), false)] {
+        let mut slot: IdleSlot<Vec<u32>> = IdleSlot::default();
+        slot.resume(rendering.clone(), Work::Own);
+        let a = slot.admission(Replay::Any, |r| superseded(r, arrival));
+        assert_eq!((a.interrupted, a.handoff, a.preempted), (1, usize::from(handoff), usize::from(!handoff)));
+        assert_eq!(slot.state(), (None, false, 0));
+    }
+    // A pending replay carries its finish metadata to the replay's admission.
+    let mut slot: IdleSlot<()> = IdleSlot::default();
+    let meta = Meta { conv: Some(3), alone: true, arrivals: 17 };
+    slot.queue_own(rendering.clone(), meta, Instant::now());
+    let Some(Idle::Pending(_, _, Work::Own, got)) = slot.take(Instant::now()) else { panic!() };
+    assert_eq!(got, meta);
 }

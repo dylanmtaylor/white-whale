@@ -22,6 +22,20 @@
 //!   admission (other clients never wait for a replay they did not cause).
 //!   Idle-only flag: end clips change the cold schedule and the key
 //!   namespace (`prefix_turn::ENDS_NAMESPACE`).
+//!
+//!   Round 3 (`Conversations`, `eligible`, `step_allowed`, `Budget`): every
+//!   finish records its prediction under its conversation (identity: the
+//!   prefix tier's key chain); the next admission compares the real prompt
+//!   with it by key, replay or not, and moves the conversation to
+//!   `matches` or `mismatches(n)`. A replay is queued only for a proven
+//!   conversation (`WW_IDLE_OWN_OUTPUT_FIRST=1`: also before any re-send).
+//!   A replay whose largest cold step exceeds `WW_IDLE_OWN_OUTPUT_STEP_ROWS`
+//!   starts only while its conversation is alone (cold steps are never
+//!   split: a split is another schedule), and one that would push the
+//!   unconsumed replay snapshots above `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`
+//!   percent of the RAM tier is skipped. With the flag on, a
+//!   whitespace-only reasoning in a re-sent assistant turn renders as an
+//!   empty one (src/chat.rs `blank_reasoning_as_empty`).
 //! - **(a) `WW_PREFIX_OWN_OUTPUT_KV` = `0` | `1`: decode-KV snapshot, a new
 //!   output class.** When a response finishes, the decode-written state at
 //!   its last fed position N (the KV rows above the request's last stored
@@ -88,23 +102,68 @@ fn decode_replay(code: u64) -> Replay {
 pub(crate) const MAX_ROWS_DEFAULT: usize = 16384;
 pub(crate) const MAX_ROWS_MAX: usize = 524_288;
 
-pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {
+/// An unsigned integer setting `0..=max` (empty or unset = `default`).
+fn parse_bounded(name: &str, v: Option<&str>, default: usize, max: usize) -> Result<usize> {
     match v.map(str::trim).filter(|v| !v.is_empty()) {
-        None => Ok(MAX_ROWS_DEFAULT),
+        None => Ok(default),
         Some(v) => {
-            ensure!(v.bytes().all(|b| b.is_ascii_digit()), "WW_IDLE_OWN_OUTPUT_MAX_ROWS must be an integer, got {v:?}");
-            let n: usize =
-                v.parse().with_context(|| format!("WW_IDLE_OWN_OUTPUT_MAX_ROWS must be an integer, got {v:?}"))?;
-            ensure!(n <= MAX_ROWS_MAX, "WW_IDLE_OWN_OUTPUT_MAX_ROWS must be between 0 and {MAX_ROWS_MAX}, got {n}");
+            ensure!(v.bytes().all(|b| b.is_ascii_digit()), "{name} must be an integer, got {v:?}");
+            let n: usize = v.parse().with_context(|| format!("{name} must be an integer, got {v:?}"))?;
+            ensure!(n <= max, "{name} must be between 0 and {max}, got {n}");
             Ok(n)
         }
     }
+}
+
+pub(crate) fn parse_max_rows(v: Option<&str>) -> Result<usize> {
+    parse_bounded("WW_IDLE_OWN_OUTPUT_MAX_ROWS", v, MAX_ROWS_DEFAULT, MAX_ROWS_MAX)
 }
 pub(crate) fn valid_max_rows(v: &str) -> bool {
     parse_max_rows(Some(v)).is_ok() && !v.trim().is_empty() && v.trim() == v
 }
 pub(crate) fn encode_max_rows(v: Option<&str>) -> u64 {
     parse_max_rows(v).unwrap_or(MAX_ROWS_DEFAULT) as u64
+}
+
+/// `WW_IDLE_OWN_OUTPUT_FIRST` = `0` | `1`: replay a conversation's response
+/// before a re-send of that conversation proved that its client re-sends
+/// what the engine renders (`Conversations`). `0` (default): wait for proof.
+pub(crate) fn parse_first(v: Option<&str>) -> Result<bool> {
+    match v.map(str::trim) {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => bail!("WW_IDLE_OWN_OUTPUT_FIRST must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// `WW_IDLE_OWN_OUTPUT_STEP_ROWS` default: the largest replay step (rows)
+/// that runs while another client may arrive during it (session N: 135-195
+/// ms up to 896 rows, 1,243 ms at 12,288).
+pub(crate) const STEP_ROWS_DEFAULT: usize = 1024;
+
+pub(crate) fn parse_step_rows(v: Option<&str>) -> Result<usize> {
+    parse_bounded("WW_IDLE_OWN_OUTPUT_STEP_ROWS", v, STEP_ROWS_DEFAULT, MAX_ROWS_MAX)
+}
+pub(crate) fn valid_step_rows(v: &str) -> bool {
+    parse_step_rows(Some(v)).is_ok() && !v.trim().is_empty() && v.trim() == v
+}
+pub(crate) fn encode_step_rows(v: Option<&str>) -> u64 {
+    parse_step_rows(v).unwrap_or(STEP_ROWS_DEFAULT) as u64
+}
+
+/// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK` default: the percentage of the RAM
+/// prefix tier that replay snapshots not yet used by their next turn, the
+/// new replay's included, may occupy (`Budget`).
+pub(crate) const RAM_WATERMARK_DEFAULT: usize = 50;
+
+pub(crate) fn parse_watermark(v: Option<&str>) -> Result<usize> {
+    parse_bounded("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", v, RAM_WATERMARK_DEFAULT, 100)
+}
+pub(crate) fn valid_watermark(v: &str) -> bool {
+    parse_watermark(Some(v)).is_ok() && !v.trim().is_empty() && v.trim() == v
+}
+pub(crate) fn encode_watermark(v: Option<&str>) -> u64 {
+    parse_watermark(v).unwrap_or(RAM_WATERMARK_DEFAULT) as u64
 }
 
 pub(crate) fn parse_kv(v: Option<&str>) -> Result<bool> {
@@ -118,6 +177,9 @@ pub(crate) fn parse_kv(v: Option<&str>) -> Result<bool> {
 struct Boot {
     replay: Replay,
     max_rows: usize,
+    first: bool,
+    step_rows: usize,
+    watermark: usize,
     kv: bool,
 }
 
@@ -128,6 +190,10 @@ fn boot() -> &'static Boot {
         Boot {
             replay: parse_replay(var("WW_IDLE_OWN_OUTPUT").as_deref()).unwrap_or(Replay::Off),
             max_rows: parse_max_rows(var("WW_IDLE_OWN_OUTPUT_MAX_ROWS").as_deref()).unwrap_or(MAX_ROWS_DEFAULT),
+            first: parse_first(var("WW_IDLE_OWN_OUTPUT_FIRST").as_deref()).unwrap_or(false),
+            step_rows: parse_step_rows(var("WW_IDLE_OWN_OUTPUT_STEP_ROWS").as_deref()).unwrap_or(STEP_ROWS_DEFAULT),
+            watermark: parse_watermark(var("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK").as_deref())
+                .unwrap_or(RAM_WATERMARK_DEFAULT),
             kv: parse_kv(var("WW_PREFIX_OWN_OUTPUT_KV").as_deref()).unwrap_or(false),
         }
     })
@@ -138,6 +204,9 @@ pub(crate) fn validate_env() -> Result<()> {
     let var = |name| crate::env::var(name).ok();
     parse_replay(var("WW_IDLE_OWN_OUTPUT").as_deref())?;
     parse_max_rows(var("WW_IDLE_OWN_OUTPUT_MAX_ROWS").as_deref())?;
+    parse_first(var("WW_IDLE_OWN_OUTPUT_FIRST").as_deref())?;
+    parse_step_rows(var("WW_IDLE_OWN_OUTPUT_STEP_ROWS").as_deref())?;
+    parse_watermark(var("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK").as_deref())?;
     parse_kv(var("WW_PREFIX_OWN_OUTPUT_KV").as_deref())?;
     Ok(())
 }
@@ -149,6 +218,18 @@ pub(crate) fn replay_mode() -> Replay {
 /// `WW_IDLE_OWN_OUTPUT_MAX_ROWS` in effect (0 = no cap).
 pub(crate) fn max_rows() -> usize {
     crate::runtime_flags::IDLE_OWN_OUTPUT_MAX_ROWS.get().map_or(boot().max_rows, |v| v as usize)
+}
+/// `WW_IDLE_OWN_OUTPUT_FIRST` in effect.
+pub(crate) fn first_on() -> bool {
+    crate::runtime_flags::IDLE_OWN_OUTPUT_FIRST.flag().unwrap_or(boot().first)
+}
+/// `WW_IDLE_OWN_OUTPUT_STEP_ROWS` in effect (0 = no bound).
+pub(crate) fn step_rows() -> usize {
+    crate::runtime_flags::IDLE_OWN_OUTPUT_STEP_ROWS.get().map_or(boot().step_rows, |v| v as usize)
+}
+/// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK` in effect (percent; 0 = no check).
+pub(crate) fn ram_watermark() -> usize {
+    crate::runtime_flags::IDLE_OWN_OUTPUT_RAM_WATERMARK.get().map_or(boot().watermark, |v| v as usize)
 }
 /// `WW_PREFIX_OWN_OUTPUT_KV` in effect.
 pub(crate) fn kv_on() -> bool {
@@ -300,15 +381,44 @@ pub(crate) enum Work {
     Own,
 }
 
+/// What an own-output replay knows about its finish (`Model::queue_own_replay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Meta {
+    /// The conversation (`Conversations`), when its prediction was recorded.
+    pub conv: Option<u64>,
+    /// The response finished with no other session resident or waiting.
+    pub alone: bool,
+    /// `Model::foreground_admissions` at the finish: an admission since then
+    /// means another client (or the same one) is active.
+    pub arrivals: u64,
+}
+
 /// One idle replay: waiting (token ids only) or admitted (a session).
 pub(crate) enum Idle<S> {
-    Pending(Vec<u32>, std::time::Instant, Work),
+    Pending(Vec<u32>, std::time::Instant, Work, Meta),
     Running(S, Work),
 }
 
 /// `WW_IDLE_OWN_OUTPUT=1`: rendered next prompts queued behind the current
 /// replay, at most.
 pub(crate) const QUEUE: usize = 8;
+
+/// What a foreground admission did to the idle replays (`IdleSlot::admission`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Admitted {
+    /// A running own-output replay was dropped after its current step.
+    pub interrupted: usize,
+    /// Waiting own-output replays dropped (`solo`).
+    pub dropped: usize,
+    /// Of `interrupted`: the arriving prompt does not extend the replay's
+    /// rendering (another conversation, or a re-send that differs), so the
+    /// step it waited for was of no use to it.
+    pub preempted: usize,
+    /// Of `interrupted`: the arriving prompt is the replay's next prompt; it
+    /// restores at the replay's stores and runs the remaining steps itself
+    /// (the same cold steps: equal work).
+    pub handoff: usize,
+}
 
 /// The idle replay slot (`Model::idle`): the current replay and, for
 /// `WW_IDLE_OWN_OUTPUT=1`, the own-output replays queued behind it (other
@@ -317,7 +427,7 @@ pub(crate) const QUEUE: usize = 8;
 /// they dropped (`replay_dropped` / `replay_interrupted` counts).
 pub(crate) struct IdleSlot<S> {
     current: Option<Idle<S>>,
-    queue: std::collections::VecDeque<Vec<u32>>,
+    queue: std::collections::VecDeque<(Vec<u32>, Meta)>,
 }
 impl<S> Default for IdleSlot<S> {
     fn default() -> Self {
@@ -329,22 +439,22 @@ impl<S> IdleSlot<S> {
     /// pending or running tool replay is replaced, as before) unless an
     /// own-output replay waits, which covers more of the same work.
     pub(crate) fn queue_tool(&mut self, ids: Vec<u32>, now: std::time::Instant) -> bool {
-        if matches!(self.current, Some(Idle::Pending(_, _, Work::Own))) || !self.queue.is_empty() {
+        if matches!(self.current, Some(Idle::Pending(_, _, Work::Own, _))) || !self.queue.is_empty() {
             return false;
         }
-        self.current = Some(Idle::Pending(ids, now, Work::Tool));
+        self.current = Some(Idle::Pending(ids, now, Work::Tool, Meta::default()));
         true
     }
     /// An own-output replay of a finished response: replaces a pending tool
     /// replay, else waits in the queue (the oldest falls out past `QUEUE`).
     /// Replays it supersedes (`superseded`) are dropped first. Returns the
     /// replays dropped.
-    pub(crate) fn queue_own(&mut self, ids: Vec<u32>, now: std::time::Instant) -> usize {
+    pub(crate) fn queue_own(&mut self, ids: Vec<u32>, meta: Meta, now: std::time::Instant) -> usize {
         let mut dropped = self.drop_superseded(&ids);
-        if matches!(self.current, None | Some(Idle::Pending(_, _, Work::Tool))) {
-            self.current = Some(Idle::Pending(ids, now, Work::Own));
+        if matches!(self.current, None | Some(Idle::Pending(_, _, Work::Tool, _))) {
+            self.current = Some(Idle::Pending(ids, now, Work::Own, meta));
         } else {
-            self.queue.push_back(ids);
+            self.queue.push_back((ids, meta));
             while self.queue.len() > QUEUE {
                 self.queue.pop_front();
                 dropped += 1;
@@ -357,12 +467,12 @@ impl<S> IdleSlot<S> {
     /// steps reach their end block). Returns how many.
     pub(crate) fn drop_superseded(&mut self, ids: &[u32]) -> usize {
         let mut dropped = 0;
-        if matches!(&self.current, Some(Idle::Pending(old, _, Work::Own)) if superseded(old, ids)) {
+        if matches!(&self.current, Some(Idle::Pending(old, _, Work::Own, _)) if superseded(old, ids)) {
             self.current = None;
             dropped += 1;
         }
         let before = self.queue.len();
-        self.queue.retain(|old| !superseded(old, ids));
+        self.queue.retain(|(old, _)| !superseded(old, ids));
         dropped + before - self.queue.len()
     }
     /// A foreground admission (`Model::interrupt_tool_prefill`): the running
@@ -370,24 +480,35 @@ impl<S> IdleSlot<S> {
     /// stores right after each step); a pending tool replay is dropped as
     /// before. Waiting own-output replays (token ids only) wait for the next
     /// idle under `Replay::Any`, and are dropped under `Replay::Solo`, so
-    /// that no other client waits for them. Returns (interrupted, dropped)
-    /// own-output replays.
-    pub(crate) fn admission(&mut self, mode: Replay) -> (usize, usize) {
+    /// that no other client waits for them. `extends`: whether the arriving
+    /// prompt is the running replay's next prompt (`superseded` over the
+    /// replay's rendering), which classifies an interruption as a handoff or
+    /// a preemption. The arrival is never made to wait for more than the
+    /// step in flight: the remaining replay steps are that prompt's own cold
+    /// steps, so admitting it at once costs no rows.
+    pub(crate) fn admission(&mut self, mode: Replay, extends: impl Fn(&S) -> bool) -> Admitted {
         let keep = mode == Replay::Any;
-        let (mut interrupted, mut dropped) = (0, 0);
+        let mut out = Admitted::default();
         match self.current.take() {
-            Some(Idle::Running(_, Work::Own)) => interrupted = 1,
-            Some(Idle::Pending(ids, since, Work::Own)) if keep => {
-                self.current = Some(Idle::Pending(ids, since, Work::Own));
+            Some(Idle::Running(session, Work::Own)) => {
+                out.interrupted = 1;
+                if extends(&session) {
+                    out.handoff = 1;
+                } else {
+                    out.preempted = 1;
+                }
             }
-            Some(Idle::Pending(_, _, Work::Own)) => dropped = 1,
+            Some(Idle::Pending(ids, since, Work::Own, meta)) if keep => {
+                self.current = Some(Idle::Pending(ids, since, Work::Own, meta));
+            }
+            Some(Idle::Pending(_, _, Work::Own, _)) => out.dropped = 1,
             _ => {}
         }
         if !keep {
-            dropped += self.queue.len();
+            out.dropped += self.queue.len();
             self.queue.clear();
         }
-        (interrupted, dropped)
+        out
     }
     /// The turn-step schedule changed (`Model::sync_turn_steps`): a running
     /// replay was admitted under the old one and is dropped; without end
@@ -400,7 +521,7 @@ impl<S> IdleSlot<S> {
             self.current = None;
         }
         if !ends {
-            if matches!(self.current, Some(Idle::Pending(_, _, Work::Own))) {
+            if matches!(self.current, Some(Idle::Pending(_, _, Work::Own, _))) {
                 self.current = None;
                 dropped += 1;
             }
@@ -413,7 +534,7 @@ impl<S> IdleSlot<S> {
     /// for a delay). An own-output replay starts at once: its steps are steps
     /// the next prompt of the same conversation would run itself.
     pub(crate) fn delay(&self, now: std::time::Instant) -> Option<std::time::Duration> {
-        let Some(Idle::Pending(_, since, Work::Tool)) = &self.current else {
+        let Some(Idle::Pending(_, since, Work::Tool, _)) = &self.current else {
             return None;
         };
         // Most local reads and edits submit the next request immediately.
@@ -421,7 +542,7 @@ impl<S> IdleSlot<S> {
     }
     /// The next work: the current replay, else the oldest queued one.
     pub(crate) fn take(&mut self, now: std::time::Instant) -> Option<Idle<S>> {
-        self.current.take().or_else(|| self.queue.pop_front().map(|ids| Idle::Pending(ids, now, Work::Own)))
+        self.current.take().or_else(|| self.queue.pop_front().map(|(ids, meta)| Idle::Pending(ids, now, Work::Own, meta)))
     }
     /// Put an admitted replay back for its next step.
     pub(crate) fn resume(&mut self, session: S, work: Work) {
@@ -432,11 +553,267 @@ impl<S> IdleSlot<S> {
     pub(crate) fn state(&self) -> (Option<Work>, bool, usize) {
         let (work, running) = match &self.current {
             None => (None, false),
-            Some(Idle::Pending(_, _, w)) => (Some(*w), false),
+            Some(Idle::Pending(_, _, w, _)) => (Some(*w), false),
             Some(Idle::Running(_, w)) => (Some(*w), true),
         };
         (work, running, self.queue.len())
     }
+}
+
+// ---- Round 3: proof per conversation, wait avoidance, RAM budget -------------
+
+/// Conversations tracked at a time (oldest finish falls out).
+pub(crate) const CONVERSATIONS: usize = 64;
+/// Consecutive mismatching re-sends after which a proven conversation stops
+/// replaying (until a later re-send matches again).
+pub(crate) const MISS_LIMIT: u32 = 2;
+/// The span the conversation keys use (`PrefixCache::chunk_keys`): fixed, so
+/// a conversation keeps its identity while its prompts grow past 128 tokens.
+pub(crate) const CONV_SPAN: usize = 128;
+
+/// What the re-sends of a conversation showed so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Proof {
+    /// No re-send checked yet (a first turn).
+    Unknown,
+    /// The last re-send matched the prediction up to its end block E.
+    Matches,
+    /// The last `n` re-sends did not.
+    Mismatches(u32),
+}
+
+/// One conversation: the prefix keys (the prefix tier's own key chain,
+/// `PrefixCache::chunk_keys` at `CONV_SPAN`) of its last finished prompt and
+/// of the prediction rendered from that prompt's response.
+#[derive(Clone, Debug)]
+struct Conversation {
+    id: u64,
+    /// The last finished prompt's length.
+    prompt_len: usize,
+    /// Identity: that prompt's last 64-token block below its final token and
+    /// the key of the tokens before it. Every later prompt of the
+    /// conversation starts with those tokens (a client that drops the
+    /// reasoning changes the generation prompt's last token only, which the
+    /// anchor excludes).
+    anchor: (usize, Key),
+    /// The prediction: the rendering's end block E and the key of its first
+    /// E tokens. `None` once a re-send was checked against it.
+    end: Option<(usize, Key)>,
+    proof: Proof,
+    /// A re-send of this conversation matched at least once.
+    proven: bool,
+}
+
+/// The admission-time check of one prompt (`Conversations::admit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Check {
+    /// The conversation the prompt continues, if any.
+    pub id: Option<u64>,
+    /// The prompt re-sent a response with a stored prediction: whether its
+    /// first E tokens are the prediction's (it could restore at E).
+    pub matched: Option<bool>,
+}
+
+/// The per-conversation state `unknown | matches | mismatches(n)`
+/// (`WW_IDLE_OWN_OUTPUT` round 3). A finish records the prediction (whether
+/// or not a replay runs); the next prompt of the conversation is compared
+/// with it at admission, by key: a re-send that would restore at an
+/// own-output end clip is exactly one whose first E tokens hash the same. GPU
+/// free: keys come from the caller.
+#[derive(Default)]
+pub(crate) struct Conversations {
+    entries: std::collections::VecDeque<Conversation>,
+    next_id: u64,
+}
+
+impl Conversations {
+    /// The positions whose keys `admit` needs for a prompt of `len` tokens:
+    /// every anchor and pending end below `len`, ascending, without repeats.
+    pub(crate) fn positions(&self, len: usize) -> Vec<usize> {
+        let mut out: Vec<usize> = self
+            .entries
+            .iter()
+            .flat_map(|c| std::iter::once(c.anchor.0).chain(c.end.map(|(at, _)| at)))
+            .filter(|&at| at > 0 && at < len)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The admission of a prompt of `len` tokens whose keys at `positions()`
+    /// are `keys`: the conversation it continues (the longest anchor it
+    /// holds) and, when it is longer than that conversation's last prompt
+    /// (a re-send, not a retry), the comparison with the stored prediction,
+    /// which moves the conversation's state.
+    pub(crate) fn admit(&mut self, len: usize, keys: &[(usize, Key)]) -> Check {
+        let has = |(at, key): (usize, Key)| keys.iter().any(|&(p, k)| p == at && k == key);
+        let Some(i) = (0..self.entries.len())
+            .filter(|&i| has(self.entries[i].anchor))
+            .max_by_key(|&i| (self.entries[i].anchor.0, i))
+        else {
+            return Check::default();
+        };
+        let c = &mut self.entries[i];
+        let mut check = Check { id: Some(c.id), matched: None };
+        if len > c.prompt_len {
+            if let Some(end) = c.end.take() {
+                let matched = end.0 < len && has(end);
+                c.proof = match (matched, c.proof) {
+                    (true, _) => Proof::Matches,
+                    (false, Proof::Mismatches(n)) => Proof::Mismatches(n.saturating_add(1)),
+                    (false, _) => Proof::Mismatches(1),
+                };
+                c.proven |= matched;
+                check.matched = Some(matched);
+            }
+        }
+        check
+    }
+
+    /// A response of conversation `id` (`None`: a new one) finished: record
+    /// its prompt and prediction. Returns the conversation's id, state and
+    /// whether it was ever proven.
+    pub(crate) fn finish(
+        &mut self,
+        id: Option<u64>,
+        prompt_len: usize,
+        anchor: (usize, Key),
+        end: (usize, Key),
+    ) -> (u64, Proof, bool) {
+        let found = id.and_then(|id| self.entries.iter().position(|c| c.id == id));
+        let mut c = match found.and_then(|i| self.entries.remove(i)) {
+            Some(c) => c,
+            None => {
+                self.next_id += 1;
+                Conversation {
+                    id: self.next_id,
+                    prompt_len,
+                    anchor,
+                    end: None,
+                    proof: Proof::Unknown,
+                    proven: false,
+                }
+            }
+        };
+        c.prompt_len = prompt_len;
+        c.anchor = anchor;
+        c.end = Some(end);
+        let out = (c.id, c.proof, c.proven);
+        self.entries.push_back(c);
+        while self.entries.len() > CONVERSATIONS {
+            self.entries.pop_front();
+        }
+        out
+    }
+
+    /// The key schedule changed (`Model::sync_turn_steps`): every key is stale.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Tests: the state of conversation `id`.
+    #[cfg(test)]
+    pub(crate) fn proof(&self, id: u64) -> Option<(Proof, bool)> {
+        self.entries.iter().find(|c| c.id == id).map(|c| (c.proof, c.proven))
+    }
+}
+
+/// Why a finished response was not replayed, or a queued replay never ran
+/// (`/metrics` `own_output.skipped_by_reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Skip {
+    /// No re-send of the conversation proved its client yet
+    /// (`WW_IDLE_OWN_OUTPUT_FIRST=0`).
+    Unproven,
+    /// The conversation's re-sends stopped matching (never proven, or
+    /// `MISS_LIMIT` misses in a row).
+    Mismatch,
+    /// The RAM budget (`WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`).
+    Watermark,
+    /// A step above `WW_IDLE_OWN_OUTPUT_STEP_ROWS` while the conversation
+    /// was not alone.
+    StepRows,
+    /// Queued but dropped before it ran: the next prompt of the conversation
+    /// (or, under `solo`, any prompt) arrived first, or the queue was full.
+    Busy,
+}
+
+/// Whether a conversation in state `proof` gets its replay: after a
+/// matching re-send (and through fewer than `MISS_LIMIT` misses after one),
+/// and before any re-send only with `first` (`WW_IDLE_OWN_OUTPUT_FIRST=1`).
+/// A client whose re-sends never match (Codex drops the reasoning) pays for
+/// at most its first turn's replay, and with `first` off for none.
+pub(crate) fn eligible(proof: Proof, proven: bool, first: bool) -> std::result::Result<(), Skip> {
+    match proof {
+        Proof::Matches => Ok(()),
+        Proof::Unknown if first => Ok(()),
+        Proof::Unknown => Err(Skip::Unproven),
+        Proof::Mismatches(n) if proven && n < MISS_LIMIT => Ok(()),
+        Proof::Mismatches(_) => Err(Skip::Mismatch),
+    }
+}
+
+/// `WW_IDLE_OWN_OUTPUT_STEP_ROWS`: whether a replay whose largest step is
+/// `max_step` rows may start. A cold step cannot be split (its rows, horizon
+/// and decoder/observe decisions are part of the next prompt's cold
+/// schedule; a split is another schedule and other numerics), and a step in
+/// flight cannot be abandoned, so the bound picks which replays run: above
+/// it only for a conversation that is `alone` (finished with no other
+/// session resident or waiting and no admission since), whose next prompt
+/// is the only likely arrival and uses the step. 0 = no bound.
+pub(crate) fn step_allowed(max_step: usize, bound: usize, alone: bool) -> bool {
+    bound == 0 || max_step <= bound || alone
+}
+
+/// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: the RAM-tier bytes held by replay
+/// snapshots whose next turn has not come yet (`(conversation, key,
+/// bytes)`). A replay stores full snapshots in the RAM tier only; under six
+/// sessions the queue alone exceeds the tier (review M1), so each store would
+/// evict another session's copies. The budget skips a replay that would
+/// raise the held bytes above the watermark.
+#[derive(Default)]
+pub(crate) struct Budget {
+    held: Vec<(Option<u64>, Key, usize)>,
+}
+impl Budget {
+    /// Forget stores the tier no longer holds (`present`: RAM or in flight).
+    pub(crate) fn prune(&mut self, present: impl Fn(&Key) -> bool) {
+        self.held.retain(|(_, key, _)| present(key));
+    }
+    /// The next prompt of conversation `id` arrived: its replay's stores
+    /// served (or missed) it and are ordinary LRU entries from now on.
+    pub(crate) fn release(&mut self, id: u64) {
+        self.held.retain(|(conv, _, _)| *conv != Some(id));
+    }
+    pub(crate) fn held(&self) -> usize {
+        self.held.iter().fold(0, |sum, (_, _, bytes)| sum.saturating_add(*bytes))
+    }
+    /// Admit a replay of `conv` that will store `stores` (key, estimated
+    /// bytes) into a RAM tier of `limit` bytes under `watermark` percent (0 =
+    /// no check). False: skipped, nothing recorded.
+    pub(crate) fn admit(&mut self, conv: Option<u64>, stores: &[(Key, usize)], limit: usize, watermark: usize) -> bool {
+        let want = stores.iter().fold(0usize, |sum, (_, bytes)| sum.saturating_add(*bytes));
+        if watermark > 0 && self.held().saturating_add(want) > limit.saturating_mul(watermark) / 100 {
+            return false;
+        }
+        self.held.extend(stores.iter().map(|&(key, bytes)| (conv, key, bytes)));
+        true
+    }
+    pub(crate) fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
+/// How long a request that arrived at `arrival` waited for the idle replay
+/// step that ran from `step.0` to `step.1` (the model thread admits it only
+/// after the step): `None` when it arrived after the step.
+pub(crate) fn replay_wait(
+    arrival: std::time::Instant,
+    step: (std::time::Instant, std::time::Instant),
+) -> Option<std::time::Duration> {
+    let (start, end) = step;
+    (arrival < end).then(|| end.saturating_duration_since(arrival.max(start)))
 }
 
 // ---- (a): decode-KV snapshots ----------------------------------------------
@@ -528,10 +905,57 @@ const KV_RESTORE_ROWS: usize = 16;
 const KV_PREFER_EXACT: usize = 17;
 const KV_PARENT_MISSING: usize = 18;
 const END_CLIP_STORES: usize = 19;
-static COUNTS: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
+const RESENDS_MATCHED: usize = 20;
+const RESENDS_MISMATCHED: usize = 21;
+const SKIP_UNPROVEN: usize = 22;
+const SKIP_MISMATCH: usize = 23;
+const SKIP_WATERMARK: usize = 24;
+const SKIP_STEP_ROWS: usize = 25;
+const SKIP_BUSY: usize = 26;
+const PREEMPTED: usize = 27;
+const HANDOFFS: usize = 28;
+const WAITS: usize = 29;
+const WAIT_US: usize = 30;
+const WAIT_MAX_US: usize = 31;
+const COUNTERS: usize = 32;
+static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
 fn add(i: usize, n: u64) {
     COUNTS[i].fetch_add(n, Relaxed);
+}
+/// An admission compared its prompt with its conversation's prediction.
+pub(crate) fn resend_checked(matched: bool) {
+    add(if matched { RESENDS_MATCHED } else { RESENDS_MISMATCHED }, 1)
+}
+/// A finished response not replayed, or a queued replay dropped before it
+/// ran, for `why` (`dropped_busy` also counts as `replays_dropped`).
+pub(crate) fn skipped(why: Skip, n: usize) {
+    let i = match why {
+        Skip::Unproven => SKIP_UNPROVEN,
+        Skip::Mismatch => SKIP_MISMATCH,
+        Skip::Watermark => SKIP_WATERMARK,
+        Skip::StepRows => SKIP_STEP_ROWS,
+        Skip::Busy => SKIP_BUSY,
+    };
+    add(i, n as u64);
+}
+/// Queued replays dropped before they ran because the engine was busy.
+pub(crate) fn dropped_busy(n: usize) {
+    replay_dropped(n);
+    skipped(Skip::Busy, n);
+}
+/// A foreground admission's effect on a running replay (`Admitted`).
+pub(crate) fn admitted(a: Admitted) {
+    replay_interrupted(a.interrupted);
+    add(PREEMPTED, a.preempted as u64);
+    add(HANDOFFS, a.handoff as u64);
+}
+/// A request waited `d` for an own-output replay step in flight.
+pub(crate) fn record_wait(d: std::time::Duration) {
+    let us = d.as_micros() as u64;
+    add(WAITS, 1);
+    add(WAIT_US, us);
+    COUNTS[WAIT_MAX_US].fetch_max(us, Relaxed);
 }
 pub(crate) fn replay_queued() {
     add(REPLAYS_QUEUED, 1)
@@ -613,6 +1037,25 @@ pub(crate) struct Stats {
     /// restore=own-output-exact`) and the rows they skipped.
     pub restores_exact: u64,
     pub restore_exact_rows_saved: u64,
+    /// Round 3. `WW_IDLE_OWN_OUTPUT_FIRST` in effect; admissions whose prompt
+    /// re-sent a response with a stored prediction, by outcome (first E
+    /// tokens equal: it could restore at E, whether or not a replay ran).
+    pub first: bool,
+    pub resends_matched: u64,
+    pub resends_mismatched: u64,
+    /// Finished responses not replayed and queued replays that never ran, by
+    /// reason (`busy` is part of `replays_dropped`).
+    pub skipped_by_reason: SkippedByReason,
+    /// Running replays interrupted by an arrival that does not extend their
+    /// rendering (preempted: the step it waited for was of no use to it) or
+    /// by their own next prompt (handoffs).
+    pub preempted: u64,
+    pub handoffs: u64,
+    /// Requests that waited for an own-output replay step in flight: count,
+    /// total and longest wait (also per request: `requests[].own_output_wait_ms`).
+    pub waits: u64,
+    pub wait_ms: f64,
+    pub wait_max_ms: f64,
     /// `WW_PREFIX_OWN_OUTPUT_KV`: in effect now; decode-KV snapshots stored,
     /// their bytes and host time; restores (`prefix grid
     /// restore=own-output-kv`) and the rows they skipped beyond the exact
@@ -626,6 +1069,16 @@ pub(crate) struct Stats {
     pub kv_restore_rows_saved: u64,
     pub kv_prefer_exact: u64,
     pub kv_parent_missing: u64,
+}
+
+/// `/metrics` `own_output.skipped_by_reason` (`Skip`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub(crate) struct SkippedByReason {
+    pub unproven: u64,
+    pub mismatch: u64,
+    pub watermark: u64,
+    pub step_rows: u64,
+    pub busy: u64,
 }
 
 static ENDS_ACTIVE: AtomicU64 = AtomicU64::new(0);
@@ -663,6 +1116,21 @@ pub(crate) fn stats() -> Option<Stats> {
         end_clip_stores: c(END_CLIP_STORES),
         restores_exact: c(RESTORES_EXACT),
         restore_exact_rows_saved: c(RESTORE_EXACT_ROWS),
+        first: first_on(),
+        resends_matched: c(RESENDS_MATCHED),
+        resends_mismatched: c(RESENDS_MISMATCHED),
+        skipped_by_reason: SkippedByReason {
+            unproven: c(SKIP_UNPROVEN),
+            mismatch: c(SKIP_MISMATCH),
+            watermark: c(SKIP_WATERMARK),
+            step_rows: c(SKIP_STEP_ROWS),
+            busy: c(SKIP_BUSY),
+        },
+        preempted: c(PREEMPTED),
+        handoffs: c(HANDOFFS),
+        waits: c(WAITS),
+        wait_ms: c(WAIT_US) as f64 / 1e3,
+        wait_max_ms: c(WAIT_MAX_US) as f64 / 1e3,
         kv: kv_on(),
         kv_stores: c(KV_STORES),
         kv_store_bytes: c(KV_STORE_BYTES),

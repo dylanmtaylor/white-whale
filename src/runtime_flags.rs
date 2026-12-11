@@ -579,6 +579,10 @@ pub(crate) static PREFIX_TURN_MIN_GAP: Override = Override::new();
 /// and `WW_PREFIX_OWN_OUTPUT_KV` (src/own_output.rs).
 pub(crate) static IDLE_OWN_OUTPUT: Override = Override::new();
 pub(crate) static IDLE_OWN_OUTPUT_MAX_ROWS: Override = Override::new();
+/// `WW_IDLE_OWN_OUTPUT_FIRST`, `_STEP_ROWS`, `_RAM_WATERMARK` (round 3).
+pub(crate) static IDLE_OWN_OUTPUT_FIRST: Override = Override::new();
+pub(crate) static IDLE_OWN_OUTPUT_STEP_ROWS: Override = Override::new();
+pub(crate) static IDLE_OWN_OUTPUT_RAM_WATERMARK: Override = Override::new();
 pub(crate) static PREFIX_OWN_OUTPUT_KV: Override = Override::new();
 /// `WW_CONFIDENCE_POLICY` / `_SOLO` (src/confidence_policy.rs): an
 /// interned text code ([`intern`]); the parsed policy is republished by
@@ -767,7 +771,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 66] = [
+pub(crate) static FLAGS: [Flag; 69] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -933,6 +937,17 @@ pub(crate) static FLAGS: [Flag; 66] = [
     Flag { name: "WW_IDLE_OWN_OUTPUT_MAX_ROWS", accepts: "0..=524288 (0 = no cap)",
            valid: crate::model::own_output::valid_max_rows, encode: crate::model::own_output::encode_max_rows,
            target: Target::Cell(&IDLE_OWN_OUTPUT_MAX_ROWS), idle_only: false },
+    // Round 3 replay policy: read when a response finishes (first-turn
+    // policy) or a replay is admitted (step bound, RAM watermark); no key or
+    // schedule depends on them.
+    Flag { name: "WW_IDLE_OWN_OUTPUT_FIRST", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&IDLE_OWN_OUTPUT_FIRST), idle_only: false },
+    Flag { name: "WW_IDLE_OWN_OUTPUT_STEP_ROWS", accepts: "0..=524288 (0 = no bound)",
+           valid: crate::model::own_output::valid_step_rows, encode: crate::model::own_output::encode_step_rows,
+           target: Target::Cell(&IDLE_OWN_OUTPUT_STEP_ROWS), idle_only: false },
+    Flag { name: "WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", accepts: "0..=100 (percent; 0 = no check)",
+           valid: crate::model::own_output::valid_watermark, encode: crate::model::own_output::encode_watermark,
+           target: Target::Cell(&IDLE_OWN_OUTPUT_RAM_WATERMARK), idle_only: false },
     Flag { name: "WW_PREFIX_OWN_OUTPUT_KV", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&PREFIX_OWN_OUTPUT_KV), idle_only: false },
     // Observability: host timers only (the hop-fusion device timing stays boot-only).
