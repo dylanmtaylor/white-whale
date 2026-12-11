@@ -1,6 +1,6 @@
 # Cheaper verify rows and the equal-depth acceptance check (plan, 2026-12-11)
 
-**Status: Part A run in [session I](../../reports/session-i-20261211.md) (verdict: engine-side acceptance gap at equal settings; `DRAFT_TEMP` 0.7 closed); Parts B and C not run.** Design and numbers: [verify-row-cost note](../../../docs/notes/verify-row-cost-2026-12-11.md).
+**Status: Part A run in [session I](../../reports/session-i-20261211.md) (verdict: engine-side acceptance gap at equal settings; `DRAFT_TEMP` 0.7 closed); O1 and O2 built on `feature/expert-row-cost` (2026-12-11, flags default off, CPU tests only); Parts B and C not run.** Design and numbers: [verify-row-cost note](../../../docs/notes/verify-row-cost-2026-12-11.md).
 Inputs: [session H](../../reports/session-h-20261211.md) and the [vLLM planning reference](../../reports/vllm-planning-reference-20261211.md).
 
 **What is known.**
@@ -108,28 +108,74 @@ Compare with session H K5 (2.351 at T = 0; 1.949 / 2.009 at T = 1) and vLLM (2.5
 | Identity | Byte-for-byte `memcmp` of the fp32 partials of both variants, every set, both cards |
 | Copy probe | Device-to-device `cudaMemcpy` of 1 GiB as the 1,702 GB/s reference, same session |
 
+**Built (2026-12-11, `feature/expert-row-cost`; compiled, not run).** `benchmarks/micro/verify-row-expert-micro.cu`:
+
+| Item | As built |
+|---|---|
+| Weights | 64 distinct expert copies (852 MB) of a hashed trellis pattern; launch i reads experts (i × jobs + j) mod 64, so consecutive launches read disjoint experts (L2 holds ~9) |
+| Job sets | `sweep1`–`sweep30`: 1–30 jobs with 1, 1, 2, 3 rows per job (the plan's set, all counts, for the fit); `rows3`, `rows6`, `rows8`, `rows12`, `rows18`: 3 × rows routes per card per layer over (240 + 113 × rows) / 86 jobs (7, 11, 13, 19, 26; the note's measured distinct experts per card per layer), skewed row counts, ≤ 16 per job |
+| Variants | `stock` (`project`'s grid), `flat` (the engine's `project_flat` with `flat_grid`: ceil(items / capacity) items per CTA on the fewest CTAs), `flat_min` (grid = min(items, capacity), the literal O1 row: its strided loop reproduces the wave tail; comparison only) |
+| Timing | Events around each launch, variants interleaved per repetition, 5 warm-up + 200 timed, median and p10/p90 |
+| Identity | `memcmp` of the fp32 partials of `flat` and `flat_min` against `stock`, both projections, every set (outputs poisoned with different bytes before each run) |
+| Copy probe | 1 GiB D2D `cudaMemcpy`, median of 5 (bytes copied per second; read + write is 2×) |
+
+**Output** (one `key=value` record per line):
+
+| Record | Fields |
+|---|---|
+| `device` | `name`, `sms`, `capacity_gu`, `capacity_down` (co-resident CTAs of the two flat kernels: 2,256 expected) |
+| `copy_probe` | `gib`, `ms`, `gbps` |
+| `identity` | `set`, `variant`, `gu=identical\|DIFFERENT` or `down=…` |
+| `launch` | `set`, `jobs`, `rows`, `variant`, `proj=gu\|down`, `us_med`, `us_p10`, `us_p90`, `tbps` (weight bytes / median) |
+| `pass` | `set`, `jobs`, `rows`, `variant`, `us_med` (gate/up + down) |
+| `fit` | `variant`, `proj=gu\|down\|pass`, `fixed_us`, `per_job_us` (least squares over `sweep1`–`sweep30`) |
+| `verdict` | `marginal_us`, `fixed_us` (the `flat` pass fit), `identical`, `-> PASS\|FAIL` against the kill rule below |
+
+Exit status: 0 ran, 2 wrong device, 3 partials differ, 4 degenerate (all-zero) output.
+
 **Run.**
 - Production holds both cards, so run inside a stopped-production window: the build session's, or Part C's before its
   boot.
-- `CUDA_VISIBLE_DEVICES=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader) /tmp/vrow-micro`, then GPU 2.
-- < 3 min per card.
+- Build (no GPU needed): `python3 benchmarks/micro/build.py verify-row-expert-micro --output /tmp/vrow-micro`
+  (archives `native/` of `feature/expert-row-cost`, force-includes `release_trace.cuh` as `build.rs` does; ~1 min).
+- `CUDA_VISIBLE_DEVICES=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader) /tmp/vrow-micro | tee B-gpu1.txt`,
+  then `-i 2` into `B-gpu2.txt`. < 3 min per card (~45k launches).
+- Read: `grep -E '^(device|copy_probe|fit|verdict)|DIFFERENT' B-gpu*.txt`; the `rows*` `pass` lines give stock vs flat
+  at the verify-row configurations (the Part C expectation per row).
+- Before Part C, the ignored GPU identity tests on one card (model-free, ~1 min each):
+  `WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 cargo test --release --locked --features recipe-prefill,flashinfer-prefill <test> -- --ignored --nocapture`
+  for `cuda_expert_flat_matches`, `cuda_fetch_early_late_one_match`, and the existing `cuda_expert_grid_fit_matches`,
+  `cuda_fetch_split_matches_single_pass`, `cuda_expert_epilogue_fuse_matches` (the refactored `project_tile_at` /
+  `rotate_input_at` leave every stock kernel's SASS unchanged: checked with `cuobjdump -sass` on the build host, 64 of
+  64 kernels identical).
 
 **Kill rule** (stop before integration unless all three hold):
 - flat marginal ≤ 8.05 µs per job for gate/up + down (today 8.6–8.9 from the nsys fit);
 - fixed cost per layer ≤ 7 µs (today ~11);
 - partials identical on every set.
 
+What to expect from the geometry: `flat` runs the same number of rounds as `project`'s waves (ceil(items / 2,256));
+it gains only where `project`'s last wave is nearly empty (4, 8, 12, 16 gate/up jobs: 48, 96, 144, 192 CTAs of 2,256)
+and only if ~half the co-resident CTAs (1,152 at 4 jobs) still saturate DRAM. If `flat` ties `stock` within noise at
+those steps, O1 fails the bar at this granularity: record it and skip O1 in Part C (O2 stands alone).
+
 ## Part C: O1 / O2 warm bracket (after B passes and the image is built)
 
-Both levers are dispatch-only flags, runtime-switchable like `WW_EXPERT_GRID_FIT` (to be added to `/admin/flags`):
+Both levers are dispatch-only flags, runtime-switchable through `/admin/flags` (built 2026-12-11 on
+`feature/expert-row-cost`; default off; CONFIGURATION.md has each one's scope):
 
-| Flag | Name in the arms |
-|---|---|
-| `WW_EXPERT_FLAT=1` (O1) | X1 |
-| `WW_FETCH_EARLY=1` (O2a) | X2 |
-| `WW_FETCH_LATE_ONE=1` (O2b) | X3 |
+| Flag | Name in the arms | Read | `/metrics` `decode_moe` |
+|---|---|---|---|
+| `WW_EXPERT_FLAT=1` (O1) | X1 | per resident pass (native cell) | `expert_flat`, `expert_flat_launches` (looping launches only: up to 2 per pass, 0 when both projections fit one wave) |
+| `WW_FETCH_EARLY=1` (O2a) | X2 | per waiting layer | `fetch_early`, `fetch_early_layers`, `fetch_early_copies` |
+| `WW_FETCH_LATE_ONE=1` (O2b) | X3 | per waiting layer | `fetch_late_one`, `fetch_late_one_passes`, `fetch_late_one_fallbacks` |
 
-The names are placeholders until built.
+- O2a and O2b act only with `WW_FETCH_SPLIT=1` (production). O2a's early copies apply to slots refilled in place (the
+  steady state of a full cache); freshly allocated slots keep today's fork. Check per arm: `fetch_early_copies` /
+  `expert_cache.misses` near 1 on the X2 arms.
+- O2b runs late passes of ≤ 2 jobs and ≤ 32 rows as one cooperative launch (`late_one_pass<…>`); larger ones fall
+  back. Check: `fetch_late_one_passes / (passes + fallbacks)` (the note expects ≤ 2 jobs in most late passes).
+- Fills per step (the O2 gate) are `decode_arena.decode_expert_fills` / `batch_steps`, as in session H.
 
 **Session 1: speed, greedy identity, one boot, warm prime.**
 - `STOP_PRODUCTION=1 HOLD=1 PHASES=c1,25k WW_IMAGE=<candidate> env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:WW_EXPERT_FLAT=1 C X12:WW_EXPERT_FLAT=1,WW_FETCH_EARLY=1,WW_FETCH_LATE_ONE=1 C`
@@ -139,14 +185,25 @@ The names are placeholders until built.
   - T = 1 half A + half B at seed 1000;
   - the same at seed 20261210;
   - order C X1 X12 X1 C for the T = 1 runs at seed 1000, and C X12 C at seed 20261210 (A/B/A brackets).
-- Fixed-chain slope: if the policy is runtime-switchable, repeat greedy half A at `cap:2` and `cap:7` under C and X12.
-  Otherwise use two extra cold boots via `verify_rows.sh` with `ARMS="K2=cap:2@g K7=cap:7@g"` and
-  `BOOT_ENV` carrying the X12 flags (driver change: pass `BOOT_ENV` through; today it sets only the policy).
+- Fixed-chain slope: `WW_CONFIDENCE_POLICY_SOLO` is runtime-switchable (runtime flags round 2), so repeat greedy half A
+  at `cap:2` and `cap:7` under C and X12 by flips on the held engine:
+  `curl -s -X POST -H "Authorization: Bearer $KEY" -d '{"WW_CONFIDENCE_POLICY_SOLO":"cap:2"}' $B/admin/flags`, then
+  `cap:7`, then `""` (back to the boot policy); read `/admin/flags` back after each flip.
+- Flip commands for the lever arms (same form):
+  `-d '{"WW_EXPERT_FLAT":"1"}'` (X1), `-d '{"WW_EXPERT_FLAT":"1","WW_FETCH_EARLY":"1","WW_FETCH_LATE_ONE":"1"}'` (X12),
+  `-d '{"WW_EXPERT_FLAT":"","WW_FETCH_EARLY":"","WW_FETCH_LATE_ONE":""}'` (C).
 
 **Session 2: nsys attribution (cold, not a speed number).**
 - `verify_rows.sh` mode `n` for `cap:2` and `cap:7` with the X12 flags.
 - Rerun the note's appendix queries B (µs per job), D (idle before the late pass) and E (imbalance) on the new
-  exports, against N2 / N7.
+  exports, against N2 / N7. Changes with the flags on:
+  - B: the flat projections are `project_flat<(int)0, …>` (gate/up) and `project_flat<(int)1, …>` (down), 1-D grids;
+    group by the job count (from the descriptor count or the paired gate/up launch), not by gridY.
+  - D: a one-launch late pass has no `fetch_split_view`; it is the `late_one_pass` kernel. Idle before the late pass =
+    its start − the previous kernel's end on that device; the late-pass chain is its duration. Stock late passes
+    (fallbacks) keep the old pattern.
+  - The early copies: `CUPTI_ACTIVITY_KIND_MEMCPY` rows of 13,315,584 bytes; their start relative to the layer's
+    `route_topk` end (the note's +94 µs) is the O2a effect; expect it at or before the resident pass's start.
 
 **Gates.**
 

@@ -355,6 +355,13 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_PREFIX_TURN_STEPS", Some("1")), 1);
     assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", None), 1024);
     assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", Some("512")), 512);
+    for name in ["WW_EXPERT_FLAT", "WW_FETCH_EARLY", "WW_FETCH_LATE_ONE"] {
+        assert_eq!(code(name, None), 0, "{name}");
+        assert_eq!(code(name, Some("0")), 0, "{name}");
+        assert_eq!(code(name, Some("1")), 1, "{name}");
+    }
+    assert!(!crate::moe::parse_fetch_flag(None) && !crate::moe::parse_fetch_flag(Some("0")));
+    assert!(crate::moe::parse_fetch_flag(Some("1")));
     assert_eq!(code("WW_FAST_ATTN_V2", Some("0")), 0);
     assert_eq!(code("WW_FAST_ATTN_V2", None), 0);
     assert_eq!(code("WW_FAST_ATTN_V3", Some("1")), 1);
@@ -450,7 +457,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
-        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST,
+        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -505,6 +512,45 @@ fn native_setters_override_and_restore() {
         ds_set_flag_expand_prepare_v2(-1);
         assert_eq!(ds_hc_expand_prepare_v2_enabled(), boot_v2);
     }
+}
+
+/// `WW_EXPERT_FLAT` (native cell), `WW_FETCH_EARLY` and `WW_FETCH_LATE_ONE`
+/// (Rust cells read per resident decode layer): a change adopted at the
+/// boundary reaches the readers, a reset returns them to the boot value
+/// (off in the test environment), and anything but 0, 1 or unset is refused
+/// with the store's invalid-value text before anything is queued.
+#[test]
+fn expert_row_cost_flags_switch_at_runtime() {
+    unsafe extern "C" {
+        fn ds_expert_flat_on() -> i32;
+    }
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = (unsafe { ds_expert_flat_on() }, crate::moe::fetch_early(), crate::moe::fetch_late_one());
+    for (name, bad) in [("WW_EXPERT_FLAT", "2"), ("WW_FETCH_EARLY", "true"), ("WW_FETCH_LATE_ONE", " 1")] {
+        let err = s.parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(err.contains("invalid"), "{name}={bad:?}: {err}");
+    }
+    let generation = s.generation();
+    let Change::Set(on) =
+        s.parse(&set(&[("WW_EXPERT_FLAT", "1"), ("WW_FETCH_EARLY", "1"), ("WW_FETCH_LATE_ONE", "1")])).unwrap()
+    else {
+        unreachable!()
+    };
+    // Queued until the boundary: the readers keep the boot values.
+    assert_eq!((unsafe { ds_expert_flat_on() }, crate::moe::fetch_early(), crate::moe::fetch_late_one()), boot);
+    assert!(matches!(s.adopt(Change::Set(on), false), Outcome::Applied { .. }));
+    assert_eq!(s.generation(), generation + 1);
+    assert_eq!((unsafe { ds_expert_flat_on() }, crate::moe::fetch_early(), crate::moe::fetch_late_one()), (1, true, true));
+    let Change::Set(off) = s.parse(&set(&[("WW_EXPERT_FLAT", "0"), ("WW_FETCH_LATE_ONE", "")])).unwrap() else {
+        unreachable!()
+    };
+    assert!(matches!(s.adopt(Change::Set(off), false), Outcome::Applied { .. }));
+    // "" = unset: the reader's own parse of no value (off), not the boot value.
+    assert_eq!((unsafe { ds_expert_flat_on() }, crate::moe::fetch_early(), crate::moe::fetch_late_one()), (0, true, false));
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((unsafe { ds_expert_flat_on() }, crate::moe::fetch_early(), crate::moe::fetch_late_one()), boot);
+    assert_eq!((FETCH_EARLY.get(), FETCH_LATE_ONE.get()), (None, None));
 }
 
 /// Every Rust override cell reaches its reader, and a reset returns the

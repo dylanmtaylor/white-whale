@@ -195,6 +195,36 @@ unsafe extern "C" {
     fn ds_fetch_join(device: i32, joined: *mut i32) -> i32;
     fn ds_fetch_pending(device: i32) -> i32;
     fn ds_fetch_split_view(table: *const c_void, view: *mut c_void, entries: i32, mask: *const u64, keep: i32) -> i32;
+    fn ds_fetch_mark(device: i32) -> i32;
+    fn ds_fetch_unmark(device: i32);
+    fn ds_fetch_copy_h2d_early(dst: *mut c_void, src: *const c_void, bytes: usize) -> i32;
+    fn ds_fetch_early_copies() -> u64;
+    fn ds_moe_late_one(
+        scratch: *mut *mut c_void,
+        scratch_bytes: *mut usize,
+        host_jobs: *const c_void,
+        njobs: i32,
+        host_rows: *const c_void,
+        nrows: i32,
+        x: *const f32,
+        weighted: *mut f32,
+        splits: i32,
+        fused: i32,
+    ) -> i32;
+    #[cfg(test)]
+    fn ds_moe_late_one_launches() -> u64;
+    #[cfg(test)]
+    fn ds_moe_late_one_limits(jobs: *mut i32, rows: *mut i32) -> i32;
+    fn ds_expert_flat_on() -> i32;
+    fn ds_expert_flat_launches() -> u64;
+    #[cfg(test)]
+    fn ds_expert_flat_grid(items: i32, capacity: i32, grid: *mut i32, per: *mut i32);
+    #[cfg(test)]
+    fn ds_expert_flat_loops(items: i32, capacity: i32) -> i32;
+    #[cfg(test)]
+    fn ds_expert_flat_item(w: i32, tiles: i32, jobs: i32, bx: *mut i32, by: *mut i32, bz: *mut i32);
+    #[cfg(test)]
+    fn ds_expert_flat_shape(down: i32, splits: i32, tiles: *mut i32, zs: *mut i32);
     fn ds_moe_peer_reduce(
         link: *mut c_void,
         peer_rows: *const f32,
@@ -1696,6 +1726,10 @@ struct DeviceCache {
     /// `WW_FETCH_SPLIT=1`: set around a resident decode layer's acquires;
     /// cold misses then copy on the device's fetch stream (`ds_fetch_copy_h2d`).
     fetch_split: bool,
+    /// `WW_FETCH_EARLY=1`, set with `fetch_split` when the layer marked this
+    /// device's stream at its start (`ds_fetch_mark`): a miss refilled in
+    /// place copies after the mark (`ds_fetch_copy_h2d_early`).
+    fetch_early: bool,
     /// `WW_FETCH_SPLIT=1`: persistent `EXPERTS`-entry slot-table view the
     /// split builders read (one layer's slice with half of it zeroed).
     fetch_view: *mut c_void,
@@ -1780,6 +1814,7 @@ impl DeviceCache {
             table_batch: false,
             table_pending: Vec::new(),
             fetch_split: false,
+            fetch_early: false,
             fetch_view: ptr::null_mut(),
             desc: ptr::null_mut(),
             desc_bytes: 0,
@@ -2881,6 +2916,10 @@ impl DeviceCache {
             crate::runtime::phase::count(crate::runtime::phase::SLOT_MALLOCS);
             self.allocate_slot("expert-slot", slot_bytes, group_start)?
         };
+        // `WW_FETCH_EARLY=1`: only a slot refilled in place may copy after the
+        // layer-start mark (no stream-ordered allocation to wait for; see
+        // `ds_fetch_copy_h2d_early`).
+        let refilled = reuse.is_some();
         let pending = PendingSlot {
             device: self.device,
             ptr: slot,
@@ -2922,7 +2961,9 @@ impl DeviceCache {
             },
             SlotFormat::Full if cold_upload_pinned() && cold_experts().contains_key(&key) => unsafe {
                 let src = cold_experts()[&key] as *const c_void;
-                if self.fetch_split {
+                if self.fetch_split && self.fetch_early && refilled {
+                    ds_fetch_copy_h2d_early(slot, src, slot_bytes)
+                } else if self.fetch_split {
                     ds_fetch_copy_h2d(slot, src, slot_bytes)
                 } else {
                     ds_moe_copy_h2d_async(slot, src, slot_bytes)
@@ -4914,6 +4955,20 @@ fn forward_resident<const E: usize, const K: usize>(
     let staging_direct = !routes_remote.is_null();
     let x_direct = staging_direct && direct_x == Some(true);
     let plan_staging = if fuse_staging { EarlyStaging::Stream } else { staging };
+    // `WW_FETCH_EARLY=1` (with the fetch split): mark each device's legacy
+    // stream at the layer start, before the router, shared expert and
+    // staging are enqueued. A miss refilled in place then copies after the
+    // mark instead of behind this layer's entry work (`ds_fetch_copy_h2d_early`),
+    // and both devices acquire before either builds (below). Read once per
+    // layer; the flag only changes between scheduler steps.
+    let early_marked = fetch_split() && !prefetch() && fetch_early() && fetch_early_allowed();
+    if early_marked {
+        cuda(unsafe { ds_fetch_mark(primary_id) })?;
+        if parallel {
+            cuda(unsafe { ds_fetch_mark(peer_id) })?;
+        }
+        FETCH_EARLY_LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     for &step in moe_entry_plan(plan_staging, entry.is_some()) {
         match step {
             EntryStep::Router => {
@@ -5408,7 +5463,7 @@ fn forward_resident<const E: usize, const K: usize>(
     let mut plans: [Option<FetchPlan>; 2] = [None, None];
     let split_started = (split && step_timing_on()).then(std::time::Instant::now);
     let _fetch_guard = split.then(|| FetchJoinGuard([primary_id, if peer_desc.is_some() { peer_id } else { -1 }]));
-    for (device, part, parity, staged, jb, rw, ct) in [(
+    let sides: Vec<(i32, &Vec<&Route>, i32, bool, *mut c_void, *mut c_void, *mut i32)> = [(
         primary_id,
         &local,
         primary_parity,
@@ -5422,10 +5477,14 @@ fn forward_resident<const E: usize, const K: usize>(
         peer_desc
             .as_ref()
             .map(|(_, _, pj, pr, pc, _)| (peer_id, &remote, peer_code, true, *pj, *pr, *pc)),
-    ) {
+    )
+    .collect();
+    // One side's acquires: `None` when it routes nothing, else the experts
+    // it fetched (split) and whether one took the fetch stream.
+    let acquire_side = |rt: &mut Runtime, device: i32, part: &[&Route], queries: &mut usize| -> Result<Option<(Vec<usize>, bool)>> {
         let unique = unique_experts(part.iter().copied());
         if unique.is_empty() {
-            continue;
+            return Ok(None);
         }
         cuda(unsafe { cudaSetDevice(device) })?;
         let weights = rt.weights.clone();
@@ -5439,6 +5498,7 @@ fn forward_resident<const E: usize, const K: usize>(
         // (stamp > group_start), so the others keep their slots.
         let mut fetched: Vec<usize> = Vec::new();
         cache.fetch_split = split;
+        cache.fetch_early = split && early_marked;
         let acquired = cache
             .acquire_routed(
                 layer,
@@ -5452,22 +5512,31 @@ fn forward_resident<const E: usize, const K: usize>(
                     c.acquire(&weights, key, capacity, group_start)
                 },
             )
-            .map(|queried| queries += usize::from(queried));
+            .map(|queried| *queries += usize::from(queried));
         cache.fetch_split = false;
+        cache.fetch_early = false;
         let flushed = cache.end_table_batch();
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         acquired?;
         flushed?;
-        // Build after the acquires: every slot the descriptors reference is
-        // resident and protected from eviction for this layer.
+        // Split only if a copy actually took the fetch stream: without a
+        // fork there is nothing to overlap (fetch_split_mode).
+        let forked = !fetched.is_empty() && unsafe { ds_fetch_pending(device) } != 0;
+        Ok(Some((fetched, forked)))
+    };
+    // One side's descriptor build(s), after its acquires: every slot the
+    // descriptors reference is resident and protected from eviction for
+    // this layer.
+    let build_side = |rt: &mut Runtime,
+                      (device, part, parity, staged, jb, rw, ct): (i32, &Vec<&Route>, i32, bool, *mut c_void, *mut c_void, *mut i32),
+                      (fetched, forked): (Vec<usize>, bool),
+                      plans: &mut [Option<FetchPlan>; 2]|
+     -> Result<()> {
         let packed_ptr = if device == primary_id {
             packed as *const f32
         } else {
             peer_desc.as_ref().unwrap().0 as *const f32
         };
-        // Split only if a copy actually took the fetch stream: without a
-        // fork there is nothing to overlap (fetch_split_mode).
-        let forked = !fetched.is_empty() && unsafe { ds_fetch_pending(device) } != 0;
         let mode = fetch_split_mode(!fetched.is_empty(), forked);
         if mode == FetchSplitMode::SkippedNoFork {
             FETCH_SPLIT_SKIPPED_NO_FORK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -5509,6 +5578,35 @@ fn forward_resident<const E: usize, const K: usize>(
         }
         if dispatch_sync_on() {
             dispatch_sync(rt, &format!("resident: build on device {device}"))?;
+        }
+        Ok(())
+    };
+    if early_marked && split {
+        // `WW_FETCH_EARLY=1`: both devices' acquires (and so their miss
+        // copies) before either build. Each device's cache sees the same
+        // acquires in the same order as below (the builds touch no cache
+        // state), so stamps, evictions and fills are unchanged.
+        let mut acquired = Vec::with_capacity(sides.len());
+        for side in &sides {
+            acquired.push(acquire_side(rt, side.0, side.1, &mut queries)?);
+        }
+        for (side, got) in sides.iter().zip(acquired) {
+            if let Some(got) = got {
+                build_side(rt, *side, got, &mut plans)?;
+            }
+        }
+    } else {
+        for side in &sides {
+            if let Some(got) = acquire_side(rt, side.0, side.1, &mut queries)? {
+                build_side(rt, *side, got, &mut plans)?;
+            }
+        }
+    }
+    // The marks cover this layer's acquires only (the join clears them too).
+    if early_marked {
+        unsafe { ds_fetch_unmark(primary_id) };
+        if parallel {
+            unsafe { ds_fetch_unmark(peer_id) };
         }
     }
     drop(acquire_range);
@@ -5608,31 +5706,42 @@ fn forward_resident<const E: usize, const K: usize>(
     });
     if let Some(plan) = &primary_plan {
         fetch_join(primary_id)?;
-        let late = late_rows(&routes, plan);
-        fetch_split_build::<E, K>(
+        let one = late_one_try::<K>(
             rt,
-            primary_id,
-            primary_id,
-            layer_base,
-            plan,
-            true,
-            packed as *const f32,
-            batch,
-            primary_parity,
-            false,
-            (jobs, rows, counts),
-            (late, late),
-        )?;
-        fetch_split_pass(
-            rt,
-            primary_id,
-            primary_id,
-            (jobs, rows),
-            (late, late, splits, fused),
-            expert_grid(grid_fit, late, || pass_jobs(&local, Some(plan), true), splits),
+            (primary_id, primary_id),
+            layer,
+            (&local, plan, false),
+            (splits, fused),
             x.as_ptr(),
             weighted.as_mut_ptr(),
         )?;
+        if !one {
+            let late = late_rows(&routes, plan);
+            fetch_split_build::<E, K>(
+                rt,
+                primary_id,
+                primary_id,
+                layer_base,
+                plan,
+                true,
+                packed as *const f32,
+                batch,
+                primary_parity,
+                false,
+                (jobs, rows, counts),
+                (late, late),
+            )?;
+            fetch_split_pass(
+                rt,
+                primary_id,
+                primary_id,
+                (jobs, rows),
+                (late, late, splits, fused),
+                expert_grid(grid_fit, late, || pass_jobs(&local, Some(plan), true), splits),
+                x.as_ptr(),
+                weighted.as_mut_ptr(),
+            )?;
+        }
         FETCH_SPLIT_LATE_LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         FETCH_SPLIT_LATE_EXPERTS.fetch_add(plan.late_experts() as u64, std::sync::atomic::Ordering::Relaxed);
         dispatch_sync(rt, "resident: primary late expert kernels")?;
@@ -5643,32 +5752,44 @@ fn forward_resident<const E: usize, const K: usize>(
     ) {
         if let Some(plan) = &peer_plan {
             fetch_join(peer_id)?;
-            let late = late_rows(&routes, plan);
-            fetch_split_build::<E, K>(
+            // In bounds: resident + fetched routes = remote.len() <= max_rows.
+            let late_out = unsafe { buffers.output.add(plan.resident_routes * HIDDEN) };
+            let one = late_one_try::<K>(
                 rt,
-                peer_id,
-                primary_id,
-                layer_base,
-                plan,
-                true,
-                *peer_packed as *const f32,
-                batch,
-                peer_code,
-                true,
-                (*pj, *pr, *pc),
-                (late, late),
-            )?;
-            fetch_split_pass(
-                rt,
-                peer_id,
-                primary_id,
-                (*pj, *pr),
-                (late, late, splits, fused),
-                expert_grid(grid_fit, late, || pass_jobs(&remote, Some(plan), true), splits),
+                (peer_id, primary_id),
+                layer,
+                (&remote, plan, true),
+                (splits, fused),
                 buffers.x,
-                // In bounds: resident + fetched routes = remote.len() <= max_rows.
-                unsafe { buffers.output.add(plan.resident_routes * HIDDEN) },
+                late_out,
             )?;
+            if !one {
+                let late = late_rows(&routes, plan);
+                fetch_split_build::<E, K>(
+                    rt,
+                    peer_id,
+                    primary_id,
+                    layer_base,
+                    plan,
+                    true,
+                    *peer_packed as *const f32,
+                    batch,
+                    peer_code,
+                    true,
+                    (*pj, *pr, *pc),
+                    (late, late),
+                )?;
+                fetch_split_pass(
+                    rt,
+                    peer_id,
+                    primary_id,
+                    (*pj, *pr),
+                    (late, late, splits, fused),
+                    expert_grid(grid_fit, late, || pass_jobs(&remote, Some(plan), true), splits),
+                    buffers.x,
+                    late_out,
+                )?;
+            }
             FETCH_SPLIT_LATE_LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             FETCH_SPLIT_LATE_EXPERTS.fetch_add(plan.late_experts() as u64, std::sync::atomic::Ordering::Relaxed);
             dispatch_sync(rt, "resident: peer late expert kernels")?;
@@ -5933,6 +6054,154 @@ fn fetch_split() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::env::var("WW_FETCH_SPLIT").as_deref() == Ok("1"))
 }
+
+/// The boot parse of `WW_FETCH_EARLY` / `WW_FETCH_LATE_ONE` (and of their
+/// runtime values, `runtime_flags`): `"1"` exactly.
+pub(crate) fn parse_fetch_flag(v: Option<&str>) -> bool {
+    crate::runtime_flags::one(v)
+}
+
+/// `WW_FETCH_EARLY=1` (with `WW_FETCH_SPLIT=1`; O2a of
+/// docs/notes/verify-row-cost-2026-12-11.md): a waiting decode layer marks
+/// each device's legacy stream at its start (`ds_fetch_mark`); a miss refilled
+/// in place copies after that mark instead of after everything the layer
+/// enqueued before its acquire (router, shared expert, staging), and both
+/// devices acquire before either builds. Same bytes into the same slots with
+/// the same cache decisions; only when the copies start changes. Read per
+/// layer (the runtime cell changes only between steps).
+pub(crate) fn fetch_early() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::FETCH_EARLY.flag() {
+        return on;
+    }
+    *ON.get_or_init(|| parse_fetch_flag(crate::env::var("WW_FETCH_EARLY").ok().as_deref()))
+}
+
+/// Whether this boot may use the layer-start mark: one issuing thread per
+/// device, so nothing but this layer's own entry work (which reads no slot)
+/// is enqueued on a device's legacy stream between the mark and a copy.
+/// Per-home issuing threads (`WW_HOMES_THREADS=1`) and the pipelined decode
+/// (`WW_DECODE_PIPELINE=1`) could put another layer's expert pass there, so
+/// `WW_FETCH_EARLY` is inert on such boots (neither is a production setting).
+fn fetch_early_allowed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        crate::env::var("WW_HOMES_THREADS").as_deref() != Ok("1")
+            && crate::env::var("WW_DECODE_PIPELINE").as_deref() != Ok("1")
+    })
+}
+
+/// `WW_FETCH_LATE_ONE=1` (with `WW_FETCH_SPLIT=1`; O2b): a late pass of at
+/// most `LATE_ONE_JOBS` jobs and `LATE_ONE_ROWS` rows runs as one cooperative
+/// launch (`ds_moe_late_one`) over host-built descriptors instead of the view,
+/// the builder and the five pass kernels. Larger late passes keep today's
+/// launches. Read per layer.
+pub(crate) fn fetch_late_one() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(on) = crate::runtime_flags::FETCH_LATE_ONE.flag() {
+        return on;
+    }
+    *ON.get_or_init(|| parse_fetch_flag(crate::env::var("WW_FETCH_LATE_ONE").ok().as_deref()))
+}
+
+/// The one-launch late pass's bounds (native `LATE_ONE_JOBS` / `LATE_ONE_ROWS`).
+const LATE_ONE_JOBS: usize = 2;
+const LATE_ONE_ROWS: usize = 2 * JOB_ROWS;
+
+/// The descriptors the late builder writes for one device of a split layer
+/// (`fetch_split_build` with `late = true`), built on the host: the device's
+/// routes whose expert was fetched, expert-major and token-ascending, each
+/// row's output its rank slot (`token * K + rank`) or, staged (the peer's
+/// compact output), its row index; the weight rounded to half and back as
+/// the builder does; jobs of up to `JOB_ROWS` rows per expert. `slot` gives
+/// the expert's slot pointer (the slot-table entry). `None` if a fetched
+/// expert has no slot or the pass exceeds the one-launch bounds.
+fn late_one_descriptors<const K: usize>(
+    part: &[&Route],
+    plan: &FetchPlan,
+    staged: bool,
+    slot: impl Fn(usize) -> Option<usize>,
+) -> Option<(Vec<Job>, Vec<RoutedRow>)> {
+    let mut late: Vec<&Route> = part.iter().copied().filter(|r| plan.fetched(r.expert)).collect();
+    if late.is_empty() || late.len() > LATE_ONE_ROWS {
+        return None;
+    }
+    late.sort_by_key(|r| (r.expert, r.token));
+    let mut rows = Vec::with_capacity(late.len());
+    let mut jobs: Vec<Job> = Vec::new();
+    for (i, r) in late.iter().enumerate() {
+        let expert = slot(r.expert).filter(|&s| s != 0)?;
+        rows.push(RoutedRow {
+            expert,
+            token: r.token as i32,
+            output: if staged { i as i32 } else { (r.token * K + r.rank) as i32 },
+            weight: half::f16::from_f32(r.weight).to_f32(),
+        });
+        let extend = i > 0 && late[i - 1].expert == r.expert && jobs.last().is_some_and(|j| (j.count as usize) < JOB_ROWS);
+        if extend {
+            jobs.last_mut().unwrap().count += 1;
+        } else {
+            jobs.push(Job { expert, begin: i as i32, count: 1 });
+        }
+    }
+    (jobs.len() <= LATE_ONE_JOBS).then_some((jobs, rows))
+}
+
+/// `WW_FETCH_LATE_ONE=1`: run one device's late pass as one launch if it
+/// fits; `false` (nothing launched) means the caller runs today's late pass.
+/// `(device, primary)`: the pass's device and the device to restore.
+#[allow(clippy::too_many_arguments)]
+fn late_one_try<const K: usize>(
+    rt: &mut Runtime,
+    (device, primary): (i32, i32),
+    layer: Layer,
+    (part, plan, staged): (&[&Route], &FetchPlan, bool),
+    (splits, fused): (i32, i32),
+    x: *const f32,
+    out: *mut f32,
+) -> Result<bool> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !fetch_late_one() {
+        return Ok(false);
+    }
+    let descriptors = {
+        let cache = rt.moe_cache.device(device)?;
+        late_one_descriptors::<K>(part, plan, staged, |e| cache.slots.get(&layer.full(e)).map(|&(s, _)| s))
+    };
+    let Some((jobs, rows)) = descriptors else {
+        FETCH_LATE_ONE_FALLBACKS.fetch_add(1, Relaxed);
+        return Ok(false);
+    };
+    cuda(unsafe { cudaSetDevice(device) })?;
+    let cache = rt.moe_cache.device(device)?;
+    let mut scratch = cache.scratch as *mut c_void;
+    let status = unsafe {
+        ds_moe_late_one(
+            &mut scratch,
+            &mut cache.scratch_bytes,
+            jobs.as_ptr() as *const c_void,
+            jobs.len() as i32,
+            rows.as_ptr() as *const c_void,
+            rows.len() as i32,
+            x,
+            out,
+            splits,
+            fused,
+        )
+    };
+    cache.scratch = scratch as usize;
+    cuda(unsafe { cudaSetDevice(primary) })?;
+    if status == CUDA_ERROR_NOT_SUPPORTED {
+        FETCH_LATE_ONE_FALLBACKS.fetch_add(1, Relaxed);
+        return Ok(false);
+    }
+    cuda(status)?;
+    FETCH_LATE_ONE_PASSES.fetch_add(1, Relaxed);
+    Ok(true)
+}
+
+/// `cudaErrorNotSupported`: `ds_moe_late_one` launched nothing.
+const CUDA_ERROR_NOT_SUPPORTED: i32 = 801;
 
 /// One device's split of a resident decode layer (`WW_FETCH_SPLIT=1`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -6383,6 +6652,15 @@ static FETCH_SPLIT_LATE_LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atom
 static FETCH_SPLIT_JOINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Devices that fetched but issued no fetch-stream copy, run as one pass.
 static FETCH_SPLIT_SKIPPED_NO_FORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// `WW_FETCH_EARLY=1`: layers that marked their devices' streams (the native
+/// `ds_fetch_early_copies` counts the copies that started after a mark).
+static FETCH_EARLY_LAYERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// `WW_FETCH_LATE_ONE=1`: late passes run as one launch, and late passes
+/// that did not fit it (more than two jobs or 32 rows, or no cooperative
+/// launch) and ran today's launches. Both are included in
+/// `FETCH_SPLIT_LATE_LAUNCHES`.
+static FETCH_LATE_ONE_PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FETCH_LATE_ONE_FALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// `WW_STEP_TIMING=1`: host ns on split layers from the start of the
 /// acquires to the last first-pass enqueue, and to enqueue the late passes.
 static FETCH_SPLIT_FIRST_LAUNCH_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -6516,6 +6794,20 @@ pub(crate) struct DecodeMoeStats {
     /// Host time, only with `WW_STEP_TIMING=1` (0 otherwise).
     fetch_split_first_launch_ms: f64,
     fetch_split_late_launch_ms: f64,
+    /// `WW_FETCH_EARLY=1` (in effect with the fetch split): marked layers and
+    /// fetch copies that started after a mark.
+    fetch_early: bool,
+    fetch_early_layers: u64,
+    fetch_early_copies: u64,
+    /// `WW_FETCH_LATE_ONE=1`: one-launch late passes and late passes that
+    /// fell back to today's launches.
+    fetch_late_one: bool,
+    fetch_late_one_passes: u64,
+    fetch_late_one_fallbacks: u64,
+    /// `WW_EXPERT_FLAT=1`: looping `project_flat` launches (up to two per resident
+    /// pass; a projection within one wave launches `project` and is not counted).
+    expert_flat: bool,
+    expert_flat_launches: u64,
     /// `WW_EXPERT_GRID_FIT=1`.
     expert_grid_fit: bool,
     /// Only with `WW_STEP_TIMING=1` (0 otherwise).
@@ -6541,6 +6833,14 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         fetch_split_skipped_no_fork: FETCH_SPLIT_SKIPPED_NO_FORK.load(std::sync::atomic::Ordering::Relaxed),
         fetch_split_first_launch_ms: FETCH_SPLIT_FIRST_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
         fetch_split_late_launch_ms: FETCH_SPLIT_LATE_LAUNCH_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6,
+        fetch_early: fetch_early(),
+        fetch_early_layers: FETCH_EARLY_LAYERS.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_early_copies: unsafe { ds_fetch_early_copies() },
+        fetch_late_one: fetch_late_one(),
+        fetch_late_one_passes: FETCH_LATE_ONE_PASSES.load(std::sync::atomic::Ordering::Relaxed),
+        fetch_late_one_fallbacks: FETCH_LATE_ONE_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed),
+        expert_flat: unsafe { ds_expert_flat_on() != 0 },
+        expert_flat_launches: unsafe { ds_expert_flat_launches() },
         expert_grid_fit: expert_grid_fit(),
         expert_grid_passes: EXPERT_GRID_PASSES.load(std::sync::atomic::Ordering::Relaxed),
         expert_grid_blocks_launched: EXPERT_GRID_BLOCKS_LAUNCHED.load(std::sync::atomic::Ordering::Relaxed),
@@ -11920,6 +12220,206 @@ mod tests {
         assert_eq!(blocks_per_job(8), 1216);
     }
 
+    /// `WW_EXPERT_FLAT` gridding (the native `flat_grid` / `flat_item` the
+    /// launcher uses, no CUDA call). For both projections at 8 splits and
+    /// every job count 1..=64 (the verify-row note's 3-18 rows put ~7-26
+    /// distinct experts per card per layer, the 25k C6 case ~46), against the
+    /// co-resident capacity of an RTX PRO 6000 (188 SMs x 12 = 2,256) and two
+    /// lower occupancies:
+    /// - work items map one-to-one onto `project`'s blocks, in its linear
+    ///   order (x fastest, then the job, then the K split);
+    /// - at or below the capacity the grid is one CTA per item (today's grid);
+    /// - above it, no CTA runs more than ceil(items / capacity) items (the
+    ///   fewest rounds any schedule of whole items can take), every CTA runs
+    ///   that many or one fewer, and the last round keeps at least
+    ///   grid - per + 1 CTAs busy, while `project`'s last wave can hold a single
+    ///   CTA (no overflow step).
+    #[test]
+    fn expert_flat_grid_rule() {
+        let flat = |items: i32, capacity: i32| {
+            let (mut grid, mut per) = (0, 0);
+            unsafe { ds_expert_flat_grid(items, capacity, &mut grid, &mut per) };
+            (grid, per)
+        };
+        let shape = |down: bool| {
+            let (mut tiles, mut zs) = (0, 0);
+            unsafe { ds_expert_flat_shape(down.into(), 8, &mut tiles, &mut zs) };
+            (tiles, zs)
+        };
+        assert_eq!(shape(false), ((INTER / 64) as i32, 16));
+        assert_eq!(shape(true), ((HIDDEN / 64) as i32, 8));
+        // The tail cases of the note (gate/up 576 CTAs and down 640 per job).
+        assert_eq!(flat(4 * 576, 2256), (1152, 2));
+        assert_eq!(flat(8 * 576, 2256), (1536, 3));
+        assert_eq!(flat(3 * 576, 2256), (1728, 1));
+        assert_eq!(flat(4 * 640, 2256), (1280, 2));
+        assert_eq!(flat(0, 2256), (0, 0));
+        assert_eq!(flat(100, 0), (100, 1), "no capacity: one CTA per item");
+        // Dispatch (review 2026-12-11): work within one wave, or no capacity,
+        // launches `project` with today's grid; only overflow runs `project_flat`.
+        let loops = |items: i32, capacity: i32| unsafe { ds_expert_flat_loops(items, capacity) } != 0;
+        assert!(!loops(576, 2256) && !loops(3 * 576, 2256) && !loops(2256, 2256) && !loops(100_000, 0));
+        assert!(loops(2257, 2256) && loops(4 * 576, 2256) && loops(46 * 640, 2256));
+        for items in 1..=3 * 2256 {
+            assert_eq!(loops(items, 2256), flat(items, 2256).1 > 1, "{items} items");
+        }
+        let mut stock_worst_tail = 1.0f64;
+        let mut checked = 0;
+        for capacity in [2256, 1880, 1504] {
+            for down in [false, true] {
+                let (tiles, zs) = shape(down);
+                for jobs in 1..=64 {
+                    let items = tiles * jobs * zs;
+                    let (grid, per) = flat(items, capacity);
+                    assert!(grid >= 1 && grid <= capacity.max(1), "{items} items: grid {grid}");
+                    if items <= capacity {
+                        assert_eq!((grid, per), (items, 1));
+                    } else {
+                        assert_eq!(per, (items + capacity - 1) / capacity, "fewest rounds");
+                        assert!(grid * per >= items && grid * (per - 1) < items);
+                    }
+                    // The strided loop's per-CTA item counts.
+                    let counts: Vec<i32> = (0..grid).map(|b| (items - b + grid - 1) / grid).collect();
+                    assert_eq!(counts.iter().sum::<i32>(), items);
+                    assert_eq!(*counts.iter().max().unwrap(), per);
+                    assert!(counts.iter().all(|&c| c == per || c == per - 1));
+                    let last_round = items - grid * (per - 1);
+                    assert!(last_round >= grid - per + 1, "{items} items: last round {last_round} of {grid}");
+                    assert!(f64::from(last_round) / f64::from(grid) >= 0.9, "{items} items: tail {last_round}/{grid}");
+                    // `project`'s own grid: the same number of waves, but the
+                    // last holds items mod capacity CTAs.
+                    let waves = (items + capacity - 1) / capacity;
+                    assert_eq!(waves, per);
+                    let stock_last = items - capacity * (waves - 1);
+                    stock_worst_tail = stock_worst_tail.min(f64::from(stock_last) / f64::from(capacity));
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 3 * 2 * 64);
+        assert!(stock_worst_tail < 0.05, "the stock grid has near-empty last waves ({stock_worst_tail})");
+        // Item -> block: a bijection onto (tiles, jobs, zs), x fastest.
+        for (tiles, jobs, zs) in [(36, 1, 16), (36, 7, 16), (80, 13, 8), (80, 46, 8)] {
+            let mut seen = vec![false; (tiles * jobs * zs) as usize];
+            for w in 0..tiles * jobs * zs {
+                let (mut bx, mut by, mut bz) = (0, 0, 0);
+                unsafe { ds_expert_flat_item(w, tiles, jobs, &mut bx, &mut by, &mut bz) };
+                assert!(bx < tiles && by < jobs && bz < zs);
+                assert_eq!(bx + tiles * (by + jobs * bz), w, "linear order");
+                let i = w as usize;
+                assert!(!seen[i]);
+                seen[i] = true;
+            }
+            assert!(seen.iter().all(|&s| s));
+        }
+    }
+
+    /// `WW_FETCH_LATE_ONE`: the host-built late descriptors equal what the
+    /// late builder writes (`model_build` / `model_builder_jobs` over the
+    /// late view: rows expert-major and token-ascending with their rank slot
+    /// or compact index, jobs of up to 16 rows), the weights are the
+    /// builder's half rounding, each row and job carries its expert's slot,
+    /// and the one-launch bounds (2 jobs, 32 rows; the native limits) are
+    /// enforced. Random routes, primary (rank slots) and staged (peer)
+    /// layouts, every parity.
+    #[test]
+    fn late_one_descriptors_match_the_builder() {
+        let (mut native_jobs, mut native_rows) = (0, 0);
+        unsafe { ds_moe_late_one_limits(&mut native_jobs, &mut native_rows) };
+        assert_eq!((native_jobs as usize, native_rows as usize), (LATE_ONE_JOBS, LATE_ONE_ROWS));
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let table: Vec<u64> = (0..EXPERTS).map(|e| 0x10_0000 + 0x100 * e as u64).collect();
+        let slot = |e: usize| Some(table[e] as usize);
+        // Small pools put many rows on one expert (several jobs); top-k never
+        // repeats an expert within a token, so every draw is distinct.
+        let pools: [Vec<usize>; 3] = [(6..12).collect(), (0..12).map(|i| i * 31 + 2).collect(), (0..EXPERTS).collect()];
+        let (mut fitted, mut refused) = (0, 0);
+        for batch in [1usize, 2, 3, 6, 8, 12] {
+            for pool in &pools {
+                let packed = random_packed(&mut next, batch, pool, true);
+                let mut weights = packed.clone();
+                for w in weights.chunks_exact_mut(2) {
+                    w[1] = (next() % 10_000) as f32 / 7_777.0;
+                }
+                let routes = routes_from_gpu::<EXPERTS, TOP_K>(&weights, batch).unwrap();
+                for parity in [-1i32, 0, 1] {
+                    let part: Vec<&Route> =
+                        routes.iter().filter(|r| parity < 0 || (r.expert % 2 == 0) == (parity == 0)).collect();
+                    let unique = unique_experts(part.iter().copied());
+                    if unique.is_empty() {
+                        continue;
+                    }
+                    for _ in 0..4 {
+                        let mut fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+                        if fetched.is_empty() {
+                            fetched.push(unique[(next() % unique.len() as u64) as usize]);
+                        }
+                        let plan = FetchPlan::new(&part, &fetched).unwrap();
+                        let view = model_view(&table, &plan, true);
+                        let want_jobs = model_builder_jobs(&weights, parity, 2, &view, true);
+                        for staged in [false, true] {
+                            let want_rows = model_build(&part, &view, staged);
+                            let got = late_one_descriptors::<TOP_K>(&part, &plan, staged, slot);
+                            let fits = want_jobs.len() <= LATE_ONE_JOBS && want_rows.len() <= LATE_ONE_ROWS;
+                            let Some((jobs, rows)) = got else {
+                                assert!(!fits, "batch {batch} parity {parity}: refused a pass that fits");
+                                refused += 1;
+                                continue;
+                            };
+                            assert!(fits, "batch {batch} parity {parity}: accepted {} jobs {} rows", jobs.len(), rows.len());
+                            assert_eq!(rows.len(), want_rows.len());
+                            for (row, &(expert, token, output)) in rows.iter().zip(&want_rows) {
+                                assert_eq!(row.expert, table[expert] as usize);
+                                assert_eq!((row.token as usize, row.output as usize), (token, output));
+                                let route = part.iter().find(|r| r.expert == expert && r.token == token).unwrap();
+                                assert_eq!(row.weight.to_bits(), half::f16::from_f32(route.weight).to_f32().to_bits());
+                            }
+                            let got_jobs: Vec<(usize, usize, usize)> = jobs
+                                .iter()
+                                .map(|j| {
+                                    let e = table.iter().position(|&t| t as usize == j.expert).unwrap();
+                                    (e, j.begin as usize, j.count as usize)
+                                })
+                                .collect();
+                            assert_eq!(got_jobs, want_jobs);
+                            fitted += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(fitted > 50 && refused > 10, "fitted {fitted} refused {refused}");
+        // Hand-checked: 17 rows on one expert = 2 jobs (16 + 1) fit; a third
+        // job or a 33rd row does not; a fetched expert without a slot refuses.
+        let many: Vec<&[usize]> = vec![&[5]; 17];
+        let routes = split_routes(&many);
+        let refs: Vec<&Route> = routes.iter().collect();
+        let plan = FetchPlan::new(&refs, &[5]).unwrap();
+        let (jobs, rows) = late_one_descriptors::<TOP_K>(&refs, &plan, true, slot).unwrap();
+        assert_eq!(jobs.iter().map(|j| (j.begin, j.count)).collect::<Vec<_>>(), [(0, 16), (16, 1)]);
+        assert_eq!(rows.iter().map(|r| r.output).collect::<Vec<_>>(), (0..17).collect::<Vec<i32>>());
+        let three: Vec<&[usize]> = vec![&[5, 6, 7]];
+        let routes = split_routes(&three);
+        let refs: Vec<&Route> = routes.iter().collect();
+        assert!(late_one_descriptors::<TOP_K>(&refs, &FetchPlan::new(&refs, &[5, 6, 7]).unwrap(), false, slot).is_none());
+        let two = FetchPlan::new(&refs, &[5, 7]).unwrap();
+        let (jobs, rows) = late_one_descriptors::<TOP_K>(&refs, &two, false, slot).unwrap();
+        assert_eq!(jobs.len(), 2);
+        // Rank slots: token 0's experts 5, 6, 7 have ranks 0, 1, 2.
+        assert_eq!(rows.iter().map(|r| r.output).collect::<Vec<_>>(), [0, 2]);
+        assert!(late_one_descriptors::<TOP_K>(&refs, &two, false, |_| None).is_none());
+        let wide: Vec<&[usize]> = vec![&[5]; 33];
+        let routes = split_routes(&wide);
+        let refs: Vec<&Route> = routes.iter().collect();
+        assert!(late_one_descriptors::<TOP_K>(&refs, &FetchPlan::new(&refs, &[5]).unwrap(), true, slot).is_none());
+    }
+
     /// R4-7 partition: resident vs fetched routes, the empty, all-resident
     /// and all-fetched cases, and the mask bounds.
     #[test]
@@ -12687,6 +13187,434 @@ mod tests {
             owned.push(scratch);
             Ok(())
         })();
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        for p in pinned {
+            unsafe { cudaFreeHost(p) };
+        }
+        result
+    }
+
+    /// `WW_EXPERT_FLAT` device identity check (model-free, one GPU, ~0.4 GB):
+    /// the `cuda_expert_grid_fit_matches` pass shapes (synthetic slots for 20
+    /// experts, six distinct experts per token at 1, 6, 36 and 48 tokens;
+    /// single device into rank slots, owner and peer parities into staged
+    /// rows, fetch-split first and late passes), each built once and run with
+    /// the flat grid off and on, at the fitted grid and at the padded bound.
+    /// The output words must be bit-identical (output poisoned before each
+    /// run). At 36-48 tokens the gate/up work exceeds the co-resident CTAs, so
+    /// the flat kernel loops several items per CTA. Run (GPU agent):
+    /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_expert_flat_matches -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_expert_flat_matches() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+            fn ds_expert_flat_force(v: i32);
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let k = TOP_K;
+        let pool: Vec<usize> = vec![2, 3, 8, 17, 40, 63, 64, 99, 100, 127, 128, 150, 151, 200, 255, 256, 300, 301, 382, 383];
+        let mut state = 0x3c6e_f372_fe94_f82bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let contents: Vec<Vec<u8>> = pool
+            .iter()
+            .map(|_| {
+                let mut bytes = vec![0u8; SLOT_BYTES];
+                for chunk in bytes[..3 * TRELLIS].chunks_mut(8) {
+                    let v = next().to_le_bytes();
+                    chunk.copy_from_slice(&v[..chunk.len()]);
+                }
+                for chunk in bytes[3 * TRELLIS..].chunks_mut(2) {
+                    let h = half::f16::from_f32(0.5 + (next() % 1024) as f32 / 1024.0);
+                    chunk.copy_from_slice(&h.to_bits().to_le_bytes()[..chunk.len()]);
+                }
+                bytes
+            })
+            .collect();
+        let alloc = |bytes: usize| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+            Ok(p)
+        };
+        let upload = |dst: *mut c_void, src: *const c_void, bytes: usize| cuda(unsafe { cudaMemcpy(dst, src, bytes, H2D) });
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut scratch = ptr::null_mut();
+        let mut scratch_bytes = 0usize;
+        let launches_before = unsafe { ds_expert_flat_launches() };
+        let result = (|| -> Result<()> {
+            let mut table_host = vec![0u64; EXPERTS];
+            for (i, c) in contents.iter().enumerate() {
+                let p = alloc(SLOT_BYTES)?;
+                owned.push(p);
+                upload(p, c.as_ptr() as *const c_void, SLOT_BYTES)?;
+                table_host[pool[i]] = p as u64;
+            }
+            let mut table = ptr::null_mut();
+            cuda(unsafe { ds_slot_table_alloc(0, EXPERTS as i32, &mut table) })?;
+            owned.push(table);
+            let index: Vec<i32> = (0..EXPERTS as i32).collect();
+            cuda(unsafe { ds_slot_table_set_many(table, index.as_ptr(), table_host.as_ptr(), EXPERTS as i32) })?;
+            let view = alloc(EXPERTS * 8)?;
+            owned.push(view);
+            let div = device_div();
+            let owner = |e: usize| if div > 0 { e as i32 % div == 0 } else { e as i32 % -div != 0 };
+            let mut compared = 0usize;
+            for batch in [1usize, 6, 36, 48] {
+                let max_rows = batch * k;
+                let packed = random_packed(&mut next, batch, &pool, true);
+                let routes = routes_from_gpu::<EXPERTS, TOP_K>(&packed, batch)?;
+                let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+                let x = alloc(x_host.len() * 4)? as *mut f32;
+                owned.push(x as *mut c_void);
+                upload(x as *mut c_void, x_host.as_ptr() as *const c_void, x_host.len() * 4)?;
+                let packed_dev = alloc(packed.len() * 4)? as *mut f32;
+                owned.push(packed_dev as *mut c_void);
+                upload(packed_dev as *mut c_void, packed.as_ptr() as *const c_void, packed.len() * 4)?;
+                let layout = DescLayout::new(batch, k);
+                let desc = alloc(layout.total)?;
+                owned.push(desc);
+                let (jobs, rows, counts) = layout.pointers(desc);
+                let out = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+                owned.push(out as *mut c_void);
+                let mut pass = |label: &str, slots: *const c_void, parity: i32, staged: bool, skip: i32, bound: usize, needed: usize| -> Result<()> {
+                    cuda(unsafe {
+                        ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, parity, div, staged.into(), JOB_ROWS as i32, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
+                    })?;
+                    if needed == 0 {
+                        return Ok(());
+                    }
+                    for grid in [bound, needed] {
+                        let mut outputs = Vec::new();
+                        for flat in [0, 1] {
+                            unsafe { ds_expert_flat_force(flat) };
+                            cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) })?;
+                            for fused in [1, 2] {
+                                if fused == 2 {
+                                    // Packed decode (production) last: its output is compared.
+                                    cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) })?;
+                                }
+                                cuda(unsafe { ds_moe_run_resident_grid(&mut scratch, &mut scratch_bytes, jobs, bound as i32, rows, bound as i32, x, out, 0, 8, fused, grid as i32) })?;
+                                cuda(unsafe { cudaDeviceSynchronize() })?;
+                                let mut host = vec![0u32; max_rows * HIDDEN];
+                                cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, out as *const c_void, host.len() * 4, D2H) })?;
+                                outputs.push(host);
+                            }
+                        }
+                        unsafe { ds_expert_flat_force(-1) };
+                        // [off fused 1, off fused 2, on fused 1, on fused 2]
+                        let equal = outputs[0] == outputs[2] && outputs[1] == outputs[3];
+                        eprintln!(
+                            "expert flat: batch {batch} {label}: {needed} jobs, grid {grid} of {bound} -> {}",
+                            if equal { "bit-identical" } else { "DIFFERENT" }
+                        );
+                        ensure!(equal, "batch {batch} {label} grid {grid}: the flat grid differs from project's grid");
+                        compared += 1;
+                    }
+                    Ok(())
+                };
+                let all: Vec<&Route> = routes.iter().collect();
+                pass("single", table, -1, false, 0, max_rows, pass_jobs(&all, None, false))?;
+                for parity in [0, 1] {
+                    let part: Vec<&Route> = routes.iter().filter(|r| owner(r.expert) == (parity == 0)).collect();
+                    pass(&format!("parity {parity} staged"), table, parity, true, 0, max_rows, pass_jobs(&part, None, false))?;
+                }
+                let unique = unique_experts(all.iter().copied());
+                let mut fetched: Vec<usize> = unique.iter().copied().filter(|_| next() % 3 == 0).collect();
+                if fetched.is_empty() {
+                    fetched.push(unique[0]);
+                }
+                let plan = FetchPlan::new(&all, &fetched)?;
+                if plan.resident_routes > 0 {
+                    cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
+                    pass("split first", view, -1, false, 1, max_rows, pass_jobs(&all, Some(&plan), false))?;
+                }
+                cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
+                let late = late_rows(&routes, &plan);
+                pass("split late", view, -1, false, 1, late, pass_jobs(&all, Some(&plan), true))?;
+            }
+            let launches = unsafe { ds_expert_flat_launches() } - launches_before;
+            eprintln!("expert flat: {compared} passes bit-identical ({launches} flat launches)");
+            ensure!(launches > 0, "no flat launch ran");
+            Ok(())
+        })();
+        unsafe { ds_expert_flat_force(-1) };
+        cuda(unsafe { cudaDeviceSynchronize() })?;
+        if !scratch.is_null() {
+            unsafe { ds_moe_graph_release(scratch) };
+            owned.push(scratch);
+        }
+        for p in owned {
+            unsafe { cudaFree(p) };
+        }
+        result
+    }
+
+    /// `WW_FETCH_EARLY` + `WW_FETCH_LATE_ONE` device identity check
+    /// (model-free, one GPU, ~0.5 GB), on `cuda_fetch_split_matches_single_pass`'s
+    /// fixture (six tokens x top-6 over ten experts; the single pass with every
+    /// slot uploaded is the reference). Per fetched set (none, one, two, three,
+    /// all) and layout (rank slots, staged peer rows), with the flat grid off
+    /// and on: fresh 0xFF-poisoned slots for the fetched experts, the layer
+    /// mark (`ds_fetch_mark`) recorded before the first pass is enqueued, the
+    /// fetched experts copied with `ds_fetch_copy_h2d_early` (after the mark,
+    /// not after the first pass), the first pass from the zeroed view, the
+    /// join, then the late pass as one cooperative launch over the host-built
+    /// descriptors (`late_one_descriptors` + `ds_moe_late_one`) when it fits
+    /// (one and two fetched experts here), else today's view + builder +
+    /// pass. Asserts bit-identical outputs, that early copies and one-launch
+    /// late passes both ran, and that the larger sets fell back. Run (GPU agent):
+    /// WW_FAST_BUILD=1 CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+    ///   cargo test --release --locked --features recipe-prefill,flashinfer-prefill \
+    ///   cuda_fetch_early_late_one_match -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a CUDA device"]
+    fn cuda_fetch_early_late_one_match() -> Result<()> {
+        unsafe extern "C" {
+            fn cudaMalloc(ptr: *mut *mut c_void, bytes: usize) -> i32;
+            fn cudaFree(ptr: *mut c_void) -> i32;
+            fn cudaFreeHost(ptr: *mut c_void) -> i32;
+            fn cudaMemcpy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32) -> i32;
+            fn cudaMemset(ptr: *mut c_void, value: i32, bytes: usize) -> i32;
+            fn ds_expert_flat_force(v: i32);
+        }
+        const H2D: i32 = 1;
+        const D2H: i32 = 2;
+        const TRELLIS: usize = HIDDEN * INTER * 3 / 8;
+        cuda(unsafe { cudaSetDevice(0) })?;
+        let (batch, k) = (6usize, TOP_K);
+        let max_rows = batch * k;
+        let experts = [3usize, 17, 40, 64, 100, 127, 128, 200, 300, 383];
+        let mut state = 0xbb67_ae85_84ca_a73bu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut packed = Vec::new();
+        let mut routes = Vec::new();
+        for t in 0..batch {
+            let mut picked: Vec<usize> = Vec::new();
+            while picked.len() < k {
+                let e = experts[(next() % experts.len() as u64) as usize];
+                if !picked.contains(&e) {
+                    picked.push(e);
+                }
+            }
+            let mut sorted = picked.clone();
+            sorted.sort_unstable();
+            for &e in &picked {
+                let w = 0.05 + (next() % 1000) as f32 / 4000.0;
+                packed.extend([f32::from_bits(e as u32), w]);
+                routes.push(Route { expert: e, token: t, rank: sorted.iter().position(|&s| s == e).unwrap(), weight: w });
+            }
+        }
+        routes.sort_by_key(|r| (r.expert, r.token));
+        let refs: Vec<&Route> = routes.iter().collect();
+        let contents: Vec<Vec<u8>> = experts
+            .iter()
+            .map(|_| {
+                let mut bytes = vec![0u8; SLOT_BYTES];
+                for chunk in bytes[..3 * TRELLIS].chunks_mut(8) {
+                    let v = next().to_le_bytes();
+                    chunk.copy_from_slice(&v[..chunk.len()]);
+                }
+                for chunk in bytes[3 * TRELLIS..].chunks_mut(2) {
+                    let h = half::f16::from_f32(0.5 + (next() % 1024) as f32 / 1024.0);
+                    chunk.copy_from_slice(&h.to_bits().to_le_bytes()[..chunk.len()]);
+                }
+                bytes
+            })
+            .collect();
+        let alloc = |bytes: usize| -> Result<*mut c_void> {
+            let mut p = ptr::null_mut();
+            cuda(unsafe { cudaMalloc(&mut p, bytes) })?;
+            Ok(p)
+        };
+        let upload = |dst: *mut c_void, src: *const c_void, bytes: usize| cuda(unsafe { cudaMemcpy(dst, src, bytes, H2D) });
+        let mut owned: Vec<*mut c_void> = Vec::new();
+        let mut pinned: Vec<*mut c_void> = Vec::new();
+        let (early_before, one_before) = unsafe { (ds_fetch_early_copies(), ds_moe_late_one_launches()) };
+        let result = (|| -> Result<()> {
+            let reference_slots: Vec<*mut c_void> = contents
+                .iter()
+                .map(|c| {
+                    let p = alloc(SLOT_BYTES)?;
+                    owned.push(p);
+                    upload(p, c.as_ptr() as *const c_void, SLOT_BYTES)?;
+                    Ok(p)
+                })
+                .collect::<Result<_>>()?;
+            for c in &contents {
+                let mut p = ptr::null_mut();
+                cuda(unsafe { ds_host_pinned(SLOT_BYTES, &mut p) })?;
+                pinned.push(p);
+                unsafe { ptr::copy_nonoverlapping(c.as_ptr(), p as *mut u8, SLOT_BYTES) };
+            }
+            let mut table = ptr::null_mut();
+            cuda(unsafe { ds_slot_table_alloc(0, EXPERTS as i32, &mut table) })?;
+            owned.push(table);
+            let set_table = |slots: &[*mut c_void]| -> Result<()> {
+                let index: Vec<i32> = (0..EXPERTS as i32).collect();
+                let mut value = vec![0u64; EXPERTS];
+                for (i, &e) in experts.iter().enumerate() {
+                    value[e] = slots[i] as u64;
+                }
+                cuda(unsafe { ds_slot_table_set_many(table, index.as_ptr(), value.as_ptr(), EXPERTS as i32) })
+            };
+            let x_host: Vec<f32> = (0..batch * HIDDEN).map(|_| ((next() % 2001) as f32 - 1000.0) / 1000.0).collect();
+            let x = alloc(x_host.len() * 4)? as *mut f32;
+            owned.push(x as *mut c_void);
+            upload(x as *mut c_void, x_host.as_ptr() as *const c_void, x_host.len() * 4)?;
+            let packed_dev = alloc(packed.len() * 4)? as *mut f32;
+            owned.push(packed_dev as *mut c_void);
+            upload(packed_dev as *mut c_void, packed.as_ptr() as *const c_void, packed.len() * 4)?;
+            let layout = DescLayout::new(batch, k);
+            let desc = alloc(layout.total)?;
+            owned.push(desc);
+            let (jobs, rows, counts) = layout.pointers(desc);
+            let view = alloc(EXPERTS * 8)?;
+            owned.push(view);
+            let out = alloc(max_rows * HIDDEN * 4)? as *mut f32;
+            owned.push(out as *mut c_void);
+            let mut scratch = ptr::null_mut();
+            let mut scratch_bytes = 0usize;
+            let build = |slots: *const c_void, staged: bool, skip: i32, bound: usize| {
+                cuda(unsafe {
+                    ds_moe_build_decode(packed_dev, batch as i32, EXPERTS as i32, k as i32, slots, -1, device_div(), staged.into(), 16, jobs, rows, counts, bound as i32, bound as i32, skip, ptr::null_mut())
+                })
+            };
+            let read = |out: *mut f32| -> Result<Vec<u32>> {
+                cuda(unsafe { cudaDeviceSynchronize() })?;
+                let mut host = vec![0u32; max_rows * HIDDEN];
+                cuda(unsafe { cudaMemcpy(host.as_mut_ptr() as *mut c_void, out as *const c_void, host.len() * 4, D2H) })?;
+                Ok(host)
+            };
+            let poison_out = || cuda(unsafe { cudaMemset(out as *mut c_void, 0x7f, max_rows * HIDDEN * 4) });
+            set_table(&reference_slots)?;
+            let mut reference = Vec::new();
+            for staged in [false, true] {
+                poison_out()?;
+                build(table, staged, 0, max_rows)?;
+                cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })?;
+                reference.push(read(out)?);
+            }
+            let unique = unique_experts(refs.iter().copied());
+            let (mut one_launch, mut fallback) = (0usize, 0usize);
+            for flat in [0, 1] {
+                unsafe { ds_expert_flat_force(flat) };
+                for fetched in [
+                    vec![],
+                    vec![unique[2]],
+                    vec![unique[1], unique[3]],
+                    vec![unique[0], unique[4], unique[unique.len() - 1]],
+                    unique.clone(),
+                ] {
+                    let plan = FetchPlan::new(&refs, &fetched)?;
+                    for (layout_index, staged) in [false, true].into_iter().enumerate() {
+                        let mut slots = reference_slots.clone();
+                        let mut fresh = Vec::new();
+                        for (i, e) in experts.iter().enumerate() {
+                            if plan.fetched(*e) {
+                                let p = alloc(SLOT_BYTES)?;
+                                fresh.push(p);
+                                cuda(unsafe { cudaMemset(p, 0xff, SLOT_BYTES) })?;
+                                slots[i] = p;
+                            }
+                        }
+                        set_table(&slots)?;
+                        poison_out()?;
+                        cuda(unsafe { cudaDeviceSynchronize() })?;
+                        // Layer start: the mark precedes everything below.
+                        cuda(unsafe { ds_fetch_mark(0) })?;
+                        for (i, e) in experts.iter().enumerate() {
+                            if plan.fetched(*e) {
+                                cuda(unsafe { ds_fetch_copy_h2d_early(slots[i], pinned[i], SLOT_BYTES) })?;
+                            }
+                        }
+                        unsafe { ds_fetch_unmark(0) };
+                        if plan.resident_routes > 0 {
+                            cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 0) })?;
+                            build(view, staged, 1, max_rows)?;
+                            cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, max_rows as i32, rows, max_rows as i32, x, out, 0, 8, 2) })?;
+                        }
+                        let mut used_one = false;
+                        if plan.fetched_routes > 0 {
+                            cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
+                            let late_out = if staged { unsafe { out.add(plan.resident_routes * HIDDEN) } } else { out };
+                            let slot_of = |e: usize| experts.iter().position(|&x| x == e).map(|i| slots[i] as usize);
+                            if let Some((hj, hr)) = late_one_descriptors::<TOP_K>(&refs, &plan, staged, slot_of) {
+                                let status = unsafe {
+                                    ds_moe_late_one(&mut scratch, &mut scratch_bytes, hj.as_ptr() as *const c_void, hj.len() as i32, hr.as_ptr() as *const c_void, hr.len() as i32, x, late_out, 8, 2)
+                                };
+                                if status != CUDA_ERROR_NOT_SUPPORTED {
+                                    cuda(status)?;
+                                    used_one = true;
+                                }
+                            }
+                            if !used_one {
+                                cuda(unsafe { ds_fetch_split_view(table, view, EXPERTS as i32, plan.mask.as_ptr(), 1) })?;
+                                let late = late_rows(&routes, &plan);
+                                build(view, staged, 1, late)?;
+                                cuda(unsafe { ds_moe_run_resident(&mut scratch, &mut scratch_bytes, jobs, late as i32, rows, late as i32, x, late_out, 0, 8, 2) })?;
+                                fallback += 1;
+                            } else {
+                                one_launch += 1;
+                            }
+                        }
+                        let got = read(out)?;
+                        cuda(unsafe { ds_fetch_join(0, ptr::null_mut()) })?;
+                        cuda(unsafe { cudaDeviceSynchronize() })?;
+                        for p in fresh {
+                            unsafe { cudaFree(p) };
+                        }
+                        let want = &reference[layout_index];
+                        let equal = if staged {
+                            let split_order = split_collect_order(&refs, Some(&plan));
+                            let single_order = split_collect_order(&refs, None);
+                            split_order.iter().enumerate().all(|(i, r)| {
+                                let j = single_order.iter().position(|s| std::ptr::eq(*s, *r)).unwrap();
+                                got[i * HIDDEN..(i + 1) * HIDDEN] == want[j * HIDDEN..(j + 1) * HIDDEN]
+                            })
+                        } else {
+                            got == *want
+                        };
+                        eprintln!(
+                            "fetch early + late one (flat {flat}): fetched {:?} staged {staged}: late pass {} -> {}",
+                            fetched,
+                            if plan.fetched_routes == 0 { "none" } else if used_one { "one launch" } else { "stock" },
+                            if equal { "bit-identical" } else { "DIFFERENT" }
+                        );
+                        ensure!(equal, "fetched {fetched:?} staged {staged} flat {flat}: outputs differ from the single pass");
+                    }
+                }
+            }
+            unsafe { ds_expert_flat_force(-1) };
+            let (early, one) =
+                unsafe { (ds_fetch_early_copies() - early_before, ds_moe_late_one_launches() - one_before) };
+            eprintln!("fetch early + late one: {early} early copies, {one} one-launch late passes, {fallback} stock late passes");
+            ensure!(early > 0 && one_launch > 0 && one as usize == one_launch && fallback > 0, "a path did not run");
+            unsafe { ds_moe_graph_release(scratch) };
+            owned.push(scratch);
+            Ok(())
+        })();
+        unsafe { ds_expert_flat_force(-1) };
         cuda(unsafe { cudaDeviceSynchronize() })?;
         for p in owned {
             unsafe { cudaFree(p) };

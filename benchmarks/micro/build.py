@@ -18,6 +18,8 @@ EXPERIMENTS = {
     "decode-paired-index-20261126-cross-row-micro": ("754d14583391755f53d5a96b3441cf833e94c262", None),
     "decode-round2-20261126-head-micro": ("experiment/c2-head-rows", None),
     "decode-round2-20261126-markov-micro": ("experiment/c2-markov-shortlist", None),
+    # Flat expert grid (WW_EXPERT_FLAT); its revision force-includes release_trace.cuh as build.rs does.
+    "verify-row-expert-micro": ("feature/expert-row-cost", None, "release_trace.cuh"),
 }
 
 
@@ -26,7 +28,7 @@ def main():
     parser.add_argument("experiment", choices=EXPERIMENTS)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    ref, patch = EXPERIMENTS[args.experiment]
+    ref, patch, *include = EXPERIMENTS[args.experiment]
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
                       cwd=ROOT, stdout=subprocess.DEVNULL).returncode:
         ref = "origin/" + ref
@@ -36,8 +38,9 @@ def main():
         if patch:
             subprocess.run(["git", "apply", str(HERE / patch)], cwd=tmp, check=True)
         toolkit = Path(os.environ.get("CUDA_HOME", "/usr/local/cuda"))
+        forced = ["-include", str(Path(tmp) / "native" / include[0])] if include else []
         subprocess.run([toolkit / "bin/nvcc", "-arch=sm_120f", "-std=c++17", "-O3",
-                        "-I" + str(Path(tmp) / "native"), HERE / (args.experiment + ".cu"),
+                        "-I" + str(Path(tmp) / "native"), *forced, HERE / (args.experiment + ".cu"),
                         "-lcublas", "-o", args.output.resolve()], check=True)
 
 
