@@ -1,0 +1,355 @@
+#!/bin/bash
+# turn_ttft.sh [--dry-run] STEP=<step> [ARM=<arm>] [NAME=VAL...] [WW_X=VAL...]
+# The turn-TTFT bracket (plans/turn-ttft-bracket.md), one step per invocation: every invocation finishes in < 10 min,
+# is started with nohup and polled by one background waiter. The session directory WW_BENCH_OUT is required (it
+# carries the session across invocations). A boot is a warm_bracket.sh HOLD=1 PRIME=none session: a cold boot of
+# WW_IMAGE with a fresh, empty private prefix tier (<out>/<boot>/hold/prefix-scratch), no prime, held in the
+# background (GPU lock, watchdog) until the next boot / release / end; the steps run their clients against it.
+#
+# Steps (ARM = the boot's arm; the held boot must be of that arm):
+#   boot ARM=<arm> [BOOT=<dir>]   release any held boot, then boot and hold ARM (dir BOOT, default ARM); records
+#                                 /metrics, free -b, the arm env. Arms: L (WW_PREFIX_TURN_STEPS=0), B (=1, gap 1024),
+#                                 B5 (gap 512), I (as B), K / KL (as B / L), Lg (as L). Boot env = production.env +
+#                                 identity pins + TIMERS (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1)
+#                                 + the arm + WW_X=VAL arguments
+#   g1 g2 t1a t1b t2a t2b         planning halves H1 / H2: greedy, T 1 seed 20261210, T 1 seed 1000
+#   c3a c3b                       H1 / H2 --clients 3, greedy
+#   solo1a solo1b solo2a solo2b   H1 / H2 --solo-client 1 / 2, greedy
+#   idle1 idle2                   H1 / H2 --history 8000 --tool-delay 0.5, greedy
+#   def1a def1b def2a def2b       default set split 3 + 2 tasks, C1 then --clients 2, greedy
+#   select                        prefix_grid.py select --kind turn on <out>/B g1,g2 -> <out>/select-turn.json
+#   pair HALF=a|b                 chain re-send of <out>/B's t1<HALF> (turn_ttft.py chain: recorded prompts in order,
+#                                 open loop, recorded seeds and tool delays) on the held boot (a fresh L-pair or B-pair)
+#   cold ARM=K|KL PICK=<i>        own boot K<i> / KL<i>: re-send pick i of select-turn.json verbatim as the first
+#                                 request (restored must be 0), then release. Or KEY=<task/turn.req> SRC=<boot>
+#                                 SRC_STEP=<step> LABEL=<l> (e.g. the idle-restored request on a fresh I boot)
+#   seed ARM=B|K [PICK=1]         own boot B-seed / K-seed: the pick at T 1 with SEED (default 20261210); on B the
+#                                 previous request is sent first (max_tokens 1) so the pick restores at its clip
+#   guard ARM=B|L PHASE=prime|c1|c6|25k
+#                                 release, then warm_bracket.sh C (prime: PRIME=cold PHASES=needle; others PRIME=warm
+#                                 PHASES=<phase>) with the arm env (no prefill timers unless GUARD_TIMERS=1)
+#   release                       release the held boot (log saved, Xid / fatal checked)
+#   end                           release, restore production, LiteLLM smoke (pong), delete the private tiers, report
+#   report                        turn_ttft_report.py <out>
+# Options: SET="WW_X=v,WW_Y=w" flips runtime-switchable flags (warm_bracket.py flip, idle engine) before a client
+#   step on the held boot (e.g. B5 as SET=WW_PREFIX_TURN_MIN_GAP=512 on a fresh B boot; snapshots carry the gap in
+#   their key, so values never restore each other's); TASKS=<ids> overrides a step's task list; STEP_TIMEOUT (900 s).
+# Faults: an Xid change or a fatal engine line after any step writes <out>/FAULT, releases the boot, restores
+#   production and exits 1; later invocations refuse to run until FAULT is removed.
+# Environment: WW_IMAGE (required), WW_BENCH_OUT (required), STOP_PRODUCTION=1 (when production is up), WW_GPU_LOCK,
+#   WW_GPUS, WW_ENV_FILE, WW_PORT / WW_BASE as lib.sh, LITELLM_BASE (http://127.0.0.1:4000), LITELLM_MODEL
+#   ("DeepSeek V4.1 Flash (Rust TP2)"). A held boot that is abandoned restores production when its hold expires
+#   (HOLD_MAX_S, default 3600; RESTORE_IF_EXPIRED=1). Run with `env -u SHELLOPTS bash`. Never uses pkill.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../tools/ww_env.sh
+source "$ROOT/tools/ww_env.sh"; ww_env_import
+die() { echo "turn_ttft: $*" >&2; exit 2; }
+MODE=real
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,42p' "$0"; exit 0 ;; esac
+EXTRA=()
+STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
+for a in "$@"; do
+    case $a in
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*) declare "$a" ;;
+    *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
+    *) die "unknown argument $a (NAME=VAL only)" ;;
+    esac
+done
+[ -n "$STEP" ] || die "STEP=<step> required (see --help)"
+SEED=${SEED:-20261210}
+STEP_TIMEOUT=${STEP_TIMEOUT:-900}
+TIMERS="WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1"
+H1=plan-configurator-state,plan-fastapi-review
+H2=plan-rust-async,plan-dashboard-spec
+PY=(python3 -I "$HERE/turn_ttft.py")
+PYG=(python3 -I "$HERE/prefix_grid.py")
+APP=(python3 -I "$ROOT/tools/app_build.py")
+SERVICE=white-whale-bench
+
+arm_env() { # arm_env ARM: the boot settings of an arm (on top of production.env and the identity pins)
+    case $1 in
+    L|KL|Lg) echo "WW_PREFIX_TURN_STEPS=0" ;;
+    B|K|I) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024" ;;
+    B5) echo "WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=512" ;;
+    *) return 1 ;;
+    esac
+}
+# step_args STEP: app_build.py arguments of a client step (empty: not a client step)
+step_args() {
+    local t1 t2 h="--history ${HISTORY:-40000}"
+    case $1 in
+    g1) echo "--tasks ${TASKS:-$H1} $h" ;;
+    g2) echo "--tasks ${TASKS:-$H2} $h" ;;
+    t1a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 20261210 $h" ;;
+    t1b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 20261210 $h" ;;
+    t2a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 1000 $h" ;;
+    t2b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 1000 $h" ;;
+    c3a) echo "--tasks ${TASKS:-$H1} --clients 3 $h" ;;
+    c3b) echo "--tasks ${TASKS:-$H2} --clients 3 $h" ;;
+    solo1a) echo "--tasks ${TASKS:-$H1} --solo-client 1 $h" ;;
+    solo1b) echo "--tasks ${TASKS:-$H2} --solo-client 1 $h" ;;
+    solo2a) echo "--tasks ${TASKS:-$H1} --solo-client 2 $h" ;;
+    solo2b) echo "--tasks ${TASKS:-$H2} --solo-client 2 $h" ;;
+    idle1) echo "--tasks ${TASKS:-$H1} --history 8000 --tool-delay 0.5" ;;
+    idle2) echo "--tasks ${TASKS:-$H2} --history 8000 --tool-delay 0.5" ;;
+    def1a|def1b|def2a|def2b)
+        t1=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import app_build as a; print(",".join(a.TASK_IDS[:3]))' "$ROOT/tools")
+        t2=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import app_build as a; print(",".join(a.TASK_IDS[3:]))' "$ROOT/tools")
+        case $1 in
+        def1a) echo "--tasks ${TASKS:-$t1} $h" ;; def1b) echo "--tasks ${TASKS:-$t2} $h" ;;
+        def2a) echo "--tasks ${TASKS:-$t1} --clients 2 $h" ;; def2b) echo "--tasks ${TASKS:-$t2} --clients 2 $h" ;;
+        esac ;;
+    esac
+}
+client_cmd() { # client_cmd STEP DIR: the full app_build command line of a client step
+    # shellcheck disable=SC2046
+    echo "${APP[*]} --base \$BASE $(step_args "$1") --transcripts $2/transcripts-$1" \
+         "--log-cmd 'docker logs -t --since {since} $SERVICE'"
+}
+is_client() { [ -n "$(step_args "$1")" ]; }
+
+OUT=${WW_BENCH_OUT:-}
+case $STEP in
+boot) [ -n "$ARM" ] || die "boot needs ARM="; arm_env "$ARM" >/dev/null || die "unknown arm $ARM" ;;
+cold) [ -n "$ARM" ] || die "cold needs ARM=K|KL (or I with KEY=)"; [ -n "$PICK$KEY" ] || die "cold needs PICK= or KEY=" ;;
+seed) case $ARM in B|K) ;; *) die "seed needs ARM=B|K" ;; esac ;;
+guard) case $ARM in B|L|B5|Lg) ;; *) die "guard needs ARM=B|L" ;; esac
+       case $PHASE in prime|c1|c6|25k) ;; *) die "guard needs PHASE=prime|c1|c6|25k" ;; esac ;;
+pair) case $HALF in a|b) ;; *) die "pair needs HALF=a|b" ;; esac ;;
+select|release|end|report) ;;
+*) is_client "$STEP" || die "unknown step $STEP" ;;
+esac
+
+# ---------------------------------------------------------------------------------------------- dry run
+if [ $MODE = dry ]; then
+    O=${OUT:-<WW_BENCH_OUT>}
+    echo "turn-ttft step $STEP: image ${WW_IMAGE:-<WW_IMAGE>}, out $O, extra boot env: ${EXTRA[*]:-(none)}"
+    case $STEP in
+    boot) echo "  release the held boot; BOOT_ENV=\"$TIMERS $(arm_env "$ARM") ${EXTRA[*]}\" PRIME=none HOLD=1" \
+               "NO_RESTORE=1 RESTORE_IF_EXPIRED=1 WW_BENCH_OUT=$O/${BOOT:-$ARM}/hold warm_bracket.sh (background);" \
+               "wait for HOLDING; /metrics + free -b" ;;
+    select) echo "  ${PYG[*]} select --kind turn --out $O --src $O/B --steps g1,g2" ;;
+    pair) echo "  ${PY[*]} chain --src $O/B --step t1$HALF --base \$BASE --log-cmd '...' > $O/<held>/pair-$HALF.jsonl" ;;
+    cold) echo "  boot ${ARM}${PICK} (fresh tier, $(arm_env "${ARM}" 2>/dev/null || arm_env B)); ${PY[*]} resend --src" \
+               "$O/${SRC:-B} --step <pick step> --key <pick key> --expect-cold --out $O/${ARM}${PICK}/resend-cold.json; release" ;;
+    seed) echo "  boot $ARM-seed; ${PY[*]} resend ... --temperature 1 --seed $SEED$([ "$ARM" = B ] && echo ' --prime-prev'); release" ;;
+    guard) echo "  release; PRIME=$([ "$PHASE" = prime ] && echo cold || echo warm) PHASES=$([ "$PHASE" = prime ] && echo needle || echo "$PHASE")" \
+                "BOOT_ENV=\"$(arm_env "$ARM") ${EXTRA[*]}\" NO_RESTORE=1 warm_bracket.sh C -> $O/guard-$ARM-$PHASE" ;;
+    release) echo "  touch <held>/hold/RELEASE; wait for DONE; Xid / fatal check" ;;
+    end) echo "  release; restore_production; LiteLLM smoke; rm -rf $O/*/hold/prefix-scratch; turn_ttft_report.py $O" ;;
+    report) echo "  python3 -I $HERE/turn_ttft_report.py $O" ;;
+    *) echo "  ${SET:+warm_bracket.py flip S:$SET; }$(client_cmd "$STEP" "$O/<held boot>") > $O/<held boot>/$STEP.jsonl" ;;
+    esac
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------------------------- real
+[ -n "$OUT" ] || die "set WW_BENCH_OUT to the session directory (shared by every step)"
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot create $OUT"
+[ "$STEP" = report ] && exec python3 -I "$HERE/turn_ttft_report.py" "$OUT"
+[ -e "$OUT/FAULT" ] && [ "$STEP" != end ] && die "$OUT/FAULT exists ($(head -1 "$OUT/FAULT")): stopped session"
+[ -n "${WW_IMAGE:-}" ] || die "set WW_IMAGE to the engine image under test"
+command -v docker >/dev/null || die "docker not found"
+docker image inspect "$WW_IMAGE" >/dev/null 2>&1 || die "image $WW_IMAGE not found (build it first)"
+export WW_BENCH_OUT=$OUT
+# shellcheck source=lib.sh
+source "$HERE/lib.sh"
+require_ww_image "$WW_IMAGE" || exit 2
+load_key || exit 1
+note() { echo "$(date -Is) $*" | tee -a "$OUT/runner.log"; }
+[ -f "$OUT/session.meta" ] || { echo "start=$(date -Is)"; echo "image=$WW_IMAGE"
+    echo "image_id=$(docker image inspect "$WW_IMAGE" --format '{{.Id}}')"
+    echo "revision=$(docker image inspect "$WW_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+    echo "xid_before=$(xid_count)"; echo "home_free_before=$(df -B1 --output=avail "$HOME" | tail -1)"; } > "$OUT/session.meta"
+metrics() { curl -s -m 20 ${API_KEY:+-H "Authorization: Bearer $API_KEY"} "$BASE/metrics"; }
+mem_available() { awk '/^MemAvailable/ {print $2 * 1024}' /proc/meminfo; }
+held() { [ -f "$OUT/HELD" ] && cat "$OUT/HELD"; }
+running() { docker ps -q -f "name=^$1\$" | grep -q .; }
+
+# release: end the held boot's hold, wait for warm_bracket.sh's exit trap (log saved, engine down), check faults
+release() {
+    local b; b=$(held) || return 0
+    [ -n "$b" ] || return 0
+    local d="$OUT/$b" i
+    touch "$d/hold/RELEASE"
+    for i in $(seq 1 120); do [ -e "$d/hold/DONE" ] && break; sleep 5; done
+    [ -e "$d/hold/DONE" ] || note "$b: hold did not finish within 10 min (check $d/hold)"
+    local xa fatal xb; xa=$(xid_count)
+    fatal=$("${PYG[@]}" scan "$d/hold/session.server.log.gz")
+    { echo "xid_after=$xa"; echo "fatal=$fatal"; echo "released=$(date -Is)"; } >> "$d/meta"
+    rm -f "$OUT/HELD"
+    xb=$(sed -n 's/^xid_before=//p' "$d/meta" | head -1)
+    note "$b: released (Xid $xb -> $xa, $fatal fatal line(s))"
+    if [ "$xa" != "$xb" ] || [ "$fatal" != 0 ]; then
+        echo "fault=1" >> "$d/meta"; echo "$b: Xid $xb -> $xa, $fatal fatal" > "$OUT/FAULT"; return 1
+    fi
+}
+# fault MSG: stop the session (release, restore production)
+fault() {
+    note "STOP: $*"; echo "$*" >> "$OUT/FAULT"
+    release || true
+    [ "${NO_RESTORE:-0}" = 1 ] || { note "restoring production"; restore_production; }
+    exit 1
+}
+# boot NAME ARM: start a held cold boot (warm_bracket.sh HOLD=1 PRIME=none) and wait until it serves
+boot() {
+    local name=$1 arm=$2 d="$OUT/$1"
+    release || fault "previous boot faulted"
+    [ -e "$d/meta" ] && die "$d exists: pick another BOOT= name"
+    running "$SERVICE" && die "a harness engine ($SERVICE) is already running outside this session"
+    mkdir -p "$d/hold"
+    local env; env="$TIMERS $(arm_env "$arm") ${EXTRA[*]}"
+    { echo "arm=$arm"; echo "env=$env"; echo "xid_before=$(xid_count)"; echo "boot_start=$(date -Is)"
+      echo "mem_available_before=$(mem_available)"; } > "$d/meta"
+    note "$name: boot $arm ($env)"
+    local t0; t0=$(date +%s)
+    BOOT_ENV="$env" PRIME=none HOLD=1 NO_RESTORE=1 RESTORE_IF_EXPIRED=1 HOLD_MAX_S=${HOLD_MAX_S:-3600} \
+        STOP_PRODUCTION=1 WW_BENCH_OUT="$d/hold" setsid nohup env -u SHELLOPTS bash "$HERE/warm_bracket.sh" \
+        > "$d/hold.out" 2>&1 < /dev/null &
+    local i
+    for i in $(seq 1 96); do
+        [ -e "$d/hold/HOLDING" ] && break
+        [ -e "$d/hold/DONE" ] && break
+        sleep 5
+    done
+    if [ ! -e "$d/hold/HOLDING" ]; then
+        echo "boot=failed" >> "$d/meta"; tail -5 "$d/hold.out" >&2
+        [ -e "$d/hold/DONE" ] || touch "$d/hold/RELEASE"
+        fault "$name: boot failed (see $d/hold.out)"
+    fi
+    echo "$name" > "$OUT/HELD"
+    echo "boot_s=$(( $(date +%s) - t0 ))" >> "$d/meta"
+    docker exec "$SERVICE" env | grep -E '^CUDA_|^WW_' | sort > "$d/env"
+    metrics > "$d/boot.metrics.json"; free -b > "$d/boot.free.txt"
+    local want; want=$(arm_env "$arm" | sed -n 's/.*WW_PREFIX_TURN_STEPS=\([01]\).*/\1/p')
+    grep -q "^WW_PREFIX_TURN_STEPS=$want\$" "$d/env" || fault "$name: container env lacks WW_PREFIX_TURN_STEPS=$want"
+    note "$name: serving after $(( $(date +%s) - t0 )) s"
+}
+# check NAME STEP T0: Xid / fatal lines since T0, container alive
+check() {
+    local name=$1 step=$2 t0=$3 d="$OUT/$1"
+    docker logs -t --since "$t0" "$SERVICE" > "$d/$step.engine.log" 2>&1
+    local fatal xa xb; fatal=$("${PYG[@]}" scan "$d/$step.engine.log"); xa=$(xid_count)
+    python3 -I "$HERE/analysis/prefill_timing.py" "$d/$step.engine.log" --min-rows 128 > "$d/$step.prefill-timing.txt" 2>&1 || true
+    gzip -f "$d/$step.engine.log"
+    xb=$(sed -n 's/^xid_before=//p' "$d/meta" | head -1)
+    { echo "fatal=$fatal"; echo "xid_after=$xa"; echo "end=$(date -Is)"; echo "mem_available_after=$(mem_available)"; } >> "$d/$step.meta"
+    running "$SERVICE" || fault "$name $step: engine container gone"
+    [ "$xa" = "$xb" ] && [ "$fatal" = 0 ] || fault "$name $step: Xid $xb -> $xa, $fatal fatal line(s)"
+}
+need_held() { # need_held ARM: the held boot's name (its arm must be ARM when ARM is given)
+    local b; b=$(held) || die "no held boot: run STEP=boot first"
+    [ -n "$b" ] || die "no held boot"
+    running "$SERVICE" || fault "$b: held engine is not running"
+    local a; a=$(sed -n 's/^arm=//p' "$OUT/$b/meta" | head -1)
+    [ -z "$ARM" ] || [ "$ARM" = "$a" ] || die "held boot $b is arm $a, not $ARM"
+    echo "$b"
+}
+flip() { # flip NAME STEP: SET= runtime flags on the held engine (idle)
+    [ -n "$SET" ] || return 0
+    local r; r=$(python3 -I "$HERE/warm_bracket.py" flip "S:$SET" --base "$BASE") || fault "$1 $2: flip $SET failed"
+    echo "set=$SET" >> "$OUT/$1/$2.meta"; echo "flip=$r" >> "$OUT/$1/$2.meta"; note "$1 $2: flipped $SET -> $r"
+}
+resend() { # resend BOOT LABEL ARGS...: turn_ttft.py resend on the held boot
+    local b=$1 label=$2; shift 2
+    local t0; t0=$(date +%s)
+    echo "start=$(date -Is)" > "$OUT/$b/resend-$label.meta"
+    timeout "$STEP_TIMEOUT" "${PY[@]}" resend --base "$BASE" --label "$label" --out "$OUT/$b/resend-$label.json" \
+        --log-cmd "docker logs -t --since {since} $SERVICE" "$@" 2>> "$OUT/$b/resend-$label.err" | tee -a "$OUT/runner.log"
+    echo "rc=${PIPESTATUS[0]}" >> "$OUT/$b/resend-$label.meta"
+    check "$b" "resend-$label" "$t0"
+}
+pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-turn.json
+    python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]))["requests"][int(sys.argv[2])-1]; print(r[sys.argv[3]])' \
+        "$OUT/select-turn.json" "$1" "$2" 2>/dev/null
+}
+
+case $STEP in
+boot)
+    stop_production
+    boot "${BOOT:-$ARM}" "$ARM" ;;
+release)
+    release || fault "release: fault on the held boot" ;;
+select)
+    "${PYG[@]}" select --kind turn --out "$OUT" --src "$OUT/${SRC:-B}" --steps "${SRC_STEP:-g1,g2}" | tee -a "$OUT/runner.log" ;;
+pair)
+    b=$(need_held "$ARM") || exit $?; d="$OUT/$b"; t0=$(date +%s)
+    [ -e "$d/pair-$HALF.jsonl" ] && die "$d/pair-$HALF.jsonl exists"
+    flip "$b" "pair-$HALF"
+    echo "start=$(date -Is)" >> "$d/pair-$HALF.meta"
+    metrics > "$d/pair-$HALF.metrics-before.json"
+    note "$b: pair-$HALF (chain re-send of ${SRC:-B}/t1$HALF)"
+    timeout "$STEP_TIMEOUT" "${PY[@]}" chain --src "$OUT/${SRC:-B}" --step "t1$HALF" --base "$BASE" \
+        --log-cmd "docker logs -t --since {since} $SERVICE" > "$d/pair-$HALF.jsonl" 2> "$d/pair-$HALF.err"
+    echo "rc=$?" >> "$d/pair-$HALF.meta"
+    metrics > "$d/pair-$HALF.metrics-after.json"
+    note "$b: pair-$HALF $(tail -1 "$d/pair-$HALF.err")"
+    check "$b" "pair-$HALF" "$t0" ;;
+cold|seed)
+    stop_production
+    if [ "$STEP" = seed ]; then PICK=${PICK:-1}; name="$ARM-seed"; else name="${BOOT:-$ARM${PICK:-$LABEL}}"; fi
+    if [ -n "$KEY" ]; then k=$KEY; src=${SRC:-B}; sstep=${SRC_STEP:?SRC_STEP= required with KEY=}
+    else
+        [ -f "$OUT/select-turn.json" ] || die "no select-turn.json: run STEP=select first"
+        k=$(pick_field "$PICK" key) || die "no pick $PICK in select-turn.json"
+        src=${SRC:-B}; sstep=$(pick_field "$PICK" step)
+    fi
+    arm_env "$ARM" >/dev/null || die "unknown arm $ARM"
+    boot "$name" "$ARM"
+    if [ "$STEP" = seed ]; then
+        args=(--temperature 1 --seed "$SEED"); [ "$ARM" = B ] && args+=(--prime-prev) || args+=(--expect-cold)
+        resend "$name" seed --src "$OUT/$src" --step "$sstep" --key "$k" "${args[@]}"
+    else
+        resend "$name" "${LABEL:-cold}" --src "$OUT/$src" --step "$sstep" --key "$k" --expect-cold
+    fi
+    release || fault "$name: fault" ;;
+guard)
+    release || fault "previous boot faulted"
+    stop_production
+    g="$OUT/guard-$ARM-$PHASE"; mkdir -p "$g"
+    prime=warm; phases=$PHASE; [ "$PHASE" = prime ] && { prime=cold; phases=needle; }
+    genv="$(arm_env "$ARM") ${EXTRA[*]}"; [ "${GUARD_TIMERS:-0}" = 1 ] && genv="$TIMERS $genv"
+    xb=$(xid_count); note "guard-$ARM-$PHASE: warm_bracket.sh C (PRIME=$prime PHASES=$phases BOOT_ENV=$genv)"
+    WW_BENCH_OUT="$g" PRIME=$prime PHASES=$phases BOOT_ENV="$genv" NO_RESTORE=1 STOP_PRODUCTION=1 \
+        timeout "$STEP_TIMEOUT" env -u SHELLOPTS bash "$HERE/warm_bracket.sh" C > "$g/guard.out" 2>&1
+    rc=$?; xa=$(xid_count)
+    { echo "rc=$rc"; echo "xid_before=$xb"; echo "xid_after=$xa"; echo "mem_available_after=$(mem_available)"; } > "$g/guard.meta"
+    note "guard-$ARM-$PHASE: rc=$rc"
+    [ "$xa" = "$xb" ] || fault "guard-$ARM-$PHASE: Xid $xb -> $xa" ;;
+end)
+    release || note "end: the held boot faulted (see FAULT)"
+    if [ "${NO_RESTORE:-0}" != 1 ]; then
+        note "restoring production"; restore_production
+        if production_running; then
+            for i in $(seq 1 60); do docker logs "${WW_PROD_CONTAINER:-white-whale}" 2>&1 | grep -q '^serving' && break; sleep 5; done
+            smoke=$(curl -s -m 120 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+                "${LITELLM_BASE:-http://127.0.0.1:4000}/v1/chat/completions" \
+                -d "{\"model\":\"${LITELLM_MODEL:-DeepSeek V4.1 Flash (Rust TP2)}\",\"max_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}]}" \
+                | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["choices"][0]["message"]; print("pong" if "pong" in (m.get("content") or "").lower() else "no pong")' 2>/dev/null)
+            note "production restored; LiteLLM smoke: ${smoke:-failed}"
+        else
+            note "RESTORE FAILED: production is not running (restore it by hand)"; touch "$OUT/RESTORE-FAILED"
+        fi
+    fi
+    rm -rf "$OUT"/*/hold/prefix-scratch
+    echo "home_free_after=$(df -B1 --output=avail "$HOME" | tail -1)" >> "$OUT/session.meta"
+    echo "end=$(date -Is)" >> "$OUT/session.meta"
+    python3 -I "$HERE/turn_ttft_report.py" "$OUT" | tee -a "$OUT/runner.log" ;;
+*)  # client step on the held boot
+    b=$(need_held "$ARM") || exit $?; d="$OUT/$b"; t0=$(date +%s)
+    [ -e "$d/$STEP.jsonl" ] && die "$d/$STEP.jsonl exists"
+    flip "$b" "$STEP"
+    echo "start=$(date -Is)" >> "$d/$STEP.meta"; echo "cmd=$(client_cmd "$STEP" "$d")" >> "$d/$STEP.meta"
+    metrics > "$d/$STEP.metrics-before.json"
+    note "$b: $STEP"
+    # shellcheck disable=SC2046  # step_args is a word list
+    timeout "$STEP_TIMEOUT" "${APP[@]}" --base "$BASE" $(step_args "$STEP") \
+        --transcripts "$d/transcripts-$STEP" --log-cmd "docker logs -t --since {since} $SERVICE" \
+        > "$d/$STEP.jsonl" 2> "$d/$STEP.err"
+    echo "rc=$?" >> "$d/$STEP.meta"
+    metrics > "$d/$STEP.metrics-after.json"
+    note "$b: $STEP done ($(grep -m1 regime "$d/$STEP.err" | cut -c1-80))"
+    check "$b" "$STEP" "$t0" ;;
+esac
+exit 0

@@ -529,6 +529,68 @@ python3 benchmarks/harness/verify_rows_report.py <session dir>...   # arm table 
 
 **Caveat (review 2026-12-11):** `WW_HEAD_PARALLEL_PREFILL` / `WW_HEAD_PARALLEL_MIXED` change computed values, not just a code path (the split and gathered prompt-attention paths are not bit-identical), so a runtime flip changes greedy hashes in phases where prompts run beside decoding (c6, 25k), and the prefix snapshots written during such an arm leak into the controls that follow. Run those arms last, compare them on TTFT, and wipe the private tier before the next control ([review](../../docs/notes/runtime-flags-2026-12-11-review.md)).
 
+### Turn-TTFT bracket (`turn_ttft.sh`)
+
+`WW_PREFIX_TURN_STEPS` ([plan](plans/turn-ttft-bracket.md), [note](../../docs/notes/turn-ttft-sub-grid-2026-12-11.md)).
+The session runs one step per invocation, so every command stays under 10 min and runs under `nohup`.
+`WW_BENCH_OUT` names the session directory and is required.
+
+- **Boot:** `STEP=boot ARM=<arm>` releases any held boot. It then starts `warm_bracket.sh HOLD=1 PRIME=none` in the
+  background:
+  - a cold boot with a fresh private tier, no prime and no arms;
+  - boot env: production, the identity pins, `WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1`, then the
+    arm's settings;
+  - the engine stays held under the GPU lock and the watchdog;
+  - `RESTORE_IF_EXPIRED=1`: an abandoned hold restores production when `HOLD_MAX_S` (3600 s) expires.
+- **Arms:** `L` (flag off), `B` (gap 1024), `B5` (gap 512), `I`, `K`, `KL`, `Lg`.
+- **Client steps** (`g1 g2 t1a … def2b`) run `tools/app_build.py` against the held engine. Each step keeps:
+  - the run JSONL and transcripts;
+  - `/metrics` before and after;
+  - its engine log (`.engine.log.gz`);
+  - `analysis/prefill_timing.py --min-rows 128` output.
+
+  An Xid change or a fatal line writes `FAULT`, releases the boot and restores production. `SET=WW_X=v` flips runtime
+  flags on the idle engine first (e.g. B5 on a B boot).
+- **Request classes** (`turn_ttft.py classes RUN.jsonl…`):
+  - classes: `first`, `tool` (+tool result), `user` (+user turn), `repeat` (restored to its last block);
+  - per request: prompt, restored and computed rows, TTFT, `prepare_ms` (`/metrics` `requests[]`, written by
+    `app_build.py` with `class` and `prev_finish`), engine prefill seconds, restore kind (`restore=turn` included) and
+    clips;
+  - per-class table and the prefill fit.
+
+  On the think-style-verify data it reproduces the note: 125 requests, mean TTFT 1.033 s, mean tail 7,518 rows, fit
+  0.316 s + 0.0966 ms/row.
+- **Picks** (`STEP=select`, i.e. `prefix_grid.py select --kind turn`): one `restore=turn` request each for +tool,
+  +user, crossing and fallback, from B's g1/g2.
+- **Cold re-sends** (`STEP=cold ARM=K|KL PICK=i`) re-send a pick as the first request of its own fresh boot, and
+  `restored` must be 0. The engine has no request flag that bypasses the tier. The picks share the ~38k history, so
+  each pick needs its own boot.
+- **Seeded re-sends** (`STEP=seed ARM=B|K`) send a pick at T = 1 with a fixed seed. On B the previous request goes
+  first with `max_tokens` 1, so the pick restores at its clip; on K the pick runs cold.
+- **Paired chain re-send** (`STEP=pair HALF=a|b` on fresh `L-pair` / `B-pair` boots): `turn_ttft.py chain` replays
+  B's `t1a` / `t1b` in recorded order, open loop. It sends the exact recorded messages with the same seeds,
+  temperature, `max_tokens` and think style, and waits the recorded tool delays.
+- **Guards** (`STEP=guard ARM=B|L PHASE=prime|c1|c6|25k`) run `warm_bracket.sh C`; `prime` is a cold prime with the
+  needle check.
+- **Report** (`turn_ttft_report.py`, also run by `STEP=end`, which restores production and runs the LiteLLM smoke):
+  - per-class tables per boot, step, arm and seed base;
+  - the paired B − L;
+  - gates 1-6, including the flag-off check `2bb91304ddcd`;
+  - the co-criteria and the kill rule;
+  - verdict: `stop`, `incomplete`, `reject` or `promote candidate`.
+
+```bash
+export WW_IMAGE=white-whale:<sha> WW_BENCH_OUT=benchmarks/results/agents/turn-ttft-<date> STOP_PRODUCTION=1
+nohup env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh STEP=boot ARM=L > $WW_BENCH_OUT/L-boot.log 2>&1 &
+nohup env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh STEP=g1 ARM=L > $WW_BENCH_OUT/L-g1.log 2>&1 &
+env -u SHELLOPTS bash benchmarks/harness/turn_ttft.sh --dry-run STEP=t1a   # the exact command of a step
+python3 -I benchmarks/harness/turn_ttft.py classes <boot>/t1a.jsonl <boot>/t1b.jsonl   # class table of any run
+```
+
+Unit tests: `python3 -m unittest tests.test_turn_ttft`. They cover the classifier on the trimmed fixture
+`tests/fixtures/turn_ttft`, chain and re-send against the mock engine's `/v1/chat/completions`, the report and the
+dry runs.
+
 ## Comparing with vLLM
 
 - Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.
