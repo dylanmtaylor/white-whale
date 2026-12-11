@@ -1,0 +1,3 @@
+2026-12-11T02:52:42-08:00 H T2: flipped WW_PREFIX_TURN_STEPS=1 -> {"arm": "S", "generation": 35, "changed": {"WW_PREFIX_TURN_STEPS": "1"}, "unset": []}
+2026-12-11T02:52:42-08:00 H: c3b as T2
+2026-12-11T02:59:12-08:00 H: T2 done (repeat regime: 35 of 49 requests restored beyond the in-process prediction (prom)

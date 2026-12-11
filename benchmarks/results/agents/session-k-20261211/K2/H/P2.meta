@@ -1,0 +1,10 @@
+set=WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2
+flip={"arm": "S", "generation": 26, "changed": {}, "unset": []}
+start=2026-12-11T02:33:28-08:00
+step=c3b
+cmd=python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --clients 3 --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-k-20261211/K2/H/transcripts-P2 --log-cmd 'docker logs -t --since {since} white-whale-bench'
+rc=0
+fatal=0
+xid_after=519
+end=2026-12-11T02:40:38-08:00
+mem_available_after=175799365632

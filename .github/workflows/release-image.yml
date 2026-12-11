@@ -6,7 +6,7 @@
 # kernels dominate), less with a warm GHA cache. Risks: disk (base image + target/ + BuildKit layers need ~35-40 GB,
 # hence the cleanup step; a "no space left on device" failure means more must be removed or a larger runner) and
 # memory (CARGO_BUILD_JOBS=2 keeps rustc + nvcc inside 16 GB).
-# Release: git tag v0.1.0 && git push origin v0.1.0  ->  ghcr.io/theogravity/white-whale:0.1.0 (README, "Pull a published image").
+# Release: git tag v0.1.0 && git push origin v0.1.0  ->  ghcr.io/theogravity/white-whale:0.1.0 (docs/setup.md, "Pull a published image").
 name: release-image
 
 on:
@@ -29,7 +29,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/theogravity/white-whale
-  # The model pack revision README pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
+  # The model pack revision docs/requirements.md pins; only its recipe/kernels/ directory is needed (build.rs WW_RECIPE_DIR).
   PACK_REPO: diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000
   PACK_REVISION: 6110453b901e4b51da66f539f3802b5c7f18e8e8
 
@@ -55,7 +55,7 @@ jobs:
       group: release-image-${{ github.event.inputs.tag || github.ref_name }}
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write   # the GitHub Release below; the checkout itself only reads
       packages: write
       id-token: write
       attestations: write
@@ -143,6 +143,44 @@ jobs:
           cache-to: type=gha,mode=min
           provenance: mode=max
           sbom: true
+
+      # GitHub Release for the tag: the notes are the CHANGELOG.md section whose heading names this tag or version
+      # (CONTRIBUTING.md: every production promotion adds one); without a section the body is just the image references.
+      # Idempotent: a re-run (workflow_dispatch) updates the existing release instead of failing.
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PRERELEASE: ${{ steps.v.outputs.prerelease }}
+        run: |
+          python3 - "$TAG" "$VERSION" > "$RUNNER_TEMP/notes.md" <<'PY'
+          import re, sys, pathlib
+          tag, version = sys.argv[1], sys.argv[2]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8") if pathlib.Path("CHANGELOG.md").exists() else ""
+          section = ""
+          for m in re.finditer(r"^(#{2,3}) [^\n]*\n", text, flags=re.M):
+              if tag in m.group(0) or version in m.group(0):
+                  end = re.search(r"^#{1,%d} " % len(m.group(1)), text[m.end():], flags=re.M)
+                  section = text[m.end(): m.end() + end.start()] if end else text[m.end():]
+                  break
+          print(section.strip() or "No CHANGELOG section for this tag.")
+          PY
+          {
+            echo
+            echo "Image: \`$IMAGE:$VERSION\` (also \`$IMAGE:sha-${{ steps.v.outputs.short }}\`)"
+            echo "Digest: \`$DIGEST\`"
+            echo
+            echo "Pull and run: see docs/setup.md (\"Pull a published image\"). Production image history: CHANGELOG.md."
+          } >> "$RUNNER_TEMP/notes.md"
+          flags=(--title "White Whale $TAG" --notes-file "$RUNNER_TEMP/notes.md")
+          [[ $PRERELEASE == true ]] && flags+=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" "${flags[@]}"
+          else
+            gh release create "$TAG" "${flags[@]}" --verify-tag
+          fi
 
       # Artifact attestations need a public repository (or GitHub Enterprise Cloud); the repo is private today, so
       # this step runs only once it is public. The build-push provenance and SBOM above are attached either way.

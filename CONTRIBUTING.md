@@ -1,18 +1,21 @@
 # Contributing
 
-Engine conventions that apply to every change. Docs layout: [docs/README.md](docs/README.md); tests:
-[docs/testing.md](docs/testing.md).
+Engine conventions that apply to every change, for anyone who edits the engine, its tools or its docs.
+Docs layout: [docs/README.md](docs/README.md); tests: [docs/testing.md](docs/testing.md).
 
 ## Runtime flags
 
 Rule (2026-12-11): **every new engine flag is runtime-switchable by default**, so warm brackets can flip it on one
 primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 
-- **How.** Register the flag in `FLAGS` (`src/runtime_flags.rs`) with a strict validator, the boot reader's own
-  parse as `encode`, and an `Override` cell. The reader consults the cell (one relaxed load) before its boot path, so
-  with no runtime change it behaves exactly as before. Cells change only at the top of the scheduler loop, between
-  engine calls: read the value once per step, per prompt layer, per draft call or at a request's admission, never
-  cache it across those boundaries.
+- **How.** Register the flag in `FLAGS` (`src/runtime_flags.rs`) with three parts:
+  - a strict validator;
+  - the boot reader's own parse as `encode`;
+  - an `Override` cell.
+
+  The reader consults the cell (one relaxed load) before its boot path, so with no runtime change it behaves exactly
+  as before. Cells change only at the top of the scheduler loop, between engine calls. Read the value once per step,
+  per prompt layer, per draft call or at a request's admission; never cache it across those boundaries.
 - **Identity.** A runtime value must behave exactly like a boot with that value: share the parse with the boot
   reader, and add a unit test (`src/runtime_flags/tests.rs`) that sets the flag through the store, reads it at the
   next boundary, returns to the boot value on reset, and refuses an invalid value with the store's 400 text.
@@ -26,3 +29,17 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 - Then regenerate `CONFIGURATION.md` (`python3 tools/gen_configuration.py`) and add the flag to the harness tests'
   value lists; warm-bracket usage: [benchmarks/harness/README.md](benchmarks/harness/README.md), "Runtime arm vs boot
   arm".
+
+## Production promotions
+
+- Every production promotion adds a [CHANGELOG.md](CHANGELOG.md) entry (newest first: image tag, date, change,
+  record links) and updates the current image in [docs/workstation.md](docs/workstation.md).
+- A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first. The release
+  workflow publishes the image and creates the GitHub Release with that section as its notes.
+
+## Documentation
+
+- Follow the [documentation guidelines](docs/documentation-guidelines.md): the document map, the form rules and the
+  checks to run before a docs commit.
+- Use the terms defined in the [glossary](docs/glossary.md), and link to it at a term's first use.
+- Working rules for agents (layout, build/test, benchmarking): [AGENTS.md](AGENTS.md).

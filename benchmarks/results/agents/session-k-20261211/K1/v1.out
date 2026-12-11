@@ -1,0 +1,13 @@
+/home/theo/llm/white-whale/benchmarks/results/agents/session-k-20261211/K1/V1/vllm-force.yml
+stop_production 2026-12-11T01:26:59-08:00
+boot_start 2026-12-11T01:26:59-08:00
+serving 2026-12-11T01:32:23-08:00
+warmup 2026-12-11T01:32:25-08:00
+arm_v0_start 2026-12-11T01:32:25-08:00
+arm_hold_start 2026-12-11T01:33:18-08:00
+arm_replay_start 2026-12-11T01:35:18-08:00
+end_start 2026-12-11T01:38:54-08:00
+restore_start 2026-12-11T01:39:00-08:00
+restore_done 2026-12-11T01:39:01-08:00
+done 2026-12-11T01:39:01-08:00
+vllm_reference rc=0

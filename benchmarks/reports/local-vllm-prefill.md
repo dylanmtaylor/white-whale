@@ -28,7 +28,7 @@ The adapter matched the packaged extension bit-for-bit on 16 real-weight fixture
 | 15,864 | 21.11 s | 14.26 s | 12.85 s |
 | 60,013 | 76.21 s | 50.64 s | 50.45 s |
 
-From the repository root, with the model downloaded at the documented path and the stack’s authentication key exported, use the following profile. The final overlay uses physical 128-token chunks and enables S8B. For each timing arm, set `DS4_HOST_PREFIX_DIR` to a new empty directory, restart the process to clear its RAM tier, warm it with the separate 11k input, and check that the prefix-reuse counter increases by zero for each timed request. Set `DS4_RECIPE_PREFILL=0` for the control. The 64-token comparison in the upper table uses the cold-prefill overlay followed by the reference-drafter overlay. The recipe and ExLlamaV3 license notices are included in the image. [Build prerequisites](../../README.md#setup-on-another-machine) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+From the repository root, with the model downloaded at the documented path and the stack’s authentication key exported, use the following profile. The final overlay uses physical 128-token chunks and enables S8B. For each timing arm, set `DS4_HOST_PREFIX_DIR` to a new empty directory, restart the process to clear its RAM tier, warm it with the separate 11k input, and check that the prefix-reuse counter increases by zero for each timed request. Set `DS4_RECIPE_PREFILL=0` for the control. The 64-token comparison in the upper table uses the cold-prefill overlay followed by the reference-drafter overlay. The recipe and ExLlamaV3 license notices are included in the image. [Build prerequisites](../../docs/setup.md#setup-on-another-machine) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 
 ```sh
 cargo build --release --locked --features recipe-prefill
@@ -77,7 +77,7 @@ Both historical runs began and ended with idle scheduler snapshots, reported zer
 
 ### Reproduce the two arms
 
-Use the current checkout for the profiles and benchmark drivers. Build the measured engine revision in a separate worktree. Its historical image config SHA-256 was `3d3aac20569105af552341eb2553423ced2574c9514a115b880457941e6e42c1`. It predates the optional FlashInfer backend. Later engine revisions change the kernels. Use the build prerequisites and model pack from the [main setup](../../README.md#setup-on-another-machine).
+Use the current checkout for the profiles and benchmark drivers. Build the measured engine revision in a separate worktree. Its historical image config SHA-256 was `3d3aac20569105af552341eb2553423ced2574c9514a115b880457941e6e42c1`. It predates the optional FlashInfer backend. Later engine revisions change the kernels. Use the build prerequisites and model pack from the [main setup](../../docs/setup.md#setup-on-another-machine).
 
 ```bash
 bench_dir="$(mktemp -d)"

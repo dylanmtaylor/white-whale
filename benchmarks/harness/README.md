@@ -1,12 +1,15 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production, model-cli and the repo's `compose.yml` use project `models`, service `white-whale`, so a harness `compose down` never removes production); production (model-cli) is container `white-whale`.
+How to measure **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine, for anyone running a benchmark or an experiment round (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)).
 
+- The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production, model-cli and the repo's `compose.yml` use project `models`, service `white-whale`, so a harness `compose down` never removes production); production (model-cli) is container `white-whale`.
 - Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
   `tools/ww_env.sh` (one deprecation line each).
 - Images built before the prefix rename (no `io.whitewhale.env-prefix` label) are refused: they would ignore every
   `WW_*` setting. Run them with the pre-rename checkout's own harness (`git worktree add /tmp/ds4-pre-ww 627e0f7`;
   `WT=` only swaps the `tools/` checkout and does not help).
+
+Terms ([C1/C6](../../docs/glossary.md#c1-c6), [prime](../../docs/glossary.md#prime), [wave](../../docs/glossary.md#wave), [bracket](../../docs/glossary.md#bracket), [arm](../../docs/glossary.md#arm), [round](../../docs/glossary.md#round), [identity test](../../docs/glossary.md#identity-test), [TTFT](../../docs/glossary.md#ttft)) are defined in the [glossary](../../docs/glossary.md).
 
 Everything used to produce the numbers in `../experiment-ledger.md` from round 35 on:
 
@@ -16,10 +19,12 @@ Everything used to produce the numbers in `../experiment-ledger.md` from round 3
 - profiling;
 - the analysis scripts.
 
-The final White Whale vs vLLM comparison ([BENCHMARKS.md](../../BENCHMARKS.md)) was driven by
-[`../results/agents/final-vllm-20261209/final.sh`](../results/agents/final-vllm-20261209/final.sh) (kept with its
-results): `SERVER=external` drivers plus `tools/long_decode.py --external` and `tools/six_streams.py --baseline` for vLLM.
-The app-fixture reference (planning / default sets) uses [`vllm_reference.sh`](vllm_reference.sh) (below).
+vLLM reference drivers:
+
+- **Final comparison:** the final White Whale vs vLLM comparison ([BENCHMARKS.md](../../BENCHMARKS.md)) was driven by
+  [`../results/agents/final-vllm-20261209/final.sh`](../results/agents/final-vllm-20261209/final.sh) (kept with its
+  results): `SERVER=external` drivers plus `tools/long_decode.py --external` and `tools/six_streams.py --baseline` for vLLM.
+- **App fixture:** the app-fixture reference (planning / default sets) uses [`vllm_reference.sh`](vllm_reference.sh) ([Comparing with vLLM](#comparing-with-vllm)).
 
 ## Requirements
 
@@ -50,15 +55,17 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
 - Identity pin: every harness boot runs with `WW_THINK_STYLE=none` (`lib.sh` `HARNESS_PINS`, applied after
   `production.env` and before the `ENV=VAL` arguments; `warm_bracket.sh` also lists it in `SESSION_ENV`, and the cold
-  gate arms carry it). Production injects the terse reasoning style (API.md "Reasoning style"), which changes every
-  thinking prompt, so the stored greedy references (r82, the planning hashes, `PRIME_REF`, `NEEDLE_REF`, the app
-  fixture) are valid only with the style off: `C` arms stay comparable to them. To measure the style, pass
-  `WW_THINK_STYLE=terse` (a driver argument, `BOOT_ENV`, or an arm flag: `plan` warns that such an arm's hashes differ
-  by design) or use the client side (`app_build.py --think-style terse`, hash key `task~terse`); the engine does not
-  inject twice. The tools also name the style in every request (`think_style`: `app_build.py` and `needles.py`
-  always, `needle_hash.py` always `none`, `quality_system.py` when `QUALITY_THINK_STYLE` is set; use
-  `QUALITY_THINK_STYLE=none` to pin it), so their plain runs stay plain against a terse-default engine such as
-  production.
+  gate arms carry it).
+  - Why: production injects the terse reasoning style (API.md "Reasoning style"), which changes every thinking prompt,
+    so the stored greedy references (r82, the planning hashes, `PRIME_REF`, `NEEDLE_REF`, the app fixture) are valid
+    only with the style off: `C` arms stay comparable to them.
+  - To measure the style, pass `WW_THINK_STYLE=terse` (a driver argument, `BOOT_ENV`, or an arm flag: `plan` warns that
+    such an arm's hashes differ by design) or use the client side (`app_build.py --think-style terse`, hash key
+    `task~terse`); the engine does not inject twice.
+  - The tools also name the style in every request (`think_style`: `app_build.py` and `needles.py` always,
+    `needle_hash.py` always `none`, `quality_system.py` when `QUALITY_THINK_STYLE` is set; use
+    `QUALITY_THINK_STYLE=none` to pin it), so their plain runs stay plain against a terse-default engine such as
+    production.
 - Benchmark containers use `restart: "no"` so a host reboot leaves the two inference GPUs available for the production
   service. Discard any incomplete benchmark arm after a restart and begin again with its private prefix tier empty.
 - Every driver accepts `ENV=VAL` arguments, applied last, so they always win, e.g.
@@ -231,7 +238,7 @@ The arms share one process, so anything stateful carries over:
 - the expert cache (fills per arm and phase are reported, compare them before reading a C6 delta);
 - the prefix RAM tier and page cache (the same for every arm after the prime);
 - CUDA allocator state;
-- process-wide fallbacks (a fault, see above).
+- process-wide fallbacks (a fault; [warm bracket mode](#warm-bracket-mode-warm_bracketsh)).
 
 Drafter and prompt-lookup state (`WW_ADAPTIVE_LOOKUP`, learned drafter) is per request and does not carry.
 Interleaved controls are the guard for the rest: compare an arm with its two neighbouring controls, never with a
@@ -268,10 +275,11 @@ control spread above the usual ±8 % C6 noise means the session is not usable fo
 ### Runtime arm vs boot arm
 
 Rule (binding since 2026-12-11): **if a flag is runtime-switchable, its arm is a runtime arm** on one primed engine
-(~3 min per arm); a cold boot per arm (~10–45 min) is only for flags that are boot-only. Engine flags are added
-runtime-switchable by default (`CONTRIBUTING.md`, "Runtime flags"). The list is `GET /admin/flags` `switchable`
-(CONFIGURATION.md, "Runtime flags endpoint"); the boot-only ones and why:
-[runtime flags 2026-12-11](../../docs/notes/runtime-flags-2026-12-11.md).
+(~3 min per arm); a cold boot per arm (~10–45 min) is only for flags that are boot-only.
+
+- Engine flags are added runtime-switchable by default (`CONTRIBUTING.md`, "Runtime flags").
+- The list is `GET /admin/flags` `switchable` (CONFIGURATION.md, "Runtime flags endpoint").
+- The boot-only ones and why: [runtime flags 2026-12-11](../../docs/notes/runtime-flags-2026-12-11.md).
 
 - **Runtime arm** = a set of flag flips: `NAME:FLAG=VAL[,FLAG=VAL]` in a `warm_bracket.sh` arm list (reset to the
   boot values, then set, then the effective values are verified). On an engine held with `HOLD=1`, the same arm by
@@ -318,7 +326,7 @@ A session is one boot + one prime + per arm the measured phases:
 |---|---|
 | One boot | ~1.5 min |
 | One prime, cold | ~8–9 min = 404k prime 3.5 + coding warm-up 4 + 25k 1 |
-| One prime, warm tier | a few seconds per 404k prompt to restore; measured 40–64 s, see above |
+| One prime, warm tier | a few seconds per 404k prompt to restore; measured 40–64 s ([Measured](#measured-r77-2026-12-07)) |
 | Per arm, the measured phases | C6 3 waves ~35 s, C1 3 waves ~10 s, 25k 2 waves ~45 s, flip/drain/snapshots ~15 s: ~2 min by the r73/r75 timings; budget up to ~7 min per arm with longer `PHASES` or slow drains |
 
 `C/X1/X2/C/X3/X4/C` = 7 arms: ~25 min with a cold prime, ~17 min warm, against ~70 min for the same bracket with
@@ -336,16 +344,22 @@ JSONL records the real tools print and writes step-timing lines with the engine'
 
 ### App phase (app-building agent fixture)
 
-`tools/app_build.py` drives five deterministic app-building agent sessions: a Vite + Three.js product configurator, a
-FastAPI + SQLite todo API with tests, a Rust CLI with clap + serde, a Next.js dashboard page with charts and a pandas
-data pipeline. `--tasks planning` selects four design-reasoning tasks instead: their turns ask for architecture and trade-off
-reasoning before any code, the live planning regime ([session B2](../reports/app-planning-20261210.md)). `--temperature`
-(default 0) samples; only T = 0 hashes are an identity gate. Each is a 3–4 turn conversation on the OpenAI chat route with three function tools (`write_file`,
-`read_file`, `run`): the model plans (thinking on) and writes files, and the driver answers every tool call with a
-canned result (file written, canned install/build/test output) after a tool delay, so the transcript grows like a real
-agent session. Greedy (temperature 0); history is replayed with the driver's own tool-call ids, so reruns send
-byte-identical prompts. Why: the headline C1/C6 fixtures decode code, while agent sessions spend much of their decode
-on planning and thinking text ([BENCHMARKS.md, throughput by content class](../../BENCHMARKS.md#throughput-by-content-class)).
+`tools/app_build.py` drives deterministic app-building agent sessions on the OpenAI chat route.
+
+| Task set | Tasks |
+|---|---|
+| default | five sessions: a Vite + Three.js product configurator, a FastAPI + SQLite todo API with tests, a Rust CLI with clap + serde, a Next.js dashboard page with charts and a pandas data pipeline |
+| `--tasks planning` | four design-reasoning tasks instead: their turns ask for architecture and trade-off reasoning before any code, the live planning regime ([session B2](../reports/app-planning-20261210.md)) |
+
+- **Sampling:** `--temperature` (default 0) samples; only T = 0 hashes are an identity gate.
+- **Turns:** each is a 3–4 turn conversation with three function tools (`write_file`, `read_file`, `run`): the model
+  plans (thinking on) and writes files.
+- **Tools:** the driver answers every tool call with a canned result (file written, canned install/build/test output)
+  after a tool delay, so the transcript grows like a real agent session.
+- **Reruns:** greedy (temperature 0); history is replayed with the driver's own tool-call ids, so reruns send
+  byte-identical prompts.
+- **Why:** the headline C1/C6 fixtures decode code, while agent sessions spend much of their decode on planning and
+  thinking text ([BENCHMARKS.md, throughput by content class](../../BENCHMARKS.md#throughput-by-content-class)).
 
 Since v2 (2026-12-09) the defaults reproduce the regime of a real session (~50k context, thinking on, long planning
 phases at ~130 tok/s): the v1 fixture sent prompts well below 50k, capped requests at 1,024 tokens and 2 per turn, and
@@ -353,7 +367,7 @@ answered tools instantly, so idle tool prefill never ran.
 
 | Option | `app` (v2 default) | `app-short` (v1, regression guard) | Why |
 |---|---|---|---|
-| `--history N` | 40000 | 0 | Frozen agent history before each session's first task (below); prompts start at ~45k |
+| `--history N` | 40000 | 0 | Frozen agent history before each session's first task (generated by `tools/app_history.py`, described after this table); prompts start at ~45k |
 | `--max-tokens` | 8192 | 1024 | Thinking phases are long; 1,024 cut most planning requests (`length_stops`) |
 | `--requests-per-turn` | 4 | 2 | Tool round trips per user turn |
 | `--tool-delay` (s) | 0.5 | 0 | Sleep before each canned tool result; > 0.2 s lets idle tool prefill start (`src/model.rs` `idle_tool_delay`) |
@@ -362,15 +376,19 @@ answered tools instantly, so idle tool prefill never ran.
 | `--clients` | 1 | 1 | 2–6: concurrent sessions, each runs every task (order rotated per client, own project names and history seed) |
 | `--solo-client K` | unset | unset | With `--clients 1`: client K's workload of a `--clients K+1` run (its rotation, project variant and history seed) alone, the solo reference for that client's hashes |
 
-The history (`tools/app_history.py`) is generated, not committed: seeded `random.Random`, stdlib only, so the same
-(N, seed) gives the same bytes on every host (default 40k: 98 messages, 152 KB, 39,871 real tokens; sha256 pinned in the tests). It is
-earlier work of the same family: eight small projects (Python, TypeScript, Rust) with user requests, planning in
-`reasoning_content`, `write_file` calls with complete source files, `run` calls and canned results, and short answers.
-Sizing uses per-kind characters-per-token ratios calibrated against the checkpoint tokenizer; the real count lands
-within ±2 % of N (tests; measured −1.1 % to +0.6 % at 5k–80k). A session's tasks share its history, so from the second
-task on the system + history prefix is restored. Idle tool prefill only runs for prompt + output up to
-`WW_IDLE_TOOL_PREFILL_MAX_TOKENS` (default 32,768): with the 40k history it cannot fire unless the engine is booted with
-a larger cap (the tool prints a note; pass `--idle-cap` to match).
+The history (`tools/app_history.py`) is generated, not committed.
+
+- **Determinism:** seeded `random.Random`, stdlib only, so the same (N, seed) gives the same bytes on every host
+  (default 40k: 98 messages, 152 KB, 39,871 real tokens; sha256 pinned in the tests).
+- **Content:** earlier work of the same family: eight small projects (Python, TypeScript, Rust) with user requests,
+  planning in `reasoning_content`, `write_file` calls with complete source files, `run` calls and canned results, and
+  short answers.
+- **Sizing:** per-kind characters-per-token ratios calibrated against the checkpoint tokenizer; the real count lands
+  within ±2 % of N (tests; measured −1.1 % to +0.6 % at 5k–80k).
+- **Reuse:** a session's tasks share its history, so from the second task on the system + history prefix is restored.
+- **Idle tool prefill:** only runs for prompt + output up to `WW_IDLE_TOOL_PREFILL_MAX_TOKENS` (default 32,768): with
+  the 40k history it cannot fire unless the engine is booted with a larger cap (the tool prints a note; pass
+  `--idle-cap` to match).
 
 Recorded per request (`rows`), per turn (`turns_summary`), per task (`segments`) and per session (summary):
 
@@ -391,17 +409,24 @@ Recorded per request (`rows`), per turn (`turns_summary`), per task (`segments`)
 | `regime` | `first-pass` (restores within `predicted_restore`: real-session prefill and TTFT) or `repeat` (some request restored more than this process stored: a byte-identical rerun or a warm tier; prefill share and TTFT are then not the real-session regime); also printed on stderr |
 | `log_error`, `errors` | The log command's failure (non-zero exit, missing file: never parsed as a log); per-client failures (an HTTP 429, a dropped stream: that client stops, the others go on, exit 1) |
 
-Output order: each task record is written as soon as the task finishes (a later failure keeps it), then one
-`"log": true` record with the log-derived per-task fields (`spec`, accepted / proposed per step, `prefix_lines` per
-request; `app_build.fold_log` merges them back), then the summary. `--require-probe` exits 2 with "engine has no
-spec_probe counters" before sending anything when `/metrics` lacks the probe block (an image without the probe ignores
-`WW_SPEC_PROBE=1` silently).
+Output order:
 
-Per task also (unchanged from v1): wall time, output tokens, decode tok/s, thinking share, `/metrics` deltas
-(`batch_steps`, `requests_started`, `prefix_reused_tokens`, `idle_tool_prefill_tokens`), output tokens per batch step,
-accepted and proposed drafts per drafted step from the engine's per-request `speculative source=… rounds proposed
-accepted` log lines (when a log is given), and the sha256 of the task's generated text (reasoning, content, tool names
-and arguments) for the identity gate.
+1. each task record is written as soon as the task finishes (a later failure keeps it);
+2. then one `"log": true` record with the log-derived per-task fields (`spec`, accepted / proposed per step,
+   `prefix_lines` per request; `app_build.fold_log` merges them back);
+3. then the summary.
+
+`--require-probe` exits 2 with "engine has no spec_probe counters" before sending anything when `/metrics` lacks the
+probe block (an image without the probe ignores `WW_SPEC_PROBE=1` silently).
+
+Per task also (unchanged from v1):
+
+- wall time, output tokens, decode tok/s, thinking share;
+- `/metrics` deltas (`batch_steps`, `requests_started`, `prefix_reused_tokens`, `idle_tool_prefill_tokens`);
+- output tokens per batch step;
+- accepted and proposed drafts per drafted step from the engine's per-request `speculative source=… rounds proposed
+  accepted` log lines (when a log is given);
+- the sha256 of the task's generated text (reasoning, content, tool names and arguments) for the identity gate.
 
 ```bash
 # standalone, C1 (production or a harness engine; the key and URL resolve as for the other tools)
@@ -417,13 +442,15 @@ python3 tools/app_history.py --tokens 40000 --count   # history size (real count
 PHASES=c1,25k,app WW_IMAGE=... STOP_PRODUCTION=1 env -u SHELLOPTS bash benchmarks/harness/warm_bracket.sh C X1:... C
 ```
 
-- **Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1`** (production since 2026-12-11). With it every
-  client of a fresh `--clients N` run writes its solo text (planning C3 `6f0b8546ab3a` = C1 `2bb91304ddcd` for client 0,
-  `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`, 12/12 task hashes). Without it a prompt chunk
-  that runs beside a decoder takes the gathered attention path, which is not bit-identical, so the text depends on
-  timing (fresh C3 `8fc8cd67219c`); references made that way (session F's C2/C3) are only valid with the flag off.
-  A C3 run after C1/C2 on the same boot restores most prompts and is a different (repeat) regime either way
-  ([head-parallel mixed](../reports/head-parallel-mixed-20261211.md), [identity](../reports/identity-concurrency-20261211.md)).
+- **Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1`** (production since 2026-12-11).
+  - With it every client of a fresh `--clients N` run writes its solo text (planning C3 `6f0b8546ab3a` = C1
+    `2bb91304ddcd` for client 0, `--solo-client 1` `0be79b2cd3c5`, `--solo-client 2` `0869ebd52269`, 12/12 task
+    hashes).
+  - Without it a prompt chunk that runs beside a decoder takes the gathered attention path, which is not
+    bit-identical, so the text depends on timing (fresh C3 `8fc8cd67219c`); references made that way (session F's
+    C2/C3) are only valid with the flag off.
+  - A C3 run after C1/C2 on the same boot restores most prompts and is a different (repeat) regime either way
+    ([head-parallel mixed](../reports/head-parallel-mixed-20261211.md), [identity](../reports/identity-concurrency-20261211.md)).
 - In a bracket the `app` phase's verdict metric is app decode tok/s (`app_tok_s`); the report adds `app t/s`,
   `app a/st` (accepted per drafted step), `think%` and `app ref` (hash identity against the session's own prime-app
   pass: `session ok`) columns. An app hash difference fails the app phase only: its tok/s leaves the verdict and the
@@ -527,7 +554,11 @@ WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 ARMS="P=prod@f K5=cap:5@f K2=cap:2@
 python3 benchmarks/harness/verify_rows_report.py <session dir>...   # arm table + step / forward fit on rows per step
 ```
 
-**Caveat (review 2026-12-11):** `WW_HEAD_PARALLEL_PREFILL` / `WW_HEAD_PARALLEL_MIXED` change computed values, not just a code path (the split and gathered prompt-attention paths are not bit-identical), so a runtime flip changes greedy hashes in phases where prompts run beside decoding (c6, 25k), and the prefix snapshots written during such an arm leak into the controls that follow. Run those arms last, compare them on TTFT, and wipe the private tier before the next control ([review](../../docs/notes/runtime-flags-2026-12-11-review.md)).
+**Caveat (review 2026-12-11):** `WW_HEAD_PARALLEL_PREFILL` / `WW_HEAD_PARALLEL_MIXED` change computed values, not just a code path (the split and gathered prompt-attention paths are not bit-identical).
+
+- A runtime flip changes greedy hashes in phases where prompts run beside decoding (c6, 25k).
+- The prefix snapshots written during such an arm leak into the controls that follow.
+- Run those arms last, compare them on TTFT, and wipe the private tier before the next control ([review](../../docs/notes/runtime-flags-2026-12-11-review.md)).
 
 ### Turn-TTFT bracket (`turn_ttft.sh`)
 
@@ -619,7 +650,9 @@ dry runs.
 - Then run the same workloads against it.
 
 Only `decode.sh`, `long_ctx.sh`, `prompts.sh`, `agent_tail.sh` and `quality.sh` support `SERVER=external` (not
-`mixed.sh`, `repro196.sh` or `warm_bracket.sh`). The 2026-12-08 comparison in [BENCHMARKS.md](../../BENCHMARKS.md) ran
+`mixed.sh`, `repro196.sh` or `warm_bracket.sh`).
+
+The 2026-12-08 comparison in [BENCHMARKS.md](../../BENCHMARKS.md) ran
 [`final.sh`](../results/agents/final-vllm-20261209/final.sh), which adds `tools/long_decode.py --external` (C6/C1 404k)
 and `tools/six_streams.py --baseline` (the prime) to the drivers below:
 
@@ -632,8 +665,10 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 The app fixture (planning and default sets, C1 and C3, T = 0 / 1) and the six-edit cold wave against vLLM have their
 own driver, [`vllm_reference.sh`](vllm_reference.sh): it stops production, boots model-cli's generated
 `dsv41-flash-exl3.yml` with a fresh LMCache disk dir, warms up, runs each arm of `ARMS` with vLLM's `/metrics`
-(`vllm:spec_decode_*` counters) saved before and after, and restores production on EXIT. vLLM reads thinking and
-effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the driver). Run it with nohup:
+(`vllm:spec_decode_*` counters) saved before and after, and restores production on EXIT.
+
+vLLM reads thinking and effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the
+driver). Run it with nohup:
 
 ```bash
 nohup env -u SHELLOPTS bash benchmarks/harness/vllm_reference.sh benchmarks/results/agents/<dir> > <dir>/driver.out 2>&1 &
@@ -677,8 +712,10 @@ Per-kernel micro harnesses from earlier rounds are in `../micro/`.
 | `hang/hang_watchdog.sh <out-dir> <label>` | Beside a boot: when `/metrics` shows active requests and `processed_tokens` frozen for 5 min, writes `HANG-<label>`, dumps host stacks, triggers a user GPU core if the boot armed one, runs cuda-gdb on any core, saves the log, stops the container |
 | `hang/hang_stacks.sh stacks <container> <out-prefix>` | gdb sidecar (`ds4-gdb:local`, `--pid=container:`, `SYS_PTRACE` only): 2 symbolised `thread apply all bt` samples 5 s apart, per-thread state/wchan, `/proc/<pid>/maps`, a `verdict=symbolised` line |
 | `hang/hang_stacks.sh cudacore <core> <binary\|container\|image> <out>` | `cuda-gdb target cudacore` on a GPU core (exception, kernel, `$errorpc` disassembly, warps, registers), no GPU used |
-| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override; it was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by the image gate); run 2026-12-07 (r74): all clean, mode 3 promoted |
+| `clear_mode3_hang.sh [--dry-run]` | R3-4 hang-clearance plan (5 light-nsys gates, mode 3 x3 / mode 1 x2, then 2 abx mode 3 with cores), production restored at the end. Defaults to `${WW_IMAGE:-white-whale:latest}` + the main checkout (`IMG=` / `WT=` override); see the note below the table |
 
+- `clear_mode3_hang.sh`: the default image was `tp2-r73-20261207`, which predates the `WW_*` rename and is refused by
+  the image gate; run 2026-12-07 (r74): all clean, mode 3 promoted.
 - The sidecar shares only the PID namespace, so gdb must read the engine's files through `/proc/<pid>/root`
   (`set sysroot`). With gdb's default `target:` sysroot it needs `CAP_SYS_ADMIN` to `setns`, gets EIO for the
   executable and every library, and prints only `??` frames (r3-kernels GX3, 2026-12-06).
@@ -702,7 +739,9 @@ Ledger rows up to round 42 name the scripts as run from `/tmp/c46`. Equivalents 
 | `hashcmp.py` | `analysis/compare_outputs.py` |
 | `/tmp/gemvbench/bench2.cu` | `kernels/gemv_bench.cu` |
 
-## Pitfalls we hit
+## Pitfalls
+
+<a id="pitfalls-we-hit"></a>
 
 - **Settings order.** A driver that exports its own defaults after the caller's arguments silently
   ignores them (the 2026-12-02 mixed runs ran with async peer prefill on). Here

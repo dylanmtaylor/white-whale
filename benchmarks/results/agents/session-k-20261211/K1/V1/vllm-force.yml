@@ -1,0 +1,245 @@
+services:
+  dsv41-flash-exl3:
+    # DeepSeek V4.1 Flash, calibrated EXL3 3-bit routed experts (checkpoint
+    # diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000, ~332 GB), served by the
+    # checkpoint's own recipe: vLLM nightly-5555a2d8 + its patch series + the vllm-exl3
+    # plugin + custom sm_120 kernels. This file mirrors recipe/serve/serve.sh (PROFILE=2x)
+    # defaults; everything below that differs from the recipe is called out.
+    #
+    # Runbook, tuning table and troubleshooting: docs/dsv41-flash-exl3-tuning-2026-11.md
+    # One-time setup (see AGENTS.md "DeepSeek V4.1 Flash setup"):
+    #   hf download diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000 \
+    #       --local-dir /mnt/models/dsv41-flash-exl3
+    #   cd /mnt/models/dsv41-flash-exl3/recipe && env -u SHELLOPTS bash docker/build.sh \
+    #       && env -u SHELLOPTS bash kernels/build.sh
+    # The pack lives OUTSIDE the HF cache layout on purpose: the recipe mounts the pack
+    # at its own path and builds kernels into its recipe/ directory.
+    #
+    # Memory: the stock recipe pins ~230 GiB of the host's 246 GiB (a third of the routed
+    # experts, the 103 GiB of Engram tables and the embedding). DSV41_ENGRAM_NVME=1 (below)
+    # leaves the Engram tables on NVMe, which leaves ~77 GiB of non-reclaimable vLLM memory (measured) plus the LMCache RAM tier set below. Stop the other model first
+    # (Qwen's LMCache pool alone is 128 GiB in /dev/shm). mem_limit caps the container so
+    # an overshoot kills it instead of the desktop; the recipe's own cap is 260g, which
+    # exceeds this host.
+    #
+    # Differences from the recipe defaults (tuned 2026-11-09 for <=6 concurrent long-context agents, 512k max
+    # context, compaction at 400k like Qwen):
+    #   - 512k served window, --max-num-seqs 6, prefill chunk 8192 (recipe: 1M, 8 seqs, 16384) and an
+    #     11 GiB/GPU fp8 KV pool = 2.77M tokens = 5.3x a full-length request, i.e. all six sessions at the
+    #     400k compaction limit stay resident. The 8192 chunk cuts the prefill VRAM peak by ~3.2 GiB (that
+    #     is what pays for the bigger pool) at ~10-30% lower cold-prefill throughput; decode is unchanged.
+    #     A 498k-token prefill peaks at ~95,870 of 97,887 MiB VRAM (1.97 GiB margin): do not raise
+    #     kv-cache-memory further. Measured: six concurrent ~404k-token requests all complete (265 s cold,
+    #     1-4 s when repeated). Alternative tested earlier: 1M window, chunk 16384, KV 6.5 GiB (1.64M tokens).
+    #     LMCache needs expandable_segments OFF (costs ~1.5 GiB allocator slack); sessions pushed out of
+    #     the GPU pool are restored from LMCache.
+    #   - Engram tables served from NVMe (patches/dsv41-engram-nvme) so the container fits in host RAM.
+    #   - port 8001 requires the LiteLLM master key (--api-key with the LITELLM_MASTER_KEY value, resolved by compose from the
+    #     gitignored models/.env; LiteLLM sends it via models.yaml `api_key: os.environ/LITELLM_MASTER_KEY`, so no
+    #     real key is stamped into tracked files).
+    #   - restart: always restores the container after exits and Docker/host restarts. If it crash-loops,
+    #     stop it and check /dev/shm for leaked allocations (see AGENTS.md).
+    #   - no serve.sh warmup loop: the first requests after boot compile the remaining
+    #     TileLang/Triton kernels and are slow.
+    #   - LMCache (patches/dsv41-lmcache: build_image.sh derives the image, start.sh runs the server): the
+    #     connector needs the server in the SAME container (CUDA IPC), PYTORCH_CUDA_ALLOC_CONF unset (IPC
+    #     does not work on expandable-segment/cumem memory), and SYS_PTRACE + seccomp=unconfined (pidfd_getfd).
+    #   - vision verified working through LiteLLM.
+    image: dsv41-flash-1017-exl3-3bpw-sm120-lmcache
+    container_name: dsv41-flash-exl3
+    init: true
+    network_mode: host
+    ipc: host
+    mem_limit: 240g
+    memswap_limit: 240g
+    cap_add:
+      - IPC_LOCK
+      - SYS_PTRACE
+    security_opt:
+      - seccomp=unconfined
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - /home/theo/llm/white-whale/benchmarks/harness/drafter_diff:/opt/drafter_diff:ro
+      - /mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3:ro
+      - ~/.cache/dsv41-flash-exl3:/root/.cache
+      - /mnt/models/dsv41-flash-exl3/recipe:/opt/recipe:ro
+      - /mnt/models/dsv41-flash-exl3/recipe/patches/vllm/sitecustomize.py:/usr/lib/python3.12/sitecustomize.py:ro
+      # 2026-11-08 CPU-runtime speedups (skip layers 20-39 on placeholder chunks of a replayed prompt, tokenizer render memo); not touched by our own patches below.
+      - /mnt/models/dsv41-flash-exl3/recipe/patches/vllm/decoder_replay_layers_skip.py:/usr/local/lib/python3.12/dist-packages/vllm/models/deepseek_v41/decoder_replay_layers.py:ro
+      - /mnt/models/dsv41-flash-exl3/recipe/patches/vllm/model_state_skip.py:/usr/local/lib/python3.12/dist-packages/vllm/models/deepseek_v41/nvidia/model_state.py:ro
+      - /mnt/models/dsv41-flash-exl3/recipe/patches/vllm/deepseek_v41_memo.py:/usr/local/lib/python3.12/dist-packages/vllm/tokenizers/deepseek_v41.py:ro
+      # NVMe-backed Engram tables (DSV41_ENGRAM_NVME=1 below): patched copies of two stock vllm files.
+      # Generated by patches/dsv41-engram-nvme/apply_patch.py; see that dir's diff and test.
+      - ~/llm/patches/dsv41-lmcache/start.sh:/opt/dsv41-lmcache/start.sh:ro
+      - ~/llm/patches/vllm-api-auth/patched/dsv41/authenticate.py:/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/serve/middleware/authenticate.py:ro
+      - ~/llm/patches/dsv41-engram-nvme/patched/engram.py:/usr/local/lib/python3.12/dist-packages/vllm/models/deepseek_v41/common/engram.py:ro
+      - ~/llm/patches/dsv41-engram-nvme/patched/ep_weight_filter.py:/usr/local/lib/python3.12/dist-packages/vllm/model_executor/model_loader/ep_weight_filter.py:ro
+      # 2026-11-14 CPU-runtime speedups in the vllm-exl3 plugin module (prefill host-expert split and
+      # the fat-path copy skip); mounted over the image's copy, as serve.sh does with CPU_EXPERTS=1.
+      - /mnt/models/dsv41-flash-exl3/recipe/patches/vllm-exl3/exl3_cpu_speedups.py:/usr/local/lib/python3.12/dist-packages/vllm_exl3/exl3.py:ro
+    environment:
+      PYTHONPATH: /opt/drafter_diff
+      CUDA_VISIBLE_DEVICES: "0,1"
+      TORCH_CUDA_ARCH_LIST: "12.0a"
+      FLASHINFER_CUDA_ARCH_LIST: "12.0f"
+      FLASHINFER_DISABLE_VERSION_CHECK: "1"
+      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+      NCCL_P2P_DISABLE: "0"
+      NCCL_CUMEM_ENABLE: "0"
+      NCCL_DEBUG: WARN
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+      VLLM_PLUGINS: vllm_exl3
+      DSV41_ENGRAM_DISK: "0"
+      DSV41_ENGRAM_INT4: "1"
+      # Keep the two int4 Engram tables (103 GiB) in the checkpoint shards on NVMe and read only the rows
+      # each step needs, instead of pinning them in host RAM (the stock recipe's ~230 GiB footprint does
+      # not fit this 246 GiB host). Bit-exact with the stock kernel; costs decode/prefill time.
+      DSV41_ENGRAM_NVME: "1"
+      # LMCache multiprocess server (started by start.sh beside vLLM): RAM tier + disk tier under
+      # ~/.cache/dsv41-flash-exl3/lmcache, LRU-evicted. Entries are ~1.7 KB/token, so 48 GiB of RAM holds
+      # ~27M tokens and 128 GiB of disk ~75M (every entry is written to both tiers). The disk tier survives restarts (verified: a 60k-token prompt
+      # restored in 1.5 s after a full restart vs 7.6 s cold; a 1M-token prompt in 1.9 s vs 109 s).
+      DSV41_LMCACHE_L1_GB: "48"
+      DSV41_LMCACHE_L2_GB: "128"
+      VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD: "0"
+      TILELANG_CACHE_DIR: /root/.cache/tilelang
+      TRITON_CACHE_DIR: /root/.cache/triton
+      # Kernel selection (kernels/build/*, built by kernels/build.sh).
+      XMOE_EXT: xmoe_bulk
+      EXL3_DO: "1"
+      EXL3_DO_MOD: xmoe_do_i8
+      # Host-expert plan: coldest 5,296 target experts stay in pinned host RAM, a
+      # 512-slot VRAM cache per GPU holds copies of the host experts decode used most.
+      EXL3_HOST_EXPERTS: /opt/recipe/plans/plan-1017-agent30-c512.json
+      EXL3_HOST_CACHE: "512"
+      EXL3_HOST_CACHE_HOT: "1"
+      EXL3_HOST_OVERLAP_SMS: "32"
+      EXL3_HOST_OVERLAP_SMS_PREFILL: "64"
+      EXL3_HOST_OVERLAP_GROUP: "16"
+      EXL3_FAT_SLICE: "0"
+      EXL3_LEAN_PREP: "1"
+      EXL3_FUSED_PREP: "1"
+      EXL3_PREP_IO: "1"
+      DS41_MHC_SPLITS: "80"
+      DS41_DENSE_GEMV: "1"
+      DS41_ROUTER_SPLITK: "1"
+      DS41_DENSE_ONE_COPY: "1"
+      DS41_DENSE_GEMV_MAX: "64"
+      DS41_DENSE_MBLOCK: "64"
+      DS41_DENSE_PY: /opt/recipe/kernels/sm120_dense2.py
+      DS41_DENSE_TABLE: /opt/recipe/kernels/sm120_dense_table_v2.json
+      DS41_WOA_FP8: "1"
+      DS41_WOA_ACTQ: "32"
+      DS41_WOA_ACTQ_TRITON: "1"
+      DS41_EMBED_HOST: "1"
+      DS41_INDEXER_BUF_MULT: "8"
+      DS41_INDEXER_EXPAND_CAP: "1"
+      DS41_ROPE_CAP: "1"
+      DS41_FP8_LMHEAD: "1"
+      DS41_FUSE_ROUTER: "1"
+      DS41_FUSE_HCPREP: "1"
+      DS41_FUSE_IDX: "1"
+      DS41_FUSE_OPROJ: "1"
+      DS41_CAR: "1"
+      DS41_CAR_PCIE_IPC: "1"
+      # Lossy prefill optimizations (8-bit all-reduce; int8 decode-once kernel): the
+      # recipe's shipped defaults. Set DS41_FP8AR=0 / switch EXL3_DO_MOD to xmoe_do for exact.
+      DS41_FP8AR: "1"
+      DS41_ROWTOPK: "1"
+      DENSE_HYBRID_M: "128"
+      # CPU host-expert runtime (cpuexp/, built for this CPU by cpuexp/build.sh): the host-RAM experts
+      # run on pinned CPU cores for DECODE instead of being read over PCIe. Pools derive from the L3
+      # layout (9965WX: 0-4,6-10;12-16,18-22); 251.8 GB/s measured (minimum 180). Measured 2026-11-09:
+      # +12-17% decode vs GPU-only, but PREFILL on the CPU pools was 15-30% slower, so it stays off.
+      # Do NOT drop the VRAM expert cache (EXL3_HOST_CACHE=0) to enlarge the KV pool: with only 10 pool
+      # cores the CPU jobs then take ~2.9 ms (vs ~0.5 ms) and decode falls 2.3x at 4 streams.
+      EXL3_CPU_EXPERTS: "1"
+      EXL3_CPU_EXPERTS_LIB: /opt/recipe/cpuexp/build
+      EXL3_CPU_EXPERTS_PREFILL: "0"
+      # Diffbot's 2026-11-08 CPU-runtime update (recipe docs/CHANGELOG.md; serve.sh turns four changes on with CPU_EXPERTS=1). We keep two and turn two off,
+      # measured here (docs/dsv41-flash-exl3-tuning-2026-11.md section 9): KEPT = layers 20-39 skipped on placeholder chunks + tokenizer render memo (the three
+      # mounts in volumes): prefill 6-9% faster, six concurrent 404k prompts 197 s instead of 265 s. OFF = EXL3_CPU_EXPERTS_ISOLATE (moves the worker's threads off
+      # the CPU pool cores, which squeezes our NVMe Engram gather thread pool: 505k prefill +8% slower) and DS41_MXFP8_TACTIC (fixed CUTLASS 128x128 tile tuned for
+      # chunk 16384, slightly slower at our chunk 8192). Remove the three mounts to restore the pre-update runtime.
+      EXL3_CPU_EXPERTS_ISOLATE: "0"
+      # Diffbot's 2026-11-14 CPU-runtime revision (HF b98e; recipe docs/CHANGELOG.md, serve.sh's DS41_CPU_SPEEDUPS=2
+      # set). We bypass serve.sh, so mirror its additions except the two switches measured off above.
+      EXL3_DO_MIN_TOKENS: "128"          # decode-once prefill MoE from 128 tokens (was 257)
+      EXL3_CPU_PF_STREAM_M: "16"         # CPU prefill: experts with <=16 rows read each linear once
+      EXL3_CPU_PF_TOP_SMALL: "10"        # inert while EXL3_CPU_EXPERTS_PREFILL=0; kept at serve.sh defaults
+      EXL3_CPU_PF_TOP_SMALL_MIN: "257"
+      EXL3_CPU_PF_TOP_SMALL_MAX: "4096"
+      EXL3_CPU_PF_TOP_HI: "20"
+      EXL3_CPU_PF_TOP_HI_MIN: "1025"
+      EXL3_FAT_SKIP_DEAD: "1"            # fat path: no dead packed gate/up copies (exact)
+      # OFF, measured 2026-11-15 at our chunk 8192: with DS41_WKV_REPLICATE=1 + DS41_MHC_OVERLAP=3 a 498k cold prefill took 70-71 s
+      # (vs 39.9 s with both off) and its VRAM margin was thinner; upstream tuned them for chunk 16384.
+      DS41_WKV_REPLICATE: "0"
+      DS41_WKV_MIN_ROWS: "1024"
+      DS41_MHC_OVERLAP: "0"
+      DS41_ACTQ_STRIDED: "1"             # wo_a FP8 round trip reads its strided input (exact)
+      # Chat encoding / DSML tool parsing patches (v41-*.diff in the image).
+      VLLM_DS41_REPLAY_FINAL_WINDOW: "1"
+      VLLM_DS41_SEGMENT_ENCODE: "1"
+      VLLM_DS41_EFFORT_ALIASES: "1"
+      VLLM_DS41_API_TOOLS: "1"
+      VLLM_DS41_API_SYSTEM: "1"
+      VLLM_DS41_API_SYSTEM_CLEAN: "1"
+      VLLM_DS41_DEVELOPER_AS_SYSTEM: "1"
+      VLLM_DS41_RESPONSE_FORMAT: "1"
+      VLLM_DS41_TOOL_CHOICE_NONE: "1"
+      VLLM_DS41_SYSTEM_TURN: "1"
+      VLLM_DS41_DSML_STRICT: "1"
+      VLLM_DS41_NAMESPACES: "1"
+      VLLM_DS41_THINKING_PRECEDENCE: "1"
+    entrypoint: ["/opt/dsv41-lmcache/start.sh"]
+    # String form so model-cli's flag extraction sees the quoted served name; compose
+    # splits it shell-style.
+    command: >-
+      serve /mnt/models/dsv41-flash-exl3
+      --tensor-parallel-size 2
+      --host 0.0.0.0
+      --port 8001
+      --api-key ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in ~/llm/models/.env}
+      --max-model-len 524288
+      --kv-cache-dtype fp8
+      --kv-cache-memory 11811160064
+      --gpu-memory-utilization 0.92
+      --max-num-seqs 6
+      --max-num-batched-tokens 8192
+      --kernel-config '{"enable_flashinfer_autotune":false,"enable_jit_warmup":false}'
+      --block-size 64
+      --quantization exl3
+      --tokenizer-mode deepseek_v41
+      --tool-call-parser deepseek_v41
+      --enable-auto-tool-choice
+      --reasoning-parser deepseek_v41
+      --served-model-name "DeepSeek V4.1 Flash"
+      --trust-remote-code
+      --disable-custom-all-reduce
+      --linear-backend marlin
+      --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","custom_ops":["all"],"cudagraph_decoder_replay":false}'
+      --cudagraph-capture-sizes 1 2 4 6 8 12 16 24 32 36
+      
+      --logits-processors force_tokens:ForceTokens
+      --speculative-config '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic"}'
+      --kv-transfer-config '{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both"}'
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["1", "2"]
+              capabilities: [gpu]
+    stop_grace_period: 240s
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
+      interval: 15s
+      timeout: 30s
+      retries: 20
+      start_period: 3600s

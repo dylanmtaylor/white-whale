@@ -2,11 +2,15 @@
 
 This is the story of the optimisation campaign behind White Whale, written for engineers who want to know why a
 from-scratch Rust and CUDA engine ended up ahead of vLLM on this model and these two GPUs, and what was tried along
-the way. It is a digest, not a changelog: every number links to its source, and the
-[experiment ledger](benchmarks/experiment-ledger.md) is the record. Where two sources disagree, the text says so.
-Estimates are marked as estimates. "As built" marks a rejected idea that might work with a different design.
+the way. How to read it:
 
-Shorthand used throughout:
+- It is a digest, not a changelog: every number links to its source, and the
+  [experiment ledger](benchmarks/experiment-ledger.md) is the record.
+- Where two sources disagree, the text says so.
+- Estimates are marked as estimates.
+- "As built" marks a rejected idea that might work with a different design.
+
+Shorthand used throughout (the [glossary](docs/glossary.md) defines more terms):
 
 | Term | Meaning |
 |---|---|
@@ -20,16 +24,25 @@ Shorthand used throughout:
 
 ## 1. What the engine is, and the constraints
 
-**Model.** DeepSeek V4.1 Flash as the Diffbot EXL3 3-bit pack: 40 layers, 384 routed experts per layer with top-6
-routing, sparse attention with a top-512 indexer, n-gram Engram tables, and a 3-layer MTP (DSpark) drafter
+**Model.** DeepSeek V4.1 Flash as the Diffbot EXL3 3-bit pack
 ([kernel roofline](docs/notes/kernel-roofline-r73-2026-12-07.md), [speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md),
-[development history](docs/notes/development-history.md)). One routed expert is 13,315,584 bytes. The ~322 GB pack
-does not fit in the host's ~246 GB of page cache ([ledger, prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28)).
+[development history](docs/notes/development-history.md)):
 
-**Hardware.** Two RTX PRO 6000 Blackwell (96 GB, sm_120) at 1,702 GB/s measured each, 54 GB/s one way over PCIe
-peer-to-peer, and a 24-core Threadripper PRO 9965WX with 256 GB RAM ([roofline report](benchmarks/reports/roofline.md),
+- 40 layers, 384 routed experts per layer with top-6 routing;
+- sparse attention with a top-512 indexer, n-gram Engram tables, and a 3-layer MTP (DSpark) drafter;
+- one routed expert is 13,315,584 bytes;
+- the ~322 GB pack does not fit in the host's ~246 GB of page cache
+  ([ledger, prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28)).
+
+**Hardware** ([roofline report](benchmarks/reports/roofline.md),
 [ledger, prompt shards](benchmarks/experiment-ledger.md#prompt-shards-from-gpu-resident-experts-2026-11-29),
-[README](README.md#benchmark-workstation)). The single-token weight-read floor is 6.48 ms, i.e. 154 target-only tok/s
+[README](README.md#benchmark-workstation)):
+
+- two RTX PRO 6000 Blackwell (96 GB, sm_120) at 1,702 GB/s measured each;
+- 54 GB/s one way over PCIe peer-to-peer;
+- a 24-core Threadripper PRO 9965WX with 256 GB RAM.
+
+The single-token weight-read floor is 6.48 ms, i.e. 154 target-only tok/s
 ([roofline report](benchmarks/reports/roofline.md)). Every decode rate above that comes from speculation.
 
 **The layout the campaign converged on** ([engine guide](docs/engine.md), [static placement](docs/notes/static-expert-placement.md),
@@ -101,7 +114,7 @@ The method is half the story. Most wrong turns in the ledger were measurement er
 
 Identity is what makes small A/Bs possible. With bit-identical outputs, two arms do the same work token for token,
 so a 1 % step-time difference belongs to the engine, not to the text. Speculative decoding makes this matter twice:
-different text drafts differently, which changes throughput (see the traps below).
+different text drafts differently, which changes throughput ([traps](#traps-that-produced-wrong-conclusions)).
 
 ### Instruments
 
@@ -128,12 +141,18 @@ different text drafts differently, which changes throughput (see the traps below
 
 ### Warm bracket mode
 
-A cold-boot arm costs ~9.8 min: boot, a 404k prime, a second cold prefill in the C6 warm-up wave, then the measured
-phases. Warm mode boots and primes once and flips dispatch-only flags through `POST /admin/flags`: 94–99 s per arm,
-36 arms in 62.7 min against ~353 min cold. Warm controls agreed with each other to 0.00 ms (C1) and 0.06 ms (C6), and
-`WW_FAST_ATTN_V2=0` reproduced r75's cold delta ([r77](benchmarks/reports/r77-warm-kernels-20261207.md),
+Warm mode boots and primes once, then flips dispatch-only flags through `POST /admin/flags`
+([r77](benchmarks/reports/r77-warm-kernels-20261207.md),
 [harness README](benchmarks/harness/README.md#warm-bracket-mode-warm_bracketsh), [runtime flags](docs/notes/runtime-flags-2026-12-07.md)).
-Boot-time and prompt-path settings still need cold boots, and every warm winner was confirmed cold.
+
+| | Cold-boot arm | Warm arm |
+|---|---|---|
+| Time per arm | ~9.8 min: boot, a 404k prime, a second cold prefill in the C6 warm-up wave, then the measured phases | 94–99 s |
+| 36 arms | ~353 min | 62.7 min |
+
+- Warm controls agreed with each other to 0.00 ms (C1) and 0.06 ms (C6).
+- `WW_FAST_ATTN_V2=0` reproduced r75's cold delta.
+- Boot-time and prompt-path settings still need cold boots, and every warm winner was confirmed cold.
 
 ### Traps that produced wrong conclusions
 
@@ -150,7 +169,7 @@ Boot-time and prompt-path settings still need cold boots, and every warm winner 
 | The harness overrode the caller | A mixed-workload script exported its own `WW_TP2_ASYNC_PEER=1` after the caller's settings; a test override ran a 256 MiB pool and non-production placement | [ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials), [pool trap](benchmarks/experiment-ledger.md#benchmark-trap-transient-pool-size-in-the-override-2026-11-29), [rounds 31–32](benchmarks/experiment-ledger.md#rounds-31-to-32-production-profiles-and-vllm-comparisons) |
 | A flag silently took the old path | `WW_RESIDENT_NOWAIT` only takes its branch with `WW_MOE_STATS` off, so an earlier rejection had measured the waiting path and was void | [F2](benchmarks/reports/f2-resident-nowait-20261205.md) |
 | Tracer inflation | Backtraces inflated the 404k step from ~117 to 132 ms; traced `cudaFree` costs ~720 µs; traced C1 host time overstated the launch lever about threefold | [profile](benchmarks/reports/profile-coding-404k-20261205.md), [idle attribution](docs/notes/idle-attribution-2026-12-06.md), [C1 launch removal](docs/notes/c1-launch-removal-2026-12-08.md) |
-| One seed base is one sample | Seeded T = 1 at C1 is near-deterministic (a repeat reproduced the terse arm's hash exactly), so session E's three plain controls were one draw and its terse arm one more. The terse arm's +12–14 % tok/s and 22.8k → 10.8k thinking tokens per task came from that draw; paired runs over two seed bases showed no effect (thinking tokens per task plain 20.4k / 12.0k, terse 10.8k / 18.1k) | [session E](benchmarks/reports/session-e-20261210.md), [ledger](benchmarks/experiment-ledger.md), "Think-style verification" |
+| One seed base is one sample | Seeded T = 1 at C1 is near-deterministic (a repeat reproduced the terse arm's hash exactly), so session E's three plain controls were one draw and its terse arm one more. The terse gain (§5) came from that draw; paired runs over two seed bases showed no effect ([numbers](BENCHMARKS.md#throughput-by-content-class)) | [session E](benchmarks/reports/session-e-20261210.md), [ledger](benchmarks/experiment-ledger.md), "Think-style verification" |
 | Replay vs fresh at C3 | Session D's C3 greedy reference replayed two clients from prompts its own C1/C2 passes had stored; a fresh C3 wrote different text, which looked like a prefix-grid or image regression. Neither: the round-7 head-parallel gate made prompt numerics depend on whether another session was decoding | [identity](benchmarks/reports/identity-concurrency-20261211.md) |
 
 ## 3. The journey in phases
@@ -158,9 +177,10 @@ Boot-time and prompt-path settings still need cold boots, and every warm winner 
 ### Phase A. Bring-up and correctness (2026-11-25 to 11-27)
 
 **Bottleneck.** A correct engine first: checkpoint reader, 40-layer target, sparse attention with a compressed
-cache, Engram lookup, EXL3 expert kernels, HTTP adapters. The first build matched the first token on 4/4 reference
-prompts but 0/4 full continuations; matching the deployed sm_120 attention byte format fixed the first token
-everywhere and one full continuation ([development history](docs/notes/development-history.md)).
+cache, Engram lookup, EXL3 expert kernels, HTTP adapters ([development history](docs/notes/development-history.md)).
+
+- The first build matched the first token on 4/4 reference prompts but 0/4 full continuations.
+- Matching the deployed sm_120 attention byte format fixed the first token everywhere and one full continuation.
 
 **Shipped** ([ledger, bring-up](benchmarks/experiment-ledger.md#bring-up-two-card-tuning-and-ceilings-2026-11-25--report-roofline-development-history)
 unless noted):
@@ -181,17 +201,24 @@ The drafter is not a lookup table. It is the checkpoint's 3-layer MTP head with 
 confidence head; prompt and output lookup are a separate source chosen per round
 ([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md)).
 
-**Rejected:** splitting all dense projections across both cards and direct remote expert reads (both slowed short
-coding); draft maximum 5 (−8.5 to −8.7 %); CPU host-expert overlap (C4 −6.7 %); Hyperflare-style depth calibration
-(−4.6 / −2.4 %); fixed and cost-aware shared draft budgets (−3 to −8 %); MoE-group CUDA graphs (±0.5 %)
-([ledger, earlier reports](benchmarks/experiment-ledger.md#earlier-reports-migrated), [concurrent edits](benchmarks/reports/concurrent-edits.md)).
+**Rejected** ([ledger, earlier reports](benchmarks/experiment-ledger.md#earlier-reports-migrated), [concurrent edits](benchmarks/reports/concurrent-edits.md)):
+
+- splitting all dense projections across both cards and direct remote expert reads (both slowed short coding);
+- draft maximum 5 (−8.5 to −8.7 %);
+- CPU host-expert overlap (C4 −6.7 %);
+- Hyperflare-style depth calibration (−4.6 / −2.4 %);
+- fixed and cost-aware shared draft budgets (−3 to −8 %);
+- MoE-group CUDA graphs (±0.5 %).
 
 ### Phase B. Prefill: from 64-token chunks to a two-GPU prompt path (2026-11-26 to 11-30)
 
 **Bottleneck.** With 64-token chunks cold prefill was 4.1–8.3× slower than vLLM (505k: 438.1 vs 52.9 s)
 ([ledger](benchmarks/experiment-ledger.md#wide-tp2-prefill-and-the-packs-s8b-kernel-2026-11-2627--report)). Profiles then
-showed both GPUs idle 55 % of a 60k prompt, a host bounce of the layer-20 activation and synchronous peer copies
-([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27)).
+showed ([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27)):
+
+- both GPUs idle 55 % of a 60k prompt;
+- a host bounce of the layer-20 activation;
+- synchronous peer copies.
 
 **Shipped** (cold samples with same-seed controls):
 
@@ -211,14 +238,20 @@ Two of these changed the output class on purpose (FP16 peer sums, BF16 residual 
 HumanEval first; BF16 streams flipped one HumanEval item (159 vs 160 of 164) and were kept on the owner's preference
 ([ledger, rounds 25–30](benchmarks/experiment-ledger.md#rounds-25-to-30-prompt-storage-and-peer-transfers)).
 
-**Rejected, with reasons:** 12k and 16k chunks on the early path (slower, and 16k faulted); a full-slot path for every
-prompt before static placement (~1.9 s vs ~1.0 s per chunk); event-ordered peer copies on round 11 (Xid 31; re-gated
-safely on round 12); a pinned host expert tier (0 hits within one process); preloading layers (evicts Engram pages);
-an Engram random-read hint (synchronous gathers made random NVMe reads cost more); `mlock` of the Engram tables (helps
-after decode, costs ~1–2 s fresh, not deployed); any owner/peer expert split other than even (monotonically worse)
-([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27),
+**Rejected, with reasons** ([ledger, cold prefill round 2](benchmarks/experiment-ledger.md#cold-prefill-round-2-2026-11-27),
 [prompt index selection](benchmarks/experiment-ledger.md#prompt-index-selection-2026-11-28),
-[earlier CPU expert and scheduling trials](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials)).
+[earlier CPU expert and scheduling trials](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials)):
+
+| Idea | Reason |
+|---|---|
+| 12k and 16k chunks on the early path | Slower, and 16k faulted |
+| A full-slot path for every prompt before static placement | ~1.9 s vs ~1.0 s per chunk |
+| Event-ordered peer copies on round 11 | Xid 31; re-gated safely on round 12 |
+| A pinned host expert tier | 0 hits within one process |
+| Preloading layers | Evicts Engram pages |
+| An Engram random-read hint | Synchronous gathers made random NVMe reads cost more |
+| `mlock` of the Engram tables | Helps after decode, costs ~1–2 s fresh, not deployed |
+| Any owner/peer expert split other than even | Monotonically worse |
 
 ### Phase C. Expert placement and the cache (2026-11-26 to 12-05)
 
@@ -239,13 +272,15 @@ path, and essays or long prompts push decode-hot experts out.
 
 **Rejected:**
 
-- **CPU experts for decode, as built.** On 2026-11-26: 266.4 vs 297.2 / 298.8 tok/s at six 404k, with 0–4 of 36
-  outputs identical to GPU ([CPU experts](benchmarks/reports/cpu-experts.md)). With asynchronous promotion: −3 to −5 %;
-  on round 38: flat; with sync-free decode: worse ([ledger](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials),
-  [rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)). The pool served
-  a miss about as slowly as the upload it replaced, and the per-layer route read-back stayed. vLLM gains +10.8–15.7 %
-  from its CPU experts ([concurrent edits](benchmarks/reports/concurrent-edits.md)); here the pinned hot set leaves
-  few misses for them to take.
+- **CPU experts for decode, as built.**
+  - On 2026-11-26: 266.4 vs 297.2 / 298.8 tok/s at six 404k, with 0–4 of 36 outputs identical to GPU
+    ([CPU experts](benchmarks/reports/cpu-experts.md)).
+  - With asynchronous promotion: −3 to −5 %; on round 38: flat; with sync-free decode: worse
+    ([ledger](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials),
+    [rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+  - Why: the pool served a miss about as slowly as the upload it replaced, and the per-layer route read-back stayed.
+  - vLLM gains +10.8–15.7 % from its CPU experts ([concurrent edits](benchmarks/reports/concurrent-edits.md)); here the
+    pinned hot set leaves few misses for them to take.
 - **Re-planned hot sets.** A plan fitted to 404k coding gained +5.2 % there but lost 4.3–5.0 % on 25k edits with
   fills ×2.44; a code-plus-prose plan gained 4 % on essays and lost 5.5 % on 25k. A fixed pinned set trades one
   workload for another ([E0–E2](benchmarks/reports/e0-e2-20261205.md),
@@ -265,21 +300,27 @@ found and fixed along the way:
 | Deterministic fault after a 7.3k prompt | A GPU with no routed experts in a layer ran the previous layer's descriptors | Skip empty sides, round 18d ([ledger](benchmarks/experiment-ledger.md#earlier-cpu-expert-and-scheduling-trials)) |
 | Faults with stream-ordered transients (rounds 37–41) | Async frees ordered only after the legacy streams while side streams still read | Rolled back; async TP2 peer prefill off ([ledger](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)) |
 
-One fault survived all of that. On 2026-12-04, fences, slot-free ordering and allocation gates did not stop it and
-cost up to 56.6 % of decode ([ledger, round 67](benchmarks/experiment-ledger.md#round-67-physical-headroom-before-moe-kernel-scratch-growth-2026-12-04-utc)).
-A release trace of every allocation showed the faulting address had never been mapped in the process: a bad pointer
-value, not a use-after-free ([release trace, coding prime](benchmarks/reports/release-trace-coding-20261205.md)).
-A GPU core dump then named the kernel: the head-parallel prompt attention passed an LSE stride of 64 into a 32-head
-workspace, so LSE floats overwrote window indices that the same launch was reading
-([core analysis](benchmarks/reports/release-trace-core-20261205.md), [fix note](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md)).
-After the fix a model-free canary fails on the old code, and 17 of 17 cold primes were clean against a pre-fix rate of
-3 in 42 ([validation](benchmarks/reports/lse-stride-fix-validation-20261205.md)). The stream-wide slot fence built
-during the hunt was removed, and no later session recorded a new Xid outside the r75 test defect (§2).
+One fault survived all of that. The hunt, in order:
 
-The memory side produced its own fixes: deferred and all-device frees (rounds 18b and 34), evict-until-free on an
-OOM retry (round 35b) and physical preflight of large scratch (rounds 51–56)
+1. On 2026-12-04, fences, slot-free ordering and allocation gates did not stop it and cost up to 56.6 % of decode
+   ([ledger, round 67](benchmarks/experiment-ledger.md#round-67-physical-headroom-before-moe-kernel-scratch-growth-2026-12-04-utc)).
+2. A release trace of every allocation showed the faulting address had never been mapped in the process: a bad pointer
+   value, not a use-after-free ([release trace, coding prime](benchmarks/reports/release-trace-coding-20261205.md)).
+3. A GPU core dump then named the kernel: the head-parallel prompt attention passed an LSE stride of 64 into a 32-head
+   workspace, so LSE floats overwrote window indices that the same launch was reading
+   ([core analysis](benchmarks/reports/release-trace-core-20261205.md), [fix note](docs/notes/flash-mla-lse-stride-fix-2026-12-05.md)).
+4. After the fix a model-free canary fails on the old code, and 17 of 17 cold primes were clean against a pre-fix rate of
+   3 in 42 ([validation](benchmarks/reports/lse-stride-fix-validation-20261205.md)).
+5. The stream-wide slot fence built during the hunt was removed, and no later session recorded a new Xid outside the
+   r75 test defect (§2).
+
+The memory side produced its own fixes
 ([ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials),
-[round 56](benchmarks/experiment-ledger.md#round-56-smaller-scratch-preflight-with-2-gib-expert-headroom-2026-12-03)).
+[round 56](benchmarks/experiment-ledger.md#round-56-smaller-scratch-preflight-with-2-gib-expert-headroom-2026-12-03)):
+
+- deferred and all-device frees (rounds 18b and 34);
+- evict-until-free on an OOM retry (round 35b);
+- physical preflight of large scratch (rounds 51–56).
 
 ### Phase E. The decode critical path (2026-12-05 to 12-08)
 
@@ -297,19 +338,29 @@ acquisition ([profile](benchmarks/reports/profile-coding-404k-20261205.md)).
 | One all-stream fence per reclaim (`WW_FREE_BATCH`, r68b) | +4.1 to +5.0 % (313–315 tok/s), 3 of 3 brackets | [r68 flags](benchmarks/reports/candidate-r68-flags-20261205.md) |
 | Decode arena v2: per-step bump arena with same-stream reuse, 128 MiB (r68c) | +10.4 to +11.8 %, forward 70.7 → 62.1 ms, 25k +6.1 to +6.6 % | [E3/E4](benchmarks/reports/e3-e4-20261205.md), [design](docs/notes/decode-arena-v2-2026-12-05.md) |
 
-Arena v1 had lost (25k −12 to −14 %, fills ×3.2): its all-stream reader fence made it hold two to three layers of
-transients. v2 relies on stream order alone, so its working set is the live peak
-([arena A/B](benchmarks/reports/arena-ab-20261205.md), [v2 note](docs/notes/decode-arena-v2-2026-12-05.md)).
-Lazy capacity itself had been rejected on round 35b (+1 %, inside noise, on 400k essays); once the allocator was the
-bottleneck it was worth 7 % ([ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+Two of these rows had failed in an earlier form:
 
-**E2. Critical-path idle.** After the arena, C1 404k was compared for the first time: vLLM 271.8 against 220–224
-tok/s, a 26.6 ms step against 18.2–18.6 ms at 5.9 against 5.0 tokens per step ([E0/C1](benchmarks/reports/e0-r68c-c1-20261205.md)).
-The idle ledger showed the kernels on the C1 path already summed to 18.9 ms, so only idle removal was left, and that
-each layer made about six cross-GPU hops ([idle attribution](docs/notes/idle-attribution-2026-12-06.md),
-[round 4](docs/notes/vllm-gap-round4-2026-12-06.md)). R4-1 tested the hop hypothesis: with TP dense off at equal chunk
-size the C1 step fell 1.78 ms and C6 forward 4.95 ms, but that configuration cannot ship (prompt chunks ≤ 512, prime
-+125 %) ([R4-1](benchmarks/reports/r4-1-tp-dense-20261206.md)). The next rounds removed the same latency and kept TP.
+- **Arena v1 had lost** (25k −12 to −14 %, fills ×3.2): its all-stream reader fence made it hold two to three layers of
+  transients. v2 relies on stream order alone, so its working set is the live peak
+  ([arena A/B](benchmarks/reports/arena-ab-20261205.md), [v2 note](docs/notes/decode-arena-v2-2026-12-05.md)).
+- **Lazy capacity itself had been rejected** on round 35b (+1 %, inside noise, on 400k essays); once the allocator was
+  the bottleneck it was worth 7 % ([ledger, rounds 34–42](benchmarks/experiment-ledger.md#rounds-34-to-42-memory-pressure-and-decode-trials)).
+
+**E2. Critical-path idle.** After the arena, C1 404k was compared for the first time
+([E0/C1](benchmarks/reports/e0-r68c-c1-20261205.md)):
+
+| C1 404k | White Whale | vLLM |
+|---|---:|---:|
+| tok/s | 220–224 | 271.8 |
+| Step | 26.6 ms | 18.2–18.6 ms |
+| Tokens per step | 5.9 | 5.0 |
+
+- The idle ledger showed the kernels on the C1 path already summed to 18.9 ms, so only idle removal was left, and that
+  each layer made about six cross-GPU hops ([idle attribution](docs/notes/idle-attribution-2026-12-06.md),
+  [round 4](docs/notes/vllm-gap-round4-2026-12-06.md)).
+- R4-1 tested the hop hypothesis: with TP dense off at equal chunk size the C1 step fell 1.78 ms and C6 forward
+  4.95 ms, but that configuration cannot ship (prompt chunks ≤ 512, prime +125 %) ([R4-1](benchmarks/reports/r4-1-tp-dense-20261206.md)).
+- The next rounds removed the same latency and kept TP.
 
 | Change | Measured | Source |
 |---|---|---|
@@ -334,26 +385,34 @@ the indexer scorer and the router dots, each with a bit-exact mechanism ([kernel
 | Indexer score epilogue, 8-token head tiles, weight-stationary dot tiles (r77) | C1 18.66 / 18.67 ms (331.4 tok/s) | [r77](benchmarks/reports/r77-warm-kernels-20261207.md) |
 | Attention core v3 for launches of ≥ 16 rows (r79) | C6 forward −0.4 ms (warm); attention family on the C6 path 1.75 → 1.46 ms | [r79](benchmarks/reports/r79-exactness-v3-20261208.md) |
 
-The largest single r75 item was the attention core (C6 forward 48.05 ms alone against 51.09–51.24): it had run at
-5.5 % of tensor peak, reconverting FP32 queries for every MMA and gathering keys one CTA at a time
-([r75](benchmarks/reports/r75-kernel-levers-20261207.md), [roofline](docs/notes/kernel-roofline-r73-2026-12-07.md)).
+The largest single r75 item was the attention core (C6 forward 48.05 ms alone against 51.09–51.24)
+([r75](benchmarks/reports/r75-kernel-levers-20261207.md), [roofline](docs/notes/kernel-roofline-r73-2026-12-07.md)). Before r75 it:
+
+- ran at 5.5 % of tensor peak;
+- reconverted FP32 queries for every MMA;
+- gathered keys one CTA at a time.
+
 The top-k selection family went from 744 to 57 launches per C6 step. After r77 the plateau rule was met.
 
 **E4. Speculation policy.** The acceptance study found the drafter already strong at C1 (7.35 proposed, 5.39
 accepted per round) and each extra verify row costing ~1 ms at C1 ([speculation study](docs/notes/speculation-acceptance-study-2026-12-07.md)).
-A threshold-0 trace boot let gate policies be replayed on the CPU. The replay's top policy (`survival:0.25/fixed:0.5`,
-predicted C1 +2.65 %) lost on the GPU (C1 317.0 against 324.2 / 324.8 tok/s); a combined policy
-(`fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`) won 328.0 and was promoted. After the r75 kernels a verify row cost
-only 0.68–0.85 ms against the 1.24 ms the replay was calibrated on, which halved the predicted gains
-([r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md), [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md),
-[note](docs/notes/confidence-gate-policy-2026-12-07.md)).
+
+- A threshold-0 trace boot let gate policies be replayed on the CPU.
+- The replay's top policy (`survival:0.25/fixed:0.5`, predicted C1 +2.65 %) lost on the GPU (C1 317.0 against
+  324.2 / 324.8 tok/s).
+- A combined policy (`fixed:0.4+survival:0.2/fixed:0.5+survival:0.2`) won 328.0 and was promoted.
+- After the r75 kernels a verify row cost only 0.68–0.85 ms against the 1.24 ms the replay was calibrated on, which
+  halved the predicted gains ([r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md),
+  [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md), [note](docs/notes/confidence-gate-policy-2026-12-07.md)).
 
 ### Phase F. Prefill, second pass (2026-12-07 to 12-08)
 
-**Bottleneck.** The r78 profile of the 204 s prime: strict round robin, one 12,288-row chunk per session per step;
-both GPUs busy ~95 s, owner alone ~50 s, peer alone ~26 s, neither ~34 s (28 s of it exposed copies); a chunk cost
-876 ms plus 0.69 ms per 1k positions for the indexer ([r78](benchmarks/reports/r78-quality-prefill-20261208.md),
-[prefill profile](docs/notes/prefill-profile-2026-12-08.md)).
+**Bottleneck.** The r78 profile of the 204 s prime ([r78](benchmarks/reports/r78-quality-prefill-20261208.md),
+[prefill profile](docs/notes/prefill-profile-2026-12-08.md)):
+
+- strict round robin, one 12,288-row chunk per session per step;
+- both GPUs busy ~95 s, owner alone ~50 s, peer alone ~26 s, neither ~34 s (28 s of it exposed copies);
+- a chunk cost 876 ms plus 0.69 ms per 1k positions for the indexer.
 
 | Change (r82) | Prime (controls 204.7–205.6 s) | Source |
 |---|---:|---|
@@ -363,10 +422,13 @@ both GPUs busy ~95 s, owner alone ~50 s, peer alone ~26 s, neither ~34 s (28 s o
 | Sliced Engram return | 203.5 s | same |
 | All four | **182.6 s (−11 %)**; 505k 39.5–41.6 s | same |
 
-**Rejected:** copy hiding (prime −0.8 s against a −10 s gate; the freed copy time went to exposed cold-expert uploads,
-+41 ms per chunk); two prompt lanes (pair/serial wall 0.89–0.98 against a ≤ 0.85 gate: one host thread blocks per
-lane); chunk 16384 (prime 208.6 s, outputs changed, two scratch OOMs); arrival-order scheduling v1–v3 (§5)
-([r80](benchmarks/reports/r80-prefill-round-20261208.md), [r82](benchmarks/reports/r82-prefill-kernels-20261208.md)).
+**Rejected** ([r80](benchmarks/reports/r80-prefill-round-20261208.md), [r82](benchmarks/reports/r82-prefill-kernels-20261208.md)):
+
+- copy hiding: prime −0.8 s against a −10 s gate; the freed copy time went to exposed cold-expert uploads,
+  +41 ms per chunk;
+- two prompt lanes: pair/serial wall 0.89–0.98 against a ≤ 0.85 gate, because one host thread blocks per lane;
+- chunk 16384: prime 208.6 s, outputs changed, two scratch OOMs;
+- arrival-order scheduling v1–v3 (§5).
 
 ### Phase G. Robustness and operability (2026-12-07 to 12-09)
 
@@ -386,8 +448,11 @@ lane); chunk 16384 (prime 208.6 s, outputs changed, two scratch OOMs); arrival-o
 ### Phase H. The coding-agent workload (2026-12-09 to 12-11)
 
 **Bottleneck.** The published C1/C6 figures decode code. A live omp session (planning a Vite/Three.js app, thinking
-on, T = 1, ~50k context) ran at ~130 tok/s at C1. Its step was normal (~15 ms); its drafts were short: ~1.07 accepted
-per step, against 5.7 on a tight code file ([BENCHMARKS.md, live probes](BENCHMARKS.md#throughput-by-content-class)).
+on, T = 1, ~50k context) ran at ~130 tok/s at C1 ([BENCHMARKS.md, live probes](BENCHMARKS.md#throughput-by-content-class)):
+
+- its step was normal (~15 ms);
+- its drafts were short: ~1.07 accepted per step, against 5.7 on a tight code file.
+
 From here the campaign optimised for coding-agent sessions rather than the 404k fixtures.
 
 **Fixtures and diagnosis.** `tools/app_build.py` drives two task sets at ~40k history with tool round trips
@@ -420,19 +485,25 @@ before any GPU bracket.
 | Head-parallel prompt attention also beside decoders (`WW_HEAD_PARALLEL_MIXED=1`) | Fresh planning C3 = solo per client 12/12 task hashes (controls 1/12); fresh prompts during decode = solo 12/12 (controls 11/12); Σ TTFT of fresh prompts during a six-client decode wave 15.81 / 16.13 → 12.97 s (−18 %); decode and guards flat | [head-parallel mixed](benchmarks/reports/head-parallel-mixed-20261211.md) |
 | Shared-prefix dedup (`WW_PREFIX_SHARE=1`): concurrent prompts with a common prefix compute it once (session G) | Six cold 25.6k edits: slowest first token 12.33 / 12.40 → 3.47 / 3.42 s, rows computed 153,900 → 31,020, identity 14/14; six shared 404k prompts: first token 36.6 s (cold prime 180.9 s), RAM tier 6.33 of 6.44 GB | [session G](benchmarks/reports/session-g-20261211.md), [note](docs/notes/shared-prefix-dedup-2026-12-10.md) |
 
-The head-parallel row came out of an identity investigation (§2, traps). Round 7 had gated head-parallel prompt
-attention off in steps with an active decoder, on one mixed-traffic sample (TTFT +5–7 %, decode in the spread); the
-gate had no fault, memory or correctness reason. Because the gathered fallback is not bit-identical to the split, a
-request's greedy text depended on whether another session decoded during its prefill
-([identity](benchmarks/reports/identity-concurrency-20261211.md), [ledger](benchmarks/experiment-ledger.md), "Head-parallel prompt attention in mixed steps").
+The head-parallel row came out of an identity investigation (§2, traps;
+[identity](benchmarks/reports/identity-concurrency-20261211.md), [ledger](benchmarks/experiment-ledger.md), "Head-parallel prompt attention in mixed steps"):
 
-**Where the planning gap is.** A vLLM run on the same fixture, seeds and GPUs put it ahead on planning text (T = 1:
-188 against 161–167 tok/s; C3 aggregate 305.5 against 240) with the *released* DSpark head. Per proposed position
-the two drafters accept the same: cut at White Whale's ~2.9 proposed drafts, vLLM's per-position curve gives ~1.7
-accepted, what White Whale gets. The difference is chain length at equal step time: vLLM verifies its full 5-draft
-chain (6 rows) in 16.9–17.4 ms, White Whale's solo step is 16.6–17.6 ms with ~4 rows, and each extra row costs it
-~0.9 ms (traced, an upper bound), so its gate cuts chains at ~3 drafts. A retrained head would not close this gap; a
-cheaper verify row would ([vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md)).
+- Round 7 had gated head-parallel prompt attention off in steps with an active decoder, on one mixed-traffic sample
+  (TTFT +5–7 %, decode in the spread).
+- The gate had no fault, memory or correctness reason.
+- The gathered fallback is not bit-identical to the split, so a request's greedy text depended on whether another
+  session decoded during its prefill.
+
+**Where the planning gap is.** A vLLM run on the same fixture, seeds and GPUs put it ahead on planning text with the
+*released* DSpark head ([vLLM planning reference](benchmarks/reports/vllm-planning-reference-20261211.md)):
+
+- T = 1: 188 against 161–167 tok/s; C3 aggregate 305.5 against 240.
+- Per proposed position the two drafters accept the same: cut at White Whale's ~2.9 proposed drafts, vLLM's
+  per-position curve gives ~1.7 accepted, what White Whale gets.
+- The difference is chain length at equal step time: vLLM verifies its full 5-draft chain (6 rows) in 16.9–17.4 ms;
+  White Whale's solo step is 16.6–17.6 ms with ~4 rows.
+- Each extra row costs White Whale ~0.9 ms (traced, an upper bound), so its gate cuts chains at ~3 drafts.
+- A retrained head would not close this gap; a cheaper verify row would.
 
 **Rejected or parked:** gate levers, low-confidence tree speculation, a retrieval drafter, a per-segment released
 head, the adaptive draft, decode-priority prefill interleave, a larger idle-prefill cap, lenient acceptance, thinking
@@ -561,16 +632,22 @@ Remaining levers, from the ledger's [open items](benchmarks/experiment-ledger.md
 
 All estimates in this table are the ledger's, the notes' or the reports' estimates, not measurements.
 
-**Speculation gain depends on the text.** The published C1/C6 figures decode code, where the learned drafter lands
-5.4 drafts per round at C1; on 400k essays it lands 0.81 (and vLLM's DSpark 1.32 of 5), and live probes on 2026-12-09
-put planning and thinking text at ~1.1–1.7 accepted per step against 5.7 on a code file, with a normal step time
-([BENCHMARKS.md, throughput by content class](BENCHMARKS.md#throughput-by-content-class)). On reasoning text the
-drafter, not the step, is the limiter, and gate loosening does not help (essays −8 % / −33 %). Phase H took this on
-with the [app-building fixture](benchmarks/harness/README.md#app-phase-app-building-agent-fixture) and its planning
-set. The [low-confidence tree](docs/notes/tree-speculation-lowconf-2026-12-09.md) and the gate levers were rejected,
-speculative sampling was promoted, and the vLLM run on the same fixture located the remaining gap: the drafters
-accept the same per proposed position, and what is left is the cost of each extra verify row (Phase H). The
-[lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) is still open.
+**Speculation gain depends on the text** ([BENCHMARKS.md, throughput by content class](BENCHMARKS.md#throughput-by-content-class)):
+
+- The published C1/C6 figures decode code, where the learned drafter lands 5.4 drafts per round at C1.
+- On 400k essays it lands 0.81 (and vLLM's DSpark 1.32 of 5).
+- Live probes on 2026-12-09 put planning and thinking text at ~1.1–1.7 accepted per step against 5.7 on a code file,
+  with a normal step time.
+- On reasoning text the drafter, not the step, is the limiter, and gate loosening does not help (essays −8 % / −33 %).
+
+Phase H took this on with the [app-building fixture](benchmarks/harness/README.md#app-phase-app-building-agent-fixture)
+and its planning set:
+
+- the [low-confidence tree](docs/notes/tree-speculation-lowconf-2026-12-09.md) and the gate levers were rejected;
+- speculative sampling was promoted;
+- the vLLM run on the same fixture located the remaining gap: the drafters accept the same per proposed position, and
+  what is left is the cost of each extra verify row (Phase H);
+- the [lookup A/B](benchmarks/harness/plans/app-lookup-ab.md) is still open.
 
 ## 7. Lessons
 

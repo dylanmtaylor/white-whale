@@ -1,0 +1,8 @@
+2026-12-11T02:59:48-08:00 H: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T02:59:48-08:00 restoring production
+2026-12-11T03:01:09-08:00 production restored; LiteLLM smoke: pong
+verdict: incomplete
+  - missing arm runs: L/t1, L/t2, B/t1, B/t2
+  - paired chain re-send missing (pair-a and pair-b on L-pair and B-pair)
+  - gate 1 not run (L g1/g2)
+  - gate 2 not run (K re-sends)

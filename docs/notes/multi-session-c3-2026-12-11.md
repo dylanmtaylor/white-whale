@@ -1,5 +1,5 @@
 <!-- status: open
-conclusion: The C3 planning gap to vLLM (per client 90.8 vs 114.8 tok/s at T = 1) is 69 % the C1 tokens-per-step gap (2.70 vs 3.17, session I's line), 25 % prefill overlap (others prefilling 7.2 % of each client's decode time vs 2.6 %: our turns compute ~7.2k tail rows, vLLM ~1.0k), 10 % the stricter multi-side gate (tokens per round 2.70 -> 2.65; vLLM flat at 3.19) and -5 % pure decode step (ours 26.6 ms at ~10 rows vs vLLM 26.9 ms at 18 rows). The decode step grows the same on both engines from C1 to C3 (+58 % vs +60 %); vLLM buys 12 more rows with it, so its edge is the cheaper verify row (the C1 lever), not a per-session cost. Cross-home batched drafting is moot in production (all sessions share one home, one grouped drafter call); the multi-side gate is at its modelled optimum (-0.4 to +1.3 %); interleave and chunk size do not cut overlap rows. Ranked: turn-boundary tail steps (built, +2.5 to +4 % at C3), flat expert grid + fetch-miss path (+3 to +6 % at C3 if both land, ~1 ms per step), EP balance, step-tail host. Runtime bracket: plans/c3-runtime-bracket.md.
+conclusion: Measured 2026-12-11 (session K, K2): G4 (multi = solo side) rejected (+2.1 % / 0.0 %, control spread 2.5 %); the C3 verify row costs 0.94 ms (D5 32.81 ms at ~17.8 rows, inside the model's 32.7-33.2; vLLM 27.75), so the multi gate stays and the row cost (O1 + O2) is the C3 lever; turn steps at C3 cut overlap 35 % / 24 % but per client +5.8 % / -0.5 %: no C3 gain. Design-time summary: The C3 planning gap to vLLM (per client 90.8 vs 114.8 tok/s at T = 1) is 69 % the C1 tokens-per-step gap (2.70 vs 3.17, session I's line), 25 % prefill overlap (others prefilling 7.2 % of each client's decode time vs 2.6 %: our turns compute ~7.2k tail rows, vLLM ~1.0k), 10 % the stricter multi-side gate (tokens per round 2.70 -> 2.65; vLLM flat at 3.19) and -5 % pure decode step (ours 26.6 ms at ~10 rows vs vLLM 26.9 ms at 18 rows). The decode step grows the same on both engines from C1 to C3 (+58 % vs +60 %); vLLM buys 12 more rows with it, so its edge is the cheaper verify row (the C1 lever), not a per-session cost. Cross-home batched drafting is moot in production (all sessions share one home, one grouped drafter call); the multi-side gate is at its modelled optimum (-0.4 to +1.3 %); interleave and chunk size do not cut overlap rows. Ranked: turn-boundary tail steps (built, +2.5 to +4 % at C3), flat expert grid + fetch-miss path (+3 to +6 % at C3 if both land, ~1 ms per step), EP balance, step-tail host. Runtime bracket: plans/c3-runtime-bracket.md.
 link: ../../benchmarks/harness/plans/c3-runtime-bracket.md
 -->
 # The C3 planning gap: what grows per added session, and what vLLM does differently (2026-12-11)
@@ -296,6 +296,33 @@ hashes.
    rules apply. Add: C3 H1 greedy step −0.4 ms or more, else the C3 claim of rank 2 is wrong.
 5. **The whole line:** if levers 1 + 2 land and C3 per client stays < 60 % of C1 at T = 1, the remaining per-session
    cost needs a decode-side EP-balance study (rank 4) before any further C3 work.
+
+## 6. Measured: the runtime bracket (2026-12-11, [session K](../../benchmarks/reports/session-k-20261211.md) K2)
+
+Greedy H1 at C3 on one held boot of `white-whale:a56ac98`, every arm a runtime flip. Gates 1 and 2 pass (P1 = solo
+hashes; every gate arm = P1).
+
+| Run | Per-client mean tok/s | Step (≥ 2.5 sessions) | Multi proposed / accepted per round |
+|---|---:|---:|---|
+| C-1 / C-2 / C-3 | 113.5 / 110.7 / 113.0 | 25.61 / 26.27 / 25.72 ms | 2.56–2.58 / 1.81–1.82 |
+| G4-2 (G4-1 discarded: memory episode) | 113.0 | 27.12 ms | 2.970 / 1.961 |
+| D5 | 99.5 | 32.81 ms | 4.999 / 2.148 |
+
+- **Kill rule 2: G4 closed.** +2.1 % against C-2, 0.0 % against C-3, with a control spread of 2.5 %. The replay's
+  +0.3 % was right: +8 % accepted per multi round costs +1.1 ms per step.
+- **Kill rule 3: row slope 0.94 ms** (D5 against C-1 / C-2: +6.87 ms for +7.3 rows), and 0.95 ms from G4.
+  - It equals the solo row (0.93 ms, session H).
+  - D5's 32.81 ms at ~17.8 rows sits inside the §3 model (32.7–33.2 at 18). vLLM: 27.75 ms.
+  - The multi gate stays; O1 / O2 are the C3 lever (kill rule 4's C3 gate applies).
+- **Kill rule 1: turn steps give no C3 gain.**
+  - Overlap 6.8 → 4.4 % (H1 first pass) and 8.5 → 6.5 % (H2, histories restored).
+  - Computed rows per request 12.2k → 9.5k and 6.3k → 3.1k.
+  - Per client +5.8 % and −0.5 %: the clean pair (H2) is flat.
+  - The rows the flag removes are not where the other sessions' decode time goes at this overlap level. §4's
+    +2.5 to +4 % did not materialise.
+  - The flag also changes greedy text at C3: a clip changes a cold prompt's chunk boundaries.
+- **The prefill-overlap share** (25 % of the gap in §1, T = 1) was 6.8–8.5 % on the greedy first passes here. The
+  repeat-regime runs (A) had 0.6 %, so Part A measures pure decode.
 
 ## Sources
 

@@ -1,0 +1,3 @@
+2026-12-11T02:05:18-08:00 H D5: flipped WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/cap:5 -> {"arm": "S", "generation": 14, "changed": {"WW_CONFIDENCE_POLICY": "fixed:0.4+survival:0.2/cap:5"}, "unset": []}
+2026-12-11T02:05:18-08:00 H: c3a as D5
+2026-12-11T02:12:41-08:00 H: D5 done (repeat regime: 35 of 35 requests restored beyond the in-process prediction (prom)

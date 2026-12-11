@@ -1,20 +1,22 @@
 # Serving the engine
 
+How the engine serves requests: the prefix cache, concurrency, live KV offload and the context limit. Read it to size a deployment or to understand an over-limit error.
+
 ## Run
 
-- Setup, the `ww` Compose function, operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade) and the image build: [README, Run](../README.md#run).
+- Setup, the `ww` Compose function and the image build: [setup](setup.md); operation (stop, logs, `/health`, `/metrics`, `/admin/flags`, upgrade): [operate](operate.md).
 - Every variable, flag, route and Compose profile: [CONFIGURATION.md](../CONFIGURATION.md).
 - Overlays of earlier releases: [Compose profiles](../deploy/profiles/README.md).
 
-Both KV tiers on disk, the prefix snapshots and the live swap (`live/`), live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
+Both on-disk KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`): the prefix snapshots ([prefix tier](glossary.md#prefix-tier)) and the live swap (`live/`).
 
 - The directory is shared by every image: the snapshot key covers neither the engine binary nor most prompt-path flags, so a new image restores old snapshots as-is.
-- Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](../README.md#operate)).
+- Wipe the `*.kv` files whenever you switch images or change a prompt-path flag ([key contents and procedure](operate.md#prefix-tier-and-live-swap)).
 - The benchmark harness keeps a separate tier per image id instead ([harness](../benchmarks/harness/README.md)).
 
 ## Prefix caching and API
 
-The native prefix cache saves target attention state and the drafter's last 128 positions at completed prefill boundaries:
+The native prefix cache saves target attention state and the [drafter](glossary.md#drafter)'s last 128 positions at completed prefill boundaries:
 
 - Keys cover the token prefix, attention layout and numerical settings, checkpoint files and tokenizer. Draft sidecars also bind to the drafter weights.
 - Entries carry checksums, disk writes use atomic renames, and the store bounds RAM and disk independently.
@@ -49,7 +51,13 @@ The backing store:
 - checks disk writeback before releasing the GPU state and verifies the checksum on restore;
 - releases the backing space on completion and cancellation. These files belong to ongoing connections and disappear when their owner exits; reusable prompt snapshots survive a service restart in the separate prefix cache.
 
-The live tiers use the original LMCache budgets of **48 GiB RAM and 128 GiB disk**. With the separate prefix tier budgets, the combined payload limits are 54 GiB RAM and 192 GiB disk. A full 524,288-position suspended target image is about 900 MiB, plus drafter state. GPU staging, live token histories and the operating system's reclaimable file cache use additional host memory. If both live tiers fill, resident requests can finish and release their slots. The `swap` object in `/metrics` reports charged/peak bytes, reads, writes and failures for the two tiers; `rotations` and `resumes` count successful slot changes.
+The live tiers use the original LMCache budgets of **48 GiB RAM and 128 GiB disk**.
+
+- **Combined limits:** with the separate prefix tier budgets, the combined payload limits are 54 GiB RAM and 192 GiB disk.
+- **Image size:** a full 524,288-position suspended target image is about 900 MiB, plus drafter state.
+- **Other host memory:** GPU staging, live token histories and the operating system's reclaimable file cache use additional host memory.
+- **Full tiers:** if both live tiers fill, resident requests can finish and release their slots.
+- **Counters:** the `swap` object in `/metrics` reports charged/peak bytes, reads, writes and failures for the two tiers; `rotations` and `resumes` count successful slot changes.
 
 The HTTP API (Anthropic Messages, OpenAI Chat Completions and Responses, DeepSeek-compatible paths, model ids, auth, limits, client recipes) is documented in [API.md](../API.md).
 
@@ -65,7 +73,10 @@ The server tokenizes the fully rendered request, including role markers, tool de
 | Explicit output budget greater than 524,288 | HTTP 400 with the requested budget and available room |
 | Native `POST /v1/messages/count_tokens` with 524,289 input | HTTP 200 with the full count, zero inference admissions |
 
-For a valid prompt, the native service caps an otherwise valid output budget at the remaining room, preserving the original serving recipe's behavior. When it caps the budget, it sends `x-ww-effective-max-tokens` and either `x-ww-requested-max-tokens` or `x-ww-default-max-tokens` (plus the deprecated `x-ds4-*` twins for one release cycle; [API.md](../API.md#response-headers)). LiteLLM delivered the capped output and usage but omitted those custom response headers in the tested routes.
+For a valid prompt, the native service caps an otherwise valid output budget at the remaining room, preserving the original serving recipe's behaviour.
+
+- When it caps the budget, it sends `x-ww-effective-max-tokens` and either `x-ww-requested-max-tokens` or `x-ww-default-max-tokens` (plus the deprecated `x-ds4-*` twins for one release cycle; [API.md](../API.md#response-headers)).
+- LiteLLM delivered the capped output and usage but omitted those custom response headers in the tested routes.
 
 | API | Over-limit error |
 |---|---|
@@ -76,6 +87,5 @@ For a valid prompt, the native service caps an otherwise valid output budget at 
 - On the workstation, all 12 rejected cases returned HTTP 400 before streaming and produced zero native admissions, batch steps, prefix reuse or swaps. All 10 valid cases returned one generated token.
 
 [Direct and proxy boundary checks](../benchmarks/results/clients/context-limits-live.jsonl) · [Installed Codex classification](../benchmarks/results/clients/codex-context-classification.json) · [Release tests](../benchmarks/results/context/test-context-release.txt)
-
 
 The optional LiteLLM patch preserves oversized-request errors for Codex. The earlier Engram prototype is archived separately. [Model pack](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) · [LiteLLM patch](../integrations/litellm-context-errors/) · [Archived prototype](https://github.com/theogravity/white-whale/tree/archive/vllm-engram-prototype)

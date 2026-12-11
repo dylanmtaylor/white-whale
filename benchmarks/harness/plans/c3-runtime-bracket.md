@@ -1,6 +1,6 @@
 # C3 runtime bracket: multi-side gate, C3 row slope, turn steps at C3 (plan, 2026-12-11)
 
-**Status: not run.** Design and numbers: [multi-session C3 note](../../../docs/notes/multi-session-c3-2026-12-11.md).
+**Status: run 2026-12-11 ([session K](../../reports/session-k-20261211.md), K2).** G4 rejected (gate 3: +2.1 % / 0.0 % against its neighbours, control spread 2.5 %); D5 32.81 ms at ~17.8 rows, row slope 0.94 ms (multi gate stays, C3 work = row cost); Part B skipped; Part C: no C3 gain (gate 7), turn steps change greedy text at C3. Deviations: `HOLD_MAX_S=10800` (the 3600 default expires mid-session), G4-1 discarded (OOM episode) without a rerun (G4-2 alone fails gate 3), an HP0 flip step before T1 for the runtime-flag identity check. Design and numbers: [multi-session C3 note](../../../docs/notes/multi-session-c3-2026-12-11.md).
 Inputs: [session D](../../reports/session-d-20261210.md), [session G](../../reports/session-g-20261211.md), the
 [vLLM planning reference](../../reports/vllm-planning-reference-20261211.md).
 
