@@ -12,8 +12,10 @@
 #
 # vLLM's DeepSeek encoder reads thinking and effort from chat_template_kwargs (not `thinking`), so every app arm sends
 # CTK (default '{"thinking": true, "reasoning_effort": "high"}', model-cli pi's default for this model).
-# Arms: "name|app_build args" lines; the special arm "edits6" runs edit_scaling.py --clients 6 --waves 1.
+# Arms: "name|app_build args" lines; the special arm "edits6" runs edit_scaling.py --clients 6 --waves 1; an arm
+# "name|!command" runs a shell command against the server (BASE, API_KEY, O exported; stdout to <out>/<name>.out).
 # Environment: ARMS, CTK, VLLM_COMPOSE (default ~/llm/models/dsv41-flash-exl3.yml), VLLM_PROJECT (default models),
+# VLLM_PROJECT_DIR (default ~/llm/models, the directory whose .env compose reads),
 # RESTORE=0 to leave vLLM up.
 set -u
 O=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -25,6 +27,9 @@ VC=${VLLM_COMPOSE:-$HOME/llm/models/dsv41-flash-exl3.yml}
 VS=dsv41-flash-exl3
 # model-cli's project for ~/llm/models/*.yml (the directory name; the file sets no `name:`)
 VP=${VLLM_PROJECT:-models}
+# project directory (its .env supplies LITELLM_MASTER_KEY): model-cli's ~/llm/models also for a scratch copy of the
+# compose file elsewhere (drafter-diff probe: benchmarks/harness/drafter_diff/make_compose.py)
+VPD=${VLLM_PROJECT_DIR:-$HOME/llm/models}
 LMC=lmcache-vref-$(date +%Y%m%d%H%M%S)
 VO=$O/vllm-lmcache.yml
 CTK=${CTK:-'{"thinking": true, "reasoning_effort": "high"}'}
@@ -46,7 +51,7 @@ finish() {
     [ -n "${vs:-}" ] && kill "$vs" 2>/dev/null
     docker logs -t $VS > "$O/server.log" 2>&1
     docker cp $VS:/root/.cache/lmcache-server.log "$O/lmcache-server.log" >/dev/null 2>&1
-    docker compose -p "$VP" -f "$VC" -f "$VO" down --timeout 240 >> "$O/meta" 2>&1
+    docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" down --timeout 240 >> "$O/meta" 2>&1
     du -sh "$HOME/.cache/dsv41-flash-exl3/$LMC" >> "$O/meta" 2>&1
     docker run --rm -v "$HOME/.cache/dsv41-flash-exl3:/c" alpine:3 rm -rf "/c/$LMC"
     echo "lmcache_dir_removed=$([ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && echo no || echo yes)" >> "$O/meta"
@@ -59,14 +64,14 @@ finish() {
 trap finish EXIT
 {
     echo "start $(date -Is) harness=$(git -C "$REPO" rev-parse --short HEAD) xid_before=$xb"
-    echo "image=$(docker compose -p "$VP" -f "$VC" config --images 2>/dev/null | head -1) image_id=$(docker image inspect dsv41-flash-1017-exl3-3bpw-sm120-lmcache --format '{{.Id}}') compose=$VC sha256=$(sha256sum "$VC" | cut -c1-16) lmcache_dir=/root/.cache/$LMC"
+    echo "image=$(docker compose -p "$VP" --project-directory "$VPD" -f "$VC" config --images 2>/dev/null | head -1) image_id=$(docker image inspect dsv41-flash-1017-exl3-3bpw-sm120-lmcache --format '{{.Id}}') compose=$VC sha256=$(sha256sum "$VC" | cut -c1-16) lmcache_dir=/root/.cache/$LMC"
     echo "ctk=$CTK"
 } > "$O/meta"
 [ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && { echo "lmcache dir exists" >> "$O/meta"; exit 2; }
 stamp stop_production; model-cli stop >> "$O/meta" 2>&1; stop_production
 printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
 stamp boot_start
-docker compose -p "$VP" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1
+docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1
 vram_sampler "$O/vram" & vs=$!
 up=0
 for _ in $(seq 1 360); do
@@ -94,7 +99,11 @@ while IFS='|' read -r name args; do
     [ -n "$name" ] || continue
     alive || { stamp "server_gone_before_$name"; exit 1; }
     stamp "arm_${name}_start"; prom "$name-before"
-    if [ "$name" = edits6 ]; then
+    if [ "${args:0:1}" = "!" ]; then
+        # "name|!command": a shell command against the running server (BASE, API_KEY and O exported), e.g. the
+        # drafter-diff replay (plans/drafter-diff-probe.md)
+        BASE=$BASE API_KEY=$API_KEY O=$O timeout 3000 bash -c "${args:1}" > "$O/$name.out" 2> "$O/$name.err"
+    elif [ "$name" = edits6 ]; then
         # shellcheck disable=SC2086
         timeout 1800 python3 "$REPO_T/edit_scaling.py" --base "$BASE" --clients 6 --waves 1 --vary 0 > "$O/$name.jsonl" 2> "$O/$name.err"
     else
