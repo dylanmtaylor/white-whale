@@ -27,8 +27,8 @@ def sized_messages(args, key):
     def count(messages, codex):
         body = payload(messages, 1)
         if codex:
-            # model-cli's Codex Responses request uses the Anthropic model's
-            # default reasoning. Count its native template, including history.
+            # The Codex Responses request sends no reasoning effort (the model's
+            # default applies). Count its native template, including history.
             del body["reasoning_effort"]
         return query(args.base, "/v1/messages/count_tokens", key, body)["input_tokens"]
 

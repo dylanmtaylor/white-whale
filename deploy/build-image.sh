@@ -11,7 +11,7 @@
 #           container mounts the host toolkit (WW_CUDA_DIR, default /usr/local/cuda).
 #   TAG     the image name. Default: WW_TP2_IMAGE when set (the image deploy/profiles/tp2-prefill.yml runs), else the
 #           release scheme white-whale:<short sha> plus the moving tags white-whale:latest (the tp2-prefill.yml and
-#           model-cli default) and ds4-flash-rs:ww-env-latest (deprecated alias of white-whale:latest, kept for one
+#           tools/ww default) and ds4-flash-rs:ww-env-latest (deprecated alias of white-whale:latest, kept for one
 #           release cycle so pre-rename templates and profiles keep working; docs/notes/rename-white-whale-2026-12-09.md).
 #           An explicit TAG (or WW_TP2_IMAGE) gets only that tag; LATEST=1 also moves the two moving tags to it.
 #

@@ -32,6 +32,13 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 
 ## Production promotions
 
+- A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with
+  `tools/ww down`, the prefix-tier wipe when the prompt path changed, and `tools/ww up`
+  ([docs/operate.md](docs/operate.md#upgrade-and-rollback)).
+- Repo scripts and docs use only public tools: `tools/ww`, Docker Compose with this repo's compose files, the HTTP
+  API. When a host-private tool (such as a workstation's model rotation) offers something the repo needs, add it to
+  `tools/ww` (or another tool in this repo) and use that; host integrations are described only in
+  [docs/workstation.md](docs/workstation.md).
 - Every production promotion adds a [CHANGELOG.md](CHANGELOG.md) entry (newest first: image tag, date, change,
   record links) and updates the current image in [docs/workstation.md](docs/workstation.md).
 - A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first. The release

@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""ww: run and use a White Whale server from this checkout (Python 3 standard library only).
+
+    ww up [--profile tp2|base] [--bundled-cuda] [-f FILE]... [--no-wait] [--timeout S]
+    ww down [--timeout S]
+    ww status [--json]
+    ww logs [-f] [--tail N]
+    ww env [--json]
+    ww client claude|codex|pi|omp|opencode [--base URL] [--model ID] [--json]
+    ww top [ARGS...]
+    ww switch-image TAG
+    ww rollback [--dry-run]
+
+Every subcommand wraps Docker Compose with this checkout's compose.yml (plus deploy/profiles/tp2-prefill.yml for the
+default tp2 profile), or plain docker / HTTP calls; `ww <command> --help` shows the details and docs/operate.md the
+day-to-day use. Setup variables (CONFIGURATION.md, "Setup variables") resolve as Compose resolves them: the shell
+environment, then the env files, then the compose default. Env files: $WW_ENV_FILE when the shell sets it; else the file
+deploy/.env names in its own WW_ENV_FILE line (if any) followed by deploy/.env, the bridged file winning
+(tools/ww_env.py env_files). Nothing outside the checkout is read unless WW_ENV_FILE points there.
+Runs under `python3 -I` too.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+TOOLS = Path(__file__).resolve().parent
+REPO = TOOLS.parent
+sys.path.insert(0, str(TOOLS))  # tools/ww_env.py, also under python3 -I
+import ww_env  # noqa: E402
+
+COMPOSE = REPO / "compose.yml"
+PROFILES = {"tp2": [REPO / "deploy" / "profiles" / "tp2-prefill.yml"], "base": []}
+DEPLOY_ENV = REPO / "deploy" / ".env"
+BUNDLED_CUDA = REPO / "deploy" / "bundled-cuda.env"
+CHANGELOG = REPO / "CHANGELOG.md"
+# Container name of the pre-rename deployment (rename note, stage 2): stopped by `ww up`, one release cycle.
+LEGACY_CONTAINERS = ("dsv41-flash-rust",)
+# Compose defaults of the setup variables ww reports (compose.yml / deploy/profiles/tp2-prefill.yml).
+DEFAULTS = {
+    "WW_PORT": "8001",
+    "WW_GPUS": "1,2",
+    "WW_MODEL_DIR": "/mnt/models/dsv41-flash-exl3",
+    "WW_HOST_PREFIX_DIR": "$HOME/.cache/ds4-flash-rs/prefix",
+    "WW_PLANS_DIR": "./plans",
+    "WW_CUDA_DIR": "/usr/local/cuda",
+    "WW_TP2_IMAGE": "white-whale:latest",
+    "WW_MODEL_ID": ww_env.DEFAULT_MODEL_ID,
+    "WW_MODEL_ALIASES": "deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner",
+    "WW_RUN_UID": "1000",
+    "WW_RUN_GID": "1000",
+}
+CONTEXT, COMPACT, MAX_OUTPUT = 524288, 400000, 64000  # tp2 profile --max-model-len; API.md client recipes
+
+
+def die(msg, code=1):
+    print(f"ww: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def note(msg):
+    print(f"ww: {msg}", file=sys.stderr)
+
+
+# ------------------------------------------------------------------------------------------------ setup resolution
+def compose_names():
+    """(project, container) from compose.yml's top-level `name:` and the service's `container_name:`."""
+    text = COMPOSE.read_text()
+    project = re.search(r"^name:\s*(\S+)", text, re.M)
+    container = re.search(r"^\s+container_name:\s*(\S+)", text, re.M)
+    return (project.group(1) if project else "white-whale"), (container.group(1) if container else "white-whale")
+
+
+def env_files(environ=None):
+    """Existing env files in Compose order (later wins): deploy/.env, then the WW_ENV_FILE bridge."""
+    return [f for f in reversed(ww_env.env_files(environ)) if os.path.isfile(f)]
+
+
+def read_env_file(path):
+    out = {}
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        k, sep, v = line.strip().partition("=")
+        k = k.strip()
+        if sep and k and not k.startswith("#"):
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            out[k] = v
+    return out
+
+
+def resolve(name, environ=None, empty_is_unset=True):
+    """(value, source) as Compose interpolates ${NAME:-default} (empty counts as unset), or ${NAME-default} with
+    empty_is_unset=False: the shell, then the env files (later wins), then the default."""
+    env = os.environ if environ is None else environ
+    present = (lambda v: bool(v)) if empty_is_unset else (lambda v: v is not None)
+    if present(env.get(name)):
+        return env[name], "environment"
+    value, source = None, None
+    for f in env_files(environ):
+        values = read_env_file(f)
+        if name in values:
+            value, source = values[name], f
+    if present(value):
+        return value, source
+    default = DEFAULTS.get(name)
+    if default is None:
+        return None, "unset"
+    return default.replace("$HOME", os.path.expanduser("~")), "default"
+
+
+def setting(name, environ=None):
+    return resolve(name, environ)[0]
+
+
+def base_url(environ=None):
+    env = os.environ if environ is None else environ
+    return env.get("WW_BASE") or f"http://127.0.0.1:{setting('WW_PORT', environ)}"
+
+
+def key_source(environ=None):
+    """(key, where) for the bearer token, in tools/ww_env.py api_key order; never prints the key itself."""
+    env = os.environ if environ is None else environ
+    for name in ("API_KEY",) + ww_env.KEY_NAMES:
+        if env.get(name):
+            return env[name], f"${name}"
+    files = [(path, read_env_file(path)) for path in ww_env.env_files(environ)]
+    for name in ww_env.KEY_NAMES:  # name by name over every file, as Compose resolves the server's key
+        for path, values in files:
+            if values.get(name):
+                return values[name], f"{name} in {path}"
+    return None, "none (open server)"
+
+
+def compose_cmd(profile="tp2", bundled_cuda=False, extra=()):
+    project, _ = compose_names()
+    cmd = ["docker", "compose", "-p", project]
+    for f in env_files():
+        cmd += ["--env-file", f]
+    if bundled_cuda:
+        cmd += ["--env-file", str(BUNDLED_CUDA)]
+    cmd += ["-f", str(COMPOSE)]
+    for f in PROFILES[profile]:
+        cmd += ["-f", str(f)]
+    for f in extra:
+        cmd += ["-f", str(Path(f).resolve())]
+    return cmd
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, **kw)
+
+
+def docker_out(*args):
+    r = run(["docker", *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def http_get(url, key=None, timeout=5):
+    """(status, body) of a GET; status 0 when unreachable."""
+    req = Request(url, headers=ww_env.auth_headers(key or ""))
+    try:
+        with urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode(errors="replace")
+    except HTTPError as e:
+        return e.code, e.read().decode(errors="replace")
+    except (URLError, OSError) as e:
+        return 0, str(getattr(e, "reason", e))
+
+
+# ------------------------------------------------------------------------------------------------ up / down
+def cmd_up(a):
+    if not env_files() and not a.no_env_file:
+        die(f"no env file: copy deploy/.env.example to {DEPLOY_ENV} and set it up (docs/setup.md), or pass "
+            "--no-env-file to start on the compose defaults alone (an open server)")
+    profile_image = setting("WW_TP2_IMAGE") if a.profile == "tp2" else "white-whale:local"
+    info = docker_out("image", "inspect", "-f", '{{.Id}}|{{index .Config.Labels "io.whitewhale.cuda"}}', profile_image)
+    if info is None:
+        die(f"image {profile_image} is not present locally: build it (deploy/build-image.sh), pull it, or select "
+            "another with `ww switch-image TAG` (docs/setup.md)")
+    # The self-contained image (deploy/Dockerfile.source) bundles CUDA: label io.whitewhale.cuda=bundled-*.
+    bundled = a.bundled_cuda or (not a.host_cuda and (info.split("|") + [""])[1].startswith("bundled"))
+    prefix = Path(setting("WW_HOST_PREFIX_DIR")).expanduser()
+    if not prefix.is_dir():
+        prefix.mkdir(mode=0o700, parents=True)
+        note(f"created the prefix tier directory {prefix}")
+    for c in LEGACY_CONTAINERS:
+        if docker_out("ps", "-aq", "-f", f"name=^{c}$"):
+            note(f"stopping and removing the pre-rename container {c}")
+            run(["docker", "stop", "-t", "240", c], capture_output=True)
+            run(["docker", "rm", c], capture_output=True)
+    cmd = compose_cmd(a.profile, bundled, a.file) + ["up", "--no-build", "-d"]
+    if not a.no_wait:
+        cmd += ["--wait", "--wait-timeout", str(a.timeout)]
+    r = run(cmd)
+    if r.returncode:
+        _, container = compose_names()
+        die(f"compose up failed (exit {r.returncode}); `ww logs` or `docker logs {container}` shows why", r.returncode)
+    if a.no_wait:
+        return 0
+    status, _ = http_get(base_url() + "/health")
+    if status != 200:
+        die(f"started, but GET {base_url()}/health answered {status or 'nothing'}")
+    print(f"serving on {base_url()} (image {profile_image}{', bundled CUDA' if bundled else ''})")
+    return 0
+
+
+def cmd_down(a):
+    return run(compose_cmd(a.profile) + ["down", "--timeout", str(a.timeout)]).returncode
+
+
+# ------------------------------------------------------------------------------------------------ status / logs / env
+def status_doc():
+    _, container = compose_names()
+    doc = {"container": container, "base": base_url()}
+    fmt = "{{.State.Status}}|{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Image}}"
+    out = docker_out("inspect", "-f", fmt, container)
+    if out is None:
+        doc.update(state="absent")
+    else:
+        state, image, health, image_id = (out.split("|") + ["", "", "", ""])[:4]
+        doc.update(state=state, image=image, health=health or None, image_id=image_id)
+    legacy = [c for c in LEGACY_CONTAINERS if docker_out("ps", "-q", "-f", f"name=^{c}$")]
+    if legacy:
+        doc["legacy_containers"] = legacy
+    status, _ = http_get(doc["base"] + "/health")
+    doc["health_endpoint"] = status or "unreachable"
+    key, where = key_source()
+    doc["key"] = where
+    status, body = http_get(doc["base"] + "/v1/models", key)
+    if status == 200:
+        try:
+            doc["models"] = [m.get("id") for m in json.loads(body).get("data", [])]
+        except (ValueError, AttributeError):
+            doc["models"] = "unparsable"
+    else:
+        doc["models"] = f"HTTP {status}" if status else "unreachable"
+    return doc
+
+
+def cmd_status(a):
+    doc = status_doc()
+    if a.json:
+        print(json.dumps(doc, indent=2))
+    else:
+        print(f"container  {doc['container']}: {doc['state']}"
+              + (f", image {doc['image']}" if doc.get("image") else "")
+              + (f", health {doc['health']}" if doc.get("health") else ""))
+        for c in doc.get("legacy_containers", []):
+            print(f"legacy     {c}: running (pre-rename container; `ww up` replaces it)")
+        print(f"/health    {doc['base']}/health: {doc['health_endpoint']}")
+        models = doc["models"]
+        print(f"/v1/models {', '.join(models) if isinstance(models, list) else models} (key: {doc['key']})")
+    return 0 if doc["health_endpoint"] == 200 else 1
+
+
+def cmd_logs(a):
+    _, container = compose_names()
+    cmd = ["docker", "logs"] + (["-f"] if a.follow else []) + (["--tail", str(a.tail)] if a.tail else []) + [container]
+    os.execvp("docker", cmd)
+
+
+ENV_NAMES = ("WW_PORT", "WW_GPUS", "WW_MODEL_DIR", "WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_CUDA_DIR",
+             "WW_TP2_IMAGE", "WW_MODEL_ID", "WW_RUN_UID", "WW_RUN_GID")
+
+
+def cmd_env(a):
+    project, container = compose_names()
+    rows = [(n, *resolve(n)) for n in ENV_NAMES]
+    key, where = key_source()
+    doc = {"repo": str(REPO), "project": project, "container": container,
+           "env_files": env_files(), "WW_ENV_FILE": ww_env.bridge_file(),
+           "settings": {n: {"value": v, "source": s} for n, v, s in rows},
+           "key": {"set": key is not None, "source": where}, "base": base_url()}
+    if a.json:
+        print(json.dumps(doc, indent=2))
+        return 0
+    print(f"checkout     {REPO} (compose project {project}, container {container})")
+    print(f"env files    {', '.join(doc['env_files']) or 'none'} (later wins)")
+    for n, v, s in rows:
+        print(f"{n:<20} {v}  [{s}]")
+    print(f"{'API key':<20} {'set' if key else 'not set'}  [{where}]")
+    print(f"{'base URL':<20} {doc['base']}")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ clients
+PI_EXTENSION = """export default function(pi) {
+  const config = JSON.parse(process.env.WW_PI_CONFIG);
+  pi.registerProvider(config.provider, config.connection);
+  pi.on("before_provider_request", (event, ctx) => {
+    if (ctx.model?.provider !== config.provider) return;
+    // White Whale reads thinking and effort from chat_template_kwargs (API.md, "Thinking and effort").
+    const payload = { ...event.payload };
+    payload.chat_template_kwargs = {
+      ...payload.chat_template_kwargs,
+      thinking: payload.thinking?.type !== "disabled",
+      reasoning_effort: payload.reasoning_effort || "high",
+    };
+    delete payload.thinking;
+    delete payload.reasoning_effort;
+    return payload;
+  });
+}
+"""
+OMP_EXTENSION = """export default function(pi) {
+  const config = JSON.parse(process.env.WW_OMP_CONFIG);
+  pi.registerProvider(config.provider, config.connection);
+}
+"""
+# Harness thinking level -> server effort (API.md, "Thinking and effort": low 50 / high 75 / max 100).
+LEVELS = {"minimal": "low", "low": "low", "medium": "high", "high": "high", "xhigh": "max"}
+
+
+def default_model():
+    """deepseek-flash when it is an accepted alias (no spaces: every client takes it), else the served id."""
+    aliases = (resolve("WW_MODEL_ALIASES", empty_is_unset=False)[0] or "").split(",")  # compose: ${WW_MODEL_ALIASES-...}
+    return "deepseek-flash" if "*" in aliases or "deepseek-flash" in aliases else setting("WW_MODEL_ID")
+
+
+def cache_file(name, text):
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "white-whale"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / name
+    path.write_text(text)
+    path.chmod(0o600)
+    return str(path)
+
+
+def model_spec(model, compat, extra=None):
+    spec = {"id": model, "name": f"White Whale ({model})", "contextWindow": CONTEXT, "maxTokens": MAX_OUTPUT,
+            "reasoning": True, "input": ["text"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "compat": compat}
+    spec.update(extra or {})
+    return spec
+
+
+def client_launch(name, base, model, key):
+    """{"env": {...}, "argv": [...]} for one harness against the engine's direct API (API.md, "Client recipes")."""
+    token = key or "none"  # an open server takes any non-empty string where a client insists on one
+    if name == "claude":
+        env = {"ANTHROPIC_BASE_URL": base, "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_MODEL": model,
+               "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+               "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(CONTEXT),
+               "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(COMPACT), "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT)}
+        return {"env": env, "argv": ["claude"]}
+    if name == "codex":
+        conf = [("model", json.dumps(model)), ("model_provider", '"whitewhale"'),
+                ("model_providers.whitewhale.name", '"White Whale"'),
+                ("model_providers.whitewhale.base_url", json.dumps(base + "/v1")),
+                ("model_providers.whitewhale.env_key", '"WW_API_KEY"'),
+                ("model_providers.whitewhale.wire_api", '"responses"'),
+                ("model_reasoning_summary", '"none"'), ("web_search", '"disabled"'),
+                ("model_context_window", str(CONTEXT)), ("model_auto_compact_token_limit", str(COMPACT))]
+        argv = ["codex"]
+        for k, v in conf:
+            argv += ["-c", f"{k}={v}"]
+        return {"env": {"WW_API_KEY": token}, "argv": argv}
+    if name == "pi":
+        compat = {"supportsDeveloperRole": False, "supportsStore": False, "supportsStrictMode": False,
+                  "maxTokensField": "max_tokens", "thinkingFormat": "deepseek",
+                  "requiresReasoningContentOnAssistantMessages": True}
+        config = {"provider": "white-whale", "connection": {
+            "baseUrl": base + "/v1", "api": "openai-completions", "apiKey": "$WW_PI_API_KEY",
+            "models": [model_spec(model, compat, {"thinkingLevelMap": LEVELS})]}}
+        ext = cache_file("pi-provider.mjs", PI_EXTENSION)
+        return {"env": {"WW_PI_API_KEY": token, "WW_PI_CONFIG": json.dumps(config, separators=(",", ":"))},
+                "argv": ["pi", "--extension", ext, "--provider", "white-whale", "--model", model,
+                         "--thinking", "xhigh"]}
+    if name == "omp":
+        compat = {"supportsDeveloperRole": False, "supportsStore": False, "supportsStrictMode": False,
+                  "maxTokensField": "max_tokens", "reasoningContentField": "reasoning_content",
+                  "requiresReasoningContentForAllAssistantTurns": True, "replayReasoningContent": True}
+        thinking = {"mode": "effort", "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+                    "effortMap": {**LEVELS, "max": "max"}}
+        config = {"provider": "white-whale", "connection": {
+            "baseUrl": base + "/v1", "api": "openai-completions", "apiKey": "WW_OMP_API_KEY",
+            "models": [model_spec(model, compat, {"thinking": thinking})]}}
+        ext = cache_file("omp-provider.mjs", OMP_EXTENSION)
+        return {"env": {"WW_OMP_API_KEY": token, "WW_OMP_CONFIG": json.dumps(config, separators=(",", ":"))},
+                "argv": ["omp", "--extension", ext, "--model", f"white-whale/{model}", "--thinking", "auto"]}
+    if name == "opencode":
+        config = {"$schema": "https://opencode.ai/config.json", "provider": {"whitewhale": {
+            "npm": "@ai-sdk/openai-compatible", "name": "White Whale",
+            "options": {"baseURL": base + "/v1/", "apiKey": "{env:WW_API_KEY}"},
+            "models": {model: {"name": f"White Whale ({model})", "limit": {"context": CONTEXT, "output": 32768}}}}}}
+        path = cache_file("opencode.json", json.dumps(config, indent=2) + "\n")
+        return {"env": {"WW_API_KEY": token, "OPENCODE_CONFIG": path}, "argv": ["opencode", "-m", f"whitewhale/{model}"]}
+    raise ValueError(name)
+
+
+def cmd_client(a):
+    base = (a.base or base_url()).rstrip("/")
+    key = ww_env.api_key()
+    launch = client_launch(a.name, base, a.model or default_model(), key)
+    if a.json:
+        print(json.dumps(launch, indent=2))
+        return 0
+    lines = [f"{k}={shlex.quote(v)}" for k, v in launch["env"].items()]
+    print(" \\\n".join(lines + [shlex.join(launch["argv"])]))
+    if a.name == "claude":
+        note("Claude Code's web search is a server tool the engine refuses (400) unless it runs with "
+             "WW_DROP_UNSUPPORTED_TOOLS=1 (API.md, Claude Code)")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ top
+def cmd_top(args):
+    host = shutil.which("white-whale")
+    if host:
+        os.execv(host, [host, "top", *args])
+    _, container = compose_names()
+    note(f"no host white-whale binary on PATH: running `docker exec -it {container} white-whale top` (needs an "
+         "image with the `top` subcommand, branch feature/engine-top; the standalone dashboard is ww-top, "
+         "docs/dashboard.md)")
+    os.execvp("docker", ["docker", "exec", "-it", container, "white-whale", "top", *args])
+
+
+# ------------------------------------------------------------------------------------------------ image selection
+HISTORY = re.compile(r"^# ww: previous WW_TP2_IMAGE=(\S*)")
+
+
+def write_image(tag, previous):
+    lines = DEPLOY_ENV.read_text().splitlines() if DEPLOY_ENV.exists() else []
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out, done = [], False
+    for line in lines:
+        if re.match(r"^\s*WW_TP2_IMAGE\s*=", line):
+            if not done:
+                out += [f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})", f"WW_TP2_IMAGE={tag}"]
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        out += [f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})", f"WW_TP2_IMAGE={tag}"]
+    DEPLOY_ENV.parent.mkdir(parents=True, exist_ok=True)
+    if not DEPLOY_ENV.exists():
+        DEPLOY_ENV.touch(mode=0o600)  # it will usually hold the key (deploy/.env.example)
+    DEPLOY_ENV.write_text("\n".join(out) + "\n")
+
+
+def warn_if_overridden(tag):
+    """deploy/.env loses to the shell and to the bridged env file (Compose order): say so when either sets another
+    image, or the next `ww up` (and the harness restore) silently starts that one."""
+    value, source = resolve("WW_TP2_IMAGE")
+    if value != tag:
+        note(f"WW_TP2_IMAGE still resolves to {value} ({source}), which overrides deploy/.env: change or remove it "
+             "there, or `ww up` starts that image")
+
+
+def cmd_switch_image(a):
+    previous = setting("WW_TP2_IMAGE")
+    if docker_out("image", "inspect", "-f", "{{.Id}}", a.tag) is None:
+        note(f"{a.tag} is not present locally: pull or build it before `ww up`")
+    write_image(a.tag, previous)
+    print(f"WW_TP2_IMAGE={a.tag} in {DEPLOY_ENV} (was {previous}). Apply: `ww down`, wipe the prefix tier "
+          "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    warn_if_overridden(a.tag)
+    return 0
+
+
+def changelog_images():
+    """Production image tags from CHANGELOG.md, newest first (first backticked tag of each table row)."""
+    out = []
+    for line in CHANGELOG.read_text().splitlines() if CHANGELOG.exists() else []:
+        m = re.match(r"^\|\s*`([^`]+)`", line)
+        if m:
+            out.append((m.group(1), "(= `latest`)" in line))
+    return out
+
+
+def rollback_target():
+    """(tag, how): the last `# ww: previous` line of deploy/.env, else the CHANGELOG entry after the current one."""
+    if DEPLOY_ENV.exists():
+        prev = [m.group(1) for m in map(HISTORY.match, DEPLOY_ENV.read_text().splitlines()) if m]
+        if prev and prev[-1]:
+            return prev[-1], "deploy/.env history"
+    current = setting("WW_TP2_IMAGE")
+    images = changelog_images()
+    for i, (tag, is_latest) in enumerate(images):
+        if tag == current or (is_latest and current == "white-whale:latest"):
+            if i + 1 < len(images):
+                return images[i + 1][0], "CHANGELOG.md"
+            return None, f"{current} is the oldest image in CHANGELOG.md"
+    return None, f"{current} is not in CHANGELOG.md and deploy/.env has no history: use `ww switch-image TAG`"
+
+
+def cmd_rollback(a):
+    tag, how = rollback_target()
+    if tag is None:
+        die(f"no rollback target: {how}")
+    if a.dry_run:
+        print(f"{tag} (from {how})")
+        return 0
+    if DEPLOY_ENV.exists() and how == "deploy/.env history":
+        # consume the history line: a second rollback goes one image further back
+        lines = DEPLOY_ENV.read_text().splitlines()
+        idx = max(i for i, line in enumerate(lines) if HISTORY.match(line))
+        del lines[idx]
+        lines = [line for line in lines if not re.match(r"^\s*WW_TP2_IMAGE\s*=", line)] + [f"WW_TP2_IMAGE={tag}"]
+        DEPLOY_ENV.write_text("\n".join(lines) + "\n")
+    else:
+        write_image(tag, setting("WW_TP2_IMAGE"))
+    print(f"WW_TP2_IMAGE={tag} in {DEPLOY_ENV} (from {how}). Apply: `ww down`, wipe the prefix tier "
+          "(docs/operate.md, Prefix tier and live swap), `ww up`")
+    warn_if_overridden(tag)
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ main
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="ww", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("up", help="docker compose up (compose.yml + the profile), wait until healthy")
+    p.add_argument("--profile", choices=sorted(PROFILES), default="tp2",
+                   help="tp2 (default): compose.yml + deploy/profiles/tp2-prefill.yml; base: compose.yml alone")
+    cuda = p.add_mutually_exclusive_group()
+    cuda.add_argument("--bundled-cuda", action="store_true",
+                      help="add deploy/bundled-cuda.env (default when the image has label io.whitewhale.cuda=bundled-*)")
+    cuda.add_argument("--host-cuda", action="store_true", help="never add deploy/bundled-cuda.env")
+    p.add_argument("-f", "--file", action="append", default=[], help="extra compose overlay (repeatable)")
+    p.add_argument("--no-wait", action="store_true", help="return once the container is created")
+    p.add_argument("--no-env-file", action="store_true",
+                   help="start even without deploy/.env or WW_ENV_FILE (compose defaults, no key)")
+    p.add_argument("--timeout", type=int, default=900, help="seconds to wait for a healthy container (default 900)")
+    p.set_defaults(fn=cmd_up)
+    p = sub.add_parser("down", help="docker compose down (graceful, up to 4 min for in-flight requests)")
+    p.add_argument("--timeout", type=int, default=240)
+    p.add_argument("--profile", choices=sorted(PROFILES), default="tp2", help=argparse.SUPPRESS)
+    p.set_defaults(fn=cmd_down)
+    p = sub.add_parser("status", help="container, image, health, GET /health and /v1/models")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("logs", help="docker logs of the container")
+    p.add_argument("-f", "--follow", action="store_true")
+    p.add_argument("--tail", type=int)
+    p.set_defaults(fn=cmd_logs)
+    p = sub.add_parser("env", help="the resolved setup variables and where each comes from (the key is not printed)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_env)
+    p = sub.add_parser("client", help="print the launch line of a coding client against the direct API")
+    p.add_argument("name", choices=("claude", "codex", "pi", "omp", "opencode"))
+    p.add_argument("--base", help="engine URL (default $WW_BASE, else http://127.0.0.1:$WW_PORT)")
+    p.add_argument("--model", help="model id (default deepseek-flash when accepted, else WW_MODEL_ID)")
+    p.add_argument("--json", action="store_true", help='{"env": {...}, "argv": [...]} instead of a shell line')
+    p.set_defaults(fn=cmd_client)
+    p = sub.add_parser("top", help="live dashboard: white-whale top (host binary, else in the container); every "
+                       "further argument goes to it")
+    p.set_defaults(fn=lambda a: cmd_top([]))
+    p = sub.add_parser("switch-image", help="set WW_TP2_IMAGE in deploy/.env for the next `ww up`")
+    p.add_argument("tag")
+    p.set_defaults(fn=cmd_switch_image)
+    p = sub.add_parser("rollback", help="select the previous image (deploy/.env history, else CHANGELOG.md)")
+    p.add_argument("--dry-run", action="store_true", help="print the target only")
+    p.set_defaults(fn=cmd_rollback)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["top"] and argv[1:2] not in (["-h"], ["--help"]):
+        return cmd_top(argv[1:])  # pass every option through, including ones that look like ww's
+    a = ap.parse_args(argv)
+    if a.cmd in ("up", "down") and not shutil.which("docker"):
+        die("docker is not on PATH")
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -97,17 +97,29 @@ impl KeySource {
     }
 }
 
-/// The env files `tools/ww_env.py` `env_files()` reads: `WW_ENV_FILE`, else `~/llm/models/.env` then
-/// `<repo>/deploy/.env`.
+/// The env files `tools/ww_env.py` `env_files()` reads, in lookup order: `WW_ENV_FILE` from the environment
+/// alone; else the file `<repo>/deploy/.env` names in its own `WW_ENV_FILE` line (a leading `~/` is expanded),
+/// then `<repo>/deploy/.env`.
 pub fn env_files(env: &dyn Fn(&str) -> Option<String>, repo: &Path) -> Vec<PathBuf> {
     if let Some(f) = ww_get(env, "WW_ENV_FILE") {
         return vec![PathBuf::from(f)];
     }
+    let deploy = repo.join("deploy/.env");
     let mut out = Vec::new();
-    if let Some(home) = env("HOME").filter(|h| !h.is_empty()) {
-        out.push(Path::new(&home).join("llm/models/.env"));
+    let text = std::fs::read_to_string(&deploy).unwrap_or_default();
+    if let Some((_, named)) = file_values(&text)
+        .into_iter()
+        .find(|(k, _)| k == "WW_ENV_FILE")
+    {
+        if !named.is_empty() {
+            let home = env("HOME").unwrap_or_default();
+            match named.strip_prefix("~/") {
+                Some(rest) if !home.is_empty() => out.push(Path::new(&home).join(rest)),
+                _ => out.push(PathBuf::from(&named)),
+            }
+        }
     }
-    out.push(repo.join("deploy/.env"));
+    out.push(deploy);
     out
 }
 
@@ -128,7 +140,7 @@ pub fn file_values(text: &str) -> Vec<(String, String)> {
 }
 
 /// `--api-key` (an explicitly empty flag disables the header), else the first non-empty of
-/// `KEY_NAMES` in the environment, else of `KEY_NAMES` in each env file in turn.
+/// `KEY_NAMES` in the environment, else each of `KEY_NAMES` in every env file (in lookup order) before the next name.
 pub fn resolve_key(
     flag: Option<&str>,
     env: &dyn Fn(&str) -> Option<String>,
@@ -147,12 +159,15 @@ pub fn resolve_key(
             return (Some(v), KeySource::Env(name.into()));
         }
     }
-    for path in files {
-        let Some(text) = read(path) else { continue };
-        let values = file_values(&text);
-        for name in KEY_NAMES {
+    // Name by name over every file, as Compose resolves the server's ${WW_API_KEY:-${LITELLM_MASTER_KEY}}.
+    let parsed: Vec<(&PathBuf, Vec<(String, String)>)> = files
+        .iter()
+        .filter_map(|p| read(p).map(|text| (p, file_values(&text))))
+        .collect();
+    for name in KEY_NAMES {
+        for (path, values) in &parsed {
             if let Some((_, v)) = values.iter().find(|(k, v)| k == name && !v.is_empty()) {
-                return (Some(v.clone()), KeySource::File(path.clone(), name.into()));
+                return (Some(v.clone()), KeySource::File((*path).clone(), name.into()));
             }
         }
     }
@@ -303,6 +318,20 @@ mod tests {
             resolve_key(None, &env_of(&[]), &[], &read),
             (None, KeySource::None)
         );
+        // Name by name over all files (the server's key under Compose): a later file's WW_API_KEY beats an
+        // earlier file's LITELLM_MASTER_KEY.
+        let read2 = |p: &Path| match p.to_str().unwrap() {
+            "/a/.env" => Some("LITELLM_MASTER_KEY=lma\n".to_string()),
+            "/b/.env" => Some("WW_API_KEY=wwb\n".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            resolve_key(None, &env_of(&[]), &files, &read2),
+            (
+                Some("wwb".into()),
+                KeySource::File("/b/.env".into(), "WW_API_KEY".into())
+            )
+        );
     }
 
     #[test]
@@ -310,11 +339,21 @@ mod tests {
         let repo = Path::new("/repo");
         assert_eq!(
             env_files(&env_of(&[("HOME", "/h")]), repo),
-            vec![
-                PathBuf::from("/h/llm/models/.env"),
-                PathBuf::from("/repo/deploy/.env")
-            ]
+            vec![PathBuf::from("/repo/deploy/.env")]
         );
+        // deploy/.env may name one more file (the bridge); it is read first.
+        let dir = std::env::temp_dir().join(format!("ww-top-env-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("deploy")).unwrap();
+        std::fs::write(
+            dir.join("deploy/.env"),
+            "WW_ENV_FILE=~/other/.env\nWW_PORT=1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            env_files(&env_of(&[("HOME", "/h")]), &dir),
+            vec![PathBuf::from("/h/other/.env"), dir.join("deploy/.env")]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             env_files(&env_of(&[("HOME", "/h"), ("WW_ENV_FILE", "/x")]), repo),
             vec![PathBuf::from("/x")]

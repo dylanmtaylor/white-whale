@@ -63,30 +63,29 @@ CPU, build toolchain, fixed sizing, the memory budget and platform caveats (PCIe
 Compose runs `${WW_TP2_IMAGE:-white-whale:latest}` with the TP2 profile (`deploy/profiles/tp2-prefill.yml`, the production settings). Full walk-through, the `deploy/.env` variables and both image paths: [docs/setup.md](docs/setup.md).
 
 ```sh
-# 1. Image: build this checkout (white-whale:latest), or pull a release and set WW_TP2_IMAGE to it
+# 1. Image: build this checkout (white-whale:latest), or pull a release and select it (tools/ww switch-image TAG)
 env -u SHELLOPTS bash deploy/build-image.sh source
 #    docker pull ghcr.io/theogravity/white-whale:<version>
-# 2. Setup: set WW_API_KEY, WW_GPUS and WW_MODEL_DIR; create the prefix directory
+# 2. Setup: set WW_API_KEY, WW_GPUS and WW_MODEL_DIR
 cp deploy/.env.example deploy/.env
-install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
-# 3. Start with the TP2 profile
-ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
-ww up --no-build -d --wait
-# 4. Health check
-curl -fsS http://127.0.0.1:8001/health
+# 3. Start with the TP2 profile (creates the prefix directory, adds deploy/bundled-cuda.env for the self-contained image, waits until healthy)
+tools/ww up
+# 4. Health check: container, image, /health, /v1/models
+tools/ww status
 ```
 
-Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)); on this workstation coding clients go through LiteLLM: `eval "$(model-cli claude white-whale)"` ([workstation](docs/workstation.md)).
+`tools/ww` (Python 3, standard library only) wraps Docker Compose with these files; every subcommand and what it runs: [Operate](docs/operate.md#commands).
+
+Point a client at it: send `"model": "DeepSeek V4.1 Flash"` with `Authorization: Bearer $WW_API_KEY` to the Anthropic, OpenAI or DeepSeek routes ([API.md](API.md), [serving guide](docs/serving.md)), or print a coding client's launch line: `eval "$(tools/ww client claude)"` (also `codex`, `pi`, `omp`, `opencode`).
 
 ## Operate
 
 | Task | Command |
 |---|---|
-| Stop / switch (model-cli) | `model-cli stop`, `model-cli switch white-whale` |
-| Stop (Compose) | `ww down` (graceful; up to 4 min for in-flight requests) |
-| Logs | `docker logs -f white-whale` |
+| Start / stop | `tools/ww up`, `tools/ww down` (graceful; up to 4 min for in-flight requests) |
+| State, logs, settings | `tools/ww status`, `tools/ww logs -f`, `tools/ww env` |
 | Metrics / dashboard | `GET /metrics` (bearer token), live view [`ww-top`](docs/dashboard.md) |
-| Rollback | set `WW_TP2_IMAGE` to an older tag from [CHANGELOG.md](CHANGELOG.md), wipe the prefix tier, restart |
+| Upgrade / rollback | `tools/ww switch-image TAG` / `tools/ww rollback` (older tags: [CHANGELOG.md](CHANGELOG.md)), wipe the prefix tier, `tools/ww down` + `tools/ww up` |
 
 Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wipe rule: [docs/operate.md](docs/operate.md).
 

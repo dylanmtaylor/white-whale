@@ -97,9 +97,8 @@ Profiled boots are never used for speed numbers.
   `BOOT_ENV=WW_CONFIDENCE_POLICY_SOLO=cap:N`: prime / C6 / C1 404k / 25k / needle hashes = r82 digests; C1 404k step
   ms and 25k tok/s against session G's controls (C1 18.70–18.74 ms, 25k 748.4–751.3 tok/s, C6 forward 37.23–37.77
   ms; ±8 % band). C1 404k and 25k can move (solo steps); C6 and the prime should not.
-- **Promotion** (if it wins): `benchmarks/harness/production.env`, `deploy/profiles/tp2-prefill.yml`,
-  `~/llm/model-cli/templates/models/white-whale.yml` + `go run . sync` + `go test ./...`, `model-cli stop && model-cli
-  switch white-whale`.
+- **Promotion** (if it wins): `benchmarks/harness/production.env`, `deploy/profiles/tp2-prefill.yml` (plus the
+  workstation's rotation template, [workstation](../../../docs/workstation.md)), `tools/ww down && tools/ww up`.
 
 ## 5. Two-sample rule and noise
 

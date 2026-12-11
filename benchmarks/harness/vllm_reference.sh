@@ -1,35 +1,37 @@
 #!/bin/bash
 # vllm_reference.sh <out-dir>: vLLM reference run of the app-building fixture (tools/app_build.py) and the cold
-# six-edit fan-out (tools/edit_scaling.py) on the vLLM recipe (model-cli's dsv41-flash-exl3), for the White Whale
+# six-edit fan-out (tools/edit_scaling.py) on the vLLM recipe (service dsv41-flash-exl3), for the White Whale
 # comparison (benchmarks/reports/vllm-planning-reference-20261211.md). Run with nohup; restores production on EXIT.
 #
-#   1. stop production (model-cli stop), boot ~/llm/models/dsv41-flash-exl3.yml (model-cli's generated vLLM file) with a
-#      fresh, empty LMCache disk dir for this run only (deleted at the end), wait for /v1/models
+#   1. stop production (lib.sh stop_production; the inference GPUs must then be free), boot VLLM_COMPOSE (a compose
+#      file of the vLLM recipe, e.g. a scratch copy made by drafter_diff/make_compose.py) with a fresh, empty LMCache
+#      disk dir for this run only (deleted at the end), wait for /v1/models
 #   2. warm-up: one short thinking request with the app tools (vLLM compiles kernels on first use)
 #   3. the arms in ARMS (default below), each `app_build.py <args>` with vLLM's /metrics (Prometheus, vllm:* lines)
 #      saved before and after (spec-decode counters: drafts, draft tokens, accepted tokens, accepted per position)
-#   4. EXIT: logs, compose down, LMCache dir removed, Xid count, `model-cli switch white-whale` (restore_production)
+#   4. EXIT: logs, compose down, LMCache dir removed, Xid count, restore_production (tools/ww up)
 #
 # vLLM's DeepSeek encoder reads thinking and effort from chat_template_kwargs (not `thinking`), so every app arm sends
-# CTK (default '{"thinking": true, "reasoning_effort": "high"}', model-cli pi's default for this model).
+# CTK (default '{"thinking": true, "reasoning_effort": "high"}', the Pi launcher's default for this model).
 # Arms: "name|app_build args" lines; the special arm "edits6" runs edit_scaling.py --clients 6 --waves 1; an arm
 # "name|!command" runs a shell command against the server (BASE, API_KEY, O exported; stdout to <out>/<name>.out).
-# Environment: ARMS, CTK, VLLM_COMPOSE (default ~/llm/models/dsv41-flash-exl3.yml), VLLM_PROJECT (default models),
-# VLLM_PROJECT_DIR (default ~/llm/models, the directory whose .env compose reads),
-# RESTORE=0 to leave vLLM up.
+# Environment: VLLM_COMPOSE (required: the vLLM recipe's compose file, service and container dsv41-flash-exl3, port
+# $WW_PORT, LMCache disk tier under ~/.cache/dsv41-flash-exl3), VLLM_PROJECT_DIR (default: VLLM_COMPOSE's directory,
+# whose .env compose reads for its key), VLLM_PROJECT (default: that directory's name, compose's own default), ARMS,
+# CTK, RESTORE=0 to leave vLLM up.
 set -u
 O=$(mkdir -p "$1" && cd "$1" && pwd)
 export WW_BENCH_OUT=$O
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$H/lib.sh"
 REPO_T="$REPO/tools"
-VC=${VLLM_COMPOSE:-$HOME/llm/models/dsv41-flash-exl3.yml}
+VC=${VLLM_COMPOSE:?set VLLM_COMPOSE to the vLLM recipe compose file (service dsv41-flash-exl3)}
 VS=dsv41-flash-exl3
-# model-cli's project for ~/llm/models/*.yml (the directory name; the file sets no `name:`)
-VP=${VLLM_PROJECT:-models}
-# project directory (its .env supplies LITELLM_MASTER_KEY): model-cli's ~/llm/models also for a scratch copy of the
-# compose file elsewhere (drafter-diff probe: benchmarks/harness/drafter_diff/make_compose.py)
-VPD=${VLLM_PROJECT_DIR:-$HOME/llm/models}
+# project directory (its .env supplies the key compose interpolates); also set it for a scratch copy of the compose
+# file kept elsewhere (drafter-diff probe: benchmarks/harness/drafter_diff/make_compose.py)
+VPD=${VLLM_PROJECT_DIR:-$(cd "$(dirname "$VC")" && pwd)}
+# compose's default project for a file without `name:` is its directory's name
+VP=${VLLM_PROJECT:-$(basename "$VPD")}
 LMC=lmcache-vref-$(date +%Y%m%d%H%M%S)
 VO=$O/vllm-lmcache.yml
 CTK=${CTK:-'{"thinking": true, "reasoning_effort": "high"}'}
@@ -68,7 +70,14 @@ trap finish EXIT
     echo "ctk=$CTK"
 } > "$O/meta"
 [ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && { echo "lmcache dir exists" >> "$O/meta"; exit 2; }
-stamp stop_production; model-cli stop >> "$O/meta" 2>&1; stop_production
+stamp stop_production; stop_production
+# the stopped engine's processes can hold the GPUs for a few seconds (as warm_bracket.sh: up to 60 s)
+for _ in $(seq 1 30); do
+    apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "${WW_GPUS:-1,2}" 2>/dev/null)
+    [ -z "$apps" ] && break; sleep 2
+done
+# another server holds them: do not restore production onto busy GPUs on exit either
+[ -z "$apps" ] || { echo "inference GPUs ${WW_GPUS:-1,2} still in use: $apps (stop that server first; production NOT restored)" | tee -a "$O/meta" >&2; RESTORE=0; exit 1; }
 printf 'services:\n  %s:\n    environment:\n      DSV41_LMCACHE_DIR: /root/.cache/%s\n' "$VS" "$LMC" > "$VO"
 stamp boot_start
 docker compose -p "$VP" --project-directory "$VPD" -f "$VC" -f "$VO" up -d >> "$O/meta" 2>&1 || exit 1

@@ -10,7 +10,7 @@
 #   4. runs cuda-gdb (target cudacore) on every core.* in <out-dir>/prefix-scratch against the container's binary,
 #   5. saves the server log and stops the container.
 # Env: SVC (white-whale-bench, the harness container), METRICS_URL (http://127.0.0.1:${WW_PORT:-8001}/metrics), API_KEY or WW_ENV_FILE
-#      (~/llm/models/.env, else deploy/.env),
+#      (tools/ww_env.sh ww_api_key: the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env),
 #      POLL, STILL, CORE_WAIT, plus hang_stacks.sh's SAMPLES / GAP / WW_GDB_IMAGE.
 O=$1; label=$2
 [ -d "$O" ] && [ -n "$label" ] || { echo "usage: hang_watchdog.sh <out-dir> <label>" >&2; exit 64; }

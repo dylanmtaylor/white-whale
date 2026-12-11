@@ -14,7 +14,7 @@
 # "X3:abx,$CB,WW_DECODE_INDEX_MMA=3,$K"): image ds4-flash-rs:multirow-scorer-20261206 (680104e), worktree
 # /tmp/ds4-multirow-scorer, WW_STEP_TIMING=1, check.py --off --arena2. Two-sample cap: every phase is --rounds 2 /
 # WAVES=2 as in arm.sh, and the sidecar takes 2 stack samples. The session stops at the first fault or hang
-# (session.sh) and restores production (model-cli switch white-whale) either way; an interrupt also restores.
+# (session.sh) and restores production (lib.sh restore_production: tools/ww up) either way; an interrupt also restores.
 #
 # Method: copies r3-kernels' arm.sh / session.sh / check.py / summarize.py / nsys-light.yml into a fresh results dir,
 # rewriting only the results path, and installs watchdog.sh there as a wrapper around hang/hang_watchdog.sh.

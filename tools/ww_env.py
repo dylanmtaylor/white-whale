@@ -84,12 +84,24 @@ KEY_NAMES = ("WW_API_KEY", "LITELLM_MASTER_KEY", "DSV41_API_KEY")
 DEFAULT_MODEL_DIR = "/mnt/models/dsv41-flash-exl3"
 
 
-def env_files(environ=None):
-    """WW_ENV_FILE when set, else ~/llm/models/.env then deploy/.env (the order tools/ww_env.sh uses)."""
+def bridge_file(environ=None):
+    """The extra env file: WW_ENV_FILE from the environment, else the WW_ENV_FILE line of deploy/.env (the one way
+    to bridge a file outside the checkout, e.g. a workstation's ~/llm/models/.env: docs/workstation.md); None."""
     explicit = get("WW_ENV_FILE", environ=environ)
     if explicit:
-        return [explicit]
-    return [os.path.expanduser("~/llm/models/.env"), str(REPO / "deploy" / ".env")]
+        return explicit
+    named = _file_values(REPO / "deploy" / ".env").get("WW_ENV_FILE")
+    return os.path.expanduser(named) if named else None
+
+
+def env_files(environ=None):
+    """Env files in lookup order (first non-empty value wins): WW_ENV_FILE when the environment sets it (alone);
+    else the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env (the order tools/ww_env.sh uses).
+    Compose gets them reversed (later --env-file wins), so the bridged file wins there too."""
+    if get("WW_ENV_FILE", environ=environ):
+        return [get("WW_ENV_FILE", environ=environ)]
+    bridge = bridge_file(environ)
+    return ([bridge] if bridge else []) + [str(REPO / "deploy" / ".env")]
 
 
 def _file_values(path):
@@ -107,14 +119,16 @@ def _file_values(path):
 
 def api_key(environ=None):
     """The engine's bearer token: API_KEY, then the first NON-EMPTY of WW_API_KEY, LITELLM_MASTER_KEY,
-    DSV41_API_KEY from the environment, then from each env file in turn. None when nothing is set."""
+    DSV41_API_KEY from the environment, then the same names in the env files, name by name (each name in every file,
+    the bridge first, before the next name): the key Compose gives the server, ${WW_API_KEY:-${LITELLM_MASTER_KEY}}
+    over all env files. None when nothing is set."""
     env = os.environ if environ is None else environ
     for name in ("API_KEY",) + KEY_NAMES:
         if env.get(name):
             return env[name]
-    for path in env_files(environ):
-        values = _file_values(path)
-        for name in KEY_NAMES:
+    files = [_file_values(path) for path in env_files(environ)]
+    for name in KEY_NAMES:
+        for values in files:
             if values.get(name):
                 return values[name]
     return None
@@ -149,8 +163,8 @@ def client_key(base=None, environ=None):
     if key:
         return key
     if server_requires_key(base or base_url(environ)):
-        raise SystemExit("no API key: the server requires one; put WW_API_KEY=<token> in deploy/.env (or "
-                         "LITELLM_MASTER_KEY in ~/llm/models/.env), or set WW_ENV_FILE / API_KEY")
+        raise SystemExit("no API key: the server requires one; put WW_API_KEY=<token> in deploy/.env (or in the "
+                         "file its WW_ENV_FILE line names), or set WW_ENV_FILE / API_KEY")
     return ""
 
 

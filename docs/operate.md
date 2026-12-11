@@ -4,28 +4,39 @@ Day-to-day operation of a running White Whale, for whoever runs the server: stop
 
 ## Commands
 
-Run these from the checkout, with `ww` defined as in [setup step 5](setup.md#setup-on-another-machine) (host-built image: drop `--env-file deploy/bundled-cuda.env`).
+`tools/ww` (Python 3, standard library only; run it from anywhere, it finds the checkout from its own path) wraps Docker Compose and the HTTP API. It reads the setup variables as Compose does: the shell, then the env files, then the compose default. Env files: `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that file wins), or only `$WW_ENV_FILE` when the shell sets it. Container and project names come from `compose.yml` (`white-whale`, `models`).
 
-- Stop: `ww down` (graceful; up to 4 min for in-flight requests).
-- Logs: `docker logs -f white-whale`.
+| Command | What it runs |
+|---|---|
+| `ww up [--profile tp2\|base] [-f FILE]... [--no-wait] [--timeout S]` | `docker compose -p models --env-file ... -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait`, then `GET /health`. Refuses when the image is missing; creates the prefix directory; adds `deploy/bundled-cuda.env` for a self-contained image (`--bundled-cuda` / `--host-cuda` override); stops and removes a container still running under the pre-rename name ([names](names.md)). `--profile base` runs `compose.yml` alone |
+| `ww down [--timeout S]` | `docker compose ... down --timeout 240` (graceful; up to 4 min for in-flight requests) |
+| `ww status [--json]` | `docker inspect` (state, image, health), `GET /health`, `GET /v1/models` with the key; exit 1 unless `/health` answers 200 |
+| `ww logs [-f] [--tail N]` | `docker logs [-f] [--tail N] white-whale` |
+| `ww env [--json]` | Prints the resolved setup variables (`WW_PORT`, `WW_GPUS`, `WW_MODEL_DIR`, `WW_HOST_PREFIX_DIR`, `WW_TP2_IMAGE`, ...) with their source, the env files and where the key comes from (never the key) |
+| `ww client claude\|codex\|pi\|omp\|opencode [--base URL] [--model ID] [--json]` | Prints a launch line against the direct API ([API.md, Client recipes](../API.md#client-recipes)): `eval "$(tools/ww client claude)"`. Model: `deepseek-flash` when accepted, else `WW_MODEL_ID`; key: `WW_API_KEY` (any placeholder for an open server). Pi and omp get a launch-scoped provider extension, opencode a config file, in `$XDG_CACHE_HOME/white-whale/` |
+| `ww top [ARGS...]` | `white-whale top` on the host when the binary is on `PATH`, else `docker exec -it white-whale white-whale top` (needs an image with the `top` subcommand); the standalone dashboard is [`ww-top`](dashboard.md) |
+| `ww switch-image TAG` | Sets `WW_TP2_IMAGE=TAG` in `deploy/.env` and records the previous value in a `# ww: previous WW_TP2_IMAGE=...` line |
+| `ww rollback [--dry-run]` | Selects the last recorded previous image, else the [CHANGELOG.md](../CHANGELOG.md) entry after the current one |
+
+Further operations:
+
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token. Live view: [`ww-top`](dashboard.md).
 - Reasoning style: `WW_THINK_STYLE`. The engine default is `none`, and this installation has used `none` since 2026-12-11. `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests. Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
-- Which image serves: `docker inspect -f '{{.Config.Image}}' white-whale`.
-- With model-cli (this workstation): `model-cli switch white-whale` / `model-cli stop`; details in [workstation](workstation.md).
+- Which image serves: `tools/ww status`.
 
 ## Upgrade and rollback
 
 Upgrade:
 
 1. update the checkout;
-2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`);
-3. `ww down`;
+2. rebuild (`env -u SHELLOPTS bash deploy/build-image.sh source`), or pull a release and `tools/ww switch-image TAG`;
+3. `tools/ww down`;
 4. wipe the prefix tier ([below](#prefix-tier-and-live-swap));
-5. `ww up --no-build -d --wait`.
+5. `tools/ww up`.
 
-Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `WW_TP2_IMAGE` (or a line in `deploy/.env`) selects the image ([setup](setup.md#pull-a-published-image)); switching images needs the same `ww down` and prefix-tier wipe as an upgrade.
+Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), and any older tag there is a rollback. `tools/ww rollback` selects the previous image (`--dry-run` prints it), `tools/ww switch-image TAG` any other; switching images needs the same `tools/ww down` and prefix-tier wipe as an upgrade.
 
 ## Prefix tier and live swap
 
@@ -46,9 +57,9 @@ The directory is not split per image. A snapshot key (`src/prefix.rs`, `namespac
 It does not cover the engine binary or other prompt-path flags (for example `WW_H_BF16`, `WW_Q_BF16`, `WW_PROMPT_INDEX_V2`, `WW_GPU_ROUTER`), so a new image or such a flag change restores the old snapshots as-is. When you switch images or change any prompt-path flag, stop the server and wipe the tier (the next boot starts cold):
 
 ```sh
-set -a; . deploy/.env; set +a
-ww down
-find "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}" -maxdepth 1 -name '*.kv' -delete
+tools/ww down
+tools/ww env | grep WW_HOST_PREFIX_DIR    # the tier directory
+find "<that directory>" -maxdepth 1 -name '*.kv' -delete
 ```
 
 `.cache.lock` and `live/` can stay. The benchmark harness keeps a separate tier per image id instead ([`benchmarks/harness/README.md`](../benchmarks/harness/README.md)).

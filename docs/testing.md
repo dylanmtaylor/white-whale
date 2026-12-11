@@ -79,7 +79,8 @@ No ignored test is slow-on-CPU or flaky. `chat::tests::checkpoint_goldens_and_pl
 The GPU suite needs exclusive use of both inference GPUs. Let active requests finish before stopping the coding profile.
 
 - Run the commands below from the checkout root with the same exported `WW_API_KEY` (or `LITELLM_MASTER_KEY`) used at startup.
-- Or add `--env-file deploy/.env` immediately after `docker compose` in both commands (on the managed workstation: `--env-file ../models/.env`).
+- Or add `--env-file deploy/.env` immediately after `docker compose` in both commands.
+- When production runs the TP2 profile, stop it with `tools/ww down` instead and start it again with `tools/ww up` (same env files, [Operate](operate.md#commands)).
 - The suite includes checkpoint tokenizer, real EXL3, attention, peer-copy, speculative rollback and sampling fixtures.
 
 ```sh

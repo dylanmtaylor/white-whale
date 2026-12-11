@@ -24,13 +24,13 @@ class ServiceConversion(unittest.TestCase):
     def test_historical_compose_copies_get_the_new_service_key_and_the_bench_container(self):
         src = ("services:\n  dsv41-flash-exl3:  # engine\n    volumes:\n"
                "      - /mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3:ro\n"
-               "docker logs dsv41-flash-exl3 2>&1 | grep -q serving\nmodel-cli switch dsv41-flash-exl3\n"
+               "docker logs dsv41-flash-exl3 2>&1 | grep -q serving\nlauncher switch dsv41-flash-exl3\n"
                "export DS4_FOO=1\n")
         out = env_rename.convert_services(env_rename.convert(src))
         self.assertIn("  white-whale:  # engine\n", out)
         self.assertIn("/mnt/models/dsv41-flash-exl3:/mnt/models/dsv41-flash-exl3:ro", out)  # model pack path kept
         self.assertIn("docker logs white-whale-bench 2>&1", out)
-        self.assertIn("model-cli switch dsv41-flash-exl3", out)  # the vLLM recipe's model-cli id is not ours
+        self.assertIn("launcher switch dsv41-flash-exl3", out)  # the vLLM recipe's model id is not ours
         self.assertIn("export WW_FOO=1", out)
 
     def test_cli_flag(self):
@@ -56,9 +56,10 @@ class ComposeNames(unittest.TestCase):
     def test_harness_names(self):
         lib = (REPO / "benchmarks/harness/lib.sh").read_text()
         self.assertIn("SERVICE=white-whale-bench", lib)
-        self.assertIn('PROD_CONTAINERS=("${WW_PROD_CONTAINER:-white-whale}")', lib)
+        self.assertIn('PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")', lib)
         self.assertIn("PROD_CONTAINERS+=(dsv41-flash-rust)", lib)
-        self.assertIn('cmd="model-cli switch white-whale"', lib)
+        self.assertIn('local cmd="${WW_RESTORE_CMD:-$PROD_REPO/tools/ww up}"', lib)
+        self.assertIn('production_env "$PROD_REPO/tools/ww" down', lib)
         self.assertIn('service = "white-whale-bench"', (REPO / "benchmarks/harness/warm_bracket.py").read_text())
 
     def test_production_containers_include_the_pre_rename_name_once(self):
@@ -72,7 +73,7 @@ class ComposeNames(unittest.TestCase):
 
 
 class HarnessProject(unittest.TestCase):
-    """The harness engine runs in its own compose project: compose.yml and the model-cli template share project
+    """The harness engine runs in its own compose project: compose.yml (and tools/ww, which runs it) uses project
     `models` and service `white-whale`, and compose addresses containers by project + service."""
 
     def scripts(self):

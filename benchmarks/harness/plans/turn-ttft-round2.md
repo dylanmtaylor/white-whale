@@ -232,7 +232,7 @@ A hash change under rank 1 is a **stop**, not a quality question: the change was
 
 ## 5. Production
 
-- Restored by the driver's exit trap (`model-cli switch white-whale`), then the LiteLLM smoke (`pong`).
+- Restored by the driver's exit trap (`tools/ww up`), then the smoke (`pong`; through LiteLLM when `LITELLM_BASE` is set).
 - Private tiers are deleted.
 - `/home` free space is recorded before and after.
 - Production stays on `white-whale:a56ac98` unless a promotion above is decided. A promotion follows the
