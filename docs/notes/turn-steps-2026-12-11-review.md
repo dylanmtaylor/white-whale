@@ -1,5 +1,5 @@
 <!-- status: record
-conclusion: MERGE-with-fixes. Review of feature/turn-steps (da39e44a) merged with main 174bf29c on review/turn-steps-rebased (2f4ebf3d). Flag off: plan_step is the only step planner (prefill_prepare, solo and lane paths) and equals the pre-flag code for all 64 inputs (the test now also covers a pending decoder restore); keys unchanged. Flag on: the producer's steps up to its last_prefix are the consumer's cold steps (no store point lies inside the last chunk, so every clip step has >= gap >= 128 rows); keys_at is the only key path; the idle replay runs the next prompt's cold steps; a runtime flip cannot mix schedules. No code defect found. Open before promotion: a quality co-gate (identity gates cannot see a wrong-but-deterministic new path), a runtime-flip GPU identity step, a many-clip K pick; flips re-key the whole tier (all chunk-multiple snapshots go cold). CPU tests: pending (GPU bench session running; result recorded in section 8 when run).
+conclusion: MERGE-with-fixes. Review of feature/turn-steps (da39e44a) merged with main 174bf29c on review/turn-steps-rebased (2f4ebf3d). Flag off: plan_step is the only step planner (prefill_prepare, solo and lane paths) and equals the pre-flag code for all 64 inputs (the test now also covers a pending decoder restore); keys unchanged. Flag on: the producer's steps up to its last_prefix are the consumer's cold steps (no store point lies inside the last chunk, so every clip step has >= gap >= 128 rows); keys_at is the only key path; the idle replay runs the next prompt's cold steps; a runtime flip cannot mix schedules. No code defect found. Open before promotion: a quality co-gate (identity gates cannot see a wrong-but-deterministic new path), a runtime-flip GPU identity step, a many-clip K pick; flips re-key the whole tier (all chunk-multiple snapshots go cold). CPU tests (rebased tree, recipe-prefill + flashinfer-prefill): 622 + 14 passed, Python 268 OK.
 link: turn-ttft-sub-grid-2026-12-11.md
 -->
 # Review: turn-boundary tail steps (`WW_PREFIX_TURN_STEPS`) (2026-12-11)
@@ -146,4 +146,13 @@ the runtime-flags round 2 merge; the branch had not been rebased onto it). Desig
 
 ## 8. Tests run (rebased tree `2f4ebf3d`, CPU only, after 10 min with no `white-whale-bench` container)
 
-Pending: a `white-whale-bench` GPU session was running at review time; `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` and the Python suite are queued behind 10 clear minutes.
+`CUDA_VISIBLE_DEVICES= WW_FLASHINFER_DIR=/tmp/flashinfer-946200de cargo test --release --locked --features recipe-prefill,flashinfer-prefill`
+(run 2026-12-10 20:01, after 10 clear minutes):
+
+```
+test result: ok. 622 passed; 0 failed; 111 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.15s
+```
+
+All 12 turn-step tests pass, including the widened `without_clips_the_plans_are_the_pre_flag_plans`. Python
+(`python3 -m unittest discover -s tests`): `Ran 268 tests`, `OK (skipped=5)`.
