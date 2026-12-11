@@ -1,0 +1,1 @@
+Wrote `test_inventory.py` with 15 unittest tests covering every spec method and error path; `python3 -m unittest -q test_inventory` ran 15 tests, all OK, so no changes to inventory.py were needed.

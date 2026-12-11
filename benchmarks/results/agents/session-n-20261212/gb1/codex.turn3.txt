@@ -1,0 +1,1 @@
+`remove` was the hardest, because it had to check unknown items before quantity validation, reject non-positive and excessive quantities without mutating state, and delete the item at zero while recording history only for successful operations.

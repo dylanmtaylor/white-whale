@@ -1,0 +1,13 @@
+2026-12-11T09:36:54-08:00 E: boot E (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T09:38:16-08:00 E: serving after 80 s
+2026-12-11T09:38:50-08:00 E: g1
+2026-12-11T09:42:36-08:00 E: g1 done (repeat regime: 12 of 14 requests restored beyond the in-process prediction (prom)
+select --kind own-exact: 3 pick(s): user plan-fastapi-review/2.0, tool plan-fastapi-review/1.1, any plan-configurator-state/1.0
+2026-12-11T09:48:47-08:00 E: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T09:48:47-08:00 KE1: boot KE (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T09:50:07-08:00 KE1: serving after 80 s
+resend cold plan-fastapi-review/2.0: restored=0 ttft=5.1837 status=same
+2026-12-11T09:50:38-08:00 KE1: released (Xid 519 -> 519, 0 fatal line(s))
+2026-12-11T09:51:02-08:00 E2: boot E (WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1 )
+2026-12-11T09:52:22-08:00 E2: serving after 80 s
+2026-12-11T10:06:36-08:00 E2: released (Xid 519 -> 519, 0 fatal line(s))

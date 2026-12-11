@@ -1,0 +1,2 @@
+2026-12-11T11:00:20-08:00 E: pair2-b (chain re-send of J-B/t2b)
+2026-12-11T11:04:44-08:00 E: pair2-b chain t2b: 16 requests, 6 same output as the source, Σ TTFT 6.268 s, prompt mismatches 0

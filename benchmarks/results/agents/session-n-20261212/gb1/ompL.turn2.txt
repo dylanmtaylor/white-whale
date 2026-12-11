@@ -1,0 +1,3 @@
+- **Model:** store stock as `{warehouse: {item: qty}}`, add a `_DEFAULT` warehouse, widen history entries to `(op, warehouse, name, qty)`, and drop empty warehouses so `warehouses()` lists only real stock.
+- **Methods:** give `add`/`remove` a `warehouse` argument (defaulting to `_DEFAULT`), let `count`/`total`/`low_stock` sum across all warehouses when it is omitted, and add `warehouses()` plus an optional `transfer()`.
+- **Persistence/compatibility:** `to_json` writes nested JSON; `from_json` detects the old flat format by value type and wraps it in the default warehouse; existing calls keep working, but `history()` tuples and JSON output change.

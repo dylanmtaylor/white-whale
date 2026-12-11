@@ -190,3 +190,19 @@ Optional to save time: steps 15–16 (`MIN_GAP=2`) and 22–23 (KE − KW cold c
    (~10 min): `restores_exact > 0` and restored = cold. A mismatch stops the session.
 2. On the same boot, G-b1 with one Claude Code tool session (~5 min): if `own-output-exact` never appears, (b) is
    worthless for that client and the bracket should be re-scoped before more GPU time.
+
+## 7. GPU results (session N, 2026-12-11)
+
+Record: [session N report](../../benchmarks/reports/session-n-20261212.md).
+
+| Gate / finding | Result |
+|---|---|
+| G-0 flags off | Pass: planning `c72046787758`, coding prime = `A1_TURN1`, C1 3/3 on `c47ad99` |
+| First GPU check (KE pick) | Pass: restored = cold (sha, 599 = 599 decode steps) |
+| G-b1 live re-send | Claude Code 9/10 and omp (anthropic) 11/12 token-exact, every eligible turn hit (user 3/3, tool 8/8). Misses: Claude Code drops a Bash call's leading `cd <cwd> &&`; a new `omp -p` process reorders its MCP tools; omp's deepseek route re-sends an empty reasoning as `" "` (3×); Codex never returns the reasoning (0 hits) |
+| H2, compact JSON | The expected miss did not occur: 2/2 tool calls re-sent exact (the model's array text matched the template's serialisation) |
+| M4 fix (thinking, no tools) | Confirmed: nothing queued |
+| M1 / G-b3 | Six sessions at 100k: 3 of 23 replays started, 20 dropped; end-clip stores +46 % disk writes |
+| M2 | Replay steps up to 1,243 ms (12,288 rows). An arrival whose prompt does not extend the rendering waits for the step and runs it again: the recorded chains lose +0.28 to +2.41 s per session |
+| Phase 2 speed | Closed loop with a 2 s user think time: every session −0.52 to −4.71 s; not promoted because of the M2 loss on non-matching re-sends |
+| (a), H1 | Not run |

@@ -1,0 +1,34 @@
+I read `inventory.py` and `spec.md`. Here is the design, with no files touched.
+
+## Data model
+
+The smallest model that supports several warehouses is one extra mapping level:
+
+```python
+_DEFAULT = "default"
+self._stock = {warehouse: {name: qty}}      # warehouse -> item -> qty
+self._history = [(op, warehouse, name, qty)]
+```
+
+A `Warehouse` class or a registry of `Inventory` objects is more machinery than this module earns: warehouses have no behavior beyond holding a stock dict, and keeping one object preserves a single, globally ordered history. A flat `{(warehouse, name): qty}` map would force every per-warehouse query to scan the whole map and would make `to_json` need encoded keys; the nested map gives O(1) access per warehouse and maps naturally onto JSON.
+
+Invariants to state in the docstrings:
+
+- Stock is warehouse-local: the same name may exist independently in several warehouses.
+- Removing the last unit deletes the item from that warehouse (existing rule, now per warehouse).
+- A warehouse with no stock is deleted, so `warehouses()` lists only warehouses that actually hold stock. `add` therefore implicitly creates a warehouse; there is no separate "create empty warehouse" operation.
+- An unknown warehouse is an empty stock for reads, but a `KeyError` for `remove`, since a typo there should not look like a missing item.
+
+## Method changes
+
+- `add(name, qty, warehouse=_DEFAULT)` and `remove(name, qty, warehouse=_DEFAULT)`. Validate `qty` first, then mutate, so a failed add does not create a warehouse. Extract the duplicated type/positivity check into `_check_qty(qty)` and reuse it in `add`, `remove`, and any transfer.
+- `count(name, warehouse=None)` and `total(warehouse=None)`: a given warehouse returns that warehouse's figure; `None` sums across all warehouses. This asymmetry with `add`/`remove` is deliberate — writes need an explicit destination, whereas the old parameterless reads keep their old meaning whenever all stock sits in the default warehouse.
+- `low_stock(threshold, warehouse=None)`: with a warehouse, returns that warehouse's names sorted alphabetically (the existing contract). With `None`, it sums each name across warehouses and returns names whose *total* is below threshold, which avoids false alerts when stock is merely split between sites. Operational replenishment should pass a warehouse explicitly. I would document the aggregation rather than return `(warehouse, name)` pairs, which would change the return type by argument.
+- `history(warehouse=None)` returns `(op, warehouse, name, qty)` tuples, oldest first, filtered when a warehouse is supplied. Widening the tuple is a genuine breaking change for callers unpacking three values, but keeping three elements cannot express where an operation happened.
+- `to_json()` emits the nested object, `{"wh1": {"a": 2}}`, with `sort_keys=True`. `from_json` infers the format from the value type: a top-level value of `int` means legacy flat data, wrapped under `_DEFAULT`; a dict means the new nested format. The two cannot collide, so no version field is needed; a document mixing both is ambiguous and should raise `ValueError`. Emitting nested JSON even for a single warehouse changes the payload shape for existing users, but round-trips old files; the alternative — emitting flat when only the default exists — makes the shape state-dependent, which I would avoid.
+- `warehouses()` returns sorted non-empty warehouse names.
+- Optional `transfer(name, qty, src, dst)`: validate against `src`, remove there, add to `dst` (creating it if needed), and record two ordinary `remove`/`add` history entries. That keeps the history tuple uniform at the cost of losing the pairing; if paired audit is wanted, give transfers their own tuple shape instead.
+
+## Compatibility and tests to update
+
+Existing `add`/`remove`/`count`/`total` call sites keep working against the default warehouse. The breaks are `history()` tuple width and `to_json()` shape. Before editing signatures I would run `lsp` references to find those call sites; per-warehouse deletion-at-zero, duplicate names across warehouses, unknown-warehouse `remove`, legacy-JSON loading, and transfer validation are the cases worth pinning in tests.

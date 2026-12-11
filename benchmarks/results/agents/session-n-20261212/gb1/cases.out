@@ -1,0 +1,4 @@
+(iv) blocks ['thinking', 'text'] usage1 {'input_tokens': 1259, 'output_tokens': 109, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0} usage2 {'input_tokens': 92, 'output_tokens': 63, 'cache_read_input_tokens': 1216, 'cache_creation_input_tokens': 0}
+(iv) own_output after turn 1: {}  after turn 2: {}
+(v) blocks ['thinking', 'tool_use'] tool input {'values': [3, 7, 11], 'flag': True} usage {'input_tokens': 1548, 'output_tokens': 200, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}
+(v) usage2 {'input_tokens': 33, 'output_tokens': 55, 'cache_read_input_tokens': 1728, 'cache_creation_input_tokens': 0} own_output after turn 1: {'replays_queued': 1, 'replays_started': 1}  after turn 2: {'replays_queued': 1, 'replays_started': 1, 'replays_completed': 1, 'replay_rows': 192, 'replay_ms': 98.13999999999942}
