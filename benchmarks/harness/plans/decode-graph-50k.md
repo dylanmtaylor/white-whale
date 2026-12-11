@@ -49,6 +49,10 @@ WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 HOLD=1 PRIME=cold BOOT_ENV="WW_DECO
   `decode graph arena on device N: 20 MiB for 36 rows`.
 - After each arm, keep `/metrics` `decode_graph`: `active_mode`, `steps`, `last_step`, `graph_replays`,
   `graph_captures`, `graph_fallbacks`, `graph_evictions`, `flag_invalidations`, `host_syncs`, `capture_host_syncs`.
+- Every flip drops every held graph (the `E` flip too), so each `C` arm starts with no graphs: its first steps per
+  row bucket warm up and record (capture + instantiate, cost not measured). Record `graph_captures` per phase and
+  read the step ms of a phase only where its captures are a small share of its steps; for the planning T = 1 halves,
+  run one discarded `plan1` request after each flip to `C` (review 2026-12-12, finding M1).
 
 **Then planning T = 1 on the held engine** (halves A and B at both seeds, arms E, C, E per seed, as step 2 of the
 planning-gap round; flips through `python3 -I benchmarks/harness/warm_bracket.py flip --base $B '<spec>'`):
