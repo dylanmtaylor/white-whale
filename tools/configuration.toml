@@ -552,6 +552,15 @@ source = "src/moe.rs"
 doc = "Lets wide prompt groups run cold-plan experts from the pinned host copies instead of uploading them into slots."
 note = "Needs WW_COLD_PLAN; see src/moe.rs@@/// layout. `WW_COLD_PROMPT=1` lets wide prompt groups run them from there.@@. Profile sets 1, compose.yml 0."
 
+[flags.WW_COLD_RESIDENT_FIRST]
+group = "prefill"
+kind = "enum"
+default = "0 (off)"
+status = "experimental"
+source = "src/moe.rs"
+doc = "Resident-first cold experts: a wide prompt group (>= 128 rows, host descriptors) runs a cold-plan expert from its VRAM slot when this GPU's expert cache already holds one, instead of copying its pinned host copy (13.3 MB) through the cold ring over PCIe; only the non-resident ones use the ring. 0 = always the ring (today), 1 = resident-first, probe = the ring as 0 plus a count of the ring reads whose slot copy was resident. The slot is peeked (no LFU stamp or count, so decode's eviction order is unchanged) and guarded from eviction until the group's kernels are issued. Steps under 128 rows (the slot path) and device-built descriptors (WW_GPU_PROMPT_DESC=1, already resident-first) are unchanged."
+note = "0, 1, probe or unset; other values fail boot (src/moe.rs@@pub(crate) fn parse_cold_resident_first(v: Option<&str>) -> Result<ColdResidentFirst> {@@). Needs WW_COLD_PLAN + WW_COLD_PROMPT=1, else inert. Same S8B kernel template (recipe_group, 128-row jobs, per-row outputs) on the main instead of the side stream, and the slot holds the bytes of the pinned copy (both are the full-slot layout, ds_moe_stage_full_fill; slots of cold experts are filled from the pinned copy), so outputs are expected bit-exact; the GPU bracket gates it (benchmarks/harness/plans/turn-ttft-round2.md phase 1). Counters: prefill-timing cold_from_cache= / cold_from_host= / cold_host_resident= (with WW_PREFILL_TIMING=1) and /metrics expert_cache.cold_from_cache / cold_from_host / cold_host_resident. Read once per wide prompt group (src/moe.rs@@let mode = if split_cold { cold_resident_first() } else { ColdResidentFirst::Off };@@). Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting) until the bracket has shown identity. Design: docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md section 1. This installation: off."
+
 [flags.WW_COLD_RING]
 group = "prefill"
 kind = "int"

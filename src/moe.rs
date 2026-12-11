@@ -61,6 +61,7 @@ const MAX_GROUP_ROWS: usize = 256;
 const MAX_GROUP_EXPERTS: usize = 64;
 
 #[repr(C)]
+#[derive(Debug, PartialEq)]
 struct Job {
     expert: usize,
     begin: i32,
@@ -103,7 +104,7 @@ struct ColdRow {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct RoutedRow {
     expert: usize,
     token: i32,
@@ -1268,7 +1269,7 @@ impl MoeCache {
 
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Layer {
     Backbone(usize),
     Draft(usize),
@@ -1286,7 +1287,7 @@ impl Layer {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum SlotFormat {
     Full,
     #[cfg(feature = "recipe-prefill")]
@@ -1302,7 +1303,7 @@ impl SlotFormat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Key(Layer, usize, SlotFormat);
 
 /// Hasher for the expert cache's `Key` maps. The keys are internal (layer,
@@ -1715,6 +1716,11 @@ struct DeviceCache {
     /// Pinned keys are known to be out of `eviction_order` (set once the hot
     /// set's load removed them; pins are only ever added during that load).
     order_excludes_pinned: bool,
+    /// `WW_COLD_RESIDENT_FIRST=1`: the cold-plan full slots the current wide
+    /// prompt group runs from without an LFU stamp (`group_lists`). They are
+    /// not evictable until `run_group` has issued its kernels (cleared at the
+    /// start and the end of every `run_group`).
+    borrowed: KeySet,
 }
 
 fn expert_budget_bytes(raw: &str, name: &str) -> Result<usize> {
@@ -1834,6 +1840,7 @@ impl DeviceCache {
             metrics: switch("WW_MOE_STATS", false)?,
             lite: res_acquire_lite(),
             order_excludes_pinned: false,
+            borrowed: KeySet::default(),
         })
     }
 
@@ -2123,7 +2130,14 @@ impl DeviceCache {
         if key.2 == SlotFormat::Full && matches!(key.0, Layer::Backbone(l) if Some(l) == self.protect_full_layer) {
             return false;
         }
-        !self.pinned.contains(&key)
+        !self.pinned.contains(&key) && (self.borrowed.is_empty() || !self.borrowed.contains(&key))
+    }
+
+    /// The slot of a resident full key, without any LFU or stamp change
+    /// (`WW_COLD_RESIDENT_FIRST`).
+    fn peek_full(&self, key: Key) -> Option<usize> {
+        debug_assert!(key.2 == SlotFormat::Full);
+        self.slots.get(&key).map(|&(slot, _)| slot)
     }
 
     fn eviction_candidate_matching(&self, group_start: u64, matches: impl Fn(Key) -> bool) -> Option<(u64, u64, Key)> {
@@ -2762,14 +2776,14 @@ impl DeviceCache {
         group_start: u64,
         stage_prompt_weights: bool,
     ) -> Result<usize> {
-        // Cold experts of the static plan: wide prompt groups read them from
-        // pinned host memory over PCIe instead of uploading them into a slot.
-        if key.2 == SlotFormat::Full && stage_prompt_weights && cold_prompt() {
-            if let Some(&pinned) = cold_experts().get(&key) {
-                crate::runtime::phase::count(crate::runtime::phase::COLD_HITS);
-                return Ok(pinned);
-            }
-        }
+        // Cold experts of the static plan never reach here from a wide prompt
+        // group: `group_lists` takes them from pinned host memory (the ring)
+        // or, under `WW_COLD_RESIDENT_FIRST=1`, from a resident slot, instead
+        // of uploading them into a slot.
+        debug_assert!(
+            !(key.2 == SlotFormat::Full && stage_prompt_weights && cold_prompt() && cold_experts().contains_key(&key)),
+            "cold-plan expert acquired by a wide prompt group"
+        );
         self.clock += 1;
         let stamp = self.clock;
         self.decoding = key.2 == SlotFormat::Full;
@@ -4162,6 +4176,196 @@ fn parities(rt: &Runtime, layer: Layer) -> (i32, i32) {
 fn cold_prompt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::env::var("WW_COLD_PROMPT").as_deref() == Ok("1"))
+}
+
+/// `WW_COLD_RESIDENT_FIRST` (docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md
+/// §1.3): where a wide prompt group (`run_group`, host descriptors, >= 128
+/// rows) takes a cold-plan expert from. `Off` (unset, empty or `0`, today):
+/// always the pinned host copy through the cold ring. `On` (`1`): the
+/// expert's full slot when this device's LFU already holds one (a peek: no
+/// LFU stamp or count, so decode's eviction order is unchanged), else the
+/// ring. `Probe` (`probe`): `Off`'s dispatch, plus a count of the ring reads
+/// whose expert had a resident slot copy (the share `On` would serve).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColdResidentFirst {
+    Off,
+    On,
+    Probe,
+}
+
+pub(crate) fn parse_cold_resident_first(v: Option<&str>) -> Result<ColdResidentFirst> {
+    match v.map(str::trim) {
+        None | Some("") | Some("0") => Ok(ColdResidentFirst::Off),
+        Some("1") => Ok(ColdResidentFirst::On),
+        Some("probe") => Ok(ColdResidentFirst::Probe),
+        Some(other) => bail!("WW_COLD_RESIDENT_FIRST must be 0, 1 or probe, got {other:?}"),
+    }
+}
+
+/// `/admin/flags` validator and cell code (src/runtime_flags.rs).
+pub(crate) fn valid_cold_resident_first(v: &str) -> bool {
+    matches!(v, "0" | "1" | "probe")
+}
+pub(crate) fn encode_cold_resident_first(v: Option<&str>) -> u64 {
+    match parse_cold_resident_first(v).unwrap_or(ColdResidentFirst::Off) {
+        ColdResidentFirst::Off => 0,
+        ColdResidentFirst::On => 1,
+        ColdResidentFirst::Probe => 2,
+    }
+}
+fn decode_cold_resident_first(code: u64) -> ColdResidentFirst {
+    match code {
+        1 => ColdResidentFirst::On,
+        2 => ColdResidentFirst::Probe,
+        _ => ColdResidentFirst::Off,
+    }
+}
+
+/// Fail the boot on a bad value (`Model::open`).
+pub(crate) fn validate_cold_resident_first() -> Result<()> {
+    parse_cold_resident_first(crate::env::var("WW_COLD_RESIDENT_FIRST").ok().as_deref()).map(|_| ())
+}
+
+/// The value in effect: a runtime override, else the boot environment.
+/// Read once per wide prompt group (one prompt layer on one device); the
+/// cell changes only between engine calls, so a prompt step sees one value.
+pub(crate) fn cold_resident_first() -> ColdResidentFirst {
+    if let Some(code) = crate::runtime_flags::COLD_RESIDENT_FIRST.get() {
+        return decode_cold_resident_first(code);
+    }
+    static BOOT: std::sync::OnceLock<ColdResidentFirst> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let v = crate::env::var("WW_COLD_RESIDENT_FIRST").ok();
+        decode_cold_resident_first(encode_cold_resident_first(v.as_deref()))
+    })
+}
+
+/// Where one expert of a wide prompt group runs from (`group_lists`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpertSource {
+    /// A VRAM slot (hot pinned, LFU hit or fresh upload; or, under
+    /// `WW_COLD_RESIDENT_FIRST=1`, a cold-plan expert's resident slot copy):
+    /// the main-stream hot group.
+    Slot(usize),
+    /// The pinned host copy of a cold-plan expert: the ring on the side stream.
+    Ring(usize),
+}
+
+/// The descriptor lists of one wide (or narrow) prompt group, see `group_lists`.
+#[derive(Debug, Default, PartialEq)]
+struct GroupLists {
+    jobs: Vec<Job>,
+    rows: Vec<RoutedRow>,
+    /// (pinned host source, jobs with begins relative to the expert's rows, rows).
+    cold: Vec<(usize, Vec<Job>, Vec<RoutedRow>)>,
+    /// Cold-plan experts served from a resident slot (`On`).
+    cold_from_cache: usize,
+    /// Cold-plan experts read from the pinned host copy (the ring).
+    cold_from_host: usize,
+    /// Of `cold_from_host`, those whose slot copy was resident (`Probe`).
+    cold_host_resident: usize,
+    /// The keys `On` took from a slot without an LFU stamp: they must not be
+    /// evicted until the group's kernels are issued (`DeviceCache::borrowed`).
+    borrowed: Vec<Key>,
+}
+
+/// Build one prompt group's descriptors from its expert-sorted routes.
+///
+/// Pass 1 acquires every non-cold expert in route order (`acquire`: LFU
+/// touch, else upload); cold-plan experts (`cold_pinned`, only with
+/// `split_cold`) are deferred. Deferring them changes nothing: their old
+/// in-order acquire returned the pinned pointer before touching any cache
+/// state. Pass 2 picks each deferred expert's source by `mode` and `peek`
+/// (the slot a full key holds, no state change), after every upload and
+/// eviction of the group, so a peeked slot can not be evicted by this
+/// group's own uploads. Pass 3 writes the lists in route order: an expert's
+/// jobs (`job_size` rows each) and rows are the same whichever list they
+/// land in, only the expert pointer differs (slot vs ring slot).
+#[allow(clippy::too_many_arguments)]
+fn group_lists<C>(
+    ctx: &mut C,
+    layer: Layer,
+    routes: &[Route],
+    top_k: usize,
+    compact_outputs: bool,
+    job_size: usize,
+    split_cold: bool,
+    mode: ColdResidentFirst,
+    cold_pinned: impl Fn(Key) -> Option<usize>,
+    peek: impl Fn(&C, Key) -> Option<usize>,
+    mut acquire: impl FnMut(&mut C, Key) -> Result<usize>,
+) -> Result<GroupLists> {
+    let mut out = GroupLists { rows: Vec::with_capacity(routes.len()), ..GroupLists::default() };
+    // Pass 1: (begin, count, key, slot or deferred pinned source).
+    let mut groups: Vec<(usize, usize, Key, Result<usize, usize>)> = Vec::new();
+    let mut begin = 0;
+    while begin < routes.len() {
+        let expert = routes[begin].expert;
+        let count = routes[begin..].partition_point(|r| r.expert == expert);
+        let key = layer.full(expert);
+        let source = match split_cold.then(|| cold_pinned(key)).flatten() {
+            Some(pinned) => Err(pinned),
+            None => Ok(acquire(ctx, key)?),
+        };
+        groups.push((begin, count, key, source));
+        begin += count;
+    }
+    // Pass 2 + 3.
+    let mut compact = 0usize;
+    for (begin, count, key, source) in groups {
+        let source = match source {
+            Ok(slot) => ExpertSource::Slot(slot),
+            Err(pinned) => {
+                let resident = match mode {
+                    ColdResidentFirst::Off => None,
+                    ColdResidentFirst::On | ColdResidentFirst::Probe => peek(&*ctx, key),
+                };
+                match (mode, resident) {
+                    (ColdResidentFirst::On, Some(slot)) => {
+                        out.cold_from_cache += 1;
+                        out.borrowed.push(key);
+                        ExpertSource::Slot(slot)
+                    }
+                    _ => {
+                        out.cold_from_host += 1;
+                        out.cold_host_resident += usize::from(resident.is_some());
+                        ExpertSource::Ring(pinned)
+                    }
+                }
+            }
+        };
+        let (slot, jobs_out, rows_out) = match source {
+            ExpertSource::Slot(slot) => (slot, &mut out.jobs, &mut out.rows),
+            ExpertSource::Ring(pinned) => {
+                out.cold.push((pinned, Vec::new(), Vec::new()));
+                let last = out.cold.last_mut().unwrap();
+                (pinned, &mut last.1, &mut last.2)
+            }
+        };
+        let first = rows_out.len();
+        for start in (0..count).step_by(job_size) {
+            jobs_out.push(Job {
+                expert: slot,
+                begin: (first + start) as i32,
+                count: (count - start).min(job_size) as i32,
+            });
+        }
+        for route in &routes[begin..begin + count] {
+            let output = if compact_outputs {
+                compact
+            } else {
+                route.token * top_k + route.rank
+            };
+            compact += 1;
+            rows_out.push(RoutedRow {
+                expert: slot,
+                token: route.token.try_into()?,
+                output: output.try_into()?,
+                weight: half::f16::from_f32(route.weight).to_f32(),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Load the cold plan into pinned host memory (one allocation per layer).
@@ -6235,6 +6439,21 @@ pub(crate) mod expert_cache {
             CAPACITY[d].store(slots as u64, Relaxed);
         }
     }
+    /// Cold-plan experts of wide prompt groups (`WW_COLD_RESIDENT_FIRST`,
+    /// `group_lists`): from a resident slot, from the pinned host copy, and
+    /// host reads whose slot copy was resident (`probe`).
+    #[repr(align(128))]
+    struct ColdLine([AtomicU64; 3]);
+    static COLD: [ColdLine; DEVICES] = [const { ColdLine([const { AtomicU64::new(0) }; 3]) }; DEVICES];
+    pub(super) fn cold(device: i32, from_cache: usize, from_host: usize, host_resident: usize) {
+        if let Some(d) = slot(device) {
+            for (cell, n) in COLD[d].0.iter().zip([from_cache, from_host, host_resident]) {
+                if n > 0 {
+                    cell.fetch_add(n as u64, Relaxed);
+                }
+            }
+        }
+    }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
     pub(crate) struct Stats {
         pub hits: u64,
@@ -6242,15 +6461,22 @@ pub(crate) mod expert_cache {
         pub evictions: u64,
         pub resident_experts: u64,
         pub capacity: u64,
+        pub cold_from_cache: u64,
+        pub cold_from_host: u64,
+        pub cold_host_resident: u64,
     }
     pub(crate) fn stats() -> Stats {
         let sum = |a: &[AtomicU64; DEVICES]| a.iter().map(|v| v.load(Relaxed)).sum();
+        let cold = |i: usize| COLD.iter().map(|l| l.0[i].load(Relaxed)).sum();
         Stats {
             hits: LOOKUPS.iter().map(|l| l.0[0].load(Relaxed)).sum(),
             misses: LOOKUPS.iter().map(|l| l.0[1].load(Relaxed)).sum(),
             evictions: EVICTIONS.load(Relaxed),
             resident_experts: sum(&RESIDENT),
             capacity: sum(&CAPACITY),
+            cold_from_cache: cold(0),
+            cold_from_host: cold(1),
+            cold_host_resident: cold(2),
         }
     }
 }
@@ -7210,57 +7436,49 @@ impl Dispatch<'_> {
         splits: i32,
         staged: Option<PeerBuffers>,
     ) -> Result<()> {
-        let mut jobs = Vec::new();
-        let mut rows = Vec::with_capacity(routes.len());
         // Pinned cold experts of a wide prompt group get their own descriptor
-        // lists and run on the device's side stream next to the hot group.
-        // (pinned source, jobs with begins relative to the expert's rows, rows)
-        let mut cold: Vec<(usize, Vec<Job>, Vec<RoutedRow>)> = Vec::new();
+        // lists and run on the device's side stream next to the hot group;
+        // `WW_COLD_RESIDENT_FIRST=1` runs those with a resident slot copy in
+        // the hot group instead (`group_lists`).
         let recipe = self.recipe_eligible && device.recipe_prefill;
         let job_size = if recipe { 128 } else { 16 };
         let split_cold = recipe && cold_prompt() && !cold_experts().is_empty();
+        let mode = if split_cold { cold_resident_first() } else { ColdResidentFirst::Off };
         let group_start = device.clock;
-        let mut begin = 0;
-        let mut compact = 0usize;
-        while begin < routes.len() {
-            let expert = routes[begin].expert;
-            let count = routes[begin..].partition_point(|r| r.expert == expert);
-            let key = self.layer.full(expert);
-            let slot = device.acquire_for_group(self.weights, key, capacity, group_start, recipe)?;
-            let is_cold = split_cold && cold_experts().contains_key(&key);
-            if is_cold {
-                cold.push((slot, Vec::new(), Vec::new()));
+        // Keys borrowed by an earlier group that failed before its end.
+        device.borrowed.clear();
+        let GroupLists {
+            jobs,
+            rows,
+            cold,
+            cold_from_cache,
+            cold_from_host,
+            cold_host_resident,
+            borrowed,
+        } = group_lists(
+            device,
+            self.layer,
+            routes,
+            self.top_k,
+            staged.is_some(),
+            job_size,
+            split_cold,
+            mode,
+            |key| cold_experts().get(&key).copied(),
+            DeviceCache::peek_full,
+            |device, key| device.acquire_for_group(self.weights, key, capacity, group_start, recipe),
+        )?;
+        if split_cold {
+            for _ in 0..cold_from_host {
+                crate::runtime::phase::count(crate::runtime::phase::COLD_HITS);
             }
-            let (jobs_out, rows_out) = if is_cold {
-                let last = cold.last_mut().unwrap();
-                (&mut last.1, &mut last.2)
-            } else {
-                (&mut jobs, &mut rows)
-            };
-            let first = rows_out.len();
-            for start in (0..count).step_by(job_size) {
-                jobs_out.push(Job {
-                    expert: slot,
-                    begin: (first + start) as i32,
-                    count: (count - start).min(job_size) as i32,
-                });
-            }
-            for route in &routes[begin..begin + count] {
-                let output = if staged.is_some() {
-                    compact
-                } else {
-                    route.token * self.top_k + route.rank
-                };
-                compact += 1;
-                rows_out.push(RoutedRow {
-                    expert: slot,
-                    token: route.token.try_into()?,
-                    output: output.try_into()?,
-                    weight: half::f16::from_f32(route.weight).to_f32(),
-                });
-            }
-            begin += count;
+            crate::runtime::phase::count_cold(cold_from_cache, cold_from_host, cold_host_resident);
+            expert_cache::cold(device.device, cold_from_cache, cold_from_host, cold_host_resident);
         }
+        // Until the kernels below are issued, nothing may evict the slots
+        // taken without an LFU stamp (scratch / cold-stream recovery evicts
+        // slots older than `group_start`).
+        device.borrowed.extend(borrowed);
         let _cold_range = crate::runtime::phase::range(c"ep_cold");
         if !cold.is_empty() {
             device.ensure_cold_stream(group_start)?;
@@ -7372,6 +7590,9 @@ impl Dispatch<'_> {
             )
         };
         device.scratch = scratch as usize;
+        // The hot group (borrowed slots included) is issued: later evictions
+        // are ordered after it like any stamped slot's.
+        device.borrowed.clear();
         cuda(status)
     }
 
@@ -12886,5 +13107,240 @@ mod tests {
         result?;
         eprintln!("draft expert group: {compared} groups bit-identical");
         Ok(())
+    }
+}
+
+/// `WW_COLD_RESIDENT_FIRST`: the source decision of `group_lists` (which list
+/// a cold-plan expert lands in, under each mode, on the wide and the narrow
+/// path) and the eviction guard of the slots it borrows. CPU only.
+#[cfg(test)]
+mod cold_resident_first_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const LAYER: Layer = Layer::Backbone(7);
+    /// Experts 3 and 9 hot; 5 cold with a resident slot copy; 7 cold, not resident.
+    const COLD: [(usize, usize); 2] = [(5, 0xA005), (7, 0xA007)];
+    const RESIDENT: [(usize, usize); 3] = [(3, 0x5003), (5, 0x5005), (9, 0x5009)];
+
+    #[derive(Default)]
+    struct Fake {
+        /// "acquire 3", "peek 5", ...: the order of the calls.
+        log: RefCell<Vec<String>>,
+        uploads: usize,
+    }
+
+    fn pinned(key: Key) -> Option<usize> {
+        COLD.iter().find(|(e, _)| LAYER.full(*e) == key).map(|&(_, p)| p)
+    }
+    fn slot_of(expert: usize) -> Option<usize> {
+        RESIDENT.iter().find(|(e, _)| *e == expert).map(|&(_, s)| s)
+    }
+
+    /// 3 x 2 rows, 5 x 130 rows (two 128-row jobs on the wide path), 7 x 3, 9 x 1.
+    fn routes() -> Vec<Route> {
+        let mut routes = Vec::new();
+        let mut token = 0;
+        for (expert, rows) in [(3, 2), (5, 130), (7, 3), (9, 1)] {
+            for r in 0..rows {
+                routes.push(Route { expert, token, rank: r % 6, weight: 0.25 + token as f32 / 1024.0 });
+                token += 1;
+            }
+        }
+        routes
+    }
+
+    fn lists(mode: ColdResidentFirst, wide: bool, ctx: &mut Fake) -> GroupLists {
+        group_lists(
+            ctx,
+            LAYER,
+            &routes(),
+            6,
+            false,
+            if wide { 128 } else { 16 },
+            wide,
+            mode,
+            pinned,
+            |c: &Fake, key| {
+                c.log.borrow_mut().push(format!("peek {}", key.1));
+                slot_of(key.1)
+            },
+            |c: &mut Fake, key| {
+                c.log.borrow_mut().push(format!("acquire {}", key.1));
+                Ok(slot_of(key.1).unwrap_or_else(|| {
+                    c.uploads += 1;
+                    0x6000 + key.1
+                }))
+            },
+        )
+        .unwrap()
+    }
+
+    /// An expert's (jobs, rows) in a list, with the expert pointer and the
+    /// list offset taken out: what must not depend on the list it lands in.
+    #[allow(clippy::type_complexity)]
+    fn expert_part(jobs: &[Job], rows: &[RoutedRow], ptr: usize) -> (Vec<(i32, i32)>, Vec<(i32, i32, u32)>) {
+        let first = rows.iter().position(|r| r.expert == ptr).unwrap() as i32;
+        (
+            jobs.iter().filter(|j| j.expert == ptr).map(|j| (j.begin - first, j.count)).collect(),
+            rows.iter().filter(|r| r.expert == ptr).map(|r| (r.token, r.output, r.weight.to_bits())).collect(),
+        )
+    }
+
+    fn all_outputs(l: &GroupLists) -> Vec<(i32, i32)> {
+        let mut v: Vec<(i32, i32)> =
+            l.rows.iter().chain(l.cold.iter().flat_map(|c| &c.2)).map(|r| (r.token, r.output)).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn wide_groups_take_the_ring_unless_on_finds_a_resident_copy() {
+        use ColdResidentFirst::*;
+        let mut ctx = Fake::default();
+        let off = lists(Off, true, &mut ctx);
+        // Off: both cold experts go to the ring from their pinned copies, the
+        // hot ones to the hot list; the cold keys are never acquired or peeked.
+        assert_eq!(off.cold.iter().map(|c| c.0).collect::<Vec<_>>(), vec![0xA005, 0xA007]);
+        assert!(off.jobs.iter().all(|j| [0x5003, 0x5009].contains(&j.expert)));
+        assert_eq!((off.cold_from_cache, off.cold_from_host, off.cold_host_resident), (0, 2, 0));
+        assert!(off.borrowed.is_empty());
+        assert_eq!(*ctx.log.borrow(), ["acquire 3", "acquire 9"]);
+        assert_eq!(ctx.uploads, 0);
+        // The 130-row expert keeps 128-row jobs on the ring.
+        assert_eq!(
+            off.cold[0].1,
+            vec![Job { expert: 0xA005, begin: 0, count: 128 }, Job { expert: 0xA005, begin: 128, count: 2 }]
+        );
+
+        // Probe: Off's lists exactly, plus the count of resident ring reads.
+        let mut ctx = Fake::default();
+        let probe = lists(Probe, true, &mut ctx);
+        assert_eq!((&probe.jobs, &probe.rows, &probe.cold), (&off.jobs, &off.rows, &off.cold));
+        assert_eq!((probe.cold_from_cache, probe.cold_from_host, probe.cold_host_resident), (0, 2, 1));
+        assert!(probe.borrowed.is_empty());
+        // Peeks come after every acquire (pass 2), so this group's own uploads
+        // and evictions can not invalidate a peeked slot.
+        assert_eq!(*ctx.log.borrow(), ["acquire 3", "acquire 9", "peek 5", "peek 7"]);
+
+        // On: the resident cold expert joins the hot list at its slot, in
+        // route order; the other stays on the ring; nothing is uploaded.
+        let mut ctx = Fake::default();
+        let on = lists(On, true, &mut ctx);
+        assert_eq!(on.cold.iter().map(|c| c.0).collect::<Vec<_>>(), vec![0xA007]);
+        let ptrs: Vec<usize> = on.rows.iter().map(|r| r.expert).collect();
+        let order: Vec<usize> = ptrs.chunk_by(|a, b| a == b).map(|c| c[0]).collect();
+        assert_eq!(order, vec![0x5003, 0x5005, 0x5009]);
+        assert_eq!((on.cold_from_cache, on.cold_from_host, on.cold_host_resident), (1, 1, 0));
+        assert_eq!(on.borrowed, vec![LAYER.full(5)]);
+        assert_eq!(*ctx.log.borrow(), ["acquire 3", "acquire 9", "peek 5", "peek 7"]);
+        assert_eq!(ctx.uploads, 0);
+        // Same descriptors otherwise: expert 5's jobs (relative begins and
+        // counts) and rows (token, output slot, weight bits) are identical in
+        // the hot list under On and in its ring entry under Off; so are the
+        // unchanged experts' entries.
+        let (ring_jobs, ring_rows) = (&off.cold[0].1, &off.cold[0].2);
+        assert_eq!(expert_part(&on.jobs, &on.rows, 0x5005), expert_part(ring_jobs, ring_rows, 0xA005));
+        assert_eq!(on.cold[0], off.cold[1]);
+        for hot in [0x5003, 0x5009] {
+            assert_eq!(expert_part(&on.jobs, &on.rows, hot), expert_part(&off.jobs, &off.rows, hot));
+        }
+        // Every route lands exactly once, at the same output slot.
+        assert_eq!(all_outputs(&on), all_outputs(&off));
+        assert_eq!(all_outputs(&on).len(), routes().len());
+    }
+
+    #[test]
+    fn narrow_groups_use_the_slot_path_under_every_mode() {
+        use ColdResidentFirst::*;
+        let mut base = Fake::default();
+        let want = lists(Off, false, &mut base);
+        for mode in [Off, On, Probe] {
+            let mut ctx = Fake::default();
+            let got = lists(mode, false, &mut ctx);
+            // No ring, no peek: every expert (cold ones included) is acquired
+            // in route order (LFU hit, else upload: expert 7 is uploaded).
+            assert!(got.cold.is_empty(), "{mode:?}");
+            assert_eq!(*ctx.log.borrow(), ["acquire 3", "acquire 5", "acquire 7", "acquire 9"], "{mode:?}");
+            assert_eq!(ctx.uploads, 1, "{mode:?}");
+            assert_eq!((got.cold_from_cache, got.cold_from_host, got.cold_host_resident), (0, 0, 0));
+            assert_eq!((&got.jobs, &got.rows), (&want.jobs, &want.rows), "{mode:?}");
+        }
+        // 16-row jobs on the narrow path.
+        assert!(want.jobs.iter().all(|j| j.count <= 16));
+    }
+
+    #[test]
+    fn compact_outputs_follow_route_order_in_both_lists() {
+        let mut ctx = Fake::default();
+        let routes = routes();
+        let on = group_lists(
+            &mut ctx,
+            LAYER,
+            &routes,
+            6,
+            true,
+            128,
+            true,
+            ColdResidentFirst::On,
+            pinned,
+            |_: &Fake, key| slot_of(key.1),
+            |_: &mut Fake, key| Ok(slot_of(key.1).unwrap()),
+        )
+        .unwrap();
+        // Route i (token i here) writes compact slot i, wherever it runs.
+        let outputs = all_outputs(&on);
+        assert_eq!(outputs.len(), routes.len());
+        assert!(outputs.iter().enumerate().all(|(i, &(t, o))| t as usize == i && o as usize == i));
+    }
+
+    #[test]
+    fn borrowed_slots_are_not_evictable_and_peek_changes_no_lfu_state() {
+        let mut cache = DeviceCache::new(0).unwrap();
+        cache.frequencies = Some(vec![0; EXPERT_KEYS].into_boxed_slice());
+        cache.rank_first = false;
+        for (i, e) in [5usize, 8, 11].into_iter().enumerate() {
+            cache.clock += 1;
+            let stamp = cache.clock;
+            cache.publish_slot(LAYER.full(e), 0x7000 + i, stamp, |_, _, _| Ok(())).unwrap();
+            cache.resident_bytes += SLOT_BYTES;
+        }
+        let order = cache.eviction_order.clone();
+        let slots = cache.slots.clone();
+        // A peek returns the slot and changes nothing the LFU decides with.
+        assert_eq!(cache.peek_full(LAYER.full(5)), Some(0x7000));
+        assert_eq!(cache.peek_full(LAYER.full(6)), None);
+        assert!(cache.eviction_order == order && cache.slots == slots);
+        let group_start = cache.clock;
+        assert!(cache.eviction_candidate(group_start).map(|v| v.2) == Some(LAYER.full(5)), "the least used, oldest slot");
+        // Borrowed: skipped by every eviction scan; the next candidate instead.
+        cache.borrowed.insert(LAYER.full(5));
+        assert!(cache.eviction_candidate(group_start).map(|v| v.2) == Some(LAYER.full(8)));
+        assert!(cache.eviction_candidate(u64::MAX).map(|v| v.2) == Some(LAYER.full(8)));
+        let (evicted, _) = cache.evict_slot(group_start).unwrap();
+        assert_eq!(evicted, 0x7001);
+        assert!(cache.slots.contains_key(&LAYER.full(5)));
+        cache.borrowed.clear();
+        assert!(cache.eviction_candidate(group_start).map(|v| v.2) == Some(LAYER.full(5)));
+        cache.slots.clear();
+    }
+
+    #[test]
+    fn boot_parse_accepts_the_documented_values_only() {
+        use ColdResidentFirst::*;
+        for (v, want) in
+            [(None, Off), (Some(""), Off), (Some("0"), Off), (Some("1"), On), (Some("probe"), Probe), (Some(" 1 "), On)]
+        {
+            assert_eq!(parse_cold_resident_first(v).unwrap(), want, "{v:?}");
+            assert_eq!(decode_cold_resident_first(encode_cold_resident_first(v)), want, "{v:?}");
+        }
+        for bad in ["2", "on", "true", "PROBE", "-1"] {
+            let e = parse_cold_resident_first(Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("WW_COLD_RESIDENT_FIRST must be 0, 1 or probe"), "{e}");
+            assert!(!valid_cold_resident_first(bad));
+        }
+        for good in ["0", "1", "probe"] {
+            assert!(valid_cold_resident_first(good));
+        }
     }
 }

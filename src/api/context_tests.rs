@@ -449,6 +449,8 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("step_time_ms.histogram.bounds_ms", "array"), ("step_time_ms.histogram.counts", "array"),
         ("expert_cache.hits", "u64"), ("expert_cache.misses", "u64"), ("expert_cache.evictions", "u64"),
         ("expert_cache.resident_experts", "u64"), ("expert_cache.capacity", "u64"),
+        ("expert_cache.cold_from_cache", "u64"), ("expert_cache.cold_from_host", "u64"),
+        ("expert_cache.cold_host_resident", "u64"),
         ("prefix_tier.ram_bytes", "u64"), ("prefix_tier.ram_capacity", "u64"), ("prefix_tier.disk_bytes", "u64"),
         ("prefix_tier.disk_capacity", "u64"), ("prefix_tier.snapshots_legacy", "u64"),
         ("prefix_tier.snapshots_grid", "u64"), ("prefix_tier.restores", "u64"),
@@ -470,7 +472,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 70, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 73, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]

@@ -167,6 +167,9 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 | `evictions` | u64 | C | Slots evicted (`remove_victim`, any format) |
 | `resident_experts` | u64 | G | Resident bytes in full-slot equivalents (`resident_bytes / SLOT_BYTES`, rank shards by size), summed over devices |
 | `capacity` | u64 | G | The `WW_MOE_CACHE_GIB` budget in full slots, summed over devices; the budget keeps `resident_experts` <= `capacity` |
+| `cold_from_cache` | u64 | C | Cold-plan experts of wide (>= 128-row, host-descriptor) prompt groups run from a resident full slot (`WW_COLD_RESIDENT_FIRST=1`; a peek, counted neither as hit nor miss), summed over devices |
+| `cold_from_host` | u64 | C | Cold-plan experts of wide prompt groups read from their pinned host copy through the cold ring (13.3 MB each over PCIe) |
+| `cold_host_resident` | u64 | C | Of `cold_from_host`, those whose expert had a resident slot copy (counted only with `WW_COLD_RESIDENT_FIRST=probe`): the share `=1` would serve from VRAM |
 
 **`prefix_tier`** (the prefix store, not the live swap tier `swap.*`)
 
