@@ -741,3 +741,13 @@ anthropic route) replays from its second turn; Codex (reasoning dropped) never, 
 - `turn_ttft.py closed-loop` (one closed-loop run) and `closed-pair A B [--max-session-delta S]` (per-class TTFT,
   ΔS per session, B's waits; exit 5 over the gate); `turn_ttft.sh` steps `ud1 ud2 udt1a udt1b udt2a udt2b udc6` with
   `USER_DELAY=` and `RESEND=`.
+
+### 10.5 Tests (CPU)
+
+- `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 657 unit tests pass (8 new: the state
+  machine per client class, identity by key chain, eligibility, the RAM budget, the step bound on the cold steps and
+  the non-split, the wait overlap, handoff versus preemption, whitespace reasoning on four wires), 114 ignored; the
+  existing own-output tests (plan equality included) unchanged and green; the runtime-flag tests cover the three new
+  flags. Integration tests 6 + 14; `ww-top` 21 (fixture regenerated for `requests[].own_output_wait_ms`).
+- Python: 333 tests pass, 5 skipped (3 new: user delay and re-send modes, `closed-loop` arguments, `closed-pair` and
+  its gate).
