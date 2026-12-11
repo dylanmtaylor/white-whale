@@ -369,9 +369,12 @@ fn pins_rank_the_final_checkpoint_first_under_turn_steps() {
 /// and `requested` follows the published values until a reset.
 #[test]
 fn runtime_switch_is_idle_only_and_reaches_the_reader() {
-    use crate::runtime_flags::{global, test_lock, Outcome};
+    use crate::runtime_flags::{test_lock, Outcome, Store, FLAGS};
     let _g = test_lock();
-    let s = global();
+    // A private store over the real registry (the process store is also
+    // serviced by scheduler tests); it publishes into the same reader cells.
+    let store = Store::new(&FLAGS, crate::env::flag, || None, |_| None);
+    let s = &store;
     let boot = super::requested();
     let send = |pairs: &[(&str, &str)], busy: bool| {
         let body = serde_json::json!({"set": pairs.iter().map(|(k, v)| (k.to_string(), serde_json::Value::from(*v))).collect::<serde_json::Map<_, _>>()});
@@ -380,7 +383,8 @@ fn runtime_switch_is_idle_only_and_reaches_the_reader() {
         s.service(busy);
         rx.try_recv().unwrap()
     };
-    assert!(matches!(send(&[("WW_PREFIX_TURN_STEPS", "1")], true), Outcome::Busy(_)));
+    let busy = send(&[("WW_PREFIX_TURN_STEPS", "1")], true);
+    assert!(matches!(busy, Outcome::Busy(_)), "{busy:?}");
     assert_eq!(super::requested(), boot);
     assert!(matches!(send(&[("WW_PREFIX_TURN_STEPS", "1"), ("WW_PREFIX_TURN_MIN_GAP", "512")], false), Outcome::Applied { .. }));
     assert_eq!(super::requested(), Some(512));
