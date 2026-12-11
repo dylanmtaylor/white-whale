@@ -346,6 +346,78 @@ step of fixed cost.
 | R5 ≤ 2.05 (T = 1) | The engine drafts or verifies differently from vLLM at equal settings | A CPU diff of drafter logits on a fixed prefix (q row, Markov bias) before any head work |
 | `DRAFT_TEMP` 0.7: ≥ +0.05 accepted per round and ≥ +1.5 % tok/s on both seeds | Promote to the profile (runtime) | Otherwise close the item |
 
+## 6. Built: O1 and O2 (2026-12-11, `feature/expert-row-cost`)
+
+Added after the study. Built and CPU-tested only: no GPU run, no measurement. All three flags default off and are
+runtime-switchable through `/admin/flags`; the GPU steps are the plan's Parts B and C.
+
+**O1, `WW_EXPERT_FLAT=1` (`native/moe.cu` `project_flat`).**
+- **Work items.** `project`'s grid is (tiles, jobs, zs): gate/up 36 × jobs × 16 (576 CTAs per job), down 80 × jobs × 8
+  (640). Item w is the block `project` launches at linear index w (x fastest, then the job, then the K split), so
+  items map one-to-one onto today's blocks, in the hardware's dispatch order.
+- **Body.** `project_tile` became `project_tile_at` with an index provider: `project` passes its `blockIdx`, the flat
+  kernel the item. Every stock kernel's SASS is unchanged (`cuobjdump -sass`, 64 of 64 kernels identical); the flat
+  kernels use the same 40 registers as `project`, no spills, `__launch_bounds__(128, 12)`.
+- **Grid.** capacity = co-resident CTAs (occupancy × SMs, queried per device: 12 × 188 = 2,256). At or below it the
+  grid is one CTA per item, as today. Above it each CTA runs per = ceil(items / capacity) items, on
+  ceil(items / per) CTAs, with a strided loop: every CTA runs per or per − 1 items.
+
+  | Pass | `project` (waves of CTAs) | Flat (CTAs × items) |
+  |---|---|---|
+  | gate/up, 3 jobs | 1,728 | 1,728 × 1 |
+  | gate/up, 4 jobs | 2,256 + 48 | 1,152 × 2 |
+  | gate/up, 8 jobs | 2,256 + 2,256 + 96 | 1,536 × 3 |
+  | down, 4 jobs | 2,256 + 304 | 1,280 × 2 |
+
+- **Departure from the §4 row.** The row says "a grid of min(work, 2,256) CTAs". With a strided loop that grid
+  reproduces the tail exactly (at 4 jobs, 48 CTAs run a second item while 2,208 idle), so the build sizes the grid
+  to balance the rounds instead. The microbench also runs the literal version (`flat_min`) for comparison.
+- **What it can and cannot remove.** The number of rounds is the same as `project`'s waves. The gain is the last
+  round no longer holding a few CTAs. It pays only if ~half the co-resident CTAs (1,152 at 4 jobs) still saturate
+  DRAM; the microbench decides (plan Part B). The fixed cost per launch (ramp-up, drain) is unchanged.
+- **Scope.** The target's standalone passes of `ds_moe_run_resident_grid` (waiting and no-wait resident decode,
+  fetch-split first and late passes). Not the drafter's MCG passes, the fused epilogues, prompt groups or captured
+  graphs.
+
+**O2a, `WW_FETCH_EARLY=1` (with `WW_FETCH_SPLIT=1`).**
+- **Why the copy started late.** The fetch copy waits on a fork event recorded on the legacy stream at the call
+  (`ds_fetch_copy_h2d`), i.e. after the router, the shared expert and the staging the layer enqueued before its route
+  wait; on the peer, after its staging poll. The copy cannot start before those finish, however early the host
+  issues it. The peer's acquire also ran only after the primary's acquire, table flush and build.
+- **Change.** Each layer records a mark on both devices' legacy streams at its start (`ds_fetch_mark`). A miss whose
+  slot is refilled in place copies after the mark (`ds_fetch_copy_h2d_early`); a freshly allocated slot keeps the fork
+  at the call (its stream-ordered allocation must precede the copy). Both devices then acquire before either builds.
+- **Why it is exact.** Same bytes into the same slots. Each device's cache sees the same acquires in the same order
+  (the builds touch no cache state), so stamps, evictions and fills are unchanged. Safety of the earlier start: the
+  refilled slot's previous readers are expert passes of earlier layers, all before the mark; this layer's touched
+  experts are never evicted; nothing enqueued since the mark reads a slot; refills in place are off inside prompt lanes
+  and with `WW_ASYNC_TRANSIENTS`.
+
+**O2b, `WW_FETCH_LATE_ONE=1` (with `WW_FETCH_SPLIT=1`).**
+- **Change.** A late pass of ≤ 2 jobs and ≤ 32 rows runs as one cooperative launch (`late_one_pass`) instead of 7
+  launches (view, builder, rotate_input, gate/up, prepare_down, down, rotate_output). The host builds the descriptors
+  the late builder would write from the routes it already read back (`late_one_descriptors`: rows expert-major and
+  token-ascending, rank slot or compact index, weight rounded to half, jobs of ≤ 16 rows) and passes them as a kernel
+  parameter. Larger late passes, or a device without cooperative launch, keep the 7 launches.
+- **Why it is exact.** The five phases call the stock device functions (`rotate_input_at`, `project_tile_at`,
+  `prepare_down_row`, `rotate_output_row`) at explicit block indices, separated by grid barriers, so every element is
+  computed by the same instructions from the same inputs in the same order. Three differences change no bit: the down
+  input sits after the paired gate/up input (the fused path's region) instead of over it; the partial stride is the
+  exact row count instead of the late bound; loads of data another CTA stored earlier in the launch go through L2
+  (`ld.global.cg`).
+- **Occupancy.** 62 registers, 8 CTAs per SM: 1,504 co-resident CTAs, above the widest phase at 2 jobs (down: 1,280).
+
+**Tests.**
+
+| Test | Kind | Covers |
+|---|---|---|
+| `expert_flat_grid_rule` | CPU (native arithmetic through FFI) | Item ↔ block bijection in linear order; grid rule; per-CTA counts per or per − 1; last round ≥ 90 % of the grid for 1–64 jobs, both projections, capacities 2,256 / 1,880 / 1,504 (the stock grid's last wave falls below 5 %) |
+| `late_one_descriptors_match_the_builder` | CPU | Host descriptors = the builder model over the late view (rows, outputs, half weights, slots, jobs), both layouts, every parity; bounds = the native limits |
+| `expert_row_cost_flags_switch_at_runtime`, `encodings_match_the_boot_readers` | CPU | Flag parse, runtime read at the boundary, reset to the boot value, refusal text |
+| `cuda_expert_flat_matches` | GPU, ignored | Flat vs `project` output words over the grid-fit pass shapes, padded and fitted grids, both decode modes |
+| `cuda_fetch_early_late_one_match` | GPU, ignored | Early copies + one-launch late pass (and fallbacks) vs the single pass, flat off and on, both layouts |
+| `cuda_expert_grid_fit_matches`, `cuda_fetch_split_matches_single_pass`, `cuda_expert_epilogue_fuse_matches` | GPU, ignored (existing) | The stock paths through the refactored device functions |
+
 ## Appendix: queries (CPU, on the sqlite exports)
 
 ```python

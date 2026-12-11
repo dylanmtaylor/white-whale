@@ -1113,6 +1113,15 @@ source = "src/moe.rs"
 doc = "Eviction policy of the per-GPU expert slot cache."
 note = "Any other value is a boot error (src/moe.rs@@frequencies: match crate::env::var(\"WW_EXPERT_EVICTION\").as_deref() {@@). compose.yml and the production profile set lfu."
 
+[flags.WW_EXPERT_FLAT]
+group = "decode"
+kind = "bool"
+default = "off; only exactly \"1\" enables"
+status = "experimental"
+source = "native/moe.cu"
+doc = "Resident decode expert passes of the target run their two projection kernels (paired gate/up, down) as a flat grid: CTAs loop over the same (column tile, job, K split) work items project launches as blocks, in the same order. When the items exceed the co-resident CTAs (2,256 on an RTX PRO 6000: 188 SMs x 12), each CTA runs ceil(items / capacity) items on the fewest CTAs that hold them, so no wave of a few CTAs follows the full ones (the wave-tail step every ~4 gate/up jobs of docs/notes/verify-row-cost-2026-12-11.md, section 1); at or below the capacity the grid is one CTA per item, as today. Every partial is computed by the same device function (project_tile_at) with the same split-K boundaries and partial layout, so outputs are bit-identical."
+note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_EXPERT_FLAT\"); return v && v[0] == '1' && !v[1]; }();@@), read per pass. Applies to the standalone (non-fused-epilogue) passes of ds_moe_run_resident_grid, i.e. the waiting and no-wait resident decode paths including fetch-split first and late passes; the drafter's MCG passes, the fused epilogues (WW_EXPERT_EPILOGUE_FUSE), prompt groups and captured graphs keep their grids. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_FLAT\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). /metrics decode_moe: expert_flat, expert_flat_launches. Model-free microbench: benchmarks/micro/verify-row-expert-micro.cu; GPU identity test: cuda_expert_flat_matches. Design and gates: docs/notes/verify-row-cost-2026-12-11.md (O1), benchmarks/harness/plans/verify-row-kernel-bracket.md Parts B and C. Not measured yet (default off)."
+
 [flags.WW_EXPERT_GRID_FIT]
 group = "decode"
 kind = "bool"
@@ -1229,6 +1238,24 @@ status = "active"
 source = "src/residual.rs"
 doc = "Hyper-connection prepare kernels compute the RMS reduction in parallel (ParallelRms variant)."
 note = "Passed to the native prepare calls (src/residual.rs@@fast_rms().into(), ⏎ remote, ⏎ ) ⏎ } else {@@). Part of the prefix-cache key (src/prefix.rs@@u8::from(crate::model::residual::fast_rms()),@@). compose.yml sets 1."
+
+[flags.WW_FETCH_EARLY]
+group = "decode"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/moe.rs"
+doc = "With WW_FETCH_SPLIT=1: a waiting decode layer marks each device's legacy stream at its start (before the router, shared expert and staging are enqueued), and a cold miss whose slot is refilled in place copies after that mark instead of behind everything the layer enqueued before its acquire; both devices also acquire before either builds its descriptors. Same bytes into the same slots, same cache decisions (each device's acquires keep their order), so outputs and fills are unchanged; only when the copies start moves."
+note = "0, 1 or unset (src/moe.rs@@pub(crate) fn fetch_early() -> bool {@@); read per layer. Freshly allocated slots keep the fork at the call (their stream-ordered allocation must precede the copy): native/moe.cu@@extern \"C\" int ds_fetch_copy_h2d_early(void *dst, const void *src, size_t bytes) {@@ has the safety argument. Inert without WW_FETCH_SPLIT=1 or with WW_PREFETCH. Runtime-switchable via /admin/flags. /metrics decode_moe: fetch_early, fetch_early_layers, fetch_early_copies. GPU identity test: cuda_fetch_early_late_one_match. Design and gates: docs/notes/verify-row-cost-2026-12-11.md (O2a), benchmarks/harness/plans/verify-row-kernel-bracket.md Part C. Not measured yet (default off)."
+
+[flags.WW_FETCH_LATE_ONE]
+group = "decode"
+kind = "bool"
+default = "off; only \"1\" enables"
+status = "experimental"
+source = "src/moe.rs"
+doc = "With WW_FETCH_SPLIT=1: a late pass of at most two jobs and 32 rows runs as one cooperative launch over descriptors the host builds from the routes it already read back (the late builder's rows and jobs), instead of the slot-table view, the descriptor builder and the five pass kernels (7 launches). The launch runs the same five phases with the same device functions at explicit block indices, separated by grid-wide barriers, so outputs are bit-identical. Larger late passes, or a device without cooperative launch, keep today's launches."
+note = "0, 1 or unset (src/moe.rs@@pub(crate) fn fetch_late_one() -> bool {@@); read per layer. Kernel and argument: native/moe.cu@@extern \"C\" int ds_moe_late_one(void **scratch, size_t *scratch_bytes, const void *host_jobs, int njobs,@@. The late pass no longer writes the device descriptor storage (nothing reads it before the next layer's build). Inert without WW_FETCH_SPLIT=1. Runtime-switchable via /admin/flags. /metrics decode_moe: fetch_late_one, fetch_late_one_passes, fetch_late_one_fallbacks (both included in fetch_split_late_launches). CPU test late_one_descriptors_match_the_builder; GPU identity test cuda_fetch_early_late_one_match. Design and gates: docs/notes/verify-row-cost-2026-12-11.md (O2b), benchmarks/harness/plans/verify-row-kernel-bracket.md Part C. Not measured yet (default off)."
 
 [flags.WW_FETCH_SPLIT]
 group = "decode"

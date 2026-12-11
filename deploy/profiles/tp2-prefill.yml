@@ -203,6 +203,12 @@ services:
       WW_INDEX_SELECT_BATCH: "${WW_INDEX_SELECT_BATCH:-1}"
       WW_INDEX_SELECT_RADIX: "${WW_INDEX_SELECT_RADIX:-1}"
       WW_EXPERT_GRID_FIT: "${WW_EXPERT_GRID_FIT:-1}"
+      # Pass-throughs, not production settings (engine default off; runtime-switchable): the flat decode expert grid
+      # and the fetch-miss path levers (docs/notes/verify-row-cost-2026-12-11.md O1 / O2; GPU plan
+      # benchmarks/harness/plans/verify-row-kernel-bracket.md Parts B and C).
+      WW_EXPERT_FLAT:
+      WW_FETCH_EARLY:
+      WW_FETCH_LATE_ONE:
       WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
       WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
       WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"

@@ -529,6 +529,10 @@ pub(crate) static INDEX_SELECT_BATCH: Override = Override::new();
 pub(crate) static INDEX_SELECT_RADIX: Override = Override::new();
 pub(crate) static INDEX_SELECT_BATCH_MIB: Override = Override::new();
 pub(crate) static EXPERT_GRID_FIT: Override = Override::new();
+/// `WW_FETCH_EARLY` / `WW_FETCH_LATE_ONE` (src/moe.rs `fetch_early`,
+/// `fetch_late_one`): read per resident decode layer.
+pub(crate) static FETCH_EARLY: Override = Override::new();
+pub(crate) static FETCH_LATE_ONE: Override = Override::new();
 pub(crate) static QKV_PREP_FUSE: Override = Override::new();
 pub(crate) static DENSE_GROUPED: Override = Override::new();
 /// `WW_HEAD_TOKEN_TILES`: 0 = unset (today's head tiling), else the limit.
@@ -611,6 +615,7 @@ unsafe extern "C" {
     fn ds_route_topk_v2_force(v: i32);
     fn ds_expert_epilogue_force(v: i32);
     fn ds_draft_expert_group_force(v: i32);
+    fn ds_expert_flat_force(v: i32);
     fn ds_stable_dot_ws_set_tiles(r: i32, tb: i32) -> i32;
 }
 
@@ -755,7 +760,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 59] = [
+pub(crate) static FLAGS: [Flag; 62] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -777,6 +782,10 @@ pub(crate) static FLAGS: [Flag; 59] = [
            target: Target::Native(ds_expert_epilogue_force), idle_only: false },
     Flag { name: "WW_DRAFT_EXPERT_GROUP", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_draft_expert_group_force), idle_only: false },
+    // Flat decode expert grid (native/moe.cu `project_flat`): read per pass;
+    // same partials, only the CTA that computes each changes.
+    Flag { name: "WW_EXPERT_FLAT", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Native(ds_expert_flat_force), idle_only: false },
     // Rust kernel selection.
     Flag { name: "WW_DECODE_INDEX_MMA", accepts: "0, 1 or 3", valid: index_mma,
            encode: |v| crate::attention::parse_decode_index_mma(os(v)).into(),
@@ -795,6 +804,14 @@ pub(crate) static FLAGS: [Flag; 59] = [
            target: Target::Cell(&QKV_PREP_FUSE), idle_only: false },
     Flag { name: "WW_EXPERT_GRID_FIT", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Cell(&EXPERT_GRID_FIT), idle_only: false },
+    // Fetch-miss path (src/moe.rs): read per waiting decode layer; the copies
+    // land in the same slots with the same cache decisions either way.
+    Flag { name: "WW_FETCH_EARLY", accepts: "0 or 1", valid: bool01,
+           encode: |v| crate::moe::parse_fetch_flag(v).into(),
+           target: Target::Cell(&FETCH_EARLY), idle_only: false },
+    Flag { name: "WW_FETCH_LATE_ONE", accepts: "0 or 1", valid: bool01,
+           encode: |v| crate::moe::parse_fetch_flag(v).into(),
+           target: Target::Cell(&FETCH_LATE_ONE), idle_only: false },
     Flag { name: "WW_DENSE_GROUPED", accepts: "0 or 1", valid: bool01,
            encode: |v| crate::runtime::dense_grouped(var(v)).unwrap_or(false).into(),
            target: Target::Cell(&DENSE_GROUPED), idle_only: false },

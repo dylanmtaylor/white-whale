@@ -5,6 +5,7 @@
 #include <nvtx3/nvToolsExt.h>
 #include "stream.cuh"
 #include <cuda_runtime.h>
+#include <cooperative_groups.h>
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
 #include <cstdint>
@@ -96,20 +97,50 @@ __device__ __forceinline__ void mma(const unsigned (&a)[4], unsigned b0, unsigne
 // which stores nothing. Shared by `project` and the fused-epilogue kernels
 // (`project_gate_up_fused`, `project_down_fused`), so every partial they
 // store is computed by the same instructions.
-template <int projection, bool mcg, bool paired = false, bool packed_decode = false>
-__device__ __forceinline__ bool project_tile(const Job *jobs, const half *x, float *partial, int rows,
-                                             int splits) {
+// The A-operand (input row) load of `project_tile_at`. `cg` (ld.global.cg,
+// L2 only) is for a kernel that reads rows other CTAs of the same launch
+// stored (`late_one_pass`); the loaded bits are the same either way.
+template <bool cg>
+__device__ __forceinline__ unsigned load_a(const half *p) {
+    if constexpr (cg) return __ldcg(reinterpret_cast<const unsigned *>(p));
+    else return *reinterpret_cast<const unsigned *>(p);
+}
+
+// Block coordinates of a work item. `GridIdx` reads the launch's own
+// blockIdx / gridDim (the stock kernels: their SASS is unchanged by the
+// indirection); `ItemIdx` carries the item a looping kernel (`project_flat`,
+// `late_one_pass`) is computing, so the same body runs at that block.
+struct GridIdx {
+    __device__ __forceinline__ unsigned x() const { return blockIdx.x; }
+    __device__ __forceinline__ unsigned y() const { return blockIdx.y; }
+    __device__ __forceinline__ unsigned z() const { return blockIdx.z; }
+    __device__ __forceinline__ unsigned ny() const { return gridDim.y; }
+};
+struct ItemIdx {
+    unsigned bx, by, bz, n;
+    __device__ __forceinline__ unsigned x() const { return bx; }
+    __device__ __forceinline__ unsigned y() const { return by; }
+    __device__ __forceinline__ unsigned z() const { return bz; }
+    __device__ __forceinline__ unsigned ny() const { return n; }
+};
+
+// `project_tile` at a block given by `idx` (column block x, job y, K split
+// z): the same instructions for every partial, whichever CTA runs it.
+template <int projection, bool mcg, bool paired = false, bool packed_decode = false, bool cg_a = false,
+          class Idx = GridIdx>
+__device__ __forceinline__ bool project_tile_at(const Job *jobs, const half *x, float *partial, int rows,
+                                                int splits, Idx idx = {}) {
     constexpr int K = projection == Down ? I : H;
     constexpr int N = projection == Down ? H : I;
     constexpr int KT = K / 16;
     int lane = threadIdx.x % 32;
-    int nt = blockIdx.x * 4 + threadIdx.x / 32;
-    Job job = jobs[blockIdx.y];
+    int nt = idx.x() * 4 + threadIdx.x / 32;
+    Job job = jobs[idx.y()];
     // Device-built job lists are padded to an upper bound; padded jobs have
     // no rows and must not stream the dummy expert's tiles.
     if (job.count == 0)
         return false;
-    int split = blockIdx.z;
+    int split = idx.z();
     int which = projection;
     if constexpr (paired) {
         static_assert(projection == Gate);
@@ -147,12 +178,12 @@ __device__ __forceinline__ bool project_tile(const Job *jobs, const half *x, flo
         unsigned a[4] = {};
         const half *start = x + size_t(job.begin) * K + kt * 16 + ak;
         if (ar0 < job.count) {
-            a[0] = *reinterpret_cast<const unsigned *>(start + ar0 * K);
-            a[2] = *reinterpret_cast<const unsigned *>(start + ar0 * K + 8);
+            a[0] = load_a<cg_a>(start + ar0 * K);
+            a[2] = load_a<cg_a>(start + ar0 * K + 8);
         }
         if (ar1 < job.count) {
-            a[1] = *reinterpret_cast<const unsigned *>(start + ar1 * K);
-            a[3] = *reinterpret_cast<const unsigned *>(start + ar1 * K + 8);
+            a[1] = load_a<cg_a>(start + ar1 * K);
+            a[3] = load_a<cg_a>(start + ar1 * K + 8);
         }
         mma(a, b[0], b[1], c[0]);
         mma(a, b[2], b[3], c[1]);
@@ -171,8 +202,55 @@ __device__ __forceinline__ bool project_tile(const Job *jobs, const half *x, flo
 }
 
 template <int projection, bool mcg, bool paired = false, bool packed_decode = false>
+__device__ __forceinline__ bool project_tile(const Job *jobs, const half *x, float *partial, int rows,
+                                             int splits) {
+    return project_tile_at<projection, mcg, paired, packed_decode>(jobs, x, partial, rows, splits, GridIdx{});
+}
+
+template <int projection, bool mcg, bool paired = false, bool packed_decode = false>
 __global__ void project(const Job *jobs, const half *x, float *partial, int rows, int splits) {
     project_tile<projection, mcg, paired, packed_decode>(jobs, x, partial, rows, splits);
+}
+
+// `WW_EXPERT_FLAT=1` (docs/notes/verify-row-cost-2026-12-11.md, O1): the
+// decode expert projections as a flat grid. Work item w is the CTA that
+// `project`'s grid (tiles, jobs, zs) launches at linear index w (x fastest,
+// then the job, then the K split: the hardware's dispatch order), so item ->
+// (bx, by, bz) is a bijection onto today's blocks and every partial is stored
+// by the same `project_tile_at` instructions. Only which resident CTA runs
+// which item, and when, changes.
+struct FlatGrid { int grid, per; };
+__host__ __device__ inline void flat_item(int w, int tiles, int jobs, int &bx, int &by, int &bz) {
+    bx = w % tiles;
+    const int r = w / tiles;
+    by = r % jobs;
+    bz = r / jobs;
+}
+// `items` work items over at most `capacity` co-resident CTAs: one item each
+// when they fit (the grid `project` launches); otherwise per = ceil(items /
+// capacity) items per CTA on the fewest CTAs that hold them, grid =
+// ceil(items / per). With the strided loop (w = blockIdx.x + i * grid) CTA b
+// runs ceil((items - b) / grid) items, i.e. per or per - 1, and the last round
+// runs on grid - (grid * per - items) >= grid - per + 1 CTAs. `project`'s grid
+// instead runs ceil(items / capacity) waves whose last holds only items mod
+// capacity CTAs (48 of 2,256 at 4 gate/up jobs): the wave-tail step of the
+// verify-row note, §1.
+__host__ __device__ inline FlatGrid flat_grid(int items, int capacity) {
+    if (items <= 0) return {0, 0};
+    if (capacity <= 0 || items <= capacity) return {items, 1};
+    const int per = (items + capacity - 1) / capacity;
+    return {(items + per - 1) / per, per};
+}
+// `__launch_bounds__(128, 12)`: the 12 resident CTAs per SM of `project`.
+template <int projection, bool mcg, bool paired, bool packed_decode>
+__global__ void __launch_bounds__(128, 12) project_flat(const Job *jobs, const half *x, float *partial, int rows,
+                                                        int splits, int tiles, int njobs, int items) {
+    for (int w = blockIdx.x; w < items; w += gridDim.x) {
+        int bx, by, bz;
+        flat_item(w, tiles, njobs, bx, by, bz);
+        project_tile_at<projection, mcg, paired, packed_decode>(
+            jobs, x, partial, rows, splits, ItemIdx{unsigned(bx), unsigned(by), unsigned(bz), unsigned(njobs)});
+    }
 }
 
 // Each warp rotates 128 consecutive features; each lane owns four features.
@@ -197,14 +275,16 @@ __device__ __forceinline__ void had(float (&v)[4]) {
         v[i] *= HAD_SCALE;
 }
 
-template <int projection, bool paired>
-__device__ __forceinline__ void rotate_input_at(const RoutedRow *routes, const float *in, half *out) {
+// `rotate_input` at the block `idx` (x, row y, side z) of a grid with
+// idx.ny() rows.
+template <int projection, bool paired, class Idx = GridIdx>
+__device__ __forceinline__ void rotate_input_at(const RoutedRow *routes, const float *in, half *out, Idx idx = {}) {
     constexpr int K = projection == Down ? I : H;
-    int row = blockIdx.y, k = 4 * (blockIdx.x * blockDim.x + threadIdx.x);
+    int row = idx.y(), k = 4 * (idx.x() * blockDim.x + threadIdx.x);
     if (k >= K)
         return;
-    const int which = paired && blockIdx.z != 0 ? Up : projection;
-    if constexpr (paired) out += size_t(blockIdx.z) * gridDim.y * K;
+    const int which = paired && idx.z() != 0 ? Up : projection;
+    if constexpr (paired) out += size_t(idx.z()) * idx.ny() * K;
     const half *scale = suh(routes[row].expert, which);
     const int input_row = projection == Down ? row : routes[row].token;
     float v[4];
@@ -581,10 +661,60 @@ static bool draft_group_on() {
 // follow WW_EXPERT_EPILOGUE_FUSE, the drafter's (MCG) WW_DRAFT_EXPERT_GROUP.
 static bool family_fuse_on(int mcg) { return mcg ? draft_group_on() : epilogue_fuse_on(); }
 
+// `WW_EXPERT_FLAT=1`: the resident decode passes of the target's experts run
+// their two projections as `project_flat`. `ds_expert_flat_force` (the
+// runtime flag cell, set between scheduler steps; tests) overrides the
+// environment: -1 = environment, 0 = off, 1 = on. Read per pass.
+static std::atomic<int> expert_flat_forced{-1};
+static bool expert_flat_on() {
+    const int f = expert_flat_forced.load(std::memory_order_relaxed);
+    if (f >= 0) return f != 0;
+    static const bool on = [] { const char *v = ds_getenv_flag("WW_EXPERT_FLAT"); return v && v[0] == '1' && !v[1]; }();
+    return on;
+}
+// Flat projection launches (gate/up and down each count one).
+static std::atomic<unsigned long long> flat_launches{0};
+
 // Passes per kernel sequence, for the tests and WW_STEP_TIMING-style reports:
 // [0] fused passes, [1] standalone-epilogue passes, [2] staged rotations,
 // [3] fused passes refused for lack of counters (capture or grid > EPI_JOBS).
 static std::atomic<unsigned long long> pass_counts[4];
+
+// Co-resident CTAs of one `project_flat` instantiation on the current device
+// (occupancy x SMs), cached per device; 0 if the query fails (`flat_grid`
+// then launches one CTA per item, `project`'s grid).
+template <int projection, bool mcg, bool paired, bool packed_decode>
+static int flat_capacity() {
+    static std::atomic<int> cached[16];
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= 16) {
+        cudaGetLastError();
+        return 0;
+    }
+    int c = cached[device].load(std::memory_order_relaxed);
+    if (c > 0) return c;
+    int per_sm = 0, sms = 0;
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, project_flat<projection, mcg, paired, packed_decode>,
+                                                      128, 0) != cudaSuccess ||
+        cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device) != cudaSuccess) {
+        cudaGetLastError();
+        return 0;
+    }
+    c = per_sm * sms;
+    cached[device].store(c, std::memory_order_relaxed);
+    return c;
+}
+// One flat projection over `project`'s grid (tiles, jobs, zs).
+template <int projection, bool mcg, bool paired, bool packed_decode>
+static void launch_flat(const Job *jobs, const half *x, float *partial, int rows, int splits, int tiles,
+                        int njobs, int zs, cudaStream_t stream) {
+    const int items = tiles * njobs * zs;
+    const FlatGrid g = flat_grid(items, flat_capacity<projection, mcg, paired, packed_decode>());
+    if (g.grid <= 0) return;
+    project_flat<projection, mcg, paired, packed_decode><<<g.grid, 128, 0, stream>>>(jobs, x, partial, rows, splits,
+                                                                                    tiles, njobs, items);
+    flat_launches.fetch_add(1, std::memory_order_relaxed);
+}
 }  // namespace
 extern "C" int ds_dg_capturing();
 namespace {
@@ -673,11 +803,15 @@ void launch_ffn(Job *device_jobs, RoutedRow *device_rows, int n_jobs, int rows, 
 // gate/up input (2*rows*H halves) in the same work region, which the scratch
 // sizes 2*I floats + H halves per row for: the gate+up kernel must not
 // overwrite its own input while other jobs still read it.
+// `flat` (WW_EXPERT_FLAT): the standalone projections run as `project_flat`
+// over the same (tiles, grid_jobs, zs) work; the fused-epilogue kernels keep
+// their grids (their arrival counters are per blockIdx).
 template <bool mcg, bool packed_decode>
 void launch_fused(const Job *jobs, const RoutedRow *routes, int n_jobs, int rows, int splits,
                   const float *x, half *rotated, float *partial, float *weighted,
                   cudaStream_t stream = nullptr, int grid_jobs = -1,
-                  const PassPlan &plan = pass_plan(false, false, false), unsigned *counters = nullptr) {
+                  const PassPlan &plan = pass_plan(false, false, false), unsigned *counters = nullptr,
+                  bool flat = false) {
     if (grid_jobs < 0) grid_jobs = n_jobs;
     // The partial allocation is sized for H down columns, sufficient for
     // 2*I gate/up columns. The contiguous gate/up/rotated buffers hold 2*H halves.
@@ -692,12 +826,24 @@ void launch_fused(const Job *jobs, const RoutedRow *routes, int n_jobs, int rows
             rotate_input<Gate, true><<<dim3((H+511)/512,rows,2),128,0,stream>>>(routes, x, rotated);
             break;
         case PK_PROJECT_GATE_UP:
+            if constexpr (!mcg) {
+                if (flat) {
+                    launch_flat<Gate, mcg, true, packed_decode>(jobs, rotated, partial, rows, splits, I/64, grid_jobs, 2*splits, stream);
+                    break;
+                }
+            }
             project<Gate, mcg, true, packed_decode><<<dim3(I/64,grid_jobs,2*splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
             break;
         case PK_PREPARE_DOWN:
             prepare_down<<<dim3((I+511)/512,rows),128,0,stream>>>(routes, partial, rotated, rows, splits);
             break;
         case PK_PROJECT_DOWN:
+            if constexpr (!mcg) {
+                if (flat) {
+                    launch_flat<Down, mcg, false, packed_decode>(jobs, rotated, partial, rows, splits, H/64, grid_jobs, splits, stream);
+                    break;
+                }
+            }
             project<Down, mcg, false, packed_decode><<<dim3(H/64,grid_jobs,splits),128,0,stream>>>(jobs, rotated, partial, rows, splits);
             break;
         case PK_ROTATE_OUTPUT:
@@ -863,7 +1009,7 @@ static int graph_run(void *scratch, int device, const Job *jobs, int n_jobs,
                 launch(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                        reinterpret_cast<half *>(base + partial_size),
                        reinterpret_cast<float *>(base), graph_y, ctx->stream, n_jobs,
-                       pass_plan(false, false, false), nullptr);
+                       pass_plan(false, false, false), nullptr, false);
             } else if (mcg) {
                 launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, graph_x,
                     reinterpret_cast<half *>(base + partial_size + 2 * inter_size),
@@ -1306,21 +1452,24 @@ namespace {
 struct FetchSplit {
     cudaStream_t stream = nullptr;
     cudaEvent_t fork = nullptr, join = nullptr;
-    bool pending = false;
+    // `WW_FETCH_EARLY=1`: `mark` is recorded on the legacy stream when a
+    // resident decode layer starts (`ds_fetch_mark`), before its router,
+    // shared expert and staging are enqueued; `marked` until the layer's
+    // acquires end (`ds_fetch_unmark`) or its join.
+    cudaEvent_t mark = nullptr;
+    bool pending = false, marked = false;
     int status = 0;
     std::once_flag once;
 };
 FetchSplit fetch_split_state[16];
-}
-extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
-    int d = 0;
-    CHECK(cudaGetDevice(&d));
-    if (d < 0 || d >= 16) return int(cudaErrorInvalidDevice);
+// The device's fetch stream and events, created once (current device = d).
+FetchSplit &fetch_state(int d) {
     FetchSplit &f = fetch_split_state[d];
     std::call_once(f.once, [&] {
         auto rc = ds_create_stream(&f.stream, cudaStreamNonBlocking);
         if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.fork, cudaEventDisableTiming);
         if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.join, cudaEventDisableTiming);
+        if (rc == cudaSuccess) rc = cudaEventCreateWithFlags(&f.mark, cudaEventDisableTiming);
         f.status = int(rc);
         if (rc != cudaSuccess) {
             // Not sticky; this device copies on the legacy stream from now on.
@@ -1329,6 +1478,15 @@ extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
                          d, int(rc));
         }
     });
+    return f;
+}
+std::atomic<unsigned long long> fetch_early_copies{0};
+}
+extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
+    int d = 0;
+    CHECK(cudaGetDevice(&d));
+    if (d < 0 || d >= 16) return int(cudaErrorInvalidDevice);
+    FetchSplit &f = fetch_state(d);
     // Fallback: the copy the flag-off path issues (the layer then sees no
     // fork and keeps the single pass).
     if (f.status) return ds_moe_copy_h2d_async(dst, src, bytes);
@@ -1339,6 +1497,51 @@ extern "C" int ds_fetch_copy_h2d(void *dst, const void *src, size_t bytes) {
     CHECK(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, f.stream));
     return 0;
 }
+// `WW_FETCH_EARLY=1` (docs/notes/verify-row-cost-2026-12-11.md, O2a): record
+// `device`'s layer-start point on its legacy stream (no host wait; current
+// device restored). Idempotent per layer: a second call moves the mark later.
+extern "C" int ds_fetch_mark(int device) {
+    if (device < 0 || device >= 16) return int(cudaErrorInvalidDevice);
+    int old = 0;
+    CHECK(cudaGetDevice(&old));
+    auto rc = cudaSetDevice(device);
+    FetchSplit *f = rc == cudaSuccess ? &fetch_state(device) : nullptr;
+    if (f && !f->status) {
+        rc = cudaEventRecord(f->mark, ds_stream());
+        f->marked = rc == cudaSuccess;
+    }
+    auto restore = cudaSetDevice(old);
+    return int(rc != cudaSuccess ? rc : restore);
+}
+extern "C" void ds_fetch_unmark(int device) {
+    if (device >= 0 && device < 16) fetch_split_state[device].marked = false;
+}
+// A refill-in-place copy of a marked layer: the fetch stream waits on the
+// layer-start mark instead of a fork recorded now. The fork orders the copy
+// after (a) the slot's previous readers and (b) its stream-ordered
+// allocation. (b) does not apply to a slot refilled in place (no allocation),
+// and its readers are expert passes of earlier layers, all enqueued before
+// the mark: this layer's touched experts are never evicted (group stamps),
+// the work enqueued since the mark (router, shared expert, staging, table
+// updates, the first pass's view and build) reads no slot, and refills in
+// place are off inside prompt lanes and with WW_ASYNC_TRANSIENTS (src/moe.rs
+// `upload_slot`). So the copy may start as soon as the earlier layers finish
+// instead of behind this layer's shared expert and staging. Same bytes into
+// the same slot; only the start time changes. Without a mark (or a fetch
+// stream) this is `ds_fetch_copy_h2d`.
+extern "C" int ds_fetch_copy_h2d_early(void *dst, const void *src, size_t bytes) {
+    int d = 0;
+    CHECK(cudaGetDevice(&d));
+    if (d < 0 || d >= 16) return int(cudaErrorInvalidDevice);
+    FetchSplit &f = fetch_state(d);
+    if (f.status || !f.marked) return ds_fetch_copy_h2d(dst, src, bytes);
+    CHECK(cudaStreamWaitEvent(f.stream, f.mark, 0));
+    f.pending = true;
+    CHECK(cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, f.stream));
+    fetch_early_copies.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+extern "C" unsigned long long ds_fetch_early_copies() { return fetch_early_copies.load(std::memory_order_relaxed); }
 // Whether `device` has fetch-stream copies not yet joined (set by
 // ds_fetch_copy_h2d, cleared by ds_fetch_join). Host state only.
 extern "C" int ds_fetch_pending(int device) {
@@ -1350,6 +1553,7 @@ extern "C" int ds_fetch_join(int device, int *joined) {
     if (joined) *joined = 0;
     if (device < 0 || device >= 16) return int(cudaErrorInvalidDevice);
     FetchSplit &f = fetch_split_state[device];
+    f.marked = false;
     if (!f.pending) return 0;
     int old = 0;
     CHECK(cudaGetDevice(&old));
@@ -1705,20 +1909,13 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
     return int(cudaGetLastError());
 }
 
-// Run the fused decode FFN over descriptors that already live on this device
-// (built by build_decode_descriptors and padded to max_jobs/max_rows). The
-// scratch holds partials/intermediates for max_rows rows; descriptor storage
-// is the caller's. Padded jobs do no row work; padded rows do not write.
-// `grid_jobs`: the `project` grid.y, 1..max_jobs (the host's exact job count
-// under `WW_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
-extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, const void *device_jobs,
-                                        int max_jobs, const void *device_rows, int max_rows,
-                                        const float *x, float *weighted, int mcg, int splits, int fused,
-                                        int grid_jobs) {
-    if (splits != 2 && splits != 8) return int(cudaErrorInvalidValue);
-    if (max_jobs <= 0 || max_rows <= 0 || !device_jobs || !device_rows) return int(cudaErrorInvalidValue);
-    if (grid_jobs <= 0 || grid_jobs > max_jobs) return int(cudaErrorInvalidValue);
-    if (!fused || fused == 3) return int(cudaErrorNotSupported);
+// The resident passes' scratch for `max_rows` rows (grown, never shrunk):
+// [partials: rows x H x splits floats][work region: 2 x rows x I floats +
+// rows x H halves]. `rotated` is the start of the work region (the paired
+// input rotation writes 2 x rows x H halves; the fused and one-launch down
+// input follows it).
+static int resident_scratch(void **scratch, size_t *scratch_bytes, int max_rows, int splits, float **partial,
+                            half **rotated) {
     size_t partial_size = size_t(max_rows) * H * splits * sizeof(float);
     size_t inter_size = size_t(max_rows) * I * sizeof(float);
     size_t rotated_size = size_t(max_rows) * H * sizeof(half);
@@ -1734,19 +1931,178 @@ extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, c
         *scratch_bytes = size;
     }
     char *base = static_cast<char *>(*scratch);
-    float *partial = reinterpret_cast<float *>(base);
+    *partial = reinterpret_cast<float *>(base);
     // Like ds_moe_run_dev: the fused kernels take the start of the contiguous
-    // gate/up/rotated region as their half-precision work buffer (the paired
-    // rotate writes 2 * rows * H halves).
-    half *rotated = reinterpret_cast<half *>(base + partial_size);
+    // gate/up/rotated region as their half-precision work buffer.
+    *rotated = reinterpret_cast<half *>(base + partial_size);
+    return 0;
+}
+
+// Run the fused decode FFN over descriptors that already live on this device
+// (built by build_decode_descriptors and padded to max_jobs/max_rows). The
+// scratch holds partials/intermediates for max_rows rows; descriptor storage
+// is the caller's. Padded jobs do no row work; padded rows do not write.
+// `grid_jobs`: the `project` grid.y, 1..max_jobs (the host's exact job count
+// under `WW_EXPERT_GRID_FIT=1`); `ds_moe_run_resident` passes max_jobs.
+extern "C" int ds_moe_run_resident_grid(void **scratch, size_t *scratch_bytes, const void *device_jobs,
+                                        int max_jobs, const void *device_rows, int max_rows,
+                                        const float *x, float *weighted, int mcg, int splits, int fused,
+                                        int grid_jobs) {
+    if (splits != 2 && splits != 8) return int(cudaErrorInvalidValue);
+    if (max_jobs <= 0 || max_rows <= 0 || !device_jobs || !device_rows) return int(cudaErrorInvalidValue);
+    if (grid_jobs <= 0 || grid_jobs > max_jobs) return int(cudaErrorInvalidValue);
+    if (!fused || fused == 3) return int(cudaErrorNotSupported);
+    float *partial = nullptr;
+    half *rotated = nullptr;
+    if (int rc = resident_scratch(scratch, scratch_bytes, max_rows, splits, &partial, &rotated)) return rc;
     auto jobs = static_cast<const Job *>(device_jobs);
     auto rows = static_cast<const RoutedRow *>(device_rows);
     auto launch = mcg ? (fused == 2 ? launch_fused<true, true> : launch_fused<true, false>)
                       : (fused == 2 ? launch_fused<false, true> : launch_fused<false, false>);
     unsigned *counters = nullptr;
     const PassPlan plan = plan_for(mcg, false, grid_jobs, nullptr, &counters);
-    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs, plan, counters);
+    // WW_EXPERT_FLAT: the target's standalone projections only (the drafter's
+    // MCG passes and the fused epilogues keep their grids).
+    const bool flat = !mcg && !plan.fused && expert_flat_on();
+    launch(jobs, rows, max_jobs, max_rows, splits, x, rotated, partial, weighted, nullptr, grid_jobs, plan, counters,
+           flat);
     return int(cudaGetLastError());
+}
+
+// `WW_FETCH_LATE_ONE=1` (docs/notes/verify-row-cost-2026-12-11.md, O2b): a
+// fetch-split late pass of at most LATE_ONE_JOBS jobs as one cooperative
+// launch. The host builds the descriptors the late builder would write (the
+// fetched experts' routes, expert-major and token-ascending, jobs of up to 16
+// rows; src/moe.rs `late_one_descriptors`) and passes them as a kernel
+// parameter, so the slot-table view and the builder are not launched. The five
+// phases are the standalone pass's kernels (`rotate_input<Gate, paired>`,
+// `project<Gate, paired>`, `prepare_down`, `project<Down>`,
+// `rotate_output<Down>`) at explicit block indices, separated by grid-wide
+// barriers: every element is computed by the same device function from the
+// same inputs in the same order. Differences that do not change a bit: the
+// down input sits after the paired gate/up input (the fused path's region)
+// instead of over it, the partial stride is the exact row count instead of the
+// late bound, and the loads of data another CTA stored earlier in the launch
+// go through L2 (ld.global.cg, `load_a` / `load_partial`).
+constexpr int LATE_ONE_JOBS = 2, LATE_ONE_ROWS = 2 * 16;
+template <bool packed_decode>
+__global__ void __launch_bounds__(128) late_one_pass(const __grid_constant__ Descriptors<LATE_ONE_ROWS> plan,
+                                                     int njobs, int nrows, int splits, const float *x, half *rotated,
+                                                     float *partial, float *weighted) {
+    namespace cg = cooperative_groups;
+    cg::grid_group grid = cg::this_grid();
+    const Job *jobs = plan.jobs;
+    const RoutedRow *routes = plan.routes;
+    half *down = rotated + size_t(2) * nrows * H;
+    const int tid = threadIdx.x;
+    {   // rotate_input<Gate, true>: grid ((H + 511) / 512, rows, 2)
+        constexpr int tx = (H + 511) / 512;
+        const int items = tx * nrows * 2;
+        for (int w = blockIdx.x; w < items; w += gridDim.x) {
+            int bx, row, side;
+            flat_item(w, tx, nrows, bx, row, side);
+            rotate_input_at<Gate, true>(routes, x, rotated,
+                                        ItemIdx{unsigned(bx), unsigned(row), unsigned(side), unsigned(nrows)});
+        }
+    }
+    grid.sync();
+    {   // project<Gate, paired>: grid (I / 64, jobs, 2 * splits)
+        const int items = (I / 64) * njobs * 2 * splits;
+        for (int w = blockIdx.x; w < items; w += gridDim.x) {
+            int bx, by, bz;
+            flat_item(w, I / 64, njobs, bx, by, bz);
+            project_tile_at<Gate, false, true, packed_decode, true>(
+                jobs, rotated, partial, nrows, splits, ItemIdx{unsigned(bx), unsigned(by), unsigned(bz), unsigned(njobs)});
+        }
+    }
+    grid.sync();
+    {   // prepare_down: grid ((I + 511) / 512, rows)
+        constexpr int tx = (I + 511) / 512;
+        const int items = tx * nrows;
+        for (int w = blockIdx.x; w < items; w += gridDim.x) {
+            const int col = 4 * ((w % tx) * 128 + tid);
+            if (col < I) prepare_down_row<true>(routes, partial, down, nrows, splits, w / tx, col);
+        }
+    }
+    grid.sync();
+    {   // project<Down>: grid (H / 64, jobs, splits)
+        const int items = (H / 64) * njobs * splits;
+        for (int w = blockIdx.x; w < items; w += gridDim.x) {
+            int bx, by, bz;
+            flat_item(w, H / 64, njobs, bx, by, bz);
+            project_tile_at<Down, false, false, packed_decode, true>(
+                jobs, down, partial, nrows, splits, ItemIdx{unsigned(bx), unsigned(by), unsigned(bz), unsigned(njobs)});
+        }
+    }
+    grid.sync();
+    {   // rotate_output<Down>: grid ((H + 511) / 512, rows)
+        constexpr int tx = (H + 511) / 512;
+        const int items = tx * nrows;
+        for (int w = blockIdx.x; w < items; w += gridDim.x) {
+            const int n = 4 * ((w % tx) * 128 + tid);
+            if (n < H) rotate_output_row<Down, true>(routes, partial, weighted, nrows, splits, w / tx, n);
+        }
+    }
+}
+// The cooperative grid: the widest phase's items, at most the co-resident CTAs.
+static inline int late_one_grid(int njobs, int nrows, int splits, int capacity) {
+    int items = (I / 64) * njobs * 2 * splits;
+    items = std::max(items, (H / 64) * njobs * splits);
+    items = std::max(items, ((H + 511) / 512) * nrows * 2);
+    return std::min(items, capacity);
+}
+static std::atomic<unsigned long long> late_one_launches{0};
+template <bool packed_decode>
+static int late_one_capacity() {
+    static std::atomic<int> cached[16];  // 0 unknown, -1 no cooperative launch
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= 16) {
+        cudaGetLastError();
+        return 0;
+    }
+    int c = cached[device].load(std::memory_order_relaxed);
+    if (c != 0) return c;
+    int coop = 0, per_sm = 0, sms = 0;
+    if (cudaDeviceGetAttribute(&coop, cudaDevAttrCooperativeLaunch, device) != cudaSuccess ||
+        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, late_one_pass<packed_decode>, 128, 0) != cudaSuccess ||
+        cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device) != cudaSuccess) {
+        cudaGetLastError();
+        return 0;
+    }
+    c = coop ? per_sm * sms : -1;
+    cached[device].store(c, std::memory_order_relaxed);
+    return c;
+}
+// cudaErrorNotSupported (nothing launched) when the pass does not fit
+// (jobs, rows) or the device has no cooperative launch: the caller runs the
+// stock late pass. Same scratch and stream as `ds_moe_run_resident_grid`.
+extern "C" int ds_moe_late_one(void **scratch, size_t *scratch_bytes, const void *host_jobs, int njobs,
+                               const void *host_rows, int nrows, const float *x, float *weighted, int splits,
+                               int fused) {
+    if (njobs <= 0 || njobs > LATE_ONE_JOBS || nrows <= 0 || nrows > LATE_ONE_ROWS) return int(cudaErrorNotSupported);
+    if (!host_jobs || !host_rows || (splits != 2 && splits != 8)) return int(cudaErrorInvalidValue);
+    if (fused != 1 && fused != 2) return int(cudaErrorNotSupported);
+    const int capacity = fused == 2 ? late_one_capacity<true>() : late_one_capacity<false>();
+    if (capacity <= 0) return int(cudaErrorNotSupported);
+    float *partial = nullptr;
+    half *rotated = nullptr;
+    if (int rc = resident_scratch(scratch, scratch_bytes, nrows, splits, &partial, &rotated)) return rc;
+    Descriptors<LATE_ONE_ROWS> plan{};
+    std::memcpy(plan.jobs, host_jobs, size_t(njobs) * sizeof(Job));
+    std::memcpy(plan.routes, host_rows, size_t(nrows) * sizeof(RoutedRow));
+    const int grid = late_one_grid(njobs, nrows, splits, capacity);
+    void *args[] = {&plan, &njobs, &nrows, &splits, &x, &rotated, &partial, &weighted};
+    const void *kernel = fused == 2 ? reinterpret_cast<const void *>(late_one_pass<true>)
+                                    : reinterpret_cast<const void *>(late_one_pass<false>);
+    CHECK(cudaLaunchCooperativeKernel(kernel, dim3(grid), dim3(128), args, 0, nullptr));
+    late_one_launches.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+extern "C" unsigned long long ds_moe_late_one_launches() { return late_one_launches.load(std::memory_order_relaxed); }
+extern "C" int ds_moe_late_one_limits(int *jobs, int *rows) {
+    if (jobs) *jobs = LATE_ONE_JOBS;
+    if (rows) *rows = LATE_ONE_ROWS;
+    return 0;
 }
 extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const void *device_jobs,
                                    int max_jobs, const void *device_rows, int max_rows,
@@ -1999,6 +2355,26 @@ extern "C" int ds_expert_pass_plan(int mcg, int inline_desc, int grid_jobs, int 
 extern "C" void ds_expert_pass_counts(unsigned long long *out) {
     for (int i = 0; i < 4; ++i) out[i] = pass_counts[i].load(std::memory_order_relaxed);
 }
+// WW_EXPERT_FLAT controls (the runtime flag cell; tests) and accounting.
+extern "C" void ds_expert_flat_force(int v) { expert_flat_forced.store(v); }
+extern "C" int ds_expert_flat_on() { return expert_flat_on() ? 1 : 0; }
+extern "C" unsigned long long ds_expert_flat_launches() { return flat_launches.load(std::memory_order_relaxed); }
+// The flat grid arithmetic the launcher uses (no CUDA call; CPU tests).
+extern "C" void ds_expert_flat_grid(int items, int capacity, int *grid, int *per) {
+    const FlatGrid g = flat_grid(items, capacity);
+    *grid = g.grid;
+    *per = g.per;
+}
+extern "C" void ds_expert_flat_item(int w, int tiles, int jobs, int *bx, int *by, int *bz) {
+    flat_item(w, tiles, jobs, *bx, *by, *bz);
+}
+// `project`'s grid per job (x tiles, z splits) for one projection of a pass
+// with `splits` K splits: gate/up (paired) = (I/64, 2 x splits), down = (H/64,
+// splits). The flat work items of a pass are tiles x jobs x zs.
+extern "C" void ds_expert_flat_shape(int down, int splits, int *tiles, int *zs) {
+    *tiles = down ? H / 64 : I / 64;
+    *zs = down ? splits : 2 * splits;
+}
 extern "C" int ds_moe_gather_slots() { return GATHER_SLOTS; }
 // `src`: tokens*top_k entries (count = tokens * H), -1 or a compact row < 32768.
 extern "C" int ds_moe_finish_gather(const float *routed, const float *compact, const int *src, int n_src,
@@ -2134,7 +2510,7 @@ extern "C" int ds_moe_run_dev(void **scratch, size_t *scratch_bytes, const Job *
         auto launch = mcg ? (fused == 2 ? launch_fused<true,true> : launch_fused<true,false>)
                           : (fused == 2 ? launch_fused<false,true> : launch_fused<false,false>);
         launch(device_jobs, device_rows, n_jobs, rows, splits, x, work, partial, weighted, nullptr, n_jobs,
-               plan, counters);
+               plan, counters, false);
     } else if (mcg)
         launch_ffn<true>(device_jobs, device_rows, n_jobs, rows, splits, x, rotated, partial, gate, up, weighted);
     else
