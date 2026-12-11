@@ -475,6 +475,28 @@ env -u SHELLOPTS bash benchmarks/harness/prefix_share.sh --dry-run
 python3 benchmarks/harness/prefix_share_report.py --out <session dir>   # first tokens, hashes vs L1, counters, app
 ```
 
+### Verify-row cost bracket (`verify_rows.sh`)
+
+The confidence policy (`WW_CONFIDENCE_POLICY[_SOLO]`) is boot-only, so `verify_rows.sh` boots each arm cold
+([plan](plans/verify-row-cost-bracket.md), first run: [session H](../reports/session-h-20261211.md)). Every arm boots
+with `WW_STEP_TIMING=1` and gets a 64-token warm-up request.
+
+- **Arm syntax:** `ARMS="NAME=SPEC@MODE ..."`. `SPEC` is `prod` (no solo override) or a policy side passed as
+  `WW_CONFIDENCE_POLICY_SOLO`. The boot's `confidence policy:` line must show that solo side, or the arm stops.
+- **Mode `g`:** greedy planning C1. The hash must start with `GREEDY_REF` (default `2bb91304ddcd`), or the session
+  stops. A 5 s `/metrics` poller records the `step_time_ms` ring, including `forward_ms_p50`.
+- **Mode `f`:** mode `g`, then planning C1 T = 1 with seed bases 1000 and 20261210, the default set C1 T = 1 with
+  seed 20261210, and planning C3 T = 1 with seed 1000. `SKIP_DEFAULT=1` and `SKIP_C3=1` drop those runs.
+- **Mode `n`:** nsys boot (`nsys.yml`, `WW_NVTX=1`). The driver captures `NSYS_DUR` seconds once greedy planning has
+  produced `NSYS_AFTER_TOKENS` tokens, then runs `analysis/nsys_families.py`. Never use it for speed numbers.
+- **Stops and exit:** an Xid change or a fatal line stops the session. Production is restored at exit.
+
+```bash
+WW_IMAGE=white-whale:<sha> STOP_PRODUCTION=1 ARMS="P=prod@f K5=cap:5@f K2=cap:2@g" \
+  env -u SHELLOPTS bash benchmarks/harness/verify_rows.sh
+python3 benchmarks/harness/verify_rows_report.py <session dir>...   # arm table + step / forward fit on rows per step
+```
+
 ## Comparing with vLLM
 
 - Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.

@@ -1,0 +1,7 @@
+2026-12-10T17:16:40-08:00 N2: boot (WW_STEP_TIMING=1 WW_NVTX=1 WW_CONFIDENCE_POLICY_SOLO=cap:2)
+2026-12-10T17:18:30-08:00 N2: capture at +3689 tokens
+Terminated                 python3 -I "$HERE/analysis/nsys_families.py" "$OUT/$name.sqlite" > "$d/families.txt" 2>&1
+2026-12-10T17:27:49-08:00 N7: boot (WW_STEP_TIMING=1 WW_NVTX=1 WW_CONFIDENCE_POLICY_SOLO=cap:7)
+2026-12-10T17:29:39-08:00 N7: capture at +3666 tokens
+Terminated                 python3 -I "$HERE/analysis/nsys_families.py" "$OUT/$name.sqlite" > "$d/families.txt" 2>&1
+2026-12-10T17:30:32-08:00 restoring production

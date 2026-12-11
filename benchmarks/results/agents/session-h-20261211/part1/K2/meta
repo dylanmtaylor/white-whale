@@ -1,0 +1,11 @@
+env=WW_STEP_TIMING=1 WW_CONFIDENCE_POLICY_SOLO=cap:2
+xid_before=519
+boot_start=2026-12-10T15:01:36-08:00
+boot_s=79
+policy_line=confidence policy: cap:2/fixed:0.5+survival:0.2 (solo steps: cap:2; multi-session steps: fixed:0.5+survival:0.2 (replaces WW_CONFIDENCE_THRESHOLD + WW_CONFIDENCE_BATCH_DELTA)); traced as policy=cap:2/fixed:0.5+survival:0.2
+greedy_rc=0
+greedy_sha=2bb91304ddcdd571b196847a9c641e01279c313d7c796d65b13a01c2dfae77b8
+xid_after=519
+fatal=0
+rc=0
+end=2026-12-10T15:13:22-08:00

@@ -116,11 +116,6 @@ pub(crate) fn requested() -> Option<usize> {
     on.then_some(gap)
 }
 
-/// Whether the variable is set at all (adds the turn fields' boot line).
-pub(crate) fn mentioned() -> bool {
-    crate::env::var_os("WW_PREFIX_TURN_STEPS").is_some()
-}
-
 /// The snapshot-key component of a turn-step schedule with gap `min_gap`
 /// (`PrefixCache::keys_at`). Absent when the flag is off: keys unchanged.
 pub(crate) fn namespace(min_gap: usize) -> Vec<u8> {

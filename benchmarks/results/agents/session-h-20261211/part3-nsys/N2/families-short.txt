@@ -1,0 +1,18 @@
+window 4.091s steps(gather_embed@dev0) 239 -> 17.12 ms/step
+GPU0 kernel-busy 12.53 ms/step
+GPU1 kernel-busy 12.91 ms/step
+dense: mx_project/mx_sum                        4.245   4.459
+other                                           3.761   2.969
+experts: project (expert GEMV)                  2.944   3.277
+residual / hyper-connections                    0.466   0.564
+experts: other MoE kernels                      0.400   0.451
+attention: fast_* core                          0.292   0.299
+attention: q/kv prep, gathers, compressor       0.190   0.256
+indexer: top-k/select                           0.073   0.165
+head / sampling / drafter                       0.000   0.174
+attention: flash/sparse MLA                     0.000   0.154
+router (route_topk)                             0.066   0.067
+shared expert                                   0.035   0.040
+engram                                          0.054   0.000
+indexer: scoring                                0.000   0.034
+dense: TP wire/pack                             0.001   0.003

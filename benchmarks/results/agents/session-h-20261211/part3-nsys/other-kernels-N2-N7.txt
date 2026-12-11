@@ -1,0 +1,9 @@
+hop_poll_kernel                                      2.804 ->   4.186 ms/step/GPU  n  127.9 ->  128.1
+hop_push_kernel                                      0.337 ->   0.630 ms/step/GPU  n   83.9 ->   84.0
+build_decode_descriptors_fast                        0.119 ->   0.163 ms/step/GPU  n   41.9 ->   43.8
+score_mma_rows                                       0.015 ->   0.026 ms/step/GPU  n    2.0 ->    2.0
+fetch_split_view                                     0.004 ->   0.008 ms/step/GPU  n    3.9 ->    7.6
+hop_interleave_split                                 0.038 ->   0.041 ms/step/GPU  n   44.0 ->   44.0
+score_rows                                           0.002 ->   0.003 ms/step/GPU  n    1.0 ->    1.0
+hop_signal_kernel                                    0.046 ->   0.047 ms/step/GPU  n   44.0 ->   44.0
+finish_split                                         0.001 ->   0.001 ms/step/GPU  n    0.5 ->    0.5

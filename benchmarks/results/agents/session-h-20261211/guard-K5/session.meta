@@ -1,0 +1,5 @@
+start 2026-12-10T17:32:05-08:00 image=white-whale:79e7cbe image_id=sha256:66baac80cce0226a3d7b05e0d571385361e82455252833b49a2a6dbefbaa2614 prime=cold prefix_dir=/home/theo/llm/white-whale/benchmarks/results/agents/session-h-20261211/guard-K5/prefix-scratch (0 files, 0 bytes)
+phases=c6,c1,25k,needle session_env=WW_STEP_TIMING=1 WW_MOE_STATS=0 WW_THINK_STYLE=none WW_CONFIDENCE_POLICY_SOLO=cap:5 wt=/home/theo/llm/white-whale prod_up=1 xid_before=519
+boot_start 2026-12-10T17:32:13-08:00
+serving 2026-12-10T17:33:31-08:00 boot_s=78
+xid_after=519 cores=0 rc=0 end 2026-12-10T17:42:10-08:00
