@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Scratch copy of model-cli's generated vLLM compose file for the drafter-diff probe (plans/drafter-diff-probe.md).
+"""Scratch copy of a vLLM recipe compose file for the drafter-diff probe (plans/drafter-diff-probe.md).
 
     make_compose.py SRC DST [--env K=V ...]
 
-SRC is usually ~/llm/models/dsv41-flash-exl3.yml and stays untouched. DST is the same file with:
+SRC is the vLLM recipe's compose file (service dsv41-flash-exl3; on the benchmark workstation the generated
+dsv41-flash-exl3.yml, docs/workstation.md) and stays untouched. DST is the same file with:
 - `--logits-processors force_tokens:ForceTokens` added to the serve command (after `--speculative-config`);
 - this directory mounted read-only at /opt/drafter_diff, and PYTHONPATH=/opt/drafter_diff;
 - optional extra environment values (arm V2: DS41_FP8_LMHEAD=0 DS41_FP8AR=0).

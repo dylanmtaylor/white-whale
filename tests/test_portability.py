@@ -28,15 +28,26 @@ def clean_env(home, **extra):
     return env
 
 
+DOCKER_DUMP = """#!/bin/sh
+echo "docker $*" >> "$STUB_DUMP.calls"
+case "$1" in
+compose) env > "$STUB_DUMP"; echo "$@" > "$STUB_DUMP.args" ;;
+image) echo sha256:stub ;;
+esac
+exit 0
+"""
+
+
 class RestoreProduction(unittest.TestCase):
-    def test_model_cli_sees_no_harness_setting(self):
+    def test_production_start_sees_no_harness_setting(self):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             stub = t / "bin"
             stub.mkdir()
-            dump = t / "model-cli.env"
-            (stub / "model-cli").write_text('#!/bin/sh\nenv > "$STUB_DUMP"\necho "$@" > "$STUB_DUMP.args"\n')
-            (stub / "model-cli").chmod(0o755)
+            dump = t / "compose.env"
+            (stub / "docker").write_text(DOCKER_DUMP)
+            (stub / "docker").chmod(0o755)
+            (t / "bridge.env").write_text("LITELLM_MASTER_KEY=bridge-token\n")
             script = f"""
                 export WW_BENCH_OUT={t}/out
                 source {LIB}
@@ -44,17 +55,23 @@ class RestoreProduction(unittest.TestCase):
                 export WW_IMAGE=engine:test API_KEY=test-token
                 apply_env WW_GPUS=0,1 WW_PORT=9999 WW_MODEL_DIR=/x WW_CUDA_DIR=/y WW_HOST_CUDA_TARGET=/z \\
                     WW_API_KEY=test-token RAYON_NUM_THREADS=3 {L}LEGACY_FLAG=1
-                export WW_EXTRA_COMPOSE="-f extra.yml"
+                export WW_EXTRA_COMPOSE="-f extra.yml" WW_HOST_PREFIX_DIR={t}/prefix
                 env | grep -c '^WW_' > {t}/exported
                 echo "$WW_THINK_STYLE" > {t}/style
                 apply_env WW_THINK_STYLE=terse; echo "$WW_THINK_STYLE" > {t}/style_arg
                 apply_env
                 restore_production
             """
-            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump))
+            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", STUB_DUMP=str(dump),
+                            WW_ENV_FILE=str(t / "bridge.env"))
             r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertTrue(dump.exists(), r.stderr)
-            self.assertEqual((t / "model-cli.env.args").read_text().split(), ["switch", "white-whale"])
+            args = (t / "compose.env.args").read_text().split()
+            # tools/ww up: compose.yml's project, the env file, the TP2 profile, up --wait
+            self.assertEqual(args[:3], ["compose", "-p", "models"])
+            self.assertIn(str(t / "bridge.env"), args)
+            self.assertIn(str(REPO / "deploy/profiles/tp2-prefill.yml"), args)
+            self.assertEqual(args[args.index("up"):args.index("up") + 4], ["up", "--no-build", "-d", "--wait"])
             self.assertGreater(int((t / "exported").read_text()), 100, "apply_env exported production.env")
             # Identity pin over production.env's terse style; an ENV=VAL argument still wins.
             self.assertEqual((t / "style").read_text().strip(), "none")
@@ -63,52 +80,98 @@ class RestoreProduction(unittest.TestCase):
             for name in REVIEW_LIST:
                 self.assertIn(name, setup)
             seen = {line.split("=", 1)[0] for line in dump.read_text().splitlines() if "=" in line}
-            leaked = sorted(n for n in seen if n.startswith(("WW_", L)) or n in setup)
-            self.assertEqual(leaked, [], "harness settings reached model-cli")
+            leaked = sorted(n for n in seen if (n.startswith(("WW_", L)) or n in setup) and n != "WW_ENV_FILE")
+            self.assertEqual(leaked, [], "harness settings reached the production compose")
+            self.assertIn("WW_ENV_FILE", seen, "the env file pointer must reach production")
             self.assertIn("PATH", seen)
+
+    def test_stop_production_runs_ww_down_then_removes_leftovers(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            stub = t / "bin"
+            stub.mkdir()
+            (stub / "docker").write_text('#!/bin/sh\necho "docker $*" >> "$CALLS"\n'
+                                         'case "$1 $2" in "ps -aq") case "$*" in *dsv41*) echo id ;; esac ;; esac\n')
+            (stub / "docker").chmod(0o755)
+            env = clean_env(t, PATH=f"{stub}:{os.environ['PATH']}", CALLS=str(t / "calls"),
+                            WW_BENCH_OUT=str(t / "out"))
+            subprocess.run(["bash", "-c", f"source {LIB}; WW_PORT=1 stop_production"], env=env, check=True,
+                           capture_output=True)
+            calls = (t / "calls").read_text().splitlines()
+            self.assertTrue(calls[0].startswith("docker compose -p models "), calls)
+            self.assertTrue(calls[0].endswith(" down --timeout 240"), calls)
+            self.assertIn("docker stop -t 240 dsv41-flash-rust", calls)
+            self.assertNotIn("docker stop -t 240 white-whale", calls)  # ww down removed it (not listed by ps)
 
 
 class KeyResolution(unittest.TestCase):
     CASES = [
-        # (models/.env, deploy-style WW_ENV_FILE content or None, process env, expected)
-        ("WW_API_KEY=\nLITELLM_MASTER_KEY=from-models\n", None, {}, "from-models"),   # empty WW_API_KEY skipped
-        ("LITELLM_MASTER_KEY=lm\nWW_API_KEY=ww\n", None, {}, "ww"),                    # WW_API_KEY first
-        (None, "WW_API_KEY=explicit\n", {}, "explicit"),
-        ("LITELLM_MASTER_KEY=file\n", None, {"WW_API_KEY": "from-env"}, "from-env"),
-        ("LITELLM_MASTER_KEY=file\n", None, {"WW_API_KEY": "", "LITELLM_MASTER_KEY": "env-lm"}, "env-lm"),
-        ("WW_API_KEY=\n", None, {}, None),
+        # (bridged file content or None, deploy/.env extra content, shell WW_ENV_FILE content or None, process env,
+        #  expected). The bridged file is named by deploy/.env's own WW_ENV_FILE line.
+        ("WW_API_KEY=\nLITELLM_MASTER_KEY=from-bridge\n", "", None, {}, "from-bridge"),  # empty WW_API_KEY skipped
+        ("LITELLM_MASTER_KEY=lm\nWW_API_KEY=ww\n", "", None, {}, "ww"),                     # WW_API_KEY first
+        ("LITELLM_MASTER_KEY=bridge\n", "WW_API_KEY=deploy\n", None, {}, "bridge"),         # the bridge wins
+        (None, "WW_API_KEY=deploy\n", None, {}, "deploy"),
+        ("LITELLM_MASTER_KEY=bridge\n", "", "WW_API_KEY=explicit\n", {}, "explicit"),       # shell WW_ENV_FILE alone
+        ("LITELLM_MASTER_KEY=file\n", "", None, {"WW_API_KEY": "from-env"}, "from-env"),
+        ("LITELLM_MASTER_KEY=file\n", "", None, {"WW_API_KEY": "", "LITELLM_MASTER_KEY": "env-lm"}, "env-lm"),
+        ("WW_API_KEY=\n", "", None, {}, None),
     ]
 
+    def fake_repo(self, t):
+        """A checkout copy with tools/ww_env.{py,sh}: deploy/.env is read from the repo the helpers live in."""
+        import shutil
+        repo = t / "repo"
+        (repo / "tools").mkdir(parents=True)
+        (repo / "deploy").mkdir()
+        for name in ("ww_env.py", "ww_env.sh"):
+            shutil.copy(REPO / "tools" / name, repo / "tools" / name)
+        return repo
+
     def test_bash_and_python_agree(self):
-        for models, explicit, penv, want in self.CASES:
-            with self.subTest(models=models, explicit=explicit, env=penv), tempfile.TemporaryDirectory() as t:
+        import importlib.util
+        for bridge, deploy, explicit, penv, want in self.CASES:
+            with self.subTest(bridge=bridge, deploy=deploy, explicit=explicit, env=penv), \
+                    tempfile.TemporaryDirectory() as t:
                 t = Path(t)
+                repo = self.fake_repo(t)
                 extra = dict(penv)
-                if models is not None:
+                text = deploy
+                if bridge is not None:
                     (t / "llm" / "models").mkdir(parents=True)
-                    (t / "llm" / "models" / ".env").write_text(models)
+                    (t / "llm" / "models" / ".env").write_text(bridge)
+                    text = "WW_ENV_FILE=~/llm/models/.env\n" + text   # ~/ expanded against HOME
+                (repo / "deploy" / ".env").write_text(text)
                 if explicit is not None:
                     (t / "explicit.env").write_text(explicit)
                     extra["WW_ENV_FILE"] = str(t / "explicit.env")
                 env = clean_env(t, **extra)
-                r = subprocess.run(["bash", "-c", f"source {WW_SH}; ww_api_key"], env=env,
+                r = subprocess.run(["bash", "-c", f"source {repo}/tools/ww_env.sh; ww_api_key"], env=env,
                                    capture_output=True, text=True)
                 got_sh = r.stdout.strip() if r.returncode == 0 else None
+                spec = importlib.util.spec_from_file_location("ww_env_copy", repo / "tools" / "ww_env.py")
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
                 old_home = os.environ.get("HOME")
                 try:
                     os.environ["HOME"] = str(t)
-                    got_py = ww_env.api_key(environ=env)
+                    got_py = mod.api_key(environ=env)
                 finally:
                     os.environ["HOME"] = old_home
                 self.assertEqual(got_sh, want)
                 self.assertEqual(got_py, want)
-                if (REPO / "deploy" / ".env").exists():
-                    self.skipTest("a local deploy/.env would add a fallback")
+
+    def test_nothing_outside_the_checkout_is_read_by_default(self):
+        for f in ("tools/ww_env.py", "tools/ww_env.sh", "tools/ww", "benchmarks/harness/lib.sh",
+                  "benchmarks/harness/warm_bracket.sh", "ww-top/src/config.rs"):
+            text = (REPO / f).read_text()
+            self.assertNotIn("llm/models", text.replace("~/llm/models/.env: docs/workstation.md", ""), f)
 
     def test_watchdog_and_warm_bracket_use_the_helpers(self):
         self.assertIn("KEY=$(ww_api_key)", (REPO / "benchmarks/harness/hang/hang_watchdog.sh").read_text())
         self.assertIn("ww_env.client_key(base)", (REPO / "benchmarks/harness/warm_bracket.py").read_text())
         self.assertIn("k=$(ww_api_key)", LIB.read_text())
+        self.assertIn("done < <(ww_env_files)", LIB.read_text())
 
 
 class OpenServer(unittest.TestCase):

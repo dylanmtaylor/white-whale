@@ -70,7 +70,7 @@ def convert(text: str, reverse: bool = False, c_like: bool = False) -> str:
 
 
 # Compose service / container rename (rename note, stage 2). The model pack path /mnt/models/dsv41-flash-exl3 and
-# the vLLM recipe's model-cli id share the spelling and are never touched: only a YAML service key, and a bare
+# the vLLM recipe's model id share the spelling and are never touched: only a YAML service key, and a bare
 # word not adjacent to a path separator, are rewritten.
 OLD_SERVICE, SERVICE, BENCH_CONTAINER = "dsv41-flash-exl3", "white-whale", "white-whale-bench"
 SERVICE_KEY = re.compile(rf"^(\s+){OLD_SERVICE}:(\s*(?:#.*)?)$", re.M)

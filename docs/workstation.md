@@ -1,6 +1,6 @@
 # This workstation
 
-What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, the model-cli integration and the by-hand commands. Back to the [README](../README.md).
+What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, how production starts and the model-rotation integration. Back to the [README](../README.md).
 
 - Current image: **`white-whale:a56ac98`** (= `latest`), container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
 - The benchmark tables were measured on `tp2-r82-20261208`; every promotion since is listed in the [ledger](../benchmarks/experiment-ledger.md).
@@ -24,22 +24,23 @@ With no setup variables set, every default is this workstation's:
 | Port | 8001 |
 | CUDA toolkit | the host's `/usr/local/cuda` |
 
-## model-cli
+## Start and stop
 
-- `model-cli switch white-whale` runs container `white-whale` with `${WW_TP2_IMAGE:-white-whale:latest}` (`dsv41-flash-rust` is the deprecated alias id; a container still running under that old name is stopped and replaced on the next switch); overrides go in `~/llm/models/.env`.
-- The vLLM profile remains available as `dsv41-flash-exl3`.
-- Coding clients go through LiteLLM on port 4000: `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`).
-
-## By hand
-
-With the LiteLLM key from that file (stop production first: it holds GPUs 1 and 2 and port 8001):
+Production is `tools/ww up` / `tools/ww down` from the production checkout ([Operate](operate.md#commands)); the benchmark harness restores production the same way. Both need this `deploy/.env` in that checkout (gitignored; create it once, `tools/ww up` refuses to start without an env file):
 
 ```sh
-model-cli stop
-export WW_RUN_UID="$(id -u)" WW_RUN_GID="$(id -g)"
-install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"
-docker compose --env-file ../models/.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
-curl -fsS http://127.0.0.1:8001/health
+WW_ENV_FILE=~/llm/models/.env   # the bridge: key, prefix dir and overrides from the workstation's stack
+WW_DEFAULT_MAX_TOKENS=65536     # output cap of the workstation's shared clients (the rotation template's value)
 ```
 
-`docker inspect -f '{{.Config.Image}}' white-whale` shows which image serves.
+- `WW_ENV_FILE` is the one bridge to files outside the checkout: `tools/ww`, the harness, `tools/ww_env.py` and `ww-top` read the file it names (here `LITELLM_MASTER_KEY`, `WW_HOST_PREFIX_DIR`, `WW_THINK_STYLE`), and its values win over `deploy/.env`. Without that line nothing under `~/llm` is read.
+- `tools/ww env` shows the resolved values and their source; `tools/ww status` the container, image and health.
+
+## model-cli integration (this workstation only)
+
+`model-cli` is the workstation's private rotation tool (the `~/llm` repo: one model at a time on GPUs 1 and 2, LiteLLM routing on port 4000). It is not needed to run, operate or benchmark the engine.
+
+- `model-cli switch white-whale` / `model-cli stop` start and stop the same container: its generated compose file (`~/llm/models/white-whale.yml`, from the template `~/llm/model-cli/templates/models/white-whale.yml`) mirrors `compose.yml` + `deploy/profiles/tp2-prefill.yml` with project `models`, service and container `white-whale`, image `${WW_TP2_IMAGE:-white-whale:latest}`, overrides in `~/llm/models/.env` (bridged here by `WW_ENV_FILE`). Use it to switch between White Whale and the other rotation models (the vLLM recipe is `dsv41-flash-exl3`); `switch` also stops a container still named `dsv41-flash-rust` (the deprecated alias id).
+- The template keeps its own copy of the settings: after promoting a setting in `deploy/profiles/tp2-prefill.yml`, update the template and run `model-cli sync` so both start the same engine.
+- Coding clients through LiteLLM (web search via SearXNG, spend logs): `eval "$(model-cli claude white-whale)"` (also `codex`, `pi`, `omp`); direct to the engine: `tools/ww client ...`.
+- `tools/ww up` and `model-cli switch` address the same container; stop the running one with either tool before switching to a different rotation model.

@@ -56,12 +56,12 @@ python3 tools/six_streams.py --input 524160 --output 128 --rounds 2 --seed 41712
 python3 tools/kv_rotation.py --agents 8 --input 12000 --output 512 --expect-tier ram
 ```
 
-The managed workstation also has `model-cli`, LiteLLM on port 4000, and the installed coding clients. The Go edit benchmark reads a fixture from the sibling `model-cli` checkout.
+With the coding clients installed, `tools/clients.py` runs each of them against the engine with the launch settings of `tools/ww client` (direct API; `--base` and `--model` point them at a proxy instead). The Go edit benchmark takes any Go source file as its fixture; the published runs used a file of the workstation's private setup repository, so another file gives different numbers.
 
 ```sh
 python3 tools/clients.py
 python3 tools/retrieval.py --records 1600
-python3 tools/code_speed.py --rounds 7 --tokens 3000 --edit-source ../model-cli/internal/selfupdate/selfupdate.go
+python3 tools/code_speed.py --rounds 7 --tokens 3000 --edit-source <a Go source file>
 ```
 
 `code_speed.py` sends one request at a time, with reasoning disabled and temperature zero. It consumes the SSE stream, uses the engine's completion token count and measures from first to last visible content. The benchmark reports first-token latency separately and excludes one warm-up per prompt. Each short new-code prompt fits inside a single prefill chunk. Source edits can use cached prefix state and source-token proposals. `six_streams.py` releases six clients together, checks output and completion IDs separately, and measures the interval when all six streams are producing output. Its aggregate decode rate uses the earliest first content and latest last content across the entire wave. Its wall rate also includes prompt ingestion. A fresh seed gives the six long histories distinct contents from the beginning.

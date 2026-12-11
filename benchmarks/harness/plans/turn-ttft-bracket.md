@@ -180,5 +180,5 @@ unchanged; K re-sends **+0.13-0.15 s** typical against KL (1.3-1.5 clips × ~0.1
 
 ## 7. Production
 
-Restored by the driver's exit trap (`model-cli switch white-whale`), then the LiteLLM smoke (`pong`). The private
+Restored by the driver's exit trap (`tools/ww up`), then the smoke (`pong`; through LiteLLM when `LITELLM_BASE` is set). The private
 tiers are deleted at the end; `/home` free space recorded before and after.

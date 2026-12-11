@@ -13,7 +13,7 @@
 #   c1     long_decode.py --clients 1 --output 768 --rounds 2      (C1 404k coding)
 #   25k    edit_scaling.py --clients 6 --waves 2 --vary 7          (decode.sh SERVER=external)
 #   essay  ESSAY=1 only: long_ctx.sh WORDS=127000 WAVES=2 (6 x 400k essays; ~10 min of cold prefill)
-# Then production is restored (model-cli switch white-whale) whatever happened.
+# Then production is restored (lib.sh restore_production: tools/ww up) whatever happened.
 #
 # Image. The attributed trace line (session/step/round/source/width/sessions/committed) needs an engine built from
 # experiment/confidence-trace-replay (default-off flag; identical to r71 otherwise):

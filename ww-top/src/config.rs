@@ -56,17 +56,29 @@ impl KeySource {
     }
 }
 
-/// The env files `tools/ww_env.py` `env_files()` reads: `WW_ENV_FILE`, else `~/llm/models/.env` then
-/// `<repo>/deploy/.env`.
+/// The env files `tools/ww_env.py` `env_files()` reads, in lookup order: `WW_ENV_FILE` from the environment
+/// alone; else the file `<repo>/deploy/.env` names in its own `WW_ENV_FILE` line (a leading `~/` is expanded),
+/// then `<repo>/deploy/.env`.
 pub fn env_files(env: &dyn Fn(&str) -> Option<String>, repo: &Path) -> Vec<PathBuf> {
     if let Some(f) = ww_get(env, "WW_ENV_FILE") {
         return vec![PathBuf::from(f)];
     }
+    let deploy = repo.join("deploy/.env");
     let mut out = Vec::new();
-    if let Some(home) = env("HOME").filter(|h| !h.is_empty()) {
-        out.push(Path::new(&home).join("llm/models/.env"));
+    let text = std::fs::read_to_string(&deploy).unwrap_or_default();
+    if let Some((_, named)) = file_values(&text)
+        .into_iter()
+        .find(|(k, _)| k == "WW_ENV_FILE")
+    {
+        if !named.is_empty() {
+            let home = env("HOME").unwrap_or_default();
+            match named.strip_prefix("~/") {
+                Some(rest) if !home.is_empty() => out.push(Path::new(&home).join(rest)),
+                _ => out.push(PathBuf::from(&named)),
+            }
+        }
     }
-    out.push(repo.join("deploy/.env"));
+    out.push(deploy);
     out
 }
 
@@ -217,11 +229,21 @@ mod tests {
         let repo = Path::new("/repo");
         assert_eq!(
             env_files(&env_of(&[("HOME", "/h")]), repo),
-            vec![
-                PathBuf::from("/h/llm/models/.env"),
-                PathBuf::from("/repo/deploy/.env")
-            ]
+            vec![PathBuf::from("/repo/deploy/.env")]
         );
+        // deploy/.env may name one more file (the bridge); it is read first.
+        let dir = std::env::temp_dir().join(format!("ww-top-env-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("deploy")).unwrap();
+        std::fs::write(
+            dir.join("deploy/.env"),
+            "WW_ENV_FILE=~/other/.env\nWW_PORT=1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            env_files(&env_of(&[("HOME", "/h")]), &dir),
+            vec![PathBuf::from("/h/other/.env"), dir.join("deploy/.env")]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             env_files(&env_of(&[("HOME", "/h"), ("WW_ENV_FILE", "/x")]), repo),
             vec![PathBuf::from("/x")]

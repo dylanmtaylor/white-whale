@@ -543,7 +543,7 @@ class RealPathSafetyTests(unittest.TestCase):
         lines = (HARNESS / "warm_bracket.sh").read_text().splitlines()
         first = lambda pat: next(i for i, l in enumerate(lines) if pat in l and not l.lstrip().startswith("#"))
         trap = first("trap on_exit EXIT")
-        for pat in ('docker stop -t 240 "$c"', "compose down --timeout 240", "compose up --no-build"):
+        for pat in ("stop_production", "compose down --timeout 240", "compose up --no-build"):
             self.assertLess(trap, first(pat), pat)
         self.assertNotRegex("\n".join(lines), r"\bp(kill|grep) -f|set -x|bash -x|set -e\b")
 
@@ -557,7 +557,7 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertFalse(self.state("restored"))
 
     def test_the_pre_rename_production_container_counts_and_is_stopped(self):
-        # rename note, stage 2: until model-cli switched, production still runs as dsv41-flash-rust
+        # rename note, stage 2: until the host switched, production still runs as dsv41-flash-rust
         (self.d / "state" / "run.dsv41-flash-rust").touch()
         r = self.run_sh()
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -566,7 +566,7 @@ class RealPathSafetyTests(unittest.TestCase):
         r = self.run_sh({"STOP_PRODUCTION": "1"})
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("docker stop -t 240 dsv41-flash-rust", self.calls())
-        self.assertIn("docker stop -t 240 white-whale", self.calls())
+        self.assertRegex(self.calls(), r"docker compose -p models .* down --timeout 240\n")  # tools/ww down
         self.assertNotIn("docker stop -t 240 white-whale-bench", self.calls())
         self.assertTrue(self.state("restored"))
 

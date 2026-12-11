@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production, model-cli and the repo's `compose.yml` use project `models`, service `white-whale`, so a harness `compose down` never removes production); production (model-cli) is container `white-whale`.
+Benchmark harness for **White Whale**, the native Rust + CUDA DeepSeek V4.1 Flash engine (images are tagged `white-whale:*`; older `ds4-flash-rs:*` tags stay for the images they name; see the [rename note](../../docs/notes/rename-white-whale-2026-12-09.md)). The harness engine runs as container `white-whale-bench` (`docker logs white-whale-bench`) in its own compose project `white-whale-bench` (`lib.sh` `compose()` always passes `-p`; production (`compose.yml`, started by `tools/ww up`) uses project `models`, service `white-whale`, so a harness `compose down` never removes production); production is container `white-whale`.
 
 - Settings and driver variables use the `WW_*` prefix; legacy-prefix exports and `ENV=VAL` arguments are mapped by
   `tools/ww_env.sh` (one deprecation line each).
@@ -27,7 +27,8 @@ The app-fixture reference (planning / default sets) uses [`vllm_reference.sh`](v
 - Two inference GPUs as in `deploy/profiles/tp2-prefill.yml`, Docker Compose, `nvidia-smi`, Python 3.
 - An env file with the server API key: `WW_API_KEY=...` (or `LITELLM_MASTER_KEY=...` / `DSV41_API_KEY=...`)
   and any machine setup (`WW_GPUS`, `WW_MODEL_DIR`, `WW_PORT`, ...; see `deploy/.env.example`):
-  `WW_ENV_FILE`, default `~/llm/models/.env` when it exists, else `deploy/.env`. Compose reads it with `--env-file`.
+  `deploy/.env`, plus the file its `WW_ENV_FILE` line names (that one wins), or only `$WW_ENV_FILE` when the shell
+  sets it (`tools/ww_env.sh` `ww_env_files`). Compose reads them with `--env-file`, as `tools/ww` does.
 - Optional: Nsight Systems (`profile.sh`), `perf` with `kernel.perf_event_paranoid <= 1`
   (`perf_capture.sh`), the vLLM recipe's sandboxed quality probe (`quality.sh`).
 - Run scripts with `env -u SHELLOPTS bash <script>` if your login shell exports `SHELLOPTS`
@@ -42,9 +43,9 @@ Harness-only variables (the full list with `WW_GPUS`, `WW_PORT`, `WW_BASE`, `WW_
 |---|---|---|
 | `WW_IMAGE` | (required) | Engine image under test, e.g. `white-whale:latest` (production, = `white-whale:013676d`) or a candidate `white-whale:<sha>`; images without the `io.whitewhale.env-prefix=WW_` label are refused |
 | `WW_BENCH_OUT` | `benchmarks/harness/out` | Output directory (raw JSONL, server logs, `summary.log`); its `prefix-scratch/` is the run's private prefix tier |
-| `WW_ENV_FILE` | `~/llm/models/.env`, else `deploy/.env` | API key and machine-setup file (`--env-file` for Compose) |
-| `WW_PROD_CONTAINER` | `white-whale` | Production container stopped before each run (model-cli's container for `white-whale`). The pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
-| `WW_RESTORE_CMD` | `model-cli switch white-whale` when model-cli is installed | Run by `gate.sh` / `profile.sh` / `perf_capture.sh` at the end (`NO_RESTORE=1` skips) |
+| `WW_ENV_FILE` | the `WW_ENV_FILE` line of `deploy/.env`, then `deploy/.env` | API key and machine-setup file (`--env-file` for Compose); kept when production is restored |
+| `WW_PROD_CONTAINER` | `container_name` of `compose.yml` (`white-whale`) | Production container. Stopping production (`STOP_PRODUCTION=1`, `server_up`) runs `tools/ww down`, then `docker stop` + `rm` for any production container left; the pre-rename container `dsv41-flash-rust` also counts as production and is stopped (one release cycle) |
+| `WW_RESTORE_CMD` | `tools/ww up` | Restores production after a run (`warm_bracket.sh` and the session drivers on exit, `gate.sh` / `profile.sh` / `perf_capture.sh` at the end; `NO_RESTORE=1` skips), with every harness setting stripped |
 | `WW_CPUEXP_DIR` | `$WW_MODEL_DIR/recipe/cpuexp/build` | Mounted at `/cpuexp` for `WW_CPU_EXPERTS=1` experiments |
 
 - Engine settings come from `production.env` (the current TP2 production settings: r82's, under the `WW_*` names).
@@ -614,7 +615,7 @@ dry runs.
 
 ## Comparing with vLLM
 
-- Start the vLLM recipe (`model-cli switch dsv41-flash-exl3` on the reference machine) and wait until it serves.
+- Start the vLLM recipe (its compose file, service `dsv41-flash-exl3`, on port 8001) and wait until it serves.
 - Warm it with one request.
 - Then run the same workloads against it.
 
@@ -630,13 +631,13 @@ SERVER=external ./prompts.sh vllm-prompts                 # uses --no-metrics au
 ```
 
 The app fixture (planning and default sets, C1 and C3, T = 0 / 1) and the six-edit cold wave against vLLM have their
-own driver, [`vllm_reference.sh`](vllm_reference.sh): it stops production, boots model-cli's generated
-`dsv41-flash-exl3.yml` with a fresh LMCache disk dir, warms up, runs each arm of `ARMS` with vLLM's `/metrics`
+own driver, [`vllm_reference.sh`](vllm_reference.sh): it stops production (and refuses while the inference GPUs are
+still busy), boots `VLLM_COMPOSE` (the recipe's compose file; required) with a fresh LMCache disk dir, warms up, runs each arm of `ARMS` with vLLM's `/metrics`
 (`vllm:spec_decode_*` counters) saved before and after, and restores production on EXIT. vLLM reads thinking and
 effort from `chat_template_kwargs` (`app_build.py --chat-template-kwargs`, `CTK` in the driver). Run it with nohup:
 
 ```bash
-nohup env -u SHELLOPTS bash benchmarks/harness/vllm_reference.sh benchmarks/results/agents/<dir> > <dir>/driver.out 2>&1 &
+VLLM_COMPOSE=<recipe compose file> nohup env -u SHELLOPTS bash benchmarks/harness/vllm_reference.sh benchmarks/results/agents/<dir> > <dir>/driver.out 2>&1 &
 ```
 
 First run: [vLLM planning reference](../reports/vllm-planning-reference-20261211.md).

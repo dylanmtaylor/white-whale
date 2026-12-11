@@ -34,8 +34,9 @@
 #   BOOT_ENV="A=1 B=2"  extra session-wide boot env on top of production.env + WW_STEP_TIMING=1 WW_MOE_STATS=0
 #                     WW_THINK_STYLE=none (identity pin)
 #   CORES=1           GPU core dumps on (core-compose.yml); WATCHDOG=1 hang watchdog beside the boot
-#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, white-whale; or the pre-rename dsv41-flash-rust) is up: it is stopped for
-#                     the session and restored by the exit trap (restore_production; NO_RESTORE=1 skips)
+#   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, default compose.yml's container_name white-whale; or the
+#                     pre-rename dsv41-flash-rust) is up: it is stopped for the session (lib.sh stop_production: tools/ww
+#                     down) and restored by the exit trap (restore_production: tools/ww up; NO_RESTORE=1 skips)
 #   WT                checkout whose tools/ run the phases and that the gate script uses (default: this repo)
 #   WW_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
 #   PREFIX_KEEP=3     per-image tiers kept under PREFIX_ROOT (current one included; the engine caps each tier at
@@ -44,7 +45,8 @@
 #   WW_BASE          engine URL (default http://127.0.0.1:$WW_PORT, WW_PORT default 8001; tests point it at a
 #                     closed port)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose and the GPU-in-use check
-#   WW_ENV_FILE      env file with the key and compose settings (default ~/llm/models/.env, else deploy/.env)
+#   WW_ENV_FILE      env file with the key and compose settings (default: the file deploy/.env names in its
+#                     WW_ENV_FILE line, then deploy/.env; as lib.sh)
 #   MOCK_ARGS         --mock only: extra mock_engine.py options (--conflict-once --step-timing-metrics ...)
 #   HOLD=1            after the arms (rc 0 only): keep the engine up for manual work against $WW_BASE (T = 1 runs,
 #                     pollers, ...): writes <out>/HOLDING and waits until <out>/RELEASE exists, the container dies or
@@ -91,9 +93,8 @@ PREFIX_ROOT=${PREFIX_ROOT:-$HOME/.cache/white-whale-bracket}
 WT=${WT:-$ROOT}
 BASE=${WW_BASE:-http://127.0.0.1:${WW_PORT:-8001}}
 ts=$(date +%Y%m%d-%H%M%S)
-ENV_FILE_=${WW_ENV_FILE:-$HOME/llm/models/.env}
-[ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE_" ] || ENV_FILE_=$ROOT/deploy/.env   # as lib.sh
-COMPOSE_TXT="docker compose -p white-whale-bench --env-file $ENV_FILE_ -f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
+ENV_TXT=; while IFS= read -r f; do [ -f "$f" ] && ENV_TXT="--env-file $f $ENV_TXT"; done < <(ww_env_files)  # as lib.sh
+COMPOSE_TXT="docker compose -p white-whale-bench $ENV_TXT-f compose.yml -f deploy/profiles/tp2-prefill.yml -f benchmarks/harness/override.yml$([ "${CORES:-1}" = 1 ] && echo " -f benchmarks/harness/core-compose.yml") up --no-build -d"
 
 if [ "$PRIME" = none ]; then
     plan_json='{"arms": [], "phases": [], "warnings": []}'
@@ -162,8 +163,9 @@ OLD_PREFIX_ROOT=$HOME/.cache/ds4-warm-bracket
 if [ $PREFIX_ROOT_DEFAULT = 1 ] && [ -d "$OLD_PREFIX_ROOT" ] && [ ! -e "$PREFIX_ROOT" ]; then
     mv "$OLD_PREFIX_ROOT" "$PREFIX_ROOT" && echo "warm_bracket: moved $OLD_PREFIX_ROOT to $PREFIX_ROOT (one-time rename)" >&2
 fi
-PROD=${WW_PROD_CONTAINER:-white-whale}
-# the pre-rename model-cli container counts as production too (one release cycle, rename note stage 2)
+PROD=${WW_PROD_CONTAINER:-$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$ROOT/compose.yml" | head -1)}
+PROD=${PROD:-white-whale}
+# the pre-rename production container counts as production too (one release cycle, rename note stage 2)
 PRODS=("$PROD"); [ "$PROD" = dsv41-flash-rust ] || PRODS+=(dsv41-flash-rust)
 prod_running() { local c; for c in "${PRODS[@]}"; do running "$c" && return 0; done; return 1; }
 running "$SERVICE" && die "a harness engine ($SERVICE) is already running: one GPU job at a time"
@@ -227,7 +229,7 @@ on_exit() {
         echo "$(date -Is) restoring production" >> "$OUT/runner.log"
         restore_production
         if prod_running; then
-            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E '^(white-whale|dsv41-flash-rust) ')" >> "$OUT/runner.log"
+            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E "^($PROD|dsv41-flash-rust) ")" >> "$OUT/runner.log"
         else
             echo "$(date -Is) RESTORE FAILED: $PROD is not running (restore it by hand)" | tee -a "$OUT/runner.log" >&2
             touch "$OUT/RESTORE-FAILED"
@@ -243,7 +245,7 @@ read -r -a SE <<< "$SESSION_ENV"
 apply_env "${SE[@]}"
 export WW_HOST_PREFIX_DIR="$P"
 [ "${CORES:-1}" = 1 ] && export WW_EXTRA_COMPOSE="-f $HERE/core-compose.yml"
-[ $prod_up = 1 ] && for c in "${PRODS[@]}"; do { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1; done
+[ $prod_up = 1 ] && stop_production   # lib.sh: tools/ww down, then docker stop + rm of any production container left
 compose down --timeout 240 >/dev/null 2>&1
 for _ in $(seq 1 30); do apps=$(gpu_apps); [ -z "$apps" ] && break; sleep 2; done
 [ -z "$apps" ] || die "inference GPUs ${WW_GPUS:-1,2} still in use after stopping production: $apps"

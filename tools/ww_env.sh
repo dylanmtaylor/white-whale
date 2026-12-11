@@ -9,7 +9,10 @@
 #   ww_env_kv K=V      print the assignment with a legacy key renamed (and the same one-line report).
 #   ww_api_key         print the engine's bearer token (same order as tools/ww_env.py api_key): API_KEY, then
 #                      the first non-empty WW_API_KEY / LITELLM_MASTER_KEY / DSV41_API_KEY from the environment,
-#                      then from WW_ENV_FILE, or ~/llm/models/.env then deploy/.env; status 1 when none.
+#                      then from each file of ww_env_files in turn; status 1 when none.
+#   ww_env_files       print the env files in lookup order (tools/ww_env.py env_files): $WW_ENV_FILE alone when the
+#                      environment sets it; else the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env.
+#                      Compose takes them reversed (later --env-file wins), so the bridged file wins there too.
 _WW_ENV_REPORTED=${_WW_ENV_REPORTED:-}
 
 _ww_env_report() { # _ww_env_report LEGACY WW differ(0|1)
@@ -53,18 +56,29 @@ ww_env_kv() {
 }
 
 _WW_ENV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ww_env_files() {
+    local named
+    if [ -n "${WW_ENV_FILE:-}" ]; then printf '%s\n' "$WW_ENV_FILE"; return 0; fi
+    if [ -f "$_WW_ENV_REPO/deploy/.env" ]; then
+        named=$(grep -E '^WW_ENV_FILE=' "$_WW_ENV_REPO/deploy/.env" | head -1 | cut -d= -f2-)
+        # shellcheck disable=SC2088  # a literal ~/ in the file is expanded here, as tools/ww_env.py does
+        case $named in "~/"*) named="$HOME/${named#"~/"}" ;; esac
+        [ -z "$named" ] || printf '%s\n' "$named"
+    fi
+    printf '%s\n' "$_WW_ENV_REPO/deploy/.env"
+}
+
 ww_api_key() {
-    local n f v files=()
+    local n f v
     for n in API_KEY WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
         [ -n "${!n:-}" ] && { printf '%s\n' "${!n}"; return 0; }
     done
-    if [ -n "${WW_ENV_FILE:-}" ]; then files=("$WW_ENV_FILE"); else files=("$HOME/llm/models/.env" "$_WW_ENV_REPO/deploy/.env"); fi
-    for f in "${files[@]}"; do
+    while IFS= read -r f; do
         [ -f "$f" ] || continue
         for n in WW_API_KEY LITELLM_MASTER_KEY DSV41_API_KEY; do
             v=$(grep -E "^$n=" "$f" | head -1 | cut -d= -f2-)
             [ -n "$v" ] && { printf '%s\n' "$v"; return 0; }
         done
-    done
+    done < <(ww_env_files)
     return 1
 }

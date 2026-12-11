@@ -101,6 +101,6 @@ decides**. The recommendation is the lowest-risk value that gives:
 - GSM8K within ±3 points of U, no needle misses, no new truncations or loops in the transcripts;
 - task wall time not worse than U (a shorter or longer thinking segment counts).
 
-Only after the user picks a value does it go into the model-cli template (`templates/models/white-whale.yml`,
-`WW_THINKING_TEMPERATURE=<value>`) and the harness `production.env`; until then production stays unset (identical to
+Only after the user picks a value does it go into `deploy/profiles/tp2-prefill.yml` (`WW_THINKING_TEMPERATURE=<value>`;
+the workstation's rotation template follows, [workstation](../../../docs/workstation.md)) and the harness `production.env`; until then production stays unset (identical to
 the pre-feature engine). Results go to the experiment ledger and a dated report under `benchmarks/reports/`.

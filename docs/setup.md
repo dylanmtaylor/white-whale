@@ -11,23 +11,23 @@ How to install White Whale on a new host: download the pack, fill `deploy/.env`,
    - `WW_GPUS`: the two RTX PRO 6000 cards, as host indices or UUIDs from `nvidia-smi -L`.
    - `WW_MODEL_DIR`: the pack.
    - Where they differ from the defaults: `WW_HOST_PREFIX_DIR`, `WW_PORT`, `WW_RUN_UID`/`WW_RUN_GID`, `RAYON_NUM_THREADS`.
-3. Create the prefix directory, owned by the container user: `install -d -m 700 "$HOME/.cache/ds4-flash-rs/prefix"` (or your `WW_HOST_PREFIX_DIR`).
-4. Build the image ([next section](#build-the-image)): `env -u SHELLOPTS bash deploy/build-image.sh source`.
-5. Start it (the self-contained image does not need the host CUDA toolkit, hence `bundled-cuda.env` after `.env`). The `ww` function is reused in [Operate](operate.md):
+3. Build the image ([next section](#build-the-image)): `env -u SHELLOPTS bash deploy/build-image.sh source`.
+4. Start it: `tools/ww up` ([Operate](operate.md#commands) lists every `ww` subcommand). It creates the prefix directory (mode 700, owned by you: keep `WW_RUN_UID`/`WW_RUN_GID` equal to `id -u`/`id -g`) and runs this, which returns once the container is healthy:
    ```sh
-   ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
-   ww up --no-build -d --wait
+   docker compose -p models --env-file deploy/.env --env-file deploy/bundled-cuda.env \
+     -f compose.yml -f deploy/profiles/tp2-prefill.yml up --no-build -d --wait
    ```
+   `deploy/bundled-cuda.env` is added because the self-contained image does not need the host CUDA toolkit (label `io.whitewhale.cuda=bundled-*`; a host-built image runs without it, `--bundled-cuda` / `--host-cuda` override). `tools/ww env` shows every resolved setup variable and where it came from.
+
    Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
-6. Smoke test:
+5. Smoke test: `tools/ww status` (container, image, `GET /health`, `GET /v1/models` with the key), then one request:
    ```sh
    set -a; . deploy/.env; set +a
-   curl -fsS "http://127.0.0.1:${WW_PORT:-8001}/health"
    curl -fsS "http://127.0.0.1:${WW_PORT:-8001}/v1/chat/completions" -H "Authorization: Bearer $WW_API_KEY" \
      -H 'Content-Type: application/json' \
      -d '{"model":"DeepSeek V4.1 Flash","messages":[{"role":"user","content":"Say hi"}],"max_tokens":32}'
    ```
-   With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `docker logs white-whale` shows the refusal.
+   With wrong cards in `WW_GPUS` the engine refuses to start with `inference GPUs: ... Set WW_GPUS ...`; with Compose's `restart: always` the container restarts in a loop, and `tools/ww logs` shows the refusal.
 
 ## Build the image
 
@@ -53,12 +53,11 @@ The repository and its package are private today: log in first with a token that
 
 ```sh
 docker pull ghcr.io/theogravity/white-whale:<version>          # also :<major>.<minor>, :latest (non-prerelease), :sha-<short>
-# select it instead of the local tag; it bundles CUDA, so add bundled-cuda.env after .env
-WW_TP2_IMAGE=ghcr.io/theogravity/white-whale:<version> \
-  docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml up -d --wait
+tools/ww switch-image ghcr.io/theogravity/white-whale:<version>  # WW_TP2_IMAGE in deploy/.env
+tools/ww up                                                      # it bundles CUDA: ww adds bundled-cuda.env
 ```
 
-- `WW_TP2_IMAGE` (or a line in `deploy/.env`) selects the image; the default stays the local `white-whale:latest`, which this workstation builds with `deploy/build-image.sh`.
+- `WW_TP2_IMAGE` (a line in `deploy/.env`, written by `tools/ww switch-image`, or the shell) selects the image; the default stays the local `white-whale:latest`, which this workstation builds with `deploy/build-image.sh`.
 - Licences: the engine is MIT; the image also contains NVIDIA's CUDA runtime libraries (`libcudart`, `libcublas`, `libcublasLt`) under the NVIDIA CUDA EULA (label `org.opencontainers.image.licenses=MIT AND LicenseRef-NVIDIA-CUDA-EULA`; details in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 - The build fetches the model pack's `recipe/kernels/` at the [pinned revision](requirements.md#requirements-table) and FlashInfer 946200de; the weights are not in the image.
 - Release procedure: `git tag v0.1.0 && git push origin v0.1.0` runs the workflow and publishes `ghcr.io/theogravity/white-whale:0.1.0` (`workflow_dispatch` with the tag republishes it). Pull requests that touch the Dockerfiles or the workflow only run `docker build --check`.

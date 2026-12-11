@@ -63,7 +63,7 @@ Two modes, chosen at boot:
 
 The boot log line is one of `admin flags: enabled (key required)`, `admin flags: enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1)` or `admin flags: disabled`.
 - The compose files pass `${WW_API_KEY:-${LITELLM_MASTER_KEY:-}}`, so an empty key in `deploy/.env` means an open server.
-- The `~/llm` model-cli template always passes the LiteLLM master key, so that stack stays key-protected.
+- The benchmark workstation takes its key from the bridged env file ([workstation](docs/workstation.md#start-and-stop)), so that installation stays key-protected.
 - The benchmark harness (`load_key`, `tools/ww_env.py client_key`) sends no key when none is configured, and fails only if the server answers an unauthenticated `GET /v1/models` with 401.
 
 ## Endpoints
@@ -317,7 +317,7 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 ### Reasoning style
 
-A request that thinks can get a short instruction in front of its system prompt that asks the model to reason in bullets and code fragments instead of prose. The engine default is `none` (prompts unchanged); this installation's production profile sets `terse` (user decision 2026-12-10; `compose.yml`, `deploy/profiles/tp2-prefill.yml`, the ~/llm model-cli template).
+A request that thinks can get a short instruction in front of its system prompt that asks the model to reason in bullets and code fragments instead of prose. The engine default is `none` (prompts unchanged); this installation's production profile used `terse` from 2026-12-10 to 2026-12-11 and `none` since (user decision after the paired runs below; `deploy/profiles/tp2-prefill.yml`).
 
 | Source | Where | Values |
 |---|---|---|
@@ -344,7 +344,7 @@ A request that thinks can get a short instruction in front of its system prompt 
   | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read, see above). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) | `terse` / `none` |
   | `anthropic/`, Anthropic-format client (`/v1/messages`) | `thinking: {"type": "enabled", "style": "none"}` | `thinking.style` (the `thinking` object is forwarded as is); a top-level `think_style` is dropped | `terse` / `none` |
 
-  Claude Code (`model-cli claude`) and omp (`model-cli omp`, `anthropic` alias) requests showed `terse` (no opt-out field sent).
+  Claude Code and omp launched on the workstation's `anthropic/` LiteLLM route showed `terse` (no opt-out field sent).
 
   Claude Code exposes no field for this, so its users cannot opt out per request (only the server flag applies). Direct clients (no LiteLLM) send the field as in the table above.
 - A runtime flag change applies to requests rendered after it (a resident request keeps its prompt). `/metrics` `requests[].think_style` shows the style in effect; the per-request `speculative` log lines end with `think_style=terse` while it applies.
@@ -496,7 +496,7 @@ Other request errors (all 400): a final assistant message (`assistant-prefill co
 | Slow reader | Stream dropped after 3 s without reading a full buffer | `WRITE_TIMEOUT` |
 
 - 429 `too many pending requests`: every tokenizer slot is busy. 429 `inference queue is full`: the intake queue is full. Neither is retried by the server.
-- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the `~/llm` model-cli stack uses 65536).
+- With no output limit in the request, an OpenAI-wire answer can run to the end of the window. Clients that omit `max_tokens` behind a shared server should get a cap: set `WW_DEFAULT_MAX_TOKENS` (the benchmark workstation uses 65536).
 
 ### Response headers
 
@@ -512,7 +512,7 @@ Deprecated: each `x-ww-*-max-tokens` header is also sent under its pre-rename na
 
 ## Client recipes
 
-Use the key from `WW_API_KEY` (or the LiteLLM master key on the `~/llm` stack). For an open server any non-empty string works where a client insists on one. Model: the served id or any alias.
+Use the key from `WW_API_KEY` (or the LiteLLM master key on the `~/llm` stack). For an open server any non-empty string works where a client insists on one. Model: the served id or any alias. `tools/ww client claude|codex|pi|omp|opencode` prints each recipe below with this server's URL, key and model ([Operate](docs/operate.md#commands)).
 
 ### Claude Code
 
@@ -555,8 +555,8 @@ codex -c model='"deepseek-flash"' -c model_provider='"whitewhale"' \
 
 ### Pi and omp
 
-- `eval "$(model-cli pi --direct)"` / `eval "$(model-cli omp --direct)"` point at `http://localhost:<port>/v1` (chat completions) with the served id from the model's compose file (`--served-model-name`, else `WW_MODEL_ID` in its environment).
-- Without model-cli: any OpenAI chat provider with base `http://127.0.0.1:8001/v1` and model `deepseek-flash`.
+- `eval "$(tools/ww client pi)"` / `eval "$(tools/ww client omp)"` load a launch-scoped provider extension (written to `$XDG_CACHE_HOME/white-whale/`, credentials only in the launch environment): OpenAI chat completions on `<base>/v1`, DeepSeek reasoning fields, model `deepseek-flash` (else `WW_MODEL_ID`). The provider settings are those validated on 2026-12-09 with the workstation's launcher; the `tools/ww` lines themselves have not had a live run yet.
+- Any other OpenAI chat provider: base `http://127.0.0.1:8001/v1`, model `deepseek-flash`.
 
 ### DeepSeek and OpenAI SDKs
 
@@ -630,7 +630,7 @@ Validated on 2026-12-09 with `ds4-flash-rs:api-efaf4ca` (`main` efaf4ca; Claude 
 | Claude Code direct | `ANTHROPIC_BASE_URL=http://127.0.0.1:8001`, model env vars set to `deepseek-flash`; one turn with a tool call |
 | Claude Code WebSearch through LiteLLM | One WebSearch turn via the proxy: its interception rewrites the server tool before the engine, so it must still work |
 | Codex direct | The provider block in [Codex](#codex); one `codex exec` turn with a shell call (namespace tools accepted) |
-| Pi, omp | `model-cli pi --direct`, `model-cli omp --direct` |
+| Pi, omp | `tools/ww client pi`, `tools/ww client omp` (validated with the workstation's equivalent launcher) |
 | opencode, DeepSeek SDK | The recipes above |
 | LiteLLM unchanged | `anthropic/`, `openai/`, `deepseek/` routes answer as before (`openai/` capped by `WW_DEFAULT_MAX_TOKENS=65536`) |
 | Open-server boot | Without a key: boot log `api key: none (open server)`, the `OPEN SERVER` warning, `admin flags: disabled` |

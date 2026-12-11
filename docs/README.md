@@ -6,8 +6,8 @@ Long-lived references (kept current):
 |---|---|
 | [requirements.md](requirements.md) | Hardware, software, fixed sizing, memory and storage budget, platform caveats |
 | [setup.md](setup.md) | Install on a new host, `deploy/.env`, build or pull the image |
-| [operate.md](operate.md) | Stop, logs, metrics, runtime flags, upgrade, rollback, prefix tier and live swap |
-| [workstation.md](workstation.md) | What runs on the benchmark workstation: TP2 profile defaults, model-cli, by-hand commands |
+| [operate.md](operate.md) | The `tools/ww` commands, metrics, runtime flags, upgrade, rollback, prefix tier and live swap |
+| [workstation.md](workstation.md) | What runs on the benchmark workstation: TP2 profile defaults, its env-file bridge and model rotation |
 | [names.md](names.md) | Container, image, binary and variable names, rename aliases |
 | [engine.md](engine.md) | Engine internals: generation, drafters, memory, recovery |
 | [serving.md](serving.md) | API pointer, prefix and live-KV tiers, context limits |

@@ -30,7 +30,7 @@
 #                                 release, then warm_bracket.sh C (prime: PRIME=cold PHASES=needle; others PRIME=warm
 #                                 PHASES=<phase>) with the arm env (no prefill timers unless GUARD_TIMERS=1)
 #   release                       release the held boot (log saved, Xid / fatal checked)
-#   end                           release, restore production, LiteLLM smoke (pong), delete the private tiers, report
+#   end                           release, restore production, smoke (pong), delete the private tiers, report
 #   report                        turn_ttft_report.py <out>
 # Options: SET="WW_X=v,WW_Y=w" flips runtime-switchable flags (warm_bracket.py flip, idle engine) before a client
 #   step on the held boot (e.g. B5 as SET=WW_PREFIX_TURN_MIN_GAP=512 on a fresh B boot; snapshots carry the gap in
@@ -40,8 +40,8 @@
 # Faults: an Xid change or a fatal engine line after any step writes <out>/FAULT, releases the boot, restores
 #   production and exits 1; later invocations refuse to run until FAULT is removed.
 # Environment: WW_IMAGE (required), WW_BENCH_OUT (required), STOP_PRODUCTION=1 (when production is up), WW_GPU_LOCK,
-#   WW_GPUS, WW_ENV_FILE, WW_PORT / WW_BASE as lib.sh, LITELLM_BASE (http://127.0.0.1:4000), LITELLM_MODEL
-#   ("DeepSeek V4.1 Flash (Rust TP2)"). A held boot that is abandoned restores production when its hold expires
+#   WW_GPUS, WW_ENV_FILE, WW_PORT / WW_BASE as lib.sh. The end smoke asks the restored engine ($BASE, model WW_MODEL_ID);
+#   LITELLM_BASE (e.g. http://127.0.0.1:4000) + LITELLM_MODEL send it through a proxy instead. A held boot that is abandoned restores production when its hold expires
 #   (HOLD_MAX_S, default 3600; RESTORE_IF_EXPIRED=1). Run with `env -u SHELLOPTS bash`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -145,7 +145,7 @@ if [ $MODE = dry ]; then
     guard) echo "  release; PRIME=$([ "$PHASE" = prime ] && echo cold || echo warm) PHASES=$([ "$PHASE" = prime ] && echo needle || echo "$PHASE")" \
                 "BOOT_ENV=\"$(arm_env "$ARM") ${EXTRA[*]}\" NO_RESTORE=1 warm_bracket.sh C -> $O/guard-$ARM-$PHASE" ;;
     release) echo "  touch <held>/hold/RELEASE; wait for DONE; Xid / fatal check" ;;
-    end) echo "  release; restore_production; LiteLLM smoke; rm -rf $O/*/hold/prefix-scratch $O/guard-*/prefix-scratch; turn_ttft_report.py $O" ;;
+    end) echo "  release; restore_production; smoke; rm -rf $O/*/hold/prefix-scratch $O/guard-*/prefix-scratch; turn_ttft_report.py $O" ;;
     report) echo "  python3 -I $HERE/turn_ttft_report.py $O" ;;
     *) echo "  ${SET:+warm_bracket.py flip S:$SET; }$(client_cmd "$STEP" "$O/<held boot>") > $O/<held boot>/${RUN:-$STEP}.jsonl" ;;
     esac
@@ -343,10 +343,10 @@ end)
         if production_running; then
             for i in $(seq 1 60); do docker logs "${WW_PROD_CONTAINER:-white-whale}" 2>&1 | grep -q '^serving' && break; sleep 5; done
             smoke=$(curl -s -m 120 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
-                "${LITELLM_BASE:-http://127.0.0.1:4000}/v1/chat/completions" \
-                -d "{\"model\":\"${LITELLM_MODEL:-DeepSeek V4.1 Flash (Rust TP2)}\",\"max_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}]}" \
+                "${LITELLM_BASE:-$BASE}/v1/chat/completions" \
+                -d "{\"model\":\"${LITELLM_MODEL:-${WW_MODEL_ID:-DeepSeek V4.1 Flash}}\",\"max_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}]}" \
                 | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["choices"][0]["message"]; print("pong" if "pong" in (m.get("content") or "").lower() else "no pong")' 2>/dev/null)
-            note "production restored; LiteLLM smoke: ${smoke:-failed}"
+            note "production restored; smoke via ${LITELLM_BASE:-$BASE}: ${smoke:-failed}"
         else
             note "RESTORE FAILED: production is not running (restore it by hand)"; touch "$OUT/RESTORE-FAILED"
         fi

@@ -4,14 +4,16 @@
 # Configuration (environment variables):
 #   WW_BENCH_OUT     output directory (default: benchmarks/harness/out)
 #   WW_ENV_FILE      env file holding the API key: WW_API_KEY, LITELLM_MASTER_KEY or DSV41_API_KEY
-#                     (default: ~/llm/models/.env when it exists, else deploy/.env); compose reads it
-#                     (--env-file) for the server's settings and key, the clients for the key
+#                     (default: the file deploy/.env names in its WW_ENV_FILE line, then deploy/.env;
+#                     tools/ww_env.sh ww_env_files); compose reads them (--env-file) for the server's
+#                     settings and key, the clients for the key
 #   WW_PORT          engine port (default 8001); WW_BASE overrides the whole URL (http://127.0.0.1:$WW_PORT)
 #   WW_IMAGE         required when starting a server, e.g. white-whale:latest or white-whale:<sha>
-#   WW_PROD_CONTAINER  production container stopped before a run (default white-whale, model-cli's container;
-#                     the pre-rename name dsv41-flash-rust is also stopped if it still runs, one release cycle)
-#   WW_RESTORE_CMD   command run by restore_production (default: model-cli switch white-whale
-#                     when model-cli is installed)
+#   WW_PROD_CONTAINER  production container stopped before a run (default: container_name in compose.yml,
+#                     white-whale; the pre-rename name dsv41-flash-rust is also stopped if it still runs,
+#                     one release cycle)
+#   WW_RESTORE_CMD   command run by restore_production (default: tools/ww up, i.e. compose.yml +
+#                     deploy/profiles/tp2-prefill.yml with the same env files)
 #   WW_GPUS          the two inference GPUs (host indices or UUIDs, default 1,2): compose gives them to the
 #                     container; the samplers and GPU-in-use checks query them
 # Every driver takes ENV=VAL arguments; they are exported after production.env, so they win.
@@ -22,33 +24,38 @@ REPO="$(cd "$HARNESS/../.." && pwd)"
 # shellcheck source=../../tools/ww_env.sh
 source "$REPO/tools/ww_env.sh"; ww_env_import
 OUT="${WW_BENCH_OUT:-$HARNESS/out}"
-ENV_FILE="${WW_ENV_FILE:-$HOME/llm/models/.env}"
-[ -n "${WW_ENV_FILE:-}" ] || [ -f "$ENV_FILE" ] || ENV_FILE="$REPO/deploy/.env"
+# Compose --env-file arguments: ww_env_files reversed (later wins), existing files only. Production (tools/ww) uses
+# the same files.
+ENV_ARGS=()
+while IFS= read -r _f; do [ -f "$_f" ] && ENV_ARGS=(--env-file "$_f" "${ENV_ARGS[@]}"); done < <(ww_env_files)
+unset _f
 PORT="${WW_PORT:-8001}"
 BASE="${WW_BASE:-http://127.0.0.1:$PORT}"
 # The harness engine's container (override.yml container_name). Compose service key: white-whale, as in compose.yml;
 # the container name differs from production's (white-whale) so the two are never confused.
 SERVICE=white-whale-bench
-# The harness's own compose project. compose.yml and the model-cli template both say `name: models` with service
-# white-whale, and compose addresses containers by project + service, so without -p a harness `compose down` would
-# remove PRODUCTION and `model-cli stop` would remove the harness engine. Every harness compose call goes through
+# The harness's own compose project. compose.yml says `name: models` with service white-whale (as does any wrapper
+# around it), and compose addresses containers by project + service, so without -p a harness `compose down` would
+# remove PRODUCTION and `ww down` would remove the harness engine. Every harness compose call goes through
 # compose() below, which always passes -p.
 HARNESS_PROJECT=white-whale-bench
-# Production containers: WW_PROD_CONTAINER, plus the pre-rename model-cli name until every host switched (rename
-# note, stage 2; drop dsv41-flash-rust after one release cycle).
-PROD_CONTAINERS=("${WW_PROD_CONTAINER:-white-whale}")
-[ "${WW_PROD_CONTAINER:-white-whale}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
+# Production containers: WW_PROD_CONTAINER (default: compose.yml's container_name), plus the pre-rename name until
+# every host switched (rename note, stage 2; drop dsv41-flash-rust after one release cycle).
+PROD_DEFAULT=$(sed -n 's/^ *container_name: *\([^ #]*\).*/\1/p' "$REPO/compose.yml" | head -1)
+PROD_DEFAULT=${PROD_DEFAULT:-white-whale}
+PROD_CONTAINERS=("${WW_PROD_CONTAINER:-$PROD_DEFAULT}")
+[ "${PROD_CONTAINERS[0]}" = dsv41-flash-rust ] || PROD_CONTAINERS+=(dsv41-flash-rust)
 mkdir -p "$OUT" "$OUT/prefix-scratch"
 OUT="$(cd "$OUT" && pwd)"; export WW_BENCH_OUT="$OUT"
 
 # Machine-setup names Compose interpolates (docs/notes/portability-2026-12-09.md) and the harness exports. They must
 # never reach the production stack: restore_production strips them (plus every exported WW_* (or legacy-prefix) flag that
-# apply_env or ENV=VAL arguments set), because the shell environment overrides ~/llm/models/.env in Compose.
+# apply_env or ENV=VAL arguments set), because the shell environment overrides the env files in Compose.
 SETUP_VARS=(WW_HOST_PREFIX_DIR WW_PLANS_DIR WW_GPUS WW_PORT WW_MODEL_DIR WW_CUDA_DIR WW_HOST_CUDA_TARGET WW_API_KEY
             WW_TP2_IMAGE WW_EXTRA_COMPOSE WW_RUN_UID WW_RUN_GID WW_CPUEXP_DIR WW_PREFILL_CHUNK RAYON_NUM_THREADS)
 
 # load_key: API_KEY for the clients, resolved as tools/ww_env.sh ww_api_key (WW_API_KEY, LITELLM_MASTER_KEY,
-# DSV41_API_KEY; environment, then WW_ENV_FILE or ~/llm/models/.env then deploy/.env; empty values skipped).
+# DSV41_API_KEY; environment, then the files of ww_env_files in turn; empty values skipped).
 # No key configured: empty API_KEY (open server, API.md "Auth"), unless the server at $BASE answers an
 # unauthenticated GET /v1/models with 401 (a server that is down counts as open: one started from the
 # same env files has no key either).
@@ -57,8 +64,8 @@ load_key() {
     if ! k=$(ww_api_key); then
         code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$BASE/v1/models" 2>/dev/null) || true
         if [ "$code" = 401 ]; then
-            echo "no API key: the server at $BASE requires one; put WW_API_KEY=<token> in deploy/.env (or" \
-                "LITELLM_MASTER_KEY in ~/llm/models/.env), or set WW_ENV_FILE / API_KEY" >&2
+            echo "no API key: the server at $BASE requires one; put WW_API_KEY=<token> in deploy/.env (or in" \
+                "the file its WW_ENV_FILE line names), or set WW_ENV_FILE / API_KEY" >&2
             return 1
         fi
         k=""
@@ -69,7 +76,7 @@ load_key() {
 compose() {
     # The prefix bind mount does not create its host directory (create_host_path: false).
     [ -z "${WW_HOST_PREFIX_DIR:-}" ] || mkdir -p "$WW_HOST_PREFIX_DIR"
-    (cd "$REPO" && docker compose -p "$HARNESS_PROJECT" --env-file "$ENV_FILE" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
+    (cd "$REPO" && docker compose -p "$HARNESS_PROJECT" "${ENV_ARGS[@]}" -f compose.yml -f deploy/profiles/tp2-prefill.yml \
         -f "$HARNESS/override.yml" ${WW_EXTRA_COMPOSE:-} "$@")
 }
 
@@ -89,11 +96,12 @@ apply_env() {
 }
 
 # production_env CMD...: run CMD without any harness setting: every SETUP_VARS name and every exported
-# WW_* name (and legacy-prefix name) is removed (model-cli's compose would otherwise pick them up over models/.env).
+# WW_* name (and legacy-prefix name) is removed (the production compose would otherwise pick them up over the env
+# files). WW_ENV_FILE stays: it names the env files (and the key) production starts with, not a server setting.
 production_env() {
     local unset=(-u SHELLOPTS) n
     for n in "${SETUP_VARS[@]}" $(compgen -e); do
-        case $n in WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
+        case $n in WW_ENV_FILE) ;; WW_*|DS4_*) unset+=(-u "$n") ;; *) [[ " ${SETUP_VARS[*]} " == *" $n "* ]] && unset+=(-u "$n") ;; esac  # ww-env: legacy (exported legacy names are stripped too)
     done
     env "${unset[@]}" "$@"
 }
@@ -130,10 +138,16 @@ server_up() {
     echo "server did not come up" >&2; return 1
 }
 
-# stop_production: stop and remove every production container (WW_PROD_CONTAINER and the pre-rename name).
+# stop_production: stop and remove every production container: `tools/ww down` (compose down of compose.yml's
+# project, without any harness setting), then docker stop + rm for any production container still there
+# (WW_PROD_CONTAINER, the pre-rename name, a container started from another copy of the compose files).
 stop_production() {
     local c
-    for c in "${PROD_CONTAINERS[@]}"; do { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1 || true; done
+    production_env "$REPO/tools/ww" down >/dev/null 2>&1 || true
+    for c in "${PROD_CONTAINERS[@]}"; do
+        docker ps -aq -f "name=^$c\$" | grep -q . || continue
+        { docker stop -t 240 "$c"; docker rm "$c"; } >/dev/null 2>&1 || true
+    done
 }
 
 # production_running: true when any production container runs.
@@ -149,11 +163,12 @@ save_log() { docker logs "$SERVICE" > "$OUT/$1.server.log" 2>&1 || true; }
 # Kernel-log Xid count (GPU faults); 0 when the journal is not readable.
 xid_count() { journalctl -k -b 2>/dev/null | grep -ci xid || true; }
 
+# restore_production: start production again without any harness setting: WW_RESTORE_CMD, default `tools/ww up`
+# (compose.yml + deploy/profiles/tp2-prefill.yml, the same env files, waits until healthy).
 restore_production() {
-    local cmd="${WW_RESTORE_CMD:-}"
-    if [ -z "$cmd" ] && command -v model-cli >/dev/null; then cmd="model-cli switch white-whale"; fi
+    local cmd="${WW_RESTORE_CMD:-$REPO/tools/ww up}"
     # shellcheck disable=SC2086  # WW_RESTORE_CMD is a command line
-    [ -n "$cmd" ] && production_env $cmd >/dev/null 2>&1 || true
+    production_env $cmd >/dev/null 2>&1 || true
 }
 
 vram_sampler() { # vram_sampler <file> &: free VRAM of the inference GPUs every 2 s

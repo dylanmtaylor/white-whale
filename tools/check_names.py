@@ -9,7 +9,7 @@ Checked tokens (tracked and untracked, not ignored, files):
                      image that reports, arm strings and pinned profiles measured, and stays valid
   ds4_flash_rs       the old crate ident (symbol paths)
   libds4             the old native library (now libwhitewhale.a)
-  dsv41-flash-rust   the old model-cli id (now a deprecated alias) and container name
+  dsv41-flash-rust   the old workstation model id (now a deprecated alias) and container name
 
 Allowed without a listing: the deprecated prefix-tier default `.cache/ds4-flash-rs/` (kept one release cycle, the live
 tier is there) and the deprecated binary symlink path `bin/ds4-flash-rs`. Everything else needs an ALLOW entry (file and
@@ -39,6 +39,9 @@ ALLOW = {
     "tests/test_names.py": ({"ds4-flash-rs", "ds4_flash_rs", "libds4", "dsv41-flash-rust"}, "tests of this checker and the aliases"),
     "tests/test_warm_bracket.py": ({"dsv41-flash-rust"}, "legacy production container test"),
     "benchmarks/harness/lib.sh": ({"dsv41-flash-rust"}, "legacy production container (one release cycle)"),
+    "tools/ww": ({"dsv41-flash-rust"}, "ww up / status replace the legacy production container (one release cycle)"),
+    "tests/test_portability.py": ({"dsv41-flash-rust"}, "legacy production container test"),
+    "tests/test_ww.py": ({"dsv41-flash-rust"}, "legacy production container test"),
     "benchmarks/harness/warm_bracket.sh": ({"dsv41-flash-rust"}, "legacy production container (one release cycle)"),
     "benchmarks/harness/clear_mode3_hang.sh": ({"dsv41-flash-rust"}, "legacy production container in the runner log"),
     "benchmarks/harness/README.md": ({"dsv41-flash-rust"}, "documents the legacy production container"),
@@ -53,7 +56,7 @@ ALLOW = {
     "tools/configuration.toml": ({"dsv41-flash-rust"}, "documents the legacy production container"),
     "CONFIGURATION.md": ({"dsv41-flash-rust"}, "generated from tools/configuration.toml"),
     "docs/names.md": ({"dsv41-flash-rust", "ds4-flash-rs", "libds4"}, "the names table documents the old names"),
-    "docs/workstation.md": ({"dsv41-flash-rust"}, "names the deprecated model-cli alias id"),
+    "docs/workstation.md": ({"dsv41-flash-rust"}, "names the deprecated workstation alias id"),
     "BENCHMARKS.md": ({"dsv41-flash-rust"}, "names the container the comparison ran against"),
     "docs/engine.md": ({"ds4-flash-rs"}, "names the deprecated aliases"),
     "src/prefix.rs": ({"ds4-flash-rs"}, "comment on the prefix-tier migration"),

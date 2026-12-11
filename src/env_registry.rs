@@ -97,7 +97,7 @@ pub(crate) static FLAGS: &[&str] = &[
 ];
 
 /// Names set by the deploy files (`benchmarks/harness/production.env`, `compose.yml`,
-/// `deploy/profiles/*.yml`, the model-cli template) that no engine code reads.
+/// `deploy/profiles/*.yml`, host compose templates) that no engine code reads.
 pub(crate) static UNREAD: &[&str] = &[
     // Compose interpolation only (image, bind mounts, container user).
     "WW_CPUEXP_DIR", "WW_HOST_PREFIX_DIR", "WW_PLANS_DIR", "WW_RUN_GID", "WW_RUN_UID", "WW_TP2_IMAGE",

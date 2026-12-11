@@ -312,6 +312,8 @@ def handler(state, key):
                 return self.send(200, {"status": "ok"})
             if not self.authed():
                 return
+            if self.path == "/v1/models":  # the served id, as src/api.rs lists it first (tools/ww status)
+                return self.send(200, {"object": "list", "data": [{"id": "DeepSeek V4.1 Flash", "object": "model"}]})
             with state.lock:
                 if self.path == "/metrics":
                     return self.send(200, state.metrics())

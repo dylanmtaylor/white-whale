@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise the running engine through this workstation's installed coding clients.
+"""Exercise the running engine through the installed coding clients.
 
-Run python3 tools/clients.py with the candidate on port 8001 and LiteLLM on
-port 4000. Each check emits a JSON record. A failed check sets the exit code.
+Run python3 tools/clients.py with the engine up. Every client is launched with the settings `tools/ww client <name>`
+prints (the engine's direct API, API.md "Client recipes"); --base points them at a proxy in front of the engine
+instead (with --model for the proxy's model name). Each check emits a JSON record. A failed check sets the exit code.
 """
 
 import argparse
 import json
 import os
 import secrets
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools/ww_env.p
 import ww_env  # noqa: E402  (WW_PORT / WW_BASE / WW_MODEL_DIR defaults)
 
 
-CHECKS = ("auth", "stream", "codex", "claude", "pi", "pi-deepseek")
+CHECKS = ("auth", "stream", "codex", "claude", "pi")
+WW = Path(__file__).resolve().parent / "ww"
 
 
 def require(condition, message):
@@ -30,36 +31,35 @@ def require(condition, message):
 
 
 def launch(client, args, cache):
-    """Read model-cli's provider settings without evaluating or logging shell text."""
-    name = "pi" if client == "pi-deepseek" else client
-    command = ["model-cli", name, args.model_id, "--port", str(args.proxy_port)]
-    if client == "pi-deepseek":
-        command.extend(["--alias", "deepseek"])
-    result = subprocess.run(
-        command, text=True, capture_output=True, timeout=args.timeout,
-        env={**os.environ, "XDG_CACHE_HOME": str(cache), "MODEL_CLI_NO_UPDATE": "1"},
-    )
-    require(result.returncode == 0, f"model-cli {name} failed (exit {result.returncode})")
-    tokens = shlex.split(result.stdout.replace("\\\n", " "))
-    position = tokens.index(name)
-    environment = dict(token.split("=", 1) for token in tokens[:position])
-    return environment, tokens[position:]
+    """The client's launch settings from `tools/ww client <name> --json`, without evaluating or logging shell text."""
+    command = [sys.executable, "-I", str(WW), "client", client, "--json"]
+    if args.base:
+        command += ["--base", args.base]
+    if args.model:
+        command += ["--model", args.model]
+    result = subprocess.run(command, text=True, capture_output=True, timeout=args.timeout,
+                            env={**os.environ, "XDG_CACHE_HOME": str(cache)})
+    require(result.returncode == 0, f"ww client {client} failed (exit {result.returncode})")
+    settings = json.loads(result.stdout)
+    return settings["env"], settings["argv"]
 
 
 def check_auth(args, base, key, model):
-    for url in (base, f"http://localhost:{args.engine_port}"):
+    keyed = bool(ww_env.api_key())  # open server (API.md "Auth"): anonymous requests are expected to pass
+    for url in dict.fromkeys((base, f"http://localhost:{args.engine_port}")):
         models_url = url + "/v1/models"
-        try:
-            with urlopen(models_url, timeout=args.timeout):
-                raise ValueError(f"{url} accepted an anonymous models request")
-        except HTTPError as error:
-            require(error.code in (401, 403), f"{url} returned {error.code} without credentials")
-            error.close()
+        if keyed:
+            try:
+                with urlopen(models_url, timeout=args.timeout):
+                    raise ValueError(f"{url} accepted an anonymous models request")
+            except HTTPError as error:
+                require(error.code in (401, 403), f"{url} returned {error.code} without credentials")
+                error.close()
         request = Request(models_url, headers={"Authorization": "Bearer " + key})
         with urlopen(request, timeout=args.timeout) as response:
             models = json.load(response)["data"]
         require(any(item["id"] == model for item in models), f"{url} did not advertise {model!r}")
-    return {"proxy_port": args.proxy_port, "engine_port": args.engine_port, "model": model}
+    return {"base": base, "engine_port": args.engine_port, "model": model, "keyed": keyed}
 
 
 def sse_events(response):
@@ -118,14 +118,11 @@ def check_client(client, args, folder):
     prompt = f"Use a tool to read {witness}. Reply with only the complete contents of that file."
     env = {**os.environ, **settings}
     if client == "codex":
-        command.remove("--dangerously-bypass-approvals-and-sandbox")
         command += ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
                     "--output-last-message", str(folder / "answer"), prompt]
         env["CODEX_HOME"] = str(folder / "codex")
         Path(env["CODEX_HOME"]).mkdir()
     elif client == "claude":
-        command.remove("--dangerously-skip-permissions")
-        command.remove("--chrome")
         command += ["--bare", "--strict-mcp-config", "--no-session-persistence",
                     "--model", settings["ANTHROPIC_DEFAULT_SONNET_MODEL"], "--tools", "Read",
                     "--allowedTools", "Read", "--output-format", "json", "--print", prompt]
@@ -158,8 +155,8 @@ def check_client(client, args, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-id", default="dsv41-flash-exl3")
-    parser.add_argument("--proxy-port", type=int, default=4000)
+    parser.add_argument("--base", help="URL the clients use (default: the engine, tools/ww client's default)")
+    parser.add_argument("--model", help="model id the clients send (default: tools/ww client's default)")
     parser.add_argument("--engine-port", type=int, default=int(ww_env.get("WW_PORT", "8001")))
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--checks", nargs="+", choices=CHECKS, default=CHECKS)
@@ -174,7 +171,7 @@ def main():
                 if check in ("auth", "stream"):
                     env, _ = launch("claude", args, folder / "cache")
                     test = check_auth if check == "auth" else check_stream
-                    record.update(test(args, env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"],
+                    record.update(test(args, env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"],
                                        env["ANTHROPIC_DEFAULT_SONNET_MODEL"]))
                 else:
                     record.update(check_client(check, args, folder))
