@@ -1,17 +1,21 @@
 # White Whale vs vLLM — DeepSeek V4.1 Flash on two RTX PRO 6000
 
-The current comparison of White Whale (image `ds4-flash-rs:tp2-r82-20261208`, production at the time) against the local
-vLLM recipe for the same checkpoint, measured 2026-12-08 20:48 – 23:38 PST. Both engines ran on the same two GPUs with the same
-client scripts, prompts and seeds. Each engine had three fresh boots, interleaved N1, V1, N2, V2, N3, V3. Unless a row
-says otherwise it is the **median of the three runs [min–max]**; the cold single-prompt rows pool 6 samples (2 seed sets
-× 3 runs), the 400k-essay decode rows pool 6 waves (2 per run) and the 400k needle row pools 15 requests (5 per run),
-with [min–max] over the pooled samples. Production has since moved to `white-whale:79e7cbe`
-(= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`, with `WW_PREFIX_SHARE=1` since [session G](benchmarks/reports/session-g-20261211.md) (2026-12-11; shared-prefix dedup: only the six-edit cold wave below changes, 12.4 → 3.4 s, outputs unchanged), on `e7f7602`, the 2026-12-10 think-style rollout on top of `28ff1bc` from [session F](benchmarks/reports/session-f-20261210.md); the [session E](benchmarks/reports/session-e-20261210.md) policy flags and the adaptive draft off by default; with `WW_SPEC_SAMPLING=1` since [session C](benchmarks/reports/session-c-20261210.md) `WW_PREFIX_GRID=1` since [session D](benchmarks/reports/session-d-20261210.md), prefix restores only: decode unchanged, and `WW_HEAD_PARALLEL_MIXED=1` since [2026-12-11](benchmarks/reports/head-parallel-mixed-20261211.md), prompt chunks beside decoders only: decode and these fixtures' outputs unchanged, and `WW_THINK_STYLE=none` since 2026-12-11 (terse from the 2026-12-10 rollout until then; the tables here are style-off)): r82's engine with the `WW_*` environment names, the direct harness API and
-the White Whale names, bit-identical outputs at temperature 0
-([validation](benchmarks/reports/ww-env-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)); `ds4-flash-rs:latest` still points at r82. Older numbers from other images and mixed sessions are in
-[docs/notes/benchmark-history.md](docs/notes/benchmark-history.md). The raw session record is
-[benchmarks/reports/final-native-vs-vllm-20261209.md](benchmarks/reports/final-native-vs-vllm-20261209.md), and the raw
-data is in [benchmarks/results/agents/final-vllm-20261209/](benchmarks/results/agents/final-vllm-20261209/).
+The current comparison of White Whale against the local vLLM recipe for the same checkpoint, on the same two GPUs,
+with the same client scripts, prompts and seeds.
+
+| | |
+|---|---|
+| Measured | 2026-12-08, 20:48–23:38 PST |
+| White Whale image | `ds4-flash-rs:tp2-r82-20261208` (production at the time) |
+| Boots | three fresh boots per engine, interleaved N1, V1, N2, V2, N3, V3 |
+| Statistic | median of the three runs [min–max], unless a row says otherwise |
+| Pooled rows | cold single prompts: 6 samples (2 seed sets × 3 runs); 400k-essay decode: 6 waves (2 per run); 400k needle: 15 requests (5 per run); [min–max] over the pool |
+| Drafters | on for both engines, as served (White Whale production settings; vLLM DSpark k=5) |
+| Production since | later images change only the rows their entries name: [CHANGELOG.md](CHANGELOG.md). Outputs at temperature 0 are bit-identical across them ([validation](benchmarks/reports/ww-env-validation-20261209.md)) |
+| Records | [session record](benchmarks/reports/final-native-vs-vllm-20261209.md) · [raw data](benchmarks/results/agents/final-vllm-20261209/) · [older numbers](docs/notes/benchmark-history.md) |
+
+Rows that changed since: the six-edit cold wave (12.4 → 3.4 s with `WW_PREFIX_SHARE=1`,
+[session G](benchmarks/reports/session-g-20261211.md)) and the planning-set section below (measured 2026-12-10).
 
 **Summary.** White Whale is faster on every wall-clock measure of this suite (cold or long-running agent workloads; the 2026-12-10 app-fixture reference at ~40–55k context is the exception, see the last vLLM-wins bullet):
 
