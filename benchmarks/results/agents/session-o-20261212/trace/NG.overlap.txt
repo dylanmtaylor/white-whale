@@ -1,0 +1,38 @@
+NG.sqlite: 283 steps, step 17.87 ms (traced)
+kernels per step: dev0 1683.9, dev1 1867.7
+work busy (no hop_poll): dev0 9.25, dev1 10.44
+both GPUs working        4.90
+dev0 alone               4.36
+dev1 alone               5.55
+neither working          3.06
+hop_poll spin: dev0 3.33, dev1 2.47
+dev0 alone, by kernel family (ms per step):
+   dense: mx_project/mx_sum                       2.083
+   experts: project (expert GEMV)                 0.717
+   residual / hyper-connections                   0.438
+   hop_push_kernel                                0.329
+   attention: fast_* core                         0.299
+   attention: q/kv prep, gathers, compressor      0.190
+   experts: other MoE kernels                     0.146
+   build_decode_descriptors_fast                  0.098
+   indexer: top-k/select                          0.071
+   router (route_topk)                            0.065
+   engram                                         0.054
+   hop_signal_kernel                              0.044
+   hop_interleave_split                           0.037
+   shared expert                                  0.033
+dev1 alone, by kernel family (ms per step):
+   dense: mx_project/mx_sum                       2.305
+   experts: project (expert GEMV)                 1.065
+   residual / hyper-connections                   0.536
+   hop_push_kernel                                0.352
+   attention: fast_* core                         0.307
+   attention: q/kv prep, gathers, compressor      0.266
+   experts: other MoE kernels                     0.195
+   head / sampling / drafter                      0.175
+   indexer: top-k/select                          0.168
+   attention: flash/sparse MLA                    0.155
+   build_decode_descriptors_fast                  0.104
+   router (route_topk)                            0.064
+   hop_interleave_split                           0.041
+   hop_signal_kernel                              0.037

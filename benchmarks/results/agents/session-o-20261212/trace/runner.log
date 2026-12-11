@@ -1,0 +1,13 @@
+2026-12-11T12:30:45-08:00 stop production
+2026-12-11T12:30:54-08:00 boot white-whale:a4421c3 (nsys, WW_NVTX=1 WW_STEP_TIMING=1)
+2026-12-11T12:32:18-08:00 serving after 84 s
+2026-12-11T12:32:19-08:00 prime: plan-configurator-state greedy
+2026-12-11T12:34:10-08:00 prime rc=0
+identity plan-configurator-state bd69ad3e1899 ref bd69ad3e1899 ok
+2026-12-11T12:36:10-08:00 NT: capture start at +120 s
+2026-12-11T12:36:29-08:00 NT: client stopped
+2026-12-11T12:38:29-08:00 NG: capture start at +120 s
+2026-12-11T12:38:49-08:00 NG: client stopped
+2026-12-11T12:38:51-08:00 fatal-grep lines: 0
+2026-12-11T12:38:59-08:00 restoring production
+2026-12-11T12:40:15-08:00 exit rc=0

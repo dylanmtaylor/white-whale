@@ -228,6 +228,33 @@ At T = 1 a learned round runs the greedy chain (gate) and then draws the chain i
 - The per-position part also explains why a T = 1 row costs 1.00–1.02 ms against 0.93 greedy (session H): +0.07 ms
   per drafted position.
 
+### 3.6.1 Measured: the T = 1 step traced (session O, 2026-12-12)
+
+[Session O](../../benchmarks/reports/session-o-20261212.md) captured the production T = 1 step (NT, seed 1000) and a
+greedy step (NG) on one boot of `white-whale:a4421c3`, 120 s into solo planning runs, 3.44 and 3.49 verify rows.
+The table above is an estimate; these are the measured parts (traced ms per step):
+
+| Part | Estimate above | Measured | Note |
+|---|---|---:|---|
+| `ds4_markov_sample_batch` (3 kernels per position) | ~0.15–0.2 ms at 2.9 positions | 0.048 at 2.39 positions | `markov_rows_batch` 16.8 µs, `score_draft_rows` 1.8, `finish_draft_rows` 1.6 per position |
+| Its id read-back and the host gap to the verify forward | one round trip | +0.086 over greedy (select read-back → target `gather_embed`: 117 against 31 µs) | includes the kernels above; +~20–25 µs per extra position |
+| `ds4_split_gather` | ~0.05–0.1 | 0.019 | peer copy of the logits halves (1.29 MB) 0.018, `split_interleave` 0.001 |
+| `ds4_spec_verify` | ~20–40 µs | **0.617** | `spec_verify_rows<<<rows, 256>>>`: one block per row over 129,280 entries, two passes, `expf` / Philox / `logf` per entry |
+| Head end → commit read-back returned | | 0.664 (greedy 0.031) | |
+| Step at equal rows, T = 1 − greedy | ~0.9 (session C) | **+0.90** | `tail_head` +0.637, drafter window +0.098, `res_wait` +0.083, other +0.09 |
+
+- **The total held; its composition did not.** ~70 % of the surcharge (85 % of the sampling path itself) is one GPU
+  kernel, `spec_verify_rows`, not host synchronisation. The host-bound part of the step is unchanged by T = 1 (host
+  on the critical path 10.78 ms in both captures).
+- **Rank 1 re-targeted:** a split verification (several blocks per row, fixed-order reduction) is worth −0.5 to
+  −0.6 ms; device-resident ids and one launch per position triple ≤ 0.09 ms together.
+- **Everything else in §3.3–§3.5 held at T = 1:** host lead < 10 µs in 70.8 % of layer-steps (NG 73.1 %), `free`
+  −1.31 ms, `freeSRP` −2.13 (host and launch cost; NG −1.87, model 1.75), GPU chain at zero rows 10.86 ms (NG; model
+  ~10.9), drafter window 1.75–1.85 ms, 3,552–3,570 launches per step, `flag wait (res_launch)` 0.82 ms on the path.
+  The graph scenarios are worth more than modelled on NT: `A` −0.56 to −0.63, `AB` −0.60 to −0.90, `SABTP` −1.62 to
+  −1.89 ms.
+- Raw data: [results/agents/session-o-20261212/trace/](../../benchmarks/results/agents/session-o-20261212/trace/).
+
 ### 3.7 What vLLM does not have, or does cheaper
 
 vLLM's planning step was never traced. Every vLLM entry below is its configuration, not a measurement.
@@ -311,6 +338,15 @@ From session H's P and K5 server logs (`speculative source=` lines, windowed per
 - **Any gain stays content-scoped.** Lookup is 2.1 % of rounds and 23 tokens per lookup step on the default set, and
   turning prompt lookup off cost 17 % on 25k edits ([draft blend note](draft-blend-2026-12-08.md)). A global switch
   is out.
+
+- **Measured (session O, 2026-12-12, [report §2](../../benchmarks/reports/session-o-20261212.md#2-lookup-runtime-bracket-plan-step-2)):**
+  runtime arms on one held engine, planning T = 1 at both seeds and the code set at seed 20261210.
+  - All lookup off (L0): +1.7 to +3.4 % on planning against all four neighbouring controls, through tokens per step
+    on different sampled text (the step is not faster). On the code set it is −0.3 / −3.4 %. Not promoted; content
+    scope only.
+  - Output lookup off: within ±1 % on planning.
+  - `WW_ADAPTIVE_LOOKUP=0`: −14 % on planning (≈ 120-token proposals, 2–4 accepted). The adaptive rule is
+    load-bearing.
 
 ## 6. A per-request or per-content head switch (deliverable e)
 

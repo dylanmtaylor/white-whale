@@ -1,0 +1,2 @@
+NG.sqlite: 284 target steps, traced step 17.858 ms; pollers 72905, matched to a producer 60388
+  untraced  step  15.739 ms
