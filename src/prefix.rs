@@ -586,6 +586,10 @@ impl PrefixCache {
     pub fn enabled(&self) -> bool {
         self.ram_limit > 0 || self.dir.is_some()
     }
+    /// The RAM tier's byte budget (`WW_PREFIX_RAM_MIB`).
+    pub(crate) fn ram_limit(&self) -> usize {
+        self.ram_limit
+    }
     /// `WW_PREFIX_TURN_STEPS`: key every later lookup and store in the
     /// namespace of the turn-step schedule with this gap (`None` = off: the
     /// grid keys as before). Snapshots of the other value stay in the tiers

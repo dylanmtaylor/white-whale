@@ -320,6 +320,29 @@ fn own_replay_points(start: usize, prompt: usize, chunk: usize, ends: &[usize]) 
     points
 }
 
+/// `WW_IDLE_OWN_OUTPUT_STEP_ROWS`: the rows of each step an own-output
+/// replay restored at `pos` runs up to `until` (its end block), with store
+/// points `points` and clips `clips`, exactly as `idle_tool_step` runs them
+/// (`prefill_prepare_with`: store at a point, then `next_stop` and
+/// `plan_step`). These are the next prompt's cold steps
+/// (src/own_output_tests.rs), so the bound is checked on the steps that run.
+fn replay_step_rows(pos: usize, prompt: usize, points: &[usize], clips: &[usize], rule: StepRule, until: usize) -> Vec<usize> {
+    let mut next = points.partition_point(|&p| p <= pos);
+    let (mut pos, mut out) = (pos, Vec::new());
+    while pos < prompt.min(until) {
+        if points.get(next) == Some(&pos) {
+            next += 1;
+        }
+        let plan = plan_step(pos, prompt, next_stop(points.get(next).copied(), clips, pos), rule, false);
+        if plan.n == 0 {
+            break;
+        }
+        pos += plan.n;
+        out.push(plan.n);
+    }
+    out
+}
+
 /// `WW_PREFIX_GRID=1` accounting: which kind of point a restore at `pos`
 /// landed on, for a prompt of `prompt` tokens with legacy `points` and turn
 /// `clips` (`WW_PREFIX_TURN_STEPS`; empty when off).
@@ -915,6 +938,10 @@ pub(crate) struct Session {
     /// A derived session's parent for its own finish snapshot when it stores
     /// no newer point: the parent of the own-output snapshot it restored.
     own_parent: Option<(usize, crate::prefix::Key)>,
+    /// `WW_IDLE_OWN_OUTPUT`: the conversation this prompt continues
+    /// (`own_output::Conversations`, matched at admission); its finish
+    /// records the next prediction under it.
+    own_conv: Option<u64>,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -1245,6 +1272,18 @@ pub struct Model {
     /// The prompt step in flight is an own-output replay step (the
     /// `prefill-timing` line's `own_output=1`).
     own_step: bool,
+    /// `WW_IDLE_OWN_OUTPUT` round 3: the per-conversation proof (a finish
+    /// records its prediction, the next admission checks it) and the RAM
+    /// budget of replay snapshots not yet used (src/own_output.rs).
+    own_convs: own_output::Conversations,
+    own_budget: own_output::Budget,
+    /// The last idle replay step was an own-output step (the scheduler
+    /// charges an arrival's wait for it, `requests[].own_output_wait_ms`).
+    last_idle_own: bool,
+    /// Foreground admissions so far (`Session::arrival` also counts idle
+    /// replays): a replay's conversation is alone while none happened since
+    /// its finish (`own_output::Meta::arrivals`).
+    foreground_admissions: u64,
     /// The `<｜Assistant｜>` token id (`prefix_turn::clips`).
     assistant: Option<u32>,
     /// Tests: force one lane (1) or allow two (2) for the next steps.
@@ -1369,6 +1408,10 @@ impl Model {
             turn_ends: false,
             own_tokens: own_output::Tokens::of(tok),
             own_step: false,
+            own_convs: Default::default(),
+            own_budget: Default::default(),
+            last_idle_own: false,
+            foreground_admissions: 0,
             assistant: tok.token_to_id(prefix_turn::ASSISTANT),
             force_lanes: None,
             homes_assigned: 0,
@@ -1793,10 +1836,15 @@ impl Model {
         // `WW_PREFIX_TURN_STEPS`: adopt a runtime change before anything is
         // keyed (no session is resident: the flag is idle-only).
         self.sync_turn_steps();
+        let mut own_conv = None;
         if !self.idle_admission {
+            self.foreground_admissions += 1;
             // `WW_IDLE_OWN_OUTPUT`: this prompt computes what a pending replay
             // of the same conversation would.
             self.drop_superseded_own(&ids);
+            // Round 3: which conversation the prompt continues, and whether
+            // it re-sent the predicted rendering (replay or not).
+            own_conv = self.own_admission_check(&ids);
         }
         let mut points = self.foreground_points(prompt_len, limit);
         // Turn clips: step ends, not store points (`Session::clips`).
@@ -2014,6 +2062,7 @@ impl Model {
             own_kv,
             own_derived: own_hit.is_some(),
             own_parent: own_hit.and_then(|(_, parent)| parent),
+            own_conv,
         })
     }
 
@@ -2045,6 +2094,9 @@ impl Model {
         let (interrupted, dropped) = self.idle.schedule_changed(ends);
         own_output::replay_interrupted(interrupted);
         own_output::replay_dropped(dropped);
+        // The conversation keys live in the old namespace.
+        self.own_convs.clear();
+        self.own_budget.clear();
         let (turn_changed, ends_changed) = (want != self.turn, ends != self.turn_ends);
         self.turn = want;
         self.turn_ends = ends;
@@ -2140,7 +2192,6 @@ impl Model {
         let mode = own_output::replay_mode();
         if !self.turn_ends
             || mode == own_output::Replay::Off
-            || (mode == own_output::Replay::Solo && others)
             || !session.finished
             || self.warming
             || !self.prefix.enabled()
@@ -2156,15 +2207,74 @@ impl Model {
         if ids.len() > self.max_ctx {
             return false;
         }
+        // Round 3: record the prediction whether or not it is replayed (the
+        // next admission of the conversation checks it), then decide.
+        let recorded = self.record_prediction(session, &ids);
+        if mode == own_output::Replay::Solo && others {
+            return false;
+        }
+        let (conv, proof, proven) = recorded.map_or((None, own_output::Proof::Unknown, false), |(id, proof, proven)| {
+            (Some(id), proof, proven)
+        });
+        if let Err(why) = own_output::eligible(proof, proven, own_output::first_on()) {
+            own_output::skipped(why, 1);
+            return false;
+        }
         own_output::replay_queued();
-        own_output::replay_dropped(self.idle.queue_own(ids, std::time::Instant::now()));
+        let meta = own_output::Meta { conv, alone: own_output::alone_at_finish(others, proven), arrivals: self.foreground_admissions };
+        own_output::dropped_busy(self.idle.queue_own(ids, meta, std::time::Instant::now()));
         true
     }
 
+    /// `WW_IDLE_OWN_OUTPUT` round 3: record the prediction `ids` (the
+    /// rendered next prompt) of the finished `session` under its
+    /// conversation, keyed with the prefix tier's own key chain
+    /// (`own_output::Conversations`). Returns (conversation, state, proven);
+    /// `None` when the prompt is too short to anchor (under 65 tokens) or
+    /// the keys failed.
+    fn record_prediction(&mut self, session: &Session, ids: &[u32]) -> Option<(u64, own_output::Proof, bool)> {
+        let anchor = (session.prompt_len - 1) / PREFIX_BLOCK_TOKENS * PREFIX_BLOCK_TOKENS;
+        let end = own_output::replay_end(ids);
+        if anchor == 0 || end < anchor {
+            return None;
+        }
+        let mut at = vec![anchor, end];
+        at.dedup();
+        let keys = cached(self.prefix.chunk_keys(ids, &at, own_output::CONV_SPAN), "own-output prediction keys")?;
+        let (anchor_key, end_key) = (keys[0], *keys.last()?);
+        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key)))
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT` round 3, at a foreground admission of `ids`: the
+    /// conversation it continues and, for a re-send, whether its first E
+    /// tokens are the stored prediction's (by key, one hash pass over the
+    /// prompt up to the furthest tracked position). Releases the
+    /// conversation's replay snapshots from the RAM budget.
+    fn own_admission_check(&mut self, ids: &[u32]) -> Option<u64> {
+        if !self.turn_ends || own_output::replay_mode() == own_output::Replay::Off {
+            return None;
+        }
+        let at = self.own_convs.positions(ids.len());
+        if at.is_empty() {
+            return None;
+        }
+        let keys = cached(self.prefix.chunk_keys(ids, &at, own_output::CONV_SPAN), "own-output conversation keys")?;
+        let keyed: Vec<(usize, crate::prefix::Key)> = at.into_iter().zip(keys).collect();
+        let check = self.own_convs.admit(ids.len(), &keyed);
+        if let Some(matched) = check.matched {
+            own_output::resend_checked(matched);
+        }
+        if let Some(id) = check.id {
+            self.own_budget.release(id);
+        }
+        check.id
+    }
+
     /// `WW_IDLE_OWN_OUTPUT`: a foreground prompt of `ids` computes what a
-    /// waiting replay of the same conversation would: drop it.
+    /// waiting replay of the same conversation would: drop it (it never ran:
+    /// the engine was busy until the next turn arrived).
     fn drop_superseded_own(&mut self, ids: &[u32]) {
-        own_output::replay_dropped(self.idle.drop_superseded(ids));
+        own_output::dropped_busy(self.idle.drop_superseded(ids));
     }
 
     /// `WW_PREFIX_OWN_OUTPUT_KV`: store the finished request's decode-written
@@ -2232,12 +2342,20 @@ impl Model {
         self.idle.delay(std::time::Instant::now())
     }
 
-    /// A foreground admission (`IdleSlot::admission`).
-    pub(crate) fn interrupt_tool_prefill(&mut self) {
+    /// A foreground admission of `ids` (`IdleSlot::admission`): a running
+    /// own-output replay is dropped after the step in flight, as a handoff
+    /// when `ids` is its next prompt, else as a preemption.
+    pub(crate) fn interrupt_tool_prefill(&mut self, ids: &[u32]) {
         // Foreground admission must never perform a speculative snapshot write.
-        let (interrupted, dropped) = self.idle.admission(own_output::replay_mode());
-        own_output::replay_interrupted(interrupted);
-        own_output::replay_dropped(dropped);
+        let admitted =
+            self.idle.admission(own_output::replay_mode(), |replay: &Box<Session>| own_output::superseded(&replay.ids, ids));
+        own_output::admitted(admitted);
+        own_output::dropped_busy(admitted.dropped);
+    }
+
+    /// The last idle replay step was an own-output replay step.
+    pub(crate) fn last_idle_step_own(&self) -> bool {
+        self.last_idle_own
     }
 
     /// One idle replay step: the running replay's next prompt step, or the
@@ -2252,12 +2370,13 @@ impl Model {
         // A runtime `WW_PREFIX_TURN_STEPS` change drops a replay admitted
         // under the old schedule (`sync_turn_steps`).
         self.sync_turn_steps();
+        self.last_idle_own = false;
         loop {
             let Some(item) = self.idle.take(std::time::Instant::now()) else {
                 return Ok(0);
             };
             let (mut warm, work) = match item {
-                Idle::Pending(ids, _, work) => match self.admit_idle(ids, work)? {
+                Idle::Pending(ids, _, work, meta) => match self.admit_idle(ids, work, meta)? {
                     Some(w) => (w, work),
                     None => continue,
                 },
@@ -2287,6 +2406,7 @@ impl Model {
             }
             let started = std::time::Instant::now();
             self.own_step = true;
+            self.last_idle_own = true;
             let stepped = self.prefill_step_with(&mut warm, false, true);
             self.own_step = false;
             stepped?;
@@ -2311,7 +2431,7 @@ impl Model {
     /// candidate, with store points up to its last 64-token block. `None`
     /// when it has nothing to do, or (own-output replay) end clips are off or
     /// it needs more rows than `WW_IDLE_OWN_OUTPUT_MAX_ROWS`.
-    fn admit_idle(&mut self, ids: Vec<u32>, work: IdleWork) -> Result<Option<Box<Session>>> {
+    fn admit_idle(&mut self, ids: Vec<u32>, work: IdleWork, meta: own_output::Meta) -> Result<Option<Box<Session>>> {
         if work == IdleWork::Own && !self.turn_ends {
             own_output::replay_dropped(1);
             return Ok(None);
@@ -2355,6 +2475,22 @@ impl Model {
             let cap = own_output::max_rows();
             if cap > 0 && last - w.pos > cap {
                 own_output::replay_capped();
+                return Ok(None);
+            }
+            // Round 3. The steps this replay will run (its cold steps, never
+            // split: `own_output::step_allowed`); above the bound only for a
+            // conversation still alone (no admission since its finish).
+            let rule = self.step_rule(&w, false);
+            let max_step = replay_step_rows(w.pos, w.prompt_len, &w.points, &w.clips, rule, last).into_iter().max();
+            let alone = meta.alone && meta.arrivals == self.foreground_admissions;
+            if !own_output::step_allowed(max_step.unwrap_or(0), own_output::step_rows(), alone) {
+                own_output::skipped(own_output::Skip::StepRows, 1);
+                return Ok(None);
+            }
+            // The RAM budget: the replay's full snapshots (RAM tier only)
+            // next to the replay snapshots still waiting for their turn.
+            if !self.own_budget_admit(&w, meta.conv) {
+                own_output::skipped(own_output::Skip::Watermark, 1);
                 return Ok(None);
             }
             let end_clip = self.turn.is_some_and(|gap| own_output::end_is_clip(last, self.chunk, &w.clips, gap));
@@ -3244,17 +3380,40 @@ impl Model {
         // The next step end: a store point or (`WW_PREFIX_TURN_STEPS`) a
         // turn clip, a horizon that is not stored.
         let stop = session.next_stop();
-        let rule = StepRule {
+        let rule = self.step_rule(session, interruptible);
+        let mut plan = plan_step(pos, session.prompt_len, stop, rule, session.cache.decoder_restore_pending());
+        plan.clip = !session.clips.is_empty() && session.clips.contains(&(pos + plan.n));
+        Ok(plan)
+    }
+
+    /// The step rule of `session`'s prompt steps (`plan_step`).
+    fn step_rule(&self, session: &Session, interruptible: bool) -> StepRule {
+        StepRule {
             chunk: self.chunk,
             replay: self.bounded_replay && self.chunk > 128,
             pipeline: batch::pipeline_prefill(),
             prune: self.prune_prefill_decoder,
             draft: session.draft.is_some(),
             interruptible,
+        }
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK`: admit the replay `w` (its store
+    /// points, full snapshots in the RAM tier) to the budget of replay
+    /// snapshots not yet used by their next turn. False: over the watermark.
+    fn own_budget_admit(&mut self, w: &Session, conv: Option<u64>) -> bool {
+        let prefix = &self.prefix;
+        self.own_budget.prune(|key| prefix.published(key));
+        let span = w.prompt_len.min(128);
+        let Some(keys) = cached(self.prefix.chunk_keys(&w.ids, &w.points, span), "own-output budget keys") else {
+            return true;
         };
-        let mut plan = plan_step(pos, session.prompt_len, stop, rule, session.cache.decoder_restore_pending());
-        plan.clip = !session.clips.is_empty() && session.clips.contains(&(pos + plan.n));
-        Ok(plan)
+        let stores: Vec<(crate::prefix::Key, usize)> = keys
+            .into_iter()
+            .zip(&w.points)
+            .map(|(key, &at)| (key, AttentionState::snapshot_bytes(at).unwrap_or(usize::MAX / 2)))
+            .collect();
+        self.own_budget.admit(conv, &stores, self.prefix.ram_limit(), own_output::ram_watermark())
     }
 
     /// The expert cache's view of the coming chunk and the release flags
@@ -4613,6 +4772,7 @@ mod tests {
             own_kv: false,
             own_derived: false,
             own_parent: None,
+            own_conv: None,
             ids,
         }
     }

@@ -289,6 +289,8 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
+        ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", &["0", "1", "1024", "4097", "12288", "524288"]),
+        ("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", &["0", "1", "50", "100"]),
     ];
     for flag in &FLAGS {
         let values = good.iter().find(|(n, _)| *n == flag.name).map_or(&["0", "1"][..], |(_, v)| v);
@@ -363,6 +365,12 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_IDLE_OWN_OUTPUT", Some("solo")), 2);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", None), 16384);
     assert_eq!(code("WW_IDLE_OWN_OUTPUT_MAX_ROWS", Some("0")), 0);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", None), 0);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_FIRST", Some("1")), 1);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_STEP_ROWS", None), 1024);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_STEP_ROWS", Some("0")), 0);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", None), 50);
+    assert_eq!(code("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", Some("100")), 100);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", None), 0);
     assert_eq!(code("WW_PREFIX_OWN_OUTPUT_KV", Some("1")), 1);
     for name in ["WW_EXPERT_FLAT", "WW_FETCH_EARLY", "WW_FETCH_LATE_ONE"] {
@@ -468,8 +476,9 @@ fn without_changes_the_effective_values_are_the_environment() {
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
-        &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV, &EXPERT_BALANCE,
-        &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING,
+        &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
+        &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK,
+        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -958,6 +967,23 @@ fn own_output_flags_switch_at_runtime() {
     assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!((replay_mode(), max_rows(), kv_on()), boot);
     assert_eq!((IDLE_OWN_OUTPUT.get(), IDLE_OWN_OUTPUT_MAX_ROWS.get(), PREFIX_OWN_OUTPUT_KV.get()), (None, None, None));
+    // Round 3 policy flags: read when a response finishes or a replay is
+    // admitted; not idle-only.
+    use crate::model::own_output::{first_on, parse_first, parse_step_rows, parse_watermark, ram_watermark, step_rows};
+    let boot = (first_on(), step_rows(), ram_watermark());
+    assert_eq!(boot.0, parse_first(var("WW_IDLE_OWN_OUTPUT_FIRST").as_deref()).unwrap());
+    assert_eq!(boot.1, parse_step_rows(var("WW_IDLE_OWN_OUTPUT_STEP_ROWS").as_deref()).unwrap());
+    assert_eq!(boot.2, parse_watermark(var("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK").as_deref()).unwrap());
+    let flip = [("WW_IDLE_OWN_OUTPUT_FIRST", "1"), ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", "0"), ("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", "75")];
+    assert!(matches!(adopt_global(&flip, true), Outcome::Applied { .. }));
+    assert_eq!((first_on(), step_rows(), ram_watermark()), (true, 0, 75));
+    for (name, bad) in [("WW_IDLE_OWN_OUTPUT_FIRST", "2"), ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", "524289"),
+        ("WW_IDLE_OWN_OUTPUT_RAM_WATERMARK", "101")] {
+        let e = global().parse(&set(&[(name, bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("{name}={bad:?} is invalid")), "{e}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((first_on(), step_rows(), ram_watermark()), boot);
 }
 
 /// The cross-flag conditions of the merged view (`condition_refusal`).

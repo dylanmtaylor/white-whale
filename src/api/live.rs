@@ -166,6 +166,8 @@ pub(super) struct Row {
     pub accepted_draft_tokens: u64,
     pub proposed_draft_tokens: u64,
     pub restored_prefix_tokens: u64,
+    /// `WW_IDLE_OWN_OUTPUT`: wait for an own-output replay step in flight (ms), None when none.
+    pub own_output_wait_ms: Option<f64>,
     /// The thinking temperature in effect (`thinking_temperature`), None when off.
     pub thinking_temperature: Option<f32>,
     /// The reasoning style in effect (`think_style`), set at arrival; None when the request does not think.
@@ -192,6 +194,7 @@ impl Row {
             accepted_draft_tokens: 0,
             proposed_draft_tokens: 0,
             restored_prefix_tokens: 0,
+            own_output_wait_ms: None,
             thinking_temperature: None,
             think_style: None,
             finished_at_ms: None,
@@ -216,6 +219,7 @@ impl Row {
             accepted_draft_tokens: self.accepted_draft_tokens,
             proposed_draft_tokens: self.proposed_draft_tokens,
             restored_prefix_tokens: self.restored_prefix_tokens,
+            own_output_wait_ms: self.own_output_wait_ms,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
             thinking_temperature: self.thinking_temperature,
             think_style: self.think_style,
@@ -246,6 +250,9 @@ pub(super) struct RequestView {
     pub accepted_draft_tokens: u64,
     pub proposed_draft_tokens: u64,
     pub restored_prefix_tokens: u64,
+    /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
+    /// replay step in flight before its admission (ms); null when it did not.
+    pub own_output_wait_ms: Option<f64>,
     pub client_tag: Option<String>,
     /// The thinking-segment temperature in effect for this request
     /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
@@ -568,10 +575,21 @@ pub(super) struct Track {
     pub ttft_reported: bool,
     pub steps: u64,
     pub reported: Reported,
+    /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
+    /// replay step in flight before its admission (`own_output::replay_wait`).
+    pub own_output_wait: Option<std::time::Duration>,
 }
 impl Default for Track {
     fn default() -> Self {
-        Self { arrival: Instant::now(), row: None, first_token: None, ttft_reported: false, steps: 0, reported: Reported::default() }
+        Self {
+            arrival: Instant::now(),
+            row: None,
+            first_token: None,
+            ttft_reported: false,
+            steps: 0,
+            reported: Reported::default(),
+            own_output_wait: None,
+        }
     }
 }
 #[derive(Clone, Copy, Debug, Default)]

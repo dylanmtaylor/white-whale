@@ -713,6 +713,27 @@ class LongRegimeDriverTests(unittest.TestCase):
     stderr: io.StringIO
     setUp, tearDown, run_main = DriverTests.setUp, DriverTests.tearDown, DriverTests.run_main
 
+    def test_user_delay_and_resend_modes(self):
+        """Closed loop (session N, promoted): --user-delay sleeps before every user turn after a session's first;
+        --resend shapes the re-sent reasoning (Codex drops it, omp's deepseek route sends an empty one as " ")."""
+        self.assertEqual(ab.resent_reasoning("Plan."), {"reasoning_content": "Plan."})
+        self.assertEqual(ab.resent_reasoning(""), {})
+        self.assertEqual(ab.resent_reasoning("Plan.", "drop-reasoning"), {})
+        self.assertEqual(ab.resent_reasoning("", "space-reasoning"), {"reasoning_content": " "})
+        self.assertEqual(ab.resent_reasoning("Plan.", "space-reasoning"), {"reasoning_content": "Plan."})
+        slept: list[float] = []
+        with patch.object(ab, "SLEEP", lambda s: slept.append(s)):
+            recs = self.run_main("--user-delay", "1.5", "--resend", "drop-reasoning", "--tasks", "fastapi-todo")
+        turns = recs[0]["turns"]
+        # the tool delay is 0 under SHORT_ARGS: every sleep is a user think time, one per user turn but the first
+        self.assertEqual(slept, [1.5] * (turns - 1))
+        sent = [m for b in self.srv.bodies for m in b["messages"] if m["role"] == "assistant"]
+        self.assertTrue(sent and all("reasoning_content" not in m for m in sent))
+        self.assertEqual((recs[-1]["settings"]["user_delay"], recs[-1]["settings"]["resend"]), (1.5, "drop-reasoning"))
+        plain = self.run_main("--tasks", "fastapi-todo")
+        self.assertNotIn("user_delay", plain[-1]["settings"])
+        self.assertNotIn("resend", plain[-1]["settings"])
+
     def test_history_effort_tool_delay_and_prefix_lines(self):
         slept: list[float] = []
         with patch.object(ab, "SLEEP", lambda s: slept.append(s)):

@@ -658,6 +658,35 @@ pub fn render(req: &Value) -> Result<(Prompt, bool, bool)> {
 /// `style`: the request's reasoning style (src/think_style.rs), applied only
 /// when the request thinks; `Style::None` renders exactly as before the style existed.
 pub fn render_with(req: &Value, mode: ThinkingDefault, style: crate::think_style::Style) -> Result<(Prompt, bool, bool)> {
+    use crate::model::own_output::{replay_mode, Replay};
+    render_blank(req, mode, style, replay_mode() != Replay::Off)
+}
+
+/// A whitespace-only reasoning of a re-sent assistant turn (omp's deepseek
+/// route sends an empty reasoning back as `" "`) becomes empty, which the
+/// template renders as nothing before `</think>`: what the engine generated
+/// when its reasoning was empty, so the re-send matches the own-output
+/// prediction (`WW_IDLE_OWN_OUTPUT`, round 3; flag off: unchanged). A model
+/// whose own reasoning was whitespace only (rare) re-sent faithfully now
+/// misses instead; a miss costs only the replay, never exactness.
+fn blank_reasoning_as_empty(messages: &mut [Message]) {
+    for m in messages {
+        if let Message::Assistant { reason, .. } = m {
+            if !reason.is_empty() && reason.trim().is_empty() {
+                reason.clear();
+            }
+        }
+    }
+}
+
+/// `render_with`, with `blank` = `WW_IDLE_OWN_OUTPUT` in effect
+/// (`blank_reasoning_as_empty`).
+fn render_blank(
+    req: &Value,
+    mode: ThinkingDefault,
+    style: crate::think_style::Style,
+    blank: bool,
+) -> Result<(Prompt, bool, bool)> {
     let args = &req["chat_template_kwargs"];
     let toggle = args
         .get("thinking")
@@ -702,6 +731,9 @@ pub fn render_with(req: &Value, mode: ThinkingDefault, style: crate::think_style
         _ => bail!("unsupported response format"),
     };
     let mut messages = normalize(req)?;
+    if blank {
+        blank_reasoning_as_empty(&mut messages);
+    }
     if (!tools.is_empty() || response_format.is_some())
         && !matches!(messages.first(), Some(Message::System(_)))
     {
@@ -1104,6 +1136,59 @@ mod tests {
             {"role":"user","content":"more"}]}));
         assert!(plain.ends_with("<think>") && !next.starts_with(&plain));
         assert!(next.starts_with(&format!("{}</think>Done.<｜end▁of▁sentence｜><｜User｜>", &plain[..plain.len() - OPEN.len()])));
+    }
+
+    /// `WW_IDLE_OWN_OUTPUT` round 3: a whitespace-only reasoning in a
+    /// re-sent assistant turn renders as an empty one (what the engine
+    /// generated: `</think>` right after the generation prompt) on the
+    /// OpenAI wire (`reasoning_content`, also the DeepSeek route's field, and
+    /// `reasoning`), the Anthropic wire (`thinking` blocks) and the Responses
+    /// wire (a reasoning item); the flag off renders it as before, and a
+    /// reasoning with text is never touched.
+    #[test]
+    fn whitespace_reasoning_renders_as_empty_with_own_output_on() {
+        let s = |req: &Value, blank: bool| -> String {
+            render_blank(req, ThinkingDefault::On, crate::think_style::Style::None, blank).unwrap().0 .0.into_iter().map(|(s, _)| s).collect()
+        };
+        let user = json!({"role":"user","content":"find x"});
+        let tools = json!([{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]);
+        let call = json!([{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{\"q\":\"x\"}"}}]);
+        let openai = |field: &str, reasoning: &str| {
+            let mut assistant = json!({"role":"assistant","content":"Looking.","tool_calls":call});
+            assistant[field] = json!(reasoning);
+            json!({"tools":tools,"messages":[user, assistant, {"role":"tool","tool_call_id":"c1","content":"found"}]})
+        };
+        let anthropic = |reasoning: &str| {
+            json!({"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"messages":[user,
+                {"role":"assistant","content":[{"type":"thinking","thinking":reasoning},{"type":"text","text":"Looking."},
+                    {"type":"tool_use","id":"c1","name":"lookup","input":{"q":"x"}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"found"}]}]})
+        };
+        let responses = |reasoning: &str| {
+            responses_request(&json!({"model":"m","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}],
+                "input":[{"type":"message","role":"user","content":"find x"},
+                {"type":"reasoning","summary":[{"type":"summary_text","text":reasoning}]},
+                {"type":"message","role":"assistant","content":"Looking."},
+                {"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"q\":\"x\"}"},
+                {"type":"function_call_output","call_id":"c1","output":"found"}]}))
+            .unwrap()
+        };
+        let empty_after = |rendered: &str| rendered.contains("<｜Assistant｜><think></think>Looking.");
+        for blank in [" ", "  ", "\n", " \n\t"] {
+            for (wire, req, reference) in [
+                ("openai reasoning_content", openai("reasoning_content", blank), openai("reasoning_content", "")),
+                ("deepseek route (reasoning)", openai("reasoning", blank), openai("reasoning", "")),
+                ("anthropic", anthropic(blank), anthropic("")),
+                ("responses", responses(blank), responses("")),
+            ] {
+                assert_eq!(s(&req, true), s(&reference, true), "{wire} {blank:?}");
+                assert!(empty_after(&s(&req, true)), "{wire} {blank:?}");
+                assert_ne!(s(&req, false), s(&reference, false), "{wire} {blank:?}: flag off renders it as before");
+            }
+        }
+        // A real reasoning keeps its whitespace.
+        assert!(s(&openai("reasoning_content", " Plan. "), true).contains("<think> Plan. </think>Looking."));
+        assert!(s(&anthropic("\nPlan."), true).contains("<think>\nPlan.</think>Looking."));
     }
 
     #[test]

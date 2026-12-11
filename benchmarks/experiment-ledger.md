@@ -50,6 +50,15 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
     3. Treat `reasoning_content == " "` as empty.
     4. Re-bracket with the closed-loop user-delay protocol (`results/agents/session-n-20261212/p2/ud_app_build.py`)
        as the speed gate and the recorded chains as the cost gate.
+  - **Round 3 built** (2026-12-11, branch `feature/own-output-r3`, CPU only, not merged;
+    [note §10](../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#10-round-3-built-branch-featureown-output-r3-2026-12-11-cpu-only)):
+    items 1–3 above plus the RAM budget, behind the same flag. Per-conversation proof checked at admission by key
+    (`unknown | matches | mismatches(n)`; `WW_IDLE_OWN_OUTPUT_FIRST`, default 0); replays whose largest cold step
+    exceeds `WW_IDLE_OWN_OUTPUT_STEP_ROWS` (1,024) start only for a conversation still alone (cold steps are never
+    split); `WW_IDLE_OWN_OUTPUT_RAM_WATERMARK` (50 %); whitespace-only reasoning renders empty; counters
+    `skipped_by_reason`, `preempted` / `handoffs`, `waits`, `requests[].own_output_wait_ms`. Item 4 promoted into the
+    harness (`turn_ttft.py closed-loop` / `closed-pair`, `turn_ttft.sh` steps `ud*`, `RESEND=`). GPU bracket:
+    [plan phase 3](harness/plans/turn-ttft-round2.md#6-phase-3-round-3-separate-session-after-its-build).
   - Also open: G-b3 disk writes +46 % from end-clip stores at six sessions.
   - **(a) `WW_PREFIX_OWN_OUTPUT_KV` not run:** blocked by review H1 (derived chains never re-enter the exact domain:
     a miss after k derived turns recomputes all k); fix (exact idle replay of the derived span, or a chain cap) and

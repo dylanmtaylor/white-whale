@@ -18,6 +18,10 @@
 #   c3a c3b                       H1 / H2 --clients 3, greedy
 #   c3t1a c3t1b c3t2a c3t2b       H1 / H2 --clients 3, T 1 seed 20261210 / seed 1000 (plans/c3-runtime-bracket.md)
 #   solo1a solo1b solo2a solo2b   H1 / H2 --solo-client 1 / 2, greedy
+#   ud1 ud2 udt1a udt1b udt2a udt2b  closed loop (round 2 phase 3): as g1 g2 t1a t1b t2a t2b with a user think time
+#                                 (USER_DELAY, default 2 s) before every user turn after a session's first and the
+#                                 client's re-send mode (RESEND=exact|drop-reasoning|space-reasoning, default exact)
+#   udc6                          closed loop, planning set --clients 6 --history 100000 (HISTORY=): gate G-b3
 #   idle1 idle2                   H1 / H2 --history 8000 --tool-delay 0.5, greedy
 #   def1a def1b def2a def2b       default set split 3 + 2 tasks, C1 then --clients 2, greedy
 #   select [KIND=own-exact]       prefix_grid.py select --kind turn on <out>/B g1,g2 -> <out>/select-turn.json; with
@@ -56,14 +60,14 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "turn_ttft: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,45p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,56p' "$0"; exit 0 ;; esac
 EXTRA=()
 STEP="" ARM="" BOOT="" HALF="" PICK="" PHASE="" KEY="" SRC="" SRC_STEP="" LABEL="" SET="${SET:-}" TASKS="${TASKS:-}"
-KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}"
+KIND="${KIND:-turn}" TSET="${TSET:-t1}" MIN_GAP="${MIN_GAP:-}" RESEND="${RESEND:-}" USER_DELAY="${USER_DELAY:-}"
 RUN="${RUN:-}"
 for a in "$@"; do
     case $a in
-    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*)
+    STEP=*|ARM=*|BOOT=*|HALF=*|PICK=*|PHASE=*|KEY=*|SRC=*|SRC_STEP=*|LABEL=*|SET=*|TASKS=*|SEED=*|RUN=*|KIND=*|TSET=*|MIN_GAP=*|RESEND=*|USER_DELAY=*|HISTORY=*)
         declare "$a" ;;
     *=*) EXTRA+=("$(ww_env_kv "$a")") ;;
     *) die "unknown argument $a (NAME=VAL only)" ;;
@@ -110,6 +114,18 @@ step_args() {
     c3t2b) echo "--tasks ${TASKS:-$H2} --clients 3 --temperature 1 --seed-base 1000 $h" ;;
     solo1a) echo "--tasks ${TASKS:-$H1} --solo-client 1 $h" ;;
     solo1b) echo "--tasks ${TASKS:-$H2} --solo-client 1 $h" ;;
+    # closed loop (round 2 phase 3): a user think time before every user turn after a session's first, the client's
+    # re-send mode (turn_ttft.py closed-loop; RESEND=drop-reasoning is the Codex-like mismatching client)
+    ud1|ud2|udt1a|udt1b|udt2a|udt2b|udc6)
+        local u="--user-delay ${USER_DELAY:-2} --resend ${RESEND:-exact}"
+        case $1 in
+        ud1) echo "--tasks ${TASKS:-$H1} $u $h" ;; ud2) echo "--tasks ${TASKS:-$H2} $u $h" ;;
+        udt1a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 20261210 $u $h" ;;
+        udt1b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 20261210 $u $h" ;;
+        udt2a) echo "--tasks ${TASKS:-$H1} --temperature 1 --seed-base 1000 $u $h" ;;
+        udt2b) echo "--tasks ${TASKS:-$H2} --temperature 1 --seed-base 1000 $u $h" ;;
+        udc6) echo "--tasks ${TASKS:-planning} --clients 6 --history ${HISTORY:-100000} $u" ;;
+        esac ;;
     solo2a) echo "--tasks ${TASKS:-$H1} --solo-client 2 $h" ;;
     solo2b) echo "--tasks ${TASKS:-$H2} --solo-client 2 $h" ;;
     idle1) echo "--tasks ${TASKS:-$H1} --history 8000 --tool-delay 0.5" ;;
