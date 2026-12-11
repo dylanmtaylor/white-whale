@@ -4,6 +4,7 @@
 #include "env_flag.cuh"
 #include <nvtx3/nvToolsExt.h>
 #include "stream.cuh"
+#include "pdl.cuh"
 #include <cuda_runtime.h>
 #include <cooperative_groups.h>
 #include <cuda_fp16.h>
@@ -1703,6 +1704,7 @@ __global__ void build_decode_descriptors(const float *packed, int batch, const u
                                          int parity, int div, int staged, int job_size, Job *jobs,
                                          RoutedRow *rows, int *counts, int max_jobs, int max_rows,
                                          int skip_missing, int *dest) {
+    ww_pdl_wait();  // PDL: before the packed routes (route_topk output) and the slot table are read
     __shared__ int count[E];
     __shared__ int row_off[E];
     __shared__ int job_off[E];
@@ -1798,6 +1800,7 @@ template <int E, int K>
 __global__ void __launch_bounds__(E) build_decode_descriptors_fast(const float *packed, int batch,
         const unsigned long long *slots, int parity, int div, int staged, int job_size, Job *jobs,
         RoutedRow *rows, int *counts, int max_jobs, int max_rows, int skip_missing, int *dest) {
+    ww_pdl_wait();  // PDL: before the packed routes (route_topk output) and the slot table are read
     static_assert(E % 32 == 0 && E <= 1024, "block scan layout");
     __shared__ int ex[FAST_ROUTES];
     __shared__ float wt[FAST_ROUTES];
@@ -1909,11 +1912,11 @@ extern "C" int ds_moe_build_decode(const float *packed, int batch, int experts, 
                                    int skip_missing, int *dest) {
     if (!packed || !slots || !jobs || !rows || !counts || batch <= 0 || div == 0) return int(cudaErrorInvalidValue);
     if (experts == 384 && top_k == 6 && fast_build() && batch * 6 <= FAST_ROUTES)
-        build_decode_descriptors_fast<384, 6><<<1, 384, 0, ds_stream()>>>(packed, batch,
+        ww_launch(build_decode_descriptors_fast<384, 6>, 1, 384, 0, ds_stream(), packed, batch,
             static_cast<const unsigned long long *>(slots), parity, div, staged, job_size,
             static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest);
     else if (experts == 384 && top_k == 6)
-        build_decode_descriptors<384, 6><<<1, 384, 0, ds_stream()>>>(packed, batch,
+        ww_launch(build_decode_descriptors<384, 6>, 1, 384, 0, ds_stream(), packed, batch,
             static_cast<const unsigned long long *>(slots), parity, div, staged, job_size,
             static_cast<Job *>(jobs), static_cast<RoutedRow *>(rows), counts, max_jobs, max_rows, skip_missing, dest);
     else
@@ -2130,6 +2133,7 @@ extern "C" int ds_moe_run_resident(void **scratch, size_t *scratch_bytes, const 
 // token. Output: per token K pairs (expert bits as float, weight).
 template <int E, int K>
 __global__ void route_topk_kernel(const float *logits, const float *bias, int batch, float *out, float *remote) {
+    ww_pdl_wait();  // PDL: before the router logits (mx_sum / stable-dot output) are read
     const int warps = blockDim.x / 32;
     const int token = blockIdx.x * warps + threadIdx.x / 32;
     const int lane = threadIdx.x % 32;
@@ -2205,6 +2209,7 @@ __global__ void route_topk_kernel(const float *logits, const float *bias, int ba
 struct RegisterState {};
 template <int E, int K>
 __global__ void route_topk_kernel(RegisterState, const float *logits, const float *bias, int batch, float *out, float *remote) {
+    ww_pdl_wait();  // PDL: before the router logits (mx_sum / stable-dot output) are read
     static_assert(E % 32 == 0, "whole lanes");
     constexpr int PER_LANE = E / 32;
     const int warps = blockDim.x / 32;
@@ -2298,10 +2303,13 @@ extern "C" int ds_moe_route_topk_to(const float *logits, const float *bias, int 
     constexpr int threads = 256, warps = threads / 32;
     const int blocks = (batch + warps - 1) / warps;
     if (experts == 384 && top_k == 6 && route_topk_v2_on()) {
-        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(RegisterState{}, logits, bias, batch, out, remote);
+        using V2 = void (*)(RegisterState, const float *, const float *, int, float *, float *);
+        ww_launch(static_cast<V2>(route_topk_kernel<384, 6>), blocks, threads, 0, ds_stream(), RegisterState{}, logits,
+                  bias, batch, out, remote);
         route_topk_v2_launches.fetch_add(1, std::memory_order_relaxed);
     } else if (experts == 384 && top_k == 6)
-        route_topk_kernel<384, 6><<<blocks, threads, 0, ds_stream()>>>(logits, bias, batch, out, remote);
+        ww_launch(static_cast<void (*)(const float *, const float *, int, float *, float *)>(route_topk_kernel<384, 6>),
+                  blocks, threads, 0, ds_stream(), logits, bias, batch, out, remote);
     else
         return int(cudaErrorInvalidValue);
     return int(cudaGetLastError());

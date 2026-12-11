@@ -2330,6 +2330,16 @@ source = "src/moe.rs"
 doc = "During prompts, computes host top-k expert routing in parallel across tokens and allows the GPU router and router-bound pruning paths."
 note = "moe::switch (0/1 only). Rayon split applies for batch >= 32 (route_rows); precondition for WW_GPU_ROUTER (src/moe.rs@@cache.parallel_prefill_router && rt.target_prefill && matches!(layer, Layer::Backbone(_));@@) and WW_PREFILL_ROUTER_BOUNDS."
 
+[flags.WW_PDL]
+group = "decode"
+kind = "enum"
+values = "0, 1, check"
+default = "unset (off)"
+status = "experimental"
+source = "src/pdl.rs"
+doc = "Programmatic dependent launch on the decode step's same-stream kernel chains: the converted kernels (dense prepare / mx_project / mx_sum / stable_dot, the residual and norm kernels, q/kv prep and the attention tail, the hop push / signal / poll / interleave kernels, the router top-k and the decode descriptor build) are launched with cudaLaunchAttributeProgrammaticStreamSerialization, so a kernel's CTAs can be scheduled while its predecessor drains. Every converted kernel waits (griddepcontrol.wait) before its first global access, so outputs are bit-identical. check = on plus a race amplifier (converted kernels trigger their dependents at entry and spin 2 us after their wait), a debug mode for the identity test."
+note = "Empty = off; any other value is a boot error. Read once per decode step (src/model.rs@@let pdl = crate::pdl::arm();@@): the target forward of Model::decode_group only; prompt chunks, prompt lanes, the drafter and the sampling tail keep plain launches. Refused at boot and through /admin/flags together with WW_DECODE_GRAPH 1/2 or WW_MOE_CUDA_GRAPH=1 (captured graphs would keep the attribute as programmatic edges, untested). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_PDL\", accepts: \"0, 1 or check\", valid: crate::pdl::valid, encode: crate::pdl::encode,@@). /metrics: pdl_mode, pdl_steps, pdl_check_steps, pdl_launches, pdl_launches_last_step, pdl_refused. Kernel inventory, wait placement and the static check: docs/notes/pdl-decode-2026-12-12.md; GPU plan benchmarks/harness/plans/pdl-decode.md (the legacy-stream probe decides first whether the driver honours the attribute on the engine's legacy default stream)."
+
 [flags.WW_PEER_OUTPUT_RING]
 group = "transfer"
 kind = "int"
@@ -3325,6 +3335,24 @@ source = "src/runtime.rs"
 doc = "Path of the model checkpoint pack used by the ignored GPU/checkpoint tests."
 note = "src/moe.rs@@let root = crate::env::var(\"WW_TEST_PACK\")@@ falls back to /mnt/models/dsv41-flash-exl3; src/prefix_store.rs@@if crate::env::var_os(\"WW_TEST_PACK\").is_some() { ⏎ let mut ptr = std::ptr::null_mut();@@ uses its presence to switch test staging to pinned CUDA memory."
 ambiguous = true
+
+[flags.WW_TEST_PDL_RACECHECK]
+group = "test"
+kind = "bool"
+default = "off; only exactly \"1\" enables"
+status = "test"
+source = "src/model.rs"
+doc = "cuda_pdl_decode_identity runs the compute-sanitizer recipe instead of the identity arms: the short prompt only, one WW_PDL=check arm, a few decode steps."
+note = "Read at src/model.rs@@let racecheck = crate::env::var(\"WW_TEST_PDL_RACECHECK\").as_deref() == Ok(\"1\");@@; the recipe is in tools/test_gpu.sh (PDL section)."
+
+[flags.WW_TEST_PDL_TOKENS]
+group = "test"
+kind = "int"
+default = "1200 (4 with WW_TEST_PDL_RACECHECK=1)"
+status = "test"
+source = "src/model.rs"
+doc = "max_tokens of each cuda_pdl_decode_identity request (the test needs at least 200 decode steps per arm)."
+note = "Read at src/model.rs@@let max_tokens = crate::env::var(\"WW_TEST_PDL_TOKENS\")@@."
 
 [flags.WW_TEST_PEER]
 group = "test"

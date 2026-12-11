@@ -1,6 +1,7 @@
 #include "env_flag.cuh"
 #include <cuda_runtime.h>
 #include "stream.cuh"
+#include "pdl.cuh"
 #include <cub/block/block_radix_sort.cuh>
 #include <cub/device/device_segmented_radix_sort.cuh>
 #include <cub/device/device_radix_sort.cuh>
@@ -720,11 +721,13 @@ __device__ __forceinline__ void head_block(float *data, const float2 *freqs, int
 // at the same point as normalize_rows (null: none).
 template <int Width, int Threads>
 __global__ void __launch_bounds__(Threads) normalize_rows_v2(float *x, const float *gamma, float *remote) {
+    ww_pdl_wait();  // PDL: before x (the q projection, mx_sum output) is read and rewritten
     __shared__ __align__(16) float squares[Width];
     __shared__ float inv;
     float out[Width / Threads];
     norm_row<true, Width, Threads>(x + size_t(blockIdx.x) * Width, gamma,
                                    remote ? remote + size_t(blockIdx.x) * Width : nullptr, squares, &inv, out);
+    ww_pdl_trigger();
 }
 
 constexpr int prep_threads = 128;
@@ -737,6 +740,7 @@ constexpr int prep_threads = 128;
 __global__ void __launch_bounds__(prep_threads)
 qkv_prep(float *q, int nheads, float *kv, const float *gamma, __nv_bfloat16 *window,
          const float2 *freqs, int rows) {
+    ww_pdl_wait();  // PDL: before q / kv (the projections' mx_sum outputs) are read
     __shared__ __align__(16) float row[dim];
     __shared__ float inv;
     if (int(blockIdx.x) >= rows) {
@@ -756,6 +760,7 @@ qkv_prep(float *q, int nheads, float *kv, const float *gamma, __nv_bfloat16 *win
     head_quant(row, dim - 64, 64);
     __syncthreads();
     for (int j = threadIdx.x; j < dim; j += blockDim.x) window[size_t(r) * dim + j] = __float2bfloat16_rn(row[j]);
+    ww_pdl_trigger();
 }
 
 // Grouped decode tail in one launch: blocks [0, pairs) = window_rows (BF16
@@ -764,6 +769,7 @@ qkv_prep(float *q, int nheads, float *kv, const float *gamma, __nv_bfloat16 *win
 // disjoint memory (window ring rows vs the attention output).
 __global__ void __launch_bounds__(prep_threads)
 window_out_rot(const unsigned long long *pairs, int npairs, float *o, const float2 *freqs, int nheads) {
+    ww_pdl_wait();  // PDL: before the attention output o and the window rows are read
     __shared__ __align__(16) float row[dim];
     if (int(blockIdx.x) < npairs) {
         auto *dst = reinterpret_cast<uint4 *>(pairs[2 * blockIdx.x]);
@@ -773,6 +779,7 @@ window_out_rot(const unsigned long long *pairs, int npairs, float *o, const floa
         return;
     }
     head_block(o, freqs, int(blockIdx.x) - npairs, nheads, 32, true, row);
+    ww_pdl_trigger();
 }
 } // namespace
 
@@ -788,7 +795,7 @@ extern "C" int ds4_attn_qkv_prep_plan(int rows, int nheads, int npairs, int *gri
 extern "C" int ds4_attn_normalize_to_v2(int dev, float *x, const float *gamma, int width, int batch, float *remote) {
     if (width != 1280) return ds4_attn_normalize_to(dev, x, gamma, width, batch, remote);
     TRY(cudaSetDevice(dev));
-    normalize_rows_v2<1280, 256><<<batch, 256, 0, ds_stream()>>>(x, gamma, remote);
+    ww_launch(normalize_rows_v2<1280, 256>, batch, 256, 0, ds_stream(), x, gamma, remote);
     return (int)cudaGetLastError();
 }
 extern "C" int ds4_attn_qkv_prep(int dev, float *q, int nheads, float *kv, const float *gamma, uint16_t *window,
@@ -796,8 +803,8 @@ extern "C" int ds4_attn_qkv_prep(int dev, float *q, int nheads, float *kv, const
     int g[3];
     if (int rc = ds4_attn_qkv_prep_plan(rows, nheads, 0, g)) return rc;
     TRY(cudaSetDevice(dev));
-    qkv_prep<<<g[0], g[2], 0, ds_stream()>>>(q, nheads, kv, gamma, reinterpret_cast<__nv_bfloat16 *>(window),
-        reinterpret_cast<const float2 *>(freqs), rows);
+    ww_launch(qkv_prep, g[0], g[2], 0, ds_stream(), q, nheads, kv, gamma, reinterpret_cast<__nv_bfloat16 *>(window),
+              reinterpret_cast<const float2 *>(freqs), rows);
     return (int)cudaGetLastError();
 }
 extern "C" int ds4_attn_window_out_rot(int dev, const void *pairs, int npairs, float *o, const float *freqs,
@@ -805,8 +812,8 @@ extern "C" int ds4_attn_window_out_rot(int dev, const void *pairs, int npairs, f
     int g[3];
     if (int rc = ds4_attn_qkv_prep_plan(rows, nheads, npairs, g)) return rc;
     TRY(cudaSetDevice(dev));
-    window_out_rot<<<g[1], g[2], 0, ds_stream()>>>(static_cast<const unsigned long long *>(pairs), npairs, o,
-        reinterpret_cast<const float2 *>(freqs), nheads);
+    ww_launch(window_out_rot, g[1], g[2], 0, ds_stream(), static_cast<const unsigned long long *>(pairs), npairs, o,
+              reinterpret_cast<const float2 *>(freqs), nheads);
     return (int)cudaGetLastError();
 }
 

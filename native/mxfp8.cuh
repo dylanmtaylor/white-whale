@@ -2,6 +2,7 @@
 #include <cuda_fp8.h>
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include "pdl.cuh"
 
 // `DS4_MXFP8_TILES_ONLY` (native/dense_grouped.cu): only the device bodies
 // and templates; the non-template kernels below are defined once, in
@@ -143,17 +144,21 @@ template<bool PerRowScale, int TokenTiles = 1, bool Fused = false>
 __global__ void mx_project(const uint2 *weights,const unsigned char *scales,
         const __nv_bfloat16 *input,float *partial,int rows,int cols,int batch,int groups,int splits,
         const float *x32 = nullptr, float *result = nullptr, int *counters = nullptr, int round = 0) {
+    ww_pdl_wait();  // PDL: before the input / partial / counter accesses of the tile body
     mx_project_tile<PerRowScale, TokenTiles, Fused, true>(weights, scales, input, partial, rows, cols, batch,
         groups, splits, x32, result, counters, round, TileCoord<true>{});
+    ww_pdl_trigger();
 }
 #ifndef DS4_MXFP8_TILES_ONLY
 __global__ void mx_sum(const float *parts,float *result,size_t count,int splits,bool round) {
+    ww_pdl_wait();  // PDL: before the split partials (written by the projection) are read
     size_t i=size_t(blockIdx.x)*blockDim.x+threadIdx.x;
     if(i<count){
         float v=0;
         for(int k=0;k<splits;++k)v+=parts[size_t(k)*count+i];
         result[i]=round?__bfloat162float(__float2bfloat16_rn(v)):v;
     }
+    ww_pdl_trigger();
 }
 #endif
 
@@ -165,6 +170,7 @@ template<typename W, bool Fused = false, int T = 4>
 __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows,
                            int cols,int batch,int groups,int splits,
                            float *result = nullptr, int *counters = nullptr, int round = 0) {
+    ww_pdl_wait();  // PDL: before x (the upstream activation), parts and counters are touched
     int row=blockIdx.x,first=blockIdx.y*T,tid=threadIdx.x;
     int group=row/(rows/groups);
     int start=blockIdx.z*1024,end=min(start+1024,cols);
@@ -211,6 +217,7 @@ __global__ void stable_dot(const W *weights,const float *x,float *parts,int rows
         }
         if (tid == 0) counters[blockIdx.y * gridDim.x + blockIdx.x] = 0;
     }
+    ww_pdl_trigger();
 }
 
 // `WW_STABLE_DOT_WS=1`: weight-stationary form of `stable_dot` (an overload
@@ -294,5 +301,7 @@ __device__ __forceinline__ void stable_dot_ws_tile(const W *weights, const float
 template<typename W, int R, int TB>
 __global__ void __launch_bounds__(128) stable_dot(WeightStationary, const W *weights, const float *x, float *parts,
                                                      int rows, int cols, int batch, int groups) {
+    ww_pdl_wait();  // PDL: before the tile body (weights first, then x); weight prefetch before it is stage 4
     stable_dot_ws_tile<W, R, TB, true>(weights, x, parts, rows, cols, batch, groups, TileCoord<true>{}, threadIdx.x);
+    ww_pdl_trigger();
 }

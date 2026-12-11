@@ -510,6 +510,19 @@ pub(crate) fn condition_refusal(
             }
         }
     }
+    // `WW_PDL` on with captured decode or MoE graphs (the boot check,
+    // `pdl::configured`, refuses the same pair).
+    if let Ok(mode) = crate::pdl::parse(view("WW_PDL").as_deref()) {
+        let decode_graph = match view("WW_DECODE_GRAPH").as_deref() {
+            Some("1") => 1,
+            Some("2") => 2,
+            _ => 0,
+        };
+        let moe_graph = boot("WW_MOE_CUDA_GRAPH").as_deref() == Some("1");
+        if let Some(why) = crate::pdl::refusal(mode, decode_graph, moe_graph) {
+            return Some(why);
+        }
+    }
     // Only a change to 1: a boot that set 1 and is inert stays inert either
     // way (`prefix_share::effective`), and refusing its own value would refuse
     // every later change of any flag on that boot.
@@ -609,6 +622,8 @@ pub(crate) static PREFIX_SHARE_WINDOW_MS: Override = Override::new();
 pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
+/// `WW_PDL`: 0 off, 1 on, 2 check (src/pdl.rs; read once per decode step).
+pub(crate) static PDL: Override = Override::new();
 static STABLE_DOT_WS_R: Override = Override::new();
 static STABLE_DOT_WS_TB: Override = Override::new();
 
@@ -767,7 +782,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 66] = [
+pub(crate) static FLAGS: [Flag; 67] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -995,6 +1010,11 @@ pub(crate) static FLAGS: [Flag; 66] = [
     Flag { name: "WW_COLD_RESIDENT_FIRST", accepts: "0, 1 or probe", valid: crate::moe::valid_cold_resident_first,
            encode: crate::moe::encode_cold_resident_first,
            target: Target::Cell(&COLD_RESIDENT_FIRST), idle_only: true },
+    // Programmatic dependent launch (src/pdl.rs, docs/notes/pdl-decode-2026-12-12.md):
+    // dispatch only (a launch attribute on the same kernels), read once per
+    // decode step by `pdl::arm`; refused with captured graphs (condition).
+    Flag { name: "WW_PDL", accepts: "0, 1 or check", valid: crate::pdl::valid, encode: crate::pdl::encode,
+           target: Target::Cell(&PDL), idle_only: false },
 ];
 
 /// Serializes the tests that set the process-wide cells (the registry test

@@ -663,6 +663,7 @@ extern "C" int ds_upload(int device, void **out, const void *src,
 }
 __global__ void prepare(const float *x, __nv_bfloat16 *y, size_t n,
                         bool quant) {
+  ww_pdl_wait();  // PDL: before x (the upstream activation) is read and y written
   size_t i = blockIdx.x * blockDim.x + threadIdx.x;
   float a = i < n ? __bfloat162float(__float2bfloat16_rn(x[i])) : 0;
   if (quant) {
@@ -674,6 +675,7 @@ __global__ void prepare(const float *x, __nv_bfloat16 *y, size_t n,
   }
   if (i < n)
     y[i] = __float2bfloat16_rn(a);
+  ww_pdl_trigger();
 }
 // Diagnostic: fill a device buffer with a byte value on the null stream.
 extern "C" int ds_fill_bytes(int device, void *ptr, size_t bytes, int value) {
@@ -898,6 +900,16 @@ __global__ void round_bf16(float *data, size_t n) {
   if (i < n)
     data[i] = __bfloat162float(__float2bfloat16_rn(data[i]));
 }
+// `ww_launch` (native/pdl.cuh) takes a kernel pointer: these name the exact
+// overloads (`stable_dot` has a weight-stationary overload) with every
+// parameter (default arguments do not pass through a pointer).
+template <typename W>
+using StableDotFn = void (*)(const W *, const float *, float *, int, int, int, int, int, float *, int *, int);
+template <typename W>
+using StableDotWsFn = void (*)(WeightStationary, const W *, const float *, float *, int, int, int, int);
+using MxProjectFn = void (*)(const uint2 *, const unsigned char *, const __nv_bfloat16 *, float *, int, int, int, int,
+                             int, const float *, float *, int *, int);
+using MxSumFn = void (*)(const float *, float *, size_t, int, bool);
 static int mx_splits(int rows, int cols) {
   return std::max(1, std::min(cols / 32, (512 * 64 + rows - 1) / rows));
 }
@@ -1095,22 +1107,25 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       ws_tiles_dispatch(ws_rows, ws_tokens, [&](auto rows_tag, auto tokens_tag) {
         constexpr int R = decltype(rows_tag)::value, TB = decltype(tokens_tag)::value;
         if (mode == 5)
-          stable_dot<float, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const float *>(w), x, parts, rows, cols, batch, groups);
+          ww_launch(static_cast<StableDotWsFn<float>>(stable_dot<float, R, TB>), ws_grid, 128, 0, ds_stream(),
+                    WeightStationary{}, static_cast<const float *>(w), x, parts, rows, cols, batch, groups);
         else
-          stable_dot<__nv_bfloat16, R, TB><<<ws_grid, 128, 0, ds_stream()>>>(WeightStationary{}, static_cast<const __nv_bfloat16 *>(w), x, parts, rows, cols, batch, groups);
+          ww_launch(static_cast<StableDotWsFn<__nv_bfloat16>>(stable_dot<__nv_bfloat16, R, TB>), ws_grid, 128, 0,
+                    ds_stream(), WeightStationary{}, static_cast<const __nv_bfloat16 *>(w), x, parts, rows, cols,
+                    batch, groups);
       });
       CUDA(cudaGetLastError());
       stable_dot_ws_launches.fetch_add(1, std::memory_order_relaxed);
       stable_dot_ws_tile_launches[ws_tile_index(ws_rows, ws_tokens)].fetch_add(1, std::memory_order_relaxed);
-      mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(parts),y,ny,splits,round_output);
+      ww_launch(static_cast<MxSumFn>(mx_sum), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(parts),y,ny,splits,round_output != 0);
       CUDA(cudaGetLastError());
       return 0;
     }
     auto launch = [&](auto fused_tag, auto tile_tag, int *counters) {
       constexpr bool F = decltype(fused_tag)::value;
       constexpr int T = decltype(tile_tag)::value;
-      if(mode==5)stable_dot<float,F,T><<<grid, 128, 0, ds_stream()>>>(static_cast<const float*>(w),x,parts,rows,cols,batch,groups,splits,y,counters,round_output);
-      else stable_dot<__nv_bfloat16,F,T><<<grid, 128, 0, ds_stream()>>>(static_cast<const __nv_bfloat16*>(w),x,parts,rows,cols,batch,groups,splits,y,counters,round_output);
+      if(mode==5)ww_launch(static_cast<StableDotFn<float>>(stable_dot<float,F,T>), grid, 128, 0, ds_stream(), static_cast<const float*>(w),x,parts,rows,cols,batch,groups,splits,y,counters,round_output);
+      else ww_launch(static_cast<StableDotFn<__nv_bfloat16>>(stable_dot<__nv_bfloat16,F,T>), grid, 128, 0, ds_stream(), static_cast<const __nv_bfloat16*>(w),x,parts,rows,cols,batch,groups,splits,y,counters,round_output);
     };
     auto dispatch = [&](auto fused_tag, int *counters) {
       if (tile == 16) launch(fused_tag, std::integral_constant<int,16>{}, counters);
@@ -1129,7 +1144,7 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
     }
     dispatch(std::false_type{}, nullptr);
     CUDA(cudaGetLastError());
-    mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(parts),y,ny,splits,round_output);
+    ww_launch(static_cast<MxSumFn>(mx_sum), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(parts),y,ny,splits,round_output != 0);
     CUDA(cudaGetLastError());
     return 0;
   }
@@ -1143,9 +1158,9 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
   if (mode && !fused) {
     if (c->short_input.resize(nx * 2))
       return -1;
-    prepare<<<(nx + 255) / 256, 256, 0, ds_stream()>>>((float *)a,
-                                       (__nv_bfloat16 *)c->short_input.ptr, nx,
-                                       prefill && (mode == 2 || mode == 4) && batch > 128);
+    ww_launch(prepare, (nx + 255) / 256, 256, 0, ds_stream(), (const float *)a,
+              (__nv_bfloat16 *)c->short_input.ptr, nx,
+              bool(prefill && (mode == 2 || mode == 4) && batch > 128));
     CUDA(cudaGetLastError());
     a = c->short_input.ptr;
     kind = CUDA_R_16BF;
@@ -1178,40 +1193,40 @@ extern "C" int ds_project(Context *c, const void *w, const float *x, float *y,
       auto counters = static_cast<int *>(c->counters.ptr);
       const int round = round_output || mode == 7;
       if (mode == 7 && tiles == 8)
-        mx_project<true,8,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,8,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (mode == 7 && tiles == 4)
-        mx_project<true,4,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,4,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (mode == 7 && tiles == 2)
-        mx_project<true,2,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,2,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (mode == 7)
-        mx_project<true,1,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,1,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (tiles == 4)
-        mx_project<false,4,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,4,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else if (tiles == 2)
-        mx_project<false,2,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,2,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       else
-        mx_project<false,1,true><<<grid, 128, 0, ds_stream()>>>(weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,1,true>), grid, 128, 0, ds_stream(), weights,scales,nullptr,parts,rows,cols,batch,groups,splits,x,y,counters,round);
       CUDA(cudaGetLastError());
       if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
       return 0;
     }
     if (mode == 7 && tiles == 8)
-        mx_project<true,8><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,8>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (mode == 7 && tiles == 4)
-        mx_project<true,4><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,4>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (mode == 7 && tiles == 2)
-        mx_project<true,2><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,2>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (mode == 7)
-        mx_project<true><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<true,1>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (tiles == 4)
-        mx_project<false,4><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,4>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else if (tiles == 2)
-        mx_project<false,2><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,2>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     else
-        mx_project<false><<<grid, 128, 0, ds_stream()>>>(weights,scales,values,parts,rows,cols,batch,groups,splits);
+        ww_launch(static_cast<MxProjectFn>(mx_project<false,1>), grid, 128, 0, ds_stream(), weights,scales,values,parts,rows,cols,batch,groups,splits,nullptr,nullptr,nullptr,0);
     CUDA(cudaGetLastError());
     if (tiles == 8) head_tiles8_launches.fetch_add(1, std::memory_order_relaxed);
-    mx_sum<<<(ny+255)/256, 256, 0, ds_stream()>>>(static_cast<const float*>(c->partial.ptr),y,ny,splits,round_output || mode==7);
+    ww_launch(static_cast<MxSumFn>(mx_sum), (ny+255)/256, 256, 0, ds_stream(), static_cast<const float*>(c->partial.ptr),y,ny,splits,bool(round_output || mode==7));
     CUDA(cudaGetLastError());
     return 0;
   }
@@ -1333,7 +1348,7 @@ extern "C" int ds_project_grouped(Context *c, const float *x, size_t x_elems, co
   if (mode == 4) {
     if (c->short_input.resize(plan.input)) return -1;
     auto values = static_cast<__nv_bfloat16 *>(c->short_input.ptr);
-    prepare<<<(x_elems + 255) / 256, 256, 0, ds_stream()>>>(x, values, x_elems, false);
+    ww_launch(prepare, (x_elems + 255) / 256, 256, 0, ds_stream(), x, values, x_elems, false);
     CUDA(cudaGetLastError());
     MxGroup g{};
     g.count = n;

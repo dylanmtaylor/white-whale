@@ -286,6 +286,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
+        ("WW_PDL", &["0", "1", "check"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
     ];
@@ -467,7 +468,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
-        &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
+        &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV, &PDL,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -998,6 +999,42 @@ fn conditions_refuse_unreachable_combinations() {
     let boot16: &'static [(&str, &str)] = &[("WW_PROMPT_LOOKUP", "1"), ("WW_LOOKUP_K", "16")];
     assert!(condition_refusal(&unset_k, view(boot16), None).unwrap().contains("WW_LOOKUP_K=32"));
     assert!(condition_refusal(&unset_k, view(&[("WW_PROMPT_LOOKUP", "1")]), None).is_none());
+}
+
+/// `WW_PDL` (src/pdl.rs): a runtime value reaches the per-step reader
+/// (`pdl::mode`, read once by `pdl::arm`) as the boot parse of the same text;
+/// an invalid value is refused with the store's 400 text and changes nothing;
+/// a reset returns to the boot value. Graph boots: the condition refuses it.
+#[test]
+fn pdl_switches_at_runtime_and_is_read_per_step() {
+    use crate::pdl::{mode as now, parse, Mode};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    assert_eq!(boot, parse(crate::env::var("WW_PDL").ok().as_deref()).unwrap());
+    for (v, want) in [("1", Mode::On), ("check", Mode::Check), ("0", Mode::Off), ("", Mode::Off)] {
+        assert!(matches!(adopt_global(&[("WW_PDL", v)], true), Outcome::Applied { .. }), "{v:?}: not idle-only");
+        assert_eq!(now(), want, "{v:?}");
+        assert_eq!(now(), parse(Some(v)).unwrap(), "{v:?}: runtime value = boot parse");
+    }
+    adopt_global(&[("WW_PDL", "1")], false);
+    for bad in ["2", "on", "Check", " 1"] {
+        let e = global().parse(&set(&[("WW_PDL", bad)])).unwrap_err();
+        assert!(e.starts_with(&format!("WW_PDL={bad:?} is invalid")), "{e}");
+    }
+    assert_eq!(now(), Mode::On);
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!((PDL.get(), now()), (None, boot));
+    // A view with captured graphs refuses it (the boot check refuses the same pair).
+    let view = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+    };
+    let none = |_: &str| None;
+    assert!(condition_refusal(&view(&[("WW_PDL", "1")]), none, None).is_none());
+    let graph = view(&[("WW_PDL", "check"), ("WW_DECODE_GRAPH", "2")]);
+    assert!(condition_refusal(&graph, none, None).unwrap().contains("WW_DECODE_GRAPH=2"));
+    let moe = |name: &str| (name == "WW_MOE_CUDA_GRAPH").then(|| "1".to_string());
+    assert!(condition_refusal(&view(&[("WW_PDL", "1")]), moe, None).unwrap().contains("WW_MOE_CUDA_GRAPH=1"));
+    assert!(condition_refusal(&view(&[("WW_PDL", "0"), ("WW_DECODE_GRAPH", "2")]), none, None).is_none());
 }
 
 /// `WW_PREFIX_SHARE*`: the merged configuration (`prefix_share::effective`),

@@ -106,6 +106,8 @@ pub(super) enum Audited {
     UploadStream,
     /// `WW_SPLIT_ARGMAX`: unset, empty, `0`, `1` or `greedy`.
     SplitArgmax,
+    /// `WW_PDL`: unset, empty, `0`, `1` or `check`.
+    Pdl,
 }
 
 /// Allow-list: v2 runs only when every flag the per-site audit depends on has
@@ -245,6 +247,16 @@ pub(super) const ALLOW_LIST: &[(&str, Audited, &str)] = &[
     ("WW_EXPERT_EPILOGUE_FUSE", Audited::Either, "only 0 and 1 are audited"),
     ("WW_DRAFT_EXPERT_GROUP", Audited::Either, "only 0 and 1 are audited"),
     ("WW_INDEX_SELECT_RADIX", Audited::Either, "only 0 and 1 are audited"),
+    // docs/notes/pdl-decode-2026-12-12.md §4, arena audit: `1` / `check` add a
+    // launch attribute to kernels on the stream they already run on; every
+    // converted kernel waits for its same-stream predecessor's completion
+    // before its first global access, so each kernel's reads and writes of an
+    // arena slice happen in the same order, on the same stream, as without the
+    // attribute. A grid's completion (what events, the next kernel's wait and
+    // the slice's reuse order against) still follows its own wait, so the
+    // completion order every lifetime fence observes is unchanged. No new
+    // slice, stream, copy or peer access.
+    ("WW_PDL", Audited::Pdl, "only 0, 1 and check are audited"),
 ];
 
 fn audited(value: Option<&str>, want: Audited) -> bool {
@@ -253,6 +265,7 @@ fn audited(value: Option<&str>, want: Audited) -> bool {
         Audited::On => matches!(value, None | Some("1")),
         Audited::Either => matches!(value, None | Some("" | "0" | "1")),
         Audited::SplitArgmax => matches!(value, None | Some("" | "0" | "1" | "greedy")),
+        Audited::Pdl => matches!(value, None | Some("" | "0" | "1" | "check")),
         Audited::HopStages => value.is_none_or(|v| {
             v.split(',').map(str::trim).all(|item| matches!(item, "staging" | "tp" | "collect"))
                 || v.trim().is_empty()
@@ -1057,6 +1070,7 @@ mod tests {
                 Audited::HopStages => &["head", "staging,head", "1", "staging;tp", "staging,"],
                 Audited::UploadStream => &["1", "route", "attn,", "attn;route", "yes"],
                 Audited::SplitArgmax => &["2", "yes", "sampled", "Greedy"],
+                Audited::Pdl => &["2", "yes", "Check", "dense"],
             };
             for value in bad {
                 let (off, reason) = effective(c, env(&[(flag, value)]));
@@ -1075,6 +1089,9 @@ mod tests {
         }
         for good in ["", "0", "1", "greedy"] {
             assert_eq!(effective(c, env(&[("WW_SPLIT_ARGMAX", good)])), (c, None), "split argmax {good:?}");
+        }
+        for good in ["", "0", "1", "check"] {
+            assert_eq!(effective(c, env(&[("WW_PDL", good)])), (c, None), "pdl {good:?}");
         }
     }
 

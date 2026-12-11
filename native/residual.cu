@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "stream.cuh"
+#include "pdl.cuh"
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include <math_constants.h>
@@ -204,7 +205,9 @@ template <bool UpdateMix, bool ParallelRms, typename H = float>
 __global__ void prepare(const H *h, float *mix, const float *projection,
                         const float *scale, const float *base,
                         const float *norm, float *out, float *remote) {
+  ww_pdl_wait();  // PDL: before h / mix / projection (upstream) are read and out / remote written
   prepare_body<UpdateMix, ParallelRms, false>(h, mix, projection, scale, base, norm, out, remote);
+  ww_pdl_trigger();
 }
 
 // Every caller passes disjoint buffers: h (streams), mix (this row's
@@ -216,7 +219,9 @@ __global__ void __launch_bounds__(threads)
 prepare_v2(const H *__restrict__ h, float *__restrict__ mix, const float *__restrict__ projection,
            const float *__restrict__ scale, const float *__restrict__ base,
            const float *__restrict__ norm, float *__restrict__ out, float *__restrict__ remote) {
+  ww_pdl_wait();  // PDL: before h / mix / projection (upstream) are read and out / remote written
   prepare_body<UpdateMix, ParallelRms, true>(h, mix, projection, scale, base, norm, out, remote);
+  ww_pdl_trigger();
 }
 
 // Fused residual expand of one branch and the prepare of the next. The new
@@ -368,7 +373,9 @@ __device__ __forceinline__ void expand_prepare_body(H *h, const Y *x, const floa
 template <bool ParallelRms, typename H = float, typename Y = float>
 __global__ void expand_prepare(H *h, const Y *x, const float *mix, const float *norm,
                                float *out, float *h_inv_out, float *remote) {
+  ww_pdl_wait();  // PDL: before x (the branch output) and the streams h are read and rewritten
   expand_prepare_body<ParallelRms, false>(h, x, mix, norm, out, h_inv_out, remote);
+  ww_pdl_trigger();
 }
 
 // Every caller passes disjoint buffers: h (the streams, read and rewritten
@@ -381,14 +388,18 @@ __global__ void __launch_bounds__(threads)
 expand_prepare_v2(H *__restrict__ h, const Y *__restrict__ x, const float *__restrict__ mix,
                   const float *__restrict__ norm, float *__restrict__ out,
                   float *__restrict__ h_inv_out, float *__restrict__ remote) {
+  ww_pdl_wait();  // PDL: before x (the branch output) and the streams h are read and rewritten
   expand_prepare_body<ParallelRms, true>(h, x, mix, norm, out, h_inv_out, remote);
+  ww_pdl_trigger();
 }
 
 // The deferred mix update of expand_prepare, once the projection exists.
 __global__ void mix_update(float *mix, const float *projection, const float *h_inv,
                            const float *scale, const float *base) {
+  ww_pdl_wait();  // PDL: before the HC projection (mx_sum output) and h_inv are read
   const int t = blockIdx.x;
   update_mix(projection + t * controls, h_inv[t], scale, base, mix + t * controls);
+  ww_pdl_trigger();
 }
 
 template <typename H = float>
@@ -508,8 +519,8 @@ template <typename H, typename Y>
 cudaError_t launch_expand_prepare(bool v2, bool parallel_rms, int rows, H *h, const Y *x,
                                   const float *mix, const float *norm, float *out, float *h_inv,
                                   float *remote) {
-  expand_prepare_kernel<H, Y>(v2, parallel_rms)<<<rows, threads, 0, ds_stream()>>>(
-      h, x, mix, norm, out, h_inv, remote);
+  ww_launch(expand_prepare_kernel<H, Y>(v2, parallel_rms), rows, threads, 0, ds_stream(), h, x, mix, norm, out,
+            h_inv, remote);
   return cudaGetLastError();
 }
 } // namespace
@@ -558,11 +569,11 @@ extern "C" int ds_hc_prepare_variant(int device, const void *h, float *mix, cons
   if (auto status = cudaSetDevice(device); status != cudaSuccess)
     return status;
   if (h16)
-    prepare_kernel<__nv_bfloat16>(v2, parallel_rms)<<<batch, threads, 0, ds_stream()>>>(
-        static_cast<const __nv_bfloat16 *>(h), mix, projection, scale, base, norm, out, remote);
+    ww_launch(prepare_kernel<__nv_bfloat16>(v2, parallel_rms), batch, threads, 0, ds_stream(),
+              static_cast<const __nv_bfloat16 *>(h), mix, projection, scale, base, norm, out, remote);
   else
-    prepare_kernel<float>(v2, parallel_rms)<<<batch, threads, 0, ds_stream()>>>(
-        static_cast<const float *>(h), mix, projection, scale, base, norm, out, remote);
+    ww_launch(prepare_kernel<float>(v2, parallel_rms), batch, threads, 0, ds_stream(), static_cast<const float *>(h),
+              mix, projection, scale, base, norm, out, remote);
   return cudaGetLastError();
 }
 
@@ -595,10 +606,8 @@ extern "C" int ds_hc_final(int device, const float *h, float *mix, const float *
     return status;
   h += start * channels * width;
   mix += start * controls;
-  if (parallel_rms)
-    prepare<false, true><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
-  else
-    prepare<false, false><<<rows, threads, 0, ds_stream()>>>(h, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
+  ww_launch(parallel_rms ? prepare<false, true, float> : prepare<false, false, float>, rows, threads, 0, ds_stream(), h,
+            mix, nullptr, nullptr, nullptr, norm, out, nullptr);
   return cudaGetLastError();
 }
 
@@ -659,7 +668,7 @@ extern "C" int ds_hc_mix_update(int device, float *mix, const float *projection,
                                 int batch) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess)
     return status;
-  mix_update<<<batch, 64, 0, ds_stream()>>>(mix, projection, h_inv, scale, base);
+  ww_launch(mix_update, batch, 64, 0, ds_stream(), mix, projection, h_inv, scale, base);
   return cudaGetLastError();
 }
 
@@ -788,6 +797,7 @@ constexpr int hc_k = channels * width, hc_tt = 64, hc_kc = 128, hc_splits = 4;
 // 64 tokens per block: lane owns tokens lane and lane+32, warp w owns outputs
 // 3w..3w+2; each W pair is loaded once (float2) for both tokens.
 __global__ void hc_proj_parts(const __nv_bfloat16 *h, const float *w, float *parts, int batch) {
+  ww_pdl_wait();  // PDL: before the streams h (expand_prepare output) are read
   __shared__ unsigned hs[hc_tt][hc_kc / 2 + 1];
   __shared__ __align__(16) float ws[controls][hc_kc];
   const int t0 = blockIdx.x * hc_tt, split = blockIdx.y;
@@ -827,24 +837,27 @@ __global__ void hc_proj_parts(const __nv_bfloat16 *h, const float *w, float *par
     if (t < batch)
       for (int i = 0; i < 3; ++i) parts[(size_t(split) * batch + t) * controls + warp * 3 + i] = acc[u][i];
   }
+  ww_pdl_trigger();
 }
 __global__ void hc_proj_sum(const float *parts, float *out, int batch) {
+  ww_pdl_wait();  // PDL: before the split parts (hc_proj_parts output) are read
   const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
   const size_t n = size_t(batch) * controls;
   if (i >= n) return;
   float v = 0.f;
   for (int s = 0; s < hc_splits; ++s) v += parts[size_t(s) * n + i];
   out[i] = v;
+  ww_pdl_trigger();
 }
 } // namespace
 
 extern "C" size_t ds_hc_proj_parts_floats(int batch) { return size_t(hc_splits) * batch * controls; }
 extern "C" int ds_hc_proj_b(int device, const void *h, const float *w, float *parts, float *out, int batch) {
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
-  hc_proj_parts<<<dim3((batch + hc_tt - 1) / hc_tt, hc_splits), 256, 0, ds_stream()>>>(
-      static_cast<const __nv_bfloat16 *>(h), w, parts, batch);
+  ww_launch(hc_proj_parts, dim3((batch + hc_tt - 1) / hc_tt, hc_splits), 256, 0, ds_stream(),
+            static_cast<const __nv_bfloat16 *>(h), w, parts, batch);
   if (auto status = cudaGetLastError(); status != cudaSuccess) return status;
-  hc_proj_sum<<<unsigned((size_t(batch) * controls + 255) / 256), 256, 0, ds_stream()>>>(parts, out, batch);
+  ww_launch(hc_proj_sum, unsigned((size_t(batch) * controls + 255) / 256), 256, 0, ds_stream(), parts, out, batch);
   return cudaGetLastError();
 }
 extern "C" int ds_hc_prepare_b_to(int device, const void *h, float *mix, const float *projection,
@@ -905,8 +918,8 @@ extern "C" int ds_hc_final_b(int device, const void *h, float *mix, const float 
   if (auto status = cudaSetDevice(device); status != cudaSuccess) return status;
   auto *hb = static_cast<const __nv_bfloat16 *>(h) + size_t(start) * channels * width;
   mix += start * controls;
-  if (parallel_rms) prepare<false, true><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
-  else prepare<false, false><<<rows, threads, 0, ds_stream()>>>(hb, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
+  ww_launch(parallel_rms ? prepare<false, true, __nv_bfloat16> : prepare<false, false, __nv_bfloat16>, rows, threads, 0,
+            ds_stream(), hb, mix, nullptr, nullptr, nullptr, norm, out, nullptr);
   return cudaGetLastError();
 }
 extern "C" int ds_hc_capture_b(int device, const void *h, float *features, int slot, int batch) {

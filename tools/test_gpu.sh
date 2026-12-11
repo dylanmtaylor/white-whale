@@ -34,6 +34,25 @@
 # Lenient acceptance (WW_SPEC_ACCEPT=typical, src/spec_accept.rs): one GPU, no checkpoint; ds4_spec_typical vs the CPU
 # reference (<= 1 % of rows may differ near the threshold), own tokens equal to ds4_argmax / ds4_sample:
 #   env -u SHELLOPTS bash tools/test_gpu.sh spec_accept_kernel -- --nocapture
+#
+# Programmatic dependent launch (WW_PDL, docs/notes/pdl-decode-2026-12-12.md section 5):
+#   probe first (one GPU, no checkpoint): is the attribute honoured on a non-blocking stream (asserted) and on the
+#   legacy default stream the engine decodes on (printed; the plan's go / no-go):
+#     env -u SHELLOPTS bash tools/test_gpu.sh cuda_pdl_probe -- --nocapture
+#   end-to-end identity (checkpoint; ~2k and ~34k prompts, arms 0 / 1 / check / 0 flipped through the runtime cell,
+#   >= 200 decode steps per arm, tokens + target attention snapshot, PDL launches > 0 exactly in the PDL arms). It
+#   needs the production decode path (hop fusion, HC side stream, grouped attention, ...); take production.env's
+#   WW_* settings without its container paths (this script then overrides the prefix tier settings):
+#     env $(grep -E '^WW_' benchmarks/harness/production.env | grep -vE '^WW_(COLD_PLAN|SWAP_DIR|PREFIX_DIR)=' | xargs) \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_pdl_decode_identity -- --nocapture
+#   compute-sanitizer racecheck on a few check-mode decode steps of the short prompt (shared-memory hazards of the
+#   converted kernels with the early trigger; racecheck does not see inter-grid global-memory races, the check arm of
+#   the identity test does). Build the test binary with `cargo test --release --locked --features
+#   recipe-prefill,flashinfer-prefill --no-run` (it prints target/release/deps/white_whale-<hash>), then with the
+#   same production WW_* settings, the variables this script exports and WW_TEST_PDL_RACECHECK=1:
+#     compute-sanitizer --tool racecheck --racecheck-report hazard \
+#       --kernel-name "regex:mx_project|mx_sum|stable_dot|prepare|mix_update|hc_proj|normalize_rows_v2|qkv_prep|window_out_rot|hop_|route_topk|build_decode_descriptors" \
+#       target/release/deps/white_whale-<hash> cuda_pdl_decode_identity --include-ignored --exact --test-threads=1 --nocapture
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=ww_env.sh
