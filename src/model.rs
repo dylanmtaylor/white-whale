@@ -948,6 +948,9 @@ pub(crate) struct Finished {
     pub clean: bool,
     /// Another session was resident or waiting when it finished.
     pub others: bool,
+    /// The request offered tools: the chat template re-sends its reasoning
+    /// (`own_output::history_keeps_output`).
+    pub tools: bool,
 }
 
 /// Borrowed canonical checkpoint candidates while this foreground prompt is resident.
@@ -2114,12 +2117,15 @@ impl Model {
     /// `finished_tool` for tool turns, as before.
     pub(crate) fn finished_response(&mut self, session: Session, finish: Finished) {
         self.rt.set_home(session.home);
-        if finish.clean && session.own_kv && session.finished && !self.warming {
+        // Without tools a thinking response's reasoning is dropped from the
+        // re-sent history: neither option could hit (review 2026-12-12, F2).
+        let kept = own_output::history_keeps_output(&session.ids[..session.prompt_len], finish.tools, self.own_tokens);
+        if finish.clean && kept && session.own_kv && session.finished && !self.warming {
             if let Err(error) = self.store_own_kv(&session) {
                 eprintln!("own-output snapshot skipped: {error:#}");
             }
         }
-        if finish.clean && self.queue_own_replay(&session, finish.others) {
+        if finish.clean && kept && self.queue_own_replay(&session, finish.others) {
             return;
         }
         if finish.tool {
@@ -2335,7 +2341,14 @@ impl Model {
             let ends: Vec<usize> =
                 w.clips.iter().copied().filter(|&at| own_output::is_end_clip(&w.ids, at, self.own_tokens.eos)).collect();
             w.points = if w.is_prefill() { own_replay_points(w.pos, w.prompt_len, self.chunk, &ends) } else { Vec::new() };
-            if w.points.is_empty() {
+            // The replay must run the expert path of the next prompts that
+            // accept its end block (`own_output::replay_path_exact`).
+            let exact_path = own_output::replay_path_exact(
+                w.prompt_len - w.reused,
+                self.chunk,
+                crate::moe::full_tail_rows(),
+            );
+            if w.points.is_empty() || !exact_path {
                 own_output::replay_skipped();
                 return Ok(None);
             }
@@ -3111,8 +3124,9 @@ impl Model {
 
     fn store_prefill_in_domain(&mut self, session: &Session, ram_only: bool) -> Result<()> {
         self.rt.set_home(session.home);
-        if session.clips.binary_search(&session.pos).is_ok() {
-            // `WW_IDLE_OWN_OUTPUT`: only end clips are clip store points.
+        let ends = if self.turn_ends { self.own_tokens.eos } else { None };
+        if own_output::end_clip_store_at(&session.ids, &session.clips, session.pos, ends) {
+            // `WW_IDLE_OWN_OUTPUT`: end clips are store points.
             own_output::end_clip_store();
         }
         // `WW_PREFIX_STORE_ASYNC=1`: copy-stream store, published when the

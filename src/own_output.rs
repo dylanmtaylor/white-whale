@@ -212,6 +212,41 @@ pub(crate) fn virtual_next(prompt: &[u32], output: &[u32], t: Tokens) -> Option<
     Some(out)
 }
 
+/// Whether the chat template re-sends a response to `prompt` with its
+/// reasoning (src/chat.rs `render_with`, `keep_all`): always when the
+/// request offered tools, or when thinking was off (the generation prompt
+/// ends in `</think>`); otherwise the reasoning of every assistant message
+/// before the last user text is dropped and its generation prompt is
+/// re-rendered as `<｜Assistant｜></think>`, so the history differs from
+/// `prompt` + output at the prompt's last token and neither option can hit.
+/// (`chat_template_kwargs.drop_thinking=false` without tools also keeps it;
+/// such requests are skipped, which only forgoes the reuse.)
+pub(crate) fn history_keeps_output(prompt: &[u32], tools: bool, t: Tokens) -> bool {
+    tools || t.open.is_none() || prompt.last().copied() != t.open
+}
+
+/// `WW_IDLE_OWN_OUTPUT`: whether a replay that ingests `new_tokens` rows
+/// runs the expert path (`MoeCache::set_prompt_full_path`: full-format slots
+/// below `WW_FULL_TAIL_ROWS` new tokens) of every next prompt that would
+/// accept its end block. A next prompt restores at E only when
+/// `full_path(len - E) == full_path(len)` (`turn_candidates`), and
+/// `len - E` < one chunk; with `tail >= chunk` that path is the replay's
+/// whenever the restore is accepted. With `tail < chunk` a next prompt with
+/// `tail <= len - E` runs cold on the TP2 path while a short replay ran on
+/// full-format slots: not bit-exact, so such replays are skipped. Production
+/// sets `WW_FULL_TAIL_ROWS=524288`.
+pub(crate) fn replay_path_exact(new_tokens: usize, chunk: usize, tail: usize) -> bool {
+    new_tokens >= tail || chunk <= tail
+}
+
+/// Whether a store at `pos` is an end-clip store (`end_clip_stores`): an
+/// end clip of `ids` while end clips are in effect (`ends` = the
+/// end-of-sentence token). A power-of-two checkpoint that coincides with a
+/// start clip (flags off, or on) is not one.
+pub(crate) fn end_clip_store_at(ids: &[u32], clips: &[usize], pos: usize, ends: Option<u32>) -> bool {
+    ends.is_some() && clips.binary_search(&pos).is_ok() && is_end_clip(ids, pos, ends)
+}
+
 /// Whether a queued rendered next prompt `old` is superseded by `ids` (a
 /// newer rendering, or a foreground prompt): `ids` holds every token of `old`
 /// but its final `<｜User｜>` (the next message may open otherwise), so its

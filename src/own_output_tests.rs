@@ -402,3 +402,53 @@ fn end_clips_are_store_points_of_the_cold_schedule_and_restorable() {
     }
     assert!(restorable > 3, "{restorable}");
 }
+
+/// Review 2026-12-12 (F2): without tools a thinking response is re-sent
+/// without its reasoning (src/chat.rs `keep_all`; the text-level check is
+/// chat.rs `a_resent_response_renders_as_own_output_reuse_assumes`), so
+/// neither option stores or replays it; thinking off or tools offered keep it.
+#[test]
+fn only_responses_the_template_re_sends_whole_are_reused() {
+    let thinking = [tokens(1, 100), vec![A, OPEN]].concat();
+    let plain = [tokens(1, 100), vec![A, CLOSE]].concat();
+    assert!(!history_keeps_output(&thinking, false, TOK));
+    assert!(history_keeps_output(&thinking, true, TOK));
+    assert!(history_keeps_output(&plain, false, TOK) && history_keeps_output(&plain, true, TOK));
+}
+
+/// Review 2026-12-12 (F3): a replay runs `set_prompt_full_path(new rows)`;
+/// the next prompt that restores at E runs (cold) `full_path(len)` and
+/// accepts E only when `full_path(len - E) == full_path(len)`
+/// (`turn_candidates`). With `WW_FULL_TAIL_ROWS` below the chunk, a
+/// 2,000-row replay (full-format slots) and a next prompt carrying a
+/// 9,000-token tool result (cold: TP2 path, E still a candidate) disagree:
+/// such replays are skipped.
+#[test]
+fn a_replay_runs_only_on_the_expert_path_of_its_next_prompts() {
+    let full_path = |new: usize, tail: usize| new < tail;
+    let (chunk, e, replay_rows) = (12288, 40_000, 2_000);
+    for tail in [64, 1024, 8192, 12288, 24576, 524_288] {
+        let replay_full = full_path(replay_rows, tail);
+        // Every next prompt that keeps E a step end (len - E < chunk) and a candidate.
+        let disagree = (e + 1..e + chunk)
+            .step_by(97)
+            .any(|len| full_path(len - e, tail) == full_path(len, tail) && replay_full != full_path(len, tail));
+        assert_eq!(replay_path_exact(replay_rows, chunk, tail), !disagree, "tail {tail}");
+    }
+    assert!(replay_path_exact(20_000, chunk, 8192), "a long replay runs the TP2 path as well");
+}
+
+/// Review 2026-12-12 (F6): only end clips count as end-clip stores, and none
+/// while end clips are off (a power-of-two checkpoint on a start clip).
+#[test]
+fn end_clip_stores_count_end_clips_only() {
+    let mut ids = tokens(5, 70_000);
+    ids[65_535] = A; // a start whose block is 65,536 (a power of two)
+    ids[66_600] = EOS; // an end whose block is 66,560
+    let clips = clips_with(&ids, 12288, 512, A, Some(EOS));
+    assert_eq!(clips, [65_536, 66_560]);
+    assert!(!end_clip_store_at(&ids, &clips, 65_536, Some(EOS)));
+    assert!(end_clip_store_at(&ids, &clips, 66_560, Some(EOS)));
+    assert!(!end_clip_store_at(&ids, &clips, 66_560, None), "end clips off");
+    assert!(!end_clip_store_at(&ids, &clips, 66_624, Some(EOS)), "not a clip");
+}

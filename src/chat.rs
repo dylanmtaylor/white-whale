@@ -990,6 +990,10 @@ impl Parser {
         }
         Ok(events)
     }
+    /// The request offered tools (its history keeps every reasoning).
+    pub fn tools(&self) -> bool {
+        self.tools
+    }
     /// Still inside the thinking section (before `</think>`).
     pub fn reasoning(&self) -> bool {
         matches!(self.phase, Phase::Reason)
@@ -1051,6 +1055,55 @@ mod tests {
         );
         assert_eq!(parser.stop.as_deref(), Some("STOP"));
         assert!(parser.push("", true).unwrap().is_empty());
+    }
+
+    /// Own-output reuse (src/own_output.rs `virtual_next`, review 2026-12-12)
+    /// at the text level: a response parsed as the API returns it and re-sent
+    /// as history renders as the previous prompt + the generated text + EOS +
+    /// `<｜User｜>` with tools, on the OpenAI and the Anthropic wire; without
+    /// tools (thinking on) the reasoning is dropped and the old generation
+    /// prompt re-renders as `</think>` (`history_keeps_output` false); a client
+    /// that drops the reasoning or re-serialises a JSON argument differs too.
+    #[test]
+    fn a_resent_response_renders_as_own_output_reuse_assumes() {
+        let s = |req: &Value| -> String { render(req).unwrap().0 .0.into_iter().map(|(s, _)| s).collect() };
+        let generated = "Plan.</think>Looking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"lookup\">\n<｜DSML｜ parameter name=\"q\" string=\"true\">x y</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"n\" string=\"false\">[3, true]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        let mut parser = Parser::new(true, true, vec![]);
+        let (mut reason, mut text, mut calls) = (String::new(), String::new(), vec![]);
+        for event in parser.push(generated, true).unwrap() {
+            match event {
+                Delta::Reason(r) => reason += &r,
+                Delta::Text(t) => text += &t,
+                Delta::Tool(c) => calls.push(c),
+            }
+        }
+        let args = calls[0].args.clone();
+        let user = json!({"role":"user","content":"find x"});
+        let openai_tools = json!([{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]);
+        let openai = |reasoning: &str, arguments: String| {
+            json!({"tools": openai_tools, "messages":[user, {"role":"assistant","content":text,"reasoning_content":reasoning,
+                "tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":arguments}}]},
+                {"role":"tool","tool_call_id":"c1","content":"found"}]})
+        };
+        let prompt = s(&json!({"tools": openai_tools, "messages":[user]}));
+        assert!(prompt.ends_with("<｜Assistant｜><think>"));
+        let want = format!("{prompt}{generated}<｜end▁of▁sentence｜><｜User｜>");
+        assert!(s(&openai(&reason, args.to_string())).starts_with(&want), "OpenAI wire");
+        let anthropic = json!({"tools":[{"name":"lookup","input_schema":{"type":"object"}}], "messages":[user,
+            {"role":"assistant","content":[{"type":"thinking","thinking":reason},{"type":"text","text":text},
+                {"type":"tool_use","id":"c1","name":"lookup","input":args}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"found"}]}]});
+        assert!(s(&anthropic).starts_with(&want), "Anthropic wire");
+        // Misses (the replay is idle time only): reasoning dropped by the client,
+        // or the model wrote JSON the template re-serialises otherwise.
+        assert!(!s(&openai("", args.to_string())).starts_with(&want));
+        assert!(!s(&openai(&reason, args.to_string())).starts_with(&want.replace("[3, true]", "[3,true]")));
+        // No tools, thinking on: the old generation prompt becomes `</think>`.
+        let plain = s(&json!({"messages":[user]}));
+        let next = s(&json!({"messages":[user, {"role":"assistant","content":"Done.","reasoning_content":"Plan."},
+            {"role":"user","content":"more"}]}));
+        assert!(plain.ends_with("<think>") && !next.starts_with(&plain));
+        assert!(next.starts_with(&format!("{}</think>Done.<｜end▁of▁sentence｜><｜User｜>", &plain[..plain.len() - OPEN.len()])));
     }
 
     #[test]

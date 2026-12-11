@@ -843,7 +843,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
         let mut outcomes = outcomes.into_iter();
         // Requests that ended without an error in this step: handed to the
         // engine after the pass, when it is known who else is resident.
-        let mut ended: Vec<(E::Session, bool, bool)> = Vec::new();
+        let mut ended: Vec<(E::Session, bool, bool, bool)> = Vec::new();
         for (index, slot) in slots.iter_mut().enumerate() {
             let Some(a) = slot else { continue };
             if !a.ready {
@@ -885,16 +885,16 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
             let clean = terminal.is_ok() && a.parser.stop.is_none();
             respond(a.reply, &a.output, terminal, runtime);
             if clean {
-                ended.push((a.session, tool, clean));
+                ended.push((a.session, tool, clean, a.parser.tools()));
             }
         }
         // `others`: any session still resident or waiting, or another one
         // that ended in this step (`WW_IDLE_OWN_OUTPUT=solo`).
         let staying = slots.iter().flatten().count() + waiting.len();
         let count = ended.len();
-        for (session, tool, clean) in ended {
+        for (session, tool, clean, tools) in ended {
             let others = staying + count > 1;
-            engine.finished(session, crate::model::Finished { tool, clean, others });
+            engine.finished(session, crate::model::Finished { tool, clean, others, tools });
         }
     }
 }
