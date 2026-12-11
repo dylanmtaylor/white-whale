@@ -320,6 +320,7 @@ class Images(WwTestCase):
         self.assertIn("not present locally", r.stderr)
         self.assertIn("WW_TP2_IMAGE=ghcr.io/x/white-whale:1",
                       (self.repo / "deploy/.env").read_text().splitlines())
+        self.assertEqual((self.repo / "deploy/.env").stat().st_mode & 0o777, 0o600)
 
     def test_rollback_without_history_uses_the_changelog(self):
         (self.repo / "CHANGELOG.md").write_text(

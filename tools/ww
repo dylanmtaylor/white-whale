@@ -447,6 +447,8 @@ def write_image(tag, previous):
     if not done:
         out += [f"# ww: previous WW_TP2_IMAGE={previous} ({stamp})", f"WW_TP2_IMAGE={tag}"]
     DEPLOY_ENV.parent.mkdir(parents=True, exist_ok=True)
+    if not DEPLOY_ENV.exists():
+        DEPLOY_ENV.touch(mode=0o600)  # it will usually hold the key (deploy/.env.example)
     DEPLOY_ENV.write_text("\n".join(out) + "\n")
 
 
