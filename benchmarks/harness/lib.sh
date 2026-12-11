@@ -96,7 +96,9 @@ compose() {
 # "Reasoning style"), which changes every thinking prompt and so every greedy reference hash (r82, the planning
 # hashes, PRIME_REF, NEEDLE_REF, the app fixture); harness servers boot without it so controls stay comparable to
 # the stored references. Pass WW_THINK_STYLE=terse as an ENV=VAL argument (or BOOT_ENV / an arm flag) to measure it.
-HARNESS_PINS=(WW_THINK_STYLE=none)
+# WW_DEFAULT_MAX_TOKENS= (engine default: the remaining window): harness boots read deploy/.env too, which on the
+# workstation caps OpenAI-wire requests without max_tokens at 65536 for its shared clients (docs/workstation.md).
+HARNESS_PINS=(WW_THINK_STYLE=none WW_DEFAULT_MAX_TOKENS=)
 apply_env() {
     set -a; source "$HARNESS/production.env"; set +a
     local pin; for pin in "${HARNESS_PINS[@]}"; do export "$pin"; done

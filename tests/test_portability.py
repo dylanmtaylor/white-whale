@@ -58,6 +58,7 @@ class RestoreProduction(unittest.TestCase):
                 export WW_EXTRA_COMPOSE="-f extra.yml" WW_HOST_PREFIX_DIR={t}/prefix
                 env | grep -c '^WW_' > {t}/exported
                 echo "$WW_THINK_STYLE" > {t}/style
+                echo "[${{WW_DEFAULT_MAX_TOKENS-unset}}]" > {t}/max_tokens
                 apply_env WW_THINK_STYLE=terse; echo "$WW_THINK_STYLE" > {t}/style_arg
                 apply_env
                 restore_production
@@ -75,6 +76,7 @@ class RestoreProduction(unittest.TestCase):
             self.assertGreater(int((t / "exported").read_text()), 100, "apply_env exported production.env")
             # Identity pin over production.env's terse style; an ENV=VAL argument still wins.
             self.assertEqual((t / "style").read_text().strip(), "none")
+            self.assertEqual((t / "max_tokens").read_text().strip(), "[]")  # deploy/.env's client cap pinned off
             self.assertEqual((t / "style_arg").read_text().strip(), "terse")
             setup = (t / "setup_vars").read_text().split()
             for name in REVIEW_LIST:
