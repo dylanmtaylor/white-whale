@@ -1,0 +1,467 @@
+device name="NVIDIA RTX PRO 6000 Blackwell Workstation Edition" sms=188 capacity_gu=2256 capacity_down=2256
+copy_probe gib=1 ms=1.464 gbps=733.3
+identity set=sweep1 variant=flat gu=identical
+identity set=sweep1 variant=flat_min gu=identical
+identity set=sweep1 variant=flat down=identical
+identity set=sweep1 variant=flat_min down=identical
+launch set=sweep1 jobs=1 rows=1 variant=stock proj=gu us_med=10.21 us_p10=10.21 us_p90=10.24 tbps=0.867
+launch set=sweep1 jobs=1 rows=1 variant=stock proj=down us_med=6.14 us_p10=6.14 us_p90=6.14 tbps=0.720
+pass set=sweep1 jobs=1 rows=1 variant=stock us_med=16.35
+launch set=sweep1 jobs=1 rows=1 variant=flat proj=gu us_med=10.21 us_p10=10.21 us_p90=10.24 tbps=0.867
+launch set=sweep1 jobs=1 rows=1 variant=flat proj=down us_med=6.14 us_p10=6.14 us_p90=6.14 tbps=0.720
+pass set=sweep1 jobs=1 rows=1 variant=flat us_med=16.35
+launch set=sweep1 jobs=1 rows=1 variant=flat_min proj=gu us_med=12.26 us_p10=12.26 us_p90=12.29 tbps=0.722
+launch set=sweep1 jobs=1 rows=1 variant=flat_min proj=down us_med=8.19 us_p10=8.19 us_p90=8.19 tbps=0.540
+pass set=sweep1 jobs=1 rows=1 variant=flat_min us_med=20.45
+identity set=sweep2 variant=flat gu=identical
+identity set=sweep2 variant=flat_min gu=identical
+identity set=sweep2 variant=flat down=identical
+identity set=sweep2 variant=flat_min down=identical
+launch set=sweep2 jobs=2 rows=2 variant=stock proj=gu us_med=18.40 us_p10=18.40 us_p90=18.43 tbps=0.962
+launch set=sweep2 jobs=2 rows=2 variant=stock proj=down us_med=12.29 us_p10=12.29 us_p90=12.29 tbps=0.720
+pass set=sweep2 jobs=2 rows=2 variant=stock us_med=30.69
+launch set=sweep2 jobs=2 rows=2 variant=flat proj=gu us_med=18.40 us_p10=18.40 us_p90=18.43 tbps=0.962
+launch set=sweep2 jobs=2 rows=2 variant=flat proj=down us_med=12.29 us_p10=12.29 us_p90=12.29 tbps=0.720
+pass set=sweep2 jobs=2 rows=2 variant=flat us_med=30.69
+launch set=sweep2 jobs=2 rows=2 variant=flat_min proj=gu us_med=22.50 us_p10=22.50 us_p90=22.53 tbps=0.787
+launch set=sweep2 jobs=2 rows=2 variant=flat_min proj=down us_med=12.29 us_p10=12.29 us_p90=12.29 tbps=0.720
+pass set=sweep2 jobs=2 rows=2 variant=flat_min us_med=34.78
+identity set=sweep3 variant=flat gu=identical
+identity set=sweep3 variant=flat_min gu=identical
+identity set=sweep3 variant=flat down=identical
+identity set=sweep3 variant=flat_min down=identical
+launch set=sweep3 jobs=3 rows=4 variant=stock proj=gu us_med=22.50 us_p10=22.50 us_p90=22.53 tbps=1.180
+launch set=sweep3 jobs=3 rows=4 variant=stock proj=down us_med=14.34 us_p10=12.29 us_p90=14.37 tbps=0.926
+pass set=sweep3 jobs=3 rows=4 variant=stock us_med=36.83
+launch set=sweep3 jobs=3 rows=4 variant=flat proj=gu us_med=22.50 us_p10=22.50 us_p90=22.53 tbps=1.180
+launch set=sweep3 jobs=3 rows=4 variant=flat proj=down us_med=14.34 us_p10=12.29 us_p90=14.37 tbps=0.926
+pass set=sweep3 jobs=3 rows=4 variant=flat us_med=36.83
+launch set=sweep3 jobs=3 rows=4 variant=flat_min proj=gu us_med=24.58 us_p10=24.54 us_p90=26.62 tbps=1.080
+launch set=sweep3 jobs=3 rows=4 variant=flat_min proj=down us_med=14.34 us_p10=14.34 us_p90=14.34 tbps=0.926
+pass set=sweep3 jobs=3 rows=4 variant=flat_min us_med=38.91
+identity set=sweep4 variant=flat gu=identical
+identity set=sweep4 variant=flat_min gu=identical
+identity set=sweep4 variant=flat down=identical
+identity set=sweep4 variant=flat_min down=identical
+launch set=sweep4 jobs=4 rows=7 variant=stock proj=gu us_med=34.82 us_p10=34.82 us_p90=34.85 tbps=1.016
+launch set=sweep4 jobs=4 rows=7 variant=stock proj=down us_med=20.48 us_p10=20.48 us_p90=20.48 tbps=0.864
+pass set=sweep4 jobs=4 rows=7 variant=stock us_med=55.30
+launch set=sweep4 jobs=4 rows=7 variant=flat proj=gu us_med=40.96 us_p10=40.93 us_p90=40.99 tbps=0.864
+launch set=sweep4 jobs=4 rows=7 variant=flat proj=down us_med=22.53 us_p10=22.53 us_p90=22.56 tbps=0.785
+pass set=sweep4 jobs=4 rows=7 variant=flat us_med=63.49
+launch set=sweep4 jobs=4 rows=7 variant=flat_min proj=gu us_med=43.01 us_p10=43.01 us_p90=45.06 tbps=0.823
+launch set=sweep4 jobs=4 rows=7 variant=flat_min proj=down us_med=22.53 us_p10=22.53 us_p90=22.53 tbps=0.785
+pass set=sweep4 jobs=4 rows=7 variant=flat_min us_med=65.54
+identity set=sweep5 variant=flat gu=identical
+identity set=sweep5 variant=flat_min gu=identical
+identity set=sweep5 variant=flat down=identical
+identity set=sweep5 variant=flat_min down=identical
+launch set=sweep5 jobs=5 rows=8 variant=stock proj=gu us_med=36.86 us_p10=36.83 us_p90=38.91 tbps=1.200
+launch set=sweep5 jobs=5 rows=8 variant=stock proj=down us_med=22.53 us_p10=22.53 us_p90=22.56 tbps=0.982
+pass set=sweep5 jobs=5 rows=8 variant=stock us_med=59.39
+launch set=sweep5 jobs=5 rows=8 variant=flat proj=gu us_med=43.01 us_p10=43.01 us_p90=45.06 tbps=1.029
+launch set=sweep5 jobs=5 rows=8 variant=flat proj=down us_med=24.58 us_p10=24.58 us_p90=24.58 tbps=0.900
+pass set=sweep5 jobs=5 rows=8 variant=flat us_med=67.58
+launch set=sweep5 jobs=5 rows=8 variant=flat_min proj=gu us_med=45.06 us_p10=45.06 us_p90=45.09 tbps=0.982
+launch set=sweep5 jobs=5 rows=8 variant=flat_min proj=down us_med=24.58 us_p10=24.58 us_p90=24.58 tbps=0.900
+pass set=sweep5 jobs=5 rows=8 variant=flat_min us_med=69.63
+identity set=sweep6 variant=flat gu=identical
+identity set=sweep6 variant=flat_min gu=identical
+identity set=sweep6 variant=flat down=identical
+identity set=sweep6 variant=flat_min down=identical
+launch set=sweep6 jobs=6 rows=9 variant=stock proj=gu us_med=40.96 us_p10=40.96 us_p90=43.01 tbps=1.296
+launch set=sweep6 jobs=6 rows=9 variant=stock proj=down us_med=24.58 us_p10=24.58 us_p90=24.58 tbps=1.080
+pass set=sweep6 jobs=6 rows=9 variant=stock us_med=65.54
+launch set=sweep6 jobs=6 rows=9 variant=flat proj=gu us_med=47.10 us_p10=47.10 us_p90=49.15 tbps=1.127
+launch set=sweep6 jobs=6 rows=9 variant=flat proj=down us_med=26.62 us_p10=26.62 us_p90=26.62 tbps=0.997
+pass set=sweep6 jobs=6 rows=9 variant=flat us_med=73.73
+launch set=sweep6 jobs=6 rows=9 variant=flat_min proj=gu us_med=49.15 us_p10=47.10 us_p90=49.18 tbps=1.080
+launch set=sweep6 jobs=6 rows=9 variant=flat_min proj=down us_med=26.62 us_p10=26.59 us_p90=26.62 tbps=0.997
+pass set=sweep6 jobs=6 rows=9 variant=flat_min us_med=75.78
+identity set=sweep7 variant=flat gu=identical
+identity set=sweep7 variant=flat_min gu=identical
+identity set=sweep7 variant=flat down=identical
+identity set=sweep7 variant=flat_min down=identical
+launch set=sweep7 jobs=7 rows=11 variant=stock proj=gu us_med=45.06 us_p10=45.06 us_p90=45.09 tbps=1.375
+launch set=sweep7 jobs=7 rows=11 variant=stock proj=down us_med=26.62 us_p10=26.62 us_p90=26.62 tbps=1.163
+pass set=sweep7 jobs=7 rows=11 variant=stock us_med=71.68
+launch set=sweep7 jobs=7 rows=11 variant=flat proj=gu us_med=51.23 us_p10=51.20 us_p90=53.28 tbps=1.209
+launch set=sweep7 jobs=7 rows=11 variant=flat proj=down us_med=30.69 us_p10=28.64 us_p90=30.72 tbps=1.009
+pass set=sweep7 jobs=7 rows=11 variant=flat us_med=81.92
+launch set=sweep7 jobs=7 rows=11 variant=flat_min proj=gu us_med=53.25 us_p10=51.20 us_p90=53.28 tbps=1.163
+launch set=sweep7 jobs=7 rows=11 variant=flat_min proj=down us_med=28.67 us_p10=28.64 us_p90=30.72 tbps=1.080
+pass set=sweep7 jobs=7 rows=11 variant=flat_min us_med=81.92
+identity set=sweep8 variant=flat gu=identical
+identity set=sweep8 variant=flat_min gu=identical
+identity set=sweep8 variant=flat down=identical
+identity set=sweep8 variant=flat_min down=identical
+launch set=sweep8 jobs=8 rows=14 variant=stock proj=gu us_med=57.38 us_p10=57.38 us_p90=57.41 tbps=1.234
+launch set=sweep8 jobs=8 rows=14 variant=stock proj=down us_med=32.74 us_p10=32.74 us_p90=32.74 tbps=1.081
+pass set=sweep8 jobs=8 rows=14 variant=stock us_med=90.11
+launch set=sweep8 jobs=8 rows=14 variant=flat proj=gu us_med=67.62 us_p10=65.57 us_p90=67.65 tbps=1.047
+launch set=sweep8 jobs=8 rows=14 variant=flat proj=down us_med=36.83 us_p10=34.78 us_p90=36.86 tbps=0.961
+pass set=sweep8 jobs=8 rows=14 variant=flat us_med=104.45
+launch set=sweep8 jobs=8 rows=14 variant=flat_min proj=gu us_med=67.62 us_p10=67.62 us_p90=69.66 tbps=1.047
+launch set=sweep8 jobs=8 rows=14 variant=flat_min proj=down us_med=34.78 us_p10=34.78 us_p90=36.80 tbps=1.017
+pass set=sweep8 jobs=8 rows=14 variant=flat_min us_med=102.40
+identity set=sweep9 variant=flat gu=identical
+identity set=sweep9 variant=flat_min gu=identical
+identity set=sweep9 variant=flat down=identical
+identity set=sweep9 variant=flat_min down=identical
+launch set=sweep9 jobs=9 rows=15 variant=stock proj=gu us_med=61.47 us_p10=47.17 us_p90=61.47 tbps=1.295
+launch set=sweep9 jobs=9 rows=15 variant=stock proj=down us_med=34.78 us_p10=32.77 us_p90=34.78 tbps=1.145
+pass set=sweep9 jobs=9 rows=15 variant=stock us_med=96.26
+launch set=sweep9 jobs=9 rows=15 variant=flat proj=gu us_med=71.71 us_p10=69.66 us_p90=71.74 tbps=1.110
+launch set=sweep9 jobs=9 rows=15 variant=flat proj=down us_med=38.88 us_p10=36.83 us_p90=38.88 tbps=1.024
+pass set=sweep9 jobs=9 rows=15 variant=flat us_med=110.59
+launch set=sweep9 jobs=9 rows=15 variant=flat_min proj=gu us_med=71.71 us_p10=65.57 us_p90=73.76 tbps=1.110
+launch set=sweep9 jobs=9 rows=15 variant=flat_min proj=down us_med=36.83 us_p10=32.74 us_p90=36.83 tbps=1.081
+pass set=sweep9 jobs=9 rows=15 variant=flat_min us_med=108.54
+identity set=sweep10 variant=flat gu=identical
+identity set=sweep10 variant=flat_min gu=identical
+identity set=sweep10 variant=flat down=identical
+identity set=sweep10 variant=flat_min down=identical
+launch set=sweep10 jobs=10 rows=16 variant=stock proj=gu us_med=65.57 us_p10=59.46 us_p90=67.62 tbps=1.349
+launch set=sweep10 jobs=10 rows=16 variant=stock proj=down us_med=36.83 us_p10=36.83 us_p90=36.86 tbps=1.201
+pass set=sweep10 jobs=10 rows=16 variant=stock us_med=102.40
+launch set=sweep10 jobs=10 rows=16 variant=flat proj=gu us_med=75.81 us_p10=73.79 us_p90=77.86 tbps=1.167
+launch set=sweep10 jobs=10 rows=16 variant=flat proj=down us_med=40.93 us_p10=40.90 us_p90=40.93 tbps=1.081
+pass set=sweep10 jobs=10 rows=16 variant=flat us_med=116.74
+launch set=sweep10 jobs=10 rows=16 variant=flat_min proj=gu us_med=75.81 us_p10=69.70 us_p90=75.81 tbps=1.167
+launch set=sweep10 jobs=10 rows=16 variant=flat_min proj=down us_med=38.88 us_p10=38.85 us_p90=38.88 tbps=1.138
+pass set=sweep10 jobs=10 rows=16 variant=flat_min us_med=114.69
+identity set=sweep11 variant=flat gu=identical
+identity set=sweep11 variant=flat_min gu=identical
+identity set=sweep11 variant=flat down=identical
+identity set=sweep11 variant=flat_min down=identical
+launch set=sweep11 jobs=11 rows=18 variant=stock proj=gu us_med=71.71 us_p10=69.66 us_p90=71.74 tbps=1.357
+launch set=sweep11 jobs=11 rows=18 variant=stock proj=down us_med=42.98 us_p10=40.93 us_p90=42.98 tbps=1.132
+pass set=sweep11 jobs=11 rows=18 variant=stock us_med=114.69
+launch set=sweep11 jobs=11 rows=18 variant=flat proj=gu us_med=81.95 us_p10=79.94 us_p90=81.98 tbps=1.188
+launch set=sweep11 jobs=11 rows=18 variant=flat proj=down us_med=47.07 us_p10=47.07 us_p90=47.07 tbps=1.034
+pass set=sweep11 jobs=11 rows=18 variant=flat us_med=129.02
+launch set=sweep11 jobs=11 rows=18 variant=flat_min proj=gu us_med=79.90 us_p10=77.86 us_p90=79.94 tbps=1.218
+launch set=sweep11 jobs=11 rows=18 variant=flat_min proj=down us_med=47.07 us_p10=45.02 us_p90=47.07 tbps=1.034
+pass set=sweep11 jobs=11 rows=18 variant=flat_min us_med=126.98
+identity set=sweep12 variant=flat gu=identical
+identity set=sweep12 variant=flat_min gu=identical
+identity set=sweep12 variant=flat down=identical
+identity set=sweep12 variant=flat_min down=identical
+launch set=sweep12 jobs=12 rows=21 variant=stock proj=gu us_med=81.95 us_p10=79.90 us_p90=81.98 tbps=1.295
+launch set=sweep12 jobs=12 rows=21 variant=stock proj=down us_med=42.98 us_p10=42.98 us_p90=45.02 tbps=1.235
+pass set=sweep12 jobs=12 rows=21 variant=stock us_med=124.93
+launch set=sweep12 jobs=12 rows=21 variant=flat proj=gu us_med=96.29 us_p10=94.24 us_p90=96.32 tbps=1.103
+launch set=sweep12 jobs=12 rows=21 variant=flat proj=down us_med=49.12 us_p10=47.07 us_p90=49.12 tbps=1.081
+pass set=sweep12 jobs=12 rows=21 variant=flat us_med=145.41
+launch set=sweep12 jobs=12 rows=21 variant=flat_min proj=gu us_med=94.24 us_p10=92.19 us_p90=96.32 tbps=1.127
+launch set=sweep12 jobs=12 rows=21 variant=flat_min proj=down us_med=47.07 us_p10=47.04 us_p90=47.07 tbps=1.128
+pass set=sweep12 jobs=12 rows=21 variant=flat_min us_med=141.31
+identity set=sweep13 variant=flat gu=identical
+identity set=sweep13 variant=flat_min gu=identical
+identity set=sweep13 variant=flat down=identical
+identity set=sweep13 variant=flat_min down=identical
+launch set=sweep13 jobs=13 rows=22 variant=stock proj=gu us_med=86.05 us_p10=86.05 us_p90=88.10 tbps=1.337
+launch set=sweep13 jobs=13 rows=22 variant=stock proj=down us_med=45.02 us_p10=44.99 us_p90=45.02 tbps=1.277
+pass set=sweep13 jobs=13 rows=22 variant=stock us_med=131.07
+launch set=sweep13 jobs=13 rows=22 variant=flat proj=gu us_med=98.37 us_p10=98.34 us_p90=100.38 tbps=1.169
+launch set=sweep13 jobs=13 rows=22 variant=flat proj=down us_med=51.17 us_p10=49.15 us_p90=51.20 tbps=1.124
+pass set=sweep13 jobs=13 rows=22 variant=flat us_med=149.54
+launch set=sweep13 jobs=13 rows=22 variant=flat_min proj=gu us_med=98.34 us_p10=96.32 us_p90=100.38 tbps=1.170
+launch set=sweep13 jobs=13 rows=22 variant=flat_min proj=down us_med=49.12 us_p10=47.07 us_p90=49.12 tbps=1.171
+pass set=sweep13 jobs=13 rows=22 variant=flat_min us_med=147.46
+identity set=sweep14 variant=flat gu=identical
+identity set=sweep14 variant=flat_min gu=identical
+identity set=sweep14 variant=flat down=identical
+identity set=sweep14 variant=flat_min down=identical
+launch set=sweep14 jobs=14 rows=23 variant=stock proj=gu us_med=90.18 us_p10=90.11 us_p90=92.19 tbps=1.374
+launch set=sweep14 jobs=14 rows=23 variant=stock proj=down us_med=49.12 us_p10=47.07 us_p90=49.15 tbps=1.261
+pass set=sweep14 jobs=14 rows=23 variant=stock us_med=139.30
+launch set=sweep14 jobs=14 rows=23 variant=flat proj=gu us_med=104.48 us_p10=104.45 us_p90=106.53 tbps=1.186
+launch set=sweep14 jobs=14 rows=23 variant=flat proj=down us_med=53.22 us_p10=51.17 us_p90=55.30 tbps=1.164
+pass set=sweep14 jobs=14 rows=23 variant=flat us_med=157.70
+launch set=sweep14 jobs=14 rows=23 variant=flat_min proj=gu us_med=102.40 us_p10=100.38 us_p90=104.48 tbps=1.210
+launch set=sweep14 jobs=14 rows=23 variant=flat_min proj=down us_med=51.17 us_p10=51.17 us_p90=53.22 tbps=1.210
+pass set=sweep14 jobs=14 rows=23 variant=flat_min us_med=153.57
+identity set=sweep15 variant=flat gu=identical
+identity set=sweep15 variant=flat_min gu=identical
+identity set=sweep15 variant=flat down=identical
+identity set=sweep15 variant=flat_min down=identical
+launch set=sweep15 jobs=15 rows=25 variant=stock proj=gu us_med=96.29 us_p10=96.26 us_p90=98.34 tbps=1.378
+launch set=sweep15 jobs=15 rows=25 variant=stock proj=down us_med=53.25 us_p10=53.22 us_p90=53.25 tbps=1.246
+pass set=sweep15 jobs=15 rows=25 variant=stock us_med=149.54
+launch set=sweep15 jobs=15 rows=25 variant=flat proj=gu us_med=110.62 us_p10=110.59 us_p90=112.67 tbps=1.200
+launch set=sweep15 jobs=15 rows=25 variant=flat proj=down us_med=61.41 us_p10=59.36 us_p90=63.46 tbps=1.081
+pass set=sweep15 jobs=15 rows=25 variant=flat us_med=172.03
+launch set=sweep15 jobs=15 rows=25 variant=flat_min proj=gu us_med=108.58 us_p10=106.53 us_p90=110.62 tbps=1.222
+launch set=sweep15 jobs=15 rows=25 variant=flat_min proj=down us_med=59.36 us_p10=57.31 us_p90=59.39 tbps=1.118
+pass set=sweep15 jobs=15 rows=25 variant=flat_min us_med=167.94
+identity set=sweep16 variant=flat gu=identical
+identity set=sweep16 variant=flat_min gu=identical
+identity set=sweep16 variant=flat down=identical
+identity set=sweep16 variant=flat_min down=identical
+launch set=sweep16 jobs=16 rows=28 variant=stock proj=gu us_med=106.53 us_p10=106.50 us_p90=108.58 tbps=1.329
+launch set=sweep16 jobs=16 rows=28 variant=stock proj=down us_med=55.30 us_p10=55.26 us_p90=55.30 tbps=1.280
+pass set=sweep16 jobs=16 rows=28 variant=stock us_med=161.82
+launch set=sweep16 jobs=16 rows=28 variant=flat proj=gu us_med=122.88 us_p10=120.83 us_p90=124.93 tbps=1.152
+launch set=sweep16 jobs=16 rows=28 variant=flat proj=down us_med=61.44 us_p10=61.41 us_p90=61.44 tbps=1.152
+pass set=sweep16 jobs=16 rows=28 variant=flat us_med=184.32
+launch set=sweep16 jobs=16 rows=28 variant=flat_min proj=gu us_med=120.86 us_p10=118.82 us_p90=122.88 tbps=1.171
+launch set=sweep16 jobs=16 rows=28 variant=flat_min proj=down us_med=61.44 us_p10=59.39 us_p90=61.44 tbps=1.152
+pass set=sweep16 jobs=16 rows=28 variant=flat_min us_med=182.30
+identity set=sweep17 variant=flat gu=identical
+identity set=sweep17 variant=flat_min gu=identical
+identity set=sweep17 variant=flat down=identical
+identity set=sweep17 variant=flat_min down=identical
+launch set=sweep17 jobs=17 rows=29 variant=stock proj=gu us_med=112.64 us_p10=110.59 us_p90=112.67 tbps=1.335
+launch set=sweep17 jobs=17 rows=29 variant=stock proj=down us_med=57.34 us_p10=57.31 us_p90=59.39 tbps=1.311
+pass set=sweep17 jobs=17 rows=29 variant=stock us_med=169.98
+launch set=sweep17 jobs=17 rows=29 variant=flat proj=gu us_med=129.02 us_p10=126.98 us_p90=129.06 tbps=1.166
+launch set=sweep17 jobs=17 rows=29 variant=flat proj=down us_med=63.49 us_p10=63.46 us_p90=65.54 tbps=1.185
+pass set=sweep17 jobs=17 rows=29 variant=flat us_med=192.51
+launch set=sweep17 jobs=17 rows=29 variant=flat_min proj=gu us_med=124.93 us_p10=122.88 us_p90=126.98 tbps=1.204
+launch set=sweep17 jobs=17 rows=29 variant=flat_min proj=down us_med=63.49 us_p10=61.44 us_p90=65.54 tbps=1.185
+pass set=sweep17 jobs=17 rows=29 variant=flat_min us_med=188.42
+identity set=sweep18 variant=flat gu=identical
+identity set=sweep18 variant=flat_min gu=identical
+identity set=sweep18 variant=flat down=identical
+identity set=sweep18 variant=flat_min down=identical
+launch set=sweep18 jobs=18 rows=30 variant=stock proj=gu us_med=116.74 us_p10=116.74 us_p90=116.77 tbps=1.364
+launch set=sweep18 jobs=18 rows=30 variant=stock proj=down us_med=63.49 us_p10=63.49 us_p90=63.49 tbps=1.254
+pass set=sweep18 jobs=18 rows=30 variant=stock us_med=180.22
+launch set=sweep18 jobs=18 rows=30 variant=flat proj=gu us_med=133.15 us_p10=133.12 us_p90=135.20 tbps=1.196
+launch set=sweep18 jobs=18 rows=30 variant=flat proj=down us_med=75.78 us_p10=71.68 us_p90=79.84 tbps=1.051
+pass set=sweep18 jobs=18 rows=30 variant=flat us_med=208.93
+launch set=sweep18 jobs=18 rows=30 variant=flat_min proj=gu us_med=129.06 us_p10=126.98 us_p90=131.10 tbps=1.234
+launch set=sweep18 jobs=18 rows=30 variant=flat_min proj=down us_med=71.68 us_p10=69.63 us_p90=73.73 tbps=1.111
+pass set=sweep18 jobs=18 rows=30 variant=flat_min us_med=200.74
+identity set=sweep19 variant=flat gu=identical
+identity set=sweep19 variant=flat_min gu=identical
+identity set=sweep19 variant=flat down=identical
+identity set=sweep19 variant=flat_min down=identical
+launch set=sweep19 jobs=19 rows=32 variant=stock proj=gu us_med=122.88 us_p10=120.83 us_p90=122.88 tbps=1.368
+launch set=sweep19 jobs=19 rows=32 variant=stock proj=down us_med=65.54 us_p10=65.54 us_p90=67.58 tbps=1.282
+pass set=sweep19 jobs=19 rows=32 variant=stock us_med=188.42
+launch set=sweep19 jobs=19 rows=32 variant=flat proj=gu us_med=139.26 us_p10=137.22 us_p90=139.30 tbps=1.207
+launch set=sweep19 jobs=19 rows=32 variant=flat proj=down us_med=73.73 us_p10=73.70 us_p90=75.78 tbps=1.140
+pass set=sweep19 jobs=19 rows=32 variant=flat us_med=212.99
+launch set=sweep19 jobs=19 rows=32 variant=flat_min proj=gu us_med=137.22 us_p10=135.17 us_p90=139.26 tbps=1.225
+launch set=sweep19 jobs=19 rows=32 variant=flat_min proj=down us_med=73.73 us_p10=73.70 us_p90=75.78 tbps=1.140
+pass set=sweep19 jobs=19 rows=32 variant=flat_min us_med=210.94
+identity set=sweep20 variant=flat gu=identical
+identity set=sweep20 variant=flat_min gu=identical
+identity set=sweep20 variant=flat down=identical
+identity set=sweep20 variant=flat_min down=identical
+launch set=sweep20 jobs=20 rows=35 variant=stock proj=gu us_med=131.07 us_p10=129.09 us_p90=131.10 tbps=1.350
+launch set=sweep20 jobs=20 rows=35 variant=stock proj=down us_med=67.58 us_p10=67.58 us_p90=69.63 tbps=1.309
+pass set=sweep20 jobs=20 rows=35 variant=stock us_med=198.66
+launch set=sweep20 jobs=20 rows=35 variant=flat proj=gu us_med=153.60 us_p10=151.58 us_p90=155.65 tbps=1.152
+launch set=sweep20 jobs=20 rows=35 variant=flat proj=down us_med=77.82 us_p10=75.78 us_p90=77.82 tbps=1.137
+pass set=sweep20 jobs=20 rows=35 variant=flat us_med=231.42
+launch set=sweep20 jobs=20 rows=35 variant=flat_min proj=gu us_med=147.46 us_p10=145.41 us_p90=149.54 tbps=1.200
+launch set=sweep20 jobs=20 rows=35 variant=flat_min proj=down us_med=75.78 us_p10=75.74 us_p90=77.82 tbps=1.168
+pass set=sweep20 jobs=20 rows=35 variant=flat_min us_med=223.23
+identity set=sweep21 variant=flat gu=identical
+identity set=sweep21 variant=flat_min gu=identical
+identity set=sweep21 variant=flat down=identical
+identity set=sweep21 variant=flat_min down=identical
+launch set=sweep21 jobs=21 rows=36 variant=stock proj=gu us_med=137.22 us_p10=135.17 us_p90=137.25 tbps=1.354
+launch set=sweep21 jobs=21 rows=36 variant=stock proj=down us_med=71.68 us_p10=71.68 us_p90=71.68 tbps=1.296
+pass set=sweep21 jobs=21 rows=36 variant=stock us_med=208.90
+launch set=sweep21 jobs=21 rows=36 variant=flat proj=gu us_med=157.70 us_p10=155.65 us_p90=159.74 tbps=1.178
+launch set=sweep21 jobs=21 rows=36 variant=flat proj=down us_med=83.97 us_p10=81.89 us_p90=86.02 tbps=1.106
+pass set=sweep21 jobs=21 rows=36 variant=flat us_med=241.66
+launch set=sweep21 jobs=21 rows=36 variant=flat_min proj=gu us_med=153.60 us_p10=151.55 us_p90=153.63 tbps=1.210
+launch set=sweep21 jobs=21 rows=36 variant=flat_min proj=down us_med=79.84 us_p10=77.79 us_p90=79.87 tbps=1.164
+pass set=sweep21 jobs=21 rows=36 variant=flat_min us_med=233.44
+identity set=sweep22 variant=flat gu=identical
+identity set=sweep22 variant=flat_min gu=identical
+identity set=sweep22 variant=flat down=identical
+identity set=sweep22 variant=flat_min down=identical
+launch set=sweep22 jobs=22 rows=37 variant=stock proj=gu us_med=141.31 us_p10=141.31 us_p90=143.36 tbps=1.377
+launch set=sweep22 jobs=22 rows=37 variant=stock proj=down us_med=75.78 us_p10=75.78 us_p90=75.78 tbps=1.284
+pass set=sweep22 jobs=22 rows=37 variant=stock us_med=217.09
+launch set=sweep22 jobs=22 rows=37 variant=flat proj=gu us_med=165.89 us_p10=163.84 us_p90=167.94 tbps=1.173
+launch set=sweep22 jobs=22 rows=37 variant=flat proj=down us_med=86.02 us_p10=86.02 us_p90=88.06 tbps=1.131
+pass set=sweep22 jobs=22 rows=37 variant=flat us_med=251.90
+launch set=sweep22 jobs=22 rows=37 variant=flat_min proj=gu us_med=155.68 us_p10=155.65 us_p90=159.74 tbps=1.250
+launch set=sweep22 jobs=22 rows=37 variant=flat_min proj=down us_med=88.03 us_p10=85.98 us_p90=88.06 tbps=1.106
+pass set=sweep22 jobs=22 rows=37 variant=flat_min us_med=243.71
+identity set=sweep23 variant=flat gu=identical
+identity set=sweep23 variant=flat_min gu=identical
+identity set=sweep23 variant=flat down=identical
+identity set=sweep23 variant=flat_min down=identical
+launch set=sweep23 jobs=23 rows=39 variant=stock proj=gu us_med=147.46 us_p10=147.46 us_p90=147.46 tbps=1.380
+launch set=sweep23 jobs=23 rows=39 variant=stock proj=down us_med=77.82 us_p10=77.82 us_p90=79.87 tbps=1.307
+pass set=sweep23 jobs=23 rows=39 variant=stock us_med=225.28
+launch set=sweep23 jobs=23 rows=39 variant=flat proj=gu us_med=167.97 us_p10=167.94 us_p90=172.03 tbps=1.211
+launch set=sweep23 jobs=23 rows=39 variant=flat proj=down us_med=90.08 us_p10=88.03 us_p90=90.11 tbps=1.129
+pass set=sweep23 jobs=23 rows=39 variant=flat us_med=258.05
+launch set=sweep23 jobs=23 rows=39 variant=flat_min proj=gu us_med=165.89 us_p10=163.84 us_p90=167.94 tbps=1.227
+launch set=sweep23 jobs=23 rows=39 variant=flat_min proj=down us_med=88.06 us_p10=88.03 us_p90=90.11 tbps=1.155
+pass set=sweep23 jobs=23 rows=39 variant=flat_min us_med=253.95
+identity set=sweep24 variant=flat gu=identical
+identity set=sweep24 variant=flat_min gu=identical
+identity set=sweep24 variant=flat down=identical
+identity set=sweep24 variant=flat_min down=identical
+launch set=sweep24 jobs=24 rows=42 variant=stock proj=gu us_med=157.70 us_p10=155.65 us_p90=157.73 tbps=1.346
+launch set=sweep24 jobs=24 rows=42 variant=stock proj=down us_med=81.92 us_p10=79.87 us_p90=81.92 tbps=1.296
+pass set=sweep24 jobs=24 rows=42 variant=stock us_med=239.62
+launch set=sweep24 jobs=24 rows=42 variant=flat proj=gu us_med=178.24 us_p10=178.18 us_p90=180.29 tbps=1.191
+launch set=sweep24 jobs=24 rows=42 variant=flat proj=down us_med=90.14 us_p10=90.08 us_p90=92.16 tbps=1.178
+pass set=sweep24 jobs=24 rows=42 variant=flat us_med=268.38
+launch set=sweep24 jobs=24 rows=42 variant=flat_min proj=gu us_med=174.11 us_p10=172.03 us_p90=176.16 tbps=1.220
+launch set=sweep24 jobs=24 rows=42 variant=flat_min proj=down us_med=90.11 us_p10=90.08 us_p90=92.16 tbps=1.178
+pass set=sweep24 jobs=24 rows=42 variant=flat_min us_med=264.22
+identity set=sweep25 variant=flat gu=identical
+identity set=sweep25 variant=flat_min gu=identical
+identity set=sweep25 variant=flat down=identical
+identity set=sweep25 variant=flat_min down=identical
+launch set=sweep25 jobs=25 rows=43 variant=stock proj=gu us_med=161.79 us_p10=161.79 us_p90=161.82 tbps=1.367
+launch set=sweep25 jobs=25 rows=43 variant=stock proj=down us_med=86.02 us_p10=86.02 us_p90=86.02 tbps=1.286
+pass set=sweep25 jobs=25 rows=43 variant=stock us_med=247.81
+launch set=sweep25 jobs=25 rows=43 variant=flat proj=gu us_med=182.34 us_p10=182.27 us_p90=184.35 tbps=1.213
+launch set=sweep25 jobs=25 rows=43 variant=flat proj=down us_med=106.46 us_p10=104.42 us_p90=108.51 tbps=1.039
+pass set=sweep25 jobs=25 rows=43 variant=flat us_med=288.80
+launch set=sweep25 jobs=25 rows=43 variant=flat_min proj=gu us_med=178.21 us_p10=176.16 us_p90=180.26 tbps=1.241
+launch set=sweep25 jobs=25 rows=43 variant=flat_min proj=down us_med=96.26 us_p10=96.22 us_p90=98.30 tbps=1.149
+pass set=sweep25 jobs=25 rows=43 variant=flat_min us_med=274.46
+identity set=sweep26 variant=flat gu=identical
+identity set=sweep26 variant=flat_min gu=identical
+identity set=sweep26 variant=flat down=identical
+identity set=sweep26 variant=flat_min down=identical
+launch set=sweep26 jobs=26 rows=44 variant=stock proj=gu us_med=165.89 us_p10=165.89 us_p90=167.94 tbps=1.387
+launch set=sweep26 jobs=26 rows=44 variant=stock proj=down us_med=90.11 us_p10=88.06 us_p90=90.11 tbps=1.276
+pass set=sweep26 jobs=26 rows=44 variant=stock us_med=256.00
+launch set=sweep26 jobs=26 rows=44 variant=flat proj=gu us_med=192.54 us_p10=190.50 us_p90=194.56 tbps=1.195
+launch set=sweep26 jobs=26 rows=44 variant=flat proj=down us_med=108.51 us_p10=106.46 us_p90=108.54 tbps=1.060
+pass set=sweep26 jobs=26 rows=44 variant=flat us_med=301.06
+launch set=sweep26 jobs=26 rows=44 variant=flat_min proj=gu us_med=184.35 us_p10=182.27 us_p90=186.40 tbps=1.248
+launch set=sweep26 jobs=26 rows=44 variant=flat_min proj=down us_med=100.35 us_p10=100.32 us_p90=102.37 tbps=1.146
+pass set=sweep26 jobs=26 rows=44 variant=flat_min us_med=284.70
+identity set=sweep27 variant=flat gu=identical
+identity set=sweep27 variant=flat_min gu=identical
+identity set=sweep27 variant=flat down=identical
+identity set=sweep27 variant=flat_min down=identical
+launch set=sweep27 jobs=27 rows=46 variant=stock proj=gu us_med=172.03 us_p10=172.03 us_p90=174.08 tbps=1.389
+launch set=sweep27 jobs=27 rows=46 variant=stock proj=down us_med=92.16 us_p10=90.11 us_p90=92.16 tbps=1.296
+pass set=sweep27 jobs=27 rows=46 variant=stock us_med=264.19
+launch set=sweep27 jobs=27 rows=46 variant=flat proj=gu us_med=194.56 us_p10=192.51 us_p90=196.61 tbps=1.228
+launch set=sweep27 jobs=27 rows=46 variant=flat proj=down us_med=114.69 us_p10=112.64 us_p90=116.74 tbps=1.041
+pass set=sweep27 jobs=27 rows=46 variant=flat us_med=309.25
+launch set=sweep27 jobs=27 rows=46 variant=flat_min proj=gu us_med=192.58 us_p10=192.51 us_p90=194.59 tbps=1.240
+launch set=sweep27 jobs=27 rows=46 variant=flat_min proj=down us_med=102.40 us_p10=102.37 us_p90=104.42 tbps=1.166
+pass set=sweep27 jobs=27 rows=46 variant=flat_min us_med=294.98
+identity set=sweep28 variant=flat gu=identical
+identity set=sweep28 variant=flat_min gu=identical
+identity set=sweep28 variant=flat down=identical
+identity set=sweep28 variant=flat_min down=identical
+launch set=sweep28 jobs=28 rows=49 variant=stock proj=gu us_med=182.27 us_p10=182.27 us_p90=184.35 tbps=1.359
+launch set=sweep28 jobs=28 rows=49 variant=stock proj=down us_med=96.22 us_p10=94.21 us_p90=96.26 tbps=1.287
+pass set=sweep28 jobs=28 rows=49 variant=stock us_med=278.50
+launch set=sweep28 jobs=28 rows=49 variant=flat proj=gu us_med=208.90 us_p10=206.85 us_p90=210.94 tbps=1.186
+launch set=sweep28 jobs=28 rows=49 variant=flat proj=down us_med=116.74 us_p10=114.69 us_p90=118.78 tbps=1.061
+pass set=sweep28 jobs=28 rows=49 variant=flat us_med=325.63
+launch set=sweep28 jobs=28 rows=49 variant=flat_min proj=gu us_med=200.70 us_p10=198.66 us_p90=202.75 tbps=1.234
+launch set=sweep28 jobs=28 rows=49 variant=flat_min proj=down us_med=106.50 us_p10=104.45 us_p90=108.51 tbps=1.163
+pass set=sweep28 jobs=28 rows=49 variant=flat_min us_med=307.20
+identity set=sweep29 variant=flat gu=identical
+identity set=sweep29 variant=flat_min gu=identical
+identity set=sweep29 variant=flat down=identical
+identity set=sweep29 variant=flat_min down=identical
+launch set=sweep29 jobs=29 rows=50 variant=stock proj=gu us_med=186.40 us_p10=186.37 us_p90=188.42 tbps=1.376
+launch set=sweep29 jobs=29 rows=50 variant=stock proj=down us_med=98.34 us_p10=98.30 us_p90=100.35 tbps=1.305
+pass set=sweep29 jobs=29 rows=50 variant=stock us_med=284.74
+launch set=sweep29 jobs=29 rows=50 variant=flat proj=gu us_med=217.09 us_p10=215.04 us_p90=219.14 tbps=1.182
+launch set=sweep29 jobs=29 rows=50 variant=flat proj=down us_med=112.64 us_p10=112.64 us_p90=114.69 tbps=1.139
+pass set=sweep29 jobs=29 rows=50 variant=flat us_med=329.73
+launch set=sweep29 jobs=29 rows=50 variant=flat_min proj=gu us_med=204.80 us_p10=202.75 us_p90=206.88 tbps=1.253
+launch set=sweep29 jobs=29 rows=50 variant=flat_min proj=down us_med=112.61 us_p10=110.56 us_p90=112.64 tbps=1.139
+pass set=sweep29 jobs=29 rows=50 variant=flat_min us_med=317.41
+identity set=sweep30 variant=flat gu=identical
+identity set=sweep30 variant=flat_min gu=identical
+identity set=sweep30 variant=flat down=identical
+identity set=sweep30 variant=flat_min down=identical
+launch set=sweep30 jobs=30 rows=51 variant=stock proj=gu us_med=192.51 us_p10=190.46 us_p90=192.51 tbps=1.379
+launch set=sweep30 jobs=30 rows=51 variant=stock proj=down us_med=102.40 us_p10=102.40 us_p90=102.40 tbps=1.296
+pass set=sweep30 jobs=30 rows=51 variant=stock us_med=294.91
+launch set=sweep30 jobs=30 rows=51 variant=flat proj=gu us_med=219.17 us_p10=219.14 us_p90=221.22 tbps=1.211
+launch set=sweep30 jobs=30 rows=51 variant=flat proj=down us_med=114.69 us_p10=114.69 us_p90=116.74 tbps=1.157
+pass set=sweep30 jobs=30 rows=51 variant=flat us_med=333.86
+launch set=sweep30 jobs=30 rows=51 variant=flat_min proj=gu us_med=210.98 us_p10=208.93 us_p90=212.99 tbps=1.258
+launch set=sweep30 jobs=30 rows=51 variant=flat_min proj=down us_med=114.69 us_p10=114.66 us_p90=116.70 tbps=1.157
+pass set=sweep30 jobs=30 rows=51 variant=flat_min us_med=325.66
+identity set=rows3 variant=flat gu=identical
+identity set=rows3 variant=flat_min gu=identical
+identity set=rows3 variant=flat down=identical
+identity set=rows3 variant=flat_min down=identical
+launch set=rows3 jobs=7 rows=9 variant=stock proj=gu us_med=45.06 us_p10=45.06 us_p90=45.09 tbps=1.375
+launch set=rows3 jobs=7 rows=9 variant=stock proj=down us_med=26.62 us_p10=26.62 us_p90=26.62 tbps=1.163
+pass set=rows3 jobs=7 rows=9 variant=stock us_med=71.68
+launch set=rows3 jobs=7 rows=9 variant=flat proj=gu us_med=51.23 us_p10=51.20 us_p90=53.28 tbps=1.209
+launch set=rows3 jobs=7 rows=9 variant=flat proj=down us_med=28.67 us_p10=28.64 us_p90=30.72 tbps=1.080
+pass set=rows3 jobs=7 rows=9 variant=flat us_med=79.90
+launch set=rows3 jobs=7 rows=9 variant=flat_min proj=gu us_med=53.25 us_p10=51.20 us_p90=53.28 tbps=1.163
+launch set=rows3 jobs=7 rows=9 variant=flat_min proj=down us_med=28.67 us_p10=28.64 us_p90=30.72 tbps=1.080
+pass set=rows3 jobs=7 rows=9 variant=flat_min us_med=81.92
+identity set=rows6 variant=flat gu=identical
+identity set=rows6 variant=flat_min gu=identical
+identity set=rows6 variant=flat down=identical
+identity set=rows6 variant=flat_min down=identical
+launch set=rows6 jobs=11 rows=18 variant=stock proj=gu us_med=71.71 us_p10=69.66 us_p90=71.71 tbps=1.357
+launch set=rows6 jobs=11 rows=18 variant=stock proj=down us_med=42.98 us_p10=40.93 us_p90=42.98 tbps=1.132
+pass set=rows6 jobs=11 rows=18 variant=stock us_med=114.69
+launch set=rows6 jobs=11 rows=18 variant=flat proj=gu us_med=81.95 us_p10=81.95 us_p90=81.98 tbps=1.188
+launch set=rows6 jobs=11 rows=18 variant=flat proj=down us_med=47.07 us_p10=47.04 us_p90=47.07 tbps=1.034
+pass set=rows6 jobs=11 rows=18 variant=flat us_med=129.02
+launch set=rows6 jobs=11 rows=18 variant=flat_min proj=gu us_med=79.90 us_p10=77.86 us_p90=79.94 tbps=1.218
+launch set=rows6 jobs=11 rows=18 variant=flat_min proj=down us_med=47.07 us_p10=45.02 us_p90=47.07 tbps=1.034
+pass set=rows6 jobs=11 rows=18 variant=flat_min us_med=126.98
+identity set=rows8 variant=flat gu=identical
+identity set=rows8 variant=flat_min gu=identical
+identity set=rows8 variant=flat down=identical
+identity set=rows8 variant=flat_min down=identical
+launch set=rows8 jobs=13 rows=24 variant=stock proj=gu us_med=88.10 us_p10=86.05 us_p90=88.10 tbps=1.306
+launch set=rows8 jobs=13 rows=24 variant=stock proj=down us_med=45.02 us_p10=45.02 us_p90=45.02 tbps=1.277
+pass set=rows8 jobs=13 rows=24 variant=stock us_med=133.12
+launch set=rows8 jobs=13 rows=24 variant=flat proj=gu us_med=98.37 us_p10=98.34 us_p90=100.38 tbps=1.169
+launch set=rows8 jobs=13 rows=24 variant=flat proj=down us_med=51.17 us_p10=49.12 us_p90=53.22 tbps=1.124
+pass set=rows8 jobs=13 rows=24 variant=flat us_med=149.54
+launch set=rows8 jobs=13 rows=24 variant=flat_min proj=gu us_med=98.34 us_p10=96.29 us_p90=100.38 tbps=1.170
+launch set=rows8 jobs=13 rows=24 variant=flat_min proj=down us_med=49.12 us_p10=47.07 us_p90=49.12 tbps=1.171
+pass set=rows8 jobs=13 rows=24 variant=flat_min us_med=147.46
+identity set=rows12 variant=flat gu=identical
+identity set=rows12 variant=flat_min gu=identical
+identity set=rows12 variant=flat down=identical
+identity set=rows12 variant=flat_min down=identical
+launch set=rows12 jobs=19 rows=36 variant=stock proj=gu us_med=122.88 us_p10=122.88 us_p90=122.91 tbps=1.368
+launch set=rows12 jobs=19 rows=36 variant=stock proj=down us_med=65.54 us_p10=65.54 us_p90=67.58 tbps=1.282
+pass set=rows12 jobs=19 rows=36 variant=stock us_med=188.42
+launch set=rows12 jobs=19 rows=36 variant=flat proj=gu us_med=139.26 us_p10=137.22 us_p90=141.34 tbps=1.207
+launch set=rows12 jobs=19 rows=36 variant=flat proj=down us_med=75.78 us_p10=73.73 us_p90=75.78 tbps=1.109
+pass set=rows12 jobs=19 rows=36 variant=flat us_med=215.04
+launch set=rows12 jobs=19 rows=36 variant=flat_min proj=gu us_med=137.25 us_p10=135.20 us_p90=139.33 tbps=1.225
+launch set=rows12 jobs=19 rows=36 variant=flat_min proj=down us_med=75.78 us_p10=75.74 us_p90=77.82 tbps=1.109
+pass set=rows12 jobs=19 rows=36 variant=flat_min us_med=213.02
+identity set=rows18 variant=flat gu=identical
+identity set=rows18 variant=flat_min gu=identical
+identity set=rows18 variant=flat down=identical
+identity set=rows18 variant=flat_min down=identical
+launch set=rows18 jobs=26 rows=54 variant=stock proj=gu us_med=169.98 us_p10=169.98 us_p90=172.03 tbps=1.353
+launch set=rows18 jobs=26 rows=54 variant=stock proj=down us_med=90.11 us_p10=90.11 us_p90=90.11 tbps=1.276
+pass set=rows18 jobs=26 rows=54 variant=stock us_med=260.10
+launch set=rows18 jobs=26 rows=54 variant=flat proj=gu us_med=194.56 us_p10=192.54 us_p90=196.61 tbps=1.182
+launch set=rows18 jobs=26 rows=54 variant=flat proj=down us_med=116.74 us_p10=114.69 us_p90=118.78 tbps=0.985
+pass set=rows18 jobs=26 rows=54 variant=flat us_med=311.30
+launch set=rows18 jobs=26 rows=54 variant=flat_min proj=gu us_med=184.35 us_p10=184.32 us_p90=188.45 tbps=1.248
+launch set=rows18 jobs=26 rows=54 variant=flat_min proj=down us_med=102.37 us_p10=100.32 us_p90=102.40 tbps=1.124
+pass set=rows18 jobs=26 rows=54 variant=flat_min us_med=286.72
+fit variant=stock proj=gu fixed_us=4.82 per_job_us=6.256
+fit variant=stock proj=down fixed_us=5.13 per_job_us=3.210
+fit variant=stock proj=pass fixed_us=9.95 per_job_us=9.466
+fit variant=flat proj=gu fixed_us=5.30 per_job_us=7.191
+fit variant=flat proj=down fixed_us=3.36 per_job_us=3.852
+fit variant=flat proj=pass fixed_us=8.66 per_job_us=11.043
+fit variant=flat_min proj=gu fixed_us=9.04 per_job_us=6.791
+fit variant=flat_min proj=down fixed_us=4.30 per_job_us=3.650
+fit variant=flat_min proj=pass fixed_us=13.34 per_job_us=10.441
+verdict marginal_us=11.043 fixed_us=8.66 identical=yes bar=marginal<=8.05,fixed<=7 -> FAIL

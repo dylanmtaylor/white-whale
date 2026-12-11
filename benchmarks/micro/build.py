@@ -19,7 +19,8 @@ EXPERIMENTS = {
     "decode-round2-20261126-head-micro": ("experiment/c2-head-rows", None),
     "decode-round2-20261126-markov-micro": ("experiment/c2-markov-shortlist", None),
     # Flat expert grid (WW_EXPERT_FLAT); its revision force-includes release_trace.cuh as build.rs does.
-    "verify-row-expert-micro": ("feature/expert-row-cost", None, "release_trace.cuh"),
+    # Pinned to the merge on main (88e507d3: feature + review fixes 5b2004d4), review finding 6.
+    "verify-row-expert-micro": ("88e507d3a1c0311047d39fb49cb6e5af5c8fe8f8", None, "release_trace.cuh"),
 }
 
 

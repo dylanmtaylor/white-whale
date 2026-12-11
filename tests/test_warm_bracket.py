@@ -188,6 +188,23 @@ class MetricsTests(unittest.TestCase):
         import needle_hash
         self.assertEqual(needle_hash.REFERENCE, wb.NEEDLE_REF)
 
+    def test_turn1_reference_set(self):
+        # WW_PREFIX_TURN_STEPS=1 boots check coding rows against A1_TURN1 (record mode while it is None)
+        try:
+            self.assertEqual(wb.select_refs({"WW_PREFIX_TURN_STEPS": "0"}), "flag-off")
+            self.assertTrue(wb.phase_summary("c6", self.coding([12.0, 11.0], 6), {}, "", 0, 1)["hashes"]["ok"])
+            self.assertEqual(wb.select_refs({"WW_PREFIX_TURN_STEPS": "1"}), "turn1")
+            with patch.object(wb, "A1_TURN1", ["ffffffff"] * 6):
+                wb.select_refs({"WW_PREFIX_TURN_STEPS": "1"})
+                self.assertFalse(wb.phase_summary("c6", self.coding([12.0, 11.0], 6), {}, "", 0, 1)["hashes"]["ok"])
+                self.assertTrue(wb.phase_summary("c1", self.coding([3.0, 2.9], 1, bad=None), {}, "", 0, 1)
+                                ["hashes"]["ok"] is False)
+        finally:
+            wb.select_refs({})
+        self.assertEqual(wb.REFS["set"], "flag-off")
+        self.assertEqual(wb.A1_TURN1[0], wb.A1[0])   # agent 0 has no clip: unchanged by turn steps (session M)
+        self.assertEqual(sum(a != b for a, b in zip(wb.A1_TURN1, wb.A1)), 5)
+
     def test_25k_signature_against_reference(self):
         ref = {0: {"rows": [{"content_sha256": "a", "reasoning_sha256": "b"}]},
                1: {"rows": [{"content_sha256": "c", "reasoning_sha256": "d"}]}}
@@ -449,6 +466,25 @@ class MockRunTests(unittest.TestCase):
         self.assertEqual(v["B"]["verdict"], "invalid")
         meta = json.loads((o / "session.json").read_text())
         self.assertTrue(meta["prime_result"]["prime-plan1"]["hashes_ok"])
+
+    def test_turn1_record_mode_session(self):
+        # a WW_PREFIX_TURN_STEPS=1 boot with no stored turn1 references: the prime-coding pass becomes the reference
+        def turn1(boot):
+            wb.REFS.update(set="turn1", a1=None, ref25=None, recorded=[])
+            return "turn1"
+        try:
+            with patch.object(wb, "select_refs", turn1):
+                rc, o, _ = self.run_session(["C"], phases="c6,c1,25k")
+            self.assertEqual(rc, 0)
+            meta = json.loads((o / "session.json").read_text())
+            self.assertEqual(meta["ref_set"], "turn1")
+            self.assertEqual(meta["refs"]["a1"], wb.A1)          # the mock serves the flag-off rows
+            self.assertEqual(meta["refs"]["recorded"], ["a1"])  # 25k matched REF25: not re-recorded
+            self.assertEqual(meta["prime_result"]["prime-coding"]["equal_flag_off"], [True] * 6)
+            rec = json.loads((o / "arms.jsonl").read_text().splitlines()[0])
+            self.assertTrue(rec["hashes_ok"])
+        finally:
+            wb.select_refs({})
 
     def test_fault_stops_the_session(self):
         rc, o, _ = self.run_session(["C", "X1:WW_MOCK_FAULT=1", "C"])

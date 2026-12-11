@@ -1,0 +1,31 @@
+========= COMPUTE-SANITIZER
+
+running 1 test
+test moe::tests::cuda_fetch_early_late_one_match ... fetch early + late one (flat 0): fetched [] staged false: late pass none -> bit-identical
+fetch early + late one (flat 0): fetched [] staged true: late pass none -> bit-identical
+fetch early + late one (flat 0): fetched [40] staged false: late pass one launch -> bit-identical
+fetch early + late one (flat 0): fetched [40] staged true: late pass one launch -> bit-identical
+fetch early + late one (flat 0): fetched [17, 64] staged false: late pass one launch -> bit-identical
+fetch early + late one (flat 0): fetched [17, 64] staged true: late pass one launch -> bit-identical
+fetch early + late one (flat 0): fetched [3, 100, 383] staged false: late pass stock -> bit-identical
+fetch early + late one (flat 0): fetched [3, 100, 383] staged true: late pass stock -> bit-identical
+fetch early + late one (flat 0): fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged false: late pass stock -> bit-identical
+fetch early + late one (flat 0): fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged true: late pass stock -> bit-identical
+fetch early + late one (flat 1): fetched [] staged false: late pass none -> bit-identical
+fetch early + late one (flat 1): fetched [] staged true: late pass none -> bit-identical
+fetch early + late one (flat 1): fetched [40] staged false: late pass one launch -> bit-identical
+fetch early + late one (flat 1): fetched [40] staged true: late pass one launch -> bit-identical
+fetch early + late one (flat 1): fetched [17, 64] staged false: late pass one launch -> bit-identical
+fetch early + late one (flat 1): fetched [17, 64] staged true: late pass one launch -> bit-identical
+fetch early + late one (flat 1): fetched [3, 100, 383] staged false: late pass stock -> bit-identical
+fetch early + late one (flat 1): fetched [3, 100, 383] staged true: late pass stock -> bit-identical
+fetch early + late one (flat 1): fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged false: late pass stock -> bit-identical
+fetch early + late one (flat 1): fetched [3, 17, 40, 64, 100, 127, 128, 200, 300, 383] staged true: late pass stock -> bit-identical
+fetch early refill race (mark after the reader): pass 1 = A, pass 2 = B
+fetch early refill race (negative control, mark before the reader): pass 1 != A, pass 2 = B
+fetch early + late one: 66 early copies, 8 one-launch late passes, 8 stock late passes
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 746 filtered out; finished in 8.73s
+
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)

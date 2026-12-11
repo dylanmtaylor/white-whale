@@ -1,0 +1,12 @@
+2026-12-11T08:29:23-08:00 session start: 1 warm arms, phases c6,c1,25k,needle, prime cold
+2026-12-11T08:29:23-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-11T08:32:30-08:00 prime prime: 186.8 s, hashes ok, prefix_reused_tokens=0
+2026-12-11T08:35:57-08:00 prime prime-coding: 207.4 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-11T08:36:24-08:00 prime prime-25k: 26.6 s, hashes ok, prefix_reused_tokens=276480
+2026-12-11T08:36:25-08:00 arm C1: generation 1, set {}
+2026-12-11T08:36:58-08:00   c6: 32.8 s, hashes 18/18, step_ms=43.67, forward_ms=38.363, tokens_per_step=23.83, fills=8524
+2026-12-11T08:37:10-08:00   c1: 11.8 s, hashes 3/3, step_ms=18.75, tokens_per_step=6.1, fills=965
+2026-12-11T08:37:33-08:00   25k: 23.0 s, hashes 2/2, forward_ms=42.673, tok_s=753.1, tokens_per_step=38.54, fills=3606
+2026-12-11T08:37:52-08:00   needle: 19.3 s, hashes 2/2, fills=1481
+2026-12-11T08:38:00-08:00 restoring production
+2026-12-11T08:38:01-08:00 restored: white-whale white-whale:latest

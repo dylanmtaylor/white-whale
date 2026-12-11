@@ -1,0 +1,118 @@
+{
+ "arms": [
+  {
+   "name": "C1",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "X2",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_FETCH_EARLY": "1"
+   },
+   "phases": null
+  },
+  {
+   "name": "X3",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_FETCH_LATE_ONE": "1"
+   },
+   "phases": null
+  },
+  {
+   "name": "C2",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "X23",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_FETCH_EARLY": "1",
+    "WW_FETCH_LATE_ONE": "1"
+   },
+   "phases": null
+  },
+  {
+   "name": "C3",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": null
+  },
+  {
+   "name": "K2C",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_CONFIDENCE_POLICY_SOLO": "cap:2"
+   },
+   "phases": [
+    "plan1"
+   ]
+  },
+  {
+   "name": "K2X",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_CONFIDENCE_POLICY_SOLO": "cap:2",
+    "WW_FETCH_EARLY": "1",
+    "WW_FETCH_LATE_ONE": "1"
+   },
+   "phases": [
+    "plan1"
+   ]
+  },
+  {
+   "name": "K7X",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_CONFIDENCE_POLICY_SOLO": "cap:7",
+    "WW_FETCH_EARLY": "1",
+    "WW_FETCH_LATE_ONE": "1"
+   },
+   "phases": [
+    "plan1"
+   ]
+  },
+  {
+   "name": "K7C",
+   "control": false,
+   "gate": false,
+   "set": {
+    "WW_CONFIDENCE_POLICY_SOLO": "cap:7"
+   },
+   "phases": [
+    "plan1"
+   ]
+  },
+  {
+   "name": "C4",
+   "control": true,
+   "gate": false,
+   "set": {},
+   "phases": [
+    "plan1"
+   ]
+  }
+ ],
+ "phases": [
+  "c6",
+  "c1",
+  "25k",
+  "plan1",
+  "needle"
+ ],
+ "warnings": []
+}

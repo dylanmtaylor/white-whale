@@ -1,0 +1,10 @@
+2026-12-11T06:46:38-08:00 start xid=519
+2026-12-11T06:46:39-08:00 cuda_expert_grid_fit_matches rc=0 xid=519
+2026-12-11T06:46:40-08:00 cuda_fetch_split_matches_single_pass rc=0 xid=519
+2026-12-11T06:46:41-08:00 cuda_expert_epilogue_fuse_matches rc=0 xid=519
+2026-12-11T06:46:41-08:00 cuda_expert_flat_matches rc=0 xid=519
+2026-12-11T06:46:42-08:00 cuda_fetch_early_late_one_match rc=0 xid=519
+2026-12-11T06:46:51-08:00 racecheck rc=0 bin=target/release/build/white-whale/fa612971457e3286/out/white_whale-fa612971457e3286 xid=519
+2026-12-11T06:46:57-08:00 micro gpu1 rc=0 xid=519
+2026-12-11T06:47:03-08:00 micro gpu2 rc=0 xid=519
+2026-12-11T06:47:03-08:00 done

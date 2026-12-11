@@ -59,6 +59,17 @@ GATE_TEMPLATE = AGENTS / "r75-20261207"
 # six-stream 404k prime replies; coding rows per client (C1 = agent 0).
 PRIME_REF = ["1aaacc0f", "8f09b580", "5d7f1662", "88a83d2a", "5ce94bd7", "a104425f"]
 A1 = ["330a1176", "61e41661", "206acbcb", "c9d782ad", "5030dfb0", "185f7089"]
+# Turn-step reference set ("turn1"): production runs WW_PREFIX_TURN_STEPS=1 (session L), which gives every coding prompt
+# with an assistant start in its last chunk a new cold schedule, so 5 of the 6 coding rows differ from A1 by design.
+# A boot with WW_PREFIX_TURN_STEPS=1 (BOOT_ENV; the harness pins it to 0 otherwise) is checked against A1_TURN1 and
+# REF25_TURN1. None = not recorded yet: the session's prime pass becomes the reference (record mode, written to
+# session.json "refs"), so a recording session checks its own phases against its prime, not a frozen value.
+# Recorded in session M (2026-12-11, white-whale:a4421c3, production flags + WW_PREFIX_TURN_STEPS=1, both coding-prime
+# waves identical): agent 0 equals A1, agents 1-5 differ (each of their prompts has a clip, session L section 2).
+A1_TURN1: list[str] | None = ["330a1176", "a11f7946", "8d7f5dee", "1ac08116", "3081156e", "a1b8808e"]
+REF25_TURN1: Path | None = None  # None: the flag-off REF25 holds (session M: 2/2 with turn steps on; single-turn edits)
+# The reference set in effect (set per session from the boot flags in Session._run; "flag-off" outside a session).
+REFS: dict[str, Any] = dict(set="flag-off", a1=A1, ref25=None, recorded=[])
 # r79: 100k needle probe (tools/needle_hash.py, seed 3901, 32,000 words, 400 tokens): (content, reasoning) hash per depth,
 # the r68c output class (r78: the 8 MiB cuBLAS workspace of r76 / r77 changed both; 32 MiB or unset restores them).
 NEEDLE_REF = {0.3: ("e3b0c44298fc", "061524684184"), 0.95: ("4a6fdf5d7a52", "c7a81ed537b4")}
@@ -494,7 +505,21 @@ def jsonl(path):
 
 
 def ref25():
+    if REFS.get("ref25") is not None:  # turn1 set: recorded 25k waves of this session, or REF25_TURN1
+        return REFS["ref25"]
     return {r["wave"]: r for r in jsonl(REF25)}
+
+
+def select_refs(boot_flags):
+    """Pick the reference set from the boot flags: WW_PREFIX_TURN_STEPS on -> turn1 (A1_TURN1, REF25_TURN1; None =
+    record mode), else flag-off (A1, REF25). Runtime arms that flip WW_PREFIX_TURN_STEPS are not covered."""
+    turn = str(boot_flags.get("WW_PREFIX_TURN_STEPS", "0")) not in ("", "0")
+    if not turn:
+        REFS.update(set="flag-off", a1=A1, ref25=None, recorded=[])
+    else:
+        REFS.update(set="turn1", a1=A1_TURN1, recorded=[],
+                    ref25=({r["wave"]: r for r in jsonl(REF25_TURN1)} if REF25_TURN1 else None))
+    return REFS["set"]
 
 
 def sig25(r):
@@ -503,7 +528,8 @@ def sig25(r):
 
 def coding_hashes(records, clients):
     waves = [r for r in records if "rows" in r and "aggregate_decode_tok_s" in r]
-    bad = [(r["wave"], i, x["sha256"][:8]) for r in waves for i, x in enumerate(r["rows"]) if x["sha256"][:8] != A1[i]]
+    ref = REFS["a1"] or A1
+    bad = [(r["wave"], i, x["sha256"][:8]) for r in waves for i, x in enumerate(r["rows"]) if x["sha256"][:8] != ref[i]]
     total = clients * len(waves)
     return dict(ok=bool(waves) and not bad and all(len(r["rows"]) == clients for r in waves),
                 good=total - len(bad), total=total, first_diff=list(bad[0]) if bad else None,
@@ -560,7 +586,7 @@ def phase_summary(phase, records, delta, log, t0, t1, vram_min=None, ref=None):
         ref = ref25() if ref is None else ref
         good = sum(1 for r in waves if r["wave"] in ref and sig25(r) == sig25(ref[r["wave"]]))
         out["hashes"] = dict(ok=bool(waves) and good == len(waves), good=good, total=len(waves),
-                             rows=[sig25(r) for r in waves], reference=str(REF25) if ref else None)
+                             rows=[sig25(r) for r in waves], reference=(str(REF25) if REFS["ref25"] is None else f"{REFS['set']} set") if ref else None)
         if st:
             out["forward_ms"] = st.get("forward_ms")
             out["rows_per_step"] = st.get("base_rows")
@@ -946,8 +972,18 @@ class Session:
                 r["hashes_ok"] = r["hashes"] == PRIME_REF
                 r["restored"] = bool(r["prefix_reused_tokens"]) and r["prefix_reused_tokens"] >= 0.9 * 6 * (PRIME_INPUT - 64)
             elif s == "prime-coding":
-                h = coding_hashes(recs, 6)
-                r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
+                if REFS["a1"] is None:  # turn1 record mode: this pass is the reference (every wave must agree)
+                    waves = [x for x in recs if "rows" in x and "aggregate_decode_tok_s" in x]
+                    rows = [[y["sha256"][:8] for y in x["rows"]] for x in waves]
+                    if rows and all(len(w) == 6 and w == rows[0] for w in rows):
+                        REFS["a1"] = rows[0]
+                        REFS["recorded"].append("a1")
+                        r["recorded_a1"] = rows[0]
+                        r["equal_flag_off"] = [a == b for a, b in zip(rows[0], A1)]
+                    r["hashes_ok"], r["hashes"] = REFS["a1"] is not None, f"recorded {rows[0] if rows else []}"
+                else:
+                    h = coding_hashes(recs, 6)
+                    r["hashes_ok"], r["hashes"] = h["ok"], f"{h['good']}/{h['total']}"
             elif s[len("prime-"):] in APP_PHASES:
                 # the app fixture has no frozen reference yet: this pass (boot values) is the session's reference
                 ref = {app_build.job_name(x): x["sha256"] for x in recs if "task" in x and "sha256" in x}
@@ -958,6 +994,11 @@ class Session:
                 good = sum(1 for x in recs if "shared_tok_s" in x and x["wave"] in ref and sig25(x) == sig25(ref[x["wave"]]))
                 n = sum(1 for x in recs if "shared_tok_s" in x)
                 r["hashes_ok"], r["hashes"] = bool(n) and good == n, f"{good}/{n}"
+                if REFS["set"] == "turn1" and REF25_TURN1 is None and n and good != n:
+                    # turn1 record mode: the flag-off 25k reference does not hold; this pass becomes the reference
+                    REFS["ref25"] = {x["wave"]: x for x in recs if "shared_tok_s" in x}
+                    REFS["recorded"].append("25k")
+                    r["hashes_ok"], r["hashes"] = True, f"recorded ({good}/{n} equal to {REF25.name})"
             res[s] = r
             self.note(f"prime {s}: {r['wall_s']} s, hashes {'ok' if r['hashes_ok'] else 'DIFF'}"
                       f", prefix_reused_tokens={r['prefix_reused_tokens']}")
@@ -1051,7 +1092,14 @@ class Session:
         xb = os.environ.get("XID_BEFORE", "")
         xid0 = self.check_fault(0.0, int(xb) if xb.isdigit() else self.backend.xid_count(), "before prime")
         self.note(f"session start: {len(warm)} warm arms, phases {','.join(self.plan['phases'])}, prime {self.a.prime}")
+        meta["ref_set"] = select_refs(boot)
+        if meta["ref_set"] != "flag-off":
+            self.note(f"reference set {meta['ref_set']} (WW_PREFIX_TURN_STEPS on)"
+                      + ("; A1 record mode: the prime-coding pass becomes the reference" if REFS["a1"] is None else ""))
         meta["prime_result"] = self.prime(boot, xid0)
+        meta["refs"] = dict(set=REFS["set"], a1=REFS["a1"], recorded=REFS["recorded"],
+                            ref25=None if REFS["ref25"] is None else
+                            {str(w): sig25(x) for w, x in REFS["ref25"].items()})
         (self.out / "session.json").write_text(json.dumps(meta, indent=1))
         last = f.get("generation")
         arms_path = self.out / "arms.jsonl"
@@ -1272,7 +1320,9 @@ def dry_run(plan, a):
         + (["prime-25k"] if "25k" in plan["phases"] else []) + [f"prime-{p}" for p in APP_PHASES if p in plan["phases"]]
     for s in steps:
         P(f"  {s:<13} (cd tools && {shlex.join(tool_cmd(s, base, 'tools'))})")
-    P(f"  check: prime hashes == {PRIME_REF}; coding rows == A1; 25k signatures == {REF25.name}")
+    env = dict(x.split("=", 1) for x in (a.session_env or "").split() if "=" in x)
+    a1 = "A1_TURN1 (turn-step set)" if env.get("WW_PREFIX_TURN_STEPS", "0") not in ("", "0") else "A1"
+    P(f"  check: prime hashes == {PRIME_REF}; coding rows == {a1}; 25k signatures == {REF25.name}")
     if "needle" in plan["phases"]:
         P(f"  needle phase: (content, reasoning) hashes per depth == {NEEDLE_REF}")
     for p in APP_PHASES:

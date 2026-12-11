@@ -1,0 +1,50 @@
+== env differences (before = model-cli container, after = tools/ww up)
+  WW_ADAPTIVE_DRAFT_BUDGET: None -> '0'
+  WW_ADAPTIVE_DRAFT_BUDGET_TRACE: None -> '0'
+  WW_BATCH_DRAFT_BUDGET_PER_REQUEST: None -> ''
+  WW_COLD_CTAS: None -> '0'
+  WW_COLD_RING: None -> '256'
+  WW_DEBUG_SYNC: None -> '0'
+  WW_DROP_UNSUPPORTED_TOOLS: None -> '0'
+  WW_EXPERT_FLAT: None -> "<no '='>"
+  WW_EXPERT_STATS: None -> ''
+  WW_FETCH_EARLY: None -> "<no '='>"
+  WW_FETCH_LATE_ONE: None -> "<no '='>"
+  WW_MODEL_ALIASES: None -> 'deepseek-flash,deepseek-v4-flash,deepseek-chat,deepseek-reasoner'
+  WW_MOE_CUDA_GRAPH: None -> '0'
+  WW_MOE_CUDA_GRAPH_TRACE: None -> '0'
+  WW_MOE_STATS: None -> '0'
+  WW_PEER_REDUCE: None -> '1'
+  WW_PREFILL_SHARD_MIN_REMAINING: None -> '16384'
+  WW_PREFILL_TIMING: None -> '0'
+  WW_PREFIX_SHARE_MIN_TOKENS: None -> "<no '='>"
+  WW_PREFIX_SHARE_WINDOW_MS: None -> "<no '='>"
+  WW_PREFIX_TURN_MIN_GAP: None -> "<no '='>"
+  WW_SPEC_ACCEPT: None -> 'exact'
+  WW_SPEC_ACCEPT_DELTA: None -> "<no '='>"
+  WW_SPEC_ACCEPT_EPS: None -> "<no '='>"
+  WW_SPEC_K: None -> "<no '='>"
+  WW_SPEC_SAMPLING_ADAPTIVE_TAU: None -> "<no '='>"
+  WW_SPEC_SAMPLING_DRAFT_TEMP: None -> "<no '='>"
+  WW_STEP_TIMING: None -> '0'
+  WW_TP2_PREFILL_EXPERT_GIB: None -> "<no '='>"
+  key equal: True ['LITELLM_MASTER_KEY']
+== required: {'WW_SPEC_SAMPLING': '1', 'WW_PREFIX_GRID': '1', 'WW_HEAD_PARALLEL_MIXED': '1', 'WW_PREFIX_SHARE': '1', 'WW_THINK_STYLE': 'none', 'WW_COLD_RESIDENT_FIRST': '1', 'WW_PREFIX_TURN_STEPS': '1', 'WW_DEFAULT_MAX_TOKENS': '65536', 'WW_MODEL_ID': 'DeepSeek V4.1 Flash'}
+== other fields
+  same image: 'sha256:9b6ff01691bf'
+  same image_tag: 'white-whale:latest'
+  same net: 'host'
+  same runtime: 'nvidia'
+  same mounts: [('/home/theo/.cache/white-whale/prefix', '/prefix', True), ('/home/theo/llm/white-whale/plans', '/plans', False), ('/mnt/models/dsv41-flash-exl3', '/mnt/models/dsv41-flash-exl3', False), ('/usr/local/cuda', '/usr/local/cuda', False)]
+  same cmd: ['serve', '--host', '0.0.0.0', '--port', '8001', '--max-model-len', '524288', '--chunk-size', '12288']
+  same entry: ['/usr/local/bin/white-whale']
+  same user: '1000:1000'
+  same restart: 'always'
+  DIFF health: ['CMD', 'bash', '-ec', "exec 3<>/dev/tcp/127.0.0.1/8001; echo -en 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; read -r line <&3; [[ $line == *' 200 '* ]]"] -> ['CMD', 'bash', '-ec', "exec 3<>/dev/tcp/127.0.0.1/8001; echo -en 'GET /health HTTP/1.0\r\n\r\n' >&3; read -r line <&3; [[ $line == *' 200 '* ]]"]
+  same stop: 240
+  same ipc: 'private'
+  same shm: 67108864
+  same devices: None
+  same name: '/white-whale'
+  same project: 'models'
+  DIFF files: '/home/theo/llm/models/white-whale.yml' -> '/home/theo/llm/white-whale/compose.yml,/home/theo/llm/white-whale/deploy/profiles/tp2-prefill.yml'
