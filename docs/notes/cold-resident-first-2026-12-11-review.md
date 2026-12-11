@@ -105,7 +105,7 @@ Gates 2 and 3 boot fresh and are not affected. The same caveat applies to any ru
   - `cargo test --release --locked --features recipe-prefill,flashinfer-prefill`: 628 passed + 14 passed, 0 failed, 111 + 1 ignored.
   - Python `unittest`: 294 run, 2 failures + 1 error, 5 skipped. All three come from `origin/main` (`d976e898`), not the branch:
     - `docs/notes/drafter-pipeline-diff-2026-12-11.md` carries status `closed`, which is not a valid status (2 tests);
-    - `AGENTS.md:76` names `DS4_*` (`test_ww_env`).
+    - `AGENTS.md:76` names the pre-rename prefix (`test_ww_env`).
   - The review branch sets that note to `measured` (its conclusion opens "Measured 2026-12-11"), so the notes index can be regenerated.
 
 ## First GPU test (before the bracket)
