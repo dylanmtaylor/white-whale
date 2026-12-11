@@ -1,0 +1,114 @@
+# AGENTS.md
+
+Working notes for coding agents (and people) in this repository. The README is the human summary; this file says how to
+work here safely: where facts live, how to build and test, what the benchmarking rules are, and what never to do.
+
+## What this repository is
+
+- White Whale: a native Rust + CUDA TP2 inference engine for DeepSeek V4.1 Flash (EXL3 3-bit pack) on two RTX PRO 6000
+  Blackwell GPUs. Served as one container (`white-whale`) with an OpenAI-, Anthropic- and DeepSeek-compatible HTTP API
+  ([API.md](API.md)).
+- It was built and tuned on one workstation ([docs/workstation.md](docs/workstation.md)); every published number comes
+  from it. Other hosts that meet [docs/requirements.md](docs/requirements.md) can run it but are untested.
+- The model files are never modified. Drafter retraining is off the table; all optimisation is engine-side.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/` | Engine (Rust); `src/main.rs` CLI, `src/api*.rs` HTTP API, `src/moe*.rs` experts, `src/prefix*.rs` prefix tier, `src/runtime_flags.rs` `/admin/flags` |
+| `native/` | CUDA kernels (sm_120 only) |
+| `ww-top/` | CUDA-free terminal dashboard crate ([docs/dashboard.md](docs/dashboard.md)) |
+| `compose.yml`, `deploy/` | Compose files, the TP2 production profile (`deploy/profiles/tp2-prefill.yml`), image build (`deploy/build-image.sh`), `.env.example` |
+| `tools/` | Host-side tools: `configuration.toml` + `gen_configuration.py` (source of CONFIGURATION.md), `app_build.py` (agent fixtures), `check_links.py`, `check_names.py`, `gen_notes_index.py`, `env_rename.py`, `test_all.sh`, `test_gpu.sh` |
+| `benchmarks/harness/` | The benchmark harness: `warm_bracket.sh`, `lib.sh`, per-lever drivers, `plans/` (written before GPU time), `analysis/` |
+| `benchmarks/experiment-ledger.md` | The experiment record. Its "Open items" section is the to-do list. There is no TODO.md |
+| `benchmarks/reports/` | Dated session records (never rewritten) |
+| `benchmarks/results/` | Raw data per session (large; some subtrees gitignored) |
+| `docs/` | Deep dives ([docs/README.md](docs/README.md) is the index); `docs/notes/` dated notes with a generated index |
+| `CHANGELOG.md` | Production image history, newest first |
+| `FINDINGS.md` | The optimisation journey: what worked, what did not, why |
+
+## Where facts live (one place per fact)
+
+| Fact | Owner |
+|---|---|
+| Current comparison with vLLM | [BENCHMARKS.md](BENCHMARKS.md) |
+| Every flag, setup variable, route, CLI flag | [CONFIGURATION.md](CONFIGURATION.md), generated: edit `tools/configuration.toml`, then `python3 tools/gen_configuration.py` |
+| What production runs and ran | [CHANGELOG.md](CHANGELOG.md), [docs/workstation.md](docs/workstation.md) |
+| Experiment results, verdicts, open items | [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md) |
+| Engine internals | [docs/engine.md](docs/engine.md) |
+| Conventions for code changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| How documentation must look | `docs/documentation-guidelines.md` (being added 2026-12-11; until then: README = summary, tables and lists over paragraphs, no paragraph over ~4 lines, never change a fact while restyling) |
+
+Dated notes and reports are records: append a dated correction, never rewrite them.
+
+## Build and test
+
+Details: [docs/testing.md](docs/testing.md), [docs/setup.md](docs/setup.md).
+
+```sh
+# Host build (CUDA toolkit needed, no GPU): the production features are always on
+WW_FLASHINFER_DIR=/path/to/flashinfer cargo build --release --locked --features recipe-prefill,flashinfer-prefill
+# Tests (no GPU)
+cargo test --release --locked --features recipe-prefill,flashinfer-prefill
+python3 -m unittest discover -s tests -p 'test_*.py'
+env -u SHELLOPTS bash tools/test_all.sh          # every host-side check in one go
+# Docs checks (run before every docs commit)
+python3 tools/check_links.py && python3 tools/check_names.py
+python3 tools/gen_configuration.py --check && python3 tools/gen_notes_index.py --check
+# GPU tests (two inference GPUs, the model pack): tools/test_gpu.sh
+```
+
+- One heavy build at a time on a host that also serves the engine; never beside a running benchmark session.
+- `cargo test` without the two features links a smaller binary; the image is always built with both.
+- The image: `deploy/build-image.sh host` (fast, host toolchain) or `deploy/build-image.sh source` (self-contained
+  Docker build). Release tags `v*` publish `ghcr.io/theogravity/white-whale:<version>` and create the GitHub Release
+  from the CHANGELOG section.
+
+## Engine conventions
+
+- New flags are runtime-switchable through `/admin/flags` unless the flag's `note` in `tools/configuration.toml`
+  states why it must be boot-only ([CONTRIBUTING.md](CONTRIBUTING.md)). Runtime flags let a bracket flip settings on
+  one primed engine instead of booting per arm.
+- `WW_*` environment names are canonical; `DS4_*` are deprecated aliases for one release cycle
+  ([docs/names.md](docs/names.md)).
+- Every setup value (GPUs, paths, port, key, image tag) is a `WW_*` variable with a default; never hard-code this
+  workstation's values in code or compose ([docs/setup.md](docs/setup.md)).
+- Secrets: `WW_API_KEY` (unset = open server). Never print or commit a key; grep a diff for `sk-` before committing.
+
+## Benchmarking rules
+
+The harness and its drivers: [benchmarks/harness/README.md](benchmarks/harness/README.md). The rules below are the
+ones that produced wrong conclusions when skipped (details in FINDINGS.md, "Traps").
+
+| Rule | Why |
+|---|---|
+| Write the plan (`benchmarks/harness/plans/<name>.md`) before GPU time: arms, gates, commands, time budget | GPU hours are the scarce resource |
+| Identity gate on every arm: greedy outputs hash-identical to the reference (`2bb91304ddcd` planning; r82 digests for the standard fixtures) | A speed lever that changes text is a defect, not a result |
+| Two samples max per measurement; at temperature 1 the repeats use **different `--seed-base` values** | A seeded T=1 run with one client is near-deterministic: one seed base is one sample |
+| Compare drafters across engines only on identical text (teacher-forced) | Acceptance per round depends on the text being drafted |
+| Multi-client greedy references need `WW_HEAD_PARALLEL_MIXED=1` and a stated regime (fresh vs replayed prefixes) | The prompt-attention path used to depend on concurrent decode |
+| Net-benefit rule: promote a lever that gains somewhere and is flat elsewhere; reject on a clear regression | Levers that win on one fixture and lose on another are rejected |
+| Prefer runtime arms on a held engine (`HOLD=1`) to cold boots; slope-only arms use the shortest identity fixture | Minutes per arm instead of tens of minutes |
+| Leave production on the best qualified configuration after every session, and verify it is healthy | The engine is in daily use |
+| Every command under ~10 minutes; long jobs in the background with periodic polls | Long foreground commands cannot be interrupted or redirected |
+
+Production must be restored at the end of every session (an `EXIT` trap in the driver), and scratch prefix tiers
+deleted. Watch the kernel Xid count before and after every boot; a new Xid stops the session.
+
+## Records
+
+- A session produces: a report in `benchmarks/reports/`, a ledger entry plus an updated status line and open items, the
+  raw data under `benchmarks/results/agents/<session>/`, and a CHANGELOG entry if production changed.
+- A design study produces a note in `docs/notes/` (header comment with `status:` one of open, promoted, measured,
+  rejected, superseded, record) and a plan in `benchmarks/harness/plans/`; run `python3 tools/gen_notes_index.py`.
+- Rejected ideas stay recorded with their reopen trigger so they are not proposed again.
+
+## This workstation versus other hosts
+
+- On the benchmark workstation the engine is one entry of a private model-rotation tool (`model-cli`, in a separate
+  internal repository) behind a LiteLLM proxy. Nothing in this repository requires it: `compose.yml` with the TP2
+  profile is the full production definition, and a public `ww` tool for start/stop/status/client setup is being added
+  (2026-12-11). Treat any remaining `model-cli` mention outside `docs/workstation.md` and the dated records as a defect.
+- `~/llm` paths and `~/llm/models/.env` are that workstation's; the bridge is `WW_ENV_FILE`.
