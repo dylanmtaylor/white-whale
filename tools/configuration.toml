@@ -58,14 +58,14 @@ example = "Static expert placement plans (relative to the repo root)."
 [setup.WW_HOST_PREFIX_DIR]
 default = "${HOME}/.cache/ds4-flash-rs/prefix"
 effect = "Host directory mounted at /prefix: the prefix tier (WW_PREFIX_DIR=/prefix) and the live KV swap (WW_SWAP_DIR=/prefix/live)."
-notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (docs/operate.md, Prefix tier and live swap). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default is still the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migrate with the server down: mv ~/.cache/ds4-flash-rs/prefix ~/.cache/white-whale/prefix (only the prefix subdirectory; benchmark and profile dirs stay beside it), then set WW_HOST_PREFIX_DIR=$HOME/.cache/white-whale/prefix (docs/notes/rename-white-whale-2026-12-09.md, stage 3). The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
+notes = "Must exist (create_host_path: false) and be owned by WW_RUN_UID:WW_RUN_GID; NVMe, ~192 GiB (64 GiB prefix tier + 128 GiB live swap). Not split per image: wipe its *.kv files after an image or prompt-path flag change (docs/operate.md, Prefix tier and live swap). Harness runs use a private tier under WW_BENCH_OUT instead (lib.sh creates it). The default stays the pre-rename path for one release cycle, because existing tiers live there; the next release defaults to ${HOME}/.cache/white-whale/prefix. Migration steps (server down, move only the prefix subdirectory, then set WW_HOST_PREFIX_DIR): docs/notes/rename-white-whale-2026-12-09.md, stage 3. The boot log line `prefix tier: /prefix (N snapshots, ...)` shows whether the mounted tier holds snapshots."
 example = "Prefix tier + live KV swap, ~192 GiB on NVMe; must exist (install -d -m 700). Default $HOME/.cache/ds4-flash-rs/prefix; no ~ here."
 example_value = "/home/you/.cache/ds4-flash-rs/prefix"
 
 [setup.WW_CUDA_DIR]
 default = "/usr/local/cuda"
 effect = "Host CUDA 13 toolkit, bind-mounted read-only at WW_HOST_CUDA_TARGET (images built with the root Dockerfile link against it)."
-notes = "deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image: the bind is moved to an empty directory, never removed, because Compose has no remove-one-volume primitive and an !override of the volume list would also drop mounts other files add (the harness /cpuexp). Without bundled-cuda.env the host toolkit shadows the bundled libraries, which also works. deploy/build-image.sh host builds use it as CUDA_HOME."
+notes = "deploy/bundled-cuda.env sets ./deploy/no-host-cuda for the self-contained image: the bind moves to an empty directory instead of being removed. Compose cannot remove a single volume, and an !override of the volume list would also drop mounts other files add, such as the harness /cpuexp. Without bundled-cuda.env the host toolkit shadows the bundled libraries, which also works. deploy/build-image.sh host builds use it as CUDA_HOME."
 example = "Host CUDA 13 toolkit for host-built images; the self-contained image takes --env-file deploy/bundled-cuda.env after this file."
 
 [setup.WW_HOST_CUDA_TARGET]
@@ -396,7 +396,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Shares one draft-token budget across the grouped draft batch, choosing proposal lengths from confidence curves and measured draft and verify step costs."
-note = "Accepts only 0 or 1; requires WW_BATCH_DRAFT=1 (src/model.rs@@ensure!( ⏎ !adaptive_budget || batch_drafter,@@) and a draft batch > 1 (src/confidence.rs@@let adaptive_budget = switch(\"WW_ADAPTIVE_DRAFT_BUDGET\", false)? && draft_batch_size > 1;@@). Cannot be combined with WW_BATCH_DRAFT_BUDGET_PER_REQUEST or WW_CONFIDENCE_POLICY(_SOLO). compose.yml sets 0; ledger lists it as opt-in/rejected."
+note = "Accepts only 0 or 1; requires WW_BATCH_DRAFT=1 (src/model.rs@@ensure!( ⏎ !adaptive_budget || batch_drafter,@@) and a draft batch > 1 (src/confidence.rs@@let adaptive_budget = switch(\"WW_ADAPTIVE_DRAFT_BUDGET\", false)? && draft_batch_size > 1;@@). Cannot be combined with WW_BATCH_DRAFT_BUDGET_PER_REQUEST or WW_CONFIDENCE_POLICY(_SOLO). Ledger: opt-in, rejected."
 
 [flags.WW_ADAPTIVE_DRAFT_BUDGET_TRACE]
 group = "observability"
@@ -414,7 +414,7 @@ default = "0 (off)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Scales the prompt-lookup proposal length with the match length instead of always proposing the full available suffix."
-note = "Accepts only 0 or 1. Short matches propose none (once learned costs are ready), up to 16, or up to 64 tokens; see src/prompt_lookup.rs@@let length = match (self.config.adaptive, matched) {@@. compose.yml sets 1. Runtime-switchable via /admin/flags (from the next admitted request)."
+note = "Accepts only 0 or 1. Short matches propose none (once learned costs are ready), up to 16, or up to 64 tokens; see src/prompt_lookup.rs@@let length = match (self.config.adaptive, matched) {@@. A runtime change applies from the next admitted request."
 
 [flags.WW_ADMIN_FLAGS]
 group = "server"
@@ -423,7 +423,7 @@ default = "unset (on with an API key; OFF on an open server)"
 status = "active"
 source = "src/api.rs"
 doc = "Enables the runtime flag admin endpoints (GET/POST /admin/flags, POST /admin/flags/reset); 0 disables them. Without an API key (open server) they need an explicit 1."
-note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). Boot-only, not itself switchable. admin_enabled() reads an invalid value as off."
+note = "The open-server rule is src/runtime_flags.rs@@(None, true) => Ok(false),@@; the boot log says admin flags: enabled (key required), enabled (OPEN SERVER, explicit WW_ADMIN_FLAGS=1) or disabled. Only \"0\" or \"1\" accepted; serve refuses other values (src/api.rs@@let admin = crate::runtime_flags::admin_decision(raw_admin.as_deref(), open).map_err(|e| anyhow!(e))?;@@). admin_enabled() reads an invalid value as off."
 
 [flags.WW_AGENT_TEXT_CACHE]
 group = "server"
@@ -459,7 +459,7 @@ default = "unset (off); \"1\" enables"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Allocates transient scratch stream-ordered from the CUDA default pool and frees it asynchronously instead of through the engine's transient pool."
-note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_ASYNC_TRANSIENTS\");@@) need exactly \"1\"; meminfo refusal treats any value starting with '1' as on; hop/upload-stream refusals reject any value other than empty or 0. Turns off decode arenas v1/v2. Profile sets 0; ledger: rejected (CUDA 700)."
+note = "Rust (src/runtime.rs@@*ON.get_or_init(|| crate::env::var(\"WW_ASYNC_TRANSIENTS\").as_deref() == Ok(\"1\"))@@) and native (native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_ASYNC_TRANSIENTS\");@@) need exactly \"1\"; meminfo refusal treats any value starting with '1' as on; hop/upload-stream refusals reject any value other than empty or 0. Turns off decode arenas v1/v2. Ledger: rejected (CUDA 700)."
 
 [flags.WW_BATCH_DRAFT]
 group = "draft"
@@ -477,7 +477,7 @@ default = "unset (off)"
 status = "active"
 source = "src/confidence.rs"
 doc = "Fixed draft-token budget per request, allocated across the grouped draft batch by ranking positions on confidence curves."
-note = "Positive integer; empty = off; only active with a draft batch > 1. Exclusive with WW_ADAPTIVE_DRAFT_BUDGET and WW_CONFIDENCE_POLICY(_SOLO). compose.yml leaves it empty; ledger: rejected."
+note = "Positive integer; empty = off; only active with a draft batch > 1. Exclusive with WW_ADAPTIVE_DRAFT_BUDGET and WW_CONFIDENCE_POLICY(_SOLO). Ledger: rejected."
 
 [flags.WW_BATCH_TOPK]
 group = "attention"
@@ -523,7 +523,7 @@ default = "0 (off)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "With a single client, lets output lookup propose the repeated/extrapolated-output sequence from recent output, as the repeated mode does for multiple clients."
-note = "Only 0 or 1 accepted; see src/prompt_lookup.rs@@let (prior, matched) = prior_output_proposal(recent, width);@@. compose.yml and profile set 1. Runtime-switchable via /admin/flags (from the next admitted request)."
+note = "Only 0 or 1 accepted; see src/prompt_lookup.rs@@let (prior, matched) = prior_output_proposal(recent, width);@@. A runtime change applies from the next admitted request."
 
 [flags.WW_COLD_CTAS]
 group = "prefill"
@@ -586,7 +586,7 @@ default = "0.1"
 status = "active"
 source = "src/confidence.rs"
 doc = "Amount added to the confidence threshold (capped at 1) on steps with more than one concurrent session."
-note = "Must be in [0,1]. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_CONFIDENCE_BATCH_DELTA\", accepts: \"a number in [0, 1]\", valid: unit,@@); unused on steps a WW_CONFIDENCE_POLICY side covers: there a runtime override is accepted and bumps the generation but changes nothing."
+note = "Must be in [0, 1] (runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_CONFIDENCE_BATCH_DELTA\", accepts: \"a number in [0, 1]\", valid: unit,@@). Unused on steps a WW_CONFIDENCE_POLICY side covers: a runtime override there is accepted and bumps the generation but changes nothing."
 
 [flags.WW_CONFIDENCE_POLICY]
 group = "draft"
@@ -595,7 +595,7 @@ default = "unset (legacy threshold rule)"
 status = "active"
 source = "src/confidence_policy.rs"
 doc = "Confidence gate policy SOLO/MULTI of rules (fixed, depth, ramp, survival, cap) that truncates drafted proposals, replacing the threshold plus batch-delta rule."
-note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST (at boot, and as a runtime change). Runtime-switchable via /admin/flags (since docs/notes/runtime-flags-2026-12-11.md): the gate reads the policy once per draft call, so a change applies from the next decode step; the value is parsed by the boot parser (src/confidence_policy.rs@@pub(crate) fn resolve(policy: Option<&str>, solo: Option<&str>) -> Result<Option<Configured>> {@@) and merged with WW_CONFIDENCE_POLICY_SOLO as at boot; empty = unset (legacy threshold rule). Where a side applies it overrides WW_CONFIDENCE_THRESHOLD and WW_CONFIDENCE_BATCH_DELTA, including their runtime overrides; with only WW_CONFIDENCE_POLICY_SOLO, multi-session steps keep the legacy rule and its overrides. Profile sets fixed:0.4+survival:0.2/fixed:0.5+survival:0.2."
+note = "Grammar in src/confidence_policy.rs@@//! `WW_CONFIDENCE_POLICY` / `WW_CONFIDENCE_POLICY_SOLO`: the gate policy@@. Refused with WW_ADAPTIVE_DRAFT_BUDGET or WW_BATCH_DRAFT_BUDGET_PER_REQUEST, at boot and as a runtime change. Runtime-switchable since docs/notes/runtime-flags-2026-12-11.md: the gate reads the policy once per draft call, so a change applies from the next decode step. A runtime value goes through the boot parser (src/confidence_policy.rs@@pub(crate) fn resolve(policy: Option<&str>, solo: Option<&str>) -> Result<Option<Configured>> {@@) and is merged with WW_CONFIDENCE_POLICY_SOLO as at boot; empty = unset (legacy threshold rule). Where a side applies, it overrides WW_CONFIDENCE_THRESHOLD and WW_CONFIDENCE_BATCH_DELTA, including their runtime overrides. With only WW_CONFIDENCE_POLICY_SOLO, multi-session steps keep the legacy rule and its overrides."
 
 [flags.WW_CONFIDENCE_POLICY_SOLO]
 group = "draft"
@@ -604,7 +604,7 @@ default = "unset"
 status = "active"
 source = "src/confidence_policy.rs"
 doc = "Confidence gate policy side for steps with one verifying session; overrides WW_CONFIDENCE_POLICY's solo side."
-note = "One side only (no '/'). Alone, multi-session steps keep the legacy threshold rule; see src/confidence_policy.rs@@pub(crate) fn from_env_values(@@. Runtime-switchable via /admin/flags (applies from the next decode step; a solo-cap arm needs no boot)."
+note = "One side only (no '/'). Alone, multi-session steps keep the legacy threshold rule; see src/confidence_policy.rs@@pub(crate) fn from_env_values(@@. A runtime change applies from the next decode step, so a solo-cap arm needs no boot."
 
 [flags.WW_CONFIDENCE_THRESHOLD]
 group = "draft"
@@ -613,7 +613,7 @@ default = "0 (no gate)"
 status = "active"
 source = "src/confidence.rs"
 doc = "Truncates draft proposals at the first position whose confidence score is below this threshold."
-note = "Must be in [0,1]; raised by WW_CONFIDENCE_BATCH_DELTA on multi-session steps. Runtime-switchable via /admin/flags, but on steps a WW_CONFIDENCE_POLICY side covers (every step in production) the policy replaces this rule: a runtime override is accepted and bumps the generation without changing what the gate keeps. compose.yml sets 0.4."
+note = "Must be in [0, 1]; raised by WW_CONFIDENCE_BATCH_DELTA on multi-session steps. On steps a WW_CONFIDENCE_POLICY side covers (every step in production) the policy replaces this rule: a runtime override is accepted and bumps the generation without changing what the gate keeps."
 
 [flags.WW_CONFIDENCE_TRACE]
 group = "observability"
@@ -622,7 +622,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/round_trace.rs"
 doc = "Prints a draft-confidence line per verified decode round and keeps confidence curves for tracing."
-note = "Also read at src/confidence.rs@@.unwrap_or_else(|| crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\"));@@. Runtime-switchable via /admin/flags on an idle engine only (409 otherwise): trace ids are given at admission, so every session admitted after the change is traced whole."
+note = "Also read at src/confidence.rs@@.unwrap_or_else(|| crate::env::var_os(\"WW_CONFIDENCE_TRACE\").is_some_and(|v| v == \"1\"));@@. A runtime change needs an idle engine (409 otherwise): trace ids are given at admission, so every session admitted after the change is traced whole."
 
 [flags.WW_CPU_EXPERTS]
 group = "decode"
@@ -751,7 +751,7 @@ default = "unset (off)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Decode-step scratch arena: 1 = size-classed arena not reclaimable by the expert cache, 2 = per-device bump arena reused without event fences."
-note = "v1 (src/decode_arena.rs@@pub(super) fn config(@@) rejects values other than 0/1/2; v2 (src/decode_arena_v2.rs@@pub(super) fn config(@@) is on only for exactly \"2\". Each may be refused at boot by incompatible flags (e.g. WW_ASYNC_TRANSIENTS). With 2, POST /admin/flags refuses (400) any change whose merged view (environment overlaid with the runtime values) would fail the v2 allow-list (src/decode_arena_v2.rs@@pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {@@); no value a switchable flag accepts today can trigger it. Profile sets 2."
+note = "v1 (src/decode_arena.rs@@pub(super) fn config(@@) rejects values other than 0/1/2; v2 (src/decode_arena_v2.rs@@pub(super) fn config(@@) is on only for exactly \"2\". Each may be refused at boot by incompatible flags (e.g. WW_ASYNC_TRANSIENTS). With 2, POST /admin/flags refuses (400) any change whose merged view (environment overlaid with the runtime values) would fail the v2 allow-list (src/decode_arena_v2.rs@@pub(crate) fn refusal_if_enabled(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {@@); no value a switchable flag accepts today can trigger it."
 
 [flags.WW_DECODE_ARENA_IDLE_STEPS]
 group = "memory"
@@ -880,7 +880,7 @@ default = "0 (off)"
 status = "active"
 source = "src/attention.rs"
 doc = "Decode indexer scorer: 1 uses the tensor-core scorer (mode 2), 3 adds the multi-row scorer on dense multi-row scans; anything else is off."
-note = "Boot parse treats any value other than 1 or 3 as 0 (src/attention.rs@@pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {@@); runtime-switchable via /admin/flags, which accepts only 0, 1 or 3 (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_INDEX_MMA\", accepts: \"0, 1 or 3\", valid: index_mma,@@). Production profile sets 3."
+note = "Boot parse treats any value other than 1 or 3 as 0 (src/attention.rs@@pub(crate) fn parse_decode_index_mma(value: Option<&std::ffi::OsStr>) -> u8 {@@). The runtime registry accepts only 0, 1 or 3 (src/runtime_flags.rs@@Flag { name: \"WW_DECODE_INDEX_MMA\", accepts: \"0, 1 or 3\", valid: index_mma,@@)."
 
 [flags.WW_DECODE_PEER_MOVE]
 group = "transfer"
@@ -915,7 +915,7 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/attention.rs"
-doc = "Tensor-parallel decode attention: query heads 0-31 on the layer owner and 32-63 on the peer, which reads mirrored window rings, compressed rows and picks."
+doc = "Tensor-parallel decode attention: query heads 0–31 on the layer owner and 32–63 on the peer, which reads mirrored window rings, compressed rows and picks."
 note = "See src/attention.rs@@/// `WW_DECODE_TP=1`: decode attention with the query heads split across@@. Non-off values refuse decode arena v2 (src/decode_arena_v2.rs@@(\"WW_DECODE_TP\", Audited::Off, \"the peer reads owner attention buffers on its own stream\"),@@) and hop fusion (src/hop.rs@@(\"WW_DECODE_TP\", &[\"\", \"0\"], \"head-split TP decode has its own wires\"),@@), and disable decode-graph eligibility (src/attention.rs@@&& sessions@@). Ledger: rejected (noise)."
 
 [flags.WW_DEFAULT_MAX_TOKENS]
@@ -945,7 +945,7 @@ default = "0 (off)"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Independent decode projections that read the same input run as one grouped launch sequence instead of separate launches."
-note = "Strict parse: 1 on, 0/empty/unset off, anything else is a boot error (src/runtime.rs@@pub(crate) fn dense_grouped(var: std::result::Result<String, std::env::VarError>) -> Result<bool> {@@). Not used during target prefill (src/attention.rs@@let grouped = if ratio != 1 && rt.dense_grouped_on() && !rt.target_prefill {@@, src/runtime.rs@@if !self.dense_grouped_on() || self.target_prefill || jobs.len() < 2 || x.device() != self.device {@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DENSE_GROUPED\", accepts: \"0 or 1\", valid: bool01,@@)."
+note = "Strict parse: 1 on, 0/empty/unset off, anything else is a boot error (src/runtime.rs@@pub(crate) fn dense_grouped(var: std::result::Result<String, std::env::VarError>) -> Result<bool> {@@). Not used during target prefill (src/attention.rs@@let grouped = if ratio != 1 && rt.dense_grouped_on() && !rt.target_prefill {@@, src/runtime.rs@@if !self.dense_grouped_on() || self.target_prefill || jobs.len() < 2 || x.device() != self.device {@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_DENSE_GROUPED\", accepts: \"0 or 1\", valid: bool01,@@."
 
 [flags.WW_DOT_TILE]
 group = "decode"
@@ -964,7 +964,7 @@ default = "none (no drafter, spec-k 0)"
 status = "active"
 source = "src/model.rs"
 doc = "Speculative drafter: released uses the checkpoint drafter (default spec-k 5), code overlays the drafter-code-k7 weights (default spec-k 7), none disables drafting."
-note = "Other values are a boot error (src/model.rs@@_ => bail!(\"WW_DRAFTER must be none, released or code\"),@@, src/runtime.rs@@Ok(name) => anyhow::bail!(\"unknown WW_DRAFTER {name}\"),@@). The --drafter CLI flag sets it (src/main.rs@@std::env::set_var(\"WW_DRAFTER\", name);@@). Also part of the prefix-cache key (src/prefix.rs@@let mode = crate::env::var(\"WW_DRAFTER\").unwrap_or_else(|_| \"none\".into());@@). Boot-only. compose.yml defaults to code."
+note = "Other values are a boot error (src/model.rs@@_ => bail!(\"WW_DRAFTER must be none, released or code\"),@@, src/runtime.rs@@Ok(name) => anyhow::bail!(\"unknown WW_DRAFTER {name}\"),@@). The --drafter CLI flag sets it (src/main.rs@@std::env::set_var(\"WW_DRAFTER\", name);@@). Also part of the prefix-cache key (src/prefix.rs@@let mode = crate::env::var(\"WW_DRAFTER\").unwrap_or_else(|_| \"none\".into());@@)."
 
 [flags.WW_DRAFT_BATCH_SELECT]
 group = "draft"
@@ -982,7 +982,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Drafter expert passes fold the descriptor write into the input rotation and fuse split-K epilogues into the projection kernels."
-note = "Native read requires the exact string \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_DRAFT_EXPERT_GROUP\"); return v && v[0] == '1' && !v[1]; }();@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). Not in production; docs/engine.md records it as measured and rejected."
+note = "Native read requires the exact string \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_DRAFT_EXPERT_GROUP\"); return v && v[0] == '1' && !v[1]; }();@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_DRAFT_EXPERT_GROUP\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. Not in production; docs/engine.md records it as measured and rejected."
 
 [flags.WW_DRAFT_SKIP]
 group = "draft"
@@ -991,7 +991,7 @@ default = "unset (off); only \"1\" enables"
 status = "experimental"
 source = "src/gate_levers.rs"
 doc = "Lever B: after WW_DRAFT_SKIP_AFTER consecutive solo learned rounds that accepted nothing, a session's solo steps run without the learned drafter (target-only); every WW_DRAFT_SKIP_PROBE_EVERY-th such step runs the drafter as a probe. A probe or any learned round that accepts a draft, or a lookup round that accepts one, ends the skip. Skipped steps still observe the verified rows, so the drafter state is unchanged. /metrics draft_skip {steps_skipped, probe_steps, recoveries}, a draft_skip_* suffix on the speculative line, draft_skip=skip|probe on WW_CONFIDENCE_TRACE lines."
-note = "Greedy outputs unchanged (no drafts on a skipped step; the target's argmax commits). Multi-session steps always draft. Lookup proposals are unaffected (they see the drafter's readiness, not the skip). Runtime-switchable via /admin/flags; switching it off forgets every session's skip state. benchmarks/harness/plans/gate-levers-bracket.md."
+note = "Greedy outputs unchanged (no drafts on a skipped step; the target's argmax commits). Multi-session steps always draft. Lookup proposals are unaffected (they see the drafter's readiness, not the skip). Switching it off at runtime forgets every session's skip state. benchmarks/harness/plans/gate-levers-bracket.md."
 
 [flags.WW_DRAFT_SKIP_AFTER]
 group = "draft"
@@ -1073,7 +1073,7 @@ kind = "int"
 default = "4"
 status = "active"
 source = "src/prompt_rebalance.rs"
-doc = "Number of token slices (1-8) for the sliced Engram return of WW_ENGRAM_RETURN_SLICED=1."
+doc = "Number of token slices (1–8) for the sliced Engram return of WW_ENGRAM_RETURN_SLICED=1."
 note = "Out-of-range or unparsable values fall back to 4 (src/prompt_rebalance.rs@@fn parse_slices(value: Option<&str>) -> usize {@@); also clamped to the token count (src/prompt_rebalance.rs@@pub(crate) fn engram_bounds(tokens: usize, slices: usize) -> Vec<i32> {@@)."
 
 [flags.WW_EVICT_RANK_FIRST]
@@ -1092,7 +1092,7 @@ default = "off; only exactly \"1\" enables"
 status = "active"
 source = "native/residual.cu"
 doc = "Use the load-hoisted expand_prepare_v2 / prepare_v2 kernels for every fused expand/prepare and branch prepare (same arithmetic, norm weights loaded up front)."
-note = "Native read requires exactly \"1\" (native/residual.cu@@extern \"C\" int ds_hc_v2_parse(const char *value) {@@). Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_EXPAND_PREPARE_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). Production profile sets 1."
+note = "Native read requires exactly \"1\" (native/residual.cu@@extern \"C\" int ds_hc_v2_parse(const char *value) {@@). Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPAND_PREPARE_V2\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@."
 
 [flags.WW_EXPERT_EPILOGUE_FUSE]
 group = "decode"
@@ -1101,7 +1101,7 @@ default = "off; only exactly \"1\" enables"
 status = "experimental"
 source = "native/moe.cu"
 doc = "Target expert passes run the split-K reduce and epilogue kernels inside the projection kernel, and the peer collect is gathered by the finish."
-note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_EXPERT_EPILOGUE_FUSE\"); return v && v[0] == '1' && !v[1]; }();@@); see native/moe.cu@@// --------------------------------------------------------------------------- ⏎ // Fused expert epilogues (`WW_EXPERT_EPILOGUE_FUSE=1` for the target's@@. Runtime-switchable via /admin/flags (src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_EPILOGUE_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@). docs/engine.md records it as rejected."
+note = "Native read requires exactly \"1\" (native/moe.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_EXPERT_EPILOGUE_FUSE\"); return v && v[0] == '1' && !v[1]; }();@@); see native/moe.cu@@// --------------------------------------------------------------------------- ⏎ // Fused expert epilogues (`WW_EXPERT_EPILOGUE_FUSE=1` for the target's@@. Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_EXPERT_EPILOGUE_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@. docs/engine.md records it as rejected."
 
 [flags.WW_EXPERT_EVICTION]
 group = "decode"
@@ -1129,7 +1129,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "Split each MoE layer's routed experts between the layer owner and the peer GPU (expert parallelism) instead of computing them all on the owner."
-note = "Strict switch, only 0/1 (src/moe.rs@@parallel: switch(\"WW_EXPERT_PARALLEL\", false)?,@@). Not used on TP2 rank-shard prompt layers (src/moe.rs@@!tp2 && cache.parallel && (matches!(layer, Layer::Backbone(_)) || cache.parallel_draft);@@). Hop-fusion staging needs it with WW_EXPERT_STAGED not 0 (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@). compose.yml sets 1."
+note = "Strict switch, only 0/1 (src/moe.rs@@parallel: switch(\"WW_EXPERT_PARALLEL\", false)?,@@). Not used on TP2 rank-shard prompt layers (src/moe.rs@@!tp2 && cache.parallel && (matches!(layer, Layer::Backbone(_)) || cache.parallel_draft);@@). Hop-fusion staging needs it with WW_EXPERT_STAGED not 0 (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@)."
 
 [flags.WW_EXPERT_PARALLEL_DRAFT]
 group = "draft"
@@ -1183,7 +1183,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/attention.rs"
 doc = "Use the tensor-core sparse attention kernel for rows at position >= 64 (scalar kernel below), enabling the grouped/collected decode attention paths."
-note = "See src/attention.rs@@let use_tensor = fast && pos + t >= 64;@@. Prerequisite of grouped rotations, batched index selection and decode-graph eligibility (src/attention.rs@@&& fast_attention() ⏎ && spans ⏎ .iter() ⏎ .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none());@@, src/attention.rs@@&& fast_attention() ⏎ && gpu_index() ⏎ && index_batch::enabled()@@, src/attention.rs@@&& fast_attention() ⏎ && gpu_index() ⏎ && !decode_tp()@@). Part of the prefix-cache key (src/prefix.rs@@u8::from(crate::attention::fast_attention()),@@). Boot-only. compose.yml sets 1."
+note = "See src/attention.rs@@let use_tensor = fast && pos + t >= 64;@@. Prerequisite of grouped rotations, batched index selection and decode-graph eligibility (src/attention.rs@@&& fast_attention() ⏎ && spans ⏎ .iter() ⏎ .all(|s| s.error.is_none() && s.pos >= 64 && s.state.replay_window.is_none());@@, src/attention.rs@@&& fast_attention() ⏎ && gpu_index() ⏎ && index_batch::enabled()@@, src/attention.rs@@&& fast_attention() ⏎ && gpu_index() ⏎ && !decode_tp()@@). Part of the prefix-cache key (src/prefix.rs@@u8::from(crate::attention::fast_attention()),@@)."
 
 [flags.WW_FAST_ATTN_V2]
 group = "attention"
@@ -1273,7 +1273,7 @@ default = "off"
 status = "active"
 source = "native/dense.cu"
 doc = "Deferred frees of plain CUDA memory fence the streams of both GPUs, and cross-device stream lifetime tracking is enabled."
-note = "All sites enable on a value starting with '1' (native/dense.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\"); return v && v[0] == '1'; }();@@, native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\");@@, src/runtime.rs@@fn free_all_devices_tracking(value: &str) -> bool {@@). Required by WW_FREE_BATCH batching (native/dense.cu@@const bool batched = count > 1 && !ds_async_transients() && free_all_devices() &&@@), prompt buffer release (src/prompt_release.rs@@(\"WW_FREE_ALL_DEVICES\", \"1\", \"deferred frees must fence both GPUs' streams\"),@@) and WW_PROMPT_LANES=2 (src/prompt_lanes.rs@@assert!(kv.iter().any(|(k, v)| k == \"WW_FREE_ALL_DEVICES\" && v == \"1\"), \"lanes need stream tracking\");@@). Production profile sets 1."
+note = "All sites enable on a value starting with '1' (native/dense.cu@@static const bool on = [] { const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\"); return v && v[0] == '1'; }();@@, native/pool_lifetime.cuh@@const char *v = ds_getenv_flag(\"WW_FREE_ALL_DEVICES\");@@, src/runtime.rs@@fn free_all_devices_tracking(value: &str) -> bool {@@). Required by WW_FREE_BATCH batching (native/dense.cu@@const bool batched = count > 1 && !ds_async_transients() && free_all_devices() &&@@), prompt buffer release (src/prompt_release.rs@@(\"WW_FREE_ALL_DEVICES\", \"1\", \"deferred frees must fence both GPUs' streams\"),@@) and WW_PROMPT_LANES=2 (src/prompt_lanes.rs@@assert!(kv.iter().any(|(k, v)| k == \"WW_FREE_ALL_DEVICES\" && v == \"1\"), \"lanes need stream tracking\");@@)."
 
 [flags.WW_FREE_BATCH]
 group = "memory"
@@ -1355,7 +1355,7 @@ default = "unset (0, off)"
 status = "experimental"
 source = "src/gate_levers.rs"
 doc = "Lever A: on a solo step (one verifying session) whose confidence gate kept 0 drafts, verify the first N tokens of the drafter's chain anyway instead of committing only the target token. /metrics gate_min_chain {steps, verified, accepted}, a min_chain_* suffix on the speculative line, min_chain=N on WW_CONFIDENCE_TRACE lines (whose kept is then N)."
-note = "Greedy outputs unchanged (the chain only adds verified rows). Multi-session steps and rounds the gate kept anything from are untouched; a round the low-confidence tree owns is never forced (src/gate_levers.rs@@pub(crate) fn gated_action(keep: usize, width: usize, solo: bool, tree_fires: bool, min_chain: usize) -> GatedAction {@@). WW_CONFIDENCE_POLICY is boot-only, so this is a separate switchable flag rather than a policy component. Runtime-switchable via /admin/flags. WW_SPEC_PROBE classifies forced rounds as drafted."
+note = "Greedy outputs unchanged (the chain only adds verified rows). Multi-session steps and rounds the gate kept anything from are untouched; a round the low-confidence tree owns is never forced (src/gate_levers.rs@@pub(crate) fn gated_action(keep: usize, width: usize, solo: bool, tree_fires: bool, min_chain: usize) -> GatedAction {@@). WW_CONFIDENCE_POLICY was boot-only when this lever was built, so it is a separate switchable flag rather than a policy component. WW_SPEC_PROBE classifies forced rounds as drafted."
 
 [flags.WW_GPU_COMPRESS]
 group = "attention"
@@ -1507,7 +1507,7 @@ default = "unset (off); \"\" or \"0\" off, \"1\" on"
 status = "active"
 source = "src/residual.rs"
 doc = "At fused decode residual boundaries, the hyper-connection projection and deferred mix update run on a per-device side stream overlapped with the next branch."
-note = "Any other value is a startup error (src/residual.rs@@fn parse_hc_side(value: Option<&str>) -> Option<bool> {@@, src/residual.rs@@None => bail!(\"WW_HC_SIDE_STREAM must be 0 or 1\"),@@) and decode arena v2 refuses it. Boot-only (not changeable via the admin flags endpoint). Prompt chunks use the same mechanism under WW_PROMPT_PEER_WORK=1. Bit-identical."
+note = "Any other value is a startup error (src/residual.rs@@fn parse_hc_side(value: Option<&str>) -> Option<bool> {@@, src/residual.rs@@None => bail!(\"WW_HC_SIDE_STREAM must be 0 or 1\"),@@) and decode arena v2 refuses it. Prompt chunks use the same mechanism under WW_PROMPT_PEER_WORK=1. Bit-identical."
 
 [flags.WW_HEAD_PARALLEL_MIXED]
 group = "prefill"
@@ -1516,7 +1516,7 @@ default = "unset: on when WW_PROMPT_ORDER is arrival*, else off"
 status = "experimental"
 source = "src/prompt_order.rs"
 doc = "Keeps head-parallel prompt attention on in steps that also run decode sessions."
-note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1. Production since 2026-12-11 (benchmarks/reports/head-parallel-mixed-20261211.md): with it a request's greedy text no longer depends on concurrent decode (the gathered path is not bit-identical to the split); fresh-prompt TTFT during decode -18 %, decode unchanged. Runtime-switchable via /admin/flags (read per prompt layer; a prompt chunk runs inside one engine call, so it sees one value; empty = the prompt order's default, as unset at boot)."
+note = "Values \"\"/unset (order-dependent), 0, 1; anything else is an error (src/prompt_order.rs@@pub(crate) fn parse_mixed(value: Option<&str>, order: Order) -> Result<bool> {@@). Used at src/attention.rs@@&& (!rt.moe_cache.decoders_active() || crate::model::prompt_order::head_parallel_mixed())@@ with WW_HEAD_PARALLEL_PREFILL=1. Production since 2026-12-11: with it a request's greedy text no longer depends on concurrent decode, because the gathered path is not bit-identical to the split. TTFT and decode measurements: benchmarks/reports/head-parallel-mixed-20261211.md. Read per prompt layer at runtime; a prompt chunk runs inside one engine call, so it sees one value."
 
 [flags.WW_HEAD_PARALLEL_PREFILL]
 group = "attention"
@@ -1525,7 +1525,7 @@ default = "unset (off); only \"1\" enables"
 status = "active"
 source = "src/runtime.rs"
 doc = "Splits prompt attention heads across both GPUs."
-note = "Applies only to single-span target-prefill flash chunks over 128 rows, and by default not in steps with active decoders (see src/attention.rs@@if crate::runtime::head_parallel_prefill()@@ and WW_HEAD_PARALLEL_MIXED). Runtime-switchable via /admin/flags: read per prompt layer, both paths write the same KV layout (production already alternates between them by step); turning it on helps only where the boot staged the split weights (src/runtime.rs@@pub(crate) fn head_parallel_ready(&self, prefix: &str) -> bool {@@)."
+note = "Applies only to single-span target-prefill flash chunks over 128 rows, and by default not in steps with active decoders (see src/attention.rs@@if crate::runtime::head_parallel_prefill()@@ and WW_HEAD_PARALLEL_MIXED). At runtime it is read per prompt layer: both paths write the same KV layout, and production already alternates between them by step. Turning it on helps only where the boot staged the split weights (src/runtime.rs@@pub(crate) fn head_parallel_ready(&self, prefix: &str) -> bool {@@)."
 
 [flags.WW_HEAD_ROW_TILES]
 group = "draft"
@@ -1544,13 +1544,13 @@ default = "unset (WW_HEAD_ROW_TILES rule for verification, one tile otherwise)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Most 8-row token tiles one vocabulary-head CTA covers, for every head projection (target head, drafter head, prompt logits)."
-note = "Empty = unset; other values fail boot (src/runtime.rs@@pub(crate) fn head_token_tiles(var: std::result::Result<String, std::env::VarError>) -> Result<Option<i32>> {@@). Takes precedence over WW_HEAD_ROW_TILES. Overridable at runtime via the admin flags endpoint (src/runtime_flags.rs@@Flag { name: \"WW_HEAD_TOKEN_TILES\", accepts: \"1, 2, 4 or 8\", valid: head_token_tiles,@@)."
+note = "Empty = unset; other values fail boot (src/runtime.rs@@pub(crate) fn head_token_tiles(var: std::result::Result<String, std::env::VarError>) -> Result<Option<i32>> {@@). Takes precedence over WW_HEAD_ROW_TILES. Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_HEAD_TOKEN_TILES\", accepts: \"1, 2, 4 or 8\", valid: head_token_tiles,@@."
 
 [flags.WW_HOME]
 group = "decode"
 kind = "enum"
 values = "0, 1"
-default = "unset (layer-staged: layers 0-19 on the first device, 20-39 on the second)"
+default = "unset (layer-staged: layers 0–19 on the first device, 20–39 on the second)"
 status = "experimental"
 source = "src/runtime.rs"
 doc = "Every layer runs on the given device (0 or 1), a single fixed session home."
@@ -1600,7 +1600,7 @@ default = "unset (off)"
 status = "active"
 source = "src/hop.rs"
 doc = "Comma list of cross-device decode hops to fuse as P2P stores into persistent landing buffers consumed by a poller kernel."
-note = "Other items fail boot (src/hop.rs@@pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {@@). staging needs WW_EXPERT_PARALLEL=1 with staged experts, collect needs staging, tp needs WW_TP_DENSE=1, else inert (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@). Refused by unaudited flags (src/hop.rs@@const REFUSED: &[(&str, &[&str], &str)] = &[@@). Boot-only."
+note = "Other items fail boot (src/hop.rs@@pub(crate) fn parse_channels(value: Option<&str>) -> Result<Channels> {@@). staging needs WW_EXPERT_PARALLEL=1 with staged experts, collect needs staging, tp needs WW_TP_DENSE=1, else inert (src/hop.rs@@let expert_parallel = env(\"WW_EXPERT_PARALLEL\").as_deref() == Some(\"1\")@@). Refused by unaudited flags (src/hop.rs@@const REFUSED: &[(&str, &[&str], &str)] = &[@@)."
 
 [flags.WW_HOP_FUSION_COLLECT]
 group = "transfer"
@@ -1785,7 +1785,7 @@ default = "0 (off)"
 status = "active"
 source = "src/model.rs"
 doc = "Longest session (tokens) whose finished turn is prefilled on idle GPUs while the client runs a tool."
-note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot. Runtime-switchable via /admin/flags (0..=524288; read when a turn finishes, so it applies to turns that finish after the change; a replay already pending keeps going)."
+note = "Clamped to the max context. Only turns that generated >= 512 tokens and can be warmed qualify (src/model.rs@@pub(crate) fn finished_tool(&mut self, mut session: Session) {@@). Invalid integer fails boot. Read when a turn finishes, so a runtime change applies to turns that finish after it; a replay already pending keeps going."
 
 [flags.WW_IMAGE_TAG]
 group = "observability"
@@ -1804,7 +1804,7 @@ default = "1 (mode 5 epilogue)"
 status = "active"
 source = "src/attention.rs"
 doc = "Epilogue of the multi-row index scorer: 2 = quad-relay (mode 6), 3 = relay without column permutation (mode 7), else mode 5; same bits."
-note = "Env parse maps anything but 2/3 to 1 without error (src/attention.rs@@pub(crate) fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {@@); the admin flags endpoint accepts 0-3 and can override at runtime."
+note = "Env parse maps anything but 2/3 to 1 without error (src/attention.rs@@pub(crate) fn parse_index_score_epilogue(value: Option<&std::ffi::OsStr>) -> u8 {@@); the admin flags endpoint accepts 0–3 and can override at runtime."
 
 [flags.WW_INDEX_SELECT_BATCH]
 group = "attention"
@@ -1893,7 +1893,7 @@ default = "32"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Widest prompt-lookup draft proposal, in tokens (1..=128)."
-note = "Only read when WW_PROMPT_LOOKUP=1; out of range or non-integer fails boot (src/prompt_lookup.rs@@let width = match var(\"WW_LOOKUP_K\")? {@@). compose.yml sets 128. Runtime-switchable via /admin/flags (from the next admitted request), up to the boot value (the warm-up verified lookup widths up to it)."
+note = "Only read when WW_PROMPT_LOOKUP=1; out of range or non-integer fails boot (src/prompt_lookup.rs@@let width = match var(\"WW_LOOKUP_K\")? {@@). A runtime change applies from the next admitted request and may not exceed the boot value: the warm-up verified lookup widths only up to it."
 
 [flags.WW_MAX_LIVE_SEQS]
 group = "server"
@@ -1921,7 +1921,7 @@ default = "unset (off: every capacity check queries cudaMemGetInfo)"
 status = "active"
 source = "src/moe/meminfo.rs"
 doc = "Answers the expert cache's free-VRAM checks from engine allocation accounting between real driver queries: 1 = net accounting, 2 = anchored estimator that never credits frees."
-note = "Any other value logs an error and disables the cache. Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE starts with '1' (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@). Boot-only. Production tp2-prefill profile sets 2."
+note = "Any other value logs an error and disables the cache. Disabled (logged) when WW_ASYNC_TRANSIENTS or WW_POOL_SLACK_FREE starts with '1' (src/moe/meminfo.rs@@pub(crate) fn refused(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {@@)."
 
 [flags.WW_MEMINFO_CACHE_DRIFT_MIB]
 group = "memory"
@@ -2069,7 +2069,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "Runs expert groups with the fused gate/up and down expert kernels instead of the separate projection passes."
-note = "moe::switch (0/1 only). Code default off but production compose sets 1. Required by the resident GPU-dispatch decode path and decode graphs (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@, src/moe.rs@@Ok(!cache.cuda_graph && cache.fused && (!cache.parallel || cache.staged))@@); WW_MOE_PACKED_DECODE only applies with it."
+note = "moe::switch (0/1 only). Required by the resident GPU-dispatch decode path and decode graphs (src/moe.rs@@if cache.slot_table.is_null() || !cache.fused || cache.cuda_graph || (parallel && !cache.staged) {@@, src/moe.rs@@Ok(!cache.cuda_graph && cache.fused && (!cache.parallel || cache.staged))@@); WW_MOE_PACKED_DECODE only applies with it."
 
 [flags.WW_MOE_HEADROOM_MIB]
 group = "memory"
@@ -2159,7 +2159,7 @@ default = "unset (0: disabled)"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "When prompt lookup finds no usable match, proposes draft tokens from the session's own recent output: single = single-client only, 1 = always, repeated = also repetition-consensus proposals."
-note = "Other values fail boot. repeated enables consensus proposals for multi-client steps (src/prompt_lookup.rs@@let use_output = match self.config.prior_output {@@). Production sets repeated. Runtime-switchable via /admin/flags (from the next admitted request; on a lookup boot)."
+note = "Other values fail boot. repeated enables consensus proposals for multi-client steps (src/prompt_lookup.rs@@let use_output = match self.config.prior_output {@@). A runtime change applies from the next admitted request, on a lookup boot only."
 
 [flags.WW_OVERLAP_PREFILL_ENGRAM]
 group = "prefill"
@@ -2212,7 +2212,7 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "active"
 source = "src/runtime.rs"
-doc = "Uploads dense matrices in packed tile layouts (modes 4-7) instead of the plain formats (modes 0-3)."
+doc = "Uploads dense matrices in packed tile layouts (modes 4–7) instead of the plain formats (modes 0–3)."
 note = "Part of the prefix-cache namespace hash (src/prefix.rs@@u8::from(crate::runtime::packed_dense()),@@). Also gates WW_MMA_HEAD and native wide cuBLAS (WW_PREFILL_BLAS). Production compose sets 1."
 
 [flags.WW_PACKED_INDEX]
@@ -2231,7 +2231,7 @@ default = "0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "During prompts, computes host top-k expert routing in parallel across tokens and allows the GPU router and router-bound pruning paths."
-note = "moe::switch (0/1 only). Rayon split applies for batch >= 32 (route_rows); precondition for WW_GPU_ROUTER (src/moe.rs@@cache.parallel_prefill_router && rt.target_prefill && matches!(layer, Layer::Backbone(_));@@) and WW_PREFILL_ROUTER_BOUNDS. Production compose sets 1."
+note = "moe::switch (0/1 only). Rayon split applies for batch >= 32 (route_rows); precondition for WW_GPU_ROUTER (src/moe.rs@@cache.parallel_prefill_router && rt.target_prefill && matches!(layer, Layer::Backbone(_));@@) and WW_PREFILL_ROUTER_BOUNDS."
 
 [flags.WW_PEER_OUTPUT_RING]
 group = "transfer"
@@ -2240,7 +2240,7 @@ default = "unset (off: pooled collect buffers)"
 status = "experimental"
 source = "src/moe/peer_ring.rs"
 doc = "Gives each device this many persistent, grow-only destination buffers for the decode peer collect, reused round-robin instead of pooled buffers."
-note = "Accepted 0..=8 (0/empty = off); invalid values log and disable. Disabled when WW_MOE_CUDA_GRAPH, WW_HOMES_THREADS, WW_DECODE_PIPELINE or WW_DEFER_FINISH is non-zero; any non-zero value turns hop fusion off (src/hop.rs@@(\"WW_PEER_OUTPUT_RING\", &[\"\", \"0\"], \"the peer output ring is not audited with fused hops\"),@@). Boot-only; ledger: not promoted."
+note = "Accepted 0..=8 (0/empty = off); invalid values log and disable. Disabled when WW_MOE_CUDA_GRAPH, WW_HOMES_THREADS, WW_DECODE_PIPELINE or WW_DEFER_FINISH is non-zero; any non-zero value turns hop fusion off (src/hop.rs@@(\"WW_PEER_OUTPUT_RING\", &[\"\", \"0\"], \"the peer output ring is not audited with fused hops\"),@@). Ledger: not promoted."
 
 [flags.WW_PEER_OUTPUT_RING_MAX_MIB]
 group = "transfer"
@@ -2369,7 +2369,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/attention.rs"
 doc = "Prompt indexer scoring uses four-query MQA tiles on long dense scans (mode 4), else the FP8 scorer (mode 3); takes precedence over FP8/MMA settings."
-note = "Tile rule in batched_mqa_tile (src/attention.rs@@fn batched_mqa_tile(width: usize, rows: usize, filtered: bool) -> bool {@@). Changes the prefix namespace (src/prefix.rs@@if crate::attention::prefill_batched_mqa() {@@). Production compose sets 0; ledger: not deployed."
+note = "Tile rule in batched_mqa_tile (src/attention.rs@@fn batched_mqa_tile(width: usize, rows: usize, filtered: bool) -> bool {@@). Changes the prefix namespace (src/prefix.rs@@if crate::attention::prefill_batched_mqa() {@@). Ledger: not deployed."
 
 [flags.WW_PREFILL_BLAS]
 group = "prefill"
@@ -2386,8 +2386,8 @@ kind = "bool"
 default = "0 (off)"
 status = "active"
 source = "src/model.rs"
-doc = "Prompt chunks well before the next snapshot/output skip decoder layers 21-39, replaying only a bounded tail while keeping full source KV."
-note = "Only \"0\"/\"1\" accepted. Needs chunk > 128; see skip_replay_chunk (src/model.rs@@fn skip_replay_chunk(pos: usize, rows: usize, horizon: usize) -> bool {@@) and src/model.rs@@replay: self.bounded_replay && self.chunk > 128,@@. Hashed into the prefix namespace (src/prefix.rs@@if crate::model::bounded_replay()? {@@). Production sets 1."
+doc = "Prompt chunks well before the next snapshot/output skip decoder layers 21–39, replaying only a bounded tail while keeping full source KV."
+note = "Only \"0\"/\"1\" accepted. Needs chunk > 128; see skip_replay_chunk (src/model.rs@@fn skip_replay_chunk(pos: usize, rows: usize, horizon: usize) -> bool {@@) and src/model.rs@@replay: self.bounded_replay && self.chunk > 128,@@. Hashed into the prefix namespace (src/prefix.rs@@if crate::model::bounded_replay()? {@@)."
 
 [flags.WW_PREFILL_COPY_HIDE]
 group = "transfer"
@@ -2413,8 +2413,8 @@ kind = "bool"
 default = "0 (off)"
 status = "active"
 source = "src/model.rs"
-doc = "Without bounded replay, prompt chunks far enough from the next snapshot or output skip decoder layers 21-39."
-note = "Only \"0\"/\"1\" accepted. Applies only when WW_PREFILL_BOUNDED_REPLAY is off and the chunk is not interruptible/observed/last (src/model.rs@@let skip_decoder = skip_replay@@, can_defer_decoder src/attention.rs@@pub(crate) fn can_defer_decoder(end: usize, next_snapshot_or_output: usize, chunk: usize) -> bool {@@). Production sets 1."
+doc = "Without bounded replay, prompt chunks far enough from the next snapshot or output skip decoder layers 21–39."
+note = "Only \"0\"/\"1\" accepted. Applies only when WW_PREFILL_BOUNDED_REPLAY is off and the chunk is not interruptible/observed/last (src/model.rs@@let skip_decoder = skip_replay@@, can_defer_decoder src/attention.rs@@pub(crate) fn can_defer_decoder(end: usize, next_snapshot_or_output: usize, chunk: usize) -> bool {@@)."
 
 [flags.WW_PREFILL_GPU_POOL_PAIRS]
 group = "prefill"
@@ -2460,7 +2460,7 @@ default = "1"
 status = "active"
 source = "src/runtime.rs"
 doc = "MXFP8 tile count used by dense projections during prompt ingestion (target prefill); the vocabulary head keeps its own tile rule."
-note = "Parsed by configured_tiles_value (src/runtime.rs@@pub(crate) fn configured_tiles_value(value: Option<&str>) -> Result<i32> {@@); any other value fails boot. Boot-only (refused by runtime flags, src/runtime_flags/tests.rs@@\"WW_PREFILL_MX_TILES\", \"WW_FAST_ATTN\", \"WW_CP_INDEX\", \"WW_PEER_OUTPUT_RING\",@@). Selection in dense_mx_tiles, src/runtime.rs@@pub(crate) fn dense_mx_tiles(@@."
+note = "Parsed by configured_tiles_value (src/runtime.rs@@pub(crate) fn configured_tiles_value(value: Option<&str>) -> Result<i32> {@@); any other value fails boot. Refused by the runtime flags (src/runtime_flags/tests.rs@@\"WW_PREFILL_MX_TILES\", \"WW_FAST_ATTN\", \"WW_CP_INDEX\", \"WW_PEER_OUTPUT_RING\",@@). Selection in dense_mx_tiles, src/runtime.rs@@pub(crate) fn dense_mx_tiles(@@."
 
 [flags.WW_PREFILL_ROUTER_BOUNDS]
 group = "prefill"
@@ -2496,7 +2496,7 @@ default = "0.0 (off)"
 status = "active"
 source = "src/moe.rs"
 doc = "While a prompt streams rank shards in steps without decoders, shards may evict full expert slots until they hold this share of resident bytes."
-note = "Must be in 0..=1 or boot fails. Production compose/profile set 0.7. Logic at src/moe.rs@@(!self.decoding@@ (recipe-prefill build only); see also WW_PREFILL_SHARD_MIN_REMAINING."
+note = "Must be in 0..=1 or boot fails. Logic at src/moe.rs@@(!self.decoding@@ (recipe-prefill build only); see also WW_PREFILL_SHARD_MIN_REMAINING."
 
 [flags.WW_PREFILL_TIMING]
 group = "observability"
@@ -2532,7 +2532,7 @@ default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix.rs"
 doc = "Restores a new prompt's prefix also at the 8 chunk multiples (k x chunk) right below its last full chunk, not only at its own checkpoints (powers of two x chunk, last full chunk, last 64-token block), and keeps idle tool prefill stores on the same grid plus the turn's last 64-token block, so an agent turn that crossed a chunk boundary resumes at the previous turn's last full chunk."
-note = "0, 1 or unset; other values fail boot (grid::parse, src/prefix.rs@@pub(crate) fn parse(value: Option<&str>) -> Result<bool> {@@). Boot-only: a grid boot keys snapshots in its own namespace and names its disk files g1-*.kv in the same WW_PREFIX_DIR (one LRU and one WW_PREFIX_DISK_MIB for both, so alternating legacy and grid boots evict each other; the boot line counts each class). Inert, with a boot line naming the reason (grid::inert_reason), under WW_PIPELINE_PREFILL=1, chunk <= 128, WW_PREFILL_DECODER_PRUNE=1 without bounded replay, WW_PROMPT_LANES=2, or TP2 prefill with WW_FULL_TAIL_ROWS below the max context. Setting it (any value) adds prefix_grid to /metrics (restores by kind: grid, pow2, last_compute, last_prefix, plus rows_saved; foreground and idle_* apart) and a 'prefix grid restore=' line per restore. Identity argument and GPU plan: docs/notes/prefix-grid-2026-12-09.md. Production since session D (2026-12-10, benchmarks/reports/session-d-20261210.md): GPU-validated (47 request hashes and cold re-sends identical), crossing-turn TTFT -0.97 s."
+note = "0, 1 or unset; other values fail boot (grid::parse, src/prefix.rs@@pub(crate) fn parse(value: Option<&str>) -> Result<bool> {@@). Boot-only: a grid boot keys snapshots in its own namespace and names its disk files g1-*.kv in the same WW_PREFIX_DIR. Both classes share one LRU and one WW_PREFIX_DISK_MIB, so alternating legacy and grid boots evict each other; the boot line counts each class. Inert, with a boot line naming the reason (grid::inert_reason), under WW_PIPELINE_PREFILL=1, chunk <= 128, WW_PREFILL_DECODER_PRUNE=1 without bounded replay, WW_PROMPT_LANES=2, or TP2 prefill with WW_FULL_TAIL_ROWS below the max context. Setting it (any value) adds prefix_grid to /metrics (restores by kind: grid, pow2, last_compute, last_prefix, plus rows_saved; foreground and idle_* apart) and a 'prefix grid restore=' line per restore. Identity argument and GPU plan: docs/notes/prefix-grid-2026-12-09.md. Production since session D (2026-12-10); validation and TTFT numbers: benchmarks/reports/session-d-20261210.md."
 
 [flags.WW_PREFIX_OVERLAP]
 group = "observability"
@@ -2567,8 +2567,8 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_share.rs"
-doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once: per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks, the leader stores each follower's shared extent (a chunk multiple) right after the chunk that reaches it (RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded), and the follower restores it and prefills only its tail."
-note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). Runtime-switchable via /admin/flags on an idle engine only (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert (the reasons below). Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the ~/llm model-cli template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
+doc = "Concurrent prompts with a common prefix of at least WW_PREFIX_SHARE_MIN_TOKENS compute it once. Per step, a prefilling follower whose prompt matches a further-ahead prefilling leader on the prefix tier's chunk keys waits while the leader computes the shared chunks. The leader stores each follower's shared extent (a chunk multiple) right after the chunk that reaches it: RAM-only, pinned while followers wait, at most 4 pending per leader, dropped from RAM once superseded. The follower restores it and prefills only its tail."
+note = "0, 1 or unset; other values fail boot (parse, src/prefix_share.rs@@pub(crate) fn parse(on: Option<&str>, window_ms: Option<&str>, min_tokens: Option<&str>, chunk: usize) -> Result<Option<Config>> {@@). A runtime change needs an idle engine (409 otherwise: share keys are computed at admission, follows and pins live across steps); 1 is refused on a boot where sharing would be inert. Inert, with a boot line naming the reason (inert_reason), unless WW_PREFIX_GRID is active (restores only at chunk multiples, where cold prefill ends a step), the RAM tier is on and the chunk is a multiple of 64. Setting it (any value) adds prefix_share to /metrics (active, leaders, followers, restores, chunks_shared, rows_saved, waits_ms, fallbacks, pinned, dropped) and a 'prefix share restore tokens=' line per restore. Share-restored rows count as restored, not prefilled (prompt_tokens, prefix_reused_tokens, the final usage's cached tokens). Design, identity argument and GPU plan: docs/notes/shared-prefix-dedup-2026-12-10.md. This installation: 1 since 2026-12-11 (deploy/profiles/tp2-prefill.yml, production.env, the ~/llm model-cli template; session G: six concurrent cold 25.6k edits, slowest first token 12.4 -> 3.4 s, outputs identical; benchmarks/reports/session-g-20261211.md)."
 
 [flags.WW_PREFIX_SHARE_MIN_TOKENS]
 group = "prefix"
@@ -2577,7 +2577,7 @@ default = "the prefill chunk (12288 in production)"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "With WW_PREFIX_SHARE=1: the least number of shared prompt tokens a follower waits for; sharing happens at chunk multiples, so a value below one chunk acts as one chunk."
-note = "Range 1..=524288, else boot fails (src/prefix_share.rs@@ensure!((1..=524_288).contains(&n), \"WW_PREFIX_SHARE_MIN_TOKENS must be between 1 and 524288\");@@). Runtime-switchable via /admin/flags (read by the share planner once per step; empty = one chunk)."
+note = "Range 1..=524288, else boot fails (src/prefix_share.rs@@ensure!((1..=524_288).contains(&n), \"WW_PREFIX_SHARE_MIN_TOKENS must be between 1 and 524288\");@@). Read by the share planner once per step; empty = one chunk."
 
 [flags.WW_PREFIX_SHARE_WINDOW_MS]
 group = "prefix"
@@ -2586,7 +2586,7 @@ default = "2000"
 status = "experimental"
 source = "src/prefix_share.rs"
 doc = "With WW_PREFIX_SHARE=1: how long a follower waits without its leader's position advancing before it stops waiting, restores what the leader published and prefills the rest itself (counted as a fallback; it does not wait again for that prompt)."
-note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@pub(crate) const WINDOW_MS_MAX: u64 = 60_000;@@). Runtime-switchable via /admin/flags (read by the share planner once per step). The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
+note = "Range 1..=60000, else boot fails (src/prefix_share.rs@@pub(crate) const WINDOW_MS_MAX: u64 = 60_000;@@). Read by the share planner once per step. The window is the time since the leader's position last moved, not a cap on the total wait: a follower waits as long as its leader advances (one chunk per step in round-robin order)."
 
 [flags.WW_PREFIX_STORE_ASYNC]
 group = "prefix"
@@ -2603,8 +2603,8 @@ kind = "bool"
 default = "off; only \"1\" enables"
 status = "experimental"
 source = "src/prefix_turn.rs"
-doc = "Turn-boundary tail steps: cold prefill also ends a prompt step at assistant starts inside the last chunk (the 64-token block of the token after <｜Assistant｜>, strictly between the last full chunk and the last 64-token block, greedy from the last full chunk with at least WW_PREFIX_TURN_MIN_GAP rows between step ends). The snapshot every request already stores at its last 64-token block (its generation prompt) is then a step end of the agent's next, longer prompt, which restores it and recomputes only the previous output plus the new message instead of everything since the last chunk multiple. Clips are step ends, not store points: no extra snapshots, share extents and pins unchanged. Single-turn prompts (no assistant start in their last chunk) run unchanged steps."
-note = "0, 1 or unset; other values fail boot (parse_on, src/prefix_turn.rs@@pub(crate) fn parse_on(v: Option<&str>) -> Result<bool> {@@). In effect only on an active WW_PREFIX_GRID (else a boot line says it is inert). Multi-turn prompts get new cold numerics (more, smaller steps in the last chunk), so their greedy hashes differ from a flag-off boot by design; snapshots made with it on live in their own key namespace (a key component with the gap; disk files stay g1-*.kv in the same LRU), so neither value ever restores the other's: a boot or flip to another value starts every cached conversation cold once, including its chunk-multiple snapshots, which do not depend on the schedule. Runtime-switchable via /admin/flags on an idle engine only (409 while a session is resident or waiting): the model adopts the value at its next admission (src/model.rs@@fn sync_turn_steps(&mut self) {@@) and drops an idle tool replay already running under the old schedule. The idle tool replay (WW_IDLE_TOOL_PREFILL_MAX_TOKENS) runs the same clips and may start at one, so it keeps working for short sessions. The DSpark sidecar is read at a clip restore. Adds to /metrics prefix_grid: turn_min_gap, restores_turn, turn_rows_saved, idle_restores_turn, idle_turn_rows_saved, turn_clips; logs 'prefix grid restore=turn' and 'prefix turn clips=N prompt=P from=X'. Design, review and GPU plan: docs/notes/turn-ttft-sub-grid-2026-12-11.md, benchmarks/harness/plans/turn-ttft-bracket.md. This installation: off (session J, benchmarks/reports/session-j-20261211.md: identity exact and tool-turn TTFT medians 1.0-1.3 -> 0.35 s, but rejected: the paired gain was 0.28 / 0.34 s against a 0.3 s bar, and every extra prompt step costs ~0.26 s of cold-expert reads, so a cold multi-turn prompt pays ~0.26 s per clip)."
+doc = "Turn-boundary tail steps: cold prefill also ends a prompt step at assistant starts inside the last chunk. A clip sits at the 64-token block of the token after <｜Assistant｜>, strictly between the last full chunk and the last 64-token block, chosen greedily from the last full chunk with at least WW_PREFIX_TURN_MIN_GAP rows between step ends. The snapshot every request already stores at its last 64-token block (its generation prompt) is then a step end of the agent's next, longer prompt. That prompt restores it and recomputes only the previous output plus the new message, instead of everything since the last chunk multiple. Clips are step ends, not store points: no extra snapshots, share extents and pins unchanged. Single-turn prompts (no assistant start in their last chunk) run unchanged steps."
+note = "0, 1 or unset; other values fail boot (parse_on, src/prefix_turn.rs@@pub(crate) fn parse_on(v: Option<&str>) -> Result<bool> {@@). In effect only on an active WW_PREFIX_GRID (else a boot line says it is inert). Multi-turn prompts get new cold numerics (more, smaller steps in the last chunk), so their greedy hashes differ from a flag-off boot by design. Snapshots made with it on live in their own key namespace (a key component with the gap; disk files stay g1-*.kv in the same LRU), so neither value ever restores the other's: a boot or flip to another value starts every cached conversation cold once, including its chunk-multiple snapshots, which do not depend on the schedule. A runtime change needs an idle engine (409 while a session is resident or waiting): the model adopts the value at its next admission (src/model.rs@@fn sync_turn_steps(&mut self) {@@) and drops an idle tool replay already running under the old schedule. The idle tool replay (WW_IDLE_TOOL_PREFILL_MAX_TOKENS) runs the same clips and may start at one, so it keeps working for short sessions. The DSpark sidecar is read at a clip restore. Adds to /metrics prefix_grid: turn_min_gap, restores_turn, turn_rows_saved, idle_restores_turn, idle_turn_rows_saved, turn_clips; logs 'prefix grid restore=turn' and 'prefix turn clips=N prompt=P from=X'. Design, review and GPU plan: docs/notes/turn-ttft-sub-grid-2026-12-11.md, benchmarks/harness/plans/turn-ttft-bracket.md. This installation: off, rejected in session J: identity was exact and tool-turn TTFT fell, but the paired gain missed the 0.3 s bar, and every extra prompt step costs ~0.26 s of cold-expert reads, so a cold multi-turn prompt pays ~0.26 s per clip (numbers: benchmarks/reports/session-j-20261211.md)."
 
 [flags.WW_PREFIX_TURN_MIN_GAP]
 group = "prefix"
@@ -2613,7 +2613,7 @@ default = "1024"
 status = "experimental"
 source = "src/prefix_turn.rs"
 doc = "WW_PREFIX_TURN_STEPS: the least rows between consecutive turn-boundary step ends (and from the last full chunk to the first). Smaller values make more previous-request snapshots restorable at the cost of more, smaller cold steps in a multi-turn last chunk (at most (chunk - 64) / gap extra steps per cold prompt, ~0.1 s each: 11 at 1024, 23 at 512, 95 at 128 with chunk 12288)."
-note = "128..=16384, else boot fails (parse_gap, src/prefix_turn.rs@@pub(crate) fn parse_gap(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Part of the snapshot namespace (a different gap never restores another gap's snapshots). Runtime-switchable via /admin/flags on an idle engine only, as WW_PREFIX_TURN_STEPS."
+note = "128..=16384, else boot fails (parse_gap, src/prefix_turn.rs@@pub(crate) fn parse_gap(v: Option<&str>) -> Result<usize> {@@); empty = 1024. Part of the snapshot namespace (a different gap never restores another gap's snapshots). A runtime change needs an idle engine, as for WW_PREFIX_TURN_STEPS."
 
 [flags.WW_PREFIX_WAIT_MS]
 group = "server"
@@ -2631,7 +2631,7 @@ default = "off; \"1\" enables, unset/empty/\"0\" off"
 status = "active"
 source = "src/prompt_release.rs"
 doc = "Once no prompt is in progress, frees grow-only prompt-sized buffers above the floor so the expert cache can use the memory during decode."
-note = "Other values log an error and run without it. Refused (off) unless WW_FREE_ALL_DEVICES=1, WW_DECODE_GRAPH=0/unset and WW_MOE_CUDA_GRAPH=0/unset (src/prompt_release.rs@@/// this change has not audited (captured graphs) or weakens the free fence.@@). Its presence (any value) adds a /metrics block. Boot-only."
+note = "Other values log an error and run without it. Refused (off) unless WW_FREE_ALL_DEVICES=1, WW_DECODE_GRAPH=0/unset and WW_MOE_CUDA_GRAPH=0/unset (src/prompt_release.rs@@/// this change has not audited (captured graphs) or weakens the free fence.@@). Its presence (any value) adds a /metrics block."
 
 [flags.WW_PROMPT_BUFFER_RELEASE_FLOOR_MIB]
 group = "memory"
@@ -2686,7 +2686,7 @@ values = "1, 2"
 default = "1"
 status = "experimental"
 source = "src/prompt_lanes.rs"
-doc = "2 pairs two sessions' prompt chunks per step and issues layers 0-19 on separate CUDA streams; 1 keeps one chunk at a time."
+doc = "2 pairs two sessions' prompt chunks per step and issues layers 0–19 on separate CUDA streams; 1 keeps one chunk at a time."
 note = "Empty also means 1; other values fail Model::open. Setting it (any value) adds prompt_lanes to /metrics. Ledger: go-on failed, not promoted."
 
 [flags.WW_PROMPT_LOOKUP]
@@ -2696,7 +2696,7 @@ default = "off; \"0\" or unset"
 status = "active"
 source = "src/prompt_lookup.rs"
 doc = "Enables per-request source lookup drafting, proposing tokens that follow matching four-grams in the request, up to WW_LOOKUP_K tokens."
-note = "Only \"0\" or \"1\" accepted, otherwise boot fails. Production compose sets 1. Width from WW_LOOKUP_K (default 32). Runtime-switchable via /admin/flags: a request keeps the lookup configuration it was admitted with (src/prompt_lookup.rs@@pub(super) fn current(boot: &Config) -> Config {@@); 1 is refused on a boot without lookup (warm-up widths and consensus tables exist only on a lookup boot)."
+note = "Only \"0\" or \"1\" accepted, otherwise boot fails. Width from WW_LOOKUP_K (default 32). At runtime, a request keeps the lookup configuration it was admitted with (src/prompt_lookup.rs@@pub(super) fn current(boot: &Config) -> Config {@@); 1 is refused on a boot without lookup (warm-up widths and consensus tables exist only on a lookup boot)."
 
 [flags.WW_PROMPT_ORDER]
 group = "prefill"
@@ -2732,7 +2732,7 @@ default = "off; only \"1\" enables"
 status = "active"
 source = "src/attention.rs"
 doc = "On the grouped decode path with grouped rotations, fuses the window-key norm, query rotation and window packing into one launch, and window copies with output rotation into another."
-note = "Also a runtime flag (src/runtime_flags.rs@@Flag { name: \"WW_QKV_PREP_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@, accepts 0 or 1) that overrides the boot value. Set to 1 in deploy/profiles/tp2-prefill.yml."
+note = "Runtime registry: src/runtime_flags.rs@@Flag { name: \"WW_QKV_PREP_FUSE\", accepts: \"0 or 1\", valid: bool01, encode: enc_one,@@; a runtime value overrides the boot value."
 
 [flags.WW_Q_BF16]
 group = "attention"
@@ -2910,7 +2910,7 @@ default = "0 (off)"
 status = "active"
 source = "src/runtime.rs"
 doc = "Before a new unpooled scratch buffer of at least 256 MiB, evicts expert slots until physical free memory covers its size plus the recovery margin."
-note = "Parsed by switch(): only 0 or 1, else boot fails. Replaces the up-front reservation for those buffers (src/runtime.rs@@fn needs_scratch_preflight(enabled: bool, bytes: usize, pooled: bool) -> bool {@@, src/moe/scratch_preflight.rs). Set to 1 in deploy/profiles/tp2-prefill.yml."
+note = "Parsed by switch(): only 0 or 1, else boot fails. Replaces the up-front reservation for those buffers (src/runtime.rs@@fn needs_scratch_preflight(enabled: bool, bytes: usize, pooled: bool) -> bool {@@, src/moe/scratch_preflight.rs)."
 
 [flags.WW_SCRATCH_RECOVERY_MARGIN_MIB]
 group = "memory"
@@ -2946,7 +2946,7 @@ default = "unset (off); only a value starting with \"1\" enables"
 status = "active"
 source = "native/moe.cu"
 doc = "Allocate and free expert-cache slots with the stream-ordered allocator (cudaMallocAsync/cudaFreeAsync pool) instead of synchronous allocation."
-note = "Read once (static). compose.yml sets 1. ds_slot_free routes through ds_pool_free with WW_ASYNC_TRANSIENTS=1 or prompt lanes; see native/moe.cu@@extern \"C\" void ds_slot_free(int device, void *slot) {@@. tests/pooled_lifetime.cu requires it."
+note = "Read once (static). ds_slot_free routes through ds_pool_free with WW_ASYNC_TRANSIENTS=1 or prompt lanes; see native/moe.cu@@extern \"C\" void ds_slot_free(int device, void *slot) {@@. tests/pooled_lifetime.cu requires it."
 
 [flags.WW_SLOT_FREE_ALL]
 group = "memory"
@@ -2991,8 +2991,8 @@ values = "exact, typical"
 default = "exact"
 status = "experimental"
 source = "src/spec_accept.rs"
-doc = "Draft verification rule. exact = today's (a draft survives only if it equals the target's own token, or the WW_SPEC_SAMPLING min(1, p/q) rule for a sampled chain). typical = Medusa-style typical acceptance, LOSSY: a draft token x is also accepted where P(x) > min(WW_SPEC_ACCEPT_EPS, WW_SPEC_ACCEPT_DELTA * exp(-H(P))), P = softmax(target logits / T) (T = 1 for greedy), H its entropy, from the first draft position on; a rejection commits the target's own token and ends the round; an EOS draft is accepted only when the target's token is EOS. Outputs are then no longer the model's own distribution (API.md, Lenient acceptance). Learned and lookup chain rounds; WW_SPEC_SAMPLING drafting is suspended while typical is on; tree rounds and stored sampled chains stay exact (exact_fallbacks). /metrics spec_accept, a spec_accept suffix on the speculative line."
-note = "Boot: passed through by deploy/profiles/tp2-prefill.yml (default exact) and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags (read per step; every round is verifiable by either rule). exact is byte-identical to the code before the flag. typical costs one kernel per verified round on full rows (split halves gathered; such sessions sit out the batched split selection). Opt-in by design: never a production default without the quality gates in benchmarks/harness/plans/lenient-accept-bracket.md."
+doc = "Draft verification rule. exact = the default: a draft survives only if it equals the target's own token, or passes the WW_SPEC_SAMPLING min(1, p/q) rule for a sampled chain. typical = Medusa-style typical acceptance, LOSSY: outputs are no longer the model's own distribution. Rule, scope (learned and lookup chain rounds; tree rounds and stored sampled chains stay exact), EOS handling and the /metrics spec_accept counters: API.md, Lenient acceptance."
+note = "Passed through at boot by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. Read per step at runtime: every round is verifiable by either rule. exact is byte-identical to the code before the flag. typical costs one kernel per verified round on full rows; split halves are gathered, and such sessions sit out the batched split selection. Opt-in by design: never a production default without the quality gates in benchmarks/harness/plans/lenient-accept-bracket.md."
 
 [flags.WW_SPEC_ACCEPT_DELTA]
 group = "draft"
@@ -3001,7 +3001,7 @@ default = "0.3"
 status = "experimental"
 source = "src/spec_accept.rs"
 doc = "WW_SPEC_ACCEPT=typical: the entropy-scaled threshold factor delta in min(eps, delta * exp(-H)), in (0, 1]. Lower accepts more on high-entropy rows."
-note = "Boot: passed through (unset by default) by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
+note = "Passed through at boot by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. No effect with WW_SPEC_ACCEPT=exact."
 
 [flags.WW_SPEC_ACCEPT_EPS]
 group = "draft"
@@ -3010,7 +3010,7 @@ default = "0.09"
 status = "experimental"
 source = "src/spec_accept.rs"
 doc = "WW_SPEC_ACCEPT=typical: the acceptance floor eps in min(eps, delta * exp(-H)), in (0, 1]: the highest probability a draft token ever needs. Lower accepts more on peaked rows."
-note = "Boot: passed through (unset by default) by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. Runtime-switchable via /admin/flags. No effect with WW_SPEC_ACCEPT=exact."
+note = "Passed through at boot by deploy/profiles/tp2-prefill.yml and the harness override.yml; empty = unset. No effect with WW_SPEC_ACCEPT=exact."
 
 [flags.WW_SPEC_K]
 group = "draft"
@@ -3037,7 +3037,7 @@ default = "unset (off); only \"1\" enables"
 status = "experimental"
 source = "src/spec_probe.rs"
 doc = "Measurement only: on solo decode steps the confidence gate empties, the drafter's first-position top-4 and probabilities are compared with the committed token; steps and decode time are counted per class (gated/drafted/other). /metrics spec_probe, a probe suffix on the speculative line and a per-request spec-probe line."
-note = "Boot-only. Outputs are unchanged, but each gated step pays one extra Markov-head kernel, a 517 KB read-back and a host top-4 (~0.1-0.3 ms, reported as probe_ms): not for production. docs/notes/tree-speculation-lowconf-2026-12-09.md."
+note = "Outputs are unchanged, but each gated step pays one extra Markov-head kernel, a 517 KB read-back and a host top-4 (~0.1–0.3 ms, reported as probe_ms): not for production. docs/notes/tree-speculation-lowconf-2026-12-09.md."
 
 [flags.WW_SPEC_SAMPLING]
 group = "draft"
@@ -3045,8 +3045,8 @@ kind = "bool"
 default = "unset (off); only \"1\" enables"
 status = "experimental"
 source = "src/spec_sampling.rs"
-doc = "Speculative sampling for requests with temperature > 0: learned drafts are drawn from the drafter's own distribution (the Markov-biased row at every position, at the request temperature times WW_SPEC_SAMPLING_DRAFT_TEMP) instead of its argmax, and verified with the exact rule (accept x with min(1, p(x)/q(x)), else commit a draw from norm(max(0, p - q))), so committed tokens are still distributed exactly as the target's p while a position accepts with probability sum min(p, q) instead of p(argmax q). Greedy requests (temperature 0), lookup drafts and target-only rounds are unchanged. /metrics spec_sampling, a spec_sampling suffix on the speculative line."
-note = "Runtime-switchable via /admin/flags (decided per proposal; a round verifies with the rule its stored chain was drawn for). Costs per step one more Markov-head pass per draft position, shared by all sampled sessions of the step (batched: one launch triple per position, one id read-back), a vocabulary row per draft position kept until the round is verified (517 KB each) and one verification kernel; sampled sessions sit out the batched split selection (their rows are gathered). Outputs differ from the flag-off path (both are valid samples of p); the request `seed` makes a sampled request reproducible. docs/notes/spec-sampling-2026-12-10.md."
+doc = "Speculative sampling for requests with temperature > 0: learned drafts are drawn from the drafter's own distribution instead of its argmax (the Markov-biased row at every position, at the request temperature times WW_SPEC_SAMPLING_DRAFT_TEMP). They are verified with the exact rule, so committed tokens are still distributed exactly as the target's p, while more drafts survive. Greedy requests (temperature 0), lookup drafts and target-only rounds are unchanged. Rule, seed and counters: API.md, Sampling."
+note = "Decided per proposal at runtime; a round verifies with the rule its stored chain was drawn for. Cost per step: one more Markov-head pass per draft position, shared by all sampled sessions of the step (batched: one launch triple per position, one id read-back); a vocabulary row per draft position kept until the round is verified (517 KB each); and one verification kernel. Sampled sessions sit out the batched split selection (their rows are gathered). docs/notes/spec-sampling-2026-12-10.md."
 
 [flags.WW_SPEC_SAMPLING_DRAFT_TEMP]
 group = "draft"
@@ -3055,7 +3055,6 @@ default = "1"
 status = "experimental"
 source = "src/spec_sampling.rs"
 doc = "WW_SPEC_SAMPLING's drafter temperature as a multiple of the request's, in (0, 4]: below 1 sharpens q towards the greedy draft (where the target is peaked and the drafter is not, e.g. code), above 1 flattens it. Any value keeps the committed tokens distributed as p; only the acceptance changes."
-note = "Runtime-switchable via /admin/flags."
 
 [flags.WW_SPEC_SAMPLING_ADAPTIVE_TAU]
 group = "draft"
@@ -3063,8 +3062,8 @@ kind = "float"
 default = "unset (off: the pure sampled draft)"
 status = "experimental"
 source = "src/spec_sampling.rs"
-doc = "WW_SPEC_SAMPLING's adaptive draft, a threshold in (0, 1]: at each learned draft position whose drafter max probability max q >= this value (q at the DRAFT temperature: softmax(drafter row / (T x WW_SPEC_SAMPLING_DRAFT_TEMP)), the q the verification uses; a draft temperature below 1 therefore raises max q and the argmax share) the drafter takes the argmax and the stored q row is made one-hot (the position then accepts with p(argmax), the greedy draft's rate); elsewhere it samples from q as without it. The choice reads only q, so committed tokens stay distributed exactly as p; the verification is unchanged. 1 = the pure sampled draft (same as unset); empty = off. /metrics spec_sampling adaptive_argmax_positions / adaptive_sampled_positions (server-wide; not on the per-request line)."
-note = "Runtime-switchable via /admin/flags (read once per step at proposal time; a stored round verifies with the rows it was drawn with). The two counters are recorded at proposal time: positions of rounds later verified with the plain rule or dropped still count. Decided in the drafter's existing scoring pass (an argmax and a softmax normaliser reduced beside the Gumbel draw, no extra vocabulary read; one 4-byte store per argmax position). Bracket plan benchmarks/harness/plans/adaptive-draft-bracket.md; docs/notes/spec-sampling-2026-12-10.md, Adaptive draft."
+doc = "WW_SPEC_SAMPLING's adaptive draft, a threshold in (0, 1]. At each learned draft position whose drafter max probability max q reaches it, the drafter takes the argmax and stores a one-hot q row, so the position accepts with p(argmax), the greedy draft's rate; elsewhere it samples from q as without it. q is taken at the draft temperature, softmax(drafter row / (T x WW_SPEC_SAMPLING_DRAFT_TEMP)), the q the verification uses; a draft temperature below 1 therefore raises max q and the argmax share. The choice reads only q, so committed tokens stay distributed exactly as p and the verification is unchanged. 1 = the pure sampled draft (same as unset); empty = off. Server-wide /metrics counters, not on the per-request line: API.md, Sampling."
+note = "Read once per step at proposal time; a stored round verifies with the rows it was drawn with. Decided in the drafter's existing scoring pass: an argmax and a softmax normaliser are reduced beside the Gumbel draw, with no extra vocabulary read and one 4-byte store per argmax position. Bracket plan benchmarks/harness/plans/adaptive-draft-bracket.md; docs/notes/spec-sampling-2026-12-10.md, Adaptive draft."
 
 [flags.WW_SPLIT_ARGMAX]
 group = "decode"
@@ -3245,8 +3244,8 @@ kind = "float"
 default = "unset (off: the thinking segment samples at the request temperature)"
 status = "experimental"
 source = "src/thinking_temperature.rs"
-doc = "Sampling temperature of the thinking segment, in [0, 2]: while a request's output is still inside its reasoning (before </think>), each step samples the target (and WW_SPEC_SAMPLING's p and draft gate) at this value; the visible answer keeps the request's temperature. 0 = greedy reasoning. A request's own thinking_temperature (OpenAI, Responses) or thinking.temperature (Anthropic) wins. Empty = off."
-note = "Runtime-switchable via /admin/flags (read by the scheduler between steps; applies from the next step). Step granularity: one value per step; while it differs from the request's, an accepted draft or lookup chain is cut right after </think> (no visible token at the thinking value; WW_TREE_LOWCONF rounds not cut, at most 2 tokens). An output that never closes its thinking is sampled entirely at the thinking value; the per-request speculative lines gain thinking_temperature=<t> boundary_cuts=<n>. Unset is byte-identical to the flag not existing. /metrics requests[].thinking_temperature. API.md, Thinking temperature; bracket plan benchmarks/harness/plans/thinking-temperature-bracket.md. Not in the production profile: a user-visible policy."
+doc = "Sampling temperature of the thinking segment, in [0, 2]. While a request's output is still inside its reasoning (before </think>), each step samples the target, and WW_SPEC_SAMPLING's p and draft gate, at this value; the visible answer keeps the request's temperature. 0 = greedy reasoning; empty = off. A request's own thinking_temperature (OpenAI, Responses) or thinking.temperature (Anthropic) wins."
+note = "Read by the scheduler between steps, so a runtime change applies from the next step. Unset is byte-identical to the flag not existing. Step granularity, the </think> boundary cut, never-closed thinking and the trace fields (speculative-line thinking_temperature / boundary_cuts, /metrics requests[].thinking_temperature): API.md, Thinking temperature. Bracket plan benchmarks/harness/plans/thinking-temperature-bracket.md. Not in the production profile: a user-visible policy."
 
 [flags.WW_THINK_STYLE]
 group = "server"
@@ -3255,8 +3254,8 @@ values = "none, terse"
 default = "unset (none: prompts unchanged)"
 status = "active"
 source = "src/think_style.rs"
-doc = "Reasoning-style instruction for requests that think: terse prepends the text of tools/think_styles/terse.txt (compiled in; the file tools/think_styles.py reads) and a blank line to the first system prompt, or makes it the system prompt when the request has none. Requests without thinking are never changed; a system prompt that already starts with the text is left alone (no double injection). A request's own think_style (OpenAI, Responses) or thinking.style (Anthropic; else a top-level think_style) wins. Empty or none = no instruction. Detection of a client copy is an exact prefix match on the first system prompt (after a leading BOM/whitespace)."
-note = "Engine default none; this installation none since 2026-12-11 (user decision: terse was the production default 2026-12-10 to 2026-12-11 in compose.yml, deploy/profiles/tp2-prefill.yml and the ~/llm model-cli template; paired planning T = 1 runs showed no change in thinking tokens or tok/s beyond sampling noise, ledger Think-style verification; session E's single draw, 22.8k -> 10.8k thinking tokens per task and 182 tok/s, did not reproduce). terse asks for a reasoning format; it is not a speed setting. none is byte-identical to the flag not existing; terse changes the rendered prompt, so greedy hashes differ by design (the harness pins none: lib.sh HARNESS_PINS) and the first requests after enabling it miss the stored prefixes for their system prompt once. Runtime-switchable via /admin/flags (read when a request's prompt is rendered). /metrics requests[].think_style; the per-request speculative lines gain think_style=terse. API.md, Reasoning style."
+doc = "Reasoning-style instruction for requests that think. terse prepends the text of tools/think_styles/terse.txt and a blank line to the first system prompt, or makes it the system prompt when the request has none; the text is compiled in, and tools/think_styles.py reads the same file. Requests without thinking are never changed. A request's own think_style (OpenAI, Responses) or thinking.style (Anthropic; else a top-level think_style) wins. Empty or none = no instruction. A first system prompt that already starts with the text is left alone (exact prefix match after a leading BOM/whitespace). Details: API.md, Reasoning style."
+note = "Engine default none; this installation none since 2026-12-11 (user decision: terse was the production default 2026-12-10 to 2026-12-11 in compose.yml, deploy/profiles/tp2-prefill.yml and the ~/llm model-cli template; paired planning T = 1 runs showed no change in thinking tokens or tok/s beyond sampling noise, ledger Think-style verification; session E's single draw, 22.8k -> 10.8k thinking tokens per task and 182 tok/s, did not reproduce). terse asks for a reasoning format; it is not a speed setting. none is byte-identical to the flag not existing. terse changes the rendered prompt, so greedy hashes differ by design (the harness pins none: lib.sh HARNESS_PINS), and the first requests after enabling it miss the stored prefixes for their system prompt once. Read at runtime when a request's prompt is rendered. /metrics requests[].think_style; the per-request speculative lines gain think_style=terse."
 
 [flags.WW_TIMING_RESTORES]
 group = "observability"
@@ -3427,7 +3426,7 @@ default = "unset (off); only \"1\" enables"
 status = "experimental"
 source = "src/spec_tree.rs"
 doc = "Low-confidence tree speculation: on a solo decode step whose learned round the confidence gate cut to zero drafts, the drafter's top-WIDTH first-position candidates (each with its greedy child at DEPTH 2) are verified as sibling branches in one target pass (ancestor-masked rows on the production grouped decode attention); the target's root token is always committed and the branch it names is followed as a chain, so the committed tokens equal greedy decoding. /metrics spec_tree, a tree suffix on the speculative line."
-note = "Runtime-switchable via /admin/flags (read per step; a verification in flight keeps its layout). Fires only on the production decode path (grouped attention, GPU index and compression with device pairs, no WW_DECODE_TP / WW_CP_INDEX / WW_DECODE_GRAPH), past ~1,060 positions and at odd positions (src/attention.rs@@pub(crate) fn tree_decode_eligible(@@); otherwise the round stays single-row and is counted as skipped (with WW_GATE_MIN_CHAIN on such a round takes the min chain; the tree wins only the rounds it fires on). docs/notes/tree-speculation-lowconf-2026-12-09.md sections 3.1 and 8."
+note = "Read per step; a verification in flight keeps its layout. Fires only on the production decode path (grouped attention, GPU index and compression with device pairs, no WW_DECODE_TP / WW_CP_INDEX / WW_DECODE_GRAPH), past ~1,060 positions and at odd positions (src/attention.rs@@pub(crate) fn tree_decode_eligible(@@); otherwise the round stays single-row and is counted as skipped (with WW_GATE_MIN_CHAIN on such a round takes the min chain; the tree wins only the rounds it fires on). docs/notes/tree-speculation-lowconf-2026-12-09.md sections 3.1 and 8."
 
 [flags.WW_TREE_LOWCONF_DEPTH]
 group = "draft"
@@ -3446,7 +3445,7 @@ default = "unset (fire whenever the gate kept no draft)"
 status = "experimental"
 source = "src/spec_tree.rs"
 doc = "WW_TREE_LOWCONF fires only when the confidence gate's first-position score is below this bound (the tree only ever replaces a round the gate emptied)."
-note = "Must be in [0,1]; runtime-switchable via /admin/flags (\"\" = unset). Unset is the gate's own decision, i.e. the solo policy threshold in production (fixed:0.4)."
+note = "Must be in [0, 1]; \"\" = unset. Unset is the gate's own decision, i.e. the solo policy threshold in production (fixed:0.4)."
 
 [flags.WW_TREE_LOWCONF_WIDTH]
 group = "draft"
@@ -3455,8 +3454,8 @@ values = "2, 3, 4"
 default = "2"
 status = "experimental"
 source = "src/spec_tree.rs"
-doc = "First-position candidates verified by WW_TREE_LOWCONF: 2 = the chain's first token and the runner-up (ds4_markov_tree), 3-4 = the top-k of the Markov-biased first-position row."
-note = "Runtime-switchable via /admin/flags. Width 3-4 costs one 517 KB read-back and a host top-k per tree round (as WW_SPEC_PROBE)."
+doc = "First-position candidates verified by WW_TREE_LOWCONF: 2 = the chain's first token and the runner-up (ds4_markov_tree), 3–4 = the top-k of the Markov-biased first-position row."
+note = "Width 3–4 costs one 517 KB read-back and a host top-k per tree round (as WW_SPEC_PROBE)."
 
 [flags.WW_TREE_PROBE]
 group = "draft"
@@ -3475,7 +3474,7 @@ default = "unset (off)"
 status = "active"
 source = "src/upload_stream.rs"
 doc = "Grouped decode attention's small H2D uploads (and with route, the router read-back) run on a pinned ring over a non-blocking copy stream."
-note = "Empty or 0 = off; other values fail boot. Refused (inert, boot line) with decode graphs, two homes, per-home threads, CPU experts, sync-free and async transients (src/upload_stream.rs@@const REFUSED: &[(&str, &[&str], &str)] = &[@@). Boot-only."
+note = "Empty or 0 = off; other values fail boot. Refused (inert, boot line) with decode graphs, two homes, per-home threads, CPU experts, sync-free and async transients (src/upload_stream.rs@@const REFUSED: &[(&str, &[&str], &str)] = &[@@)."
 
 [flags.WW_VERIFY_MX_TILES]
 group = "decode"

@@ -1,6 +1,6 @@
 # Operate
 
-Day-to-day operation of a running White Whale: stop, logs, health and metrics, runtime flags, upgrade and rollback, and the on-disk KV tiers. Summary: [README, Operate](../README.md#operate).
+Day-to-day operation of a running White Whale, for whoever runs the server: stop, logs, health and metrics, runtime flags, upgrade and rollback, and the on-disk KV tiers. Summary: [README, Operate](../README.md#operate).
 
 ## Commands
 
@@ -10,7 +10,7 @@ Run these from the checkout, with `ww` defined as in [setup step 5](setup.md#set
 - Logs: `docker logs -f white-whale`.
 - `GET /health`: 200 once the engine serves; no key needed (the Compose healthcheck uses it).
 - `GET /metrics`: JSON engine counters (prefix tiers, runtime flags, the `engine` name); needs the bearer token. Live view: [`ww-top`](dashboard.md).
-- Reasoning style: `WW_THINK_STYLE` (engine default and this installation since 2026-12-11: `none`; `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests). Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
+- Reasoning style: `WW_THINK_STYLE`. The engine default is `none`, and this installation has used `none` since 2026-12-11. `terse` puts a short bullet-style reasoning instruction in front of the system prompt of thinking requests. Clients opt in per request with `think_style: "terse"` / `thinking.style: "terse"` ([API.md](../API.md#reasoning-style)).
 - `GET`/`POST /admin/flags`, `POST /admin/flags/reset`: read and switch runtime flags without a reboot; needs the bearer token ([runtime flags](../CONFIGURATION.md#runtime-flags-endpoint)). On by default. `WW_ADMIN_FLAGS=0` removes the routes (404); `compose.yml` does not pass it, so set it under `environment:` in an extra `-f` override file.
 - Which image serves: `docker inspect -f '{{.Config.Image}}' white-whale`.
 - With model-cli (this workstation): `model-cli switch white-whale` / `model-cli stop`; details in [workstation](workstation.md).
@@ -31,7 +31,7 @@ Rollback: every production image is listed in [CHANGELOG.md](../CHANGELOG.md), a
 
 The KV tiers live in `WW_HOST_PREFIX_DIR` (mounted at `/prefix`):
 
-- `<sha256>.kv`: prefix snapshots (64 GiB disk tier, least recently written or restored evicted first: a restore refreshes the file's mtime), restored across boots.
+- `<sha256>.kv`: [prefix](glossary.md#prefix-tier) snapshots, restored across boots. The disk tier holds 64 GiB; the least recently written or restored file is evicted first (a restore refreshes the file's mtime).
 - `live/`: the live-KV swap of interrupted requests (128 GiB disk tier). It holds anonymous files only, so nothing in it survives the process.
 - `.cache.lock`: the store's lock file.
 
@@ -51,6 +51,6 @@ ww down
 find "${WW_HOST_PREFIX_DIR:-$HOME/.cache/ds4-flash-rs/prefix}" -maxdepth 1 -name '*.kv' -delete
 ```
 
-`.cache.lock` and `live/` can stay. (The benchmark harness keeps a separate tier per image id instead; see [`benchmarks/harness/README.md`](../benchmarks/harness/README.md).)
+`.cache.lock` and `live/` can stay. The benchmark harness keeps a separate tier per image id instead ([`benchmarks/harness/README.md`](../benchmarks/harness/README.md)).
 
 Tier sizes, capacity and scheduling: [serving guide](serving.md).

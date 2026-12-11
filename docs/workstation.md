@@ -1,6 +1,6 @@
 # This workstation
 
-What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, the model-cli integration and the by-hand commands. Back to the [README](../README.md).
+What runs on the [benchmark workstation](../README.md#benchmark-workstation): the TP2 profile, its defaults, the model-cli integration and the by-hand commands. It is for the operator of that host; other hosts start from [setup](setup.md). Back to the [README](../README.md).
 
 - Current image: **`white-whale:a56ac98`** (= `latest`), container `white-whale`, settings in `deploy/profiles/tp2-prefill.yml`. Every production image and what changed: [CHANGELOG.md](../CHANGELOG.md).
 - The benchmark tables were measured on `tp2-r82-20261208`; every promotion since is listed in the [ledger](../benchmarks/experiment-ledger.md).

@@ -1,6 +1,11 @@
 # White Whale
 
-White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs. It serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)), and supports long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload. It was built and tuned on one system, the [benchmark workstation](#benchmark-workstation), and every published number comes from it: other systems that meet the [requirements](#requirements) can run it but may not reach the same performance. The crate, binary and image are `white-whale` ([names](docs/names.md)).
+White Whale is a ground-up Rust and CUDA inference engine for [DeepSeek V4.1 Flash, Diffbot EXL3 3bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), tuned for two NVIDIA RTX PRO 6000 Blackwell GPUs.
+
+- **APIs:** it serves the Anthropic Messages, OpenAI Chat Completions and OpenAI Responses APIs plus DeepSeek-compatible paths directly to harnesses ([API.md](API.md)).
+- **Features:** long contexts, concurrent sessions, prefix caching, and RAM/disk KV offload.
+- **Where the numbers come from:** it was built and tuned on one system, the [benchmark workstation](#benchmark-workstation), and every published number comes from it. Other systems that meet the [requirements](#requirements) can run it but may not reach the same performance.
+- **Names:** the crate, binary and image are `white-whale` ([names](docs/names.md)).
 
 ## Headline benchmarks
 
@@ -19,7 +24,12 @@ White Whale `tp2-r82` against the local vLLM recipe for the same checkpoint (202
 | 25.6k coding edits, C1 / C6 | 476 / 733 tok/s | 252 / 447 tok/s | 1.89x / 1.64x |
 | Warm short coding decode, 1 / 4 / 6 clients | 431 / 764 / 778 tok/s | 252 / 450 / 495 tok/s | 1.71x / 1.70x / 1.57x |
 
-Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5. Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number. Both engines retrieved 5/5 needles at ~401k tokens in every run. White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
+Notes on the comparison:
+
+- Both engines decode with their speculative drafters on, as served: White Whale with its production settings (DSpark drafter, code-tuned head, confidence gate, lookup drafting), vLLM with the recipe's DSpark k=5.
+- Tokens per step, and so tok/s, depend on what the model writes ([throughput by content class](BENCHMARKS.md#throughput-by-content-class)); no row here is a drafter-off number.
+- Both engines retrieved 5/5 needles at ~401k tokens in every run.
+- White Whale's gated outputs are bit-identical across runs and to the A1/e0–e2/r68c reference classes.
 
 Where vLLM still leads:
 
@@ -99,6 +109,8 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 | Live engine dashboard (`ww-top`) | [Dashboard guide](docs/dashboard.md) |
 | How it got fast | [FINDINGS.md](FINDINGS.md) |
 | Conventions for changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Terms used across the docs (C1/C6, prime, TTFT, drafter, ...) | [Glossary](docs/glossary.md) |
+| How the docs are written | [Documentation guidelines](docs/documentation-guidelines.md) |
 | Historical experiments and profiles | [Experiment ledger](benchmarks/experiment-ledger.md) · [Development history](docs/notes/development-history.md) · [Benchmark history and fixed faults](docs/notes/benchmark-history.md) · [Compose profiles](deploy/profiles/) |
 
 ## Benchmark workstation
@@ -118,13 +130,15 @@ Health, runtime flags, reasoning style, upgrade, rollback and the prefix-tier wi
 ## Acknowledgements
 
 White Whale builds on work by others:
-[DeepSeek](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) for the DeepSeek V4.1 Flash model, its prompt format and the DSpark drafter, [FlashMLA](https://github.com/deepseek-ai/FlashMLA) and [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) (the index scorer ports DeepGEMM's SM120 MQA scheduling);
-[Diffbot](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) for the calibrated EXL3 pack, the code-tuned drafter and the recipe kernels and CPU expert runtime;
-turboderp's [ExLlamaV3](https://github.com/turboderp-org/exllamav3) for the EXL3 format and kernels;
-[FlashInfer](https://github.com/flashinfer-ai/flashinfer) for the SM120 sparse-MLA prefill kernel;
-[vLLM](https://github.com/vllm-project/vllm), the reference implementation the engine is measured against, and [LMCache](https://github.com/LMCache/LMCache), its prefix-cache tiers;
-Hugging Face [tokenizers](https://github.com/huggingface/tokenizers) for tokenization;
-and NVIDIA's [CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit), [CUB](https://github.com/NVIDIA/cccl), cuBLAS and cuBLASLt.
+
+- [DeepSeek](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) for the DeepSeek V4.1 Flash model, its prompt format and the DSpark drafter, [FlashMLA](https://github.com/deepseek-ai/FlashMLA) and [DeepGEMM](https://github.com/deepseek-ai/DeepGEMM) (the index scorer ports DeepGEMM's SM120 MQA scheduling).
+- [Diffbot](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) for the calibrated EXL3 pack, the code-tuned drafter and the recipe kernels and CPU expert runtime.
+- turboderp's [ExLlamaV3](https://github.com/turboderp-org/exllamav3) for the EXL3 format and kernels.
+- [FlashInfer](https://github.com/flashinfer-ai/flashinfer) for the SM120 sparse-MLA prefill kernel.
+- [vLLM](https://github.com/vllm-project/vllm), the reference implementation the engine is measured against, and [LMCache](https://github.com/LMCache/LMCache), its prefix-cache tiers.
+- Hugging Face [tokenizers](https://github.com/huggingface/tokenizers) for tokenization.
+- NVIDIA's [CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit), [CUB](https://github.com/NVIDIA/cccl), cuBLAS and cuBLASLt.
+
 Licenses and the required notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License

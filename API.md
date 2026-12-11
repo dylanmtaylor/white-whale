@@ -1,6 +1,9 @@
 # White Whale HTTP API
 
-The single reference for the engine's HTTP endpoints. Everything below comes from `src/api.rs`, `src/chat.rs` and `src/api/scheduler.rs`, or from captures of the scripted test engine (`tests/fixtures/api/`, checked against fresh captures by `cargo test`). Every variable and flag is in [CONFIGURATION.md](CONFIGURATION.md); serving behaviour (prefix cache, KV offload) in [docs/serving.md](docs/serving.md).
+The single reference for the engine's HTTP endpoints, for client authors and harness writers.
+
+- **Sources:** everything below comes from `src/api.rs`, `src/chat.rs` and `src/api/scheduler.rs`, or from captures of the scripted test engine (`tests/fixtures/api/`, checked against fresh captures by `cargo test`).
+- **Related:** every variable and flag is in [CONFIGURATION.md](CONFIGURATION.md); serving behaviour (prefix cache, KV offload) in [docs/serving.md](docs/serving.md).
 
 ## Overview
 
@@ -106,7 +109,12 @@ One body satisfies both SDKs (`tests/fixtures/api/models.json`, aliases trimmed)
 
 ### `/metrics`
 
-One JSON object, read-only, no engine call: the scheduler, swap, prefix, decode-path and error counters, the runtime flag snapshot (`runtime_flags`), and the dashboard blocks below (`ww-top`, [docs/dashboard.md](docs/dashboard.md)). Kind: **C** = cumulative since boot, **G** = gauge. Fields are only ever added; blocks marked "while on" appear only while their flag is set. The dashboard fields are checked for presence and type by `api::context_tests::metrics_dashboard_fields_have_the_documented_types`, and `ww-top/tests/fixtures/metrics-engine.json` is a sample from this serializer.
+One JSON object, read-only, no engine call.
+
+- **Contents:** the scheduler, swap, prefix, decode-path and error counters, the runtime flag snapshot (`runtime_flags`), and the dashboard blocks below (`ww-top`, [docs/dashboard.md](docs/dashboard.md)).
+- **Kind:** **C** = cumulative since boot, **G** = gauge.
+- **Stability:** fields are only ever added; blocks marked "while on" appear only while their flag is set.
+- **Checks:** the dashboard fields are checked for presence and type by `api::context_tests::metrics_dashboard_fields_have_the_documented_types`, and `ww-top/tests/fixtures/metrics-engine.json` is a sample from this serializer.
 
 **Totals (top level)**
 
@@ -182,9 +190,18 @@ Totals and the request rows are folded in at the scheduler's existing `record()`
 
 **`errors`**: `http_4xx`, `http_5xx` (u64, C: responses by status, every route), `oom_retries` (= `scratch_recoveries`), `context_length_exceeded` (prompt or output budget over the window), `request_errors` (= `request_errors.total`).
 
-**`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`). Its cost under load is **unmeasured**: before relying on it, the next GPU session runs a decode benchmark with and without a 10 Hz `/metrics` poller (A/B, the usual noise band); if the poller arm is slower, set `WW_METRICS_GPU=0`.
+**`gpu[]`** (absent when no device is visible or with `WW_METRICS_GPU=0`): `index` (engine-visible ordinal), `mem_used`, `mem_total` (bytes, `cudaMemGetInfo` on a short-lived thread, cached 1 s; no NVML, so no UUID, utilisation or power: `ww-top` reads those from `nvidia-smi`).
 
-Cost: the request rows, the rings and the totals are updated under the scheduler's existing metrics lock, at `record()` calls it already makes: per step about four clock reads (two around the step, one in each `record()` that sees resident requests), one ring write and one histogram increment, per resident request a few integer copies, one slab lookup and one `exp()` (under 1 us per step in total). Nothing allocates per step: rows are created at arrival, the rings are fixed arrays and the finished list reaches its 16 entries once. The expert-cache counters are one relaxed atomic add per full-slot lookup on a per-device cache line. A `/metrics` read holds the lock only to copy (about 3 us with 80 rows and full rings, `api::live::tests::snapshot_cost`); sorting and rendering happen after. None of this changes what is computed or committed.
+- Its cost under load is **unmeasured**: before relying on it, the next GPU session runs a decode benchmark with and without a 10 Hz `/metrics` poller (A/B, the usual noise band).
+- If the poller arm is slower, set `WW_METRICS_GPU=0`.
+
+Cost: the request rows, the rings and the totals are updated under the scheduler's existing metrics lock, at `record()` calls it already makes. None of this changes what is computed or committed.
+
+- **Per step:** about four clock reads (two around the step, one in each `record()` that sees resident requests), one ring write and one histogram increment.
+- **Per resident request:** a few integer copies, one slab lookup and one `exp()` (under 1 µs per step in total).
+- **Allocation:** nothing allocates per step: rows are created at arrival, the rings are fixed arrays and the finished list reaches its 16 entries once.
+- **Expert-cache counters:** one relaxed atomic add per full-slot lookup on a per-device cache line.
+- **Reads:** a `/metrics` read holds the lock only to copy (about 3 µs with 80 rows and full rings, `api::live::tests::snapshot_cost`); sorting and rendering happen after.
 
 ## Request fields
 
@@ -281,11 +298,24 @@ Input items:
 
 ### Sampling
 
-`temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target. By default a draft token x is accepted when the target's own draw equals it (probability p(x)). With `WW_SPEC_SAMPLING=1` (runtime-switchable, default off) the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023): tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose). Greedy requests are byte-identical with the flag on; sampled outputs differ from the flag-off path (both are valid samples). `seed` (a non-negative integer, else 400) makes a sampled request reproducible given the same logits, with the flag on or off (without it the stream is seeded from entropy, as before). `WW_SPEC_SAMPLING_ADAPTIVE_TAU` (runtime-switchable, unset = off) makes the draft adaptive: at each draft position where the drafter's max probability max q (at the draft temperature T × `WW_SPEC_SAMPLING_DRAFT_TEMP`) is at least the threshold it drafts its argmax instead (verified as a point-mass draft, accepted with probability p(argmax)), elsewhere it samples from q as above; the choice depends only on q, so tokens stay distributed exactly as p. Counters: `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`, and server-wide `adaptive_argmax_positions` / `adaptive_sampled_positions`, counted at proposal time, so rounds later dropped or verified with the plain rule still count) and a `spec_sampling` suffix on the request's `speculative source=learned` log line. Design and measurements: `docs/notes/spec-sampling-2026-12-10.md`.
+`temperature` > 0 samples every token from the target's softmax(logits / temperature) over the full vocabulary (`top_p` / `top_k` are ignored); `0` is greedy. Speculative drafts never change what is sampled: a draft token is committed only as a valid sample of the target.
+
+- **Default acceptance:** a draft token x is accepted when the target's own draw equals it (probability p(x)).
+- **`WW_SPEC_SAMPLING=1`** (runtime-switchable, default off): the learned drafter instead *samples* its chain from its own distribution q and each token is accepted with probability min(1, p(x)/q(x)), a rejection committing a draw from norm(max(0, p - q)) (speculative sampling, Leviathan et al. 2023).
+  - Tokens are still distributed exactly as p, but a position is accepted with probability sum min(p, q), so more draft tokens survive on high-entropy text (thinking, prose).
+  - Greedy requests are byte-identical with the flag on; sampled outputs differ from the flag-off path (both are valid samples).
+- **`seed`** (a non-negative integer, else 400) makes a sampled request reproducible given the same logits, with the flag on or off (without it the stream is seeded from entropy, as before).
+- **`WW_SPEC_SAMPLING_ADAPTIVE_TAU`** (runtime-switchable, unset = off) makes the draft adaptive.
+  - At each draft position where the drafter's max probability max q (at the draft temperature T × `WW_SPEC_SAMPLING_DRAFT_TEMP`) is at least the threshold it drafts its argmax instead (verified as a point-mass draft, accepted with probability p(argmax)); elsewhere it samples from q as above.
+  - The choice depends only on q, so tokens stay distributed exactly as p.
+- **Counters:** `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`, and server-wide `adaptive_argmax_positions` / `adaptive_sampled_positions`, counted at proposal time, so rounds later dropped or verified with the plain rule still count) and a `spec_sampling` suffix on the request's `speculative source=learned` log line.
+- **Design and measurements:** `docs/notes/spec-sampling-2026-12-10.md`.
 
 #### Lenient acceptance (opt-in)
 
-`WW_SPEC_ACCEPT=typical` (default `exact`; set at boot through the environment, which the production profile `deploy/profiles/tp2-prefill.yml` and the harness `override.yml` pass through, or at runtime via `/admin/flags`) replaces the exact verification above with Medusa-style *typical acceptance*. **Outputs are then no longer the model's own distribution**: greedy requests no longer return the target's argmax sequence and sampled requests are no longer samples of p. It is a speed-for-quality trade, off by default, and must pass the quality gates below before any use.
+`WW_SPEC_ACCEPT=typical` (default `exact`) replaces the exact verification above with Medusa-style *typical acceptance*. It is set at boot through the environment, which the production profile `deploy/profiles/tp2-prefill.yml` and the harness `override.yml` pass through, or at runtime via `/admin/flags`.
+
+**Outputs are then no longer the model's own distribution**: greedy requests no longer return the target's argmax sequence and sampled requests are no longer samples of p. It is a speed-for-quality trade, off by default, and must pass the quality gates below before any use.
 
 - Rule, per draft position (from the first draft token on; the last committed token is the root): with P = softmax(logits / T) of the target at that position (T = the request temperature, 1 for greedy) and H its entropy in nats, the draft token x is accepted iff x equals the target's own token for that position (its argmax, or its sample with the request's seed) **or** P(x) > min(`WW_SPEC_ACCEPT_EPS`, `WW_SPEC_ACCEPT_DELTA` · exp(−H)). Defaults: eps 0.09, delta 0.3. High-entropy positions (prose, planning) accept any token the target finds plausible; peaked positions (code) still need the target's token in practice.
 - The first rejected position commits the target's own token and ends the round, as today; when every draft is accepted the target's token after the last draft is committed. An EOS draft is accepted only when the target's own token is EOS.
@@ -307,7 +337,11 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 - Precedence: the request field, else the flag, else off (the request `temperature` everywhere).
 - Semantics: while the request's output is still inside its reasoning (before `</think>`), each step samples at the thinking temperature; afterwards at the request temperature. Everything sampled in the step follows: the target draws and, with `WW_SPEC_SAMPLING=1`, its p and its gate (a thinking step at 0 is greedy and drafts the greedy chain; a sampled one draws its chain at that temperature times `WW_SPEC_SAMPLING_DRAFT_TEMP`). `0` makes the reasoning greedy; a greedy request with a sampled thinking temperature gets its random stream (from `seed`, if set) at its first sampled step.
-- Step granularity and the boundary cut: the value is chosen per engine step from this request's output committed so far. While the thinking value differs from the request's, a verified chain (learned or lookup drafts, up to `WW_LOOKUP_K` tokens) that accepts `</think>` is committed only up to and including `</think>`; the accepted drafts after it are dropped (the kept tokens are the same valid samples: a shorter acceptance, as a rejection there would be) and the next step samples the answer at the request temperature. So no visible token is sampled at the thinking value, except in `WW_TREE_LOWCONF` rounds (not cut; at most 2 drafted tokens). The per-request `speculative` log lines end with `thinking_temperature=<t> boundary_cuts=<n>` while a thinking value is in effect.
+- Step granularity and the boundary cut: the value is chosen per engine step from this request's output committed so far.
+  - While the thinking value differs from the request's, a verified chain (learned or lookup drafts, up to `WW_LOOKUP_K` tokens) that accepts `</think>` is committed only up to and including `</think>`.
+  - The accepted drafts after it are dropped (the kept tokens are the same valid samples: a shorter acceptance, as a rejection there would be) and the next step samples the answer at the request temperature.
+  - So no visible token is sampled at the thinking value, except in `WW_TREE_LOWCONF` rounds (not cut; at most 2 drafted tokens).
+  - The per-request `speculative` log lines end with `thinking_temperature=<t> boundary_cuts=<n>` while a thinking value is in effect.
 - An output that never closes its thinking (`</think>` never committed, e.g. a length stop inside the reasoning) is sampled entirely at the thinking value.
 - Only this request's output counts: `</think>` in the conversation history (the prompt) does not end the segment.
 - `thinking.temperature` is range-checked even with `thinking.type: "disabled"` (and `thinking_temperature` even with thinking off): a bad value is a 400 either way; a valid one has no effect while thinking is off.
@@ -317,7 +351,10 @@ The thinking segment can sample at its own temperature while the visible answer 
 
 ### Reasoning style
 
-A request that thinks can get a short instruction in front of its system prompt that asks the model to reason in bullets and code fragments instead of prose. The engine default is `none` (prompts unchanged); this installation's production profile sets `terse` (user decision 2026-12-10; `compose.yml`, `deploy/profiles/tp2-prefill.yml`, the ~/llm model-cli template).
+A request that thinks can get a short instruction in front of its system prompt that asks the model to reason in bullets and code fragments instead of prose. The engine default is `none` (prompts unchanged).
+
+- Production setting (`compose.yml`, `deploy/profiles/tp2-prefill.yml`, the ~/llm model-cli template): `none` since 2026-12-11.
+- From 2026-12-10 (user decision) to 2026-12-11 this installation's production profile set `terse`; paired runs then showed no effect and it was reverted (ledger "Think-style verification", [CHANGELOG](CHANGELOG.md)).
 
 | Source | Where | Values |
 |---|---|---|
@@ -341,7 +378,7 @@ A request that thinks can get a short instruction in front of its system prompt 
   | Route | Client sends | Reaches the engine | `/metrics` think_style (rollout smoke): default / opt-out |
   |---|---|---|---|
   | `openai/`, `deepseek/` (OpenAI-format client) | top-level `think_style` (or inside `extra_body`) | top-level `think_style` (forwarded as a provider-specific parameter) | `terse` / `none` (both routes) |
-  | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read, see above). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) | `terse` / `none` |
+  | `anthropic/`, OpenAI-format client (`/v1/chat/completions`) | top-level `think_style` | top-level `think_style` on the Anthropic wire (read; [Reasoning style](#reasoning-style) table). `thinking` with an extra `style` key was refused by LiteLLM for an unknown model id (UnsupportedParamsError) | `terse` / `none` |
   | `anthropic/`, Anthropic-format client (`/v1/messages`) | `thinking: {"type": "enabled", "style": "none"}` | `thinking.style` (the `thinking` object is forwarded as is); a top-level `think_style` is dropped | `terse` / `none` |
 
   Claude Code (`model-cli claude`) and omp (`model-cli omp`, `anthropic` alias) requests showed `terse` (no opt-out field sent).

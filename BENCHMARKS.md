@@ -124,12 +124,14 @@ shares nothing with the reply, so the learned drafter does all the drafting). Re
   ([ledger](benchmarks/experiment-ledger.md), "Draft confidence gate at ~400k ×6 essays"). The released drafter head is
   no better on prose (+0.01–0.02 tokens). The drafter attends to a 128-position window of target features (study §2).
 
-- From 2026-12-10 to 2026-12-11 production injected the terse reasoning style (`WW_THINK_STYLE=terse`, [API.md](API.md#reasoning-style); `none` again since 2026-12-11, user decision):
-  paired planning-set runs at T = 1 (two seed bases, P T P T) show no effect on thinking tokens or tok/s beyond
-  draw-to-draw noise: thinking tokens per task plain 20.4k / 12.0k, terse 10.8k / 18.1k; tok/s 167.3 / 160.5 against
-  189.7 / 166.1 ([ledger](benchmarks/experiment-ledger.md), "Think-style verification"). Session E's 22.8k → 10.8k and
-  182 tok/s were one seeded draw; its quality rows (GSM8K 96.5 % (−1), HumanEval 98.2 % (+1.9), needles 5/5) are single
-  runs ([session E](benchmarks/reports/session-e-20261210.md)). The tables here and the harness identity runs are style-off.
+- From 2026-12-10 to 2026-12-11 production injected the terse reasoning style (`WW_THINK_STYLE=terse`, [API.md](API.md#reasoning-style); `none` again since 2026-12-11, user decision).
+  Paired planning-set runs at T = 1 (two seed bases, P T P T) show no effect on thinking tokens or tok/s beyond
+  draw-to-draw noise ([ledger](benchmarks/experiment-ledger.md), "Think-style verification"):
+  - thinking tokens per task: plain 20.4k / 12.0k, terse 10.8k / 18.1k;
+  - tok/s: 167.3 / 160.5 against 189.7 / 166.1;
+  - Session E's 22.8k → 10.8k and 182 tok/s were one seeded draw; its quality rows (GSM8K 96.5 % (−1),
+    HumanEval 98.2 % (+1.9), needles 5/5) are single runs ([session E](benchmarks/reports/session-e-20261210.md));
+  - the tables here and the harness identity runs are style-off.
 
 **Live probes, 2026-12-09 (observations, not a benchmark).** Engine-log `speculative source=learned rounds proposed
 accepted` lines from production during a live omp session (LiteLLM deepseek route, thinking auto), plus 400-token
@@ -153,12 +155,15 @@ probe requests sent concurrently with that session. One sample each; the log lin
 ### Planning set: White Whale vs vLLM (same drafter)
 
 The app fixture (`tools/app_build.py`, v2 defaults: ~40k history, 8,192 tokens and 4 tool round trips per turn) on
-both engines, C1 unless noted ([report](benchmarks/reports/vllm-planning-reference-20261211.md), 2026-12-10, one vLLM
-boot via [`vllm_reference.sh`](benchmarks/harness/vllm_reference.sh); White Whale numbers from the
-[planning set](benchmarks/reports/app-planning-20261210.md), [session C](benchmarks/reports/session-c-20261210.md),
-[session G](benchmarks/reports/session-g-20261211.md) and the ledger's "Think-style verification"). vLLM runs DSpark
-k = 5 with the checkpoint's **released** head and always proposes 5; White Whale production runs the **code** head
-(Diffbot's fine-tune of the released head) behind its confidence gate (width 9 solo, 7 multi).
+both engines, C1 unless noted.
+
+- **Sources:** [report](benchmarks/reports/vllm-planning-reference-20261211.md), 2026-12-10, one vLLM
+  boot via [`vllm_reference.sh`](benchmarks/harness/vllm_reference.sh); White Whale numbers from the
+  [planning set](benchmarks/reports/app-planning-20261210.md), [session C](benchmarks/reports/session-c-20261210.md),
+  [session G](benchmarks/reports/session-g-20261211.md) and the ledger's "Think-style verification".
+- **vLLM:** DSpark k = 5 with the checkpoint's **released** head; it always proposes 5.
+- **White Whale production:** the **code** head (Diffbot's fine-tune of the released head) behind its confidence gate
+  (width 9 solo, 7 multi).
 
 | Arm | White Whale tok/s | vLLM tok/s | Accepted drafts per step: White Whale (proposed) / vLLM (of 5) |
 |---|---:|---:|---|
@@ -260,10 +265,13 @@ The medians use every sample, so the fast mode does not move them.
   - the 400k needle answers;
   - four of the six single cold prompts.
 
-  Every decode fixture (C6, C1, 25k, short decode, essays) differed from run to run and from wave to wave. Some warm
-  repeats also differed from their cold answer. The recipe runs an FP8 all-reduce and probabilistic draft sampling;
-  which of these, or batch-dependent kernels, causes the drift was not isolated. vLLM returns reasoning in `reasoning`,
-  which `needle_hash.py` does not read, so vLLM's needle rows hash content only.
+  These differed:
+  - every decode fixture (C6, C1, 25k, short decode, essays), from run to run and from wave to wave;
+  - some warm repeats, from their cold answer.
+
+  The recipe runs an FP8 all-reduce and probabilistic draft sampling; which of these, or batch-dependent kernels,
+  causes the drift was not isolated. vLLM returns reasoning in `reasoning`, which `needle_hash.py` does not read,
+  so vLLM's needle rows hash content only.
 - **100k needles at a 400-token budget:**
   - vLLM answered both depths (2/2) in V1 and V2; in V3 it spent the whole budget reasoning at depth 0.95
     (`ok=false`, `finish=length`, 1/2);
@@ -300,26 +308,31 @@ The medians use every sample, so the fast mode does not move them.
    slowest client got its first token after 4.0–4.5 s on vLLM against 5.4–6.0 s on White Whale; wave 1 was closer
    (3.95–4.15 against 4.32–4.34 s).
 7. **100k needle at 400 tokens:** vLLM 2/2, 2/2, 1/2 against White Whale's 1/2 in every run; see Correctness.
-8. **App-fixture decode at ~40–55k (planning and default sets, 2026-12-10).** vLLM decodes planning text 3 % faster
-   at T = 0, 12–17 % faster at T = 1 and 27 % faster in aggregate at C3, and the default set 9.5 % faster at T = 0
-   (flat at T = 1). Same drafter quality per proposed position; vLLM verifies all 5 drafts per step at White Whale's
-   step time, while White Whale's gate cuts chains at ~3 because extra rows cost it ~0.9 ms each
-   ([planning set vs vLLM](#planning-set-white-whale-vs-vllm-same-drafter)). The six-edit cold wave is now
-   3.1 s on vLLM against 3.4 s (this run; 2.7 s in the final comparison).
+8. **App-fixture decode at ~40–55k (planning and default sets, 2026-12-10;
+   [planning set vs vLLM](#planning-set-white-whale-vs-vllm-same-drafter)).**
+   - vLLM decodes planning text 3 % faster at T = 0, 12–17 % faster at T = 1 and 27 % faster in aggregate at C3.
+   - It decodes the default set 9.5 % faster at T = 0 (flat at T = 1).
+   - Drafter quality per proposed position is the same. vLLM verifies all 5 drafts per step at White Whale's step
+     time, while White Whale's gate cuts chains at ~3 because extra rows cost it ~0.9 ms each.
+   - The six-edit cold wave is now 3.1 s on vLLM against 3.4 s (this run; 2.7 s in the final comparison).
 
 ## Method
 
 **White Whale:**
 
 - Image `ds4-flash-rs:tp2-r82-20261208` (`sha256:715d3ba388518043ca0c9e583dd16b45fd441cc234ab93676606bb8748cd05aa`,
-  revision `19c0529`), the production image (`latest`) at the time. Production now runs `white-whale:79e7cbe`
-  (= `white-whale:latest` = `ds4-flash-rs:ww-env-latest`), bit-identical to it at temperature 0 with `WW_THINK_STYLE=none` (production runs `none` since 2026-12-11) ([app baseline](benchmarks/reports/app-baseline-20261209.md), [validation](benchmarks/reports/ww-env-validation-20261209.md),
+  revision `19c0529`), the production image (`latest`) at the time.
+- The later production images are listed in [CHANGELOG.md](CHANGELOG.md). They are bit-identical to it at temperature 0
+  with `WW_THINK_STYLE=none` (production runs `none` since 2026-12-11)
+  ([app baseline](benchmarks/reports/app-baseline-20261209.md), [validation](benchmarks/reports/ww-env-validation-20261209.md),
   [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md)).
 - Booted by the harness (`benchmarks/harness/lib.sh` `server_up`) with `benchmarks/harness/production.env` at harness
-  checkout `627e0f7`. The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and
-  the run) used them; the current image reads the `WW_*` equivalents, which are the names used below. The file holds
-  the same settings as the live production container (then `dsv41-flash-rust`, now `white-whale`); the benchmark container adds the engine defaults
-  `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and `WW_PEER_REDUCE=1`.
+  checkout `627e0f7`.
+  - The r82 image predates the `WW_*` rename and reads the names with the legacy `DS4_` prefix, so that file (and
+    the run) used them. The current image reads the `WW_*` equivalents, which are the names used below.
+  - The file holds the same settings as the live production container (then `dsv41-flash-rust`, now `white-whale`).
+  - The benchmark container adds the engine defaults `WW_ADAPTIVE_DRAFT_BUDGET=0`, `WW_MOE_CUDA_GRAPH=0` and
+    `WW_PEER_REDUCE=1`.
 - Two observability flags were added, as in every r77–r82 bracket, as run: `DS4_STEP_TIMING=1` (host clock only; now `WW_STEP_TIMING`) and `DS4_MOE_STATS=0` (now `WW_MOE_STATS`). <!-- ww-env: legacy -->
 - A fresh, empty prefix tier per boot.
 - GPU core dumps and the hang watchdog were armed.
@@ -418,7 +431,10 @@ measurements) and 276–303 tok/s (C6) to the numbers above in rounds r68c–r82
 - the round-75 bit-exact kernel set, attention core v3 and the r77 scorer epilogue;
 - on the prompt path: indexer v2, owner rebalance, async prefix stores and sliced Engram return.
 
-The per-round record is in [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md), and the open and closed
-items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`); the experiment ledger is the record. The critical-path method is in
-[docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md). The images measured here carry their
-pre-rename `ds4-flash-rs:*` tags; since the rename's stages 2 and 3 the crate, binary and image are `white-whale`.
+Records:
+
+- **Per-round record:** [benchmarks/experiment-ledger.md](benchmarks/experiment-ledger.md) (the experiment ledger is the record).
+  The open and closed items were tracked in TODO.md until 2026-12-09 (final snapshot: `git show 57a1834:TODO.md`).
+- **Critical-path method:** [docs/notes/idle-attribution-2026-12-06.md](docs/notes/idle-attribution-2026-12-06.md).
+- **Image names:** the images measured here carry their pre-rename `ds4-flash-rs:*` tags; since the rename's stages 2
+  and 3 the crate, binary and image are `white-whale`.

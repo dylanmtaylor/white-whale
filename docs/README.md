@@ -1,5 +1,7 @@
 # Docs index
 
+The map of White Whale's documentation: start here to find the document that owns a topic.
+
 Long-lived references (kept current):
 
 | Document | What it covers |
@@ -13,6 +15,8 @@ Long-lived references (kept current):
 | [serving.md](serving.md) | API pointer, prefix and live-KV tiers, context limits |
 | [testing.md](testing.md) | Test suites and how to run them |
 | [dashboard.md](dashboard.md) | The `ww-top` live terminal dashboard and the `/metrics` extension spec |
+| [glossary.md](glossary.md) | Benchmark, engine and speculation terms (C1/C6, TTFT, prime, drafter, prefix tier, ...) |
+| [documentation-guidelines.md](documentation-guidelines.md) | How the documentation is written and where each fact goes; read before editing any document |
 
 Root documents:
 

@@ -1,6 +1,6 @@
 # Requirements
 
-What a host needs to run White Whale: hardware, software, sizing, memory and storage budget, and platform caveats. Summary: [README, Requirements](../README.md#requirements).
+What a host needs to run White Whale, for anyone choosing or checking hardware before setup: hardware, software, sizing, memory and storage budget, and platform caveats. Summary: [README, Requirements](../README.md#requirements).
 
 ## Requirements table
 
@@ -13,7 +13,8 @@ What a host needs to run White Whale: hardware, software, sizing, memory and sto
 | Host RAM | 256 GB tested; less was not tested | Budget [below](#memory-and-storage-budget) |
 | Storage | NVMe: ~328 GiB model pack + ~192 GiB for the prefix (64 GiB) and live-swap (128 GiB) tiers | The Engram tables are read randomly from the pack |
 | CPU | x86-64; tested on a 24-core Threadripper PRO 9965WX | Set `RAYON_NUM_THREADS` to the physical core count (default 24, this host's; not derived) |
-| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions (the repo's `main` is at `df0e545f`) are untested. Container paths (`/mnt/models/dsv41-flash-exl3`, `/prefix`, `/plans`) are fixed; only the host side is configurable |
+| Model | [`diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000`](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000), revision `6110453b901e4b51da66f539f3802b5c7f18e8e8` | The workstation's weights carry revision `451f7dcb` (byte-identical weight and JSON files in `6110453b`, whose `recipe/` the engine build uses). Later revisions (the repo's `main` is at `df0e545f`) are untested |
+| Container paths | `/mnt/models/dsv41-flash-exl3`, `/prefix`, `/plans` | Container paths are fixed; only the host side is configurable |
 | Build | Docker BuildKit only (`deploy/build-image.sh source`), or on the host: CUDA 13.5 toolkit, Rust 1.100, FlashInfer `946200de` (`deploy/build-image.sh host`) | [Build the image](setup.md#build-the-image) |
 
 ## GPU check and fixed sizing
@@ -37,9 +38,9 @@ What a host needs to run White Whale: hardware, software, sizing, memory and sto
 ## Platform
 
 - White Whale was built and tuned on the [benchmark workstation](../README.md#benchmark-workstation), and every published number comes from it. Other systems that meet the hard requirements (two RTX PRO 6000 cards, ≥ 256 GB RAM) can run it but may not reach the same performance; other platforms are untested.
-- The CPU model is not the constraint: decode is GPU-paced, and at six sessions the host spends 33.4 ms of each step waiting in the route read-back ([kernel roofline](notes/kernel-roofline-r73-2026-12-07.md)). Other x86-64 CPUs should work (untested); set `RAYON_NUM_THREADS` to their physical core count.
+- The CPU model is not the constraint: decode is GPU-paced, and at six sessions the host spends 33.4 ms of each step waiting in the route read-back ([kernel roofline](notes/kernel-roofline-r73-2026-12-07.md)). Other x86-64 CPUs are untested; set `RAYON_NUM_THREADS` to their physical core count.
 - The GPUs need two CPU-attached PCIe slots: cold experts are copied from pinned host RAM over PCIe ([static expert placement](notes/static-expert-placement.md)) and the two cards exchange activations peer-to-peer in every layer ([hop fusion](notes/r4-9-hop-fusion-2026-12-06.md)). The link generation and width of the tested Threadripper PRO slots were not recorded.
 - **Untested:** a platform that splits the lanes x8 + x8 (as AM5 boards do) halves each card's link bandwidth for expert fetches and peer-to-peer copies; expect lower throughput at high concurrency.
 - Host RAM: 256 GB is the tested configuration. The budget above sums to ~236 GB with both RAM tiers full, so 192 GB would not hold it.
 - The model pack needs an NVMe drive, because the Engram tables are read randomly from it (the tested pack drive sits on a PCIe Gen5 x4 link, [round 8](../benchmarks/reports/round8-20261129.md)).
-- The optional CPU-experts path (`WW_CPU_EXPERTS=1`) pays off only from about 180 GB/s of DRAM bandwidth ([research note](notes/research-next-levers-2026-11-30.md)) and is off in production, so platforms with less memory bandwidth simply leave it off.
+- The optional CPU-experts path (`WW_CPU_EXPERTS=1`) pays off only from about 180 GB/s of DRAM bandwidth ([research note](notes/research-next-levers-2026-11-30.md)) and is off in production, so platforms with less memory bandwidth leave it off.

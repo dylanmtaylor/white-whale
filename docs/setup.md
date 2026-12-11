@@ -1,6 +1,6 @@
 # Setup
 
-How to install White Whale on a new host: download the pack, fill `deploy/.env`, build or pull the image, start and smoke-test it. Summary: [README, Run](../README.md#run). Hardware and sizing first: [requirements](requirements.md).
+How to install White Whale on a new host, for anyone setting it up outside the benchmark workstation: download the pack, fill `deploy/.env`, build or pull the image, start and smoke-test it. Summary: [README, Run](../README.md#run). Hardware and sizing first: [requirements](requirements.md).
 
 ## Setup on another machine
 
@@ -18,7 +18,7 @@ How to install White Whale on a new host: download the pack, fill `deploy/.env`,
    ww() { docker compose --env-file deploy/.env --env-file deploy/bundled-cuda.env -f compose.yml -f deploy/profiles/tp2-prefill.yml "$@"; }
    ww up --no-build -d --wait
    ```
-   Boot pins ~70 GB of cold experts in host RAM (in total) and loads a static hot set of ~67 GiB per GPU into VRAM ([static expert placement](notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
+   Boot pins ~70 GB of [cold experts](glossary.md#cold-plan) in host RAM (in total) and loads a static [hot set](glossary.md#hot-set) of ~67 GiB per GPU into VRAM ([static expert placement](notes/static-expert-placement.md)). Boot to serving measured ~80–100 s with a warm page cache; a cold first boot was not measured.
 6. Smoke test:
    ```sh
    set -a; . deploy/.env; set +a
@@ -31,7 +31,10 @@ How to install White Whale on a new host: download the pack, fill `deploy/.env`,
 
 ## Build the image
 
-`deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`. Without a tag argument it tags `white-whale:<short sha>` and moves `white-whale:latest` (the Compose default) plus the deprecated alias `ds4-flash-rs:ww-env-latest`; with `WW_TP2_IMAGE` set or a tag argument it tags only that name (`LATEST=1` also moves the moving tags).
+`deploy/build-image.sh` builds the current checkout (revision label = `git rev-parse HEAD`) and reads unset build names from `deploy/.env`.
+
+- **Without a tag argument** it tags `white-whale:<short sha>` and moves `white-whale:latest` (the Compose default) plus the deprecated alias `ds4-flash-rs:ww-env-latest`.
+- **With `WW_TP2_IMAGE` set or a tag argument** it tags only that name (`LATEST=1` also moves the moving tags).
 
 ```sh
 # Self-contained (deploy/Dockerfile.source): pinned nvidia/cuda:13.5.0-devel builder, CUDA runtime libraries bundled.

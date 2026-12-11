@@ -1,6 +1,11 @@
 # Changelog
 
-Production images, newest first: one entry per image with its tag, date, change and record. `white-whale:<short sha>` tags are this workstation's per-commit promotions ([workstation](docs/workstation.md)); tagged versions are published by the release workflow as `ghcr.io/theogravity/white-whale:<version>` ([pull a published image](docs/setup.md#pull-a-published-image)), which also creates the GitHub Release for the tag with the notes taken from this file's section for that version (`## vX.Y.Z`: add one above the table before tagging; none exists yet). Back to the [README](README.md).
+Production images, newest first, for operators who pick, upgrade or roll back an image: one entry per image with its
+tag, date, change and record. Back to the [README](README.md).
+
+- **Workstation tags:** `white-whale:<short sha>` tags are this workstation's per-commit promotions ([workstation](docs/workstation.md)).
+- **Published versions:** tagged versions are published by the release workflow as `ghcr.io/theogravity/white-whale:<version>` ([pull a published image](docs/setup.md#pull-a-published-image)).
+- **Release notes:** the workflow also creates the GitHub Release for the tag with the notes taken from this file's section for that version (`## vX.Y.Z`: add one above the table before tagging; none exists yet).
 
 Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them. Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
 
@@ -16,3 +21,26 @@ Each image is the previous engine plus the listed change; outputs at temperature
 | `ds4-flash-rs:ww-env-6c3a5e2`, `ds4-flash-rs:api-efaf4ca` | 2026-12-09 | r82 engine with `WW_*` names, direct harness API ([API.md](API.md)), rename stage 2/3 | [env validation](benchmarks/reports/ww-env-validation-20261209.md), [direct-API validation](benchmarks/reports/direct-api-validation-20261209.md), [rename switch](benchmarks/reports/rename-switch-20261209.md) |
 
 `ds4-flash-rs:ww-env-latest` is a deprecated alias of `white-whale:latest`, kept for one release cycle ([names](docs/names.md)).
+
+## Earlier images (`ds4-flash-rs:tp2-*`, 2026-12-05 – 2026-12-08)
+
+Pre-rename production images, newest first, as recorded in the
+[experiment ledger](benchmarks/experiment-ledger.md) (each round's promotion entry). These images read only the pre-rename
+`DS4_*` names; the table gives each flag its current `WW_*` name. Each round's identity checks are in its record.
+
+| Image | Since | Change | Record |
+|---|---|---|---|
+| `ds4-flash-rs:tp2-r82-20261208` | 2026-12-08 | Prompt indexer v2 (`WW_PROMPT_INDEX_V2`, mode 8), owner rebalance (`WW_PROMPT_PEER_WORK`), `WW_ENGRAM_RETURN_SLICED`, `WW_PREFIX_STORE_ASYNC` | [r82](benchmarks/reports/r82-prefill-kernels-20261208.md) |
+| `ds4-flash-rs:tp2-r81-20261208` | 2026-12-08 | Prefill scratch evict-and-retry; env unchanged | [r81](benchmarks/reports/r81-oom-fix-arrival-v2-20261208.md) |
+| `ds4-flash-rs:tp2-r79-20261208` | 2026-12-08 | `WW_FAST_ATTN_V3` with `WW_FAST_ATTN_V3_MIN_ROWS`, admin switch | [r79](benchmarks/reports/r79-exactness-v3-20261208.md) |
+| `ds4-flash-rs:tp2-r77-20261207` | 2026-12-07 | Three kernel flags: `WW_INDEX_SCORE_EPILOGUE`, `WW_HEAD_TOKEN_TILES`, `WW_STABLE_DOT_WS_R` | [r77](benchmarks/reports/r77-warm-kernels-20261207.md) |
+| `ds4-flash-rs:tp2-r76-20261207` | 2026-12-07 | Confidence-gate policy X2 (`WW_CONFIDENCE_POLICY`), `WW_CUBLAS_WORKSPACE_MIB=8` | [r76](benchmarks/reports/r76-gate-policy-contexts-20261207.md) |
+| `ds4-flash-rs:tp2-r75-20261207` | 2026-12-07 | Seven kernel levers of the r73 roofline plan plus the one-tile re-screen | [r75](benchmarks/reports/r75-kernel-levers-20261207.md) |
+| `ds4-flash-rs:tp2-r73-20261207` | 2026-12-07 | `WW_MEMINFO_CACHE=2` + `WW_RES_ACQUIRE_LITE=1`, `WW_UPLOAD_STREAM=attn,route`; r74 then promoted `WW_DECODE_INDEX_MMA=3` on the same image (env only) | [r73](benchmarks/reports/r73-host-upload-argmax-20261207.md), [r74](benchmarks/reports/r74-trace-scorer-alloc-20261207.md) |
+| `ds4-flash-rs:tp2-r71-20261206` | 2026-12-06 | `WW_HOP_FUSION=staging,tp,collect` | [r71](benchmarks/reports/r71-collect-rows-20261206.md) |
+| `ds4-flash-rs:tp2-r70-20261206` | 2026-12-06 | `WW_HOP_FUSION=staging,tp`, `WW_HC_SIDE_STREAM=1`, `WW_PROMPT_BUFFER_RELEASE=1` | [r70](benchmarks/reports/r70-c1-levers-20261206.md) |
+| `ds4-flash-rs:tp2-r69-20261206` | 2026-12-06 | `WW_EARLY_STAGING=1`, `WW_FETCH_SPLIT=1` | [r69](benchmarks/reports/r69-early-staging-fetch-split-20261206.md) |
+| `ds4-flash-rs:tp2-r68d-20261206` | 2026-12-06 | `WW_SPEC_K_SOLO=9` | [spec-k solo](benchmarks/reports/r3-spec-k-solo-20261206.md) |
+| `ds4-flash-rs:tp2-r68c-20261205` | 2026-12-05 | Decode arena v2 (`WW_DECODE_ARENA=2`) | [E3/E4](benchmarks/reports/e3-e4-20261205.md) |
+| `ds4-flash-rs:tp2-r68b-20261205` | 2026-12-05 | `WW_FREE_BATCH=1`, `WW_WARMUP_DECODE=1` | [candidate r68](benchmarks/reports/candidate-r68-flags-20261205.md) |
+| `ds4-flash-rs:tp2-r68-lse-fix-20261205` | 2026-12-05 | Prompt-path Xid 31 fix (head-parallel FlashInfer LSE row stride) | [validation](benchmarks/reports/lse-stride-fix-validation-20261205.md) |
