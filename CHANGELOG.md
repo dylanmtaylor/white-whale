@@ -1,6 +1,6 @@
 # Changelog
 
-Production images, newest first: one entry per image with its tag, date, change and record. `white-whale:<short sha>` tags are this workstation's per-commit promotions ([workstation](docs/workstation.md)); tagged versions are published by the release workflow as `ghcr.io/theogravity/white-whale:<version>` ([pull a published image](docs/setup.md#pull-a-published-image)), which pushes images only (no GitHub Release notes) and has not run for a version yet. Back to the [README](README.md).
+Production images, newest first: one entry per image with its tag, date, change and record. `white-whale:<short sha>` tags are this workstation's per-commit promotions ([workstation](docs/workstation.md)); tagged versions are published by the release workflow as `ghcr.io/theogravity/white-whale:<version>` ([pull a published image](docs/setup.md#pull-a-published-image)), which also creates the GitHub Release for the tag with the notes taken from this file's section for that version (`## vX.Y.Z`: add one above the table before tagging; none exists yet). Back to the [README](README.md).
 
 Each image is the previous engine plus the listed change; outputs at temperature 0 are bit-identical across all of them. Any older tag is a rollback ([procedure](docs/operate.md#upgrade-and-rollback)).
 

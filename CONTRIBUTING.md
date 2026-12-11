@@ -29,5 +29,5 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
 
 ## Production promotions
 
-- Every production promotion adds a [CHANGELOG.md](CHANGELOG.md) entry (newest first: image tag, date, change,
+- Every production promotion adds a [CHANGELOG.md](CHANGELOG.md) entry (newest first: image tag, date, change, A release tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) needs a `## vX.Y.Z` CHANGELOG section first: the release workflow publishes the image and creates the GitHub Release with that section as its notes.
   record links) and updates the current image in [docs/workstation.md](docs/workstation.md).
