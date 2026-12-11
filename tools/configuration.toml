@@ -248,6 +248,38 @@ effect = "bench: raw prompt."
 default = "tests/reference.json"
 effect = "verify: compares greedy output ids with the fixture's saved ids; fails unless all match."
 
+[cli."top --base"]
+default = ""
+effect = "top (dashboard, docs/dashboard.md; same flags as ww-top): engine URL. Unset: WW_BASE, else http://127.0.0.1:<port> with WW_PORT, else (inside a container) the --port of the white-whale serve process running there, else 8001."
+
+[cli."top --api-key"]
+default = ""
+effect = "top: bearer token. Unset: the first non-empty of WW_API_KEY, LITELLM_MASTER_KEY, DSV41_API_KEY in the environment (the engine container has the key as LITELLM_MASTER_KEY), then the same names in WW_ENV_FILE, else ~/llm/models/.env and deploy/.env. An empty value sends no header."
+
+[cli."top --interval"]
+default = "1"
+effect = "top: seconds between samples, 0.1 to 60."
+
+[cli."top --gpus"]
+default = ""
+effect = "top: GPUs for the GPU panel, as nvidia-smi -i takes them. Unset: every visible GPU inside a container the NVIDIA runtime gave a device subset (NVIDIA_VISIBLE_DEVICES, renumbered from 0), else WW_GPUS, else 1,2."
+
+[cli."top --no-gpu"]
+default = ""
+effect = "top: do not run nvidia-smi; automatic when nvidia-smi is not on PATH."
+
+[cli."top --json"]
+default = ""
+effect = "top: print one JSON snapshot (two samples one interval apart) and exit; 0 when the engine answered, else 1."
+
+[cli."top --screen"]
+default = ""
+effect = "top: print one rendered COLSxROWS frame as text and exit. The default without a terminal (stdin or stdout not a TTY, e.g. docker exec without -it), at COLUMNS x LINES, else 120x40, with a note on stderr."
+
+[cli."top --log"]
+default = ""
+effect = "top: append one CSV row per sample to FILE."
+
 # ---- Compose files and profiles ----
 
 [compose."compose.yml"]

@@ -1,38 +1,57 @@
-# ww-top: live engine dashboard
+# Live engine dashboard (`white-whale top`)
 
-`ww-top` is a terminal dashboard for a running White Whale engine. It polls `GET /metrics` (plus `nvidia-smi`)
+`white-whale top` is a terminal dashboard for a running White Whale engine. It polls `GET /metrics` (plus `nvidia-smi`)
 once per interval and shows capacity, throughput, GPU state, every counter with its rate, and the runtime flags.
 
-- Separate crate in this Cargo workspace (`ww-top/`), no CUDA dependency; builds and tests on any machine.
+- Part of the engine binary, so every image has it. It touches no GPU, CUDA context or model: it runs beside a
+  serving engine, from the image without one, or on another machine. The binary still loads the CUDA runtime
+  libraries it links (bundled in the `source` image; the host-built image needs the host toolkit mounted, as compose does).
+- `ww-top` is the same program as a standalone, CUDA-free binary (`ww-top/`, a library plus a thin `ww-top` bin):
+  `ww-top [flags]` = `white-whale top [flags]`, same flags, defaults and output.
 - Read-only: it sends `GET /metrics`, `GET /v1/models` (once per connection) and, only when `/metrics` has no
   `runtime_flags` block, `GET /admin/flags`. It never generates load.
-- The engine build is unchanged: `default-members = ["."]` keeps `cargo build --release --features
-  recipe-prefill,flashinfer-prefill` at the root building only `target/release/white-whale`.
 
 ## Run
 
-| Task | Command |
+| Where | Command |
 |---|---|
-| Run from the checkout | `cargo run -p ww-top -- --base http://127.0.0.1:8001` |
-| Install to `~/.cargo/bin` | `cargo install --path ww-top` |
-| One JSON snapshot (scripts) | `ww-top --json` |
-| One frame as plain text | `ww-top --screen 150x50` |
-| Record a CSV time series | `ww-top --log /tmp/ww-top.csv` (TUI) or `ww-top --json --log f.csv` (one row) |
-| Tests (CPU only) | `cargo test -p ww-top` |
+| Inside the running engine container | `docker exec -it white-whale white-whale top` |
+| Same, through compose (from this checkout) | `docker compose -f compose.yml -f deploy/profiles/tp2-prefill.yml exec white-whale white-whale top` |
+| From the image, without the engine container | `docker run --rm -it --network host -e WW_API_KEY white-whale:latest top` (host-built image: add `-v /usr/local/cuda:/usr/local/cuda:ro`; GPU panel: add `--gpus all`) |
+| From the host with a host build | `white-whale top --base http://127.0.0.1:8001` (`target/release/white-whale`) |
+| Standalone, no CUDA on the machine | `cargo install --path ww-top`, then `ww-top` (or `cargo run -p ww-top -- --base URL` from the checkout) |
+| One JSON snapshot (scripts, no terminal needed) | `white-whale top --json` (`docker exec white-whale white-whale top --json`) |
+| One frame as plain text | `white-whale top --screen 150x50` |
+| Record a CSV time series | `white-whale top --log /tmp/ww-top.csv` (TUI) or `white-whale top --json --log f.csv` (one row) |
+| Tests (CPU only) | `cargo test -p ww-top`; the engine side: `tests/engine_top.rs` in the root `cargo test` |
+
+Inside the engine container no flag is needed:
+
+| Setting | How `white-whale top` finds it in the container |
+|---|---|
+| Engine URL | Compose passes the port as `serve --port ${WW_PORT:-8001}`, not as a variable, so `top` reads it from the `white-whale serve` process in the same container (`/proc/<pid>/cmdline`, only inside a container); `WW_BASE` / `WW_PORT` in the environment still win. `network_mode: host`, so `127.0.0.1` reaches it. |
+| Key | The container has it as `LITELLM_MASTER_KEY` (compose maps `WW_API_KEY` to it), the second name of the key order below. |
+| GPUs | The NVIDIA runtime renumbers the container's cards from 0 (`NVIDIA_VISIBLE_DEVICES=${WW_GPUS}`), so `top` shows every visible GPU instead of the host default `1,2`. |
+| No `nvidia-smi` | Without `nvidia-smi` on `PATH` (an image run without the NVIDIA runtime) the GPU panel is off, as with `--no-gpu`. |
+| No terminal | `docker exec` without `-it` (or a pipe): `top` prints one `--screen` frame (`$COLUMNS`x`$LINES`, else 120x40) and a note on stderr instead of starting the live view. `--json` never needs a terminal. |
+
+`docker run <image> top` and `docker run <image> white-whale top` are the same: the image's `ENTRYPOINT` is the binary,
+which drops its own name when it arrives as the first argument. Engine flags placed before `top` (`white-whale --model-dir X top`)
+are accepted and ignored.
 
 ## Flags
 
-The setup variables are the same ones the harness and compose use (CONFIGURATION.md); the deprecated legacy-prefixed spellings work as fallbacks.
+The setup variables are the same ones the harness and compose use (CONFIGURATION.md, "Binary CLI flags"); the deprecated legacy-prefixed spellings work as fallbacks.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--base URL` | `$WW_BASE`, else `http://127.0.0.1:${WW_PORT:-8001}` | Trailing `/` dropped. |
+| `--base URL` | `$WW_BASE`, else `http://127.0.0.1:<port>`: `$WW_PORT`, else (inside a container) the `--port` of the `white-whale serve` process there, else `8001` | Trailing `/` dropped. |
 | `--api-key KEY` | first non-empty of `$WW_API_KEY`, `$LITELLM_MASTER_KEY`, `$DSV41_API_KEY`; then the same names in `$WW_ENV_FILE`, else `~/llm/models/.env` and `deploy/.env` | Same order as `tools/ww_env.py api_key()`. `--api-key ""` sends no header (an open engine). The header shows only where the key came from. |
 | `--interval S` | `1` | 0.1 to 60 s. `+`/`-` change it live (0.25 to 60 s). |
-| `--gpus LIST` | `$WW_GPUS`, else `1,2` | Passed to `nvidia-smi -i`: indices or UUIDs. |
-| `--no-gpu` | off | Skips `nvidia-smi` (other machines, containers without the tool). |
+| `--gpus LIST` | every visible GPU inside a container with an NVIDIA device subset, else `$WW_GPUS`, else `1,2` | Passed to `nvidia-smi -i`: indices or UUIDs. |
+| `--no-gpu` | off; on when `nvidia-smi` is not on `PATH` | Skips `nvidia-smi` (other machines, containers without the tool). |
 | `--json` | off | Two samples one interval apart, prints the snapshot document, exits 0 (1 when the engine was not reachable). |
-| `--screen COLSxROWS` | off | Same two samples, prints one rendered frame as text, exits. |
+| `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame as text, exits. |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
 ## Keys
@@ -294,6 +313,7 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 | Test | What it checks |
 |---|---|
 | `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas), the engine-serializer fixture (`metrics-engine.json`: rates from the new totals, rows, histogram, unix ms) and the live fixture |
-| `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name |
-| `config::tests` | Base, key and GPU resolution order, legacy the legacy prefix fallbacks, env-file order |
-| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) , `metrics-proposed.json` and `metrics-engine.json` (the engine's serializer: request rows, histogram, image label); 401 and connection-refused handling; the key never appears in the output |
+| `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
+| `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
+| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving `tests/fixtures/metrics-sample.json` (recorded from the live engine) , `metrics-proposed.json` and `metrics-engine.json` (the engine's serializer: request rows, histogram, image label); 401 and connection-refused handling; the key never appears in the output; the no-terminal fallback to one frame |
+| `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |

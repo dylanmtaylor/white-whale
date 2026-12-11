@@ -62,6 +62,18 @@ pub fn parse_csv(text: &str) -> Vec<Gpu> {
         .collect()
 }
 
+/// Whether an `nvidia-smi` executable is on `$PATH` (a machine or image without the NVIDIA tools turns the
+/// GPU panel off instead of showing an error every sample).
+pub fn available(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    env("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            std::fs::metadata(dir.join("nvidia-smi"))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
 /// One `nvidia-smi` query of `gpus` (comma-separated indices or UUIDs; empty = all GPUs).
 pub fn query(gpus: &str) -> Result<Vec<Gpu>, String> {
     let mut cmd = Command::new("nvidia-smi");
@@ -112,6 +124,24 @@ mod tests {
         assert_eq!(g[1].power_limit_w, None);
         assert_eq!(g[1].sm_mhz, Some(0.0));
         assert_eq!(g[1].temp_c, Some(41.0));
+    }
+
+    #[test]
+    fn available_searches_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ww-top-gpu-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_str().unwrap().to_string();
+        let env = |p: String| move |k: &str| (k == "PATH").then(|| p.clone());
+        assert!(!available(&env(path.clone())));
+        assert!(!available(&|_: &str| None));
+        let exe = dir.join("nvidia-smi");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!available(&env(path.clone())), "not executable");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(available(&env(format!("/nonexistent:{path}"))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

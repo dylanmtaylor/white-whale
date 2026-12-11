@@ -133,6 +133,23 @@ fn screen_hides_proposed_panels_until_published() {
 }
 
 #[test]
+fn no_terminal_falls_back_to_one_screen_frame() {
+    // `Command::output` gives the child no terminal (as `docker exec` without `-it`): one frame of
+    // $COLUMNS x $LINES, else 120x40.
+    let (code, out) = ww_top(&["--base", &stub(LIVE, None)]);
+    assert_eq!(code, 0);
+    let rows = std::env::var("LINES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(40, |n| n.max(20));
+    assert_eq!(out.lines().count(), rows, "{out}");
+    assert!(
+        out.contains("White Whale") && out.contains("counters"),
+        "{out}"
+    );
+}
+
+#[test]
 fn screen_renders_the_engine_serializer_sample() {
     let (code, out) = ww_top(&["--screen", "150x56", "--base", &stub(ENGINE, None)]);
     assert_eq!(code, 0);

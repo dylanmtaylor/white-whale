@@ -7,7 +7,8 @@ description = "White Whale: native Rust + CUDA TP2 inference engine for DeepSeek
 
 [workspace]
 # The engine is the root package (default member: `cargo build` at the root builds only it and still writes
-# target/release/white-whale); ww-top is the CUDA-free terminal dashboard (docs/dashboard.md).
+# target/release/white-whale); ww-top is the CUDA-free terminal dashboard (docs/dashboard.md): a library the engine
+# links for `white-whale top`, plus its own `ww-top` binary (built with `-p ww-top`).
 members = [".", "ww-top"]
 default-members = ["."]
 
@@ -31,6 +32,8 @@ rand = "0.8"
 clap = { version = "4.6.10", features = ["derive"] }
 sha2 = "0.10.9"
 tempfile = "3.27.0"
+# `white-whale top`: the CUDA-free dashboard as a library (HTTP + nvidia-smi; docs/dashboard.md).
+ww-top = { path = "ww-top" }
 
 [profile.release]
 debug = 1

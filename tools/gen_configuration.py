@@ -425,7 +425,7 @@ def render(meta, flags, switch):
     # 6. CLI
     w("## Binary CLI flags")
     w("")
-    w("`white-whale [global flags] <infer|bench|verify|serve> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand. Production runs `serve` (see the `command:` of the compose files).")
+    w("`white-whale [global flags] <infer|bench|verify|serve|top> [flags]` (`src/main.rs`, clap). Global flags apply to every subcommand except `top`. Production runs `serve` (see the `command:` of the compose files). `top` is the dashboard ([docs/dashboard.md](docs/dashboard.md)): it needs no GPU or model, only HTTP to a running server, and takes the `ww-top` flags (`ww-top/src/cli.rs`).")
     w("")
     w("| Scope | Flag | Default | Effect |")
     w("|---|---|---|---|")
