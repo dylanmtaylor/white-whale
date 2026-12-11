@@ -27,7 +27,7 @@ the first cuts are B5 and the default-set control Lg.
    observe, replay) of a restore at a clip equal the cold plans; the previous request's plans up to its
    `last_prefix` equal the next prompt's cold plans up to that clip, and the DSpark window (sidecar) at the clip is
    the cold one; the idle tool replay restored at a clip still has work and runs the next prompt's cold steps up to
-   `last`; with no clips every plan equals the pre-flag computation for all 32 rule combinations.
+   `last`; with no clips every plan equals the pre-flag computation for all 32 rule combinations, with and without a pending decoder restore (64 inputs).
 3. Image `white-whale:<sha>` built from the branch (`deploy/build-image.sh host`); `WW_PREFIX_TURN_STEPS` and
    `WW_PREFIX_TURN_MIN_GAP` are in `gen_override.py` `EXTRA`.
 4. **Tools (built, branch `feature/turn-ttft-harness`; harness README "Turn-TTFT bracket"):**
@@ -120,8 +120,9 @@ step: `xid_count`; stop the session on any Xid increase or a `fatal` / `CUDA` er
 5. **Guards keep the r82 digests** on B: cold 404k prime, C1 404k, C6 404k, 25k. These prompts have no assistant start
    in their last chunk (no `prefix turn clips=` line for them); a digest change on a zero-clip prompt is a stop.
 6. **Idle replay (arm I):** `idle_tool_prefill_tokens` > 0 and `idle_restores_*` / `prefix grid restore=... idle`
-   lines present (the replay was not silently stopped by a clip restore); the idle-restored request's sha = its cold
-   re-send.
+   lines present (the replay was not silently stopped by a clip restore), and at least one replay **admitted at a
+   clip** (`prefix_grid.idle_restores_turn` > 0, log `prefix grid restore=turn ... idle`): without it the arm never
+   ran the clip-start path of review H1 and gate 6 is not met; the idle-restored request's sha = its cold re-send.
 
 ## 4. Metrics (per arm, per seed base)
 

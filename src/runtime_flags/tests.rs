@@ -277,6 +277,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
         ("WW_THINKING_TEMPERATURE", &["0", "0.3", "1", "1.5", "2"]),
         ("WW_THINK_STYLE", &["none", "terse"]),
+        ("WW_PREFIX_TURN_MIN_GAP", &["128", "1024", "4097", "16384"]),
         ("WW_CONFIDENCE_POLICY", &["none", "cap:5", "fixed:0.4+survival:0.2/fixed:0.5+survival:0.2"]),
         ("WW_CONFIDENCE_POLICY_SOLO", &["none", "cap:3", "fixed:0.4+survival:0.2"]),
         ("WW_IDLE_TOOL_PREFILL_MAX_TOKENS", &["0", "1", "4096", "4097", "524288"]),
@@ -344,6 +345,10 @@ fn encodings_match_the_boot_readers() {
     assert_eq!(code("WW_THINK_STYLE", None), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("none")), 0);
     assert_eq!(code("WW_THINK_STYLE", Some("terse")), 1);
+    assert_eq!(code("WW_PREFIX_TURN_STEPS", None), 0);
+    assert_eq!(code("WW_PREFIX_TURN_STEPS", Some("1")), 1);
+    assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", None), 1024);
+    assert_eq!(code("WW_PREFIX_TURN_MIN_GAP", Some("512")), 512);
     assert_eq!(code("WW_FAST_ATTN_V2", Some("0")), 0);
     assert_eq!(code("WW_FAST_ATTN_V2", None), 0);
     assert_eq!(code("WW_FAST_ATTN_V3", Some("1")), 1);
@@ -439,6 +444,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
         &C1_OUTPUT_CONSENSUS, &EXTEND_REPETITION, &HEAD_PARALLEL_PREFILL, &HEAD_PARALLEL_MIXED, &PREFIX_SHARE,
         &PREFIX_SHARE_WINDOW_MS, &PREFIX_SHARE_MIN_TOKENS,
+        &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP,
     ] {
         assert_eq!(cell.get(), None);
     }

@@ -300,6 +300,9 @@ pub(crate) mod grid {
         LastCompute,
         /// The prompt's last 64-token block (`last_prefix`).
         LastPrefix,
+        /// `WW_PREFIX_TURN_STEPS`: a turn-boundary clip above `last_compute`
+        /// (an earlier request's `last_prefix`).
+        Turn,
     }
     impl Kind {
         pub(crate) fn label(self) -> &'static str {
@@ -308,23 +311,33 @@ pub(crate) mod grid {
                 Kind::Pow2 => "pow2",
                 Kind::LastCompute => "last_compute",
                 Kind::LastPrefix => "last_prefix",
+                Kind::Turn => "turn",
             }
         }
     }
 
     // Foreground: grid, pow2, last_compute, last_prefix, rows saved; then
-    // the same five for idle tool replays.
-    static COUNTS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+    // the same five for idle tool replays; then (`WW_PREFIX_TURN_STEPS`)
+    // turn restores and their rows saved, foreground and idle.
+    static COUNTS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
 
     /// One admission restore of `kind`; `rows_saved` = the position minus
-    /// the furthest legacy checkpoint present below it (grid restores only).
+    /// the furthest legacy checkpoint present below it (grid restores), or
+    /// minus the furthest grid candidate present below it (turn restores).
     pub(crate) fn record(kind: Kind, rows_saved: usize, idle: bool) {
+        if kind == Kind::Turn {
+            let base = if idle { 12 } else { 10 };
+            COUNTS[base].fetch_add(1, Relaxed);
+            COUNTS[base + 1].fetch_add(rows_saved as u64, Relaxed);
+            return;
+        }
         let base = if idle { 5 } else { 0 };
         let slot = match kind {
             Kind::Grid => 0,
             Kind::Pow2 => 1,
             Kind::LastCompute => 2,
             Kind::LastPrefix => 3,
+            Kind::Turn => unreachable!(),
         };
         COUNTS[base + slot].fetch_add(1, Relaxed);
         COUNTS[base + 4].fetch_add(rows_saved as u64, Relaxed);
@@ -350,6 +363,16 @@ pub(crate) mod grid {
         pub idle_restores_last_compute: u64,
         pub idle_restores_last_prefix: u64,
         pub idle_rows_saved: u64,
+        /// `WW_PREFIX_TURN_STEPS` (src/prefix_turn.rs): the minimum gap in
+        /// effect (0 = off), foreground and idle restores at a turn clip, the
+        /// rows they skipped beyond the best grid candidate present, and the
+        /// clip steps cold prefill was admitted to run.
+        pub turn_min_gap: u64,
+        pub restores_turn: u64,
+        pub turn_rows_saved: u64,
+        pub idle_restores_turn: u64,
+        pub idle_turn_rows_saved: u64,
+        pub turn_clips: u64,
     }
 
     /// `/metrics` `prefix_grid`: present whenever `WW_PREFIX_GRID` is set.
@@ -368,6 +391,12 @@ pub(crate) mod grid {
             idle_restores_last_compute: c(7),
             idle_restores_last_prefix: c(8),
             idle_rows_saved: c(9),
+            turn_min_gap: crate::model::prefix_turn::active_gap(),
+            restores_turn: c(10),
+            turn_rows_saved: c(11),
+            idle_restores_turn: c(12),
+            idle_turn_rows_saved: c(13),
+            turn_clips: crate::model::prefix_turn::clips_run(),
         })
     }
 }
@@ -412,6 +441,11 @@ pub struct PrefixCache {
     inflight: VecDeque<Inflight>,
     /// Disk file-name prefix: `grid::FILE_PREFIX` on a grid boot, else empty.
     file_prefix: &'static str,
+    /// `WW_PREFIX_TURN_STEPS` (src/prefix_turn.rs): the minimum gap of the
+    /// turn-step schedule in effect, a component of every key (`keys_at`);
+    /// `None` (flag off) leaves the keys as they were. Set only by
+    /// `Model::sync_turn_steps`, between admissions.
+    turn: Option<usize>,
 }
 
 /// An asynchronous store not yet published (`crate::prefix_store`).
@@ -489,6 +523,7 @@ impl PrefixCache {
             // while keying/restoring snapshots at independent 64-token blocks.
             identity: namespace_with(root, prefill_chunk, grid)?,
             file_prefix: if grid { grid::FILE_PREFIX } else { "" },
+            turn: None,
             chunk: PREFIX_BLOCK_TOKENS,
             capacity,
             ram_limit,
@@ -521,6 +556,13 @@ impl PrefixCache {
     }
     pub fn enabled(&self) -> bool {
         self.ram_limit > 0 || self.dir.is_some()
+    }
+    /// `WW_PREFIX_TURN_STEPS`: key every later lookup and store in the
+    /// namespace of the turn-step schedule with this gap (`None` = off: the
+    /// grid keys as before). Snapshots of the other value stay in the tiers
+    /// (one LRU) and are never restored by this one.
+    pub(crate) fn set_turn(&mut self, min_gap: Option<usize>) {
+        self.turn = min_gap;
     }
     /// One boot-log line naming the disk tier's directory (the container path; the host side is the bind mount,
     /// `WW_HOST_PREFIX_DIR` in compose) and what it holds, so a tier left behind by a path change (rename note,
@@ -763,6 +805,9 @@ impl PrefixCache {
             "invalid prefix lookup"
         );
         let mut state = self.identity.clone();
+        if let Some(gap) = self.turn {
+            state.update(crate::model::prefix_turn::namespace(gap));
+        }
         state.update((span as u32).to_le_bytes());
         let mut output = Vec::with_capacity(positions.len());
         let mut cursor = 0;
@@ -1303,6 +1348,7 @@ impl PrefixCache {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
+            turn: None,
         }
     }
 
@@ -1373,6 +1419,45 @@ mod tests {
         assert_ne!(original, namespace_with(d.path(), 32, false)?.finalize());
         fs::write(d.path().join("shard"), "changed")?;
         assert_ne!(original, namespace_with(d.path(), 64, false)?.finalize());
+        Ok(())
+    }
+
+    /// `WW_PREFIX_TURN_STEPS`: turn-step snapshots live in their own
+    /// namespace (per gap). Flag off keys exactly as before (identity, span,
+    /// tokens); a snapshot stored under one value is never found under
+    /// another, and is found again once the value returns.
+    #[test]
+    fn turn_steps_key_snapshots_in_their_own_namespace() -> Result<()> {
+        let mut c = PrefixCache::ram_only_for_tests(1 << 20);
+        let tokens: Vec<u32> = (0..40).collect();
+        let key = |c: &PrefixCache| c.keys_at(&tokens, &[16], 40).unwrap()[0].1;
+        let off = key(&c);
+        let mut manual = Sha256::new();
+        manual.update(40u32.to_le_bytes());
+        for t in &tokens[..16] {
+            manual.update(t.to_le_bytes());
+        }
+        let manual: Key = manual.finalize().into();
+        assert_eq!(off, manual, "flag off: the pre-flag key");
+        c.set_turn(Some(1024));
+        let on = key(&c);
+        c.set_turn(Some(512));
+        let other_gap = key(&c);
+        assert!(off != on && on != other_gap && off != other_gap);
+        // Stored with the flag on: invisible off, visible again on.
+        c.set_turn(Some(1024));
+        c.insert_for_tests(&tokens, 16, 100, 10)?;
+        assert_eq!(c.best_present(&tokens, &[16], 40)?, 16);
+        c.set_turn(None);
+        assert_eq!(c.best_present(&tokens, &[16], 40)?, 0);
+        c.set_turn(Some(512));
+        assert_eq!(c.best_present(&tokens, &[16], 40)?, 0);
+        c.set_turn(Some(1024));
+        assert_eq!(c.best_present(&tokens, &[16], 40)?, 16);
+        // The DSpark sidecar key follows its target's namespace.
+        let draft_on = c.draft_key(&tokens, 16, 40)?;
+        c.set_turn(None);
+        assert_ne!(c.draft_key(&tokens, 16, 40)?, draft_on);
         Ok(())
     }
 
@@ -1454,6 +1539,7 @@ mod tests {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: prefix,
+            turn: None,
         };
         let line = make(grid::FILE_PREFIX).boot_line();
         assert!(line.contains("(2 snapshots, 3 MiB of 16 MiB disk; 1 legacy snapshots, 3 MiB, share the LRU)"), "{line}");
@@ -1506,6 +1592,7 @@ mod tests {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
+            turn: None,
         };
         let mut data = vec![0u8; 16 + 40 * 512 * 2 + 3 * (2 * 512 * 4) + 584 + 132];
         data[..8].copy_from_slice(b"DS4ATT01");
@@ -1597,6 +1684,7 @@ mod tests {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
+            turn: None,
         };
         let mut cache = make();
         let mut capacity = make();
@@ -1682,6 +1770,7 @@ mod tests {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
+            turn: None,
         };
         let tokens: Vec<_> = (0..1024).map(|n| n as u32).collect();
         let all = cache.keys(&tokens, 768, 128)?;
@@ -1716,6 +1805,7 @@ mod tests {
             persists: Vec::new(),
             inflight: VecDeque::new(),
             file_prefix: "",
+            turn: None,
         };
         let mut cache = make();
         cache.write_draft(&[1], 1, 128, &payload(1), false)?;

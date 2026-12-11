@@ -2326,6 +2326,7 @@ impl DeviceCache {
             let Ok((slot, _)) = self.evict_slot(u64::MAX) else {
                 break;
             };
+            crate::runtime::phase::count(crate::runtime::phase::SLOT_EVICTIONS);
             unsafe { ds_slot_free(self.device, slot as *mut c_void) };
         }
         crate::runtime::phase::add(crate::runtime::phase::CAP_EVICT, t);
@@ -2400,6 +2401,7 @@ impl DeviceCache {
             let Ok((old, bytes)) = self.evict_slot(group_start) else {
                 break;
             };
+            crate::runtime::phase::count(crate::runtime::phase::SLOT_EVICTIONS);
             if bytes == SLOT_BYTES
                 && reuse.is_none()
                 && !crate::runtime::async_transients()
@@ -2832,6 +2834,7 @@ impl DeviceCache {
             let Ok((old, bytes)) = self.evict_slot(group_start) else {
                 break;
             };
+            crate::runtime::phase::count(crate::runtime::phase::SLOT_EVICTIONS);
             // `WW_PROMPT_LANES=2`: inside a pair the other lane's issued
             // groups may still read the evicted slot; never refill it in
             // place (ds_slot_free fences the free against every stream).
@@ -2850,6 +2853,7 @@ impl DeviceCache {
         let slot = if let Some(slot) = reuse {
             slot as *mut c_void
         } else {
+            crate::runtime::phase::count(crate::runtime::phase::SLOT_MALLOCS);
             self.allocate_slot("expert-slot", slot_bytes, group_start)?
         };
         let pending = PendingSlot {
