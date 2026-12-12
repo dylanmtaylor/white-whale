@@ -765,8 +765,11 @@ impl Model {
         // `WW_DECODE_GRAPH=1|2`: resident decode steps keep h and mix in the
         // fixed decode-graph arena so the per-layer segments can replay (see
         // `decode_graph`). `=2` also needs every session on the grouped
-        // tensor-core attention path.
-        let graph_mode = crate::decode_graph::mode();
+        // tensor-core attention path. A runtime `WW_DECODE_GRAPH=0` switches
+        // a graph boot's steps to the eager path (`active_mode`); a runtime
+        // flag change drops every captured graph (`step_boundary`).
+        crate::decode_graph::step_boundary(&mut self.rt);
+        let graph_mode = crate::decode_graph::active_mode();
         let graph_bucket = if graph_mode != 0 {
             let eligible = !self.rt.target_prefill
                 && !skip_decoder

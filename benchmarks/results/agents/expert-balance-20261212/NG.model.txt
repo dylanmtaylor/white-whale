@@ -1,0 +1,9 @@
+/tmp/eb/NG.json: 284 steps, 11328 passes; modelled MoE span today 4.238 ms per step
+free split (every expert on both devices): -0.507 ms per step
+static shift per layer (in-sample upper bound): -0.112 ms per step
+owner swap per layer (in sample): -0.090 ms per step
+replicas, movable job share 0.05: -0.104 ms per step
+replicas, movable job share 0.10: -0.203 ms per step
+replicas, movable job share 0.20: -0.335 ms per step
+replicas, movable job share 0.30: -0.417 ms per step
+replicas, movable job share 0.50: -0.490 ms per step

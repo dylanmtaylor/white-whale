@@ -792,7 +792,9 @@ pub(crate) fn expand_prepare_to(
         crate::prompt_rebalance::peer_work(),
         rt.target_prefill,
         b16,
-        crate::decode_graph::mode(),
+        // The dispatch mode: a graph boot switched off at runtime takes the
+        // side stream like a boot without graphs (no step adopts h / mix).
+        crate::decode_graph::active_mode(),
         // A prompt lane (`WW_PROMPT_LANES=2`) redirects `ds_stream()` to the
         // lane's stream; the side stream orders against the legacy stream
         // only, so lanes keep the legacy order (as a capture does).

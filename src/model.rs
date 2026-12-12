@@ -5576,6 +5576,235 @@ mod tests {
         result
     }
 
+    /// `WW_EXPERT_BALANCE` end to end on the checkpoint
+    /// (docs/notes/expert-balance-2026-12-12.md): greedy requests on one
+    /// model, a ~2k-token and a ~34k-token prompt, each run with the switch
+    /// off, on (default bias), on with bias -2 and off again, flipping the
+    /// runtime cells between requests as the warm bracket does. Every arm must
+    /// commit the control's tokens over at least 200 decode steps and leave
+    /// the same target attention and drafter snapshots; every "on" arm must
+    /// have moved jobs off their parity device, the control arms none. Needs a
+    /// balance plan and the production decode path exported: tools/test_gpu.sh
+    /// lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs, WW_HOT_PIN=1 + WW_COLD_PLAN + WW_BALANCE_PLAN and the production decode flags (tools/test_gpu.sh, balance section)"]
+    fn cuda_expert_balance_identity() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        ensure!(
+            short.len() > 1200 && (33_500..40_000).contains(&long.len()),
+            "prompts {} / {} tokens (want > 1,200 and 33,500..40,000)",
+            short.len(),
+            long.len()
+        );
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        ensure!(
+            crate::moe::balance_counters().3,
+            "no balance plan loaded: export WW_HOT_PIN=1, WW_COLD_PLAN and WW_BALANCE_PLAN"
+        );
+        // The bias of an "on" arm; None = control (switch off).
+        type Arm = Option<i64>;
+        let run = |model: &mut Model, ids: &[u32], arm: Arm| -> Result<(Vec<u32>, usize, Vec<u8>, Vec<u8>, u64)> {
+            rf::EXPERT_BALANCE.set(Some(u64::from(arm.is_some())));
+            rf::EXPERT_BALANCE_BIAS.set(arm.map(|b| crate::moe::encode_balance_bias(Some(&b.to_string()))));
+            let (_, _, moved_before, _) = crate::moe::balance_counters();
+            let mut s = model.start_request(ids.to_vec(), 768, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0usize);
+            while !s.finished {
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+                steps += 1;
+            }
+            let pos = s.pos;
+            let target = s.cache.encode_snapshot(pos)?;
+            let draft = match s.draft.as_ref() {
+                Some(d) => d.rotation_snapshot(&mut model.rt, pos)?,
+                None => Vec::new(),
+            };
+            let (passes, movable, moved, _) = crate::moe::balance_counters();
+            eprintln!(
+                "balance arm {arm:?} ({} prompt tokens): {} tokens in {steps} steps, pos {pos}; since boot: {passes} passes, \
+                 {movable} movable / {moved} moved jobs",
+                ids.len(),
+                out.len()
+            );
+            Ok((out, steps, target, draft, moved - moved_before))
+        };
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                let mut control = None;
+                for arm in [None, Some(crate::moe::BALANCE_BIAS_DEFAULT), Some(-2), None] {
+                    let (out, steps, target, draft, moved) = run(&mut model, ids, arm)?;
+                    ensure!(steps >= 200, "{} tokens, arm {arm:?}: only {steps} decode steps", ids.len());
+                    let (c_out, c_target, c_draft) =
+                        control.get_or_insert_with(|| (out.clone(), target.clone(), draft.clone()));
+                    ensure!(
+                        out == *c_out,
+                        "{} tokens, arm {arm:?}: committed tokens differ (first at {:?})",
+                        ids.len(),
+                        out.iter().zip(c_out.iter()).position(|(a, b)| a != b)
+                    );
+                    ensure!(target == *c_target, "{} tokens, arm {arm:?}: target attention snapshot differs", ids.len());
+                    ensure!(draft == *c_draft, "{} tokens, arm {arm:?}: drafter snapshot differs", ids.len());
+                    ensure!(arm.is_none() || moved > 0, "{} tokens, arm {arm:?}: no job was moved", ids.len());
+                    ensure!(arm.is_some() || moved == 0, "{} tokens, control arm moved {moved} jobs", ids.len());
+                }
+            }
+            Ok(())
+        })();
+        for cell in [&rf::EXPERT_BALANCE, &rf::EXPERT_BALANCE_BIAS] {
+            cell.set(None);
+        }
+        result
+    }
+
+    /// `WW_DECODE_GRAPH=2` end to end on the checkpoint
+    /// (docs/notes/decode-graph-50k-2026-12-12.md §8): greedy reasoning
+    /// requests of ~2k and ~34k prompt tokens on one model, arms eager
+    /// (runtime `WW_DECODE_GRAPH=0`) / graphs / graphs again (replays from
+    /// the held graphs) / eager, flipping the runtime cell between requests as
+    /// the warm bracket does. Every arm must commit the control's tokens over
+    /// at least 200 decode steps and leave the same target attention
+    /// snapshot; the graph arms must replay (`graph_replays` grows) with no
+    /// host sync inside a recording (`capture_host_syncs` stays 0) and no
+    /// failed or mismatched recording. A runtime flag change before the
+    /// second graph arm (`WW_STEP_TIMING=1`, reset after it) must drop and
+    /// recapture the graphs without changing the tokens. Needs the boot
+    /// environment `WW_DECODE_GRAPH=2` and the production decode path:
+    /// tools/test_gpu.sh lists the command.
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs, WW_DECODE_GRAPH=2 and the production decode flags (tools/test_gpu.sh, decode graph section)"]
+    fn cuda_e2e_decode_graph_identity() -> Result<()> {
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        ensure!(crate::decode_graph::mode() == 2, "boot the test with WW_DECODE_GRAPH=2");
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        // (tokens, decode steps, attention snapshot, counter deltas)
+        let run = |model: &mut Model, ids: &[u32], mode: u64| -> Result<(Vec<u32>, usize, Vec<u8>, [u64; 5])> {
+            rf::DECODE_GRAPH.set(Some(mode));
+            let before = crate::decode_graph::identity_counters();
+            let mut s = model.start_request(ids.to_vec(), 2048, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0);
+            while !s.finished {
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+                steps += 1;
+            }
+            let snapshot = s.cache.encode_snapshot(s.pos)?;
+            let after = crate::decode_graph::identity_counters();
+            let delta = [0, 1, 2, 3, 4].map(|i| after[i] - before[i]);
+            eprintln!(
+                "decode graph arm {mode} ({} prompt tokens): {} tokens in {steps} steps, replays {} captures {} capture host syncs {} failures {}",
+                ids.len(), out.len(), delta[0], delta[1], delta[2], delta[3]
+            );
+            Ok((out, steps, snapshot, delta))
+        };
+        let flip = |set: Option<serde_json::Value>| -> Result<()> {
+            let store = rf::global();
+            let change = match set {
+                Some(body) => store.parse(&body).map_err(|e| anyhow::anyhow!(e))?,
+                None => rf::Change::Reset,
+            };
+            let _reply = store.submit(change);
+            ensure!(store.service(false) == 1, "runtime flag change not adopted");
+            Ok(())
+        };
+        let result = (|| -> Result<()> {
+            for ids in [&short, &long] {
+                let mut control = None;
+                for (arm, mode) in [0u64, 2, 2, 0].into_iter().enumerate() {
+                    if arm == 2 {
+                        // A runtime flag change between the graph arms (an
+                        // observability flag: no kernel changes, but every
+                        // held graph must be dropped and recaptured).
+                        flip(Some(serde_json::json!({"set": {"WW_STEP_TIMING": "1"}})))?;
+                    }
+                    let (out, steps, snapshot, delta) = run(&mut model, ids.as_slice(), mode)?;
+                    let (c_out, c_snapshot) = control.get_or_insert_with(|| (out.clone(), snapshot.clone()));
+                    ensure!(out == *c_out, "{} tokens, arm {arm} (mode {mode}): committed tokens differ (first at {:?})",
+                        ids.len(), out.iter().zip(c_out.iter()).position(|(a, b)| a != b));
+                    ensure!(snapshot == *c_snapshot, "{} tokens, arm {arm}: attention snapshot differs", ids.len());
+                    ensure!(steps >= 200, "{} tokens, arm {arm}: only {steps} decode steps (want >= 200)", ids.len());
+                    ensure!(delta[2] == 0, "arm {arm}: {} host syncs inside recordings", delta[2]);
+                    ensure!(delta[3] == 0, "arm {arm}: {} failed or mismatched recordings", delta[3]);
+                    if arm == 2 {
+                        ensure!(delta[4] > 0, "arm {arm}: the flag change did not drop the graphs");
+                        flip(None)?;
+                    }
+                    if mode == 2 {
+                        ensure!(delta[0] > 0, "arm {arm}: no graph replayed");
+                    } else {
+                        ensure!(delta[0] == 0 && delta[1] == 0, "arm {arm}: graphs used while switched off");
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let reset = flip(None);
+        rf::DECODE_GRAPH.set(None);
+        result.and(reset)
+    }
+
     #[test]
     fn speculative_line_is_unchanged_without_the_solo_width() {
         let mut stats = DraftStats::default();

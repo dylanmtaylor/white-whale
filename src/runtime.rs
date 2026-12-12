@@ -1009,6 +1009,7 @@ impl ScratchFence {
     }
     pub(crate) fn wait(device: i32) -> Result<()> {
         let fence = Self::record(device)?;
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::ScratchFence)?;
         checked(unsafe { ds_scratch_wait(fence.0) })
     }
     fn ready(&self) -> Result<bool> {
@@ -1515,6 +1516,7 @@ pub(crate) fn read_dev(input: &Dev, start: usize, len: usize) -> Result<Vec<f32>
     if len == 0 {
         return Ok(out);
     }
+    crate::decode_graph::host_sync(crate::decode_graph::HostSync::DeviceRead)?;
     let mut current = 0;
     unsafe { cudaGetDevice(&mut current) };
     let copied =
@@ -1961,10 +1963,12 @@ impl Runtime {
         }
         // `WW_HC_SIDE_STREAM=1`: the side contexts now, before the warm-up
         // and before any meminfo anchor (docs/notes/eager-side-contexts-2026-12-07.md).
+        // A graph boot creates them too: a runtime `WW_DECODE_GRAPH=0` runs its
+        // steps eagerly, side stream included (`decode_graph::active_mode`).
         rt.create_hc_contexts(
             crate::model::residual::hc_side_stream()?,
             crate::model::residual::fuse_residual(),
-            crate::decode_graph::mode(),
+            0,
             workspace,
         )?;
         if tp_dense() {
@@ -2302,6 +2306,7 @@ impl Runtime {
             if on && p.arena2.poison_pending() {
                 // Lifetime check: every tail copied at a return must still be
                 // the canary. Fail loudly: abort the process.
+                crate::decode_graph::note_host_sync(crate::decode_graph::HostSync::ArenaSync);
                 let synced = unsafe { ds_arena_sync(device) };
                 unsafe { ds_set_device(self.device) };
                 if synced != 0 {
@@ -2720,6 +2725,7 @@ impl Runtime {
         if len == 0 {
             return Ok(out);
         }
+        crate::decode_graph::host_sync(crate::decode_graph::HostSync::DeviceRead)?;
         let copied = checked(unsafe {
             ds_copy_f32(
                 input.device(),

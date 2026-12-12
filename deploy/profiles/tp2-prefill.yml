@@ -190,6 +190,10 @@ services:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:
       WW_SPEC_ACCEPT_DELTA:
+      # Pass-through, not a production setting (engine default off): decode CUDA graphs. A boot with 2 turns hop fusion
+      # and the upload stream off (their refusal lists); POST /admin/flags then switches it between 0 and 2 for a
+      # same-boot bracket. docs/notes/decode-graph-50k-2026-12-12.md
+      WW_DECODE_GRAPH:
       # r69 (2026-12-06): decode MoE entry stages routes/x on the peer link's own stream before the shared expert (N1),
       # and cold expert fetches copy on a per-device fetch stream while the resident experts run first (R4-7).
       # Both: C6 404k forward 66.4 -> 60.3 ms, C1 404k +6.1 %, 25k C6 +3.8 %, outputs identical, poison boots clean.
@@ -279,6 +283,13 @@ services:
       WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-local.json}"
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"
+      # Pass-throughs, not production settings (engine defaults: no plan, off, bias 1, off): decode expert balance
+      # (a boot-only replica plan under /plans, then the runtime switch, its bias and its timing counters).
+      # docs/notes/expert-balance-2026-12-12.md
+      WW_BALANCE_PLAN:
+      WW_EXPERT_BALANCE:
+      WW_EXPERT_BALANCE_BIAS:
+      WW_EXPERT_BALANCE_TIMING:
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"
       WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"
       # Each GPU stages its expert misses and launches its groups on its own host thread for full-slot prompts (round 17: tails after decode 5-22% faster).
