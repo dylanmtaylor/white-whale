@@ -180,9 +180,13 @@ services:
       # Pass-throughs, not production settings: the sampling draft temperature (engine default 1), the adaptive draft
       # threshold (unset = off: pure sampled draft; adaptive-draft-bracket.md) and the opt-in lossy typical acceptance
       # (API.md "Lenient acceptance (opt-in)"; default exact = today's verification; EPS/DELTA unset = engine defaults
-      # 0.09 / 0.3). All five are also runtime-switchable via /admin/flags.
+      # 0.09 / 0.3), the split verification (unset = off: one block per verify row; bit-identical either way) and the
+      # sampling device feed (unset = off: the drawn draft ids are read back before the verify forward); both
+      # planning-gap-round.md step 3. All seven are also runtime-switchable via /admin/flags.
       WW_SPEC_SAMPLING_DRAFT_TEMP:
       WW_SPEC_SAMPLING_ADAPTIVE_TAU:
+      WW_SPEC_VERIFY_SPLIT:
+      WW_SPEC_SAMPLING_DEVICE:
       WW_SPEC_ACCEPT: "${WW_SPEC_ACCEPT:-exact}"
       WW_SPEC_ACCEPT_EPS:
       WW_SPEC_ACCEPT_DELTA:

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <curand_kernel.h>
 #include <climits>
+#include <cstring>
 #include <new>
 
 // Negative IDs propagate nonfinite logits. Equal scores prefer the smaller token.
@@ -815,6 +816,152 @@ extern "C" int ds4_spec_verify(int device,const float *p,const float *q,const fl
     return int(cudaGetLastError());
 }
 
+// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs; docs/notes/planning-gap-
+// ledger-2026-12-12.md section 10): `spec_verify_rows` with each row spread
+// over many blocks, bit-identical outputs. The single-block kernel runs one
+// 256-thread block per row over the whole vocabulary (0.617 ms per step at
+// ~3.4 rows, session O). Its arithmetic, and how this split keeps it:
+//   1. Normalisers a (p / tp) and b (q / tq): thread t folds max_sum over ids
+//      t, t + 256, ... in order; each warp reduces its 32 states with the
+//      shuffle-down tree; thread 0 then folds the 8 warp results in order
+//      (`block_max_sum`). `spec_verify_norm` runs every (row, p or q, warp)
+//      as its own 32-thread block with the same per-thread fold and the same
+//      shuffle tree, and stores the warp's result; the 8-warp fold is
+//      repeated, in the same order, where the values are needed
+//      (`spec_norms`). Same operations in the same order: same bits.
+//   2. Residual / bonus draw: per entry the same expressions (copied verbatim
+//      from `spec_verify_rows`) given the same a, b, then a reduction with
+//      `best`, a total order (value desc, id asc, invalid absorbing), so the
+//      winner does not depend on the partition. `spec_verify_part` gives each
+//      of `parts` blocks per row a contiguous id range; `spec_verify_finish`
+//      reduces the parts and applies the acceptance exactly as the single
+//      block's thread 0 (P(x), Q(x), the (row, 0, 2, 0) uniform).
+// Three launches instead of one; scratch (`ds4_spec_verify_split_floats`):
+// rows x 2 x 8 warp states and rows x parts winners.
+#define SPEC_SPLIT_MAX_PARTS 256
+__global__ void spec_verify_norm(const float *p, const float *q, int rows_q, int vocab, float tp, float tq,
+                                 MaxSum *warps) {
+    // blockIdx.x = warp (0..7), blockIdx.y = 2 x row + (0 (p) / 1 (q)): rows on
+    // y, not z, whose grid limit (64) a large verify batch would exceed.
+    const int row=blockIdx.y>>1, which=blockIdx.y&1, warp=blockIdx.x;
+    MaxSum *out=&warps[(size_t(row)*2+which)*8+warp];
+    // The single block folds a for every row but uses it only on draft rows,
+    // and b only exists on draft rows: the bonus row needs neither.
+    if (row>=rows_q) {
+        if (threadIdx.x==0) *out=MaxSum{-INFINITY,0.f};
+        return;
+    }
+    const float *src=(which==0 ? p : q)+size_t(row)*vocab;
+    const float t=which==0 ? tp : tq;
+    MaxSum a{-INFINITY,0.f};
+    for (int v=warp*32+threadIdx.x; v<vocab; v+=256) {
+        float s=src[v];
+        if (isfinite(s)) a=max_sum(a,{s/t,1.f});
+    }
+    for(int d=16;d;d/=2) {
+        MaxSum n{__shfl_down_sync(0xffffffff,a.m,d),__shfl_down_sync(0xffffffff,a.s,d)};
+        a=max_sum(a,n);
+    }
+    if (threadIdx.x==0) *out=a;
+}
+// `block_max_sum`'s final fold of the 8 warp states, in its order.
+__device__ __forceinline__ MaxSum spec_norm(const MaxSum *w) {
+    MaxSum t=w[0];
+    for (int i=1;i<8;++i) t=max_sum(t,w[i]);
+    return t;
+}
+__global__ void spec_verify_part(const float *p, const float *q, int rows_q, int vocab, float tp, float tq,
+                                 unsigned long long seed, const MaxSum *warps, Winner *parts) {
+    const int row=blockIdx.y, part=blockIdx.x;
+    const float *pr=p+size_t(row)*vocab;
+    const float *qr=row<rows_q ? q+size_t(row)*vocab : nullptr;
+    __shared__ MaxSum norms[2];
+    if (threadIdx.x==0) {
+        norms[0]=spec_norm(&warps[(size_t(row)*2+0)*8]);
+        norms[1]=spec_norm(&warps[(size_t(row)*2+1)*8]);
+    }
+    __syncthreads();
+    const MaxSum a=norms[0], b=norms[1];
+    const int chunk=(vocab+gridDim.x-1)/gridDim.x;
+    const int begin=part*chunk, end=min(vocab,begin+chunk);
+    Winner w{-INFINITY,INT_MAX};
+    for (int v=begin+threadIdx.x; v<end; v+=blockDim.x) {
+        float s=pr[v];
+        if (isnan(s) || s==INFINITY) { w=best(w,{0.f,-1}); continue; }
+        if (qr) {
+            float P=s==-INFINITY ? 0.f : expf(s/tp-a.m)/a.s;
+            float t=qr[v];
+            float Q=isfinite(t) ? expf(t/tq-b.m)/b.s : 0.f;
+            float r=P-Q;
+            if (r>0.f) {
+                float u=philox_uniform(make_uint4(v,row,1,0),seed);
+                w=best(w,{logf(r)-logf(-logf(u)),v});
+            }
+        } else {
+            float u=philox_uniform(make_uint4(v,row,0,0),seed);
+            float noise=logf(-logf(u));
+            float g=tp>=1.f ? s/tp-noise : s-tp*noise;
+            w=best(w,{g,isfinite(g)?v:-1});
+        }
+    }
+    block_best(w,&parts[size_t(row)*gridDim.x+part],nullptr);
+}
+__global__ void spec_verify_finish(const float *p, const float *q, const float *draft, int rows_q, int vocab,
+                                   float tp, float tq, unsigned long long seed, const MaxSum *warps,
+                                   const Winner *parts, int count, float *out) {
+    const int row=blockIdx.x;
+    const float *pr=p+size_t(row)*vocab;
+    const float *qr=row<rows_q ? q+size_t(row)*vocab : nullptr;
+    __shared__ Winner pick;
+    Winner w{-INFINITY,INT_MAX};
+    for (int i=threadIdx.x;i<count;i+=blockDim.x)
+        w=best(w,parts[size_t(row)*count+i]);
+    block_best(w,&pick,nullptr);
+    __syncthreads();
+    if (threadIdx.x==0) {
+        const MaxSum a=spec_norm(&warps[(size_t(row)*2+0)*8]), b=spec_norm(&warps[(size_t(row)*2+1)*8]);
+        int token=pick.id;
+        float accepted=0.f;
+        if (qr) {
+            int x=int(draft[row]);
+            if (x<0 || x>=vocab || a.m==-INFINITY || b.m==-INFINITY) token=-1;
+            else {
+                float px=isfinite(pr[x]) ? expf(pr[x]/tp-a.m)/a.s : 0.f;
+                float qx=isfinite(qr[x]) ? expf(qr[x]/tq-b.m)/b.s : 0.f;
+                float u=philox_uniform(make_uint4(row,0,2,0),seed);
+                accepted=u*qx<px ? 1.f : 0.f;
+                if (token==INT_MAX) token=x;
+            }
+        } else if (token==INT_MAX) token=-1;
+        out[2*row]=accepted;
+        out[2*row+1]=float(token);
+    }
+}
+// Floats of scratch `ds4_spec_verify_split` needs for `rows` rows and
+// `parts` blocks per row.
+extern "C" size_t ds4_spec_verify_split_floats(int rows, int parts) {
+    return size_t(rows)*2*8*2+size_t(rows)*parts*2;
+}
+// `ds4_spec_verify` with `parts` (1..=256) residual blocks per row; same
+// arguments and outputs, bit-identical; `scratch` holds
+// `ds4_spec_verify_split_floats(rows, parts)` floats on `device`.
+extern "C" int ds4_spec_verify_split(int device,const float *p,const float *q,const float *draft,int rows_q,
+                                     int rows,int vocab,float tp,float tq,unsigned long long seed,float *out,
+                                     float *scratch,int parts) {
+    if (rows<=0 || rows>32767 || rows_q<0 || rows_q>=rows || !(tp>0.f) || (rows_q>0 && !(tq>0.f)) || vocab>=(1<<24)
+        || parts<1 || parts>SPEC_SPLIT_MAX_PARTS || !scratch)
+        return int(cudaErrorInvalidValue);
+    auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
+    MaxSum *warps=reinterpret_cast<MaxSum*>(scratch);
+    Winner *winners=reinterpret_cast<Winner*>(scratch+size_t(rows)*2*8*2);
+    spec_verify_norm<<<dim3(8,2*rows),32,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,warps);
+    e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+    spec_verify_part<<<dim3(parts,rows),256,0,ds_stream()>>>(p,q,rows_q,vocab,tp,tq,seed,warps,winners);
+    e=cudaGetLastError(); if (e!=cudaSuccess) return e;
+    spec_verify_finish<<<rows,256,0,ds_stream()>>>(p,q,draft,rows_q,vocab,tp,tq,seed,warps,winners,parts,out);
+    return int(cudaGetLastError());
+}
+
 // `WW_SPEC_ACCEPT=typical` (src/spec_accept.rs): Medusa-style typical
 // acceptance, an opt-in lossy rule. One block per verify row. Row i <
 // rows_q tests draft token x_i = draft[i] against the target logits p_i:
@@ -894,4 +1041,173 @@ extern "C" int ds4_spec_typical(int device,const float *p,const float *draft,int
     auto e=cudaSetDevice(device); if (e!=cudaSuccess) return e;
     spec_typical_rows<<<rows,256,0,ds_stream()>>>(p,draft,rows_q,vocab,tp,seed,eps,delta,out);
     return int(cudaGetLastError());
+}
+
+// ---------------------------------------------------------------------------
+// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs; docs/notes/planning-gap-ledger-
+// 2026-12-12.md, "Built"): the sampled draft ids stay on the device.
+// `ds4_markov_sample_batch` writes them to `ids` on the drafter's device as
+// before. Instead of the blocking read-back (a cudaMemcpy that drains the
+// drafter's legacy stream before the verify forward can be issued) the host
+//   1. enqueues an async D2H of `ids` into a pinned ring slot and records an
+//      event (`ds_spec_feed_read`), on the drafter's stream right after the
+//      draw kernels, and does not wait;
+//   2. at the verify forward's embedding scatters the drawn ids into the
+//      forward's token-id vector on the layer-0 device (`ds_spec_feed_scatter`:
+//      the destination stream waits for the drafter's stream, peer-copies the
+//      ids into a landing buffer and converts the float ids to the u32 bit
+//      patterns `ds_hc_gather_embed` reads);
+//   3. waits for the slot's event only where the host itself first needs the
+//      tokens (`ds_spec_feed_wait`): the layer-0 Engram gather, after that
+//      layer's attention has been issued.
+// The draws, the ids and every later kernel are those of the read-back path;
+// only the moment the host sees the ids changes. Nothing here is issued
+// while a decode graph records (the host resolves eagerly instead).
+#define SPEC_FEED_SLOTS 16
+#define SPEC_FEED_FLOATS 1024
+namespace {
+struct SpecFeedRing {
+    float *host=nullptr;                    // SPEC_FEED_SLOTS x SPEC_FEED_FLOATS, pinned
+    cudaEvent_t done[SPEC_FEED_SLOTS]={};   // each slot's D2H (recorded on the source device)
+    int next=0;
+};
+SpecFeedRing spec_feed_rings[16];
+struct SpecFeedFence {
+    cudaEvent_t ready[16]={};               // [destination]: this source stream's tail
+    cudaEvent_t copied[SPEC_FEED_SLOTS]={}; // per scatter on this destination
+    int next=0;
+};
+SpecFeedFence spec_feed_fences[16];
+}
+// Async D2H of `n` floats at `src` (device `device`, its current stream)
+// into the next pinned slot; *slot = that slot. Reusing a slot waits for its
+// previous copy (long complete: a slot is read in the step that filled it).
+extern "C" int ds_spec_feed_read(int device,const float *src,int n,int *slot) {
+    if (device<0 || device>=16 || n<=0 || n>SPEC_FEED_FLOATS || !src || !slot) return int(cudaErrorInvalidValue);
+    auto &r=spec_feed_rings[device];
+    SPLIT_TRY(cudaSetDevice(device));
+    if (!r.host) {
+        SPLIT_TRY(cudaHostAlloc((void**)&r.host,size_t(SPEC_FEED_SLOTS)*SPEC_FEED_FLOATS*sizeof(float),
+                                cudaHostAllocPortable));
+        for (auto &e : r.done) SPLIT_TRY(cudaEventCreateWithFlags(&e,cudaEventDisableTiming));
+    }
+    const int s=r.next;
+    r.next=(s+1)%SPEC_FEED_SLOTS;
+    SPLIT_TRY(cudaEventSynchronize(r.done[s]));
+    SPLIT_TRY(cudaMemcpyAsync(r.host+size_t(s)*SPEC_FEED_FLOATS,src,size_t(n)*sizeof(float),
+                              cudaMemcpyDeviceToHost,ds_stream()));
+    SPLIT_TRY(cudaEventRecord(r.done[s],ds_stream()));
+    *slot=s;
+    return 0;
+}
+// 1 when the slot's copy has landed, 0 while it is pending (no wait), < 0 on
+// an error.
+extern "C" int ds_spec_feed_ready(int device,int slot) {
+    if (device<0 || device>=16 || slot<0 || slot>=SPEC_FEED_SLOTS || !spec_feed_rings[device].host) return -1;
+    int current=0;
+    cudaGetDevice(&current);
+    cudaSetDevice(device);
+    cudaError_t e=cudaEventQuery(spec_feed_rings[device].done[slot]);
+    cudaSetDevice(current);
+    if (e==cudaSuccess) return 1;
+    if (e==cudaErrorNotReady) { cudaGetLastError(); return 0; }
+    return -int(e);
+}
+// Wait for the slot's copy and copy its first `n` floats to `out`. Keeps the
+// caller's current device.
+extern "C" int ds_spec_feed_wait(int device,int slot,float *out,int n) {
+    if (device<0 || device>=16 || slot<0 || slot>=SPEC_FEED_SLOTS || n<=0 || n>SPEC_FEED_FLOATS || !out
+        || !spec_feed_rings[device].host)
+        return int(cudaErrorInvalidValue);
+    auto &r=spec_feed_rings[device];
+    int current=0;
+    cudaGetDevice(&current);
+    cudaError_t e=cudaSetDevice(device);
+    if (e==cudaSuccess) e=cudaEventSynchronize(r.done[slot]);
+    if (e==cudaSuccess) memcpy(out,r.host+size_t(slot)*SPEC_FEED_FLOATS,size_t(n)*sizeof(float));
+    cudaSetDevice(current);
+    return int(e);
+}
+// The scatter's pair table, a kernel parameter (4 + 2 x 256 x 4 bytes):
+// ids_bits[dst[i]] = the id at src[from[i]], i < count.
+#define SPEC_FEED_PAIRS 256
+struct SpecFeedPairs {
+    int count;
+    int dst[SPEC_FEED_PAIRS];
+    int from[SPEC_FEED_PAIRS];
+};
+// A drawn id is float(id) (`finish_draft_rows`). -1 (a failed chain) or any
+// value that is not an id in [0, vocab) becomes token 0, so the embedding
+// gather stays in bounds; the host rejects such a chain when it reads the ids
+// (`spec_feed::ids_from_host`) and fails that session's round.
+__global__ void spec_feed_scatter(unsigned *ids_bits,const float *src,SpecFeedPairs t,int vocab) {
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=t.count) return;
+    float f=src[t.from[i]];
+    ids_bits[t.dst[i]]=(f>=0.f && f<float(vocab) && f==floorf(f)) ? unsigned(f) : 0u;
+}
+// The destination's current stream waits for the source's current stream
+// (the draw kernels), copies `src_n` floats of `src` (device `src_device`)
+// into `landing` (on `dst_device`; skipped when both are one device) and
+// scatters them into `ids_bits`. Ends on `dst_device`. *fence = an event slot
+// recorded after the scatter (`ds_spec_feed_fence` waits for it): `src` is
+// freed on its own device's stream, which does not order after this copy.
+extern "C" int ds_spec_feed_scatter(int dst_device,unsigned *ids_bits,float *landing,int src_device,
+                                    const float *src,int src_n,const int *dst,const int *from,int count,
+                                    int vocab,int *fence) {
+    if (dst_device<0 || dst_device>=16 || src_device<0 || src_device>=16 || !ids_bits || !src || src_n<=0
+        || count<=0 || count>SPEC_FEED_PAIRS || !dst || !from || !fence || (src_device!=dst_device && !landing))
+        return int(cudaErrorInvalidValue);
+    SpecFeedPairs t{};
+    t.count=count;
+    for (int i=0;i<count;++i) {
+        if (dst[i]<0 || from[i]<0 || from[i]>=src_n) return int(cudaErrorInvalidValue);
+        t.dst[i]=dst[i]; t.from[i]=from[i];
+    }
+    auto enqueue=[&]() -> int {
+        auto &f=spec_feed_fences[dst_device];
+        const float *read=src;
+        if (src_device!=dst_device) {
+            auto &ready=spec_feed_fences[src_device].ready[dst_device];
+            SPLIT_TRY(cudaSetDevice(src_device));
+            if (!ready) SPLIT_TRY(cudaEventCreateWithFlags(&ready,cudaEventDisableTiming));
+            SPLIT_TRY(cudaEventRecord(ready,ds_stream()));
+            SPLIT_TRY(cudaSetDevice(dst_device));
+            SPLIT_TRY(cudaStreamWaitEvent(ds_stream(),ready,0));
+            SPLIT_TRY(cudaMemcpyPeerAsync(landing,dst_device,src,src_device,size_t(src_n)*sizeof(float),
+                                          ds_stream()));
+            read=landing;
+        } else {
+            SPLIT_TRY(cudaSetDevice(dst_device));
+        }
+        spec_feed_scatter<<<(count+255)/256,256,0,ds_stream()>>>(ids_bits,read,t,vocab);
+        SPLIT_TRY(cudaGetLastError());
+        const int s=f.next;
+        f.next=(s+1)%SPEC_FEED_SLOTS;
+        if (!f.copied[s]) SPLIT_TRY(cudaEventCreateWithFlags(&f.copied[s],cudaEventDisableTiming));
+        else SPLIT_TRY(cudaEventSynchronize(f.copied[s]));
+        SPLIT_TRY(cudaEventRecord(f.copied[s],ds_stream()));
+        *fence=s;
+        return 0;
+    };
+    int result=enqueue();
+    if (result!=0) {
+        // As ds_split_gather: nothing queued may outlive an error return.
+        cudaSetDevice(src_device); cudaDeviceSynchronize();
+        cudaSetDevice(dst_device); cudaDeviceSynchronize();
+    }
+    return result;
+}
+// Wait for a scatter's copy (before its source ids may be freed). Keeps the
+// caller's current device.
+extern "C" int ds_spec_feed_fence(int dst_device,int fence) {
+    if (dst_device<0 || dst_device>=16 || fence<0 || fence>=SPEC_FEED_SLOTS) return int(cudaErrorInvalidValue);
+    cudaEvent_t e=spec_feed_fences[dst_device].copied[fence];
+    if (!e) return 0;
+    int current=0;
+    cudaGetDevice(&current);
+    cudaSetDevice(dst_device);
+    cudaError_t r=cudaEventSynchronize(e);
+    cudaSetDevice(current);
+    return int(r);
 }

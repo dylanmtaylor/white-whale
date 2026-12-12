@@ -54,6 +54,7 @@ fn pair_chunk<'a>(s: &'a mut Session, p: &ChunkPlan) -> PairChunk<'a> {
             rows: p.n,
             logit_rows: usize::from(p.last),
             capture_features: p.observe,
+            feed: None,
         },
     }
 }

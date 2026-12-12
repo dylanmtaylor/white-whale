@@ -272,6 +272,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_DRAFT_SKIP_PROBE_EVERY", &["1", "8", "64"]),
         ("WW_SPEC_SAMPLING_DRAFT_TEMP", &["1", "0.4", "1.5", "4"]),
         ("WW_SPEC_SAMPLING_ADAPTIVE_TAU", &["0.7", "0.9", "1"]),
+        ("WW_SPEC_VERIFY_SPLIT", &["0", "1", "16", "32", "256"]),
         ("WW_SPEC_ACCEPT", &["exact", "typical"]),
         ("WW_SPEC_ACCEPT_EPS", &["0.09", "0.05", "1"]),
         ("WW_SPEC_ACCEPT_DELTA", &["0.3", "0.2", "1"]),
@@ -469,6 +470,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &TREE_LOWCONF_WIDTH, &TREE_LOWCONF_DEPTH, &TREE_LOWCONF_MAX_CONF,
         &CONFIDENCE_BATCH_DELTA, &STEP_TIMING, &STABLE_DOT_WS_R, &STABLE_DOT_WS_TB, &GATE_MIN_CHAIN,
         &DRAFT_SKIP, &DRAFT_SKIP_AFTER, &DRAFT_SKIP_PROBE_EVERY, &SPEC_SAMPLING, &SPEC_SAMPLING_DRAFT_TEMP,
+        &SPEC_SAMPLING_DEVICE, &SPEC_VERIFY_SPLIT,
         &SPEC_ACCEPT, &SPEC_ACCEPT_EPS, &SPEC_ACCEPT_DELTA,
         &THINKING_TEMPERATURE, &THINK_STYLE, &CONFIDENCE_POLICY, &CONFIDENCE_POLICY_SOLO, &CONFIDENCE_TRACE,
         &IDLE_TOOL_PREFILL_MAX_TOKENS, &PROMPT_LOOKUP, &LOOKUP_K, &ADAPTIVE_LOOKUP, &OUTPUT_LOOKUP,
@@ -1052,4 +1054,54 @@ fn prefix_share_settings_merge_at_runtime() {
         cell.set(None);
     }
     assert_eq!(effective_with(boot, chunk, None), boot);
+}
+
+/// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs): adopted on a busy engine,
+/// read at the next draw (`spec_feed::enabled`, which `draft::sample_chains`
+/// calls once per step), back to the boot value (unset: off) on a reset;
+/// anything but 0 / 1 is refused.
+#[test]
+fn spec_sampling_device_switches_at_runtime_and_resets() {
+    use crate::model::spec_feed::{enabled, parse_on};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = enabled();
+    assert_eq!(boot, parse_on(crate::env::var("WW_SPEC_SAMPLING_DEVICE").ok().as_deref()).unwrap());
+    assert!(matches!(adopt_global(&[("WW_SPEC_SAMPLING_DEVICE", "1")], true), Outcome::Applied { .. }));
+    assert!(enabled());
+    assert!(matches!(adopt_global(&[("WW_SPEC_SAMPLING_DEVICE", "0")], true), Outcome::Applied { .. }));
+    assert!(!enabled());
+    for bad in ["2", "on", "true", " 1"] {
+        assert!(s.parse(&set(&[("WW_SPEC_SAMPLING_DEVICE", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(enabled(), boot);
+    assert_eq!(SPEC_SAMPLING_DEVICE.get(), None);
+}
+
+/// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): adopted on a busy
+/// engine, read at the next verification (`spec_verify_split::parts`), back
+/// to the boot value (unset: the single-block kernel) on a reset; "0" and ""
+/// are off, values outside 1..=256 are refused.
+#[test]
+fn spec_verify_split_switches_at_runtime_and_resets() {
+    use crate::model::spec_verify_split::{parse, parts};
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let s = global();
+    let boot = parts();
+    assert_eq!(boot, parse(crate::env::var("WW_SPEC_VERIFY_SPLIT").ok().as_deref()).unwrap());
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "32")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), Some(32));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "0")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), None);
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "256")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), Some(256));
+    assert!(matches!(adopt_global(&[("WW_SPEC_VERIFY_SPLIT", "")], true), Outcome::Applied { .. }));
+    assert_eq!(parts(), boot, "empty = the boot value");
+    for bad in ["257", "-4", "1.5", "on"] {
+        assert!(s.parse(&set(&[("WW_SPEC_VERIFY_SPLIT", bad)])).unwrap_err().contains("invalid"), "{bad}");
+    }
+    assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(parts(), boot);
+    assert_eq!(SPEC_VERIFY_SPLIT.get(), None);
 }

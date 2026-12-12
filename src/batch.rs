@@ -44,7 +44,7 @@ pub(crate) fn pipeline_prefill() -> bool {
     *ON.get_or_init(|| crate::env::var("WW_PIPELINE_PREFILL").as_deref() == Ok("1"))
 }
 
-fn decode_pipeline() -> bool {
+pub(super) fn decode_pipeline() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::env::var("WW_DECODE_PIPELINE").as_deref() == Ok("1"))
 }
@@ -264,6 +264,9 @@ impl Model {
             capture: bool,
             dead: bool,
         }
+        // `WW_SPEC_SAMPLING_DEVICE`: `decode_group` resolves fed rounds before
+        // a forward that takes the lanes (`Model::feed_on_device`).
+        ensure!(items.iter().all(|s| s.feed.is_none()), "device-fed draft ids reached the decode lanes");
         let (first, second) = items.split_at_mut(split);
         let rows_first: usize = first.iter().map(|s| s.rows).sum();
         ensure!(rows_first <= ids.len(), "lane rows exceed ids");
@@ -733,7 +736,24 @@ impl Model {
         let mut features = None;
         self.rt.layer(0)?;
         let t = crate::runtime::phase::start();
-        let mut h = residual::embed(&mut self.rt, ids)?;
+        // `WW_SPEC_SAMPLING_DEVICE`: rows whose drawn ids are still on the
+        // device are scattered into the embedding's ids there (src/spec_feed.rs).
+        let fed = items.iter().any(|s| s.feed.is_some());
+        let mut h = if fed {
+            let mut offset = 0;
+            let mut rows_at = Vec::with_capacity(items.len());
+            for s in items.iter() {
+                if let Some(slot) = &s.feed {
+                    ensure!(slot.rows + 1 == s.rows, "device feed rows do not match the verify span");
+                }
+                rows_at.push((offset, s.feed.as_ref()));
+                offset += s.rows;
+            }
+            ensure!(offset == rows, "device feed spans do not cover the step's rows");
+            residual::embed_fed(&mut self.rt, ids, &crate::model::spec_feed::pairs(rows_at))?
+        } else {
+            residual::embed(&mut self.rt, ids)?
+        };
         let mut mix = residual::initial_mix(&mut self.rt, rows)?;
         // `WW_HC_SIDE_STREAM=1` (decode) / `WW_PROMPT_PEER_WORK=1` (prompt
         // chunks): a fused boundary's side-stream tail reads h and writes
@@ -953,15 +973,28 @@ impl Model {
             let t = crate::runtime::phase::start();
             if engram_rows.is_none() && matches!(layer, 0 | 13) {
                 for s in items.iter() {
-                    // `WW_TREE_LOWCONF`: a tree row's n-gram is its own path.
-                    let next = self.engram.gather_tree(
-                        &self.rt.weights,
-                        layer + 1,
-                        s.ids,
-                        s.pos,
-                        s.rows,
-                        s.cache.tree(),
-                    )?;
+                    let next = match &s.feed {
+                        // `WW_SPEC_SAMPLING_DEVICE`: the first point the host
+                        // needs the drawn tokens (layer 0, after its attention
+                        // was issued): wait for their read-back here and hash
+                        // the history with them in place.
+                        Some(slot) => {
+                            ensure!(s.cache.tree().is_none(), "a device-fed round cannot be a tree round");
+                            let tokens = slot.pending.feed_tokens(slot.index, slot.rows)?;
+                            let (window, at) =
+                                crate::model::spec_feed::engram_window(s.ids, s.pos, s.rows, &tokens)?;
+                            self.engram.gather(&self.rt.weights, layer + 1, &window, at, s.rows)?
+                        }
+                        // `WW_TREE_LOWCONF`: a tree row's n-gram is its own path.
+                        None => self.engram.gather_tree(
+                            &self.rt.weights,
+                            layer + 1,
+                            s.ids,
+                            s.pos,
+                            s.rows,
+                            s.cache.tree(),
+                        )?,
+                    };
                     if let Some(all) = &mut gathered {
                         all.append(next);
                     } else {
@@ -1149,6 +1182,7 @@ mod tests {
             rows: 1,
             logit_rows: 1,
             capture_features: false,
+            feed: None,
         };
         assert_eq!(history(&item).unwrap(), [40]);
         item.pos = 3;

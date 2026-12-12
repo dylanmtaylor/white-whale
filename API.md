@@ -312,7 +312,9 @@ Input items:
 - **`WW_SPEC_SAMPLING_ADAPTIVE_TAU`** (runtime-switchable, unset = off) makes the draft adaptive.
   - At each draft position where the drafter's max probability max q (at the draft temperature T × `WW_SPEC_SAMPLING_DRAFT_TEMP`) is at least the threshold it drafts its argmax instead (verified as a point-mass draft, accepted with probability p(argmax)); elsewhere it samples from q as above.
   - The choice depends only on q, so tokens stay distributed exactly as p.
+- **`WW_SPEC_VERIFY_SPLIT=<blocks per row>`** (runtime-switchable, default off) spreads the verification of each row over that many GPU blocks. **`WW_SPEC_SAMPLING_DEVICE=1`** (runtime-switchable, default off) keeps the sampled draft ids on the GPU until the host needs them. With either, outputs are bit-identical to the default path; only the step time changes.
 - **Counters:** `/metrics` `spec_sampling` (`steps`, `proposed`, `accepted`, `residual_resamples`, `fallback_resamples`, and server-wide `adaptive_argmax_positions` / `adaptive_sampled_positions`, counted at proposal time, so rounds later dropped or verified with the plain rule still count) and a `spec_sampling` suffix on the request's `speculative source=learned` log line.
+  - Server-wide round-trip counters (`WW_SPEC_SAMPLING_DEVICE`): `host_roundtrips` (blocking draft-id read-backs before the verify forward, one per step with sampled chains when the flag is off), `device_feed_steps` (draws whose ids stayed on the GPU), `device_feed_stalls` (of those, the host waited for the ids at the layer-0 Engram gather) and `device_feed_eager` (sessions resolved before the forward because the step could not take device ids); `verify_split_rounds` (verifications run by the split kernel, `WW_SPEC_VERIFY_SPLIT`).
 - **Design and measurements:** `docs/notes/spec-sampling-2026-12-10.md`.
 
 #### Lenient acceptance (opt-in)

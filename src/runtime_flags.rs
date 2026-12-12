@@ -563,6 +563,10 @@ pub(crate) static SPEC_SAMPLING: Override = Override::new();
 pub(crate) static SPEC_SAMPLING_DRAFT_TEMP: Override = Override::new();
 /// `WW_SPEC_SAMPLING_ADAPTIVE_TAU` (src/spec_sampling.rs).
 pub(crate) static SPEC_SAMPLING_ADAPTIVE_TAU: Override = Override::new();
+/// `WW_SPEC_SAMPLING_DEVICE` (src/spec_feed.rs).
+pub(crate) static SPEC_SAMPLING_DEVICE: Override = Override::new();
+/// `WW_SPEC_VERIFY_SPLIT` (src/spec_verify_split.rs): residual blocks per row, 0 = off.
+pub(crate) static SPEC_VERIFY_SPLIT: Override = Override::new();
 /// `WW_SPEC_ACCEPT` (0 exact, 1 typical) / `_EPS` / `_DELTA` (`f32::to_bits`)
 /// (src/spec_accept.rs).
 pub(crate) static SPEC_ACCEPT: Override = Override::new();
@@ -771,7 +775,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 69] = [
+pub(crate) static FLAGS: [Flag; 71] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -888,6 +892,15 @@ pub(crate) static FLAGS: [Flag; 69] = [
            valid: |v| crate::model::spec_sampling::parse_adaptive_tau(Some(v)).is_ok(),
            encode: crate::model::spec_sampling::encode_adaptive_tau,
            target: Target::Cell(&SPEC_SAMPLING_ADAPTIVE_TAU), idle_only: false },
+    // Read once per draw (`draft::sample_chains`); a stored round resolves and
+    // verifies by what it stored, so a flip between steps never mixes paths.
+    Flag { name: "WW_SPEC_SAMPLING_DEVICE", accepts: "0 or 1", valid: bool01, encode: enc_one,
+           target: Target::Cell(&SPEC_SAMPLING_DEVICE), idle_only: false },
+    // Read once per verification; every value gives the same bits.
+    Flag { name: "WW_SPEC_VERIFY_SPLIT", accepts: "empty, 0 or 1..=256",
+           valid: |v| crate::model::spec_verify_split::parse(Some(v)).is_ok(),
+           encode: crate::model::spec_verify_split::encode,
+           target: Target::Cell(&SPEC_VERIFY_SPLIT), idle_only: false },
     // Lenient acceptance (src/spec_accept.rs): read per step; every round is
     // verifiable by either rule, a stored sampled chain keeps its own rule.
     Flag { name: "WW_SPEC_ACCEPT", accepts: "exact or typical",
