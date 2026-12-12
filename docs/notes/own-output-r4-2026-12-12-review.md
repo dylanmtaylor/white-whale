@@ -23,7 +23,7 @@ An independent CPU-only review of `feature/own-output-r4`. It is for whoever run
 | | `0c0dac9c` | F4 (Python, tested) |
 | `review/own-output-r4` | this note | on top of the rebased branch |
 
-No Rust code was changed and nothing was compiled: GPU session Q was running, so no cargo build was allowed. The Rust counts (671 + 6 + 14) are the implementer's. Python on the rebased branch: 343 tests OK, 5 skipped.
+No Rust code was changed and nothing was compiled: GPU session Q was running, so no cargo build was allowed. The Rust counts (671 + 6 + 14) are the implementer's. Python on the rebased branch: 343 tests OK, 5 skipped. After the merge into main with `/metrics` v3 and the ww-top wiring (2026-12-12, CPU only): `cargo test --release --locked --features recipe-prefill,flashinfer-prefill` 691 + 6 + 14 passed, 0 failed; `cargo test -p ww-top --release` 80 passed; Python 343 tests OK, 8 skipped; `tools/test_all.sh --quick` all steps passed.
 
 ## 2. Findings, ranked
 

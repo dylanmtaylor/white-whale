@@ -25,6 +25,7 @@ fn sample(m: &Value, at: Instant, unix_ms: u128) -> Sample {
             code: Some(200),
             ms: 0.4,
             error: None,
+            via_metrics: false,
         }),
     }
 }
