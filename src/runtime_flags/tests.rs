@@ -64,6 +64,7 @@ fn get_lists_every_flag_at_its_boot_value_and_generation_zero() {
     assert_eq!(snap["generation"], 0);
     assert_eq!(snap["switchable"], json!(["WW_TEST_A", "WW_TEST_N", "WW_TEST_IDLE"]));
     assert_eq!(snap["flags"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
+    assert_eq!(snap["boot"], snap["flags"], "before any change the live values are the boot values");
 }
 
 #[test]
@@ -123,6 +124,8 @@ fn values_publish_only_at_the_boundary_and_all_together() {
     let snap = s.snapshot();
     assert_eq!(snap["generation"], 1);
     assert_eq!(snap["flags"], json!({"WW_TEST_A": "0", "WW_TEST_N": "128", "WW_TEST_IDLE": ""}));
+    // `boot` keeps the environment's values next to the live ones.
+    assert_eq!(snap["boot"], json!({"WW_TEST_A": "1", "WW_TEST_N": "", "WW_TEST_IDLE": ""}));
     // "" = unset: the reader's own parse of no value, not the boot value.
     let rx = s.submit(s.parse(&set(&[("WW_TEST_N", "")])).unwrap());
     s.service(false);

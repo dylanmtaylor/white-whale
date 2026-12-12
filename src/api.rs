@@ -1093,6 +1093,10 @@ struct Metrics {
     /// Draft tokens proposed / accepted by speculative decoding since boot.
     draft_proposed: u64,
     draft_accepted: u64,
+    /// The same drafts by source (`learned`, `lookup`), cumulative and for the last step.
+    spec: live::Spec,
+    /// `GET /health` as this sample would see it.
+    health: live::Health,
     /// Arrival to first output token, summed over `ttft_count` requests.
     ttft_ms_sum: f64,
     ttft_count: u64,
@@ -1848,7 +1852,9 @@ impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {
         let stream = self.reply.stream();
         if self.track.first_token.is_none() && (!step.tokens.is_empty() || step.eos) {
-            self.track.first_token = Some(Instant::now());
+            let now = Instant::now();
+            self.track.first_token = Some(now);
+            self.track.decode_since = Some(now);
         }
         for token in step.tokens {
             self.count += 1;
@@ -1936,6 +1942,9 @@ mod tests {
         reused: usize,
         /// The sampling of the next step (`BatchEngine::set_sampling`).
         sampling: crate::thinking_temperature::Step,
+        /// `TestEngine::drafts` / `restore` at admission.
+        drafts: bool,
+        restore: crate::model::Restore,
     }
     #[derive(Default)]
     pub(super) struct TestEngine {
@@ -1967,6 +1976,11 @@ mod tests {
         /// Per step, each stepped session's sampling (temperature, boundary
         /// cut), as the model would read it in that step.
         pub(super) samplings: Vec<Vec<crate::thinking_temperature::Step>>,
+        /// Report draft counts per step (`draft_split`): per round 1 learned round
+        /// (3 proposed, 2 accepted), every second round 1 lookup round (2 proposed, 1 accepted).
+        pub(super) drafts: bool,
+        /// Every session's prefix restore (`/metrics` `requests[].restore_*`).
+        pub(super) restore: crate::model::Restore,
     }
     impl BatchEngine for TestEngine {
         type Session = TestSession;
@@ -1981,6 +1995,8 @@ mod tests {
                 saved: None,
                 reused: self.reused,
                 sampling: crate::thinking_temperature::Step { temperature, ..Default::default() },
+                drafts: self.drafts,
+                restore: self.restore,
             })
         }
         fn idle_tool_delay(&self) -> Option<std::time::Duration> {
@@ -2003,6 +2019,20 @@ mod tests {
         }
         fn processed(s: &TestSession) -> usize {
             s.rounds + s.reused
+        }
+        fn draft_split(s: &TestSession) -> crate::model::DraftSplit {
+            use crate::model::{DraftSplit, SourceCounts};
+            if !s.drafts {
+                return DraftSplit::default();
+            }
+            let (r, l) = (s.rounds as u64, (s.rounds / 2) as u64);
+            DraftSplit {
+                learned: SourceCounts { rounds: r, proposed: 3 * r, accepted: 2 * r },
+                lookup: SourceCounts { rounds: l, proposed: 2 * l, accepted: l },
+            }
+        }
+        fn restore(s: &TestSession) -> crate::model::Restore {
+            s.restore
         }
         fn pending_shared_rows(&self, ids: &[u32], _: usize, donor: &TestSession) -> usize {
             if donor.prefix == ids[0] { 16384usize.saturating_sub(self.reused) } else { 0 }

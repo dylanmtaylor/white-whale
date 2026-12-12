@@ -732,6 +732,110 @@ fn cut_at_boundary(proposed: &[u32], accepted: usize, next: u32, boundary: Optio
     }
 }
 
+/// One proposal source's draft counts (`/metrics` `spec.learned`,
+/// `spec.lookup`): the fields of its `speculative source=` line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct SourceCounts {
+    pub proposed: u64,
+    pub accepted: u64,
+    pub rounds: u64,
+}
+impl SourceCounts {
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            proposed: self.proposed.saturating_sub(earlier.proposed),
+            accepted: self.accepted.saturating_sub(earlier.accepted),
+            rounds: self.rounds.saturating_sub(earlier.rounds),
+        }
+    }
+    pub(crate) fn add(&mut self, other: Self) {
+        self.proposed += other.proposed;
+        self.accepted += other.accepted;
+        self.rounds += other.rounds;
+    }
+    fn max(self, other: Self) -> Self {
+        Self {
+            proposed: self.proposed.max(other.proposed),
+            accepted: self.accepted.max(other.accepted),
+            rounds: self.rounds.max(other.rounds),
+        }
+    }
+}
+
+/// Draft counts by proposal source (learned drafter, prompt lookup).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct DraftSplit {
+    pub learned: SourceCounts,
+    pub lookup: SourceCounts,
+}
+impl DraftSplit {
+    pub(crate) fn proposed(&self) -> u64 {
+        self.learned.proposed + self.lookup.proposed
+    }
+    pub(crate) fn accepted(&self) -> u64 {
+        self.learned.accepted + self.lookup.accepted
+    }
+    /// Per-source growth since `earlier` (clamped at 0).
+    pub(crate) fn since(self, earlier: Self) -> Self {
+        Self { learned: self.learned.since(earlier.learned), lookup: self.lookup.since(earlier.lookup) }
+    }
+    pub(crate) fn add(&mut self, other: Self) {
+        self.learned.add(other.learned);
+        self.lookup.add(other.lookup);
+    }
+    pub(crate) fn max(self, other: Self) -> Self {
+        Self { learned: self.learned.max(other.learned), lookup: self.lookup.max(other.lookup) }
+    }
+}
+
+/// A request's prefix restore for `/metrics` `requests[]`: `kind` (`none`,
+/// `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share`, `exact`),
+/// `label` (the `prefix grid restore=` label; `exact` restores keep theirs:
+/// `pow2`, `last_compute`, `last_prefix`, or `exact` without `WW_PREFIX_GRID`,
+/// which logs no line) and `rows`: the `rows_saved` of every restore line of
+/// the request, summed (what `prefix_grid`, `own_output` and `prefix_share`
+/// count; 0 for an exact restore). The restored rows themselves are
+/// `restored_prefix_tokens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Restore {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub rows: u64,
+}
+impl Default for Restore {
+    fn default() -> Self {
+        Self { kind: "none", label: "none", rows: 0 }
+    }
+}
+impl Restore {
+    /// The admission restore: `kind` = the logged restore kind (None: no
+    /// restore line), `pos` = the restored position, `saved` = its rows_saved.
+    pub(crate) fn admission(kind: Option<crate::prefix::grid::Kind>, pos: usize, saved: usize) -> Self {
+        use crate::prefix::grid::Kind;
+        match kind {
+            None if pos == 0 => Self::default(),
+            None => Self { kind: "exact", label: "exact", rows: 0 },
+            Some(k) => Self {
+                kind: match k {
+                    Kind::Grid => "grid",
+                    Kind::Pow2 | Kind::LastCompute | Kind::LastPrefix => "exact",
+                    Kind::Turn => "turn",
+                    Kind::OwnExact => "own-output-exact",
+                    Kind::OwnKv => "own-output-kv",
+                },
+                label: k.label(),
+                rows: saved as u64,
+            },
+        }
+    }
+    /// A `WW_PREFIX_SHARE` restore (`prefix share restore ... rows_saved=`).
+    pub(crate) fn share(&mut self, saved: usize) {
+        self.kind = "share";
+        self.label = "share";
+        self.rows += saved as u64;
+    }
+}
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum ProposalSource {
     Target,
@@ -950,6 +1054,10 @@ pub(crate) struct Session {
     /// (`own_output::Conversations`, matched at admission); its finish
     /// records the next prediction under it.
     own_conv: Option<u64>,
+    /// `/metrics` `requests[].restore_kind` / `restore_label` / `restore_rows`:
+    /// the last prefix restore of this request (admission or share) and the
+    /// rows its restores skipped (`Restore`).
+    restore: Restore,
 }
 
 /// One prompt chunk's shape and replay decisions (`Model::prefill_prepare`).
@@ -1080,9 +1188,16 @@ impl Session {
     }
 
     /// Draft tokens (proposed, accepted) so far, learned and lookup proposals (`/metrics`).
-    pub(crate) fn draft_counts(&self) -> (u64, u64) {
-        let s = &self.stats;
-        ((s.learned.proposed + s.lookup.proposed) as u64, (s.learned.accepted + s.lookup.accepted) as u64)
+    /// Draft rounds, proposals and acceptances so far by source (the
+    /// request's `speculative source=` lines; `/metrics` `spec`).
+    pub(crate) fn draft_split(&self) -> DraftSplit {
+        let c = |c: &Counts| SourceCounts { proposed: c.proposed as u64, accepted: c.accepted as u64, rounds: c.rounds as u64 };
+        DraftSplit { learned: c(&self.stats.learned), lookup: c(&self.stats.lookup) }
+    }
+
+    /// The request's last prefix restore (`/metrics` `requests[]`).
+    pub(crate) fn restore(&self) -> Restore {
+        self.restore
     }
 
     /// `WW_THINKING_TEMPERATURE` / `thinking_temperature`: the scheduler
@@ -2081,6 +2196,7 @@ impl Model {
             own_derived: own_hit.is_some(),
             own_parent: own_hit.and_then(|(_, parent)| parent),
             own_conv,
+            restore: Restore::admission(restore_line.map(|(kind, _)| kind), pos, restore_line.map_or(0, |(_, saved)| saved)),
         })
     }
 
@@ -3070,6 +3186,7 @@ impl Model {
                         Ok(true) => {
                             saved = at - before;
                             session.share.restored += saved;
+                            session.restore.share(saved);
                             eprintln!(
                                 "prefix share restore tokens={at} prompt={} rows_saved={saved} waited_ms={}{}",
                                 session.prompt_len,
@@ -4870,6 +4987,7 @@ mod tests {
             own_derived: false,
             own_parent: None,
             own_conv: None,
+            restore: Restore::default(),
             ids,
         }
     }

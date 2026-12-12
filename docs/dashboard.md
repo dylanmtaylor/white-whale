@@ -410,6 +410,26 @@ parses. Differences from the original proposal, all handled by `ww-top`:
 `api::context_tests::write_ww_top_engine_fixture`; the engine's shape test fails when it goes stale) and is parsed
 and rendered by `ww-top`'s tests.
 
+### v3 additions (`feature/metrics-v3`)
+
+Additive, like v2: no existing field changed. The gaps the paged `ww-top` (`feature/ww-top-pages`) found:
+
+| Field | Type | Kind | Meaning | Source |
+|---|---|---|---|---|
+| `requests[].decode_ms` | f64 or null | | Ms from the first generated token to the last (to the latest step while generating), resident time only (swapped-out spans excluded); null until the first token. A finished request's average tok/s = `generated_tokens / (decode_ms / 1000)` (replaces `(finished_at - started_at - ttft_ms)`, which counted swapped time) | `Track` spans in src/api/live.rs: opened at the first token and at each resume, closed at each suspension; folded per step |
+| `requests[].restore_kind` | string | | The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share`, `exact` (a legacy checkpoint, or any restore with `WW_PREFIX_GRID` off) | `Restore` on the session (src/model.rs), set from the admission's `prefix grid restore=` kind; a later `prefix share restore` makes it `share` |
+| `requests[].restore_label` | string | | The log label: `restore=` of the `prefix grid` line (`grid`, `pow2`, `last_compute`, `last_prefix`, `turn`, `own-output-exact`, `own-output-kv`), else `share`, `exact` (grid off: no line) or `none` | Same |
+| `requests[].restore_rows` | u64 | | `rows_saved` of the request's restore lines, summed (0 for `exact` and `none`). The restored rows themselves stay `restored_prefix_tokens` | The same values `prefix_grid.rows_saved` / `turn_rows_saved`, `own_output.restore_exact_rows_saved` / `kv_restore_rows_saved` and `prefix_share` count |
+| `spec.learned`, `spec.lookup` | `{proposed, accepted, rounds}` u64 | C | Draft tokens proposed and accepted and verified rounds by proposal source since boot; `learned + lookup` = `draft_proposed` / `draft_accepted` | The per-request `DraftStats` behind the `speculative source=learned\|lookup` log lines, folded per step like the totals |
+| `spec.step.learned`, `spec.step.lookup` | `{proposed, accepted, rounds}` u64 | G | The same split for the last engine step alone (zero for a step without drafts) | Growth folded by the step's `record()` |
+| `runtime_flags.boot` | object | | Every switchable flag's boot (environment) value, same encoding as `runtime_flags.flags` (`""` = unset); also in `GET /admin/flags`. A flag differs from its boot value when `flags[name] != boot[name]`; `generation` (unchanged) counts the applied changes | `Store::boot` (src/runtime_flags.rs) |
+| `health` | `{status: u64, ok: bool}` | G | What `GET /health` answers (an empty-body 200 while the listener serves), so one `/metrics` poll covers it; a dashboard that cannot reach `/metrics` still has to treat the engine as down | Constant per served sample |
+
+What `ww-top` should read (the pages branch's placeholders): the requests page's prefix kind column from
+`restore_kind` (`restore_label` for the detail, `restore_rows` beside it); the flags page's reference column from
+`runtime_flags.boot` instead of the first-seen value; the steps page's learned vs lookup rows from `spec.learned` /
+`spec.lookup` (rates from deltas) and `spec.step` for the last step. A finished request's average tok/s from `decode_ms` when present.
+
 ### Original proposal
 
 Every field is optional for `ww-top`: the requests table, the histogram and the extra capacity rows appear as soon

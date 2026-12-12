@@ -220,8 +220,16 @@ impl Store {
             .zip(&values)
             .map(|(f, v)| (f.name.to_string(), Value::from(v.clone().unwrap_or_default())))
             .collect();
+        // The boot environment per flag (what a reset returns to), same encoding as `flags`.
+        let boot: Map<String, Value> = self
+            .flags
+            .iter()
+            .zip(self.boot())
+            .map(|(f, v)| (f.name.to_string(), Value::from(v.clone().unwrap_or_default())))
+            .collect();
         json!({
             "flags": flags,
+            "boot": boot,
             "switchable": self.flags.iter().map(|f| f.name).collect::<Vec<_>>(),
             "generation": generation,
         })
