@@ -43,6 +43,14 @@
 //!   checked (`Standing::hinted`): its first finish replays, long steps
 //!   included while alone, and its first checked re-send decides from there
 //!   on. `WW_IDLE_OWN_OUTPUT_MAX_ROWS` defaults to 24,576.
+//!
+//!   Round 5: an exact re-send proves a conversation only when the predicted
+//!   assistant turn carried a non-empty reasoning (`reasoned`): a turn
+//!   generated with an empty reasoning is re-sent identically by a client
+//!   that drops the reasoning (Codex), so its match is neutral (neither
+//!   proof nor miss; `resends_neutral`). The scheduler starts no idle replay
+//!   step while a generation request is between its arrival and the
+//!   scheduler queue (src/api.rs `Preparing`, src/api/scheduler.rs).
 //! - **(a) `WW_PREFIX_OWN_OUTPUT_KV` = `0` | `1`: decode-KV snapshot, a new
 //!   output class.** When a response finishes, the decode-written state at
 //!   its last fed position N (the KV rows above the request's last stored
@@ -321,6 +329,28 @@ pub(crate) fn virtual_next(prompt: &[u32], output: &[u32], t: Tokens) -> Option<
 /// such requests are skipped, which only forgoes the reuse.)
 pub(crate) fn history_keeps_output(prompt: &[u32], tools: bool, t: Tokens) -> bool {
     tools || t.open.is_none() || prompt.last().copied() != t.open
+}
+
+/// Round 5: whether the rendered next prompt `rendering` (`virtual_next`
+/// of a prompt of `prompt_len` tokens) re-sends an assistant turn with a
+/// **non-empty reasoning**: the prompt opened the thinking segment
+/// (`<｜Assistant｜><think>`) and the first generated token is not
+/// `</think>` (`virtual_next` appends `</think>` first for an empty output
+/// that stopped inside the segment, so that case is empty too). Only such a
+/// turn tells an exact client from one that drops the reasoning (Codex
+/// re-renders `<think></think>`): an exact re-send of an empty-reasoning
+/// turn (or of a thinking-off turn) is what both send, so it is neutral
+/// (`Conversations::admit`). Token level: a whitespace-only reasoning counts
+/// as non-empty here, but no client's re-send matches it while the flag is
+/// on (src/chat.rs `blank_reasoning_as_empty` renders it empty), so it can
+/// only miss, never prove.
+pub(crate) fn reasoned(rendering: &[u32], prompt_len: usize, t: Tokens) -> bool {
+    let (Some(open), Some(close)) = (t.open, t.close) else {
+        return false;
+    };
+    prompt_len > 0
+        && rendering.get(prompt_len - 1) == Some(&open)
+        && rendering.get(prompt_len).is_some_and(|&first| first != close)
 }
 
 /// Round 4, the prompt proof: whether `prompt` (a whole prompt) already
@@ -632,6 +662,11 @@ impl<S> IdleSlot<S> {
     pub(crate) fn take(&mut self, now: std::time::Instant) -> Option<Idle<S>> {
         self.current.take().or_else(|| self.queue.pop_front().map(|(ids, meta)| Idle::Pending(ids, now, Work::Own, meta)))
     }
+    /// Some replay waits or runs (the scheduler's round 5 arrival check
+    /// applies only then).
+    pub(crate) fn pending(&self) -> bool {
+        self.current.is_some() || !self.queue.is_empty()
+    }
     /// Put an admitted replay back for its next step.
     pub(crate) fn resume(&mut self, session: S, work: Work) {
         self.current = Some(Idle::Running(session, work));
@@ -687,6 +722,9 @@ struct Conversation {
     /// The prediction: the rendering's end block E and the key of its first
     /// E tokens. `None` once a re-send was checked against it.
     end: Option<(usize, Key)>,
+    /// Round 5: the prediction re-sends a non-empty reasoning (`reasoned`):
+    /// only then does a match prove the conversation.
+    reasoned: bool,
     proof: Proof,
     /// A re-send of this conversation matched at least once.
     proven: bool,
@@ -722,6 +760,9 @@ pub(crate) struct Check {
     /// The prompt re-sent a response with a stored prediction: whether its
     /// first E tokens are the prediction's (it could restore at E).
     pub matched: Option<bool>,
+    /// Round 5: a match of a prediction without a non-empty reasoning
+    /// (`reasoned`): the state did not move.
+    pub neutral: bool,
 }
 
 /// The per-conversation state `unknown | matches | mismatches(n)`
@@ -773,24 +814,33 @@ impl Conversations {
             return Check::default();
         };
         let c = &mut self.entries[i];
-        let mut check = Check { id: Some(c.id), matched: None };
+        let mut check = Check { id: Some(c.id), matched: None, neutral: false };
         if len > c.prompt_len {
             if let Some(end) = c.end.take() {
                 let matched = end.0 < len && has(end);
+                check.matched = Some(matched);
+                // Round 5: an exact re-send of a turn without a reasoning is
+                // what a dropping client sends too: neither proof nor miss
+                // (a hinted conversation keeps its credit; the next
+                // prediction is checked as if this one never was).
+                if matched && !c.reasoned {
+                    check.neutral = true;
+                    return check;
+                }
                 c.proof = match (matched, c.proof) {
                     (true, _) => Proof::Matches,
                     (false, Proof::Mismatches(n)) => Proof::Mismatches(n.saturating_add(1)),
                     (false, _) => Proof::Mismatches(1),
                 };
                 c.proven |= matched;
-                check.matched = Some(matched);
             }
         }
         check
     }
 
     /// A response of conversation `id` (`None`: a new one) finished: record
-    /// its prompt and prediction. Returns the conversation's standing.
+    /// its prompt and prediction (`reasoned`: the prediction re-sends a
+    /// non-empty reasoning, round 5). Returns the conversation's standing.
     /// `hint` (the round 4 prompt proof over the finished prompt) is called
     /// only while the conversation is unknown and not yet hinted, and only
     /// when no other hinted conversation is still waiting for its first
@@ -807,6 +857,7 @@ impl Conversations {
         prompt_len: usize,
         anchor: (usize, Key),
         end: (usize, Key),
+        reasoned: bool,
         hint: impl FnOnce() -> bool,
     ) -> Standing {
         let found = id.and_then(|id| self.entries.iter().position(|c| c.id == id));
@@ -819,6 +870,7 @@ impl Conversations {
                     prompt_len,
                     anchor,
                     end: None,
+                    reasoned: false,
                     proof: Proof::Unknown,
                     proven: false,
                     hinted: false,
@@ -828,6 +880,7 @@ impl Conversations {
         c.prompt_len = prompt_len;
         c.anchor = anchor;
         c.end = Some(end);
+        c.reasoned = reasoned;
         let outstanding = self.entries.iter().any(|e| e.hinted && e.proof == Proof::Unknown && e.end.is_some());
         if c.proof == Proof::Unknown && !c.hinted && !outstanding && hint() {
             c.hinted = true;
@@ -1066,15 +1119,27 @@ const WAITS: usize = 29;
 const WAIT_US: usize = 30;
 const WAIT_MAX_US: usize = 31;
 const PROMPT_PROOFS: usize = 32;
-const COUNTERS: usize = 33;
+const RESENDS_NEUTRAL: usize = 33;
+const YIELDS: usize = 34;
+const COUNTERS: usize = 35;
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
 fn add(i: usize, n: u64) {
     COUNTS[i].fetch_add(n, Relaxed);
 }
 /// An admission compared its prompt with its conversation's prediction.
-pub(crate) fn resend_checked(matched: bool) {
-    add(if matched { RESENDS_MATCHED } else { RESENDS_MISMATCHED }, 1)
+pub(crate) fn resend_checked(check: Check) {
+    match check.matched {
+        Some(true) if check.neutral => add(RESENDS_NEUTRAL, 1),
+        Some(true) => add(RESENDS_MATCHED, 1),
+        Some(false) => add(RESENDS_MISMATCHED, 1),
+        None => {}
+    }
+}
+/// Round 5: the scheduler deferred an idle replay step because a generation
+/// request was being prepared (src/api/scheduler.rs).
+pub(crate) fn replay_yielded() {
+    add(YIELDS, 1)
 }
 /// A finished response not replayed, or a queued replay dropped before it
 /// ran, for `why` (`dropped_busy` also counts as `replays_dropped`).
@@ -1192,6 +1257,13 @@ pub(crate) struct Stats {
     pub first: bool,
     pub resends_matched: u64,
     pub resends_mismatched: u64,
+    /// Round 5: exact re-sends of a prediction without a non-empty reasoning
+    /// (`reasoned`): neither proof nor miss, counted in neither of the two
+    /// above.
+    pub resends_neutral: u64,
+    /// Round 5: idle replay steps deferred because a generation request had
+    /// arrived and was being prepared (parsed, tokenized) at that instant.
+    pub yields: u64,
     /// Round 4: conversations credited at their first finish by the prompt
     /// proof (a re-sent reasoning in a tool-call turn of the history).
     pub prompt_proofs: u64,
@@ -1271,6 +1343,8 @@ pub(crate) fn stats() -> Option<Stats> {
         first: first_on(),
         resends_matched: c(RESENDS_MATCHED),
         resends_mismatched: c(RESENDS_MISMATCHED),
+        resends_neutral: c(RESENDS_NEUTRAL),
+        yields: c(YIELDS),
         prompt_proofs: c(PROMPT_PROOFS),
         skipped_by_reason: SkippedByReason {
             unproven: c(SKIP_UNPROVEN),

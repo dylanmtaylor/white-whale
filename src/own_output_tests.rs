@@ -507,7 +507,7 @@ impl Engine {
         at.dedup();
         let keys = self.keys(&v, &at);
         let hint = || resent_reasoning_in_tool_turn(prompt, TOK);
-        self.convs.finish(id, prompt.len(), keys[0], *keys.last().unwrap(), hint)
+        self.convs.finish(id, prompt.len(), keys[0], *keys.last().unwrap(), reasoned(&v, prompt.len(), TOK), hint)
     }
 }
 
@@ -556,7 +556,7 @@ fn conversations_prove_their_clients_at_admission() {
             }
             // A retry of the same prompt is not a re-send: no state change.
             let retry = e.admit(&prompt);
-            assert_eq!(retry, Check { id, matched: None }, "{client} turn {turn}: retry");
+            assert_eq!(retry, Check { id, matched: None, neutral: false }, "{client} turn {turn}: retry");
             let output = output_of(41, turn, 300 + 50 * turn, true);
             let (got, off, on) = e.finish(id, &prompt, &output);
             id = Some(got);
@@ -591,7 +591,7 @@ fn conversation_identity_is_the_prefix_key_chain() {
     let (idb, _, _) = e.finish(None, &b, &out);
     assert_ne!(ida, idb);
     let next_a = resend(&a, &out, true, 7);
-    assert_eq!(e.admit(&next_a), Check { id: Some(ida), matched: Some(true) });
+    assert_eq!(e.admit(&next_a), Check { id: Some(ida), matched: Some(true), neutral: false });
     assert_eq!(e.convs.proof(ida), Some((Proof::Matches, true)));
     assert_eq!(e.convs.proof(idb), Some((Proof::Unknown, false)));
     // The positions a prompt needs: anchors and pending ends below its length.
@@ -622,7 +622,7 @@ fn conversations_sharing_an_anchor_keep_their_own_predictions() {
     let (idb, _, _) = e.finish(None, &prompt, &out_b);
     assert_ne!(ida, idb);
     for (id, out, seed) in [(ida, &out_a, 1), (idb, &out_b, 2)] {
-        assert_eq!(e.admit(&resend(&prompt, out, true, seed)), Check { id: Some(id), matched: Some(true) });
+        assert_eq!(e.admit(&resend(&prompt, out, true, seed)), Check { id: Some(id), matched: Some(true), neutral: false });
         assert_eq!(e.convs.proof(id), Some((Proof::Matches, true)));
     }
 }
@@ -743,7 +743,7 @@ fn the_prompt_proof_credits_a_conversations_first_finish_only() {
     let at = [floor64(prompt.len() - 1), replay_end(&v)];
     let keys = e.keys(&v, &at);
     let mut finish = |id| {
-        e.convs.finish(id, prompt.len(), keys[0], keys[1], || {
+        e.convs.finish(id, prompt.len(), keys[0], keys[1], true, || {
             calls.set(calls.get() + 1);
             true
         })
@@ -789,6 +789,104 @@ fn a_client_that_never_links_gets_one_hinted_replay() {
     assert!(e.standing(Some(sb.id), &b, &out_b).hinted);
     let c = [tokens(107, 3000), history_turn(108, 60, true), vec![A, OPEN]].concat();
     assert!(!e.standing(None, &c, &output_of(109, 0, 200, true)).hinted, "b is outstanding now");
+}
+
+// ---- Round 5: proof only from a re-sent non-empty reasoning -------------------
+
+/// `reasoned` over the rendering: a thinking turn with at least one token
+/// before `</think>` (or a length stop inside the segment) is reasoned; an
+/// empty reasoning (the first generated token is `</think>`, or no output at
+/// all), and a thinking-off turn are not.
+#[test]
+fn only_a_non_empty_reasoning_is_reasoned() {
+    let think = [tokens(80, 300), vec![A, OPEN]].concat();
+    let off = [tokens(80, 300), vec![A, CLOSE]].concat();
+    let case = |prompt: &[u32], output: &[u32]| reasoned(&virtual_next(prompt, output, TOK).unwrap(), prompt.len(), TOK);
+    assert!(case(&think, &[900, CLOSE, 901]), "reasoning, then the answer");
+    assert!(case(&think, &[900, 901]), "a length stop inside the reasoning");
+    assert!(!case(&think, &[CLOSE, 901, 902]), "session R udx2: an empty reasoning (1 reasoning token, the </think>)");
+    assert!(!case(&think, &[]), "no output: </think> is appended");
+    assert!(!case(&off, &[901, 902]), "thinking off");
+    assert!(!reasoned(&virtual_next(&think, &[900, CLOSE], TOK).unwrap(), think.len(), Tokens { close: None, ..TOK }));
+}
+
+/// Session R `udx2`: a Codex-like client (it drops every reasoning) re-sends
+/// a turn generated with an EMPTY reasoning exactly as the engine renders
+/// it. Round 4 counted that as a match and proved the conversation (two
+/// replays followed). Round 5: such an exact re-send is neutral (the state
+/// does not move: neither proof nor miss); the client's next re-send of a
+/// reasoned turn misses as before, so it never replays. An exact client is
+/// proven by its first re-send of a non-empty reasoning, whether or not an
+/// empty-reasoning turn came first; a hinted conversation keeps its credit
+/// through a neutral re-send (its first informative re-send decides).
+#[test]
+fn an_exact_resend_of_an_empty_reasoning_turn_is_neutral() {
+    let empty = |turn: usize| [vec![CLOSE], tokens(120 + turn as u32, 30)].concat();
+    // (client, empty-reasoning turns, re-send exact)
+    for (client, empties, exact) in [
+        ("codex, empty first", vec![0], false),
+        ("codex, empty twice", vec![0, 2], false),
+        ("exact, empty first", vec![0], true),
+        ("exact, empty in the middle", vec![1], true),
+    ] {
+        let mut e = Engine::new();
+        let mut prompt = [tokens(110, 4000), vec![A, OPEN]].concat();
+        let (mut id, mut checks, mut replays) = (None, Vec::new(), Vec::new());
+        for turn in 0..5 {
+            let check = e.admit(&prompt);
+            checks.push((check.matched, check.neutral));
+            let output = if empties.contains(&turn) { empty(turn) } else { output_of(110, turn, 200, true) };
+            let (got, off, _) = e.finish(id, &prompt, &output);
+            id = Some(got);
+            replays.push(off);
+            prompt = resend(&prompt, &output, exact, 130 + turn as u32);
+        }
+        let id = id.unwrap();
+        let (want_checks, want_replays, want_proof) = match client {
+            // Turn 1 re-sends turn 0's empty reasoning exactly: neutral.
+            // Turn 2 drops turn 1's reasoning: a miss, never proven.
+            "codex, empty first" => (
+                vec![(None, false), (Some(true), true), (Some(false), false), (Some(false), false), (Some(false), false)],
+                vec![false; 5],
+                (Proof::Mismatches(3), false),
+            ),
+            "codex, empty twice" => (
+                vec![(None, false), (Some(true), true), (Some(false), false), (Some(true), true), (Some(false), false)],
+                vec![false; 5],
+                (Proof::Mismatches(2), false),
+            ),
+            "exact, empty first" => (
+                vec![(None, false), (Some(true), true), (Some(true), false), (Some(true), false), (Some(true), false)],
+                vec![false, false, true, true, true],
+                (Proof::Matches, true),
+            ),
+            _ => (
+                vec![(None, false), (Some(true), false), (Some(true), true), (Some(true), false), (Some(true), false)],
+                vec![false, true, true, true, true],
+                (Proof::Matches, true),
+            ),
+        };
+        assert_eq!(checks, want_checks, "{client}: (matched, neutral) per admission");
+        assert_eq!(replays, want_replays, "{client}: replays with FIRST=0");
+        assert_eq!(e.convs.proof(id), Some(want_proof), "{client}");
+    }
+    // The round 4 behaviour this replaces: the same re-send of a reasoned
+    // prediction proves (a non-empty reasoning re-sent = an exact client).
+    let mut e = Engine::new();
+    let prompt = [tokens(140, 4000), vec![A, OPEN]].concat();
+    let output = output_of(140, 0, 200, true);
+    let (id, _, _) = e.finish(None, &prompt, &output);
+    assert_eq!(e.admit(&resend(&prompt, &output, true, 141)), Check { id: Some(id), matched: Some(true), neutral: false });
+    assert_eq!(e.convs.proof(id), Some((Proof::Matches, true)));
+    // A hinted conversation keeps its credit through a neutral re-send.
+    let mut e = Engine::new();
+    let prompt = [tokens(142, 3000), history_turn(143, 60, true), vec![A, OPEN]].concat();
+    let s = e.standing(None, &prompt, &empty(0));
+    assert!(s.hinted);
+    let next = resend(&prompt, &empty(0), false, 144);
+    assert_eq!(e.admit(&next), Check { id: Some(s.id), matched: Some(true), neutral: true });
+    let again = e.standing(Some(s.id), &next, &output_of(142, 1, 200, true));
+    assert!(again.hinted && again.proof == Proof::Unknown && !again.proven);
 }
 
 /// Item (3) of round 4, session P's "restore at 36,864 after a length stop"

@@ -437,3 +437,48 @@ a length stop on E where W made tool calls):
 Promote `WW_IDLE_OWN_OUTPUT=1` with the round 4 defaults when every gate passes: production env, profile, template and
 live, per the leave-service-on-best-config rule. A Codex-like step with `prompt_proofs` > 0 is a defect of the
 detection rule: it stops the verdict.
+
+## 8. Round 5 (separate session, after its build)
+
+Round 4 ran as [session R](../../reports/session-r-20261213.md): exact, fast, two cost gates fail. Round 5 (note
+[§14](../../../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#14-round-5-built-branch-featureown-output-r5-2026-12-12-cpu-only))
+is built on branch `feature/own-output-r5` (CPU only). Two changes:
+- an exact re-send proves a conversation only when the re-sent turn carried a non-empty reasoning; an exact re-send
+  of an empty-reasoning turn is neutral (`/metrics` `own_output.resends_neutral`);
+- no idle replay step starts while a generation request has arrived but is not queued yet (`own_output.yields`).
+
+Session R's speed, prompt-proof, load and guard results stand (the replay compute is unchanged). This session re-runs
+only the failed gates, plus the first check and the identity on the new image. Image: `deploy/build-image.sh host` on
+that branch → `white-whale:<sha>` (`WW_IMAGE`). Budget ~1.5 h (~70 min of steps, 3 boots).
+
+**Arms** (separate cold boots as §6.1, round 4 defaults: `FIRST=0`, step rows 1,024, watermark 50 %, max rows 24,576):
+
+| Arm | Env on top | Purpose |
+|---|---|---|
+| **W** | – (production's schedule) | in-session control |
+| **E** | `WW_IDLE_OWN_OUTPUT=1` | round 5 at its defaults |
+| **KE** | E, cold pick | identity re-check |
+
+**Steps per boot, same order on W and E:**
+
+| # | Step | Purpose |
+|---:|---|---|
+| 1 | E only: `ud1` | first check: `prompt_proofs` 2, the turn-0 replay `from=37888 rows=8192`, turn 1 restored at 46,080 (session R: 0.225 s), `resends_neutral` reported |
+| 2 | `udx1`, `udx2` (`RESEND=drop-reasoning`) | the Codex-like gate |
+| 3 | `udm1`, `udm1s` (`SEED=4242`, `4243`) | the mixed gate |
+| 4 | E only: `select KIND=own-exact SRC=E SRC_STEP=ud1`, then `STEP=cold ARM=KE PICK=1 KIND=own-exact`; `guard PHASE=c1` | identity, one guard |
+| 5 | `STEP=end` | production restored |
+
+**Gates and verdict:**
+
+| Gate | Pass |
+|---|---|
+| First check | step 1 as session R (`prompt_proofs` 2, the 8,192-row replay, turn 1 restored at 46,080); `resends_neutral` and `yields` reported |
+| Identity | restored = cold on the KE pick (session R sha `f448429daaeb` if the same pick); guard C1 digest unchanged |
+| Cost (Codex-like) | `udx1` / `udx2` on E: `replays_started` = 0, `waits` = 0, `prompt_proofs` = 0, `resends_matched` = 0; an empty-reasoning re-send shows as `resends_neutral`, not a proof; ΔS within ± 8 % of W's Σ, or explained by text divergence (request counts differ) with no replay run |
+| Mixed | `udm1` / `udm1s` client 1 on E: no `own_output_wait_ms` > 0; user / all TTFT within ± 5 % of W's client 1 |
+
+Promote `WW_IDLE_OWN_OUTPUT=1` with the round 4 defaults when every gate here passes (session R's other gates
+stand): production env, profile, template and live, per the leave-service-on-best-config rule. A Codex-like step
+with `replays_started` > 0 or a mixed step with a wait > 0 stops the verdict; record the request ids and the
+`own-output replay` log lines.

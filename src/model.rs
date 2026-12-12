@@ -2379,7 +2379,9 @@ impl Model {
         let (anchor_key, end_key) = (keys[0], *keys.last()?);
         let (prompt, tokens) = (&session.ids[..session.prompt_len], self.own_tokens);
         let hint = || own_output::resent_reasoning_in_tool_turn(prompt, tokens);
-        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key), hint))
+        // Round 5: only a re-send of a non-empty reasoning can prove.
+        let reasoned = own_output::reasoned(ids, session.prompt_len, tokens);
+        Some(self.own_convs.finish(session.own_conv, session.prompt_len, (anchor, anchor_key), (end, end_key), reasoned, hint))
     }
 
     /// `WW_IDLE_OWN_OUTPUT` round 3, at a foreground admission of `ids`: the
@@ -2398,9 +2400,7 @@ impl Model {
         let keys = cached(self.prefix.chunk_keys(ids, &at, own_output::CONV_SPAN), "own-output conversation keys")?;
         let keyed: Vec<(usize, crate::prefix::Key)> = at.into_iter().zip(keys).collect();
         let check = self.own_convs.admit(ids.len(), &keyed);
-        if let Some(matched) = check.matched {
-            own_output::resend_checked(matched);
-        }
+        own_output::resend_checked(check);
         if let Some(id) = check.id {
             self.own_budget.release(id);
         }
@@ -2488,6 +2488,11 @@ impl Model {
             self.idle.admission(own_output::replay_mode(), |replay: &Box<Session>| own_output::superseded(&replay.ids, ids));
         own_output::admitted(admitted);
         own_output::dropped_busy(admitted.dropped);
+    }
+
+    /// An idle replay waits or runs (`own_output::IdleSlot::pending`).
+    pub(crate) fn idle_pending(&self) -> bool {
+        self.idle.pending()
     }
 
     /// The last idle replay step was an own-output replay step.
