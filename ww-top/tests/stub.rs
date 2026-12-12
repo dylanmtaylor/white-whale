@@ -292,7 +292,7 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     assert_eq!(code, 0);
     let (code, still) = ww_top(&["--screen", "120x40", "--no-animation", "--base", &base]);
     assert_eq!(code, 0);
-    let whale = ww_top::whale::frame(0, 2);
+    let whale = ww_top::whale::frame(0, 3);
     for out in [&plain, &still] {
         let first = out.lines().next().unwrap();
         assert!(first.starts_with(&format!(" {}", whale[0])), "{out}");
@@ -306,8 +306,8 @@ fn screen_shows_the_first_whale_frame_with_or_without_animation() {
     // Frames differ only in the sampled values; the whale field is the same.
     let field = |t: &str| -> Vec<String> {
         t.lines()
-            .take(2)
-            .map(|l| l.chars().take(1 + ww_top::whale::FIELD_W).collect())
+            .take(3)
+            .map(|l| l.chars().take(1 + ww_top::whale::field_w(3)).collect())
             .collect()
     };
     assert_eq!(field(&plain), field(&still));

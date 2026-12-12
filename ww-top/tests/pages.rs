@@ -202,7 +202,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "White Whale",
             "rev a4421c3",
-            "model DeepSeek V4.1 Flash",
+            "DeepSeek V4.1 Flash",
             "up  1h09m",
             "healthy",
             "━━ OK       ━━━",
@@ -378,8 +378,8 @@ fn user_overview_drop_order_when_short() {
     // 80x24: the trends line comes back.
     let t = render_checked(&app, 80, 24);
     assert_eq!(hidden(&t), ["hardware", "efficiency"], "{t}");
-    // 90x26: only the hardware line is hidden.
-    let t = render_checked(&app, 90, 26);
+    // 90x25: only the hardware line is hidden.
+    let t = render_checked(&app, 90, 25);
     assert_eq!(hidden(&t), ["hardware"], "{t}");
     // 100x18: the requests go last.
     let t = render_checked(&app, 100, 18);
@@ -910,7 +910,7 @@ fn small_and_large() -> (App, App) {
 
 /// Labels of page 1 that must not move when the numbers change.
 const FIXED_LABELS: [&str; 46] = [
-    "model",
+    "DeepSeek V4.1 Flash",
     "━━",
     "Generation (decode) · tok/s",
     "generating, each",
@@ -1010,7 +1010,7 @@ fn user_overview_labels_never_move() {
         );
         let head = [
             "rev a4421c3",
-            "model",
+            "DeepSeek V4.1 Flash",
             "up ",
             "healthy",
             "generation",
@@ -1257,7 +1257,7 @@ fn whale_replaces_the_title_and_the_name_appears_once() {
     for (w, h) in [(120, 40), (80, 24)] {
         let t = ui::render_text(&app, w, h);
         let first = t.lines().next().unwrap();
-        let whale = ww_top::whale::frame(0, if h >= 35 { 2 } else { 1 });
+        let whale = ww_top::whale::frame(0, if h >= 35 { 3 } else { 1 });
         assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
         assert!(!first.contains("White Whale"), "{t}");
         assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
