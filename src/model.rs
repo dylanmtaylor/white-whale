@@ -5432,6 +5432,14 @@ mod tests {
         let prompts = if racecheck { &both[..1] } else { &both[..] };
         let result = (|| -> Result<()> {
             for &ids in prompts {
+                // One discarded control pass first (as cuda_e2e_decode_graph_identity
+                // on main, session Q): the first request after `Model::open` computes
+                // the prompt cold without the server's boot warm-up and its greedy
+                // text can differ from every later, restored pass (session R: arm On
+                // differed at token 64 from that first Off pass, 259 vs 217 steps).
+                if !racecheck {
+                    run(&mut model, ids, Mode::Off)?;
+                }
                 let mut control = None;
                 for &arm in arms {
                     let (out, target, steps, pdl) = run(&mut model, ids, arm)?;
