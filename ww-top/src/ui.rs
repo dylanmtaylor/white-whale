@@ -813,7 +813,7 @@ pub fn decode_badge(app: &App, label: &str) -> Vec<Span<'static>> {
 fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
     let th = app.theme;
     let mut v = Vec::new();
-    for p in app.mode.pages() {
+    for p in Page::ALL {
         let text = if compact && p != app.page {
             format!(" {} ", p.number())
         } else {
@@ -910,7 +910,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 pub const HELP_KEYS: [(&str, &str); 17] = [
     (
         "1-9, Tab, Shift-Tab, ← / →",
-        "switch page (tab order: --mode)",
+        "switch page (numeric order 1-9, wraps)",
     ),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),

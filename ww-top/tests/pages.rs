@@ -132,25 +132,22 @@ fn page_switching_keys() {
         }
         seen
     };
-    // User mode (default): the user pages first.
-    assert_eq!(order(&mut app, '1'), [1, 3, 5, 9, 2, 4, 6, 7, 8]);
-    app.handle_key(key(KeyCode::Tab));
-    assert_eq!(app.page, Page::Overview, "Tab wraps after the last tab");
-    app.handle_key(key(KeyCode::BackTab));
-    assert_eq!(
-        app.page,
-        Page::Flags,
-        "Shift-Tab wraps before the first tab"
-    );
-    // Tuner mode: the tuner pages first.
-    app.mode = Mode::Tuner;
-    assert_eq!(order(&mut app, '2'), [2, 4, 6, 7, 8, 1, 3, 5, 9]);
+    // Numeric order in both modes; the mode only picks the start page.
+    let numeric: Vec<usize> = (1..=9).collect();
+    for m in [Mode::User, Mode::Tuner] {
+        app.mode = m;
+        assert_eq!(order(&mut app, '1'), numeric, "{m:?}");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.page, Page::Overview, "Tab wraps after page 9");
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.page, Page::Errors, "Shift-Tab wraps before page 1");
+        assert_eq!(order(&mut app, '2'), [2, 3, 4, 5, 6, 7, 8, 9, 1], "{m:?}");
+    }
     assert_eq!(Mode::User.start(), Page::Overview);
     assert_eq!(Mode::Tuner.start(), Page::Engine);
-    for m in [Mode::User, Mode::Tuner] {
-        for p in Page::ALL {
-            assert_eq!(m.prev(m.next(p)), p);
-        }
+    for p in Page::ALL {
+        assert_eq!(p.prev().next(), p);
+        assert_eq!(p.next().number(), p.number() % 9 + 1);
     }
     app.mode = Mode::User;
     for (i, p) in Page::ALL.iter().enumerate() {
@@ -1013,23 +1010,23 @@ fn key_mod(c: KeyCode, m: KeyModifiers) -> KeyEvent {
 #[test]
 fn left_right_arrows_switch_pages_like_tab() {
     let mut app = app_with(LIVE_V2, true);
-    for p in app.mode.pages().into_iter().skip(1) {
+    for p in Page::ALL.into_iter().skip(1) {
         app.handle_key(key(KeyCode::Right));
         assert_eq!(app.page, p, "Right = Tab");
     }
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Overview, "Right wraps after the last tab");
+    assert_eq!(app.page, Page::Overview, "Right wraps after page 9");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Flags, "Left wraps before the first tab");
+    assert_eq!(app.page, Page::Errors, "Left wraps before page 1");
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Counters, "Left = Shift-Tab");
+    assert_eq!(app.page, Page::Flags, "Left = Shift-Tab");
     // On the requests page the plain arrows switch pages too (sideways scroll needs Shift or Ctrl).
     app.handle_key(ch('3'));
     app.handle_key(key(KeyCode::Right));
-    assert_eq!(app.page, Page::Gpus);
+    assert_eq!(app.page, Page::Steps);
     app.handle_key(key(KeyCode::Left));
     app.handle_key(key(KeyCode::Left));
-    assert_eq!(app.page, Page::Overview);
+    assert_eq!(app.page, Page::Engine);
     // Shift/Ctrl + arrows outside the requests page still switch pages.
     app.handle_key(key_mod(KeyCode::Right, KeyModifiers::SHIFT));
     assert_eq!(app.page, Page::Requests);
@@ -1163,4 +1160,65 @@ fn footer_and_help_name_the_arrow_keys() {
         Action::Quit,
         "Esc keeps its meaning"
     );
+}
+
+/// The footer's tab row (second-to-last line of the frame).
+fn tab_row(app: &App, w: u16) -> String {
+    let t = ui::render_text(app, w, 40);
+    let lines: Vec<&str> = t.lines().collect();
+    lines[lines.len() - 2].to_string()
+}
+
+#[test]
+fn footer_lists_pages_in_numeric_order_in_both_modes() {
+    let full = " 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors";
+    for m in [Mode::User, Mode::Tuner] {
+        for p in [Page::Overview, Page::Engine, Page::Gpus, Page::Errors] {
+            let mut app = app_with(LIVE_V2, true);
+            app.mode = m;
+            app.page = p;
+            assert_eq!(tab_row(&app, 120), full, "{m:?} {p:?}");
+        }
+    }
+}
+
+#[test]
+fn footer_shows_numbers_only_at_80_columns() {
+    for m in [Mode::User, Mode::Tuner] {
+        let mut app = app_with(LIVE_V2, true);
+        app.mode = m;
+        app.page = Page::Overview;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1 overview  2  3  4  5  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Gpus;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1  2  3  4  5 GPUs  6  7  8  9",
+            "{m:?}"
+        );
+        app.page = Page::Errors;
+        assert_eq!(
+            tab_row(&app, 80),
+            " 1  2  3  4  5  6  7  8  9 errors",
+            "{m:?}"
+        );
+    }
+}
+
+#[test]
+fn help_overlay_lists_pages_in_numeric_order() {
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    app.handle_key(ch('?'));
+    let t = ui::render_text(&app, 120, 40);
+    let mut at = 0;
+    for p in Page::ALL {
+        let i = t[at..]
+            .find(p.title())
+            .unwrap_or_else(|| panic!("{p:?} missing or out of order\n{t}"));
+        at += i;
+    }
 }

@@ -14,7 +14,7 @@ pub const HISTORY: usize = 600;
 /// Events kept for the errors page.
 pub const EVENTS: usize = 500;
 
-/// The dashboard pages, by number (`1`–`9`). The tab order depends on the [`Mode`].
+/// The dashboard pages, by number (`1`–`9`). Tabs, the footer and the `?` overlay always use this numeric order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Overview,
@@ -47,6 +47,13 @@ impl Page {
     pub fn from_number(n: usize) -> Option<Page> {
         n.checked_sub(1).and_then(|i| Page::ALL.get(i).copied())
     }
+    /// The page after / before this one in numeric order (wrapping 9 -> 1 and 1 -> 9).
+    pub fn next(self) -> Page {
+        Page::ALL[self.number() % Page::ALL.len()]
+    }
+    pub fn prev(self) -> Page {
+        Page::ALL[(self.number() + Page::ALL.len() - 2) % Page::ALL.len()]
+    }
     /// Tab label.
     pub fn name(self) -> &'static str {
         match self {
@@ -54,7 +61,7 @@ impl Page {
             Page::Engine => "engine",
             Page::Requests => "requests",
             Page::Steps => "steps",
-            Page::Gpus => "gpus",
+            Page::Gpus => "GPUs",
             Page::Memory => "memory",
             Page::Counters => "counters",
             Page::Flags => "flags",
@@ -77,43 +84,21 @@ impl Page {
     }
 }
 
-/// Who the dashboard is for: sets the start page and the tab order. Every page is reachable in both.
+/// Who the dashboard is for: sets the start page only. Tab order and footer are the same in both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Starts on the overview; tabs 1, 3, 5, 9 first.
+    /// Starts on page 1 (overview).
     User,
-    /// Starts on the engine summary; tabs 2, 4, 6, 7, 8 first.
+    /// Starts on page 2 (engine summary).
     Tuner,
 }
 
 impl Mode {
-    /// Page numbers in tab order.
-    pub fn tabs(self) -> [usize; 9] {
-        match self {
-            Mode::User => [1, 3, 5, 9, 2, 4, 6, 7, 8],
-            Mode::Tuner => [2, 4, 6, 7, 8, 1, 3, 5, 9],
-        }
-    }
     pub fn start(self) -> Page {
-        Page::from_number(self.tabs()[0]).unwrap()
-    }
-    /// Pages in tab order.
-    pub fn pages(self) -> Vec<Page> {
-        self.tabs()
-            .iter()
-            .map(|n| Page::from_number(*n).unwrap())
-            .collect()
-    }
-    /// The page after / before `p` in tab order (wrapping).
-    pub fn next(self, p: Page) -> Page {
-        let v = self.pages();
-        let i = v.iter().position(|q| *q == p).unwrap_or(0);
-        v[(i + 1) % v.len()]
-    }
-    pub fn prev(self, p: Page) -> Page {
-        let v = self.pages();
-        let i = v.iter().position(|q| *q == p).unwrap_or(0);
-        v[(i + v.len() - 1) % v.len()]
+        match self {
+            Mode::User => Page::Overview,
+            Mode::Tuner => Page::Engine,
+        }
     }
 }
 
@@ -686,8 +671,8 @@ impl App {
                 self.req_hscroll = (self.req_hscroll + 1).min(self.req_hscroll_max.get())
             }
             KeyCode::Left if sideways => self.req_hscroll = self.req_hscroll.saturating_sub(1),
-            KeyCode::Tab | KeyCode::Right => self.set_page(self.mode.next(self.page)),
-            KeyCode::BackTab | KeyCode::Left => self.set_page(self.mode.prev(self.page)),
+            KeyCode::Tab | KeyCode::Right => self.set_page(self.page.next()),
+            KeyCode::BackTab | KeyCode::Left => self.set_page(self.page.prev()),
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 self.paused = !self.paused;
                 if !self.paused {

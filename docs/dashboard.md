@@ -56,7 +56,7 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--json` | off | Two samples one interval apart, prints the snapshot document, exits 0 (1 when the engine was not reachable). |
 | `--screen COLSxROWS` | off; the default without a terminal | Same two samples, prints one rendered frame of the `--page` page as text (no colour codes), exits. |
 | `--page N` | the `--mode` start page | Page shown first in the live view, or printed by `--screen`: 1–9 as in [Pages](#pages). |
-| `--mode user\|tuner` | `user` | Start page and tab order ([Two audiences](#two-audiences)): `user` starts on page 1, `tuner` on page 2. |
+| `--mode user\|tuner` | `user` | Start page only ([Two audiences](#two-audiences)): `user` starts on page 1, `tuner` on page 2. The footer and the tab order are the same in both. |
 | `--no-color` | off; on when `$NO_COLOR` is set and not empty | No colours; bold and reverse video stay, the text is the same ([Colours](#colours)). |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
@@ -66,7 +66,7 @@ The `?` overlay lists the same keys.
 
 | Key | Action |
 |---|---|
-| `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next tab, `Shift-Tab` and `←` to the previous one, both wrap. The tab order follows `--mode` |
+| `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page number, `Shift-Tab` and `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes |
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
@@ -90,13 +90,19 @@ what changed". Each gets its own first page:
 | User | 1 Overview ([blocks](#overview-page-1)) | Plain words, units on every number, no internal names | `--mode user` (the default) |
 | Engine tuner | 2 Engine ([sections](#engine-page-2)) | Internal names (`rows`, `clips`, hop waits); the `?` overlay explains each term | `--mode tuner` |
 
-- The mode sets the start page and the tab order: `user` lists tabs 1, 3, 5, 9 first, `tuner` lists 2, 4, 6, 7, 8
-  first. Every page is reachable in both, by number or `Tab`.
+- The mode sets only the start page. The footer lists the pages 1–9 in numeric order in both modes, and `Tab` /
+  `→` cycle in that order.
 - Pages 3–9 hold the detail for both audiences.
 
 ## Pages
 
-The footer shows the page tabs (active one highlighted, in the `--mode` order) and the keys of the current page.
+The footer shows the page tabs in numeric order, the active one highlighted, and the keys of the current page:
+
+| Width | Tab row (page 1 active) |
+|---|---|
+| Fits (about 92 columns and up) | ` 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors` |
+| Narrower, e.g. 80 | ` 1 overview  2  3  4  5  6  7  8  9`: numbers only, the active page keeps its name |
+
 Pages 2–9 have a one-line status bar on top: engine, connection status, uptime, page name, a "more below" hint when
 the page scrolls, and the decode rate (`decode N tok/s`) on the right.
 
@@ -496,7 +502,7 @@ min   173.7 · avg   173.7 · max   173.7 tok/s                min     n/a · av
 
 
 
- 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
  s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -539,7 +545,7 @@ Xid             n/a (dmesg)
 
 
 
- 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
  ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -590,7 +596,7 @@ min 204.6 · avg 204.6 · max 204.6 tok/s                      no data yet
  requests served 36   tokens generated 136.3k   avg generation speed 192.6 tok/s per request (last 16 finished)
  first token avg 695 ms (all 37)   p95 1895 ms (last 17)
  errors 0   last error none
- 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
  s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -633,7 +639,7 @@ Xid             n/a (dmesg)
 
 
 
- 1 overview  3 requests  5 gpus  9 errors  2 engine  4 steps  6 memory  7 counters  8 flags
+ 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
  ↑/↓ scroll   s snapshot   ←/→ 1-9 pages   ? help   p pause   +/- interval   r reset rates   q quit
 ```
 
@@ -644,8 +650,8 @@ Xid             n/a (dmesg)
 | `metrics::tests` | Rates, counter resets clamped to 0, ratios, derived series from two samples, flattening, the proposed-schema fixture (fallbacks, histogram deltas), the engine-serializer fixture (`metrics-engine.json`: rates from the new totals, rows, histogram, unix ms) and the live fixture |
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
-| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 and both modes' tab orders, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
-| `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, both modes' tab orders and their arrow-key equivalents; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
+| `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for pages 1–9, `--page 10` rejected, `--mode tuner` starts on page 2 with the same numeric footer as `user`, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
+| `tests/pages.rs`: pages | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys, numeric tab order in both modes and its arrow-key equivalents; the footer tab row at 120 columns (both modes) and numbers-only at 80; the `?` page list in numeric order; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; colour on and off give the same text |
 | `tests/pages.rs`: overview | Every block's labels at 120 and 170 columns; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames |
 | `tests/pages.rs`: pages 2 and 9 | The engine page's labels (API key source, session totals) at 120 and 170 columns and its `?` glossary; page 9's request error count and last error |
