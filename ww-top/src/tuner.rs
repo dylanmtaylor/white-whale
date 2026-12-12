@@ -120,6 +120,21 @@ fn pct((v, w): (f64, &str)) -> String {
     format!("{:.1} %{w}", v * 100.0)
 }
 
+/// `key: NAME from /path/.env` as `NAME (.env)`; `--api-key`, `$NAME` and `none` as they are.
+fn key_source(mode: &str) -> String {
+    let s = mode.strip_prefix("key: ").unwrap_or(mode);
+    match s.split_once(" from ") {
+        Some((name, path)) => {
+            let file = std::path::Path::new(path)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string());
+            format!("{name} ({file})")
+        }
+        None => s.to_string(),
+    }
+}
+
 /// Counter paths that contain any of `needles` (lower case).
 fn paths_with(app: &App, needles: &[&str]) -> Vec<String> {
     app.counter_rows()
@@ -187,7 +202,14 @@ pub fn sections(app: &App) -> Vec<Section> {
                     _ => th.err(),
                 },
             ),
+            // The key's source only, never its value; a file by its name (the full path is in `ww env`).
+            kv("api key", key_source(&app.key_mode), th.dim()),
         ],
+        th,
+    ));
+    secs.push(kv_section(
+        "session totals",
+        overview::session_totals(app),
         th,
     ));
 

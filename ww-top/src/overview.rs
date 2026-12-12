@@ -1,15 +1,20 @@
 //! Page 1, the user overview (docs/dashboard.md, "Two audiences"): plain-language answers to "how fast is it,
-//! what is it doing, is it healthy". Seven blocks top to bottom: header, speed right now, trends, requests,
-//! efficiency, hardware, totals. From 120 columns every block is drawn in full; below that (or when the
-//! terminal is short) trends, efficiency and hardware collapse into one summary line each and the requests
-//! show three rows. Pages 2–9 hold the detail.
+//! what is it doing, is it healthy". Six blocks top to bottom, one blank line apart: header, speed right now,
+//! trends, requests, efficiency, hardware. From 120 columns every block is drawn in full; below that (or when
+//! the terminal is short) trends, efficiency and hardware collapse into one summary line each and the requests
+//! show three rows. Pages 2–9 hold the detail (session totals: page 2; errors: page 9).
+//!
+//! Layout rule of this page: nothing moves when the numbers change. Every value is drawn in a fixed-width,
+//! right-aligned field (`n/a` padded the same way), every block has a constant height (the request table
+//! always reserves its rows, the trend sparklines have a fixed height), so wrapping and block placement depend
+//! only on the terminal size.
 use crate::app::App;
 use crate::client::GpuState;
 use crate::metrics;
 use crate::theme::Theme;
 use crate::ui::{
-    Col, TRow, col, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate, item,
-    line_w, note_label, now_s, pad, table, tw,
+    Col, Kv, TRow, col, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate,
+    item, kv, line_w, note_label, now_s, pad, table, tw,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -25,6 +30,13 @@ const RECENT: usize = 20;
 /// The trends window.
 const TREND_S: f64 = 300.0;
 const GAP: usize = 3;
+/// Height of each trend sparkline (rows).
+const SPARK_H: usize = 4;
+/// Request rows reserved in the full and the collapsed layout.
+const REQ_ROWS: usize = 5;
+const REQ_ROWS_SHORT: usize = 3;
+/// GPU rows reserved in the hardware block (TP2: two cards).
+const GPU_ROWS: usize = 2;
 
 // ---------------------------------------------------------------- data
 
@@ -96,6 +108,56 @@ fn fmt_ms(ms: f64) -> String {
     }
 }
 
+// ---------------------------------------------------------------- fixed-width fields
+
+/// `v` with `prec` decimals right-aligned in `w` cells; `n/a` in the same width.
+fn fx(v: Option<f64>, w: usize, prec: usize) -> String {
+    match v {
+        Some(x) if x.is_finite() => format!("{x:>w$.prec$}"),
+        _ => format!("{:>w$}", "n/a"),
+    }
+}
+
+/// A rate in a 7-cell field (`  128.3`, up to `99999.9`).
+fn f_rate(v: Option<f64>) -> String {
+    fx(v, 7, 1)
+}
+
+/// A percentage of a ratio (0..1) in a 3-cell field plus ` %`.
+fn f_pct(r: Option<f64>) -> String {
+    format!("{} %", fx(r.map(|r| r * 100.0), 3, 0))
+}
+
+/// Milliseconds in an 8-cell field: `   98 ms`, `  12.3 s` from 10 s.
+fn f_ms(v: Option<f64>) -> String {
+    match v {
+        Some(ms) if ms >= 10_000.0 => format!("{:>6.1} s", ms / 1000.0),
+        Some(ms) => format!("{ms:>5.0} ms"),
+        None => format!("{:>8}", "n/a"),
+    }
+}
+
+/// A token count in a 7-cell field (`  37.9k`, `  12.42M`).
+fn f_tok(v: Option<f64>) -> String {
+    format!("{:>7}", v.map(fmt_tok).unwrap_or_else(|| "n/a".into()))
+}
+
+/// A duration in a 6-cell field (`1h09m`, `3d04h`).
+fn f_dur(v: Option<f64>) -> String {
+    format!("{:>6}", v.map(fmt_dur).unwrap_or_else(|| "n/a".into()))
+}
+
+/// A whole count in `w` cells.
+fn f_int(v: Option<f64>, w: usize) -> String {
+    fx(v, w, 0)
+}
+
+/// `s` cut or padded to exactly `w` cells.
+fn fit(s: &str, w: usize, right: bool) -> String {
+    let cut: String = s.chars().take(w).collect();
+    pad(&cut, w, right)
+}
+
 /// Tokens as `622.4k`, `37,944` stays `37.9k`, small counts whole.
 fn fmt_tok(v: f64) -> String {
     if v.abs() >= 1000.0 && v.abs() < 1e4 {
@@ -133,25 +195,6 @@ pub fn last_big_prompt(app: &App) -> Option<(f64, f64, f64)> {
         let s = num(r, "ttft_ms")? / 1000.0;
         (new >= 1000.0 && s > 0.0).then(|| (new, s, new / s))
     })
-}
-
-/// Generated tokens per model pass per generating request: this interval, else the generating rows' lifetime.
-fn tokens_per_step(app: &App) -> Option<f64> {
-    let d = &app.derived;
-    let n = generating(app).max(1) as f64;
-    if let (Some(t), Some(s)) = (d.decode_tok_s, d.steps_per_s)
-        && s > 0.0
-        && t > 0.0
-    {
-        return Some(t / s / n);
-    }
-    let rows: Vec<Value> = rows_newest(app)
-        .into_iter()
-        .filter(|r| r.get("phase").and_then(Value::as_str) == Some("decode"))
-        .collect();
-    let g: f64 = rows.iter().filter_map(|r| num(r, "generated_tokens")).sum();
-    let s: f64 = rows.iter().filter_map(|r| num(r, "steps")).sum();
-    (s > 0.0).then(|| g / s)
 }
 
 /// Seconds a request has been generating (after its first token).
@@ -208,7 +251,6 @@ fn ttft_stats(vals: &[Option<f64>]) -> Option<(f64, f64, f64)> {
     let v: Vec<f64> = vals.iter().flatten().copied().collect();
     min_avg_max(&v)
 }
-
 // ---------------------------------------------------------------- blocks
 
 /// A block heading: `── Title ────`.
@@ -232,6 +274,9 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
     v
 }
 
+/// Width of the health field in the header (`unhealthy (/health 503)` fits; longer states are cut).
+const HEALTH_W: usize = 24;
+
 fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
     let m = app.metrics();
@@ -249,53 +294,55 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
         items.push(vec![Span::raw(v)]);
     }
     items.push(item("model", model, th.bold(), th));
-    items.push(vec![Span::raw(match app.uptime_s() {
-        Some(u) => format!("up {}", fmt_dur(u)),
-        None => crate::ui::uptime(app),
-    })]);
+    items.push(item("up", f_dur(app.uptime_s()), Style::new(), th));
     let health = match (app.status(), app.health()) {
-        (crate::client::Status::Ok, Some(h)) if h.ok() => {
-            Span::styled("healthy", th.ok().add_modifier(Modifier::BOLD))
-        }
+        (crate::client::Status::Ok, Some(h)) if h.ok() => Span::styled(
+            fit("healthy", HEALTH_W, false),
+            th.ok().add_modifier(Modifier::BOLD),
+        ),
         (crate::client::Status::Ok, Some(h)) => Span::styled(
-            format!(
-                "unhealthy (/health {})",
-                h.code
-                    .map(|c| c.to_string())
-                    .or(h.error.clone())
-                    .unwrap_or_else(|| "?".into())
+            fit(
+                &format!(
+                    "unhealthy (/health {})",
+                    h.code
+                        .map(|c| c.to_string())
+                        .or(h.error.clone())
+                        .unwrap_or_else(|| "?".into())
+                ),
+                HEALTH_W,
+                false,
             ),
             th.err(),
         ),
-        _ => crate::ui::status_span(app),
+        _ => {
+            let s = crate::ui::status_span(app);
+            Span::styled(fit(&s.content, HEALTH_W, false), s.style)
+        }
     };
     items.push(vec![health]);
-    let waiting = n("waiting").unwrap_or(0.0);
+    let waiting = n("waiting");
     items.push(vec![
+        Span::raw(f_int(n("active"), 2)),
+        Span::styled(" active · ", th.dim()),
         Span::styled(
-            format!(
-                "{} active",
-                n("active")
-                    .map(|v| format!("{v:.0}"))
-                    .unwrap_or("n/a".into())
-            ),
-            Style::new(),
+            f_int(waiting, 2),
+            if waiting.unwrap_or(0.0) > 0.0 {
+                th.warn()
+            } else {
+                Style::new()
+            },
         ),
-        Span::styled(" · ", th.dim()),
-        Span::styled(
-            format!("{waiting:.0} waiting"),
-            if waiting > 0.0 { th.warn() } else { th.dim() },
-        ),
+        Span::styled(" waiting", th.dim()),
     ]);
-    if app.paused {
-        items.push(vec![Span::styled(
-            "PAUSED",
-            th.warn().add_modifier(Modifier::BOLD),
-        )]);
-    }
     let mut lines = flow_gap(items, width, GAP);
-    // The generation rate, compact, on the right of the first line.
-    let badge = crate::ui::decode_badge(app, "generation");
+    // The generation rate on the right of the first line, when the fixed-width fields leave room for it.
+    let badge = vec![
+        Span::styled("generation ", th.dim()),
+        Span::styled(
+            format!("{} tok/s", f_rate(app.derived.decode_tok_s)),
+            decode_style(app),
+        ),
+    ];
     let bw: usize = badge.iter().map(|s| tw(&s.content)).sum();
     let lw = line_w(&lines[0]);
     if lw + GAP + bw <= width {
@@ -305,10 +352,14 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     lines.extend(flow_gap(
         vec![
             vec![Span::styled(app.base.clone(), th.dim())],
-            vec![Span::styled(app.key_mode.clone(), th.dim())],
             vec![Span::styled(
                 format!("every {:.1}s", app.interval_s),
                 th.dim(),
+            )],
+            // Reserved so pausing never reflows the line.
+            vec![Span::styled(
+                if app.paused { "PAUSED" } else { "      " },
+                th.warn().add_modifier(Modifier::BOLD),
             )],
         ],
         width,
@@ -317,7 +368,7 @@ fn header(app: &App, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// "Speed right now": generation, prompt processing, time to first token, tokens per step.
+/// "Speed right now": generation, prompt processing, time to first token (one line each from 120 columns).
 pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
     let d = &app.derived;
@@ -326,7 +377,6 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
         "generation (decode)",
         "prompt processing (prefill)",
         "time to first token",
-        "tokens per step",
     ];
     // Labels aligned when the widest label plus a value fits, else unpadded.
     let lw = if width >= 60 {
@@ -336,131 +386,115 @@ pub fn speed(app: &App, width: usize) -> Vec<Line<'static>> {
     };
     let mut out = Vec::new();
 
-    let gen_v = match d.decode_tok_s {
-        Some(v) => format!("{} tok/s", fmt_rate(v)),
-        None => "n/a tok/s".into(),
-    };
-    let mut gen_items = vec![labelled(
-        labels[0],
-        lw,
-        vec![Span::styled(
-            gen_v,
-            decode_style(app).add_modifier(Modifier::BOLD),
-        )],
-        th,
-    )];
-    match d.decode_tok_s {
-        Some(v) if n > 1 => gen_items.push(vec![Span::raw(format!(
-            "= {n} requests × {} tok/s",
-            fmt_rate(v / n as f64)
-        ))]),
-        Some(v) if v > 0.0 => gen_items.push(vec![Span::styled("1 request", th.dim())]),
-        Some(_) => gen_items.push(vec![Span::styled("idle", th.dim())]),
-        None => {}
-    }
-    if app.decode_max > 0.0 {
-        gen_items.push(vec![Span::styled(
-            format!("session max {} tok/s", fmt_rate(app.decode_max.round())),
-            th.dim(),
-        )]);
-    }
-    out.extend(flow_gap(gen_items, width, GAP));
-
-    let mut pp = vec![labelled(
-        labels[1],
-        lw,
-        vec![Span::styled(
-            format!(
-                "{} tok/s now",
-                d.prompt_tok_s.map(fmt_rate).unwrap_or_else(|| "n/a".into())
+    let per_req = d
+        .decode_tok_s
+        .filter(|v| *v > 0.0 && n > 0)
+        .map(|v| v / n as f64);
+    out.extend(flow_gap(
+        vec![
+            labelled(
+                labels[0],
+                lw,
+                vec![Span::styled(
+                    format!("{} tok/s", f_rate(d.decode_tok_s)),
+                    decode_style(app).add_modifier(Modifier::BOLD),
+                )],
+                th,
             ),
-            Style::new(),
-        )],
-        th,
-    )];
-    pp.push(match last_big_prompt(app) {
-        Some((new, s, r)) => vec![
-            Span::styled("last big prompt ", th.dim()),
-            Span::raw(format!("{} tok/s", fmt_num(r.round()))),
-            Span::styled(
-                format!(" ({} new tokens in {s:.2} s)", fmt_tok(new)),
-                th.dim(),
-            ),
+            vec![
+                Span::raw(f_int(Some(n as f64), 2)),
+                Span::styled(" generating × ", th.dim()),
+                Span::raw(f_rate(per_req)),
+                Span::styled(" tok/s each", th.dim()),
+            ],
+            vec![
+                Span::styled("session max ", th.dim()),
+                Span::raw(f_rate((app.decode_max > 0.0).then_some(app.decode_max))),
+                Span::styled(" tok/s", th.dim()),
+            ],
         ],
-        None => vec![Span::styled("last big prompt n/a", th.dim())],
-    });
-    out.extend(flow_gap(pp, width, GAP));
+        width,
+        GAP,
+    ));
+
+    let big = last_big_prompt(app);
+    out.extend(flow_gap(
+        vec![
+            labelled(
+                labels[1],
+                lw,
+                vec![
+                    Span::raw(format!("{} tok/s", f_rate(d.prompt_tok_s))),
+                    Span::styled(" now", th.dim()),
+                ],
+                th,
+            ),
+            vec![
+                Span::styled("last big prompt ", th.dim()),
+                Span::raw(format!("{} tok/s", f_rate(big.map(|b| b.2)))),
+                Span::styled(" (", th.dim()),
+                Span::raw(f_tok(big.map(|b| b.0))),
+                Span::styled(" new tokens in ", th.dim()),
+                Span::raw(fx(big.map(|b| b.1), 6, 2)),
+                Span::styled(" s)", th.dim()),
+            ],
+        ],
+        width,
+        GAP,
+    ));
 
     let rec = recent(app);
     let last_ttft = rec.iter().find_map(|r| num(r, "ttft_ms"));
     let ttfts: Vec<f64> = rec.iter().filter_map(|r| num(r, "ttft_ms")).collect();
     let k = ttfts.len();
     let med = percentile(ttfts, 0.5);
-    let ttft = vec![
-        labelled(
-            labels[2],
-            lw,
-            vec![
-                Span::styled(
-                    last_ttft.map(fmt_ms).unwrap_or_else(|| "n/a".into()),
-                    ttft_style(last_ttft, th).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(" last request", th.dim()),
-            ],
-            th,
-        ),
+    out.extend(flow_gap(
         vec![
-            Span::styled(
-                med.map(fmt_ms).unwrap_or_else(|| "n/a".into()),
-                ttft_style(med, th),
+            labelled(
+                labels[2],
+                lw,
+                vec![
+                    Span::styled(
+                        f_ms(last_ttft),
+                        ttft_style(last_ttft, th).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(" last request", th.dim()),
+                ],
+                th,
             ),
-            Span::styled(format!(" median of last {k}"), th.dim()),
+            vec![
+                Span::styled(f_ms(med), ttft_style(med, th)),
+                Span::styled(" median of last ", th.dim()),
+                Span::raw(f_int(Some(k as f64), 2)),
+            ],
         ],
-    ];
-    out.extend(flow_gap(ttft, width, GAP));
-
-    let tps = tokens_per_step(app);
-    let tps_s = tps
-        .map(|v| format!("{v:.1}"))
-        .unwrap_or_else(|| "n/a".into());
-    let tp = vec![
-        labelled(labels[3], lw, vec![Span::raw(tps_s.clone())], th),
-        vec![Span::styled(
-            format!("(speculative decoding: ~{tps_s} tokens accepted per model pass)"),
-            th.dim(),
-        )],
-        item(
-            "acceptance",
-            d.draft_acceptance
-                .map(|a| format!("{:.0} %", a * 100.0))
-                .unwrap_or_else(|| "n/a".into()),
-            Style::new(),
-            th,
-        ),
-    ];
-    out.extend(flow_gap(tp, width, GAP));
+        width,
+        GAP,
+    ));
     out
 }
 
-/// `min a · avg b · max c <unit>`.
-fn stat_text(s: Option<(f64, f64, f64)>, unit: &str) -> String {
-    match s {
-        Some((a, b, c)) => format!(
-            "min {} · avg {} · max {} {unit}",
-            fmt_rate(a),
-            fmt_rate(b),
-            fmt_rate(c)
-        ),
-        None => "no data yet".into(),
-    }
+/// `min a · avg b · max c <unit>` in fixed-width fields.
+fn stat_text(s: Option<(f64, f64, f64)>, unit: &str, prec: usize) -> String {
+    let (a, b, c) = match s {
+        Some((a, b, c)) => (Some(a), Some(b), Some(c)),
+        None => (None, None, None),
+    };
+    format!(
+        "min {} · avg {} · max {} {unit}",
+        fx(a, 7, prec),
+        fx(b, 7, prec),
+        fx(c, 7, prec)
+    )
 }
 
 /// `avg b <unit> (max c)`, the collapsed form.
-fn stat_short(s: Option<(f64, f64, f64)>, unit: &str) -> String {
-    match s {
-        Some((_, b, c)) => format!("avg {} {unit} (max {})", fmt_rate(b), fmt_rate(c)),
-        None => "no data yet".into(),
-    }
+fn stat_short(s: Option<(f64, f64, f64)>, unit: &str, prec: usize) -> String {
+    format!(
+        "avg {} {unit} (max {})",
+        fx(s.map(|s| s.1), 7, prec),
+        fx(s.map(|s| s.2), 7, prec)
+    )
 }
 
 /// The collapsed trends line.
@@ -472,13 +506,13 @@ fn trends_line(app: &App, width: usize) -> Vec<Line<'static>> {
             vec![Span::styled("trends, last 5 min", th.title())],
             item(
                 "generation",
-                stat_short(gen_stats(&g), "tok/s"),
+                stat_short(gen_stats(&g), "tok/s", 1),
                 Style::new(),
                 th,
             ),
             item(
                 "first token",
-                stat_short(ttft_stats(&t), "ms"),
+                stat_short(ttft_stats(&t), "ms", 0),
                 Style::new(),
                 th,
             ),
@@ -487,6 +521,9 @@ fn trends_line(app: &App, width: usize) -> Vec<Line<'static>> {
         GAP,
     )
 }
+
+/// Rows of the full trends block: heading, sparkline, stats line.
+const TRENDS_H: usize = 1 + SPARK_H + 1;
 
 fn draw_trends(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
@@ -505,7 +542,7 @@ fn draw_trends(f: &mut Frame, area: Rect, app: &App) {
             &g,
             false,
             th.series("decode"),
-            stat_text(gen_stats(&g), "tok/s"),
+            stat_text(gen_stats(&g), "tok/s", 1),
         ),
         (
             b,
@@ -513,12 +550,12 @@ fn draw_trends(f: &mut Frame, area: Rect, app: &App) {
             &t,
             true,
             th.series("prompt"),
-            stat_text(ttft_stats(&t), "ms"),
+            stat_text(ttft_stats(&t), "ms", 0),
         ),
     ] {
         let [h, s, l] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Fill(1),
+            Constraint::Length(SPARK_H as u16),
             Constraint::Length(1),
         ])
         .areas(r);
@@ -535,8 +572,35 @@ fn draw_trends(f: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-/// The active-requests table (up to `max_rows`) and the "N more" line.
-/// Returns the lines and the table's column headers (recorded as labels only when the block is drawn).
+/// Request table columns: header, cell width, right-aligned.
+const REQ_COLS: [(&str, usize, bool); 7] = [
+    ("request", 18, false),
+    ("phase", 14, false),
+    ("prompt", 10, true),
+    ("generated", 10, true),
+    ("speed", 13, true),
+    ("first token", 11, true),
+    ("running for", 11, true),
+];
+
+/// The column set shown at `width` (the width only): drop the id, then the duration, until the table fits
+/// (the details are on page 3).
+fn req_set(width: usize) -> Vec<usize> {
+    let sets = [
+        vec![0usize, 1, 2, 3, 4, 5, 6],
+        vec![1, 2, 3, 4, 5, 6],
+        vec![1, 2, 3, 4, 5],
+        vec![1, 2, 3, 4],
+    ];
+    let w = |s: &Vec<usize>| s.iter().map(|i| REQ_COLS[*i].1).sum::<usize>() + 2 * (s.len() - 1);
+    sets.iter()
+        .find(|s| w(s) <= width)
+        .unwrap_or(&sets[3])
+        .clone()
+}
+
+/// The active-requests table: the column header, exactly `max_rows` rows (blank when there are fewer requests)
+/// and the "N more" line. Returns the lines and the column headers.
 fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Vec<String>) {
     let th = app.theme;
     let all = app
@@ -545,21 +609,9 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
         .map_or(0, Vec::len);
     let now = now_s(app);
     let rows = app.top_requests(max_rows);
-    if app
+    let published = !app
         .metrics()
-        .is_some_and(|m| metrics::requests(m).is_none())
-    {
-        return (
-            vec![Line::styled(
-                "per-request rows not published by this engine (requests[] in /metrics)",
-                th.dim(),
-            )],
-            Vec::new(),
-        );
-    }
-    if rows.is_empty() {
-        return (vec![Line::styled("no requests yet", th.dim())], Vec::new());
-    }
+        .is_some_and(|m| metrics::requests(m).is_none());
     let cell = |r: &Value, c: usize| -> String {
         let n = |k: &str| num(r, k);
         match c {
@@ -576,15 +628,13 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
                 .map(|v| format!("{} tok", fmt_tok(v)))
                 .unwrap_or("-".into()),
             4 => match (r.get("phase").and_then(Value::as_str), n("tok_s_recent")) {
-                (Some("decode"), Some(v)) => format!("{} tok/s", fmt_rate(v)),
+                (Some("decode"), Some(v)) => format!("{v:.1} tok/s"),
                 _ => match (n("generated_tokens"), gen_seconds(r, now)) {
-                    (Some(g), Some(s)) if s > 0.0 && g > 0.0 => {
-                        format!("{} tok/s", fmt_rate(g / s))
-                    }
+                    (Some(g), Some(s)) if s > 0.0 && g > 0.0 => format!("{:.1} tok/s", g / s),
                     _ => "-".into(),
                 },
             },
-            5 => n("ttft_ms").map(fmt_ms).unwrap_or("-".into()),
+            5 => n("ttft_ms").map(|v| f_ms(Some(v))).unwrap_or("-".into()),
             6 => match (
                 n("started_at"),
                 n("finished_at").map(|e| e / 1000.0).or(now),
@@ -595,59 +645,58 @@ fn requests(app: &App, width: usize, max_rows: usize) -> (Vec<Line<'static>>, Ve
             _ => String::new(),
         }
     };
-    let heads: [(&str, bool); 7] = [
-        ("request", false),
-        ("phase", false),
-        ("prompt", true),
-        ("generated", true),
-        ("speed", true),
-        ("first token", true),
-        ("running for", true),
-    ];
-    // Drop the id, then the duration, until the table fits (the details are on page 3).
-    for set in [
-        vec![0usize, 1, 2, 3, 4, 5, 6],
-        vec![1, 2, 3, 4, 5, 6],
-        vec![1, 2, 3, 4, 5],
-        vec![1, 2, 3, 4],
-    ] {
-        let cols: Vec<Col> = set.iter().map(|i| col(heads[*i].0, heads[*i].1)).collect();
-        let trows: Vec<TRow> = rows
-            .iter()
-            .map(|r| {
-                let phase = r.get("phase").and_then(Value::as_str).unwrap_or("");
-                TRow {
-                    cells: set
-                        .iter()
-                        .map(|i| {
-                            let st = if *i == 5 {
-                                Some(ttft_style(num(r, "ttft_ms"), th))
-                            } else {
-                                None
-                            };
-                            (cell(r, *i), st)
-                        })
-                        .collect(),
-                    style: th.phase(phase),
-                }
-            })
-            .collect();
-        let t = table(&cols, &trows, width, 0, 0, None, th);
-        if t.hidden_right == 0 || set.len() == 4 {
-            let mut lines = t.lines;
-            let more = all.saturating_sub(rows.len());
-            lines.push(Line::styled(
-                if more > 0 {
-                    format!("{more} more on page 3 (requests)")
-                } else {
-                    "all shown; details on page 3 (requests)".into()
-                },
-                th.dim(),
-            ));
-            return (lines, t.heads);
-        }
+    let set = req_set(width);
+    // Headers padded to the column width, so the table's content-based sizing is constant.
+    let cols: Vec<Col> = set
+        .iter()
+        .map(|i| {
+            let (head, w, right) = REQ_COLS[*i];
+            col(&fit(head, w, right), right)
+        })
+        .collect();
+    let mut trows: Vec<TRow> = rows
+        .iter()
+        .map(|r| {
+            let phase = r.get("phase").and_then(Value::as_str).unwrap_or("");
+            TRow {
+                cells: set
+                    .iter()
+                    .map(|i| {
+                        let (_, w, right) = REQ_COLS[*i];
+                        let st = (*i == 5).then(|| ttft_style(num(r, "ttft_ms"), th));
+                        (fit(cell(r, *i).trim(), w, right), st)
+                    })
+                    .collect(),
+                style: th.phase(phase),
+            }
+        })
+        .collect();
+    while trows.len() < max_rows {
+        trows.push(TRow {
+            cells: set
+                .iter()
+                .map(|i| (" ".repeat(REQ_COLS[*i].1), None))
+                .collect(),
+            style: Style::new(),
+        });
     }
-    unreachable!()
+    let t = table(&cols, &trows, width, 0, 0, None, th);
+    let mut lines = t.lines;
+    // An empty table says why in its first (otherwise blank) row.
+    if rows.is_empty() && max_rows > 0 {
+        let msg = if published {
+            "no requests yet"
+        } else {
+            "per-request rows not published by this engine (requests[] in /metrics)"
+        };
+        lines[1] = Line::styled(msg, th.dim());
+    }
+    lines.push(Line::from(vec![
+        Span::raw(f_int(Some(all.saturating_sub(rows.len()) as f64), 3)),
+        Span::styled(" more on page 3 (requests)", th.dim()),
+    ]));
+    let heads = set.iter().map(|i| REQ_COLS[*i].0.to_string()).collect();
+    (lines, heads)
 }
 
 fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
@@ -660,23 +709,15 @@ fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
         .iter()
         .filter_map(|r| num(r, "restored_prefix_tokens"))
         .sum();
-    let share = (prompt > 0.0).then(|| cached / prompt * 100.0);
-    let pct = |v: Option<f64>| {
-        v.map(|x| format!("{x:.0} %"))
-            .unwrap_or_else(|| "n/a".into())
-    };
-    let accept = metrics::ratio(n("draft_accepted"), n("draft_proposed")).map(|r| r * 100.0);
-    let slots = match (n("active"), n("max_seqs")) {
-        (Some(a), Some(c)) => format!("{a:.0} of {c:.0}"),
-        (Some(a), None) => format!("{a:.0}"),
-        _ => "n/a".into(),
-    };
+    let share = (prompt > 0.0).then(|| cached / prompt);
+    let accept = metrics::ratio(n("draft_accepted"), n("draft_proposed"));
+    let slots = format!("{} of {}", f_int(n("active"), 2), f_int(n("max_seqs"), 2));
     if collapsed {
         return flow_gap(
             vec![
                 vec![Span::styled("efficiency", th.title())],
-                item("prompt cache", pct(share), Style::new(), th),
-                item("drafts accepted", pct(accept), Style::new(), th),
+                item("prompt cache", f_pct(share), Style::new(), th),
+                item("drafts accepted", f_pct(accept), Style::new(), th),
                 item("request slots busy", slots, Style::new(), th),
             ],
             width,
@@ -695,25 +736,18 @@ fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
                 "prompt cache",
                 lw,
                 vec![
-                    Span::styled(pct(share), th.bold()),
-                    Span::styled(
-                        format!(
-                            " of prompt tokens served from cache (last {} requests)",
-                            rec.len()
-                        ),
-                        th.dim(),
-                    ),
+                    Span::styled(f_pct(share), th.bold()),
+                    Span::styled(" of prompt tokens served from cache (last ", th.dim()),
+                    Span::raw(f_int(Some(rec.len() as f64), 2)),
+                    Span::styled(" requests)", th.dim()),
                 ],
                 th,
             ),
-            item(
-                "tokens saved",
-                n("prefix_reused_tokens")
-                    .map(|v| format!("{} since start", fmt_tok(v)))
-                    .unwrap_or_else(|| "n/a".into()),
-                Style::new(),
-                th,
-            ),
+            vec![
+                Span::styled("tokens saved ", th.dim()),
+                Span::raw(f_tok(n("prefix_reused_tokens"))),
+                Span::styled(" since start", th.dim()),
+            ],
         ],
         width,
         GAP,
@@ -724,63 +758,68 @@ fn efficiency(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
                 "speculative decoding",
                 lw,
                 vec![
-                    Span::styled(pct(accept), th.bold()),
+                    Span::styled(f_pct(accept), th.bold()),
                     Span::styled(" of drafted tokens accepted since start", th.dim()),
                 ],
                 th,
             ),
-            item(
-                "now",
-                pct(app.derived.draft_acceptance.map(|a| a * 100.0)),
-                Style::new(),
-                th,
-            ),
+            item("now", f_pct(app.derived.draft_acceptance), Style::new(), th),
         ],
         width,
         GAP,
     ));
-    let mut conc = vec![labelled(
-        "concurrency",
-        lw,
+    out.extend(flow_gap(
         vec![
-            Span::styled(slots, th.bold()),
-            Span::styled(" request slots busy", th.dim()),
+            labelled(
+                "concurrency",
+                lw,
+                vec![
+                    Span::styled(slots, th.bold()),
+                    Span::styled(" request slots busy", th.dim()),
+                ],
+                th,
+            ),
+            item("peak", f_int(n("peak_active"), 2), Style::new(), th),
+            vec![
+                Span::raw(format!(
+                    "{} of {}",
+                    f_int(n("logical_active"), 3),
+                    f_int(n("max_live_seqs"), 3)
+                )),
+                Span::styled(" conversations held", th.dim()),
+            ],
         ],
-        th,
-    )];
-    if let Some(p) = n("peak_active") {
-        conc.push(item("peak", format!("{p:.0}"), Style::new(), th));
-    }
-    if let (Some(l), Some(c)) = (n("logical_active"), n("max_live_seqs")) {
-        conc.push(vec![
-            Span::raw(format!("{l:.0} of {c:.0}")),
-            Span::styled(" conversations held", th.dim()),
-        ]);
-    }
-    out.extend(flow_gap(conc, width, GAP));
+        width,
+        GAP,
+    ));
     out
+}
+
+/// `used / capacity` in a fixed field (`6.0 / 6.0 GiB`, `512.0 MiB / 6.0 GiB`): 19 cells, 13 compact.
+fn f_pair(u: Option<f64>, c: Option<f64>, compact: bool) -> String {
+    let s = match (u, c) {
+        (Some(u), Some(c)) => {
+            let (a, b) = (fmt_bytes(u), fmt_bytes(c));
+            // `6.0 / 6.4 GiB` when both share a unit.
+            match (a.split_once(' '), b.split_once(' ')) {
+                (Some((x, ua)), Some((y, ub))) if ua == ub => format!("{x} / {y} {ua}"),
+                _ => format!("{a} / {b}"),
+            }
+        }
+        (Some(u), None) => fmt_bytes(u),
+        _ => "n/a".into(),
+    };
+    if compact {
+        format!("{:>13}", s.replace(" / ", "/"))
+    } else {
+        format!("{s:>19}")
+    }
 }
 
 fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
     let th = app.theme;
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
-    let pair = |u: Option<f64>, c: Option<f64>| match (u, c) {
-        (Some(u), Some(c)) => {
-            let (a, b) = (fmt_bytes(u), fmt_bytes(c));
-            // `6.0 / 6.4 GiB` when both share a unit.
-            Some(match (a.split_once(' '), b.split_once(' ')) {
-                (Some((x, ua)), Some((y, ub))) if ua == ub => format!("{x} / {y} {ua}"),
-                _ => format!("{a} / {b}"),
-            })
-        }
-        (Some(u), None) => Some(fmt_bytes(u)),
-        _ => None,
-    };
-    let prefix_ram = pair(n("prefix_tier.ram_bytes"), n("prefix_tier.ram_capacity"));
-    let prefix_disk = pair(n("prefix_tier.disk_bytes"), n("prefix_tier.disk_capacity"));
-    let swap_ram = pair(n("swap.ram_bytes"), n("swap.ram_limit_bytes"));
-    let swap_disk = pair(n("swap.disk_bytes"), n("swap.disk_limit_bytes"));
     let mem_style = |r: Option<f64>| match r {
         Some(r) if r > 0.90 => th.warn(),
         _ => Style::new(),
@@ -790,14 +829,13 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
     match app.gpus() {
         GpuState::Ok(g) => {
             for g in g {
-                let mem = match (g.mem_used_mib, g.mem_total_mib) {
-                    (Some(u), Some(t)) => format!("{:.1} / {:.1} GiB", u / 1024.0, t / 1024.0),
-                    _ => "n/a".into(),
-                };
-                let busy = g
-                    .util_pct
-                    .map(|u| format!("{u:.0} %"))
-                    .unwrap_or_else(|| "n/a".into());
+                // The used field is as wide as the card's (constant) total, so it never moves.
+                let total = fx(g.mem_total_mib.map(|t| t / 1024.0), 0, 1);
+                let mem = format!(
+                    "{} / {total} GiB",
+                    fx(g.mem_used_mib.map(|u| u / 1024.0), tw(&total), 1)
+                );
+                let busy = format!("{} %", f_int(g.util_pct, 3));
                 gpu_items.push(if collapsed {
                     vec![vec![
                         Span::styled(format!("GPU {} ", g.index), th.bold()),
@@ -811,16 +849,12 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
                         item("memory", mem, mem_style(g.mem_ratio()), th),
                         item(
                             "power",
-                            g.power_w
-                                .map(|p| format!("{p:.0} W"))
-                                .unwrap_or_else(|| "n/a".into()),
+                            format!("{} W", f_int(g.power_w, 3)),
                             Style::new(),
                             th,
                         ),
                         vec![Span::styled(
-                            g.temp_c
-                                .map(|t| format!("{t:.0} C"))
-                                .unwrap_or_else(|| "n/a C".into()),
+                            format!("{} C", f_int(g.temp_c, 3)),
                             crate::ui::temp_style(g.temp_c, th),
                         )],
                     ]
@@ -835,7 +869,7 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
             ))
         }
     }
-    let na = || "n/a".to_string();
+    let prefix_ram = |c| f_pair(n("prefix_tier.ram_bytes"), n("prefix_tier.ram_capacity"), c);
     if collapsed {
         let mut items = vec![vec![Span::styled("hardware", th.title())]];
         for g in gpu_items {
@@ -844,12 +878,11 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
         if note.is_some() {
             items.push(vec![Span::styled("GPU sampling off", th.dim())]);
         }
-        items.push(item(
-            "prefix cache",
-            prefix_ram.unwrap_or_else(na).replace(" / ", "/") + " RAM",
-            Style::new(),
-            th,
-        ));
+        items.push(vec![
+            Span::styled("prefix cache ", th.dim()),
+            Span::raw(prefix_ram(true)),
+            Span::styled(" RAM", th.dim()),
+        ]);
         return flow_gap(items, width, GAP);
     }
     let mut out = Vec::new();
@@ -859,28 +892,35 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
     if let Some(s) = note {
         out.push(Line::from(s));
     }
+    // Constant height: the GPU rows stay reserved while sampling is off or failing.
+    while out.len() < GPU_ROWS {
+        out.push(Line::raw(""));
+    }
+    let tier = |label: &str, ram: String, disk: String| {
+        vec![
+            Span::styled(format!("{label} "), th.dim()),
+            Span::raw(ram),
+            Span::styled(" RAM · ", th.dim()),
+            Span::raw(disk),
+            Span::styled(" disk", th.dim()),
+        ]
+    };
     out.extend(flow_gap(
         vec![
             vec![Span::styled("cache tiers", th.bold())],
-            item(
+            tier(
                 "prompt (prefix) cache",
-                format!(
-                    "{} RAM · {} disk",
-                    prefix_ram.unwrap_or_else(na),
-                    prefix_disk.unwrap_or_else(na)
+                prefix_ram(false),
+                f_pair(
+                    n("prefix_tier.disk_bytes"),
+                    n("prefix_tier.disk_capacity"),
+                    false,
                 ),
-                Style::new(),
-                th,
             ),
-            item(
+            tier(
                 "paused-conversation swap",
-                format!(
-                    "{} RAM · {} disk",
-                    swap_ram.unwrap_or_else(na),
-                    swap_disk.unwrap_or_else(na)
-                ),
-                Style::new(),
-                th,
+                f_pair(n("swap.ram_bytes"), n("swap.ram_limit_bytes"), false),
+                f_pair(n("swap.disk_bytes"), n("swap.disk_limit_bytes"), false),
             ),
         ],
         width,
@@ -889,7 +929,9 @@ fn hardware(app: &App, width: usize, collapsed: bool) -> Vec<Line<'static>> {
     out
 }
 
-fn totals(app: &App, width: usize) -> Vec<Line<'static>> {
+/// Session totals (page 2; they used to close the overview): requests, tokens, average speed, first token
+/// average and p95, errors.
+pub fn session_totals(app: &App) -> Vec<Kv> {
     let th = app.theme;
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
@@ -914,96 +956,62 @@ fn totals(app: &App, width: usize) -> Vec<Line<'static>> {
     let k = ttfts.len();
     let p95 = percentile(ttfts, 0.95);
     let errors = n("request_errors.total");
-    let mut out = Vec::new();
-    out.extend(flow_gap(
-        vec![
-            item(
-                "requests served",
-                n("requests_completed")
-                    .map(|v| format!("{v:.0}"))
-                    .unwrap_or_else(|| "n/a".into()),
-                th.bold(),
-                th,
-            ),
-            item(
-                "tokens generated",
-                m.and_then(|m| metrics::first(m, &metrics::GENERATED_TOKENS))
-                    .map(fmt_tok)
-                    .unwrap_or_else(|| "n/a".into()),
-                th.bold(),
-                th,
-            ),
-            item(
-                "avg generation speed",
-                avg_speed
-                    .map(|v| {
-                        format!(
-                            "{} tok/s per request (last {} finished)",
-                            fmt_rate(v),
-                            done.len()
-                        )
-                    })
-                    .unwrap_or_else(|| "n/a".into()),
-                Style::new(),
-                th,
-            ),
-        ],
-        width,
-        GAP,
-    ));
-    out.extend(flow_gap(
-        vec![
-            item(
-                "first token avg",
-                match (ttft_avg, n("ttft_count")) {
-                    (Some(a), Some(c)) => format!("{} (all {c:.0})", fmt_ms(a)),
-                    (Some(a), None) => fmt_ms(a),
-                    _ => "n/a".into(),
-                },
-                ttft_style(ttft_avg, th),
-                th,
-            ),
-            item(
-                "p95",
-                p95.map(|v| format!("{} (last {k})", fmt_ms(v)))
-                    .unwrap_or_else(|| "n/a".into()),
-                ttft_style(p95, th),
-                th,
-            ),
-        ],
-        width,
-        GAP,
-    ));
-    let last = match app.last_error() {
-        Some(e) => vec![
-            Span::styled("last error ", th.dim()),
-            Span::styled(format!("{} UTC ", fmt_hms(e.unix_ms)), th.dim()),
-            Span::styled(e.text.clone(), th.err()),
-        ],
-        None => vec![
-            Span::styled("last error ", th.dim()),
-            Span::styled("none", th.ok()),
-        ],
-    };
-    out.extend(flow_gap(
-        vec![
-            item(
-                "errors",
-                errors
-                    .map(|v| format!("{v:.0}"))
-                    .unwrap_or_else(|| "n/a".into()),
-                match errors {
-                    Some(e) if e > 0.0 => th.err(),
-                    _ => th.ok(),
-                },
-                th,
-            ),
-            last,
-        ],
-        width,
-        GAP,
-    ));
-    out
+    let na = || "n/a".to_string();
+    vec![
+        kv(
+            "requests served",
+            n("requests_completed")
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(na),
+            th.bold(),
+        ),
+        kv(
+            "tokens generated",
+            m.and_then(|m| metrics::first(m, &metrics::GENERATED_TOKENS))
+                .map(fmt_tok)
+                .unwrap_or_else(na),
+            th.bold(),
+        ),
+        kv(
+            "tok/s per request",
+            avg_speed
+                .map(|v| format!("{} (last {})", fmt_rate(v), done.len()))
+                .unwrap_or_else(na),
+            Style::new(),
+        ),
+        kv(
+            "first token avg",
+            match (ttft_avg, n("ttft_count")) {
+                (Some(a), Some(c)) => format!("{} (all {c:.0})", fmt_ms(a)),
+                (Some(a), None) => fmt_ms(a),
+                _ => na(),
+            },
+            ttft_style(ttft_avg, th),
+        ),
+        kv(
+            "first token p95",
+            p95.map(|v| format!("{} (last {k})", fmt_ms(v)))
+                .unwrap_or_else(na),
+            ttft_style(p95, th),
+        ),
+        kv(
+            "errors",
+            errors.map(|v| format!("{v:.0}")).unwrap_or_else(na),
+            match errors {
+                Some(e) if e > 0.0 => th.err(),
+                _ => th.ok(),
+            },
+        ),
+    ]
+}
+
+/// The newest error event as `HH:MM:SS UTC text`, cut to `w` cells (page 9).
+pub fn last_error_text(app: &App, w: usize) -> Option<String> {
+    app.last_error().map(|e| {
+        fit(&format!("{} UTC {}", fmt_hms(e.unix_ms), e.text), w, false)
+            .trim_end()
+            .to_string()
+    })
 }
 
 // ---------------------------------------------------------------- layout
@@ -1024,129 +1032,130 @@ pub const DROP_ORDER: [Block; 4] = [
     Block::Requests,
 ];
 
+/// One vertical part of the page.
+enum Part {
+    Lines(Vec<Line<'static>>),
+    /// The drawn trends block (`TRENDS_H` rows).
+    Trends,
+    /// The blank line between blocks.
+    Gap,
+}
+
+impl Part {
+    fn height(&self) -> usize {
+        match self {
+            Part::Lines(l) => l.len(),
+            Part::Trends => TRENDS_H,
+            Part::Gap => 1,
+        }
+    }
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
     let w = area.width as usize;
     let tw_ = w.saturating_sub(1);
-    let head = header(app, tw_);
-    let spd = speed(app, tw_);
-    let tot = totals(app, tw_);
-    // Fixed: header, the speed block and the totals with their headings.
-    let fixed = head.len() + 1 + spd.len() + 1 + tot.len();
     let h = area.height as usize;
-
-    // Full layout: every block expanded.
-    let full_eff = efficiency(app, tw_, false);
-    let full_hw = hardware(app, tw_, false);
-    let (full_req, full_heads) = requests(app, tw_, 5);
-    let full_need = fixed + 1 + full_req.len() + 1 + full_eff.len() + 1 + full_hw.len() + 5;
-    let full = w >= FULL_WIDTH && full_need <= h;
-
-    let (req, eff, hw, trend_h, trend_line, req_heads);
+    let titled = |title: &str, body: Vec<Line<'static>>| {
+        let mut b = vec![heading(title, w, th)];
+        b.extend(body);
+        b
+    };
+    let head = header(app, tw_);
+    let speed_block = titled("Speed right now", speed(app, tw_));
+    let n_act = app.metrics().and_then(|m| metrics::num(m, "active"));
+    let req_title = format!("Requests · {} active", f_int(n_act, 2));
+    // Below the speed block: each block after one blank line; every height depends on the size only.
+    // Bodies first (titles are added once a block is kept, so only drawn headings are recorded as labels):
+    // (block, part, heading or "").
+    let need = |bs: &[(Block, Part, String)]| {
+        head.len()
+            + 1
+            + speed_block.len()
+            + bs.iter()
+                .map(|(_, p, t)| 1 + p.height() + usize::from(!t.is_empty()))
+                .sum::<usize>()
+    };
+    let (full_req, full_heads) = requests(app, tw_, REQ_ROWS);
+    let full_blocks = vec![
+        (Block::Trends, Part::Trends, String::new()),
+        (Block::Requests, Part::Lines(full_req), req_title.clone()),
+        (
+            Block::Efficiency,
+            Part::Lines(efficiency(app, tw_, false)),
+            "Efficiency".into(),
+        ),
+        (
+            Block::Hardware,
+            Part::Lines(hardware(app, tw_, false)),
+            "Hardware".into(),
+        ),
+    ];
     let mut hidden: Vec<&str> = Vec::new();
-    if full {
-        req = full_req;
-        req_heads = full_heads;
-        eff = full_eff;
-        hw = full_hw;
-        trend_h = 5 + (h - full_need);
-        trend_line = Vec::new();
+    let (blocks, req_heads) = if w >= FULL_WIDTH && need(&full_blocks) <= h {
+        (full_blocks, full_heads)
     } else {
-        let (mut r, heads) = requests(app, tw_, 3);
-        req_heads = heads;
-        let mut e = efficiency(app, tw_, true);
-        let mut g = hardware(app, tw_, true);
-        let mut t = trends_line(app, tw_);
-        let need = |r: &Vec<Line>, e: &Vec<Line>, g: &Vec<Line>, t: &Vec<Line>| {
-            fixed + if r.is_empty() { 0 } else { 1 + r.len() } + e.len() + g.len() + t.len()
-        };
+        let (r, heads) = requests(app, tw_, REQ_ROWS_SHORT);
+        let mut bs = vec![
+            (
+                Block::Trends,
+                Part::Lines(trends_line(app, tw_)),
+                String::new(),
+            ),
+            (Block::Requests, Part::Lines(r), req_title.clone()),
+            (
+                Block::Efficiency,
+                Part::Lines(efficiency(app, tw_, true)),
+                String::new(),
+            ),
+            (
+                Block::Hardware,
+                Part::Lines(hardware(app, tw_, true)),
+                String::new(),
+            ),
+        ];
         for b in DROP_ORDER {
-            if need(&r, &e, &g, &t) <= h {
+            // Once a block is hidden, one more row carries the "hidden at this size" note.
+            if need(&bs) + usize::from(!hidden.is_empty()) <= h {
                 break;
             }
-            let (v, name) = match b {
-                Block::Requests => (&mut r, "requests"),
-                Block::Hardware => (&mut g, "hardware"),
-                Block::Efficiency => (&mut e, "efficiency"),
-                Block::Trends => (&mut t, "trends"),
-            };
-            v.clear();
-            hidden.push(name);
+            bs.retain(|(k, _, _)| *k != b);
+            hidden.push(match b {
+                Block::Requests => "requests",
+                Block::Hardware => "hardware",
+                Block::Efficiency => "efficiency",
+                Block::Trends => "trends",
+            });
         }
-        req = r;
-        eff = e;
-        hw = g;
-        trend_h = 0;
-        trend_line = t;
-    }
-    let hd = |title: &str| heading(title, w, th);
-    let mut constraints = vec![Constraint::Length(head.len() as u16)];
-    let mut parts: Vec<Option<Vec<Line<'static>>>> = vec![Some(head)];
-    fn push(
-        parts: &mut Vec<Option<Vec<Line<'static>>>>,
-        c: &mut Vec<Constraint>,
-        lines: Vec<Line<'static>>,
-    ) {
-        c.push(Constraint::Length(lines.len() as u16));
-        parts.push(Some(lines));
-    }
-    let mut speed_block = vec![hd("Speed right now")];
-    speed_block.extend(spd);
-    push(&mut parts, &mut constraints, speed_block);
-    let trends_at = parts.len();
-    if full {
-        constraints.push(Constraint::Length(trend_h as u16));
-        parts.push(None);
-    } else if !trend_line.is_empty() {
-        push(&mut parts, &mut constraints, trend_line);
-    }
-    if !req.is_empty() {
-        let n_act = app
-            .metrics()
-            .and_then(|m| metrics::num(m, "active"))
-            .unwrap_or(0.0);
-        let mut b = vec![hd(&format!("Requests · {n_act:.0} active"))];
-        b.extend(req);
+        (bs, heads)
+    };
+    if blocks.iter().any(|(b, _, _)| *b == Block::Requests) {
         req_heads.iter().for_each(|h| note_label(h));
-        push(&mut parts, &mut constraints, b);
     }
-    if full {
-        let mut b = vec![hd("Efficiency")];
-        b.extend(eff);
-        push(&mut parts, &mut constraints, b);
-        let mut b = vec![hd("Hardware")];
-        b.extend(hw);
-        push(&mut parts, &mut constraints, b);
-    } else {
-        if !eff.is_empty() {
-            push(&mut parts, &mut constraints, eff);
-        }
-        if !hw.is_empty() {
-            push(&mut parts, &mut constraints, hw);
-        }
+    let mut parts = vec![Part::Lines(head), Part::Gap, Part::Lines(speed_block)];
+    for (_, p, title) in blocks {
+        parts.push(Part::Gap);
+        parts.push(match p {
+            Part::Lines(l) if !title.is_empty() => Part::Lines(titled(&title, l)),
+            p => p,
+        });
     }
-    let up = app
-        .uptime_s()
-        .map(|u| format!("Totals since the engine started ({} ago)", fmt_dur(u)))
-        .unwrap_or_else(|| "Totals since the engine started".into());
-    let mut b = vec![hd(&up)];
-    let mut tot = tot;
-    if !hidden.is_empty()
-        && let Some(last) = tot.last_mut()
-    {
-        let note = format!("   hidden at this size: {}", hidden.join(", "));
-        if line_w(last) + tw(&note) <= tw_ {
-            last.spans.push(Span::styled(note, th.dim()));
-        }
+    if !hidden.is_empty() {
+        parts.push(Part::Lines(vec![Line::styled(
+            format!("hidden at this size: {}", hidden.join(", ")),
+            th.dim(),
+        )]));
     }
-    b.extend(tot);
-    push(&mut parts, &mut constraints, b);
+    let mut constraints: Vec<Constraint> = parts
+        .iter()
+        .map(|p| Constraint::Length(p.height() as u16))
+        .collect();
     constraints.push(Constraint::Min(0));
     let areas = Layout::vertical(constraints).split(area);
     for (i, p) in parts.into_iter().enumerate() {
         let r = areas[i];
         match p {
-            Some(lines) => {
+            Part::Lines(lines) => {
                 // One space of left margin except the headings, which start at column 0.
                 let lines: Vec<Line> = lines
                     .into_iter()
@@ -1160,8 +1169,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
                     .collect();
                 f.render_widget(Paragraph::new(lines), r);
             }
-            None if i == trends_at => draw_trends(f, r, app),
-            None => {}
+            Part::Trends => draw_trends(f, r, app),
+            Part::Gap => {}
         }
     }
 }
