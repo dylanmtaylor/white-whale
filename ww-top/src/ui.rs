@@ -1279,15 +1279,20 @@ fn tab_spans(app: &App, compact: bool) -> Vec<Span<'static>> {
 /// Keys shown in the footer for the current page (the full list is in the `?` overlay).
 fn footer_keys(app: &App) -> Vec<&'static str> {
     let mut k: Vec<&'static str> = match app.page {
-        Page::Requests => vec!["j/k select", "h/l columns", "s sort", "S snapshot"],
+        Page::Requests => vec![
+            "↑/↓ select",
+            "h/l Shift-←/→ columns",
+            "s sort",
+            "S snapshot",
+        ],
         Page::Counters | Page::Flags => {
-            vec!["/ filter", "j/k scroll", "g/G top/bottom", "s snapshot"]
+            vec!["/ filter", "↑/↓ scroll", "g/G top/bottom", "s snapshot"]
         }
         Page::Overview => vec!["s snapshot"],
-        _ => vec!["j/k scroll", "s snapshot"],
+        _ => vec!["↑/↓ scroll", "s snapshot"],
     };
     k.extend([
-        "1-8/Tab pages",
+        "←/→ 1-8 pages",
         "? help",
         "p pause",
         "+/- interval",
@@ -1347,7 +1352,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
 
 /// Every key, for the `?` overlay and docs/dashboard.md.
 pub const HELP_KEYS: [(&str, &str); 17] = [
-    ("1-8, Tab, Shift-Tab", "switch page"),
+    ("1-8, Tab, Shift-Tab, ← / →", "switch page"),
     ("?", "this help (Esc or ? closes)"),
     ("q, Ctrl-C", "quit (Esc too, unless a filter is set)"),
     ("p, space", "pause / resume polling"),
@@ -1355,10 +1360,13 @@ pub const HELP_KEYS: [(&str, &str); 17] = [
     ("r", "reset rate baselines"),
     ("s", "save a JSON snapshot (requests page: sort)"),
     ("S", "save a JSON snapshot (every page)"),
-    ("j / k, arrows", "scroll; requests: move the selection"),
+    ("j / k, ↑ / ↓", "scroll; requests: move the selection"),
     ("PgDn / PgUp", "scroll one screen"),
     ("g / G, Home / End", "top / bottom"),
-    ("h / l, arrows", "requests: scroll columns sideways"),
+    (
+        "h / l, Shift or Ctrl + ← / →",
+        "requests: scroll columns sideways",
+    ),
     (
         "s (requests)",
         "cycle sort: newest, context, tok/s, TTFT, phase, id",

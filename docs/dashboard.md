@@ -64,7 +64,7 @@ The `?` overlay lists the same keys.
 
 | Key | Action |
 |---|---|
-| `1`–`8`, `Tab`, `Shift-Tab` | Switch page ([Pages](#pages)) |
+| `1`–`8`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page, `Shift-Tab` and `←` to the previous one, both wrap |
 | `?` | Help overlay; `Esc` or `?` closes it |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
@@ -72,10 +72,10 @@ The `?` overlay lists the same keys.
 | `r` | Reset rate baselines: `avg/s` and the time series restart from the current sample |
 | `s` | Save the snapshot document as `ww-top-snapshot-<unix_ms>.json` in the working directory. On the requests page `s` cycles the sort instead |
 | `S` | Save the snapshot document on every page |
-| `j` / `k`, arrows | Scroll; on the requests page, move the selected row |
+| `j` / `k`, `↓` / `↑` | Scroll one row; on the requests page, move the selected row |
 | `PgDn` / `PgUp` | Scroll one screen |
 | `g` / `G`, `Home` / `End` | Top / bottom |
-| `h` / `l`, left / right | Requests page: scroll the columns sideways (the `id` column stays) |
+| `h` / `l`, `Shift` or `Ctrl` + `←` / `→` | Requests page: scroll the columns sideways (the `id` column stays). `Ctrl` is for terminals that do not report `Shift` with the arrows |
 | `/` | Counters and flags pages: filter by substring (case-insensitive); `Enter` keeps it, `Esc` clears it |
 
 ## Pages
@@ -114,7 +114,7 @@ Nothing is cut at any size from 120 columns up:
 
 | Element | Rule |
 |---|---|
-| Tables | Column widths come from the content (header and every value), values right-aligned with units. Only whole columns are drawn; a table wider than the terminal scrolls sideways with `h`/`l` (requests page), the title says how many columns are hidden on each side |
+| Tables | Column widths come from the content (header and every value), values right-aligned with units. Only whole columns are drawn; a table wider than the terminal scrolls sideways with `h`/`l` or `Shift`+`←`/`→` (requests page), the title says how many columns are hidden on each side |
 | Titles | Each panel picks the longest title variant that fits its width |
 | Label/value rows | The header and "now" rows wrap between items, never inside one |
 | Section pages (3, 4, 5, 8) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
@@ -377,5 +377,5 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 | `gpu::tests` | The `nvidia-smi` CSV parser with `[N/A]` / `[Not Supported]` fields and a comma in the name; the `PATH` lookup behind the `--no-gpu` fallback |
 | `config::tests` | Base, key and GPU resolution order (including the in-container port and GPU defaults), the legacy prefix fallbacks, env-file order, the `serve --port` parser |
 | `tests/stub.rs` | `--json` and `--screen` against an in-process HTTP stub serving the fixtures (`metrics-sample.json`, recorded from the live engine; `metrics-proposed.json`; `metrics-engine.json`, the engine's serializer); `--screen --page N` for every page, `--page` range, `--no-color`; 401 and connection-refused handling; the key never printed; the no-terminal fallback |
-| `tests/pages.rs` | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; panel dropping on a small overview; colour on and off give the same text |
+| `tests/pages.rs` | Every page at 120x40 and 200x60 with every fixture (plus `metrics-v2-live.json`, production `/metrics` of 2026-12-11), each drawn header and title whole; page keys and their arrow-key equivalents; requests sort, selection and sideways scroll; counters and flags filters; the help overlay; panel dropping on a small overview; colour on and off give the same text |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |
