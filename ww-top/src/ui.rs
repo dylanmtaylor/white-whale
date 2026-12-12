@@ -151,12 +151,13 @@ pub fn pad(s: &str, w: usize, right: bool) -> String {
 
 // ---------------------------------------------------------------- layout helpers
 
-/// A bordered panel with an accent title (recorded as a label).
+/// A rounded panel with a dim-accent border and a bold accent title (recorded as a label), as on page 1.
 pub fn panel(th: Theme, title: &str) -> Block<'static> {
     note_label(title);
     Block::bordered()
+        .border_type(ratatui::widgets::BorderType::Rounded)
         .title(Span::styled(title.to_string(), th.title()))
-        .border_style(th.dim())
+        .border_style(th.border())
 }
 
 /// The first title variant that fits a panel `width` cells wide (borders and a space each side).
@@ -347,7 +348,20 @@ pub struct Kv {
     pub val: String,
     pub rate: Option<String>,
     pub style: Style,
+    /// A gauge before the value: `Some(ratio)` (`Some(None)`: an empty gauge), drawn in the row's style.
+    pub gauge: Option<Option<f64>>,
 }
+
+impl Kv {
+    /// This row with a gauge of `r` (0..=1).
+    pub fn with_gauge(mut self, r: Option<f64>) -> Kv {
+        self.gauge = Some(r);
+        self
+    }
+}
+
+/// Cells inside the brackets of a section row's gauge.
+pub const KV_GAUGE_W: usize = 5;
 
 pub fn kv(key: &str, val: String, style: Style) -> Kv {
     Kv {
@@ -355,19 +369,37 @@ pub fn kv(key: &str, val: String, style: Style) -> Kv {
         val,
         rate: None,
         style,
+        gauge: None,
     }
 }
 
 /// A section of aligned key / value (/ rate) rows; a rate column gets a `value  /s` header row.
 pub fn kv_section(title: &str, rows: Vec<Kv>, th: Theme) -> Section {
     let kw = rows.iter().map(|r| tw(&r.key)).max().unwrap_or(0);
-    let vw = rows
+    // The value area: gauge rows put `[gauge] ` before a right-aligned value; other rows right-align their
+    // value in the whole area (a long `n/a (no metric)` may use the gauge's cells).
+    let gauge_cells = KV_GAUGE_W + 3;
+    let vw_g = rows
         .iter()
+        .filter(|r| r.gauge.is_some())
+        .map(|r| tw(&r.val))
+        .chain([5])
+        .max()
+        .unwrap_or(5);
+    let vw_o = rows
+        .iter()
+        .filter(|r| r.gauge.is_none())
         .map(|r| tw(&r.val))
         .chain([5])
         .max()
         .unwrap_or(5);
     let has_rate = rows.iter().any(|r| r.rate.is_some());
+    let has_gauge = rows.iter().any(|r| r.gauge.is_some());
+    let vw = if has_gauge {
+        (gauge_cells + vw_g).max(vw_o)
+    } else {
+        vw_o
+    };
     let rw = rows
         .iter()
         .filter_map(|r| r.rate.as_deref().map(tw))
@@ -384,11 +416,24 @@ pub fn kv_section(title: &str, rows: Vec<Kv>, th: Theme) -> Section {
         ]));
     }
     for r in rows {
+        // `n/a` (no metric, not yet measured) is dimmed whatever the row's colour.
+        let style = if r.val.starts_with("n/a") {
+            th.dim()
+        } else {
+            r.style
+        };
         let mut spans = vec![
             Span::styled(pad(&r.key, kw, false), th.dim()),
             Span::raw("  "),
-            Span::styled(pad(&r.val, vw, true), r.style),
         ];
+        match r.gauge {
+            Some(g) => {
+                spans.extend(gauge_spans(g, KV_GAUGE_W, None, style, th));
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(pad(&r.val, vw - gauge_cells, true), style));
+            }
+            None => spans.push(Span::styled(pad(&r.val, vw, true), style)),
+        }
         if has_rate {
             let rate = r.rate.unwrap_or_default();
             let st = if rate.is_empty() || rate == "0" {
@@ -407,29 +452,61 @@ pub fn kv_section(title: &str, rows: Vec<Kv>, th: Theme) -> Section {
     }
 }
 
-/// Lay sections out in as many columns as fit (each the widest section's width), shortest column first,
-/// scrolled by `app.page_scroll` (`j`/`k`).
+/// A section as a rounded panel drawn in text (so whole columns of panels scroll together): `╭ title ─╮`,
+/// `│line│` rows padded to `inner` cells (no inner margin: the pages stay dense), `╰──╯`. Returns the lines;
+/// the title is on the first.
+fn section_panel(s: Section, inner: usize, th: Theme) -> Vec<Line<'static>> {
+    let w = inner + 2;
+    let mut out = Vec::new();
+    let mut top = vec![Span::styled("╭", th.border())];
+    let mut used = 1;
+    if !s.title.is_empty() {
+        top.push(Span::styled(" ", th.border()));
+        top.push(Span::styled(s.title.clone(), th.title()));
+        top.push(Span::styled(" ", th.border()));
+        used += tw(&s.title) + 2;
+    }
+    top.push(Span::styled(
+        "─".repeat(w.saturating_sub(used + 1)),
+        th.border(),
+    ));
+    top.push(Span::styled("╮", th.border()));
+    out.push(Line::from(top));
+    for l in s.lines {
+        let lw = line_w(&l);
+        let mut spans = vec![Span::styled("│", th.border())];
+        spans.extend(l.spans);
+        spans.push(Span::raw(" ".repeat(inner.saturating_sub(lw))));
+        spans.push(Span::styled("│", th.border()));
+        out.push(Line::from(spans));
+    }
+    out.push(Line::styled(
+        format!("╰{}╯", "─".repeat(w.saturating_sub(2))),
+        th.border(),
+    ));
+    out
+}
+
+/// Lay sections out as rounded panels in as many columns as fit (each the widest section's width), shortest
+/// column first, scrolled by `app.page_scroll` (`j`/`k`).
 pub fn draw_sections(f: &mut Frame, area: Rect, sections: Vec<Section>, app: &App) {
-    const GAP: u16 = 3;
+    const GAP: u16 = 1;
     let th = app.theme;
-    let colw = sections
+    let inner = sections
         .iter()
-        .map(Section::width)
+        .map(|s| s.width().max(tw(&s.title) + 2))
         .max()
         .unwrap_or(1)
-        .max(1) as u16;
-    let colw = colw.min(area.width.max(1));
+        .max(1)
+        .min(area.width.saturating_sub(2).max(1) as usize);
+    let colw = (inner + 2) as u16;
     let ncols = ((area.width + GAP) / (colw + GAP)).max(1) as usize;
     let mut cols: Vec<Vec<Line<'static>>> = vec![Vec::new(); ncols];
     let mut titles: Vec<Vec<(usize, String)>> = vec![Vec::new(); ncols];
     for s in sections {
         let i = (0..ncols).min_by_key(|i| cols[*i].len()).unwrap();
-        if !cols[i].is_empty() {
-            cols[i].push(Line::raw(""));
-        }
         titles[i].push((cols[i].len(), s.title.clone()));
-        cols[i].push(Line::styled(s.title, th.title()));
-        cols[i].extend(s.lines);
+        cols[i].extend(section_panel(s, inner, th));
     }
     let tallest = cols.iter().map(Vec::len).max().unwrap_or(0);
     let max = tallest.saturating_sub(area.height as usize);

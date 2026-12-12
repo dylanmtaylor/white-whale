@@ -486,7 +486,7 @@ fn engine_page_labels_at_120_and_170_columns() {
             "revision   a4421c335b8c",
             "uptime",
             "decode step",
-            "p50                  17.76 ms",
+            "] 17.76 ms",
             "p95",
             "max",
             "forward / step",

@@ -431,6 +431,7 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
                 val: format!("{:.1}% ({w})", r * 100.0),
                 rate: None,
                 style: th.ok(),
+                gauge: Some(Some(r)),
             });
         }
     }
@@ -536,6 +537,7 @@ fn counter_kv(r: &CounterRow, key: &str) -> Kv {
         },
         rate: Some(r.per_s.map(fmt_num).unwrap_or_default()),
         style: Style::new(),
+        gauge: None,
     }
 }
 

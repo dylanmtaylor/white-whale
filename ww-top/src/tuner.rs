@@ -120,19 +120,17 @@ fn pct((v, w): (f64, &str)) -> String {
     format!("{:.1} %{w}", v * 100.0)
 }
 
-/// Cells of the page's percentage gauges.
-const GAUGE_W: usize = 5;
+/// A gauge only for an interval value; a `(boot)` fallback stays plain (keeps the columns narrow).
+trait LiveGauge {
+    fn with_gauge_live(self, v: Option<(f64, &str)>) -> Self;
+}
 
-/// `[#####] 51.0 %`: a percentage with a compact gauge (interval values; boot fallbacks stay plain).
-fn pct_gauge((v, w): (f64, &str)) -> String {
-    if w.is_empty() {
-        format!(
-            "{} {}",
-            crate::ui::gauge_text(Some(v), GAUGE_W, None),
-            pct((v, w))
-        )
-    } else {
-        pct((v, w))
+impl LiveGauge for crate::ui::Kv {
+    fn with_gauge_live(self, v: Option<(f64, &str)>) -> Self {
+        match v {
+            Some((r, w)) if w.is_empty() => self.with_gauge(Some(r)),
+            _ => self,
+        }
     }
 }
 
@@ -243,12 +241,16 @@ pub fn sections(app: &App) -> Vec<Section> {
         }
     };
     let gen_n = overview::generating(app).max(1) as f64;
+    let of_max = |k: &str| metrics::ratio(c.n(k), c.n("step_time_ms.max"));
     secs.push(kv_section(
         "decode step",
         vec![
-            kv("p50", ms(c.n("step_time_ms.p50")), th.ok()),
-            kv("p95", ms(c.n("step_time_ms.p95")), Style::new()),
-            kv("max", ms(c.n("step_time_ms.max")), Style::new()),
+            // p50 / p95 / max as a bar triplet against the max.
+            kv("p50", ms(c.n("step_time_ms.p50")), th.ok()).with_gauge(of_max("step_time_ms.p50")),
+            kv("p95", ms(c.n("step_time_ms.p95")), th.accent())
+                .with_gauge(of_max("step_time_ms.p95")),
+            kv("max", ms(c.n("step_time_ms.max")), th.warn())
+                .with_gauge(of_max("step_time_ms.max")),
             kv("forward / step", st("forward_ms_sum", " ms"), Style::new()),
             kv("draft / step", st("draft_ms_sum", " ms"), Style::new()),
             kv("finish / step", st("finish_ms_sum", " ms"), Style::new()),
@@ -300,9 +302,10 @@ pub fn sections(app: &App) -> Vec<Section> {
         ),
         kv(
             "acceptance",
-            acceptance.map(pct_gauge).unwrap_or_else(na),
+            acceptance.map(pct).unwrap_or_else(na),
             th.good(acceptance.map(|a| a.0)),
-        ),
+        )
+        .with_gauge_live(acceptance),
     ];
     let split = paths_with(app, &["lookup", "learned"]);
     if split.is_empty() {
@@ -364,14 +367,16 @@ pub fn sections(app: &App) -> Vec<Section> {
             kv("evictions", ps("expert_cache.evictions"), Style::new()),
             kv(
                 "hit ratio",
-                hit.map(pct_gauge).unwrap_or_else(na),
+                hit.map(pct).unwrap_or_else(na),
                 th.good(hit.map(|h| h.0)),
-            ),
+            )
+            .with_gauge_live(hit),
             kv(
                 "cold from cache",
                 cold_share.map(pct).unwrap_or_else(na),
-                Style::new(),
-            ),
+                th.good(cold_share.map(|c| c.0)),
+            )
+            .with_gauge_live(cold_share),
             kv(
                 "cold from host",
                 cold_share
@@ -540,15 +545,19 @@ pub fn sections(app: &App) -> Vec<Section> {
     match app.gpus() {
         GpuState::Ok(list) => {
             for x in list {
-                g.push(kv(
-                    &format!("GPU{} util / VRAM", x.index),
-                    format!(
-                        "{} / {}",
+                g.push(
+                    kv(
+                        &format!("GPU{} busy", x.index),
                         x.util_pct.map(|u| format!("{u:.0} %")).unwrap_or_else(na),
-                        x.mem_used_mib
-                            .map(|m| fmt_bytes(m * 1024.0 * 1024.0))
-                            .unwrap_or_else(na)
-                    ),
+                        th.ok(),
+                    )
+                    .with_gauge(x.util_pct.map(|u| u / 100.0)),
+                );
+                g.push(kv(
+                    &format!("GPU{} VRAM", x.index),
+                    x.mem_used_mib
+                        .map(|m| fmt_bytes(m * 1024.0 * 1024.0))
+                        .unwrap_or_else(na),
                     Style::new(),
                 ));
             }
@@ -564,18 +573,15 @@ pub fn sections(app: &App) -> Vec<Section> {
                     })
                     .count();
                 let r = (n > 0).then(|| both as f64 / n as f64);
-                g.push(kv(
-                    "both busy",
-                    r.map(|r| {
-                        format!(
-                            "{} {:.0} %, n={n}",
-                            crate::ui::gauge_text(Some(r), GAUGE_W, None),
-                            r * 100.0
-                        )
-                    })
-                    .unwrap_or_else(na),
-                    th.good(r),
-                ));
+                g.push(
+                    kv(
+                        "both busy",
+                        r.map(|r| format!("{:.0} %, n={n}", r * 100.0))
+                            .unwrap_or_else(na),
+                        th.good(r),
+                    )
+                    .with_gauge(r),
+                );
             }
         }
         GpuState::Err(e) => g.push(kv("nvidia-smi", e.clone(), th.warn())),
