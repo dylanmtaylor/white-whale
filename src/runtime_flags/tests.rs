@@ -287,6 +287,7 @@ fn every_flag_accepts_unset_and_its_documented_values_only() {
         ("WW_PREFIX_SHARE_WINDOW_MS", &["1", "2000", "4097", "60000"]),
         ("WW_PREFIX_SHARE_MIN_TOKENS", &["1", "4096", "4097", "524288"]),
         ("WW_COLD_RESIDENT_FIRST", &["0", "1", "probe"]),
+        ("WW_EXPERT_BALANCE_BIAS", &["-8", "-1", "0", "1", "2", "8"]),
         ("WW_IDLE_OWN_OUTPUT", &["0", "1", "solo"]),
         ("WW_IDLE_OWN_OUTPUT_MAX_ROWS", &["0", "1", "4096", "4097", "16384", "524288"]),
         ("WW_IDLE_OWN_OUTPUT_STEP_ROWS", &["0", "1", "1024", "4097", "12288", "524288"]),
@@ -479,6 +480,7 @@ fn without_changes_the_effective_values_are_the_environment() {
         &PREFIX_TURN_STEPS, &PREFIX_TURN_MIN_GAP, &COLD_RESIDENT_FIRST, &FETCH_EARLY, &FETCH_LATE_ONE,
         &IDLE_OWN_OUTPUT, &IDLE_OWN_OUTPUT_MAX_ROWS, &PREFIX_OWN_OUTPUT_KV,
         &IDLE_OWN_OUTPUT_FIRST, &IDLE_OWN_OUTPUT_STEP_ROWS, &IDLE_OWN_OUTPUT_RAM_WATERMARK,
+        &EXPERT_BALANCE, &EXPERT_BALANCE_BIAS, &EXPERT_BALANCE_TIMING,
     ] {
         assert_eq!(cell.get(), None);
     }
@@ -1104,4 +1106,34 @@ fn spec_verify_split_switches_at_runtime_and_resets() {
     assert!(matches!(s.adopt(Change::Reset, false), Outcome::Applied { .. }));
     assert_eq!(parts(), boot);
     assert_eq!(SPEC_VERIFY_SPLIT.get(), None);
+}
+
+/// `WW_EXPERT_BALANCE` (idle engine only), `WW_EXPERT_BALANCE_BIAS` and
+/// `WW_EXPERT_BALANCE_TIMING` reach the per-layer readers
+/// (src/moe/balance.rs) as the boot parse would; a reset returns to boot.
+#[test]
+fn expert_balance_flags_switch_at_runtime() {
+    use crate::moe::balance_flags_now as now;
+    let _g = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = now();
+    let out = adopt_global(&[("WW_EXPERT_BALANCE", "1")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_EXPERT_BALANCE")), "{out:?}");
+    assert_eq!(now(), boot);
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE", "1"), ("WW_EXPERT_BALANCE_BIAS", "-2")], false),
+        Outcome::Applied { .. }));
+    assert_eq!((now().0, now().1), (true, -2));
+    // The bias moves a balanced pass's experts too: idle-only like the switch.
+    let out = adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "3")], true);
+    assert!(matches!(&out, Outcome::Busy(m) if m.starts_with("WW_EXPERT_BALANCE_BIAS")), "{out:?}");
+    assert_eq!(now().1, -2);
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_TIMING", "1")], true), Outcome::Applied { .. }),
+        "timing is not idle-only");
+    assert!(matches!(adopt_global(&[("WW_EXPERT_BALANCE_BIAS", "")], false), Outcome::Applied { .. }));
+    assert_eq!((now().1, now().2), (1, true), "unset bias = the default 1");
+    for bad in ["9", "+1", " 1", "1.0"] {
+        assert!(global().parse(&set(&[("WW_EXPERT_BALANCE_BIAS", bad)])).is_err(), "{bad:?}");
+    }
+    assert!(matches!(global().adopt(Change::Reset, false), Outcome::Applied { .. }));
+    assert_eq!(now(), boot);
+    assert_eq!((EXPERT_BALANCE.get(), EXPERT_BALANCE_BIAS.get(), EXPERT_BALANCE_TIMING.get()), (None, None, None));
 }

@@ -279,6 +279,13 @@ services:
       WW_COLD_PLAN: "${WW_COLD_PLAN:-/plans/cold-local.json}"
       WW_COLD_PROMPT: "${WW_COLD_PROMPT:-1}"
       WW_HOT_PIN: "${WW_HOT_PIN:-1}"
+      # Pass-throughs, not production settings (engine defaults: no plan, off, bias 1, off): decode expert balance
+      # (a boot-only replica plan under /plans, then the runtime switch, its bias and its timing counters).
+      # docs/notes/expert-balance-2026-12-12.md
+      WW_BALANCE_PLAN:
+      WW_EXPERT_BALANCE:
+      WW_EXPERT_BALANCE_BIAS:
+      WW_EXPERT_BALANCE_TIMING:
       WW_FULL_TAIL_ROWS: "${WW_FULL_TAIL_ROWS:-524288}"
       WW_WIDE_STAGE: "${WW_WIDE_STAGE:-1}"
       # Each GPU stages its expert misses and launches its groups on its own host thread for full-slot prompts (round 17: tails after decode 5-22% faster).

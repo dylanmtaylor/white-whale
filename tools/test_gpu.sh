@@ -25,6 +25,19 @@
 #     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
 #       env -u SHELLOPTS bash tools/test_gpu.sh cuda_e2e_tree_lowconf -- --nocapture
 #
+# Decode expert balance (WW_BALANCE_PLAN + WW_EXPERT_BALANCE, docs/notes/expert-balance-2026-12-12.md): end-to-end
+#   identity on the checkpoint (~2k and ~34k prompts; arms off / on / on bias -2 / off on one model: tokens over >= 200
+#   decode steps, attention and drafter snapshots, moved jobs > 0). Needs the pinned hot set, a balance plan
+#   (tools/make_balance_plan.py; --synthetic 8 when no stats file exists) and the production decode path above:
+#     python3 tools/make_balance_plan.py --synthetic 8 --cold plans/cold-local.json --out /tmp/balance-synth.json
+#     WW_HOT_PIN=1 WW_COLD_PLAN=$PWD/plans/cold-local.json WW_COLD_PROMPT=1 WW_BALANCE_PLAN=/tmp/balance-synth.json \
+#     WW_EXPERT_PARALLEL=1 WW_EXPERT_STAGED=1 WW_GPU_DISPATCH=1 WW_GPU_SLOT_TABLE=1 WW_FAST_BUILD=1 WW_EXPERT_GRID_FIT=1 \
+#     WW_GROUP_ATTN=1 WW_GROUP_ROT=1 WW_GROUP_WIN=1 WW_FAST_ATTN=1 WW_FAST_ATTN_V2=1 WW_FAST_ATTN_V3=1 \
+#     WW_FAST_ATTN_V3_MIN_ROWS=16 WW_GPU_INDEX=1 WW_GPU_COMPRESS=1 WW_DECODE_DEVICE_PAIRS=1 WW_PREFILL_GPU_POOL_PAIRS=1 \
+#     WW_INDEX_SELECT_BATCH=1 WW_INDEX_SELECT_RADIX=1 WW_DECODE_INDEX_MMA=3 WW_QKV_PREP_FUSE=1 WW_SPLIT_ARGMAX=1 \
+#     WW_CONFIDENCE_POLICY=fixed:0.4+survival:0.2/fixed:0.5+survival:0.2 WW_CONFIDENCE_THRESHOLD=0.4 WW_SPEC_K_SOLO=9 \
+#       env -u SHELLOPTS bash tools/test_gpu.sh cuda_expert_balance_identity -- --nocapture
+#
 # Speculative sampling (WW_SPEC_SAMPLING, docs/notes/spec-sampling-2026-12-10.md): one GPU, no checkpoint;
 # ds4_spec_verify vs the CPU reference on random rows (<= 1 % of rows may differ by float ULPs), the device
 # committed-token histogram (chi2), ds4_markov_sample's rows and draws, and the adaptive draft

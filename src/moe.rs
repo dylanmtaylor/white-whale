@@ -13,6 +13,7 @@ use crate::{
     weights::Weights,
 };
 
+mod balance;
 mod meminfo;
 mod peer_ring;
 mod scratch_preflight;
@@ -347,6 +348,11 @@ unsafe extern "C" {
         skip_missing: i32,
         dest: *mut i32,
     ) -> i32;
+    fn ds_moe_side_mask_arm(device: i32, bits: *const u32, words: i32) -> i32;
+    fn ds_moe_side_mask_disarm(device: i32);
+    fn ds_balance_span_begin(device: i32) -> i32;
+    fn ds_balance_span_end(device: i32, slot: i32, kind: i32) -> i32;
+    fn ds_balance_spans_harvest(device: i32, kinds: *mut i32, ms: *mut f32, max: i32, dropped: *mut u64) -> i32;
     fn ds_desc_counts_begin(device: i32, counts_dev: *const i32) -> i32;
     fn ds_desc_counts_wait(device: i32, out: *mut i32) -> i32;
     fn ds_moe_peer_collect_dev(
@@ -3563,7 +3569,14 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
     let pin = match mode.as_deref() {
         Some("1") => true,
         Some("2") => false,
-        _ => return Ok(()),
+        _ => {
+            let plan = crate::env::var("WW_BALANCE_PLAN").unwrap_or_default();
+            ensure!(
+                plan.is_empty(),
+                "WW_BALANCE_PLAN needs WW_HOT_PIN=1 (the replicas are loaded with the pinned hot set)"
+            );
+            return Ok(());
+        }
     };
     // `WW_HOT_VERIFY=N`: re-upload every Nth loaded expert and compare bytes.
     let verify_stride = crate::env::var("WW_HOT_VERIFY")
@@ -3624,6 +3637,45 @@ pub(crate) fn load_hot_set(rt: &mut Runtime) -> Result<()> {
             tp2::drop_host_pages(&weights, &parts);
             loaded += 1;
         }
+    }
+    // `WW_BALANCE_PLAN` (docs/notes/expert-balance-2026-12-12.md): each
+    // replicated hot expert also on the device the parity rule does not give
+    // it, pinned like the hot set. Cold-plan experts are not replicated.
+    if let Some(plan) = balance::load()? {
+        let (mut replicas, mut skipped) = (0usize, 0usize);
+        for layer in 0..balance::LAYERS {
+            let owner = if layer < 20 { devices[0] } else { devices[1] };
+            let peer = if owner == devices[0] { devices[1] } else { devices[0] };
+            for expert in plan.experts(layer) {
+                let key = Key(Layer::Backbone(layer), expert, SlotFormat::Full);
+                if cold_experts().contains_key(&key) {
+                    skipped += 1;
+                    continue;
+                }
+                let device = if on_primary(expert) { peer } else { owner };
+                cuda(unsafe { cudaSetDevice(device) })?;
+                let cache = rt.moe_cache.device(device)?;
+                if !cache.slots.contains_key(&key) {
+                    #[cfg_attr(not(feature = "recipe-prefill"), allow(unused_variables))]
+                    let parts = checkpoint_parts(&weights, key)?;
+                    let capacity = cache.capacity(SLOT_BYTES)?;
+                    let group_start = cache.clock;
+                    cache.acquire(&weights, key, capacity, group_start)?;
+                    #[cfg(feature = "recipe-prefill")]
+                    tp2::drop_host_pages(&weights, &parts);
+                }
+                if pin {
+                    cache.pinned.insert(key);
+                }
+                replicas += 1;
+            }
+        }
+        eprintln!(
+            "balance plan: {replicas} hot experts replicated on their second device{} ({:.1} GiB in total); \
+             {skipped} cold-plan experts of the plan skipped",
+            if pin { " and pinned" } else { "" },
+            (replicas * SLOT_BYTES) as f64 / (1u64 << 30) as f64
+        );
     }
     // `WW_PIN_DRAFTS=1`: also pin the drafter's experts (3 stages x 128,
     // 5 GiB) on both devices; otherwise the LFU remainder holds them as before.
@@ -4252,6 +4304,29 @@ pub(crate) fn parse_cold_resident_first(v: Option<&str>) -> Result<ColdResidentF
         Some("probe") => Ok(ColdResidentFirst::Probe),
         Some(other) => bail!("WW_COLD_RESIDENT_FIRST must be 0, 1 or probe, got {other:?}"),
     }
+}
+
+/// `WW_EXPERT_BALANCE` counters since boot: (passes placed, movable jobs,
+/// moved jobs), and whether a `WW_BALANCE_PLAN` is loaded.
+#[cfg(test)]
+pub(crate) fn balance_counters() -> (u64, u64, u64, bool) {
+    let s = balance::stats();
+    (s.expert_balance_passes, s.expert_balance_movable_jobs, s.expert_balance_moved_jobs, balance::plan().is_some())
+}
+#[cfg(test)]
+pub(crate) const BALANCE_BIAS_DEFAULT: i64 = balance::BIAS_DEFAULT;
+
+/// `WW_EXPERT_BALANCE_BIAS` (src/moe/balance.rs) for the runtime registry.
+pub(crate) fn valid_balance_bias(v: &str) -> bool {
+    balance::valid_bias(v)
+}
+pub(crate) fn encode_balance_bias(v: Option<&str>) -> u64 {
+    balance::encode_bias(v)
+}
+/// The per-layer readers of the balance switches (runtime-flag tests).
+#[cfg(test)]
+pub(crate) fn balance_flags_now() -> (bool, i64, bool) {
+    (balance::enabled(), balance::bias(), balance::timing())
 }
 
 /// `/admin/flags` validator and cell code (src/runtime_flags.rs).
@@ -5428,10 +5503,46 @@ fn forward_resident<const E: usize, const K: usize>(
         rt.moe_cache.device(primary_id)?.clock,
         if parallel { rt.moe_cache.device(peer_id)?.clock } else { 0 },
     );
+    // `WW_EXPERT_BALANCE=1` with a `WW_BALANCE_PLAN`: the replicated experts
+    // of this pass go to the device with fewer jobs; both builders take the
+    // sides from the armed mask until `_side_masks` drops (after the late
+    // passes' builds). docs/notes/expert-balance-2026-12-12.md.
+    let balanced = if parallel && peer_desc.is_some() && cpu_routes.is_empty() {
+        balance_pass(rt, layer, &routes, primary_id, peer_id)?
+    } else {
+        None
+    };
     let (local, remote): (Vec<&Route>, Vec<&Route>) = routes
         .iter()
         .filter(|r| !cpu_routes.iter().any(|c| std::ptr::eq(*c, *r)))
-        .partition(|r| !parallel || primary_has(rt, layer, r.expert));
+        .partition(|r| {
+            !parallel
+                || match &balanced {
+                    Some((pass, _)) => balance::bit(&pass.primary, r.expert),
+                    None => primary_has(rt, layer, r.expert),
+                }
+        });
+    let _side_masks = match &balanced {
+        Some((pass, items)) => {
+            let swapped = matches!(layer, Layer::Backbone(l) if rt.swapped_roles(l));
+            let bits = balance::side_mask(pass, items, swapped, on_primary);
+            Some(SideMaskGuard::arm([primary_id, peer_id], &bits)?)
+        }
+        None => None,
+    };
+    if parallel && peer_desc.is_some() && (balanced.is_some() || step_timing_on()) {
+        for (device, part) in [(primary_id, &local), (peer_id, &remote)] {
+            if let Some(index) = rt.devices.iter().position(|&d| d == device) {
+                balance::record_jobs(index, decode_job_count(part.iter().map(|r| r.expert)));
+            }
+        }
+    }
+    // `WW_EXPERT_BALANCE_TIMING=1`: event spans around both expert chains
+    // and the primary's collect wait; earlier passes' spans are harvested.
+    let timed = parallel && peer_desc.is_some() && balance::timing();
+    if timed {
+        harvest_balance_spans(rt);
+    }
     let skip_cold = i32::from(!cpu_routes.is_empty());
     // R4-9 stage 2 (`WW_HOP_FUSION=...,collect`): decided once the routes
     // are known and before anything of the peer's passes is enqueued (the
@@ -5640,6 +5751,7 @@ fn forward_resident<const E: usize, const K: usize>(
     let grid_fit = expert_grid_fit();
     if first_pass(&primary_plan, &local) {
         let grid = expert_grid(grid_fit, max_jobs, || pass_jobs(&local, primary_plan.as_ref(), false), splits);
+        let span = if timed { balance_span_begin(primary_id) } else { None };
         let cache = rt.moe_cache.device(primary_id)?;
         let mut scratch = cache.scratch as *mut c_void;
         let status = unsafe {
@@ -5660,8 +5772,11 @@ fn forward_resident<const E: usize, const K: usize>(
         };
         cache.scratch = scratch as usize;
         cuda(status)?;
+        balance_span_end(primary_id, span, 0)?;
         dispatch_sync(rt, "resident: primary expert kernels")?;
     }
+    // The primary's wait: from its chain's end to the landed peer collect.
+    let wait_span = if timed { balance_span_begin(primary_id) } else { None };
     // No peer routes this layer: nothing was built for the peer, and the
     // link's drop still ends it.
     if let (Some(_), Some((_, buffers, pj, pr, _, _))) = (
@@ -5670,6 +5785,7 @@ fn forward_resident<const E: usize, const K: usize>(
     ) {
         let grid = expert_grid(grid_fit, max_jobs, || pass_jobs(&remote, peer_plan.as_ref(), false), splits);
         cuda(unsafe { cudaSetDevice(peer_id) })?;
+        let span = if timed { balance_span_begin(peer_id) } else { None };
         let cache = rt.moe_cache.device(peer_id)?;
         let mut scratch = cache.scratch as *mut c_void;
         let status = unsafe {
@@ -5689,8 +5805,10 @@ fn forward_resident<const E: usize, const K: usize>(
             )
         };
         cache.scratch = scratch as usize;
+        let ended = if status == 0 { balance_span_end(peer_id, span, 0) } else { Ok(()) };
         cuda(unsafe { cudaSetDevice(primary_id) })?;
         cuda(status)?;
+        ended?;
         dispatch_sync(rt, "resident: peer expert kernels")?;
     }
     // Late passes: each split device's legacy stream waits for its fetch
@@ -5944,6 +6062,7 @@ fn forward_resident<const E: usize, const K: usize>(
             }
         }
     }
+    balance_span_end(primary_id, wait_span, 1)?;
     if let Some((mut compact, map)) = gathered {
         let status = unsafe {
             ds_moe_finish_gather(
@@ -6376,6 +6495,100 @@ fn expert_grid_fit() -> bool {
         return on;
     }
     *ON.get_or_init(|| crate::env::var("WW_EXPERT_GRID_FIT").as_deref() == Ok("1"))
+}
+
+/// `WW_EXPERT_BALANCE=1` on a waiting expert-parallel backbone pass with a
+/// `WW_BALANCE_PLAN`: the placement of this pass's distinct experts
+/// (`balance::place`), or `None` (flag off, no plan, a drafter layer, or
+/// `WW_GPU_DISPATCH_VERIFY`). An expert is movable only when it is a plan
+/// replica and both devices hold its slot now, so a moved expert never
+/// fetches.
+fn balance_pass(
+    rt: &mut Runtime,
+    layer: Layer,
+    routes: &[Route],
+    primary_id: i32,
+    peer_id: i32,
+) -> Result<Option<(balance::Pass, Vec<balance::Item>)>> {
+    let Layer::Backbone(index) = layer else { return Ok(None) };
+    if !balance::enabled() || gpu_dispatch_verify() {
+        return Ok(None);
+    }
+    let Some(plan) = balance::plan() else { return Ok(None) };
+    let mut experts: Vec<usize> = routes.iter().map(|r| r.expert).collect();
+    experts.sort_unstable();
+    let mut items = Vec::new();
+    for run in experts.chunk_by(|a, b| a == b) {
+        let expert = run[0];
+        let key = layer.full(expert);
+        let movable = plan.contains(index, expert)
+            && rt.moe_cache.device(primary_id)?.slots.contains_key(&key)
+            && rt.moe_cache.device(peer_id)?.slots.contains_key(&key);
+        items.push(balance::Item {
+            expert,
+            jobs: run.len().div_ceil(JOB_ROWS),
+            primary: primary_has(rt, layer, expert),
+            movable,
+        });
+    }
+    let pass = balance::place(&items, balance::bias());
+    balance::record_pass(&pass);
+    Ok(Some((pass, items)))
+}
+
+/// The builders' side masks of one balanced pass, armed on both devices for
+/// this thread; disarmed on drop.
+struct SideMaskGuard([i32; 2]);
+impl SideMaskGuard {
+    fn arm(devices: [i32; 2], bits: &balance::Bits) -> Result<Self> {
+        let guard = SideMaskGuard(devices);
+        for device in devices {
+            cuda(unsafe { ds_moe_side_mask_arm(device, bits.as_ptr(), balance::WORDS as i32) })?;
+        }
+        Ok(guard)
+    }
+}
+impl Drop for SideMaskGuard {
+    fn drop(&mut self) {
+        for device in self.0 {
+            unsafe { ds_moe_side_mask_disarm(device) };
+        }
+    }
+}
+
+/// `WW_EXPERT_BALANCE_TIMING=1`: open a timing span on `device` (the
+/// current device); `None` when the ring is full.
+fn balance_span_begin(device: i32) -> Option<i32> {
+    let slot = unsafe { ds_balance_span_begin(device) };
+    (slot >= 0).then_some(slot)
+}
+
+fn balance_span_end(device: i32, slot: Option<i32>, kind: i32) -> Result<()> {
+    match slot {
+        Some(slot) => cuda(unsafe { ds_balance_span_end(device, slot, kind) }),
+        None => Ok(()),
+    }
+}
+
+/// Completed timing spans of both devices into the `decode_moe` counters
+/// (non-blocking event queries).
+fn harvest_balance_spans(rt: &Runtime) {
+    let (mut kinds, mut ms) = ([0i32; 64], [0f32; 64]);
+    for (index, &device) in rt.devices.iter().enumerate() {
+        loop {
+            let mut dropped = 0u64;
+            let n = unsafe { ds_balance_spans_harvest(device, kinds.as_mut_ptr(), ms.as_mut_ptr(), 64, &mut dropped) };
+            if n <= 0 {
+                break;
+            }
+            for i in 0..n as usize {
+                balance::record_span(index, kinds[i], f64::from(ms[i]));
+            }
+            if n < 64 {
+                break;
+            }
+        }
+    }
 }
 
 /// The jobs `build_decode_descriptors{,_fast}` emits for a pass over these
@@ -6814,6 +7027,10 @@ pub(crate) struct DecodeMoeStats {
     expert_grid_passes: u64,
     expert_grid_blocks_launched: u64,
     expert_grid_blocks_needed: u64,
+    /// `WW_EXPERT_BALANCE` / `WW_BALANCE_PLAN` and the per-device expert
+    /// counters (docs/notes/expert-balance-2026-12-12.md).
+    #[serde(flatten)]
+    balance: balance::Stats,
 }
 
 pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
@@ -6845,6 +7062,7 @@ pub(crate) fn decode_moe_stats() -> DecodeMoeStats {
         expert_grid_passes: EXPERT_GRID_PASSES.load(std::sync::atomic::Ordering::Relaxed),
         expert_grid_blocks_launched: EXPERT_GRID_BLOCKS_LAUNCHED.load(std::sync::atomic::Ordering::Relaxed),
         expert_grid_blocks_needed: EXPERT_GRID_BLOCKS_NEEDED.load(std::sync::atomic::Ordering::Relaxed),
+        balance: balance::stats(),
     }
 }
 
@@ -12206,6 +12424,91 @@ mod tests {
         assert_eq!(decode_job_count(std::iter::repeat_n(5usize, 16)), 1);
         assert_eq!(decode_job_count(std::iter::repeat_n(5usize, 33)), 3);
         assert_eq!(decode_job_count(std::iter::empty()), 0);
+    }
+
+    /// `WW_EXPERT_BALANCE` (src/moe/balance.rs): the combine order does not
+    /// depend on the placement. For random decode passes and random balanced
+    /// placements (plus all-primary, all-peer and the parity rule), the host
+    /// model of the waiting path writes each primary row to its rank slot
+    /// (`token * K + rank`, as the builder does), collects the peer's rows in
+    /// expert-major order and scatters them through `gather_map` (the slots
+    /// `scatter_peer` writes): every slot is written exactly once with the
+    /// same route's value, so the finish's rank-order sum is bit-identical.
+    /// A row's value is a function of (token, expert) only: the per-row
+    /// arithmetic does not depend on the device (the GPU identity test,
+    /// `cuda_expert_balance_identity`, checks that end to end).
+    #[test]
+    fn expert_balance_keeps_the_rank_slot_combine() {
+        const K: usize = TOP_K;
+        let mut state = 0x1234_5678_9abc_def1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..400 {
+            let batch = 1 + (next() % 12) as usize;
+            let pool = 8 + (next() % 120) as usize;
+            let mut packed = Vec::new();
+            for _ in 0..batch {
+                let mut experts = Vec::new();
+                while experts.len() < K {
+                    let e = (next() % pool as u64) as usize * (EXPERTS / pool.max(1)).max(1) % EXPERTS;
+                    if !experts.contains(&e) {
+                        experts.push(e);
+                    }
+                }
+                for e in experts {
+                    packed.extend([f32::from_bits(e as u32), 0.25]);
+                }
+            }
+            let routes = routes_from_gpu::<EXPERTS, K>(&packed, batch).unwrap();
+            let value = |r: &Route| {
+                let bits = 0x3a00_0000 + ((r.token * 7919 + r.expert * 104_729) % 0x0800_0000) as u32;
+                f32::from_bits(bits) * if (r.expert + r.token) % 3 == 0 { -1.0 } else { 1.0 }
+            };
+            let combine = |primary: &dyn Fn(usize) -> bool| -> Vec<u32> {
+                let (local, remote): (Vec<&Route>, Vec<&Route>) = routes.iter().partition(|r| primary(r.expert));
+                let mut slots = vec![None; batch * K];
+                for r in &local {
+                    assert!(slots[r.token * K + r.rank].replace(value(r)).is_none());
+                }
+                let mut ordered = remote.clone();
+                ordered.sort_by_key(|r| (r.expert, r.token));
+                let compact: Vec<f32> = ordered.iter().map(|r| value(r)).collect();
+                let map = gather_map::<K>(batch, &ordered, batch * K).unwrap();
+                for (slot, &src) in map.iter().enumerate() {
+                    if src >= 0 {
+                        assert!(slots[slot].replace(compact[src as usize]).is_none(), "slot {slot} written twice");
+                    }
+                }
+                (0..batch)
+                    .map(|t| (0..K).fold(0f32, |sum, r| sum + slots[t * K + r].expect("every slot written")).to_bits())
+                    .collect()
+            };
+            let reference = combine(&|e| e % 2 == 0);
+            assert_eq!(combine(&|_| true), reference);
+            assert_eq!(combine(&|_| false), reference);
+            let mut experts: Vec<usize> = routes.iter().map(|r| r.expert).collect();
+            experts.sort_unstable();
+            let runs: Vec<(usize, usize)> = experts.chunk_by(|a, b| a == b).map(|run| (run[0], run.len())).collect();
+            for bias in [-1, 0, 1, 3] {
+                let movable = next();
+                let items: Vec<balance::Item> = runs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(expert, rows))| balance::Item {
+                        expert,
+                        jobs: rows.div_ceil(JOB_ROWS),
+                        primary: expert % 2 == 0,
+                        movable: movable >> (i % 64) & 1 == 1,
+                    })
+                    .collect();
+                let pass = balance::place(&items, bias);
+                assert_eq!(combine(&|e| balance::bit(&pass.primary, e)), reference);
+            }
+        }
     }
 
     /// The grid rule: the bound without the flag, the exact count (at least
