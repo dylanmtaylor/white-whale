@@ -708,6 +708,10 @@ async fn post_request_with_id(
     count: bool,
     arrival: RequestId,
 ) -> Response {
+    // Own-output round 5: counted from here until the job is queued (or
+    // this handler returns without one): no idle replay step starts
+    // meanwhile (`scheduler::Preparing`, its ordering argument).
+    let preparing = (!count).then(|| state.metrics.lock().unwrap().preparing.enter());
     let slot = match state.encoders.clone().try_acquire_owned() {
         Ok(slot) => slot,
         Err(_) => return wire.logged_error(StatusCode::TOO_MANY_REQUESTS, ErrorPhase::Queue, "too many pending requests"),
@@ -788,6 +792,7 @@ async fn post_request_with_id(
             reply: Reply::Stream(EventChannel::new(send)),
             track,
         });
+        drop(preparing);
         Sse::new(ReceiverStream::new(recv))
             .keep_alive(KeepAlive::default())
             .into_response()
@@ -799,6 +804,7 @@ async fn post_request_with_id(
             reply: Reply::Json(send),
             track,
         });
+        drop(preparing);
         match recv.await {
             Ok(Ok(v)) => Json(v).into_response(),
             // The scheduler logged this error where it arose (request_errors).
@@ -934,6 +940,10 @@ struct Metrics {
     requests_started: u64,
     prefix_reused_tokens: u64,
     idle_tool_prefill_tokens: u64,
+    /// Own-output round 5: generation requests between arrival and the
+    /// scheduler queue (`scheduler::Preparing`); not published.
+    #[serde(skip)]
+    preparing: scheduler::Preparing,
     #[serde(skip_serializing_if = "Option::is_none")]
     prefix_overlap: Option<scheduler::PrefixOverlap>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1970,6 +1980,14 @@ mod tests {
         pub(super) grace_barrier: Mutex<Option<Arc<std::sync::Barrier>>>,
         pub(super) idle_calls: usize,
         pub(super) idle_calls_at_start: Option<usize>,
+        /// Own-output round 5: idle replay steps left (`idle_pending` while
+        /// nonzero; each `idle_tool_step` runs one, 64 rows), the hook run
+        /// inside each with its number (from 1), the time of each step, and
+        /// the time of the first `start`.
+        pub(super) idle_work: usize,
+        pub(super) idle_hook: Option<Box<dyn FnMut(usize)>>,
+        pub(super) idle_step_times: Vec<Instant>,
+        pub(super) started_at: Option<Instant>,
         pub(super) close_after_step: Option<oneshot::Receiver<Result<Value>>>,
         pub(super) first_step_delay: Duration,
         /// Runs inside every step (as the step's launches would), with the
@@ -1991,6 +2009,7 @@ mod tests {
         type Session = TestSession;
         fn start(&mut self, ids: Vec<u32>, limit: usize, temperature: f32, _: Option<u64>) -> Result<TestSession> {
             self.idle_calls_at_start = Some(self.idle_calls);
+            self.started_at.get_or_insert_with(Instant::now);
             Ok(TestSession {
                 id: *ids.last().unwrap(),
                 prefix: ids[0],
@@ -2012,12 +2031,27 @@ mod tests {
         }
         fn idle_tool_step(&mut self) -> Result<usize> {
             self.idle_calls += 1;
+            if self.idle_work > 0 {
+                self.idle_work -= 1;
+                self.idle_step_times.push(Instant::now());
+                let n = self.idle_step_times.len();
+                if let Some(hook) = &mut self.idle_hook {
+                    hook(n);
+                }
+                return Ok(64);
+            }
             if let Some((tx, job)) = self.idle_arrival.take() {
                 tx.try_send(job)
                     .unwrap_or_else(|_| panic!("queue full during idle step"));
                 return Ok(64);
             }
             Ok(0)
+        }
+        fn idle_pending(&self) -> bool {
+            self.idle_work > 0 || self.idle_arrival.is_some()
+        }
+        fn idle_step_own(&self) -> bool {
+            self.idle_work > 0 || !self.idle_step_times.is_empty()
         }
         fn prefill(s: &TestSession) -> bool {
             s.rounds <= s.prefill_ticks
@@ -2257,6 +2291,63 @@ mod tests {
                 assert_eq!(engine.idle_calls, 0);
             }
             assert_eq!(metrics.into_inner().unwrap().idle_tool_prefill_tokens, 0);
+        }
+    }
+
+    /// Own-output round 5 (session R's mixed-client wait): a request that
+    /// arrives between two idle replay steps, and is still being prepared
+    /// (parsed, tokenized) when the next step would start, preempts that
+    /// step: the scheduler sees it in `Preparing` and starts no step until
+    /// the request is queued and admitted, so it waits for none (no step
+    /// between its arrival and its admission). Control: without the count
+    /// (the round 4 behaviour) the remaining steps run in front of it.
+    #[test]
+    fn a_request_being_prepared_preempts_the_next_replay_step() {
+        let (tok, token) = tokenizer();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let limits = Limits { resident: 1, live: 1, quantum: 1 };
+        for counted in [true, false] {
+            let metrics = Mutex::new(Metrics::default());
+            let preparing = metrics.lock().unwrap().preparing.clone();
+            let (tx, rx) = mpsc::channel(1);
+            let (mut j, reply) = job(7, 1);
+            let arrival = Arc::new(Mutex::new(None));
+            let seen = arrival.clone();
+            let mut pending = Some((tx, preparing));
+            let hook = move |step: usize| {
+                // The request arrives right after replay step 1 ends; it
+                // is queued 50 ms later (the handler's preparation).
+                if step != 1 {
+                    return;
+                }
+                let (tx, preparing) = pending.take().unwrap();
+                let guard = counted.then(|| preparing.enter());
+                j.track.arrival = Instant::now();
+                *seen.lock().unwrap() = Some(j.track.arrival);
+                let j = std::mem::replace(&mut j, job(8, 1).0);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    tx.blocking_send(j).unwrap_or_else(|_| panic!("closed queue"));
+                    drop(guard);
+                });
+            };
+            let mut engine = TestEngine {
+                output_token: token,
+                idle_work: 5,
+                idle_hook: Some(Box::new(hook)),
+                ..Default::default()
+            };
+            schedule(&mut engine, &tok, rx, limits, &metrics, runtime.handle());
+            assert!(reply.blocking_recv().unwrap().is_ok());
+            let arrival = arrival.lock().unwrap().unwrap();
+            let started = engine.started_at.unwrap();
+            let in_front = engine.idle_step_times.iter().filter(|&&t| t > arrival && t < started).count();
+            if counted {
+                assert_eq!(engine.idle_calls_at_start, Some(1), "only the step before the arrival ran");
+                assert_eq!(in_front, 0, "no step between arrival and admission: zero wait");
+            } else {
+                assert!(in_front > 0, "control: steps ran in front of the request");
+            }
         }
     }
 

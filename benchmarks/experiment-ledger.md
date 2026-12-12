@@ -79,6 +79,13 @@ Replaces the open list of the retired TODO (`git show 57a1834:TODO.md`, §c). No
     its cold step [36,864, 49,152) has no end at the previous `last_prefix`), not a missing store; the replay covers it
     under the new cap. GPU bracket: [plan §7](harness/plans/turn-ttft-round2.md#7-round-4-separate-session-after-its-build).
   - **Round 4 measured in [session R](reports/session-r-20261213.md) (image `white-whale:32cd104`), not promoted:** exact (KE restored = cold, GSM8K 169 / 190, guards flat); review first check as predicted (`prompt_proofs` 2 per run, the turn-0 8,192-row replay, `replays_capped` 0; `HISTORY=0` and Codex-like steps 0); matched user-turn median on E 0.215–0.274 s against W 0.93–1.51 s in 9 of 10 exact-client runs (`udt1b` 0.63 s on two matched turns, its sessions pass the ΔS rule); six sessions −9.9 to +1.8 %, user median 2.49 → 1.75 s. Two cost gates fail as written: a Codex-like client was proven by one exact re-send of an empty-reasoning turn (`udx2`: 2 replays of ≤ 512 rows, no wait; `udx1` one session +16.8 % from text divergence), and the drop-reasoning client of `udm1` waited 161 ms once behind a 576-row replay admitted 10 ms after its request arrived. Next (round 5): proof only from re-sends whose prediction carried a non-empty reasoning; an arrival check before a replay step; re-run `udx*` / `udm1*` only ([note §13](../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#13-measured-session-r-2026-12-12-round-4)).
+  - **Round 5 built** (2026-12-12, branch `feature/own-output-r5`, CPU only, not merged;
+    [note §14](../docs/notes/turn-ttft-floor-and-own-output-2026-12-11.md#14-round-5-built-branch-featureown-output-r5-2026-12-12-cpu-only)):
+    an exact re-send proves a conversation only when the re-sent turn carried a non-empty reasoning (an empty-reasoning
+    exact re-send is neutral, `own_output.resends_neutral`); no idle replay step starts while a generation request has
+    arrived but is not queued yet (an arrival counter checked before every step, `own_output.yields`). GPU bracket:
+    [plan §8](harness/plans/turn-ttft-round2.md#8-round-5-separate-session-after-its-build) (`ud1` first check, `udx1` /
+    `udx2`, `udm1` / `udm1s`, KE identity; ~1.5 h).
   - Also open: G-b3 disk writes +46 % from end-clip stores at six sessions (session P: +46 % again, 8.6 → 12.6 GB; session R: 8.70 → 12.68 GB).
   - **(a) `WW_PREFIX_OWN_OUTPUT_KV` not run:** blocked by review H1 (derived chains never re-enter the exact domain:
     a miss after k derived turns recomputes all k); fix (exact idle replay of the derived span, or a chain cap) and

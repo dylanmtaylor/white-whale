@@ -41,6 +41,49 @@ fn overlapping_rows<'a>(
     (target, compatible)
 }
 
+/// Own-output round 5: generation requests that have arrived but are not in
+/// the scheduler queue yet (body parse, chat template, tokenizer). Shared by
+/// the HTTP handlers (`enter` at handler entry; the guard is dropped right
+/// after the job is in the queue, or with the handler on any early return)
+/// and the scheduler, which starts no idle replay step while it is nonzero
+/// (`schedule_with_flags`).
+///
+/// **Ordering (why no arrival is missed).** Handler: increment (I), then
+/// `send` of the job (S), then decrement (D), in program order, I and D
+/// `SeqCst`. Scheduler, before each idle step: load (L, `SeqCst`), and only
+/// when it reads 0, `try_recv` (R); then the step. For a request whose I
+/// precedes L in the total order of the counter's operations:
+/// - D after L: L reads >= 1 and the scheduler yields (no step).
+/// - D before L: L reads D's value (or a later one), so D synchronizes with
+///   L, and S (sequenced before D) happens-before R: R finds the job, which
+///   is admitted before any step.
+///
+/// So a step starts only when every request that arrived (reached its
+/// handler) before L is neither being prepared nor queued. A request whose
+/// I follows L arrived after the decision; it waits for at most the one
+/// step in flight (the bounded-step rule, `WW_IDLE_OWN_OUTPUT_STEP_ROWS`).
+/// Not covered: the time between the request's headers (its `/metrics`
+/// arrival) and its handler (the body read; local clients, sub-millisecond).
+#[derive(Clone, Default)]
+pub(super) struct Preparing(Arc<std::sync::atomic::AtomicUsize>);
+/// A request counted in `Preparing` (dropped: no longer counted).
+pub(super) struct PreparingGuard(Arc<std::sync::atomic::AtomicUsize>);
+impl Preparing {
+    pub(super) fn enter(&self) -> PreparingGuard {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PreparingGuard(self.0.clone())
+    }
+    /// Some request is between arrival and the queue (load L above).
+    pub(super) fn busy(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != 0
+    }
+}
+impl Drop for PreparingGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize)]
 pub(super) struct PrefixWait {
     pub(super) max_ms: u64,
@@ -125,6 +168,11 @@ pub(super) trait BatchEngine {
     fn idle_step_own(&self) -> bool {
         false
     }
+    /// An idle replay is waiting or running (`idle_tool_step` has work):
+    /// only then does a request being prepared defer it (`Preparing`).
+    fn idle_pending(&self) -> bool {
+        false
+    }
     fn prefill(session: &Self::Session) -> bool;
     fn processed(session: &Self::Session) -> usize;
     /// Draft rounds, proposals and acceptances of this session so far by source
@@ -178,6 +226,9 @@ impl BatchEngine for ServingModel {
     }
     fn idle_step_own(&self) -> bool {
         self.model.last_idle_step_own()
+    }
+    fn idle_pending(&self) -> bool {
+        self.model.idle_pending()
     }
     fn prefill(session: &Session) -> bool {
         session.is_prefill()
@@ -677,6 +728,10 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
     // `WW_IDLE_OWN_OUTPUT`: the last own-output replay step (start, end); a
     // request that arrived before its end waited for it.
     let mut own_step: Option<(Instant, Instant)> = None;
+    // Own-output round 5: requests between arrival and the queue
+    // (`Preparing`); `yielding`: the current deferral was counted.
+    let preparing = metrics.lock().unwrap().preparing.clone();
+    let mut yielding = false;
     loop {
         for slot in &mut slots {
             if slot.as_mut().is_some_and(|a| !refresh(a)) {
@@ -721,6 +776,43 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                     }
                     if flags.has_pending() {
                         continue;
+                    }
+                    // Round 5: no idle step while a request is being
+                    // prepared, checked before every step (L, then R:
+                    // `Preparing`). The request is admitted as soon as it
+                    // is queued; a step never starts in front of it.
+                    if engine.idle_pending() {
+                        if preparing.busy() {
+                            if !yielding {
+                                yielding = true;
+                                crate::model::own_output::replay_yielded();
+                            }
+                            let woke = runtime.block_on(async {
+                                tokio::select! {
+                                    job = jobs.recv() => job.map_or(Idle::Closed, Idle::Job),
+                                    () = flags.woken() => Idle::Flags,
+                                    () = tokio::time::sleep(Duration::from_millis(1)) => Idle::TimedOut,
+                                }
+                            });
+                            match woke {
+                                Idle::Job(job) => {
+                                    yielding = false;
+                                    waiting.push_back(Waiting::New(job, Admission::New));
+                                }
+                                Idle::Closed => break,
+                                Idle::Flags | Idle::TimedOut => (),
+                            }
+                            continue;
+                        }
+                        yielding = false;
+                        match jobs.try_recv() {
+                            Ok(job) => {
+                                waiting.push_back(Waiting::New(job, Admission::New));
+                                continue;
+                            }
+                            Err(mpsc::error::TryRecvError::Disconnected) => break,
+                            Err(mpsc::error::TryRecvError::Empty) => (),
+                        }
                     }
                     let step_started = Instant::now();
                     match engine.idle_tool_step() {
