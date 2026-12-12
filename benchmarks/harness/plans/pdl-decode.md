@@ -1,6 +1,6 @@
 # Programmatic dependent launch on the decode chains: probe, identity and warm bracket (plan, 2026-12-12)
 
-**Status: not run.** GPU plan for the [PDL note](../../../docs/notes/pdl-decode-2026-12-12.md): settle whether the driver
+**Status: run in session R (2026-12-12), [note §8](../../../docs/notes/pdl-decode-2026-12-12.md#8-measured-session-r-2026-12-12): step 2 fails (flag-off cost), steps 0, 1 (identity) and 3 pass; racecheck not run.** GPU plan for the [PDL note](../../../docs/notes/pdl-decode-2026-12-12.md): settle whether the driver
 honours the attribute on the engine's legacy decode stream, prove `WW_PDL` exact, then measure it on one held engine
 with runtime flips. Image built from `feature/pdl-decode` (or a later `main` with it merged). Nothing here has used a
 GPU.

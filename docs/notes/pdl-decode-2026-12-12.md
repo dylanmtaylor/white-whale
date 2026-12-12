@@ -1,5 +1,5 @@
-<!-- status: open
-conclusion: WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
+<!-- status: measured
+conclusion: Measured in session R (2026-12-12, section 8, image white-whale:pdl-e89de80): the attribute is honoured on the legacy decode stream, also while a blocking prompt-lane stream is busy (not across a lane kernel enqueued between two decode kernels); WW_PDL=1 is exact (identity test with a discarded first pass, every bracket hash) and saves 0.36-0.51 ms per planning C1 T = 1 step (+2.1 to +3.0 % at both seeds, identical text), greedy guards flat or better (C1 404k -0.4 ms, plan1 +2 %), mixed flat; ~2,485 attributed launches per step. But the build costs ~1.2-1.5 % with the flag off (C1 404k +0.24 ms, plan1 -1.5 % against main), about 10x review M1's estimate: the merge gate (plan step 2) fails. Next: the compile-time check-mode gate (review M1), then step 2 again and an on-vs-main comparison. WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
 link: ../../benchmarks/harness/plans/pdl-decode.md
 -->
 # Programmatic dependent launch on the decode chains (2026-12-12)
@@ -182,6 +182,28 @@ The default-path cost, even at `WW_PDL=0` (plan step 2 measures it):
   The fallback is a per-thread or created decode stream, which changes the legacy stream's implicit synchronization
   with every blocking stream and needs its own audit (C1 note stage 1a: +3 days).
 - A launch the driver refuses (an error, not silent ignoring) is re-issued plainly and counted in `pdl_refused`.
+
+## 8. Measured (session R, 2026-12-12)
+
+Full record: [session R report](../../benchmarks/reports/session-r-20261213.md) (on `main`). Image `white-whale:pdl-e89de80`
+built from `review/pdl-decode-rebased` `e89de801` (base `70dfce51`, so without `WW_SPEC_VERIFY_SPLIT`); test fixes on
+`review/pdl-decode-probe`.
+
+| Step | Result |
+|---|---|
+| 0. Probe (four arms; warm-up pass added: lazy module loading serialized the first launch pair) | non-blocking, legacy idle and legacy with a busy blocking stream: honoured (secondary entry ~198 µs before the primary's end, post-wait +0.42 µs); a blocking-stream kernel enqueued between primary and secondary: not honoured (implicit synchronization, by design) |
+| 2. Flag off against `white-whale:32cd104` (A/B/A, production settings) | C1 404k +0.24 ms (+1.2 %), C6 forward +0.45 ms (+1.1 %), 25k −1.2 %, `plan1` −1.5 %; control spread 0.07 ms: **fails** (§2.3 estimated 10–30 µs) |
+| 1. `cuda_pdl_decode_identity` (discarded first pass added: the cold first request after `Model::open` differed by itself) | **pass**: 408 / 401 steps per arm, tokens and target snapshot equal in Off / On / Check / Off, 998,356 / 981,241 attributed launches in On and Check |
+| 1. Racecheck | not run: the recipe's `--kernel-name regex:` is `regex=` in compute-sanitizer 2026.4 and the binary path differs (recipe fixed) |
+| 3. Warm bracket `C P1 C P2` | every hash equal; C1 404k −0.41 / −0.57 and −0.37 ms; C6 forward −0.33 / −0.38 and −0.58 ms; 25k +0.2 to +0.9 %; `plan1` +1.8 to +2.4 % |
+| 3. Planning C1 T = 1 (identical text per seed) | seed 1000: −0.513 / −0.361 ms per step, +3.01 / +2.12 %; seed 20261210: −0.424 / −0.390 ms, +2.49 / +2.29 % |
+| 3. Mixed prefill + decode (one run per arm, separate held boot) | decoders 644 / 652 (C) and 682 / 660 (P) tok/s, cold TTFT 2.26 / 2.03 and 1.97 / 2.21 s (waves 1–2): flat |
+| Counters | `pdl_launches_last_step` ~2,485, `pdl_refused` 0; Xid unchanged; no fatal line |
+
+- The lever lands inside the modelled −0.24 to −0.47 ms (measured −0.36 to −0.51 ms at T = 1).
+- The flag-off cost (~+0.25 ms per step) eats about half of it if merged as built. Per §2.3 of the review, compile the
+  check mode only into test builds (`-DWW_PDL_CHECK`: production waits and triggers become two instructions) and
+  re-measure step 2; then compare the gated image with `WW_PDL=1` against `main` directly.
 
 ## Files
 
