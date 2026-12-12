@@ -406,6 +406,7 @@ Additive, like v2: no existing field changed. The gaps the paged `ww-top` (`feat
 
 | Field | Type | Kind | Meaning | Source |
 |---|---|---|---|---|
+| `requests[].decode_ms` | f64 or null | | Ms from the first generated token to the last (to the latest step while generating), resident time only (swapped-out spans excluded); null until the first token. A finished request's average tok/s = `generated_tokens / (decode_ms / 1000)` (replaces `(finished_at - started_at - ttft_ms)`, which counted swapped time) | `Track` spans in src/api/live.rs: opened at the first token and at each resume, closed at each suspension; folded per step |
 | `requests[].restore_kind` | string | | The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`, `own-output-kv`, `share`, `exact` (a legacy checkpoint, or any restore with `WW_PREFIX_GRID` off) | `Restore` on the session (src/model.rs), set from the admission's `prefix grid restore=` kind; a later `prefix share restore` makes it `share` |
 | `requests[].restore_label` | string | | The log label: `restore=` of the `prefix grid` line (`grid`, `pow2`, `last_compute`, `last_prefix`, `turn`, `own-output-exact`, `own-output-kv`), else `share`, `exact` (grid off: no line) or `none` | Same |
 | `requests[].restore_rows` | u64 | | `rows_saved` of the request's restore lines, summed (0 for `exact` and `none`). The restored rows themselves stay `restored_prefix_tokens` | The same values `prefix_grid.rows_saved` / `turn_rows_saved`, `own_output.restore_exact_rows_saved` / `kv_restore_rows_saved` and `prefix_share` count |
@@ -417,7 +418,7 @@ Additive, like v2: no existing field changed. The gaps the paged `ww-top` (`feat
 What `ww-top` should read (the pages branch's placeholders): the requests page's prefix kind column from
 `restore_kind` (`restore_label` for the detail, `restore_rows` beside it); the flags page's reference column from
 `runtime_flags.boot` instead of the first-seen value; the steps page's learned vs lookup rows from `spec.learned` /
-`spec.lookup` (rates from deltas) and `spec.step` for the last step.
+`spec.lookup` (rates from deltas) and `spec.step` for the last step. A finished request's average tok/s from `decode_ms` when present.
 
 ### Original proposal
 

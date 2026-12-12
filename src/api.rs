@@ -1852,7 +1852,9 @@ impl<S> Active<'_, S> {
     fn consume(&mut self, step: Step) -> Result<Option<Value>> {
         let stream = self.reply.stream();
         if self.track.first_token.is_none() && (!step.tokens.is_empty() || step.eos) {
-            self.track.first_token = Some(Instant::now());
+            let now = Instant::now();
+            self.track.first_token = Some(now);
+            self.track.decode_since = Some(now);
         }
         for token in step.tokens {
             self.count += 1;

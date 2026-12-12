@@ -116,6 +116,7 @@ class State:
                               ttft_ms=round(1000 * (time.time() - arrival) + 1000 * prefill_s, 3), steps=n,
                               restored_prefix_tokens=restored, restore_kind="exact" if restored else "none",
                               restore_label="last_compute" if restored else "none", restore_rows=0,
+                              decode_ms=round(1000 * max(time.time() - arrival - prefill_s, 0.0), 3),
                               finished_at=int(time.time() * 1000)))
         deltas = [dict(reasoning_content=f"r{h}")] + [dict(content=f"c{h}-{i}") for i in range(n - 1)]
         events = [dict(choices=[dict(index=0, delta=d, finish_reason=None)]) for d in deltas]

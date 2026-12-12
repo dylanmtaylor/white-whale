@@ -373,6 +373,7 @@ async fn metrics_show_a_request_row_during_a_streamed_response() {
     assert!(prepare >= 0.0 && prepare <= row["ttft_ms"].as_f64().unwrap());
     assert!(row["tok_s_recent"].as_f64().is_some_and(|r| r >= 0.0));
     assert!(row["finished_at"].is_null());
+    assert!(row["decode_ms"].as_f64().is_some_and(|d| d >= 0.0), "two tokens out: decode_ms is set");
     assert!(row["started_at"].as_u64().unwrap() > 1_700_000_000_000, "unix ms");
     assert_eq!(during["requests_completed"], 0);
     assert_eq!(during["ttft_count"], 1);
@@ -494,7 +495,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].thinking_temperature", "null|f64"), ("requests[].think_style", "null|string"),
         ("requests[].finished_at", "u64"),
         ("requests[].restore_kind", "string"), ("requests[].restore_label", "string"),
-        ("requests[].restore_rows", "u64"),
+        ("requests[].restore_rows", "u64"), ("requests[].decode_ms", "f64"),
         ("spec.learned.proposed", "u64"), ("spec.learned.accepted", "u64"), ("spec.learned.rounds", "u64"),
         ("spec.lookup.proposed", "u64"), ("spec.lookup.accepted", "u64"), ("spec.lookup.rounds", "u64"),
         ("spec.step.learned.proposed", "u64"), ("spec.step.learned.accepted", "u64"),
@@ -505,7 +506,7 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 91, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 92, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]

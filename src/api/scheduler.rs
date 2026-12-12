@@ -425,7 +425,8 @@ impl Rotation {
         match engine.suspend(&mut a.session) {
             Ok(()) => {
                 a.suspend_retry = None;
-                let a = slots[i].take().unwrap();
+                let mut a = slots[i].take().unwrap();
+                a.track.pause_decode(Instant::now());
                 let mut m = metrics.lock().unwrap();
                 m.rotations += 1;
                 set_phase(&mut m, metrics, &a.track, live::Phase::Swapped);
@@ -519,6 +520,7 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.proposed_draft_tokens = c.proposed;
     row.accepted_draft_tokens = c.accepted;
     row.restored_prefix_tokens = c.restored;
+    row.decode_ms = t.decode_ms(Instant::now());
     row.own_output_wait_ms = t.own_output_wait.map(|d| d.as_secs_f64() * 1e3);
     let restore = E::restore(&a.session);
     (row.restore_kind, row.restore_label, row.restore_rows) = (restore.kind, restore.label, restore.rows);
@@ -820,6 +822,7 @@ pub(super) fn schedule_with_flags<E: BatchEngine>(
                 Waiting::Suspended(mut a) => match engine.resume(&mut a.session) {
                     Ok(()) => {
                         a.slice_steps = 0;
+                        a.track.resume_decode(Instant::now());
                         metrics.lock().unwrap().resumes += 1;
                         Some(a)
                     }
