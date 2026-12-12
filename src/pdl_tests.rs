@@ -381,20 +381,35 @@ fn arming_is_per_thread_and_per_step() {
 /// non-blocking stream the secondary must start before the primary ends; on
 /// the legacy stream (the engine's decode stream) the result is printed: it is
 /// the plan's go / no-go for the lever (benchmarks/harness/plans/pdl-decode.md
-/// step 1). Either way the post-wait stamp must follow the primary's end.
+/// step 1). Review M2 arms (printed): legacy while a blocking stream (a prompt
+/// lane) is busy with a kernel enqueued before the primary, and legacy with a
+/// blocking-stream kernel enqueued between primary and secondary (serialized by
+/// the legacy stream's implicit synchronization, by design). Either way the
+/// post-wait stamp must follow the primary's end.
 #[test]
 #[ignore = "requires one CUDA GPU (tools/test_gpu.sh, PDL section)"]
 fn cuda_pdl_probe() {
     unsafe extern "C" {
         fn ds_pdl_probe(device: i32, legacy: i32, spin_ns: u64, out: *mut u64) -> i32;
     }
-    for legacy in [0, 1] {
+    // One discarded pass first: with lazy module loading (the CUDA default) the
+    // first launch of each probe kernel loads it and serializes the pair, so the
+    // non-blocking arm reads "NOT honoured" on a cold context (session R).
+    let mut warm = [0u64; 4];
+    assert_eq!(unsafe { ds_pdl_probe(0, 0, 1_000, warm.as_mut_ptr()) }, 0);
+    assert_eq!(unsafe { ds_pdl_probe(0, 2, 1_000, warm.as_mut_ptr()) }, 0);
+    for legacy in [0, 1, 2, 3] {
         let mut t = [0u64; 4];
         assert_eq!(unsafe { ds_pdl_probe(0, legacy, 200_000, t.as_mut_ptr()) }, 0);
         let honoured = t[1] < t[0];
         eprintln!(
             "pdl probe {} stream: secondary entry {} ns {} the primary's end, post-wait +{} ns: {}",
-            if legacy == 1 { "legacy" } else { "non-blocking" },
+            match legacy {
+                0 => "non-blocking",
+                1 => "legacy (idle)",
+                2 => "legacy (busy blocking stream before the primary)",
+                _ => "legacy (blocking-stream kernel between primary and secondary)",
+            },
             t[1].abs_diff(t[0]),
             if honoured { "before" } else { "after" },
             t[2].saturating_sub(t[0]),
