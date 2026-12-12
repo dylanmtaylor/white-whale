@@ -1030,7 +1030,7 @@ proven: 0 replays.
 - Before every idle replay step (the first of a replay and each later one), when an idle replay waits or runs, the
   model thread loads the counter. Nonzero: no step; it waits (1 ms ticks) for the queue or a flag change, and admits
   the request as soon as it is queued. Zero: it checks the queue once more, then runs the step.
-- Counter: `/metrics` `own_output.yields` (deferral episodes).
+- Counter: `/metrics` `own_output.yields` (deferral episodes; counted only with `WW_IDLE_OWN_OUTPUT` on, so a flag-off `/metrics` gains no `own_output` block from tool-replay deferrals).
 - It also defers today's tool replays (`WW_IDLE_TOOL_PREFILL_MAX_TOKENS`), which share the idle slot.
 
 **Race argument.** Handler: increment I, queue send S, decrement D, in program order; I and D are `SeqCst`. Scheduler

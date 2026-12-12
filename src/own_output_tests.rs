@@ -1104,3 +1104,13 @@ fn an_admission_tells_handoffs_from_preemptions() {
     let Some(Idle::Pending(_, _, Work::Own, got)) = slot.take(Instant::now()) else { panic!() };
     assert_eq!(got, meta);
 }
+
+/// Round 5 review: a deferral is counted only while own-output reuse is on;
+/// with the flag off (tool replays alone) `/metrics` keeps no `own_output`
+/// block.
+#[test]
+fn yields_are_counted_only_with_own_output_on() {
+    assert!(!yield_counted(Replay::Off));
+    assert!(yield_counted(Replay::Any));
+    assert!(yield_counted(Replay::Solo));
+}

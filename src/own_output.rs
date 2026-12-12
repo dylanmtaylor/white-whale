@@ -1137,9 +1137,19 @@ pub(crate) fn resend_checked(check: Check) {
     }
 }
 /// Round 5: the scheduler deferred an idle replay step because a generation
-/// request was being prepared (src/api/scheduler.rs).
+/// request was being prepared (src/api/scheduler.rs). Counted only while
+/// own-output reuse is on (`yield_counted`).
 pub(crate) fn replay_yielded() {
-    add(YIELDS, 1)
+    if yield_counted(replay_mode()) {
+        add(YIELDS, 1)
+    }
+}
+/// With `WW_IDLE_OWN_OUTPUT=0` the deferral still applies to tool replays
+/// (they share the idle slot), but is not counted: a nonzero counter makes
+/// `stats` publish the `own_output` block, which the flag-off `/metrics`
+/// must not grow (production's tool replays would otherwise add it).
+fn yield_counted(mode: Replay) -> bool {
+    mode != Replay::Off
 }
 /// A finished response not replayed, or a queued replay dropped before it
 /// ran, for `why` (`dropped_busy` also counts as `replays_dropped`).
