@@ -393,7 +393,15 @@ meaning = "Production container (default: container_name of compose.yml). Stoppi
 
 [harness.WW_RESTORE_CMD]
 default = "tools/ww up"
-meaning = "Command restore_production runs after gate/profile/perf runs, with every harness setting stripped; NO_RESTORE=1 skips it. Default: WW_PROD_REPO's tools/ww up; its output goes to <out>/restore.log and a failure is reported on stderr."
+meaning = "Command restore_production runs, with every harness setting stripped. Restore rule (lib.sh restore_at_exit, every driver's end, also on error or signal): production is restored whenever it is down on the production host (WW_PROD_REPO has deploy/.env, STOP_PRODUCTION=1, or a production stop earlier in the session: the WW_SESSION_DIR marker), whatever its state at the run's start; NO_RESTORE=1 skips it. Default: WW_PROD_REPO's tools/ww up; the decision and output go to <out>/restore.log, a failure is reported on stderr, and every driver's last line is production: up or production: DOWN."
+
+[harness.WW_SESSION_DIR]
+default = "WW_BENCH_OUT"
+meaning = "Directory of the production-stopped marker stop_production writes, so a later run of the same session restores production even though it found it down. Exported: nested drivers share their caller's. Give every run of a multi-run session the same directory."
+
+[harness.NO_RESTORE]
+default = "(unset)"
+meaning = "1: never restore production at the end of the run (nested runs under a session driver use it). Only warm_bracket.sh RESTORE_IF_EXPIRED=1 after an expired hold still restores."
 
 [harness.WW_PROD_REPO]
 default = "this checkout"
@@ -429,7 +437,7 @@ meaning = "external: decode.sh, long_ctx.sh, prompts.sh, agent_tail.sh and quali
 
 [harness.STOP_PRODUCTION]
 default = "0"
-meaning = "warm_bracket.sh: 1 is required when production is up (stopped for the session, restored by the exit trap)."
+meaning = "warm_bracket.sh: 1 is required when production is up (stopped for the session, restored by the exit trap). Also marks the production host: the exit trap restores production even when it was already down at the start."
 
 [harness.PHASES]
 default = "c6,c1,25k"

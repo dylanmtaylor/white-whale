@@ -37,6 +37,12 @@
 #   STOP_PRODUCTION=1 required when production (WW_PROD_CONTAINER, default compose.yml's container_name white-whale; or the
 #                     pre-rename dsv41-flash-rust) is up: it is stopped for the session (lib.sh stop_production: tools/ww
 #                     down) and restored by the exit trap (restore_production: tools/ww up; NO_RESTORE=1 skips)
+#   Restore rule (lib.sh restore_at_exit): at exit (normal, error or signal) production is restored whenever it is
+#                     down on the production host (deploy/.env of WW_PROD_REPO, STOP_PRODUCTION=1, or a production stop
+#                     earlier in the session: WW_SESSION_DIR marker), even if it was down at the start; NO_RESTORE=1
+#                     never restores; RESTORE=always restores on any host. Decision and outcome: <out>/restore.log;
+#                     the last output line is `production: up|DOWN` (tools/ww status). --dry-run / --mock leave
+#                     production alone.
 #   WT                checkout whose tools/ run the phases and that the gate script uses (default: this repo)
 #   WW_BENCH_OUT     session directory (default benchmarks/results/agents/warm-<timestamp>; mock: /tmp/...)
 #   PREFIX_KEEP=3     per-image tiers kept under PREFIX_ROOT (current one included; the engine caps each tier at
@@ -62,7 +68,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import  # legacy-prefix exports -> WW_*
 PYW=(python3 -I "$HERE/warm_bracket.py")
 SERVICE=white-whale-bench   # harness container (override.yml container_name); production is white-whale
-usage() { sed -n '2,58p' "$0" >&2; exit "${1:-64}"; }
+usage() { sed -n '2,64p' "$0" >&2; exit "${1:-64}"; }
 die() { echo "warm_bracket: $*" >&2; exit 2; }
 MODE=real
 while [ $# -gt 0 ]; do
@@ -222,19 +228,16 @@ on_exit() {
     local xa; xa=$(xid_count)
     journalctl -k -b --no-pager 2>/dev/null | grep -i xid | tail -n $((xa - XB)) > "$OUT/session.xid"
     echo "xid_after=$xa cores=$(ls "$OUT/cores" | wc -l) rc=$rc end $(date -Is)" >> "$OUT/session.meta"
-    local want=0
-    [ "${NO_RESTORE:-0}" != 1 ] && { [ $prod_up = 1 ] || [ "${RESTORE:-}" = always ]; } && want=1
-    [ -e "$OUT/HOLD-EXPIRED" ] && [ "${RESTORE_IF_EXPIRED:-0}" = 1 ] && want=1
-    if [ $want = 1 ]; then
-        echo "$(date -Is) restoring production" >> "$OUT/runner.log"
-        restore_production
-        if prod_running; then
-            echo "$(date -Is) restored: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E "^($PROD|dsv41-flash-rust) ")" >> "$OUT/runner.log"
-        else
-            echo "$(date -Is) RESTORE FAILED: $PROD is not running (restore it by hand)" | tee -a "$OUT/runner.log" >&2
-            touch "$OUT/RESTORE-FAILED"
-        fi
-    fi
+    # lib.sh restore_at_exit: restore whenever production is down on the production host (deploy/.env,
+    # STOP_PRODUCTION=1 or a production stop earlier in this session), whatever its state at the start; NO_RESTORE=1
+    # skips unless forced (RESTORE=always on any host; an expired hold with RESTORE_IF_EXPIRED=1)
+    local force=""
+    [ "${RESTORE:-}" = always ] && [ "${NO_RESTORE:-0}" != 1 ] && force="RESTORE=always"
+    [ -e "$OUT/HOLD-EXPIRED" ] && [ "${RESTORE_IF_EXPIRED:-0}" = 1 ] && force="hold expired, RESTORE_IF_EXPIRED=1"
+    if ! prod_running; then echo "$(date -Is) end of run: production down; restore rule in restore.log" >> "$OUT/runner.log"; fi
+    restore_at_exit "$force"
+    prod_running && echo "$(date -Is) production: $(docker ps --format '{{.Names}} {{.Image}}' | grep -E "^($PROD|dsv41-flash-rust) ")" >> "$OUT/runner.log"
+    production_postcheck
     echo "$rc" > "$OUT/DONE"
     exit "$rc"
 }

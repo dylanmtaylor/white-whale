@@ -9,7 +9,8 @@
 #   2. warm-up: one short thinking request with the app tools (vLLM compiles kernels on first use)
 #   3. the arms in ARMS (default below), each `app_build.py <args>` with vLLM's /metrics (Prometheus, vllm:* lines)
 #      saved before and after (spec-decode counters: drafts, draft tokens, accepted tokens, accepted per position)
-#   4. EXIT: logs, compose down, LMCache dir removed, Xid count, restore_production (tools/ww up)
+#   4. EXIT: logs, compose down, LMCache dir removed, Xid count, restore_production (tools/ww up) whenever production
+#      is down (lib.sh restore_at_exit; NO_RESTORE=1 or RESTORE=0 skip), last line `production: up|DOWN`
 #
 # vLLM's DeepSeek encoder reads thinking and effort from chat_template_kwargs (not `thinking`), so every app arm sends
 # CTK (default '{"thinking": true, "reasoning_effort": "high"}', the Pi launcher's default for this model).
@@ -58,10 +59,15 @@ finish() {
     docker run --rm -v "$HOME/.cache/dsv41-flash-exl3:/c" alpine:3 rm -rf "/c/$LMC"
     echo "lmcache_dir_removed=$([ -e "$HOME/.cache/dsv41-flash-exl3/$LMC" ] && echo no || echo yes)" >> "$O/meta"
     xa=$(xid_count); echo "xid_before=$xb xid_after=$xa" >> "$O/meta"
-    [ "${RESTORE:-1}" = 1 ] && { stamp restore_start; restore_production; stamp restore_done; }
+    # lib.sh restore_at_exit: the end-of-run rule (NO_RESTORE=1 skips); RESTORE=0 (also set when the GPUs stay busy)
+    # leaves vLLM / the other server alone
+    if [ "${RESTORE:-1}" = 1 ]; then stamp restore_start; restore_at_exit; stamp restore_done
+    else echo "$(date -Is) vllm_reference.sh $$: RESTORE=0: production not restored" >> "$O/restore.log"; fi
     for f in "$O"/*; do [ -f "$f" ] && [ -n "$API_KEY" ] && grep -qF "$API_KEY" "$f" 2>/dev/null && sed -i "s|$API_KEY|\$API_KEY|g" "$f"; done
     gzip -f "$O/server.log"
-    stamp done; touch "$O/DONE"
+    stamp done
+    production_postcheck
+    touch "$O/DONE"
 }
 trap finish EXIT
 {

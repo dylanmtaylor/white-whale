@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-HARNESS = Path(__file__).resolve().parents[1] / "benchmarks" / "harness"
+REPO = Path(__file__).resolve().parents[1]
+HARNESS = REPO / "benchmarks" / "harness"
 sys.path.insert(0, str(HARNESS))
 import mock_engine  # noqa: E402
 import warm_bracket as wb  # noqa: E402
@@ -528,6 +530,7 @@ rm) exit 0;;
 compose) case " $* " in *" down "*) rm -f $S/run.white-whale-bench;;
          *" up "*) [ -e $S/compose_fail ] && exit 1; touch $S/run.white-whale-bench;; esac; exit 0;;
 logs) if [ -e $S/serving ]; then echo serving; rm -f $S/run.white-whale-bench; fi; exit 0;;
+inspect) n=${@: -1}; [ -e $S/run.$n ] && echo "running|img:prod||sha256:0"; exit 0;;  # tools/ww status
 *) exit 0;;
 esac
 """
@@ -548,12 +551,20 @@ class RealPathSafetyTests(unittest.TestCase):
             f = d / "bin" / name
             f.write_text(body)
             f.chmod(0o755)
+        # production checkout (WW_PROD_REPO): its compose.yml and tools/ww, no deploy/.env (not the production host
+        # unless a test writes one), so the restore rule does not depend on where the suite runs
+        prod = self.prod = d / "prod"
+        prod.mkdir()
+        shutil.copy(REPO / "compose.yml", prod / "compose.yml")
+        (prod / "tools").symlink_to(REPO / "tools")
         (d / "models.env").write_text(f"LITELLM_MASTER_KEY={self.SECRET}\n")
         self.env = {k: v for k, v in os.environ.items() if k not in ("SHELLOPTS", "API_KEY")} | {
             "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "STUB_DIR": str(d / "state"),
             "WW_IMAGE": "img:stub", "WW_ENV_FILE": str(d / "models.env"), "WW_BENCH_OUT": str(d / "out"),
             "PREFIX_ROOT": str(d / "tiers"), "WW_GPU_LOCK": str(d / "gpu.lock"), "WW_RESTORE_CMD": str(d / "bin" / "restore"),
-            "WW_BASE": "http://127.0.0.1:9", "WATCHDOG": "0"}
+            "WW_BASE": "http://127.0.0.1:9", "WATCHDOG": "0", "WW_PROD_REPO": str(prod)}
+        for k in ("NO_RESTORE", "STOP_PRODUCTION", "RESTORE", "WW_SESSION_DIR"):
+            self.env.pop(k, None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -660,6 +671,75 @@ class RealPathSafetyTests(unittest.TestCase):
         self.assertEqual(p.returncode, 130)
         self.assertTrue(self.state("restored"))
         self.assertEqual((self.d / "out" / "DONE").read_text().strip(), "130")
+
+    # Restore rule (lib.sh restore_at_exit): at the end of every run production is restored when it is down on the
+    # production host (deploy/.env, STOP_PRODUCTION=1, or a production stop earlier in the session), whatever its
+    # state at the run's start; NO_RESTORE=1 never restores. Every run ends with `production: up|DOWN`.
+    def restore_log(self, out="out"):
+        p = self.d / out / "restore.log"
+        return p.read_text() if p.exists() else ""
+
+    def last_line(self, r):
+        return r.stdout.strip().splitlines()[-1]
+
+    def test_production_up_at_start_is_restored(self):
+        (self.d / "state" / "run.white-whale").touch()
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertTrue(self.state("restored"))
+        self.assertIn("restoring: started with STOP_PRODUCTION=1", self.restore_log())
+        self.assertIn("restore outcome: production running", self.restore_log())
+        self.assertIn("stopped white-whale", (self.d / "out" / "production-stopped").read_text())
+        self.assertRegex(self.calls(), r"docker inspect -f \{\{\.State\.Status\}\}.* white-whale\n")  # tools/ww status
+        self.assertEqual(self.last_line(r), "production: up")
+
+    def test_production_stopped_by_an_earlier_boot_of_the_session_is_restored(self):
+        # session T: boot 1 stops production under NO_RESTORE=1; boot 2 starts with production already down
+        session = str(self.d / "session")
+        (self.d / "state" / "run.white-whale").touch()
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1", "NO_RESTORE": "1", "WW_SESSION_DIR": session,
+                         "WW_BENCH_OUT": str(self.d / "boot1")})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertFalse(self.state("restored"))
+        self.assertIn("not restored: NO_RESTORE=1", self.restore_log("boot1"))
+        self.assertEqual(self.last_line(r), "production: DOWN")
+        self.assertTrue((self.d / "session" / "production-stopped").exists())
+        r = self.run_sh({"WW_SESSION_DIR": session, "WW_BENCH_OUT": str(self.d / "boot2")})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertTrue(self.state("restored"))
+        self.assertIn("restoring: production was stopped earlier in this session", self.restore_log("boot2"))
+        self.assertEqual(self.last_line(r), "production: up")
+
+    def test_down_at_start_on_the_production_host_is_restored(self):
+        (self.prod / "deploy").mkdir()
+        (self.prod / "deploy" / ".env").write_text("")
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertTrue(self.state("restored"))
+        self.assertIn("restoring: production host", self.restore_log())
+        self.assertEqual(self.last_line(r), "production: up")
+
+    def test_no_restore_is_never_overridden_by_the_host_rule(self):
+        (self.prod / "deploy").mkdir()
+        (self.prod / "deploy" / ".env").write_text("")
+        (self.d / "state" / "run.white-whale").touch()
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh({"STOP_PRODUCTION": "1", "NO_RESTORE": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertFalse(self.state("restored"))
+        self.assertIn("not restored: NO_RESTORE=1", self.restore_log())
+        self.assertEqual(self.last_line(r), "production: DOWN")
+
+    def test_not_restored_off_the_production_host_without_a_stop(self):
+        (self.d / "state" / "compose_fail").touch()
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertFalse(self.state("restored"))
+        self.assertIn("not restored: not the production host", self.restore_log())
+        self.assertEqual(self.last_line(r), "production: DOWN")
 
     def test_old_per_image_tiers_are_pruned(self):
         tiers = self.d / "tiers"

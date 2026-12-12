@@ -249,8 +249,24 @@ release() {
 fault() {
     note "STOP: $*"; echo "$*" >> "$OUT/FAULT"
     release || true
-    [ "${NO_RESTORE:-0}" = 1 ] || { note "restoring production"; restore_production; }
-    exit 1
+    exit 1   # the EXIT trap (on_exit) applies the restore rule
+}
+# on_exit: the end-of-run rule (lib.sh restore_at_exit) when the session ends: STEP=end, or any step that fails
+# (fault, die, signal). A successful intermediate step keeps production down on purpose (the session's boots follow
+# each other; a held boot that is abandoned restores production when its hold expires). Every step prints
+# `production: up|DOWN` as its last line.
+on_exit() {
+    local rc=$?
+    trap - EXIT; trap '' INT TERM HUP
+    if [ "$STEP" = end ] || [ "$rc" != 0 ]; then
+        if [ -n "$(held 2>/dev/null)" ] && running "$SERVICE"; then
+            note "a held boot is still running: production not restored (STEP=release or STEP=end)"
+        else
+            restore_at_exit || note "RESTORE FAILED: production is not running (restore it by hand)"
+        fi
+    fi
+    production_postcheck
+    exit "$rc"
 }
 # wait_gpu_lock: a released (or just finished) warm_bracket.sh session writes DONE just before it exits; its GPU lock
 # (fd 9, also inherited by its children) can outlive DONE by a moment, and the next warm_bracket.sh's `flock -n` would
@@ -334,6 +350,8 @@ pick_field() { # pick_field I FIELD: a field of pick I (1-based) of select-$KIND
         "$OUT/select-$KIND.json" "$1" "$2" 2>/dev/null
 }
 
+trap on_exit EXIT
+trap 'exit 130' INT TERM HUP
 case $STEP in
 boot)
     stop_production
@@ -396,7 +414,9 @@ guard)
 end)
     release || note "end: the held boot faulted (see FAULT)"
     if [ "${NO_RESTORE:-0}" != 1 ]; then
-        note "restoring production"; restore_production
+        # restore rule: lib.sh restore_at_exit (production down on the production host, whatever the state at the
+        # session's start); on_exit runs it again (a no-op once production runs) for a step that fails after here
+        restore_at_exit || true
         if production_running; then
             for i in $(seq 1 60); do docker logs "${WW_PROD_CONTAINER:-white-whale}" 2>&1 | grep -q '^serving' && break; sleep 5; done
             smoke=$(curl -s -m 120 -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
@@ -405,7 +425,7 @@ end)
                 | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["choices"][0]["message"]; print("pong" if "pong" in (m.get("content") or "").lower() else "no pong")' 2>/dev/null)
             note "production restored; smoke via ${LITELLM_BASE:-$BASE}: ${smoke:-failed}"
         else
-            note "RESTORE FAILED: production is not running (restore it by hand)"; touch "$OUT/RESTORE-FAILED"
+            note "production is not running (decision and outcome in $OUT/restore.log)"
         fi
     fi
     rm -rf "$OUT"/*/hold/prefix-scratch "$OUT"/guard-*/prefix-scratch  # guard sessions keep their own tier

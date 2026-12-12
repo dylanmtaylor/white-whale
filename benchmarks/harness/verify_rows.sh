@@ -14,7 +14,8 @@
 #          sqlite and run analysis/nsys_families.py. Never a speed number. NSYS_APP_ARGS (space-separated, e.g.
 #          "--temperature 1 --seed-base 1000") is appended to that app_build.py command: a T 1 capture.
 # Faults: a greedy hash difference, an Xid change or a fatal engine line stops the session (FAULT). Production is
-# restored at exit. Environment: WW_IMAGE (required), WW_BENCH_OUT, STOP_PRODUCTION=1 (when production is up),
+# restored at exit whenever it is down (lib.sh restore_at_exit; NO_RESTORE=1 skips); the last line is
+# `production: up|DOWN`. Environment: WW_IMAGE (required), WW_BENCH_OUT, STOP_PRODUCTION=1 (when production is up),
 # WW_GPU_LOCK. Run with `env -u SHELLOPTS bash`. Never uses pkill.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -22,7 +23,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/tools/ww_env.sh"; ww_env_import
 die() { echo "verify_rows: $*" >&2; exit 2; }
 MODE=real
-case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,18p' "$0"; exit 0 ;; esac
+case ${1:-} in --dry-run) MODE=dry; shift ;; -h|--help) sed -n '2,19p' "$0"; exit 0 ;; esac
 ARMS=${ARMS:-P=prod@f K5=cap:5@f}
 GREEDY_REF=${GREEDY_REF:-2bb91304ddcd}
 ts=$(date +%Y%m%d-%H%M%S)
@@ -59,11 +60,9 @@ on_exit() {
     [ -n "$POLLER" ] && kill "$POLLER" 2>/dev/null
     docker ps -aq -f "name=^$SERVICE\$" | grep -q . && server_down
     { echo "xid_after=$(xid_count)"; echo "end=$(date -Is)"; echo "rc=$rc"; } >> "$OUT/session.meta"
-    if [ "${NO_RESTORE:-0}" != 1 ] && [ $prod_up = 1 ]; then
-        note "restoring production"; restore_production
-        production_running || { note "RESTORE FAILED"; touch "$OUT/RESTORE-FAILED"; }
-    fi
+    restore_at_exit || note "RESTORE FAILED"   # lib.sh: the end-of-run rule, decision in restore.log
     rm -rf "$OUT/prefix-scratch"
+    production_postcheck
     echo "$rc" > "$OUT/DONE"; exit "$rc"
 }
 trap on_exit EXIT
