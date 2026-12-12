@@ -792,8 +792,15 @@ impl Conversations {
     /// A response of conversation `id` (`None`: a new one) finished: record
     /// its prompt and prediction. Returns the conversation's standing.
     /// `hint` (the round 4 prompt proof over the finished prompt) is called
-    /// only while the conversation is unknown and not yet hinted, so its
-    /// scan runs about once per conversation.
+    /// only while the conversation is unknown and not yet hinted, and only
+    /// when no other hinted conversation is still waiting for its first
+    /// checked re-send (review r4 F1: a client whose re-sends never link to
+    /// their conversation, e.g. one that prunes old tool results, opens a new
+    /// unknown conversation at every request; without this cap each would be
+    /// credited and replayed. With it, one unresolved hint at a time engine
+    /// wide: such a client gets one wasted replay until that entry leaves the
+    /// table). The scan runs at every finish that passes these conditions
+    /// (O(prompt) id compares, < 0.5 ms at 400k tokens).
     pub(crate) fn finish(
         &mut self,
         id: Option<u64>,
@@ -821,7 +828,8 @@ impl Conversations {
         c.prompt_len = prompt_len;
         c.anchor = anchor;
         c.end = Some(end);
-        if c.proof == Proof::Unknown && !c.hinted && hint() {
+        let outstanding = self.entries.iter().any(|e| e.hinted && e.proof == Proof::Unknown && e.end.is_some());
+        if c.proof == Proof::Unknown && !c.hinted && !outstanding && hint() {
             c.hinted = true;
             add(PROMPT_PROOFS, 1);
         }

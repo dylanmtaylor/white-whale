@@ -812,8 +812,10 @@ This is the structure the engine generates. The chat template re-renders it toke
 reasoning. It is read from the prompt alone, so no prediction is needed.
 
 **Where it applies** (`Conversations::finish`, `Standing`, `eligible`, `alone_at_finish`):
-- **Scope:** only while the conversation is `unknown`. The scan runs once per conversation, at its first finish, over
-  the finished prompt. Counter: `/metrics` `own_output.prompt_proofs`.
+- **Scope:** only while the conversation is `unknown` and not yet hinted, and only while no other hinted
+  conversation still waits for its first checked re-send (review r4 F1, §12.6). The scan runs over the finished prompt
+  at every finish that meets these conditions: for a linking client once, at its first finish; for a client whose
+  requests never link, at every finish while no hint is outstanding. Counter: `/metrics` `own_output.prompt_proofs`.
 - **Effect:** the first finish is queued as if proven (`hinted`), long steps included while the conversation is alone.
   `FIRST` keeps its meaning (replay without any evidence).
 - **The first checked re-send decides.** A match: `matches`, proven. A miss: `mismatches(1)` and never proven, so no
@@ -855,8 +857,12 @@ the prediction.
 | The synthetic frozen history in `app_build.py` | Synthetic reasoning, re-sent by an exact client | None: an exact client re-sends the engine's own turns exactly too |
 
 **Bound and Codex.**
-- **Bound:** at most one wasted replay per conversation. That is `FIRST=1`'s bound, but only for clients whose
-  prompts show a re-sent reasoning.
+- **Bound:** at most one wasted replay per conversation for a client whose requests link to their conversation
+  (`FIRST=1`'s bound, but only for clients whose prompts show a re-sent reasoning), and engine-wide at most one
+  credited conversation waiting for its first check at a time (§12.6). A client that re-sends the reasoning but
+  changes earlier tokens (prunes old tool results, moves a system block) never links, so each of its requests is a new
+  unknown conversation: it gets one hinted replay, then none while that hint stays unresolved (until the entry leaves
+  the 64-entry table).
 - **What a wasted replay costs:** idle GPU time, plus at most one step of waiting for an arrival during it.
   - A ≤ 1,024-row step: ~0.2 s.
   - A credited long step runs only while the conversation is alone, so the arrival is almost always its own next
@@ -925,7 +931,7 @@ Unit test: `the_restore_after_a_length_stop_is_the_chunk_grid` (these numbers, e
   ignored; integration tests 6 + 14 (1 ignored). New:
   - `the_prompt_proof_reads_a_resent_reasoning_in_a_tool_call_turn` (token-level positives and negatives);
   - `the_prompt_proof_credits_a_conversations_first_finish_only` (exact, a hinted client whose re-sends miss, Codex;
-    one scan per conversation);
+    the scan skipped once hinted);
   - `the_restore_after_a_length_stop_is_the_chunk_grid`;
   - `chat.rs` `the_own_output_prompt_proof_reads_the_rendered_template` (ten clients and wires).
 
@@ -935,3 +941,16 @@ Unit test: `the_restore_after_a_length_stop_is_the_chunk_grid` (these numbers, e
   `test_app_build.py` gains `test_planning_tools_set` and `test_drop_reasoning_drops_the_history_reasoning_too`
   (the frozen-prompt hash now covers the default and planning sets only); `test_turn_ttft.py` gains `MatchedCriterion`
   (2 tests).
+
+### 12.6 Review fixes (2026-12-11, round 4 review `docs/notes/own-output-r4-2026-12-12-review.md` on `review/own-output-r4`)
+
+- **F1 (unlinked clients).** `Conversations::finish` calls the prompt proof only when no other conversation is hinted,
+  still `unknown` and waiting for its first checked re-send. One outstanding hint engine-wide: a never-linking client
+  gets one wasted replay, not one per request (a long step while alone, and replay snapshots in the watermark budget
+  that its next admission never releases). Several resumed sessions starting at once are credited one after the other
+  (each after the previous one's first re-send was checked). Test
+  `a_client_that_never_links_gets_one_hinted_replay` (three unlinked requests: one replay; the deferral; the cap
+  released by a checked re-send, match or miss).
+- **F2.** Plan §7 step 2b: the `planning-tools` halves with `HISTORY=0`, where the prompt proof has nothing to read and
+  only the tool round trip proves the conversation (the fresh-session mechanism).
+- **F5.** §12.1 no longer says the scan runs once per conversation.

@@ -702,7 +702,7 @@ fn the_prompt_proof_reads_a_resent_reasoning_in_a_tool_call_turn() {
 /// first finish with `FIRST=0` and is credited for the long-step exception;
 /// its first checked re-send decides from then on (a miss: no more replays
 /// until a match; a match: proven). A Codex-like client's prompts never
-/// hint, so it still replays never. The scan runs once per conversation.
+/// hint, so it still replays never.
 #[test]
 fn the_prompt_proof_credits_a_conversations_first_finish_only() {
     let history = [tokens(71, 3000), history_turn(72, 60, true)].concat();
@@ -751,6 +751,44 @@ fn the_prompt_proof_credits_a_conversations_first_finish_only() {
     let first = finish(None);
     let again = finish(Some(first.id));
     assert!(first.hinted && again.hinted && calls.get() == 1, "{}", calls.get());
+}
+
+/// Review r4 F1: a client that re-sends the reasoning but changes earlier
+/// tokens (prunes old tool results, moves a system block) never links to its
+/// conversation, so every request opens a new unknown conversation whose
+/// prompt passes the proof. Only one unresolved hinted conversation is
+/// credited at a time: three such requests replay exactly once. Once the
+/// outstanding hint is resolved (its conversation's re-send was checked),
+/// another conversation can be credited.
+#[test]
+fn a_client_that_never_links_gets_one_hinted_replay() {
+    let mut e = Engine::new();
+    let mut replays = 0;
+    for request in 0..3u32 {
+        // Each request starts with another first block (a pruned history).
+        let prompt = [tokens(90 + request, 3000), history_turn(95, 60, true), vec![A, OPEN]].concat();
+        assert_eq!(e.admit(&prompt).id, None, "request {request} does not link");
+        let output = output_of(96, request as usize, 200, true);
+        let s = e.standing(None, &prompt, &output);
+        replays += usize::from(eligible(s.proof, s.proven, s.hinted, false).is_ok());
+        assert_eq!(s.credited(), request == 0, "request {request}");
+    }
+    assert_eq!(replays, 1);
+    // Two resumed sessions at once: the second is not credited while the
+    // first's hint is outstanding...
+    let mut e = Engine::new();
+    let a = [tokens(100, 3000), history_turn(101, 60, true), vec![A, OPEN]].concat();
+    let b = [tokens(102, 3000), history_turn(103, 60, true), vec![A, OPEN]].concat();
+    let (out_a, out_b) = (output_of(104, 0, 200, true), output_of(105, 0, 200, true));
+    let sa = e.standing(None, &a, &out_a);
+    let sb = e.standing(None, &b, &out_b);
+    assert!(sa.hinted && !sb.hinted);
+    // ...and is once the first is resolved by its checked re-send (a match
+    // or a miss): the cap defers, it does not forbid.
+    assert_eq!(e.admit(&resend(&a, &out_a, false, 106)).matched, Some(false));
+    assert!(e.standing(Some(sb.id), &b, &out_b).hinted);
+    let c = [tokens(107, 3000), history_turn(108, 60, true), vec![A, OPEN]].concat();
+    assert!(!e.standing(None, &c, &output_of(109, 0, 200, true)).hinted, "b is outstanding now");
 }
 
 /// Item (3) of round 4, session P's "restore at 36,864 after a length stop"

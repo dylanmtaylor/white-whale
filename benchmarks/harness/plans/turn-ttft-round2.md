@@ -401,6 +401,7 @@ the output):
 |---:|---|---|
 | 1 | `ud1`, `ud2` | planning halves, 2 s think time: the prompt proof from the 40k frozen history (turn 0 replays) and the length-stop replays under 24,576 |
 | 2 | `ud1 TASKS=plan-configurator-state-tools,plan-fastapi-review-tools RUN=udp1`, the same with `h2t`'s tasks as `udp2` | planning-tools halves: first requests end in tool calls |
+| 2b | the same two steps with `HISTORY=0` (`RUN=udp1h0`, `udp2h0`) | review r4 F2: no frozen history, so the prompt proof cannot fire (`prompt_proofs` = 0); only the tool round trip proves the conversation, as in a fresh real session |
 | 3 | `udx1`, `udx2` (`RESEND=drop-reasoning`) | Codex-like client: its history now has no reasoning either (new prompts: W is the in-session control) |
 | 4 | `udt1a`, `udt1b`, `udt2a`, `udt2b` | T 1, two seeds × two halves |
 | 5 | `udp1`, `udp2` at T 1: `udt1a TASKS=<h1t> RUN=udpt1a`, `udt2b TASKS=<h2t> RUN=udpt2b` | planning-tools at T 1, one per seed |
@@ -427,7 +428,7 @@ a length stop on E where W made tool calls):
 |---|---|
 | Identity | restored = cold on the KE pick; guard digests unchanged; GSM8K within ± 2 points |
 | Speed (exact clients) | steps 1, 2, 4, 5: matched user-turn median delta < 0 **and** matched user median on E ≤ 0.30 s on both halves and both seeds; no session's matched ΔS above +8 % of its W sum; all-request ΔS reported |
-| Prompt proof | exact-client steps: `prompt_proofs` > 0 and `skipped_by_reason.unproven` below session P's (2 per run on `ud1` / `ud2`); planning-tools steps: first tool continuation `resends_matched`; `replays_capped` = 0 |
+| Prompt proof | exact-client steps: `prompt_proofs` > 0 and ≤ the number of tasks (one per conversation; more shows review r4 F1 on a fixture); step 2b: `prompt_proofs` = 0 and the matched user-turn criterion reported separately; and `skipped_by_reason.unproven` below session P's (2 per run on `ud1` / `ud2`); planning-tools steps: first tool continuation `resends_matched`; `replays_capped` = 0 |
 | Cost (Codex-like, unchanged from §6.1 M3) | `udx1` / `udx2` on E: `replays_started` = 0, `waits` = 0, **`prompt_proofs` = 0**, `skipped_by_reason.unproven + mismatch` = the finished responses, ΔS within ± 8 % of W's Σ |
 | Mixed (unchanged from §6.1 M4) | `udm1` client 1 on E: no `own_output_wait_ms` > 0, user / all TTFT within ± 5 % of W's `udm1` client 1 |
 | Load (G-b3) | `udc6`: sessions within ± 8 % of W or better; `/home` writes reported |
