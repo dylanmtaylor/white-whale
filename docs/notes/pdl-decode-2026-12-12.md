@@ -1,5 +1,5 @@
-<!-- status: measured
-conclusion: Merged into main default-off after session T (2026-12-13; WW_PDL unset in production), with review F2 option 2: mix_update triggers right after its wait, its PDL instantiation +355 -> +2 instructions, plain instantiations still 106 / 106 SASS-identical; session U decides promotion with a second seed on that build. Session T (2026-12-12, section 10, image white-whale:pdl-a9ff8c8 from review/pdl-lean-rebased a9ff8c8f): the lean flag-off path costs nothing measurable (L1 within the production range +-0.3 %), identity passes on a pdl-check build, racecheck not completed (memory guard), planning C1 T = 1 seed 1000 -0.356 / -0.201 ms (+2.24 / +1.27 %): the >= +1.5 % gate against both controls fails on the closing side; not merged. Lean build (section 9, feature/pdl-lean, CPU only): every converted kernel is a template on bool Pdl and the launch picks the instantiation (WW_PDL_KERNEL); the 106 plain instantiations of all 26 definitions are SASS byte-identical to main (tools/sass_diff.py; mix_update back to 586 instructions), WW_PDL=check exists only in pdl-check builds; plan step 2 re-runs next. Measured in session R (2026-12-12, section 8, image white-whale:pdl-e89de80): the attribute is honoured on the legacy decode stream, also while a blocking prompt-lane stream is busy (not across a lane kernel enqueued between two decode kernels); WW_PDL=1 is exact (identity test with a discarded first pass, every bracket hash) and saves 0.36-0.51 ms per planning C1 T = 1 step (+2.1 to +3.0 % at both seeds, identical text), greedy guards flat or better (C1 404k -0.4 ms, plan1 +2 %), mixed flat; ~2,485 attributed launches per step. But the build costs ~1.2-1.5 % with the flag off (C1 404k +0.24 ms, plan1 -1.5 % against main), about 10x review M1's estimate: the merge gate (plan step 2) fails. Next: the compile-time check-mode gate (review M1), then step 2 again and an on-vs-main comparison. WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
+<!-- status: promoted
+conclusion: Promoted in session U (2026-12-12, section 11, image white-whale:e2b992d from origin/main e2b992d1): WW_PDL=1 in production; planning C1 T = 1 step -0.30 ms, +1.87 / +1.91 % (seed 1000) and +1.83 / +1.87 % (seed 20261210) against the average of the neighbouring controls on identical text, plan1 +1.6 to +2.0 %, C1 404k flat or better, flags-off identity on the image. Merged into main default-off after session T (2026-12-13; WW_PDL unset in production), with review F2 option 2: mix_update triggers right after its wait, its PDL instantiation +355 -> +2 instructions, plain instantiations still 106 / 106 SASS-identical; session U decides promotion with a second seed on that build. Session T (2026-12-12, section 10, image white-whale:pdl-a9ff8c8 from review/pdl-lean-rebased a9ff8c8f): the lean flag-off path costs nothing measurable (L1 within the production range +-0.3 %), identity passes on a pdl-check build, racecheck not completed (memory guard), planning C1 T = 1 seed 1000 -0.356 / -0.201 ms (+2.24 / +1.27 %): the >= +1.5 % gate against both controls fails on the closing side; not merged. Lean build (section 9, feature/pdl-lean, CPU only): every converted kernel is a template on bool Pdl and the launch picks the instantiation (WW_PDL_KERNEL); the 106 plain instantiations of all 26 definitions are SASS byte-identical to main (tools/sass_diff.py; mix_update back to 586 instructions), WW_PDL=check exists only in pdl-check builds; plan step 2 re-runs next. Measured in session R (2026-12-12, section 8, image white-whale:pdl-e89de80): the attribute is honoured on the legacy decode stream, also while a blocking prompt-lane stream is busy (not across a lane kernel enqueued between two decode kernels); WW_PDL=1 is exact (identity test with a discarded first pass, every bracket hash) and saves 0.36-0.51 ms per planning C1 T = 1 step (+2.1 to +3.0 % at both seeds, identical text), greedy guards flat or better (C1 404k -0.4 ms, plan1 +2 %), mixed flat; ~2,485 attributed launches per step. But the build costs ~1.2-1.5 % with the flag off (C1 404k +0.24 ms, plan1 -1.5 % against main), about 10x review M1's estimate: the merge gate (plan step 2) fails. Next: the compile-time check-mode gate (review M1), then step 2 again and an on-vs-main comparison. WW_PDL built (feature/pdl-decode, CPU only, default off, runtime-switchable): 20 kernel families on the decode step's dense, residual/norm, attention entry/tail, hop and MoE-entry chains launch with programmatic stream serialization through one helper; each waits (griddepcontrol.wait) as its first statement, checked statically over the sources; WW_PDL=check is a race amplifier for the identity test; a probe settles whether the legacy decode stream honours the attribute. Modelled -0.24 to -0.47 ms per planning step (replay model, not measured). GPU plan pdl-decode.md.
 link: ../../benchmarks/harness/plans/pdl-decode.md
 -->
 # Programmatic dependent launch on the decode chains (2026-12-12)
@@ -310,6 +310,34 @@ F1), no `pdl-check`; the identity check arm used a `pdl-check` test build.
   PDL instantiation +355 → +2 instructions, the plain ones still 106 / 106 SASS-identical (§9).
 - Open: session U decides promotion with a second T = 1 seed (20261210) on the `mix_update`-fixed build; a
   reduced-size racecheck.
+
+## 11. Measured: promotion bracket (session U, 2026-12-12)
+
+Full record: [session U report](../../benchmarks/reports/session-u-20261213.md). Image `white-whale:e2b992d` from
+origin/main `e2b992d1` (the lean build merged default-off, the `mix_update` early trigger of §9, the harness
+restore-always fix). One held boot at production settings (the harness pins `WW_IDLE_OWN_OUTPUT=0`); `P` = `WW_PDL=1`
+by runtime flip.
+
+| Check | Result |
+|---|---|
+| G-0, flag off on the image | prime = `PRIME_REF`, coding prime = `A1_TURN1`, C1 3/3, planning `c72046787758`: pass |
+| Harness arms `C P C`: C1 404k step | 19.72 / **19.69** / 20.14 ms |
+| Harness arms `C P C`: `plan1` greedy | 187.32 / **190.99** / 187.95 tok/s (+1.96 / +1.62 %), hashes equal |
+| Planning C1 T = 1, seed 1000 (C P C P C) | C 164.98 / 165.84 / 166.14, P **168.51 / 169.16** tok/s: **+1.87 / +1.91 %** against the control average, −0.296 / −0.301 ms per step |
+| Planning C1 T = 1, seed 20261210 (C P C P C) | C 163.71 / 163.63 / 163.79, P **166.66 / 166.77** tok/s: **+1.83 / +1.87 %**, −0.299 / −0.305 ms per step |
+| Texts | identical in every arm of a seed (seed 1000 = session T's four hashes) |
+| Launches | 2,452 attributed launches per decode step in P, 0 in C; `pdl_refused` 0 |
+| Faults | Xid 519 → 519, no fatal lines |
+
+- The decision rule of this session (≥ +1.5 % against the average of the surrounding controls at both seeds) passes
+  with margin; each P arm is also ≥ +1.6 % against each single neighbour. The controls drifted ≤ 0.7 % over the hold
+  at seed 1000 and ≤ 0.1 % at seed 20261210.
+- Against session T's seed 1000 (+1.76 % against the control mean on the pre-F2 image) the gain is slightly larger,
+  consistent with the `mix_update` PDL instantiation losing its +355 instructions.
+- **Promoted:** `WW_PDL=1` in `deploy/profiles/tp2-prefill.yml`, `production.env` and the workstation's rotation
+  template; production on `white-whale:e2b992d`.
+- Open: the stage-2 scope (§6: attention core, expert pass); a reduced-size racecheck (the full-model one does not
+  fit beside this host's services).
 
 ## Files
 

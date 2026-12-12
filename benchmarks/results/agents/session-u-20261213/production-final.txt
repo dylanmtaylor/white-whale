@@ -1,0 +1,18 @@
+white-whale:latest sha256:4d332a96b83b7aac560334d289f13700b4202adf9cfce12d4a50c2e2481ffb62 healthy
+WW_COLD_RESIDENT_FIRST=1
+WW_HEAD_PARALLEL_MIXED=1
+WW_IDLE_OWN_OUTPUT=1
+WW_PDL=1
+WW_PREFIX_GRID=1
+WW_PREFIX_SHARE=1
+WW_PREFIX_TURN_STEPS=1
+WW_SPEC_SAMPLING=1
+WW_SPEC_VERIFY_SPLIT=64
+WW_THINK_STYLE=none
+/home/theo/llm/white-whale/plans -> /plans
+/home/theo/.cache/white-whale/prefix -> /prefix
+/mnt/models/dsv41-flash-exl3 -> /mnt/models/dsv41-flash-exl3
+/usr/local/cuda -> /usr/local/cuda
+
+health 200
+{'pdl_mode': '1', 'pdl_steps': 29, 'pdl_refused': 0}

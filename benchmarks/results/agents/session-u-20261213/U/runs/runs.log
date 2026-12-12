@@ -1,0 +1,73 @@
+2026-12-12T13:47:00-08:00 holding; xid=519; /home free  109G
+2026-12-12T13:47:01-08:00 flip g0: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T13:47:01-08:00 start g0-g1
+2026-12-12T13:51:33-08:00 end g0-g1 rc=0 tok/s 181.27 tps 3.083 hashes {'plan-configurator-state': 'd270793ab7a6', 'plan-fastapi-review': '0599cd31d267'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T13:51:33-08:00 start g0-g2
+2026-12-12T13:55:59-08:00 end g0-g2 rc=0 tok/s 189.66 tps 3.367 hashes {'plan-rust-async': '458c6f3c5ae2', 'plan-dashboard-spec': 'ff26ebf2dfeb'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T13:56:00-08:00 flip s1000-W: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T13:56:00-08:00 start t1-A-s1000-0-W
+2026-12-12T13:58:36-08:00 end t1-A-s1000-0-W rc=0 tok/s 174.8 tps 2.692 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T13:58:37-08:00 start t1-B-s1000-0-W
+2026-12-12T14:02:41-08:00 end t1-B-s1000-0-W rc=0 tok/s 157.67 tps 2.636 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:02:41-08:00 flip s1000-1-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:02:41-08:00 start t1-A-s1000-1-C
+2026-12-12T14:05:12-08:00 end t1-A-s1000-1-C rc=0 tok/s 176.95 tps 2.698 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:05:12-08:00 start t1-B-s1000-1-C
+2026-12-12T14:09:09-08:00 end t1-B-s1000-1-C rc=0 tok/s 158.27 tps 2.639 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '0', 'pdl_steps': 8163, 'pdl_launches': 20011882, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:09:10-08:00 flip s1000-2-P: {'WW_PDL': '1', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:09:10-08:00 start t1-A-s1000-2-P
+2026-12-12T14:11:38-08:00 end t1-A-s1000-2-P rc=0 tok/s 180.36 tps 2.698 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '1', 'pdl_steps': 16419, 'pdl_launches': 40256939, 'pdl_launches_last_step': 2477, 'pdl_refused': 0}
+2026-12-12T14:11:38-08:00 start t1-B-s1000-2-P
+2026-12-12T14:15:31-08:00 end t1-B-s1000-2-P rc=0 tok/s 161.84 tps 2.639 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '1', 'pdl_steps': 29894, 'pdl_launches': 73298065, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:15:31-08:00 flip s1000-3-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:15:31-08:00 start t1-A-s1000-3-C
+2026-12-12T14:18:01-08:00 end t1-A-s1000-3-C rc=0 tok/s 177.38 tps 2.698 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '0', 'pdl_steps': 29894, 'pdl_launches': 73298065, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:18:01-08:00 start t1-B-s1000-3-C
+2026-12-12T14:21:58-08:00 end t1-B-s1000-3-C rc=0 tok/s 159.34 tps 2.639 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '0', 'pdl_steps': 29894, 'pdl_launches': 73298065, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:21:58-08:00 flip s1000-4-P: {'WW_PDL': '1', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:21:58-08:00 start t1-A-s1000-4-P
+2026-12-12T14:24:26-08:00 end t1-A-s1000-4-P rc=0 tok/s 180.72 tps 2.698 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '1', 'pdl_steps': 38150, 'pdl_launches': 93542774, 'pdl_launches_last_step': 2477, 'pdl_refused': 0}
+2026-12-12T14:24:26-08:00 start t1-B-s1000-4-P
+2026-12-12T14:28:17-08:00 end t1-B-s1000-4-P rc=0 tok/s 162.64 tps 2.639 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '1', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:28:18-08:00 flip s1000-5-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:28:18-08:00 start t1-A-s1000-5-C
+2026-12-12T14:30:48-08:00 end t1-A-s1000-5-C rc=0 tok/s 177.59 tps 2.698 hashes {'plan-configurator-state': 'a00d51ba1188', 'plan-rust-async': '23101452df48'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:30:48-08:00 start t1-B-s1000-5-C
+2026-12-12T14:34:43-08:00 end t1-B-s1000-5-C rc=0 tok/s 159.69 tps 2.639 hashes {'plan-fastapi-review': '583255b1e98f', 'plan-dashboard-spec': 'ad56ecebb841'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:34:44-08:00 identity ok: plan-configurator-state=a00d51ba1188 plan-rust-async=23101452df48
+2026-12-12T14:34:44-08:00 identity ok: plan-dashboard-spec=ad56ecebb841 plan-fastapi-review=583255b1e98f
+2026-12-12T14:34:44-08:00 flip s20261210-W: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:34:44-08:00 start t1-A-s20261210-0-W
+2026-12-12T14:38:38-08:00 end t1-A-s20261210-0-W rc=0 tok/s 160.51 tps 2.773 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:38:38-08:00 start t1-B-s20261210-0-W
+2026-12-12T14:44:25-08:00 end t1-B-s20261210-0-W rc=0 tok/s 161.55 tps 2.69 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:44:25-08:00 flip s20261210-1-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:44:25-08:00 start t1-A-s20261210-1-C
+2026-12-12T14:48:08-08:00 end t1-A-s20261210-1-C rc=0 tok/s 163.84 tps 2.776 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:48:08-08:00 start t1-B-s20261210-1-C
+2026-12-12T14:53:41-08:00 end t1-B-s20261210-1-C rc=0 tok/s 163.63 tps 2.692 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '0', 'pdl_steps': 51625, 'pdl_launches': 126580649, 'pdl_launches_last_step': 2441, 'pdl_refused': 0}
+2026-12-12T14:53:42-08:00 flip s20261210-2-P: {'WW_PDL': '1', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T14:53:42-08:00 start t1-A-s20261210-2-P
+2026-12-12T14:57:21-08:00 end t1-A-s20261210-2-P rc=0 tok/s 166.49 tps 2.776 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '1', 'pdl_steps': 64427, 'pdl_launches': 157983940, 'pdl_launches_last_step': 2483, 'pdl_refused': 0}
+2026-12-12T14:57:21-08:00 start t1-B-s20261210-2-P
+2026-12-12T15:02:48-08:00 end t1-B-s20261210-2-P rc=0 tok/s 166.78 tps 2.692 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '1', 'pdl_steps': 84027, 'pdl_launches': 206042753, 'pdl_launches_last_step': 2483, 'pdl_refused': 0}
+2026-12-12T15:02:48-08:00 flip s20261210-3-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T15:02:48-08:00 start t1-A-s20261210-3-C
+2026-12-12T15:06:31-08:00 end t1-A-s20261210-3-C rc=0 tok/s 163.59 tps 2.776 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '0', 'pdl_steps': 84027, 'pdl_launches': 206042753, 'pdl_launches_last_step': 2483, 'pdl_refused': 0}
+2026-12-12T15:06:31-08:00 start t1-B-s20261210-3-C
+2026-12-12T15:12:04-08:00 end t1-B-s20261210-3-C rc=0 tok/s 163.66 tps 2.692 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '0', 'pdl_steps': 84027, 'pdl_launches': 206042753, 'pdl_launches_last_step': 2483, 'pdl_refused': 0}
+2026-12-12T15:12:05-08:00 flip s20261210-4-P: {'WW_PDL': '1', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T15:12:05-08:00 start t1-A-s20261210-4-P
+2026-12-12T15:15:44-08:00 end t1-A-s20261210-4-P rc=0 tok/s 166.6 tps 2.776 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '1', 'pdl_steps': 96829, 'pdl_launches': 237445681, 'pdl_launches_last_step': 2484, 'pdl_refused': 0}
+2026-12-12T15:15:44-08:00 start t1-B-s20261210-4-P
+2026-12-12T15:21:10-08:00 end t1-B-s20261210-4-P rc=0 tok/s 166.88 tps 2.692 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '1', 'pdl_steps': 116429, 'pdl_launches': 285503041, 'pdl_launches_last_step': 2482, 'pdl_refused': 0}
+2026-12-12T15:21:11-08:00 flip s20261210-5-C: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T15:21:11-08:00 start t1-A-s20261210-5-C
+2026-12-12T15:24:54-08:00 end t1-A-s20261210-5-C rc=0 tok/s 163.63 tps 2.776 hashes {'plan-configurator-state': 'd7830b52e464', 'plan-rust-async': 'd8386ce87f1e'} pdl {'pdl_mode': '0', 'pdl_steps': 116429, 'pdl_launches': 285503041, 'pdl_launches_last_step': 2482, 'pdl_refused': 0}
+2026-12-12T15:24:54-08:00 start t1-B-s20261210-5-C
+2026-12-12T15:30:26-08:00 end t1-B-s20261210-5-C rc=0 tok/s 163.9 tps 2.692 hashes {'plan-fastapi-review': 'c4a358ce880c', 'plan-dashboard-spec': 'b5664005cd11'} pdl {'pdl_mode': '0', 'pdl_steps': 116429, 'pdl_launches': 285503041, 'pdl_launches_last_step': 2482, 'pdl_refused': 0}
+2026-12-12T15:30:27-08:00 identity ok: plan-configurator-state=d7830b52e464 plan-rust-async=d8386ce87f1e
+2026-12-12T15:30:27-08:00 identity ok: plan-dashboard-spec=b5664005cd11 plan-fastapi-review=c4a358ce880c
+2026-12-12T15:30:27-08:00 flip end: {'WW_PDL': '', 'WW_PREFIX_TURN_STEPS': '1', 'WW_IDLE_OWN_OUTPUT': '0', 'WW_SPEC_VERIFY_SPLIT': '64'}
+2026-12-12T15:30:27-08:00 fatal-grep lines: 0; xid=519
+2026-12-12T15:30:27-08:00 release: all runs done

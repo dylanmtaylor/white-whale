@@ -183,6 +183,7 @@ const ADDED_AFTER_RENAME: &[&str] = &[
     "WW_PREFIX_TURN_STEPS",
     "WW_SPEC_VERIFY_SPLIT",
     "WW_IDLE_OWN_OUTPUT",
+    "WW_PDL",
 ];
 
 /// The rewritten production env boots with the identical effective configuration.

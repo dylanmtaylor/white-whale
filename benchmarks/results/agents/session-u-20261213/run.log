@@ -1,0 +1,5 @@
+2026-12-12T13:29:00-08:00 start; Xid 519; /home free  133G
+2026-12-12T13:29:00-08:00 boot (production stopped by the harness)
+2026-12-12T15:30:27-08:00 hold.sh rc=0
+2026-12-12T15:32:07-08:00 bracket done rc=0
+2026-12-12T15:32:08-08:00 end: Xid 519; /home free  133G; production: white-whale white-whale:latest Up About a minute (healthy)

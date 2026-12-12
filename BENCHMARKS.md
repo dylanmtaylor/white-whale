@@ -197,6 +197,12 @@ both engines, C1 unless noted.
 - **Since 2026-12-12 ([session Q](benchmarks/reports/session-q-20261212.md)):** `WW_SPEC_VERIFY_SPLIT=64` makes the
   T = 1 step 0.32–0.40 ms shorter on identical text: planning T = 1 +2.0 to +2.5 % (seed bases 1000 / 20261210: 160.9 →
   164.5 and 159.4 → 163.0 tok/s on one boot with turn steps on). The table above predates it.
+- **Since 2026-12-12 ([session U](benchmarks/reports/session-u-20261213.md)):** `WW_PDL=1` (programmatic dependent
+  launch on the decode chains) makes the planning T = 1 step a further ~0.30 ms shorter on identical text: +1.83 to
+  +1.91 % against the average of the neighbouring controls, C P C P C on one boot.
+  - Seed base 1000: controls 165.0–166.1, PDL 168.5 / 169.2 tok/s.
+  - Seed base 20261210: controls 163.6–163.8, PDL 166.7 / 166.8 tok/s.
+  - vLLM: 188.2 / 187.7 tok/s (table above), so vLLM is now ~11–13 % faster at planning T = 1 (12–17 % before).
 - vLLM's per-position acceptance on planning at T = 1 is 0.79 / 0.56 / 0.39 / 0.26 / 0.18. Cut at White Whale's
   ~2.9 proposed, that is ~1.7 accepted, what White Whale gets: the drafters are equal per proposed position.
 - The gap is chain length at equal step time: vLLM verifies 6 rows in 16.9–17.4 ms, White Whale's solo step is

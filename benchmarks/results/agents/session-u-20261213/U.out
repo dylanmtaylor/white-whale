@@ -1,0 +1,25 @@
+  C1         control      {}
+  P          arm          {"WW_PDL": "1"}
+  C2         control      {}
+2026-12-12T13:30:29-08:00 session start: 3 warm arms, phases c1,plan1, prime cold
+2026-12-12T13:30:29-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-12T13:33:43-08:00 prime prime: 194.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T13:37:20-08:00 prime prime-coding: 216.9 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T13:39:43-08:00 prime prime-plan1: 143.0 s, hashes ok, prefix_reused_tokens=74752
+2026-12-12T13:39:44-08:00 arm C1: generation 1, set {}
+2026-12-12T13:39:56-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.72, tokens_per_step=6.1, fills=4060
+2026-12-12T13:42:07-08:00   plan1: 131.5 s, hashes 1/1, tok_s=187.32, tokens_per_step=3.154, fills=52494
+2026-12-12T13:42:09-08:00 arm P: generation 3, set {"WW_PDL": "1"}
+2026-12-12T13:42:21-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.69, tokens_per_step=6.1, fills=4463
+2026-12-12T13:44:30-08:00   plan1: 128.9 s, hashes 1/1, tok_s=190.99, tokens_per_step=3.154, fills=50903
+2026-12-12T13:44:31-08:00 arm C2: generation 4, set {}
+2026-12-12T13:44:43-08:00   c1: 12.1 s, hashes 3/3, step_ms=20.14, tokens_per_step=6.1, fills=4661
+2026-12-12T13:46:54-08:00   plan1: 131.0 s, hashes 1/1, tok_s=187.95, tokens_per_step=3.154, fills=49763
+warm bracket U: image white-whale:e2b992d prime cold (553.9 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.72        -        -        -     6.10        -        -      ok    0     187.3  control
+P             3    19.69        -        -        -     6.10        -        -      ok    0     191.0  beats both neighbouring controls  [c1_step_ms:-1.2% plan1_tok_s:+1.8%]
+C2            4    20.14        -        -        -     6.10        -        -      ok    0     187.9  control
+control spread: c1_step_ms 2.11%, plan1_tok_s 0.34%
+cold nsys gate for GP: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-u-20261213/U/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)
+production: up

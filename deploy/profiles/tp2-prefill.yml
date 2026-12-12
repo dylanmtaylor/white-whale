@@ -241,9 +241,11 @@ services:
       WW_EXPERT_FLAT:
       WW_FETCH_EARLY:
       WW_FETCH_LATE_ONE:
-      # Pass-through, not a production setting (engine default off; runtime-switchable): programmatic dependent launch
-      # on the decode chains (docs/notes/pdl-decode-2026-12-12.md; GPU plan benchmarks/harness/plans/pdl-decode.md).
-      WW_PDL:
+      # Session U (2026-12-12): programmatic dependent launch on the decode step's same-stream chains (engine default
+      # off; runtime-switchable). Exact (identical T = 1 texts, plan1 / C1 hashes); planning C1 T = 1 step -0.30 ms,
+      # +1.83 to +1.91 % tok/s against the control average at seeds 1000 and 20261210; C1 404k flat or better.
+      # benchmarks/reports/session-u-20261213.md, docs/notes/pdl-decode-2026-12-12.md
+      WW_PDL: "${WW_PDL:-1}"
       WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
       WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
       WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"
