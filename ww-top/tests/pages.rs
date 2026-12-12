@@ -847,7 +847,7 @@ fn errors_page_events_and_health() {
     assert!(t.contains("last error"), "{t}");
     assert!(
         t.lines()
-            .any(|l| l.contains("last error") && l.contains("UTC request_errors.total +3")),
+            .any(|l| l.contains("last error") && l.contains(" request_errors.total +3")),
         "{t}"
     );
     // Page 2 holds the session totals, error count included.

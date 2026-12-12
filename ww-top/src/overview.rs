@@ -15,7 +15,7 @@ use crate::client::GpuState;
 use crate::metrics;
 use crate::theme::Theme;
 use crate::ui::{
-    Kv, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_hms, fmt_num, fmt_rate, gauge_spans, item,
+    Kv, decode_style, flow_gap, fmt_bytes, fmt_dur, fmt_num, fmt_rate, gauge_spans, item,
     kv, note_label, now_s, pad, tw,
 };
 use ratatui::Frame;
@@ -895,10 +895,11 @@ pub fn session_totals(app: &App) -> Vec<Kv> {
     ]
 }
 
-/// The newest error event as `HH:MM:SS UTC text`, cut to `w` cells (page 9).
+/// The newest error event as `HH:MM:SS PST text` (local time), cut to `w` cells (page 9).
 pub fn last_error_text(app: &App, w: usize) -> Option<String> {
     app.last_error().map(|e| {
-        fit(&format!("{} UTC {}", fmt_hms(e.unix_ms), e.text), w, false)
+        let t = crate::ui::local_time(e.unix_ms).hms_zone();
+        fit(&format!("{t} {}", e.text), w, false)
             .trim_end()
             .to_string()
     })

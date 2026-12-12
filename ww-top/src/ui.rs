@@ -121,10 +121,85 @@ pub fn fmt_dur(s: f64) -> String {
     }
 }
 
-/// `HH:MM:SS` UTC of a unix-ms time.
-pub fn fmt_hms(unix_ms: u128) -> String {
+/// A unix time in the machine's local time zone (the process's `TZ`, else `/etc/localtime`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub hour: u32,
+    pub min: u32,
+    pub sec: u32,
+    /// Seconds east of UTC (negative west of it).
+    pub offset_s: i64,
+    /// The zone abbreviation, e.g. `PST`; empty when the zone has none.
+    pub abbr: String,
+}
+
+/// `unix_ms` in the local zone via `localtime_r`; UTC if the conversion fails. Dashboard times only:
+/// `--json`, the `--log` CSV and snapshot file names keep unix ms.
+pub fn local_time(unix_ms: u128) -> LocalTime {
+    let t = (unix_ms / 1000) as libc::time_t;
+    // SAFETY: `tzset` re-reads TZ (cheap when unchanged); `localtime_r` writes only into `tm`, and
+    // `tm_zone` points into libc's static zone tables, which live for the whole process.
+    unsafe {
+        unsafe extern "C" {
+            fn tzset();
+        }
+        tzset();
+        let mut tm: libc::tm = std::mem::zeroed();
+        if !libc::localtime_r(&t, &mut tm).is_null() {
+            let abbr = if tm.tm_zone.is_null() {
+                String::new()
+            } else {
+                std::ffi::CStr::from_ptr(tm.tm_zone)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            return LocalTime {
+                hour: tm.tm_hour as u32,
+                min: tm.tm_min as u32,
+                sec: tm.tm_sec as u32,
+                offset_s: tm.tm_gmtoff as i64,
+                abbr,
+            };
+        }
+    }
     let s = (unix_ms / 1000) as u64 % 86400;
-    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+    LocalTime {
+        hour: (s / 3600) as u32,
+        min: (s % 3600 / 60) as u32,
+        sec: (s % 60) as u32,
+        offset_s: 0,
+        abbr: "UTC".into(),
+    }
+}
+
+impl LocalTime {
+    /// `UTC−08:00` (U+2212 minus), `UTC+05:30`, `UTC+00:00`.
+    pub fn offset(&self) -> String {
+        let a = self.offset_s.unsigned_abs();
+        let sign = if self.offset_s < 0 { '\u{2212}' } else { '+' };
+        format!("UTC{sign}{:02}:{:02}", a / 3600, a % 3600 / 60)
+    }
+
+    /// `HH:MM:SS PST`, or `HH:MM:SS` when the zone has no letter abbreviation (`-03` style).
+    pub fn hms_zone(&self) -> String {
+        let t = format!("{:02}:{:02}:{:02}", self.hour, self.min, self.sec);
+        if self.abbr.is_empty() || self.abbr.starts_with(['+', '-']) {
+            t
+        } else {
+            format!("{t} {}", self.abbr)
+        }
+    }
+}
+
+/// `HH:MM:SS` local time of a unix-ms time (the zone is shown once per panel, see [`local_offset_note`]).
+pub fn fmt_hms(unix_ms: u128) -> String {
+    let l = local_time(unix_ms);
+    format!("{:02}:{:02}:{:02}", l.hour, l.min, l.sec)
+}
+
+/// `local, UTC−08:00`: the local zone at `unix_ms`, for panel titles.
+pub fn local_offset_note(unix_ms: u128) -> String {
+    format!("local, {}", local_time(unix_ms).offset())
 }
 
 /// Paths whose values are byte counts.

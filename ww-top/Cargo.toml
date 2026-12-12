@@ -12,6 +12,8 @@ description = "Terminal dashboard for the White Whale engine: /metrics + nvidia-
 [dependencies]
 clap = { version = "=4.6.10", features = ["derive"] }
 crossterm = "=0.29.0"
+# localtime_r for the local wall-clock times (already in the engine's Cargo.lock; no proc-macros).
+libc = "=0.2.191"
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 ureq = { version = "=3.6.0", default-features = false }

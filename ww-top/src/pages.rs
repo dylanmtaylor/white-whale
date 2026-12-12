@@ -1299,7 +1299,12 @@ pub fn errors(f: &mut Frame, area: Rect, app: &App) {
         health.push(kv("uptime", fmt_dur(u), Style::new()));
     }
     if let Some(at) = app.last.as_ref().map(|s| s.unix_ms) {
-        health.push(kv("last sample", format!("{} UTC", fmt_hms(at)), th.dim()));
+        let l = crate::ui::local_time(at);
+        health.push(kv(
+            "last sample",
+            format!("{} ({})", l.hms_zone(), l.offset()),
+            th.dim(),
+        ));
     }
     let req_errors = app
         .metrics()
@@ -1377,13 +1382,21 @@ pub fn errors(f: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     let empty = ev.is_empty();
+    let zone = crate::ui::local_offset_note(
+        app.last
+            .as_ref()
+            .map(|s| s.unix_ms)
+            .or_else(|| app.events.back().map(|e| e.unix_ms))
+            .unwrap_or(0),
+    );
     let title = pick(
         &[
             format!(
-                " events · {} this session, newest first · restarts, flag changes, error counters, /health ",
+                " events · {} this session, newest first ({zone}) · restarts, flag changes, error counters, /health ",
                 app.events.len()
             ),
-            format!(" events · {} ", app.events.len()),
+            format!(" events · {} ({zone}) ", app.events.len()),
+            format!(" events ({zone}) "),
             " events ".into(),
         ],
         ra.width,
@@ -1391,7 +1404,7 @@ pub fn errors(f: &mut Frame, area: Rect, app: &App) {
     .unwrap_or_default();
     let body = if empty {
         vec![Line::styled(
-            "no events yet (times are UTC; events are derived from consecutive samples)",
+            "no events yet (times are local; events are derived from consecutive samples)",
             th.dim(),
         )]
     } else {

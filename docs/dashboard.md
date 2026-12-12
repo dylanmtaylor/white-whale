@@ -62,6 +62,8 @@ The setup variables are the same ones the harness and compose use (CONFIGURATION
 | `--no-animation` | off; on when `$WW_TOP_NO_ANIMATION` is set and not `0` | Keeps the page-1 header whale on its first frame. It is also still without colour, while paused and in `--screen` frames. |
 | `--log FILE` | off | Appends one CSV row per sample; writes the header when the file is empty. GPU columns follow the GPU list of the first row. |
 
+Times on screen (page 9 events, last sample, last error) are local (`TZ`, else `/etc/localtime`; the offset is in the events title and next to "last sample"); `--json`, the `--log` CSV and snapshot file names keep UTC unix ms.
+
 ## Keys
 
 The `?` overlay lists the same keys.
@@ -1005,4 +1007,5 @@ Xid             n/a (dmesg)
 | `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; three whale animation ticks move the whale but no label (`whale.rs` unit tests: every frame 14 cells wide, the animation switches; `tests/stub.rs`: `--screen` with and without `--no-animation` shows frame 0); the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames |
 | `tests/pages.rs`: pages 2 and 9 | The engine page's labels (API key source, session totals) at 120 and 170 columns and its `?` glossary; page 9's request error count and last error |
+| `tests/localtime.rs` | Local times under `TZ=America/Los_Angeles`, `UTC` and `Asia/Kolkata` for a fixed epoch: clock, offset (`UTC−08:00`, summer `UTC−07:00`), page 9 events title, last sample and last error; `--json` and CSV keep unix ms |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |
