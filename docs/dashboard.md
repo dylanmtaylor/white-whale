@@ -127,7 +127,7 @@ field and every panel has a constant height, so nothing moves between refreshes.
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
-| Header (3 rows from 35 terminal rows, else 2) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (white on cyan; 3 rows and 19 cells from 35 terminal rows, else 1 row and 11 cells, then one gap cell): the tail flukes flap every frame, the spout rises and falls (`.`, `:`, gone; one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row instead, `White Whale · 1 overview …`, so it appears once on the page and in `--screen` text). Then the image label @ short revision, the model name (no `model` label, so the generation rate fits at 120 columns), up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
+| Header (3 rows from 35 terminal rows, else 2) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (bold white body, cyan eye, light-blue spout, on the default background; 3 rows and 19 cells from 35 terminal rows, else 1 row and 11 cells, then one gap cell): the tail flukes flap every frame, the spout rises and falls (`.`, `:`, gone; one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row instead, `White Whale · 1 overview …`, so it appears once on the page and in `--screen` text). Then the image label @ short revision, the model name (no `model` label, so the generation rate fits at 120 columns), up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | Status strip (1 row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
@@ -246,10 +246,14 @@ reverse video stay and the text is identical. `--screen` prints text only.
 | Dark grey | Idle, done requests, zero rates, unset flags, labels |
 | Light cyan | Counters that moved in the last interval |
 | Per series | Overview trends: generation green (maximum bar cyan), time to first token magenta (maximum bar yellow); prompt processing light blue; steps page: decode green; GPU utilisation cyan, VRAM light magenta, power light red |
-| Badges | Requests table phase: black on green (generating), cyan (reading prompt), yellow (waiting, draining), magenta (swapped), red (failed); done dim |
+| Badges | Requests table phase in bold colour: green (generating), cyan (reading prompt), yellow (waiting, draining), magenta (swapped), red (failed); done dim |
 | Magenta / yellow | Histogram bars / the p50 and p95 bucket marks |
 
 Selected rows are in reverse video. The help overlay dims the page behind it.
+
+Text never depends on a background colour (16-colour palettes differ: a "cyan" background can be bright purple).
+Backgrounds are used only for the selected row (reverse video), the active tab (bold black on cyan) and gauge fills
+(cells, not text); the whale, phase badges and footer key hints are coloured text on the default background.
 
 Gauges are text, `[#####.....]  52 %` (`|` marks a second value), so `--screen` and `--no-color` show them in
 full; in colour the filled cells are solid blocks of the gauge colour and the empty ones dark grey.
@@ -507,7 +511,7 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 `ww-top --screen 120x40 --page 1` on 2026-12-12 against the engine on `:8001` (a benchmark session's
 `white-whale-bench` container, image `white-whale:70dfce5`, two agent requests generating). `--screen` takes two
 samples, so each trend has one column, and it shows the whale's first frame in place of the title. No prompt was
-being read, so the prompt-processing rows show the idle text form. In colour the whale is white on cyan, the gauge
+being read, so the prompt-processing rows show the idle text form. In colour the whale is bold white (cyan eye, light-blue spout), the gauge
 fills are solid, the phase is a badge and the strip is green.
 
 ```
