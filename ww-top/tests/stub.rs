@@ -137,12 +137,12 @@ fn screen_pages_hide_proposed_panels_until_published() {
     let (code, prop) = ww_top(&["--screen", "150x56", "--base", &prop_base]);
     assert_eq!(code, 0);
     assert!(
-        prop.contains("Requests · ") && prop.contains("all shown; details on page 3"),
+        prop.contains("Requests · ") && prop.contains("  0 more on page 3 (requests)"),
         "{prop}"
     );
     assert!(prop.contains("prompt (prefix) cache"), "{prop}");
     assert!(
-        prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("up 1h23m"),
+        prop.contains("white-whale:latest @ 6c3a5e2") && prop.contains("up  1h23m"),
         "{prop}"
     );
     let (_, req) = ww_top(&["--screen", "150x56", "--page", "3", "--base", &prop_base]);
@@ -239,7 +239,7 @@ fn screen_renders_the_engine_serializer_sample() {
     );
     let (_, out) = ww_top(&["--screen", "150x56", "--base", &base]);
     assert!(
-        out.contains("white-whale:test @ 1ba724c") && out.contains("up 1h23m"),
+        out.contains("white-whale:test @ 1ba724c") && out.contains("up  1h23m"),
         "{out}"
     );
     let (code, json) = ww_top(&["--json", "--base", &stub(ENGINE, None)]);

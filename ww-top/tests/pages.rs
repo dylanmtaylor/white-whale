@@ -53,7 +53,11 @@ fn sample(m: &Value, at: Instant, unix_ms: u128, gpu: bool) -> Sample {
 
 /// An app fed two samples one second apart; the first has lower counters so rates are non-zero.
 fn app_with(fixture: &str, gpu: bool) -> App {
-    let cur: Value = serde_json::from_str(fixture).unwrap();
+    app_delta(serde_json::from_str(fixture).unwrap(), 100.0, gpu)
+}
+
+/// `app_with` from a parsed sample, the counters `delta` apart (`delta` tok/s at one second).
+fn app_delta(cur: Value, delta: f64, gpu: bool) -> App {
     let mut prev = cur.clone();
     for k in [
         "generated_tokens",
@@ -63,7 +67,7 @@ fn app_with(fixture: &str, gpu: bool) -> App {
         "prompt_tokens",
     ] {
         if let Some(v) = prev.get(k).and_then(Value::as_f64) {
-            prev[k] = Value::from((v - 100.0).max(0.0));
+            prev[k] = Value::from((v - delta).max(0.0));
         }
     }
     let mut app = App::new("http://127.0.0.1:8001".into(), "key: test".into(), 1.0, gpu);
@@ -194,16 +198,17 @@ fn every_page_renders_uncut_at_120x40_and_200x60() {
 }
 
 /// Every block of the user overview, by its labels.
-const USER_BLOCKS: [(&str, &[&str]); 7] = [
+/// Values sit in fixed-width, right-aligned fields, hence the inner padding.
+const USER_BLOCKS: [(&str, &[&str]); 6] = [
     (
         "header",
         &[
             "White Whale",
             "rev a4421c3",
             "model DeepSeek V4.1 Flash",
-            "up 1h09m",
+            "up  1h09m",
             "healthy",
-            "1 active · 0 waiting",
+            " 1 active ·  0 waiting",
         ],
     ),
     (
@@ -211,17 +216,15 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "Speed right now",
             "generation (decode)",
-            "100.0 tok/s",
-            "session max 100.0 tok/s",
+            "  100.0 tok/s",
+            " 1 generating ×   100.0 tok/s each",
+            "session max   100.0 tok/s",
             "prompt processing (prefill)",
-            "100.0 tok/s now",
-            "last big prompt 8964 tok/s (17.2k new tokens in 1.91 s)",
+            "  100.0 tok/s now",
+            "last big prompt  8964.0 tok/s (  17.2k new tokens in   1.91 s)",
             "time to first token",
-            "98 ms last request",
-            "761 ms median of last 17",
-            "tokens per step",
-            "(speculative decoding: ~1.0 tokens accepted per model pass)",
-            "acceptance 100 %",
+            "   98 ms last request",
+            "  761 ms median of last 17",
         ],
     ),
     (
@@ -229,13 +232,13 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "generation speed while generating · last 5 min",
             "time to first token · last 5 min",
-            "min 100.0 · avg 100.0 · max 100.0 tok/s",
+            "min   100.0 · avg   100.0 · max   100.0 tok/s",
         ],
     ),
     (
         "requests",
         &[
-            "Requests · 1 active",
+            "Requests ·  1 active",
             "request",
             "phase",
             "prompt",
@@ -246,7 +249,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
             "generating",
             "37.9k tok",
             "159.6 tok/s",
-            "12 more on page 3 (requests)",
+            " 12 more on page 3 (requests)",
         ],
     ),
     (
@@ -254,12 +257,12 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "Efficiency",
             "prompt cache",
-            "87 % of prompt tokens served from cache (last 17 requests)",
-            "tokens saved 12.42M since start",
-            "51 % of drafted tokens accepted since start",
+            " 87 % of prompt tokens served from cache (last 17 requests)",
+            "tokens saved  12.42M since start",
+            " 51 % of drafted tokens accepted since start",
             "concurrency",
-            "1 of 6 request slots busy",
-            "1 of 32 conversations held",
+            " 1 of  6 request slots busy",
+            "  1 of  32 conversations held",
         ],
     ),
     (
@@ -267,28 +270,25 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "Hardware",
             "GPU 1",
-            "busy 85 %",
+            "busy  85 %",
             "memory 93.4 / 95.6 GiB",
             "power 329 W",
-            "43 C",
+            " 43 C",
             "cache tiers",
-            "prompt (prefix) cache 6.0 / 6.0 GiB RAM · 62.9 / 64.0 GiB disk",
-            "paused-conversation swap 0 B / 48.0 GiB RAM · 0 B / 128.0 GiB disk",
+            "prompt (prefix) cache       6.0 / 6.0 GiB RAM ·     62.9 / 64.0 GiB disk",
+            "paused-conversation swap      0 B / 48.0 GiB RAM ·     0 B / 128.0 GiB disk",
         ],
     ),
-    (
-        "totals",
-        &[
-            "Totals since the engine started (1h09m ago)",
-            "requests served 243",
-            "tokens generated 622.4k",
-            "avg generation speed 168.3 tok/s per request (last 16 finished)",
-            "first token avg 728 ms (all 244)",
-            "p95 1825 ms (last 17)",
-            "errors 0",
-            "last error none",
-        ],
-    ),
+];
+
+/// Moved off page 1 (2026-12-12): the key source, tokens per step and the session totals.
+const NOT_ON_OVERVIEW: [&str; 6] = [
+    "key:",
+    "tokens per step",
+    "speculative decoding: ~",
+    "Totals since",
+    "requests served",
+    "last error",
 ];
 
 #[test]
@@ -302,6 +302,9 @@ fn user_overview_blocks_at_120_and_170_columns() {
             }
         }
         assert!(!t.contains("hidden at this size"), "{t}");
+        for gone in NOT_ON_OVERVIEW {
+            assert!(!t.contains(gone), "{w}x{h}: {gone:?} is off page 1\n{t}");
+        }
         // Plain language: none of the engine page's internal terms.
         for jargon in ["rows", "clips", "hop", "C1", "spec k", "batch_steps"] {
             assert!(!t.contains(jargon), "{w}x{h}: {jargon:?} on page 1\n{t}");
@@ -322,7 +325,11 @@ fn hidden(t: &str) -> Vec<String> {
 /// Rows of the overview's request table (by their phase).
 fn request_rows(t: &str) -> usize {
     t.lines()
-        .filter(|l| l.contains(" tok/s") && (l.contains(" done ") || l.contains(" generating ")))
+        .filter(|l| {
+            l.contains(" tok/s")
+                && !l.contains('×')
+                && (l.contains(" done ") || l.contains(" generating "))
+        })
         .count()
 }
 
@@ -330,17 +337,16 @@ fn request_rows(t: &str) -> usize {
 fn user_overview_collapses_below_120_columns() {
     let app = app_with(LIVE_V2, true);
     let t = render_checked(&app, 100, 30);
-    // Blocks 1, 2, 4 (three rows) and 7 in full; 3, 5 and 6 as one summary line each.
+    // Blocks 1, 2 and 4 (three rows) in full; 3, 5 and 6 as one summary line each.
     for s in [
         "Speed right now",
         "generation (decode)",
-        "Requests · 1 active",
-        "14 more on page 3",
-        "Totals since the engine started",
+        "Requests ·  1 active",
+        " 14 more on page 3",
         "trends, last 5 min",
-        "generation avg 100.0 tok/s (max 100.0)",
-        "efficiency   prompt cache 87 %   drafts accepted 51 %   request slots busy 1 of 6",
-        "hardware   GPU 1 85 % 93.4/95.6 GiB   GPU 2 93 % 93.4/95.6 GiB   prefix cache 6.0/6.0 GiB RAM",
+        "generation avg   100.0 tok/s (max   100.0)",
+        "efficiency   prompt cache  87 %   drafts accepted  51 %   request slots busy  1 of  6",
+        "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB   prefix cache   6.0/6.0 GiB RAM",
     ] {
         assert!(t.contains(s), "{s:?}\n{t}");
     }
@@ -363,14 +369,14 @@ fn user_overview_drop_order_when_short() {
         ]
     );
     let app = app_with(LIVE_V2, true);
-    // 80x24: the summary lines go first; header, speed, three requests and the totals stay.
-    let t = render_checked(&app, 80, 24);
+    // 80x22: the summary lines go first; header, speed and three requests stay.
+    let t = render_checked(&app, 80, 22);
     assert_eq!(hidden(&t), ["hardware", "efficiency", "trends"], "{t}");
     assert_eq!(request_rows(&t), 3, "{t}");
-    assert!(
-        t.contains("Speed right now") && t.contains("Totals since"),
-        "{t}"
-    );
+    assert!(t.contains("Speed right now"), "{t}");
+    // 80x24: the trends line comes back.
+    let t = render_checked(&app, 80, 24);
+    assert_eq!(hidden(&t), ["hardware", "efficiency"], "{t}");
     // 90x26: only the hardware line is hidden.
     let t = render_checked(&app, 90, 26);
     assert_eq!(hidden(&t), ["hardware"], "{t}");
@@ -394,10 +400,9 @@ fn generation_speed_renders_at_every_width() {
         let t = render_checked(&app, w, h);
         assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
         assert!(
-            t.contains("generation (decode)         100.0 tok/s"),
+            t.contains("generation (decode)           100.0 tok/s"),
             "{w}x{h}\n{t}"
         );
-        assert!(t.contains("tokens per step"), "{w}x{h}\n{t}");
     }
     // The header's right side from 170 columns.
     let t = render_checked(&app, 170, 45);
@@ -405,7 +410,7 @@ fn generation_speed_renders_at_every_width() {
         t.lines()
             .next()
             .unwrap()
-            .ends_with("generation 100.0 tok/s"),
+            .ends_with("generation   100.0 tok/s"),
         "{t}"
     );
     // Pages 2-9: the status bar keeps the decode rate on the right.
@@ -427,7 +432,10 @@ fn generation_per_request_and_colours() {
     v["decoding"] = Value::from(3);
     let app = app_with(&v.to_string(), true);
     let t = render_checked(&app, 120, 40);
-    assert!(t.contains("100.0 tok/s   = 3 requests × 33.3 tok/s"), "{t}");
+    assert!(
+        t.contains("100.0 tok/s    3 generating ×    33.3 tok/s each"),
+        "{t}"
+    );
     // Trend: at the session max green, below half of it yellow; monochrome keeps the text.
     let mut app = app_with(LIVE_V2, true);
     assert_eq!(ui::decode_style(&app).fg, Some(Color::Green));
@@ -439,7 +447,7 @@ fn generation_per_request_and_colours() {
         let off = ui::render_text(&app, w, h);
         app.theme.color = true;
         assert_eq!(on, off, "{w}x{h}");
-        assert!(on.contains("session max 1000.0 tok/s"), "{on}");
+        assert!(on.contains("session max  1000.0 tok/s"), "{on}");
     }
     // First-token thresholds.
     let th = app.theme;
@@ -502,6 +510,11 @@ fn engine_page_labels_at_120_and_170_columns() {
             "changed since boot",
             "errors",
             "Xid",
+            "api key",
+            "session totals",
+            "requests served                  243",
+            "tokens generated              622.4k",
+            "first token avg",
         ] {
             assert!(t.contains(l), "{w}x{h}: {l:?}\n{t}");
         }
@@ -810,12 +823,164 @@ fn errors_page_events_and_health() {
             .text
             .starts_with("request_errors.total +3")
     );
-    app.page = Page::Overview;
-    let t = render_checked(&app, 170, 45);
+    // The error count and the newest error (they left page 1 on 2026-12-12).
+    assert!(t.contains("request errors"), "{t}");
+    assert!(t.contains("last error"), "{t}");
     assert!(
-        t.contains("last error") && t.contains("request_errors.total +3"),
+        t.lines()
+            .any(|l| l.contains("last error") && l.contains("UTC request_errors.total +3")),
         "{t}"
     );
+    // Page 2 holds the session totals, error count included.
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    for s in [
+        "session totals",
+        "requests served",
+        "tokens generated",
+        "tok/s per request",
+        "first token avg",
+        "first token p95",
+    ] {
+        assert!(t.contains(s), "{s:?}\n{t}");
+    }
+    assert!(
+        t.lines().any(|l| l.contains("errors") && l.contains(" 3")),
+        "{t}"
+    );
+}
+
+/// `(row, column)` of the first occurrence of `label` in a rendered frame, in characters.
+fn label_at(t: &str, label: &str) -> Option<(usize, usize)> {
+    t.lines()
+        .enumerate()
+        .find_map(|(y, l)| l.find(label).map(|b| (y, l[..b].chars().count())))
+}
+
+/// A sample with small numbers and no requests, and one with large numbers and five shown requests.
+fn small_and_large() -> (App, App) {
+    let mut small: Value = serde_json::from_str(LIVE_V2).unwrap();
+    small["requests"] = Value::Array(Vec::new());
+    for k in [
+        "active",
+        "waiting",
+        "decoding",
+        "peak_active",
+        "logical_active",
+    ] {
+        small[k] = 0.into();
+    }
+    small["prefix_reused_tokens"] = 0.into();
+    let mut large: Value = serde_json::from_str(LIVE_V2).unwrap();
+    for (k, v) in [
+        ("active", 5),
+        ("waiting", 12),
+        ("decoding", 5),
+        ("peak_active", 6),
+        ("logical_active", 31),
+    ] {
+        large[k] = v.into();
+    }
+    large["prefix_reused_tokens"] = 987_654_321.0.into();
+    if let Some(rows) = large["requests"].as_array_mut() {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r["phase"] = if i < 5 { "decode" } else { "done" }.into();
+            r["prompt_tokens"] = 456_789.into();
+            r["generated_tokens"] = 98_765.into();
+            r["ttft_ms"] = 45_678.9.into();
+            r["tok_s_recent"] = 1234.5.into();
+        }
+    }
+    (
+        app_delta(small, 1.0, true),
+        app_delta(large, 12_345.6, true),
+    )
+}
+
+/// Labels of page 1 that must not move when the numbers change.
+const FIXED_LABELS: [&str; 44] = [
+    "model",
+    "active ·",
+    "waiting",
+    "every",
+    "Speed right now",
+    "generation (decode)",
+    "generating ×",
+    "tok/s each",
+    "session max",
+    "prompt processing (prefill)",
+    "tok/s now",
+    "last big prompt",
+    "new tokens in",
+    "time to first token",
+    "last request",
+    "median of last",
+    "generation speed while generating",
+    "time to first token · last 5 min",
+    "min ",
+    "· avg",
+    "· max",
+    "Requests ·",
+    "phase",
+    "generated",
+    "running for",
+    "more on page 3 (requests)",
+    "Efficiency",
+    "of prompt tokens served from cache (last",
+    "tokens saved",
+    "since start",
+    "speculative decoding",
+    "of drafted tokens accepted",
+    "concurrency",
+    "request slots busy",
+    "peak",
+    "conversations held",
+    "Hardware",
+    "GPU 1",
+    "GPU 2",
+    "busy",
+    "memory",
+    "power",
+    "cache tiers",
+    "paused-conversation swap",
+];
+
+#[test]
+fn user_overview_labels_never_move() {
+    let (small, large) = small_and_large();
+    let (w, h) = (120, 40);
+    let a = render_checked(&small, w, h);
+    let la = ui::drawn_labels();
+    let b = render_checked(&large, w, h);
+    let lb = ui::drawn_labels();
+    // The snapshots really differ: no requests vs five, small vs large rates.
+    assert!(a.contains("no requests yet") && !a.contains(" req_"), "{a}");
+    assert_eq!(b.lines().filter(|l| l.contains(" req_")).count(), 5, "{b}");
+    assert!(
+        b.contains("12345.6 tok/s") && b.contains("12 waiting"),
+        "{b}"
+    );
+    for l in FIXED_LABELS {
+        let (pa, pb) = (label_at(&a, l), label_at(&b, l));
+        assert!(pa.is_some(), "{l:?} missing\n{a}");
+        assert_eq!(pa, pb, "{l:?} moved\n{a}\n{b}");
+    }
+    // Every heading and column header drawn in both frames sits in the same place.
+    for l in la.iter().filter(|l| lb.contains(l)) {
+        assert_eq!(label_at(&a, l), label_at(&b, l), "{l:?} moved\n{a}\n{b}");
+    }
+    // Constant block heights: the same rows are blank in both frames.
+    let blank = |t: &str| -> Vec<usize> {
+        t.lines()
+            .enumerate()
+            .filter(|(_, l)| l.trim().is_empty())
+            .map(|(y, _)| y)
+            .collect()
+    };
+    let (ba, bb) = (blank(&a), blank(&b));
+    // The small frame's empty table rows and sparkline rows are blank too; the large frame's blank rows are a
+    // subset of them (block separators and the spare rows at the bottom).
+    assert!(bb.iter().all(|y| ba.contains(y)), "{a}\n{b}");
 }
 
 #[test]

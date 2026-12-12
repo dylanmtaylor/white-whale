@@ -1132,6 +1132,23 @@ pub fn errors(f: &mut Frame, area: Rect, app: &App) {
     if let Some(at) = app.last.as_ref().map(|s| s.unix_ms) {
         health.push(kv("last sample", format!("{} UTC", fmt_hms(at)), th.dim()));
     }
+    let req_errors = app
+        .metrics()
+        .and_then(|m| crate::metrics::num(m, "request_errors.total"));
+    health.push(kv(
+        "request errors",
+        req_errors
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "n/a".into()),
+        match req_errors {
+            Some(e) if e > 0.0 => th.err(),
+            _ => th.ok(),
+        },
+    ));
+    health.push(match crate::overview::last_error_text(app, 48) {
+        Some(t) => kv("last error", t, th.err()),
+        None => kv("last error", "none this session".into(), th.ok()),
+    });
     let rows = app.counter_rows();
     let errs: Vec<Kv> = rows
         .iter()
