@@ -580,13 +580,17 @@ def closed_compare(a_rows, b_rows) -> dict[str, Any]:
                 waits_b=dict(n=len(waits), sum_ms=_r(sum(waits), 1), max_ms=max(waits) if waits else None))
 
 
-def matched_compare(a_rows, b_rows, noise: float = 0.08) -> dict[str, Any]:
+USER_FLOOR_S = 0.30  # plan section 7 speed gate: the matched user-turn median on B at most this
+
+
+def matched_compare(a_rows, b_rows, noise: float = 0.08, floor: float = USER_FLOOR_S) -> dict[str, Any]:
     """Round 4's per-request matched criterion (plans/turn-ttft-round2.md section 7): each request of B against the same
     request of A (key `<task>/<turn>.<request>`, same prompt length: the conversation is the same up to this request;
     `pair`), so text divergence (a length stop on one arm, tool calls on the other) drops a request instead of moving a
     median. Per class: n matched, median TTFT of A and B on the matched requests, median of the paired deltas; per
-    session the matched ΔS; `unmatched` = B's requests without a twin. `gate`: the matched user-turn median delta < 0
-    and no session's matched ΔS above `noise` times its A sum (± 8 % noise band)."""
+    session the matched ΔS; `unmatched` = B's requests without a twin. `gate`: the matched user-turn median delta < 0,
+    the matched user-turn median of B at most `floor` (plan section 7: 0.30 s) and no session's matched ΔS above `noise`
+    times its A sum (± 8 % noise band)."""
     p = pair(a_rows, b_rows)
     out: dict[str, Any] = dict(n=p["n"], unmatched=len(b_rows) - p["n"], per_class={}, per_session=p["per_session"])
     for c in ("tool", "user", "all"):
@@ -598,8 +602,10 @@ def matched_compare(a_rows, b_rows, noise: float = 0.08) -> dict[str, Any]:
     user = out["per_class"].get("user")
     worst = [t for t, s in p["per_session"].items() if s["delta_sum"] > noise * s["base_sum"]]
     out["sessions_over_noise"] = worst
-    out["gate"] = dict(user_gain=bool(user) and user["median_delta"] < 0, sessions_ok=not worst,
-                       passed=bool(user) and user["median_delta"] < 0 and not worst)
+    gain = bool(user) and user["median_delta"] < 0
+    under = bool(user) and user["median_b"] <= floor
+    out["gate"] = dict(user_gain=gain, user_floor=under, floor_s=floor, sessions_ok=not worst,
+                       passed=gain and under and not worst)
     return out
 
 

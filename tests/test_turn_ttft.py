@@ -406,10 +406,15 @@ class MatchedCriterion(unittest.TestCase):
         self.assertEqual((m["sessions_over_noise"], m["gate"]["passed"]), (["t0"], False))
         # No matched user turn: no gain claimed.
         self.assertFalse(tt.matched_compare(a[:2], b[:2])["gate"]["passed"])
+        # A user-turn gain whose matched median on B stays above the 0.30 s floor (plan section 7) fails the gate.
+        slow = [b[0], b[1], dict(b[2], ttft_s=0.9), b[3]]
+        m = tt.matched_compare(a, slow)
+        self.assertEqual((m["gate"]["user_gain"], m["gate"]["user_floor"], m["gate"]["passed"]), (True, False, False))
+        self.assertTrue(tt.matched_compare(a, slow, floor=1.0)["gate"]["passed"])
 
     def test_closed_pair_matched_cli_and_planning_tools_halves(self):
         with tempfile.TemporaryDirectory() as d:
-            for name, ttft in (("a", 1.0), ("b", 0.5)):
+            for name, ttft in (("a", 1.0), ("b", 0.25)):
                 recs = [dict(task="plan-rust-async", project=PROJECT["plan-rust-async"], client=0,
                              rows=[dict(turn=i, request=0, prompt_tokens=100 + i, restored=0, ttft_s=ttft,
                                         own_output_wait_ms=None) for i in range(2)])]
