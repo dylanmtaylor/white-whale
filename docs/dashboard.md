@@ -69,7 +69,8 @@ The `?` overlay lists the same keys.
 | Key | Action |
 |---|---|
 | `1`–`9`, `Tab` / `Shift-Tab`, `→` / `←` | Switch page ([Pages](#pages)); `Tab` and `→` go to the next page number, `Shift-Tab` and `←` to the previous one, both wrap (9 → 1, 1 → 9). Same order in both modes |
-| the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping ([subsections](#subsections)) |
+| `a` / `b` / `c` (pages 4 and 6) | Open that subsection ([subsections](#subsections)); elsewhere the letters do nothing |
+| the open page's number again, `]` / `[` | Next / previous subsection of pages 4 and 6, wrapping |
 | `?` | Help overlay; `Esc` or `?` closes it. On page 2 it lists the page's terms instead of the keys |
 | `q`, `Ctrl-C` | Quit. `Esc` quits too, except on the counters or flags page with a filter set, where it clears the filter |
 | `p`, space | Pause polling; resuming restarts the rate baseline (the gap would read as one long interval) |
@@ -114,10 +115,15 @@ gauges (`[###..]`) for shares and ratios coloured by meaning, `n/a` dimmed, no b
 
 ### Subsections
 
-Pages 4 and 6 are split into subsections; the footer's open tab lists them with the open one highlighted
-(`4 steps ▸ timing · speculation`), the status bar names it (`Steps & speculation ▸ b speculation`), and `?` lists
-the whole tree. Press the page's number again (or `]` / `[`) to move between them; `--page 4b` or
-`--page steps/speculation` opens one directly.
+Pages 4 and 6 are split into subsections. Press a subsection's letter (`a`, `b`, `c`), the page's number again, or
+`]` / `[`; `--page 4b` or `--page steps/speculation` opens one directly. Where they show:
+
+| Place | Text (page 4, subsection a open) |
+|---|---|
+| Footer tab row | `4 steps: [a] timing  [b] speculation`, the open subsection highlighted like the tab |
+| Footer key row | starts with `a/b subsection   ] [ next/prev` (`a/b/c` on page 6) |
+| Status bar | `Steps & speculation ▸ a timing (b speculation: press b)`; narrower `Steps & speculation ▸ a timing · b`, then `▸ a timing · b` |
+| `?` overlay | the page list with `4a ▸ timing`, `4b ▸ speculation`, ... and the subsection keys |
 
 I chose this over a separate navigation bar or side menu: it costs no rows or columns (the footer's tab row
 already exists), number keys keep working, and every subsection stays addressable by `--page`.

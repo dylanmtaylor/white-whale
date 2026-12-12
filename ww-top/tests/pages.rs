@@ -1785,12 +1785,15 @@ fn subpages_cycle_and_render() {
                 let off = ui::render_text(&app, w, h);
                 app.theme.color = true;
                 assert_eq!(on, off, "{p:?}{sub} {w}x{h}");
-                if let Some(name) = p.subpages().get(sub) {
-                    assert!(
-                        on.contains(&format!("▸ {}", p.subpages()[0])),
-                        "{p:?} {w}x{h}\n{on}"
-                    );
-                    assert!(on.contains(name), "{p:?} {sub} {w}x{h}\n{on}");
+                if !p.subpages().is_empty() {
+                    // The footer lists every subsection with its key; the status bar names the open one.
+                    for (i, s) in p.subpages().iter().enumerate() {
+                        let tab = format!("[{}] {s}", (b'a' + i as u8) as char);
+                        assert!(on.contains(&tab), "{p:?}{sub} {w}x{h}: {tab}\n{on}");
+                    }
+                    let open = format!("▸ {} {}", (b'a' + sub as u8) as char, p.subpages()[sub]);
+                    assert!(on.lines().next().unwrap().contains(&open), "{open}\n{on}");
+                    assert!(on.contains("] [ next/prev"), "{p:?} {w}x{h}\n{on}");
                 }
             }
         }
@@ -1810,4 +1813,79 @@ fn page_argument_by_number_letter_or_name() {
     for bad in ["4c", "1a", "10", "0", "steps/cache", "nope", ""] {
         assert!(parse_page(bad).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn letter_keys_open_subsections() {
+    let mut app = app_with(LIVE_V2, true);
+    app.handle_key(ch('4'));
+    app.handle_key(ch('b'));
+    assert_eq!((app.page, app.sub), (Page::Steps, 1));
+    app.handle_key(ch('a'));
+    assert_eq!(app.sub, 0);
+    // Page 4 has no c: nothing happens.
+    app.handle_key(ch('c'));
+    assert_eq!(app.sub, 0);
+    app.handle_key(ch('6'));
+    app.handle_key(ch('c'));
+    assert_eq!((app.page, app.sub), (Page::Memory, 2));
+    // Pages without subsections ignore the letters.
+    for p in ['1', '2', '3', '5', '7', '8', '9'] {
+        app.handle_key(ch(p));
+        for k in ['a', 'b', 'c'] {
+            assert_eq!(app.handle_key(ch(k)), Action::None);
+            assert_eq!(app.sub, 0, "{p}{k}");
+        }
+    }
+}
+
+#[test]
+fn footer_is_the_last_two_rows() {
+    let mut app = app_with(LIVE_V2, true);
+    for (p, sub) in [
+        (Page::Overview, 0),
+        (Page::Steps, 0),
+        (Page::Steps, 1),
+        (Page::Memory, 2),
+    ] {
+        app.page = p;
+        app.sub = sub;
+        for h in [30u16, 40, 50] {
+            for w in [120u16, 180] {
+                let t = ui::render_text(&app, w, h);
+                let lines: Vec<&str> = t.lines().collect();
+                assert_eq!(lines.len(), h as usize);
+                assert!(
+                    lines[h as usize - 2].starts_with(" White Whale ·"),
+                    "{p:?} {w}x{h}\n{t}"
+                );
+                assert!(
+                    lines[h as usize - 1].contains("? help"),
+                    "{p:?} {w}x{h}\n{t}"
+                );
+            }
+        }
+    }
+    // The new footer text on page 4 at 120 and 180 columns.
+    app.page = Page::Steps;
+    app.sub = 0;
+    let at = |w: u16| {
+        let t = ui::render_text(&app, w, 40);
+        let l: Vec<String> = t.lines().map(str::to_string).collect();
+        (l[38].clone(), l[39].clone())
+    };
+    let (tabs, keys) = at(180);
+    assert_eq!(
+        tabs,
+        " White Whale · 1 overview  2 engine  3 requests  4 steps: [a] timing  [b] speculation  5 GPUs  6 memory  7 counters  8 flags  9 errors"
+    );
+    assert!(
+        keys.starts_with(" a/b subsection   ] [ next/prev "),
+        "{keys}"
+    );
+    let (tabs, _) = at(120);
+    assert_eq!(
+        tabs,
+        " White Whale · 1  2  3  4 steps: [a] timing  [b] speculation  5  6  7  8  9"
+    );
 }
