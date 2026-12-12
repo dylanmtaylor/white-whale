@@ -1,0 +1,4480 @@
+{
+ "session": {
+  "start": "2026-12-12T02:21:43-08:00",
+  "image_main": "white-whale:32cd104",
+  "image_main_id": "sha256:1d1b3af79bb12bc466e1c01e8a67654c6790c0bafbb0747c56e2654683a174a9",
+  "revision": "32cd104ddbfcd66d9c728754a2e6e881deb38050",
+  "production_before": "white-whale:cc596d8 (sha256:affe7bd0b684)",
+  "xid_before": "519",
+  "home_free_before": "173188251648",
+  "home_free_after": "147389984768",
+  "end": "2026-12-12T05:34:11-08:00"
+ },
+ "boots": {
+  "E": {
+   "arm": "E",
+   "meta": {
+    "arm": "E",
+    "env": "WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1",
+    "xid_before": "519",
+    "boot_start": "2026-12-12T02:49:38-08:00",
+    "mem_available_before": "252528336896",
+    "boot_s": "80",
+    "xid_after": "519",
+    "fatal": "0",
+    "released": "2026-12-12T04:05:35-08:00"
+   },
+   "steps": [
+    "qmt",
+    "qmt2",
+    "ud1",
+    "ud2",
+    "udc6",
+    "udm1",
+    "udm1s",
+    "udp1",
+    "udp1h0",
+    "udp2",
+    "udp2h0",
+    "udpt1a",
+    "udpt2b",
+    "udt1a",
+    "udt1b",
+    "udt2a",
+    "udt2b",
+    "udx1",
+    "udx2"
+   ]
+  },
+  "KE1": {
+   "arm": "KE",
+   "meta": {
+    "arm": "KE",
+    "env": "WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024 WW_IDLE_OWN_OUTPUT=1",
+    "xid_before": "519",
+    "boot_start": "2026-12-12T05:20:04-08:00",
+    "mem_available_before": "252494745600",
+    "boot_s": "80",
+    "xid_after": "519",
+    "fatal": "0",
+    "released": "2026-12-12T05:21:54-08:00"
+   },
+   "steps": []
+  },
+  "W": {
+   "arm": "W",
+   "meta": {
+    "arm": "W",
+    "env": "WW_STEP_TIMING=1 WW_TIMING_RESTORES=1 WW_PREFILL_TIMING=1 WW_PREFIX_TURN_STEPS=1 WW_PREFIX_TURN_MIN_GAP=1024",
+    "xid_before": "519",
+    "boot_start": "2026-12-12T04:05:35-08:00",
+    "mem_available_before": "252512198656",
+    "boot_s": "80",
+    "xid_after": "519",
+    "fatal": "0",
+    "released": "2026-12-12T05:20:04-08:00"
+   },
+   "steps": [
+    "ud1",
+    "ud2",
+    "udc6",
+    "udm1",
+    "udm1s",
+    "udp1",
+    "udp1h0",
+    "udp2",
+    "udp2h0",
+    "udpt1a",
+    "udpt2b",
+    "udt1a",
+    "udt1b",
+    "udt2a",
+    "udt2b",
+    "udx1",
+    "udx2"
+   ]
+  }
+ },
+ "per_step": {
+  "E/qmt": {
+   "classes": {},
+   "metrics": {
+    "restores_turn": 89,
+    "turn_rows_saved": 643648,
+    "turn_clips": 28,
+    "idle_restores_turn": 2,
+    "idle_turn_rows_saved": 15488,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 107,
+    "rows_saved": 0,
+    "requests": 200,
+    "idle_tool_prefill_tokens": 5120,
+    "ram_bytes": 6345258928,
+    "disk_bytes": 28433481872,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": false,
+   "meta": {}
+  },
+  "E/qmt2": {
+   "classes": {},
+   "metrics": {
+    "restores_turn": 37,
+    "turn_rows_saved": 40128,
+    "turn_clips": 33,
+    "idle_restores_turn": 1,
+    "idle_turn_rows_saved": 1152,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 22,
+    "rows_saved": 0,
+    "requests": 200,
+    "idle_tool_prefill_tokens": 64,
+    "ram_bytes": 6379961408,
+    "disk_bytes": 30002794784,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": true,
+   "meta": {}
+  },
+  "E/ud1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 2.1824,
+     "ttft_median": 2.1824,
+     "ttft_p90": 3.885,
+     "ttft_sum": 4.365,
+     "tail_mean": 20349.5,
+     "tail_median": 20349.5,
+     "tail_p90": 37944,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 1
+     },
+     "prefill_s_mean": 2.1625,
+     "prepare_ms_mean": 17.99,
+     "outside_ms_median": 19.9
+    },
+    "tool": {
+     "n": 2,
+     "ttft_mean": 0.4753,
+     "ttft_median": 0.4753,
+     "ttft_p90": 0.7486,
+     "ttft_sum": 0.951,
+     "tail_mean": 1033.5,
+     "tail_median": 1033.5,
+     "tail_p90": 1412,
+     "restored_turn": 1,
+     "turn_share": 0.5,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "own-output-exact": 1
+     },
+     "prefill_s_mean": 0.3355,
+     "prepare_ms_mean": 6.84,
+     "outside_ms_median": 139.8
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.255,
+     "ttft_median": 0.23885,
+     "ttft_p90": 0.317,
+     "ttft_sum": 1.02,
+     "tail_mean": 351,
+     "tail_median": 124.5,
+     "tail_p90": 1078,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.241,
+     "prepare_ms_mean": 11.12,
+     "outside_ms_median": 15.2
+    },
+    "repeat": {
+     "n": 6,
+     "ttft_mean": 0.075717,
+     "ttft_median": 0.07995,
+     "ttft_p90": 0.086,
+     "ttft_sum": 0.454,
+     "tail_mean": 41.2,
+     "tail_median": 47.0,
+     "tail_p90": 54,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 6
+     },
+     "prefill_s_mean": 0.067167,
+     "prepare_ms_mean": 6.16,
+     "outside_ms_median": 8.1
+    },
+    "all": {
+     "n": 14,
+     "ttft_mean": 0.484979,
+     "ttft_median": 0.21365,
+     "ttft_p90": 0.7486,
+     "ttft_sum": 6.79,
+     "tail_mean": 3172.6,
+     "tail_median": 92.5,
+     "tail_p90": 2755,
+     "restored_turn": 5,
+     "turn_share": 0.357,
+     "own_exact": 5,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "last_prefix": 6,
+      "none": 1,
+      "own-output-exact": 5
+     },
+     "prefill_s_mean": 0.4545,
+     "prepare_ms_mean": 9.36,
+     "outside_ms_median": 9.5
+    }
+   },
+   "metrics": {
+    "restores_turn": 5,
+    "turn_rows_saved": 47296,
+    "turn_clips": 1,
+    "idle_restores_turn": 12,
+    "idle_turn_rows_saved": 73664,
+    "restores_grid": 0,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 6,
+    "rows_saved": 0,
+    "requests": 14,
+    "idle_tool_prefill_tokens": 52928,
+    "ram_bytes": 2312720448,
+    "disk_bytes": 958764224,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 182.18,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T02:50:58-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-ud1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T02:54:52-08:00",
+    "mem_available_after": "180457381888"
+   }
+  },
+  "E/ud2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.3332,
+     "ttft_median": 0.3332,
+     "ttft_p90": 0.3553,
+     "ttft_sum": 0.666,
+     "tail_mean": 1036,
+     "tail_median": 1036.0,
+     "tail_p90": 1052,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.3225,
+     "prepare_ms_mean": 5.61,
+     "outside_ms_median": 10.7
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.375833,
+     "ttft_median": 0.2429,
+     "ttft_p90": 0.7596,
+     "ttft_sum": 1.127,
+     "tail_mean": 775.7,
+     "tail_median": 962,
+     "tail_p90": 1290,
+     "restored_turn": 2,
+     "turn_share": 0.667,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "own-output-exact": 2
+     },
+     "prefill_s_mean": 0.283667,
+     "prepare_ms_mean": 7.19,
+     "outside_ms_median": 9.0
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.233625,
+     "ttft_median": 0.23675,
+     "ttft_p90": 0.255,
+     "ttft_sum": 0.934,
+     "tail_mean": 265.8,
+     "tail_median": 127.0,
+     "tail_p90": 706,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.21975,
+     "prepare_ms_mean": 10.92,
+     "outside_ms_median": 15.0
+    },
+    "repeat": {
+     "n": 4,
+     "ttft_mean": 0.0611,
+     "ttft_median": 0.0621,
+     "ttft_p90": 0.0699,
+     "ttft_sum": 0.244,
+     "tail_mean": 26,
+     "tail_median": 24.5,
+     "tail_p90": 40,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 4
+     },
+     "prefill_s_mean": 0.05275,
+     "prepare_ms_mean": 5.94,
+     "outside_ms_median": 8.4
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.228677,
+     "ttft_median": 0.2225,
+     "ttft_p90": 0.3553,
+     "ttft_sum": 2.973,
+     "tail_mean": 428.2,
+     "tail_median": 123,
+     "tail_p90": 1052,
+     "restored_turn": 6,
+     "turn_share": 0.462,
+     "own_exact": 6,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 3,
+      "last_prefix": 4,
+      "own-output-exact": 6
+     },
+     "prefill_s_mean": 0.198923,
+     "prepare_ms_mean": 7.71,
+     "outside_ms_median": 9.0
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 32320,
+    "turn_clips": 1,
+    "idle_restores_turn": 10,
+    "idle_turn_rows_saved": 30016,
+    "restores_grid": 0,
+    "restores_last_compute": 3,
+    "restores_last_prefix": 4,
+    "rows_saved": 0,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 52480,
+    "ram_bytes": 5738328064,
+    "disk_bytes": 2997424640,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 181.36,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T02:58:47-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-ud2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:02:44-08:00",
+    "mem_available_after": "176896819200"
+   }
+  },
+  "E/udc6": {
+   "classes": {
+    "first": {
+     "n": 6,
+     "ttft_mean": 49.7984,
+     "ttft_median": 50.1104,
+     "ttft_p90": 50.3098,
+     "ttft_sum": 298.79,
+     "tail_mean": 88966.5,
+     "tail_median": 92740.5,
+     "tail_p90": 93562,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "pow2": 6
+     },
+     "prefill_s_mean": 48.029,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 1551.5
+    },
+    "tool": {
+     "n": 5,
+     "ttft_mean": 0.739,
+     "ttft_median": 0.4938,
+     "ttft_p90": 1.8498,
+     "ttft_sum": 3.695,
+     "tail_mean": 3390.8,
+     "tail_median": 1452,
+     "tail_p90": 12481,
+     "restored_turn": 4,
+     "turn_share": 0.8,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.5864,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 133.5
+    },
+    "user": {
+     "n": 12,
+     "ttft_mean": 2.12975,
+     "ttft_median": 1.7486,
+     "ttft_p90": 3.4527,
+     "ttft_sum": 25.557,
+     "tail_mean": 9142.4,
+     "tail_median": 4797.5,
+     "tail_p90": 15887,
+     "restored_turn": 6,
+     "turn_share": 0.5,
+     "own_exact": 6,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 5,
+      "last_compute": 1,
+      "own-output-exact": 6
+     },
+     "prefill_s_mean": 1.747083,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 257.0
+    },
+    "all": {
+     "n": 23,
+     "ttft_mean": 14.262713,
+     "ttft_median": 1.8498,
+     "ttft_p90": 50.2983,
+     "ttft_sum": 328.042,
+     "tail_mean": 28715.7,
+     "tail_median": 12481,
+     "tail_p90": 92948,
+     "restored_turn": 10,
+     "turn_share": 0.435,
+     "own_exact": 10,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 6,
+      "last_compute": 1,
+      "own-output-exact": 10,
+      "pow2": 6
+     },
+     "prefill_s_mean": 13.568304,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 258.4
+    }
+   },
+   "metrics": {
+    "restores_turn": 10,
+    "turn_rows_saved": 53440,
+    "turn_clips": 32,
+    "idle_restores_turn": 1,
+    "idle_turn_rows_saved": 3904,
+    "restores_grid": 6,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 0,
+    "rows_saved": 221184,
+    "requests": 23,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6284332560,
+    "disk_bytes": 26487852976,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:57:53-08:00",
+    "step": "udc6",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state --clients 6 --history 100000 --max-tokens 4096 --user-delay 2 --resend exact --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udc6 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:02:16-08:00",
+    "mem_available_after": "175585320960"
+   }
+  },
+  "E/udm1": {
+   "classes": {
+    "first": {
+     "n": 4,
+     "ttft_mean": 1.3121,
+     "ttft_median": 0.2836,
+     "ttft_p90": 4.5416,
+     "ttft_sum": 5.248,
+     "tail_mean": 8871,
+     "tail_median": 657.5,
+     "tail_p90": 34166,
+     "restored_turn": 1,
+     "turn_share": 0.25,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 3,
+      "own-output-exact": 1
+     },
+     "prefill_s_mean": 1.20675,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 93.8
+    },
+    "tool": {
+     "n": 11,
+     "ttft_mean": 0.568018,
+     "ttft_median": 0.2793,
+     "ttft_p90": 1.7309,
+     "ttft_sum": 6.248,
+     "tail_mean": 1626.2,
+     "tail_median": 455,
+     "tail_p90": 1148,
+     "restored_turn": 8,
+     "turn_share": 0.727,
+     "own_exact": 5,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 1,
+      "own-output-exact": 5,
+      "turn": 3
+     },
+     "prefill_s_mean": 0.418,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 34.6
+    },
+    "user": {
+     "n": 8,
+     "ttft_mean": 0.522212,
+     "ttft_median": 0.2955,
+     "ttft_p90": 1.2141,
+     "ttft_sum": 4.178,
+     "tail_mean": 2390.1,
+     "tail_median": 524.5,
+     "tail_p90": 8300,
+     "restored_turn": 7,
+     "turn_share": 0.875,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "own-output-exact": 3,
+      "turn": 4
+     },
+     "prefill_s_mean": 0.473625,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 49.0
+    },
+    "repeat": {
+     "n": 4,
+     "ttft_mean": 0.08235,
+     "ttft_median": 0.07645,
+     "ttft_p90": 0.1133,
+     "ttft_sum": 0.329,
+     "tail_mean": 33.2,
+     "tail_median": 28.5,
+     "tail_p90": 54,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 4
+     },
+     "prefill_s_mean": 0.057,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 14.3
+    },
+    "all": {
+     "n": 27,
+     "ttft_mean": 0.59273,
+     "ttft_median": 0.2783,
+     "ttft_p90": 1.2461,
+     "ttft_sum": 16.004,
+     "tail_mean": 2689.9,
+     "tail_median": 375,
+     "tail_p90": 8300,
+     "restored_turn": 16,
+     "turn_share": 0.593,
+     "own_exact": 9,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 2,
+      "last_prefix": 7,
+      "own-output-exact": 9,
+      "turn": 7
+     },
+     "prefill_s_mean": 0.497852,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 44.2
+    }
+   },
+   "metrics": {
+    "restores_turn": 17,
+    "turn_rows_saved": 135168,
+    "turn_clips": 6,
+    "idle_restores_turn": 4,
+    "idle_turn_rows_saved": 27648,
+    "restores_grid": 1,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 6,
+    "rows_saved": 12288,
+    "requests": 27,
+    "idle_tool_prefill_tokens": 23744,
+    "ram_bytes": 6357071552,
+    "disk_bytes": 12756194848,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:48:42-08:00",
+    "step": "udm1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --clients 2 --temperature 1 --seed-base 4242 --user-delay 2 --resend exact,drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udm1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:54:18-08:00",
+    "mem_available_after": "176052301824"
+   }
+  },
+  "E/udm1s": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.0968,
+     "ttft_median": 0.0968,
+     "ttft_p90": 0.1159,
+     "ttft_sum": 0.194,
+     "tail_mean": 48.5,
+     "tail_median": 48.5,
+     "tail_p90": 54,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0775,
+     "prepare_ms_mean": 15.11,
+     "outside_ms_median": 19.3
+    },
+    "tool": {
+     "n": 12,
+     "ttft_mean": 0.236433,
+     "ttft_median": 0.23545,
+     "ttft_p90": 0.2757,
+     "ttft_sum": 2.837,
+     "tail_mean": 529.8,
+     "tail_median": 508.0,
+     "tail_p90": 827,
+     "restored_turn": 12,
+     "turn_share": 1.0,
+     "own_exact": 6,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 6,
+      "turn": 6
+     },
+     "prefill_s_mean": 0.228667,
+     "prepare_ms_mean": 5.7,
+     "outside_ms_median": 7.7
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.229875,
+     "ttft_median": 0.2402,
+     "ttft_p90": 0.2524,
+     "ttft_sum": 0.919,
+     "tail_mean": 417,
+     "tail_median": 454.0,
+     "tail_p90": 601,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 0.2225,
+     "prepare_ms_mean": 5.57,
+     "outside_ms_median": 7.3
+    },
+    "all": {
+     "n": 18,
+     "ttft_mean": 0.219461,
+     "ttft_median": 0.23335,
+     "ttft_p90": 0.2737,
+     "ttft_sum": 3.95,
+     "tail_mean": 451.2,
+     "tail_median": 447.0,
+     "tail_p90": 784,
+     "restored_turn": 16,
+     "turn_share": 0.889,
+     "own_exact": 8,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2,
+      "own-output-exact": 8,
+      "turn": 8
+     },
+     "prefill_s_mean": 0.2105,
+     "prepare_ms_mean": 6.72,
+     "outside_ms_median": 7.7
+    }
+   },
+   "metrics": {
+    "restores_turn": 16,
+    "turn_rows_saved": 139264,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 2,
+    "rows_saved": 0,
+    "requests": 18,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6384016352,
+    "disk_bytes": 13812377120,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 160.29,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:54:18-08:00",
+    "step": "udm1s",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --solo-client 1 --temperature 1 --seed-base 4243 --user-delay 2 --resend exact,drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udm1s --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:57:53-08:00",
+    "mem_available_after": "176096231424"
+   }
+  },
+  "E/udp1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.4496,
+     "ttft_median": 0.4496,
+     "ttft_p90": 0.5128,
+     "ttft_sum": 0.899,
+     "tail_mean": 1948.5,
+     "tail_median": 1948.5,
+     "tail_p90": 2786,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.389,
+     "prepare_ms_mean": 6.75,
+     "outside_ms_median": 60.6
+    },
+    "tool": {
+     "n": 2,
+     "ttft_mean": 0.13195,
+     "ttft_median": 0.13195,
+     "ttft_p90": 0.138,
+     "ttft_sum": 0.264,
+     "tail_mean": 103.5,
+     "tail_median": 103.5,
+     "tail_p90": 134,
+     "restored_turn": 2,
+     "turn_share": 1.0,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 2
+     },
+     "prefill_s_mean": 0.121,
+     "prepare_ms_mean": 5.6,
+     "outside_ms_median": 10.9
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.3615,
+     "ttft_median": 0.2669,
+     "ttft_p90": 0.6937,
+     "ttft_sum": 1.446,
+     "tail_mean": 858.8,
+     "tail_median": 135.5,
+     "tail_p90": 3070,
+     "restored_turn": 3,
+     "turn_share": 0.75,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "own-output-exact": 3
+     },
+     "prefill_s_mean": 0.3425,
+     "prepare_ms_mean": 12.68,
+     "outside_ms_median": 18.4
+    },
+    "repeat": {
+     "n": 6,
+     "ttft_mean": 0.086133,
+     "ttft_median": 0.07315,
+     "ttft_p90": 0.1041,
+     "ttft_sum": 0.517,
+     "tail_mean": 36.7,
+     "tail_median": 41.5,
+     "tail_p90": 52,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 6
+     },
+     "prefill_s_mean": 0.062,
+     "prepare_ms_mean": 7.05,
+     "outside_ms_median": 12.6
+    },
+    "all": {
+     "n": 14,
+     "ttft_mean": 0.223279,
+     "ttft_median": 0.1506,
+     "ttft_p90": 0.5128,
+     "ttft_sum": 3.126,
+     "tail_mean": 554.2,
+     "tail_median": 83.5,
+     "tail_p90": 2786,
+     "restored_turn": 5,
+     "turn_share": 0.357,
+     "own_exact": 5,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 3,
+      "last_prefix": 6,
+      "own-output-exact": 5
+     },
+     "prefill_s_mean": 0.197286,
+     "prepare_ms_mean": 8.41,
+     "outside_ms_median": 15.1
+    }
+   },
+   "metrics": {
+    "restores_turn": 5,
+    "turn_rows_saved": 35968,
+    "turn_clips": 0,
+    "idle_restores_turn": 11,
+    "idle_turn_rows_saved": 68160,
+    "restores_grid": 0,
+    "restores_last_compute": 3,
+    "restores_last_prefix": 6,
+    "rows_saved": 0,
+    "requests": 14,
+    "idle_tool_prefill_tokens": 62592,
+    "ram_bytes": 6412417040,
+    "disk_bytes": 5287357184,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 191.71,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:04:34-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udp1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:08:40-08:00",
+    "mem_available_after": "175961255936"
+   }
+  },
+  "E/udp1h0": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 1.4715,
+     "ttft_median": 1.4715,
+     "ttft_p90": 1.7053,
+     "ttft_sum": 2.943,
+     "tail_mean": 1741.5,
+     "tail_median": 1741.5,
+     "tail_p90": 2579,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2
+     },
+     "prefill_s_mean": 0.4015,
+     "prepare_ms_mean": 2.08,
+     "outside_ms_median": 1070.0
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.211167,
+     "ttft_median": 0.2272,
+     "ttft_p90": 0.272,
+     "ttft_sum": 0.634,
+     "tail_mean": 599.7,
+     "tail_median": 736,
+     "tail_p90": 962,
+     "restored_turn": 2,
+     "turn_share": 0.667,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "none": 1,
+      "own-output-exact": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.209333,
+     "prepare_ms_mean": 0.89,
+     "outside_ms_median": 1.3
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.2346,
+     "ttft_median": 0.23805,
+     "ttft_p90": 0.2642,
+     "ttft_sum": 0.938,
+     "tail_mean": 103.8,
+     "tail_median": 93.0,
+     "tail_p90": 142,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.223,
+     "prepare_ms_mean": 8.86,
+     "outside_ms_median": 10.6
+    },
+    "repeat": {
+     "n": 2,
+     "ttft_mean": 0.062,
+     "ttft_median": 0.062,
+     "ttft_p90": 0.0766,
+     "ttft_sum": 0.124,
+     "tail_mean": 38.5,
+     "tail_median": 38.5,
+     "tail_p90": 61,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0575,
+     "prepare_ms_mean": 1.34,
+     "outside_ms_median": 4.5
+    },
+    "all": {
+     "n": 11,
+     "ttft_mean": 0.421718,
+     "ttft_median": 0.2272,
+     "ttft_p90": 1.2377,
+     "ttft_sum": 4.639,
+     "tail_mean": 524.9,
+     "tail_median": 101,
+     "tail_p90": 962,
+     "restored_turn": 6,
+     "turn_share": 0.545,
+     "own_exact": 5,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2,
+      "none": 3,
+      "own-output-exact": 5,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.221636,
+     "prepare_ms_mean": 4.09,
+     "outside_ms_median": 9.2
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 41344,
+    "turn_clips": 0,
+    "idle_restores_turn": 4,
+    "idle_turn_rows_saved": 23104,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 2,
+    "rows_saved": 0,
+    "requests": 11,
+    "idle_tool_prefill_tokens": 80128,
+    "ram_bytes": 6398830800,
+    "disk_bytes": 6117054336,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 182.74,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:13:20-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --user-delay 2 --resend exact --history 0 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udp1h0 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:18:09-08:00",
+    "mem_available_after": "176219131904"
+   }
+  },
+  "E/udp2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.3833,
+     "ttft_median": 0.3833,
+     "ttft_p90": 0.4338,
+     "ttft_sum": 0.767,
+     "tail_mean": 1067,
+     "tail_median": 1067.0,
+     "tail_p90": 1083,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.371,
+     "prepare_ms_mean": 6.06,
+     "outside_ms_median": 12.3
+    },
+    "tool": {
+     "n": 1,
+     "ttft_mean": 1.5282,
+     "ttft_median": 1.5282,
+     "ttft_p90": 1.5282,
+     "ttft_sum": 1.528,
+     "tail_mean": 5310,
+     "tail_median": 5310,
+     "tail_p90": 5310,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1
+     },
+     "prefill_s_mean": 0.744,
+     "prepare_ms_mean": 13.32,
+     "outside_ms_median": 784.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.391475,
+     "ttft_median": 0.2567,
+     "ttft_p90": 0.8498,
+     "ttft_sum": 1.566,
+     "tail_mean": 2015.5,
+     "tail_median": 391.5,
+     "tail_p90": 7165,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 3,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.376,
+     "prepare_ms_mean": 10.49,
+     "outside_ms_median": 16.6
+    },
+    "repeat": {
+     "n": 7,
+     "ttft_mean": 0.072343,
+     "ttft_median": 0.074,
+     "ttft_p90": 0.0838,
+     "ttft_sum": 0.506,
+     "tail_mean": 39.9,
+     "tail_median": 41,
+     "tail_p90": 55,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 7
+     },
+     "prefill_s_mean": 0.061286,
+     "prepare_ms_mean": 6.17,
+     "outside_ms_median": 11.3
+    },
+    "all": {
+     "n": 14,
+     "ttft_mean": 0.311936,
+     "ttft_median": 0.1434,
+     "ttft_p90": 0.8498,
+     "ttft_sum": 4.367,
+     "tail_mean": 1127.5,
+     "tail_median": 84.5,
+     "tail_p90": 5310,
+     "restored_turn": 4,
+     "turn_share": 0.286,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 3,
+      "last_prefix": 7,
+      "own-output-exact": 3,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.244214,
+     "prepare_ms_mean": 7.9,
+     "outside_ms_median": 11.8
+    }
+   },
+   "metrics": {
+    "restores_turn": 4,
+    "turn_rows_saved": 19648,
+    "turn_clips": 0,
+    "idle_restores_turn": 10,
+    "idle_turn_rows_saved": 36672,
+    "restores_grid": 0,
+    "restores_last_compute": 3,
+    "restores_last_prefix": 7,
+    "rows_saved": 0,
+    "requests": 14,
+    "idle_tool_prefill_tokens": 63168,
+    "ram_bytes": 6399260912,
+    "disk_bytes": 5916852048,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 200.66,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:08:41-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udp2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:13:20-08:00",
+    "mem_available_after": "176104927232"
+   }
+  },
+  "E/udp2h0": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 1.2426,
+     "ttft_median": 1.2426,
+     "ttft_p90": 1.2483,
+     "ttft_sum": 2.485,
+     "tail_mean": 860,
+     "tail_median": 860.0,
+     "tail_p90": 876,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2
+     },
+     "prefill_s_mean": 0.3415,
+     "prepare_ms_mean": 1.27,
+     "outside_ms_median": 901.1
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.225667,
+     "ttft_median": 0.2572,
+     "ttft_p90": 0.2943,
+     "ttft_sum": 0.677,
+     "tail_mean": 635,
+     "tail_median": 902,
+     "tail_p90": 934,
+     "restored_turn": 1,
+     "turn_share": 0.333,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2,
+      "own-output-exact": 1
+     },
+     "prefill_s_mean": 0.222,
+     "prepare_ms_mean": 1.73,
+     "outside_ms_median": 1.3
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.432225,
+     "ttft_median": 0.25685,
+     "ttft_p90": 1.0406,
+     "ttft_sum": 1.729,
+     "tail_mean": 2452.8,
+     "tail_median": 543.0,
+     "tail_p90": 8624,
+     "restored_turn": 3,
+     "turn_share": 0.75,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "none": 1,
+      "own-output-exact": 3
+     },
+     "prefill_s_mean": 0.42525,
+     "prepare_ms_mean": 4.91,
+     "outside_ms_median": 6.2
+    },
+    "repeat": {
+     "n": 7,
+     "ttft_mean": 0.110886,
+     "ttft_median": 0.0702,
+     "ttft_p90": 0.1593,
+     "ttft_sum": 0.776,
+     "tail_mean": 35.4,
+     "tail_median": 37,
+     "tail_p90": 48,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 7
+     },
+     "prefill_s_mean": 0.052286,
+     "prepare_ms_mean": 1.43,
+     "outside_ms_median": 4.5
+    },
+    "all": {
+     "n": 16,
+     "ttft_mean": 0.354206,
+     "ttft_median": 0.21415,
+     "ttft_p90": 1.2369,
+     "ttft_sum": 5.667,
+     "tail_mean": 855.2,
+     "tail_median": 85.0,
+     "tail_p90": 934,
+     "restored_turn": 4,
+     "turn_share": 0.25,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 7,
+      "none": 5,
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.2135,
+     "prepare_ms_mean": 2.34,
+     "outside_ms_median": 6.5
+    }
+   },
+   "metrics": {
+    "restores_turn": 4,
+    "turn_rows_saved": 13760,
+    "turn_clips": 1,
+    "idle_restores_turn": 10,
+    "idle_turn_rows_saved": 15296,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 7,
+    "rows_saved": 0,
+    "requests": 16,
+    "idle_tool_prefill_tokens": 54528,
+    "ram_bytes": 6438694192,
+    "disk_bytes": 6280464736,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 192.46,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:18:09-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --user-delay 2 --resend exact --history 0 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udp2h0 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:21:59-08:00",
+    "mem_available_after": "176210001920"
+   }
+  },
+  "E/udpt1a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.22405,
+     "ttft_median": 0.22405,
+     "ttft_p90": 0.2818,
+     "ttft_sum": 0.448,
+     "tail_mean": 28.5,
+     "tail_median": 28.5,
+     "tail_p90": 34,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.088,
+     "prepare_ms_mean": 6.43,
+     "outside_ms_median": 136.1
+    },
+    "tool": {
+     "n": 2,
+     "ttft_mean": 0.18465,
+     "ttft_median": 0.18465,
+     "ttft_p90": 0.2185,
+     "ttft_sum": 0.369,
+     "tail_mean": 436,
+     "tail_median": 436.0,
+     "tail_p90": 774,
+     "restored_turn": 2,
+     "turn_share": 1.0,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 2
+     },
+     "prefill_s_mean": 0.173,
+     "prepare_ms_mean": 6.58,
+     "outside_ms_median": 11.7
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.246225,
+     "ttft_median": 0.24185,
+     "ttft_p90": 0.2724,
+     "ttft_sum": 0.985,
+     "tail_mean": 271,
+     "tail_median": 122.0,
+     "tail_p90": 745,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.22875,
+     "prepare_ms_mean": 11.21,
+     "outside_ms_median": 18.5
+    },
+    "repeat": {
+     "n": 8,
+     "ttft_mean": 0.070825,
+     "ttft_median": 0.06775,
+     "ttft_p90": 0.0935,
+     "ttft_sum": 0.567,
+     "tail_mean": 29.4,
+     "tail_median": 21.0,
+     "tail_p90": 55,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 8
+     },
+     "prefill_s_mean": 0.053375,
+     "prepare_ms_mean": 6.02,
+     "outside_ms_median": 11.9
+    },
+    "all": {
+     "n": 16,
+     "ttft_mean": 0.148056,
+     "ttft_median": 0.12375,
+     "ttft_p90": 0.2724,
+     "ttft_sum": 2.369,
+     "tail_mean": 140.5,
+     "tail_median": 47.0,
+     "tail_p90": 745,
+     "restored_turn": 6,
+     "turn_share": 0.375,
+     "own_exact": 6,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 10,
+      "own-output-exact": 6
+     },
+     "prefill_s_mean": 0.1165,
+     "prepare_ms_mean": 7.44,
+     "outside_ms_median": 12.2
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 50368,
+    "turn_clips": 0,
+    "idle_restores_turn": 13,
+    "idle_turn_rows_saved": 77760,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 10,
+    "rows_saved": 0,
+    "requests": 16,
+    "idle_tool_prefill_tokens": 76928,
+    "ram_bytes": 6405863920,
+    "disk_bytes": 9954957104,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 163.74,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:40:19-08:00",
+    "step": "udt1a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udpt1a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:44:21-08:00",
+    "mem_available_after": "176113410048"
+   }
+  },
+  "E/udpt2b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.19295,
+     "ttft_median": 0.19295,
+     "ttft_p90": 0.244,
+     "ttft_sum": 0.386,
+     "tail_mean": 43,
+     "tail_median": 43.0,
+     "tail_p90": 59,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.075,
+     "prepare_ms_mean": 5.67,
+     "outside_ms_median": 118.0
+    },
+    "tool": {
+     "n": 2,
+     "ttft_mean": 0.17025,
+     "ttft_median": 0.17025,
+     "ttft_p90": 0.1835,
+     "ttft_sum": 0.341,
+     "tail_mean": 231,
+     "tail_median": 231.0,
+     "tail_p90": 326,
+     "restored_turn": 2,
+     "turn_share": 1.0,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.159,
+     "prepare_ms_mean": 5.49,
+     "outside_ms_median": 11.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.410525,
+     "ttft_median": 0.2614,
+     "ttft_p90": 0.915,
+     "ttft_sum": 1.642,
+     "tail_mean": 1684.2,
+     "tail_median": 97.0,
+     "tail_p90": 6477,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.39175,
+     "prepare_ms_mean": 11.95,
+     "outside_ms_median": 18.9
+    },
+    "repeat": {
+     "n": 8,
+     "ttft_mean": 0.10025,
+     "ttft_median": 0.0906,
+     "ttft_p90": 0.1104,
+     "ttft_sum": 0.802,
+     "tail_mean": 47,
+     "tail_median": 60.5,
+     "tail_p90": 63,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 8
+     },
+     "prefill_s_mean": 0.071875,
+     "prepare_ms_mean": 6.62,
+     "outside_ms_median": 14.1
+    },
+    "all": {
+     "n": 16,
+     "ttft_mean": 0.198156,
+     "ttft_median": 0.14945,
+     "ttft_p90": 0.2948,
+     "ttft_sum": 3.171,
+     "tail_mean": 478.8,
+     "tail_median": 63.0,
+     "tail_p90": 326,
+     "restored_turn": 6,
+     "turn_share": 0.375,
+     "own_exact": 5,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 10,
+      "own-output-exact": 5,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.163125,
+     "prepare_ms_mean": 7.69,
+     "outside_ms_median": 15.7
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 31808,
+    "turn_clips": 1,
+    "idle_restores_turn": 13,
+    "idle_turn_rows_saved": 61312,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 10,
+    "rows_saved": 0,
+    "requests": 16,
+    "idle_tool_prefill_tokens": 66368,
+    "ram_bytes": 6394559024,
+    "disk_bytes": 10610686208,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 174.51,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:44:21-08:00",
+    "step": "udt2b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udpt2b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:48:42-08:00",
+    "mem_available_after": "176035921920"
+   }
+  },
+  "E/udt1a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.15235,
+     "ttft_median": 0.15235,
+     "ttft_p90": 0.216,
+     "ttft_sum": 0.305,
+     "tail_mean": 29.5,
+     "tail_median": 29.5,
+     "tail_p90": 56,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0825,
+     "prepare_ms_mean": 17.6,
+     "outside_ms_median": 69.8
+    },
+    "tool": {
+     "n": 5,
+     "ttft_mean": 0.40226,
+     "ttft_median": 0.2457,
+     "ttft_p90": 0.8258,
+     "ttft_sum": 2.011,
+     "tail_mean": 1041.2,
+     "tail_median": 865,
+     "tail_p90": 2732,
+     "restored_turn": 3,
+     "turn_share": 0.6,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "own-output-exact": 3
+     },
+     "prefill_s_mean": 0.292,
+     "prepare_ms_mean": 8.08,
+     "outside_ms_median": 15.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.22255,
+     "ttft_median": 0.2232,
+     "ttft_p90": 0.245,
+     "ttft_sum": 0.89,
+     "tail_mean": 221.5,
+     "tail_median": 137.0,
+     "tail_p90": 522,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.2045,
+     "prepare_ms_mean": 11.6,
+     "outside_ms_median": 19.6
+    },
+    "repeat": {
+     "n": 5,
+     "ttft_mean": 0.12044,
+     "ttft_median": 0.0821,
+     "ttft_p90": 0.3122,
+     "ttft_sum": 0.602,
+     "tail_mean": 35,
+     "tail_median": 34,
+     "tail_p90": 53,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 5
+     },
+     "prefill_s_mean": 0.062,
+     "prepare_ms_mean": 7.02,
+     "outside_ms_median": 13.1
+    },
+    "all": {
+     "n": 16,
+     "ttft_mean": 0.238025,
+     "ttft_median": 0.2074,
+     "ttft_p90": 0.5962,
+     "ttft_sum": 3.808,
+     "tail_mean": 395.4,
+     "tail_median": 111.5,
+     "tail_p90": 1054,
+     "restored_turn": 7,
+     "turn_share": 0.438,
+     "own_exact": 7,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "last_prefix": 7,
+      "own-output-exact": 7
+     },
+     "prefill_s_mean": 0.172063,
+     "prepare_ms_mean": 9.82,
+     "outside_ms_median": 18.1
+    }
+   },
+   "metrics": {
+    "restores_turn": 7,
+    "turn_rows_saved": 34880,
+    "turn_clips": 0,
+    "idle_restores_turn": 13,
+    "idle_turn_rows_saved": 31616,
+    "restores_grid": 0,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 7,
+    "rows_saved": 0,
+    "requests": 16,
+    "idle_tool_prefill_tokens": 89728,
+    "ram_bytes": 6332950384,
+    "disk_bytes": 7217631504,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 160.9,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:21:59-08:00",
+    "step": "udt1a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udt1a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:27:17-08:00",
+    "mem_available_after": "176119644160"
+   }
+  },
+  "E/udt1b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.16635,
+     "ttft_median": 0.16635,
+     "ttft_p90": 0.2192,
+     "ttft_sum": 0.333,
+     "tail_mean": 44,
+     "tail_median": 44.0,
+     "tail_p90": 60,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.1095,
+     "prepare_ms_mean": 5.59,
+     "outside_ms_median": 56.9
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.6464,
+     "ttft_median": 0.2461,
+     "ttft_p90": 1.4719,
+     "ttft_sum": 1.939,
+     "tail_mean": 4705.7,
+     "tail_median": 876,
+     "tail_p90": 12403,
+     "restored_turn": 2,
+     "turn_share": 0.667,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "own-output-exact": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.634333,
+     "prepare_ms_mean": 7.64,
+     "outside_ms_median": 12.1
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.437825,
+     "ttft_median": 0.2502,
+     "ttft_p90": 1.0394,
+     "ttft_sum": 1.751,
+     "tail_mean": 2564,
+     "tail_median": 727.5,
+     "tail_p90": 8698,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "own-output-exact": 2
+     },
+     "prefill_s_mean": 0.42325,
+     "prepare_ms_mean": 9.06,
+     "outside_ms_median": 14.6
+    },
+    "repeat": {
+     "n": 6,
+     "ttft_mean": 0.07315,
+     "ttft_median": 0.07295,
+     "ttft_p90": 0.0816,
+     "ttft_sum": 0.439,
+     "tail_mean": 37.7,
+     "tail_median": 34.0,
+     "tail_p90": 45,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 6
+     },
+     "prefill_s_mean": 0.0615,
+     "prepare_ms_mean": 6.23,
+     "outside_ms_median": 11.5
+    },
+    "all": {
+     "n": 15,
+     "ttft_mean": 0.297473,
+     "ttft_median": 0.2115,
+     "ttft_p90": 1.0394,
+     "ttft_sum": 4.462,
+     "tail_mean": 1645.8,
+     "tail_median": 62,
+     "tail_p90": 8698,
+     "restored_turn": 4,
+     "turn_share": 0.267,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "last_compute": 2,
+      "last_prefix": 8,
+      "own-output-exact": 3,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.278933,
+     "prepare_ms_mean": 7.18,
+     "outside_ms_median": 11.9
+    }
+   },
+   "metrics": {
+    "restores_turn": 4,
+    "turn_rows_saved": 37888,
+    "turn_clips": 1,
+    "idle_restores_turn": 8,
+    "idle_turn_rows_saved": 60288,
+    "restores_grid": 1,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 8,
+    "rows_saved": 12288,
+    "requests": 15,
+    "idle_tool_prefill_tokens": 43392,
+    "ram_bytes": 6382632880,
+    "disk_bytes": 8032219072,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 172.18,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:27:17-08:00",
+    "step": "udt1b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udt1b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:31:43-08:00",
+    "mem_available_after": "176255279104"
+   }
+  },
+  "E/udt2a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.08305,
+     "ttft_median": 0.08305,
+     "ttft_p90": 0.1206,
+     "ttft_sum": 0.166,
+     "tail_mean": 29.5,
+     "tail_median": 29.5,
+     "tail_p90": 56,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.07,
+     "prepare_ms_mean": 6.32,
+     "outside_ms_median": 13.1
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.183667,
+     "ttft_median": 0.1873,
+     "ttft_p90": 0.2054,
+     "ttft_sum": 0.551,
+     "tail_mean": 386.3,
+     "tail_median": 386,
+     "tail_p90": 577,
+     "restored_turn": 3,
+     "turn_share": 1.0,
+     "own_exact": 3,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 3
+     },
+     "prefill_s_mean": 0.171667,
+     "prepare_ms_mean": 5.85,
+     "outside_ms_median": 11.3
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.3959,
+     "ttft_median": 0.22665,
+     "ttft_p90": 0.9172,
+     "ttft_sum": 1.584,
+     "tail_mean": 1932.5,
+     "tail_median": 240.0,
+     "tail_p90": 7142,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.37975,
+     "prepare_ms_mean": 10.98,
+     "outside_ms_median": 17.5
+    },
+    "repeat": {
+     "n": 4,
+     "ttft_mean": 0.076975,
+     "ttft_median": 0.07775,
+     "ttft_p90": 0.0849,
+     "ttft_sum": 0.308,
+     "tail_mean": 40.2,
+     "tail_median": 41.5,
+     "tail_p90": 48,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 4
+     },
+     "prefill_s_mean": 0.06675,
+     "prepare_ms_mean": 6.01,
+     "outside_ms_median": 9.6
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.200662,
+     "ttft_median": 0.1583,
+     "ttft_p90": 0.2385,
+     "ttft_sum": 2.609,
+     "tail_mean": 700.7,
+     "tail_median": 108,
+     "tail_p90": 577,
+     "restored_turn": 7,
+     "turn_share": 0.538,
+     "own_exact": 7,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 6,
+      "own-output-exact": 7
+     },
+     "prefill_s_mean": 0.187769,
+     "prepare_ms_mean": 7.55,
+     "outside_ms_median": 11.6
+    }
+   },
+   "metrics": {
+    "restores_turn": 7,
+    "turn_rows_saved": 38016,
+    "turn_clips": 1,
+    "idle_restores_turn": 11,
+    "idle_turn_rows_saved": 41984,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 6,
+    "rows_saved": 0,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 65856,
+    "ram_bytes": 6435131536,
+    "disk_bytes": 8770986048,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 172.51,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:31:44-08:00",
+    "step": "udt2a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udt2a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:35:45-08:00",
+    "mem_available_after": "176008396800"
+   }
+  },
+  "E/udt2b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.1183,
+     "ttft_median": 0.1183,
+     "ttft_p90": 0.1576,
+     "ttft_sum": 0.237,
+     "tail_mean": 44,
+     "tail_median": 44.0,
+     "tail_p90": 60,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.1075,
+     "prepare_ms_mean": 5.55,
+     "outside_ms_median": 10.8
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.909875,
+     "ttft_median": 0.6541,
+     "ttft_p90": 2.1218,
+     "ttft_sum": 3.639,
+     "tail_mean": 6885.2,
+     "tail_median": 4961.0,
+     "tail_p90": 17519,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "last_compute": 1,
+      "own-output-exact": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.895,
+     "prepare_ms_mean": 10.94,
+     "outside_ms_median": 16.7
+    },
+    "repeat": {
+     "n": 5,
+     "ttft_mean": 0.07262,
+     "ttft_median": 0.0765,
+     "ttft_p90": 0.085,
+     "ttft_sum": 0.363,
+     "tail_mean": 40.6,
+     "tail_median": 43,
+     "tail_p90": 60,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 5
+     },
+     "prefill_s_mean": 0.0614,
+     "prepare_ms_mean": 5.92,
+     "outside_ms_median": 12.0
+    },
+    "all": {
+     "n": 11,
+     "ttft_mean": 0.385382,
+     "ttft_median": 0.085,
+     "ttft_p90": 1.0826,
+     "ttft_sum": 4.239,
+     "tail_mean": 2530.2,
+     "tail_median": 60,
+     "tail_p90": 9274,
+     "restored_turn": 2,
+     "turn_share": 0.182,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "last_compute": 1,
+      "last_prefix": 7,
+      "own-output-exact": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 0.372909,
+     "prepare_ms_mean": 7.68,
+     "outside_ms_median": 12.5
+    }
+   },
+   "metrics": {
+    "restores_turn": 2,
+    "turn_rows_saved": 10880,
+    "turn_clips": 2,
+    "idle_restores_turn": 7,
+    "idle_turn_rows_saved": 24832,
+    "restores_grid": 1,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 7,
+    "rows_saved": 12288,
+    "requests": 11,
+    "idle_tool_prefill_tokens": 40128,
+    "ram_bytes": 6441835760,
+    "disk_bytes": 9410103952,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 169.83,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:35:45-08:00",
+    "step": "udt2b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udt2b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:40:19-08:00",
+    "mem_available_after": "176105168896"
+   }
+  },
+  "E/udx1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 2.17325,
+     "ttft_median": 2.17325,
+     "ttft_p90": 3.903,
+     "ttft_sum": 4.346,
+     "tail_mean": 17507.5,
+     "tail_median": 17507.5,
+     "tail_p90": 32990,
+     "restored_turn": 1,
+     "turn_share": 0.5,
+     "own_exact": 1,
+     "own_kv": 0,
+     "kinds": {
+      "none": 1,
+      "own-output-exact": 1
+     },
+     "prefill_s_mean": 2.167,
+     "prepare_ms_mean": 4.66,
+     "outside_ms_median": 6.2
+    },
+    "tool": {
+     "n": 7,
+     "ttft_mean": 0.275871,
+     "ttft_median": 0.2624,
+     "ttft_p90": 0.3001,
+     "ttft_sum": 1.931,
+     "tail_mean": 556.9,
+     "tail_median": 527,
+     "tail_p90": 754,
+     "restored_turn": 7,
+     "turn_share": 1.0,
+     "own_exact": 7,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 7
+     },
+     "prefill_s_mean": 0.268857,
+     "prepare_ms_mean": 4.96,
+     "outside_ms_median": 7.1
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.2249,
+     "ttft_median": 0.2298,
+     "ttft_p90": 0.2683,
+     "ttft_sum": 0.9,
+     "tail_mean": 350.8,
+     "tail_median": 333.0,
+     "tail_p90": 591,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.21725,
+     "prepare_ms_mean": 5.25,
+     "outside_ms_median": 7.7
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.552092,
+     "ttft_median": 0.2624,
+     "ttft_p90": 0.4435,
+     "ttft_sum": 7.177,
+     "tail_mean": 3101.2,
+     "tail_median": 527,
+     "tail_p90": 2025,
+     "restored_turn": 12,
+     "turn_share": 0.923,
+     "own_exact": 12,
+     "own_kv": 0,
+     "kinds": {
+      "none": 1,
+      "own-output-exact": 12
+     },
+     "prefill_s_mean": 0.545,
+     "prepare_ms_mean": 5.0,
+     "outside_ms_median": 7.1
+    }
+   },
+   "metrics": {
+    "restores_turn": 12,
+    "turn_rows_saved": 106688,
+    "turn_clips": 3,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 8192,
+    "ram_bytes": 3549163040,
+    "disk_bytes": 2080209440,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 180.15,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T02:54:52-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --user-delay 2 --resend drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udx1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T02:58:29-08:00",
+    "mem_available_after": "179132710912"
+   }
+  },
+  "E/udx2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.22425,
+     "ttft_median": 0.22425,
+     "ttft_p90": 0.2312,
+     "ttft_sum": 0.449,
+     "tail_mean": 306,
+     "tail_median": 306.0,
+     "tail_p90": 322,
+     "restored_turn": 2,
+     "turn_share": 1.0,
+     "own_exact": 2,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 2
+     },
+     "prefill_s_mean": 0.218,
+     "prepare_ms_mean": 4.57,
+     "outside_ms_median": 6.2
+    },
+    "tool": {
+     "n": 18,
+     "ttft_mean": 0.231539,
+     "ttft_median": 0.2295,
+     "ttft_p90": 0.2689,
+     "ttft_sum": 4.168,
+     "tail_mean": 600.4,
+     "tail_median": 569.0,
+     "tail_p90": 916,
+     "restored_turn": 18,
+     "turn_share": 1.0,
+     "own_exact": 18,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 18
+     },
+     "prefill_s_mean": 0.218389,
+     "prepare_ms_mean": 5.21,
+     "outside_ms_median": 7.0
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.24,
+     "ttft_median": 0.22795,
+     "ttft_p90": 0.3108,
+     "ttft_sum": 0.96,
+     "tail_mean": 667.2,
+     "tail_median": 714.5,
+     "tail_p90": 1017,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 4,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 4
+     },
+     "prefill_s_mean": 0.23325,
+     "prepare_ms_mean": 5.04,
+     "outside_ms_median": 6.7
+    },
+    "all": {
+     "n": 24,
+     "ttft_mean": 0.232342,
+     "ttft_median": 0.2295,
+     "ttft_p90": 0.2732,
+     "ttft_sum": 5.576,
+     "tail_mean": 587,
+     "tail_median": 569.0,
+     "tail_p90": 1017,
+     "restored_turn": 24,
+     "turn_share": 1.0,
+     "own_exact": 24,
+     "own_kv": 0,
+     "kinds": {
+      "own-output-exact": 24
+     },
+     "prefill_s_mean": 0.220833,
+     "prepare_ms_mean": 5.13,
+     "outside_ms_median": 6.8
+    }
+   },
+   "metrics": {
+    "restores_turn": 24,
+    "turn_rows_saved": 200960,
+    "turn_clips": 0,
+    "idle_restores_turn": 2,
+    "idle_turn_rows_saved": 18176,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 24,
+    "idle_tool_prefill_tokens": 9152,
+    "ram_bytes": 6441061968,
+    "disk_bytes": 4571273088,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 185.19,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T03:02:44-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --user-delay 2 --resend drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udx2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T03:04:34-08:00",
+    "mem_available_after": "176179728384"
+   }
+  },
+  "W/ud1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 2.07135,
+     "ttft_median": 2.07135,
+     "ttft_p90": 3.7002,
+     "ttft_sum": 4.143,
+     "tail_mean": 20349.5,
+     "tail_median": 20349.5,
+     "tail_p90": 37944,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 1
+     },
+     "prefill_s_mean": 2.051,
+     "prepare_ms_mean": 18.49,
+     "outside_ms_median": 20.4
+    },
+    "tool": {
+     "n": 3,
+     "ttft_mean": 0.711667,
+     "ttft_median": 0.2695,
+     "ttft_p90": 1.6177,
+     "ttft_sum": 2.135,
+     "tail_mean": 4866.7,
+     "tail_median": 1075,
+     "tail_p90": 12663,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "pow2": 1
+     },
+     "prefill_s_mean": 0.700667,
+     "prepare_ms_mean": 7.66,
+     "outside_ms_median": 9.8
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.5245,
+     "ttft_median": 1.5253,
+     "ttft_p90": 2.0059,
+     "ttft_sum": 6.098,
+     "tail_mean": 13393.8,
+     "tail_median": 12973.0,
+     "tail_p90": 19329,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.509,
+     "prepare_ms_mean": 12.76,
+     "outside_ms_median": 15.5
+    },
+    "all": {
+     "n": 9,
+     "ttft_mean": 1.375078,
+     "ttft_median": 1.0651,
+     "ttft_p90": 2.0059,
+     "ttft_sum": 12.376,
+     "tail_mean": 12097.1,
+     "tail_median": 8333,
+     "tail_p90": 19329,
+     "restored_turn": 2,
+     "turn_share": 0.222,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 3,
+      "none": 1,
+      "pow2": 1,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.36,
+     "prepare_ms_mean": 12.33,
+     "outside_ms_median": 14.9
+    }
+   },
+   "metrics": {
+    "restores_turn": 2,
+    "turn_rows_saved": 3776,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 3,
+    "restores_last_prefix": 0,
+    "rows_saved": 24576,
+    "requests": 9,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 1340879840,
+    "disk_bytes": 1340882000,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 184.25,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:06:55-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-ud1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:11:41-08:00",
+    "mem_available_after": "181283250176"
+   }
+  },
+  "W/ud2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.3456,
+     "ttft_median": 0.3456,
+     "ttft_p90": 0.3818,
+     "ttft_sum": 0.691,
+     "tail_mean": 1036,
+     "tail_median": 1036.0,
+     "tail_p90": 1052,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.338,
+     "prepare_ms_mean": 5.65,
+     "outside_ms_median": 7.6
+    },
+    "tool": {
+     "n": 6,
+     "ttft_mean": 0.5624,
+     "ttft_median": 0.3026,
+     "ttft_p90": 0.6469,
+     "ttft_sum": 3.374,
+     "tail_mean": 3610,
+     "tail_median": 1223.0,
+     "tail_p90": 4351,
+     "restored_turn": 5,
+     "turn_share": 0.833,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "pow2": 1,
+      "turn": 5
+     },
+     "prefill_s_mean": 0.552,
+     "prepare_ms_mean": 7.54,
+     "outside_ms_median": 10.4
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.52645,
+     "ttft_median": 1.52375,
+     "ttft_p90": 2.0121,
+     "ttft_sum": 6.106,
+     "tail_mean": 13173.2,
+     "tail_median": 13397.5,
+     "tail_p90": 17603,
+     "restored_turn": 1,
+     "turn_share": 0.25,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 1.51175,
+     "prepare_ms_mean": 12.46,
+     "outside_ms_median": 14.8
+    },
+    "all": {
+     "n": 12,
+     "ttft_mean": 0.847617,
+     "ttft_median": 0.51435,
+     "ttft_p90": 1.8924,
+     "ttft_sum": 10.171,
+     "tail_mean": 6368.8,
+     "tail_median": 3000.0,
+     "tail_p90": 17520,
+     "restored_turn": 6,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 3,
+      "pow2": 1,
+      "turn": 6
+     },
+     "prefill_s_mean": 0.83625,
+     "prepare_ms_mean": 8.86,
+     "outside_ms_median": 11.9
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 23360,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 3,
+    "restores_last_prefix": 0,
+    "rows_saved": 24576,
+    "requests": 12,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 3917093216,
+    "disk_bytes": 3917099984,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 195.46,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:15:33-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-ud2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:20:04-08:00",
+    "mem_available_after": "178669150208"
+   }
+  },
+  "W/udc6": {
+   "classes": {
+    "first": {
+     "n": 6,
+     "ttft_mean": 49.5984,
+     "ttft_median": 49.8882,
+     "ttft_p90": 50.0821,
+     "ttft_sum": 297.59,
+     "tail_mean": 88966.5,
+     "tail_median": 92740.5,
+     "tail_p90": 93562,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "pow2": 6
+     },
+     "prefill_s_mean": 47.912333,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 1524.7
+    },
+    "tool": {
+     "n": 13,
+     "ttft_mean": 0.800085,
+     "ttft_median": 0.3627,
+     "ttft_p90": 1.9237,
+     "ttft_sum": 10.401,
+     "tail_mean": 855.5,
+     "tail_median": 311,
+     "tail_p90": 2832,
+     "restored_turn": 12,
+     "turn_share": 0.923,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "turn": 12
+     },
+     "prefill_s_mean": 0.484769,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 113.8
+    },
+    "user": {
+     "n": 12,
+     "ttft_mean": 3.022517,
+     "ttft_median": 2.4861,
+     "ttft_p90": 4.4632,
+     "ttft_sum": 36.27,
+     "tail_mean": 13307.5,
+     "tail_median": 13341.5,
+     "tail_p90": 15887,
+     "restored_turn": 1,
+     "turn_share": 0.083,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 5,
+      "last_compute": 6,
+      "turn": 1
+     },
+     "prefill_s_mean": 2.525583,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 351.9
+    },
+    "all": {
+     "n": 31,
+     "ttft_mean": 11.105216,
+     "ttft_median": 2.3243,
+     "ttft_p90": 49.7055,
+     "ttft_sum": 344.262,
+     "tail_mean": 22729.4,
+     "tail_median": 11113,
+     "tail_p90": 92533,
+     "restored_turn": 13,
+     "turn_share": 0.419,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 6,
+      "last_compute": 6,
+      "pow2": 6,
+      "turn": 13
+     },
+     "prefill_s_mean": 10.45429,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 170.7
+    }
+   },
+   "metrics": {
+    "restores_turn": 13,
+    "turn_rows_saved": 50304,
+    "turn_clips": 44,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 6,
+    "restores_last_compute": 6,
+    "restores_last_prefix": 0,
+    "rows_saved": 221184,
+    "requests": 31,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6357390928,
+    "disk_bytes": 29071938592,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T05:15:23-08:00",
+    "step": "udc6",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state --clients 6 --history 100000 --max-tokens 4096 --user-delay 2 --resend exact --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udc6 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T05:19:37-08:00",
+    "mem_available_after": "175585181696"
+   }
+  },
+  "W/udm1": {
+   "classes": {
+    "first": {
+     "n": 4,
+     "ttft_mean": 1.572875,
+     "ttft_median": 0.8558,
+     "ttft_p90": 4.4864,
+     "ttft_sum": 6.292,
+     "tail_mean": 10535,
+     "tail_median": 3985.5,
+     "tail_p90": 34166,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "last_prefix": 3
+     },
+     "prefill_s_mean": 1.492,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 90.3
+    },
+    "tool": {
+     "n": 21,
+     "ttft_mean": 0.41991,
+     "ttft_median": 0.3139,
+     "ttft_p90": 0.6142,
+     "ttft_sum": 8.818,
+     "tail_mean": 1875.0,
+     "tail_median": 630,
+     "tail_p90": 4014,
+     "restored_turn": 19,
+     "turn_share": 0.905,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "pow2": 1,
+      "turn": 19
+     },
+     "prefill_s_mean": 0.37881,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 32.6
+    },
+    "user": {
+     "n": 8,
+     "ttft_mean": 0.887988,
+     "ttft_median": 0.6984,
+     "ttft_p90": 1.6986,
+     "ttft_sum": 7.104,
+     "tail_mean": 6282.8,
+     "tail_median": 4521.0,
+     "tail_p90": 12400,
+     "restored_turn": 6,
+     "turn_share": 0.75,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 6
+     },
+     "prefill_s_mean": 0.842,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 37.1
+    },
+    "repeat": {
+     "n": 1,
+     "ttft_mean": 0.1419,
+     "ttft_median": 0.1419,
+     "ttft_p90": 0.1419,
+     "ttft_sum": 0.142,
+     "tail_mean": 63,
+     "tail_median": 63,
+     "tail_p90": 63,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 1
+     },
+     "prefill_s_mean": 0.09,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 51.9
+    },
+    "all": {
+     "n": 34,
+     "ttft_mean": 0.657512,
+     "ttft_median": 0.3103,
+     "ttft_p90": 1.6986,
+     "ttft_sum": 22.355,
+     "tail_mean": 3877.6,
+     "tail_median": 686.0,
+     "tail_p90": 12400,
+     "restored_turn": 25,
+     "turn_share": 0.735,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 2,
+      "last_prefix": 4,
+      "pow2": 1,
+      "turn": 25
+     },
+     "prefill_s_mean": 0.610265,
+     "prepare_ms_mean": null,
+     "outside_ms_median": 35.2
+    }
+   },
+   "metrics": {
+    "restores_turn": 25,
+    "turn_rows_saved": 206272,
+    "turn_clips": 8,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 3,
+    "rows_saved": 24576,
+    "requests": 34,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6357771920,
+    "disk_bytes": 19186921008,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": null,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T05:06:05-08:00",
+    "step": "udm1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --clients 2 --temperature 1 --seed-base 4242 --user-delay 2 --resend exact,drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udm1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T05:12:33-08:00",
+    "mem_available_after": "175981117440"
+   }
+  },
+  "W/udm1s": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.09155,
+     "ttft_median": 0.09155,
+     "ttft_p90": 0.1068,
+     "ttft_sum": 0.183,
+     "tail_mean": 48.5,
+     "tail_median": 48.5,
+     "tail_p90": 54,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0745,
+     "prepare_ms_mean": 15.4,
+     "outside_ms_median": 17.1
+    },
+    "tool": {
+     "n": 15,
+     "ttft_mean": 0.264007,
+     "ttft_median": 0.2442,
+     "ttft_p90": 0.3252,
+     "ttft_sum": 3.96,
+     "tail_mean": 553.3,
+     "tail_median": 470,
+     "tail_p90": 855,
+     "restored_turn": 15,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 15
+     },
+     "prefill_s_mean": 0.2262,
+     "prepare_ms_mean": 5.91,
+     "outside_ms_median": 7.9
+    },
+    "user": {
+     "n": 3,
+     "ttft_mean": 0.253467,
+     "ttft_median": 0.2449,
+     "ttft_p90": 0.2966,
+     "ttft_sum": 0.76,
+     "tail_mean": 709.3,
+     "tail_median": 605,
+     "tail_p90": 996,
+     "restored_turn": 3,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 3
+     },
+     "prefill_s_mean": 0.245667,
+     "prepare_ms_mean": 5.98,
+     "outside_ms_median": 7.9
+    },
+    "repeat": {
+     "n": 1,
+     "ttft_mean": 0.0647,
+     "ttft_median": 0.0647,
+     "ttft_p90": 0.0647,
+     "ttft_sum": 0.065,
+     "tail_mean": 31,
+     "tail_median": 31,
+     "tail_p90": 31,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 1
+     },
+     "prefill_s_mean": 0.058,
+     "prepare_ms_mean": 5.0,
+     "outside_ms_median": 6.7
+    },
+    "all": {
+     "n": 21,
+     "ttft_mean": 0.236586,
+     "ttft_median": 0.2391,
+     "ttft_p90": 0.2966,
+     "ttft_sum": 4.968,
+     "tail_mean": 502.7,
+     "tail_median": 470,
+     "tail_p90": 855,
+     "restored_turn": 18,
+     "turn_share": 0.857,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 3,
+      "turn": 18
+     },
+     "prefill_s_mean": 0.206524,
+     "prepare_ms_mean": 6.78,
+     "outside_ms_median": 7.9
+    }
+   },
+   "metrics": {
+    "restores_turn": 18,
+    "turn_rows_saved": 155520,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 3,
+    "rows_saved": 0,
+    "requests": 21,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6375749760,
+    "disk_bytes": 20375727504,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 158.28,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T05:12:33-08:00",
+    "step": "udm1s",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --solo-client 1 --temperature 1 --seed-base 4243 --user-delay 2 --resend exact,drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udm1s --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T05:15:23-08:00",
+    "mem_available_after": "175919046656"
+   }
+  },
+  "W/udp1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.44645,
+     "ttft_median": 0.44645,
+     "ttft_p90": 0.4989,
+     "ttft_sum": 0.893,
+     "tail_mean": 1948.5,
+     "tail_median": 1948.5,
+     "tail_p90": 2786,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.389,
+     "prepare_ms_mean": 6.31,
+     "outside_ms_median": 57.5
+    },
+    "tool": {
+     "n": 4,
+     "ttft_mean": 0.279325,
+     "ttft_median": 0.2834,
+     "ttft_p90": 0.4224,
+     "ttft_sum": 1.117,
+     "tail_mean": 1078.8,
+     "tail_median": 1009.5,
+     "tail_p90": 2223,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 4
+     },
+     "prefill_s_mean": 0.27025,
+     "prepare_ms_mean": 6.63,
+     "outside_ms_median": 9.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.558525,
+     "ttft_median": 1.5299,
+     "ttft_p90": 2.1426,
+     "ttft_sum": 6.234,
+     "tail_mean": 13506.8,
+     "tail_median": 13085.5,
+     "tail_p90": 19506,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.5435,
+     "prepare_ms_mean": 12.61,
+     "outside_ms_median": 14.6
+    },
+    "all": {
+     "n": 10,
+     "ttft_mean": 0.82443,
+     "ttft_median": 0.46065,
+     "ttft_p90": 2.0136,
+     "ttft_sum": 8.244,
+     "tail_mean": 6223.9,
+     "tail_median": 2504.5,
+     "tail_p90": 17694,
+     "restored_turn": 6,
+     "turn_share": 0.6,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 2,
+      "turn": 6
+     },
+     "prefill_s_mean": 0.8033,
+     "prepare_ms_mean": 8.96,
+     "outside_ms_median": 12.7
+    }
+   },
+   "metrics": {
+    "restores_turn": 6,
+    "turn_rows_saved": 23808,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 0,
+    "rows_saved": 24576,
+    "requests": 10,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6440182032,
+    "disk_bytes": 6590392336,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 198.34,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:21:41-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udp1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:26:32-08:00",
+    "mem_available_after": "176061988864"
+   }
+  },
+  "W/udp1h0": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.369,
+     "ttft_median": 0.369,
+     "ttft_p90": 0.4467,
+     "ttft_sum": 0.738,
+     "tail_mean": 1741.5,
+     "tail_median": 1741.5,
+     "tail_p90": 2579,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2
+     },
+     "prefill_s_mean": 0.355,
+     "prepare_ms_mean": 2.04,
+     "outside_ms_median": 14.0
+    },
+    "tool": {
+     "n": 7,
+     "ttft_mean": 0.269271,
+     "ttft_median": 0.2045,
+     "ttft_p90": 0.2868,
+     "ttft_sum": 1.885,
+     "tail_mean": 692.7,
+     "tail_median": 497,
+     "tail_p90": 1216,
+     "restored_turn": 5,
+     "turn_share": 0.714,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 1,
+      "turn": 5
+     },
+     "prefill_s_mean": 0.229714,
+     "prepare_ms_mean": 1.64,
+     "outside_ms_median": 2.5
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.060425,
+     "ttft_median": 1.0575,
+     "ttft_p90": 1.8978,
+     "ttft_sum": 4.242,
+     "tail_mean": 8954.2,
+     "tail_median": 8818.5,
+     "tail_p90": 17495,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.05225,
+     "prepare_ms_mean": 6.55,
+     "outside_ms_median": 9.5
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.528046,
+     "ttft_median": 0.2868,
+     "ttft_p90": 1.1352,
+     "ttft_sum": 6.865,
+     "tail_mean": 3396.1,
+     "tail_median": 962,
+     "tail_p90": 9239,
+     "restored_turn": 7,
+     "turn_share": 0.538,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 5,
+      "turn": 7
+     },
+     "prefill_s_mean": 0.502077,
+     "prepare_ms_mean": 3.21,
+     "outside_ms_median": 3.8
+    }
+   },
+   "metrics": {
+    "restores_turn": 7,
+    "turn_rows_saved": 59840,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 13568,
+    "ram_bytes": 6413650512,
+    "disk_bytes": 8072538400,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 185.37,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:30:33-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --user-delay 2 --resend exact --history 0 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udp1h0 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:34:48-08:00",
+    "mem_available_after": "176251588608"
+   }
+  },
+  "W/udp2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.32925,
+     "ttft_median": 0.32925,
+     "ttft_p90": 0.3356,
+     "ttft_sum": 0.659,
+     "tail_mean": 1067,
+     "tail_median": 1067.0,
+     "tail_p90": 1083,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 0.321,
+     "prepare_ms_mean": 6.02,
+     "outside_ms_median": 8.2
+    },
+    "tool": {
+     "n": 5,
+     "ttft_mean": 0.21746,
+     "ttft_median": 0.2292,
+     "ttft_p90": 0.259,
+     "ttft_sum": 1.087,
+     "tail_mean": 563.2,
+     "tail_median": 690,
+     "tail_p90": 988,
+     "restored_turn": 5,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 5
+     },
+     "prefill_s_mean": 0.209,
+     "prepare_ms_mean": 5.8,
+     "outside_ms_median": 8.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.473975,
+     "ttft_median": 1.47505,
+     "ttft_p90": 2.0211,
+     "ttft_sum": 5.896,
+     "tail_mean": 12451.8,
+     "tail_median": 12442.0,
+     "tail_p90": 17758,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.4585,
+     "prepare_ms_mean": 13.25,
+     "outside_ms_median": 15.8
+    },
+    "all": {
+     "n": 11,
+     "ttft_mean": 0.6947,
+     "ttft_median": 0.3229,
+     "ttft_p90": 1.9529,
+     "ttft_sum": 7.642,
+     "tail_mean": 4977.9,
+     "tail_median": 1051,
+     "tail_p90": 16434,
+     "restored_turn": 7,
+     "turn_share": 0.636,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 2,
+      "turn": 7
+     },
+     "prefill_s_mean": 0.683727,
+     "prepare_ms_mean": 8.55,
+     "outside_ms_median": 9.0
+    }
+   },
+   "metrics": {
+    "restores_turn": 7,
+    "turn_rows_saved": 20416,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 0,
+    "rows_saved": 24576,
+    "requests": 11,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6403522832,
+    "disk_bytes": 7764740352,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 202.53,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:26:32-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udp2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:30:33-08:00",
+    "mem_available_after": "176129003520"
+   }
+  },
+  "W/udp2h0": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.28485,
+     "ttft_median": 0.28485,
+     "ttft_p90": 0.3013,
+     "ttft_sum": 0.57,
+     "tail_mean": 860,
+     "tail_median": 860.0,
+     "tail_p90": 876,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2
+     },
+     "prefill_s_mean": 0.262,
+     "prepare_ms_mean": 1.27,
+     "outside_ms_median": 22.9
+    },
+    "tool": {
+     "n": 12,
+     "ttft_mean": 0.467942,
+     "ttft_median": 0.30225,
+     "ttft_p90": 0.6604,
+     "ttft_sum": 5.615,
+     "tail_mean": 2247.3,
+     "tail_median": 971.0,
+     "tail_p90": 3289,
+     "restored_turn": 8,
+     "turn_share": 0.667,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 3,
+      "pow2": 1,
+      "turn": 8
+     },
+     "prefill_s_mean": 0.381583,
+     "prepare_ms_mean": 2.21,
+     "outside_ms_median": 5.7
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.873825,
+     "ttft_median": 0.66795,
+     "ttft_p90": 1.9762,
+     "ttft_sum": 3.495,
+     "tail_mean": 6644.8,
+     "tail_median": 4719.5,
+     "tail_p90": 16869,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 0.86675,
+     "prepare_ms_mean": 5.73,
+     "outside_ms_median": 6.9
+    },
+    "all": {
+     "n": 18,
+     "ttft_mean": 0.537794,
+     "ttft_median": 0.2951,
+     "ttft_p90": 1.0683,
+     "ttft_sum": 9.68,
+     "tail_mean": 3070.4,
+     "tail_median": 918.0,
+     "tail_p90": 8624,
+     "restored_turn": 10,
+     "turn_share": 0.556,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "none": 7,
+      "pow2": 1,
+      "turn": 10
+     },
+     "prefill_s_mean": 0.476111,
+     "prepare_ms_mean": 2.89,
+     "outside_ms_median": 9.8
+    }
+   },
+   "metrics": {
+    "restores_turn": 10,
+    "turn_rows_saved": 15232,
+    "turn_clips": 0,
+    "idle_restores_turn": 3,
+    "idle_turn_rows_saved": 11072,
+    "restores_grid": 0,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 18,
+    "idle_tool_prefill_tokens": 20288,
+    "ram_bytes": 6383494544,
+    "disk_bytes": 8463627360,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 183.22,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:34:49-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --user-delay 2 --resend exact --history 0 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udp2h0 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:38:58-08:00",
+    "mem_available_after": "176208236544"
+   }
+  },
+  "W/udpt1a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.16785,
+     "ttft_median": 0.16785,
+     "ttft_p90": 0.2075,
+     "ttft_sum": 0.336,
+     "tail_mean": 28.5,
+     "tail_median": 28.5,
+     "tail_p90": 34,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0585,
+     "prepare_ms_mean": 6.22,
+     "outside_ms_median": 109.3
+    },
+    "tool": {
+     "n": 6,
+     "ttft_mean": 0.474017,
+     "ttft_median": 0.1937,
+     "ttft_p90": 0.4793,
+     "ttft_sum": 2.844,
+     "tail_mean": 2888.8,
+     "tail_median": 341.0,
+     "tail_p90": 2676,
+     "restored_turn": 5,
+     "turn_share": 0.833,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "turn": 5
+     },
+     "prefill_s_mean": 0.464833,
+     "prepare_ms_mean": 6.69,
+     "outside_ms_median": 9.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.117275,
+     "ttft_median": 1.0782,
+     "ttft_p90": 2.0709,
+     "ttft_sum": 4.469,
+     "tail_mean": 9359.2,
+     "tail_median": 8666.0,
+     "tail_p90": 19360,
+     "restored_turn": 3,
+     "turn_share": 0.75,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "turn": 3
+     },
+     "prefill_s_mean": 1.10425,
+     "prepare_ms_mean": 10.67,
+     "outside_ms_median": 14.4
+    },
+    "repeat": {
+     "n": 1,
+     "ttft_mean": 0.0983,
+     "ttft_median": 0.0983,
+     "ttft_p90": 0.0983,
+     "ttft_sum": 0.098,
+     "tail_mean": 9,
+     "tail_median": 9,
+     "tail_p90": 9,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 1
+     },
+     "prefill_s_mean": 0.038,
+     "prepare_ms_mean": 5.27,
+     "outside_ms_median": 60.3
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.595938,
+     "ttft_median": 0.2075,
+     "ttft_p90": 1.6411,
+     "ttft_sum": 7.747,
+     "tail_mean": 4218.2,
+     "tail_median": 407,
+     "tail_p90": 13587,
+     "restored_turn": 8,
+     "turn_share": 0.615,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_prefix": 3,
+      "turn": 8
+     },
+     "prefill_s_mean": 0.566231,
+     "prepare_ms_mean": 7.73,
+     "outside_ms_median": 11.3
+    }
+   },
+   "metrics": {
+    "restores_turn": 8,
+    "turn_rows_saved": 33472,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 3,
+    "rows_saved": 24576,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6388372784,
+    "disk_bytes": 15165034880,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 166.45,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:56:02-08:00",
+    "step": "udt1a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state-tools,plan-fastapi-review-tools --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udpt1a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T05:00:27-08:00",
+    "mem_available_after": "175974301696"
+   }
+  },
+  "W/udpt2b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.18005,
+     "ttft_median": 0.18005,
+     "ttft_p90": 0.2198,
+     "ttft_sum": 0.36,
+     "tail_mean": 43,
+     "tail_median": 43.0,
+     "tail_p90": 59,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.071,
+     "prepare_ms_mean": 5.53,
+     "outside_ms_median": 109.1
+    },
+    "tool": {
+     "n": 7,
+     "ttft_mean": 0.2422,
+     "ttft_median": 0.1964,
+     "ttft_p90": 0.2831,
+     "ttft_sum": 1.695,
+     "tail_mean": 813.1,
+     "tail_median": 445,
+     "tail_p90": 1010,
+     "restored_turn": 7,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 7
+     },
+     "prefill_s_mean": 0.233571,
+     "prepare_ms_mean": 6.25,
+     "outside_ms_median": 8.6
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.46315,
+     "ttft_median": 1.5084,
+     "ttft_p90": 2.0091,
+     "ttft_sum": 5.853,
+     "tail_mean": 12884.2,
+     "tail_median": 13057.0,
+     "tail_p90": 18946,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.449,
+     "prepare_ms_mean": 12.16,
+     "outside_ms_median": 14.2
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.608315,
+     "ttft_median": 0.2198,
+     "ttft_p90": 1.9647,
+     "ttft_sum": 7.908,
+     "tail_mean": 4408.8,
+     "tail_median": 580,
+     "tail_p90": 17711,
+     "restored_turn": 9,
+     "turn_share": 0.692,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_prefix": 2,
+      "turn": 9
+     },
+     "prefill_s_mean": 0.582538,
+     "prepare_ms_mean": 7.96,
+     "outside_ms_median": 10.4
+    }
+   },
+   "metrics": {
+    "restores_turn": 9,
+    "turn_rows_saved": 28672,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 2,
+    "rows_saved": 24576,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6364393200,
+    "disk_bytes": 16358858096,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 178.32,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T05:00:27-08:00",
+    "step": "udt2b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async-tools,plan-dashboard-spec-tools --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udpt2b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T05:06:05-08:00",
+    "mem_available_after": "175993245696"
+   }
+  },
+  "W/udt1a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.1407,
+     "ttft_median": 0.1407,
+     "ttft_p90": 0.1808,
+     "ttft_sum": 0.281,
+     "tail_mean": 29.5,
+     "tail_median": 29.5,
+     "tail_p90": 56,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.057,
+     "prepare_ms_mean": 17.26,
+     "outside_ms_median": 83.7
+    },
+    "tool": {
+     "n": 7,
+     "ttft_mean": 0.587214,
+     "ttft_median": 0.4407,
+     "ttft_p90": 0.7903,
+     "ttft_sum": 4.111,
+     "tail_mean": 3942.3,
+     "tail_median": 1981,
+     "tail_p90": 5671,
+     "restored_turn": 6,
+     "turn_share": 0.857,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "pow2": 1,
+      "turn": 6
+     },
+     "prefill_s_mean": 0.576571,
+     "prepare_ms_mean": 7.69,
+     "outside_ms_median": 10.3
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.44685,
+     "ttft_median": 1.41145,
+     "ttft_p90": 1.9456,
+     "ttft_sum": 5.787,
+     "tail_mean": 12542.2,
+     "tail_median": 12137.0,
+     "tail_p90": 17613,
+     "restored_turn": 2,
+     "turn_share": 0.5,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "turn": 2
+     },
+     "prefill_s_mean": 1.432,
+     "prepare_ms_mean": 12.6,
+     "outside_ms_median": 14.4
+    },
+    "all": {
+     "n": 13,
+     "ttft_mean": 0.783023,
+     "ttft_median": 0.6599,
+     "ttft_p90": 1.7922,
+     "ttft_sum": 10.179,
+     "tail_mean": 5986.5,
+     "tail_median": 4893,
+     "tail_p90": 15941,
+     "restored_turn": 8,
+     "turn_share": 0.615,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_prefix": 2,
+      "pow2": 1,
+      "turn": 8
+     },
+     "prefill_s_mean": 0.759846,
+     "prepare_ms_mean": 10.67,
+     "outside_ms_median": 13.9
+    }
+   },
+   "metrics": {
+    "restores_turn": 8,
+    "turn_rows_saved": 36928,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 2,
+    "rows_saved": 24576,
+    "requests": 13,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6392906736,
+    "disk_bytes": 9956434048,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 156.71,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:38:58-08:00",
+    "step": "udt1a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udt1a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:44:34-08:00",
+    "mem_available_after": "176152866816"
+   }
+  },
+  "W/udt1b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.1431,
+     "ttft_median": 0.1431,
+     "ttft_p90": 0.1689,
+     "ttft_sum": 0.286,
+     "tail_mean": 44,
+     "tail_median": 44.0,
+     "tail_p90": 60,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.087,
+     "prepare_ms_mean": 5.68,
+     "outside_ms_median": 56.1
+    },
+    "tool": {
+     "n": 6,
+     "ttft_mean": 0.30425,
+     "ttft_median": 0.20385,
+     "ttft_p90": 0.228,
+     "ttft_sum": 1.825,
+     "tail_mean": 1410.5,
+     "tail_median": 452.5,
+     "tail_p90": 574,
+     "restored_turn": 6,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 6
+     },
+     "prefill_s_mean": 0.295167,
+     "prepare_ms_mean": 6.68,
+     "outside_ms_median": 8.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 1.512725,
+     "ttft_median": 1.5162,
+     "ttft_p90": 1.9651,
+     "ttft_sum": 6.051,
+     "tail_mean": 12884.8,
+     "tail_median": 12820.5,
+     "tail_p90": 17603,
+     "restored_turn": 1,
+     "turn_share": 0.25,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 1,
+      "turn": 1
+     },
+     "prefill_s_mean": 1.4985,
+     "prepare_ms_mean": 11.76,
+     "outside_ms_median": 14.2
+    },
+    "all": {
+     "n": 12,
+     "ttft_mean": 0.680217,
+     "ttft_median": 0.22535,
+     "ttft_p90": 1.9217,
+     "ttft_sum": 8.163,
+     "tail_mean": 5007.5,
+     "tail_median": 535.5,
+     "tail_p90": 16943,
+     "restored_turn": 7,
+     "turn_share": 0.583,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 2,
+      "last_compute": 1,
+      "last_prefix": 2,
+      "turn": 7
+     },
+     "prefill_s_mean": 0.661583,
+     "prepare_ms_mean": 8.21,
+     "outside_ms_median": 13.5
+    }
+   },
+   "metrics": {
+    "restores_turn": 7,
+    "turn_rows_saved": 43968,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 2,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 2,
+    "rows_saved": 24576,
+    "requests": 12,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6399679120,
+    "disk_bytes": 11176853312,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 168.75,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:44:34-08:00",
+    "step": "udt1b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --temperature 1 --seed-base 20261210 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udt1b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:49:00-08:00",
+    "mem_available_after": "176106975232"
+   }
+  },
+  "W/udt2a": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.07135,
+     "ttft_median": 0.07135,
+     "ttft_p90": 0.101,
+     "ttft_sum": 0.143,
+     "tail_mean": 29.5,
+     "tail_median": 29.5,
+     "tail_p90": 56,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.061,
+     "prepare_ms_mean": 7.66,
+     "outside_ms_median": 10.3
+    },
+    "tool": {
+     "n": 13,
+     "ttft_mean": 0.364792,
+     "ttft_median": 0.1842,
+     "ttft_p90": 0.405,
+     "ttft_sum": 4.742,
+     "tail_mean": 1935.1,
+     "tail_median": 262,
+     "tail_p90": 2321,
+     "restored_turn": 12,
+     "turn_share": 0.923,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "turn": 12
+     },
+     "prefill_s_mean": 0.345154,
+     "prepare_ms_mean": 7.05,
+     "outside_ms_median": 10.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.59595,
+     "ttft_median": 0.569,
+     "ttft_p90": 1.0542,
+     "ttft_sum": 2.384,
+     "tail_mean": 4061.2,
+     "tail_median": 3797.0,
+     "tail_p90": 8300,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 4
+     },
+     "prefill_s_mean": 0.58475,
+     "prepare_ms_mean": 8.9,
+     "outside_ms_median": 10.9
+    },
+    "all": {
+     "n": 19,
+     "ttft_mean": 0.382568,
+     "ttft_median": 0.1916,
+     "ttft_p90": 0.9252,
+     "ttft_sum": 7.269,
+     "tail_mean": 2182.1,
+     "tail_median": 351,
+     "tail_p90": 7142,
+     "restored_turn": 16,
+     "turn_share": 0.842,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "grid": 1,
+      "last_prefix": 2,
+      "turn": 16
+     },
+     "prefill_s_mean": 0.365684,
+     "prepare_ms_mean": 7.5,
+     "outside_ms_median": 10.2
+    }
+   },
+   "metrics": {
+    "restores_turn": 16,
+    "turn_rows_saved": 79872,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 1,
+    "restores_last_compute": 0,
+    "restores_last_prefix": 2,
+    "rows_saved": 12288,
+    "requests": 19,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6431545072,
+    "disk_bytes": 12835584928,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 167.75,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:49:00-08:00",
+    "step": "udt2a",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udt2a --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:52:40-08:00",
+    "mem_available_after": "176045776896"
+   }
+  },
+  "W/udt2b": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 0.08195,
+     "ttft_median": 0.08195,
+     "ttft_p90": 0.1007,
+     "ttft_sum": 0.164,
+     "tail_mean": 44,
+     "tail_median": 44.0,
+     "tail_p90": 60,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_prefix": 2
+     },
+     "prefill_s_mean": 0.0745,
+     "prepare_ms_mean": 5.42,
+     "outside_ms_median": 7.5
+    },
+    "tool": {
+     "n": 10,
+     "ttft_mean": 0.23168,
+     "ttft_median": 0.23505,
+     "ttft_p90": 0.2706,
+     "ttft_sum": 2.317,
+     "tail_mean": 681.6,
+     "tail_median": 618.0,
+     "tail_p90": 1219,
+     "restored_turn": 10,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 10
+     },
+     "prefill_s_mean": 0.2234,
+     "prepare_ms_mean": 6.15,
+     "outside_ms_median": 8.4
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.68455,
+     "ttft_median": 0.6651,
+     "ttft_p90": 1.1938,
+     "ttft_sum": 2.738,
+     "tail_mean": 4837,
+     "tail_median": 4790.0,
+     "tail_p90": 9274,
+     "restored_turn": 3,
+     "turn_share": 0.75,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "turn": 3
+     },
+     "prefill_s_mean": 0.672,
+     "prepare_ms_mean": 10.13,
+     "outside_ms_median": 12.4
+    },
+    "all": {
+     "n": 16,
+     "ttft_mean": 0.326181,
+     "ttft_median": 0.23505,
+     "ttft_p90": 1.0932,
+     "ttft_sum": 5.219,
+     "tail_mean": 1640.8,
+     "tail_median": 578.0,
+     "tail_p90": 8932,
+     "restored_turn": 13,
+     "turn_share": 0.812,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "last_prefix": 2,
+      "turn": 13
+     },
+     "prefill_s_mean": 0.316937,
+     "prepare_ms_mean": 7.05,
+     "outside_ms_median": 8.4
+    }
+   },
+   "metrics": {
+    "restores_turn": 13,
+    "turn_rows_saved": 86592,
+    "turn_clips": 0,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 2,
+    "rows_saved": 0,
+    "requests": 16,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 6439783536,
+    "disk_bytes": 14038669376,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 162.95,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:52:40-08:00",
+    "step": "udt2b",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --temperature 1 --seed-base 1000 --user-delay 2 --resend exact --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udt2b --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:56:02-08:00",
+    "mem_available_after": "175834968064"
+   }
+  },
+  "W/udx1": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 2.56685,
+     "ttft_median": 2.56685,
+     "ttft_p90": 3.6632,
+     "ttft_sum": 5.134,
+     "tail_mean": 21539.5,
+     "tail_median": 21539.5,
+     "tail_p90": 32990,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 1
+     },
+     "prefill_s_mean": 2.5605,
+     "prepare_ms_mean": 4.65,
+     "outside_ms_median": 6.3
+    },
+    "tool": {
+     "n": 9,
+     "ttft_mean": 0.264989,
+     "ttft_median": 0.258,
+     "ttft_p90": 0.3156,
+     "ttft_sum": 2.385,
+     "tail_mean": 548.7,
+     "tail_median": 476,
+     "tail_p90": 812,
+     "restored_turn": 9,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 9
+     },
+     "prefill_s_mean": 0.257667,
+     "prepare_ms_mean": 5.34,
+     "outside_ms_median": 7.2
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.2134,
+     "ttft_median": 0.2007,
+     "ttft_p90": 0.2751,
+     "ttft_sum": 0.854,
+     "tail_mean": 265,
+     "tail_median": 162.5,
+     "tail_p90": 620,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 4
+     },
+     "prefill_s_mean": 0.2065,
+     "prepare_ms_mean": 5.1,
+     "outside_ms_median": 7.0
+    },
+    "all": {
+     "n": 15,
+     "ttft_mean": 0.558147,
+     "ttft_median": 0.258,
+     "ttft_p90": 1.4705,
+     "ttft_sum": 8.372,
+     "tail_mean": 3271.8,
+     "tail_median": 476,
+     "tail_p90": 10089,
+     "restored_turn": 13,
+     "turn_share": 0.867,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 1,
+      "none": 1,
+      "turn": 13
+     },
+     "prefill_s_mean": 0.551067,
+     "prepare_ms_mean": 5.18,
+     "outside_ms_median": 7.1
+    }
+   },
+   "metrics": {
+    "restores_turn": 13,
+    "turn_rows_saved": 122304,
+    "turn_clips": 4,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 1,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 15,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 2423619456,
+    "disk_bytes": 2423624064,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 183.26,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:11:42-08:00",
+    "step": "ud1",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --user-delay 2 --resend drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udx1 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:15:33-08:00",
+    "mem_available_after": "180157005824"
+   }
+  },
+  "W/udx2": {
+   "classes": {
+    "first": {
+     "n": 2,
+     "ttft_mean": 1.25455,
+     "ttft_median": 1.25455,
+     "ttft_p90": 1.2824,
+     "ttft_sum": 2.509,
+     "tail_mean": 8370,
+     "tail_median": 8370.0,
+     "tail_p90": 8386,
+     "restored_turn": 0,
+     "turn_share": 0.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2
+     },
+     "prefill_s_mean": 1.247,
+     "prepare_ms_mean": 5.56,
+     "outside_ms_median": 7.6
+    },
+    "tool": {
+     "n": 18,
+     "ttft_mean": 0.211433,
+     "ttft_median": 0.2216,
+     "ttft_p90": 0.2677,
+     "ttft_sum": 3.806,
+     "tail_mean": 459.7,
+     "tail_median": 378.5,
+     "tail_p90": 912,
+     "restored_turn": 18,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 18
+     },
+     "prefill_s_mean": 0.204333,
+     "prepare_ms_mean": 5.28,
+     "outside_ms_median": 7.0
+    },
+    "user": {
+     "n": 4,
+     "ttft_mean": 0.23105,
+     "ttft_median": 0.2293,
+     "ttft_p90": 0.2696,
+     "ttft_sum": 0.924,
+     "tail_mean": 638.8,
+     "tail_median": 594.0,
+     "tail_p90": 974,
+     "restored_turn": 4,
+     "turn_share": 1.0,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "turn": 4
+     },
+     "prefill_s_mean": 0.224,
+     "prepare_ms_mean": 5.24,
+     "outside_ms_median": 7.0
+    },
+    "all": {
+     "n": 24,
+     "ttft_mean": 0.301629,
+     "ttft_median": 0.2299,
+     "ttft_p90": 0.2742,
+     "ttft_sum": 7.239,
+     "tail_mean": 1148.7,
+     "tail_median": 486.5,
+     "tail_p90": 1097,
+     "restored_turn": 22,
+     "turn_share": 0.917,
+     "own_exact": 0,
+     "own_kv": 0,
+     "kinds": {
+      "last_compute": 2,
+      "turn": 22
+     },
+     "prefill_s_mean": 0.2945,
+     "prepare_ms_mean": 5.3,
+     "outside_ms_median": 7.0
+    }
+   },
+   "metrics": {
+    "restores_turn": 22,
+    "turn_rows_saved": 186944,
+    "turn_clips": 4,
+    "idle_restores_turn": 0,
+    "idle_turn_rows_saved": 0,
+    "restores_grid": 0,
+    "restores_last_compute": 2,
+    "restores_last_prefix": 0,
+    "rows_saved": 0,
+    "requests": 24,
+    "idle_tool_prefill_tokens": 0,
+    "ram_bytes": 5490021728,
+    "disk_bytes": 5490031952,
+    "turn_min_gap": 1024
+   },
+   "decode_tok_s": 174.13,
+   "chain": false,
+   "meta": {
+    "start": "2026-12-12T04:20:04-08:00",
+    "step": "ud2",
+    "cmd": "python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-rust-async,plan-dashboard-spec --user-delay 2 --resend drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/W/transcripts-udx2 --log-cmd 'docker logs -t --since {since} white-whale-bench'",
+    "rc": "0",
+    "fatal": "0",
+    "xid_after": "519",
+    "end": "2026-12-12T04:21:41-08:00",
+    "mem_available_after": "177103491072"
+   }
+  }
+ },
+ "arms": {},
+ "pair": {},
+ "gates": {
+  "flag_off": {
+   "ok": null,
+   "reason": "L g1/g2 missing"
+  },
+  "cold": {
+   "ok": null,
+   "rows": [
+    {
+     "boot": "KE1",
+     "arm": "KE",
+     "label": "cold",
+     "key": "plan-fastapi-review/2.0",
+     "restored": 0,
+     "ttft_s": 5.0463,
+     "sha256": "f448429daaeb5c889cbff7320737fb66af415fe622022a79c9c5630b4c85a43f",
+     "source_sha256": "f448429daaeb5c889cbff7320737fb66af415fe622022a79c9c5630b4c85a43f",
+     "status": "same",
+     "batch_steps": 606,
+     "source_batch_steps": 601,
+     "temperature": 0,
+     "seed": null,
+     "prompt": 48886,
+     "prompt_expected": 48886,
+     "prefill_steps": 7,
+     "source_prefill_steps": 2,
+     "decode_steps": 599,
+     "source_decode_steps": 599,
+     "clips": 2,
+     "kind": null
+    }
+   ],
+   "problems": [],
+   "k_vs_kl": [],
+   "missing_picks": [],
+   "seeded": {}
+  },
+  "c3": {
+   "ok": null
+  },
+  "idle": {
+   "ok": null
+  }
+ },
+ "guards": {
+  "guard-E-c1": {
+   "dir": "guard-E-c1",
+   "rc": "0",
+   "prime_ok": true,
+   "hashes_ok": true,
+   "ok": true,
+   "c1_tok_s": 325.9,
+   "c1_step_ms": 18.68,
+   "k25_tok_s": null,
+   "xid": 0,
+   "mem_available_after": "252472668160",
+   "c6_step_ms": null
+  },
+  "guard-E-c6": {
+   "dir": "guard-E-c6",
+   "rc": "0",
+   "prime_ok": true,
+   "hashes_ok": true,
+   "ok": true,
+   "c1_tok_s": null,
+   "c1_step_ms": null,
+   "k25_tok_s": null,
+   "xid": 0,
+   "mem_available_after": "252506169344",
+   "c6_step_ms": 43.48
+  }
+ },
+ "guard_check": {
+  "ok": true,
+  "reasons": []
+ },
+ "default_set": {},
+ "select": null,
+ "verdict": {
+  "verdict": "incomplete",
+  "reasons": [
+   "missing arm runs: L/t1, L/t2, B/t1, B/t2",
+   "paired chain re-send missing (pair-a and pair-b on L-pair and B-pair)",
+   "gate 1 not run (L g1/g2)",
+   "gate 2 not run (K re-sends)"
+  ]
+ }
+}

@@ -1,0 +1,6 @@
+repeat regime: 11 of 16 requests restored beyond the in-process prediction (prompts stored by an earlier pass); prefill share and TTFT are not the real-session regime
+temperature 0.0
+task                         tok/s tok/step  think think acc/prop vis acc/prop log acc/prop   gated st/time      p      q   top4  tree(2) free/parity @0.75/1.5 ms
+plan-rust-async-tools        174.0    2.904  0.941          ~1.75       ~10.75    1.91/2.96               -      -      -      -  -
+plan-dashboard-spec-tools    199.5    2.957  0.868          ~1.96        ~1.89    1.96/2.98               -      -      -      -  -
+all                          192.5    2.944  0.886          ~1.90        ~1.92    1.95/2.98               -      -      -      -  -

@@ -1,0 +1,42 @@
+  C1         control      {}
+  P1         arm          {"WW_PDL": "1"}
+  C2         control      {}
+  P2         arm          {"WW_PDL": "1"}
+WARNING P2: no control on one side -> verdict 'no-bracket' (recommended order C / X1 / X2 / C / X3 / X4 / C)
+2026-12-12T06:54:24-08:00 session start: 4 warm arms, phases c6,c1,25k,plan1,needle, prime cold
+2026-12-12T06:57:37-08:00 prime prime: 192.5 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T07:01:10-08:00 prime prime-coding: 213.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T07:01:39-08:00 prime prime-25k: 29.1 s, hashes ok, prefix_reused_tokens=276480
+2026-12-12T07:03:41-08:00 prime prime-plan1: 121.7 s, hashes ok, prefix_reused_tokens=221184
+2026-12-12T07:03:42-08:00 arm C1: generation 1, set {}
+2026-12-12T07:04:19-08:00   c6: 36.9 s, hashes 18/18, step_ms=44.01, forward_ms=38.69, tokens_per_step=23.04, fills=16302
+2026-12-12T07:04:31-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.38, tokens_per_step=6.19, fills=2348
+2026-12-12T07:04:55-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.315, tok_s=737.5, tokens_per_step=38.3, fills=4518
+2026-12-12T07:06:41-08:00   plan1: 105.6 s, hashes 1/1, tok_s=178.04, tokens_per_step=3.071, fills=49730
+2026-12-12T07:07:00-08:00   needle: 18.8 s, hashes 2/2, fills=1546
+2026-12-12T07:07:01-08:00 arm P1: generation 3, set {"WW_PDL": "1"}
+2026-12-12T07:07:37-08:00   c6: 36.1 s, hashes 18/18, step_ms=43.38, forward_ms=38.359, tokens_per_step=23.16, fills=15186
+2026-12-12T07:07:49-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.97, tokens_per_step=6.19, fills=2153
+2026-12-12T07:08:12-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.244, tok_s=739.1, tokens_per_step=38.38, fills=4366
+2026-12-12T07:09:56-08:00   plan1: 103.7 s, hashes 1/1, tok_s=181.58, tokens_per_step=3.071, fills=49169
+2026-12-12T07:09:59-08:00   needle: 3.4 s, hashes 2/2, fills=2591
+2026-12-12T07:10:00-08:00 arm C2: generation 4, set {}
+2026-12-12T07:10:37-08:00   c6: 36.5 s, hashes 18/18, step_ms=44.61, forward_ms=38.74, tokens_per_step=23.04, fills=19064
+2026-12-12T07:10:49-08:00   c1: 11.8 s, hashes 3/3, step_ms=19.54, tokens_per_step=6.19, fills=2826
+2026-12-12T07:11:12-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.274, tok_s=735.9, tokens_per_step=38.3, fills=4764
+2026-12-12T07:12:58-08:00   plan1: 105.4 s, hashes 1/1, tok_s=178.41, tokens_per_step=3.071, fills=49036
+2026-12-12T07:13:01-08:00   needle: 3.4 s, hashes 2/2, fills=2485
+2026-12-12T07:13:02-08:00 arm P2: generation 6, set {"WW_PDL": "1"}
+2026-12-12T07:13:39-08:00   c6: 36.9 s, hashes 18/18, step_ms=43.81, forward_ms=38.156, tokens_per_step=23.04, fills=19116
+2026-12-12T07:13:52-08:00   c1: 12.3 s, hashes 3/3, step_ms=19.17, tokens_per_step=6.19, fills=2831
+2026-12-12T07:14:15-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.808, tok_s=742.7, tokens_per_step=38.22, fills=4743
+2026-12-12T07:15:58-08:00   plan1: 103.0 s, hashes 1/1, tok_s=182.68, tokens_per_step=3.071, fills=48957
+2026-12-12T07:16:02-08:00   needle: 3.3 s, hashes 2/2, fills=2388
+warm bracket PB: image white-whale:pdl-e89de80 prime cold (556.4 s, restored=False) boot 74 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.38    38.69    44.01    737.5     6.19      6.4    16302      ok    0     178.0  control
+P1            3    18.97    38.36    43.38    739.1     6.19      6.4    15186      ok    0     181.6  beats both neighbouring controls  [c1_step_ms:-2.5% c6_ms:-0.9% k25_tok_s:+0.3% plan1_tok_s:+1.9%]
+C2            4    19.54    38.74    44.61    735.9     6.19      6.4    19064      ok    0     178.4  control
+P2            6    19.17    38.16    43.81    742.7     6.19      6.4    19116      ok    0     182.7  no-bracket
+control spread: c1_step_ms 0.82%, c6_ms 0.13%, k25_tok_s 0.22%, plan1_tok_s 0.21%
+cold nsys gate for GP1: run `env -u SHELLOPTS bash /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/PB/gate_cmds.sh` (not started; one profiled boot per arm, production restored at the end)

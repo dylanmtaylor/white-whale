@@ -1,0 +1,33 @@
+2026-12-12T06:54:24-08:00 session start: 4 warm arms, phases c6,c1,25k,plan1,needle, prime cold
+2026-12-12T06:57:37-08:00 prime prime: 192.5 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T07:01:10-08:00 prime prime-coding: 213.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T07:01:39-08:00 prime prime-25k: 29.1 s, hashes ok, prefix_reused_tokens=276480
+2026-12-12T07:03:41-08:00 prime prime-plan1: 121.7 s, hashes ok, prefix_reused_tokens=221184
+2026-12-12T07:03:42-08:00 arm C1: generation 1, set {}
+2026-12-12T07:04:19-08:00   c6: 36.9 s, hashes 18/18, step_ms=44.01, forward_ms=38.69, tokens_per_step=23.04, fills=16302
+2026-12-12T07:04:31-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.38, tokens_per_step=6.19, fills=2348
+2026-12-12T07:04:55-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.315, tok_s=737.5, tokens_per_step=38.3, fills=4518
+2026-12-12T07:06:41-08:00   plan1: 105.6 s, hashes 1/1, tok_s=178.04, tokens_per_step=3.071, fills=49730
+2026-12-12T07:07:00-08:00   needle: 18.8 s, hashes 2/2, fills=1546
+2026-12-12T07:07:01-08:00 arm P1: generation 3, set {"WW_PDL": "1"}
+2026-12-12T07:07:37-08:00   c6: 36.1 s, hashes 18/18, step_ms=43.38, forward_ms=38.359, tokens_per_step=23.16, fills=15186
+2026-12-12T07:07:49-08:00   c1: 11.5 s, hashes 3/3, step_ms=18.97, tokens_per_step=6.19, fills=2153
+2026-12-12T07:08:12-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.244, tok_s=739.1, tokens_per_step=38.38, fills=4366
+2026-12-12T07:09:56-08:00   plan1: 103.7 s, hashes 1/1, tok_s=181.58, tokens_per_step=3.071, fills=49169
+2026-12-12T07:09:59-08:00   needle: 3.4 s, hashes 2/2, fills=2591
+2026-12-12T07:10:00-08:00 arm C2: generation 4, set {}
+2026-12-12T07:10:37-08:00   c6: 36.5 s, hashes 18/18, step_ms=44.61, forward_ms=38.74, tokens_per_step=23.04, fills=19064
+2026-12-12T07:10:49-08:00   c1: 11.8 s, hashes 3/3, step_ms=19.54, tokens_per_step=6.19, fills=2826
+2026-12-12T07:11:12-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.274, tok_s=735.9, tokens_per_step=38.3, fills=4764
+2026-12-12T07:12:58-08:00   plan1: 105.4 s, hashes 1/1, tok_s=178.41, tokens_per_step=3.071, fills=49036
+2026-12-12T07:13:01-08:00   needle: 3.4 s, hashes 2/2, fills=2485
+2026-12-12T07:13:02-08:00 arm P2: generation 6, set {"WW_PDL": "1"}
+2026-12-12T07:13:39-08:00   c6: 36.9 s, hashes 18/18, step_ms=43.81, forward_ms=38.156, tokens_per_step=23.04, fills=19116
+2026-12-12T07:13:52-08:00   c1: 12.3 s, hashes 3/3, step_ms=19.17, tokens_per_step=6.19, fills=2831
+2026-12-12T07:14:15-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.808, tok_s=742.7, tokens_per_step=38.22, fills=4743
+2026-12-12T07:15:58-08:00   plan1: 103.0 s, hashes 1/1, tok_s=182.68, tokens_per_step=3.071, fills=48957
+2026-12-12T07:16:02-08:00   needle: 3.3 s, hashes 2/2, fills=2388
+2026-12-12T07:16:02-08:00 holding the engine (touch /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/PB/RELEASE to finish)
+2026-12-12T08:23:49-08:00 hold ended after 4060 s (released)
+2026-12-12T08:23:59-08:00 restoring production
+2026-12-12T08:25:31-08:00 restored: white-whale white-whale:latest

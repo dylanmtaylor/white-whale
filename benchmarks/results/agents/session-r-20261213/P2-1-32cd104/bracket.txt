@@ -1,0 +1,5 @@
+warm bracket P2-1-32cd104: image white-whale:32cd104 prime cold (569.2 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.32    39.55    44.88    742.6     6.10      6.8    21061      ok    0     186.2  control
+C2            2    19.39    39.50    44.84    748.9     6.10      6.8    20810      ok    0     186.4  control
+control spread: c1_step_ms 0.36%, c6_ms 0.14%, k25_tok_s 0.84%, plan1_tok_s 0.08%

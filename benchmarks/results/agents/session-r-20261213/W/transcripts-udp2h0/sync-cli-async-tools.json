@@ -1,0 +1,222 @@
+{
+ "task": "plan-rust-async-tools",
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are a coding agent working inside a sandboxed workspace at /work/sync-cli-async-tools. You build complete, working applications for the user.\n\nHow you work:\n- Before writing code, think through the requirements, choose the architecture, and decide the file layout and the order in which you will create the files.\n- Create or replace files with the write_file tool. Always write the complete file content; never use placeholders such as \"rest unchanged\".\n- Use the run tool to install dependencies, build, and run tests. Read its output carefully and fix what fails.\n- Use read_file only for files you have not written yourself in this session.\n- Keep explanations to the user short: what you did, and what remains.\n- Prefer small, well-named modules, typed interfaces, and tests for the core logic.\n\nEnvironment: Linux, Node 22, Python 3.12, Rust 1.89, git. Network access for package managers is available."
+  },
+  {
+   "role": "user",
+   "content": "First look at the workspace: call the run tool with `ls -la` and nothing else, and wait for its output before you plan. We maintain `syncr`, a Rust CLI (clap, ~12k lines) that mirrors files between a local directory and an S3-compatible bucket. Today it is fully synchronous: blocking reqwest, std::fs, a rayon pool for hashing, a progress bar with indicatif, and a SQLite state database via rusqlite. Uploads of many small files are slow and we want to move to tokio with bounded concurrency. Plan the migration before any code: which crates change (reqwest async, aws-sdk-s3 or keep raw HTTP, tokio::fs or spawn_blocking), what stays synchronous and why, how rusqlite (not Send across awaits) is handled, how cancellation (Ctrl-C) and retries with backoff work, how errors are reported, and how to keep the CLI usable during the migration. List the risks with their likelihood and mitigations, and order the steps so every step ships and is testable. Then write the new Cargo.toml and the src/runtime.rs skeleton."
+  },
+  {
+   "role": "assistant",
+   "content": "I'll start by looking at the workspace.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_0_0_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"ls -la\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_0_0_0",
+   "content": ""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "The output is empty. Let me check again — maybe the workspace is empty. The instruction said call run with `ls -la` and nothing else, and wait for output. Output was empty (no output). Let me verify with another call... but the instruction says \"nothing else\" for the first call. Now I can proceed. Let me check the workspace more thoroughly.\n\nActually the output was empty which is odd. Let me run ls -la again plus pwd.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_0_1_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"pwd; ls -la; echo \\\"---\\\"; find . -maxdepth 3 -not -path '*/.git/*' | head -50\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_0_1_0",
+   "content": ""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "No output at all? That's strange. Maybe the run tool returns empty output. Let me try something that definitely produces output.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_0_2_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"echo hello\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_0_2_0",
+   "content": ""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "The run tool returns no output. Hmm. That's a problem — I can't see command output. Let me try redirecting to a file and reading it with read_file.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_0_3_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"ls -la > /tmp/out.txt 2>&1; echo done >> /tmp/out.txt\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_0_3_0",
+   "content": ""
+  },
+  {
+   "role": "user",
+   "content": "Reason about the concurrency limits in detail: per-host connection limits, memory for in-flight file buffers, the progress bar under concurrency, and backpressure from the state database. Choose the structure (a JoinSet with a semaphore, a bounded channel pipeline, or buffer_unordered on a stream), justify it, then implement the upload pipeline."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "The user wants me to reason about concurrency limits in detail, choose the structure, justify it, then implement the upload pipeline. But first, I need to see the workspace. The run tool returns no output. Let me try reading /tmp/out.txt with read_file — but read_file reads from workspace root. Let me try.\n\nActually, let me try read_file on /tmp/out.txt — path relative to workspace root, so probably won't work. Let me try running a command that writes into the workspace and then read it.\n\nLet me first check whether the workspace has files at all.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_1_0_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"ls -la > ./_ls.txt 2>&1; pwd >> ./_ls.txt; find . -maxdepth 3 -not -path './.git/*' >> ./_ls.txt 2>&1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_1_0_0",
+   "content": ""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_1_1_0",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"_ls.txt\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_1_1_0",
+   "content": "error: _ls.txt: no such file or directory"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "So the run tool isn't actually executing anything, or the workspace is not writable? Let me test writing a file with write_file and then reading it.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_1_2_0",
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "arguments": "{\"path\":\"_probe.txt\",\"content\":\"probe\\n\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_1_2_0",
+   "content": "ok: wrote 6 bytes to _probe.txt"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_1_3_0",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"_probe.txt\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_1_3_0",
+   "content": "error: _probe.txt: no such file or directory"
+  },
+  {
+   "role": "user",
+   "content": "cargo test says:\n\nerror: future cannot be sent between threads safely\n  --> src/state.rs:41:5\n   = help: within `rusqlite::Connection`, the trait `Sync` is not implemented for `RefCell<...>`\n\nThink about the options (a dedicated state thread with a channel, a Mutex around the connection, spawn_blocking per call), pick one, and fix it."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "The environment is broken: run produces no output, write_file claims success but read_file can't find the file. So I can't actually verify anything. I need to be honest about this while still delivering the work.\n\nLet me try once more with a couple of probes to confirm the tooling state, then proceed to write the deliverables (plan, Cargo.toml, src/runtime.rs, upload pipeline, state.rs fix) as best I can, and clearly flag that I could not execute anything.\n\nLet me try run once more with a different approach.",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_2_0_0",
+     "type": "function",
+     "function": {
+      "name": "run",
+      "arguments": "{\"command\":\"echo probe > /work/sync-cli-async-tools/_probe2.txt; ls -la /work/sync-cli-async-tools\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_2_0_0",
+   "content": ""
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_plan-rust-async-tools_2_1_0",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"_probe2.txt\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_plan-rust-async-tools_2_1_0",
+   "content": "error: _probe2.txt: no such file or directory"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "reasoning_content": "Confirmed: the sandbox is not functional. `run` returns empty output for every command (including `echo hello`), and files written via `write_file` are not visible to `read_file`. So I cannot inspect the existing ~12k-line codebase, cannot compile, cannot run `cargo test`.\n\nI must be upfront about this. But I should still deliver maximum value: the plan, the Cargo.toml, src/runtime.rs, the upload pipeline, and the state.rs fix — written as complete files based on the described architecture. I'll note assumptions clearly since I can't read the existing code.\n\nLet me now do the actual engineering work carefully.\n\n## The state.rs error\n\n`error: future cannot be sent between threads safely --> src/state.rs:41:5 = help: within rusqlite::Connection, the trait Sync is not implemented for RefCell<...>`\n\nThe real cause: `rusqlite::Connection` is `Send` but not `Sync`. The error message mentions `Sync` not implemented for `RefCell<...>` — that's the classic symptom of holding a `Connection` (or a guard/transaction derived from it) across an `.await` point in a future that must be `Send`. Actually more precisely: if you hold `&Connection` across an await, the future needs `Connection: Sync`. If you hold `Connection` by value across an await, the future needs `Connection: Send` (which it is). The `Sync` complaint means a shared reference is being held across an await — e.g. `let conn = self.conn.lock().unwrap(); conn.execute(...).await` or a `MutexGuard<Connection>` held across await (MutexGuard is not Send unless T: Send... actually std MutexGuard is !Send, tokio MutexGuard is Send if T: Send). The `RefCell` inside Connection is `!Sync`, so `&Connection` is `!Send`, so any future holding `&Connection` across an await is `!Send`.\n\nOptions:\n1. **Dedicated state thread with a channel** — a `std::thread` owns the `Connection`, receives commands over an mpsc channel, replies via oneshot. All DB work is serialized on one thread; the async side only awaits oneshots. This is the best fit: it also gives natural backpressure (bounded channel), keeps SQLite's single-writer semantics, avoids `spawn_blocking` pool starvation, and gives a clean shutdown story (drop sender → thread exits → final checkpoint).\n2. **Mutex around the connection** — `tokio::sync::Mutex<Connection>` works (guard is Send if T: Send) but it serializes on the async runtime and you still must not hold the guard across awaits; it also blocks the executor thread while SQLite does I/O. And it doesn't solve the \"don't hold across await\" footgun.\n3. **spawn_blocking per call** — requires `Connection: Send` to move in, so you'd need to move the connection in and out of the blocking task each call (or use a pool of connections). Moving in/out per call is awkward and racy; a pool of N connections is fine for reads but SQLite writes are single-writer anyway, so you gain nothing and lose ordering.\n\nPick: **dedicated state thread + bounded channel**. Justify: single writer, ordering, backpressure, no executor blocking, no Send/Sync gymnastics, clean shutdown.\n\nI'll implement `src/state.rs` with:\n- `StateHandle` (Clone, Send+Sync) wrapping `mpsc::Sender<StateCmd>`.\n- `StateCmd` enum: `UpsertFile`, `MarkDone`, `GetFile`, `Flush`, `Shutdown`.\n- Replies via `tokio::sync::oneshot`.\n- A `StateActor` running on a dedicated `std::thread` with `Connection` opened there.\n- Batching: the actor drains up to N commands per transaction to amortize fsync — this is the backpressure story.\n- `StateError` type.\n\nSince I can't see the original state.rs, I'll write a complete, self-contained replacement that is a drop-in for the described usage, and note that field names may need mapping.\n\n## Concurrency reasoning\n\nNow the main ask: reason in detail about concurrency limits.\n\n### Per-host connection limits\n- reqwest's `Client` has a connection pool. Default `pool_max_idle_per_host` is usize::MAX; idle timeout 90s. For S3, we want a bounded pool: `pool_max_idle_per_host(N)` where N ≈ concurrency, and `pool_idle_timeout(Some(30s))`.\n- HTTP/1.1: each in-flight request needs its own connection. So concurrency C ⇒ up to C sockets to the endpoint. If the endpoint is a single host (S3-compatible, e.g. MinIO), C is the per-host limit. Set `pool_max_idle_per_host = C` so idle connections are reused rather than churned (TLS handshake per upload is a big cost for small files — this is the actual win for \"many small files\").\n- HTTP/2: multiplexing means one connection can carry many streams, but S3-compatible servers often don't do h2 well; and h2 has its own `SETTINGS_MAX_CONCURRENT_STREAMS` (often 100). Don't rely on it. Keep h1 with a pool.\n- Also: `tcp_nodelay(true)` — small PUTs benefit; avoids Nagle delay on the final chunk.\n- DNS: reqwest resolves per connection; with a bounded pool and keep-alive, resolution cost is amortized.\n- Practical default: C = 16 for uploads, and cap by `min(C, pool_max_idle_per_host)`. Also note the OS fd limit: C sockets + C file handles + C buffers.\n\n### Memory for in-flight file buffers\n- Naive: read whole file into `Vec<u8>` per in-flight upload ⇒ C × avg_size. With C=16 and 5 MiB files that's 80 MiB; with a 200 MiB file it's 200 MiB in one buffer. Unbounded by file size ⇒ OOM risk.\n- Fix: stream the body. Two sub-options:\n  - `tokio::fs::File` + `ReaderStream` ⇒ reqwest `Body::wrap_stream`. Zero-copy-ish, but `tokio::fs` is `spawn_blocking` under the hood, so each read is a blocking-pool hop; for many small files that's overhead but acceptable.\n  - For small files (< threshold, e.g. 256 KiB), read into a `Bytes` once and send `Body::from(bytes)` — one syscall, no streaming machinery, and it lets us compute the hash from the same buffer (no double read).\n- So: **size-tiered body strategy**. `SMALL_FILE_THRESHOLD = 256 KiB`. Small ⇒ `Bytes` (bounded by C × 256 KiB = 4 MiB at C=16). Large ⇒ streamed with a fixed 64 KiB chunk buffer per in-flight upload (C × 64 KiB = 1 MiB) plus the socket buffers.\n- Total memory budget: `C × (chunk_buf + small_buf_cap) + C × socket_bufs`. Make it explicit and assert it at startup: `memory_budget = concurrency * (CHUNK + SMALL_THRESHOLD)`.\n- Also: hashing. Today rayon hashes. If we hash the whole file into memory we defeat streaming. For large files, hash while streaming (a `HashingReader` that updates a `blake3`/`sha256` as bytes flow) — but S3 needs `Content-MD5`/checksum *before* the body in some cases. Resolution: for large files, do a streaming hash pass first (bounded buffer, no full read) then stream the upload; or use `aws-chunked`/trailer checksums. Simplest correct: hash pass with a 64 KiB buffer, then upload stream. Costs a second read but keeps memory flat. For small files, hash the `Bytes` we already have.\n- Rayon stays for the CPU-bound hash of small files? No — hashing small files is cheap; doing it inline on the async task is fine and avoids a rayon round-trip. Keep rayon only for the *scan/compare* phase (see \"what stays synchronous\").\n\n### Progress bar under concurrency\n- `indicatif` `ProgressBar` is `Send + Sync` and internally synchronized, so concurrent `inc()` is safe. But:\n  - Per-file bars: with C in flight, you'd have C bars. Use a `MultiProgress` with a bounded number of slots, or better: one aggregate bar for bytes + one for file count, plus a small \"active files\" region.\n  - `inc()` per chunk from C tasks ⇒ contention on the bar's internal mutex and excessive redraws. Fix: **coalesce**. Each task accumulates deltas locally and flushes every `PROGRESS_FLUSH_INTERVAL` (e.g. 100 ms) or every N bytes, whichever first. Also set `ProgressDrawTarget::stderr()` with a rate limit (`ProgressDrawTarget::stderr_with_hz(10)`).\n  - Don't call `println!` while a bar is drawn — route logs through `MultiProgress::println` or suspend the bar.\n  - On cancellation, `finish_and_clear()` or `abandon()` so the terminal isn't left dirty.\n  - Bytes-based progress needs the total known up front: from the scan phase (we already have sizes). If unknown, use a spinner + count.\n- Also: progress must not be the thing that keeps the process alive; it's a leaf.\n\n### Backpressure from the state database\n- SQLite is a single writer. If every completed upload does its own `INSERT`/`UPDATE` + commit, you get one fsync per file. With C=16 and small files, the DB becomes the bottleneck and the WAL grows; worse, if the DB is slower than the network, the async tasks pile up waiting on it and you lose the benefit of concurrency.\n- Fixes, layered:\n  1. **Bounded channel** to the state actor (capacity e.g. 1024). When full, `send().await` suspends the upload task ⇒ natural backpressure, no unbounded queue, no OOM.\n  2. **Group commit**: the actor drains up to `BATCH_MAX` (e.g. 256) commands or waits `BATCH_WINDOW` (e.g. 5 ms), then applies them in one transaction. One fsync per batch instead of per file. This is the single biggest win.\n  3. **WAL + `synchronous=NORMAL`** for the run, with a final `PRAGMA wal_checkpoint(TRUNCATE)` on shutdown. Durability tradeoff: a crash can lose the last few ms of state, which for a mirror tool means a re-upload on next run — acceptable, and it's idempotent. Document it.\n  4. **Don't hold the DB in the hot path for reads**: the scan phase loads the manifest into memory (a `HashMap<PathBuf, FileState>`) once, so per-file decisions need no DB round-trip. The DB is write-mostly during upload.\n  5. **Ordering**: the actor processes commands in arrival order, so the DB reflects a consistent prefix. On shutdown, `Shutdown` is sent after all uploads complete and the actor flushes before exiting.\n- Also: `busy_timeout` so a concurrent reader (e.g. `syncr status`) doesn't fail.\n\n### Structure choice: JoinSet + Semaphore vs bounded channel pipeline vs buffer_unordered\n\n- **`buffer_unordered` on a stream**: simplest, but it conflates \"how many futures are polled\" with \"how many are in flight\", gives no per-stage control, and cancellation means dropping the stream mid-flight (in-flight uploads get cancelled abruptly, no chance to record partial state). Also hard to add a second stage (hash → upload → record) with different limits. And it doesn't compose with a bounded work queue: the stream is pull-based, so backpressure comes from the source, which is fine, but you can't easily prioritize or retry in place.\n- **Bounded channel pipeline** (producer → N workers → state actor): great backpressure, but you need to spawn N workers and manage their lifecycle, and the \"pipeline\" is really just a fan-out. It's a good fit but the worker pool is boilerplate, and error/cancel propagation needs a shared token anyway.\n- **`JoinSet` + `Semaphore`**: explicit permits = explicit in-flight bound; `JoinSet` gives you `join_next()` so you can collect results as they finish, propagate the first fatal error, and `abort_all()` on cancel. Permits are acquired *before* the task is spawned, so the queue never holds more than C live tasks. It composes with retries (retry inside the task, permit held across retries — or released and re-acquired to let others through). It makes the memory bound obvious: C permits ⇒ C buffers.\n\n**Pick: `JoinSet` + `Semaphore`**, with the state actor behind a bounded channel. Rationale: the semaphore is the single knob that bounds sockets, buffers, and in-flight tasks simultaneously; `JoinSet` gives structured cancellation and first-error propagation; the bounded state channel adds the second, independent backpressure point (DB) without coupling it to network concurrency. `buffer_unordered` would be fewer lines but loses the explicit permit accounting and clean abort semantics that a mirror tool needs.\n\nRefinement: acquire the permit *before* spawning, and hold it for the whole task including retries. That means a retrying task occupies a slot — correct, because it's still holding a socket/buffer. But add a `retry` that releases the permit during the backoff sleep? No — simpler and safer to hold it; backoff sleeps are short and bounded, and holding keeps the accounting honest. Actually, holding during a long backoff (up to 30s) wastes a slot. Compromise: hold the permit across the attempt, drop it during the sleep, re-acquire before the next attempt. That's more code but avoids slot starvation on a flaky endpoint. I'll implement the simpler hold-throughout for the skeleton but note the tradeoff... Actually let me implement drop-during-backoff since it's the better behavior and it's not much code: the retry loop acquires the permit per attempt.\n\nHmm, but then the \"in-flight\" count during backoff is 0 for that file, and the JoinSet still has the task. That's fine — the semaphore bounds *active I/O*, which is what we care about for sockets and buffers. Good, that's the cleaner semantic: **the semaphore bounds concurrent I/O, not concurrent tasks**. I'll do that.\n\n### Cancellation (Ctrl-C)\n- `tokio::signal::ctrl_c()` in a `select!` with the main loop. On first Ctrl-C: set a `CancellationToken` (tokio-util) → stop spawning new work, let in-flight uploads finish (or abort after a grace period), flush the state actor, checkpoint WAL, `finish_and_clear()` the progress bar, exit 130.\n- Second Ctrl-C: immediate `abort_all()` on the JoinSet, skip the flush, exit 130. (Or exit 1.) This is the \"don't trap the user\" escape hatch.\n- In-flight uploads: dropping a reqwest future cancels the request; the server may or may not have committed the object. Since the mirror is idempotent (re-upload on next run), that's safe. But we must NOT record \"done\" for a cancelled upload — so the state write happens only after the response is fully received.\n- Grace period: `CANCEL_GRACE = 5s` for in-flight to finish, then abort.\n\n### Retries with backoff\n- Retry on: connection errors, timeouts, 429, 500, 502, 503, 504, and S3 `SlowDown`/`RequestTimeout`. Do NOT retry 4xx other than 408/429 (403/404 are permanent).\n- Exponential backoff with full jitter: `sleep = rand(0, min(cap, base * 2^attempt))`, base 100 ms, cap 20 s, max 5 attempts. Full jitter avoids thundering herd when a whole batch fails at once (very likely with many small files against a rate-limited endpoint).\n- Respect `Retry-After` when present.\n- Retries must be idempotent: PUT of the same key with the same content is idempotent. Multipart uploads are not — for those, abort the MPU on failure and restart, or retry only the part. Note it.\n- Retry budget: a global counter so a systemic outage doesn't spin forever; if > X% of the last N attempts failed, fail fast with a clear error.\n\n### Error reporting\n- Per-file errors are collected, not fatal: a mirror run should report \"N succeeded, M failed\" and exit non-zero. Use `Vec<FileFailure { path, key, attempts, error }>`.\n- Fatal errors (bad credentials, bucket missing, DB corrupt) abort the run immediately.\n- Classify: `Error::Transient` (retryable), `Error::Permanent` (skip, report), `Error::Fatal` (abort). This classification lives in one place so retry logic and reporting agree.\n- `anyhow` at the CLI boundary, `thiserror` in library modules. Print a summary table at the end; with `--verbose`, per-file detail. Never print from inside tasks (interleaves with the progress bar) — send failures to the collector.\n- Exit codes: 0 ok, 1 partial failure, 2 fatal, 130 interrupted.\n\n### What stays synchronous and why\n- **CLI parsing (clap)**: no I/O, runs before the runtime exists. Keep sync.\n- **Config loading**: one small file read at startup; not worth async.\n- **The scan/compare phase**: `walkdir` + `std::fs::metadata` over the local tree. It's a directory walk — inherently serial-ish, dominated by syscalls, and `tokio::fs` would just be `spawn_blocking` per call (worse: one blocking-pool hop per stat). Keep it sync, run it inside a single `spawn_blocking` so it doesn't block the reactor, and stream results into the work queue. Rayon stays here for parallel hashing of the *comparison* set (CPU-bound, no I/O overlap needed) — this is the one place rayon still earns its keep.\n- **SQLite**: sync by nature; isolated on its own thread (see above).\n- **Progress bar**: sync API, called from async tasks with coalescing.\n- **The state actor thread**: sync `std::thread`, not `spawn_blocking`, so it can't be starved by the blocking pool and has a deterministic lifetime.\n\n### Keeping the CLI usable during migration\n- Feature-flag the new path: `--engine=legacy|async` (default `legacy` until parity), or a cargo feature `async-engine`. Ship step 1 with the async engine behind a flag, flip the default once the test suite passes on both.\n- Keep the same exit codes, same output format, same flags. Add `--concurrency` (default 16) and `--dry-run`.\n- Golden tests: run both engines against a local MinIO/moto fixture and diff the resulting bucket contents + DB state.\n- Every step must ship: the ordering below.\n\n### Risks (likelihood / mitigation)\n1. **`Connection` not `Send`/`Sync` across awaits** — Certain (already hit). Mitigation: state actor thread; the async side only touches `StateHandle`.\n2. **Memory blowup from buffering whole files** — High if naive. Mitigation: size-tiered bodies, streaming for large, explicit budget assert.\n3. **DB becomes the bottleneck / WAL growth** — High. Mitigation: bounded channel + group commit + WAL/NORMAL + in-memory manifest for reads.\n4. **Progress bar flicker/contention** — Medium. Mitigation: coalesced updates, 10 Hz draw target, MultiProgress for logs.\n5. **Cancellation leaves partial state / dirty terminal** — Medium. Mitigation: token + grace period + abort_all + finish_and_clear; only record done after full response.\n6. **Retry storms against a rate-limited endpoint** — Medium. Mitigation: full jitter, Retry-After, global retry budget.\n7. **Behavior drift vs the sync engine** (different keys, metadata, checksums) — Medium. Mitigation: dual-engine golden tests, flag-gated rollout.\n8. **`spawn_blocking` pool starvation** (tokio::fs + rayon + state thread all competing) — Medium. Mitigation: dedicated state thread, bounded blocking ops, `max_blocking_threads` tuned.\n9. **TLS handshake cost per small file** — High if pool misconfigured. Mitigation: `pool_max_idle_per_host = concurrency`, keep-alive, `tcp_nodelay`.\n10. **aws-sdk-s3 vs raw HTTP churn** — Medium. Mitigation: keep raw HTTP behind a `Storage` trait so the SDK can be swapped in later; don't do both at once.\n11. **fd exhaustion** — Low-Medium. Mitigation: concurrency cap, `ulimit` check at startup with a warning.\n12. **Ordering/consistency of the manifest after a crash** — Low. Mitigation: idempotent re-upload, WAL checkpoint on clean exit, `--verify` mode.\n\n### Step ordering (each ships & is testable)\n1. **Add tokio runtime + `src/runtime.rs`**, no behavior change. `main` becomes `#[tokio::main]`-free: build the runtime explicitly, run the existing sync code inside `block_on`. Ships, tests pass, zero behavior change.\n2. **State actor**: move rusqlite onto a dedicated thread behind `StateHandle`. Fixes the `Send` error. Ships; DB tests pass; still sync uploads.\n3. **Async HTTP client**: swap blocking reqwest for async behind the `Storage` trait, but drive uploads one at a time (`concurrency = 1`). Ships; identical behavior, now async-capable.\n4. **Upload pipeline**: JoinSet + Semaphore + retries + progress coalescing. Ships behind `--concurrency` (default 1 → then 16).\n5. **Cancellation**: Ctrl-C token, grace period, exit 130.\n6. **Group commit + WAL tuning** in the state actor.\n7. **Flip default engine**, delete the legacy path, update docs.\n\nNow, the code. I need to write:\n- `Cargo.toml`\n- `src/runtime.rs` (skeleton — but the user now wants the upload pipeline implemented too)\n- `src/upload.rs` (the pipeline)\n- `src/state.rs` (the fix)\n- Maybe `src/error.rs`, `src/storage.rs`, `src/progress.rs`, `src/retry.rs`, `src/config.rs`? Keep it focused: the user asked for the pipeline implementation and the state fix. I'll write a coherent set: `runtime.rs`, `upload.rs`, `state.rs`, `retry.rs`, `progress.rs`, `error.rs`, `storage.rs`. Plus `PLAN.md`.\n\nGiven I can't compile, I must be extra careful with the code. Let me write it carefully and conservatively, using well-known APIs.\n\nLet me be careful about API details:\n\n- `tokio::sync::Semaphore::acquire_owned()` returns `Result<OwnedSemaphorePermit, AcquireError>`.\n- `JoinSet::spawn` requires the future to be `Send + 'static`.\n- `tokio_util::sync::CancellationToken`.\n- `tokio_util::io::ReaderStream`.\n- `reqwest::Body::wrap_stream(stream)`.\n- `indicatif::ProgressBar::inc`, `ProgressDrawTarget::stderr_with_hz`.\n- `rand` 0.8: `rand::thread_rng().gen_range(0..=n)`.\n- `blake3` for hashing.\n- `bytes::Bytes`.\n\nFor the state actor, I'll use `tokio::sync::mpsc` for the command channel (async send → backpressure) and `tokio::sync::oneshot` for replies. The actor thread runs a plain `std::thread` with a `Connection`, and receives via `blocking_recv()` on the mpsc receiver. That works: `mpsc::Receiver::blocking_recv()` is available in tokio.\n\nGroup commit: `blocking_recv()` for the first command, then `try_recv()` in a loop up to BATCH_MAX, then apply in a transaction. But `try_recv` won't wait for the batch window. To get a time window, use `recv_timeout`? tokio's mpsc Receiver doesn't have recv_timeout. Alternative: after the first command, drain with `try_recv()` until empty or BATCH_MAX. That's a \"drain what's there\" batch — good enough and simple, and it naturally batches under load (which is exactly when you need it). Under light load it commits per command, which is fine. I'll do that and note the tradeoff.\n\nActually, I can do better with a small sleep: after the first recv, `std::thread::sleep(BATCH_WINDOW)` then drain. That adds 5ms latency per batch under light load. Hmm, that hurts the single-file case. Compromise: only sleep if the channel has more pending... can't know. I'll do drain-only (no sleep) — under load the channel is non-empty so batches form naturally. Document it.\n\nFor the reply: each command carries an optional `oneshot::Sender`. For fire-and-forget writes (upsert/mark done), we don't need a reply — but we DO need to know when the batch is committed for the shutdown flush. So: writes are fire-and-forget (no oneshot) except `Flush`/`Shutdown`, which reply. That keeps the hot path cheap. But then a caller can't know its write landed... it doesn't need to. Good.\n\nWait — but backpressure: if writes are fire-and-forget via `send().await` on a bounded channel, the send still blocks when full. Good, that's the backpressure.\n\nLet me define:\n\n```rust\npub enum StateCmd {\n    UpsertPending { entry: FileEntry },\n    MarkUploaded { path: PathBuf, etag: String, size: u64, mtime: i64, hash: String },\n    MarkFailed { path: PathBuf, error: String },\n    Flush { ack: oneshot::Sender<Result<(), StateError>> },\n    Shutdown { ack: oneshot::Sender<Result<(), StateError>> },\n}\n```\n\nAnd `StateHandle` with `async fn upsert_pending(...) -> Result<(), StateError>` etc.\n\nThe actor:\n```rust\nstruct StateActor { conn: Connection, batch: Vec<StateCmd> }\nimpl StateActor {\n    fn run(mut self, mut rx: mpsc::Receiver<StateCmd>) {\n        while let Some(first) = rx.blocking_recv() {\n            let mut batch = vec![first];\n            while batch.len() < BATCH_MAX {\n                match rx.try_recv() { Ok(c) => batch.push(c), Err(_) => break }\n            }\n            if let Err(e) = self.apply(batch) { ... }\n        }\n    }\n}\n```\nCareful: `Shutdown` must be handled — it should flush then ack then break. If Shutdown is in a batch, apply the rest, then ack and break.\n\n`apply` opens a transaction, executes statements, commits. Replies (Flush/Shutdown acks) are sent after commit.\n\nNote: `Connection::transaction()` needs `&mut self`. Fine.\n\nAlso need `PRAGMA journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout`.\n\nNow the upload pipeline.\n\n```rust\npub struct UploadPipeline {\n    storage: Arc<dyn Storage>,\n    state: StateHandle,\n    progress: ProgressTracker,\n    cancel: CancellationToken,\n    concurrency: usize,\n    retry: RetryPolicy,\n}\n```\n\n`run(&self, jobs: impl Stream<Item = UploadJob>) -> RunSummary`\n\nImplementation with JoinSet + Semaphore:\n\n```rust\nlet sem = Arc::new(Semaphore::new(self.concurrency));\nlet mut set = JoinSet::new();\nlet mut failures = Vec::new();\nlet mut inflight = 0usize;\n\nloop {\n    tokio::select! {\n        biased;\n        _ = self.cancel.cancelled() => { break; }\n        Some(res) = set.join_next(), if inflight > 0 => { ... }\n        permit = sem.clone().acquire_owned() => { ... spawn next job ... }\n    }\n}\n```\n\nHmm, this is getting tangled. Cleaner: a producer loop that pulls from the job stream, acquires a permit, spawns. And a separate drain. Let me structure it as:\n\n```rust\nlet mut jobs = jobs.fuse(); // StreamExt\nlet mut set = JoinSet::new();\nlet mut summary = RunSummary::default();\n\n'outer: loop {\n    // Fill the pipeline up to concurrency.\n    while set.len() < self.concurrency {\n        let permit = match sem.clone().try_acquire_owned() { Ok(p) => p, Err(_) => break };\n        let job = tokio::select! {\n            biased;\n            _ = self.cancel.cancelled() => { break 'outer; }\n            j = jobs.next() => j,\n        };\n        let Some(job) = job else { break };\n        set.spawn(run_one(...));\n    }\n    ...\n}\n```\n\nHmm, `try_acquire_owned` + `set.len() < concurrency` is redundant since the semaphore already bounds it. But the semaphore permit is acquired per *attempt* inside the task (drop during backoff), so the outer loop can't use it to bound task count. Let me simplify: bound the *task count* by `concurrency` using `set.len()`, and let the semaphore bound *active I/O* inside tasks. Two knobs, but they're the same number, so it's coherent: at most C tasks, at most C concurrent I/O.\n\nActually simpler and more honest: use the semaphore as the only bound, acquired inside the task per attempt, and bound the JoinSet by `concurrency` too so we don't spawn unbounded tasks that are all sleeping in backoff. Both = C. Fine.\n\nLet me write it as a clean loop:\n\n```rust\nasync fn run(&self, mut jobs: impl Stream<Item = UploadJob> + Unpin) -> RunSummary {\n    let sem = Arc::new(Semaphore::new(self.concurrency));\n    let mut set: JoinSet<JobOutcome> = JoinSet::new();\n    let mut summary = RunSummary::default();\n    let mut exhausted = false;\n\n    loop {\n        // 1. Fill up to the concurrency bound.\n        while !exhausted && set.len() < self.concurrency && !self.cancel.is_cancelled() {\n            let next = tokio::select! {\n                biased;\n                _ = self.cancel.cancelled() => None,\n                j = jobs.next() => j,\n            };\n            match next {\n                Some(job) => {\n                    let ctx = JobCtx { storage: ..., state: ..., progress: ..., cancel: ..., sem: sem.clone(), retry: self.retry.clone() };\n                    set.spawn(async move { ctx.run(job).await });\n                }\n                None => exhausted = true,\n            }\n        }\n\n        if set.is_empty() {\n            break;\n        }\n\n        // 2. Wait for one to finish, or for cancellation.\n        tokio::select! {\n            biased;\n            _ = self.cancel.cancelled() => {\n                // grace period: let in-flight finish, then abort\n                let grace = tokio::time::sleep(CANCEL_GRACE);\n                tokio::pin!(grace);\n                loop {\n                    tokio::select! {\n                        _ = &mut grace => { set.abort_all(); break; }\n                        r = set.join_next() => { if r.is_none() { break; } }\n                    }\n                }\n                summary.interrupted = true;\n                break;\n            }\n            r = set.join_next() => {\n                match r {\n                    Some(Ok(outcome)) => summary.record(outcome),\n                    Some(Err(join_err)) => summary.record_panic(join_err),\n                    None => break,\n                }\n            }\n        }\n    }\n\n    // drain any remaining\n    while let Some(r) = set.join_next().await { ... }\n    summary\n}\n```\n\nCareful with `set.join_next()` when `set.is_empty()` — returns `None` immediately, which would break the loop. Handled.\n\nOne issue: `tokio::select!` with `set.join_next()` and `self.cancel.cancelled()` — `join_next` is cancel-safe (it's a `&mut JoinSet` future; dropping it doesn't lose tasks). Yes, `JoinSet::join_next` is cancel-safe.\n\n`jobs.next()` on a `Stream` — cancel-safe for most streams; for a channel-backed stream, yes.\n\nNow `JobCtx::run`:\n\n```rust\nasync fn run(&self, job: UploadJob) -> JobOutcome {\n    let mut attempt = 0u32;\n    loop {\n        if self.cancel.is_cancelled() { return JobOutcome::Cancelled(job); }\n        // Acquire an I/O permit for this attempt only.\n        let permit = match self.sem.clone().acquire_owned().await {\n            Ok(p) => p,\n            Err(_) => return JobOutcome::Cancelled(job),\n        };\n        let result = self.attempt(&job).await;\n        drop(permit);\n        match result {\n            Ok(done) => return JobOutcome::Uploaded(done),\n            Err(e) if e.is_retryable() && attempt + 1 < self.retry.max_attempts => {\n                attempt += 1;\n                let delay = self.retry.delay(attempt, e.retry_after());\n                // Sleep without holding a permit.\n                tokio::select! {\n                    biased;\n                    _ = self.cancel.cancelled() => return JobOutcome::Cancelled(job),\n                    _ = tokio::time::sleep(delay) => {}\n                }\n            }\n            Err(e) => return JobOutcome::Failed { job, attempts: attempt + 1, error: e },\n        }\n    }\n}\n```\n\n`attempt` does: open file, build body, PUT, on success record state + progress.\n\nBody strategy:\n\n```rust\nenum BodyPlan { Buffered(Bytes), Streamed { path: PathBuf, len: u64 } }\n```\n\nFor buffered: read the file with `tokio::fs::read` (small files only), hash it, `Body::from(bytes)`.\nFor streamed: hash pass with a blocking read in `spawn_blocking` (bounded buffer), then `ReaderStream::new(File::open(...))` wrapped.\n\nHmm, hashing a large file twice (once for hash, once for upload) is wasteful. Alternative: compute the hash during the streaming upload with a wrapper stream that updates the hasher, and send the checksum as a trailer... too complex for a skeleton. I'll do: for large files, hash in `spawn_blocking` with a 64 KiB buffer (streaming, flat memory), then stream the upload. Note the double-read cost and the future optimization (multipart with per-part checksums).\n\nActually — do we even need the hash for the upload? The hash is for the local manifest (change detection). We already have mtime+size from the scan. The hash is needed to decide \"did the content change\". So it's computed during the *compare* phase, not the upload phase. Better: the scan phase computes hashes (rayon, sync) and puts them in the job. Then the upload pipeline doesn't hash at all — it just streams. That's cleaner and removes the double read. I'll do that: `UploadJob` carries `hash: Option<String>` already computed. And for the buffered small-file path we don't need to re-hash.\n\nGood, that simplifies a lot. But then the body for small files: `tokio::fs::read` → `Bytes`. For large: `ReaderStream`.\n\nLet me define the threshold and the memory budget:\n\n```rust\npub const SMALL_FILE_THRESHOLD: u64 = 256 * 1024;\npub const STREAM_CHUNK: usize = 64 * 1024;\npub fn memory_budget(concurrency: usize) -> usize {\n    concurrency * (SMALL_FILE_THRESHOLD as usize + STREAM_CHUNK)\n}\n```\n\nProgress: `ProgressTracker` with a `ProgressBar` for bytes and one for files, coalescing.\n\n```rust\npub struct ProgressTracker { bytes: ProgressBar, files: ProgressBar, draw_hz: u8 }\nimpl ProgressTracker {\n    pub fn new(total_bytes: u64, total_files: u64) -> Self { ... }\n    pub fn file_done(&self, bytes: u64)"
+  }
+ ]
+}

@@ -1,0 +1,23 @@
+  C1         control      {}
+  C2         control      {}
+2026-12-12T06:00:04-08:00 session start: 2 warm arms, phases c6,c1,25k,plan1, prime cold
+2026-12-12T06:00:04-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-12T06:03:11-08:00 prime prime: 187.0 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T06:06:38-08:00 prime prime-coding: 207.1 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T06:07:05-08:00 prime prime-25k: 27.0 s, hashes ok, prefix_reused_tokens=276480
+2026-12-12T06:09:26-08:00 prime prime-plan1: 141.1 s, hashes ok, prefix_reused_tokens=74752
+2026-12-12T06:09:27-08:00 arm C1: generation 1, set {}
+2026-12-12T06:10:04-08:00   c6: 36.4 s, hashes 18/18, step_ms=44.93, forward_ms=39.889, tokens_per_step=23.83, fills=21044
+2026-12-12T06:10:16-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.59, tokens_per_step=6.1, fills=2955
+2026-12-12T06:10:39-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.456, tok_s=737.4, tokens_per_step=38.38, fills=4749
+2026-12-12T06:12:54-08:00   plan1: 134.3 s, hashes 1/1, tok_s=183.38, tokens_per_step=3.154, fills=58696
+2026-12-12T06:12:55-08:00 arm C2: generation 2, set {}
+2026-12-12T06:13:31-08:00   c6: 36.0 s, hashes 18/18, step_ms=44.99, forward_ms=39.918, tokens_per_step=23.88, fills=20821
+2026-12-12T06:13:43-08:00   c1: 11.9 s, hashes 3/3, step_ms=19.59, tokens_per_step=6.1, fills=3025
+2026-12-12T06:14:06-08:00   25k: 23.5 s, hashes 2/2, forward_ms=43.193, tok_s=735.6, tokens_per_step=38.3, fills=4805
+2026-12-12T06:16:21-08:00   plan1: 134.1 s, hashes 1/1, tok_s=183.67, tokens_per_step=3.154, fills=58099
+warm bracket P2-2-pdl-e89de80: image white-whale:pdl-e89de80 prime cold (562.2 s, restored=False) boot 78 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.59    39.89    44.93    737.4     6.10      6.7    21044      ok    0     183.4  control
+C2            2    19.59    39.92    44.99    735.6     6.10      6.8    20821      ok    0     183.7  control
+control spread: c1_step_ms 0.0%, c6_ms 0.07%, k25_tok_s 0.24%, plan1_tok_s 0.16%

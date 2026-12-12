@@ -1,0 +1,3 @@
+warm bracket guard-E-c6: image white-whale:32cd104 prime warm (39.6 s, restored=True) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid  verdict
+C1            1        -    38.11    43.48        -        -      6.7     7750      ok    0  control

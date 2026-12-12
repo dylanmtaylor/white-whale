@@ -1,0 +1,16 @@
+chunks 41, rows 68,212, chunk wall sum 9.9 s, engine gap sum 222.1 s, first chunk start -> last chunk end 182.8 s
+  aggregate 373 tok/s over the span; per-chunk mean 242 ms (6,883 tok/s inside chunks)
+  chunk sizes: 64x4, 12288x2, 832x2, 896x2, 38x2, 37x2, 48x2, 44x1, 1088x1, 20x1, 31x1, 128x1, 256x1, 15x1, 448x1, 512x1, 640x1, 23x1, 704x1, 768x1, 47x1, 960x1, 1024x1, 51x1, 8192x1, 12x1, 6x1, 9088x1, 8512x1, 4480x1, 2624x1, 5x1
+
+ pos bucket | chunks | ms/chunk | ms per 1k rows | attention | moe | router_wait | routes | engram_apply | move20 | embed | expand | cap_reclaim_sum | cap_free_sum | gap
+    0k-64k |  41 |   241.7 |  145.3 |   61.2 |  162.2 |    0.0 |    2.9 |    6.9 |    2.8 |    0.6 |    6.3 |    5.2 |    1.6 | 5416.1
+
+ mean host split per chunk (ms, all fields > 0.05):
+  total 241.7, gap 5416.1, attention 61.2, moe 162.2, routes 2.9, shared_expert 2.4, upload_evict_sum 0.1, upload_malloc_sum 0.4, uploads_x1000 64.7, head_parallel_layers_x1000 9.8, cap_free_sum 1.6, cap_reclaim_sum 5.2, cap_evict_sum 0.5, cap_reclaimed_x1000 8.5, cold_hits_x1000 366.2, embed 0.6, engram_apply 6.9, move20 2.8, hc_attn 0.5, expand 6.3, slot_mallocs_x1000 29.8, slot_evictions_x1000 157.2
+  cold-plan experts per chunk: from cache 550, from host 366 (of which resident 0); served from cache 60.0%, resident share 60.0%
+  skip_decoder: false: 41 chunks, 242 ms mean
+
+ chunk order (first 18 positions): [12288, 0, 832, 0, 896, 0, 1088, 1088, 1152, 1088, 1088, 1344, 1088, 1536, 1088, 1600, 1088, 1728]
+  position non-increasing transitions 20 of 40 (round-robin across sessions if ~5/6 of them)
+
+ prefill completions (server): 

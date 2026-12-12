@@ -1,0 +1,9 @@
+start=2026-12-12T02:21:43-08:00
+image_main=white-whale:32cd104
+image_main_id=sha256:1d1b3af79bb12bc466e1c01e8a67654c6790c0bafbb0747c56e2654683a174a9
+revision=32cd104ddbfcd66d9c728754a2e6e881deb38050
+production_before=white-whale:cc596d8 (sha256:affe7bd0b684)
+xid_before=519
+home_free_before=173188251648
+home_free_after=147389984768
+end=2026-12-12T05:34:11-08:00

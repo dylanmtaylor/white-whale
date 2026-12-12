@@ -1,0 +1,8 @@
+start=2026-12-12T03:48:42-08:00
+step=udm1
+cmd=python3 -I /home/theo/llm/white-whale/tools/app_build.py --base $BASE --tasks plan-configurator-state,plan-fastapi-review --clients 2 --temperature 1 --seed-base 4242 --user-delay 2 --resend exact,drop-reasoning --history 40000 --transcripts /home/theo/llm/white-whale/benchmarks/results/agents/session-r-20261213/E/transcripts-udm1 --log-cmd 'docker logs -t --since {since} white-whale-bench'
+rc=0
+fatal=0
+xid_after=519
+end=2026-12-12T03:54:18-08:00
+mem_available_after=176052301824
