@@ -10,8 +10,9 @@ pages ([Two audiences](#two-audiences), [Pages](#pages)).
   libraries it links (bundled in the `source` image; the host-built image needs the host toolkit mounted, as compose does).
 - `ww-top` is the same program as a standalone, CUDA-free binary (`ww-top/`, a library plus a thin `ww-top` bin):
   `ww-top [flags]` = `white-whale top [flags]`, same flags, defaults and output.
-- Read-only: it sends `GET /metrics`, `GET /health` (no key; skipped while the engine is unreachable),
-  `GET /v1/models` (once per connection) and, only when `/metrics` has no `runtime_flags` block, `GET /admin/flags`.
+- Read-only: it sends `GET /metrics`, `GET /v1/models` (once per connection) and two fallbacks for older engines:
+  `GET /health` (no key; skipped while the engine is unreachable) only when `/metrics` has no `health` block, and
+  `GET /admin/flags` only when `/metrics` has no `runtime_flags` block.
   It never generates load.
 
 ## Run
@@ -124,20 +125,20 @@ already exists), number keys keep working, and every subsection stays addressabl
 
 | Page | Subsections |
 |---|---|
-| 4 Steps & speculation | a timing: step percentiles, histogram, forward / draft / finish split (gauges: share of the step), queue, decode tok/s history (10 rows from 36 terminal rows) · b speculation: tokens (tokens per step against spec k + 1 as a gauge), accepted / proposed gauges, `spec_sampling` and draft counters |
+| 4 Steps & speculation | a timing: step percentiles, histogram, forward / draft / finish split (gauges: share of the step), queue, decode tok/s history (10 rows from 36 terminal rows) · b speculation: tokens (tokens per step against spec k + 1 as a gauge), accepted / proposed gauges, learned and lookup proposed / accepted / rounds with rates and an acceptance gauge each, the last step's split, `spec_sampling` and draft counters |
 | 6 Memory & prefix | a tiers: prefix tier and live-KV swap gauges and counters · b prefix & restores: prefix stores, restores by kind as bars against the largest kind, prefix share, own output · c expert cache: slots used, hit ratio (interval and since boot), cold fills from cache as gauges, the counters |
 
 | # | Page | Shows | Source |
 |---|---|---|---|
 | 1 | Overview (user, the default) | Six blocks: header, speed right now, trends, requests, efficiency, hardware ([Overview](#overview-page-1)) | [Overview](#overview-page-1) |
 | 2 | Engine (tuner summary) | Identity and API key source, session totals, step time (p50 / p95 / max as gauges against the max) and its split, speculation per round (acceptance gauge), expert cache (hit ratio and cold-from-cache gauges for interval values; `(boot)` fallbacks plain), prefix restores by kind, prefill, hop waits, GPUs (busy gauges, both-busy share), changed flags, errors ([Engine page](#engine-page-2)) | [Engine page](#engine-page-2) |
-| 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind, age, tag, think style. `s` sorts. A details pane shows every field of the selected row, draft accepted/proposed and age | `/metrics` `requests[]` |
-| 4 | Steps & speculation (4a timing, 4b speculation) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec_sampling`, `queue` |
+| 3 | Requests | All `requests[]` rows: id, wire, phase, context, generated, TTFT ms, tok/s, accepted %, prefix rows and kind ([prefix kind](#notes-on-the-data)), age, tag, think style. `s` sorts. A details pane shows every field of the selected row (`restore_kind`, `restore_label`, `restore_rows` included), draft accepted/proposed and age | `/metrics` `requests[]` |
+| 4 | Steps & speculation (4a timing, 4b speculation) | Step percentiles; a histogram table (one labelled row per bucket, p50/p95 marks); forward/draft/finish per step; tokens per step; acceptance and `spec_sampling`; learned vs lookup since boot and in the last step; queue depth and wait; decode tok/s history (up to 600 samples) | `step_time_ms`, `step_timing` (`WW_STEP_TIMING=1`), `draft_*`, `spec`, `spec_sampling`, `queue` |
 | 5 | GPUs | Per GPU: utilisation, VRAM, power, SM and memory clocks, temperature, PCIe link, uuid; sparklines of utilisation, VRAM and power. Without `nvidia-smi`: a note and the engine's own VRAM view | `nvidia-smi` (query in the notes below); `/metrics` `gpu[]` |
 | 6 | Memory & prefix (6a tiers, 6b prefix & restores, 6c expert cache) | Prefix tier bars and counters, prefix stores, restores by kind, prefix share, own output, expert cache (hit ratio, hits, misses, evictions, cold fills), live-KV swap tier | `prefix_tier`, `prefix_store_*`, `prefix_grid`, `prefix_share`, `own_output`, `expert_cache`, `swap` |
 | 7 | Counters | Every numeric `/metrics` leaf (booleans as 0/1): value, change per second over the last interval, mean per second since the baseline; `/` filter, shown in the panel title (`counters · filter "prefix" · 12 of 336`); every other field name dimmed (zebra by foreground) | Flattened paths, e.g. `swap.ram_bytes`, `decode_arena_v2.classes[attention].allocs` |
-| 8 | Flags | `N of M switched since boot · generation G` on top; every runtime flag: boot / first-seen value, live value (values over 24 cells end in `…`; the snapshot has them whole), switchable, `changed` when they differ, the whole row yellow; `/` filter in the title | `/metrics` `runtime_flags`, else `GET /admin/flags` |
-| 9 | Errors & events | Connection status, last `GET /health` (status, latency), request error count, the last error event, every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters (restarts, captures, Xid and flag changes in red) | Consecutive samples |
+| 8 | Flags | `N of M switched since boot · generation G` on top; every runtime flag: boot value, live value (values over 24 cells end in `…`; the snapshot has them whole), switchable, `changed` when they differ, the whole row yellow; `/` filter in the title. Without `runtime_flags.boot` the reference column is `first seen` ([flags](#notes-on-the-data)) | `/metrics` `runtime_flags` (`boot`, `flags`), else `GET /admin/flags` |
+| 9 | Errors & events | Connection status, last health state (status, latency; `(in /metrics)` when it came from the `health` block), request error count, the last error event, every error-like counter, and this session's events: connects, disconnects, engine restarts, flag changes, increases of failure, error, timeout, OOM, Xid and capture counters (restarts, captures, Xid and flag changes in red) | Consecutive samples |
 
 ### Overview (page 1)
 
@@ -165,13 +166,13 @@ free), then the request table grows up to 8 rows, then the sparklines grow up to
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
-| Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows, then one gap cell, in every layout from 20 terminal rows; below 20 rows no whale, since a 1-row whale is not recognisable): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row on every page, `White Whale · 1 overview …`, so it appears once on page 1 and in `--screen` text). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
-| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
+| Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows, then one gap cell, in every layout from 20 terminal rows; below 20 rows no whale, since a 1-row whale is not recognisable): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row on every page, `White Whale · 1 overview …`, so it appears once on page 1 and in `--screen` text). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `health` (else `GET /health`) |
+| Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now, and why | `━━ OK` (green), `DEGRADED · <reason>` (yellow) or `DOWN     · <reason>` (red); the state word and the reason sit in fixed fields (8 and 28 cells) ([strip rules](#status-strip-rules)) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `health` (else `GET /health`) |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
 | Generation / First token · last 5 min (5 or 3 rows each) | Was it faster or slower recently | Filled sparklines (generation green, first token magenta), the window maximum bar in cyan / yellow; current value in the title; min, avg, max under each (max in the marker colour) | The history of the speed fields, bucketed to the width |
 | Active requests (5–10 rows) | What is running now | Title `Active requests · N generating · N reading prompt · N waiting` (fixed-width counts; shorter wording below 68 columns). Always the variant's 3–8 rows (in flight first, then the newest done; blank rows when fewer, "no requests yet" when none): request, phase as a coloured badge, prompt and generated tokens, speed (green from 90 % of the session max, yellow below 50 %), first token (first-token thresholds), running for; the newest request bold, done rows dim; "N more on page 3" | `requests[]`; title: `decoding` (else `decode` rows), `prefill` rows, `waiting` |
-| Efficiency (2 or 1 rows) | How much do caching and speculation save; how full is it | Gauges: drafted tokens accepted since start, prompt cache share of the last 20 requests, request slots in use / capacity; tokens saved since start, acceptance now, peak slots, conversations held | `draft_accepted` / `draft_proposed`, `restored_prefix_tokens` / `prompt_tokens` of `requests[]`, `active` / `max_seqs`, `prefix_reused_tokens`, `peak_active`, `logical_active` / `max_live_seqs` |
+| Efficiency (2 or 1 rows) | How much do caching and speculation save; how full is it | Gauges: drafted tokens accepted since start, prompt cache share of the last 20 requests, request slots in use / capacity; tokens saved since start, acceptance now, peak slots, conversations held | `draft_accepted` / `draft_proposed`, `restored_prefix_tokens` / `prompt_tokens` of `requests[]` (not `restore_rows`: that counts the rows a restore saved over the previous checkpoint, 0 for exact restores), `active` / `max_seqs`, `prefix_reused_tokens`, `peak_active`, `logical_active` / `max_live_seqs` |
 | Hardware (4 or 2 rows) | Are the GPUs and cache tiers near their limits | Per GPU: busy, memory and power gauges (memory also as used / total GiB) and the temperature (2 GPU rows reserved, also while sampling is off); prompt (prefix) cache and paused-conversation swap: RAM and disk gauges with used / capacity | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
 
 Below 100 columns, or with fewer than 26 rows, the page falls back to the compact text layout: header (with the whale
@@ -227,27 +228,40 @@ does not publish yet.
 
 | Section | Shows | Source |
 |---|---|---|
-| engine | Engine, image, revision, uptime, boot time, `/health`, API key source (`NAME (file)`, `$NAME`, `--api-key` or `none`; never the key) | `image.*` / `build.*`, `uptime_s`, `boot_time_s`, `GET /health`, ww-top's key resolution |
+| engine | Engine, image, revision, uptime, boot time, `/health`, API key source (`NAME (file)`, `$NAME`, `--api-key` or `none`; never the key) | `image.*` / `build.*`, `uptime_s`, `boot_time_s`, `health` (`200 (in /metrics)`; older engines: `GET /health` with its latency), ww-top's key resolution |
 | session totals | Requests served, tokens generated, tok/s per request of the last finished requests, first token average and p95, request errors | `requests_completed`, `generated_tokens`, `requests[]`, `ttft_ms_sum` / `ttft_count`, `request_errors.total` |
 | decode step | p50, p95, max; forward, draft, finish, rows and sessions per step; tokens per step; steps/s; spec k multi / solo | `step_time_ms.*`; `step_timing.*` (`WW_STEP_TIMING=1`, multi-session steps only); `generated_tokens`; `batch_steps`; `spec_k`, `spec_k_solo` |
-| speculation | Proposed and accepted per round, acceptance; learned vs lookup; confidence-gate truncations | `draft_proposed`, `draft_accepted`; counters whose path contains `lookup` / `learned` or `gate` / `trunc` (none yet) |
+| speculation | Proposed and accepted per round, acceptance; learned and lookup accepted / proposed since boot with an acceptance gauge each, and the last step's split; confidence-gate truncations | `draft_proposed`, `draft_accepted`; `spec.learned`, `spec.lookup`, `spec.step` (older engines: counters whose path contains `lookup` / `learned`); counters with `gate` / `trunc` (none yet) |
 | expert cache (per step) | Hits, misses, fills, evictions per step; hit ratio; cold-from-cache vs cold-from-host share; resident / capacity | `expert_cache.*`, `decode_arena.decode_expert_fills` |
 | prefix restores / min | Grid (+ pow2), last compute / prefix, turn, own output, share, all, turn clips; tokens reused per minute | `prefix_grid.*`, `own_output.*restore*`, `prefix_share.restores`, `prefix_tier.restores`, `prefix_reused_tokens` |
 | prefill | Prompt tok/s now, context tok/s (estimate, as in [Derived series](#derived-series)), last big prompt rate and size, prefilling, idle tool prefill, prompt chunk | `prompt_tokens`, `processed_tokens`, `requests[]`, `prefilling`, `idle_tool_prefill_tokens`; runtime flags with `CHUNK` in the name (none yet) |
 | hop / peer waits | Mean wait (µs) and wait per step (ms) for the staging, tp and collect hops | `hop_fusion_<hop>_wait_us`, `hop_fusion_<hop>_waits` |
 | GPUs | Utilisation and VRAM per GPU; both busy: share of the sampled history with both GPUs at 50 % or more | `nvidia-smi` |
-| runtime flags | Count and list of flags whose live value differs from the boot (first-seen) value; generation | `runtime_flags` |
+| runtime flags | Count and list of flags whose live value differs from the boot value (`changed since boot`; without `runtime_flags.boot`: `changed since first seen`); generation | `runtime_flags` |
 | errors | Request errors, HTTP 5xx and 4xx, OOM retries, scratch recovery failures, Xid | `request_errors.total`, `errors.*`, `scratch_recovery_failures`; Xid counters once published (else `n/a`: the kernel log has them) |
 
 ### Notes on the data
 
 
-- Prefix kind: `/metrics` `requests[]` has no restore kind yet. The column shows `restore_kind` (or `prefix_kind`,
-  `restore_label`) once the engine publishes one, `n/a` for a restored row without it, `-` without a restore.
-- Flags: `/metrics` publishes no boot values, so the reference column is the value ww-top saw first on this engine
-  boot (reset when the engine restarts). An engine that adds `runtime_flags.boot` gets a `boot` column instead.
-- Learned vs lookup proposals: not split in `/metrics`. The speculation block lists every counter whose path
-  contains `lookup` or `learned` once the engine adds them.
+- Prefix kind: the column shows `requests[].restore_kind` in short labels:
+
+  | `restore_kind` | Column |
+  |---|---|
+  | `grid`, `turn`, `share`, `exact` | as is |
+  | `own-output-exact` | `own-exact` |
+  | `own-output-kv` | `own-kv` |
+  | `none` | `-` |
+
+  An engine before `/metrics` v3 has no `restore_kind`: a restored row shows `n/a` (the details pane says
+  `restore_kind n/a (no metric)`), a row without a restore `-`.
+- Flags: the reference column is `runtime_flags.boot`, so "switched since boot" is exact, also for a flag switched
+  before ww-top started. Without `boot` (before `/metrics` v3) the column is `first seen`: the value ww-top saw first
+  on this engine boot (reset when the engine restarts), and every label says "first seen".
+- Learned vs lookup proposals: from `spec.learned` / `spec.lookup` (since boot; rates from deltas) and
+  `spec.step` (the last step). Before `/metrics` v3: every counter whose path contains `lookup` or `learned`, else
+  `n/a (no metric)`.
+- Health: from the `/metrics` `health` block, so one request per interval covers both; the latency shown is the
+  `/metrics` request's. Before `/metrics` v3: a separate `GET /health`.
 - Events are derived by ww-top from two consecutive samples; they cover only the time ww-top has been running.
 - GPUs: `nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,power.draw,power.limit,clocks.sm,temperature.gpu,clocks.mem,pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits -i <gpus>`; `[N/A]` fields show `n/a`.
 - Status values: `CONNECTED`, `DISCONNECTED (reason)` (keeps retrying), `unauthorized: set WW_API_KEY` (401/403),
@@ -286,7 +300,7 @@ reverse video stay and the text is identical. `--screen` prints text only.
 | Cyan (bold) | Panel titles, section headings, table headers, the active tab (black on cyan), the overview's hero number |
 | Cyan (dim) | The overview's rounded panel borders |
 | Green | Healthy or within budget: `CONNECTED`, `healthy`, `/health` 200, bars below their threshold, the decode phase, generation within 10 % of the session max, first token below 500 ms |
-| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its first-seen value, queued or draining requests, generation below 50 % of the session max, first token 500–1,500 ms |
+| Yellow | Warning: VRAM, prefix tier or sequence slots above 90 %, requests waiting, step ms above p95, a flag whose live value differs from its boot (or first-seen) value, queued or draining requests, generation below 50 % of the session max, first token 500–1,500 ms |
 | Red (bold) | Error: disconnected or unauthorized, `/health` down, a non-zero error or failure counter, swap tier above 98 %, first token above 1,500 ms |
 | Dark grey | Idle, done requests, zero rates, unset flags, labels |
 | Light cyan | Counters that moved in the last interval |
@@ -308,7 +322,7 @@ strip never shifts.
 
 | State | Condition | Reason text |
 |---|---|---|
-| `DOWN` (red) | `/health` not 200 | `health 503` (`health <error>` when unreachable) |
+| `DOWN` (red) | health (`/metrics` `health`, else `GET /health`) not 200 | `health 503` (`health <error>` when unreachable) |
 | `DOWN` | `/metrics` not reachable, not JSON or not authorized | the error's first part, lower case: `io: connection refused`, `unauthorized` |
 | `DEGRADED` (yellow) 1 | requests waiting (`waiting` > 0) | `2 waiting` |
 | `DEGRADED` 2 | request slots above 90 % (`active` / `max_seqs`) | `slots 6 of 6` |
@@ -414,10 +428,14 @@ Additive, like v2: no existing field changed. The gaps the paged `ww-top` (`feat
 | `runtime_flags.boot` | object | | Every switchable flag's boot (environment) value, same encoding as `runtime_flags.flags` (`""` = unset); also in `GET /admin/flags`. A flag differs from its boot value when `flags[name] != boot[name]`; `generation` (unchanged) counts the applied changes | `Store::boot` (src/runtime_flags.rs) |
 | `health` | `{status: u64, ok: bool}` | G | What `GET /health` answers (an empty-body 200 while the listener serves), so one `/metrics` poll covers it; a dashboard that cannot reach `/metrics` still has to treat the engine as down | Constant per served sample |
 
-What `ww-top` should read (the pages branch's placeholders): the requests page's prefix kind column from
-`restore_kind` (`restore_label` for the detail, `restore_rows` beside it); the flags page's reference column from
-`runtime_flags.boot` instead of the first-seen value; the steps page's learned vs lookup rows from `spec.learned` /
-`spec.lookup` (rates from deltas) and `spec.step` for the last step.
+What `ww-top` reads from them (older engines keep the fallbacks in [Notes on the data](#notes-on-the-data)):
+
+| Field | Where |
+|---|---|
+| `restore_kind` | Page 3 prefix kind column; all three fields in the details pane |
+| `spec.learned`, `spec.lookup`, `spec.step` | Page 2 speculation (accepted / proposed and acceptance since boot, last step) and page 4b (counters with rates, acceptance gauges, last step) |
+| `runtime_flags.boot` | Page 8 reference column, page 2 runtime flags |
+| `health` | Every health display; replaces the `GET /health` poll |
 
 ### Original proposal
 
@@ -1016,4 +1034,5 @@ Xid             n/a (dmesg)
 | `tests/pages.rs`: overview | Every panel's labels and gauges at 120 and 170 columns; three whale animation ticks move the whale but no label (`whale.rs` unit tests: every frame 14 cells wide, the animation switches; `tests/stub.rs`: `--screen` with and without `--no-animation` shows frame 0); the same text with colour on and off and no colour at all with `--no-color`; hero, gauge-fill, badge, strip and border colours; the status strip states; fixed-width gauge text and block digits; no internal terms and none of the moved fields on page 1; the collapsed overview at 100 columns; the drop order at 80, 90 and 100 columns; the generation speed at 80–200 columns and the status-bar rate on pages 2–9; per-request split and colours |
 | `tests/pages.rs`: stability | `user_overview_labels_never_move`: page 1 at 120x40 from a small snapshot (no requests) and a large one (five requests, 12,345.6 tok/s); every label at the same row and column in both frames |
 | `tests/pages.rs`: pages 2 and 9 | The engine page's labels (API key source, session totals) at 120 and 170 columns and its `?` glossary; page 9's request error count and last error |
+| `tests/pages.rs`, `tests/stub.rs`: `/metrics` v3 cells | Each cell with the engine-serializer fixture and with an older sample (`n/a` or the labelled fallback): the prefix kind labels and the details pane (page 3), learned vs lookup on pages 2 and 4b, the boot column and "switched since boot" for a flag switched before ww-top started (page 8, page 2); `health` in `/metrics` skips `GET /health`, an older engine is still probed |
 | `tests/engine_top.rs` (root crate) | `white-whale top --json` and `--screen 120x40` against a stub with the key in `LITELLM_MASTER_KEY` (as in the container); the no-terminal fallback; `white-whale white-whale top` (image entrypoint) and global flags before `top`; help and errors under the `white-whale top` name; the engine's `--help` lists every subcommand. `cli_tests` in `src/main.rs` check the engine's clap arguments and the own-name stripping |

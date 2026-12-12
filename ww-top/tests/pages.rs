@@ -47,6 +47,7 @@ fn sample(m: &Value, at: Instant, unix_ms: u128, gpu: bool) -> Sample {
             code: Some(200),
             ms: 0.4,
             error: None,
+            via_metrics: false,
         }),
     }
 }
@@ -522,7 +523,8 @@ fn engine_page_labels_at_120_and_170_columns() {
             "GPUs",
             "both busy",
             "runtime flags",
-            "changed since boot",
+            // No runtime_flags.boot in this sample: the first-seen fallback, labelled.
+            "changed since first seen",
             "errors",
             "Xid",
             "api key",
@@ -828,6 +830,7 @@ fn errors_page_events_and_health() {
         code: None,
         ms: 3000.0,
         error: Some("connection refused".into()),
+        via_metrics: false,
     });
     app.push(s);
     app.page = Page::Errors;
@@ -1718,6 +1721,7 @@ fn status_strip_says_why() {
             code: Some(503),
             ms: 1.0,
             error: None,
+            via_metrics: false,
         });
     }
     assert_eq!(reason(&app), ("DOWN", "health 503".to_string()));
@@ -1810,4 +1814,177 @@ fn page_argument_by_number_letter_or_name() {
     for bad in ["4c", "1a", "10", "0", "steps/cache", "nope", ""] {
         assert!(parse_page(bad).is_err(), "{bad:?}");
     }
+}
+
+// ---------------------------------------------------------------- /metrics v3 cells
+
+/// Page 3 prefix kind: `restore_kind` in short labels; an older engine's restored row `n/a`, no restore `-`.
+#[test]
+fn prefix_kind_column_from_restore_kind() {
+    let row = |kind: Option<&str>, restored: u64| {
+        let mut r = serde_json::json!({"restored_prefix_tokens": restored});
+        if let Some(k) = kind {
+            r["restore_kind"] = k.into();
+        }
+        ui::req_cell(&r, 9, None)
+    };
+    for (kind, want) in [
+        ("grid", "grid"),
+        ("turn", "turn"),
+        ("own-output-exact", "own-exact"),
+        ("own-output-kv", "own-kv"),
+        ("share", "share"),
+        ("exact", "exact"),
+        ("none", "-"),
+    ] {
+        assert_eq!(row(Some(kind), 4096), want, "{kind}");
+    }
+    // Without the field (engines before /metrics v3).
+    assert_eq!(row(None, 4096), "n/a");
+    assert_eq!(row(None, 0), "-");
+
+    // The engine serializer's rows (grid restore, 2 rows saved): the column and the details pane.
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("req_live") && l.contains(" grid ")),
+        "{t}"
+    );
+    for f in ["restore_kind", "restore_label", "restore_rows"] {
+        assert!(t.contains(f), "{f}\n{t}");
+    }
+    assert!(!t.contains("n/a (no metric)"), "{t}");
+    // An older engine (production 2026-12-11): restored rows show n/a, the details pane says why.
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Requests;
+    let t = render_checked(&app, 200, 60);
+    assert!(
+        t.lines().any(|l| l.contains("req_") && l.contains(" n/a ")),
+        "{t}"
+    );
+    assert!(
+        t.contains("restore_kind") && t.contains("n/a (no metric)"),
+        "{t}"
+    );
+}
+
+/// Page 2 speculation: learned and lookup since boot (accepted / proposed, acceptance) and the last step's split
+/// from `spec`; an older engine keeps `n/a (no metric)`.
+#[test]
+fn engine_page_learned_lookup_from_spec() {
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Engine;
+    for (w, h) in [(120, 40), (170, 45)] {
+        let t = render_checked(&app, w, h);
+        // Fixture: learned 12/18, lookup 3/6 since boot; last step learned 2/3, lookup 1/2.
+        for l in [
+            "learned (boot)",
+            "12/18 67 %",
+            "lookup (boot)",
+            "3/6 50 %",
+            "last step",
+            "learned 2/3 · lookup 1/2",
+        ] {
+            assert!(t.contains(l), "{w}x{h}: {l:?}\n{t}");
+        }
+        assert!(!t.contains("learned / lookup"), "{w}x{h}\n{t}");
+    }
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("learned / lookup") && l.contains("n/a (no metric)")),
+        "{t}"
+    );
+}
+
+/// Page 4b speculation: per source proposed / accepted / rounds with their rates, acceptance gauges and the last
+/// step's split; an older engine: `learned vs lookup n/a (no metric)`.
+#[test]
+fn speculation_subpage_splits_learned_and_lookup() {
+    let mut app = app_with(ENGINE, true);
+    app.page = Page::Steps;
+    app.sub = 1;
+    let t = render_checked(&app, 170, 45);
+    for l in [
+        "learned proposed",
+        "learned accepted",
+        "learned rounds",
+        "learned acceptance",
+        "66.7% (since boot)",
+        "lookup proposed",
+        "lookup acceptance",
+        "50.0% (since boot)",
+        "last step learned",
+        "2/3 accepted/proposed, 1 rounds",
+        "last step lookup",
+        "1/2 accepted/proposed, 1 rounds",
+    ] {
+        assert!(t.contains(l), "{l:?}\n{t}");
+    }
+    assert!(!t.contains("learned vs lookup"), "{t}");
+    assert!(
+        !t.contains("spec.step."),
+        "the step split is not listed as counters\n{t}"
+    );
+    let mut app = app_with(LIVE_V2, true);
+    app.page = Page::Steps;
+    app.sub = 1;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.lines()
+            .any(|l| l.contains("learned vs lookup") && l.contains("n/a (no metric)")),
+        "{t}"
+    );
+}
+
+/// Page 8 (and page 2's flags section): `runtime_flags.boot` is the reference, so a flag switched before ww-top
+/// started counts as switched; without `boot` the first-seen fallback is labelled.
+#[test]
+fn flags_boot_column_from_runtime_flags_boot() {
+    let mut m: Value = serde_json::from_str(ENGINE).unwrap();
+    // Switched before ww-top's first sample: the first-seen value equals the live one.
+    m["runtime_flags"]["boot"]["WW_FAST_ATTN_V3"] = "1".into();
+    m["runtime_flags"]["flags"]["WW_FAST_ATTN_V3"] = "0".into();
+    let mut app = app_delta(m.clone(), 100.0, true);
+    assert!(app.flags_boot_known());
+    let changed: Vec<_> = app
+        .flag_rows()
+        .into_iter()
+        .filter(|r| r.changed())
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        (
+            changed[0].name.as_str(),
+            changed[0].base.as_deref(),
+            changed[0].live.as_str()
+        ),
+        ("WW_FAST_ATTN_V3", Some("1"), "0")
+    );
+    app.page = Page::Flags;
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains("1 of 69 switched since boot"), "{t}");
+    assert!(!t.contains("first seen"), "{t}");
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(
+        t.contains("changed since boot") && t.contains("WW_FAST_ATTN_V3"),
+        "{t}"
+    );
+
+    // The same engine without `boot` (before /metrics v3): first seen = live, nothing counts as switched.
+    m["runtime_flags"].as_object_mut().unwrap().remove("boot");
+    let mut app = app_delta(m, 100.0, true);
+    assert!(!app.flags_boot_known());
+    assert_eq!(app.flag_counts(), (0, 69));
+    app.page = Page::Flags;
+    let t = render_checked(&app, 120, 40);
+    assert!(t.contains("0 of 69 switched since first seen"), "{t}");
+    app.page = Page::Engine;
+    let t = render_checked(&app, 170, 45);
+    assert!(t.contains("changed since first seen"), "{t}");
 }

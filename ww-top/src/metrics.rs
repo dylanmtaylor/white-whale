@@ -129,6 +129,51 @@ pub fn requests(v: &Value) -> Option<&Vec<Value>> {
     v.get("requests")?.as_array()
 }
 
+/// The two speculative proposal sources of `/metrics` `spec` (v3): the learned drafter and the n-gram lookup.
+pub const SPEC_SOURCES: [&str; 2] = ["learned", "lookup"];
+
+/// One proposal source's draft counts (`spec.learned`, `spec.lookup`, `spec.step.<source>`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SourceCounts {
+    pub proposed: f64,
+    pub accepted: f64,
+    pub rounds: f64,
+}
+
+impl SourceCounts {
+    /// `accepted / proposed`; `None` before the first proposal.
+    pub fn acceptance(&self) -> Option<f64> {
+        ratio(Some(self.accepted), Some(self.proposed))
+    }
+}
+
+/// `spec.<source>` since boot (`step = false`) or `spec.step.<source>` for the last engine step; `None` for an
+/// engine without the `spec` block (before `/metrics` v3).
+pub fn spec_source(v: &Value, source: &str, step: bool) -> Option<SourceCounts> {
+    let base = if step {
+        format!("spec.step.{source}")
+    } else {
+        format!("spec.{source}")
+    };
+    let f = |k: &str| num(v, &format!("{base}.{k}"));
+    Some(SourceCounts {
+        proposed: f("proposed")?,
+        accepted: f("accepted")?,
+        rounds: f("rounds").unwrap_or(0.0),
+    })
+}
+
+/// Short label of a request's `restore_kind` for the requests table: `own-output-*` shortened, `none` as `-`;
+/// an unknown kind as it is.
+pub fn restore_short(kind: &str) -> &str {
+    match kind {
+        "none" | "" => "-",
+        "own-output-exact" => "own-exact",
+        "own-output-kv" => "own-kv",
+        k => k,
+    }
+}
+
 /// Sum of `f` over the request rows (None when no row has it).
 pub fn sum_requests(v: &Value, f: &str, phase: Option<&str>) -> Option<f64> {
     let rows = requests(v)?;

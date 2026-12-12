@@ -538,6 +538,14 @@ impl App {
         self.flag_rows_matching(&self.flag_filter)
     }
 
+    /// The engine publishes its boot flag values (`runtime_flags.boot`, `/metrics` v3, also `GET /admin/flags`), so
+    /// "switched since boot" is exact; otherwise the reference is the value ww-top saw first on this engine boot.
+    pub fn flags_boot_known(&self) -> bool {
+        self.flags()
+            .and_then(|f| f.get("boot"))
+            .is_some_and(Value::is_object)
+    }
+
     /// `(switched, all)`: flags whose live value differs from the boot / first-seen value, of all flags
     /// (whatever the filter).
     pub fn flag_counts(&self) -> (usize, usize) {
