@@ -274,6 +274,17 @@ async fn streamed_metrics_samples_with(client_tag: bool) -> (Value, Value, Strin
 /// would change the row's `thinking_temperature`.
 #[allow(clippy::await_holding_lock)]
 async fn streamed_metrics_samples_body(client_tag: bool, extra: Value) -> (Value, Value, String, String) {
+    let restore = crate::model::Restore::admission(Some(crate::prefix::grid::Kind::Grid), 2, 2);
+    streamed_metrics_samples_engine(client_tag, extra, restore).await
+}
+/// As `streamed_metrics_samples_body`, with the scripted engine reporting `restore` for the
+/// session and draft counts by source (`TestEngine::drafts`).
+#[allow(clippy::await_holding_lock)]
+async fn streamed_metrics_samples_engine(
+    client_tag: bool,
+    extra: Value,
+    restore: crate::model::Restore,
+) -> (Value, Value, String, String) {
     let _flags = crate::runtime_flags::test_lock();
     use super::conformance_tests::{state_with, tokenizer, KEY};
     use tower::ServiceExt;
@@ -303,6 +314,8 @@ async fn streamed_metrics_samples_body(client_tag: bool, extra: Value) -> (Value
                     go_rx.recv().unwrap();
                 }
             })),
+            drafts: true,
+            restore,
             ..Default::default()
         };
         let limits = scheduler::Limits { resident: 2, live: 8, quantum: 32 };
@@ -430,6 +443,17 @@ fn dashboard_shape(m: &Value) -> Vec<(String, &'static str)> {
     for (k, v) in done.as_object().unwrap() {
         out.push((format!("requests[].{k}"), kind(v)));
     }
+    // Nested blocks, leaf by leaf.
+    fn leaves(prefix: &str, v: &Value, out: &mut Vec<(String, &'static str)>) {
+        match v.as_object() {
+            Some(o) => o.iter().for_each(|(k, v)| leaves(&format!("{prefix}.{k}"), v, out)),
+            None => out.push((prefix.to_string(), kind(v))),
+        }
+    }
+    for block in ["spec", "health"] {
+        assert!(m[block].is_object(), "{block} missing");
+        leaves(block, &m[block], &mut out);
+    }
     out
 }
 
@@ -468,12 +492,20 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
         ("requests[].restored_prefix_tokens", "u64"), ("requests[].own_output_wait_ms", "null|f64"),
         ("requests[].client_tag", "string"),
         ("requests[].thinking_temperature", "null|f64"), ("requests[].think_style", "null|string"),
-        ("requests[].finished_at", "u64")]
+        ("requests[].finished_at", "u64"),
+        ("requests[].restore_kind", "string"), ("requests[].restore_label", "string"),
+        ("requests[].restore_rows", "u64"),
+        ("spec.learned.proposed", "u64"), ("spec.learned.accepted", "u64"), ("spec.learned.rounds", "u64"),
+        ("spec.lookup.proposed", "u64"), ("spec.lookup.accepted", "u64"), ("spec.lookup.rounds", "u64"),
+        ("spec.step.learned.proposed", "u64"), ("spec.step.learned.accepted", "u64"),
+        ("spec.step.learned.rounds", "u64"), ("spec.step.lookup.proposed", "u64"),
+        ("spec.step.lookup.accepted", "u64"), ("spec.step.lookup.rounds", "u64"),
+        ("health.status", "u64"), ("health.ok", "bool")]
     {
         let observed = shape.get(k).copied();
         assert!(t.split('|').any(|alt| observed == Some(alt)), "{k}: observed {observed:?}, expected {t}");
     }
-    assert_eq!(shape.len(), 74, "a new dashboard field needs a type here and in API.md: {shape:?}");
+    assert_eq!(shape.len(), 91, "a new dashboard field needs a type here and in API.md: {shape:?}");
     // The pre-existing fields are untouched (additive change).
     for k in ["engine", "requests_started", "prefix_reused_tokens", "active", "waiting", "batch_steps",
         "processed_tokens", "request_errors", "swap", "runtime_flags"]
@@ -493,6 +525,73 @@ async fn metrics_dashboard_fields_have_the_documented_types() {
     want.sort();
     have.sort();
     assert_eq!(have, want, "ww-top/tests/fixtures/metrics-engine.json is stale: run write_ww_top_engine_fixture");
+}
+
+/// `requests[].restore_*`: every restore kind reaches the row as the engine reports it (kind,
+/// log label, rows saved), during the stream and on the finished row.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_rows_carry_each_restore_kind() {
+    use crate::{model::Restore, prefix::grid::Kind};
+    let mut share = Restore::admission(Some(Kind::Grid), 4096, 1024);
+    share.share(2048);
+    let cases = [
+        (Restore::default(), "none", "none", 0),
+        (Restore::admission(None, 0, 0), "none", "none", 0),
+        (Restore::admission(None, 8192, 0), "exact", "exact", 0),
+        (Restore::admission(Some(Kind::Grid), 6144, 2048), "grid", "grid", 2048),
+        (Restore::admission(Some(Kind::Pow2), 4096, 0), "exact", "pow2", 0),
+        (Restore::admission(Some(Kind::LastCompute), 8192, 0), "exact", "last_compute", 0),
+        (Restore::admission(Some(Kind::LastPrefix), 8256, 0), "exact", "last_prefix", 0),
+        (Restore::admission(Some(Kind::Turn), 9000, 808), "turn", "turn", 808),
+        (Restore::admission(Some(Kind::OwnExact), 9100, 908), "own-output-exact", "own-output-exact", 908),
+        (Restore::admission(Some(Kind::OwnKv), 9300, 200), "own-output-kv", "own-output-kv", 200),
+        (share, "share", "share", 3072),
+    ];
+    for (restore, kind, label, rows) in cases {
+        let (during, after, _, _) = streamed_metrics_samples_engine(true, json!({}), restore).await;
+        for row in [&during["requests"][0], &after["requests"][0]] {
+            assert_eq!(
+                (row["restore_kind"].as_str(), row["restore_label"].as_str(), row["restore_rows"].as_u64()),
+                (Some(kind), Some(label), Some(rows)),
+                "{restore:?}: {row:#}"
+            );
+        }
+    }
+}
+
+/// `spec`: the per-source counters add up to the draft totals, the rows' totals match the
+/// split, and `spec.step` holds the last step's growth.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_spec_split_adds_up_to_the_draft_totals() {
+    let (during, after, _, _) = streamed_metrics_samples().await;
+    for m in [&during, &after] {
+        let (l, k) = (&m["spec"]["learned"], &m["spec"]["lookup"]);
+        let sum = |f: &str| l[f].as_u64().unwrap() + k[f].as_u64().unwrap();
+        assert_eq!(sum("proposed"), m["draft_proposed"].as_u64().unwrap(), "{m:#}");
+        assert_eq!(sum("accepted"), m["draft_accepted"].as_u64().unwrap());
+        let rows = m["requests"].as_array().unwrap();
+        let row_sum = |f: &str| rows.iter().map(|r| r[f].as_u64().unwrap()).sum::<u64>();
+        assert_eq!(row_sum("proposed_draft_tokens"), sum("proposed"));
+        assert_eq!(row_sum("accepted_draft_tokens"), sum("accepted"));
+    }
+    // The scripted engine: per round 1 learned round (3 proposed, 2 accepted), every second
+    // round 1 lookup round (2, 1). Two steps before the park, six after the stream.
+    let want = |r: u64| json!({"learned": {"proposed": 3 * r, "accepted": 2 * r, "rounds": r},
+        "lookup": {"proposed": 2 * (r / 2), "accepted": r / 2, "rounds": r / 2}});
+    let split = |m: &Value| json!({"learned": m["spec"]["learned"], "lookup": m["spec"]["lookup"]});
+    assert_eq!(split(&during), want(2));
+    assert_eq!(split(&after), want(6));
+    // Step 2 added a learned and a lookup round; step 6 (round 6) likewise.
+    assert_eq!(during["spec"]["step"], json!({"learned": {"proposed": 3, "accepted": 2, "rounds": 1},
+        "lookup": {"proposed": 2, "accepted": 1, "rounds": 1}}));
+    assert_eq!(after["spec"]["step"], during["spec"]["step"]);
+    assert_eq!(after["health"], json!({"status": 200, "ok": true}));
+    // Runtime flags carry the boot values next to the live ones.
+    assert!(after["runtime_flags"]["boot"].is_object());
+    assert_eq!(
+        after["runtime_flags"]["boot"].as_object().unwrap().len(),
+        after["runtime_flags"]["flags"].as_object().unwrap().len()
+    );
 }
 
 /// Writes `ww-top/tests/fixtures/metrics-engine.json` from the engine's serializer (a finished

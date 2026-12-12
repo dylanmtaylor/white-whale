@@ -168,6 +168,10 @@ pub(super) struct Row {
     pub restored_prefix_tokens: u64,
     /// `WW_IDLE_OWN_OUTPUT`: wait for an own-output replay step in flight (ms), None when none.
     pub own_output_wait_ms: Option<f64>,
+    /// The last prefix restore (`crate::model::Restore`): kind, log label, rows saved.
+    pub restore_kind: &'static str,
+    pub restore_label: &'static str,
+    pub restore_rows: u64,
     /// The thinking temperature in effect (`thinking_temperature`), None when off.
     pub thinking_temperature: Option<f32>,
     /// The reasoning style in effect (`think_style`), set at arrival; None when the request does not think.
@@ -195,6 +199,9 @@ impl Row {
             proposed_draft_tokens: 0,
             restored_prefix_tokens: 0,
             own_output_wait_ms: None,
+            restore_kind: "none",
+            restore_label: "none",
+            restore_rows: 0,
             thinking_temperature: None,
             think_style: None,
             finished_at_ms: None,
@@ -220,6 +227,9 @@ impl Row {
             proposed_draft_tokens: self.proposed_draft_tokens,
             restored_prefix_tokens: self.restored_prefix_tokens,
             own_output_wait_ms: self.own_output_wait_ms,
+            restore_kind: self.restore_kind,
+            restore_label: self.restore_label,
+            restore_rows: self.restore_rows,
             client_tag: self.client_tag.as_deref().map(str::to_owned),
             thinking_temperature: self.thinking_temperature,
             think_style: self.think_style,
@@ -253,6 +263,16 @@ pub(super) struct RequestView {
     /// `WW_IDLE_OWN_OUTPUT`: how long the request waited for an own-output
     /// replay step in flight before its admission (ms); null when it did not.
     pub own_output_wait_ms: Option<f64>,
+    /// The request's last prefix restore: `none`, `grid`, `turn`, `own-output-exact`,
+    /// `own-output-kv`, `share` or `exact` (a legacy checkpoint: `pow2`, `last_compute`,
+    /// `last_prefix`, or any restore with `WW_PREFIX_GRID` off).
+    pub restore_kind: &'static str,
+    /// The engine log's `prefix grid restore=` label (`share`, `exact` or `none` where no
+    /// such line exists).
+    pub restore_label: &'static str,
+    /// Rows saved by the request's restores (sum of their log lines' `rows_saved`; the
+    /// `prefix_grid` / `own_output` / `prefix_share` row counters). 0 for `exact` and `none`.
+    pub restore_rows: u64,
     pub client_tag: Option<String>,
     /// The thinking-segment temperature in effect for this request
     /// (request field, else `WW_THINKING_TEMPERATURE`); null when off or
@@ -421,6 +441,29 @@ impl Live {
             histogram: self.histogram.clone(),
             queue_wait: self.queue_wait.clone(),
         }
+    }
+}
+
+/// `spec` (docs/dashboard.md): draft rounds, proposals and acceptances by source since boot
+/// (`learned`, `lookup`; their sum is `draft_proposed` / `draft_accepted`) and the same split for
+/// the last engine step alone (`step`).
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub(super) struct Spec {
+    pub learned: crate::model::SourceCounts,
+    pub lookup: crate::model::SourceCounts,
+    pub step: crate::model::DraftSplit,
+}
+
+/// `health` (docs/dashboard.md): what `GET /health` answers (an empty 200 while the listener
+/// serves), so a dashboard needs only the `/metrics` poll.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct Health {
+    pub status: u16,
+    pub ok: bool,
+}
+impl Default for Health {
+    fn default() -> Self {
+        Self { status: 200, ok: true }
     }
 }
 
@@ -599,6 +642,7 @@ pub(super) struct Reported {
     pub prompt_done: u64,
     pub proposed: u64,
     pub accepted: u64,
+    pub split: crate::model::DraftSplit,
 }
 
 /// A request's current values (from `Active` and the engine session).
@@ -611,6 +655,7 @@ pub(super) struct Current {
     pub proposed: u64,
     pub accepted: u64,
     pub restored: u64,
+    pub split: crate::model::DraftSplit,
 }
 
 /// `requests[]` client tag: Anthropic `metadata.user_id`, else OpenAI `user`; at most 64 chars.

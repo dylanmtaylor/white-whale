@@ -127,9 +127,14 @@ pub(super) trait BatchEngine {
     }
     fn prefill(session: &Self::Session) -> bool;
     fn processed(session: &Self::Session) -> usize;
-    /// Draft tokens (proposed, accepted) of this session so far (`/metrics` `requests[]`).
-    fn draft_counts(_session: &Self::Session) -> (u64, u64) {
-        (0, 0)
+    /// Draft rounds, proposals and acceptances of this session so far by source
+    /// (`/metrics` `requests[]` draft totals, `spec`).
+    fn draft_split(_session: &Self::Session) -> crate::model::DraftSplit {
+        crate::model::DraftSplit::default()
+    }
+    /// The session's last prefix restore (`/metrics` `requests[].restore_*`).
+    fn restore(_session: &Self::Session) -> crate::model::Restore {
+        crate::model::Restore::default()
     }
     fn pending_prefix(_session: &Self::Session) -> Option<PendingPrefix<'_>> {
         None
@@ -180,8 +185,11 @@ impl BatchEngine for ServingModel {
     fn processed(session: &Session) -> usize {
         session.processed_tokens()
     }
-    fn draft_counts(session: &Session) -> (u64, u64) {
-        session.draft_counts()
+    fn draft_split(session: &Session) -> crate::model::DraftSplit {
+        session.draft_split()
+    }
+    fn restore(session: &Session) -> crate::model::Restore {
+        session.restore()
     }
     fn pending_prefix(session: &Session) -> Option<PendingPrefix<'_>> {
         Some(session.pending_prefix())
@@ -453,7 +461,8 @@ fn set_phase(m: &mut Metrics, metrics: &Mutex<Metrics>, track: &live::Track, pha
 /// a few integer deltas, one slab lookup and one EWMA update; no allocation.
 fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Active<'_, E::Session>, now_s: f64) {
     share_restores::<E>(m, a);
-    let (proposed, accepted) = E::draft_counts(&a.session);
+    let split = E::draft_split(&a.session);
+    let (proposed, accepted) = (split.proposed(), split.accepted());
     let prompt = a.output.prompt as u64;
     let prefill = E::prefill(&a.session);
     let c = live::Current {
@@ -471,6 +480,7 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
         proposed,
         accepted,
         restored: a.output.cached as u64,
+        split,
     };
     let t = &mut a.track;
     let r = &mut t.reported;
@@ -480,12 +490,17 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     m.prompt_tokens += c.prompt_done.saturating_sub(r.prompt_done);
     m.draft_proposed += c.proposed.saturating_sub(r.proposed);
     m.draft_accepted += c.accepted.saturating_sub(r.accepted);
+    let new = c.split.since(r.split);
+    m.spec.learned.add(new.learned);
+    m.spec.lookup.add(new.lookup);
+    m.spec.step.add(new);
     *r = live::Reported {
         generated: r.generated.max(c.generated),
         reasoning: r.reasoning.max(c.reasoning),
         prompt_done: r.prompt_done.max(c.prompt_done),
         proposed: r.proposed.max(c.proposed),
         accepted: r.accepted.max(c.accepted),
+        split: r.split.max(c.split),
     };
     let ttft_ms = t.first_token.map(|f| f.saturating_duration_since(t.arrival).as_secs_f64() * 1e3);
     if let (false, Some(ms)) = (t.ttft_reported, ttft_ms) {
@@ -505,6 +520,8 @@ fn fold<E: BatchEngine>(m: &mut Metrics, metrics: &Mutex<Metrics>, a: &mut Activ
     row.accepted_draft_tokens = c.accepted;
     row.restored_prefix_tokens = c.restored;
     row.own_output_wait_ms = t.own_output_wait.map(|d| d.as_secs_f64() * 1e3);
+    let restore = E::restore(&a.session);
+    (row.restore_kind, row.restore_label, row.restore_rows) = (restore.kind, restore.label, restore.rows);
     row.thinking_temperature = a.sampling.resolved;
     row.rate.update(now_s, generated);
 }
@@ -549,6 +566,8 @@ fn record<E: BatchEngine>(
 ) {
     let mut sample = metrics.lock().unwrap();
     if let Some(ms) = step_ms {
+        // `spec.step`: the proposals this step's folds add (below).
+        sample.spec.step = Default::default();
         sample.live.steps.push(ms as f32);
         sample.live.histogram.add(ms);
         if let Some(forward) = crate::model::step_timing::take_last_forward_ms() {
