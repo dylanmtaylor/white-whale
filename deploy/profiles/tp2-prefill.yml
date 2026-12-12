@@ -241,6 +241,9 @@ services:
       WW_EXPERT_FLAT:
       WW_FETCH_EARLY:
       WW_FETCH_LATE_ONE:
+      # Pass-through, not a production setting (engine default off; runtime-switchable): programmatic dependent launch
+      # on the decode chains (docs/notes/pdl-decode-2026-12-12.md; GPU plan benchmarks/harness/plans/pdl-decode.md).
+      WW_PDL:
       WW_QKV_PREP_FUSE: "${WW_QKV_PREP_FUSE:-1}"
       WW_SPLIT_ARGMAX: "${WW_SPLIT_ARGMAX:-1}"
       WW_VERIFY_MX_TILES_UPTO: "${WW_VERIFY_MX_TILES_UPTO:-48}"

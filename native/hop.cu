@@ -26,6 +26,7 @@
 // (no flag, no timeout machinery).
 #include <cuda_runtime.h>
 #include "stream.cuh"
+#include "pdl.cuh"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -133,7 +134,9 @@ __device__ void hop_publish(u64 *flag, unsigned *counter, u64 seq) {
 // Byte-exact SM copy (16-byte vectors when both ends are 16-byte aligned,
 // 4-byte words otherwise and for the tail): integer moves only, so the
 // landed bytes are the source bytes. `flag` null: no publish (event mode).
+template <bool Pdl>
 __global__ void hop_push_kernel(const __grid_constant__ Segments segs, u64 *flag, unsigned *counter, u64 seq) {
+    ww_pdl_wait<Pdl>();  // PDL: before the sources (upstream outputs) are read
     const u64 first = u64(blockIdx.x) * blockDim.x + threadIdx.x;
     const u64 stride = u64(gridDim.x) * blockDim.x;
     for (int k = 0; k < segs.n; ++k) {
@@ -152,22 +155,28 @@ __global__ void hop_push_kernel(const __grid_constant__ Segments segs, u64 *flag
         for (u64 i = done + first; i < words; i += stride) dst[i] = src[i];
     }
     if (flag) hop_publish(flag, counter, seq);
+    ww_pdl_trigger<Pdl>();
 }
 
 // A producing kernel already stored into the consumer's landing (earlier on
 // this stream): publish. The kernel boundary orders those stores before this
 // thread; the system fence makes them visible before the release.
+template <bool Pdl>
 __global__ void hop_signal_kernel(u64 *flag, u64 seq) {
+    ww_pdl_wait<Pdl>();  // PDL: the producing kernel's landing stores are complete and visible before the release
     __threadfence_system();
     hop_st_release(flag, seq);
+    ww_pdl_trigger<Pdl>();
 }
 
 // One CTA, one spinning lane: the consumer stream's wait. Tight for 4 us,
 // then __nanosleep backoff capped at 256 ns. Bounded: on expiry the timeout
 // is recorded (device total + host-mapped status page) and the kernel exits;
 // the host fails the step at its end. Never traps.
+template <bool Pdl>
 __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int kind, u64 *accum,
                                 Status *status, int timing) {
+    ww_pdl_wait<Pdl, false>();  // PDL: wait first, then spin; no early trigger (native/pdl.cuh)
     if (threadIdx.x != 0) return;
     const u64 start = hop_now();
     unsigned sleep = 0;
@@ -199,17 +208,21 @@ __global__ void hop_poll_kernel(const u64 *flag, u64 want, u64 timeout_ns, int k
         s->wait_ns[kind] = ns;
         s->waits[kind] = n;
     }
+    ww_pdl_trigger<Pdl>();
 }
 
 // `interleave` (native/parallel_dense.cu, unpacked) with the two halves as
 // separate pointers: the same stores, the peer half read from the landing.
+template <bool Pdl>
 __global__ void hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements) {
+    ww_pdl_wait<Pdl>();  // PDL: before the home half and the landed peer half are read
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= elements) return;
     int token = i / half;
     size_t at = size_t(token) * 2 * half + i % half;
     out[at] = home[i];
     out[at + half] = peer[i];
+    ww_pdl_trigger<Pdl>();
 }
 
 // Test-only: hold a stream for `ns` (identity tests' negative controls).
@@ -332,15 +345,23 @@ static int canary() {
     // Warm the kernels the canary did not launch, on both devices.
     for (int c = 0; c < 2; ++c) {
         HOP_TRY(cudaSetDevice(g->dev[c].device));
-        hop_signal_kernel<<<1, 1, 0, ds_stream()>>>(g->dev[c].flags + SCRATCH_FLAG * FLAG_STRIDE, 1);
+        hop_signal_kernel<false><<<1, 1, 0, ds_stream()>>>(g->dev[c].flags + SCRATCH_FLAG * FLAG_STRIDE, 1);
         HOP_TRY(cudaGetLastError());
-        hop_interleave_split<<<1, 32, 0, ds_stream()>>>(nullptr, nullptr, nullptr, 1, 0);
+        hop_interleave_split<false><<<1, 32, 0, ds_stream()>>>(nullptr, nullptr, nullptr, 1, 0);
         HOP_TRY(cudaGetLastError());
         if (g->flag_mode) {
-            hop_poll_kernel<<<1, 32, 0, ds_stream()>>>(g->dev[c].flags + SCRATCH_FLAG * FLAG_STRIDE, 1,
+            hop_poll_kernel<false><<<1, 32, 0, ds_stream()>>>(g->dev[c].flags + SCRATCH_FLAG * FLAG_STRIDE, 1,
                                                        g->timeout_ns, 0, g->dev[c].accum, g->dev[c].status_dev, 0);
             HOP_TRY(cudaGetLastError());
         }
+        // The PDL instantiations (`WW_PDL`, native/pdl.cuh) are separate
+        // functions: load them here too, never first inside an armed step
+        // while a poller spins.
+        cudaFuncAttributes attr;
+        HOP_TRY(cudaFuncGetAttributes(&attr, hop_push_kernel<true>));
+        HOP_TRY(cudaFuncGetAttributes(&attr, hop_signal_kernel<true>));
+        HOP_TRY(cudaFuncGetAttributes(&attr, hop_interleave_split<true>));
+        HOP_TRY(cudaFuncGetAttributes(&attr, hop_poll_kernel<true>));
         HOP_TRY(cudaDeviceSynchronize());
         if (g->dev[c].status_host->timeouts) return int(cudaErrorUnknown);
     }
@@ -420,8 +441,8 @@ extern "C" int ds_hop_push(int consumer, int kind, int side, int n, const void *
         stream = dp.side;
     }
     const u64 seq = g->seq[c][kind] + 1;
-    hop_push_kernel<<<grid_for(total, side), 256, 0, stream>>>(
-        segs, g->flag_mode ? dc.flags + kind * FLAG_STRIDE : nullptr, dp.counters + kind * COUNTER_STRIDE, seq);
+    ww_launch(WW_PDL_KERNEL(hop_push_kernel<Pdl>), grid_for(total, side), 256, 0, stream, segs,
+              g->flag_mode ? dc.flags + kind * FLAG_STRIDE : nullptr, dp.counters + kind * COUNTER_STRIDE, seq);
     HOP_TRY(cudaGetLastError());
     g->seq[c][kind] = seq;  // consumed by an enqueued producer: never reused
     // From here an error must not leave the push reading a source the caller
@@ -451,7 +472,7 @@ extern "C" int ds_hop_signal(int consumer, int kind) {
     HOP_TRY(cudaSetDevice(g->dev[p].device));
     const u64 seq = g->seq[c][kind] + 1;
     if (g->flag_mode) {
-        hop_signal_kernel<<<1, 1, 0, ds_stream()>>>(g->dev[c].flags + kind * FLAG_STRIDE, seq);
+        ww_launch(WW_PDL_KERNEL(hop_signal_kernel<Pdl>), 1, 1, 0, ds_stream(), g->dev[c].flags + kind * FLAG_STRIDE, seq);
         HOP_TRY(cudaGetLastError());
     } else {
         HOP_TRY(cudaEventRecord(g->dev[p].produced[kind], ds_stream()));
@@ -477,8 +498,8 @@ extern "C" int ds_hop_wait(int consumer, int kind) {
         g->skip_kind = -1;
         ++g->skipped_waits;
     } else if (g->flag_mode) {
-        hop_poll_kernel<<<1, 32, 0, ds_stream()>>>(g->dev[c].flags + kind * FLAG_STRIDE, want, g->timeout_ns, kind,
-                                                   g->dev[c].accum, g->dev[c].status_dev, g->timing);
+        ww_launch(WW_PDL_KERNEL(hop_poll_kernel<Pdl>), 1, 32, 0, ds_stream(), g->dev[c].flags + kind * FLAG_STRIDE, want, g->timeout_ns,
+                  kind, g->dev[c].accum, g->dev[c].status_dev, g->timing);
         HOP_TRY(cudaGetLastError());
     } else {
         HOP_TRY(cudaStreamWaitEvent(ds_stream(), g->dev[p].produced[kind], 0));
@@ -510,7 +531,7 @@ extern "C" int ds_hop_join_side(int producer) {
 // `interleave` with split inputs, on the current device's stream.
 extern "C" int ds_hop_interleave_split(const float *home, const float *peer, float *out, int half, int elements) {
     if (elements <= 0) return 0;
-    hop_interleave_split<<<(elements + 255) / 256, 256, 0, ds_stream()>>>(home, peer, out, half, elements);
+    ww_launch(WW_PDL_KERNEL(hop_interleave_split<Pdl>), (elements + 255) / 256, 256, 0, ds_stream(), home, peer, out, half, elements);
     return int(cudaGetLastError());
 }
 

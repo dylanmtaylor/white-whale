@@ -22,6 +22,7 @@ mod hop;
 mod upload_stream;
 mod model;
 mod moe;
+mod pdl;
 mod prefix;
 mod restore_timing;
 mod runtime;

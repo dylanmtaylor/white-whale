@@ -30,6 +30,23 @@ primed engine (~3 min per arm) instead of booting cold per arm (~10–45 min).
   value lists; warm-bracket usage: [benchmarks/harness/README.md](benchmarks/harness/README.md), "Runtime arm vs boot
   arm".
 
+## Kernel variants chosen at launch (`WW_PDL`)
+
+Rule (2026-12-12): **a launch-time lever must not cost the default path a single instruction.** Programmatic
+dependent launch is the model ([note §9](docs/notes/pdl-decode-2026-12-12.md#9-lean-flag-off-path-2026-12-12)):
+
+- **Two instantiations, chosen at launch.** A kernel that may carry the PDL attribute is a template whose last
+  parameter is `bool Pdl`. It begins with `ww_pdl_wait<Pdl>();` and, if it triggers, ends with
+  `ww_pdl_trigger<Pdl>();`; both are empty when `Pdl` is false. Launch it as
+  `ww_launch(WW_PDL_KERNEL(kernel<..., Pdl>), grid, block, smem, stream, args...)` (`native/pdl.cuh`). Name it with
+  `false` everywhere else. The kernel never reads a mode.
+- **Identity.** The `Pdl = false` instantiation must compile to SASS that is byte-identical to the kernel before the
+  conversion. Check with `python3 tools/sass_diff.py --base origin/main` (no GPU). The static check
+  `pdl::tests::pdl_wait_placement_static_check` enforces the source rules.
+- **Debug code is a build feature.** `WW_PDL=check` (the race amplifier) is compiled only with the cargo feature
+  `pdl-check` (nvcc gets `-DWW_PDL_CHECK`). Production builds refuse `check` at boot and through `/admin/flags`.
+  GPU identity and racecheck runs use `tools/test_gpu.sh --pdl-check`.
+
 ## Production promotions
 
 - A promoted setting goes into `deploy/profiles/tp2-prefill.yml` (the production settings); roll it out with

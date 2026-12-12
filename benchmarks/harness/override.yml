@@ -270,6 +270,7 @@ services:
       WW_OWNER_DIV:
       WW_OWNER_INVERT:
       WW_PAGECACHE_ADOPT:
+      WW_PDL:
       WW_PEER_OUTPUT_RING:
       WW_PEER_OUTPUT_RING_MAX_MIB:
       WW_PINNED_H2D:

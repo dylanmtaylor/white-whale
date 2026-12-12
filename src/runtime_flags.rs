@@ -517,6 +517,22 @@ pub(crate) fn condition_refusal(
             }
         }
     }
+    // `WW_PDL` on with captured decode or MoE graphs (the boot check,
+    // `pdl::configured`, refuses the same pair).
+    // A graph boot keeps refusing it after `WW_DECODE_GRAPH=0` at runtime: the
+    // pair was never tested and the graphs can come back at any step.
+    if let Ok(mode) = crate::pdl::parse(view("WW_PDL").as_deref()) {
+        let graph = |v: Option<String>| match v.as_deref() {
+            Some("1") => 1,
+            Some("2") => 2,
+            _ => 0,
+        };
+        let decode_graph = graph(view("WW_DECODE_GRAPH")).max(graph(boot("WW_DECODE_GRAPH")));
+        let moe_graph = boot("WW_MOE_CUDA_GRAPH").as_deref() == Some("1");
+        if let Some(why) = crate::pdl::refusal(mode, decode_graph, moe_graph) {
+            return Some(why);
+        }
+    }
     // Only a change to 1: a boot that set 1 and is inert stays inert either
     // way (`prefix_share::effective`), and refusing its own value would refuse
     // every later change of any flag on that boot.
@@ -631,6 +647,8 @@ pub(crate) static PREFIX_SHARE_WINDOW_MS: Override = Override::new();
 pub(crate) static PREFIX_SHARE_MIN_TOKENS: Override = Override::new();
 /// `WW_COLD_RESIDENT_FIRST`: 0 off, 1 on, 2 probe (src/moe.rs).
 pub(crate) static COLD_RESIDENT_FIRST: Override = Override::new();
+/// `WW_PDL`: 0 off, 1 on, 2 check (`pdl-check` builds only; src/pdl.rs; read once per decode step).
+pub(crate) static PDL: Override = Override::new();
 /// `WW_EXPERT_BALANCE`, `WW_EXPERT_BALANCE_BIAS` (bias + 8) and
 /// `WW_EXPERT_BALANCE_TIMING` (src/moe/balance.rs).
 pub(crate) static EXPERT_BALANCE: Override = Override::new();
@@ -797,7 +815,7 @@ fn ws_value(v: Option<&str>, unset: i32) -> u64 {
 
 /// Every class-A flag; the classification and the per-flag safety argument
 /// are in docs/notes/runtime-flags-2026-12-07.md.
-pub(crate) static FLAGS: [Flag; 75] = [
+pub(crate) static FLAGS: [Flag; 76] = [
     // Native kernel selection (force cells in the .cu files).
     Flag { name: "WW_FAST_ATTN_V2", accepts: "0 or 1", valid: bool01, encode: enc_one,
            target: Target::Native(ds_set_flag_fast_attn_v2), idle_only: false },
@@ -1045,6 +1063,12 @@ pub(crate) static FLAGS: [Flag; 75] = [
     Flag { name: "WW_COLD_RESIDENT_FIRST", accepts: "0, 1 or probe", valid: crate::moe::valid_cold_resident_first,
            encode: crate::moe::encode_cold_resident_first,
            target: Target::Cell(&COLD_RESIDENT_FIRST), idle_only: true },
+    // Programmatic dependent launch (src/pdl.rs, docs/notes/pdl-decode-2026-12-12.md):
+    // dispatch only (the launch picks each kernel's PDL instantiation), read once per
+    // decode step by `pdl::arm`; refused with captured graphs (condition).
+    Flag { name: "WW_PDL", accepts: "0 or 1 (check: pdl-check builds only)", valid: crate::pdl::valid,
+           encode: crate::pdl::encode,
+           target: Target::Cell(&PDL), idle_only: false },
     // Decode expert balance (src/moe/balance.rs): read per waiting decode
     // layer; the replicas are loaded at boot (`WW_BALANCE_PLAN`, boot-only),
     // so the switch owns no state. Idle only until the GPU identity test and

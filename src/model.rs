@@ -3779,7 +3779,11 @@ impl Model {
             .collect();
         self.rt.verification = items.len() > 1 || items[0].rows > 1;
         let forward_started = std::time::Instant::now();
+        // `WW_PDL` (src/pdl.rs): read once for this step's target forward;
+        // the drafter, sampling tail and prompt chunks stay outside.
+        let pdl = crate::pdl::arm();
         let mut targets = self.forward_batch(&mut items);
+        drop(pdl);
         // The items' feed slots (`Arc`s of the draw buffers) end with them.
         drop(items);
         self.rt.verification = false;
@@ -5934,6 +5938,127 @@ mod tests {
         let reset = flip(None);
         rf::DECODE_GRAPH.set(None);
         result.and(reset)
+    }
+
+    /// `WW_PDL` end to end on the checkpoint (docs/notes/pdl-decode-2026-12-12.md
+    /// §5): two greedy reasoning requests on one model, a ~2k-token and a
+    /// ~34k-token prompt, arms off / on / check / off flipped through the
+    /// runtime cell between requests as the warm bracket does. Every arm must
+    /// commit the control's tokens over at least 200 decode steps and leave
+    /// the control's target attention snapshot; the PDL arms must have
+    /// launched kernels with the attribute (non-vacuity: `pdl_launches` grew)
+    /// and the off arms none. The check arm is the race amplifier: converted
+    /// kernels trigger at entry and spin before their bodies, so a missing or
+    /// late `ww_pdl_wait()` would change the tokens. Needs the production
+    /// decode path exported (tools/test_gpu.sh, PDL section).
+    #[test]
+    #[ignore = "requires WW_TEST_PACK, both inference GPUs and the production decode flags (tools/test_gpu.sh, PDL section)"]
+    fn cuda_pdl_decode_identity() -> Result<()> {
+        use crate::pdl::Mode;
+        use crate::runtime_flags as rf;
+        ensure!(
+            crate::env::var("CUDA_VISIBLE_DEVICES")?.split(',').count() == 2,
+            "mask both inference GPUs"
+        );
+        let pack = std::path::PathBuf::from(crate::env::var("WW_TEST_PACK")?);
+        let tok = Tokenizer::from_file(pack.join("tokenizer.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut plain = tok.clone();
+        plain.with_added_vocabulary(tokenizers::AddedVocabulary::new());
+        let prompt = |notes: usize| -> Result<Vec<u32>> {
+            let mut text = String::new();
+            for i in 0..notes {
+                text.push_str(&format!(
+                    "Note {i}: the {} train leaves platform {} at {}:{:02} and stops {} times. ",
+                    ["red", "blue", "green", "grey"][i % 4],
+                    i % 9 + 1,
+                    6 + i % 14,
+                    (i * 7) % 60,
+                    i % 5 + 2
+                ));
+            }
+            let req = serde_json::json!({
+                "messages": [{"role": "user", "content": format!(
+                    "{text}\nWhich trains stop more than four times, and which platform is busiest? Think it through step by step, then answer."
+                )}],
+                "reasoning_effort": "high"
+            });
+            let (chat, _, _) = crate::chat::render(&req)?;
+            chat.encode(&tok, &plain, None)
+        };
+        let short = prompt(160)?;
+        let long = prompt(1_550)?;
+        ensure!(
+            short.len() > 1200 && (33_500..40_000).contains(&long.len()),
+            "prompts {} / {} tokens (want > 1,200 and 33,500..40,000)",
+            short.len(),
+            long.len()
+        );
+        // `WW_TEST_PDL_RACECHECK=1`: the compute-sanitizer recipe (tools/test_gpu.sh, PDL section): the
+        // short prompt only, one check arm, a few decode steps.
+        let racecheck = crate::env::var("WW_TEST_PDL_RACECHECK").as_deref() == Ok("1");
+        ensure!(
+            !racecheck || crate::pdl::CHECK_BUILT,
+            "WW_TEST_PDL_RACECHECK=1 runs the check arm: build with the cargo feature pdl-check"
+        );
+        let max_tokens = crate::env::var("WW_TEST_PDL_TOKENS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(if racecheck { 4 } else { 1200 });
+        let min_steps = if racecheck { 1 } else { 200 };
+        let mut model = Model::open(&pack, &tok, [0, 1], 40_960, 2048)?;
+        let launches = || crate::pdl::stats().map_or(0, |s| s.pdl_launches);
+        let run = |model: &mut Model, ids: &[u32], arm: Mode| -> Result<(Vec<u32>, Vec<u8>, usize, u64)> {
+            rf::PDL.set(Some(arm.code()));
+            let before = launches();
+            let mut s = model.start_request(ids.to_vec(), max_tokens, 0.)?;
+            let (mut out, mut steps) = (Vec::new(), 0usize);
+            while !s.finished {
+                steps += usize::from(!s.is_prefill());
+                let step = model.step_batch(&mut [&mut s]).pop().context("missing step")??;
+                out.extend(step.tokens);
+            }
+            let pos = s.pos;
+            let target = s.cache.encode_snapshot(pos)?;
+            let pdl = launches() - before;
+            eprintln!("pdl arm {arm:?} ({} prompt tokens): {} tokens, {steps} steps, pos {pos}, {pdl} PDL launches",
+                ids.len(), out.len());
+            Ok((out, target, steps, pdl))
+        };
+        // The check arm exists only in `pdl-check` builds (src/pdl.rs `CHECK_BUILT`).
+        let full: &[Mode] = if crate::pdl::CHECK_BUILT {
+            &[Mode::Off, Mode::On, Mode::Check, Mode::Off]
+        } else {
+            &[Mode::Off, Mode::On, Mode::Off]
+        };
+        let arms: &[Mode] = if racecheck { &[Mode::Check] } else { full };
+        let both = [&short, &long];
+        let prompts = if racecheck { &both[..1] } else { &both[..] };
+        let result = (|| -> Result<()> {
+            for &ids in prompts {
+                // One discarded control pass first (as cuda_e2e_decode_graph_identity
+                // on main, session Q): the first request after `Model::open` computes
+                // the prompt cold without the server's boot warm-up and its greedy
+                // text can differ from every later, restored pass (session R: arm On
+                // differed at token 64 from that first Off pass, 259 vs 217 steps).
+                if !racecheck {
+                    run(&mut model, ids, Mode::Off)?;
+                }
+                let mut control = None;
+                for &arm in arms {
+                    let (out, target, steps, pdl) = run(&mut model, ids, arm)?;
+                    ensure!(steps >= min_steps, "{} tokens, arm {arm:?}: {steps} decode steps (want >= {min_steps}; \
+                        raise WW_TEST_PDL_TOKENS)", ids.len());
+                    ensure!(arm.on() == (pdl > 0), "{} tokens, arm {arm:?}: {pdl} PDL launches", ids.len());
+                    let (c_out, c_target) = control.get_or_insert_with(|| (out.clone(), target.clone()));
+                    ensure!(out == *c_out, "{} tokens, arm {arm:?}: committed tokens differ (first at {:?})",
+                        ids.len(), out.iter().zip(c_out.iter()).position(|(a, b)| a != b));
+                    ensure!(target == *c_target, "{} tokens, arm {arm:?}: target attention snapshot differs", ids.len());
+                }
+            }
+            Ok(())
+        })();
+        rf::PDL.set(None);
+        result
     }
 
     #[test]

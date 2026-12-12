@@ -1804,6 +1804,10 @@ impl Runtime {
         if let Some(line) = split_argmax::configured()? {
             eprintln!("{line}");
         }
+        // `WW_PDL`: validated (and refused with captured graphs) before any launch.
+        if let Some(line) = crate::pdl::configured()? {
+            eprintln!("{line}");
+        }
         let scratch_margin = scratch_recovery_margin(crate::env::var("WW_SCRATCH_RECOVERY_MARGIN_MIB"))?;
         let scratch_trace = crate::moe::switch("WW_SCRATCH_RECOVERY_TRACE", false)?;
         let scratch_preflight = crate::moe::switch("WW_SCRATCH_PREFLIGHT", false)?;
