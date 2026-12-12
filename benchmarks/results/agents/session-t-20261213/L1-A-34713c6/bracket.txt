@@ -1,0 +1,5 @@
+warm bracket L1-A-34713c6: image white-whale:34713c6 prime cold (568.4 s, restored=False) boot 84 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.49    39.48    44.87    746.3     6.10      6.7    21073      ok    0     186.0  control
+C2            2    19.38    39.75    45.65    741.4     6.10      6.8    20846      ok    0     186.0  control
+control spread: c1_step_ms 0.57%, c6_ms 0.68%, k25_tok_s 0.66%, plan1_tok_s 0.03%

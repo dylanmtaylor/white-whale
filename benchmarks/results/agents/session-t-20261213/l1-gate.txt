@@ -1,0 +1,6 @@
+
+C1 ms: production range 19.34-19.49 (±0.3 % 19.28-19.55); B [19.59, 19.37] mean 19.48, Δ against the production mean +0.43 %: pass (each B sample inside: False)
+C6 fwd: production range 39.48-39.75 (±0.3 % 39.36-39.87); B [39.38, 39.75] mean 39.56, Δ against the production mean -0.16 %: pass (each B sample inside: True)
+25k t/s: production range 738.00-746.80 (±0.3 % 735.79-749.04); B [747.2, 748.0] mean 747.60, Δ against the production mean +0.60 %: pass (each B sample inside: True)
+plan1 t/s: production range 186.00-186.30 (±0.3 % 185.44-186.86); B [185.9, 186.1] mean 186.00, Δ against the production mean -0.04 %: pass (each B sample inside: True)
+hashes equal: True; gate: PASS

@@ -1,0 +1,40 @@
+sss.............s......................................./home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/mock.py:2259: ResourceWarning: unclosed file <_io.FileIO name='/tmp/app-wb-y7llanm4/engine.log' mode='ab' closefd=True>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....................................s........................./home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/unittest/mock.py:2259: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/app-wb-scope-oypgg7v1/engine.log' mode='a' encoding='UTF-8'>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....../tmp/ww-pdl-lean/tools/make_balance_plan.py:89: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp9b348xkg/cold.json' mode='r' encoding='UTF-8'>
+  cold = cold_set(json.load(open(a.cold)))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/ww-pdl-lean/tools/make_balance_plan.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp9b348xkg/plan.json' mode='w' encoding='UTF-8'>
+  json.dump(plan_json(chosen, source, summary), open(a.out, "w"))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+........................./home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+........................................................................................................................../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 409: 'Conflict'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+.../home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/email/feedparser.py:59: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmpwu6t0lus/engine.log' mode='ab' closefd=True>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/email/feedparser.py:59: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmp0ehd6yaw/engine.log' mode='ab' closefd=True>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/email/feedparser.py:59: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmpnz6yrae5/engine.log' mode='ab' closefd=True>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/email/feedparser.py:59: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmpftwlm0li/engine.log' mode='ab' closefd=True>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/theo/.local/Cellar/python@3.14/3.14.7/lib/python3.14/email/feedparser.py:59: ResourceWarning: unclosed file <_io.FileIO name='/tmp/tmprqtgkfat/engine.log' mode='ab' closefd=True>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+...................................................................
+----------------------------------------------------------------------
+Ran 343 tests in 54.962s
+
+OK (skipped=5)

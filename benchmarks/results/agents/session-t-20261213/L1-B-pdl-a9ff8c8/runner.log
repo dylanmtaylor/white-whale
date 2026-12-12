@@ -1,0 +1,16 @@
+2026-12-12T11:07:54-08:00 session start: 2 warm arms, phases c6,c1,25k,plan1, prime cold
+2026-12-12T11:07:54-08:00 reference set turn1 (WW_PREFIX_TURN_STEPS on)
+2026-12-12T11:11:01-08:00 prime prime: 187.2 s, hashes ok, prefix_reused_tokens=0
+2026-12-12T11:14:39-08:00 prime prime-coding: 217.3 s, hashes ok, prefix_reused_tokens=2424704
+2026-12-12T11:15:06-08:00 prime prime-25k: 27.0 s, hashes ok, prefix_reused_tokens=276480
+2026-12-12T11:17:26-08:00 prime prime-plan1: 140.0 s, hashes ok, prefix_reused_tokens=74752
+2026-12-12T11:17:27-08:00 arm C1: generation 1, set {}
+2026-12-12T11:18:03-08:00   c6: 36.4 s, hashes 18/18, step_ms=44.77, forward_ms=39.376, tokens_per_step=23.88, fills=21013
+2026-12-12T11:18:15-08:00   c1: 12.0 s, hashes 3/3, step_ms=19.59, tokens_per_step=6.1, fills=2946
+2026-12-12T11:18:39-08:00   25k: 23.4 s, hashes 2/2, forward_ms=42.907, tok_s=747.2, tokens_per_step=38.46, fills=4768
+2026-12-12T11:20:52-08:00   plan1: 132.5 s, hashes 1/1, tok_s=185.88, tokens_per_step=3.154, fills=58724
+2026-12-12T11:20:53-08:00 arm C2: generation 2, set {}
+2026-12-12T11:21:29-08:00   c6: 36.7 s, hashes 18/18, step_ms=45.27, forward_ms=39.748, tokens_per_step=23.75, fills=20795
+2026-12-12T11:21:42-08:00   c1: 12.1 s, hashes 3/3, step_ms=19.37, tokens_per_step=6.1, fills=3020
+2026-12-12T11:22:05-08:00   25k: 23.3 s, hashes 2/2, forward_ms=42.636, tok_s=748.0, tokens_per_step=38.46, fills=4808
+2026-12-12T11:24:17-08:00   plan1: 132.4 s, hashes 1/1, tok_s=186.05, tokens_per_step=3.154, fills=58124

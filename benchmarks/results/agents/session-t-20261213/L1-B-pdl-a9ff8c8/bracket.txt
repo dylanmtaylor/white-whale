@@ -1,0 +1,5 @@
+warm bracket L1-B-pdl-a9ff8c8: image white-whale:pdl-a9ff8c8 prime cold (571.5 s, restored=False) boot 79 s
+arm         gen    C1 ms   C6 fwd  C6 step  25k t/s  C1 t/st  C6 r/st fills c6  hashes  xid plan1 t/s  verdict
+C1            1    19.59    39.38    44.77    747.2     6.10      6.7    21013      ok    0     185.9  control
+C2            2    19.37    39.75    45.27    748.0     6.10      6.8    20795      ok    0     186.1  control
+control spread: c1_step_ms 1.13%, c6_ms 0.94%, k25_tok_s 0.11%, plan1_tok_s 0.09%
