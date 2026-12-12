@@ -566,6 +566,14 @@ impl App {
         self.flag_rows_matching(&self.flag_filter)
     }
 
+    /// The engine publishes its boot flag values (`runtime_flags.boot`, `/metrics` v3, also `GET /admin/flags`), so
+    /// "switched since boot" is exact; otherwise the reference is the value ww-top saw first on this engine boot.
+    pub fn flags_boot_known(&self) -> bool {
+        self.flags()
+            .and_then(|f| f.get("boot"))
+            .is_some_and(Value::is_object)
+    }
+
     /// `(switched, all)`: flags whose live value differs from the boot / first-seen value, of all flags
     /// (whatever the filter).
     pub fn flag_counts(&self) -> (usize, usize) {
@@ -959,11 +967,18 @@ pub fn csv_row(app: &App) -> String {
     cols.join(",")
 }
 
-/// A request's average generation speed: `generated_tokens / (end - started_at - ttft_ms)` in tokens per second,
-/// with `end` = `finished_at` (both unix ms), or `now_s` (unix seconds) for a request still running. `None`
-/// without the fields, before the first token or for a zero decode time.
+/// A request's average generation speed in tokens per second: `generated_tokens / (decode_ms / 1000)` when the
+/// engine reports `decode_ms` (`/metrics` v3: resident time from the first token, swapped spans excluded);
+/// otherwise `generated_tokens / (end - started_at - ttft_ms)` with `end` = `finished_at` (both unix ms), or
+/// `now_s` (unix seconds) for a request still running. `None` without the fields, before the first token or for
+/// a zero decode time.
 pub fn request_avg_tok_s(r: &Value, now_s: Option<f64>) -> Option<f64> {
     let n = |k: &str| r.get(k).and_then(Value::as_f64);
+    if let (Some(ms), Some(g)) = (n("decode_ms"), n("generated_tokens")) {
+        if ms > 0.0 && g > 0.0 {
+            return Some(g / (ms / 1000.0));
+        }
+    }
     let start = n("started_at")? / 1000.0;
     let end = n("finished_at").map(|e| e / 1000.0).or(now_s)?;
     let decode_s = end - start - n("ttft_ms")? / 1000.0;

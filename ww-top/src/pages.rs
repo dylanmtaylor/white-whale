@@ -111,6 +111,11 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
                 format!("{a:.0}/{p:.0}{pct}"),
             ));
         }
+        // `restore_kind` / `restore_label` / `restore_rows` (`/metrics` v3) are among the fields above; an older
+        // engine's restored row says the kind is unknown rather than leaving it out.
+        if r.get("restore_kind").is_none() && n("restored_prefix_tokens").is_some_and(|t| t > 0.0) {
+            pairs.push(("restore_kind".into(), "n/a (no metric)".into()));
+        }
         pairs.push(("age".into(), req_cell(r, 10, now)));
         pairs.push((
             "avg tok/s".into(),
@@ -482,17 +487,62 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
             Style::new(),
         ));
     }
-    // Learned (drafter) vs lookup proposals, once /metrics splits them.
+    // Learned (drafter) vs lookup proposals: `spec` (`/metrics` v3) per source since boot (counters with their
+    // rate, acceptance as a gauge) and the last step's split; an older engine: any counter named after a source.
     let rows = app.counter_rows();
+    let m = app.metrics();
+    let has_spec = m.is_some_and(|m| {
+        metrics::SPEC_SOURCES
+            .iter()
+            .any(|s| metrics::spec_source(m, s, false).is_some())
+    });
     let split: Vec<&CounterRow> = rows
         .iter()
         .filter(|r| {
             let p = r.path.to_ascii_lowercase();
-            p.contains("lookup") || p.contains("learned")
+            if has_spec {
+                p.starts_with("spec.") && !p.starts_with("spec.step.")
+            } else {
+                p.contains("lookup") || p.contains("learned")
+            }
         })
         .collect();
-    for r in &split {
-        spec.push(counter_kv(r, &r.path));
+    if has_spec {
+        for s in metrics::SPEC_SOURCES {
+            for f in ["proposed", "accepted", "rounds"] {
+                if let Some(r) = split.iter().find(|r| r.path == format!("spec.{s}.{f}")) {
+                    spec.push(counter_kv(r, &format!("{s} {f}")));
+                }
+            }
+            let a = m
+                .and_then(|m| metrics::spec_source(m, s, false))
+                .and_then(|c| c.acceptance());
+            spec.push(Kv {
+                key: format!("{s} acceptance"),
+                val: a
+                    .map(|a| format!("{:.1}% (since boot)", a * 100.0))
+                    .unwrap_or_else(|| "n/a".into()),
+                rate: None,
+                style: th.ok(),
+                gauge: Some(a),
+            });
+        }
+        for s in metrics::SPEC_SOURCES {
+            if let Some(c) = m.and_then(|m| metrics::spec_source(m, s, true)) {
+                spec.push(kv(
+                    &format!("last step {s}"),
+                    format!(
+                        "{:.0}/{:.0} accepted/proposed, {:.0} rounds",
+                        c.accepted, c.proposed, c.rounds
+                    ),
+                    Style::new(),
+                ));
+            }
+        }
+    } else {
+        for r in &split {
+            spec.push(counter_kv(r, &r.path));
+        }
     }
     for r in rows.iter().filter(|r| {
         matches!(r.path.as_str(), "draft_proposed" | "draft_accepted")
@@ -500,8 +550,8 @@ pub fn steps(f: &mut Frame, area: Rect, app: &App) {
     }) {
         spec.push(counter_kv(r, &r.path));
     }
-    if split.is_empty() {
-        spec.push(kv("learned vs lookup", "not in /metrics".into(), th.dim()));
+    if split.is_empty() && !has_spec {
+        spec.push(kv("learned vs lookup", "n/a (no metric)".into(), th.dim()));
     }
     spec_secs.push(kv_section("speculation", spec, th));
 
@@ -1150,7 +1200,7 @@ pub fn flags(f: &mut Frame, area: Rect, app: &App) {
         );
         return;
     };
-    let boot = snapshot.get("boot").is_some();
+    let boot = app.flags_boot_known();
     let base_head = if boot { "boot" } else { "first seen" };
     let rows = app.flag_rows();
     let [ta, note] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(area);

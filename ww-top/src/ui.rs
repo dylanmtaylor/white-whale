@@ -788,11 +788,14 @@ pub const REQ_COLS: [(&str, bool); 13] = [
     ("think style", false),
 ];
 
-/// The restore kind of a request row, when the engine publishes one.
+/// The restore kind of a request row as the requests table shows it (`grid`, `turn`, `own-exact`, `own-kv`,
+/// `share`, `exact`, `-` for none), when the engine publishes one (`restore_kind`, `/metrics` v3; the other
+/// names are the original proposal's).
 pub fn restore_kind(r: &Value) -> Option<String> {
     ["restore_kind", "prefix_kind", "restore_label", "restore"]
         .iter()
-        .find_map(|k| r.get(*k).and_then(Value::as_str).map(str::to_string))
+        .find_map(|k| r.get(*k).and_then(Value::as_str))
+        .map(|k| metrics::restore_short(k).to_string())
 }
 
 /// Cell `i` of [`REQ_COLS`] for a request row; `now` = unix seconds of the sample.

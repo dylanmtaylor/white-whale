@@ -353,3 +353,81 @@ fn screen_page_with_subpage() {
     let (code, _) = ww_top(&["--screen", "120x40", "--page", "4z", "--base", &base]);
     assert_eq!(code, 2);
 }
+
+/// Serve `metrics` on `/metrics` (no key) and count the `GET /health` requests.
+fn counting_stub(metrics: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let counter = hits.clone();
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut s) = conn else { continue };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = r.read_line(&mut first);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                    break;
+                }
+            }
+            let (code, body) = match first.split_whitespace().nth(1).unwrap_or("") {
+                "/health" => {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    ("200 OK", String::new())
+                }
+                "/metrics" => ("200 OK", metrics.clone()),
+                "/v1/models" => ("200 OK", r#"{"data":[{"id":"m"}]}"#.to_string()),
+                _ => ("404 Not Found", String::new()),
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (format!("http://{addr}"), hits)
+}
+
+/// `/metrics` `health` (v3) replaces the separate `GET /health` poll; an engine without it is still probed.
+#[test]
+fn health_from_metrics_skips_the_health_probe() {
+    use std::sync::atomic::Ordering;
+    use ww_top::client::{Client, Health};
+    let (base, hits) = counting_stub(ENGINE.to_string());
+    let mut c = Client::new(base, None, None);
+    for _ in 0..2 {
+        let h = c.sample().health.unwrap();
+        assert!(h.ok() && h.via_metrics, "{h:?}");
+        assert!(h.label().starts_with("200 OK in ") && h.label().ends_with("(in /metrics)"));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "no GET /health");
+
+    let (base, hits) = counting_stub(LIVE.to_string());
+    let mut c = Client::new(base, None, None);
+    let h = c.sample().health.unwrap();
+    assert!(h.ok() && !h.via_metrics, "{h:?}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "fallback: GET /health");
+
+    // The block itself: a non-200 status, `ok: false`, an absent or malformed block.
+    let m = |h: serde_json::Value| serde_json::json!({ "health": h });
+    let code = |v: serde_json::Value| Health::from_metrics(&m(v), 1.0).map(|h| (h.code, h.ok()));
+    assert_eq!(
+        code(serde_json::json!({"status": 200, "ok": true})),
+        Some((Some(200), true))
+    );
+    assert_eq!(
+        code(serde_json::json!({"status": 503, "ok": false})),
+        Some((Some(503), false))
+    );
+    assert_eq!(
+        code(serde_json::json!({"status": 200, "ok": false})),
+        Some((Some(503), false))
+    );
+    assert_eq!(code(serde_json::json!({"ok": true})), None);
+    assert_eq!(code(serde_json::json!("up")), None);
+    assert_eq!(Health::from_metrics(&serde_json::json!({}), 1.0), None);
+}

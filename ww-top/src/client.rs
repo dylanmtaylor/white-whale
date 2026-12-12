@@ -46,12 +46,15 @@ pub struct Sample {
     pub health: Option<Health>,
 }
 
-/// One `GET /health` probe: the HTTP status (or the transport error) and its latency.
-#[derive(Clone, Debug, PartialEq)]
+/// One `GET /health` probe: the HTTP status (or the transport error) and its latency; or the `health` block of
+/// `/metrics` (`/metrics` v3, `via_metrics`), then `ms` is the `/metrics` request's latency.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Health {
     pub code: Option<u16>,
     pub ms: f64,
     pub error: Option<String>,
+    /// From `/metrics` `health` instead of a separate `GET /health`.
+    pub via_metrics: bool,
 }
 
 impl Health {
@@ -59,12 +62,38 @@ impl Health {
         self.code == Some(200)
     }
     pub fn label(&self) -> String {
+        let via = if self.via_metrics {
+            " (in /metrics)"
+        } else {
+            ""
+        };
         match (self.code, &self.error) {
-            (Some(200), _) => format!("200 OK in {:.1} ms", self.ms),
-            (Some(c), _) => format!("HTTP {c} in {:.1} ms", self.ms),
+            (Some(200), _) => format!("200 OK in {:.1} ms{via}", self.ms),
+            (Some(c), _) => format!("HTTP {c} in {:.1} ms{via}", self.ms),
             (None, Some(e)) => format!("unreachable ({e})"),
             (None, None) => "unreachable".into(),
         }
+    }
+    /// The `health` block of a `/metrics` sample (`{status, ok}`); `None` for an engine without it, which still
+    /// needs the `GET /health` probe. `ok: false` with a 200 status counts as 503.
+    pub fn from_metrics(m: &Value, ms: f64) -> Option<Health> {
+        let h = m.get("health")?.as_object()?;
+        let status = h.get("status")?.as_u64()?;
+        let ok = h
+            .get("ok")
+            .and_then(Value::as_bool)
+            .unwrap_or(status == 200);
+        let code = match u16::try_from(status) {
+            Ok(200) if !ok => 503,
+            Ok(c) => c,
+            Err(_) => return None,
+        };
+        Some(Health {
+            code: Some(code),
+            ms,
+            error: None,
+            via_metrics: true,
+        })
     }
 }
 
@@ -130,7 +159,10 @@ impl Client {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let (status, metrics) = match self.get("/metrics") {
+        let metrics_t = Instant::now();
+        let fetched = self.get("/metrics");
+        let metrics_ms = metrics_t.elapsed().as_secs_f64() * 1e3;
+        let (status, metrics) = match fetched {
             Fetch::Json(v) if v.is_object() => (Status::Ok, Some(v)),
             Fetch::Json(_) => (Status::Error("/metrics: not a JSON object".into()), None),
             Fetch::Status(401 | 403) => (Status::Unauthorized, None),
@@ -161,8 +193,15 @@ impl Client {
                 _ => {}
             }
         }
-        // `/health` (no auth): only once the engine answered at all, so a down engine costs one timeout.
-        let health = (!matches!(status, Status::Disconnected(_))).then(|| self.health());
+        // `/metrics` `health` (v3) answers what `GET /health` would; otherwise probe `/health` (no auth), only once
+        // the engine answered at all, so a down engine costs one timeout.
+        let health = match metrics
+            .as_ref()
+            .and_then(|m| Health::from_metrics(m, metrics_ms))
+        {
+            Some(h) => Some(h),
+            None => (!matches!(status, Status::Disconnected(_))).then(|| self.health()),
+        };
         let gpus = match &self.gpus {
             None => GpuState::Disabled,
             Some(g) => match gpu::query(g) {
@@ -189,11 +228,13 @@ impl Client {
                 code: Some(r.status().as_u16()),
                 ms: t.elapsed().as_secs_f64() * 1e3,
                 error: None,
+                via_metrics: false,
             },
             Err(e) => Health {
                 code: None,
                 ms: t.elapsed().as_secs_f64() * 1e3,
                 error: Some(short(&e.to_string())),
+                via_metrics: false,
             },
         }
     }

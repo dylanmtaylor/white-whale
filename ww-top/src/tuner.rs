@@ -203,6 +203,7 @@ pub fn sections(app: &App) -> Vec<Section> {
             kv(
                 "/health",
                 match app.health() {
+                    Some(h) if h.ok() && h.via_metrics => "200 (in /metrics)".into(),
                     Some(h) if h.ok() => format!("200 in {:.1} ms", h.ms),
                     Some(h) => h
                         .code
@@ -311,8 +312,56 @@ pub fn sections(app: &App) -> Vec<Section> {
         )
         .with_gauge_live(acceptance),
     ];
-    let split = paths_with(app, &["lookup", "learned"]);
-    if split.is_empty() {
+    // Learned vs lookup since boot and the last step's split (`spec`, `/metrics` v3); older engines: any counter
+    // named after a source, else `n/a`.
+    let m = app.metrics();
+    let boot: Vec<_> = metrics::SPEC_SOURCES
+        .iter()
+        .filter_map(|s| Some((*s, m.and_then(|m| metrics::spec_source(m, s, false))?)))
+        .collect();
+    let split = if boot.is_empty() {
+        paths_with(app, &["lookup", "learned"])
+    } else {
+        Vec::new()
+    };
+    if !boot.is_empty() {
+        for (s, c) in &boot {
+            let a = c.acceptance();
+            spec.push(
+                kv(
+                    &format!("{s} (boot)"),
+                    format!(
+                        "{}/{} {}",
+                        fmt_num(c.accepted),
+                        fmt_num(c.proposed),
+                        a.map(|a| format!("{:.0} %", a * 100.0)).unwrap_or_else(na)
+                    ),
+                    th.good(a),
+                )
+                .with_gauge(a),
+            );
+        }
+        let step: Vec<String> = metrics::SPEC_SOURCES
+            .iter()
+            .filter_map(|s| {
+                let c = m.and_then(|m| metrics::spec_source(m, s, true))?;
+                Some(format!(
+                    "{s} {}/{}",
+                    fmt_num(c.accepted),
+                    fmt_num(c.proposed)
+                ))
+            })
+            .collect();
+        spec.push(kv(
+            "last step",
+            if step.is_empty() {
+                na()
+            } else {
+                step.join(" · ")
+            },
+            Style::new(),
+        ));
+    } else if split.is_empty() {
         spec.push(kv("learned / lookup", "n/a (no metric)".into(), th.dim()));
     } else {
         for p in split {
@@ -608,7 +657,11 @@ pub fn sections(app: &App) -> Vec<Section> {
         .filter(|f| f.changed())
         .collect();
     let mut fl = vec![kv(
-        "changed since boot",
+        if app.flags_boot_known() {
+            "changed since boot"
+        } else {
+            "changed since first seen"
+        },
         format!("{}", changed.len()),
         if changed.is_empty() {
             th.ok()

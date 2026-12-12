@@ -610,6 +610,10 @@ async fn write_ww_top_engine_fixture() {
         row["ttft_ms"] = json!(12.5);
         row["prepare_ms"] = json!(0.75);
         row["tok_s_recent"] = json!(if row["phase"] == "done" { 0.0 } else { 61.25 });
+        if !row["decode_ms"].is_null() {
+            // finished_at - started_at - ttft_ms for the done row; a fixed small span for the live one.
+            row["decode_ms"] = json!(if row["phase"] == "done" { 987.5 } else { 0.5 });
+        }
     }
     done["finished_at"] = json!(1_765_295_013_000u64);
     after["requests"] = json!([live, done]);
