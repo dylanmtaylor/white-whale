@@ -116,8 +116,10 @@ fn kernels(file: &str, text: &str) -> Vec<Kernel> {
         if start > 0 && ident_char(b[start - 1]) || b.get(from).is_some_and(|&c| ident_char(c)) {
             continue;
         }
-        // The kernel name: the first identifier followed by `(` that is not
-        // `__launch_bounds__` (whose parentheses are skipped).
+        // The kernel name: the first identifier followed by `(` that is not a
+        // `__x__(...)` attribute (`__launch_bounds__`, `__maxnreg__`,
+        // `__cluster_dims__`: parentheses skipped; a missed definition would
+        // escape the wait check whenever another overload parses).
         let mut i = from;
         let mut name = None;
         while i < b.len() {
@@ -132,7 +134,7 @@ fn kernels(file: &str, text: &str) -> Vec<Kernel> {
                     j += 1;
                 }
                 if b.get(j) == Some(&b'(') {
-                    if word == "__launch_bounds__" {
+                    if word.len() > 4 && word.starts_with("__") && word.ends_with("__") {
                         i = matching(b, j).map_or(b.len(), |k| k + 1);
                         continue;
                     }
@@ -313,6 +315,7 @@ fn pdl_static_check_rejects_misplaced_waits() {
         ("trigger before a write", "__global__ void k(float *y) { ww_pdl_wait(); ww_pdl_trigger(); y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
         ("raw attribute", "void f() { cfg.id = cudaLaunchAttributeProgrammaticStreamSerialization; }"),
         ("unknown kernel", "void f() { ww_launch(pick(v2), 1, 1, 0, s, y); }"),
+        ("second definition behind another attribute", "__global__ void k(float *y) { ww_pdl_wait(); y[0] = 1; }\n__global__ void __maxnreg__(64) k(int *y) { y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
         ("second definition without the wait", "__global__ void k(float *y) { ww_pdl_wait(); y[0] = 1; }\n__global__ void k(int *y) { y[0] = 1; }\nvoid f() { ww_launch(k, 1, 1, 0, s, y); }"),
     ] {
         let (_, bad) = check(&src(text));
