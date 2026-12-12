@@ -932,13 +932,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         });
         tab_spans(app, true)
     };
-    // Page 1 has no title text (the whale stands for it): the engine name leads the tab row when it fits, so
-    // it appears once on the page (and in `--screen` text).
-    if app.page == Page::Overview {
-        let name = format!(" {} ·", engine_name(app));
-        if tw(&name) + width(&tabs) <= w {
-            tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
-        }
+    // The engine name leads the tab row on every page when it fits (page 1 has no title text; the whale
+    // stands for it), so the footer is the same on all pages apart from the highlighted tab.
+    let name = format!(" {} ·", engine_name(app));
+    if tw(&name) + width(&tabs) <= w {
+        tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
     }
     let mut l2: Vec<Span<'static>> = Vec::new();
     let mut used = 0;

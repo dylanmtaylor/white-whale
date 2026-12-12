@@ -342,9 +342,9 @@ fn request_rows(t: &str) -> usize {
 }
 
 #[test]
-fn user_overview_collapses_below_120_columns() {
+fn user_overview_collapses_below_100_columns() {
     let app = app_with(LIVE_V2, true);
-    let t = render_checked(&app, 100, 30);
+    let t = render_checked(&app, 90, 30);
     // Blocks 1, 2 and 4 (three rows) in full; 3, 5 and 6 as one summary line each.
     for s in [
         "Speed right now",
@@ -355,7 +355,9 @@ fn user_overview_collapses_below_120_columns() {
         "generation avg last 5 min  100.0 tok/s (max  100.0)",
         "first token avg last 5 min",
         "efficiency   prompt cache  87 %   drafts accepted  51 %   request slots busy  1 of  6",
-        "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB   prefix cache   6.0/6.0 GiB RAM",
+        "hardware   GPU 1  85 % 93.4/95.6 GiB   GPU 2  93 % 93.4/95.6 GiB",
+        "prefix cache   6.0/6.0 GiB RAM",
+        "━━ OK",
     ] {
         assert!(t.contains(s), "{s:?}\n{t}");
     }
@@ -386,8 +388,8 @@ fn user_overview_drop_order_when_short() {
     // 80x24: the trends line comes back.
     let t = render_checked(&app, 80, 24);
     assert_eq!(hidden(&t), ["hardware", "efficiency"], "{t}");
-    // 90x25: only the hardware line is hidden.
-    let t = render_checked(&app, 90, 25);
+    // 90x26: only the hardware line is hidden.
+    let t = render_checked(&app, 90, 26);
     assert_eq!(hidden(&t), ["hardware"], "{t}");
     // 100x18: the requests go last.
     let t = render_checked(&app, 100, 18);
@@ -408,8 +410,8 @@ fn generation_speed_renders_at_every_width() {
     for (w, h) in [(80, 24), (100, 30), (120, 40), (170, 45), (200, 60)] {
         let t = render_checked(&app, w, h);
         assert!(t.contains("decode") && t.contains("tok/s"), "{w}x{h}\n{t}");
-        if w >= 120 {
-            // Full layout: the hero number in block digits under the generation panel title.
+        if overview::pick_variant(&app, w as usize, h as usize - 2).is_some() {
+            // Panel layout: the hero number in block digits under the generation panel title.
             let big = overview::big_rate(Some(100.0));
             assert!(
                 t.contains("Generation (decode) · tok/s") && t.contains(&big[0]),
@@ -1248,12 +1250,8 @@ fn footer_lists_pages_in_numeric_order_in_both_modes() {
             let mut app = app_with(LIVE_V2, true);
             app.mode = m;
             app.page = p;
-            // Page 1 has no title text: the engine name leads its tab row instead.
-            let want = if p == Page::Overview {
-                format!(" White Whale ·{full}")
-            } else {
-                full.to_string()
-            };
+            // The engine name leads the tab row on every page.
+            let want = format!(" White Whale ·{full}");
             assert_eq!(tab_row(&app, 120), want, "{m:?} {p:?}");
         }
     }
@@ -1265,9 +1263,7 @@ fn whale_replaces_the_title_and_the_name_appears_once() {
     for (w, h) in [(120, 40), (80, 24)] {
         let t = ui::render_text(&app, w, h);
         let first = t.lines().next().unwrap();
-        let panels = overview::pick_variant(&app, w as usize, h as usize - 2).is_some();
-        let whale =
-            ww_top::whale::frame(ww_top::whale::Style::Braille, 0, if panels { 3 } else { 1 });
+        let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
         assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
         assert!(!first.contains("White Whale"), "{t}");
         assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
@@ -1291,13 +1287,13 @@ fn footer_shows_numbers_only_at_80_columns() {
         app.page = Page::Gpus;
         assert_eq!(
             tab_row(&app, 80),
-            " 1  2  3  4  5 GPUs  6  7  8  9",
+            " White Whale · 1  2  3  4  5 GPUs  6  7  8  9",
             "{m:?}"
         );
         app.page = Page::Errors;
         assert_eq!(
             tab_row(&app, 80),
-            " 1  2  3  4  5  6  7  8  9 errors",
+            " White Whale · 1  2  3  4  5  6  7  8  9 errors",
             "{m:?}"
         );
     }
@@ -1415,10 +1411,10 @@ fn overview_gauges_and_colours_keep_the_text() {
             assert!(plain_bg(st.bg), "header cell {st:?}");
         }
     }
-    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0, 3);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
     assert_eq!(style_at(&cells, whale[1].trim()).fg, Some(Color::White));
     // Eye and spout cells by their part (the header starts after a 1-cell margin).
-    let parts = ww_top::whale::frame_parts(ww_top::whale::Style::Braille, 0, 3);
+    let parts = ww_top::whale::frame_parts(ww_top::whale::Style::Braille, 0);
     for (y, row) in parts.iter().enumerate() {
         for (x, (_, p)) in row.iter().enumerate() {
             let fg = cells[y][1 + x].1.fg;
@@ -1527,9 +1523,9 @@ fn panel_layout_adapts_to_the_rows() {
         "25 rows: compact"
     );
     assert_eq!(
-        overview::pick_variant(&app, 119, 60),
+        overview::pick_variant(&app, 99, 60),
         None,
-        "below 120 columns: compact"
+        "below 100 columns: compact"
     );
     // The steps, in order.
     assert_eq!(
@@ -1557,12 +1553,14 @@ fn compact_header_has_no_background() {
     assert!(
         row.starts_with(&format!(
             " {}",
-            ww_top::whale::frame(ww_top::whale::Style::Braille, 0, 1)[0]
+            ww_top::whale::frame(ww_top::whale::Style::Braille, 0)[0]
         )),
         "{row}"
     );
-    for (_, st) in &cells[0] {
-        assert!(matches!(st.bg, None | Some(Color::Reset)), "{st:?}");
+    for row in &cells[..3] {
+        for (_, st) in row {
+            assert!(matches!(st.bg, None | Some(Color::Reset)), "{st:?}");
+        }
     }
 }
 
@@ -1583,9 +1581,59 @@ fn ascii_whale_style() {
     let mut app = app_with(LIVE_V2, true);
     app.whale = ww_top::whale::Style::Ascii;
     let t = ui::render_text(&app, 120, 40);
-    let whale = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0, 3);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Ascii, 0);
     for (l, w) in t.lines().zip(&whale) {
         assert!(l.starts_with(&format!(" {w}")), "{t}");
     }
     assert!(t.lines().next().unwrap().contains("rev a4421c3"), "{t}");
+}
+
+#[test]
+fn whale_in_every_layout_from_20_rows() {
+    let app = app_with(LIVE_V2, true);
+    let whale = ww_top::whale::frame(ww_top::whale::Style::Braille, 0);
+    let has_whale = |t: &str| {
+        t.lines()
+            .zip(&whale)
+            .all(|(l, w)| l.starts_with(&format!(" {w}")))
+    };
+    // 110x30: the panel layout with the 3-row whale.
+    let t = render_checked(&app, 110, 30);
+    assert!(overview::pick_variant(&app, 110, 28).is_some());
+    assert!(
+        has_whale(&t) && t.contains("╭ Generation (decode) · tok/s"),
+        "{t}"
+    );
+    assert!(t.contains("drafts accepted ["), "{t}");
+    // 90x30: the compact layout with the 3-row whale and the status strip.
+    let t = render_checked(&app, 90, 30);
+    assert!(overview::pick_variant(&app, 90, 28).is_none());
+    assert!(
+        has_whale(&t) && t.contains("Speed right now") && t.contains("━━ OK"),
+        "{t}"
+    );
+    // 100x18: no whale; the header text starts the page.
+    let t = render_checked(&app, 100, 18);
+    assert!(!has_whale(&t), "{t}");
+    assert!(t.lines().next().unwrap().starts_with(" rev a4421c3"), "{t}");
+    assert!(!t.contains('\u{2800}'), "{t}");
+}
+
+#[test]
+fn top_panels_fit_from_100_columns() {
+    let app = app_with(LIVE_V2, true);
+    for w in 100..=130u16 {
+        let t = render_checked(&app, w, 40);
+        for s in [
+            " 1 generating, each 100.0 tok/s",
+            "session max        100.0 tok/s",
+            "] 0-2 s",
+            " tok/s now",
+            "last big prompt   8964 tok/s",
+            "drafts accepted [",
+            "request slots [",
+        ] {
+            assert!(t.contains(s), "{w}: {s:?}\n{t}");
+        }
+    }
 }

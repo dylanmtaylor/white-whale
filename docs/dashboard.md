@@ -123,9 +123,12 @@ the page scrolls, and the decode rate (`decode N tok/s`) on the right.
 
 ### Overview (page 1)
 
-From 120 columns and 26 rows page 1 is a set of rounded panels with gauges; every value sits in a fixed-width
-field and every panel has a constant height, so nothing moves between refreshes. The panels adapt to the rows
-(the variant depends on the terminal size only):
+From 100 columns and 26 rows page 1 is a set of rounded panels with gauges; every value sits in a fixed-width
+field and every panel has a constant height, so nothing moves between refreshes. From 120 columns the two top
+panels split the width evenly; narrower, the generation panel keeps 60 columns and the first-token panel takes the
+rest with shorter wording, and the efficiency and cache-tier gauges get 7 cells instead of 12 (below 108 inner
+columns the GPU rows drop the GiB text). The panels adapt to the rows (the variant depends on the terminal size
+only; the row counts below are at 120 columns, narrower terminals can need up to two more):
 
 | Body rows (terminal − 2) | Variant |
 |---|---|
@@ -135,12 +138,12 @@ field and every panel has a constant height, so nothing moves between refreshes.
 | 30–31 | No cache-tier lines in the hardware panel |
 | 25–29 | No trend panels |
 | 24 | Efficiency gauges only (no totals line) |
-| below 24, or below 120 columns | The compact text layout |
+| below 24, or below 100 columns | The compact text layout |
 
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
-| Header (3 rows with the panels, else 2) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows with the panels, else a 20 x 1 strip, then one gap cell): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row instead, `White Whale · 1 overview …`, so it appears once on the page and in `--screen` text). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
+| Header (3 rows from 20 terminal rows; text only below) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (a Braille silhouette, `--whale ascii` for fonts without Braille; bold white body, cyan eye cell, light-blue spout, on the default background; 20 cells x 3 rows, then one gap cell, in every layout from 20 terminal rows; below 20 rows no whale, since a 1-row whale is not recognisable): the tail flukes flap up and down every frame, the spout goes small, tall, none (one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row on every page, `White Whale · 1 overview …`, so it appears once on page 1 and in `--screen` text). Then the image label @ short revision, the model name (no `model` label), up time, healthy or not; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | Status strip (beside the whale on the header's third row, else its own row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
@@ -149,11 +152,11 @@ field and every panel has a constant height, so nothing moves between refreshes.
 | Efficiency (2 or 1 rows) | How much do caching and speculation save; how full is it | Gauges: drafted tokens accepted since start, prompt cache share of the last 20 requests, request slots in use / capacity; tokens saved since start, acceptance now, peak slots, conversations held | `draft_accepted` / `draft_proposed`, `restored_prefix_tokens` / `prompt_tokens` of `requests[]`, `active` / `max_seqs`, `prefix_reused_tokens`, `peak_active`, `logical_active` / `max_live_seqs` |
 | Hardware (4 or 2 rows) | Are the GPUs and cache tiers near their limits | Per GPU: busy, memory and power gauges (memory also as used / total GiB) and the temperature (2 GPU rows reserved, also while sampling is off); prompt (prefix) cache and paused-conversation swap: RAM and disk gauges with used / capacity | `nvidia-smi`; `prefix_tier.*`, `swap.*` |
 
-Below 120 columns, or with fewer than 26 rows, the page falls back to the compact text layout: header, "Speed right
-now" (generation, prompt processing, time to first token as labelled lines), and trends, efficiency and hardware as
+Below 100 columns, or with fewer than 26 rows, the page falls back to the compact text layout: header (with the whale
+from 20 rows) and status strip, "Speed right now" (generation, prompt processing, time to first token as labelled lines), and trends, efficiency and hardware as
 one summary line each, the requests with 3 rows ([Layout](#layout)).
 
-The whale's first four frames, then the 1-row form (`--whale braille`, the default: 20 Braille cells drawn from
+The whale's first four frames (`--whale braille`, the default: 20 Braille cells drawn from
 bitmap masks in `ww-top/src/whale.rs`; the tail changes every frame, the spout every 2 frames, the bob every 4, so
 frames 4-7 are shifted one cell right). A test checks this listing against the code:
 
@@ -161,18 +164,14 @@ frames 4-7 are shifted one cell right). A test checks this listing against the c
 ⠀⠀⠢⠤⠂⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⡶⠀⠀   ⠀⠀⠢⠤⠂⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀   ⠀⠈⠢⠧⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⡶⠀⠀   ⠀⠈⠢⠧⠊⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ⣴⣏⣹⣿⣿⣿⣷⣶⣶⣶⣦⣤⣤⣤⡄⢾⣯⣀⠀⠀   ⣴⣏⣹⣿⣿⣿⣷⣶⣶⣶⣦⣤⣤⣤⡄⣠⣤⠶⠀⠀   ⣴⣏⣹⣿⣿⣿⣷⣶⣶⣶⣦⣤⣤⣤⡄⢾⣯⣀⠀⠀   ⣴⣏⣹⣿⣿⣿⣷⣶⣶⣶⣦⣤⣤⣤⡄⣠⣤⠶⠀⠀
 ⠻⢿⣿⠿⠛⠻⠿⠿⠛⠛⠋⠉⠉⠁⠀⠀⠀⠉⠀⠀   ⠻⢿⣿⠿⠛⠻⠿⠿⠛⠛⠋⠉⠉⠁⠀⠙⢷⣄⠀⠀   ⠻⢿⣿⠿⠛⠻⠿⠿⠛⠛⠋⠉⠉⠁⠀⠀⠀⠉⠀⠀   ⠻⢿⣿⠿⠛⠻⠿⠿⠛⠛⠋⠉⠉⠁⠀⠙⢷⣄⠀⠀
-
-⢶⣭⣿⡿⢿⣿⣷⣶⣶⣶⣶⡶⠶⠶⠶⠞⠓⠉⠀⠀   ⢶⣭⣿⡿⢿⣿⣷⣶⣶⣶⣶⡶⠶⠶⠶⢦⡤⣀⠀⠀   ⢶⣭⣿⡿⢿⣿⣷⣶⣶⣶⣶⡶⠶⠶⠶⠞⠓⠉⠀⠀   ⢶⣭⣿⡿⢿⣿⣷⣶⣶⣶⣶⡶⠶⠶⠶⢦⡤⣀⠀⠀
 ```
 
-With `--whale ascii` (fonts without Braille; 19 cells, 1-row form 11 cells):
+With `--whale ascii` (fonts without Braille; 19 cells):
 
 ```
       .   _                 .   _                 :   _                 :   _
  ,-'''''-'-.__ /       ,-'''''-'-.__ \       ,-'''''-'-.__ /       ,-'''''-'-.__ \
 (  °  _________\/     (  °  _________/\     (  °  _________\/     (  °  _________/\
-
-(° ____\/     (° ____/\     (° ____\/     (° ____/\
 ```
 
 Moved off page 1 on 2026-12-12, to make it calmer:
@@ -234,7 +233,7 @@ does not publish yet.
 
 ## Layout
 
-Nothing is cut at any size from 120 columns up; the overview also from 80 columns:
+Nothing is cut at any size from 120 columns up; the overview also from 80 columns (panels from 100):
 
 | Element | Rule |
 |---|---|
@@ -243,8 +242,8 @@ Nothing is cut at any size from 120 columns up; the overview also from 80 column
 | Label/value rows | The header and "now" rows wrap between items, never inside one |
 | Section pages (2, 4, 5, 6, 9) | Blocks are laid out in as many columns as fit and scroll with `j`/`k` |
 | Overview values | Nothing moves when the numbers change. Every value sits in a fixed-width, right-aligned field sized for its largest value (tok/s in 6 cells: one decimal below 1,000 (` 139.8`), whole from 1,000 (` 13034`), fixed up to 99,999; `%5d ms`, `%3d %`; `n/a` padded the same way); gauges have a fixed number of cells; labels are fixed strings; panel heights are constant. Wrapping and panel placement depend on the terminal size only |
-| Overview from 120 columns | The panel layout from 26 rows, shrinking step by step ([Overview](#overview-page-1)); spare rows go to the request table (up to 8 rows) |
-| Overview below 120 columns, or below 26 rows | The compact text layout: trends (`avg last 5 min`), efficiency and hardware collapse into one summary line each; the requests reserve 3 rows |
+| Overview from 100 columns | The panel layout from 26 rows, shrinking step by step ([Overview](#overview-page-1)); spare rows go to the request table (up to 8 rows) |
+| Overview below 100 columns, or below 26 rows | The compact text layout (header, status strip, fixed-width fields as in the panels): trends (`avg last 5 min`), efficiency and hardware collapse into one summary line each; the requests reserve 3 rows |
 | Overview, still too short | The summary lines go in this order: hardware, efficiency, trends; then the requests. Header and speed stay; a line under the last block names the hidden blocks |
 | Generation speed | Never hidden: the generation panel (or the speed block of the compact layout) is on page 1 at every size, and pages 2–9 show `decode N tok/s` on the right of the status bar |
 

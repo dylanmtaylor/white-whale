@@ -1,10 +1,13 @@
 //! The swimming whale in place of the page-1 title (docs/dashboard.md, "Overview"). Two styles:
 //!
 //! - `braille` (default): a side-view blue whale drawn from small bitmap masks and rendered to Braille cells
-//!   (U+2800 block, 2x4 dots per cell): 20 cells x 3 rows, or a 20 x 1 strip on short terminals. Each frame ORs
+//!   (U+2800 block, 2x4 dots per cell): 20 cells x 3 rows. Each frame ORs
 //!   the body with one of two tail poses (flukes up / down) and one of three spouts (small, tall, none), shifted by
 //!   the bob. Blank cells are U+2800, never spaces, so every frame has the same width in every font.
-//! - `ascii` (`--whale ascii`, for fonts without Braille): the earlier text whale, 19 x 3 or 11 x 1 cells.
+//! - `ascii` (`--whale ascii`, for fonts without Braille): the earlier text whale, 19 x 3 cells.
+//!
+//! The whale is always 3 rows: a 1-row whale cannot be made recognisable, so terminals too short for it show
+//! the header text without a whale.
 //!
 //! Frames are text only (the same characters with and without colour); the live view advances them on its own
 //! ~4 fps tick, independent of the `/metrics` interval. `--screen`, `--no-color` / `NO_COLOR`, pause and
@@ -12,8 +15,8 @@
 
 /// Milliseconds per animation frame (~4 fps).
 pub const TICK_MS: u64 = 250;
-/// Rows of the full whale; short terminals get the 1-row form.
-pub const FULL_ROWS: usize = 3;
+/// Rows of the whale.
+pub const ROWS: usize = 3;
 
 /// Which whale to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -35,12 +38,11 @@ pub enum Part {
 /// Sideways bob in cells, one step every 4 frames.
 const BOB: [usize; 4] = [0, 1, 2, 1];
 
-/// Cells of the whale field for a `rows`-tall whale; the header adds one gap cell.
-pub fn field_w(style: Style, rows: usize) -> usize {
-    match (style, rows >= FULL_ROWS) {
-        (Style::Braille, _) => 20,
-        (Style::Ascii, true) => 19,
-        (Style::Ascii, false) => 11,
+/// Cells of the whale field; the header adds one gap cell.
+pub fn field_w(style: Style) -> usize {
+    match style {
+        Style::Braille => 20,
+        Style::Ascii => 19,
     }
 }
 
@@ -106,27 +108,6 @@ const SPOUT_TALL: [&str; 4] = [
 ];
 /// The eye: a 2x2 hole in the body, 3 px behind the head's front (pixel column, row).
 const EYE: (usize, usize) = (3, 5);
-/// The 1-row strip (36 x 4 px).
-const BODY1: [&str; 4] = [
-    "..###########.......................",
-    "##..###########################.....",
-    "###############################.....",
-    ".######..##############.............",
-];
-const TAIL1_UP: [&str; 4] = [
-    "...............................##.##",
-    "..............................####..",
-    "....................................",
-    "....................................",
-];
-const TAIL1_DOWN: [&str; 4] = [
-    "....................................",
-    "....................................",
-    "..............................####..",
-    "...............................##.##",
-];
-const EYE1: (usize, usize) = (2, 1);
-
 /// Braille dot bits by (pixel row in the cell, pixel column in the cell).
 const DOT: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 
@@ -178,29 +159,18 @@ fn pose(tick: u64) -> (bool, usize, usize) {
     )
 }
 
-fn braille_frame(tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
+fn braille_frame(tick: u64) -> Vec<Vec<(char, Part)>> {
     let (up, spout, bob) = pose(tick);
     let shift = bob * 2;
-    let (mask, spout_mask, eye) = if rows >= FULL_ROWS {
-        let tail: &[&str] = if up { &TAIL_UP } else { &TAIL_DOWN };
-        let sp: &[&str] = match spout {
-            0 => &SPOUT_SMALL,
-            1 => &SPOUT_TALL,
-            _ => &[],
-        };
-        (
-            compose(12, &[&BODY, tail, sp], shift),
-            compose(12, &[sp], shift),
-            EYE,
-        )
-    } else {
-        let tail: &[&str] = if up { &TAIL1_UP } else { &TAIL1_DOWN };
-        (
-            compose(4, &[&BODY1, tail], shift),
-            compose(4, &[], shift),
-            EYE1,
-        )
+    let tail: &[&str] = if up { &TAIL_UP } else { &TAIL_DOWN };
+    let sp: &[&str] = match spout {
+        0 => &SPOUT_SMALL,
+        1 => &SPOUT_TALL,
+        _ => &[],
     };
+    let mask = compose(12, &[&BODY, tail, sp], shift);
+    let spout_mask = compose(12, &[sp], shift);
+    let eye = EYE;
     let eye_cell = ((eye.0 + shift) / 2, eye.1 / 4);
     let has = |m: &Vec<Vec<bool>>, cx: usize, cy: usize| {
         (0..4).any(|dy| (0..2).any(|dx| m.get(cy * 4 + dy).is_some_and(|r| r[cx * 2 + dx])))
@@ -232,20 +202,16 @@ fn braille_frame(tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
 
 const SPOUT_ASCII: [char; 3] = ['.', ':', ' '];
 
-fn ascii_frame(tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
+fn ascii_frame(tick: u64) -> Vec<Vec<(char, Part)>> {
     let (up, spout, bob) = pose(tick);
     let (top, low) = if up { ('/', "\\/") } else { ('\\', "/\\") };
     let sp = SPOUT_ASCII[spout];
-    let art: Vec<String> = if rows >= FULL_ROWS {
-        vec![
-            format!("      {sp}   _"),
-            format!(" ,-'''''-'-.__ {top}"),
-            format!("(  °  _________{low}"),
-        ]
-    } else {
-        vec![format!("(° ____{low}")]
-    };
-    let w = field_w(Style::Ascii, rows);
+    let art = [
+        format!("      {sp}   _"),
+        format!(" ,-'''''-'-.__ {top}"),
+        format!("(  °  _________{low}"),
+    ];
+    let w = field_w(Style::Ascii);
     art.into_iter()
         .enumerate()
         .map(|(y, a)| {
@@ -257,7 +223,7 @@ fn ascii_frame(tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
                     let part = match c {
                         ' ' => Part::Blank,
                         '°' => Part::Eye,
-                        '.' | ':' if y == 0 && rows >= FULL_ROWS => Part::Spout,
+                        '.' | ':' if y == 0 => Part::Spout,
                         _ => Part::Body,
                     };
                     (c, part)
@@ -269,35 +235,29 @@ fn ascii_frame(tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
 
 // ---------------------------------------------------------------- public
 
-/// Frames 0-3 side by side (3 spaces apart), the full form then the 1-row form: the listing in
-/// docs/dashboard.md (a test keeps the two equal).
+/// Frames 0-3 side by side (3 spaces apart): the listing in docs/dashboard.md (a test keeps the two equal).
 pub fn listing(style: Style) -> String {
+    let frames: Vec<Vec<String>> = (0..4).map(|t| frame(style, t)).collect();
     let mut out = String::new();
-    for rows in [FULL_ROWS, 1] {
-        let frames: Vec<Vec<String>> = (0..4).map(|t| frame(style, t, rows)).collect();
-        for r in 0..rows {
-            let line: Vec<&str> = frames.iter().map(|f| f[r].as_str()).collect();
-            out.push_str(line.join("   ").trim_end());
-            out.push('\n');
-        }
-        if rows == FULL_ROWS {
-            out.push('\n');
-        }
+    for r in 0..ROWS {
+        let line: Vec<&str> = frames.iter().map(|f| f[r].as_str()).collect();
+        out.push_str(line.join("   ").trim_end());
+        out.push('\n');
     }
     out
 }
 
-/// Frame `tick` as cells with their parts: `rows` rows (3, or 1 for short terminals), each `field_w` cells.
-pub fn frame_parts(style: Style, tick: u64, rows: usize) -> Vec<Vec<(char, Part)>> {
+/// Frame `tick` as cells with their parts: `ROWS` rows of `field_w` cells.
+pub fn frame_parts(style: Style, tick: u64) -> Vec<Vec<(char, Part)>> {
     match style {
-        Style::Braille => braille_frame(tick, rows),
-        Style::Ascii => ascii_frame(tick, rows),
+        Style::Braille => braille_frame(tick),
+        Style::Ascii => ascii_frame(tick),
     }
 }
 
 /// Frame `tick` as text rows.
-pub fn frame(style: Style, tick: u64, rows: usize) -> Vec<String> {
-    frame_parts(style, tick, rows)
+pub fn frame(style: Style, tick: u64) -> Vec<String> {
+    frame_parts(style, tick)
         .into_iter()
         .map(|r| r.into_iter().map(|(c, _)| c).collect())
         .collect()
@@ -348,38 +308,30 @@ mod tests {
     #[test]
     fn frames_have_a_constant_width() {
         for style in [Style::Braille, Style::Ascii] {
-            for rows in [1, FULL_ROWS] {
-                for tick in 0..48 {
-                    let f = frame(style, tick, rows);
-                    assert_eq!(f.len(), rows);
-                    for r in &f {
-                        assert_eq!(
-                            r.chars().count(),
-                            field_w(style, rows),
-                            "{style:?} {tick} {r:?}"
-                        );
-                    }
+            for tick in 0..48 {
+                let f = frame(style, tick);
+                assert_eq!(f.len(), ROWS);
+                for r in &f {
+                    assert_eq!(r.chars().count(), field_w(style), "{style:?} {tick} {r:?}");
                 }
             }
         }
         // Braille frames are Braille only: blanks are U+2800, never spaces.
         for tick in 0..48 {
-            for rows in [1, FULL_ROWS] {
-                for r in frame(Style::Braille, tick, rows) {
-                    assert!(
-                        r.chars().all(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
-                        "{r:?}"
-                    );
-                }
+            for r in frame(Style::Braille, tick) {
+                assert!(
+                    r.chars().all(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
+                    "{r:?}"
+                );
             }
         }
         // It really moves: tail every frame, spout every 2, bob every 4.
-        let f = |t| frame(Style::Braille, t, 3);
+        let f = |t| frame(Style::Braille, t);
         assert_ne!(f(0)[2], f(1)[2], "tail");
         assert_ne!(f(0)[0], f(2)[0], "spout");
         assert_ne!(f(0)[1], f(4)[1], "bob");
-        assert_eq!(field_w(Style::Ascii, 3), 19);
-        assert_eq!(frame(Style::Ascii, 0, 3)[2], "(  °  _________\\/  ");
+        assert_eq!(field_w(Style::Ascii), 19);
+        assert_eq!(frame(Style::Ascii, 0)[2], "(  °  _________\\/  ");
     }
 
     #[test]
@@ -413,11 +365,11 @@ mod tests {
 
     #[test]
     fn parts_mark_the_eye_and_the_spout() {
-        let p = frame_parts(Style::Braille, 0, 3);
+        let p = frame_parts(Style::Braille, 0);
         assert_eq!(p[1][1].1, Part::Eye);
         assert!(p[0].iter().any(|c| c.1 == Part::Spout));
         // Frame 4 (spout none) has no spout cells.
-        let p = frame_parts(Style::Braille, 4, 3);
+        let p = frame_parts(Style::Braille, 4);
         assert!(p.iter().flatten().all(|c| c.1 != Part::Spout));
     }
 

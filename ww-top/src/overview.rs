@@ -26,7 +26,7 @@ use ratatui::widgets::{Block as Panel, BorderType, Padding, Paragraph, Sparkline
 use serde_json::Value;
 
 /// Width from which every block is drawn in full.
-pub const FULL_WIDTH: usize = 120;
+pub const FULL_WIDTH: usize = 100;
 /// Requests considered "recent" for medians, cache share and averages.
 const RECENT: usize = 20;
 /// The trends window.
@@ -290,13 +290,17 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
 /// Width of the health field in the header (`unhealthy (/health 503)` fits; longer states are cut).
 const HEALTH_W: usize = 24;
 
-/// The header: the whale (`rows` tall, 3 or 1) in its fixed `whale::field_w` field in place of a title, then
+/// The header: the 3-row whale (when `whale`; terminals under 20 rows get none) in its fixed `whale::field_w`
+/// field in place of a title, then
 /// revision, model, uptime and health (the generation rate is in the panel right below, not repeated here).
 /// Every header row starts with the field (blank below the whale), so the title column never moves.
-fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
+fn header(app: &App, width: usize, whale: bool) -> Vec<Line<'static>> {
     let th = app.theme;
-    let fw = crate::whale::field_w(app.whale, rows);
-    let whale = crate::whale::frame_parts(app.whale, app.anim_tick, rows);
+    if !whale {
+        return header_text(app, width);
+    }
+    let fw = crate::whale::field_w(app.whale);
+    let whale = crate::whale::frame_parts(app.whale, app.anim_tick);
     let mut text = header_text(app, width.saturating_sub(fw + 1));
     // As many rows as the whale is tall (the extra rows hold only the whale).
     while text.len() < whale.len() {
@@ -913,10 +917,20 @@ pub fn last_error_text(app: &App, w: usize) -> Option<String> {
 
 /// Gauge cells inside the brackets: efficiency and cache tiers, GPUs, the hero's share of the session max.
 const GAUGE_W: usize = 12;
+
+/// Efficiency and cache-tier gauge cells at panel inner `width`: narrower gauges below 112 columns, so each row
+/// still fits on one line.
+fn gauge_w(width: usize) -> usize {
+    if width >= 112 { GAUGE_W } else { 7 }
+}
 const GPU_GAUGE_W: usize = 10;
 /// The first-token gauge: 0 to `TTFT_SCALE_MS`, `TTFT_GAUGE_W` cells.
 pub const TTFT_SCALE_MS: f64 = 2000.0;
 const TTFT_GAUGE_W: usize = 30;
+/// Width of the generation panel when the two top panels cannot split evenly (its hero row plus borders).
+const HERO_W: usize = 60;
+/// Inner width from which the first-token panel uses its long wording.
+const LATENCY_WIDE: usize = 54;
 /// Panel heights (borders included).
 const HERO_H: usize = 2 + 5;
 
@@ -1083,8 +1097,14 @@ fn hero_lines(app: &App) -> Vec<Line<'static>> {
 
 /// First token and prompt panel: the first-token gauge (last request filled, median marked `|`), the two
 /// first-token values, prompt processing now and on the last big prompt.
-fn latency_lines(app: &App) -> Vec<Line<'static>> {
+fn latency_lines(app: &App, inner: usize) -> Vec<Line<'static>> {
     let th = app.theme;
+    let wide = inner >= LATENCY_WIDE;
+    let gw = if wide {
+        TTFT_GAUGE_W
+    } else {
+        inner.saturating_sub(20).max(8)
+    };
     let rec = recent(app);
     let last = rec.iter().find_map(|r| num(r, "ttft_ms"));
     let ttfts: Vec<f64> = rec.iter().filter_map(|r| num(r, "ttft_ms")).collect();
@@ -1093,7 +1113,7 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
     let mut g = vec![Span::styled("first token ", th.dim())];
     g.extend(gauge_spans(
         last.map(|v| v / TTFT_SCALE_MS),
-        TTFT_GAUGE_W,
+        gw,
         med.map(|v| v / TTFT_SCALE_MS),
         ttft_style(last, th),
         th,
@@ -1107,9 +1127,16 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
                 f_ms(last),
                 ttft_style(last, th).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" last request   ", th.dim()),
+            Span::styled(if wide { " last request   " } else { " last  " }, th.dim()),
             Span::styled(f_ms(med), ttft_style(med, th)),
-            Span::styled(" median of last ", th.dim()),
+            Span::styled(
+                if wide {
+                    " median of last "
+                } else {
+                    " median of "
+                },
+                th.dim(),
+            ),
             Span::raw(f_int(Some(k as f64), 2)),
         ]),
     ];
@@ -1124,18 +1151,28 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
         let right: [Vec<Span<'static>>; 3] = [
             vec![
                 Span::raw(f_int(Some(reading as f64), 2)),
-                Span::styled(" reading prompt", th.dim()),
+                Span::styled(if wide { " reading prompt" } else { " reading" }, th.dim()),
             ],
-            vec![Span::styled("prompt processing tok/s", th.dim())],
+            vec![Span::styled(
+                if wide {
+                    "prompt processing tok/s"
+                } else {
+                    "prompt tok/s"
+                },
+                th.dim(),
+            )],
             vec![
-                Span::styled("last big ", th.dim()),
+                Span::styled(if wide { "last big " } else { "last " }, th.dim()),
                 Span::styled(f_rate(big.map(|b| b.2)), blue),
                 Span::styled(" tok/s", th.dim()),
             ],
         ];
         let hero = th.accent().add_modifier(Modifier::BOLD);
         for (b, r) in big_rate(app.derived.prompt_tok_s).into_iter().zip(right) {
-            let mut s = vec![Span::styled(b, hero), Span::raw("  ")];
+            let mut s = vec![
+                Span::styled(b, hero),
+                Span::raw(if wide { "  " } else { " " }),
+            ];
             s.extend(r);
             out.push(Line::from(s));
         }
@@ -1148,15 +1185,22 @@ fn latency_lines(app: &App) -> Vec<Line<'static>> {
             ),
             Span::styled(" tok/s now", th.dim()),
         ]));
-        out.push(Line::from(vec![
+        let mut lb = vec![
             Span::styled("last big prompt ", th.dim()),
             Span::styled(f_rate(big.map(|b| b.2)), blue),
-            Span::styled(" tok/s (", th.dim()),
-            Span::raw(f_tok(big.map(|b| b.0))),
-            Span::styled(" new in ", th.dim()),
-            Span::raw(fx(big.map(|b| b.1), 6, 2)),
-            Span::styled(" s)", th.dim()),
-        ]));
+        ];
+        if wide {
+            lb.extend([
+                Span::styled(" tok/s (", th.dim()),
+                Span::raw(f_tok(big.map(|b| b.0))),
+                Span::styled(" new in ", th.dim()),
+                Span::raw(fx(big.map(|b| b.1), 6, 2)),
+                Span::styled(" s)", th.dim()),
+            ]);
+        } else {
+            lb.push(Span::styled(" tok/s", th.dim()));
+        }
+        out.push(Line::from(lb));
         // The third reserved row stays blank, so the panel height never changes.
         out.push(Line::raw(""));
     }
@@ -1235,6 +1279,7 @@ fn trend_panel(
 /// Efficiency panel: three gauges (drafts accepted, prompt cache share, request slots), then the totals.
 fn efficiency_panel(app: &App, width: usize) -> Vec<Line<'static>> {
     let th = app.theme;
+    let gw = gauge_w(width);
     let m = app.metrics();
     let n = |k: &str| m.and_then(|m| metrics::num(m, k));
     let rec = recent(app);
@@ -1248,15 +1293,15 @@ fn efficiency_panel(app: &App, width: usize) -> Vec<Line<'static>> {
     let slots = metrics::ratio(n("active"), n("max_seqs"));
     let mut sl = vec![Span::styled("request slots ", th.dim())];
     let slot_style = th.ratio(slots.unwrap_or(0.0), 0.9, 2.0);
-    sl.extend(gauge_spans(slots, GAUGE_W, None, slot_style, th));
+    sl.extend(gauge_spans(slots, gw, None, slot_style, th));
     sl.push(Span::styled(
         format!(" {} of {}", f_int(n("active"), 2), f_int(n("max_seqs"), 2)),
         slot_style,
     ));
     let mut out = flow_gap(
         vec![
-            labelled_gauge("drafts accepted", accept, GAUGE_W, th.good(accept), th),
-            labelled_gauge("prompt cache", share, GAUGE_W, th.good(share), th),
+            labelled_gauge("drafts accepted", accept, gw, th.good(accept), th),
+            labelled_gauge("prompt cache", share, gw, th.good(share), th),
             sl,
         ],
         width,
@@ -1309,7 +1354,10 @@ fn hardware_panel(app: &App, width: usize, tiers: bool) -> Vec<Line<'static>> {
                 let power = metrics::ratio(g.power_w, g.power_limit_w);
                 let mut memg =
                     labelled_gauge("memory", g.mem_ratio(), GPU_GAUGE_W, th.accent(), th);
-                memg.push(Span::raw(format!(" {mem}")));
+                // The used / total GiB text only where the row has room for it.
+                if width >= 108 {
+                    memg.push(Span::raw(format!(" {mem}")));
+                }
                 out.extend(flow_gap(
                     vec![
                         vec![Span::styled(format!("GPU {:<2}", g.index), th.bold())],
@@ -1351,7 +1399,7 @@ fn hardware_panel(app: &App, width: usize, tiers: bool) -> Vec<Line<'static>> {
         let part = |name: &str, (u, c): (&str, &str)| {
             let (u, c) = (n(u), n(c));
             let r = metrics::ratio(u, c);
-            let mut v = labelled_gauge(name, r, GAUGE_W, style(r), th);
+            let mut v = labelled_gauge(name, r, gauge_w(width), style(r), th);
             v.push(Span::raw(format!(" {}", f_pair(u, c, true))));
             v
         };
@@ -1421,31 +1469,30 @@ fn status_strip(app: &App, width: usize) -> Line<'static> {
     ))
 }
 
-/// The panel layout's header with the status strip: the strip runs beside the whale on the header's third row
-/// when the header text leaves that row free (then no separate strip row), else on its own row after the header.
-/// Returns the lines (margin included) and whether the strip has its own row.
-fn head_with_strip(app: &App, w: usize) -> (Vec<Line<'static>>, bool) {
-    let rows = crate::whale::FULL_ROWS;
-    let fw = crate::whale::field_w(app.whale, rows);
-    let text_rows = header_text(app, w.saturating_sub(1).saturating_sub(fw + 1)).len();
-    let mut head: Vec<Line<'static>> = header(app, w.saturating_sub(1), rows)
-        .into_iter()
-        .map(|mut l| {
-            l.spans.insert(0, Span::raw(" "));
-            l
-        })
-        .collect();
+/// The header with the status strip (both layouts): the strip runs beside the whale on the header's third row
+/// when the header text leaves that row free, else on its own row after the header. No margin.
+fn head_with_strip(app: &App, w: usize, whale: bool) -> Vec<Line<'static>> {
+    let width = w.saturating_sub(1);
+    let fw = crate::whale::field_w(app.whale);
+    let text_rows = if whale {
+        header_text(app, width.saturating_sub(fw + 1)).len()
+    } else {
+        usize::MAX
+    };
+    let mut head = header(app, width, whale);
     if text_rows < head.len() {
         let last = head.len() - 1;
-        let strip = status_strip(app, w.saturating_sub(1 + fw + 1));
+        let strip = status_strip(app, width.saturating_sub(fw + 1));
         head[last].spans.retain(|s| !s.content.is_empty());
         head[last].spans.extend(strip.spans);
-        (head, false)
     } else {
-        head.push(status_strip(app, w));
-        (head, true)
+        head.push(status_strip(app, width));
     }
+    head
 }
+
+/// The whale shows from 18 body rows (20 terminal rows); below that the header has no whale.
+pub const WHALE_MIN_ROWS: usize = 18;
 
 /// A size variant of the panel layout. Chosen from the terminal size only, so nothing moves between refreshes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1507,7 +1554,7 @@ pub const VARIANTS: [Variant; 6] = [
 /// Rows of the panel layout in variant `v` at width `w`.
 fn variant_height(app: &App, w: usize, v: Variant) -> usize {
     let inner = w.saturating_sub(4);
-    let head = head_with_strip(app, w).0.len();
+    let head = head_with_strip(app, w, true).len();
     let eff = efficiency_panel(app, inner).len().min(v.eff);
     let hw = hardware_panel(app, inner, v.tiers).len();
     head + HERO_H + v.trends.map_or(0, |s| 2 + s + 1) + (2 + 1 + v.req + 1) + (2 + eff) + (2 + hw)
@@ -1531,7 +1578,13 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App, v: Variant) {
     let th = app.theme;
     let w = area.width as usize;
     let inner = w.saturating_sub(4);
-    let (head, _) = head_with_strip(app, w);
+    let head: Vec<Line<'static>> = head_with_strip(app, w, true)
+        .into_iter()
+        .map(|mut l| {
+            l.spans.insert(0, Span::raw(" "));
+            l
+        })
+        .collect();
     let mut eff = efficiency_panel(app, inner);
     eff.truncate(v.eff);
     let hw = hardware_panel(app, inner, v.tiers);
@@ -1549,7 +1602,13 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App, v: Variant) {
     ])
     .areas(area);
     f.render_widget(Paragraph::new(head), h);
-    let [a, b] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
+    // Two equal panels from 120 columns; narrower, the generation panel keeps the width its hero row needs.
+    let split = if w >= 2 * HERO_W {
+        [Constraint::Fill(1), Constraint::Fill(1)]
+    } else {
+        [Constraint::Length(HERO_W as u16), Constraint::Fill(1)]
+    };
+    let [a, b] = Layout::horizontal(split).areas(top);
     f.render_widget(
         Paragraph::new(hero_lines(app)).block(rpanel(
             th,
@@ -1559,7 +1618,7 @@ fn draw_full(f: &mut Frame, area: Rect, app: &App, v: Variant) {
         a,
     );
     f.render_widget(
-        Paragraph::new(latency_lines(app)).block(rpanel(
+        Paragraph::new(latency_lines(app, (b.width as usize).saturating_sub(4))).block(rpanel(
             th,
             title_spans("First token & prompt processing", th),
             true,
@@ -1660,7 +1719,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         b.extend(body);
         b
     };
-    let head = header(app, tw_, if h >= 35 { crate::whale::FULL_ROWS } else { 1 });
+    let head = head_with_strip(app, w, h >= WHALE_MIN_ROWS);
     let speed_block = titled("Speed right now", speed(app, tw_));
     let req_title = requests_title(app, w);
     // Below the speed block: each block after one blank line; every height depends on the size only.
