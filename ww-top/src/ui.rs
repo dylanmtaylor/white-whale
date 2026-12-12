@@ -920,8 +920,9 @@ fn footer_keys(app: &App) -> Vec<String> {
 fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
     let th = app.theme;
     let w = area.width as usize;
+    let width = |v: &[Span]| v.iter().map(|s| tw(&s.content)).sum::<usize>();
     let full = tab_spans(app, false);
-    let tabs = if full.iter().map(|s| tw(&s.content)).sum::<usize>() <= w {
+    let mut tabs = if width(&full) <= w {
         full
     } else {
         LABELS.with(|l| {
@@ -931,6 +932,14 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App) {
         });
         tab_spans(app, true)
     };
+    // Page 1 has no title text (the whale stands for it): the engine name leads the tab row when it fits, so
+    // it appears once on the page (and in `--screen` text).
+    if app.page == Page::Overview {
+        let name = format!(" {} ·", engine_name(app));
+        if tw(&name) + width(&tabs) <= w {
+            tabs.insert(0, Span::styled(name, th.bold().patch(th.accent())));
+        }
+    }
     let mut l2: Vec<Span<'static>> = Vec::new();
     let mut used = 0;
     if app.input {

@@ -202,7 +202,7 @@ const USER_BLOCKS: [(&str, &[&str]); 7] = [
         &[
             "White Whale",
             "rev a4421c3",
-            "model DeepSeek V4.1 Flash",
+            "DeepSeek V4.1 Flash",
             "up  1h09m",
             "healthy",
             "━━ OK       ━━━",
@@ -378,8 +378,8 @@ fn user_overview_drop_order_when_short() {
     // 80x24: the trends line comes back.
     let t = render_checked(&app, 80, 24);
     assert_eq!(hidden(&t), ["hardware", "efficiency"], "{t}");
-    // 90x26: only the hardware line is hidden.
-    let t = render_checked(&app, 90, 26);
+    // 90x25: only the hardware line is hidden.
+    let t = render_checked(&app, 90, 25);
     assert_eq!(hidden(&t), ["hardware"], "{t}");
     // 100x18: the requests go last.
     let t = render_checked(&app, 100, 18);
@@ -910,7 +910,7 @@ fn small_and_large() -> (App, App) {
 
 /// Labels of page 1 that must not move when the numbers change.
 const FIXED_LABELS: [&str; 46] = [
-    "model",
+    "DeepSeek V4.1 Flash",
     "━━",
     "Generation (decode) · tok/s",
     "generating, each",
@@ -1008,7 +1008,16 @@ fn user_overview_labels_never_move() {
             d.lines().next(),
             "tick {tick}: the whale did not move"
         );
-        for l in FIXED_LABELS.iter().chain(["White Whale", "http://"].iter()) {
+        let head = [
+            "rev a4421c3",
+            "DeepSeek V4.1 Flash",
+            "up ",
+            "healthy",
+            "generation",
+            "http://",
+            "White Whale",
+        ];
+        for l in FIXED_LABELS.iter().chain(head.iter()) {
             assert_eq!(
                 label_at(&a, l),
                 label_at(&d, l),
@@ -1231,9 +1240,37 @@ fn footer_lists_pages_in_numeric_order_in_both_modes() {
             let mut app = app_with(LIVE_V2, true);
             app.mode = m;
             app.page = p;
-            assert_eq!(tab_row(&app, 120), full, "{m:?} {p:?}");
+            // Page 1 has no title text: the engine name leads its tab row instead.
+            let want = if p == Page::Overview {
+                format!(" White Whale ·{full}")
+            } else {
+                full.to_string()
+            };
+            assert_eq!(tab_row(&app, 120), want, "{m:?} {p:?}");
         }
     }
+}
+
+#[test]
+fn whale_replaces_the_title_and_the_name_appears_once() {
+    let app = app_with(LIVE_V2, true);
+    for (w, h) in [(120, 40), (80, 24)] {
+        let t = ui::render_text(&app, w, h);
+        let first = t.lines().next().unwrap();
+        let whale = ww_top::whale::frame(0, if h >= 35 { 3 } else { 1 });
+        assert!(first.starts_with(&format!(" {}", whale[0])), "{t}");
+        assert!(!first.contains("White Whale"), "{t}");
+        assert_eq!(t.matches("White Whale").count(), 1, "{w}x{h}\n{t}");
+    }
+    // At 120 columns the generation rate is back on the right of the first header row.
+    let t = ui::render_text(&app, 120, 40);
+    assert!(
+        t.lines()
+            .next()
+            .unwrap()
+            .ends_with("generation  100.0 tok/s"),
+        "{t}"
+    );
 }
 
 #[test]
@@ -1244,7 +1281,7 @@ fn footer_shows_numbers_only_at_80_columns() {
         app.page = Page::Overview;
         assert_eq!(
             tab_row(&app, 80),
-            " 1 overview  2  3  4  5  6  7  8  9",
+            " White Whale · 1 overview  2  3  4  5  6  7  8  9",
             "{m:?}"
         );
         app.page = Page::Gpus;

@@ -127,7 +127,7 @@ field and every panel has a constant height, so nothing moves between refreshes.
 
 | Panel | Answers | Shows | Source |
 |---|---|---|---|
-| Header (2 rows) | Which engine and model; is it up and healthy | The swimming whale in a fixed 14-cell field (white on cyan; 2 rows from 35 terminal rows, else 1): the tail flaps through 4 frames, the spout rises and falls, the whale bobs 0–2 cells, at ~4 frames per second on its own timer (not the sampling interval). Then the engine, image label @ short revision, model, up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
+| Header (3 rows from 35 terminal rows, else 2) | Which engine and model; is it up and healthy | The swimming blue whale in a fixed field (white on cyan; 3 rows and 19 cells from 35 terminal rows, else 1 row and 11 cells, then one gap cell): the tail flukes flap every frame, the spout rises and falls (`.`, `:`, gone; one step every 2 frames), the whale bobs 0–2 cells (every 4 frames), at ~4 frames per second on its own timer (not the sampling interval). The whale replaces the title text (the engine name leads the footer tab row instead, `White Whale · 1 overview …`, so it appears once on the page and in `--screen` text). Then the image label @ short revision, the model name (no `model` label, so the generation rate fits at 120 columns), up time, healthy or not, the generation rate on the right; base URL, a reserved `PAUSED` field. The request counts are in the requests title, the refresh interval in the footer | `engine`, `image.*` / `build.*`, `GET /v1/models`, `uptime_s`, `GET /health` |
 | Status strip (1 row) | Is anything wrong right now | `━━ OK` (green), `DEGRADED` (yellow: requests waiting, last first token from 500 ms, request slots above 90 %, a GPU at 75 C or above 90 % of its power limit) or `DOWN` (red: not connected or `/health` failing) | `waiting`, `requests[]`, `active` / `max_seqs`, `nvidia-smi`, `GET /health` |
 | Generation (decode) · tok/s (5 rows) | How fast does it generate now | The rate in 3-row block digits (accent colour; same field as every tok/s value, `-` when unknown); generating requests and tok/s each; session max; trend arrow against the 1-minute average (`↑` green above +5 %, `↓` red below −5 %, `→` grey); gauge of the rate as a share of the session max | See [speed fields](#speed-fields) |
 | First token & prompt processing (5 rows) | How long until the first token; how fast are prompts read | First-token gauge on a 0–2 s scale filled to the last request, `\|` at the median of the last 20; the two values. Then 3 reserved rows: while any request is reading a prompt, prompt processing tok/s in block digits (cyan) with the number of prompts being read and the last big prompt rate; when idle, prompt processing tok/s now and the last big prompt (rate, new tokens, seconds) as text, the third row blank | See [speed fields](#speed-fields) |
@@ -140,14 +140,16 @@ Below 120 columns, or with fewer than 36 rows, the page falls back to the compac
 now" (generation, prompt processing, time to first token as labelled lines), and trends, efficiency and hardware as
 one summary line each, the requests with 3 rows ([Layout](#layout)).
 
-The whale's first four frames (2-row form; the tail changes every frame, the spout every 2, the bob every 4):
+The whale's first four frames (3-row form, 19 cells each; the tail changes every frame, the spout every 2, the bob
+every 4, so frames 4-7 are shifted one cell right):
 
 ```
- \ .-'''-.        _ .-'''-.        / .-'''-. .     _ .-'''-. .
- /(_    °  )     =(_    °  )      \(_    °  )     =(_    °  )
+      .   _                 .   _                 :   _                 :   _
+ ,-'''''-'-.__ /       ,-'''''-'-.__ \       ,-'''''-'-.__ /       ,-'''''-'-.__ \
+(  °  _________\/     (  °  _________/\     (  °  _________\/     (  °  _________/\
 ```
 
-The 1-row form is `\(____°)` with the same tail, spout and bob.
+The 1-row form (11 cells) alternates `(° ____\/` and `(° ____/\` with the same bob.
 
 Moved off page 1 on 2026-12-12, to make it calmer:
 
@@ -503,51 +505,51 @@ request sent during the interval; GPU 1/2 hold the resident weights and KV pool)
 ### Capture 2026-12-12: panels and gauges
 
 `ww-top --screen 120x40 --page 1` on 2026-12-12 against the engine on `:8001` (a benchmark session's
-`white-whale-bench` container, image `white-whale:70dfce5`, one agent request generating). `--screen` takes two
-samples, so each trend has one column, and it shows the whale's first frame. The engine was idle between prompts,
-so the prompt-processing rows show the idle text form. In colour the whale is white on cyan, the gauge fills are
-solid, the phase is a badge and the strip is green.
+`white-whale-bench` container, image `white-whale:70dfce5`, two agent requests generating). `--screen` takes two
+samples, so each trend has one column, and it shows the whale's first frame in place of the title. No prompt was
+being read, so the prompt-processing rows show the idle text form. In colour the whale is white on cyan, the gauge
+fills are solid, the phase is a badge and the strip is green.
 
 ```
-  \ .-'''-.     White Whale   rev 70dfce5   model DeepSeek V4.1 Flash   up 39m34s   healthy
-  /(_    °  )   http://127.0.0.1:8001
+       .   _         rev 70dfce5   DeepSeek V4.1 Flash   up 44m24s   healthy                     generation  191.6 tok/s
+  ,-'''''-'-.__ /    http://127.0.0.1:8001
+ (  °  _________\/
 ━━ OK       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ╭ Generation (decode) · tok/s ─────────────────────────────╮╭ First token & prompt processing ─────────────────────────╮
-│       ▀▀█ █▀▀ █▀█    ▀█  1 generating, each 250.1 tok/s  ││ first token [###|..........................] 0-2 s       │
-│       █▀▀ ▀▀█ █ █     █ session max        250.1 tok/s   ││   264 ms last request     184 ms median of last 17       │
-│       ▀▀▀ ▀▀▀ ▀▀▀ ▀   ▀ → 1-min avg        250.1 tok/s   ││ prompt processing    0.0 tok/s now                       │
-│ of session max [####################] 100 %              ││ last big prompt   4131 tok/s (   1.1k new in   0.26 s)   │
+│        ▀█ █▀█  ▀█   █▀▀  2 generating, each  95.8 tok/s  ││ first token [####|.........................] 0-2 s       │
+│         █ ▀▀█   █   █▀█ session max        191.6 tok/s   ││   319 ms last request     277 ms median of last 18       │
+│         ▀ ▀▀▀   ▀ ▀ ▀▀▀ → 1-min avg        191.6 tok/s   ││ prompt processing    0.0 tok/s now                       │
+│ of session max [####################] 100 %              ││ last big prompt   6417 tok/s (   8.3k new in   1.30 s)   │
 │                                                          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-╭ Generation · last 5 min ·  250.1 tok/s ──────────────────╮╭ First token · last 5 min ·   264 ms ─────────────────────╮
+╭ Generation · last 5 min ·  191.6 tok/s ──────────────────╮╭ First token · last 5 min ·   319 ms ─────────────────────╮
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
 │█                                                         ││                                                          │
-│ min  250.1 · avg  250.1 · max  250.1 tok/s               ││ min     n/a · avg     n/a · max     n/a ms               │
+│ min  191.6 · avg  191.6 · max  191.6 tok/s               ││ min     n/a · avg     n/a · max     n/a ms               │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-╭ Active requests ·  1 generating ·  0 reading prompt ·  0 waiting ────────────────────────────────────────────────────╮
+╭ Active requests ·  2 generating ·  0 reading prompt ·  0 waiting ────────────────────────────────────────────────────╮
 │ request             phase               prompt   generated          speed  first token  running for                  │
-│ req_6b1cb223001a02  generating       47.6k tok    7.3k tok    251.7 tok/s       264 ms        0m39s                  │
-│ req_6b1cb21d0019f7  done             46.9k tok     619 tok    168.1 tok/s       188 ms        0m03s                  │
-│ req_6b1cb2190019ef  done             46.6k tok     273 tok    175.7 tok/s      1208 ms        0m02s                  │
-│ req_6b1cb1e50019b3  done             38.3k tok    8.2k tok    156.7 tok/s       184 ms        0m52s                  │
-│ req_6b1cb1e40019ae  done             38.2k tok      54 tok    186.5 tok/s        75 ms        0m00s                  │
-│  12 more on page 3 (requests)                                                                                        │
+│ req_6b1cb355001b75  generating       40.7k tok    2.3k tok     92.5 tok/s       319 ms        0m22s                  │
+│ req_6b1cb33d001b55  generating       46.2k tok    5.1k tok    106.0 tok/s      1299 ms        0m46s                  │
+│ req_6b1cb351001b71  done             40.6k tok      97 tok    149.4 tok/s       299 ms        0m00s                  │
+│ req_6b1cb350001b6e  done             40.5k tok      86 tok    120.2 tok/s       307 ms        0m01s                  │
+│ req_6b1cb34d001b6a  done             40.3k tok     276 tok    161.6 tok/s       277 ms        0m01s                  │
+│  13 more on page 3 (requests)                                                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Efficiency ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ drafts accepted [########....]  63 %   prompt cache [############]  98 %   request slots [##..........]  1 of  6     │
-│ tokens saved   5.70M since start   accepted now  66 %   peak slots  1     1 of  32 conversations held                │
+│ drafts accepted [########....]  63 %   prompt cache [###########.]  89 %   request slots [####........]  2 of  6     │
+│ tokens saved   6.08M since start   accepted now  53 %   peak slots  2     2 of  32 conversations held                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ Hardware ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ GPU 1    busy [#########.]  88 %   memory [##########]  98 % 94.0/95.6 GiB   power [######....]  61 %    44 C        │
-│ GPU 2    busy [#########.]  94 %   memory [##########]  98 % 93.9/95.6 GiB   power [#######...]  67 %    44 C        │
-│ prompt (prefix) cache      RAM [############]  99 %   5.9/6.0 GiB   disk [##..........]  13 %  8.5/64.0 GiB          │
+│ GPU 1    busy [#########.]  85 %   memory [##########]  98 % 94.0/95.6 GiB   power [######....]  60 %    45 C        │
+│ GPU 2    busy [#########.]  91 %   memory [##########]  98 % 93.9/95.6 GiB   power [######....]  63 %    43 C        │
+│ prompt (prefix) cache      RAM [############] 100 %   6.0/6.0 GiB   disk [##..........]  15 %  9.8/64.0 GiB          │
 │ paused-conversation swap   RAM [............]   0 %  0 B/48.0 GiB   disk [............]   0 % 0 B/128.0 GiB          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-
- 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
+ White Whale · 1 overview  2 engine  3 requests  4 steps  5 GPUs  6 memory  7 counters  8 flags  9 errors
  s snapshot   ←/→ 1-9 pages   ? help   refresh 1.0 s (+/-)   p pause   r reset rates   q quit
 ```
 

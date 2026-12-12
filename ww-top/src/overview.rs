@@ -293,11 +293,12 @@ fn labelled(label: &str, lw: usize, value: Vec<Span<'static>>, th: Theme) -> Vec
 /// Width of the health field in the header (`unhealthy (/health 503)` fits; longer states are cut).
 const HEALTH_W: usize = 24;
 
-/// The header: the whale (`rows` tall, 1 or 2) in its fixed `whale::FIELD_W` field, the title text after it.
+/// The header: the whale (`rows` tall, 3 or 1) in its fixed `whale::field_w` field in place of a title, then
+/// revision, model, uptime, health and the generation rate.
 /// Every header row starts with the field (blank below the whale), so the title column never moves.
 fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     let th = app.theme;
-    let fw = crate::whale::FIELD_W;
+    let fw = crate::whale::field_w(rows);
     let whale = crate::whale::frame(app.anim_tick, rows);
     let style = if th.color {
         Style::new()
@@ -307,8 +308,12 @@ fn header(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     } else {
         Style::new()
     };
-    header_text(app, width.saturating_sub(fw + 1))
-        .into_iter()
+    let mut text = header_text(app, width.saturating_sub(fw + 1));
+    // As many rows as the whale is tall (the extra rows hold only the whale).
+    while text.len() < whale.len() {
+        text.push(Line::raw(""));
+    }
+    text.into_iter()
         .enumerate()
         .map(|(i, mut l)| {
             let cell = match whale.get(i) {
@@ -329,14 +334,13 @@ fn header_text(app: &App, width: usize) -> Vec<Line<'static>> {
         .as_ref()
         .and_then(|s| s.model.clone())
         .unwrap_or_else(|| "?".into());
-    let mut items = vec![vec![Span::styled(
-        crate::ui::engine_name(app),
-        th.bold().patch(th.accent()),
-    )]];
+    // No title text: the whale in front of the header stands for it (the name is in the footer).
+    let mut items = Vec::new();
     if let Some(v) = crate::ui::version(app) {
         items.push(vec![Span::raw(v)]);
     }
-    items.push(item("model", model, th.bold(), th));
+    // The model name without a label, so the generation rate still fits beside the whale at 120 columns.
+    items.push(vec![Span::styled(model, th.bold())]);
     items.push(item("up", f_dur(app.uptime_s()), Style::new(), th));
     let health = match (app.status(), app.health()) {
         (crate::client::Status::Ok, Some(h)) if h.ok() => Span::styled(
@@ -1414,7 +1418,7 @@ fn status_strip(app: &App, width: usize) -> Line<'static> {
 fn full_parts(app: &App, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>, Vec<Line<'static>>) {
     let inner = w.saturating_sub(4);
     (
-        header(app, w.saturating_sub(1), 2),
+        header(app, w.saturating_sub(1), crate::whale::FULL_ROWS),
         efficiency_panel(app, inner),
         hardware_panel(app, inner),
     )
@@ -1563,7 +1567,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         b.extend(body);
         b
     };
-    let head = header(app, tw_, if h >= 35 { 2 } else { 1 });
+    let head = header(app, tw_, if h >= 35 { crate::whale::FULL_ROWS } else { 1 });
     let speed_block = titled("Speed right now", speed(app, tw_));
     let req_title = requests_title(app, w);
     // Below the speed block: each block after one blank line; every height depends on the size only.
