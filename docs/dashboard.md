@@ -352,6 +352,7 @@ denominator did not move.
 |---|---|---|
 | in flight, waiting | `active`, `waiting` (gauges) | yes |
 | req/s | rate of `requests_started` | yes |
+| request speed (tables, pages 1 and 3) | generating: `tok_s_recent`; done: the average `generated_tokens / ((finished_at − started_at) / 1000 − ttft_ms / 1000)` (unix ms timestamps, so tokens per second of decode time, from the first token to completion); done without `finished_at`: the last non-zero `tok_s_recent` seen for that id (it reads 0 once a request finishes); other phases: the same average with now as the end. The page-3 details pane shows the average (`avg tok/s`) for every row | yes |
 | steps/s | rate of `batch_steps` | yes |
 | context tok/s (est.) | rate of `processed_tokens`, the live sessions' context (prompt + generated). Tokens of a request that started and finished between two samples are missed. | yes (estimate) |
 | prefix reuse tok/s | rate of `prefix_reused_tokens` | yes |

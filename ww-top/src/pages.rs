@@ -112,6 +112,12 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
             ));
         }
         pairs.push(("age".into(), req_cell(r, 10, now)));
+        pairs.push((
+            "avg tok/s".into(),
+            crate::app::request_avg_tok_s(r, now)
+                .map(|v| format!("{v:.1} (generated / time since first token)"))
+                .unwrap_or_else(|| "n/a (no finished_at / ttft_ms yet)".into()),
+        ));
     }
     let details = pairs_lines(&pairs, w, th);
     let details_h = if rows.is_empty() {
@@ -133,6 +139,11 @@ pub fn requests(f: &mut Frame, area: Rect, app: &App) {
             let mut cells: Vec<(String, Option<Style>)> = (0..REQ_COLS.len())
                 .map(|i| (req_cell(r, i, now), None))
                 .collect();
+            // tok/s: live for generating rows, the average for done rows (see App::request_speed).
+            cells[6].0 = app
+                .request_speed(r, now)
+                .map(|v| format!("{v:.1}"))
+                .unwrap_or_else(|| "-".into());
             cells[2].1 = Some(th.phase(&phase));
             TRow {
                 cells,
